@@ -167,6 +167,13 @@ describe.skipIf(!base)("Relatório comercial — PostgreSQL descartável", () =>
     expect(rows.find(x => x.origem === "Lançamento gerencial")).toMatchObject({ n: 1, valor: 50, saida: "Não" })
     expect(rows.find(x => x.origem === "Material do estoque")).toMatchObject({ n: 1, desconhecidos: 1, valor: 0, saida: "Não" })
   })
+  it("custo de estoque regularizado depois (desconhecidoAte) não torna conhecido o brinde anterior", async () => {
+    await db.produto.update({ where: { id: "p-unk-A" }, data: { metadata: { comercialCustoEstoque: { version: 1, desconhecido: false, desconhecidoAte: new Date().toISOString(), regularizacoes: [{ qa: true }] } } as never } })
+    const r = await report()
+    expect(metric(r, "giftsCost")?.value).toBe(20)
+    expect(metric(r, "giftsCost")?.label).toContain("parcial")
+    expect(r.limitations.join(" ")).toContain("Brindes com custo desconhecido: 1")
+  })
   it("isolamento multiloja", async () => {
     const r = await report()
     expect(r.rows.some(x => x.codigo === "APA-B")).toBe(false)
