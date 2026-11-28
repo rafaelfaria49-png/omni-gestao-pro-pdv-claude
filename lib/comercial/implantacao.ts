@@ -110,6 +110,20 @@ export async function registrarSaldoInicial(ctx: ImplantacaoCtx, raw: unknown, d
         },
       )
       if (!res.ok) stop(409, `ESTOQUE_${res.code}`, `Estoque: ${res.message}`)
+      // Custo DESCONHECIDO entra a 0 no custo médio (o ledger não tem "desconhecido"): marca o produto
+      // para que o consumo comercial nunca confirme um custo diluído (revisão P2-2 / custo desconhecido).
+      if (input.custoStatus === "desconhecido" && !res.idempotente) {
+        const meta = (produto!.metadata && typeof produto!.metadata === "object" && !Array.isArray(produto!.metadata) ? produto!.metadata : {}) as Record<string, unknown>
+        await tx.produto.update({
+          where: { id: produto!.id },
+          data: {
+            metadata: {
+              ...meta,
+              comercialCustoEstoque: { version: 1, desconhecido: true, quantidade: input.quantidade, movimentacaoId: res.movimentacaoId, registradoEm: new Date().toISOString() },
+            },
+          },
+        })
+      }
       return {
         ok: true as const, replay: res.idempotente, movimentacaoId: res.movimentacaoId,
         estoqueDepois: res.estoqueDepois, custoStatus: input.custoStatus,

@@ -13,6 +13,7 @@ import {
 import { avaliarRecebiveisParaEstorno } from "@/lib/vendas/estorno-recebivel-guard"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
 import { regularizacoesDaSessao, resumoDevolucoesCaixa } from "@/lib/pdv/trocas/troca-caixa"
+import { ajustesRetroativosDaSessao } from "@/lib/comercial/venda/regularizacao-caixa-consulta"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -297,6 +298,8 @@ export async function GET(req: Request) {
       ok: true,
       sessao: { ...sessao, devolucoes: sessao.devolucoes.map(({ payload: _payload, ...d }) => d) },
       regularizacoes,
+      // ADR-0026 / P2-4: ajustes retroativos auditados (fechamento original preservado).
+      ajustesRetroativos: await ajustesRetroativosDaSessao(lojaId, { id: sessao.id, saldoFinal: sessao.saldoFinal ?? null }),
       terminal,
       vendas,
       totais: {

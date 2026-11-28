@@ -137,7 +137,9 @@ export function parseAparelhoInput(raw: unknown, opts: { exigeIdentificador: boo
   if (serial && (!/^[A-Z0-9/-]+$/.test(serial) || String(r.serial).replace(/\s/g, "").length > 64)) {
     return fail(400, "SERIAL_INVALIDO", "Número de série deve ter até 64 caracteres: letras, dígitos, hífen ou barra.", "serial")
   }
-  if (opts.exigeIdentificador && !imei1 && !serial) {
+  // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: aquisição/cadastro de unidade cujo IMEI/série não pôde
+  // ser conferido fica PENDENTE de identificação — nunca vai para o estoque vendável (liberarTx recusa).
+  if (opts.exigeIdentificador && !imei1 && !serial && r.identificacaoPendente !== true) {
     return fail(400, "IDENTIFICADOR_OBRIGATORIO", "Informe o IMEI ou o número de série para individualizar o aparelho.", "imei1")
   }
   const custoAquisicao = num(r.custoAquisicao) ?? 0
@@ -313,7 +315,7 @@ export async function transicionarTx(tx: Prisma.TransactionClient, ctx: Aparelho
 
 const ORIGENS_DIRETAS: readonly AparelhoOrigem[] = ["cadastro_manual", "fornecedor", "lote"]
 
-async function criarUnidadeTx(
+export async function criarUnidadeTx(
   tx: Prisma.TransactionClient,
   ctx: AparelhoCtx,
   input: AparelhoInput,
@@ -396,8 +398,11 @@ export async function cadastrarAparelho(ctx: AparelhoCtx, raw: unknown, db: Db =
   }, db)
 }
 
-async function liberarTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: AparelhoFisico): Promise<AparelhoFisico> {
+export async function liberarTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: AparelhoFisico): Promise<AparelhoFisico> {
   const politica = await getPoliticaTx(tx, ctx.storeId)
+  if (!unit.imei1 && !unit.serial) {
+    stop(409, "IDENTIFICACAO_PENDENTE", "Informe e confira o IMEI ou o número de série antes de liberar a unidade para venda.", "imei1")
+  }
   if (unit.propriedade !== "loja") stop(409, "ORIGEM_PENDENTE", "Confirme a aquisição antes de liberar o aparelho para venda.")
   if (unit.restricaoStatus === "restricao_conhecida") stop(409, "RESTRICAO_CONHECIDA", "Aparelho com restrição registrada não pode ser liberado para revenda.")
   if (politica.liberacaoExigeConferencia && unit.condicao !== "novo_lacrado" && unit.restricaoStatus !== "conferido_sem_restricao") {
@@ -488,7 +493,11 @@ export async function atualizarAparelho(ctx: AparelhoCtx, id: string, raw: unkno
       stop(409, "VERSAO_DESATUALIZADA", "Este aparelho foi alterado por outra pessoa. Recarregue antes de salvar.")
     }
     if (unit.status === "vendido" || unit.status === "baixado") stop(409, "SOMENTE_LEITURA", "Aparelho vendido ou baixado não pode ser editado.")
-    const merged = { ...unit, ...r, imei1: r.imei1 ?? unit.imei1 ?? "", imei2: r.imei2 ?? unit.imei2 ?? "", serial: r.serial ?? unit.serial ?? "", fotos: [] }
+    // Unidade ainda PENDENTE de identificação (sem IMEI/série desde a aquisição) pode ter outros campos
+    // editados (testes, checklist) sem inventar identificador; liberarTx continua recusando a venda.
+    const pendente = !unit.imei1 && !unit.serial
+    const merged = { ...unit, ...r, imei1: r.imei1 ?? unit.imei1 ?? "", imei2: r.imei2 ?? unit.imei2 ?? "", serial: r.serial ?? unit.serial ?? "", fotos: [],
+      ...(pendente ? { identificacaoPendente: true } : {}) }
     const parsed = parseAparelhoInput(merged, { exigeIdentificador: true })
     if (!parsed.ok) throw new AparelhoFailError(parsed)
     const i = parsed.input
