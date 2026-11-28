@@ -33,7 +33,6 @@ import {
 import { asCentavos, centavosParaReais, ratearCentavos, reaisLegadoParaCentavos } from "./money"
 import { comporCusto, indicadoresPreco } from "./composicao"
 import { GestorMoneyOrigemError, lerGastoComoOrigemTx, tituloPertenceAGasto } from "./gestor-money-origem"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
 
 type Db = typeof prisma
 export type ComercialCtx = AparelhoCtx
@@ -292,6 +291,15 @@ async function travarOrigemFinanceiraTx(
       const n = await tx.comercialCustoOrigem.count({ where: { storeId: ctx.storeId, tipo: "conta_pagar", referenciaId: { in: g.tituloIds } } })
       if (n > 0) stop(409, "GASTO_JA_APROPRIADO_PELO_TITULO", "Um título deste gasto já foi rateado como compra registrada: o mesmo dinheiro não pode ser apropriado de novo.")
     }
+    // Revisão final P2-6: entradas de estoque compatíveis com QUALQUER título do gasto também bloqueiam.
+    const titulosDoGasto = g.tituloIds.length
+      ? await tx.contaPagarTitulo.findMany({ where: { id: { in: g.tituloIds }, storeId: ctx.storeId }, select: { id: true, numeroDocumento: true, createdAt: true, payload: true, fornecedorId: true } })
+      : []
+    for (const t of titulosDoGasto) {
+      if ((await entradasDeEstoqueDoTituloTx(tx, ctx.storeId, t)).length > 0) {
+        stop(409, "ORIGEM_COM_ENTRADA_ESTOQUE", "Um título deste gasto tem entrada de estoque compatível. Consuma o material pelo estoque, não pelo gasto.")
+      }
+    }
     fonte = {
       valorTotalCentavos: g.valorTotalCentavos, descricao: g.descricao,
       refEstoque: { id: g.gastoId, numeroDocumento: "", createdAt: g.dataReferencia, payload: { fornecedorNome: g.fornecedorNome } },
@@ -309,7 +317,9 @@ async function travarOrigemFinanceiraTx(
       stop(409, "TITULO_JA_APROPRIADO", "Este título foi criado por um custo de preparação e já está apropriado.")
     }
     // Título que pertence a um gasto do Gestor Money (módulo ligado): a origem é o GASTO.
-    if (tituloPertenceAGasto(titulo) && gestorMoneyAtivo()) {
+    // Identidade única (revisão final P1-GM-1): título de um gasto NUNCA é origem própria — nem com o
+    // Gestor Money desligado (senão ligar/desligar a flag abriria uma 2ª porta para o mesmo dinheiro).
+    if (tituloPertenceAGasto(titulo)) {
       stop(409, "TITULO_DE_GASTO", "Este título pertence a um gasto do Gestor Money: vincule pelo gasto (origem única).")
     }
     fonte = { valorTotalCentavos: reaisLegadoParaCentavos(titulo.valor), descricao: titulo.descricao, refEstoque: titulo }
@@ -417,7 +427,28 @@ async function produtoComEntradaDeTituloApropriadoTx(tx: Prisma.TransactionClien
         )
       )
     LIMIT 1`
-  return rows.length > 0
+  if (rows.length > 0) return true
+  // PR 2 (revisão final P2-6): o mesmo vale para gasto do Gestor Money já apropriado direto — pelos
+  // documentos dos títulos do gasto, pelo id do gasto ou pelo fornecedor/contraparte ±30 dias.
+  const porGasto = await tx.$queryRaw<Array<{ ok: number }>>`
+    SELECT 1 AS ok FROM "movimentacoes_estoque" m
+    JOIN "comercial_custos_origens" o ON o."storeId" = m."storeId" AND o."tipo" = 'gestor_money_gasto'
+    JOIN "gastos" g ON g."id" = o."referenciaId"
+    LEFT JOIN "contas_pagar_titulos" t ON t."gastoId" = g."id" AND t."storeId" = m."storeId"
+    LEFT JOIN "fornecedores" f ON f."id" = g."fornecedorId"
+    WHERE m."storeId" = ${storeId} AND m."produtoId" = ${produtoId} AND m."tipo" = 'entrada'
+      AND m."origem" NOT IN ('implantacao', 'devolucao', 'cancelamento_pdv', 'preparacao_comercial_estorno', 'aparelho')
+      AND (
+        (t."id" IS NOT NULL AND ((btrim(t."numeroDocumento") <> '' AND m."documento" = t."numeroDocumento") OR m."documento" = t."id"))
+        OR m."documento" = g."id"
+        OR (
+          lower(btrim(coalesce(m."fornecedor", ''))) <> ''
+          AND lower(btrim(coalesce(m."fornecedor", ''))) = lower(btrim(coalesce(f."name", g."contraparteTexto", '')))
+          AND m."createdAt" BETWEEN g."dataGasto" - interval '30 days' AND g."dataGasto" + interval '31 days'
+        )
+      )
+    LIMIT 1`
+  return porGasto.length > 0
 }
 
 /** Marcador gravado pelo saldo inicial de implantação com custo desconhecido (lib/comercial/implantacao.ts). */

@@ -5,7 +5,7 @@ import "./g004-fixtures"
 import { afterAll, describe, expect, it } from "vitest"
 import { randomUUID } from "node:crypto"
 import { prisma } from "@/lib/prisma"
-import { aplicarG004, estadoG004, fixtureG004, pagoG004, dataGasto } from "./g004-fixtures"
+import { aplicarG004, estadoG004, fixtureG004, pagoG004, dataGasto, dataPagamento } from "./g004-fixtures"
 import * as apa from "@/lib/aparelhos/service"
 import { aparelhoPermissionsForRole } from "@/lib/aparelhos/permissions"
 import { luhnCheckDigit } from "@/lib/aparelhos/imei"
@@ -60,5 +60,47 @@ describe("Vínculo comercial com gasto do Gestor Money (origem canônica única)
     expect(await lancarCusto(ctxDe(f.L2), uOutra, vinculo(conta.resultado.gastoId as string), FIN)).toMatchObject({ ok: false, code: "GASTO_NAO_ENCONTRADO" })
     await expect(prisma.$transaction((tx) => lerGastoComoOrigemTx(tx, { storeId: f.L1, gastoId: conta.resultado.gastoId as string, env: {} })))
       .rejects.toMatchObject({ code: "GESTOR_MONEY_NAO_DISPONIVEL" })
+  })
+
+  it("revisão final P1: título de gasto é recusado também com o Gestor Money DESLIGADO (sem 2ª porta ao alternar a flag)", async () => {
+    const f = await fixtureG004()
+    const conta = await aplicarG004(f, { tipo: "CONTA_PAGAR", descricao: "Telas a prazo", valorCentavos: "50000", dataGasto, vencimento: "2026-11-10" })
+    const gastoId = conta.resultado.gastoId as string, tituloId = conta.resultado.tituloIds[0] as string
+    const [u1, u2] = [await unidade(f.L1), await unidade(f.L1)]
+    expect(await lancarCusto(ctxDe(f.L1), u1, vinculo(gastoId, { origemFinanceira: { tipo: "gestor_money_gasto", referenciaId: gastoId, quantidadeTotal: 1, semEntradaEstoque: true } }), FIN))
+      .toMatchObject({ ok: true, lancamento: { valorCentavos: 50000 } })
+    const antes = process.env.GESTOR_MONEY_ENABLED
+    process.env.GESTOR_MONEY_ENABLED = "false"
+    try {
+      expect(await lancarCusto(ctxDe(f.L1), u2, {
+        operationId: `gm_${randomUUID().replace(/-/g, "")}`, origem: "vinculo_financeiro", categoria: "peca", descricao: "x",
+        origemFinanceira: { tipo: "conta_pagar", referenciaId: tituloId, quantidadeTotal: 1, semEntradaEstoque: true },
+      }, FIN)).toMatchObject({ ok: false, code: "TITULO_DE_GASTO" })
+    } finally {
+      process.env.GESTOR_MONEY_ENABLED = antes
+    }
+  })
+
+  it("revisão final P2-6: entrada de estoque pelo TÍTULO do gasto bloqueia o vínculo pelo gasto", async () => {
+    const f = await fixtureG004()
+    const conta = await aplicarG004(f, { tipo: "CONTA_PAGAR", descricao: "Baterias a prazo", valorCentavos: "20000", dataGasto, vencimento: "2026-11-10" })
+    const tituloId = conta.resultado.tituloIds[0] as string
+    const p = await prisma.produto.create({ data: { storeId: f.L1, name: `Bateria GM ${randomUUID().slice(0, 6)}`, stock: 0, price: 150 } })
+    await prisma.$transaction(async (tx) => {
+      const { applyStockMutationTx } = await import("@/lib/estoque/stock-ledger-service")
+      const r = await applyStockMutationTx(tx as never, { storeId: f.L1, principal: null, source: "estoque-actions", operatorLabel: "QA" },
+        { kind: "entrada", produtoId: p.id, quantidade: 2, custoUnitario: 100, origem: "manual", documento: tituloId, idempotencyKey: `gm-ent:${p.id}` })
+      if (!r.ok) throw new Error(r.code)
+    })
+    const u = await unidade(f.L1)
+    expect(await lancarCusto(ctxDe(f.L1), u, vinculo(conta.resultado.gastoId as string), FIN)).toMatchObject({ ok: false, code: "ORIGEM_COM_ENTRADA_ESTOQUE" })
+  })
+
+  it("revisão final P2-7: gasto pago e depois estornado por inteiro não é origem de apropriação", async () => {
+    const f = await fixtureG004()
+    const a = await aplicarG004(f, pagoG004(f))
+    await aplicarG004(f, { tipo: "ESTORNAR_PAGAMENTO", pagamentoId: a.resultado.pagamentoId, valorCentavos: "4000", dataPagamento, motivo: "Compra desfeita" })
+    const u = await unidade(f.L1)
+    expect(await lancarCusto(ctxDe(f.L1), u, vinculo(a.resultado.gastoId as string), FIN)).toMatchObject({ ok: false, code: "GASTO_ESTORNADO" })
   })
 })
