@@ -6,6 +6,7 @@ import { resolveBusinessResource } from "@/lib/store-business-capabilities"
 import { explicitCapabilityEnabled } from "@/lib/store-business-capabilities"
 import type { StoreCapabilitiesV1 } from "@/lib/capabilities-persistence-v1"
 import { validarComercialVenda, type ComercialFail, type ComercialVendaV1 } from "./contrato"
+import { comercialInstalado } from "@/lib/comercial/instalacao"
 
 /**
  * Prepara `payload.comercial` no servidor ANTES da transação da venda (rotas V1/V2).
@@ -34,6 +35,12 @@ export async function prepararComercialDaVenda(args: {
     })
     if (existente) return { ok: true, comercial: null, allowClosedOriginalSession: false, replay: true }
   }
+  // Cenários B/C gravam o evento auditado em `caixa_regularizacoes`: sem a migration, recusa honesta
+  // ANTES da transação (nunca 500 no meio da venda).
+  const modoPedido = (pedido && typeof pedido === "object" ? (pedido as { retroativa?: { modo?: unknown } }).retroativa?.modo : undefined)
+  if ((modoPedido === "regularizacao" || modoPedido === "pagamento_existente") && !(await comercialInstalado(prisma))) {
+    return { ok: false, status: 503, code: "COMERCIAL_NAO_INSTALADO", error: "Regularização de caixa ainda não instalada no banco desta implantação." }
+  }
   const settings = await prisma.storeSettings.findUnique({ where: { storeId: args.storeId }, select: { printerConfig: true } })
   const caps = (settings?.printerConfig as { capabilities?: StoreCapabilitiesV1 } | null)?.capabilities ?? null
   const override = caps?.overrides?.["sales.retroactive"]
@@ -51,6 +58,7 @@ export async function prepararComercialDaVenda(args: {
     recursos: {
       retroativa: resolveBusinessResource(caps, "sales.retroactive").operational && explicitCapabilityEnabled(override) === true,
       brindes: resolveBusinessResource(caps, "sales.gifts").operational,
+      garantias: resolveBusinessResource(caps, "sales.detailedWarranty").operational,
     },
     limiteDias,
     podeRetroativa: perms.pdv.cancelarVenda === true,

@@ -17,6 +17,7 @@ import {
   PauseCircle,
   PlusCircle,
   Receipt,
+  Repeat,
   Search,
   ShieldCheck,
   Trash2,
@@ -121,10 +122,11 @@ import {
   BRINDE_MOTIVO_MAX,
   JUSTIFICATIVA_MAX,
   JUSTIFICATIVA_MIN,
-  RETROATIVA_CENARIO_A_TEXTO,
   RETROATIVA_FORM_VAZIA,
   aplicarBrinde,
   buildComercialPayload,
+  modoRetroativa,
+  pagamentoDoVinculo,
   derivarCaracteristicas,
   diaBr,
   limiteDiasDoOverride,
@@ -140,6 +142,10 @@ import {
   type ComercialCartLine,
   type RetroativaForm,
 } from "./venda-completa-comercial"
+import { RetroativaModos } from "./comercial/retroativa-modos"
+import { NegociacaoUsadoDialog, type NegociacaoConcluida } from "./comercial/negociacao-usado-dialog"
+import { saleLineRecordFromFinalizeInput } from "@/lib/operations-sale-line"
+import type { SaleLineRecord } from "@/lib/operations-sale-types"
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -248,7 +254,7 @@ function pagamentoLabelMethod(p: PaymentMethod): string {
 // ── Component ──────────────────────────────────────────────────────────────────
 
 export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
-  const { inventory, setInventory, caixa, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt } = useOperationsStore()
+  const { inventory, setInventory, caixa, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt, refreshSalesFromServer, refreshCatalogFromServer } = useOperationsStore()
   // Mesma porta de pré-pagamento dos demais PDVs: caixa aberto E sessão do
   // terminal atual. Sem isso a venda saía daqui e voltava recusada por
   // `CAIXA_FECHADO`, virando pendência local (F-02 da readiness 002A).
@@ -430,6 +436,10 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
   const podeRetroativa = storeBusiness.permissions?.pdv.cancelarVenda === true
   const retroativaDisponivel = retroativaOperacional && podeRetroativa
   const limiteDiasRetroativa = limiteDiasDoOverride(storeBusiness.capabilities?.overrides?.["sales.retroactive"])
+  const podeVerFinanceiro = storeBusiness.permissions?.financeiro.view === true
+  // Usado como parte do pagamento (recurso `sales.tradeIn`): venda + aquisição numa transação do servidor.
+  const tradeInOperacional = storeBusiness.resource("sales.tradeIn").operational
+  const [negociacaoOpen, setNegociacaoOpen] = useState(false)
   const [observacaoGeral, setObservacaoGeral] = useState("")
   const [helpOpen, setHelpOpen] = useState(false)
 
@@ -792,8 +802,56 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       podeRetroativa,
       agora: new Date(),
       limiteDias: limiteDiasRetroativa,
+      totalVenda: total,
     })
   }
+
+  /**
+   * Linhas da venda EXATAMENTE como `finalizeSaleTransaction` as grava (SaleLineRecord + produtoId do
+   * catálogo) — usadas pela negociação de usado, que envia a venda direto ao servidor.
+   */
+  function linhasParaServidor(): { ok: true; lines: SaleLineRecord[] } | { ok: false; error: string } {
+    const unresolved = findUnresolvedSaleLines(
+      cart.map((l) => ({ inventoryId: l.inventoryId, name: l.name, isAvulso: l.isAvulso })),
+      inventory.map((i) => i.id),
+    )
+    if (unresolved.length > 0) return { ok: false, error: unresolvedSaleLinesDescription(unresolved) }
+    if (cart.some((l) => !Number.isInteger(l.qty) || l.qty <= 0)) return { ok: false, error: "Quantidade inválida em um dos itens." }
+    const lines = cart.map((l) => {
+      const input = {
+        inventoryId: l.inventoryId,
+        quantity: l.qty,
+        unitPrice: l.price * (1 - l.discountPct / 100),
+        name: l.name,
+        ...(l.isAvulso ? { isAvulso: true as const } : {}),
+        ...(l.custoUnitario !== undefined ? { custoUnitario: l.custoUnitario } : {}),
+        ...(l.accessorySelection ? { accessorySelection: l.accessorySelection } : {}),
+        ...(l.device ? { produtoId: l.device.produtoId, deviceSale: l.device.deviceSale } : {}),
+      }
+      const item = l.isAvulso ? undefined : inventory.find((i) => i.id === l.inventoryId)
+      const record = saleLineRecordFromFinalizeInput(input, item ? { name: item.name, price: item.price } : undefined)
+      const produtoId = (typeof input.produtoId === "string" ? input.produtoId.trim() : "") || (typeof item?.dbId === "string" ? item.dbId.trim() : "")
+      return record.itemType === "produto" && produtoId ? { ...record, produtoId } : record
+    })
+    return { ok: true, lines }
+  }
+
+  /**
+   * Motivo que impede a negociação de usado neste carrinho (o servidor grava o próprio `comercial`).
+   * Venda PENDING deste carrinho: negociar criaria uma 2ª venda. Leitura PURA (`getIdentity`) —
+   * `isUnresolved` libera o guard e não pode rodar no render.
+   */
+  const identidadePendente = pendingSaleIdentityRef.current?.getIdentity() ?? null
+  const vendaPendenteDoCarrinho = !!identidadePendente && !sales.some((s) =>
+    s.syncPending === false &&
+    ((identidadePendente.clientSaleId ? s.clientSaleId === identidadePendente.clientSaleId : false) || s.id === identidadePendente.id))
+  const bloqueioNegociacao = retroativa.ativa
+    ? "Usado como parte do pagamento não combina com data efetiva retroativa. Remova a data efetiva."
+    : cart.some((l) => l.brinde)
+      ? "Usado como parte do pagamento não combina com brinde nesta venda. Remova a marcação de brinde."
+      : vendaPendenteDoCarrinho
+        ? PENDING_RETRY_GUIDANCE.description
+        : null
 
   /**
    * Confirmação do modal "Configurar acessório": mesma combinação
@@ -1033,6 +1091,14 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       paymentBlockedFeedback.notifyBlocked("sales.paymentMethods", CAPABILITY_BLOCKED_COPY["sales.paymentMethods"])
       return
     }
+    // Cenário C: a venda já está paga pela entrada financeira escolhida (valor = total, validado
+    // acima) — sem modal de pagamento; uma forma à vista com o total e o servidor VINCULA a entrada.
+    if (retroativa.ativa && modoRetroativa(retroativa) === "pagamento_existente") {
+      const p = pagamentoDoVinculo(retroativa.formaPagamentoExistente, total)
+      // Mesma porta (lock, guard PENDING, caixa) da confirmação do modal; falhas viram toast lá dentro.
+      handleConfirmPayment([{ id: "pagamento-existente", type: p.type, value: p.value }]).catch(() => false)
+      return
+    }
     setIsPaymentOpen(true)
   }
 
@@ -1159,6 +1225,15 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         toast({ title: "Revise os dados comerciais", description: comercialBuild.error, variant: "destructive" })
         return false
       }
+      // Cenário C: pagamento ÚNICO à vista igual ao total (a entrada existente é vinculada, não recriada).
+      if (
+        comercialBuild.comercial?.retroativa?.modo === "pagamento_existente" &&
+        (payments.length !== 1 || !["dinheiro", "pix", "cartao_debito", "cartao_credito"].includes(payments[0]!.type) ||
+          Math.abs(payments[0]!.value - total) > 0.009)
+      ) {
+        toast({ title: "Revise o pagamento", description: "Venda vinculada a pagamento já registrado é paga inteira por ele (sem a prazo, carnê ou vale).", variant: "destructive" })
+        return false
+      }
 
       let dinheiro = 0, pix = 0, cartaoDebito = 0, cartaoCredito = 0, carne = 0, aPrazo = 0, creditoVale = 0
       let aPrazoConfig: APrazoConfig | undefined
@@ -1217,6 +1292,8 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         pixQrKind: meta?.pixQrKind,
         cashTendered: meta?.cashTendered,
         ...(comercialBuild.comercial ? { comercial: comercialBuild.comercial } : {}),
+        // Cenário B: instante e sessão ORIGINAIS (fechada) — fora dele a venda é de agora, no caixa de hoje.
+        ...(comercialBuild.regularizacao ? { regularizacao: comercialBuild.regularizacao } : {}),
       })
 
       if (!result.ok) {
@@ -1355,7 +1432,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       const cashTendered = typeof meta?.cashTendered === "number" ? meta.cashTendered : undefined
       const cupom: CupomData = {
         numeroPedido: displaySaleNumber(result.saleId, result.pending),
-        at: new Date().toISOString(),
+        at: comercialBuild.regularizacao?.at ?? new Date().toISOString(),
         lojaNome: storeDisplayName,
         lojaCnpj: empresaDocumentos.cnpj || undefined,
         lojaEndereco: getEnderecoDocumentos() || undefined,
@@ -1412,6 +1489,86 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
     }
   }
 
+  /**
+   * Negociação confirmada pelo servidor (venda JÁ gravada lá): mesmo pós-venda da finalização —
+   * cupom, documentos do aparelho vendido, recarga de vendas/catálogo (como Trocas) e venda nova.
+   * `finalizeSaleTransaction` NUNCA é chamado para este carrinho.
+   */
+  function concluirNegociacao(r: NegociacaoConcluida) {
+    const pedidoId = r.resultado.venda?.pedidoId ?? r.resultado.dados.pedidoId
+    const d = r.resultado.dados
+    void refreshSalesFromServer()
+    void refreshCatalogFromServer()
+    if (selectedCliente) {
+      void enrichVendaEnterprise({
+        pedidoId,
+        storeId,
+        clienteId: selectedCliente.id,
+        clienteNome: selectedCliente.name,
+        clienteDocument: selectedCliente.document ?? undefined,
+        clienteTelefone: selectedCliente.phone ?? undefined,
+        clienteEmail: selectedCliente.email ?? undefined,
+        observacoesVenda: observacaoGeral || undefined,
+        tipoVenda: "comum",
+        enderecoEntrega: Object.values(enderecoEntrega).some((v) => v.trim() !== "") ? enderecoEntrega : undefined,
+      }).catch(() => { /* venda já gravada; enriquecimento é auxiliar */ })
+    }
+    const storeDisplayName = (empresaDocumentos.nomeFantasia || configPadrao.empresa.nomeFantasia || "Loja").trim() || "Loja"
+    const usadoNome = [r.usado.marca, r.usado.modelo, r.usado.armazenamento].filter(Boolean).join(" ")
+    setCupomData({
+      numeroPedido: pedidoId,
+      at: new Date().toISOString(),
+      lojaNome: storeDisplayName,
+      lojaCnpj: empresaDocumentos.cnpj || undefined,
+      lojaEndereco: getEnderecoDocumentos() || undefined,
+      clienteNome: selectedCliente?.name ?? "",
+      clienteCpf: selectedCliente?.document ?? null,
+      operador: operatorLabel,
+      tipoVenda: `Usado como parte do pagamento (${d.protocolo})`,
+      observacaoGeral: [
+        `Usado recebido: ${usadoNome} — avaliado em ${brl(d.valorUsadoCentavos / 100)}.`,
+        d.diferencaClienteCentavos > 0
+          ? `Diferença a favor do cliente: ${brl(d.diferencaClienteCentavos / 100)} (${r.destinoDiferenca === "conta_pagar" ? "a pagar pelo Financeiro" : "crédito na loja"}).`
+          : "",
+        observacaoGeral,
+      ].filter(Boolean).join(" "),
+      itens: cart.map((l) => ({
+        nome: l.name,
+        quantidade: l.qty,
+        precoUnitario: l.price,
+        lineTotal: Math.round(l.price * l.qty * (1 - l.discountPct / 100) * 100) / 100,
+      })),
+      pagamentos: [
+        { label: `Usado (${d.protocolo})`, valor: d.creditoAplicadoCentavos / 100 },
+        ...r.formas.map((f) => ({ label: f.label, valor: f.valor })),
+      ],
+      total,
+      subtotal: subtotal + totalPerLineDiscount,
+      taxes: impostoEstimado,
+      desconto: totalPerLineDiscount + discountReais > 0 ? totalPerLineDiscount + discountReais : undefined,
+    })
+    if (cart.some((l) => l.device)) setDocsAparelhoPedido(pedidoId)
+    setCupomOpen(true)
+    toast({
+      title: r.resultado.replay ? "Negociação já estava registrada" : "Negociação registrada",
+      description: `Venda ${pedidoId} · usado ${d.protocolo} em avaliação (fora do estoque vendável).`,
+    })
+    try { localStorage.removeItem(DRAFT_KEY(storeId)) } catch { /* ignore */ }
+    setCart([])
+    setProductQuery("")
+    setShowProductDropdown(false)
+    setDiscountReais(0)
+    setSelectedCliente(null)
+    setClienteQuery("")
+    setExpandedLineId(null)
+    setOrigemOrcamento(false)
+    setRetroativa(RETROATIVA_FORM_VAZIA)
+    setShowRetroativa(false)
+    setObservacaoGeral("")
+    setEnderecoEntrega(EMPTY_ENDERECO)
+    setShowEnderecoForm(false)
+  }
+
   const canFinalize = selectedCliente !== null && cart.length > 0 && total > 0 && caixa.isOpen
 
   // Chips da tela (antes do pagamento): crediário/cartão/misto só se definem no modal de pagamento.
@@ -1423,7 +1580,9 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
   }))
   const brindesNoCarrinho = cart.filter((l) => l.brinde).length
   const retroLimites = limitesRetroativa(new Date(), limiteDiasRetroativa)
-  const retroValidacao = retroativa.ativa ? validarRetroativa(retroativa, new Date(), limiteDiasRetroativa) : null
+  const retroValidacao = retroativa.ativa
+    ? validarRetroativa(retroativa, new Date(), limiteDiasRetroativa, { temAparelho: cart.some((l) => !!l.device), totalVenda: total })
+    : null
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -2187,9 +2346,14 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
                       </div>
                       {retroativa.ativa && (
                         <>
-                          <p className="rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[11px] text-muted-foreground">
-                            {RETROATIVA_CENARIO_A_TEXTO}
-                          </p>
+                          <RetroativaModos
+                            form={retroativa}
+                            setForm={setRetroativa}
+                            storeId={storeId}
+                            temAparelho={cart.some((l) => !!l.device)}
+                            total={total}
+                            podeVerFinanceiro={podeVerFinanceiro}
+                          />
                           <div className="grid gap-2 sm:grid-cols-2">
                             <div className="min-w-0 space-y-1">
                               <Label htmlFor="venda-retroativa-data" className="text-[11px] text-muted-foreground">
@@ -2426,7 +2590,19 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
             )}
           </div>
 
-          <div className="shrink-0 border-t border-border p-4">
+          <div className="shrink-0 space-y-2 border-t border-border p-4">
+            {tradeInOperacional && (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 w-full min-w-0 text-xs"
+                disabled={!canFinalize || isProcessing}
+                onClick={() => setNegociacaoOpen(true)}
+              >
+                <Repeat className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Usado como parte do pagamento</span>
+              </Button>
+            )}
             <Button
               type="button"
               className="h-12 w-full rounded-xl bg-emerald-600 text-sm font-bold text-zinc-950 shadow-lg hover:bg-emerald-500 disabled:opacity-50"
@@ -2619,6 +2795,20 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
               },
             ])
           }}
+        />
+      )}
+      {tradeInOperacional && (
+        <NegociacaoUsadoDialog
+          open={negociacaoOpen}
+          onOpenChange={setNegociacaoOpen}
+          storeId={storeId}
+          cliente={selectedCliente ? { id: selectedCliente.id, name: selectedCliente.name, document: selectedCliente.document } : null}
+          total={total}
+          montarLinhas={linhasParaServidor}
+          sessaoId={sessaoId ?? null}
+          terminalId={readSelectedTerminal(storeId)?.id ?? null}
+          bloqueio={bloqueioNegociacao}
+          onConcluida={concluirNegociacao}
         />
       )}
       <DocumentosAparelhoDialog open={!!docsAparelhoPedido && !cupomOpen} onOpenChange={(v) => !v && setDocsAparelhoPedido(null)} storeId={storeId} pedidoId={docsAparelhoPedido} />

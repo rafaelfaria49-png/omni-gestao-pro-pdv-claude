@@ -1643,6 +1643,8 @@ model Venda {
   fiscalStatus         FiscalStatusVenda   @default(NAO_FISCAL) @map("fiscalStatus")
   notasFiscais         NotaFiscal[]
   aparelhosVendas      AparelhoVenda[]
+  /// OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001 (só back-relation): regularizações de caixa vinculadas.
+  regularizacoesCaixa  CaixaRegularizacao[]
 
   @@unique([storeId, clientSaleId])
   @@unique([serieVendaId, numeroSequencial])
@@ -2109,6 +2111,8 @@ model SessaoCaixa {
   payload      Json?              @map("payload") @db.JsonB
   operacoes    CaixaOperacao[]
   devolucoes   DevolucaoVenda[]
+  /// OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001 (só back-relation): ajustes retroativos auditados.
+  regularizacoes CaixaRegularizacao[]
 
   @@index([storeId, status])
   @@index([storeId, abertaEm])
@@ -4330,6 +4334,10 @@ model ComercialCustoOrigem {
   descricao     String   @default("") @map("descricao")
   valorTotalCentavos Int @map("valorTotalCentavos")
   quantidadeTotal Int    @map("quantidadeTotal")
+  /// Declaração (obrigatória no 1º vínculo) de que a compra NÃO deu entrada no estoque — revisão P2-2.
+  semEntradaEstoque Boolean @default(false) @map("semEntradaEstoque")
+  /// Evidência da verificação feita pelo servidor (movimentações de estoque consultadas, critério).
+  verificacaoEstoque Json   @default("{}") @map("verificacaoEstoque") @db.JsonB
   createdBy     String   @default("") @map("createdBy")
   createdAt     DateTime @default(now()) @map("createdAt")
 
@@ -4404,6 +4412,39 @@ model ComercialVendaCusto {
   @@index([storeId, createdAt])
   @@index([storeId, vendaId])
   @@map("comercial_vendas_custos")
+}
+
+/// Ajuste retroativo AUDITADO de caixa (ADR-0026 · revisão P2-4). Nunca altera o fechamento original
+/// (SessaoCaixa.payload/contagem/operador/data ficam intactos): é um evento append-only que liga a venda
+/// regularizada à sessão original (cenário B) ou a um pagamento JÁ registrado (cenário C, sem recriar).
+model CaixaRegularizacao {
+  id             String   @id @default(cuid())
+  storeId        String   @map("storeId")
+  /// venda_retroativa_sessao_fechada | pagamento_existente_vinculado
+  tipo           String   @map("tipo")
+  sessaoId       String?  @map("sessaoId")
+  sessao         SessaoCaixa? @relation(fields: [sessaoId], references: [id], onDelete: Restrict)
+  vendaId        String   @map("vendaId")
+  venda          Venda    @relation(fields: [vendaId], references: [id], onDelete: Restrict)
+  pedidoId       String   @map("pedidoId")
+  /// dinheiro | pix | cartaoDebito | cartaoCredito | vinculado
+  formaPagamento String   @map("formaPagamento")
+  valorCentavos  Int      @map("valorCentavos")
+  /// Dia civil efetivo (America/Sao_Paulo), YYYY-MM-DD.
+  dataEfetiva    String   @map("dataEfetiva")
+  registradoEm   DateTime @default(now()) @map("registradoEm")
+  operador       String   @map("operador")
+  justificativa  String   @map("justificativa")
+  idempotencyKey String   @map("idempotencyKey")
+  /// Cenário C: origem do pagamento já registrado (movimentacao_financeira). Único por loja.
+  origemPagamentoTipo String? @map("origemPagamentoTipo")
+  origemPagamentoId   String? @map("origemPagamentoId")
+
+  @@unique([storeId, idempotencyKey])
+  @@unique([storeId, origemPagamentoTipo, origemPagamentoId])
+  @@index([storeId, sessaoId])
+  @@index([storeId, vendaId])
+  @@map("caixa_regularizacoes")
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

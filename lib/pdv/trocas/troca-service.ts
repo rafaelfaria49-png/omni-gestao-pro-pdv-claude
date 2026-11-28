@@ -25,11 +25,18 @@ import "server-only"
 
 import { createHash } from "node:crypto"
 import type { Prisma } from "@/generated/prisma"
+import { vendaTemAparelhoForaDoPayloadTx } from "@/lib/comercial/venda/regularizacao-aparelho"
 import { prisma } from "@/lib/prisma"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 import { normalizeDocDigits } from "@/lib/cpf"
 import { isSerializedDeviceProduct } from "@/lib/aparelhos/serialized-product"
-import { APARELHO_REVERSAO_NAO_INTEGRADA, operacaoTocaAparelho } from "@/lib/aparelhos/sale-reversal"
+import {
+  APARELHO_REVERSAO_NAO_INTEGRADA,
+  AparelhoDevolucaoUnidadeError,
+  devolverAparelhosDaVendaTx,
+  linhasAparelhoDoPayload,
+  operacaoTocaAparelho,
+} from "@/lib/aparelhos/sale-reversal"
 import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
@@ -125,6 +132,8 @@ export type ItemDevolvidoResultado = {
   valor: number
   destino: DestinoFisico
   produtoId: string | null
+  /** Unidade física devolvida (linha de aparelho por IMEI): vai para `devolvido`, nunca ao estoque. */
+  aparelhoId?: string
 }
 
 export type ResultadoTroca = {
@@ -304,19 +313,47 @@ async function registrarNaTransacao(
     select: { id: true, localId: true, tipo: true, at: true, payload: true, valorTotal: true, itens: { select: { inventoryId: true, nome: true, quantidade: true } } },
   })
   const linhasOriginais = linhasDaVenda(venda.payload, venda.itens)
-  const { linhas: disponiveis } = linhasComDisponibilidade(linhasOriginais, devolucoesExistentes)
+  // Aparelho por IMEI: a unidade só é devolvível enquanto a garantia DESTA venda está `ativa`
+  // (devolvida/recomprada/cancelada → disponível 0). Venda comum nunca consulta as tabelas de aparelho.
+  const aparelhosDaVenda = linhasAparelhoDoPayload(venda.payload)
+  // Cenário D: aparelho regularizado depois da venda (sem linha no payload) — fail-closed.
+  if (await vendaTemAparelhoForaDoPayloadTx(tx, { storeId, vendaId: venda.id, aparelhoIdsNoPayload: aparelhosDaVenda.map((a) => a.aparelhoId) })) {
+    throw new TrocaError("APARELHO_REGULARIZADO_FORA_DA_VENDA", "Esta venda tem aparelho regularizado depois do registro. Trate a garantia do aparelho antes da troca/devolução.")
+  }
+  let aparelhosIndisponiveis: Set<string> | undefined
+  if (aparelhosDaVenda.length > 0) {
+    const ativos = await tx.aparelhoVenda.findMany({
+      where: { storeId, vendaId: venda.id, status: "ativa", aparelhoId: { in: aparelhosDaVenda.map((a) => a.aparelhoId) } },
+      select: { aparelhoId: true },
+    })
+    const ativosSet = new Set(ativos.map((a) => a.aparelhoId))
+    aparelhosIndisponiveis = new Set(aparelhosDaVenda.map((a) => a.aparelhoId).filter((id) => !ativosSet.has(id)))
+  }
+  const { linhas: disponiveis } = linhasComDisponibilidade(linhasOriginais, devolucoesExistentes, aparelhosIndisponiveis)
   const liquidos = liquidosPorLinha(venda.total, linhasOriginais)
   const validacao = validarLinhasDevolucao(disponiveis, input.linhas, liquidos)
   if (!validacao.ok) throw new TrocaError(validacao.code, validacao.message)
 
   const selecionadas = validacao.linhas
+  const selecionadasAparelho = selecionadas.filter((s) => s.linha.destino === "aparelho_imei")
+  // Linha COMUM que casa com o modelo de uma linha de aparelho (sem unidade identificada): fail-closed.
   if (
     operacaoTocaAparelho(
       venda.payload,
-      selecionadas.flatMap((s) => [s.linha.inventoryId, s.linha.produtoId]).filter(Boolean),
+      selecionadas
+        .filter((s) => s.linha.destino !== "aparelho_imei")
+        .flatMap((s) => [s.linha.inventoryId, s.linha.produtoId])
+        .filter(Boolean),
     )
   ) {
     throw new TrocaError(APARELHO_REVERSAO_NAO_INTEGRADA.code, APARELHO_REVERSAO_NAO_INTEGRADA.message)
+  }
+  if (input.modo === "somente_estoque" && selecionadasAparelho.length > 0) {
+    throw new TrocaError(
+      "APARELHO_SOMENTE_ESTOQUE_INVALIDO",
+      "Aparelho por IMEI não volta direto ao estoque: use troca, vale ou reembolso. A unidade vai para avaliação antes de ser revendida.",
+      422,
+    )
   }
 
   // Devolução financeira só devolve o que a loja RECEBEU (a prazo/carnê em aberto bloqueia).
@@ -612,6 +649,19 @@ async function registrarNaTransacao(
   const itensDevolvidos: ItemDevolvidoResultado[] = []
   const entradaPorProduto = new Map<string, number>()
   for (const s of selecionadas) {
+    if (s.linha.destino === "aparelho_imei") {
+      // Unidade física exata: nunca passa pelo ledger de estoque (vai para `devolvido`, abaixo).
+      itensDevolvidos.push({
+        lineIndex: s.linha.lineIndex,
+        nome: s.linha.name,
+        quantidade: s.quantidade,
+        valor: s.valor,
+        destino: "aparelho_imei",
+        produtoId: s.linha.produtoId || null,
+        aparelhoId: s.linha.aparelhoId,
+      })
+      continue
+    }
     let destino = s.linha.destino
     let produtoId: string | null = null
     if (destino === "retorna_estoque" && s.naoRevendavel) {
@@ -631,6 +681,26 @@ async function registrarNaTransacao(
       }
     }
     itensDevolvidos.push({ lineIndex: s.linha.lineIndex, nome: s.linha.name, quantidade: s.quantidade, valor: s.valor, destino, produtoId })
+  }
+  if (selecionadasAparelho.length > 0) {
+    try {
+      await devolverAparelhosDaVendaTx(tx, {
+        storeId,
+        vendaId: venda.id,
+        pedidoId,
+        operador: input.operadorLabel,
+        operationId: input.operationId,
+        linhas: selecionadasAparelho.map((s) => ({
+          lineIndex: s.linha.lineIndex,
+          aparelhoId: s.linha.aparelhoId,
+          ...(s.linha.produtoId ? { produtoId: s.linha.produtoId } : {}),
+        })),
+        ...(motivo ? { motivo } : {}),
+      })
+    } catch (e) {
+      if (e instanceof AparelhoDevolucaoUnidadeError) throw new TrocaError(e.code, e.message)
+      throw e
+    }
   }
   if (input.modo === "somente_estoque" && entradaPorProduto.size === 0) {
     throw new TrocaError("SEM_VINCULO_ESTOQUE", "Nenhum item selecionado tem produto no cadastro para voltar ao estoque.")
@@ -798,6 +868,7 @@ async function registrarNaTransacao(
           lineIndex: s.linha.lineIndex,
           quantidade: s.quantidade,
           destino: itensDevolvidos.find((i) => i.lineIndex === s.linha.lineIndex)?.destino,
+          ...(s.linha.destino === "aparelho_imei" ? { aparelhoId: s.linha.aparelhoId } : {}),
         })),
         resultado,
       } as unknown as Prisma.InputJsonValue,

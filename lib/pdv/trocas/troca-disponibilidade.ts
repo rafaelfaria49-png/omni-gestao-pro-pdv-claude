@@ -45,8 +45,10 @@ export type LinhaVendaOriginal = {
   lineTotal: number
   itemType: SaleLineItemType
   isAvulso: boolean
-  /** Linha de aparelho controlado por IMEI (reversão não integrada — F8). */
+  /** Linha de aparelho controlado por IMEI (devolução pela unidade física exata). */
   isDevice: boolean
+  /** `deviceSale.aparelhoId` da linha (unidade física vendida); vazio fora de aparelho. */
+  aparelhoId: string
   /** Seleção modelo/cor de acessório (dado passivo, só exibição). */
   accessoryLabel: string
   /** Códigos gravados NA VENDA (snapshot histórico). Nunca preenchido a partir do cadastro atual. */
@@ -123,6 +125,7 @@ export function linhasDaVenda(payload: unknown, itens: ItemVendaRow[]): LinhaVen
         itemType,
         isAvulso: itemType === "avulso",
         isDevice: Boolean(asRecord(l.deviceSale)),
+        aparelhoId: str(asRecord(l.deviceSale)?.aparelhoId),
         accessoryLabel: accessoryLabelFrom(l.accessorySelection),
         snapshotSku: str(l.sku),
         snapshotBarcode: str(l.barcode) || str(l.codigoBarras),
@@ -145,6 +148,7 @@ export function linhasDaVenda(payload: unknown, itens: ItemVendaRow[]): LinhaVen
       itemType,
       isAvulso: itemType === "avulso",
       isDevice: false,
+      aparelhoId: "",
       accessoryLabel: "",
       snapshotSku: "",
       snapshotBarcode: "",
@@ -296,18 +300,24 @@ export type LinhaComDisponibilidade = LinhaVendaOriginal & {
   destino: DestinoFisico
 }
 
+/**
+ * `aparelhosIndisponiveis`: unidades cuja garantia DESTA venda já não está `ativa` (devolvida,
+ * recomprada, cancelada) — a linha de aparelho correspondente fica com disponível 0.
+ */
 export function linhasComDisponibilidade(
   linhas: LinhaVendaOriginal[],
   devolucoes: DevolucaoPersistida[],
+  aparelhosIndisponiveis?: ReadonlySet<string>,
 ): { linhas: LinhaComDisponibilidade[]; naoAlocado: Array<{ localId: string; nome: string; quantidade: number }> } {
   const { porLinha, naoAlocado } = alocarDevolucoes(linhas, devolucoes)
   return {
     linhas: linhas.map((l) => {
       const a = porLinha[l.lineIndex]!
+      const unidadeFora = l.isDevice && !!l.aparelhoId && aparelhosIndisponiveis?.has(l.aparelhoId) === true
       return {
         ...l,
         devolvido: a.devolvido,
-        disponivel: Math.max(0, l.quantity - a.devolvido),
+        disponivel: unidadeFora ? 0 : Math.max(0, l.quantity - a.devolvido),
         devolucoes: a.devolucoes,
         destino: destinoFisicoDaLinha(l),
       }
@@ -328,7 +338,8 @@ export type ValidacaoLinhas =
 
 /**
  * Valida o pedido contra a disponibilidade SERVIDOR. Fail-closed em: linha inexistente,
- * linha repetida, quantidade não inteira/≤0, acima do disponível, aparelho IMEI.
+ * linha repetida, quantidade não inteira/≤0, acima do disponível, aparelho IMEI sem unidade
+ * identificada ou com quantidade ≠ 1 (aparelho é devolvido por UMA unidade física).
  */
 export function validarLinhasDevolucao(
   disponiveis: LinhaComDisponibilidade[],
@@ -358,7 +369,16 @@ export function validarLinhasDevolucao(
       }
     }
     if (linha.destino === "aparelho_imei") {
-      return { ok: false, code: "APARELHO_REVERSAO_NAO_INTEGRADA", message: "Devolução de aparelho por IMEI ainda não é integrada." }
+      // Sem a unidade física gravada na linha não há como reverter garantia e unidade: fail-closed.
+      if (!linha.aparelhoId) {
+        return { ok: false, code: "APARELHO_REVERSAO_NAO_INTEGRADA", message: "Devolução de aparelho por IMEI ainda não é integrada." }
+      }
+      if (linha.quantity !== 1 || p.quantidade !== 1) {
+        return { ok: false, code: "APARELHO_QUANTIDADE_INVALIDA", message: `${linha.name}: aparelho por IMEI é devolvido por unidade (quantidade 1).` }
+      }
+      if (linha.disponivel <= 0) {
+        return { ok: false, code: "APARELHO_JA_DEVOLVIDO", message: `${linha.name}: esta unidade já foi devolvida ou mudou de situação (recompra, cancelamento).` }
+      }
     }
     if (p.quantidade > linha.disponivel) {
       return {

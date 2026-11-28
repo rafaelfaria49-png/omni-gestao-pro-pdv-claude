@@ -25,6 +25,7 @@ import { luhnCheckDigit } from "@/lib/aparelhos/imei"
 import * as custos from "@/lib/comercial/custos/service"
 import { registrarSaldoInicial } from "@/lib/comercial/implantacao"
 import { validarComercialVenda } from "@/lib/comercial/venda/contrato"
+import { regularizarAparelhoVendidoAntes, vendaTemAparelhoForaDoPayloadTx } from "@/lib/comercial/venda/regularizacao-aparelho"
 import { upsertVendaInTransaction, type SalePayload } from "@/lib/ops-upsert-venda"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 
@@ -174,7 +175,7 @@ describe("VC-01 — origens de custo sem dupla contagem (cenários 9–14, 17, 3
     const antes = await contagens(LOJA_A)
     const link = (id: string, extra: Record<string, unknown> = {}) => lancar(GERENTE_A, id, {
       operationId: op(), origem: "vinculo_financeiro", categoria: "peca", descricao: "Tela",
-      origemFinanceira: { tipo: "conta_pagar", referenciaId: titulo.id, quantidadeTotal: 5 }, ...extra,
+      origemFinanceira: { tipo: "conta_pagar", referenciaId: titulo.id, quantidadeTotal: 5, semEntradaEstoque: true }, ...extra,
     }, D)
     for (const id of ids.slice(0, 4)) expect(ok(await link(id)).lancamento.valorCentavos).toBe(10000)
     // Concorrência entre terminais pela ÚLTIMA unidade da compra: só uma apropria.
@@ -190,7 +191,7 @@ describe("VC-01 — origens de custo sem dupla contagem (cenários 9–14, 17, 3
     const id = await cadastrar(ADMIN_A)
     const t = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, localKey: `pagar:manual:${LOJA_A}:qa-aq`, descricao: "Compra aparelho", valor: 900, status: "pendente", payload: { metadata: { aparelhoAquisicaoId: "x" } } } })
     expect(await lancar(GERENTE_A, id, {
-      operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 1 },
+      operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 1, semEntradaEstoque: true },
     }, D)).toMatchObject({ ok: false, code: "TITULO_E_AQUISICAO" })
   })
 
@@ -215,7 +216,7 @@ describe("VC-01 — origens de custo sem dupla contagem (cenários 9–14, 17, 3
     expect(titulo).toMatchObject({ status: "pendente", valor: 90 })
     // Título criado aqui não pode ser rateado de novo como "compra já registrada".
     expect(await lancar(GERENTE_A, id, {
-      operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: titulo.id, quantidadeTotal: 1 },
+      operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: titulo.id, quantidadeTotal: 1, semEntradaEstoque: true },
     }, D)).toMatchObject({ ok: false, code: "TITULO_JA_APROPRIADO" })
   })
 
@@ -396,7 +397,7 @@ describe("Correções da revisão independente (P1-1, P1-3, P2-1, P2-6, P2-7)", 
   it("P2-1: título cancelado ou com valor alterado depois do primeiro rateio não continua sendo apropriado", async () => {
     const t = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, localKey: `pagar:manual:${LOJA_A}:qa-p21`, descricao: "3 baterias", valor: 300, status: "pendente" } })
     const [u1, u2, u3] = await Promise.all([cadastrar(ADMIN_A), cadastrar(ADMIN_A), cadastrar(ADMIN_A)])
-    const link = (id: string) => lancar(GERENTE_A, id, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", descricao: "Bateria", origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 3 } })
+    const link = (id: string) => lancar(GERENTE_A, id, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", descricao: "Bateria", origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 3, semEntradaEstoque: true } })
     ok(await link(u1))
     await db.contaPagarTitulo.update({ where: { id: t.id }, data: { valor: 450 } })
     expect(await link(u2)).toMatchObject({ ok: false, code: "TITULO_ALTERADO" })
@@ -409,7 +410,7 @@ describe("Correções da revisão independente (P1-1, P1-3, P2-1, P2-6, P2-7)", 
     const semFin = { view: false, edit: false }
     expect(await lancar(GERENTE_A, id, { operationId: op(), origem: "nova_compra", categoria: "peca", descricao: "Tela", valorCentavos: 100 }, D, semFin))
       .toMatchObject({ ok: false, status: 403, code: "SEM_PERMISSAO_FINANCEIRO" })
-    expect(await lancar(GERENTE_A, id, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: "x", quantidadeTotal: 1 } }, D, { view: false, edit: true }))
+    expect(await lancar(GERENTE_A, id, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: "x", quantidadeTotal: 1, semEntradaEstoque: true } }, D, { view: false, edit: true }))
       .toMatchObject({ ok: false, code: "SEM_PERMISSAO_FINANCEIRO" })
   })
 
@@ -420,6 +421,168 @@ describe("Correções da revisão independente (P1-1, P1-3, P2-1, P2-6, P2-7)", 
   })
 })
 
+describe("P2-2 — nenhuma dupla apropriação entre estoque e financeiro", () => {
+  const entrada = (produtoId: string, qtd: number, custo: number, documento: string | null, chave: string) =>
+    db.$transaction(async (tx) => {
+      const r = await applyStockMutationTx(tx as unknown as StockLedgerTx, { storeId: LOJA_A, principal: null, source: "estoque-actions", operatorLabel: "QA" },
+        { kind: "entrada", produtoId, quantidade: qtd, custoUnitario: custo, origem: "manual", ...(documento ? { documento } : {}), idempotencyKey: chave })
+      if (!r.ok) throw new Error(r.code)
+    })
+
+  it("vínculo exige declaração explícita de que a compra não entrou no estoque", async () => {
+    const id = await cadastrar(ADMIN_A)
+    const t = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, localKey: `pagar:manual:${LOJA_A}:qa-decl`, descricao: "2 conectores", valor: 60, status: "pago" } })
+    expect(await lancar(GERENTE_A, id, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 2 } }))
+      .toMatchObject({ ok: false, code: "DECLARACAO_ESTOQUE_OBRIGATORIA" })
+  })
+
+  it("compra que originou estoque (mesmo documento) é recusada no vínculo e precisa ser consumida pelo estoque", async () => {
+    const id = await cadastrar(ADMIN_A)
+    const doc = `NF-9911-${sufixo}`
+    const t = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, localKey: `pagar:manual:${LOJA_A}:qa-nf`, descricao: "NF baterias", valor: 200, status: "pago", numeroDocumento: doc } })
+    const bat = await db.produto.create({ data: { storeId: LOJA_A, name: `Bateria ${sufixo}`, sku: `SKU-bat-${sufixo}`, stock: 0, price: 150 } })
+    await entrada(bat.id, 2, 100, doc, `qa-nf:${bat.id}`)
+    expect(await lancar(GERENTE_A, id, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 2, semEntradaEstoque: true } }))
+      .toMatchObject({ ok: false, code: "ORIGEM_COM_ENTRADA_ESTOQUE" })
+    // O caminho correto continua aberto: consumo pelo estoque, ao custo histórico da entrada.
+    expect(ok(await lancar(GERENTE_A, id, { operationId: op(), origem: "estoque", categoria: "peca", produtoId: bat.id })).lancamento.valorCentavos).toBe(10000)
+  })
+
+  it("simétrico: material cuja entrada veio de um título já apropriado direto não pode ser consumido do estoque", async () => {
+    const [u1, u2] = await Promise.all([cadastrar(ADMIN_A), cadastrar(ADMIN_A)])
+    const doc = `NF-7070-${sufixo}`
+    const t = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, localKey: `pagar:manual:${LOJA_A}:qa-sim`, descricao: "2 telas", valor: 300, status: "pago", numeroDocumento: doc } })
+    ok(await lancar(GERENTE_A, u1, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 2, semEntradaEstoque: true } }))
+    const tela = await db.produto.create({ data: { storeId: LOJA_A, name: `Tela sim ${sufixo}`, sku: `SKU-sim-${sufixo}`, stock: 0, price: 300 } })
+    await entrada(tela.id, 2, 150, doc, `qa-sim:${tela.id}`)
+    expect(await lancar(GERENTE_A, u2, { operationId: op(), origem: "estoque", categoria: "peca", produtoId: tela.id }))
+      .toMatchObject({ ok: false, code: "CONSUMO_ORIGEM_JA_APROPRIADA" })
+    // E o título, agora com entrada de estoque compatível, também deixa de aceitar novos rateios.
+    expect(await lancar(GERENTE_A, u2, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 2, semEntradaEstoque: true } }))
+      .toMatchObject({ ok: false, code: "ORIGEM_COM_ENTRADA_ESTOQUE" })
+  })
+
+  it("saldo de implantação com custo desconhecido: consumo não confirma o custo médio diluído", async () => {
+    const id = await cadastrar(ADMIN_A)
+    const cabo = await db.produto.create({ data: { storeId: LOJA_A, name: `Cabo flat ${sufixo}`, sku: `SKU-flat-${sufixo}`, stock: 0, price: 40 } })
+    ok(await registrarSaldoInicial({ storeId: LOJA_A, actorLabel: "QA" }, { produtoId: cabo.id, quantidade: 5, custoStatus: "desconhecido", justificativa: "Encontrados no depósito, sem nota" }, db))
+    await entrada(cabo.id, 5, 20, null, `qa-flat:${cabo.id}`)
+    const l = ok(await lancar(GERENTE_A, id, { operationId: op(), origem: "estoque", categoria: "peca", produtoId: cabo.id }))
+    expect(l.lancamento).toMatchObject({ valorCentavos: null, custoStatus: "desconhecido" })
+    expect(ok(await custos.obterProntuario(GERENTE_A, id, {}, D)).composicao?.completo).toBe(false)
+  })
+})
+
+describe("P2-4 — ajuste retroativo auditado de caixa (cenários B e C)", () => {
+  it("cenário B grava evento por forma de pagamento na sessão original; fechamento original intacto; replay sem duplicar", async () => {
+    const abertaEm = new Date(Date.now() - 3 * 86_400_000)
+    const fechadaEm = new Date(abertaEm.getTime() + 9 * 3_600_000)
+    const fechamento = { totalContado: 123.45, operador: "Caixa QA original" }
+    const sessao = await db.sessaoCaixa.create({ data: { storeId: LOJA_A, operador: "Caixa QA original", status: "FECHADA", abertaEm, fechadaEm, saldoFinal: 123.45, payload: fechamento } })
+    const at = new Date(abertaEm.getTime() + 2 * 3_600_000)
+    const capa = await produtoComSaldo(LOJA_A, "CapaB", 2, 10)
+    const { diaNaLojaV3 } = await import("@/lib/operacoes-v3/datas-operacionais-model")
+    const raw = {
+      id: `VDA-COM-${sufixo}-b1`, at: at.toISOString(), total: 60, sessaoId: sessao.id, paymentBreakdown: { dinheiro: 20, pix: 40 },
+      lines: [{ inventoryId: capa, produtoId: capa, name: "Capa", quantity: 1, unitPrice: 60, lineTotal: 60 }],
+      comercial: { retroativa: { modo: "regularizacao", dataEfetivaVenda: diaNaLojaV3(at.toISOString(), "America/Sao_Paulo"), justificativa: "Venda e pagamento anotados no caderno" } },
+    }
+    const v = validarComercialVenda(raw, { agora: new Date(), operador: "Gerente QA", recursos: { retroativa: true, brindes: true }, limiteDias: 30, podeRetroativa: true, sessao: { id: sessao.id, status: "FECHADA", abertaEm, fechadaEm } })
+    if (!v.ok) throw new Error(v.code)
+    const vender = () => db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, raw as unknown as SalePayload, "QA", { enforceStock: true, requireCaixaSession: true, allowClosedOriginalSession: true, comercial: v.comercial }), { timeout: 30_000 })
+    const r = await vender()
+    const regs = await db.caixaRegularizacao.findMany({ where: { storeId: LOJA_A, vendaId: r.venda.id }, orderBy: { formaPagamento: "asc" } })
+    expect(regs.map((x) => [x.formaPagamento, x.valorCentavos, x.sessaoId, x.tipo])).toEqual([
+      ["dinheiro", 2000, sessao.id, "venda_retroativa_sessao_fechada"], ["pix", 4000, sessao.id, "venda_retroativa_sessao_fechada"],
+    ])
+    expect(regs[0]).toMatchObject({ operador: "Gerente QA", justificativa: "Venda e pagamento anotados no caderno" })
+    const s2 = await db.sessaoCaixa.findUniqueOrThrow({ where: { id: sessao.id } })
+    expect(s2).toMatchObject({ status: "FECHADA", saldoFinal: 123.45, operador: "Caixa QA original", payload: fechamento })
+    expect(s2.fechadaEm?.getTime()).toBe(fechadaEm.getTime())
+    await vender()
+    expect(await db.caixaRegularizacao.count({ where: { storeId: LOJA_A, vendaId: r.venda.id } })).toBe(2)
+    expect(await db.movimentacaoFinanceira.count({ where: { storeId: LOJA_A, referenciaId: r.venda.pedidoId } })).toBe(1)
+    expect(await sqlErro(db.$executeRaw`UPDATE "caixa_regularizacoes" SET "valorCentavos" = 1 WHERE "vendaId" = ${r.venda.id}`)).toMatch(/COMERCIAL_APPEND_ONLY/)
+  })
+
+  it("cenário C liga o pagamento já registrado sem criar outra entrada nem exigir caixa; não reaproveita o mesmo pagamento", async () => {
+    const pagamento = await db.movimentacaoFinanceira.create({ data: { storeId: LOJA_A, tipo: "entrada", origem: "manual", valor: 80, descricao: "Pix recebido sem venda", createdAt: new Date(Date.now() - 2 * 86_400_000) } })
+    const capa = await produtoComSaldo(LOJA_A, "CapaC", 3, 10)
+    const { hojeNaLojaV3, somarDiasCivisV3 } = await import("@/lib/operacoes-v3/datas-operacionais-model")
+    const efetiva = somarDiasCivisV3(hojeNaLojaV3(new Date(), "America/Sao_Paulo"), -2)
+    const mk = (n: number) => ({
+      id: `VDA-COM-${sufixo}-c${n}`, at: new Date().toISOString(), total: 80, paymentBreakdown: { pix: 80 },
+      lines: [{ inventoryId: capa, produtoId: capa, name: "Capa", quantity: 1, unitPrice: 80, lineTotal: 80 }],
+      comercial: { retroativa: { modo: "pagamento_existente", dataEfetivaVenda: efetiva, justificativa: "Pix recebido antes, venda registrada agora", pagamentoExistente: { tipo: "movimentacao_financeira", id: pagamento.id } } },
+    })
+    const ctxC = { agora: new Date(), operador: "Gerente QA", recursos: { retroativa: true, brindes: true }, limiteDias: 30, podeRetroativa: true, sessao: null }
+    const vender = (raw: ReturnType<typeof mk>) => {
+      const v = validarComercialVenda(raw, ctxC)
+      if (!v.ok) throw new Error(v.code)
+      return db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, raw as unknown as SalePayload, "QA", { enforceStock: true, requireCaixaSession: true, comercial: v.comercial }), { timeout: 30_000 })
+    }
+    const abertas = await db.sessaoCaixa.findMany({ where: { storeId: LOJA_A, status: "ABERTA" }, select: { id: true } })
+    await db.sessaoCaixa.updateMany({ where: { id: { in: abertas.map((x) => x.id) } }, data: { status: "FECHADA", fechadaEm: new Date() } })
+    try {
+      const r = await vender(mk(1))
+      expect(await db.movimentacaoFinanceira.count({ where: { storeId: LOJA_A, referenciaId: r.venda.pedidoId } })).toBe(0)
+      expect(await db.caixaRegularizacao.findFirstOrThrow({ where: { vendaId: r.venda.id } })).toMatchObject({ tipo: "pagamento_existente_vinculado", origemPagamentoId: pagamento.id, valorCentavos: 8000 })
+      await expect(vender(mk(2))).rejects.toThrow(/já foi vinculado/)
+      // Valor divergente também é recusado.
+      const outro = await db.movimentacaoFinanceira.create({ data: { storeId: LOJA_A, tipo: "entrada", origem: "manual", valor: 79, descricao: "Pix parcial" } })
+      const m3 = mk(3)
+      m3.comercial.retroativa.pagamentoExistente.id = outro.id
+      await expect(vender(m3)).rejects.toThrow(/difere/)
+    } finally {
+      await db.sessaoCaixa.updateMany({ where: { id: { in: abertas.map((x) => x.id) } }, data: { status: "ABERTA", fechadaEm: null } })
+    }
+  })
+})
+
+describe("Venda retroativa — cenário D (aparelho vendido antes da implantação)", () => {
+  it("vincula unidade a venda já registrada, sem estoque nem caixa, com garantia pela entrega efetiva; cancelamento/troca genéricos ficam bloqueados", async () => {
+    const cel = await produtoComSaldo(LOJA_A, "CelularGenerico", 1, 900)
+    const sale = {
+      id: `VDA-COM-${sufixo}-d1`, at: new Date(Date.now() - 20 * 86_400_000).toISOString(), total: 1500, clienteId: clienteA, customerName: "Cliente QA",
+      paymentBreakdown: { dinheiro: 1500 },
+      lines: [{ inventoryId: cel, produtoId: cel, name: "Celular (anterior ao sistema)", quantity: 1, unitPrice: 1500, lineTotal: 1500 }],
+    } as unknown as SalePayload
+    const abertas = await db.sessaoCaixa.findMany({ where: { storeId: LOJA_A, status: "ABERTA" }, select: { id: true } })
+    const v = await db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, sale, "QA", { enforceStock: true }), { timeout: 30_000 })
+    const movAntes = await db.movimentacaoEstoque.count({ where: { storeId: LOJA_A } })
+    const finAntes = await db.movimentacaoFinanceira.count({ where: { storeId: LOJA_A } })
+    const { hojeNaLojaV3, somarDiasCivisV3 } = await import("@/lib/operacoes-v3/datas-operacionais-model")
+    const hoje = hojeNaLojaV3(new Date(), "America/Sao_Paulo")
+    const imeiD = imei()
+    const body = {
+      operationId: op(), pedidoId: v.venda.pedidoId, dataVenda: somarDiasCivisV3(hoje, -20), dataEntrega: somarDiasCivisV3(hoje, -19),
+      precoVenda: 1500, contratualDias: 90, justificativa: "Aparelho vendido antes de usarmos o sistema",
+      aparelho: { marca: "Samsung", modelo: "Galaxy A54", condicao: "seminovo", imei1: imeiD },
+    }
+    const r = ok(await regularizarAparelhoVendidoAntes(GERENTE_A, body, D))
+    const unit = await db.aparelhoFisico.findUniqueOrThrow({ where: { id: r.aparelhoId } })
+    expect(unit).toMatchObject({ status: "vendido", propriedade: "loja" })
+    expect((await db.produto.findUniqueOrThrow({ where: { id: unit.produtoId } })).stock).toBe(0)
+    expect(await db.movimentacaoEstoque.count({ where: { storeId: LOJA_A } })).toBe(movAntes)
+    expect(await db.movimentacaoFinanceira.count({ where: { storeId: LOJA_A } })).toBe(finAntes)
+    const av = await db.aparelhoVenda.findFirstOrThrow({ where: { aparelhoId: unit.id } })
+    expect(av).toMatchObject({ vendaId: v.venda.id, status: "ativa", legalDias: 90, contratualDias: 90 })
+    // Cobertura = entrega efetiva + contratual + legal (somadas).
+    expect(av.coberturaFim.toISOString().slice(0, 10)).toBe(somarDiasCivisV3(somarDiasCivisV3(hoje, -19), 180))
+    expect((await db.comercialPerfilUnidade.findFirstOrThrow({ where: { aparelhoId: unit.id } })).preexistente).toBe(true)
+    // Replay e duplicidade.
+    expect(ok(await regularizarAparelhoVendidoAntes(GERENTE_A, body, D)).replay).toBe(true)
+    expect(await regularizarAparelhoVendidoAntes(GERENTE_A, { ...body, operationId: op() }, D)).toMatchObject({ ok: false, code: "IMEI_DUPLICADO" })
+    // Vendedor não regulariza; preço acima do total é recusado.
+    expect(await regularizarAparelhoVendidoAntes(VENDEDOR_A, { ...body, operationId: op() }, D)).toMatchObject({ ok: false, status: 403 })
+    expect(await regularizarAparelhoVendidoAntes(GERENTE_A, { ...body, operationId: op(), precoVenda: 9999, aparelho: { ...body.aparelho, imei1: imei() } }, D)).toMatchObject({ ok: false, code: "PRECO_ACIMA_DA_VENDA" })
+    // Cancelamento/troca genéricos dessa venda deixariam a garantia ativa: guarda fail-closed.
+    expect(await db.$transaction((tx) => vendaTemAparelhoForaDoPayloadTx(tx, { storeId: LOJA_A, vendaId: v.venda.id, aparelhoIdsNoPayload: [] }))).toBe(true)
+    expect(abertas.length).toBeGreaterThan(0)
+  })
+})
+
+
 describe("Isolamento entre lojas e permissões (cenários 37, 38)", () => {
   it("loja B não lê, não lança e não rateia custo da loja A", async () => {
     const id = await cadastrar(ADMIN_A)
@@ -428,7 +591,7 @@ describe("Isolamento entre lojas e permissões (cenários 37, 38)", () => {
     const tituloA = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, localKey: `pagar:manual:${LOJA_A}:qa-iso`, descricao: "Compra A", valor: 100, status: "pendente" } })
     const idB = await cadastrar(ADMIN_B)
     expect(await lancar(ADMIN_B, idB, {
-      operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: tituloA.id, quantidadeTotal: 1 },
+      operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: tituloA.id, quantidadeTotal: 1, semEntradaEstoque: true },
     }, D)).toMatchObject({ ok: false, code: "TITULO_NAO_ENCONTRADO" })
     expect(await registrarSaldoInicial({ storeId: LOJA_B, actorLabel: "QA" }, { produtoId: await produtoComSaldo(LOJA_A, "Iso", 0, 0), quantidade: 1, custoStatus: "desconhecido", justificativa: "teste de isolamento" }, db))
       .toMatchObject({ ok: false, code: "PRODUTO_NAO_ENCONTRADO" })

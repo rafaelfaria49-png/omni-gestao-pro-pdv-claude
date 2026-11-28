@@ -38,6 +38,8 @@ CREATE TABLE "comercial_custos_origens" (
     "descricao" TEXT NOT NULL DEFAULT '',
     "valorTotalCentavos" INTEGER NOT NULL,
     "quantidadeTotal" INTEGER NOT NULL,
+    "semEntradaEstoque" BOOLEAN NOT NULL DEFAULT false,
+    "verificacaoEstoque" JSONB NOT NULL DEFAULT '{}',
     "createdBy" TEXT NOT NULL DEFAULT '',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -91,6 +93,27 @@ CREATE TABLE "comercial_vendas_custos" (
     CONSTRAINT "comercial_vendas_custos_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "caixa_regularizacoes" (
+    "id" TEXT NOT NULL,
+    "storeId" TEXT NOT NULL,
+    "tipo" TEXT NOT NULL,
+    "sessaoId" TEXT,
+    "vendaId" TEXT NOT NULL,
+    "pedidoId" TEXT NOT NULL,
+    "formaPagamento" TEXT NOT NULL,
+    "valorCentavos" INTEGER NOT NULL,
+    "dataEfetiva" TEXT NOT NULL,
+    "registradoEm" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "operador" TEXT NOT NULL,
+    "justificativa" TEXT NOT NULL,
+    "idempotencyKey" TEXT NOT NULL,
+    "origemPagamentoTipo" TEXT,
+    "origemPagamentoId" TEXT,
+
+    CONSTRAINT "caixa_regularizacoes_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE INDEX "comercial_perfis_unidade_storeId_etapaPreparacao_idx" ON "comercial_perfis_unidade"("storeId", "etapaPreparacao");
 
@@ -121,6 +144,18 @@ CREATE INDEX "comercial_vendas_custos_storeId_createdAt_idx" ON "comercial_venda
 -- CreateIndex
 CREATE INDEX "comercial_vendas_custos_storeId_vendaId_idx" ON "comercial_vendas_custos"("storeId", "vendaId");
 
+-- CreateIndex
+CREATE INDEX "caixa_regularizacoes_storeId_sessaoId_idx" ON "caixa_regularizacoes"("storeId", "sessaoId");
+
+-- CreateIndex
+CREATE INDEX "caixa_regularizacoes_storeId_vendaId_idx" ON "caixa_regularizacoes"("storeId", "vendaId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "caixa_regularizacoes_storeId_idempotencyKey_key" ON "caixa_regularizacoes"("storeId", "idempotencyKey");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "caixa_regularizacoes_storeId_origemPagamentoTipo_origemPaga_key" ON "caixa_regularizacoes"("storeId", "origemPagamentoTipo", "origemPagamentoId");
+
 -- AddForeignKey
 ALTER TABLE "comercial_perfis_unidade" ADD CONSTRAINT "comercial_perfis_unidade_aparelhoId_storeId_fkey" FOREIGN KEY ("aparelhoId", "storeId") REFERENCES "aparelhos_fisicos"("id", "storeId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
@@ -132,6 +167,12 @@ ALTER TABLE "comercial_custos_lancamentos" ADD CONSTRAINT "comercial_custos_lanc
 
 -- AddForeignKey
 ALTER TABLE "comercial_vendas_custos" ADD CONSTRAINT "comercial_vendas_custos_aparelhoVendaId_fkey" FOREIGN KEY ("aparelhoVendaId") REFERENCES "aparelhos_vendas"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "caixa_regularizacoes" ADD CONSTRAINT "caixa_regularizacoes_sessaoId_fkey" FOREIGN KEY ("sessaoId") REFERENCES "sessoes_caixa"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "caixa_regularizacoes" ADD CONSTRAINT "caixa_regularizacoes_vendaId_fkey" FOREIGN KEY ("vendaId") REFERENCES "vendas"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 
 
@@ -213,4 +254,17 @@ $fn$;
 CREATE OR REPLACE TRIGGER "comercial_custos_origens_append_only_trg" BEFORE UPDATE OR DELETE ON "comercial_custos_origens"
   FOR EACH ROW EXECUTE FUNCTION "comercial_append_only"();
 CREATE OR REPLACE TRIGGER "comercial_vendas_custos_append_only_trg" BEFORE UPDATE OR DELETE ON "comercial_vendas_custos"
+  FOR EACH ROW EXECUTE FUNCTION "comercial_append_only"();
+
+-- ─── Ajuste retroativo auditado de caixa (revisão P2-4) ────────────────────
+ALTER TABLE "caixa_regularizacoes" ADD CONSTRAINT "caixa_regularizacoes_tipo_ck" CHECK ("tipo" IN (
+  'venda_retroativa_sessao_fechada','pagamento_existente_vinculado'));
+ALTER TABLE "caixa_regularizacoes" ADD CONSTRAINT "caixa_regularizacoes_valor_ck" CHECK ("valorCentavos" > 0);
+ALTER TABLE "caixa_regularizacoes" ADD CONSTRAINT "caixa_regularizacoes_data_ck" CHECK ("dataEfetiva" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+-- Cenário B exige a sessão original; cenário C exige a origem do pagamento existente (sem recriar).
+ALTER TABLE "caixa_regularizacoes" ADD CONSTRAINT "caixa_regularizacoes_ref_ck" CHECK (
+  ("tipo" = 'venda_retroativa_sessao_fechada' AND "sessaoId" IS NOT NULL AND "origemPagamentoId" IS NULL) OR
+  ("tipo" = 'pagamento_existente_vinculado' AND "origemPagamentoTipo" = 'movimentacao_financeira' AND "origemPagamentoId" IS NOT NULL));
+ALTER TABLE "caixa_regularizacoes" ADD CONSTRAINT "caixa_regularizacoes_justificativa_ck" CHECK (length(btrim("justificativa")) >= 10);
+CREATE OR REPLACE TRIGGER "caixa_regularizacoes_append_only_trg" BEFORE UPDATE OR DELETE ON "caixa_regularizacoes"
   FOR EACH ROW EXECUTE FUNCTION "comercial_append_only"();

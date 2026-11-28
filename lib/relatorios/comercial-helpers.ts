@@ -28,3 +28,32 @@ export function custoTotalUnidadeCentavos(a: { aquisicaoCentavos: number | null;
 }
 
 export const ESTOQUE_PARADO_DIAS = 60
+
+export const ROTULO_MODO_RETROATIVA: Record<string, string> = {
+  pagamento_hoje: "A — Pagamento recebido hoje",
+  regularizacao: "B — Regularização em sessão de caixa fechada",
+  pagamento_existente: "C — Pagamento já registrado vinculado",
+}
+export const ROTULO_TIPO_REGULARIZACAO: Record<string, string> = {
+  venda_retroativa_sessao_fechada: "B — Venda retroativa em sessão fechada",
+  pagamento_existente_vinculado: "C — Pagamento existente vinculado",
+}
+export const ROTULO_ORIGEM_CUSTO: Record<string, string> = {
+  estoque: "Material do estoque",
+  preexistente: "Custo preexistente",
+  vinculo_financeiro: "Vínculo com compra já lançada",
+  nova_compra: "Nova compra/serviço",
+  gerencial: "Lançamento gerencial",
+}
+/** Só "nova compra/serviço" gera NOVA saída de caixa; as demais origens apropriam custo sem novo desembolso. */
+export function geraNovaSaidaDeCaixa(origem: string): boolean {
+  return origem === "nova_compra"
+}
+/** Rótulo seguro: valor desconhecido nunca quebra a tela, apenas aparece como veio. */
+export function rotulo(tabela: Record<string, string>, chave: string): string {
+  return tabela[chave] ?? (chave || "Não informado")
+}
+/** Participação percentual (1 casa); NULL quando não há base. */
+export function participacaoPct(parte: number, total: number): number | null {
+  return total > 0 ? Math.round((parte / total) * 1000) / 10 : null
+}

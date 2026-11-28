@@ -45,6 +45,7 @@ import {
 } from "@/lib/caixa/fechamento-blocos"
 import { aggregateRecebimentosSessao, classificarRecebimentoCaixa } from "@/lib/caixa/recebimentos-sessao"
 import type { RegularizacaoSessaoItem } from "@/lib/pdv/trocas/troca-caixa"
+import { AjustesRetroativosSessaoView, type AjustesRetroativosSessao } from "@/components/dashboard/vendas/comercial/ajustes-retroativos-sessao"
 import { periodoCaixaParaConsulta } from "@/lib/caixa/historico-periodo"
 
 const CAIXA_HISTORICO_PAGE_SIZE = 50
@@ -146,6 +147,7 @@ export function CaixaHistoricoClient() {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [detalhe, setDetalhe] = useState<SessaoDetalhe | null>(null)
   const [detalheRegularizacoes, setDetalheRegularizacoes] = useState<{ itens: RegularizacaoSessaoItem[]; dinheiroLiquido: number } | null>(null)
+  const [detalheAjustesRetroativos, setDetalheAjustesRetroativos] = useState<AjustesRetroativosSessao | null>(null)
   const [detalheTerminal, setDetalheTerminal] = useState<TerminalInfo | null>(null)
   const [detalheTotaisTerminal, setDetalheTotaisTerminal] = useState<{
     total: number | null
@@ -283,9 +285,11 @@ export function CaixaHistoricoClient() {
             terminal?: TerminalInfo | null
             totais?: { totalVendasTerminal?: number | null; totalVendasCountTerminal?: number | null }
             regularizacoes?: { itens: RegularizacaoSessaoItem[]; dinheiroLiquido: number }
+            ajustesRetroativos?: AjustesRetroativosSessao
           }
           setDetalhe(data.sessao ?? null)
           setDetalheRegularizacoes(data.regularizacoes ?? null)
+          setDetalheAjustesRetroativos(data.ajustesRetroativos ?? null)
           setDetalheTerminal(data.terminal ?? null)
           setDetalheTotaisTerminal(
             data.totais
@@ -556,6 +560,7 @@ export function CaixaHistoricoClient() {
                       terminal={detalheTerminal}
                       totaisTerminal={detalheTotaisTerminal}
                       regularizacoes={detalheRegularizacoes}
+                      ajustesRetroativos={detalheAjustesRetroativos}
                       onImprimir={handleImprimir}
                     />
                   ) : null}
@@ -651,12 +656,15 @@ function SessaoDetalheView({
   terminal,
   totaisTerminal,
   regularizacoes,
+  ajustesRetroativos,
   onImprimir,
 }: {
   sessao: SessaoDetalhe
   terminal: TerminalInfo | null
   totaisTerminal: { total: number | null; count: number | null } | null
   regularizacoes?: { itens: RegularizacaoSessaoItem[]; dinheiroLiquido: number } | null
+  /** ADR-0026: vendas retroativas regularizadas nesta sessão fechada (fechamento original preservado). */
+  ajustesRetroativos?: AjustesRetroativosSessao | null
   onImprimir: (s: SessaoDetalhe) => void
 }) {
   const sangrias = sessao.operacoes.filter((o) => o.tipo === "sangria")
@@ -700,6 +708,7 @@ function SessaoDetalheView({
           fechadaEm={sessao.fechadaEm ?? null}
         />
       )}
+      <AjustesRetroativosSessaoView ajustes={ajustesRetroativos} />
       {/* Terminal vinculado (ou aviso de sessão legada sem terminal) */}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Monitor className="h-3.5 w-3.5 text-muted-foreground" />

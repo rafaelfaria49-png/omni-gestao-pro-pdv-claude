@@ -191,3 +191,76 @@ describe("comercial na finalização", () => {
     expect(finalizeFailureDisposition({ code: "RETROATIVA_FORA_DO_LIMITE", httpStatus: 503, reusedIdentity: false })).toBe("PENDING")
   })
 })
+
+// ── Cenário B (regularização): `at`/`sessaoId` ORIGINAIS atravessam o store real ──
+const COMERCIAL_B: SaleComercialRequest = {
+  retroativa: { modo: "regularizacao", dataEfetivaVenda: "2026-11-20", justificativa: "Venda anotada no papel" },
+}
+const REG = { at: "2026-11-20T14:30:00.000Z", sessaoId: "sess-antiga-fechada" }
+
+async function sellWith(extra: Partial<Parameters<ReturnType<typeof useOperationsStore>["finalizeSaleTransaction"]>[0]>) {
+  let result!: Awaited<ReturnType<ReturnType<typeof useOperationsStore>["finalizeSaleTransaction"]>>
+  await act(async () => {
+    result = await ops().finalizeSaleTransaction({
+      lines: [{ inventoryId: "p-1", produtoId: "prod-1", name: "Capinha", quantity: 1, unitPrice: 10 }],
+      total: 10,
+      paymentBreakdown: { dinheiro: 0, pix: 10, cartaoDebito: 0, cartaoCredito: 0, carne: 0, aPrazo: 0, creditoVale: 0 },
+      ...extra,
+    })
+  })
+  return result
+}
+
+describe("regularização (cenário B) — overrides de registro", () => {
+  it("B envia o instante e a sessão ORIGINAIS e não soma no caixa aberto de hoje", async () => {
+    await mount()
+    expect(await sellWith({ comercial: COMERCIAL_B, regularizacao: REG })).toMatchObject({ ok: true, pending: false })
+    const enviado = server.posts[0].sale
+    expect(enviado.at).toBe(REG.at)
+    expect(enviado.sessaoId).toBe(REG.sessaoId)
+    expect(enviado.comercial).toEqual(COMERCIAL_B)
+    await waitFor(() => expect(ops().sales.find((s) => s.syncPending === false)).toBeTruthy())
+    expect(ops().caixa.totalEntradas).toBe(0)
+  })
+
+  it("venda comum segue no caixa de hoje (controle) e overrides sem modo B são ignorados", async () => {
+    await mount()
+    expect(await sellWith({ regularizacao: REG })).toMatchObject({ ok: true, pending: false })
+    const enviado = server.posts[0].sale
+    expect(enviado.sessaoId).toBe(`sess-${STORE}`)
+    expect(enviado.at).not.toBe(REG.at)
+    await waitFor(() => expect(ops().caixa.totalEntradas).toBe(10))
+  })
+
+  it("C (pagamento já registrado) também não soma no caixa de hoje e não usa overrides", async () => {
+    await mount()
+    const c: SaleComercialRequest = {
+      retroativa: {
+        modo: "pagamento_existente", dataEfetivaVenda: "2026-11-20", justificativa: "Pix recebido antes",
+        pagamentoExistente: { tipo: "movimentacao_financeira", id: "mov-1" },
+      },
+    }
+    expect(await sellWith({ comercial: c, regularizacao: REG })).toMatchObject({ ok: true, pending: false })
+    expect(server.posts[0].sale.sessaoId).toBe(`sess-${STORE}`)
+    expect(server.posts[0].sale.comercial).toEqual(c)
+    await waitFor(() => expect(ops().sales.find((s) => s.syncPending === false)).toBeTruthy())
+    expect(ops().caixa.totalEntradas).toBe(0)
+  })
+
+  it("fila offline: a pendência B guarda at/sessaoId originais e o reenvio manda os mesmos", async () => {
+    await mount()
+    setOnline(false)
+    server.down = true
+    expect(await sellWith({ comercial: COMERCIAL_B, regularizacao: REG })).toMatchObject({ ok: true, pending: true })
+    const pend = stored().find((s) => s.syncPending === true)!
+    expect(pend.at).toBe(REG.at)
+    expect(pend.sessaoId).toBe(REG.sessaoId)
+    server.down = false
+    await act(async () => { setOnline(true) })
+    await waitFor(() => expect(ops().sales.filter((s) => s.syncPending === true)).toHaveLength(0))
+    const enviado = server.posts.at(-1)!.sale
+    expect(enviado.at).toBe(REG.at)
+    expect(enviado.sessaoId).toBe(REG.sessaoId)
+    expect(ops().caixa.totalEntradas).toBe(0)
+  })
+})

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest"
 import {
+  MODOS_RETROATIVA,
   RETROATIVA_FORM_VAZIA,
+  USADO_FORM_VAZIO,
+  centavosDoTexto,
+  modoRetroativa,
+  pagamentoDoVinculo,
+  pagamentosRestantesUsado,
+  planoUsadoNaVenda,
+  validarUsadoForm,
   aplicarBrinde,
   buildComercialPayload,
   derivarCaracteristicas,
@@ -16,6 +24,7 @@ import {
   type BrindeLinha,
   type BuildComercialInput,
   type ComercialCartLine,
+  type RetroativaForm,
 } from "./venda-completa-comercial"
 
 // 2026-11-27 15:00 em São Paulo (UTC-3) — "hoje" da loja = 2026-11-27.
@@ -199,5 +208,100 @@ describe("derivarCaracteristicas — não excludentes", () => {
     const retro = derivarCaracteristicas({ cart: [{ lineId: "a", garantiaDias: 30 }], payments: [], retroativa: true, origemOrcamento: false })
     expect(rotuloTipoCupom(retro, "2026-11-20")).toBe("Com garantia · Retroativa (data efetiva 20/11/2026)")
     expect(tipoVendaLegado(retro)).toBe("garantia")
+  })
+})
+
+// ── Modos B/C e usado como parte do pagamento ───────────────────────────────
+
+describe("retroativa — modos A/B/C", () => {
+  const baseForm: RetroativaForm = { ativa: true, dataEfetivaVenda: "2026-11-20", dataEfetivaEntrega: "", justificativa: "Venda feita no papel" }
+  // Sessão de 20/11 das 09:00 às 18:00 em São Paulo (UTC-3).
+  const sessao = { id: "sess-20", abertaEm: "2026-11-20T12:00:00.000Z", fechadaEm: "2026-11-20T21:00:00.000Z" }
+
+  it("três modos; ausente = pagamento hoje", () => {
+    expect(MODOS_RETROATIVA.map((m) => m.modo)).toEqual(["pagamento_hoje", "regularizacao", "pagamento_existente"])
+    expect(modoRetroativa({})).toBe("pagamento_hoje")
+    expect(modoRetroativa({ modo: "regularizacao" })).toBe("regularizacao")
+  })
+
+  it("B: horário no fuso da loja vira o instante ISO e a sessão escolhida", () => {
+    const r = validarRetroativa({ ...baseForm, modo: "regularizacao", horaOriginal: "11:30", sessao }, AGORA, null)
+    expect(r).toEqual({
+      ok: true,
+      retroativa: { modo: "regularizacao", dataEfetivaVenda: "2026-11-20", justificativa: "Venda feita no papel" },
+      regularizacao: { at: "2026-11-20T14:30:00.000Z", sessaoId: "sess-20" },
+    })
+  })
+
+  it("B: exige horário, sessão e horário dentro da sessão; bloqueia aparelho", () => {
+    expect(validarRetroativa({ ...baseForm, modo: "regularizacao", sessao }, AGORA, null)).toMatchObject({ ok: false, field: "horaOriginal" })
+    expect(validarRetroativa({ ...baseForm, modo: "regularizacao", horaOriginal: "11:30" }, AGORA, null)).toMatchObject({ ok: false, field: "sessao" })
+    expect(validarRetroativa({ ...baseForm, modo: "regularizacao", horaOriginal: "19:00", sessao }, AGORA, null)).toMatchObject({ ok: false, field: "horaOriginal" })
+    expect(validarRetroativa({ ...baseForm, modo: "regularizacao", horaOriginal: "11:30", sessao }, AGORA, null, { temAparelho: true }))
+      .toMatchObject({ ok: false, field: "modo" })
+  })
+
+  it("B pelo payload: devolve `regularizacao` junto do `comercial`; aparelho no carrinho recusa", () => {
+    const form = { ...baseForm, modo: "regularizacao" as const, horaOriginal: "11:30", sessao }
+    expect(buildComercialPayload(base({ retroativa: form }))).toMatchObject({ ok: true, regularizacao: { sessaoId: "sess-20" } })
+    expect(buildComercialPayload(base({ retroativa: form, cart: [{ lineId: "a", isAparelho: true }], sentLineIds: ["a"], sentUnitPrices: [10] })).ok).toBe(false)
+  })
+
+  it("C: exige o pagamento escolhido e total igual ao valor (centavos exatos)", () => {
+    const pe = { id: "mov-1", descricao: "Pix", valor: 150.1, createdAt: "2026-11-20T15:00:00.000Z" }
+    expect(validarRetroativa({ ...baseForm, modo: "pagamento_existente" }, AGORA, null)).toMatchObject({ ok: false, field: "pagamentoExistente" })
+    expect(validarRetroativa({ ...baseForm, modo: "pagamento_existente", pagamentoExistente: pe }, AGORA, null, { totalVenda: 150 }))
+      .toMatchObject({ ok: false, field: "pagamentoExistente" })
+    const r = buildComercialPayload(base({ retroativa: { ...baseForm, modo: "pagamento_existente", pagamentoExistente: pe }, totalVenda: 150.1 }))
+    expect(r).toEqual({
+      ok: true,
+      comercial: {
+        retroativa: {
+          modo: "pagamento_existente", dataEfetivaVenda: "2026-11-20", justificativa: "Venda feita no papel",
+          pagamentoExistente: { tipo: "movimentacao_financeira", id: "mov-1" },
+        },
+      },
+    })
+    expect(pagamentoDoVinculo(undefined, 150.1)).toEqual({ type: "pix", value: 150.1 })
+    expect(pagamentoDoVinculo("dinheiro", 10)).toEqual({ type: "dinheiro", value: 10 })
+  })
+
+  it("rascunho: modo/horário voltam; sessão e pagamento escolhidos NÃO (reconsulta no servidor)", () => {
+    const r = retroativaFormDoRascunho({ ...baseForm, modo: "regularizacao", horaOriginal: "11:30", sessao })
+    expect(r).toMatchObject({ modo: "regularizacao", horaOriginal: "11:30" })
+    expect(r && "sessao" in r).toBe(false)
+    const c = retroativaFormDoRascunho({ ...baseForm, modo: "pagamento_existente", pagamentoExistente: { id: "x" }, formaPagamentoExistente: "dinheiro" })
+    expect(c).toMatchObject({ modo: "pagamento_existente", formaPagamentoExistente: "dinheiro" })
+    expect(c && "pagamentoExistente" in c).toBe(false)
+  })
+})
+
+describe("usado como parte do pagamento — plano e pagamentos", () => {
+  it("iPhone 13 por 2.500 com usado de 1.000: só 1.500 a receber", () => {
+    expect(planoUsadoNaVenda(2500, 100_000)).toEqual({
+      totalCentavos: 250_000, valorUsadoCentavos: 100_000, creditoAplicadoCentavos: 100_000, diferencaClienteCentavos: 0, aReceberCentavos: 150_000,
+    })
+  })
+
+  it("usado vale mais que a compra: abate tudo e sobra a favor do cliente", () => {
+    expect(planoUsadoNaVenda(800, 100_000)).toMatchObject({ creditoAplicadoCentavos: 80_000, diferencaClienteCentavos: 20_000, aReceberCentavos: 0 })
+  })
+
+  it("formas do restante somam exatamente o a receber (sem creditoVale)", () => {
+    expect(pagamentosRestantesUsado(150_000, { pix: 1000, dinheiro: 500 })).toEqual({ ok: true, paymentBreakdown: { pix: 1000, dinheiro: 500 } })
+    expect(pagamentosRestantesUsado(150_000, { pix: 1000 })).toMatchObject({ ok: false, field: "pagamentos" })
+    expect(pagamentosRestantesUsado(0, {})).toEqual({ ok: true, paymentBreakdown: {} })
+    expect(pagamentosRestantesUsado(100, { pix: Number.NaN })).toMatchObject({ ok: false })
+  })
+
+  it("valor em texto pt-BR e validação local do usado", () => {
+    expect(centavosDoTexto("1.234,56")).toBe(123_456)
+    expect(centavosDoTexto("1000")).toBe(100_000)
+    expect(centavosDoTexto("abc")).toBeNull()
+    const ok = { ...USADO_FORM_VAZIO, marca: "Apple", modelo: "iPhone 11", imei1: "356938035643809", valorAvaliado: "1.000,00" }
+    expect(validarUsadoForm(ok)).toEqual({ ok: true, valorUsadoCentavos: 100_000 })
+    expect(validarUsadoForm({ ...ok, imei1: "" })).toMatchObject({ ok: false, field: "imei1" })
+    expect(validarUsadoForm({ ...ok, valorAvaliado: "0" })).toMatchObject({ ok: false, field: "valorAvaliado" })
+    expect(validarUsadoForm({ ...ok, documentoOrigemTipo: "nota_fiscal" })).toMatchObject({ ok: false, field: "documentoOrigemNumero" })
   })
 })

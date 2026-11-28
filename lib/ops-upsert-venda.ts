@@ -1,6 +1,7 @@
 import type { Prisma } from "@/generated/prisma"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 import { upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { RegularizacaoCaixaError, registrarRegularizacaoSessaoTx, vincularPagamentoExistenteTx, type RetroativaParaCaixa } from "@/lib/comercial/venda/regularizacao-caixa"
 import { isVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
 import { assertNoUnsupportedVariantLines, assertProductCommercialSaleSupported } from "@/lib/cadastros/product-commercial-contract"
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
@@ -322,6 +323,22 @@ export function isPrismaUniqueConstraintError(error: unknown): boolean {
     "code" in error &&
     (error as { code?: unknown }).code === "P2002"
   )
+}
+
+/** Recusa de regularização (cenários B/C) vira falha de negócio da venda (409), nunca 500. */
+async function comoLinhaInvalida<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn()
+  } catch (e) {
+    if (e instanceof RegularizacaoCaixaError) throw new InvalidSaleLinesError(e.message)
+    throw e
+  }
+}
+
+/** ADR-0026: retroativa VALIDADA pelo servidor (nunca o pedido cru do cliente). */
+function retroativaComercial(options: UpsertVendaOptions | undefined): RetroativaParaCaixa | null {
+  const r = (options?.comercial as { retroativa?: RetroativaParaCaixa } | null | undefined)?.retroativa
+  return r && typeof r.modo === "string" ? r : null
 }
 
 export type UpsertVendaOptions = {
@@ -885,7 +902,10 @@ export async function upsertVendaInTransaction(
   // original EXISTENTE-porém-FECHADA — usado abaixo para carimbar o payload (§1) com
   // metadados de auditoria. Nunca fica `true` no caminho "sem sessaoId" (sessão atual).
   let isRetroactiveSync = false
-  if (options?.requireCaixaSession === true && valorImediato > 0) {
+  // ADR-0026 cenário C: pagamento JÁ registrado (validado e travado no passo 4) — a venda não gera
+  // nova entrada de caixa, então não exige o caixa aberto de hoje.
+  const pagamentoExistente = retroativaComercial(options)?.modo === "pagamento_existente"
+  if (options?.requireCaixaSession === true && valorImediato > 0 && !pagamentoExistente) {
     const sessaoIdSale =
       typeof sale.sessaoId === "string" && sale.sessaoId.trim() ? sale.sessaoId.trim() : null
     if (sessaoIdSale) {
@@ -1270,7 +1290,10 @@ export async function upsertVendaInTransaction(
   // (passo 5) — nenhum dos dois é dinheiro novo no caixa.
   const aPrazoVal = typeof pb?.aPrazo === "number" && pb.aPrazo > 0 ? pb.aPrazo : 0
 
-  if (valorImediato > 0) {
+  if (valorImediato > 0 && pagamentoExistente) {
+    // Cenário C: liga a entrada existente (FOR UPDATE + vínculo único); NUNCA cria outra.
+    await comoLinhaInvalida(() => vincularPagamentoExistenteTx(tx, { storeId: lojaId, vendaId: v.id, pedidoId, valorImediato, retroativa: retroativaComercial(options)! }))
+  } else if (valorImediato > 0) {
     const dupFinanceiro = await tx.movimentacaoFinanceira.findFirst({
       where: { storeId: lojaId, referenciaId: pedidoId, origem: "venda", tipo: "entrada" },
       select: { id: true },
@@ -1297,6 +1320,14 @@ export async function upsertVendaInTransaction(
         },
       })
     }
+  }
+
+  // Cenário B: evento auditado de ajuste na sessão ORIGINAL fechada (fechamento intacto).
+  if (isRetroactiveSync && retroativaComercial(options)?.modo === "regularizacao" && typeof sale.sessaoId === "string") {
+    await comoLinhaInvalida(() => registrarRegularizacaoSessaoTx(tx, {
+      storeId: lojaId, vendaId: v.id, pedidoId, sessaoId: (sale.sessaoId as string).trim(),
+      paymentBreakdown: pb as Record<string, unknown> | null, retroativa: retroativaComercial(options)!,
+    }))
   }
 
   // ── 5. Debitar ClienteCredito (quando creditoVale foi usado na venda) ─────────

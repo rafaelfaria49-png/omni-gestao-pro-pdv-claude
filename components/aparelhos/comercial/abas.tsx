@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils"
 import { APARELHO_STATUS_LABEL, type AparelhoStatus } from "@/lib/aparelhos/lifecycle"
 import {
   CONFERENCIAS_SEGURANCA, CONFERENCIA_VALORES, CONSULTA_IMEI_OFICIAL, FINALIDADES, FINALIDADE_LABEL, FUNCIONAMENTO, FUNCIONAMENTO_LABEL,
-  UNIDADE_CATEGORIAS, UNIDADE_CATEGORIA_LABEL, sanitizeConferencias, type EtapaPreparacao,
+  CATEGORIAS_COM_IMEI, UNIDADE_CATEGORIAS, UNIDADE_CATEGORIA_LABEL, sanitizeConferencias, type EtapaPreparacao, type UnidadeCategoria,
 } from "@/lib/comercial/custos/contracts"
 import { formatCentavos } from "@/lib/comercial/custos/money"
 import { brl, CondicaoPill, dataBr, dataHoraBr, EmptyState, FieldLabel, ImeiStrip, inputCls, origemLabel, Pill, StatusPill } from "../parts"
@@ -30,6 +30,7 @@ export function IdentificacaoTab({ storeId, data, perms, onChanged }: TabProps) 
   const [pending, setPending] = useState(false)
   const alterados = (Object.keys(form) as Array<keyof typeof form>).filter((k) => form[k] !== ((p as Record<string, unknown>)[k] ?? ""))
   const podeEditar = perms.editar
+  const comImei = CATEGORIAS_COM_IMEI.has(form.categoria as UnidadeCategoria)
 
   async function salvar() {
     if (pending || alterados.length === 0) return
@@ -55,9 +56,15 @@ export function IdentificacaoTab({ storeId, data, perms, onChanged }: TabProps) 
           <div className="min-w-0"><dt className="inline text-muted-foreground">Propriedade: </dt><dd className="inline">{a.propriedade === "loja" ? "Da loja" : "Aquisição pendente"}</dd></div>
           <div className="min-w-0"><dt className="inline text-muted-foreground">Etapa: </dt><dd className="inline">{etapaLabel(p.etapaPreparacao)}</dd></div>
         </dl>
-        <ImeiStrip imei={a.imei1} label="IMEI 1" masked={a.identificadoresMascarados} />
-        <ImeiStrip imei={a.imei2} label="IMEI 2" masked={a.identificadoresMascarados} />
-        {a.serial && <div className="flex min-w-0 gap-2 text-sm"><span className="shrink-0 text-xs text-muted-foreground">Série</span><span className="min-w-0 truncate font-mono">{a.serial}</span></div>}
+        {/* Categoria sem IMEI (notebook, TV, áudio…): a identificação é pelo número de série. */}
+        {(comImei || a.imei1) && <ImeiStrip imei={a.imei1} label="IMEI 1" masked={a.identificadoresMascarados} />}
+        {(comImei || a.imei2) && <ImeiStrip imei={a.imei2} label="IMEI 2" masked={a.identificadoresMascarados} />}
+        {(a.serial || !comImei) && <div className="flex min-w-0 gap-2 text-sm"><span className="shrink-0 text-xs text-muted-foreground">Série</span><span className="min-w-0 truncate font-mono">{a.serial || "—"}</span></div>}
+        {!a.imei1 && !a.serial && (
+          <p role="status" className="rounded-lg bg-muted px-3 py-2 text-xs text-foreground">
+            Identificação pendente: informe o {comImei ? "IMEI ou o número de série" : "número de série"} na ficha do aparelho. A unidade não pode ser liberada para venda até lá.
+          </p>
+        )}
       </section>
 
       <section className="min-w-0 space-y-3">
@@ -155,6 +162,7 @@ export function PreparacaoTab({ storeId, data, perms, onChanged }: TabProps) {
 /* ───── Segurança ───── */
 export function SegurancaTab({ storeId, data, perms, onChanged }: TabProps) {
   const a = data.aparelho
+  const comImei = CATEGORIAS_COM_IMEI.has(data.perfil.categoria as UnidadeCategoria)
   const inicial = sanitizeConferencias(data.perfil.conferencias)
   const [conf, setConf] = useState<Record<string, ConferenciaValor>>(() => {
     const out: Record<string, ConferenciaValor> = {}
@@ -191,11 +199,12 @@ export function SegurancaTab({ storeId, data, perms, onChanged }: TabProps) {
       )}
 
       <section className="min-w-0 space-y-2 rounded-xl border border-border p-4 text-sm">
-        <h4 className="flex items-center gap-2 font-semibold text-foreground"><ShieldCheck aria-hidden className="h-4 w-4" />Restrição de IMEI</h4>
+        <h4 className="flex items-center gap-2 font-semibold text-foreground"><ShieldCheck aria-hidden className="h-4 w-4" />{comImei ? "Restrição de IMEI" : "Conferência de procedência"}</h4>
         <p className="text-xs text-muted-foreground">
           Situação registrada na ficha: {a.restricaoStatus === "conferido_sem_restricao" ? "conferida, nenhuma restrição conhecida" : a.restricaoStatus === "restricao_conhecida" ? "restrição registrada (revenda bloqueada)" : "ainda não conferida"}.
         </p>
         <p className="text-xs text-muted-foreground">
+          {comImei ? null : <>Esta categoria é identificada pelo número de série: confira a procedência pela nota/série e registre o resultado. </>}
           A consulta é manual: o sistema não verifica o IMEI automaticamente. Consulte o portal oficial e registre o resultado em
           &quot;Registrar conferência de IMEI&quot; na ficha do aparelho.
         </p>

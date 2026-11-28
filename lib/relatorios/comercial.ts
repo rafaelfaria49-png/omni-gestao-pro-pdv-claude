@@ -2,7 +2,10 @@ import "server-only"
 import { Prisma } from "@/generated/prisma"
 import { emptyArray, like, numeric, paginate, utcText, type ReportDb } from "./sql"
 import { money, REPORT_TITLES, type Cell, type Metric, type Report, type ReportQuery, type ReportSection } from "./contracts"
-import { centavosParaReais, diasEntre, ESTOQUE_PARADO_DIAS, margemHistorica } from "./comercial-helpers"
+import {
+  centavosParaReais, diasEntre, ESTOQUE_PARADO_DIAS, geraNovaSaidaDeCaixa, margemHistorica, participacaoPct, rotulo,
+  ROTULO_MODO_RETROATIVA, ROTULO_ORIGEM_CUSTO, ROTULO_TIPO_REGULARIZACAO,
+} from "./comercial-helpers"
 
 const DAY_MS = 86_400_000
 const reais = (v: number | string | null | undefined) => centavosParaReais(v)
@@ -15,6 +18,7 @@ const BASE_LIMITATIONS = [
   "Custo desconhecido nunca é somado como zero: unidades com custo desconhecido aparecem como \"Incompleto\" e deixam o capital imobilizado parcial.",
   "Margem bruta histórica considera apenas vendas com custo congelado completo; vendas legadas ou com custo incompleto ficam fora da margem e são contadas à parte. Margem bruta não é lucro líquido (tributos e despesas fixas fora).",
   "Compra não é custo do período: o custo de aquisição entra no capital imobilizado até a venda. Recebimentos e caixa são tratados em Fluxo de caixa, não aqui.",
+  "Vendas de aparelhos devolvidas (garantia diferente de \"ativa\") ficam FORA da margem histórica e das vendas do período; as devoluções aparecem à parte em Pós-venda. O custo congelado da venda devolvida não é revertido.",
 ]
 
 /** CTEs de unidade (u/l/x): custos em centavos; NULL = desconhecido. Sempre filtradas pela loja. */
@@ -81,6 +85,12 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
       WHERE v."storeId"=${storeId} AND v.status='ativa' AND v."dataVenda">=${q.start} AND v."dataVenda"<${q.end}`
   const complete = Prisma.sql`(c.completo AND c."custoTotalCentavos" IS NOT NULL)`
   const search = like(q.search)
+  const [tbl] = await db.$queryRaw<{ caixa: boolean; origens: boolean }[]>(Prisma.sql`SELECT
+    to_regclass('public.caixa_regularizacoes') IS NOT NULL AS caixa, to_regclass('public.comercial_custos_origens') IS NOT NULL AS origens`)
+  const hasCaixa = !!tbl?.caixa
+  // Produto com custo de estoque desconhecido (saldo de implantação): a média do razão está diluída → custo DESCONHECIDO.
+  const unkProduct = Prisma.sql`coalesce(pr.metadata->'comercialCustoEstoque'->>'desconhecido','')='true'`
+  const in30 = new Date(now.getTime() + 30 * DAY_MS)
 
   const [units, launches, sold, prep, retro, gifts, byCategory, bySupplier, rows] = await Promise.all([
     db.$queryRaw<{ adquiridos: number; acqCentavos: number; acqDesconhecidos: number; emPreparacao: number; disponiveis: number
@@ -96,9 +106,11 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
         coalesce(sum(coalesce(acq,0)+desp+ap) FILTER(WHERE status='disponivel' AND propriedade='loja' AND "entradaEstoqueEm" IS NOT NULL AND "entradaEstoqueEm"<${stoppedCutoff}),0)::float8 AS "capitalParado"
       FROM x`),
     db.$queryRaw<{ conhecido: number; desconhecidos: number; n: number }[]>(Prisma.sql`
-      SELECT coalesce(sum("valorCentavos") FILTER(WHERE "valorCentavos" IS NOT NULL),0)::float8 AS conhecido,
-        count(*) FILTER(WHERE "valorCentavos" IS NULL)::int AS desconhecidos, count(*)::int AS n
-      FROM comercial_custos_lancamentos WHERE "storeId"=${storeId} AND status='ativo' AND ${inPeriod(Prisma.sql`"createdAt"`)}`),
+      SELECT coalesce(sum(l."valorCentavos") FILTER(WHERE l."valorCentavos" IS NOT NULL AND NOT (l.origem='estoque' AND ${unkProduct})),0)::float8 AS conhecido,
+        count(*) FILTER(WHERE l."valorCentavos" IS NULL OR (l.origem='estoque' AND ${unkProduct}))::int AS desconhecidos, count(*)::int AS n
+      FROM comercial_custos_lancamentos l
+      LEFT JOIN estoque_produtos pr ON pr.id=l."produtoId" AND pr."storeId"=l."storeId"
+      WHERE l."storeId"=${storeId} AND l.status='ativo' AND ${inPeriod(Prisma.sql`l."createdAt"`)}`),
     db.$queryRaw<{ vendidos: number; completos: number; margem: number; receita: number; dias: number | null }[]>(Prisma.sql`
       SELECT count(*)::int AS vendidos, count(*) FILTER(WHERE ${complete})::int AS completos,
         coalesce(sum(c."precoVendaCentavos"-c."custoTotalCentavos") FILTER(WHERE ${complete}),0)::float8 AS margem,
@@ -115,11 +127,12 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
       SELECT count(*)::int AS n FROM sv v WHERE jsonb_typeof(v.payload->'comercial'->'retroativa')='object'
         AND coalesce(v.eff,v.dia)>=${q.from} AND coalesce(v.eff,v.dia)<=${q.to}`),
     db.$queryRaw<{ n: number; conhecido: number; desconhecidos: number }[]>(Prisma.sql`WITH ${saleCtes}
-      SELECT count(*)::int AS n, coalesce(sum(m."custoUnitario"*g.qtd) FILTER(WHERE m."custoUnitario" IS NOT NULL AND g.qtd IS NOT NULL),0)::float8 AS conhecido,
-        count(*) FILTER(WHERE m."custoUnitario" IS NULL OR g.qtd IS NULL)::int AS desconhecidos
+      SELECT count(*)::int AS n, coalesce(sum(m."custoUnitario"*g.qtd) FILTER(WHERE m."custoUnitario" IS NOT NULL AND g.qtd IS NOT NULL AND NOT ${unkProduct}),0)::float8 AS conhecido,
+        count(*) FILTER(WHERE m."custoUnitario" IS NULL OR g.qtd IS NULL OR ${unkProduct})::int AS desconhecidos
       FROM sv v
       CROSS JOIN LATERAL (SELECT b->>'produtoRef' AS ref, ${numeric(Prisma.sql`b->>'quantidade'`)} AS qtd
         FROM jsonb_array_elements(${emptyArray(Prisma.sql`v.payload->'comercial'->'brindes'`)}) b) g
+      LEFT JOIN estoque_produtos pr ON pr.id=g.ref AND pr."storeId"=${storeId}
       LEFT JOIN LATERAL (SELECT m."custoUnitario" FROM movimentacoes_estoque m WHERE m."storeId"=${storeId} AND m.tipo='saida' AND m.origem='pdv'
         AND m.documento=v."pedidoId" AND m."produtoId"=g.ref AND m."custoUnitario">0 ORDER BY m."createdAt" LIMIT 1) m ON true
       WHERE coalesce(v.eff,v.dia)>=${q.from} AND coalesce(v.eff,v.dia)<=${q.to}`),
@@ -154,6 +167,44 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
       ORDER BY x.adquirido DESC, x.id ${paginate(q)}`),
   ])
 
+  const [returns, warranties, trade, retroModes, regs, regD, byOrigin] = await Promise.all([
+    db.$queryRaw<{ n: number; valor: number; semValor: number }[]>(Prisma.sql`
+      SELECT count(*)::int AS n, coalesce(round(sum(av."precoVenda")*100),0)::float8 AS valor, count(*) FILTER(WHERE av.id IS NULL)::int AS "semValor"
+      FROM aparelhos_eventos e
+      LEFT JOIN aparelhos_vendas av ON av."storeId"=e."storeId" AND av."aparelhoId"=e."aparelhoId" AND av."vendaId"=e.dados->>'vendaId'
+      WHERE e."storeId"=${storeId} AND e.tipo='venda_devolvida' AND ${inPeriod(Prisma.sql`e."createdAt"`)}`),
+    db.$queryRaw<{ n: number }[]>(Prisma.sql`
+      SELECT count(*)::int AS n FROM aparelhos_vendas v
+      WHERE v."storeId"=${storeId} AND v.status='ativa' AND v."coberturaFim">=${now} AND v."coberturaFim"<${in30}`),
+    db.$queryRaw<{ vendas: number; n: number; usado: number; credito: number; difCredito: number; difPagar: number }[]>(Prisma.sql`WITH ${saleCtes}, t AS (
+      SELECT v.id, v.payload->'comercial'->'negociacaoUsado' AS n FROM sv v
+      WHERE coalesce(v.eff,v.dia)>=${q.from} AND coalesce(v.eff,v.dia)<=${q.to})
+      SELECT (SELECT count(*) FROM t)::int AS vendas,
+        count(*) FILTER(WHERE jsonb_typeof(n)='object')::int AS n,
+        coalesce(sum(${numeric(Prisma.sql`n->>'valorUsadoCentavos'`)}) FILTER(WHERE jsonb_typeof(n)='object'),0)::float8 AS usado,
+        coalesce(sum(${numeric(Prisma.sql`n->>'creditoAplicadoCentavos'`)}) FILTER(WHERE jsonb_typeof(n)='object'),0)::float8 AS credito,
+        coalesce(sum(${numeric(Prisma.sql`n->>'diferencaClienteCentavos'`)}) FILTER(WHERE jsonb_typeof(n)='object' AND n->>'destinoDiferenca'='credito_loja'),0)::float8 AS "difCredito",
+        coalesce(sum(${numeric(Prisma.sql`n->>'diferencaClienteCentavos'`)}) FILTER(WHERE jsonb_typeof(n)='object' AND n->>'destinoDiferenca'='conta_pagar'),0)::float8 AS "difPagar"
+      FROM t`),
+    db.$queryRaw<{ modo: string; n: number }[]>(Prisma.sql`WITH ${saleCtes}
+      SELECT coalesce(v.payload->'comercial'->'retroativa'->>'modo','') AS modo, count(*)::int AS n FROM sv v
+      WHERE jsonb_typeof(v.payload->'comercial'->'retroativa')='object' AND coalesce(v.eff,v.dia)>=${q.from} AND coalesce(v.eff,v.dia)<=${q.to}
+      GROUP BY 1 ORDER BY 1`),
+    hasCaixa ? db.$queryRaw<{ tipo: string; n: number; valor: number }[]>(Prisma.sql`
+      SELECT tipo, count(*)::int AS n, coalesce(sum("valorCentavos"),0)::float8 AS valor FROM caixa_regularizacoes
+      WHERE "storeId"=${storeId} AND ${inPeriod(Prisma.sql`"registradoEm"`)} GROUP BY 1 ORDER BY 1`) : Promise.resolve([] as { tipo: string; n: number; valor: number }[]),
+    db.$queryRaw<{ n: number }[]>(Prisma.sql`
+      SELECT count(*)::int AS n FROM aparelhos_eventos WHERE "storeId"=${storeId} AND tipo='venda_historica_regularizada' AND ${inPeriod(Prisma.sql`"createdAt"`)}`),
+    db.$queryRaw<{ origem: string; categoria: string; n: number; desconhecidos: number; valor: number }[]>(Prisma.sql`
+      SELECT l.origem, l.categoria, count(*)::int AS n,
+        count(*) FILTER(WHERE l."valorCentavos" IS NULL OR (l.origem='estoque' AND ${unkProduct}))::int AS desconhecidos,
+        coalesce(sum(l."valorCentavos") FILTER(WHERE l."valorCentavos" IS NOT NULL AND NOT (l.origem='estoque' AND ${unkProduct})),0)::float8 AS valor
+      FROM comercial_custos_lancamentos l
+      LEFT JOIN estoque_produtos pr ON pr.id=l."produtoId" AND pr."storeId"=l."storeId"
+      WHERE l."storeId"=${storeId} AND l.status='ativo' AND ${inPeriod(Prisma.sql`l."createdAt"`)}
+      GROUP BY 1,2 ORDER BY 1,2`),
+  ])
+  const ret = returns[0], war = warranties[0], tr = trade[0], rd = regD[0]
   const u = units[0], la = launches[0], so = sold[0], pr = prep[0], rt = retro[0], gf = gifts[0]
   const missingSalesCost = so.vendidos - so.completos
   const capitalLabel = u.capitalParcial > 0 ? "Capital imobilizado (parcial)" : "Capital imobilizado"
@@ -189,6 +240,9 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
     "Capital imobilizado, em preparação e disponíveis refletem a posição atual das unidades, não o fim do período.",
     "Tempo até a venda usa a primeira entrada em estoque da unidade; unidades recompradas podem distorcer a média.",
     "Brindes: custo = custo unitário histórico da saída do PDV correspondente (documento e produto) × quantidade; sem movimentação correspondente o custo é desconhecido.",
+    "Brindes e consumo de produtos marcados com custo de estoque desconhecido (saldo de implantação) contam como custo desconhecido: a média do razão está diluída.",
+    "Devoluções usam o evento de devolução do aparelho (data do evento); o valor é o preço da venda original devolvida. Garantias a vencer: cobertura ativa que termina nos próximos 30 dias a partir de agora.",
+    hasCaixa ? "" : "Ajustes retroativos de caixa indisponíveis: tabela não instalada neste banco.",
     gf.desconhecidos > 0 ? `Brindes com custo desconhecido: ${gf.desconhecidos}.` : "",
   ].filter(Boolean)
 
@@ -212,6 +266,33 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
     { key: "compras", title: "Compras por fornecedor", note: "Aquisições confirmadas no período (data de aprovação), agrupadas por fornecedor ou vendedor informado.", metrics: [],
       columns: [{ key: "fornecedor", label: "Fornecedor / vendedor" }, { key: "compras", label: "Aquisições", format: "number" }, { key: "unidades", label: "Unidades", format: "number" }, { key: "valor", label: "Valor total", format: "money" }],
       rows: bySupplier.map(r => ({ id: r.fornecedor, fornecedor: r.fornecedor, compras: r.compras, unidades: r.unidades, valor: money(r.valor) })) },
+    { key: "posvenda", title: "Pós-venda", note: "Devoluções de aparelhos (evento de devolução no período) e garantias ativas a vencer. Devoluções ficam fora da margem de vendas.", metrics: [
+      { key: "returns", label: "Devoluções de aparelhos no período", value: ret.n, format: "number" },
+      { key: "returnsValue", label: ret.semValor > 0 ? "Valor de venda devolvido (parcial)" : "Valor de venda devolvido", value: reais(ret.valor), format: "money",
+        ...(ret.semValor > 0 ? { reason: `${ret.semValor} devolução(ões) sem a venda original localizada: valor não somado.` } : {}) },
+      { key: "warrantiesExpiring", label: "Garantias ativas vencendo em 30 dias", value: war.n, format: "number" },
+    ] },
+    { key: "negociacao", title: "Negociação de usados", note: "Vendas do período (data efetiva) com aparelho usado recebido como parte do pagamento.", metrics: [
+      { key: "tradeIns", label: "Vendas com usado na negociação", value: tr.n, format: "number" },
+      { key: "tradeShare", label: "Participação nas vendas do período (%)", value: participacaoPct(tr.n, tr.vendas), format: "percent", reason: "Sem vendas no período." },
+      { key: "tradeValue", label: "Valor total dos usados recebidos", value: reais(tr.usado), format: "money" },
+      { key: "tradeCredit", label: "Crédito aplicado na venda", value: reais(tr.credito), format: "money" },
+      { key: "tradeDiffCredit", label: "Diferença a favor do cliente — crédito na loja", value: reais(tr.difCredito), format: "money" },
+      { key: "tradeDiffPayable", label: "Diferença a favor do cliente — conta a pagar", value: reais(tr.difPagar), format: "money" },
+    ] },
+    { key: "retroativos", title: "Ajustes retroativos de caixa", note: "Vendas retroativas por modo (data efetiva) e ajustes de caixa auditados (data de registro).", metrics: [
+      { key: "historicRegularized", label: "Aparelhos históricos regularizados (cenário D)", value: rd.n, format: "number" },
+      ...(hasCaixa ? [] : [{ key: "caixaMissing", label: "Ajustes de caixa", value: null, format: "number" as const, reason: "Tabela de ajustes de caixa não instalada neste banco." }]),
+    ],
+      columns: [{ key: "grupo", label: "Grupo" }, { key: "tipo", label: "Cenário" }, { key: "n", label: "Quantidade", format: "number" }, { key: "valor", label: "Valor", format: "money" }],
+      rows: [
+        ...retroModes.map(r => ({ id: `modo:${r.modo}`, grupo: "Vendas retroativas", tipo: rotulo(ROTULO_MODO_RETROATIVA, r.modo), n: r.n, valor: null })),
+        ...regs.map(r => ({ id: `caixa:${r.tipo}`, grupo: "Ajustes de caixa", tipo: rotulo(ROTULO_TIPO_REGULARIZACAO, r.tipo), n: r.n, valor: reais(r.valor) })),
+      ] },
+    { key: "custos-origem", title: "Custos por origem", note: "Custos aplicados no período por origem e categoria. Só Nova compra/serviço gera nova saída de caixa; as demais apropriam custo já existente. Custo desconhecido não é somado.", metrics: [],
+      columns: [{ key: "origem", label: "Origem" }, { key: "categoria", label: "Categoria" }, { key: "n", label: "Lançamentos", format: "number" }, { key: "desconhecidos", label: "Custo desconhecido", format: "number" },
+        { key: "valor", label: "Valor conhecido", format: "money" }, { key: "saida", label: "Nova saída de caixa?" }],
+      rows: byOrigin.map(r => ({ id: `${r.origem}:${r.categoria}`, origem: rotulo(ROTULO_ORIGEM_CUSTO, r.origem), categoria: r.categoria, n: r.n, desconhecidos: r.desconhecidos, valor: reais(r.valor), saida: geraNovaSaidaDeCaixa(r.origem) ? "Sim" : "Não" })) },
   ]
 
   return {

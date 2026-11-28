@@ -1,4 +1,5 @@
 import { AparelhoCancelamentoBloqueadoError, cancelarAparelhosDaVendaTx, linhasAparelhoDoPayload } from "@/lib/aparelhos/sale-reversal"
+import { vendaTemAparelhoForaDoPayloadTx } from "@/lib/comercial/venda/regularizacao-aparelho"
 import { cancelarTitulosAparelhosTx, titulosDaVendaAparelhoWhere } from "@/lib/aparelhos/sale-reversal-finance"
 import { requireModuleApi } from "@/lib/auth/module-access"
 /**
@@ -364,6 +365,11 @@ export async function POST(
       // 1b. Aparelho por IMEI (OMNI-APARELHOS-ENDTOEND-001): garantia cancelada e a unidade
       // volta a revisão, sem reposição comercial automática. Vendas sem
       // aparelho não consultam as tabelas de aparelhos.
+      // Cenário D (aparelho regularizado depois da venda): sem linha de aparelho no payload o
+      // cancelamento genérico deixaria a garantia ativa — recusa explícita (fail-closed).
+      if (await vendaTemAparelhoForaDoPayloadTx(tx, { storeId, vendaId: venda.id, aparelhoIdsNoPayload: linhasAparelhoDoPayload(venda.payload).map((l) => l.aparelhoId) })) {
+        throw new AparelhoCancelamentoBloqueadoError("Esta venda tem aparelho regularizado depois do registro (garantia ativa). Cancele a garantia do aparelho antes de cancelar a venda.")
+      }
       await cancelarAparelhosDaVendaTx(tx, { storeId, vendaId: venda.id, pedidoId, operador: operadorLedger, payload: venda.payload })
       const produtosEmRevisao = new Set(linhasAparelhoDoPayload(venda.payload).map((l) => l.produtoId))
 

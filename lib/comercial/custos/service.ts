@@ -72,7 +72,8 @@ export type LancamentoInput = {
   custoStatus: CustoStatus
   produtoId: string | null
   justificativa: string
-  origemFinanceira: { tipo: OrigemFinanceiraTipo; referenciaId: string; quantidadeTotal: number | null } | null
+  /** semEntradaEstoque: declaração de que a compra NÃO entrou no estoque (regra P2-2 B); o servidor também verifica. */
+  origemFinanceira: { tipo: OrigemFinanceiraTipo; referenciaId: string; quantidadeTotal: number | null; semEntradaEstoque: boolean } | null
   novaCompra: NovaCompraInput | null
 }
 
@@ -136,7 +137,7 @@ export function parseLancamentoInput(raw: unknown): { ok: true; input: Lancament
       const quantidadeTotal = qt === undefined || qt === null ? null : typeof qt === "number" && Number.isInteger(qt) && qt >= 1 && qt <= 100_000 ? qt : NaN
       if (Number.isNaN(quantidadeTotal)) return fail(400, "QUANTIDADE_ORIGEM_INVALIDA", "Quantidade total da compra inválida.", "origemFinanceira.quantidadeTotal")
       if (custoStatus === "desconhecido") return fail(400, "CUSTO_DA_ORIGEM", "O custo vem do registro financeiro vinculado.", "custoStatus")
-      origemFinanceira = { tipo, referenciaId, quantidadeTotal: quantidadeTotal as number | null }
+      origemFinanceira = { tipo, referenciaId, quantidadeTotal: quantidadeTotal as number | null, semEntradaEstoque: of.semEntradaEstoque === true }
       break
     }
     case "nova_compra": {
@@ -286,6 +287,12 @@ async function travarOrigemFinanceiraTx(
   if (meta.comercialCustoOperationId) {
     stop(409, "TITULO_JA_APROPRIADO", "Este título foi criado por um custo de preparação e já está apropriado.")
   }
+  // Regra P2-2 (A): compra que ORIGINOU estoque é consumida pelo estoque, nunca apropriada direto.
+  // Verificação no servidor a CADA vínculo (entrada posterior também bloqueia); histórico ambíguo falha fechado.
+  const entradas = await entradasDeEstoqueDoTituloTx(tx, ctx.storeId, titulo)
+  if (entradas.length > 0) {
+    stop(409, "ORIGEM_COM_ENTRADA_ESTOQUE", `Esta compra tem entrada de estoque compatível (${entradas.length} movimentação(ões)). Consuma o material pelo estoque ("Material do estoque"), não pelo título.`)
+  }
   const valorTotalCentavos = reaisLegadoParaCentavos(titulo.valor)
   if (origem && origem.valorTotalCentavos !== valorTotalCentavos) {
     stop(409, "TITULO_ALTERADO", "O valor do título mudou depois do primeiro rateio. Revise as apropriações no prontuário antes de continuar.")
@@ -293,10 +300,15 @@ async function travarOrigemFinanceiraTx(
   if (!origem) {
     if (valorTotalCentavos <= 0) stop(409, "TITULO_SEM_VALOR", "Título sem valor não pode ser rateado.")
     if (!of.quantidadeTotal) stop(400, "QUANTIDADE_ORIGEM_OBRIGATORIA", "Informe a quantidade total comprada neste título (ex.: 5 telas).", "origemFinanceira.quantidadeTotal")
+    if (!of.semEntradaEstoque) {
+      stop(400, "DECLARACAO_ESTOQUE_OBRIGATORIA", "Confirme que os itens desta compra NÃO deram entrada no estoque. Se deram, use \"Material do estoque\".", "origemFinanceira.semEntradaEstoque")
+    }
     origem = await tx.comercialCustoOrigem.create({
       data: {
         storeId: ctx.storeId, tipo: of.tipo, referenciaId: of.referenciaId,
         descricao: titulo.descricao.slice(0, 200), valorTotalCentavos, quantidadeTotal: of.quantidadeTotal, createdBy: ctx.actorLabel,
+        semEntradaEstoque: true,
+        verificacaoEstoque: { criterios: CRITERIOS_ENTRADA_ESTOQUE, encontradas: 0, verificadoEm: new Date().toISOString() } as Prisma.InputJsonValue,
       },
     })
   }
@@ -316,6 +328,53 @@ export function valorProporcionalDaOrigem(o: Pick<OrigemTravada, "valorTotalCent
   const restanteValor = o.valorTotalCentavos - o.usadoCentavos
   if (quantidade >= restanteQtd) return restanteValor
   return Math.round((o.valorTotalCentavos * quantidade) / o.quantidadeTotal)
+}
+
+/** Critérios (documentados) de "entrada de estoque compatível com o título" — regra P2-2 A. */
+const CRITERIOS_ENTRADA_ESTOQUE = [
+  "movimentacao_estoque.documento = titulo.numeroDocumento (não vazio)",
+  "movimentacao_estoque.documento = titulo.id",
+  "mesmo fornecedor e entrada entre 30 dias antes e 30 dias depois do título",
+] as const
+
+async function entradasDeEstoqueDoTituloTx(
+  tx: Prisma.TransactionClient,
+  storeId: string,
+  titulo: { id: string; numeroDocumento: string; createdAt: Date; payload: unknown },
+): Promise<string[]> {
+  const doc = (titulo.numeroDocumento ?? "").trim()
+  const fornecedor = String(((titulo.payload as Record<string, unknown> | null)?.fornecedorNome ?? "")).trim().toLowerCase()
+  const desde = new Date(titulo.createdAt.getTime() - 30 * 86_400_000)
+  const ate = new Date(titulo.createdAt.getTime() + 30 * 86_400_000)
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT m."id" FROM "movimentacoes_estoque" m
+    WHERE m."storeId" = ${storeId} AND m."tipo" = 'entrada'
+      AND m."origem" NOT IN ('implantacao', 'devolucao', 'cancelamento_pdv', 'preparacao_comercial_estorno', 'aparelho')
+      AND (
+        (${doc} <> '' AND m."documento" = ${doc})
+        OR m."documento" = ${titulo.id}
+        OR (${fornecedor} <> '' AND lower(btrim(coalesce(m."fornecedor", ''))) = ${fornecedor} AND m."createdAt" BETWEEN ${desde} AND ${ate})
+      )
+    LIMIT 5`
+  return rows.map((r) => r.id)
+}
+
+/** Entrada deste produto cujo documento é de um título já usado como origem de apropriação direta. */
+async function produtoComEntradaDeTituloApropriadoTx(tx: Prisma.TransactionClient, storeId: string, produtoId: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<Array<{ ok: number }>>`
+    SELECT 1 AS ok FROM "movimentacoes_estoque" m
+    JOIN "comercial_custos_origens" o ON o."storeId" = m."storeId" AND o."tipo" = 'conta_pagar'
+    JOIN "contas_pagar_titulos" t ON t."id" = o."referenciaId" AND t."storeId" = o."storeId"
+    WHERE m."storeId" = ${storeId} AND m."produtoId" = ${produtoId} AND m."tipo" = 'entrada'
+      AND ((btrim(t."numeroDocumento") <> '' AND m."documento" = t."numeroDocumento") OR m."documento" = t."id")
+    LIMIT 1`
+  return rows.length > 0
+}
+
+/** Marcador gravado pelo saldo inicial de implantação com custo desconhecido (lib/comercial/implantacao.ts). */
+export function temCustoDesconhecidoNoEstoque(metadata: unknown): boolean {
+  const m = (metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>).comercialCustoEstoque : null) as { desconhecido?: unknown } | null
+  return !!m && m.desconhecido === true
 }
 
 type AplicarArgs = {
@@ -342,6 +401,10 @@ async function aplicarLancamentoTx(tx: Prisma.TransactionClient, ctx: ComercialC
     const produto = await tx.produto.findFirst({ where: { id: input.produtoId!, storeId: ctx.storeId }, select: { id: true, name: true, metadata: true } })
     if (!produto) stop(404, "PRODUTO_NAO_ENCONTRADO", "Produto não encontrado nesta loja.", "produtoId")
     if (isSerializedDeviceProduct(produto.metadata)) stop(409, "PRODUTO_SERIALIZADO", "Aparelho por IMEI não é material de preparação.")
+    // Regra P2-2 (simétrica): entrada deste produto veio de um título JÁ apropriado direto a unidades.
+    if (await produtoComEntradaDeTituloApropriadoTx(tx, ctx.storeId, produto.id)) {
+      stop(409, "CONSUMO_ORIGEM_JA_APROPRIADA", "A compra que deu entrada neste material já foi apropriada diretamente a aparelhos. Consumir também pelo estoque contaria o custo duas vezes.")
+    }
     estoqueIdempotencyKey = buildIdempotencyKey("comercial-custo", "saida", ctx.storeId, idempotencyKey)
     const res = await applyStockMutationTx(
       tx as unknown as StockLedgerTx,
@@ -352,7 +415,12 @@ async function aplicarLancamentoTx(tx: Prisma.TransactionClient, ctx: ComercialC
     if (!res.ok) stop(409, `ESTOQUE_${res.code}`, `Estoque: ${res.message}`)
     descricao = descricao || produto.name
     const unitario = reaisLegadoParaCentavos(res.custoMedioAntes)
-    if (unitario > 0) {
+    // Saldo de implantação com custo DESCONHECIDO dilui o custo médio: o consumo não confirma custo.
+    if (temCustoDesconhecidoNoEstoque(produto.metadata)) {
+      valorCentavos = null
+      custoStatus = "desconhecido"
+      justificativa = justificativa || "Produto com saldo de implantação de custo desconhecido: o custo médio não é confiável."
+    } else if (unitario > 0) {
       valorCentavos = unitario * input.quantidade
       custoStatus = "conhecido"
     } else {
