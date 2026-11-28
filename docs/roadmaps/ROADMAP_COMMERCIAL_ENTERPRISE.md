@@ -1,8 +1,8 @@
 ---
 title: Roadmap — Evolução Comercial Enterprise (multissegmento)
-goal: OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001 (+ CONTINUATION)
+goal: OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001 (+ CONTINUATION, FINAL-CLOSURE-003)
 status: PR 1 (#419) e PR 2 (#420) em draft, CI verde, sem merge; recursos desligados
-last_update: 2026-11-28
+last_update: 2026-11-29
 decisoes: [ADR-0025, ADR-0026]
 ---
 
@@ -44,7 +44,7 @@ física · 🔒 dependência externa · ⬜ não implementado.
 
 | Frente | Estado | O que existe |
 |---|---|---|
-| Gasto como origem | ✅ (PG G004 45/45) | `gestor_money_gasto` só LÊ o gasto (sem motor paralelo); título de gasto nunca é 2ª origem, com flag ligada ou desligada; estoque de título do gasto bloqueia; gasto estornado/cancelado recusado; desligado falha fechado |
+| Gasto como origem | ✅ (PG G004 47/47) | `gestor_money_gasto` só LÊ o gasto (sem motor paralelo); título de gasto nunca é 2ª origem, com flag ligada ou desligada; estoque de título do gasto bloqueia; capacidade = valor LÍQUIDO (estorno parcial e parcelas canceladas saem; mudança depois do 1º rateio trava com `GASTO_ALTERADO`); vale para aparelho e OS com a mesma capacidade; desligado falha fechado |
 
 ## Ressalvas residuais — encerradas (FINAL-CLOSURE-003)
 
@@ -62,6 +62,11 @@ física · 🔒 dependência externa · ⬜ não implementado.
 - PR 1: rodadas 1–2 (APPROVE após 3 P1); rodada 3 APPROVE_WITH_FIXES → P2-1..P2-5, P2-8 e P3 corrigidos com teste.
 - PR 2: REQUEST_CHANGES (P1-GM-1, P2-6, P2-7) → corrigidos com teste em `05eeb42`.
 - P3 residuais da rodada 3: encerrados (tabela acima).
+- FINAL-CLOSURE-003: APPROVE_WITH_FIXES nas duas PRs (P2-A margem da OS com custo regularizado depois; P2-B título como evidência fora da origem única; P2-C estorno parcial do gasto) → corrigidos com teste PG e revalidados: **APPROVE** em #419 e #420; P1-GM-1, P2-6 e P2-7 confirmados. P3 restantes: `GASTO_ALTERADO`/`TITULO_ALTERADO` são becos sem saída (falham fechado; falta caminho auditado de recálculo); apropriação acima do novo líquido não é sinalizada fora de um novo rateio.
+
+## Homologação Playwright (build de produção + PG descartável)
+
+`node scripts/comercial/run-comercial-e2e.mjs --build` · workflow `comercial-e2e.yml`: **36/36** — cadastro rápido (inclusive modelo novo, vendido sem recarregar) e abandono, aquisição avariada e preparação, retroativa A/B/C/D, brindes, garantia por item, usado com diferença a receber e a pagar, troca/devolução por IMEI, custos de OS, relatórios e recursos multissegmento; passe visual em desktop/mobile × claro/escuro. Achados fora do escopo (não corrigidos): ação do Cadastros HUB → Aparelhos devolve 500 "Sem permissão para esta unidade" ao proprietário (pré-existente, sem efeito visível); `/api/ops/contas-pagar-list` exige módulo `platform`.
 
 ## Ordem segura de migration e deploy
 
