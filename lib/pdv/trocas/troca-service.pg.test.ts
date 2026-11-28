@@ -120,6 +120,11 @@ describe.skipIf(!RUN)("trocas/devoluções — PostgreSQL descartável real", ()
 
   afterAll(async () => {
     if (!db) return
+    // Aparelhos primeiro (o caso multiloja liga um vínculo da loja B a uma venda da loja A).
+    const lojas = { storeId: { in: [LOJA, LOJA_B] } }
+    await db.aparelhoEvento.deleteMany({ where: lojas })
+    await db.aparelhoVenda.deleteMany({ where: lojas })
+    await db.aparelhoFisico.deleteMany({ where: lojas })
     for (const storeId of [LOJA, LOJA_B]) {
       await db.usoCreditoCliente.deleteMany({ where: { storeId } })
       await db.clienteCredito.deleteMany({ where: { storeId } })
@@ -741,6 +746,182 @@ describe.skipIf(!RUN)("trocas/devoluções — PostgreSQL descartável real", ()
         if (!trocaOk) expect((t as PromiseRejectedResult).reason).toMatchObject({ code: "CAIXA_FECHADO" })
       }
     }, 120_000)
+  })
+
+  describe("aparelho por IMEI — devolução pela unidade física exata", () => {
+    let apaSeq = 0
+    const MODELO = "mod-iphone"
+
+    async function unidade(storeId: string, produtoId: string, status = "vendido") {
+      const id = `apa-${SUF}-${++apaSeq}`
+      await db.aparelhoFisico.create({
+        data: { id, storeId, produtoId, codigoInterno: `APA-${SUF}-${apaSeq}`, marca: "Apple", modelo: "iPhone 13", condicao: "seminovo", origem: "cadastro_manual", status, propriedade: "loja", imei1: `3567891234${String(apaSeq).padStart(5, "0")}` },
+      })
+      return id
+    }
+
+    /** Venda com UMA linha de aparelho (+ linha comum opcional) e o vínculo de garantia. */
+    async function vendaAparelho(pedidoId: string, aparelhoId: string, opts: { avStore?: string; avStatus?: string; extra?: Array<Record<string, unknown>> } = {}) {
+      await vendaOriginal(pedidoId, [
+        { inventoryId: MODELO, produtoId: MODELO, name: "iPhone 13 128GB", quantity: 1, unitPrice: 3000, lineTotal: 3000, itemType: "produto", deviceSale: { version: 1, aparelhoId, contratualDias: 0 } },
+        ...(opts.extra ?? []),
+      ], { clienteNome: "Cliente Aparelho" })
+      const venda = await db.venda.findFirst({ where: { storeId: LOJA, pedidoId }, select: { id: true } })
+      const hoje = new Date()
+      await db.aparelhoVenda.create({
+        data: {
+          storeId: opts.avStore ?? LOJA,
+          aparelhoId,
+          vendaId: venda.id,
+          pedidoId,
+          numeroGarantia: `GAR-${SUF}-${apaSeq}`,
+          status: opts.avStatus ?? "ativa",
+          precoVenda: 3000,
+          dataVenda: hoje,
+          dataEntrega: hoje,
+          legalFim: new Date(hoje.getTime() + 90 * 86_400_000),
+          coberturaFim: new Date(hoje.getTime() + 90 * 86_400_000),
+          politicaVersao: 1,
+          snapshot: {},
+          snapshotHash: "0".repeat(64),
+        },
+      })
+      return venda.id as string
+    }
+
+    const titular = { clienteDoc: "12345678909", clienteNome: "Cliente Aparelho" }
+
+    beforeAll(async () => {
+      await produto(MODELO, "iPhone 13 128GB", 3000, 0, { metadata: { serializedDevice: { version: 1 } } })
+      await db.produto.create({ data: { id: `${MODELO}-b`, storeId: LOJA_B, name: "iPhone 13 (B)", price: 3000, stock: 0, metadata: { serializedDevice: { version: 1 } } } })
+    })
+
+    it("vale: unidade → devolvido, garantia → devolvida, Produto.stock intacto, crédito único; replay e 2ª devolução", async () => {
+      const apa = await unidade(LOJA, MODELO)
+      const vendaId = await vendaAparelho("VDA-PG-APA-VALE", apa)
+      // Consulta antes: unidade da loja com IMEI/serial MASCARADOS (nunca o valor completo).
+      const fisico = await db.aparelhoFisico.findUnique({ where: { id: apa } })
+      const antes = await consulta.detalheVendaParaTroca(LOJA, "VDA-PG-APA-VALE")
+      expect(antes!.linhas[0]).toMatchObject({ disponivel: 1, aparelho: { codigoInterno: fisico.codigoInterno, imeiMascarado: `••••••••••${fisico.imei1.slice(-5)}` } })
+      expect(JSON.stringify(antes)).not.toContain(fisico.imei1)
+      expect(antes!.linhas[0]).not.toHaveProperty("vendaId")
+      const busca = await consulta.buscarVendasParaTroca({ storeId: LOJA, q: "VDA-PG-APA-VALE", dias: 0, take: 5, skip: 0 })
+      expect(busca.vendas[0]!.linhas[0]!.aparelho).toMatchObject({ codigoInterno: fisico.codigoInterno })
+      expect(JSON.stringify(busca)).not.toContain(fisico.imei1)
+      const stockAntes = (await db.produto.findUnique({ where: { id: MODELO } })).stock
+      const movAntes = await db.movimentacaoEstoque.count({ where: { storeId: LOJA, produtoId: MODELO } })
+      const operationId = op()
+      const pedido = { ...base(), ...titular, operationId, pedidoIdOrigem: "VDA-PG-APA-VALE", modo: "vale_credito" as const, linhas: [{ lineIndex: 0, quantidade: 1 }] }
+      const out = await svc.registrarTroca(pedido)
+      expect(out.replayed).toBe(false)
+      expect(out.resultado).toMatchObject({ valorDevolvido: 3000, valeEmitido: 3000 })
+      expect(out.resultado.itensDevolvidos).toEqual([expect.objectContaining({ lineIndex: 0, destino: "aparelho_imei", aparelhoId: apa, quantidade: 1, valor: 3000 })])
+      expect(await db.aparelhoFisico.findUnique({ where: { id: apa } })).toMatchObject({ status: "devolvido", version: 2 })
+      expect(await db.aparelhoVenda.findFirst({ where: { storeId: LOJA, vendaId, aparelhoId: apa } })).toMatchObject({ status: "devolvida" })
+      const eventos = await db.aparelhoEvento.findMany({ where: { storeId: LOJA, aparelhoId: apa } })
+      expect(eventos).toHaveLength(1)
+      expect(eventos[0]).toMatchObject({ tipo: "venda_devolvida", deStatus: "vendido", paraStatus: "devolvido", idempotencyKey: `venda-devolvida:${operationId}:${apa}` })
+      // Nenhum crédito de estoque: o modelo segue com o mesmo saldo e sem movimento no ledger.
+      expect((await db.produto.findUnique({ where: { id: MODELO } })).stock).toBe(stockAntes)
+      expect(await db.movimentacaoEstoque.count({ where: { storeId: LOJA, produtoId: MODELO } })).toBe(movAntes)
+      let c = await contagens("VDA-PG-APA-VALE")
+      expect([c.devs.length, c.creditos.length, c.saidas.length]).toEqual([1, 1, 0])
+      expect(c.creditos[0]).toMatchObject({ valorOriginal: 3000, saldoAtual: 3000, status: "ativo" })
+      expect((await db.venda.findFirst({ where: { storeId: LOJA, pedidoId: "VDA-PG-APA-VALE" } })).status).toBe("devolvida")
+
+      // Replay (mesma operationId): mesmo resultado, nada duplicado.
+      const replay = await svc.registrarTroca(pedido)
+      expect(replay.replayed).toBe(true)
+      c = await contagens("VDA-PG-APA-VALE")
+      expect([c.devs.length, c.creditos.length]).toEqual([1, 1])
+      expect(await db.aparelhoEvento.count({ where: { storeId: LOJA, aparelhoId: apa } })).toBe(1)
+      expect((await db.aparelhoFisico.findUnique({ where: { id: apa } })).version).toBe(2)
+
+      // Segunda devolução da MESMA unidade (nova operação) → recusa, nada gravado.
+      await expect(svc.registrarTroca({ ...pedido, operationId: op() })).rejects.toMatchObject({ code: "APARELHO_JA_DEVOLVIDO" })
+      expect((await contagens("VDA-PG-APA-VALE")).creditos).toHaveLength(1)
+      const view = await consulta.detalheVendaParaTroca(LOJA, "VDA-PG-APA-VALE")
+      expect(view!.linhas[0]).toMatchObject({ destino: "aparelho_imei", devolvido: 1, disponivel: 0 })
+    }, 60_000)
+
+    it("apenas estoque com aparelho → APARELHO_SOMENTE_ESTOQUE_INVALIDO, nada gravado", async () => {
+      const apa = await unidade(LOJA, MODELO)
+      const vendaId = await vendaAparelho("VDA-PG-APA-EST", apa)
+      await expect(
+        svc.registrarTroca({ ...base(), operationId: op(), pedidoIdOrigem: "VDA-PG-APA-EST", modo: "somente_estoque", linhas: [{ lineIndex: 0, quantidade: 1 }] }),
+      ).rejects.toMatchObject({ code: "APARELHO_SOMENTE_ESTOQUE_INVALIDO" })
+      expect((await contagens("VDA-PG-APA-EST")).devs).toHaveLength(0)
+      expect((await db.aparelhoFisico.findUnique({ where: { id: apa } })).status).toBe("vendido")
+      expect((await db.aparelhoVenda.findFirst({ where: { vendaId, aparelhoId: apa } })).status).toBe("ativa")
+    })
+
+    it("quantidade 2 na linha de aparelho → recusa", async () => {
+      const apa = await unidade(LOJA, MODELO)
+      await vendaAparelho("VDA-PG-APA-QTD", apa)
+      await expect(
+        svc.registrarTroca({ ...base(), ...titular, operationId: op(), pedidoIdOrigem: "VDA-PG-APA-QTD", modo: "vale_credito", linhas: [{ lineIndex: 0, quantidade: 2 }] }),
+      ).rejects.toMatchObject({ code: "APARELHO_QUANTIDADE_INVALIDA" })
+    })
+
+    it("reembolso Pix do aparelho + linha comum: saída financeira real, só a linha comum volta ao estoque", async () => {
+      const apa = await unidade(LOJA, MODELO)
+      const vendaId = await vendaAparelho("VDA-PG-APA-REE", apa, { extra: [{ inventoryId: "p2", produtoId: "p2", name: "CABO P2", quantity: 1, unitPrice: 15, lineTotal: 15 }] })
+      const p2Antes = (await db.produto.findUnique({ where: { id: "p2" } })).stock
+      const stockModelo = (await db.produto.findUnique({ where: { id: MODELO } })).stock
+      const r = await svc.registrarTroca({ ...base(), operationId: op(), pedidoIdOrigem: "VDA-PG-APA-REE", modo: "reembolso", formaReembolso: "pix", linhas: [{ lineIndex: 0, quantidade: 1 }, { lineIndex: 1, quantidade: 1 }] })
+      expect(r.resultado.reembolso).toMatchObject({ valor: 3015, forma: "pix" })
+      expect(r.resultado.itensDevolvidos.map((i) => i.destino)).toEqual(["aparelho_imei", "retorna_estoque"])
+      expect((await db.produto.findUnique({ where: { id: "p2" } })).stock).toBe(p2Antes + 1)
+      expect((await db.produto.findUnique({ where: { id: MODELO } })).stock).toBe(stockModelo)
+      expect((await db.aparelhoFisico.findUnique({ where: { id: apa } })).status).toBe("devolvido")
+      expect((await db.aparelhoVenda.findFirst({ where: { vendaId, aparelhoId: apa } })).status).toBe("devolvida")
+      expect((await contagens("VDA-PG-APA-REE")).saidas).toHaveLength(1)
+    }, 60_000)
+
+    it("troca imediata: aparelho devolvido vira crédito da nova compra; aparelho como item NOVO segue recusado", async () => {
+      const apa = await unidade(LOJA, MODELO)
+      await vendaAparelho("VDA-PG-APA-TRC", apa)
+      await expect(
+        svc.registrarTroca({ ...base(), ...titular, operationId: op(), pedidoIdOrigem: "VDA-PG-APA-TRC", modo: "troca", linhas: [{ lineIndex: 0, quantidade: 1 }], novosItens: [{ produtoId: MODELO, quantidade: 1 }], destinoExcedente: "vale" }),
+      ).rejects.toMatchObject({ code: "NOVO_ITEM_APARELHO" })
+      expect((await db.aparelhoFisico.findUnique({ where: { id: apa } })).status).toBe("vendido")
+      const r = await svc.registrarTroca({ ...base(), ...titular, operationId: op(), pedidoIdOrigem: "VDA-PG-APA-TRC", modo: "troca", linhas: [{ lineIndex: 0, quantidade: 1 }], novosItens: [{ produtoId: "x360", quantidade: 1 }], destinoExcedente: "vale" })
+      expect(r.resultado).toMatchObject({ valorDevolvido: 3000, totalNovaCompra: 129.9, creditoAplicado: 129.9, excedente: { valor: 2870.1, destino: "vale" } })
+      expect(r.resultado.novaVenda).toBeTruthy()
+      expect((await db.aparelhoFisico.findUnique({ where: { id: apa } })).status).toBe("devolvido")
+    }, 60_000)
+
+    it("garantia não ativa (recomprada) → disponível 0 e recusa, unidade intacta", async () => {
+      const apa = await unidade(LOJA, MODELO, "em_avaliacao")
+      await vendaAparelho("VDA-PG-APA-REC", apa, { avStatus: "recomprada" })
+      const view = await consulta.detalheVendaParaTroca(LOJA, "VDA-PG-APA-REC")
+      expect(view!.linhas[0]).toMatchObject({ destino: "aparelho_imei", devolvido: 0, disponivel: 0 })
+      await expect(
+        svc.registrarTroca({ ...base(), ...titular, operationId: op(), pedidoIdOrigem: "VDA-PG-APA-REC", modo: "vale_credito", linhas: [{ lineIndex: 0, quantidade: 1 }] }),
+      ).rejects.toMatchObject({ code: "APARELHO_JA_DEVOLVIDO" })
+      expect((await db.aparelhoFisico.findUnique({ where: { id: apa } })).status).toBe("em_avaliacao")
+      expect((await contagens("VDA-PG-APA-REC")).devs).toHaveLength(0)
+    })
+
+    it("multiloja: outra loja não acha a venda; vínculo/unidade de outra loja nunca são tocados", async () => {
+      const apa = await unidade(LOJA, MODELO)
+      await vendaAparelho("VDA-PG-APA-ML", apa)
+      await expect(
+        svc.registrarTroca({ ...base(), storeId: LOJA_B, sessaoId: null, ...titular, operationId: op(), pedidoIdOrigem: "VDA-PG-APA-ML", modo: "vale_credito", linhas: [{ lineIndex: 0, quantidade: 1 }] }),
+      ).rejects.toMatchObject({ code: "VENDA_NAO_ENCONTRADA" })
+      expect((await db.aparelhoFisico.findUnique({ where: { id: apa } })).status).toBe("vendido")
+      // Linha de LOJA apontando para unidade/garantia de LOJA_B: sem vínculo ativo NESTA loja → recusa.
+      const apaB = await unidade(LOJA_B, `${MODELO}-b`)
+      const vendaId = await vendaAparelho("VDA-PG-APA-ML2", apaB, { avStore: LOJA_B })
+      // A consulta da loja A nunca lê a unidade da loja B (nem mascarada) e mostra disponível 0.
+      const viewMl = await consulta.detalheVendaParaTroca(LOJA, "VDA-PG-APA-ML2")
+      expect(viewMl!.linhas[0]).toMatchObject({ disponivel: 0, aparelho: null })
+      await expect(
+        svc.registrarTroca({ ...base(), ...titular, operationId: op(), pedidoIdOrigem: "VDA-PG-APA-ML2", modo: "vale_credito", linhas: [{ lineIndex: 0, quantidade: 1 }] }),
+      ).rejects.toMatchObject({ code: "APARELHO_JA_DEVOLVIDO" })
+      expect((await db.aparelhoFisico.findUnique({ where: { id: apaB } })).status).toBe("vendido")
+      expect((await db.aparelhoVenda.findFirst({ where: { vendaId, aparelhoId: apaB } })).status).toBe("ativa")
+    })
   })
 
   describe("rota legada /api/ops/devolucao (fila antiga)", () => {

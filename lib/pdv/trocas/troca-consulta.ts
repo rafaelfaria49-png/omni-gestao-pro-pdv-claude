@@ -20,6 +20,8 @@ import {
   type LinhaComDisponibilidade,
 } from "@/lib/pdv/trocas/troca-disponibilidade"
 import { normalizarTermoBusca } from "@/lib/pdv/trocas/troca-busca-termo"
+import { linhasAparelhoDoPayload } from "@/lib/aparelhos/sale-reversal"
+import { maskImei, maskSerial } from "@/lib/aparelhos/imei"
 
 const ACENTOS = "áàâãäåéèêëíìîïóòôõöúùûüçñ"
 const SEM_ACENTO = "aaaaaaeeeeiiiiooooouuuucn"
@@ -42,7 +44,14 @@ export type LinhaTrocaView = LinhaComDisponibilidade & {
   cadastroAtual: { produtoId: string; sku: string | null; barcode: string | null; situacao: "ativo" | "inativo" } | null
   situacaoCadastro: "cadastrado" | "inativo" | "removido" | "avulso" | "servico" | "aparelho_imei" | "venda_por_peso"
   corresponde?: boolean
+  /** Unidade física da linha de aparelho (mesma loja). IMEI/serial SEMPRE mascarados. */
+  aparelho?: UnidadeAparelhoView | null
 }
+
+export type UnidadeAparelhoView = { codigoInterno: string; imeiMascarado: string; serialMascarado: string }
+
+/** Contexto de aparelhos por venda: unidades (mascaradas) e as que não têm garantia `ativa` nesta venda. */
+type AparelhosDaVenda = { unidades: Map<string, UnidadeAparelhoView>; indisponiveis: Set<string> }
 
 export type DevolucaoHistoricoView = {
   id: string
@@ -92,13 +101,47 @@ async function produtosPorChaves(storeId: string, chaves: string[]): Promise<Pro
   })
 }
 
+/**
+ * Lê as unidades das linhas de aparelho (por `deviceSale.aparelhoId`, SÓ da loja) e as garantias
+ * `ativa` de cada venda. Vendas sem aparelho não consultam as tabelas de aparelho.
+ */
+async function aparelhosDasVendas(storeId: string, vendas: Array<{ id: string; payload: unknown }>): Promise<Map<string, AparelhosDaVenda>> {
+  const porVenda = vendas
+    .map((v) => ({ vendaId: v.id, ids: linhasAparelhoDoPayload(v.payload).map((l) => l.aparelhoId) }))
+    .filter((v) => v.ids.length > 0)
+  const out = new Map<string, AparelhosDaVenda>()
+  if (porVenda.length === 0) return out
+  const todos = Array.from(new Set(porVenda.flatMap((v) => v.ids)))
+  const [unidades, ativas] = await Promise.all([
+    prisma.aparelhoFisico.findMany({ where: { storeId, id: { in: todos } }, select: { id: true, codigoInterno: true, imei1: true, serial: true } }),
+    prisma.aparelhoVenda.findMany({
+      where: { storeId, vendaId: { in: porVenda.map((v) => v.vendaId) }, aparelhoId: { in: todos }, status: "ativa" },
+      select: { vendaId: true, aparelhoId: true },
+    }),
+  ])
+  const unidadeView = new Map(
+    unidades.map((u) => [u.id, { codigoInterno: u.codigoInterno, imeiMascarado: maskImei(u.imei1), serialMascarado: maskSerial(u.serial) }]),
+  )
+  for (const v of porVenda) {
+    const ativasDaVenda = new Set(ativas.filter((a) => a.vendaId === v.vendaId).map((a) => a.aparelhoId))
+    const unidadesDaVenda = new Map<string, UnidadeAparelhoView>()
+    for (const id of v.ids) {
+      const u = unidadeView.get(id)
+      if (u) unidadesDaVenda.set(id, u)
+    }
+    out.set(v.vendaId, { unidades: unidadesDaVenda, indisponiveis: new Set(v.ids.filter((id) => !ativasDaVenda.has(id))) })
+  }
+  return out
+}
+
 function montarView(
   venda: { pedidoId: string; at: Date; total: number; status: string; clienteNome: string | null; payload: unknown; itens: Array<{ inventoryId: string | null; nome: string; quantidade: number; precoUnitario: number; lineTotal: number }> },
   devolucoes: Array<{ id: string; localId: string; tipo: string; at: Date; valorTotal: number; creditoEmitido: number; operador: string; motivo: string; clienteNome: string; payload: unknown; itens: Array<{ inventoryId: string | null; nome: string; quantidade: number; valorTotal: number }> }>,
   produtos: ProdutoCodigos[],
+  aparelhos?: AparelhosDaVenda,
 ): VendaTrocaView {
   const originais = linhasDaVenda(venda.payload, venda.itens)
-  const { linhas, naoAlocado } = linhasComDisponibilidade(originais, devolucoes)
+  const { linhas, naoAlocado } = linhasComDisponibilidade(originais, devolucoes, aparelhos?.indisponiveis)
   const liquidos = liquidosPorLinha(venda.total, originais)
   const acha = (l: LinhaComDisponibilidade) =>
     produtos.find((p) => p.id === l.produtoId) ??
@@ -134,6 +177,7 @@ function montarView(
         valorLiquido: liquidos[l.lineIndex] ?? 0,
         cadastroAtual: prod ? { produtoId: prod.id, sku: prod.sku, barcode: prod.barcode, situacao: inativo ? "inativo" : "ativo" } : null,
         situacaoCadastro,
+        ...(l.isDevice ? { aparelho: (l.aparelhoId && aparelhos?.unidades.get(l.aparelhoId)) || null } : {}),
       }
     }),
     devolucoes: devolucoes
@@ -171,6 +215,7 @@ function montarView(
 }
 
 const VENDA_SELECT = {
+  id: true,
   pedidoId: true,
   at: true,
   total: true,
@@ -202,11 +247,12 @@ function chavesDasLinhas(views: Array<{ payload: unknown; itens: Array<{ invento
 export async function detalheVendaParaTroca(storeId: string, pedidoId: string): Promise<VendaTrocaView | null> {
   const venda = await prisma.venda.findFirst({ where: { storeId, pedidoId: pedidoId.trim() }, select: VENDA_SELECT })
   if (!venda) return null
-  const [devolucoes, produtos] = await Promise.all([
+  const [devolucoes, produtos, aparelhos] = await Promise.all([
     prisma.devolucaoVenda.findMany({ where: { storeId, vendaLocalId: venda.pedidoId }, select: DEVOLUCAO_SELECT }),
     produtosPorChaves(storeId, chavesDasLinhas([venda])),
+    aparelhosDasVendas(storeId, [venda]),
   ])
-  return montarView(venda, devolucoes, produtos)
+  return montarView(venda, devolucoes, produtos, aparelhos.get(venda.id))
 }
 
 export type BuscaTrocaParams = { storeId: string; q: string; dias: number; take: number; skip: number }
@@ -286,13 +332,13 @@ export async function buscarVendasParaTroca(params: BuscaTrocaParams): Promise<B
     prisma.venda.findMany({ where: { storeId, pedidoId: { in: pedidoIds } }, select: VENDA_SELECT }),
     prisma.devolucaoVenda.findMany({ where: { storeId, vendaLocalId: { in: pedidoIds } }, select: DEVOLUCAO_SELECT }),
   ])
-  const prodLinhas = await produtosPorChaves(storeId, chavesDasLinhas(vendas))
+  const [prodLinhas, aparelhos] = await Promise.all([produtosPorChaves(storeId, chavesDasLinhas(vendas)), aparelhosDasVendas(storeId, vendas)])
   const idSet = new Set(ids)
   const views = pedidoIds
     .map((pid) => vendas.find((v) => v.pedidoId === pid))
     .filter((v): v is NonNullable<typeof v> => Boolean(v))
     .map((v) => {
-      const view = montarView(v, devolucoes.filter((d) => d.vendaLocalId === v.pedidoId), prodLinhas)
+      const view = montarView(v, devolucoes.filter((d) => d.vendaLocalId === v.pedidoId), prodLinhas, aparelhos.get(v.id))
       view.linhas = view.linhas.map((l) => ({
         ...l,
         corresponde:
