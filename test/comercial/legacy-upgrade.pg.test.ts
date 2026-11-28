@@ -145,4 +145,12 @@ describe("Upgrade de banco legado (base → branch) com recursos desligados", ()
     expect(n.n).toBe(0)
     for (const t of TABELAS) expect(await hash(t, antes.get(t)!.cols), t).toBe(antes.get(t)!.hash)
   })
+
+  it("rollback fail-closed: com dado comercial, o down.sql base recusa e nada é apagado", async () => {
+    await db.$executeRawUnsafe(`INSERT INTO "comercial_perfis_unidade" ("id","storeId","aparelhoId","updatedAt") VALUES ('perfil-upg', '${LOJA}', 'apa-upg', now())`)
+    prismaCli(["db", "execute", "--url", url, "--file", join(MIG_DIR, "20261130120000_comercial_custos_os", "down.sql")])
+    expect(() => prismaCli(["db", "execute", "--url", url, "--file", join(MIG_DIR, "20261129120000_comercial_custos_preparacao", "down.sql")])).toThrow()
+    const [r] = await db.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM "comercial_perfis_unidade"`)
+    expect(r.n).toBe(1)
+  })
 })
