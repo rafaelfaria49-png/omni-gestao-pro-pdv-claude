@@ -13,6 +13,10 @@ import { RETROACTIVE_SALE_LIMIT_DEFAULT_DAYS, RETROACTIVE_SALE_LIMIT_MAX_DAYS } 
 import type { SaleComercialRequest, SaleRegularizacaoOverrides } from "@/lib/operations-store"
 import { parseBusinessDateTimeLocal } from "@/lib/pdv/trocas/troca-regularizacao-tempo"
 import { reaisLegadoParaCentavos } from "@/lib/comercial/custos/money"
+import {
+  GARANTIA_CONTRATUAL_MAX_DIAS, GARANTIA_FABRICANTE_MAX_MESES, GARANTIA_FORNECEDOR_MAX_DIAS,
+  calcularGarantiaItem, type GarantiaItemPedido,
+} from "@/lib/comercial/garantias/contrato"
 
 export const FUSO_COMERCIAL = "America/Sao_Paulo"
 
@@ -37,6 +41,83 @@ export type ComercialCartLine = {
   isServico?: boolean
   garantiaDias?: number
   brinde?: BrindeLinha
+  /** Garantia detalhada do item (recurso `sales.detailedWarranty`); nunca em aparelho por IMEI. */
+  garantia?: GarantiaLinha
+}
+
+/** Garantia detalhada guardada na linha do carrinho (sem `lineIndex`: ele vem do envio). */
+export type GarantiaLinha = Omit<GarantiaItemPedido, "lineIndex">
+
+/** Espelho da validação do servidor (`validarGarantiasPedido`) para uma linha. Puro. */
+export function validarGarantiaLinha(g: GarantiaLinha): { ok: true; garantia: GarantiaLinha } | ComercialFalha {
+  const f = (error: string): ComercialFalha => ({ ok: false, error, field: "garantias" })
+  if (typeof g.duravel !== "boolean") return f("Informe se o item é durável (90 dias) ou não durável (30 dias).")
+  if (!Number.isInteger(g.contratualDias) || g.contratualDias < 0 || g.contratualDias > GARANTIA_CONTRATUAL_MAX_DIAS) {
+    return f(`Prazo contratual deve ser de 0 a ${GARANTIA_CONTRATUAL_MAX_DIAS} dias.`)
+  }
+  const out: GarantiaLinha = { duravel: g.duravel, contratualDias: g.contratualDias, ...(g.tipo === "peca" ? { tipo: "peca" as const } : {}) }
+  if (g.fabricante) {
+    const texto = g.fabricante.texto.trim()
+    if (texto.length < 2 || !Number.isInteger(g.fabricante.meses) || g.fabricante.meses < 1 || g.fabricante.meses > GARANTIA_FABRICANTE_MAX_MESES) {
+      return f("Garantia do fabricante: informe o texto e os meses (1 a 120) conforme o fabricante.")
+    }
+    out.fabricante = { texto, meses: g.fabricante.meses }
+  }
+  if (g.fornecedor) {
+    const texto = g.fornecedor.texto.trim()
+    if (texto.length < 2 || !Number.isInteger(g.fornecedor.dias) || g.fornecedor.dias < 1 || g.fornecedor.dias > GARANTIA_FORNECEDOR_MAX_DIAS) {
+      return f("Cobertura do fornecedor: informe o texto e os dias (1 a 1825).")
+    }
+    out.fornecedor = { texto, dias: g.fornecedor.dias }
+  }
+  return { ok: true, garantia: out }
+}
+
+/** Garantia nova a partir da linha: migra `detail.garantiaDias` legado para `contratualDias`. */
+export function garantiaInicialDaLinha(garantiaDiasLegado: number | undefined): GarantiaLinha {
+  const d = typeof garantiaDiasLegado === "number" && Number.isFinite(garantiaDiasLegado) ? Math.trunc(garantiaDiasLegado) : 0
+  return { duravel: true, contratualDias: Math.min(Math.max(d, 0), GARANTIA_CONTRATUAL_MAX_DIAS) }
+}
+
+/**
+ * Início da contagem para a PRÉVIA (o servidor decide o definitivo): entrega efetiva da retroativa
+ * (ou a data efetiva da venda), senão hoje no fuso da loja.
+ */
+export function inicioGarantiaPrevia(retroativa: Pick<RetroativaForm, "ativa" | "dataEfetivaVenda" | "dataEfetivaEntrega">, agora: Date): string {
+  if (retroativa.ativa) {
+    const entrega = retroativa.dataEfetivaEntrega.trim()
+    if (diaCivilValidoV3(entrega)) return entrega
+    if (diaCivilValidoV3(retroativa.dataEfetivaVenda.trim())) return retroativa.dataEfetivaVenda.trim()
+  }
+  return hojeNaLojaV3(agora, FUSO_COMERCIAL)
+}
+
+export type GarantiaPrevia = { lineId: string; descricao: string; legalDias: number; contratualFim: string | null; coberturaFim: string }
+
+/** Prévia das datas (mesma calculadora do servidor) para o resumo e o comprovante. Puro. */
+export function previaGarantias(
+  cart: ReadonlyArray<Pick<ComercialCartLine, "lineId" | "isAparelho" | "isServico" | "garantia"> & { descricao: string }>,
+  inicio: string,
+): GarantiaPrevia[] {
+  const out: GarantiaPrevia[] = []
+  for (const l of cart) {
+    if (!l.garantia || l.isAparelho) continue
+    const v = validarGarantiaLinha(l.garantia)
+    if (!v.ok) continue
+    const c = calcularGarantiaItem({
+      inicio, duravel: v.garantia.duravel, contratualDias: v.garantia.contratualDias,
+      tipo: l.isServico ? "servico" : v.garantia.tipo === "peca" ? "peca" : "produto",
+    })
+    out.push({ lineId: l.lineId, descricao: l.descricao, legalDias: c.legal.dias, contratualFim: c.contratualFim, coberturaFim: c.coberturaFim })
+  }
+  return out
+}
+
+/** Texto curto para o comprovante: "Item — legal 90 dias; contratual até X; cobertura até Y". */
+export function textoGarantiasCupom(previas: readonly GarantiaPrevia[]): string {
+  return previas
+    .map((p) => `${p.descricao} — legal ${p.legalDias} dias${p.contratualFim ? `; contratual até ${diaBr(p.contratualFim)}` : ""}; cobertura até ${diaBr(p.coberturaFim)}`)
+    .join(" · ")
 }
 
 export const RETROATIVA_CENARIO_B_TEXTO =
@@ -245,7 +326,7 @@ export type BuildComercialInput = {
   /** `unitPrice` de cada linha enviada (mesma ordem de `sentLineIds`). */
   sentUnitPrices: readonly number[]
   retroativa: RetroativaForm
-  recursos: { retroativa: boolean; brindes: boolean }
+  recursos: { retroativa: boolean; brindes: boolean; /** `sales.detailedWarranty` operacional. */ garantias?: boolean }
   podeRetroativa: boolean
   agora: Date
   limiteDias: number | null | undefined
@@ -295,7 +376,24 @@ export function buildComercialPayload(
     regularizacao = r.regularizacao
   }
 
-  if (!comercial.brindes && !comercial.retroativa) return { ok: true }
+  // Garantias por item (recurso `sales.detailedWarranty`): `lineIndex` no `saleLines` REALMENTE enviado.
+  const comGarantia = input.cart.filter((l) => l.garantia && l.isAparelho !== true)
+  if (comGarantia.length > 0) {
+    if (input.recursos.garantias !== true) {
+      return { ok: false, error: "Garantias por item estão desligadas nesta unidade. Remova as garantias detalhadas.", field: "garantias" }
+    }
+    const garantias: GarantiaItemPedido[] = []
+    for (const line of comGarantia) {
+      const lineIndex = input.sentLineIds.indexOf(line.lineId)
+      if (lineIndex < 0) return { ok: false, error: "Linha da garantia não está entre os itens enviados.", field: "garantias" }
+      const v = validarGarantiaLinha(line.garantia!)
+      if (!v.ok) return v
+      garantias.push({ lineIndex, ...v.garantia })
+    }
+    comercial.garantias = garantias.sort((a, b) => a.lineIndex - b.lineIndex)
+  }
+
+  if (!comercial.brindes && !comercial.retroativa && !comercial.garantias) return { ok: true }
   return regularizacao ? { ok: true, comercial, regularizacao } : { ok: true, comercial }
 }
 
@@ -453,7 +551,7 @@ export function derivarCaracteristicas(input: {
     // Crediário da loja (a prazo/carnê) NUNCA se confunde com parcelamento no cartão.
     crediarioLoja: tipos.has("a_prazo") || tipos.has("carne"),
     cartaoCredito: tipos.has("cartao_credito"),
-    comGarantia: input.cart.some((l) => l.isAparelho === true || (l.garantiaDias ?? 0) > 0),
+    comGarantia: input.cart.some((l) => l.isAparelho === true || (l.garantiaDias ?? 0) > 0 || !!l.garantia),
     pagamentoMisto: tipos.size > 1,
     retroativa: input.retroativa,
     comBrinde: input.cart.some((l) => !!l.brinde),

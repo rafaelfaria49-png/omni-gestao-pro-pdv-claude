@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest"
 import {
   MODOS_RETROATIVA,
+  garantiaInicialDaLinha,
+  inicioGarantiaPrevia,
+  previaGarantias,
+  textoGarantiasCupom,
   RETROATIVA_FORM_VAZIA,
   USADO_FORM_VAZIO,
   centavosDoTexto,
@@ -303,5 +307,53 @@ describe("usado como parte do pagamento — plano e pagamentos", () => {
     expect(validarUsadoForm({ ...ok, imei1: "" })).toMatchObject({ ok: false, field: "imei1" })
     expect(validarUsadoForm({ ...ok, valorAvaliado: "0" })).toMatchObject({ ok: false, field: "valorAvaliado" })
     expect(validarUsadoForm({ ...ok, documentoOrigemTipo: "nota_fiscal" })).toMatchObject({ ok: false, field: "documentoOrigemNumero" })
+  })
+})
+
+describe("garantias por item — payload, migração e prévia", () => {
+  const g = { duravel: true, contratualDias: 90 }
+
+  it("lineIndex = índice no saleLines enviado; aparelho fica fora", () => {
+    const cart: ComercialCartLine[] = [
+      { lineId: "a" },
+      { lineId: "ap", isAparelho: true, garantia: g },
+      { lineId: "b", garantia: { ...g, fabricante: { texto: " Rede autorizada ", meses: 12 } } },
+    ]
+    const r = buildComercialPayload(base({ cart, sentLineIds: ["a", "ap", "b"], sentUnitPrices: [10, 100, 20], recursos: { retroativa: true, brindes: true, garantias: true } }))
+    expect(r).toEqual({
+      ok: true,
+      comercial: { garantias: [{ lineIndex: 2, duravel: true, contratualDias: 90, fabricante: { texto: "Rede autorizada", meses: 12 } }] },
+    })
+  })
+
+  it("recurso desligado ou dados inválidos: falha em vez de enviar", () => {
+    const cart: ComercialCartLine[] = [{ lineId: "a", garantia: g }]
+    expect(buildComercialPayload(base({ cart, sentLineIds: ["a"], sentUnitPrices: [10] }))).toMatchObject({ ok: false, field: "garantias" })
+    const on = { retroativa: true, brindes: true, garantias: true }
+    expect(buildComercialPayload(base({ cart: [{ lineId: "a", garantia: { ...g, contratualDias: 5000 } }], sentLineIds: ["a"], sentUnitPrices: [10], recursos: on })).ok).toBe(false)
+    expect(buildComercialPayload(base({ cart: [{ lineId: "a", garantia: { ...g, fornecedor: { texto: "x", dias: 30 } } }], sentLineIds: ["a"], sentUnitPrices: [10], recursos: on })).ok).toBe(false)
+    expect(buildComercialPayload(base({ cart, sentLineIds: [], sentUnitPrices: [], recursos: on })).ok).toBe(false)
+  })
+
+  it("migra detail.garantiaDias para contratualDias (com clamp)", () => {
+    expect(garantiaInicialDaLinha(30)).toEqual({ duravel: true, contratualDias: 30 })
+    expect(garantiaInicialDaLinha(undefined)).toEqual({ duravel: true, contratualDias: 0 })
+    expect(garantiaInicialDaLinha(99999).contratualDias).toBe(1825)
+  })
+
+  it("prévia: início = entrega efetiva da retroativa, senão hoje; datas da calculadora do servidor", () => {
+    expect(inicioGarantiaPrevia({ ativa: false, dataEfetivaVenda: "", dataEfetivaEntrega: "" }, AGORA)).toBe("2026-11-27")
+    expect(inicioGarantiaPrevia({ ativa: true, dataEfetivaVenda: "2026-11-20", dataEfetivaEntrega: "" }, AGORA)).toBe("2026-11-20")
+    expect(inicioGarantiaPrevia({ ativa: true, dataEfetivaVenda: "2026-11-20", dataEfetivaEntrega: "2026-11-22" }, AGORA)).toBe("2026-11-22")
+    const p = previaGarantias([{ lineId: "a", descricao: "Capinha", garantia: { duravel: true, contratualDias: 30 } }], "2026-11-27")
+    expect(p).toEqual([{ lineId: "a", descricao: "Capinha", legalDias: 90, contratualFim: "2026-12-27", coberturaFim: "2027-03-27" }])
+    expect(textoGarantiasCupom(p)).toBe("Capinha — legal 90 dias; contratual até 27/12/2026; cobertura até 27/03/2027")
+    expect(previaGarantias([{ lineId: "s", descricao: "Película", isServico: true, garantia: { duravel: false, contratualDias: 0 } }], "2026-11-27"))
+      .toEqual([{ lineId: "s", descricao: "Película", legalDias: 30, contratualFim: null, coberturaFim: "2026-12-27" }])
+  })
+
+  it("garantia detalhada marca a característica 'Com garantia'", () => {
+    const c = derivarCaracteristicas({ cart: [{ lineId: "a", garantia: g }], payments: [], retroativa: false, origemOrcamento: false })
+    expect(c.comGarantia).toBe(true)
   })
 })

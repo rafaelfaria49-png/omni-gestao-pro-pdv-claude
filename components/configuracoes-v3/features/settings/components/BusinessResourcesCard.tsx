@@ -826,7 +826,7 @@ function BusinessResourcesForm({
         ? "Preparação de cadastro. Venda fracionada e baixa em kg/g ainda indisponíveis; produtos por peso ficam bloqueados para venda."
         : item.key === "catalog.variants"
           ? "Preparação de cadastro. Estoque por combinação e venda de variações ainda indisponíveis."
-          : item.description
+          : (item as (typeof BUSINESS_RESOURCES)[number]).description
       : OPERATIONAL_DESCRIPTIONS[item.key] ?? item.description;
     const requiresText =
       state.requested && state.missing.length > 0
