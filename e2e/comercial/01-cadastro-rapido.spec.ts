@@ -66,8 +66,8 @@ test("01 Cadastro rápido na Venda Completa: abandono não vende nem duplica; ve
   await dlg.getByRole("button", { name: "Cancelar" }).click()
 
   // ── Modelo NOVO cadastrado na hora: o snapshot do PDV ainda não conhece o Produto criado pelo servidor ──
-  // BUG DE PRODUTO (registrado, não corrigido): a venda é barrada pelo guard "Sem cadastro no estoque desta
-  // loja" até recarregar a tela. O spec prova isso, anota e segue pelo caminho suportado (recarregar).
+  // Antes da FINAL-CLOSURE-003 a venda era barrada por "Sem cadastro no estoque desta loja" até recarregar;
+  // agora o catálogo recarrega e a linha aponta para o item do catálogo.
   const imeiNovoModelo = novoImei()
   dlg = await abrirCadastroRapido(page)
   await preencher(dlg, imeiNovoModelo, `iPhone 13 Rápido ${tag}`, "2500", "1700")
@@ -82,19 +82,9 @@ test("01 Cadastro rápido na Venda Completa: abandono não vende nem duplica; ve
   await modal.getByRole("button", { name: /^PIX$/i }).click()
   await modal.getByRole("button", { name: "Confirmar Pagamento", exact: true }).click()
   await page.getByRole("alertdialog").getByRole("button", { name: "Sim, finalizar" }).click()
-  const bloqueio = page.getByText(/Sem cadastro no estoque desta loja/)
-  if (await bloqueio.waitFor({ state: "visible", timeout: 8_000 }).then(() => true, () => false)) {
-    test.info().annotations.push({ type: "BUG-PRODUTO", description: "Cadastro rápido de MODELO NOVO: venda barrada por \"Sem cadastro no estoque desta loja\" até recarregar (snapshot do PDV sem o Produto criado)." })
-    await page.screenshot({ path: shot("03-bug-cadastro-rapido-modelo-novo-desktop.png") })
-    expect(await db.aparelhoVenda.count({ where: { aparelhoId: (await db.aparelhoFisico.findFirstOrThrow({ where: { storeId: STORE, imei1: imeiNovoModelo } })).id } })).toBe(0)
-    await modal.getByRole("button", { name: "Cancelar" }).click()
-    // Caminho suportado: recarregar. O rascunho (cliente + unidade reservada) volta e agora o Produto existe no snapshot.
-    await page.reload()
-    await expect(page.getByText("Garantia dos aparelhos")).toBeVisible({ timeout: 60_000 })
-    await finalizarVenda(page)
-  } else {
-    await fecharComprovante(page)
-  }
+  // Corrigido na FINAL-CLOSURE-003: o catálogo recarrega e a linha passa ao item do catálogo — vende sem recarregar a tela.
+  await expect(page.getByText(/Sem cadastro no estoque desta loja/)).toHaveCount(0)
+  await fecharComprovante(page)
   const docs = page.getByRole("dialog", { name: "Documentos do aparelho" })
   await expect(docs).toBeVisible({ timeout: 60_000 })
   await docs.getByRole("button", { name: "Fechar" }).first().click()
