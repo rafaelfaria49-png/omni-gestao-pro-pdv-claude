@@ -744,6 +744,8 @@ model OrdemServico {
 
   itens                  OrdemServicoItem[]
   garantiasOperacionais  GarantiaOrdemServico[]
+  /// Custos comerciais apropriados à OS (VC-08 · ADR-0025). Leitura gerencial; não altera o payload financeiro.
+  custosComerciais       ComercialCustoLancamento[]
 
   @@index([storeId])
   @@index([clienteId])
@@ -4173,8 +4175,12 @@ model ComercialCustoOrigem {
 model ComercialCustoLancamento {
   id            String   @id @default(cuid())
   storeId       String   @map("storeId")
-  aparelhoId    String   @map("aparelhoId")
-  aparelho      AparelhoFisico @relation(fields: [aparelhoId, storeId], references: [id, storeId], onDelete: Restrict)
+  /// Alvo do custo: a unidade (aparelhoId) OU a Ordem de Serviço (ordemServicoId) — exatamente um (CHECK alvo_ck, VC-08).
+  aparelhoId    String?  @map("aparelhoId")
+  aparelho      AparelhoFisico? @relation(fields: [aparelhoId, storeId], references: [id, storeId], onDelete: Restrict)
+  /// OS que recebe o custo (mesma loja — trigger os_loja). Custo de OS nunca altera orçamento, receita ou recebíveis da OS.
+  ordemServicoId String? @map("ordemServicoId")
+  ordemServico  OrdemServico? @relation(fields: [ordemServicoId], references: [id], onDelete: Restrict)
   /// peca | mao_obra_interna | servico_terceirizado | frete | outro
   categoria     String   @map("categoria")
   /// estoque | preexistente | vinculo_financeiro | nova_compra | gerencial
@@ -4206,6 +4212,7 @@ model ComercialCustoLancamento {
 
   @@unique([storeId, idempotencyKey])
   @@index([storeId, aparelhoId, status])
+  @@index([storeId, ordemServicoId, status])
   @@index([storeId, origemFinanceiraId])
   @@map("comercial_custos_lancamentos")
 }

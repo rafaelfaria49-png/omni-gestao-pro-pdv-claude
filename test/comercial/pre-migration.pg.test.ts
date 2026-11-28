@@ -29,6 +29,35 @@ import { vendaTemAparelhoForaDoPayloadTx } from "@/lib/comercial/venda/regulariz
 import { upsertVendaInTransaction, type SalePayload } from "@/lib/ops-upsert-venda"
 import { buildReport } from "@/lib/relatorios/service"
 import { parseReportQuery } from "@/lib/relatorios/contracts"
+import * as custos from "@/lib/comercial/custos/service"
+import { obterCustosOS } from "@/lib/comercial/os-custos"
+import { consumeEstoqueFromOS } from "@/lib/operacoes/adapters/os-estoque"
+import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
+
+/** Divide um .sql versionado em comandos, respeitando blocos $tag$…$tag$ (DO/funções) e comentários de linha. */
+function comandosSql(sql: string): string[] {
+  const out: string[] = []
+  let atual = ""
+  let tag: string | null = null
+  for (const linha of sql.split(/\r?\n/)) {
+    const l = tag ? linha : linha.replace(/--.*$/, "")
+    let i = 0
+    while (i < l.length) {
+      const m = /^\$[A-Za-z_]*\$/.exec(l.slice(i))
+      if (m) { tag = tag === null ? m[0] : tag === m[0] ? null : tag; atual += m[0]; i += m[0].length; continue }
+      const ch = l[i]
+      if (ch === ";" && tag === null) { if (atual.trim()) out.push(atual.trim()); atual = "" } else atual += ch
+      i += 1
+    }
+    atual += "\n"
+  }
+  if (atual.trim()) out.push(atual.trim())
+  return out
+}
+async function aplicarDown(migration: string) {
+  const down = readFileSync(join(process.cwd(), `prisma/migrations/${migration}/down.sql`), "utf8")
+  for (const stmt of comandosSql(down)) await db.$executeRawUnsafe(stmt)
+}
 
 type Db = Parameters<typeof apa.listarAparelhos>[2]
 const D = db as unknown as Db
@@ -46,9 +75,9 @@ function ok<T extends { ok: boolean }>(r: T | apa.Fail): T {
 }
 
 beforeAll(async () => {
-  // Reverte a migration comercial com o down.sql versionado (o rollback precisa funcionar).
-  const down = readFileSync(join(process.cwd(), "prisma/migrations/20261129120000_comercial_custos_preparacao/down.sql"), "utf8")
-  for (const stmt of down.replace(/--.*$/gm, "").split(";").map((x) => x.trim()).filter(Boolean)) await db.$executeRawUnsafe(stmt)
+  // VC-08: primeiro reverte SÓ a migration de custos por OS (estado intermediário do rollout);
+  // a migration comercial base é revertida no bloco seguinte (o rollback de ambas precisa funcionar).
+  await aplicarDown("20261130120000_comercial_custos_os")
   __resetComercialInstaladoParaTestes()
   await db.store.create({ data: { id: LOJA, name: "Loja pré-migration", cnpj: "00.000.000/0001-00", moduleAccess: Prisma.DbNull } })
   // Recursos comerciais LIGADOS na configuração — o código ainda não pode tocar tabelas inexistentes.
@@ -61,7 +90,50 @@ beforeAll(async () => {
 
 afterAll(async () => { await db.$disconnect() })
 
+describe("VC-08 — banco com a migration comercial base e SEM a de custos por OS", () => {
+  it("down.sql da OS reverteu a coluna e o código trata como não instalado", async () => {
+    const col = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'comercial_custos_lancamentos' AND column_name = 'ordemServicoId'`
+    expect(col[0]?.n).toBe(0)
+    expect(await db.$queryRaw<Array<{ t: string | null }>>`SELECT to_regclass('public.comercial_custos_lancamentos')::text AS t`).toEqual([{ t: "comercial_custos_lancamentos" }])
+    expect(await comercialInstalado(db)).toBe(false)
+  })
+
+  it("custos da OS respondem 503 e a OS segue funcionando intacta (baixa oficial de estoque inclusive)", async () => {
+    const p = await db.produto.create({ data: { storeId: LOJA, name: `Tela OS pré ${sufixo}`, sku: `SKU-ospre-${sufixo}`, stock: 0, price: 100 } })
+    await db.$transaction(async (tx) => {
+      const r = await applyStockMutationTx(tx as unknown as StockLedgerTx, { storeId: LOJA, principal: null, source: "estoque-actions", operatorLabel: "QA" },
+        { kind: "entrada", produtoId: p.id, quantidade: 3, custoUnitario: 40, origem: "manual", idempotencyKey: `qa-ospre:${p.id}` })
+      if (!r.ok) throw new Error(r.code)
+    })
+    const osId = `os-pre-${sufixo}`
+    const pecas = [{ id: "pc1", nome: "Tela", produtoId: p.id, quantidade: 1, valorUnitario: 180 }]
+    const payload = { id: osId, codigo: `OS-PRE-${sufixo}`, storeId: LOJA, status: "em_execucao", orcamento: { id: "orc1", status: "aprovado", pecas, servicos: [], desconto: 0, total: 180 } }
+    await db.ordemServico.create({ data: { id: osId, storeId: LOJA, numero: payload.codigo, payload: payload as Prisma.InputJsonValue, valorTotal: 180 } })
+    const antes = JSON.stringify(await db.ordemServico.findUniqueOrThrow({ where: { id: osId } }))
+    const fin = { view: true, edit: true }
+    expect(await custos.lancarCustoOS(ADMIN, osId, { operationId: `pre_${sufixo}_1`, origem: "gerencial", descricao: "Hora", valorCentavos: 100 }, fin, D))
+      .toMatchObject({ ok: false, status: 503, code: "COMERCIAL_NAO_INSTALADO" })
+    expect(await obterCustosOS(ADMIN, osId, fin, D)).toMatchObject({ ok: false, status: 503, code: "COMERCIAL_NAO_INSTALADO" })
+    expect(await custos.estornarCustoOS(ADMIN, osId, "x", { motivo: "motivo qualquer" }, D)).toMatchObject({ ok: false, status: 503, code: "COMERCIAL_NAO_INSTALADO" })
+    expect(JSON.stringify(await db.ordemServico.findUniqueOrThrow({ where: { id: osId } }))).toBe(antes)
+    // Fluxo oficial da OS continua: baixa real de estoque pelo adapter, sem tocar em tabelas comerciais.
+    expect(await consumeEstoqueFromOS({ storeId: LOJA, osId, operador: "QA" })).toMatchObject({ ok: true, status: "consumed" })
+    expect((await db.produto.findUniqueOrThrow({ where: { id: p.id } })).stock).toBe(2)
+  })
+
+  it("liberação de aparelho não toca na tabela comercial sem a coluna nova", async () => {
+    const a = ok(await apa.cadastrarAparelho(ADMIN, { marca: "Apple", modelo: "iPhone 13", condicao: "seminovo", imei1: imei(), custoAquisicao: 1500, precoVenda: 2100, checklist: { liga: "PASS" } }, D))
+    ok(await apa.registrarConferenciaRestricao(ADMIN, a.aparelho.id, { resultado: "sem_restricao", fonte: "Manual" }, D))
+    ok(await apa.liberarParaVenda(ADMIN, a.aparelho.id, D))
+  })
+})
+
 describe("Banco anterior à migration comercial (rollout: código antes do apply)", () => {
+  beforeAll(async () => {
+    // Reverte a migration comercial base com o down.sql versionado (o rollback precisa funcionar).
+    await aplicarDown("20261129120000_comercial_custos_preparacao")
+    __resetComercialInstaladoParaTestes()
+  }, 60_000)
   it("down.sql removeu as tabelas e o código detecta a ausência", async () => {
     const r = await db.$queryRaw<Array<{ t: string | null }>>`SELECT to_regclass('public.comercial_custos_lancamentos')::text AS t`
     expect(r[0]?.t).toBeNull()

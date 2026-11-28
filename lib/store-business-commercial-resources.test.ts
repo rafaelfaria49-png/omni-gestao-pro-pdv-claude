@@ -6,7 +6,7 @@ import {
 
 const caps = (primaryBranch: BusinessBranch, overrides: StoreCapabilitiesV1["overrides"] = {}): StoreCapabilitiesV1 => ({ version: 1, business: { primaryBranch }, overrides })
 const COMERCIAIS = [
-  "commercial.refurbishment", "commercial.historicalCost", "commercial.implantationMode",
+  "commercial.refurbishment", "commercial.historicalCost", "commercial.implantationMode", "commercial.osCosts",
   "sales.retroactive", "sales.gifts", "sales.quickDeviceRegistration", "sales.tradeIn", "sales.detailedWarranty",
 ] as const
 
@@ -62,6 +62,13 @@ describe("VC-00 — recursos multissegmento combináveis (mesmo registry)", () =
     expect(businessResourceModule("commercial.refurbishment")).toBe("deviceCatalog")
     expect(businessResourceModule("sales.retroactive")).toBeNull()
     expect(businessResourceModule("service.technical")).toBe("operacoes")
+  })
+  it("VC-08: custos por OS dependem da assistência técnica e do módulo de operações", () => {
+    expect(businessResourceModule("commercial.osCosts")).toBe("operacoes")
+    expect(resolveBusinessResource(caps("comercio", { "commercial.osCosts": true }), "commercial.osCosts")).toMatchObject({ operational: false, missing: ["service.technical"] })
+    expect(resolveBusinessResource(caps("assistencia", { "commercial.osCosts": true }), "commercial.osCosts")).toMatchObject({ operational: true, missing: [] })
+    expect(resolveBusinessResource(caps("assistencia"), "commercial.osCosts")).toMatchObject({ operational: false, source: "manual" })
+    expect(validateCapabilitiesPayload({ version: 1, overrides: { "commercial.osCosts": true } }).ok).toBe(true)
   })
   it("limite retroativo validado no servidor (1..365 inteiro)", () => {
     for (const limiteDias of [0, 366, 2.5, "30"]) {

@@ -162,3 +162,9 @@ export function isCustoCategoria(v: unknown): v is CustoCategoria {
 export function isCustoStatus(v: unknown): v is CustoStatus {
   return typeof v === "string" && (CUSTO_STATUS as readonly string[]).includes(v)
 }
+
+/** Marcador gravado pelo saldo inicial de implantação com custo desconhecido (lib/comercial/implantacao.ts). */
+export function temCustoDesconhecidoNoEstoque(metadata: unknown): boolean {
+  const m = (metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>).comercialCustoEstoque : null) as { desconhecido?: unknown } | null
+  return !!m && m.desconhecido === true
+}

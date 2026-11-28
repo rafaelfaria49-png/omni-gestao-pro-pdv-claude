@@ -105,9 +105,12 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
         count(*) FILTER(WHERE status='disponivel' AND propriedade='loja' AND "entradaEstoqueEm" IS NOT NULL AND "entradaEstoqueEm"<${stoppedCutoff})::int AS parados,
         coalesce(sum(coalesce(acq,0)+desp+ap) FILTER(WHERE status='disponivel' AND propriedade='loja' AND "entradaEstoqueEm" IS NOT NULL AND "entradaEstoqueEm"<${stoppedCutoff}),0)::float8 AS "capitalParado"
       FROM x`),
-    db.$queryRaw<{ conhecido: number; desconhecidos: number; n: number }[]>(Prisma.sql`
-      SELECT coalesce(sum(l."valorCentavos") FILTER(WHERE l."valorCentavos" IS NOT NULL AND NOT (l.origem='estoque' AND ${unkProduct})),0)::float8 AS conhecido,
-        count(*) FILTER(WHERE l."valorCentavos" IS NULL OR (l.origem='estoque' AND ${unkProduct}))::int AS desconhecidos, count(*)::int AS n
+    // VC-08: lançamentos de OS (aparelhoId NULL) ficam FORA dos custos de unidade e são contados à parte.
+    db.$queryRaw<{ conhecido: number; desconhecidos: number; n: number; osConhecido: number; osDesconhecidos: number; osN: number }[]>(Prisma.sql`
+      SELECT coalesce(sum(l."valorCentavos") FILTER(WHERE l."aparelhoId" IS NOT NULL AND l."valorCentavos" IS NOT NULL AND NOT (l.origem='estoque' AND ${unkProduct})),0)::float8 AS conhecido,
+        count(*) FILTER(WHERE l."aparelhoId" IS NOT NULL AND (l."valorCentavos" IS NULL OR (l.origem='estoque' AND ${unkProduct})))::int AS desconhecidos, count(*) FILTER(WHERE l."aparelhoId" IS NOT NULL)::int AS n,
+        coalesce(sum(l."valorCentavos") FILTER(WHERE l."aparelhoId" IS NULL AND l."valorCentavos" IS NOT NULL AND NOT (l.origem='estoque' AND ${unkProduct})),0)::float8 AS "osConhecido",
+        count(*) FILTER(WHERE l."aparelhoId" IS NULL AND (l."valorCentavos" IS NULL OR (l.origem='estoque' AND ${unkProduct})))::int AS "osDesconhecidos", count(*) FILTER(WHERE l."aparelhoId" IS NULL)::int AS "osN"
       FROM comercial_custos_lancamentos l
       LEFT JOIN estoque_produtos pr ON pr.id=l."produtoId" AND pr."storeId"=l."storeId"
       WHERE l."storeId"=${storeId} AND l.status='ativo' AND ${inPeriod(Prisma.sql`l."createdAt"`)}`),
@@ -201,7 +204,7 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
         coalesce(sum(l."valorCentavos") FILTER(WHERE l."valorCentavos" IS NOT NULL AND NOT (l.origem='estoque' AND ${unkProduct})),0)::float8 AS valor
       FROM comercial_custos_lancamentos l
       LEFT JOIN estoque_produtos pr ON pr.id=l."produtoId" AND pr."storeId"=l."storeId"
-      WHERE l."storeId"=${storeId} AND l.status='ativo' AND ${inPeriod(Prisma.sql`l."createdAt"`)}
+      WHERE l."storeId"=${storeId} AND l.status='ativo' AND l."aparelhoId" IS NOT NULL AND ${inPeriod(Prisma.sql`l."createdAt"`)}
       GROUP BY 1,2 ORDER BY 1,2`),
   ])
   const ret = returns[0], war = warranties[0], tr = trade[0], rd = regD[0]
@@ -217,6 +220,8 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
       ...(u.acqDesconhecidos > 0 ? { reason: `${u.acqDesconhecidos} unidade(s) com custo de aquisição desconhecido não somadas.` } : {}) },
     { key: "appliedCosts", label: la.desconhecidos > 0 ? "Custos aplicados no período (parcial)" : "Custos aplicados no período", value: reais(la.conhecido), format: "money" },
     { key: "unknownCosts", label: "Lançamentos de custo com valor desconhecido", value: la.desconhecidos, format: "number" },
+    { key: "osCosts", label: la.osDesconhecidos > 0 ? "Custos apropriados a OS no período (parcial)" : "Custos apropriados a OS no período", value: reais(la.osConhecido), format: "money",
+      ...(la.osDesconhecidos > 0 ? { reason: `${la.osDesconhecidos} lançamento(s) de OS com custo desconhecido não somados.` } : {}) },
     { key: "capital", label: capitalLabel, value: reais(u.capital), format: "money",
       ...(u.capitalParcial > 0 ? { reason: `${u.capitalParcial} unidade(s) com custo incompleto: o valor é um mínimo, não o total.` } : {}) },
     { key: "margin", label: "Margem bruta histórica (custo congelado completo)", value: so.completos > 0 ? reais(so.margem) : null, format: "money",
@@ -236,6 +241,7 @@ export async function comercialReport(db: ReportDb, storeId: string, q: ReportQu
 
   const limitations = [...BASE_LIMITATIONS,
     `Vendas do período sem custo congelado completo (legadas ou com componente desconhecido), excluídas da margem: ${missingSalesCost}.`,
+    "Custos apropriados a OS (VC-08) somam só os lançamentos feitos na OS; as peças do orçamento baixadas pelo estoque da OS e a margem por OS ficam no painel Custos e margem de cada OS, não aqui.",
     "Estoque parado considera unidades disponíveis com data de entrada em estoque registrada; unidades sem essa data não são classificadas.",
     "Capital imobilizado, em preparação e disponíveis refletem a posição atual das unidades, não o fim do período.",
     "Tempo até a venda usa a primeira entrada em estoque da unidade; unidades recompradas podem distorcer a média.",
