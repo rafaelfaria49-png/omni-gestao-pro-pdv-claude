@@ -46,16 +46,38 @@ física · 🔒 dependência externa · ⬜ não implementado.
 |---|---|---|
 | Gasto como origem | ✅ (PG G004 45/45) | `gestor_money_gasto` só LÊ o gasto (sem motor paralelo); título de gasto nunca é 2ª origem, com flag ligada ou desligada; estoque de título do gasto bloqueia; gasto estornado/cancelado recusado; desligado falha fechado |
 
+## Ressalvas residuais — encerradas (FINAL-CLOSURE-003)
+
+| Ressalva | Encerramento |
+|---|---|
+| Teto cumulativo do cenário D | Soma das unidades regularizadas por venda ≤ total registrado, sob `FOR UPDATE`; mesmo IMEI/série nunca em duas vendas (`REGULARIZACAO_EXCEDE_VENDA`, `APARELHO_JA_REGULARIZADO`) |
+| Evento de criação alterado | Cadastro rápido grava evento ADICIONAL; nenhum `aparelhoEvento.update` no código |
+| Custo desconhecido nunca limpo | Regularização auditada com evidência (unidade e produto); custo congelado de venda nunca reescrito; custo médio ainda diluído recusado (`CUSTO_MEDIO_DILUIDO`); relatório trata como desconhecido o que ocorreu até `desconhecidoAte` |
+| Usado: venda "paga" × diferença pendente | Liquidação separa venda quitada / saldo a prazo do cliente e diferença pendente em Contas a Pagar; compra do usado fica `parcial`; nenhum pagamento inventado |
+| Reversões impossíveis | Continuam fail-closed, agora com o próximo passo na mensagem (códigos estáveis) |
+| Migration editada no lugar | Nunca aplicada fora de PG descartável — evidência em `docs/ai-execution/_evidence/OMNI-COMMERCIAL-ENTERPRISE-FINAL-CLOSURE-003/migration-never-applied.md`; a conferência de `_prisma_migrations` em Production fica para verificação humana |
+
 ## Revisão independente
 
 - PR 1: rodadas 1–2 (APPROVE após 3 P1); rodada 3 APPROVE_WITH_FIXES → P2-1..P2-5, P2-8 e P3 corrigidos com teste.
 - PR 2: REQUEST_CHANGES (P1-GM-1, P2-6, P2-7) → corrigidos com teste em `05eeb42`.
-- P3 residuais (não bloqueiam): migration editada no lugar (nunca aplicada); teto de preço cumulativo do cenário D; reversões impossíveis ficam fail-closed; troca de usado marca a venda paga com título da diferença pendente; marcador de custo desconhecido nunca é limpo; cadastro rápido atualiza o evento de criação.
+- P3 residuais da rodada 3: encerrados (tabela acima).
+
+## Ordem segura de migration e deploy
+
+1. **#405 (Gestor Money)** primeiro: as migrations `20261126*`–`20261127*` antes do código (o código da #405 sem o schema derruba o Financeiro), na janela prevista pela própria #405.
+2. **#419 (núcleo comercial)**: aplicar `20261129120000_comercial_custos_preparacao` **e** `20261130120000_comercial_custos_os` juntas, antes do deploy. O código também é compatível sem elas (prova: `test/comercial/pre-migration.pg.test.ts`) — responde 503 `COMERCIAL_NAO_INSTALADO` e não toca venda/OS/liberação —, mas a ordem recomendada é migration → deploy. Upgrade de banco legado provado por `test/comercial/legacy-upgrade.pg.test.ts` (drift zero, colunas legadas intactas, recursos desligados).
+3. **#420 (vínculo Gestor Money)**: sem migration própria; depois de #405 e #419 em Production.
+4. Rollback do núcleo: desligar recursos; se preciso, `down.sql` na ordem inversa (`20261130120000` → `20261129120000`), que recusa reverter havendo dados comerciais.
+
+## Evolução futura (fora desta consolidação)
+
+- **VC-10**: vitrine (sem IMEI/aquisição), etiquetas de vitrine, interesse de clientes com consentimento de contato, consignação (só com contrato de propriedade/repasse). Não bloqueia o núcleo comercial.
 
 ## Rollout
 
 1. Merge na ordem #405 → #419 → #420, somente com autorização.
-2. Migration `20261129120000_comercial_custos_preparacao` em Production somente com autorização, backup/PITR (Neon) e janela; rollback = `down.sql` (sem dados comerciais) ou desligar recursos.
+2. Migrations `20261129120000` + `20261130120000` em Production somente com autorização, backup/PITR (Neon) e janela; rollback = `down.sql` (sem dados comerciais) ou desligar recursos.
 3. Ligar recursos por loja (todos desligados por padrão; lojas legadas intactas).
 4. Homologação física: prontuário, liberação, venda com custo congelado, regularização B/C, troca de usado, devolução, relatório.
-5. Próximo: apropriação de custos de peças/serviço à OS; vitrine/etiquetas/interesse (VC-10).
+5. Próximo: VC-10 (seção acima).
