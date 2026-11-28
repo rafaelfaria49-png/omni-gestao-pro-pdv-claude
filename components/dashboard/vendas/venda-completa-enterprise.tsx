@@ -564,6 +564,24 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
     } catch { /* ignore */ }
   }, [inventory, storeId, toast])
 
+  // ── Linha de aparelho com produto recém-criado (cadastro rápido, modelo novo) ─────
+  // A linha entra com o id do banco; quando o catálogo recarrega, passa a apontar para o item do
+  // catálogo (mesmo `dbId`) — sem isso a finalização recusaria "Sem cadastro no estoque desta loja".
+  useEffect(() => {
+    if (!Array.isArray(inventory) || inventory.length === 0) return
+    setCart((prev) => {
+      let mudou = false
+      const next = prev.map((l) => {
+        if (!l.device || inventory.some((i) => i.id === l.inventoryId)) return l
+        const item = inventory.find((i) => i.dbId === l.device!.produtoId)
+        if (!item) return l
+        mudou = true
+        return { ...l, inventoryId: item.id }
+      })
+      return mudou ? next : prev
+    })
+  }, [inventory])
+
   // ── Draft save ────────────────────────────────────────────────────────────
   useEffect(() => {
     if (!hasDraftRestored.current) return
@@ -2876,6 +2894,9 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
           jaNoCarrinho={cart.flatMap((l) => (l.device ? [l.device.deviceSale.aparelhoId] : []))}
           onConfirm={(linha) => {
             const produto = inventory.find((i) => i.dbId === linha.produtoId)
+            // Cadastro rápido com modelo NOVO: o produto acabou de nascer no servidor e ainda não está no
+            // catálogo desta tela — recarrega; o efeito de reconciliação troca o id provisório pelo do catálogo.
+            if (!produto) void refreshCatalogFromServer()
             setCart((prev) => [
               ...prev,
               {

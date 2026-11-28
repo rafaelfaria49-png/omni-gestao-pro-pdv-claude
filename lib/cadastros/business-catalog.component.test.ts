@@ -275,8 +275,8 @@ describe("Editor oficial de configuração", () => {
     fireEvent.click(box)
     fireEvent.click(box)
     expect(screen.getAllByText("Sugestão do ramo").length).toBe(5)
-    // IMEI + 8 recursos comerciais avançados: todos só por ativação manual.
-    expect(screen.getAllByText("Ativação manual").length).toBe(9)
+    // IMEI + 9 recursos comerciais avançados (inclui custos e margem por OS): todos só por ativação manual.
+    expect(screen.getAllByText("Ativação manual").length).toBe(10)
     expect((screen.getByRole("button", { name: "Salvar ramo e recursos" }) as HTMLButtonElement).disabled).toBe(true)
   })
   it.each(["padaria", "assistencia", "acessorios"] as const)("%s: aparelhos por IMEI aparece desligado e como ativação manual, não como sugestão", (branch) => {
@@ -307,9 +307,9 @@ describe("Editor oficial de configuração", () => {
     h.capabilities = { version: 1, business: { primaryBranch: "assistencia" } }
     render(React.createElement(BusinessResourcesCard))
     expect(screen.getByRole("button", { name: /Vendas e atendimento/ })).toBeTruthy()
-    expect(screen.getByRole("button", { name: /Assistência técnicas*1 de 1 ativos/ })).toBeTruthy()
-    expect(screen.getByTestId("business-resources-total").textContent).toMatch(/^3 de 14 ativos$/)
-    const trigger = screen.getByRole("button", { name: /Assistência técnicas*1 de 1 ativos/ })
+    expect(screen.getByRole("button", { name: /Assistência técnicas*1 de 2 ativos/ })).toBeTruthy()
+    expect(screen.getByTestId("business-resources-total").textContent).toMatch(/^3 de 15 ativos$/)
+    const trigger = screen.getByRole("button", { name: /Assistência técnicas*1 de 2 ativos/ })
     fireEvent.click(trigger)
     expect(screen.queryByRole("checkbox", { name: /^Assistência técnica/ })).toBeNull()
     fireEvent.click(trigger)
