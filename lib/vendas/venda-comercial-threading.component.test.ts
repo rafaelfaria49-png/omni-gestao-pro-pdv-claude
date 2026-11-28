@@ -24,6 +24,8 @@ type Wire = { sale: SaleRecord & { comercial?: unknown }; clientSaleId?: string 
 
 class ServerModel {
   down = false
+  /** Sem sessão de caixa aberta no servidor (PDV com caixa fechado). */
+  semCaixa = false
   posts: Wire[] = []
   next: Array<{ status: number; body: Record<string, unknown> }> = []
   private seq = 0
@@ -68,6 +70,7 @@ class ServerModel {
     if (url.pathname === "/api/ops/vendas-list") return this.json(200, { sales: [] })
     if (url.pathname === "/api/ops/credito-cliente") return this.json(200, { creditos: {} })
     if (url.pathname.startsWith("/api/ops/caixa")) {
+      if (this.semCaixa) return this.json(200, { sessoes: [] })
       return this.json(200, { sessoes: [{ id: `sess-${storeId}`, storeId, terminalId: null, saldoInicial: 0, abertaEm: new Date().toISOString() }] })
     }
     return this.json(200, {})
@@ -241,7 +244,8 @@ describe("regularização (cenário B) — overrides de registro", () => {
       },
     }
     expect(await sellWith({ comercial: c, regularizacao: REG })).toMatchObject({ ok: true, pending: false })
-    expect(server.posts[0].sale.sessaoId).toBe(`sess-${STORE}`)
+    // C não se vincula à sessão de hoje (nem usa os overrides de B).
+    expect(server.posts[0].sale.sessaoId).toBeUndefined()
     expect(server.posts[0].sale.comercial).toEqual(c)
     await waitFor(() => expect(ops().sales.find((s) => s.syncPending === false)).toBeTruthy())
     expect(ops().caixa.totalEntradas).toBe(0)
@@ -262,5 +266,44 @@ describe("regularização (cenário B) — overrides de registro", () => {
     expect(enviado.at).toBe(REG.at)
     expect(enviado.sessaoId).toBe(REG.sessaoId)
     expect(ops().caixa.totalEntradas).toBe(0)
+  })
+})
+
+describe("pagamento já registrado (cenário C) — fora do caixa de hoje", () => {
+  const C: SaleComercialRequest = {
+    retroativa: {
+      modo: "pagamento_existente", dataEfetivaVenda: "2026-11-20", justificativa: "Pix recebido antes",
+      pagamentoExistente: { tipo: "movimentacao_financeira", id: "mov-1" },
+    },
+  }
+
+  it("não vincula a venda à sessão de hoje (fora dos totais/fechamento e do cancelamento dela)", async () => {
+    await mount()
+    expect(await sellWith({ comercial: C })).toMatchObject({ ok: true, pending: false })
+    expect(server.posts[0].sale.sessaoId).toBeUndefined()
+    await waitFor(() => expect(ops().sales.find((s) => s.syncPending === false)).toBeTruthy())
+    expect(ops().sales.find((s) => s.syncPending === false)?.sessaoId).toBeUndefined()
+    expect(ops().caixa.totalEntradas).toBe(0)
+  })
+
+  it("caixa de hoje fechado no PDV: C finaliza (o servidor não exige caixa); A continua bloqueada", async () => {
+    localStorage.setItem(KEY, JSON.stringify({
+      sales: [], devolucoes: [], pendingCaixaOperations: [], orcamentos: [], customerCredits: {},
+      caixa: { isOpen: false, saldoInicial: 0, dataAbertura: null, totalEntradas: 0, totalSaidas: 0 },
+      caixaSessaoId: null,
+    }))
+    server.semCaixa = true
+    await mount()
+    expect(ops().caixa.isOpen).toBe(false)
+    expect(await sellWith({})).toMatchObject({ ok: false, reason: "Caixa fechado." })
+    expect(await sellWith({ comercial: C })).toMatchObject({ ok: true })
+    expect(server.posts.at(-1)!.sale.comercial).toEqual(C)
+  })
+
+  it("garantias viajam em body.sale.comercial", async () => {
+    await mount()
+    const comGarantia: SaleComercialRequest = { garantias: [{ lineIndex: 0, duravel: true, contratualDias: 30 }] }
+    expect(await sellWith({ comercial: comGarantia })).toMatchObject({ ok: true })
+    expect(server.posts[0].sale.comercial).toEqual(comGarantia)
   })
 })

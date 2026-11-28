@@ -34,8 +34,8 @@ type MovLike = {
 /** Mesma regra do motor para "entrada que pode ser vinculada". Puro. */
 export function movimentacaoVinculavel(m: Pick<MovLike, "tipo" | "origem" | "referenciaId" | "valor">): boolean {
   if (m.tipo !== "entrada") return false
-  if (m.origem === "venda") return false
-  if (m.referenciaId && m.origem !== "manual") return false
+  // Allowlist (mesma regra do motor): só recebimento manual avulso, sem referência.
+  if (m.origem !== "manual" || m.referenciaId) return false
   return Number.isFinite(m.valor) && m.valor > 0
 }
 
@@ -69,9 +69,9 @@ export async function listarPagamentosExistentes(
     where: {
       storeId,
       tipo: "entrada",
-      origem: { not: "venda" },
+      origem: "manual",
+      referenciaId: null,
       createdAt: { gte: desde },
-      OR: [{ origem: "manual" }, { referenciaId: null }],
     },
     orderBy: { createdAt: "desc" },
     // Folga para as já vinculadas, removidas depois.

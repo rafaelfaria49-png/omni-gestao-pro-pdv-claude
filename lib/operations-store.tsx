@@ -142,6 +142,7 @@ import {
   sanitizeSaleRecords,
 } from "@/lib/pdv-mount-guards"
 import { markPdvMountStep } from "@/lib/pdv-mount-diagnostics"
+import type { GarantiaItemPedido } from "@/lib/comercial/garantias/contrato"
 import {
   CATALOG_SYNC_INTERVAL_MS,
   createCatalogSyncController,
@@ -182,6 +183,8 @@ export type SaleComercialRequest = {
     pagamentoExistente?: { tipo: "movimentacao_financeira"; id: string }
   }
   brindes?: Array<{ lineIndex: number; motivo: string }>
+  /** Garantias detalhadas por item (recurso `sales.detailedWarranty`); datas calculadas pelo servidor. */
+  garantias?: GarantiaItemPedido[]
 }
 
 /**
@@ -476,7 +479,8 @@ function discardPendingSaleFromState(prev: OpsState, sale: SaleRecord): OpsState
     sale,
     {
       applyStock: shouldReverseStockOnPendingDiscard(sale),
-      reverseFinance: shouldReverseFinanceOnPendingDiscard(sale),
+      // B/C nunca somaram no caixa de hoje (ver `applyLocalConfirmationToState`): nada a subtrair.
+      reverseFinance: shouldReverseFinanceOnPendingDiscard(sale) && !saleForaDoCaixaDeHoje(sale),
     },
   )
   return {
@@ -3463,7 +3467,10 @@ export function OperationsProvider({
         customerCredits: { ...current.customerCredits },
       }
 
-      if (!next.caixa.isOpen) {
+      // ADR-0026 cenário C: pagamento JÁ registrado no Financeiro — nada entra na gaveta de hoje e o
+      // servidor não exige caixa aberto; o PDV também não (A/B seguem exigindo).
+      const pagamentoExistenteC = comercial?.retroativa?.modo === "pagamento_existente"
+      if (!next.caixa.isOpen && !pagamentoExistenteC) {
         if (openCaixaIfClosed) {
           next.caixa = {
             isOpen: true,
@@ -3636,7 +3643,11 @@ export function OperationsProvider({
           ? { cashTendered: Math.round(cashTendered * 100) / 100 }
           : {}),
         cashierId: auditMeta?.cashierId,
-        sessaoId: overrideB?.sessaoId ?? next.caixaSessaoId ?? current.caixaSessaoId ?? undefined,
+        // C: sem vínculo à sessão de hoje — a venda não entra nos totais nem no fechamento desta gaveta,
+        // e um cancelamento dela também não mexe nesses totais (ela nunca esteve lá).
+        sessaoId: pagamentoExistenteC
+          ? undefined
+          : overrideB?.sessaoId ?? next.caixaSessaoId ?? current.caixaSessaoId ?? undefined,
         terminalId: readSelectedTerminal(lj)?.id || undefined,
         linkedOsId: linkedOsId?.trim() || undefined,
         discountAuthorizedByAdminId: auditMeta?.discountAuthorizedByAdminId,

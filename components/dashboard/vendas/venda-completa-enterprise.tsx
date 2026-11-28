@@ -143,6 +143,14 @@ import {
   type RetroativaForm,
 } from "./venda-completa-comercial"
 import { RetroativaModos } from "./comercial/retroativa-modos"
+import { GarantiasItensEditor } from "./comercial/GarantiasItensEditor"
+import {
+  garantiaInicialDaLinha,
+  inicioGarantiaPrevia,
+  previaGarantias,
+  textoGarantiasCupom,
+  type GarantiaLinha,
+} from "./venda-completa-comercial"
 import { NegociacaoUsadoDialog, type NegociacaoConcluida } from "./comercial/negociacao-usado-dialog"
 import { saleLineRecordFromFinalizeInput } from "@/lib/operations-sale-line"
 import type { SaleLineRecord } from "@/lib/operations-sale-types"
@@ -208,6 +216,8 @@ type CartLine = {
   device?: LinhaAparelho
   /** Brinde (recurso `sales.gifts`): preço 0 nesta venda; original guardado para desfazer. */
   brinde?: BrindeLinha
+  /** Garantia detalhada (recurso `sales.detailedWarranty`); nunca em aparelho por IMEI. */
+  garantia?: GarantiaLinha
 }
 
 type DraftData = {
@@ -439,6 +449,10 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
   const podeVerFinanceiro = storeBusiness.permissions?.financeiro.view === true
   // Usado como parte do pagamento (recurso `sales.tradeIn`): venda + aquisição numa transação do servidor.
   const tradeInOperacional = storeBusiness.resource("sales.tradeIn").operational
+  // Garantias detalhadas por item (recurso `sales.detailedWarranty`).
+  const garantiasOperacional = storeBusiness.resource("sales.detailedWarranty").operational
+  // Cenário C (pagamento já registrado): nada entra na gaveta de hoje — não exige caixa aberto.
+  const modoPagamentoExistente = retroativa.ativa && modoRetroativa(retroativa) === "pagamento_existente"
   const [negociacaoOpen, setNegociacaoOpen] = useState(false)
   const [observacaoGeral, setObservacaoGeral] = useState("")
   const [helpOpen, setHelpOpen] = useState(false)
@@ -769,6 +783,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       isServico: inventory.find((i) => i.id === l.inventoryId)?.category === "Servicos",
       garantiaDias: l.detail?.garantiaDias,
       brinde: l.brinde,
+      ...(l.garantia && !l.device ? { garantia: l.garantia } : {}),
     }
   }
 
@@ -798,7 +813,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       sentLineIds: sent.lineIds,
       sentUnitPrices: sent.unitPrices,
       retroativa,
-      recursos: { retroativa: retroativaOperacional, brindes: brindesOperacional },
+      recursos: { retroativa: retroativaOperacional, brindes: brindesOperacional, garantias: garantiasOperacional },
       podeRetroativa,
       agora: new Date(),
       limiteDias: limiteDiasRetroativa,
@@ -849,6 +864,8 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
     ? "Usado como parte do pagamento não combina com data efetiva retroativa. Remova a data efetiva."
     : cart.some((l) => l.brinde)
       ? "Usado como parte do pagamento não combina com brinde nesta venda. Remova a marcação de brinde."
+      : cart.some((l) => l.garantia)
+        ? "Usado como parte do pagamento não combina com garantia detalhada por item nesta versão. Remova as garantias detalhadas."
       : vendaPendenteDoCarrinho
         ? PENDING_RETRY_GUIDANCE.description
         : null
@@ -1076,7 +1093,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
     // sessão do terminal atual antes de recusar. O carrinho é mantido e a venda
     // NÃO é enviada — recuperada a sessão, quem finaliza de novo é o operador
     // (uma resposta inconclusiva nunca vira venda duplicada).
-    if (!isCaixaProntoParaFinalizar({ isOpen: caixa.isOpen, sessaoId })) {
+    if (!modoPagamentoExistente && !isCaixaProntoParaFinalizar({ isOpen: caixa.isOpen, sessaoId })) {
       void garantirSessao()
       return
     }
@@ -1176,7 +1193,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
     // "sem caixa") com o modal de pagamento já aberto. Bloqueia ANTES de
     // `finalizeSaleTransaction` — nenhuma venda é criada, nenhuma pendência
     // nasce, e o carrinho e as formas digitadas continuam montados.
-    if (!isCaixaProntoParaFinalizar({ isOpen: caixa.isOpen, sessaoId })) {
+    if (!modoPagamentoExistente && !isCaixaProntoParaFinalizar({ isOpen: caixa.isOpen, sessaoId })) {
       void garantirSessao()
       return false
     }
@@ -1291,9 +1308,10 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         aPrazoConfig,
         pixQrKind: meta?.pixQrKind,
         cashTendered: meta?.cashTendered,
-        ...(comercialBuild.comercial ? { comercial: comercialBuild.comercial } : {}),
+        // Propriedades explícitas (sem spread): nada sobrescreve linhas/total/pagamentos em silêncio.
+        comercial: comercialBuild.comercial ?? undefined,
         // Cenário B: instante e sessão ORIGINAIS (fechada) — fora dele a venda é de agora, no caixa de hoje.
-        ...(comercialBuild.regularizacao ? { regularizacao: comercialBuild.regularizacao } : {}),
+        regularizacao: comercialBuild.regularizacao ?? undefined,
       })
 
       if (!result.ok) {
@@ -1440,7 +1458,15 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         clienteCpf: clienteVendaDoc ?? null,
         operador: operatorLabel,
         tipoVenda: tipoVendaLabel,
-        observacaoGeral: observacaoGeral || undefined,
+        observacaoGeral: [
+          observacaoGeral,
+          comercialBuild.comercial?.garantias?.length
+            ? `Garantias (estimadas; o registro do servidor prevalece): ${textoGarantiasCupom(previaGarantias(
+              cart.map((l) => ({ ...comercialLine(l), descricao: l.name })),
+              inicioGarantiaPrevia(retroativa, new Date()),
+            ))}`
+            : "",
+        ].filter(Boolean).join(" · ") || undefined,
         itens: cart.map((l) => ({
           nome: l.brinde ? `${l.name} (brinde)` : l.name,
           quantidade: l.qty,
@@ -1569,7 +1595,29 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
     setShowEnderecoForm(false)
   }
 
-  const canFinalize = selectedCliente !== null && cart.length > 0 && total > 0 && caixa.isOpen
+  const canFinalize = selectedCliente !== null && cart.length > 0 && total > 0 && (caixa.isOpen || modoPagamentoExistente)
+
+  // Garantias por item: linhas do editor = índice do carrinho (saleLines é 1:1 com o carrinho; o
+  // `lineIndex` ENVIADO é remapeado por `lineId` em `buildComercialPayload`).
+  const inicioGarantia = inicioGarantiaPrevia(retroativa, new Date())
+  const garantiasPrevias = previaGarantias(
+    cart.map((l) => ({ ...comercialLine(l), descricao: l.name })),
+    inicioGarantia,
+  )
+  const garantiasValor = cart.flatMap((l, i) => (l.garantia && !l.device ? [{ lineIndex: i, ...l.garantia }] : []))
+  function alterarGarantias(next: ReadonlyArray<GarantiaLinha & { lineIndex: number }>) {
+    setCart((prev) => prev.map((l, i) => {
+      if (l.device) return l.garantia ? { ...l, garantia: undefined } : l
+      const item = next.find((g) => g.lineIndex === i)
+      if (!item) return l.garantia ? { ...l, garantia: undefined } : l
+      const { lineIndex: _idx, ...garantia } = item
+      // Item recém-ligado: a garantia contratual legada da linha (`detail.garantiaDias`) vira o padrão.
+      if (!l.garantia && garantia.contratualDias === 0) {
+        return { ...l, garantia: { ...garantia, contratualDias: garantiaInicialDaLinha(l.detail?.garantiaDias).contratualDias } }
+      }
+      return { ...l, garantia }
+    }))
+  }
 
   // Chips da tela (antes do pagamento): crediário/cartão/misto só se definem no modal de pagamento.
   const rotulosTela = rotulosCaracteristicas(derivarCaracteristicas({
@@ -2428,6 +2476,39 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
                   </Button>
                 </div>
               ) : null}
+
+              {/* ── Garantias por item — recurso `sales.detailedWarranty` ── */}
+              {garantiasOperacional && cart.length > 0 ? (
+                <div className="mt-4 min-w-0 rounded-lg border border-border bg-card p-2.5" data-testid="venda-garantias-itens">
+                  <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+                    Garantias por item
+                  </p>
+                  <GarantiasItensEditor
+                    linhas={cart.map((l, i) => ({
+                      lineIndex: i,
+                      descricao: l.name,
+                      tipo: comercialLine(l).isServico ? "servico" : "produto",
+                      aparelho: !!l.device,
+                    }))}
+                    value={garantiasValor}
+                    onChange={alterarGarantias}
+                    dataEntrega={inicioGarantia}
+                    disabled={isProcessing}
+                  />
+                </div>
+              ) : !garantiasOperacional && cart.some((l) => l.garantia) ? (
+                // Rascunho com garantia detalhada, mas recurso desligado agora: nunca some em silêncio.
+                <div className="mt-4 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-2">
+                  <p className="min-w-0 text-[11px] text-destructive">
+                    Há garantias detalhadas no carrinho, mas o recurso está desligado nesta unidade.
+                  </p>
+                  <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs"
+                    onClick={() => setCart((prev) => prev.map((l) => (l.garantia ? { ...l, garantia: undefined } : l)))}>
+                    Remover garantias
+                  </Button>
+                </div>
+              ) : null}
             </section>
 
           </div>
@@ -2519,6 +2600,18 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
                     </Badge>
                   </div>
                 )}
+                {garantiasPrevias.length > 0 && (
+                  <div className="min-w-0 space-y-1 border-t border-border pt-1.5" data-testid="resumo-garantias">
+                    <span className="block">Garantias (prévia)</span>
+                    {garantiasPrevias.map((g) => (
+                      <p key={g.lineId} className="min-w-0 break-words text-[11px]">
+                        <span className="font-medium text-foreground">{g.descricao}</span>: legal {g.legalDias} dias
+                        {g.contratualFim ? ` · contratual até ${diaBr(g.contratualFim)}` : ""} · cobertura até{" "}
+                        <span className="font-medium text-foreground">{diaBr(g.coberturaFim)}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
                 {retroativa.ativa && retroativa.dataEfetivaVenda && (
                   <div className="flex items-center justify-between">
                     <span>Data efetiva</span>
@@ -2581,7 +2674,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
                 </p>
               </div>
             )}
-            {!caixa.isOpen && (
+            {!caixa.isOpen && !modoPagamentoExistente && (
               <div className="rounded-lg border border-destructive/20 bg-destructive/5 px-2.5 py-2">
                 <p className="text-[11px] font-medium text-destructive">
                   Abra o caixa antes de registrar uma venda.

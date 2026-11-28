@@ -46,7 +46,8 @@ export async function regularizarAparelhoVendidoAntes(ctx: AparelhoCtx, raw: unk
   if (justificativa.length < 10) return fail(400, "JUSTIFICATIVA_OBRIGATORIA", "Justifique a regularização (mínimo 10 caracteres).", "justificativa")
   const preco = typeof r.precoVenda === "number" && Number.isFinite(r.precoVenda) && r.precoVenda > 0 ? Math.round(r.precoVenda * 100) / 100 : NaN
   if (!Number.isFinite(preco)) return fail(400, "PRECO_OBRIGATORIO", "Informe o preço pelo qual o aparelho foi vendido.", "precoVenda")
-  const ap = parseAparelhoInput(r.aparelho, { exigeIdentificador: true })
+  // Termo de garantia exige a unidade identificada (IMEI/série): nunca pendente aqui.
+  const ap = parseAparelhoInput({ ...((r.aparelho && typeof r.aparelho === "object") ? r.aparelho : {}), identificacaoPendente: false }, { exigeIdentificador: true })
   if (!ap.ok) return ap
   const chave = `regularizacao-venda:${operationId}`
 

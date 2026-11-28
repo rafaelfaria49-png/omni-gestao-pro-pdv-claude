@@ -81,8 +81,10 @@ export async function vincularPagamentoExistenteTx(
   const mov = rows[0]
   if (!mov) throw new RegularizacaoCaixaError("PAGAMENTO_EXISTENTE_NAO_ENCONTRADO", "Pagamento não encontrado nesta loja.")
   if (mov.tipo !== "entrada") throw new RegularizacaoCaixaError("PAGAMENTO_EXISTENTE_INVALIDO", "O registro escolhido não é uma entrada.")
-  if (mov.origem === "venda" || (mov.referenciaId && mov.origem !== "manual")) {
-    throw new RegularizacaoCaixaError("PAGAMENTO_EXISTENTE_JA_VINCULADO", "Este pagamento já pertence a outra venda ou título: não pode ser reaproveitado.")
+  // Allowlist (revisão final P2-2): só recebimento MANUAL avulso, sem referência. Transferência,
+  // suprimento, importação, recebimento de título ou venda nunca viram "pagamento do cliente".
+  if (mov.origem !== "manual" || mov.referenciaId) {
+    throw new RegularizacaoCaixaError("PAGAMENTO_EXISTENTE_NAO_ELEGIVEL", "Só um recebimento manual avulso (sem vínculo) pode ser ligado a esta venda.")
   }
   if (reaisLegadoParaCentavos(mov.valor) !== reaisLegadoParaCentavos(args.valorImediato)) {
     throw new RegularizacaoCaixaError("PAGAMENTO_EXISTENTE_VALOR_DIVERGENTE", "O valor à vista da venda difere do pagamento já registrado.")
@@ -113,9 +115,20 @@ export async function vincularPagamentoExistenteTx(
   })
 }
 
-/** Resumo para a conferência da sessão: total original preservado + ajustes posteriores. */
-export function resumoSessaoComRegularizacoes(totalOriginalReais: number | null, regs: ReadonlyArray<{ valorCentavos: number }>) {
+/**
+ * Resumo para a conferência da sessão (revisão final P2-8): o total encerrado da sessão é o DINHEIRO
+ * contado (saldoFinal); só ajustes em dinheiro somam a ele. Pix/cartões regularizados ficam em linha
+ * própria — nunca inflam o dinheiro da gaveta.
+ */
+export function resumoSessaoComRegularizacoes(totalOriginalReais: number | null, regs: ReadonlyArray<{ valorCentavos: number; formaPagamento?: string }>) {
   const ajustes = regs.reduce((s, r) => s + r.valorCentavos, 0)
+  const ajustesDinheiro = regs.filter((r) => r.formaPagamento === "dinheiro").reduce((s, r) => s + r.valorCentavos, 0)
   const original = totalOriginalReais == null ? null : reaisLegadoParaCentavos(totalOriginalReais)
-  return { totalOriginalCentavos: original, ajustesCentavos: ajustes, totalRegularizadoCentavos: original == null ? null : original + ajustes }
+  return {
+    totalOriginalCentavos: original,
+    ajustesCentavos: ajustes,
+    ajustesDinheiroCentavos: ajustesDinheiro,
+    ajustesOutrasFormasCentavos: ajustes - ajustesDinheiro,
+    totalRegularizadoCentavos: original == null ? null : original + ajustesDinheiro,
+  }
 }

@@ -367,10 +367,10 @@ const CRITERIOS_ENTRADA_ESTOQUE = [
 async function entradasDeEstoqueDoTituloTx(
   tx: Prisma.TransactionClient,
   storeId: string,
-  titulo: { id: string; numeroDocumento: string; createdAt: Date; payload: unknown },
+  titulo: { id: string; numeroDocumento: string; createdAt: Date; payload: unknown; fornecedorId?: string | null },
 ): Promise<string[]> {
   const doc = (titulo.numeroDocumento ?? "").trim()
-  const fornecedor = String(((titulo.payload as Record<string, unknown> | null)?.fornecedorNome ?? "")).trim().toLowerCase()
+  const fornecedor = await nomeFornecedorDoTituloTx(tx, storeId, titulo)
   const desde = new Date(titulo.createdAt.getTime() - 30 * 86_400_000)
   const ate = new Date(titulo.createdAt.getTime() + 30 * 86_400_000)
   const rows = await tx.$queryRaw<Array<{ id: string }>>`
@@ -386,14 +386,36 @@ async function entradasDeEstoqueDoTituloTx(
   return rows.map((r) => r.id)
 }
 
-/** Entrada deste produto cujo documento é de um título já usado como origem de apropriação direta. */
+/** Nome do fornecedor do título: payload.fornecedorNome ou o cadastro (fornecedorId) — revisão final P2-5. */
+async function nomeFornecedorDoTituloTx(tx: Prisma.TransactionClient, storeId: string, titulo: { payload: unknown; fornecedorId?: string | null }): Promise<string> {
+  const doPayload = String(((titulo.payload as Record<string, unknown> | null)?.fornecedorNome ?? "")).trim().toLowerCase()
+  if (doPayload) return doPayload
+  if (!titulo.fornecedorId) return ""
+  const f = await tx.fornecedor.findFirst({ where: { id: titulo.fornecedorId, storeId }, select: { name: true } })
+  return (f?.name ?? "").trim().toLowerCase()
+}
+
+/**
+ * Entrada deste produto compatível com um título JÁ usado como origem de apropriação direta — os
+ * MESMOS três critérios da verificação de ida (documento, id do título, fornecedor ±30 dias).
+ */
 async function produtoComEntradaDeTituloApropriadoTx(tx: Prisma.TransactionClient, storeId: string, produtoId: string): Promise<boolean> {
   const rows = await tx.$queryRaw<Array<{ ok: number }>>`
     SELECT 1 AS ok FROM "movimentacoes_estoque" m
     JOIN "comercial_custos_origens" o ON o."storeId" = m."storeId" AND o."tipo" = 'conta_pagar'
     JOIN "contas_pagar_titulos" t ON t."id" = o."referenciaId" AND t."storeId" = o."storeId"
+    LEFT JOIN "fornecedores" f ON f."id" = t."fornecedorId" AND f."storeId" = t."storeId"
     WHERE m."storeId" = ${storeId} AND m."produtoId" = ${produtoId} AND m."tipo" = 'entrada'
-      AND ((btrim(t."numeroDocumento") <> '' AND m."documento" = t."numeroDocumento") OR m."documento" = t."id")
+      AND m."origem" NOT IN ('implantacao', 'devolucao', 'cancelamento_pdv', 'preparacao_comercial_estorno', 'aparelho')
+      AND (
+        (btrim(t."numeroDocumento") <> '' AND m."documento" = t."numeroDocumento")
+        OR m."documento" = t."id"
+        OR (
+          lower(btrim(coalesce(m."fornecedor", ''))) <> ''
+          AND lower(btrim(coalesce(m."fornecedor", ''))) = lower(btrim(coalesce(t."payload"->>'fornecedorNome', f."name", '')))
+          AND m."createdAt" BETWEEN t."createdAt" - interval '30 days' AND t."createdAt" + interval '30 days'
+        )
+      )
     LIMIT 1`
   return rows.length > 0
 }
@@ -460,7 +482,7 @@ async function aplicarLancamentoTx(tx: Prisma.TransactionClient, ctx: ComercialC
     const produto = await tx.produto.findFirst({ where: { id: input.produtoId, storeId: ctx.storeId }, select: { stock: true, metadata: true } })
     if (!produto) stop(404, "PRODUTO_NAO_ENCONTRADO", "Produto não encontrado nesta loja.", "produtoId")
     // Dupla apropriação: se o material está no estoque, ele precisa SAIR do estoque.
-    if (produto.stock >= input.quantidade) {
+    if (produto.stock > 0) {
       stop(409, "PREEXISTENTE_EM_ESTOQUE", "Este material está cadastrado no estoque com saldo: use \"Material do estoque\" para não contar o custo duas vezes.")
     }
   } else if (input.origem === "vinculo_financeiro") {
