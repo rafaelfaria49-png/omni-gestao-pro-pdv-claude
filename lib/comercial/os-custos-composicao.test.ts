@@ -80,4 +80,14 @@ describe("VC-08 — composição de custo e margem da OS (puro)", () => {
     expect(receitaDaProjecaoOS({ ...base, fatos: { verificavel: false, motivo: "COBRANCA_CANCELADA" } as never })).toMatchObject({ valorCentavos: null, situacao: "desconhecida" })
     expect(receitaDaProjecaoOS(base)).toMatchObject({ valorCentavos: null, situacao: "desconhecida" })
   })
+  it("avisa quando a peça extra do estoque também está no orçamento (caso inverso de PECA_BAIXADA_PELA_OS)", () => {
+    const c = comporCustosOS({
+      receita: faturada(1),
+      materiais: [{ produtoId: "p1", descricao: "Tela", quantidade: 1, valorCentavos: 5000, custoStatus: "conhecido", fonte: "consumo_os" }],
+      lancamentos: [{ id: "l1", origem: "estoque", categoria: "peca", descricao: "Tela extra", quantidade: 1, valorCentavos: 5000, custoStatus: "conhecido", status: "ativo", produtoId: "p1" }],
+    })
+    expect(c.avisos.join(" ")).toMatch(/também estão no orçamento/)
+    const sem = comporCustosOS({ receita: faturada(1), materiais: [], lancamentos: [{ id: "l1", origem: "estoque", categoria: "peca", descricao: "x", quantidade: 1, valorCentavos: 1, custoStatus: "conhecido", status: "ativo", produtoId: "p1" }] })
+    expect(sem.avisos.join(" ")).not.toMatch(/também estão no orçamento/)
+  })
 })

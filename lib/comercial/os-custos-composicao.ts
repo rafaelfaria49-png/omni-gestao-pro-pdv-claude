@@ -47,6 +47,8 @@ export type LancamentoOSParaComposicao = {
   valorCentavos: number | null
   custoStatus: string
   status: string
+  /** Produto consumido (origem estoque) — usado para avisar peça extra que também está no orçamento. */
+  produtoId?: string | null
 }
 
 export type GrupoCustoOS = "materiais" | "servicos" | "gerencial"
@@ -176,6 +178,14 @@ export function comporCustosOS(args: {
   if (custoEstimado) avisos.push("Há custo estimado (ex.: peça do orçamento ainda não baixada do estoque): a margem é aproximada.")
   if ((args.pecasSemVinculo ?? 0) > 0) {
     avisos.push(`${args.pecasSemVinculo} peça(s) do orçamento sem produto do estoque: o custo delas só entra se for lançado aqui (material preexistente, compra registrada ou nova compra).`)
+  }
+  // Caso inverso de PECA_BAIXADA_PELA_OS: peça lançada como extra e DEPOIS incluída no orçamento — o
+  // adapter também a baixa. Duas saídas físicas podem ser legítimas (duas peças), mas o operador precisa
+  // conferir: se for a mesma peça, estorne o lançamento extra (o estorno devolve a unidade ao estoque).
+  const noOrcamento = new Set(args.materiais.map((m) => m.produtoId))
+  const extrasDuplicados = args.lancamentos.filter((l) => l.status === "ativo" && l.origem === "estoque" && l.produtoId && noOrcamento.has(l.produtoId))
+  if (extrasDuplicados.length > 0) {
+    avisos.push(`${extrasDuplicados.length} peça(s) lançada(s) como extra também estão no orçamento da OS e são baixadas por ele. Se for a mesma peça, estorne o lançamento extra.`)
   }
   avisos.push("Margem bruta não é lucro líquido: tributos e despesas fixas não estão incluídos.")
 
