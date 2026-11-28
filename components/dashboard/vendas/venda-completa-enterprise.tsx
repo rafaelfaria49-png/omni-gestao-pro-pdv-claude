@@ -1308,9 +1308,10 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         aPrazoConfig,
         pixQrKind: meta?.pixQrKind,
         cashTendered: meta?.cashTendered,
-        ...(comercialBuild.comercial ? { comercial: comercialBuild.comercial } : {}),
+        // Propriedades explícitas (sem spread): nada sobrescreve linhas/total/pagamentos em silêncio.
+        comercial: comercialBuild.comercial ?? undefined,
         // Cenário B: instante e sessão ORIGINAIS (fechada) — fora dele a venda é de agora, no caixa de hoje.
-        ...(comercialBuild.regularizacao ? { regularizacao: comercialBuild.regularizacao } : {}),
+        regularizacao: comercialBuild.regularizacao ?? undefined,
       })
 
       if (!result.ok) {
