@@ -46,7 +46,9 @@ export const GRUPOS = [
   { nome: "g004", extraEnv: LIGADO, porta: 55496, pgdata: "G004-execution/pgdata", banco: "gastos_g004_test", dono: "gastos_g004",
     envs: ["GASTOS_G004_TEST_DATABASE_URL", "DATABASE_URL"],
     arquivos: ["test/gastos/operacoes.postgres.test.ts", "test/gastos/operacoes-http.postgres.test.ts", "test/gastos/cartoes.postgres.test.ts",
-      "test/gastos/concorrencia-g004.postgres.test.ts", "test/gastos/rollback-g004.postgres.test.ts"] },
+      "test/gastos/concorrencia-g004.postgres.test.ts", "test/gastos/rollback-g004.postgres.test.ts",
+      // PR 2 comercial: gasto como origem de apropriação (sem fato financeiro novo, origem única).
+      "test/gastos/comercial-vinculo-g004.postgres.test.ts"] },
   { nome: "g005", porta: 55506, pgdata: "G005-execution/pgdata", banco: "gastos_g005_test", dono: "gastos_g005",
     envs: ["GASTOS_G005_TEST_DATABASE_URL", "DATABASE_URL"],
     arquivos: ["test/gastos/consumidores-g005.postgres.test.ts", "test/gastos/reconciliacao.postgres.test.ts",

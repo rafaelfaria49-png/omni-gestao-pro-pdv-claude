@@ -10,6 +10,7 @@
  * pelo contrato canônico; o pagamento efetivo é feito no Financeiro.
  */
 import type { Prisma, AparelhoFisico, ComercialCustoLancamento } from "@/generated/prisma"
+import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 import { prisma } from "@/lib/prisma"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { buildIdempotencyKey } from "@/lib/estoque/stock-ledger-contract"
@@ -31,6 +32,8 @@ import {
 } from "./contracts"
 import { asCentavos, centavosParaReais, ratearCentavos, reaisLegadoParaCentavos } from "./money"
 import { comporCusto, indicadoresPreco } from "./composicao"
+import { GestorMoneyOrigemError, lerGastoComoOrigemTx, tituloPertenceAGasto } from "./gestor-money-origem"
+import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
 
 type Db = typeof prisma
 export type ComercialCtx = AparelhoCtx
@@ -238,10 +241,13 @@ async function criarObrigacaoCompraTx(
     }),
     { tipo: "criacao", userLabel: ctx.actorLabel, observacao: `Compra para preparação (${args.documento})` },
   )
+  // PR 2: com o Gestor Money ligado, o título nasce no perfil EMPRESA da loja (mesmo contrato do serviço canônico).
+  const scope = await dadosFinanceirosEmpresa(tx, ctx.storeId, centavosParaReais(args.valorCentavos))
   await tx.contaPagarTitulo.createMany({
     data: [{
       storeId: ctx.storeId,
       localKey,
+      ...scope,
       fornecedorId: args.compra.fornecedorId,
       descricao: `${args.descricao} — preparação ${args.documento}`.slice(0, 240),
       valor: centavosParaReais(args.valorCentavos),
@@ -267,33 +273,54 @@ async function travarOrigemFinanceiraTx(
   ctx: ComercialCtx,
   of: NonNullable<LancamentoInput["origemFinanceira"]>,
 ): Promise<OrigemTravada> {
-  if (of.tipo === "gestor_money_gasto") {
-    stop(409, "GESTOR_MONEY_NAO_DISPONIVEL", "O vínculo com gastos do Gestor Money ainda não está publicado nesta implantação. Vincule pelo título em Contas a Pagar.")
-  }
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`comercial-origem:${ctx.storeId}:${of.tipo}:${of.referenciaId}`}))`
   let origem = await tx.comercialCustoOrigem.findUnique({
     where: { storeId_tipo_referenciaId: { storeId: ctx.storeId, tipo: of.tipo, referenciaId: of.referenciaId } },
   })
-  // O título é RELIDO a cada rateio (revisão P2-1): cancelado/estornado ou com valor alterado depois
-  // do primeiro vínculo não pode continuar sendo apropriado pelo valor antigo.
-  const titulo = await tx.contaPagarTitulo.findFirst({ where: { id: of.referenciaId, storeId: ctx.storeId } })
-  if (!titulo) stop(404, "TITULO_NAO_ENCONTRADO", "Título não encontrado em Contas a Pagar desta loja.", "origemFinanceira.referenciaId")
-  const st = normalizePagarStatus(titulo.status)
-  if (st === "cancelado" || st === "estornado") stop(409, "TITULO_CANCELADO", "Título cancelado ou estornado não pode ser apropriado.")
-  const meta = ((titulo.payload as Record<string, unknown> | null)?.metadata ?? {}) as Record<string, unknown>
-  if (meta.aparelhoAquisicaoId) {
-    stop(409, "TITULO_E_AQUISICAO", "Este título é a compra do próprio aparelho: o valor já está no custo de aquisição.")
-  }
-  if (meta.comercialCustoOperationId) {
-    stop(409, "TITULO_JA_APROPRIADO", "Este título foi criado por um custo de preparação e já está apropriado.")
+  // Fonte RELIDA a cada rateio (revisão P2-1): gasto do Gestor Money (PR 2) ou título de Contas a Pagar.
+  let fonte: { valorTotalCentavos: number; descricao: string; refEstoque: { id: string; numeroDocumento: string; createdAt: Date; payload: unknown } }
+  if (of.tipo === "gestor_money_gasto") {
+    let g: Awaited<ReturnType<typeof lerGastoComoOrigemTx>>
+    try {
+      g = await lerGastoComoOrigemTx(tx, { storeId: ctx.storeId, gastoId: of.referenciaId })
+    } catch (e) {
+      if (e instanceof GestorMoneyOrigemError) stop(e.status, e.code, e.message, "origemFinanceira.referenciaId")
+      throw e
+    }
+    // Identidade única: o gasto é a origem; se um título dele já foi rateado, o gasto não abre 2ª porta.
+    if (g.tituloIds.length > 0) {
+      const n = await tx.comercialCustoOrigem.count({ where: { storeId: ctx.storeId, tipo: "conta_pagar", referenciaId: { in: g.tituloIds } } })
+      if (n > 0) stop(409, "GASTO_JA_APROPRIADO_PELO_TITULO", "Um título deste gasto já foi rateado como compra registrada: o mesmo dinheiro não pode ser apropriado de novo.")
+    }
+    fonte = {
+      valorTotalCentavos: g.valorTotalCentavos, descricao: g.descricao,
+      refEstoque: { id: g.gastoId, numeroDocumento: "", createdAt: g.dataReferencia, payload: { fornecedorNome: g.fornecedorNome } },
+    }
+  } else {
+    const titulo = await tx.contaPagarTitulo.findFirst({ where: { id: of.referenciaId, storeId: ctx.storeId } })
+    if (!titulo) stop(404, "TITULO_NAO_ENCONTRADO", "Título não encontrado em Contas a Pagar desta loja.", "origemFinanceira.referenciaId")
+    const st = normalizePagarStatus(titulo.status)
+    if (st === "cancelado" || st === "estornado") stop(409, "TITULO_CANCELADO", "Título cancelado ou estornado não pode ser apropriado.")
+    const meta = ((titulo.payload as Record<string, unknown> | null)?.metadata ?? {}) as Record<string, unknown>
+    if (meta.aparelhoAquisicaoId) {
+      stop(409, "TITULO_E_AQUISICAO", "Este título é a compra do próprio aparelho: o valor já está no custo de aquisição.")
+    }
+    if (meta.comercialCustoOperationId) {
+      stop(409, "TITULO_JA_APROPRIADO", "Este título foi criado por um custo de preparação e já está apropriado.")
+    }
+    // Título que pertence a um gasto do Gestor Money (módulo ligado): a origem é o GASTO.
+    if (tituloPertenceAGasto(titulo) && gestorMoneyAtivo()) {
+      stop(409, "TITULO_DE_GASTO", "Este título pertence a um gasto do Gestor Money: vincule pelo gasto (origem única).")
+    }
+    fonte = { valorTotalCentavos: reaisLegadoParaCentavos(titulo.valor), descricao: titulo.descricao, refEstoque: titulo }
   }
   // Regra P2-2 (A): compra que ORIGINOU estoque é consumida pelo estoque, nunca apropriada direto.
   // Verificação no servidor a CADA vínculo (entrada posterior também bloqueia); histórico ambíguo falha fechado.
-  const entradas = await entradasDeEstoqueDoTituloTx(tx, ctx.storeId, titulo)
+  const entradas = await entradasDeEstoqueDoTituloTx(tx, ctx.storeId, fonte.refEstoque)
   if (entradas.length > 0) {
     stop(409, "ORIGEM_COM_ENTRADA_ESTOQUE", `Esta compra tem entrada de estoque compatível (${entradas.length} movimentação(ões)). Consuma o material pelo estoque ("Material do estoque"), não pelo título.`)
   }
-  const valorTotalCentavos = reaisLegadoParaCentavos(titulo.valor)
+  const valorTotalCentavos = fonte.valorTotalCentavos
   if (origem && origem.valorTotalCentavos !== valorTotalCentavos) {
     stop(409, "TITULO_ALTERADO", "O valor do título mudou depois do primeiro rateio. Revise as apropriações no prontuário antes de continuar.")
   }
@@ -306,7 +333,7 @@ async function travarOrigemFinanceiraTx(
     origem = await tx.comercialCustoOrigem.create({
       data: {
         storeId: ctx.storeId, tipo: of.tipo, referenciaId: of.referenciaId,
-        descricao: titulo.descricao.slice(0, 200), valorTotalCentavos, quantidadeTotal: of.quantidadeTotal, createdBy: ctx.actorLabel,
+        descricao: fonte.descricao.slice(0, 200), valorTotalCentavos, quantidadeTotal: of.quantidadeTotal, createdBy: ctx.actorLabel,
         semEntradaEstoque: true,
         verificacaoEstoque: { criterios: CRITERIOS_ENTRADA_ESTOQUE, encontradas: 0, verificadoEm: new Date().toISOString() } as Prisma.InputJsonValue,
       },

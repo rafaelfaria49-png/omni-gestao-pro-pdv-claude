@@ -15,6 +15,7 @@
  * COMMIT devolve a mesma negociação; mesmo aparelho em duas negociações é barrado pelo IMEI/série único.
  */
 import type { Prisma } from "@/generated/prisma"
+import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 import { prisma } from "@/lib/prisma"
 import { normalizeDocDigits } from "@/lib/cpf"
 import {
@@ -207,9 +208,10 @@ export async function negociarUsadoComoPagamento(ctx: AparelhoCtx, raw: unknown,
         }),
         { tipo: "criacao", userLabel: ctx.actorLabel, observacao: `Diferença da negociação ${protocolo} a pagar ao cliente` },
       )
+      const scope = await dadosFinanceirosEmpresa(tx, ctx.storeId, centavosParaReais(plano.diferencaClienteCentavos))
       await tx.contaPagarTitulo.createMany({
         data: [{
-          storeId: ctx.storeId, localKey, descricao: `Diferença de usado ${protocolo} — ${cliente.name}`.slice(0, 240),
+          storeId: ctx.storeId, localKey, ...scope, descricao: `Diferença de usado ${protocolo} — ${cliente.name}`.slice(0, 240),
           valor: centavosParaReais(plano.diferencaClienteCentavos), vencimento: localDateKey(new Date()), status: "pendente",
           numeroDocumento: protocolo, payload: payload as Prisma.InputJsonValue,
         }],
