@@ -33,6 +33,7 @@ import {
 import { asCentavos, centavosParaReais, ratearCentavos, reaisLegadoParaCentavos } from "./money"
 import { comporCusto, indicadoresPreco } from "./composicao"
 import { GestorMoneyOrigemError, lerGastoComoOrigemTx, tituloPertenceAGasto } from "./gestor-money-origem"
+import { valorCitadoComoEvidenciaTx } from "./evidencia-titulo"
 import { comercialInstalado } from "@/lib/comercial/instalacao"
 import { lerOSTravadaV3 } from "@/lib/operacoes-v3/os-payload-lock"
 import { documentoDaOS, produtosDaOSTx } from "@/lib/comercial/os-custos-estoque"
@@ -326,6 +327,12 @@ async function travarOrigemFinanceiraTx(
         stop(409, "ORIGEM_COM_ENTRADA_ESTOQUE", "Um título deste gasto tem entrada de estoque compatível. Consuma o material pelo estoque, não pelo gasto.")
       }
     }
+    // Revisão final P2-C: estorno (parcial) ou título cancelado DEPOIS do 1º rateio reduz a capacidade
+    // líquida do gasto — o rateio para até as apropriações serem revistas (nada é reescrito em silêncio).
+    if (origem && origem.valorTotalCentavos !== g.valorTotalCentavos) {
+      stop(409, "GASTO_ALTERADO", `O valor líquido deste gasto mudou depois do primeiro rateio (estorno ou título cancelado no Gestor Money: R$ ${(origem.valorTotalCentavos / 100).toFixed(2).replace(".", ",")} → R$ ${(g.valorTotalCentavos / 100).toFixed(2).replace(".", ",")}). `
+        + "Revise e estorne as apropriações deste gasto no prontuário/OS antes de continuar.", "origemFinanceira.referenciaId")
+    }
     fonte = {
       valorTotalCentavos: g.valorTotalCentavos, descricao: g.descricao,
       refEstoque: { id: g.gastoId, numeroDocumento: "", createdAt: g.dataReferencia, payload: { fornecedorNome: g.fornecedorNome } },
@@ -349,6 +356,11 @@ async function travarOrigemFinanceiraTx(
       stop(409, "TITULO_DE_GASTO", "Este título pertence a um gasto do Gestor Money: vincule pelo gasto (origem única).")
     }
     fonte = { valorTotalCentavos: reaisLegadoParaCentavos(titulo.valor), descricao: titulo.descricao, refEstoque: titulo }
+  }
+  // Revisão final P2-B: título já citado como EVIDÊNCIA de regularização de custo não vira origem de rateio
+  // (mesma trava consultiva, tomada acima).
+  if ((await valorCitadoComoEvidenciaTx(tx, ctx.storeId, of.referenciaId)) > 0) {
+    stop(409, "TITULO_USADO_COMO_EVIDENCIA", "Este título já comprovou a regularização de um custo desconhecido: o mesmo dinheiro não é rateado de novo.")
   }
   // Regra P2-2 (A): compra que ORIGINOU estoque é consumida pelo estoque, nunca apropriada direto.
   // Verificação no servidor a CADA vínculo (entrada posterior também bloqueia); histórico ambíguo falha fechado.

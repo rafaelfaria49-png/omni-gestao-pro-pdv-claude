@@ -168,3 +168,18 @@ export function temCustoDesconhecidoNoEstoque(metadata: unknown): boolean {
   const m = (metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>).comercialCustoEstoque : null) as { desconhecido?: unknown } | null
   return !!m && m.desconhecido === true
 }
+
+/**
+ * Custo do estoque desconhecido NO MOMENTO de um fato (saída, consumo): marcador ativo OU fato ocorrido
+ * até a regularização auditada (`desconhecidoAte`). Regularizar depois não torna conhecido o passado
+ * (a média do razão naquele momento estava diluída) — mesmo critério do relatório comercial.
+ */
+export function custoEstoqueDesconhecidoEm(metadata: unknown, quando: Date | string | null | undefined): boolean {
+  if (temCustoDesconhecidoNoEstoque(metadata)) return true
+  const m = (metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>).comercialCustoEstoque : null) as { desconhecidoAte?: unknown } | null
+  if (!m || typeof m.desconhecidoAte !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(m.desconhecidoAte)) return false
+  const ate = Date.parse(m.desconhecidoAte)
+  const t = quando == null ? Number.NaN : new Date(quando).getTime()
+  // Sem data do fato: conservador (desconhecido).
+  return Number.isFinite(ate) && (!Number.isFinite(t) || t <= ate)
+}

@@ -148,6 +148,21 @@ describe("VC-08 — peças do orçamento: custo LIDO do adapter oficial, nunca b
     expect((await ler(os.id)).composicao!.materiais.valorCentavos).toBe(8000)
   })
 
+  it("revisão final P2-A: custo do estoque regularizado DEPOIS da baixa não torna conhecida a saída da OS", async () => {
+    const tela = await produto(LOJA_A, "TelaDilu", 5, 40)
+    await db.produto.update({ where: { id: tela }, data: { metadata: { comercialCustoEstoque: { version: 1, desconhecido: true } } as Prisma.InputJsonValue } })
+    const os = await criarOS(LOJA_A, { orcamento: "aprovado", pecas: [{ produtoId: tela, nome: "Tela", quantidade: 1, valorUnitario: 150 }] })
+    ok(await consumeEstoqueFromOS({ storeId: LOJA_A, osId: os.id, operador: "QA" }))
+    await faturar(LOJA_A, os.id, 150)
+    const antes = await ler(os.id)
+    expect(antes.composicao!.materiais.valorCentavos).toBeNull()
+    // Regularização auditada posterior (marcador resolvido com desconhecidoAte = agora).
+    await db.produto.update({ where: { id: tela }, data: { metadata: { comercialCustoEstoque: { version: 1, desconhecido: false, desconhecidoAte: new Date().toISOString(), regularizacoes: [{ qa: true }] } } as Prisma.InputJsonValue } })
+    const depois = await ler(os.id)
+    expect(depois.composicao!.componentes.find((c) => c.fonte === "consumo_os")).toMatchObject({ custoStatus: "desconhecido", valorCentavos: null })
+    expect(depois.composicao!.margemBrutaCentavos).toBeNull()
+  })
+
   it("peça EXTRA fora do orçamento sai pelo boundary canônico; estorno devolve; replay e CAS", async () => {
     const cola = await produto(LOJA_A, "ColaB7000", 5, 12.5)
     const os = await criarOS(LOJA_A, { orcamento: "aprovado", servico: 200 })

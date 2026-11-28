@@ -114,6 +114,25 @@ describe("Vínculo comercial com gasto do Gestor Money (origem canônica única)
     expect(await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { payload: true, valorTotal: true } })).toEqual(osAntes)
   })
 
+  it("revisão final P2-C: estorno PARCIAL reduz a capacidade ao líquido; estorno depois do 1º rateio trava o rateio", async () => {
+    const f = await fixtureG004()
+    const a = await aplicarG004(f, pagoG004(f))
+    await aplicarG004(f, { tipo: "ESTORNAR_PAGAMENTO", pagamentoId: a.resultado.pagamentoId, valorCentavos: "1500", dataPagamento, motivo: "Devolução parcial" })
+    const gastoId = a.resultado.gastoId as string
+    const [u1, u2, u3] = [await unidade(f.L1), await unidade(f.L1), await unidade(f.L1)]
+    // Líquido R$ 25,00 para 2 itens: R$ 12,50 cada; a 3ª excede.
+    expect(await lancarCusto(ctxDe(f.L1), u1, vinculo(gastoId), FIN)).toMatchObject({ ok: true, lancamento: { valorCentavos: 1250 } })
+    expect(await lancarCusto(ctxDe(f.L1), u2, vinculo(gastoId), FIN)).toMatchObject({ ok: true, lancamento: { valorCentavos: 1250 } })
+    expect(await lancarCusto(ctxDe(f.L1), u3, vinculo(gastoId), FIN)).toMatchObject({ ok: false, code: "APROPRIACAO_EXCEDE_ORIGEM" })
+
+    const g = await fixtureG004()
+    const b = await aplicarG004(g, pagoG004(g))
+    const [v1, v2] = [await unidade(g.L1), await unidade(g.L1)]
+    expect(await lancarCusto(ctxDe(g.L1), v1, vinculo(b.resultado.gastoId as string), FIN)).toMatchObject({ ok: true, lancamento: { valorCentavos: 2000 } })
+    await aplicarG004(g, { tipo: "ESTORNAR_PAGAMENTO", pagamentoId: b.resultado.pagamentoId, valorCentavos: "1500", dataPagamento, motivo: "Devolução parcial" })
+    expect(await lancarCusto(ctxDe(g.L1), v2, vinculo(b.resultado.gastoId as string), FIN)).toMatchObject({ ok: false, code: "GASTO_ALTERADO" })
+  })
+
   it("revisão final P2-7: gasto pago e depois estornado por inteiro não é origem de apropriação", async () => {
     const f = await fixtureG004()
     const a = await aplicarG004(f, pagoG004(f))

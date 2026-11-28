@@ -11,6 +11,7 @@
  */
 import type { Prisma } from "@/generated/prisma"
 import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { reaisLegadoParaCentavos } from "./money"
 
 export class GestorMoneyOrigemError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -40,16 +41,20 @@ export async function lerGastoComoOrigemTx(
     where: { id: args.gastoId, perfil: { storeId: args.storeId } },
     select: {
       id: true, descricao: true, valorCentavos: true, dataGasto: true, contraparteTexto: true,
-      fornecedor: { select: { name: true } }, titulos: { select: { id: true, status: true } },
+      fornecedor: { select: { name: true } }, titulos: { select: { id: true, status: true, valor: true, ativo: true } },
       alocacoes: { select: { id: true, valorCentavos: true, estornadoCentavos: true, compensaAlocacaoId: true } },
     },
   })
   if (!gasto) throw new GestorMoneyOrigemError(404, "GASTO_NAO_ENCONTRADO", "Gasto não encontrado no Gestor Money desta loja.")
   const valor = Number(gasto.valorCentavos)
   if (!Number.isSafeInteger(valor) || valor <= 0) throw new GestorMoneyOrigemError(409, "GASTO_SEM_VALOR", "Gasto sem valor não pode ser rateado.")
-  if (gasto.titulos.length > 0 && gasto.titulos.every((t) => ["cancelado", "estornado"].includes(String(t.status).toLowerCase()))) {
+  const tituloVivo = (t: { status: string; ativo: boolean }) => t.ativo !== false && !["cancelado", "estornado"].includes(String(t.status).toLowerCase())
+  if (gasto.titulos.length > 0 && !gasto.titulos.some(tituloVivo)) {
     throw new GestorMoneyOrigemError(409, "GASTO_CANCELADO", "Todos os títulos deste gasto estão cancelados/estornados.")
   }
+  // Revisão final P2-C: a capacidade é o valor LÍQUIDO do gasto — com títulos, só os vivos (parcelas
+  // canceladas saem); sem título (pago direto), o pago menos os estornos. Nunca acima do valor do gasto.
+  let capacidade = valor
   // Revisão final P2-7: gasto pago direto (sem título) e depois estornado por inteiro não é origem.
   if (gasto.titulos.length === 0 && gasto.alocacoes.length > 0) {
     // Na #405 o estorno é uma alocação COMPENSATÓRIA (compensaAlocacaoId) — líquido = originais − compensações.
@@ -58,10 +63,14 @@ export async function lerGastoComoOrigemTx(
     const estornadoMarcado = gasto.alocacoes.filter((a) => !a.compensaAlocacaoId).reduce((s, a) => s + Number(a.estornadoCentavos ?? 0), 0)
     const liquido = originais - Math.max(compensado, estornadoMarcado)
     if (!(liquido > 0)) throw new GestorMoneyOrigemError(409, "GASTO_ESTORNADO", "O pagamento deste gasto foi estornado: não pode ser apropriado.")
+    capacidade = Math.min(capacidade, liquido)
+  }
+  if (gasto.titulos.length > 0) {
+    capacidade = Math.min(capacidade, gasto.titulos.filter(tituloVivo).reduce((s, t) => s + reaisLegadoParaCentavos(t.valor), 0))
   }
   return {
     gastoId: gasto.id,
-    valorTotalCentavos: valor,
+    valorTotalCentavos: capacidade,
     descricao: gasto.descricao.slice(0, 200),
     fornecedorNome: (gasto.fornecedor?.name ?? gasto.contraparteTexto ?? "").trim(),
     dataReferencia: gasto.dataGasto,
