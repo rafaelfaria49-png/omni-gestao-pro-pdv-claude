@@ -9,7 +9,7 @@ import { aplicarG004, estadoG004, fixtureG004, pagoG004, dataGasto, dataPagament
 import * as apa from "@/lib/aparelhos/service"
 import { aparelhoPermissionsForRole } from "@/lib/aparelhos/permissions"
 import { luhnCheckDigit } from "@/lib/aparelhos/imei"
-import { lancarCusto } from "@/lib/comercial/custos/service"
+import { lancarCusto, lancarCustoOS } from "@/lib/comercial/custos/service"
 import { lerGastoComoOrigemTx } from "@/lib/comercial/custos/gestor-money-origem"
 
 afterAll(async () => { await prisma.$disconnect() })
@@ -94,6 +94,24 @@ describe("Vínculo comercial com gasto do Gestor Money (origem canônica única)
     })
     const u = await unidade(f.L1)
     expect(await lancarCusto(ctxDe(f.L1), u, vinculo(conta.resultado.gastoId as string), FIN)).toMatchObject({ ok: false, code: "ORIGEM_COM_ENTRADA_ESTOQUE" })
+  })
+
+  it("VC-08: o mesmo gasto rateado entre um aparelho e uma OS divide a MESMA capacidade; sem fato financeiro novo", async () => {
+    const f = await fixtureG004()
+    const a = await aplicarG004(f, pagoG004(f))
+    const gastoId = a.resultado.gastoId as string
+    const osId = `os-gm-${randomUUID().slice(0, 8)}`
+    await prisma.ordemServico.create({ data: { id: osId, storeId: f.L1, numero: `OS-GM-${osId.slice(-4)}`, equipamento: "Moto G", defeito: "Tela",
+      payload: { id: osId, codigo: `OS-GM-${osId.slice(-4)}`, storeId: f.L1, status: "em_execucao", cliente: { nome: "QA" }, timeline: [] } } })
+    const osAntes = await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { payload: true, valorTotal: true } })
+    const antes = await estadoG004(f)
+    const u = await unidade(f.L1)
+    expect(await lancarCusto(ctxDe(f.L1), u, vinculo(gastoId), FIN)).toMatchObject({ ok: true, lancamento: { valorCentavos: 2000 } })
+    expect(await lancarCustoOS(ctxDe(f.L1), osId, vinculo(gastoId, { categoria: "servico_terceirizado", descricao: "Serviço de terceiro (Gestor Money)" }), FIN))
+      .toMatchObject({ ok: true, lancamento: { valorCentavos: 2000 } })
+    expect(await lancarCustoOS(ctxDe(f.L1), osId, vinculo(gastoId), FIN)).toMatchObject({ ok: false, code: "APROPRIACAO_EXCEDE_ORIGEM" })
+    expect(await estadoG004(f)).toBe(antes)
+    expect(await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { payload: true, valorTotal: true } })).toEqual(osAntes)
   })
 
   it("revisão final P2-7: gasto pago e depois estornado por inteiro não é origem de apropriação", async () => {

@@ -276,9 +276,13 @@ async function moverEstoqueTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, un
   if (!res.ok) stop(409, `ESTOQUE_${res.code}`, `Estoque: ${res.message}`)
 }
 
-export async function eventoTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, aparelhoId: string, tipo: string, de: string | null, para: string | null, dados: Record<string, unknown> = {}) {
+/** Acrescenta um evento (append-only: eventos existentes nunca são alterados). `idempotencyKey` opcional, única por loja. */
+export async function eventoTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, aparelhoId: string, tipo: string, de: string | null, para: string | null, dados: Record<string, unknown> = {}, opts: { idempotencyKey?: string } = {}) {
   await tx.aparelhoEvento.create({
-    data: { storeId: ctx.storeId, aparelhoId, tipo, deStatus: de, paraStatus: para, operador: ctx.actorLabel, dados: dados as Prisma.InputJsonValue },
+    data: {
+      storeId: ctx.storeId, aparelhoId, tipo, deStatus: de, paraStatus: para, operador: ctx.actorLabel, dados: dados as Prisma.InputJsonValue,
+      ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
+    },
   })
 }
 

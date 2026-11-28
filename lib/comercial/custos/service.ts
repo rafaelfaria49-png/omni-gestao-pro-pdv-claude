@@ -27,12 +27,15 @@ import { sha256Json } from "@/lib/aparelhos/sale-hook-shared"
 import { localDateKey } from "@/lib/aparelhos/warranty"
 import {
   CATEGORIAS_POR_ORIGEM, CUSTO_ORIGEM_LABEL, ETAPAS_PREPARACAO, FINALIDADES, FUNCIONAMENTO, UNIDADE_CATEGORIAS,
-  isCustoCategoria, isCustoOrigem, isCustoStatus, sanitizeConferencias,
+  isCustoCategoria, isCustoOrigem, isCustoStatus, sanitizeConferencias, temCustoDesconhecidoNoEstoque,
   type CustoCategoria, type CustoOrigem, type CustoStatus, type EtapaPreparacao, type OrigemFinanceiraTipo,
 } from "./contracts"
 import { asCentavos, centavosParaReais, ratearCentavos, reaisLegadoParaCentavos } from "./money"
 import { comporCusto, indicadoresPreco } from "./composicao"
 import { GestorMoneyOrigemError, lerGastoComoOrigemTx, tituloPertenceAGasto } from "./gestor-money-origem"
+import { comercialInstalado } from "@/lib/comercial/instalacao"
+import { lerOSTravadaV3 } from "@/lib/operacoes-v3/os-payload-lock"
+import { documentoDaOS, produtosDaOSTx } from "@/lib/comercial/os-custos-estoque"
 
 type Db = typeof prisma
 export type ComercialCtx = AparelhoCtx
@@ -196,6 +199,27 @@ function chaveLancamento(aparelhoId: string, operationId: string) {
   return `custo:${aparelhoId}:${operationId}`
 }
 
+/** Chave do lançamento em OS (VC-08): prefixo próprio — nunca colide com a de uma unidade. */
+export function chaveLancamentoOS(ordemServicoId: string, operationId: string) {
+  return `custo-os:${ordemServicoId}:${operationId}`
+}
+
+/**
+ * Alvo do lançamento, já PROVADO e TRAVADO pelo chamador: a unidade da loja (`FOR UPDATE`) ou a OS da
+ * loja (trava canônica da OS — mesma ordem dos writers da OS: OS → produtos). VC-08.
+ */
+export type AlvoLancamento =
+  | { tipo: "aparelho"; unit: AparelhoFisico }
+  | { tipo: "os"; ordemServicoId: string; documento: string }
+
+function dadosDoAlvo(alvo: AlvoLancamento, operationId: string) {
+  return alvo.tipo === "aparelho"
+    ? { idempotencyKey: chaveLancamento(alvo.unit.id, operationId), documento: alvo.unit.codigoInterno, aparelhoId: alvo.unit.id as string | null, ordemServicoId: null as string | null,
+        motivo: `Aplicado na preparação de ${alvo.unit.codigoInterno}` }
+    : { idempotencyKey: chaveLancamentoOS(alvo.ordemServicoId, operationId), documento: alvo.documento, aparelhoId: null as string | null, ordemServicoId: alvo.ordemServicoId as string | null,
+        motivo: `Custo apropriado à ${alvo.documento}` }
+}
+
 async function replayOuConflito(tx: Prisma.TransactionClient, storeId: string, idempotencyKey: string, hash: string) {
   const existente = await tx.comercialCustoLancamento.findUnique({ where: { storeId_idempotencyKey: { storeId, idempotencyKey } } })
   if (!existente) return null
@@ -211,6 +235,8 @@ async function criarObrigacaoCompraTx(
     operationId: string; categoria: Exclude<CustoCategoria, "mao_obra_interna">; descricao: string; valorCentavos: number; compra: NovaCompraInput; documento: string
     /** Unidade(s) que recebem a obrigação — entra na chave (revisão P1-3: mesmo operationId em outra unidade ≠ mesmo título). */
     escopo: readonly string[]
+    /** VC-08: a obrigação é de um custo da OS (o escopo então é `os:{id}`, sem colisão com unidade). */
+    ordemServicoId?: string
   },
 ): Promise<{ tituloId: string }> {
   const escopoHash = sha256Json(["comercial-custo-escopo", ctx.storeId, [...args.escopo].sort(), args.operationId]).slice(0, 40)
@@ -233,12 +259,12 @@ async function criarObrigacaoCompraTx(
       metadata: {
         comercialCustoOperationId: args.operationId,
         comercialCustoEscopo: escopoHash,
-        comercialCustoAparelhoIds: [...args.escopo].sort(),
+        ...(args.ordemServicoId ? { comercialCustoOrdemServicoId: args.ordemServicoId } : { comercialCustoAparelhoIds: [...args.escopo].sort() }),
         condicao: args.compra.condicao,
         apropriacao: "custo de mercadoria em preparação — não somar como despesa operacional e CMV ao mesmo tempo",
       },
     }),
-    { tipo: "criacao", userLabel: ctx.actorLabel, observacao: `Compra para preparação (${args.documento})` },
+    { tipo: "criacao", userLabel: ctx.actorLabel, observacao: args.ordemServicoId ? `Compra para a ${args.documento}` : `Compra para preparação (${args.documento})` },
   )
   // PR 2: com o Gestor Money ligado, o título nasce no perfil EMPRESA da loja (mesmo contrato do serviço canônico).
   const scope = await dadosFinanceirosEmpresa(tx, ctx.storeId, centavosParaReais(args.valorCentavos))
@@ -248,7 +274,7 @@ async function criarObrigacaoCompraTx(
       localKey,
       ...scope,
       fornecedorId: args.compra.fornecedorId,
-      descricao: `${args.descricao} — preparação ${args.documento}`.slice(0, 240),
+      descricao: `${args.descricao} — ${args.ordemServicoId ? "custo da" : "preparação"} ${args.documento}`.slice(0, 240),
       valor: centavosParaReais(args.valorCentavos),
       vencimento: args.compra.vencimento,
       status: "pendente",
@@ -451,14 +477,11 @@ async function produtoComEntradaDeTituloApropriadoTx(tx: Prisma.TransactionClien
   return porGasto.length > 0
 }
 
-/** Marcador gravado pelo saldo inicial de implantação com custo desconhecido (lib/comercial/implantacao.ts). */
-export function temCustoDesconhecidoNoEstoque(metadata: unknown): boolean {
-  const m = (metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>).comercialCustoEstoque : null) as { desconhecido?: unknown } | null
-  return !!m && m.desconhecido === true
-}
+/** Marcador do saldo de implantação com custo desconhecido — puro, vive em `contracts.ts` (também lido pela OS, VC-08). */
+export { temCustoDesconhecidoNoEstoque }
 
 type AplicarArgs = {
-  unit: AparelhoFisico
+  alvo: AlvoLancamento
   input: LancamentoInput
   /** Valor desta unidade (rateio); quando ausente usa o do input. */
   valorCentavos: number | null
@@ -468,8 +491,9 @@ type AplicarArgs = {
 }
 
 async function aplicarLancamentoTx(tx: Prisma.TransactionClient, ctx: ComercialCtx, a: AplicarArgs): Promise<LancamentoRow> {
-  const { unit, input } = a
-  const idempotencyKey = chaveLancamento(unit.id, input.operationId)
+  const { alvo, input } = a
+  const destino = dadosDoAlvo(alvo, input.operationId)
+  const idempotencyKey = destino.idempotencyKey
   let valorCentavos = a.valorCentavos
   let custoStatus: CustoStatus = input.custoStatus
   let descricao = input.descricao
@@ -489,8 +513,8 @@ async function aplicarLancamentoTx(tx: Prisma.TransactionClient, ctx: ComercialC
     const res = await applyStockMutationTx(
       tx as unknown as StockLedgerTx,
       { storeId: ctx.storeId, principal: null, source: "comercial-preparacao", operatorLabel: ctx.actorLabel },
-      { kind: "saida", produtoId: produto.id, quantidade: input.quantidade, origem: "preparacao_comercial", documento: unit.codigoInterno,
-        motivo: `Aplicado na preparação de ${unit.codigoInterno}`, idempotencyKey: estoqueIdempotencyKey },
+      { kind: "saida", produtoId: produto.id, quantidade: input.quantidade, origem: "preparacao_comercial", documento: destino.documento,
+        motivo: destino.motivo, idempotencyKey: estoqueIdempotencyKey },
     )
     if (!res.ok) stop(409, `ESTOQUE_${res.code}`, `Estoque: ${res.message}`)
     descricao = descricao || produto.name
@@ -534,7 +558,8 @@ async function aplicarLancamentoTx(tx: Prisma.TransactionClient, ctx: ComercialC
   const row = await tx.comercialCustoLancamento.create({
     data: {
       storeId: ctx.storeId,
-      aparelhoId: unit.id,
+      aparelhoId: destino.aparelhoId,
+      ordemServicoId: destino.ordemServicoId,
       categoria: input.categoria,
       origem: input.origem,
       descricao: descricao || CUSTO_ORIGEM_LABEL[input.origem],
@@ -551,10 +576,14 @@ async function aplicarLancamentoTx(tx: Prisma.TransactionClient, ctx: ComercialC
       payloadHash: a.hash,
     },
   })
-  await eventoTx(tx, ctx, unit.id, "custo_aplicado", unit.status, unit.status, {
-    lancamentoId: row.id, origem: row.origem, categoria: row.categoria, quantidade: row.quantidade,
-    valorCentavos: row.valorCentavos, custoStatus: row.custoStatus, ...(row.contaPagarTituloId ? { contaPagarTituloId: row.contaPagarTituloId } : {}),
-  })
+  // Evento no histórico da UNIDADE. Na OS o próprio lançamento (append-only) é o registro: o payload
+  // da OS (orçamento, timeline, recebíveis) nunca é escrito por uma apropriação de custo (VC-08).
+  if (alvo.tipo === "aparelho") {
+    await eventoTx(tx, ctx, alvo.unit.id, "custo_aplicado", alvo.unit.status, alvo.unit.status, {
+      lancamentoId: row.id, origem: row.origem, categoria: row.categoria, quantidade: row.quantidade,
+      valorCentavos: row.valorCentavos, custoStatus: row.custoStatus, ...(row.contaPagarTituloId ? { contaPagarTituloId: row.contaPagarTituloId } : {}),
+    })
+  }
   return row
 }
 
@@ -616,7 +645,7 @@ export async function lancarCusto(ctx: ComercialCtx, aparelhoId: string, raw: un
       })).tituloId
     }
     const origemTravada = input.origem === "vinculo_financeiro" ? await travarOrigemFinanceiraTx(tx, ctx, input.origemFinanceira!) : null
-    const row = await aplicarLancamentoTx(tx, ctx, { unit, input, valorCentavos: input.valorCentavos, hash, contaPagarTituloId, origemTravada })
+    const row = await aplicarLancamentoTx(tx, ctx, { alvo: { tipo: "aparelho", unit }, input, valorCentavos: input.valorCentavos, hash, contaPagarTituloId, origemTravada })
     return { ok: true as const, replay: false, lancamento: lancamentoDto(row, ctx.perms.verCusto) }
   }, db)
 }
@@ -683,7 +712,7 @@ export async function lancarCustoRateado(ctx: ComercialCtx, raw: unknown, fin: F
     const rows: LancamentoRow[] = []
     for (let i = 0; i < ids.length; i++) {
       rows.push(await aplicarLancamentoTx(tx, ctx, {
-        unit: porId.get(ids[i])!, input, valorCentavos: partes[i], hash, contaPagarTituloId, origemTravada,
+        alvo: { tipo: "aparelho", unit: porId.get(ids[i])! }, input, valorCentavos: partes[i], hash, contaPagarTituloId, origemTravada,
       }))
     }
     return { ok: true as const, replay: false, totalCentavos: total, lancamentos: rows.map((l) => lancamentoDto(l, ctx.perms.verCusto)) }
@@ -692,27 +721,63 @@ export async function lancarCustoRateado(ctx: ComercialCtx, raw: unknown, fin: F
 
 /** Reversão auditável: ativo → estornado. Material do estoque volta ao estoque pelo custo original. */
 export async function estornarCusto(ctx: ComercialCtx, lancamentoId: string, raw: unknown, db: Db = prisma) {
+  return estornarCustoInterno(ctx, lancamentoId, raw, { tipo: "aparelho" }, db)
+}
+
+/** Reversão de um custo apropriado à OS (VC-08): o lançamento precisa ser DESTA OS e desta loja. */
+export async function estornarCustoOS(ctx: ComercialCtx, ordemServicoId: string, lancamentoId: string, raw: unknown, db: Db = prisma) {
+  if (!(await comercialInstalado(db))) return naoInstalado()
+  return estornarCustoInterno(ctx, lancamentoId, raw, { tipo: "os", ordemServicoId: str(ordemServicoId, 64) }, db)
+}
+
+async function estornarCustoInterno(
+  ctx: ComercialCtx,
+  lancamentoId: string,
+  raw: unknown,
+  esperado: { tipo: "aparelho" } | { tipo: "os"; ordemServicoId: string },
+  db: Db,
+) {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
   const motivo = str(r.motivo, 300)
   if (motivo.length < 5) return fail(400, "MOTIVO_OBRIGATORIO", "Informe o motivo da reversão (mínimo 5 caracteres).", "motivo")
   return runAparelhoTx(async (tx) => {
-    const found = await tx.comercialCustoLancamento.findFirst({ where: { id: lancamentoId, storeId: ctx.storeId }, select: { aparelhoId: true, origem: true, produtoId: true } })
+    const found = await tx.comercialCustoLancamento.findFirst({
+      where: { id: lancamentoId, storeId: ctx.storeId },
+      select: { aparelhoId: true, ordemServicoId: true, origem: true, produtoId: true },
+    })
     if (!found) stop(404, "NAO_ENCONTRADO", "Lançamento não encontrado nesta loja.")
-    // Ordem produto → unidade (a mesma do motor de venda) evita deadlock — revisão P2-5.
-    if (found.origem === "estoque") await travarProdutoTx(tx, ctx.storeId, found.produtoId)
-    const unit = await lockUnitTx(tx, ctx.storeId, found.aparelhoId)
+    if (esperado.tipo === "aparelho" && !found.aparelhoId) {
+      stop(409, "LANCAMENTO_DE_OS", "Este custo foi apropriado a uma OS: estorne pela própria OS.")
+    }
+    if (esperado.tipo === "os" && found.ordemServicoId !== esperado.ordemServicoId) {
+      stop(404, "NAO_ENCONTRADO", "Lançamento não encontrado nesta OS.")
+    }
+    let unit: AparelhoFisico | null = null
+    let documento: string
+    if (found.aparelhoId) {
+      // Ordem produto → unidade (a mesma do motor de venda) evita deadlock — revisão P2-5.
+      if (found.origem === "estoque") await travarProdutoTx(tx, ctx.storeId, found.produtoId)
+      unit = await lockUnitTx(tx, ctx.storeId, found.aparelhoId)
+      documento = unit.codigoInterno
+    } else {
+      // Ordem OS → produto (a mesma do adapter oficial de estoque da OS).
+      const os = await lerOSTravadaV3(tx, ctx.storeId, found.ordemServicoId!)
+      if (!os) stop(404, "OS_NAO_ENCONTRADA", "OS não encontrada nesta loja.")
+      documento = documentoDaOS(os)
+      if (found.origem === "estoque") await travarProdutoTx(tx, ctx.storeId, found.produtoId)
+    }
     await tx.$queryRaw`SELECT "id" FROM "comercial_custos_lancamentos" WHERE "id" = ${lancamentoId} AND "storeId" = ${ctx.storeId} FOR UPDATE`
     const l = await tx.comercialCustoLancamento.findUniqueOrThrow({ where: { id: lancamentoId } })
     if (l.status === "estornado") return { ok: true as const, replay: true, lancamento: lancamentoDto(l, ctx.perms.verCusto) }
     exigirPermissaoLancamento(ctx, l.origem as CustoOrigem)
-    if (unit.status === "vendido") stop(409, "CUSTO_JA_CONGELADO", "A unidade já foi vendida: o custo histórico da venda não é alterado.")
+    if (unit?.status === "vendido") stop(409, "CUSTO_JA_CONGELADO", "A unidade já foi vendida: o custo histórico da venda não é alterado.")
     if (l.origem === "estoque" && l.produtoId) {
       const unitarioReais = l.valorCentavos != null ? centavosParaReais(Math.round(l.valorCentavos / l.quantidade)) : 0
       const res = await applyStockMutationTx(
         tx as unknown as StockLedgerTx,
         { storeId: ctx.storeId, principal: null, source: "comercial-preparacao", operatorLabel: ctx.actorLabel },
         { kind: "entrada", produtoId: l.produtoId, quantidade: l.quantidade, custoUnitario: unitarioReais, origem: "preparacao_comercial_estorno",
-          documento: unit.codigoInterno, motivo: `Reversão de material aplicado em ${unit.codigoInterno}: ${motivo}`,
+          documento, motivo: unit ? `Reversão de material aplicado em ${documento}: ${motivo}` : `Reversão de custo da ${documento}: ${motivo}`,
           idempotencyKey: buildIdempotencyKey("comercial-custo", "estorno", ctx.storeId, l.id) },
       )
       if (!res.ok) stop(409, `ESTOQUE_${res.code}`, `Estoque: ${res.message}`)
@@ -722,15 +787,77 @@ export async function estornarCusto(ctx: ComercialCtx, lancamentoId: string, raw
       data: { status: "estornado", estornadoEm: new Date(), estornadoPor: ctx.actorLabel, motivoEstorno: motivo },
     })
     if (upd.count !== 1) stop(409, "CONFLITO", "Lançamento alterado por outra operação. Recarregue.")
-    await eventoTx(tx, ctx, unit.id, "custo_estornado", unit.status, unit.status, {
-      lancamentoId: l.id, origem: l.origem, motivo,
-      ...(l.contaPagarTituloId ? { aviso: "A obrigação em Contas a Pagar permanece; cancele-a no Financeiro se a compra não ocorreu." } : {}),
-    })
+    if (unit) {
+      await eventoTx(tx, ctx, unit.id, "custo_estornado", unit.status, unit.status, {
+        lancamentoId: l.id, origem: l.origem, motivo,
+        ...(l.contaPagarTituloId ? { aviso: "A obrigação em Contas a Pagar permanece; cancele-a no Financeiro se a compra não ocorreu." } : {}),
+      })
+    }
     const atualizado = await tx.comercialCustoLancamento.findUniqueOrThrow({ where: { id: l.id } })
     return {
       ok: true as const, replay: false, lancamento: lancamentoDto(atualizado, ctx.perms.verCusto),
       ...(l.contaPagarTituloId ? { aviso: "A obrigação em Contas a Pagar permanece; cancele-a no Financeiro se a compra não ocorreu." } : {}),
     }
+  }, db)
+}
+
+// ─── Custos da Ordem de Serviço (VC-08) ──────────────────────────────────────
+
+function naoInstalado(): Fail {
+  return fail(503, "COMERCIAL_NAO_INSTALADO", "Os custos por OS ainda não foram instalados no banco desta implantação. Procure o administrador.")
+}
+
+/**
+ * Lança um custo na OS, pelos MESMOS internos do custo da unidade (idempotência por operationId, origem
+ * financeira com capacidade travada e compartilhada com aparelhos, verificação de origem única, obrigação
+ * canônica da nova compra). Peças do orçamento da OS NÃO são lançadas aqui: o adapter oficial
+ * (`consumeEstoqueFromOS`) já as baixa e o custo delas é LIDO do razão (`lib/comercial/os-custos.ts`).
+ * Nunca escreve o payload da OS (orçamento, receita, recebíveis, garantia e histórico ficam intactos).
+ */
+export async function lancarCustoOS(ctx: ComercialCtx, ordemServicoId: string, raw: unknown, fin: FinanceiroAcesso, db: Db = prisma) {
+  if (!(await comercialInstalado(db))) return naoInstalado()
+  const osId = str(ordemServicoId, 64)
+  if (!osId) return fail(400, "VALIDACAO", "OS inválida.")
+  const parsed = parseLancamentoInput(raw)
+  if (!parsed.ok) return parsed
+  const input = parsed.input
+  try {
+    exigirPermissaoLancamento(ctx, input.origem)
+    exigirFinanceiro(input.origem, fin)
+  } catch (e) { if (e instanceof AparelhoFailError) return e.fail; throw e }
+  const hash = hashDoInput(["lancamento-os", ctx.storeId, osId], input)
+  return runAparelhoTx(async (tx) => {
+    // Trava canônica da OS ANTES do produto (ordem dos writers da OS: OS → produtos).
+    const os = await lerOSTravadaV3(tx, ctx.storeId, osId)
+    if (!os) stop(404, "OS_NAO_ENCONTRADA", "OS não encontrada nesta loja.")
+    const sid = (os.payload as { storeId?: unknown }).storeId
+    if (os.payloadValido && sid !== undefined && sid !== ctx.storeId) {
+      stop(409, "OS_IDENTIDADE_DIVERGENTE", "Identidade persistida da OS divergente. Reconcilie o cadastro antes.")
+    }
+    if (input.origem === "estoque") await travarProdutoTx(tx, ctx.storeId, input.produtoId)
+    const replay = await replayOuConflito(tx, ctx.storeId, chaveLancamentoOS(osId, input.operationId), hash)
+    if (replay) return { ok: true as const, replay: true, lancamento: lancamentoDto(replay, ctx.perms.verCusto) }
+    const documento = documentoDaOS(os)
+    if (input.origem === "estoque") {
+      // Sem dupla baixa: a peça do orçamento (baixada ou a baixar pelo adapter) não vira custo extra.
+      const daOS = await produtosDaOSTx(tx, ctx.storeId, osId, os.payload)
+      if (daOS.has(input.produtoId!)) {
+        stop(409, "PECA_BAIXADA_PELA_OS", "Esta peça já é baixada pelo orçamento da OS: o custo dela já entra pelo consumo de estoque da OS.")
+      }
+    }
+    let contaPagarTituloId: string | null = null
+    if (input.origem === "nova_compra") {
+      contaPagarTituloId = (await criarObrigacaoCompraTx(tx, ctx, {
+        operationId: input.operationId, categoria: input.categoria as Exclude<CustoCategoria, "mao_obra_interna">,
+        descricao: input.descricao, valorCentavos: input.valorCentavos!, compra: input.novaCompra!, documento,
+        escopo: [`os:${osId}`], ordemServicoId: osId,
+      })).tituloId
+    }
+    const origemTravada = input.origem === "vinculo_financeiro" ? await travarOrigemFinanceiraTx(tx, ctx, input.origemFinanceira!) : null
+    const row = await aplicarLancamentoTx(tx, ctx, {
+      alvo: { tipo: "os", ordemServicoId: osId, documento }, input, valorCentavos: input.valorCentavos, hash, contaPagarTituloId, origemTravada,
+    })
+    return { ok: true as const, replay: false, lancamento: lancamentoDto(row, ctx.perms.verCusto) }
   }, db)
 }
 

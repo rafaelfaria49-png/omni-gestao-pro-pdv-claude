@@ -41,6 +41,7 @@ export const COMMERCIAL_CAPABILITY_KEYS_V1 = [
   "commercial.refurbishment",
   "commercial.historicalCost",
   "commercial.implantationMode",
+  "commercial.osCosts",
   "sales.retroactive",
   "sales.gifts",
   "sales.quickDeviceRegistration",

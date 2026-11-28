@@ -7,9 +7,9 @@
  * → registra a conferência manual de restrição → (opcional) perfil comercial do custo →
  * libera para venda (segregação: só quem tem `alterarStatus`) → reserva para ESTA venda (token, 30 min).
  *
- * Idempotência: `operationId` do cliente vira a `idempotencyKey` do evento de criação
- * (`cadastro-rapido:{operationId}`). Repetir = mesma unidade (reserva renovada); mesma chave com
- * outro conteúdo = 409. Nunca cria segunda unidade.
+ * Idempotência: `operationId` do cliente vira a `idempotencyKey` de um evento ADICIONAL
+ * `cadastro_rapido` (`cadastro-rapido:{operationId}`) — o evento original de criação nunca é alterado.
+ * Repetir = mesma unidade (reserva renovada); mesma chave com outro conteúdo = 409. Nunca cria segunda unidade.
  *
  * Venda abandonada: a unidade é mercadoria física que JÁ está na loja → ao vencer/cancelar a
  * reserva ela fica como estoque `disponivel` (uma única entrada no saldo, criada na liberação).
@@ -196,15 +196,11 @@ export async function cadastrarEVenderAgora(ctx: AparelhoCtx, raw: unknown, opts
     }
 
     let unit = await criarUnidadeTx(tx, ctx, input.aparelho, { origem: "cadastro_manual", propriedade: "loja", status: "aguardando_conferencia" })
-    // A chave da operação fica no PRÓPRIO evento de criação (mesma transação; ninguém o viu ainda).
-    const criacao = await tx.aparelhoEvento.findFirstOrThrow({ where: { storeId: ctx.storeId, aparelhoId: unit.id, tipo: "cadastro" }, select: { id: true, dados: true } })
-    await tx.aparelhoEvento.update({
-      where: { id: criacao.id },
-      data: {
-        idempotencyKey: key,
-        dados: { ...((criacao.dados ?? {}) as Record<string, unknown>), cadastroRapido: { operationId: input.operationId, payloadHash: hash, destinoSeAbandonar: DESTINO_SE_ABANDONAR } } as Prisma.InputJsonValue,
-      },
-    })
+    // O evento original de criação NUNCA é alterado (append-only): a chave da operação vai num evento
+    // ADICIONAL, na mesma transação — a nova tentativa encontra a unidade por ele.
+    await eventoTx(tx, ctx, unit.id, "cadastro_rapido", unit.status, unit.status,
+      { cadastroRapido: { operationId: input.operationId, payloadHash: hash, destinoSeAbandonar: DESTINO_SE_ABANDONAR } },
+      { idempotencyKey: key })
 
     if (input.conferencia) {
       unit = await tx.aparelhoFisico.update({

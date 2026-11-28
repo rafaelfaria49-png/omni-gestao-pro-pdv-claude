@@ -87,6 +87,10 @@ describe.skipIf(!base)("Relatório comercial — PostgreSQL descartável", () =>
     // Custos por origem: nova compra (nova saída de caixa) e consumo de estoque desconhecido (valor nulo)
     await db.comercialCustoLancamento.create({ data: { storeId: A, aparelhoId: "u1", categoria: "peca", origem: "nova_compra", descricao: "Bateria", valorCentavos: 2000, idempotencyKey: "k2", payloadHash: hash, createdAt: at(4) } })
     await db.comercialCustoLancamento.create({ data: { storeId: A, aparelhoId: "u1", categoria: "peca", origem: "estoque", produtoId: "p-unk-A", descricao: "Película", valorCentavos: null, custoStatus: "desconhecido", idempotencyKey: "k3", payloadHash: hash, createdAt: at(4) } })
+    // VC-08: custos apropriados a OS ficam FORA dos custos de unidade (métrica à parte, sem tocar capital/margem de aparelhos).
+    await db.ordemServico.create({ data: { id: "os-qa-1", storeId: A, numero: "OS-QA-1", payload: {} } })
+    await db.comercialCustoLancamento.create({ data: { storeId: A, ordemServicoId: "os-qa-1", categoria: "servico_terceirizado", origem: "nova_compra", descricao: "Solda", valorCentavos: 4000, idempotencyKey: "k-os-1", payloadHash: hash, createdAt: at(4) } })
+    await db.comercialCustoLancamento.create({ data: { storeId: A, ordemServicoId: "os-qa-1", categoria: "peca", origem: "preexistente", descricao: "Peça antiga", valorCentavos: null, custoStatus: "desconhecido", idempotencyKey: "k-os-2", payloadHash: hash, createdAt: at(4) } })
   }, 180_000)
   afterAll(async () => { await db?.$disconnect(); await admin.$disconnect() })
 
@@ -100,6 +104,8 @@ describe.skipIf(!base)("Relatório comercial — PostgreSQL descartável", () =>
     expect(metric(r, "stalled")?.value).toBe(1)
     expect(metric(r, "appliedCosts")?.value).toBe(70)
     expect(metric(r, "unknownCosts")?.value).toBe(1)
+    expect(metric(r, "osCosts")?.value).toBe(40)
+    expect(metric(r, "osCosts")?.label).toContain("parcial")
     const u2 = r.rows.find(x => x.codigo === "APA-2")
     expect(u2?.total).toBe("Incompleto")
     expect(u2?.acquisition).toBeNull()
@@ -160,6 +166,13 @@ describe.skipIf(!base)("Relatório comercial — PostgreSQL descartável", () =>
     expect(rows.find(x => x.origem === "Nova compra/serviço")).toMatchObject({ n: 1, valor: 20, saida: "Sim" })
     expect(rows.find(x => x.origem === "Lançamento gerencial")).toMatchObject({ n: 1, valor: 50, saida: "Não" })
     expect(rows.find(x => x.origem === "Material do estoque")).toMatchObject({ n: 1, desconhecidos: 1, valor: 0, saida: "Não" })
+  })
+  it("custo de estoque regularizado depois (desconhecidoAte) não torna conhecido o brinde anterior", async () => {
+    await db.produto.update({ where: { id: "p-unk-A" }, data: { metadata: { comercialCustoEstoque: { version: 1, desconhecido: false, desconhecidoAte: new Date().toISOString(), regularizacoes: [{ qa: true }] } } as never } })
+    const r = await report()
+    expect(metric(r, "giftsCost")?.value).toBe(20)
+    expect(metric(r, "giftsCost")?.label).toContain("parcial")
+    expect(r.limitations.join(" ")).toContain("Brindes com custo desconhecido: 1")
   })
   it("isolamento multiloja", async () => {
     const r = await report()

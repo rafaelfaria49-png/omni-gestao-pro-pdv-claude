@@ -27,6 +27,9 @@ describe("devolução de aparelho nos caminhos legados (terminal local-first)", 
     expect(fn).toContain("if (saleLine.deviceSale) return { ok: false, reason: APARELHO_REVERSAO_NAO_INTEGRADA.message }")
     expect(store).toContain(`import { APARELHO_REVERSAO_NAO_INTEGRADA } from "@/lib/aparelhos/sale-reversal"`)
     expect(APARELHO_REVERSAO_NAO_INTEGRADA.message).toMatch(/Devolução e correção de itens de aparelho ainda não estão integradas/)
+    // P3: a recusa continua (mesmo código) e diz o caminho canônico disponível.
+    expect(APARELHO_REVERSAO_NAO_INTEGRADA.code).toBe("APARELHO_DEVOLUCAO_NAO_INTEGRADA")
+    expect(APARELHO_REVERSAO_NAO_INTEGRADA.message).toContain("Próximo passo: para devolver ou trocar o aparelho, use PDV → Troca / Devolução (F8)")
   })
   it("a recusa vem antes de mexer no estoque e no crédito locais", () => {
     const guard = fn.indexOf("if (saleLine.deviceSale)")

@@ -457,6 +457,45 @@ export function pagamentosRestantesUsado(
   return { ok: true, paymentBreakdown }
 }
 
+/**
+ * Liquidação da negociação por lado (espelho de `LiquidacaoNegociacao` do servidor):
+ * cliente (venda quitada ou com saldo a prazo em Contas a Receber) × loja (diferença devida ao cliente).
+ */
+export type LiquidacaoUsado = {
+  cliente: { status: "quitada" | "saldo_a_prazo"; recebidoAgoraCentavos: number; aPrazoCentavos: number }
+  loja: { status: "sem_diferenca" | "credito_loja" | "pendente_contas_a_pagar"; valorCentavos: number; tituloId?: string | null }
+}
+
+/** Prévia na tela (o restante da negociação é sempre à vista nesta tela; o servidor devolve a situação real). */
+export function liquidacaoUsadoPrevia(
+  plano: Pick<ReturnType<typeof planoUsadoNaVenda>, "aReceberCentavos" | "diferencaClienteCentavos">,
+  destino: UsadoForm["diferencaAFavorDoCliente"],
+): LiquidacaoUsado {
+  const d = plano.diferencaClienteCentavos
+  return {
+    cliente: { status: "quitada", recebidoAgoraCentavos: plano.aReceberCentavos, aPrazoCentavos: 0 },
+    loja: d <= 0
+      ? { status: "sem_diferenca", valorCentavos: 0 }
+      : { status: destino === "conta_pagar" ? "pendente_contas_a_pagar" : "credito_loja", valorCentavos: d },
+  }
+}
+
+/**
+ * Textos da liquidação para a tela e o cupom. Separa SEMPRE o lado do cliente (venda quitada) do lado
+ * da loja (diferença a pagar ao cliente pendente em Contas a Pagar) — nunca sugere pagamento feito.
+ */
+export function textosLiquidacaoUsado(l: LiquidacaoUsado): { cliente: string; loja: string | null } {
+  const cliente = l.cliente.status === "saldo_a_prazo"
+    ? `Venda com saldo do cliente a prazo: ${brlTexto(l.cliente.aPrazoCentavos)} pendente em Contas a Receber.`
+    : "Venda quitada pelo cliente."
+  const loja = l.loja.status === "pendente_contas_a_pagar"
+    ? `Diferença a pagar ao cliente: ${brlTexto(l.loja.valorCentavos)} — pendente (Contas a Pagar). Nenhum pagamento ao cliente foi feito nesta venda; o pagamento é feito no Financeiro.`
+    : l.loja.status === "credito_loja"
+      ? `Diferença a favor do cliente: ${brlTexto(l.loja.valorCentavos)} — creditada na loja (saldo do cliente).`
+      : null
+  return { cliente, loja }
+}
+
 export const DOC_ORIGEM_USADO = [
   { tipo: "declaracao_procedencia", label: "Declaração de procedência" },
   { tipo: "nota_fiscal", label: "Nota fiscal" },

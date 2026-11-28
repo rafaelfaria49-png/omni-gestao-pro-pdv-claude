@@ -34,12 +34,16 @@ export function linhasAparelhoDoPayload(payload: unknown): LinhaAparelhoVenda[] 
 export const APARELHO_REVERSAO_NAO_INTEGRADA = {
   code: "APARELHO_DEVOLUCAO_NAO_INTEGRADA",
   message:
-    "Esta venda tem aparelho por IMEI. Devolução e correção de itens de aparelho ainda não estão integradas: cancele a venda inteira ou procure o gerente.",
+    "Esta venda tem aparelho por IMEI. Devolução e correção de itens de aparelho ainda não estão integradas neste fluxo. "
+    + "Próximo passo: para devolver ou trocar o aparelho, use PDV → Troca / Devolução (F8) (devolve a unidade exata e encerra o termo de garantia); "
+    + "para corrigir itens, cancele a venda inteira e registre-a de novo.",
 } as const
 
 export const APARELHO_CORRECAO_NAO_INTEGRADA = {
   code: "APARELHO_CORRECAO_NAO_INTEGRADA",
-  message: "Correção e reparcelamento de venda com aparelho por IMEI ainda não possuem integração transacional. Procure o gerente para regularizar a operação com segurança.",
+  message: "Correção e reparcelamento de venda com aparelho por IMEI ainda não possuem integração transacional. "
+    + "Próximo passo: para corrigir, o gerente cancela a venda inteira (a garantia é cancelada e o aparelho volta à revisão) e a registra de novo; "
+    + "para devolver ou trocar o aparelho, use PDV → Troca / Devolução (F8).",
 } as const
 
 /** Algum item tocado pela operação é linha de aparelho? (comparação por inventoryId OU produtoId). */
@@ -88,7 +92,9 @@ export async function cancelarAparelhosDaVendaTx(
     const u = rows[0]
     if (!v || v.status !== "ativa" || !u || u.status !== "vendido" || (linha.produtoId && u.produtoId !== linha.produtoId)) {
       throw new AparelhoCancelamentoBloqueadoError(
-        "O aparelho desta venda já mudou de situação (recompra, revisão ou outra operação). Cancelamento bloqueado para não desalinhar estoque e garantia — procure o gerente.",
+        "O aparelho desta venda já mudou de situação (recompra, revisão ou outra operação). Cancelamento bloqueado para não desalinhar estoque e garantia; nada foi alterado. "
+        + "Próximo passo: confira o histórico da unidade em Cadastros HUB → Aparelhos — se ela já voltou por troca, devolução ou recompra, o valor do aparelho já foi tratado nesse fluxo; "
+        + "os demais itens seguem por PDV → Troca / Devolução (F8).",
       )
     }
     travadas.push({ v, de: u.status })
@@ -165,7 +171,9 @@ export async function devolverAparelhosDaVendaTx(
     })
     if (!u || !v || v.status !== "ativa" || u.status !== "vendido" || (linha.produtoId && u.produtoId !== linha.produtoId)) {
       throw new AparelhoDevolucaoUnidadeError(
-        "Este aparelho já não está como a venda o deixou (já devolvido, recomprado, cancelado ou em outra operação). Devolução bloqueada para não desalinhar estoque e garantia — procure o gerente.",
+        "Este aparelho já não está como a venda o deixou (já devolvido, recomprado, cancelado ou em outra operação). Devolução bloqueada para não desalinhar estoque e garantia; nada foi alterado. "
+        + "Próximo passo: confira o histórico da unidade em Cadastros HUB → Aparelhos — se já foi devolvida ou recomprada, não há nova devolução a fazer; "
+        + "para defeito, atenda pelo termo em Cadastros HUB → Aparelhos → Garantias.",
       )
     }
     await tx.aparelhoVenda.update({ where: { id: v.id }, data: { status: "devolvida" } })

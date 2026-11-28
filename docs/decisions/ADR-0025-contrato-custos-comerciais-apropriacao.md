@@ -63,9 +63,17 @@ Saldo inicial de implantação (`commercial.implantationMode`): entrada de estoq
 - Simétrico: material cuja entrada veio de um título já apropriado direto não pode ser consumido do estoque (`CONSUMO_ORIGEM_JA_APROPRIADA`).
 - Custo desconhecido no estoque: o saldo inicial de implantação com custo desconhecido marca o produto (`metadata.comercialCustoEstoque`); o consumo comercial desse produto fica "desconhecido" (o custo médio do ledger é diluído e não é confirmado).
 
+### 2.2 Custos apropriados à Ordem de Serviço (VC-08)
+
+- O lançamento tem UM alvo: a unidade (`aparelhoId`) OU a OS (`ordemServicoId`) — CHECK `num_nonnulls = 1`, trigger de mesma loja e imutabilidade do alvo (migration aditiva `20261130120000_comercial_custos_os`; `down.sql` recusa reverter com lançamento de OS).
+- Peças do orçamento: baixadas SÓ pelo adapter oficial (`consumeEstoqueFromOS`, `origem=os`, chaves `os:{osId}:…`); o custo é LIDO do razão (saídas − restaurações, custo médio histórico da saída). Antes da baixa entram como previstas (estimado). Peça extra do estoque que já está no orçamento é recusada (`PECA_BAIXADA_PELA_OS`).
+- As demais origens e regras (origem única, capacidade travada e COMPARTILHADA entre aparelhos e OS, uma obrigação canônica na nova compra, mão de obra interna sem fato financeiro) são as mesmas da unidade — mesmo serviço.
+- Receita da margem: a projeção financeira única da V4 (título verificado = faturada; senão orçamento aprovado/orçado = estimativa). Margem bruta só com receita faturada e custo todo conhecido; com custo estimado ou receita não faturada é "margem estimada"; custo/receita desconhecidos ⇒ sem margem.
+- A apropriação NUNCA escreve o payload da OS (orçamento, timeline, recebíveis, garantia) nem cria Conta a Receber. Recurso `commercial.osCosts` (MANUAL_ONLY, exige `service.technical`). Sem a 2ª migration, `comercialInstalado` = falso para TODO o comercial (o client Prisma já lê a coluna nova): 503 `COMERCIAL_NAO_INSTALADO` e a OS segue intacta.
+
 ## 4. Consequências
 
 - O CMV do ledger (média do modelo) continua sendo o do Financeiro/estoque; a margem **por unidade** passa a vir de `comercial_vendas_custos`. O Relatório comercial usa só linhas `completo=true` e declara as excluídas.
 - Contas a Pagar criada por `nova_compra` usa categoria "(estoque)", lida pelo Relatório Geral como compra/insumo, não despesa operacional — **validar com o contador** o tratamento contábil (estoque × despesa).
-- Pendências: integração com Gestor Money (segunda etapa, após #405), apropriação de custos em OS (V3/V4), consumo por peso/grade (bloqueado pelo ledger).
+- Pendências: integração com Gestor Money (segunda etapa, após #405), consumo por peso/grade (bloqueado pelo ledger).
 - Rollout: aplicar a migration é passo separado e autorizado (backup/PITR). Sem ela, rotas comerciais respondem 503 `COMERCIAL_NAO_INSTALADO`; liberação e venda consultam `to_regclass` antes de tocar as tabelas novas. Reversão: `down.sql` (somente sem dados reais).

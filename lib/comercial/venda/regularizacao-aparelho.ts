@@ -11,6 +11,9 @@
  *   como vencido — o direito por vício oculto (art. 26, §3º) não depende deste registro.
  * Exige o modo de implantação ligado e permissão de gerente/proprietário (`alterarStatus`).
  * Idempotente por `operationId` (evento da unidade). Uma venda não recebe a mesma unidade duas vezes.
+ * Teto acumulado (P3): com a venda travada (`FOR UPDATE`), a soma dos aparelhos vinculados a ela
+ * (`REGULARIZACAO_EXCEDE_VENDA`) nunca supera o total registrado; o mesmo IMEI/série nunca é
+ * regularizado em duas vendas (`APARELHO_JA_REGULARIZADO`, serializado pelo identificador).
  */
 import type { Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
@@ -60,6 +63,45 @@ export async function regularizarAparelhoVendidoAntes(ctx: AparelhoCtx, raw: unk
     if (!venda) stop(404, "VENDA_NAO_ENCONTRADA", "Venda não encontrada nesta loja.", "pedidoId")
     if (venda.status === "cancelada" || venda.status === "devolvida") stop(409, "VENDA_INATIVA", "Venda cancelada ou devolvida não recebe aparelho.")
     if (preco > venda.total + 0.009) stop(422, "PRECO_ACIMA_DA_VENDA", "O preço do aparelho não pode superar o total da venda registrada.", "precoVenda")
+
+    // P3 · mesmo aparelho em duas regularizações (mesma ou outra venda): serializa pelos identificadores
+    // (ordem fixa) e recusa com o vínculo existente — nunca dois termos de garantia para a mesma unidade.
+    const ids = [ap.input.imei1, ap.input.imei2, ap.input.serial].filter((x): x is string => !!x)
+    for (const valor of [...new Set(ids)].sort()) {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`aparelho-identificador:${ctx.storeId}:${valor}`}))::text AS lock`
+    }
+    const existente = ids.length
+      ? await tx.aparelhoIdentificador.findFirst({
+        where: { storeId: ctx.storeId, valor: { in: ids } },
+        select: { aparelhoId: true, aparelho: { select: { codigoInterno: true } } },
+      })
+      : null
+    if (existente) {
+      const vinculo = await tx.aparelhoVenda.findFirst({
+        where: { storeId: ctx.storeId, aparelhoId: existente.aparelhoId, status: "ativa" },
+        select: { pedidoId: true, numeroGarantia: true },
+      })
+      if (vinculo) {
+        stop(409, "APARELHO_JA_REGULARIZADO", vinculo.pedidoId === pedidoId
+          ? `Este aparelho (${existente.aparelho.codigoInterno}) já está vinculado a esta venda pelo termo ${vinculo.numeroGarantia}. Nada a regularizar.`
+          : `Este aparelho (${existente.aparelho.codigoInterno}) já está vinculado à venda ${vinculo.pedidoId} (termo ${vinculo.numeroGarantia}). Um aparelho não pode ser regularizado em duas vendas: confira o IMEI/série.`,
+        "aparelho.imei1")
+      }
+      // Unidade já existe no sistema (sem venda ativa): não é venda anterior à implantação.
+      stop(409, "IMEI_DUPLICADO", `Este IMEI/série já está cadastrado no aparelho ${existente.aparelho.codigoInterno}. Use o prontuário dessa unidade em vez de regularizar.`, "aparelho.imei1")
+    }
+
+    // P3 · valor acumulado: a soma dos aparelhos vinculados a ESTA venda (regularizados e vendidos pelo
+    // motor) nunca supera o total registrado — a venda (travada acima, FOR UPDATE) é a evidência.
+    const jaVinculado = await tx.aparelhoVenda.aggregate({ where: { storeId: ctx.storeId, vendaId: venda.id, status: "ativa" }, _sum: { precoVenda: true } })
+    const usadoCentavos = Math.round((jaVinculado._sum.precoVenda ?? 0) * 100)
+    const totalCentavos = Math.round(venda.total * 100)
+    if (usadoCentavos + Math.round(preco * 100) > totalCentavos) {
+      const restante = Math.max(0, totalCentavos - usadoCentavos) / 100
+      stop(422, "REGULARIZACAO_EXCEDE_VENDA",
+        `A soma dos aparelhos vinculados a esta venda superaria o total registrado (R$ ${venda.total.toFixed(2).replace(".", ",")}). Valor ainda disponível: R$ ${restante.toFixed(2).replace(".", ",")}. Confira a venda escolhida e o preço informado.`,
+        "precoVenda")
+    }
     const clienteId = (typeof r.clienteId === "string" && r.clienteId.trim()) || venda.clienteId
     const cliente = clienteId
       ? await tx.cliente.findFirst({ where: { id: clienteId, storeId: ctx.storeId }, select: { id: true, name: true, document: true, phone: true } })
@@ -117,9 +159,49 @@ export async function vendaTemAparelhoForaDoPayloadTx(
   tx: Prisma.TransactionClient,
   args: { storeId: string; vendaId: string; aparelhoIdsNoPayload: readonly string[] },
 ): Promise<boolean> {
-  if (!(await comercialInstalado(tx))) return false
-  const n = await tx.aparelhoVenda.count({
+  return (await aparelhosForaDoPayloadTx(tx, args)).length > 0
+}
+
+export type AparelhoForaDoPayload = { aparelhoId: string; codigoInterno: string; numeroGarantia: string; pedidoId: string }
+
+/** Garantias ATIVAS da venda fora do payload (cenário D), com o que o operador precisa para agir. */
+export async function aparelhosForaDoPayloadTx(
+  tx: Prisma.TransactionClient,
+  args: { storeId: string; vendaId: string; aparelhoIdsNoPayload: readonly string[] },
+): Promise<AparelhoForaDoPayload[]> {
+  if (!(await comercialInstalado(tx))) return []
+  const rows = await tx.aparelhoVenda.findMany({
     where: { storeId: args.storeId, vendaId: args.vendaId, status: "ativa", aparelhoId: { notIn: [...args.aparelhoIdsNoPayload] } },
+    select: { aparelhoId: true, numeroGarantia: true, pedidoId: true, aparelho: { select: { codigoInterno: true } } },
+    orderBy: { numeroGarantia: "asc" },
   })
-  return n > 0
+  return rows.map((r) => ({ aparelhoId: r.aparelhoId, codigoInterno: r.aparelho.codigoInterno, numeroGarantia: r.numeroGarantia, pedidoId: r.pedidoId }))
+}
+
+export type OperacaoReversao = "cancelamento" | "troca_devolucao"
+
+/**
+ * Recusa fail-closed com o próximo passo concreto (P3). Os fluxos genéricos não encerram o termo do
+ * aparelho regularizado e não existe (ainda) reversão automática da regularização: o texto diz o que
+ * foi bloqueado, que nada mudou, onde atender a garantia e quem acionar para desfazer a venda.
+ */
+export function mensagemReversaoCenarioD(operacao: OperacaoReversao, aparelhos: readonly AparelhoForaDoPayload[]): string {
+  const lista = aparelhos.map((a) => `${a.codigoInterno} (termo ${a.numeroGarantia})`).join(", ")
+  const pedido = aparelhos[0]?.pedidoId ?? ""
+  const termos = aparelhos.map((a) => a.numeroGarantia).join(", ")
+  const oque = operacao === "cancelamento" ? "O cancelamento desta venda foi bloqueado" : "A troca/devolução desta venda foi bloqueada"
+  return `${oque} e nada foi alterado: o aparelho ${lista} foi vinculado a ela pela regularização de venda anterior à implantação, `
+    + "e este fluxo não encerra esse termo de garantia. Próximo passo: para defeito ou garantia, atenda pelo termo em "
+    + "Cadastros HUB → Aparelhos → Garantias; para desfazer a venda, o gerente ou proprietário deve acionar o suporte informando "
+    + `a venda ${pedido} e o termo ${termos} — a reversão dessa regularização ainda não é automática.`
+}
+
+/** Atalho dos guardas: mensagem acionável quando há aparelho regularizado fora do payload; null caso contrário. */
+export async function bloqueioReversaoCenarioDTx(
+  tx: Prisma.TransactionClient,
+  args: { storeId: string; vendaId: string; aparelhoIdsNoPayload: readonly string[] },
+  operacao: OperacaoReversao,
+): Promise<string | null> {
+  const aparelhos = await aparelhosForaDoPayloadTx(tx, args)
+  return aparelhos.length ? mensagemReversaoCenarioD(operacao, aparelhos) : null
 }
