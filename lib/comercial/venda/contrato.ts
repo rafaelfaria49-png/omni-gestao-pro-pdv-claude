@@ -23,10 +23,11 @@ import {
   diaCivilValidoV3, diaNaLojaV3, fimDoDiaLojaIsoV3, hojeNaLojaV3, inicioDoDiaLojaIsoV3, somarDiasCivisV3,
 } from "@/lib/operacoes-v3/datas-operacionais-model"
 import { RETROACTIVE_SALE_LIMIT_DEFAULT_DAYS, RETROACTIVE_SALE_LIMIT_MAX_DAYS } from "@/lib/capabilities-persistence-v1"
+import { validarGarantiasPedido, type GarantiaItemV1 } from "@/lib/comercial/garantias/contrato"
 
 export const FUSO_LOJA_COMERCIAL = "America/Sao_Paulo"
 
-export type ModoRetroativa = "pagamento_hoje" | "regularizacao"
+export type ModoRetroativa = "pagamento_hoje" | "regularizacao" | "pagamento_existente"
 
 export type RetroativaV1 = {
   modo: ModoRetroativa
@@ -40,6 +41,8 @@ export type RetroativaV1 = {
   fuso: string
   /** Só em regularizacao: sessão original fechada validada. */
   sessaoOriginalId?: string
+  /** Só em pagamento_existente (cenário C): entrada financeira JÁ registrada a vincular (sem recriar). */
+  pagamentoExistente?: { tipo: "movimentacao_financeira"; id: string }
 }
 
 export type BrindeV1 = { lineIndex: number; motivo: string; produtoRef: string; quantidade: number }
@@ -59,6 +62,8 @@ export type ComercialVendaV1 = {
   caracteristicas: CaracteristicasV1
   retroativa?: RetroativaV1
   brindes?: BrindeV1[]
+  /** Garantias detalhadas por item (recurso `sales.detailedWarranty`) — datas calculadas pelo servidor. */
+  garantias?: GarantiaItemV1[]
 }
 
 export type ComercialFail = { ok: false; status: number; code: string; error: string; field?: string }
@@ -73,8 +78,10 @@ export const COMERCIAL_REJECTION_CODES = [
   "BRINDES_INVALIDOS", "BRINDE_LINHA_INVALIDA", "BRINDE_MOTIVO_OBRIGATORIO",
   "BRINDE_COM_PRECO", "BRINDE_AVULSO", "BRINDE_APARELHO", "BRINDE_SEM_PRODUTO",
   "RETROATIVA_MODO_INVALIDO", "RETROATIVA_DATA_INVALIDA", "RETROATIVA_NAO_PASSADA", "RETROATIVA_JUSTIFICATIVA",
-  "RETROATIVA_APARELHO", "RETROATIVA_HORARIO",
+  "RETROATIVA_APARELHO", "RETROATIVA_HORARIO", "RETROATIVA_PAGAMENTO_OBRIGATORIO", "RETROATIVA_PAGAMENTO_MISTO",
   "REGULARIZACAO_SEM_SESSAO", "REGULARIZACAO_HORARIO", "REGULARIZACAO_FORA_DA_SESSAO",
+  "GARANTIAS_INVALIDAS", "GARANTIA_LINHA_INVALIDA", "GARANTIA_APARELHO", "GARANTIA_DURAVEL_OBRIGATORIO",
+  "GARANTIA_CONTRATUAL_INVALIDA", "GARANTIA_CONTRATUAL_ACIMA_DO_LIMITE", "GARANTIA_FABRICANTE_INVALIDA", "GARANTIA_FORNECEDOR_INVALIDA",
 ] as const
 
 /**
@@ -84,7 +91,8 @@ export const COMERCIAL_REJECTION_CODES = [
  */
 export const COMERCIAL_CONTEXTUAL_REJECTION_CODES = [
   "BRINDES_DESATIVADOS", "RETROATIVA_DESATIVADA", "RETROATIVA_SEM_PERMISSAO",
-  "RETROATIVA_FORA_DO_LIMITE", "RETROATIVA_ENTREGA_INVALIDA", "REGULARIZACAO_SESSAO_ABERTA",
+  "RETROATIVA_FORA_DO_LIMITE", "RETROATIVA_ENTREGA_INVALIDA", "REGULARIZACAO_SESSAO_ABERTA", "COMERCIAL_NAO_INSTALADO",
+  "GARANTIAS_DESATIVADAS",
 ] as const
 const nope = (status: number, code: string, error: string, field?: string): ComercialFail => ({ ok: false, status, code, error, ...(field ? { field } : {}) })
 
@@ -96,6 +104,9 @@ type LinhaLike = {
   isAvulso?: unknown
   deviceSale?: unknown
   warrantyDays?: unknown
+  name?: unknown
+  itemType?: unknown
+  serviceId?: unknown
 }
 type SaleLike = {
   at?: unknown
@@ -109,7 +120,7 @@ export type ContextoComercial = {
   agora: Date
   operador: string
   /** Recursos já resolvidos (operacionais) da loja. */
-  recursos: { retroativa: boolean; brindes: boolean }
+  recursos: { retroativa: boolean; brindes: boolean; /** `sales.detailedWarranty` operacional (ausente = desligado). */ garantias?: boolean }
   limiteDias: number | null
   /** Permissão de gerente para retroativa (pdv.cancelarVenda). */
   podeRetroativa: boolean
@@ -119,7 +130,7 @@ export type ContextoComercial = {
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v ?? 0) || 0)
 
-export function caracteristicasDaVenda(sale: SaleLike, extra: { retroativa: boolean; comBrinde: boolean }): CaracteristicasV1 {
+export function caracteristicasDaVenda(sale: SaleLike, extra: { retroativa: boolean; comBrinde: boolean; comGarantiaDetalhada?: boolean }): CaracteristicasV1 {
   const pb = sale.paymentBreakdown ?? {}
   const formas = ["dinheiro", "pix", "cartaoDebito", "cartaoCredito", "aPrazo", "carne", "creditoVale"].filter((k) => num(pb[k]) > 0)
   const lines = Array.isArray(sale.lines) ? (sale.lines as LinhaLike[]) : []
@@ -128,7 +139,7 @@ export function caracteristicasDaVenda(sale: SaleLike, extra: { retroativa: bool
     aPrazo: num(pb.aPrazo) > 0 || num(pb.carne) > 0,
     crediarioLoja: num(pb.aPrazo) > 0 || num(pb.carne) > 0,
     cartaoCredito: num(pb.cartaoCredito) > 0,
-    comGarantia: lines.some((l) => num(l.warrantyDays) > 0 || (l.deviceSale !== undefined && l.deviceSale !== null)),
+    comGarantia: extra.comGarantiaDetalhada === true || lines.some((l) => num(l.warrantyDays) > 0 || (l.deviceSale !== undefined && l.deviceSale !== null)),
     pagamentoMisto: formas.length > 1,
     retroativa: extra.retroativa,
     comBrinde: extra.comBrinde,
@@ -186,7 +197,8 @@ export function validarComercialVenda(sale: SaleLike, ctx: ContextoComercial):
     if (!ctx.recursos.retroativa) return nope(403, "RETROATIVA_DESATIVADA", "Venda retroativa está desligada nesta unidade. Ative em Configurações → Ramo e recursos.")
     if (!ctx.podeRetroativa) return nope(403, "RETROATIVA_SEM_PERMISSAO", "Somente gerente ou proprietário registra venda retroativa.")
     const o = (r.retroativa && typeof r.retroativa === "object" ? r.retroativa : {}) as Record<string, unknown>
-    const modo = o.modo === "regularizacao" ? "regularizacao" : o.modo === "pagamento_hoje" ? "pagamento_hoje" : null
+    const modo = o.modo === "regularizacao" ? "regularizacao" : o.modo === "pagamento_hoje" ? "pagamento_hoje"
+      : o.modo === "pagamento_existente" ? "pagamento_existente" : null
     if (!modo) return nope(400, "RETROATIVA_MODO_INVALIDO", "Informe se o pagamento é hoje ou se a venda já foi paga na data efetiva.", "comercial.retroativa.modo")
     const hoje = hojeNaLojaV3(ctx.agora, FUSO_LOJA_COMERCIAL)
     const limiteDias = Math.min(Math.max(ctx.limiteDias ?? RETROACTIVE_SALE_LIMIT_DEFAULT_DAYS, 1), RETROACTIVE_SALE_LIMIT_MAX_DAYS)
@@ -208,7 +220,19 @@ export function validarComercialVenda(sale: SaleLike, ctx: ContextoComercial):
       modo, dataEfetivaVenda, dataEfetivaEntrega, justificativa, limiteDias,
       registradoEm: ctx.agora.toISOString(), operador: ctx.operador, fuso: FUSO_LOJA_COMERCIAL,
     }
-    if (modo === "regularizacao") {
+    if (modo === "pagamento_existente") {
+      // Cenário C: venda registrada AGORA (relógio/numeração reais) cujo pagamento já existe.
+      const pe = (o.pagamentoExistente && typeof o.pagamentoExistente === "object" ? o.pagamentoExistente : {}) as Record<string, unknown>
+      const id = texto(pe.id, 64)
+      if (pe.tipo !== "movimentacao_financeira" || !id) {
+        return nope(400, "RETROATIVA_PAGAMENTO_OBRIGATORIO", "Selecione o pagamento já registrado a vincular.", "comercial.retroativa.pagamentoExistente")
+      }
+      const pb = sale.paymentBreakdown ?? {}
+      if (num(pb.aPrazo) > 0 || num(pb.carne) > 0 || num(pb.creditoVale) > 0) {
+        return nope(422, "RETROATIVA_PAGAMENTO_MISTO", "O vínculo a pagamento existente vale para venda totalmente paga por esse pagamento (sem a prazo, carnê ou vale).")
+      }
+      retroativa.pagamentoExistente = { tipo: "movimentacao_financeira", id }
+    } else if (modo === "regularizacao") {
       if (temAparelho) return nope(422, "RETROATIVA_APARELHO", "Venda de aparelho não é regularizada em caixa antigo: registre com pagamento hoje (a garantia conta da entrega efetiva).")
       const s = ctx.sessao
       if (!s) return nope(422, "REGULARIZACAO_SEM_SESSAO", "Selecione a sessão de caixa em que a venda foi recebida.", "sessaoId")
@@ -238,11 +262,25 @@ export function validarComercialVenda(sale: SaleLike, ctx: ContextoComercial):
     }
   }
 
+  // ── Garantias detalhadas por item (VC-07) ──
+  // Início = entrega efetiva: a da retroativa validada acima, senão o dia de hoje na loja.
+  let garantias: GarantiaItemV1[] | undefined
+  if (r.garantias !== undefined) {
+    if (ctx.recursos.garantias !== true) {
+      return nope(403, "GARANTIAS_DESATIVADAS", "Garantias detalhadas por item estão desligadas nesta unidade. Ative em Configurações → Ramo e recursos.")
+    }
+    const inicio = retroativa?.dataEfetivaEntrega ?? hojeNaLojaV3(ctx.agora, FUSO_LOJA_COMERCIAL)
+    const g = validarGarantiasPedido(r.garantias, lines, inicio)
+    if (!g.ok) return nope(g.status, g.code, g.error, g.field)
+    garantias = g.garantias
+  }
+
   const comercial: ComercialVendaV1 = {
     versao: 1,
-    caracteristicas: caracteristicasDaVenda(sale, { retroativa: !!retroativa, comBrinde: !!brindes?.length }),
+    caracteristicas: caracteristicasDaVenda(sale, { retroativa: !!retroativa, comBrinde: !!brindes?.length, comGarantiaDetalhada: !!garantias?.length }),
     ...(retroativa ? { retroativa } : {}),
     ...(brindes ? { brindes } : {}),
+    ...(garantias ? { garantias } : {}),
   }
   return { ok: true, comercial, allowClosedOriginalSession }
 }

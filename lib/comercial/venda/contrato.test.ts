@@ -104,3 +104,50 @@ describe("características não exclusivas (Venda Comum / Garantia / A Prazo nã
     expect(validarComercialVenda({ comercial: [1] }, ctx())).toMatchObject({ code: "COMERCIAL_INVALIDO" })
   })
 })
+
+describe("garantias detalhadas por item (VC-07)", () => {
+  const linhasG = [
+    { inventoryId: "p1", produtoId: "p1", name: "Fone", quantity: 1, unitPrice: 200, itemType: "produto" },
+    { inventoryId: "a1", name: "iPhone", quantity: 1, unitPrice: 3000, deviceSale: { version: 1, aparelhoId: "a" } },
+  ]
+  const comG = (g: unknown, extra: Record<string, unknown> = {}) => ({ at: AGORA.toISOString(), lines: linhasG, paymentBreakdown: { pix: 3200 }, comercial: { garantias: g, ...extra } })
+  const ctxG = (p: Partial<ContextoComercial> = {}) => ctx({ recursos: { retroativa: true, brindes: true, garantias: true }, ...p })
+  it("grava datas canônicas do servidor a partir de hoje na loja e marca comGarantia", () => {
+    const r = validarComercialVenda(comG([{ lineIndex: 0, duravel: true, contratualDias: 90 }]), ctxG())
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.comercial.garantias).toHaveLength(1)
+    expect(r.comercial.garantias?.[0]).toMatchObject({ lineIndex: 0, inicio: "2026-11-27", contratualFim: "2027-02-25", coberturaFim: "2027-05-26", legal: { dias: 90 } })
+    expect(r.comercial.caracteristicas.comGarantia).toBe(true)
+  })
+  it("venda retroativa: início = entrega efetiva", () => {
+    const r = validarComercialVenda(comG([{ lineIndex: 0, duravel: false, contratualDias: 0 }], {
+      retroativa: { modo: "pagamento_hoje", dataEfetivaVenda: "2026-11-20", dataEfetivaEntrega: "2026-11-22", justificativa: "Venda da semana passada paga hoje" },
+    }), ctxG())
+    expect(r.ok && r.comercial.garantias?.[0]).toMatchObject({ inicio: "2026-11-22", coberturaFim: "2026-12-22" })
+  })
+  it("recurso desligado (ou flag ausente) → 403 contextual", () => {
+    expect(validarComercialVenda(comG([{ lineIndex: 0, duravel: true }]), ctx())).toMatchObject({ status: 403, code: "GARANTIAS_DESATIVADAS" })
+    expect(validarComercialVenda(comG([{ lineIndex: 0, duravel: true }]), ctxG({ recursos: { retroativa: true, brindes: true, garantias: false } }))).toMatchObject({ code: "GARANTIAS_DESATIVADAS" })
+  })
+  it("aparelho mantém termo próprio; linha inválida e contratual acima do teto recusadas", () => {
+    expect(validarComercialVenda(comG([{ lineIndex: 1, duravel: true }]), ctxG())).toMatchObject({ code: "GARANTIA_APARELHO", field: "comercial.garantias" })
+    expect(validarComercialVenda(comG([{ lineIndex: 5, duravel: true }]), ctxG())).toMatchObject({ code: "GARANTIA_LINHA_INVALIDA" })
+    expect(validarComercialVenda(comG([{ lineIndex: 0, duravel: true, contratualDias: 2000 }]), ctxG())).toMatchObject({ code: "GARANTIA_CONTRATUAL_ACIMA_DO_LIMITE" })
+  })
+  it("códigos novos estão na partição certa (estrutural × contextual), sem sobreposição", async () => {
+    const { COMERCIAL_REJECTION_CODES, COMERCIAL_CONTEXTUAL_REJECTION_CODES } = await import("./contrato")
+    const estruturais = new Set<string>(COMERCIAL_REJECTION_CODES)
+    const contextuais = new Set<string>(COMERCIAL_CONTEXTUAL_REJECTION_CODES)
+    for (const c of ["GARANTIAS_INVALIDAS", "GARANTIA_LINHA_INVALIDA", "GARANTIA_APARELHO", "GARANTIA_DURAVEL_OBRIGATORIO",
+      "GARANTIA_CONTRATUAL_INVALIDA", "GARANTIA_CONTRATUAL_ACIMA_DO_LIMITE", "GARANTIA_FABRICANTE_INVALIDA", "GARANTIA_FORNECEDOR_INVALIDA"]) {
+      expect(estruturais.has(c)).toBe(true)
+    }
+    expect(contextuais.has("GARANTIAS_DESATIVADAS")).toBe(true)
+    for (const c of estruturais) expect(contextuais.has(c)).toBe(false)
+  })
+  it("sem garantias no pedido nada é acrescentado", () => {
+    const r = validarComercialVenda({ lines: linhasG, paymentBreakdown: { pix: 3200 }, comercial: {} }, ctxG())
+    expect(r.ok && r.comercial.garantias).toBeUndefined()
+  })
+})
