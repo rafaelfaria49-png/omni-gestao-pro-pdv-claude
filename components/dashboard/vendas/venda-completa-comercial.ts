@@ -10,7 +10,9 @@
  */
 import { diaCivilValidoV3, hojeNaLojaV3, somarDiasCivisV3 } from "@/lib/operacoes-v3/datas-operacionais-model"
 import { RETROACTIVE_SALE_LIMIT_DEFAULT_DAYS, RETROACTIVE_SALE_LIMIT_MAX_DAYS } from "@/lib/capabilities-persistence-v1"
-import type { SaleComercialRequest } from "@/lib/operations-store"
+import type { SaleComercialRequest, SaleRegularizacaoOverrides } from "@/lib/operations-store"
+import { parseBusinessDateTimeLocal } from "@/lib/pdv/trocas/troca-regularizacao-tempo"
+import { reaisLegadoParaCentavos } from "@/lib/comercial/custos/money"
 
 export const FUSO_COMERCIAL = "America/Sao_Paulo"
 
@@ -37,11 +39,54 @@ export type ComercialCartLine = {
   brinde?: BrindeLinha
 }
 
+export const RETROATIVA_CENARIO_B_TEXTO =
+  "Venda e pagamento aconteceram na data efetiva. A venda é lançada na sessão de caixa ORIGINAL (já fechada) como ajuste auditado: o fechamento original não muda e o caixa de hoje não recebe este valor. Aparelho por IMEI não é regularizado."
+
+export const RETROATIVA_CENARIO_C_TEXTO =
+  "O pagamento já está registrado no Financeiro. A venda é registrada hoje e vinculada a essa entrada: nenhuma entrada nova é criada e o caixa de hoje não recebe este valor."
+
+export type ModoRetroativaUi = "pagamento_hoje" | "regularizacao" | "pagamento_existente"
+
+export const MODOS_RETROATIVA: ReadonlyArray<{ modo: ModoRetroativaUi; label: string; texto: string }> = [
+  { modo: "pagamento_hoje", label: "Pagamento hoje", texto: RETROATIVA_CENARIO_A_TEXTO },
+  { modo: "regularizacao", label: "Venda e pagamento na data efetiva (regularização)", texto: RETROATIVA_CENARIO_B_TEXTO },
+  { modo: "pagamento_existente", label: "Pagamento já registrado", texto: RETROATIVA_CENARIO_C_TEXTO },
+]
+
+/** Sessão de caixa FECHADA escolhida para a regularização (cenário B). */
+export type SessaoFechadaOpcao = { id: string; abertaEm: string; fechadaEm: string; operador?: string | null; terminalId?: string | null }
+
+/** Entrada financeira já registrada escolhida para o vínculo (cenário C). */
+export type PagamentoExistenteOpcao = { id: string; descricao: string; valor: number; createdAt: string; carteira?: string | null }
+
+/** Forma do pagamento já registrado (para o rótulo/características da venda; o valor é o da entrada). */
+export type FormaPagamentoExistente = "dinheiro" | "pix" | "cartao_debito" | "cartao_credito"
+export const FORMAS_PAGAMENTO_EXISTENTE: ReadonlyArray<{ forma: FormaPagamentoExistente; label: string }> = [
+  { forma: "pix", label: "PIX" },
+  { forma: "dinheiro", label: "Dinheiro" },
+  { forma: "cartao_debito", label: "Cartão débito" },
+  { forma: "cartao_credito", label: "Cartão crédito" },
+]
+
 export type RetroativaForm = {
   ativa: boolean
   dataEfetivaVenda: string
   dataEfetivaEntrega: string
   justificativa: string
+  /** Ausente = "pagamento_hoje" (cenário A, rascunhos antigos). */
+  modo?: ModoRetroativaUi
+  /** Cenário B: horário original da venda (`HH:mm`, fuso da loja). */
+  horaOriginal?: string
+  /** Cenário B: sessão original fechada. */
+  sessao?: SessaoFechadaOpcao | null
+  /** Cenário C: entrada financeira a vincular. */
+  pagamentoExistente?: PagamentoExistenteOpcao | null
+  /** Cenário C: forma em que o pagamento foi recebido. */
+  formaPagamentoExistente?: FormaPagamentoExistente
+}
+
+export function modoRetroativa(form: Pick<RetroativaForm, "modo">): ModoRetroativaUi {
+  return form.modo === "regularizacao" || form.modo === "pagamento_existente" ? form.modo : "pagamento_hoje"
 }
 
 export const RETROATIVA_FORM_VAZIA: RetroativaForm = {
@@ -56,12 +101,20 @@ export function retroativaFormDoRascunho(raw: unknown): RetroativaForm | null {
   if (!raw || typeof raw !== "object") return null
   const o = raw as Record<string, unknown>
   const s = (v: unknown) => (typeof v === "string" ? v : "")
-  return {
+  const form: RetroativaForm = {
     ativa: o.ativa === true,
     dataEfetivaVenda: s(o.dataEfetivaVenda).slice(0, 10),
     dataEfetivaEntrega: s(o.dataEfetivaEntrega).slice(0, 10),
     justificativa: s(o.justificativa).slice(0, JUSTIFICATIVA_MAX),
   }
+  // B/C: só o modo, o horário e a forma voltam do rascunho. Sessão e pagamento escolhidos são
+  // reconsultados no servidor (podem ter mudado: entrada vinculada por outra venda, etc.).
+  if (o.modo === "regularizacao" || o.modo === "pagamento_existente") form.modo = o.modo
+  if (form.modo === "regularizacao" && /^\d{2}:\d{2}$/.test(s(o.horaOriginal))) form.horaOriginal = s(o.horaOriginal)
+  if (form.modo === "pagamento_existente" && FORMAS_PAGAMENTO_EXISTENTE.some((f) => f.forma === o.formaPagamentoExistente)) {
+    form.formaPagamentoExistente = o.formaPagamentoExistente as FormaPagamentoExistente
+  }
+  return form
 }
 
 export type ComercialFalha = { ok: false; error: string; field?: string }
@@ -107,11 +160,25 @@ export function limitesRetroativa(agora: Date, limiteDias: number | null | undef
   return { hoje, ontem: somarDiasCivisV3(hoje, -1), minVenda: somarDiasCivisV3(hoje, -limite), limiteDias: limite }
 }
 
+/** Contexto da venda para B/C (aparelho no carrinho, total). Ausente = só os campos do formulário. */
+export type RetroativaContextoVenda = { temAparelho?: boolean; totalVenda?: number }
+
+export type RetroativaValidada = {
+  ok: true
+  retroativa: NonNullable<SaleComercialRequest["retroativa"]>
+  /** Só no cenário B: instante e sessão originais do registro. */
+  regularizacao?: SaleRegularizacaoOverrides
+}
+
+const brlTexto = (centavos: number) =>
+  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(centavos / 100)
+
 export function validarRetroativa(
   form: RetroativaForm,
   agora: Date,
   limiteDias: number | null | undefined,
-): { ok: true; retroativa: NonNullable<SaleComercialRequest["retroativa"]> } | ComercialFalha {
+  ctx: RetroativaContextoVenda = {},
+): RetroativaValidada | ComercialFalha {
   const { hoje, minVenda, limiteDias: limite } = limitesRetroativa(agora, limiteDias)
   const venda = form.dataEfetivaVenda.trim()
   if (!diaCivilValidoV3(venda)) return { ok: false, error: "Informe a data efetiva da venda.", field: "dataEfetivaVenda" }
@@ -127,16 +194,46 @@ export function validarRetroativa(
   if (justificativa.length < JUSTIFICATIVA_MIN) {
     return { ok: false, error: `Justifique o registro retroativo (mínimo ${JUSTIFICATIVA_MIN} caracteres).`, field: "justificativa" }
   }
-  return {
-    ok: true,
-    retroativa: {
-      // Cenário A apenas: a UI não move a venda para um caixa antigo (regularização é só via API).
-      modo: "pagamento_hoje",
-      dataEfetivaVenda: venda,
-      ...(entrega ? { dataEfetivaEntrega: entrega } : {}),
-      justificativa,
-    },
+  const comum = { dataEfetivaVenda: venda, ...(entrega ? { dataEfetivaEntrega: entrega } : {}), justificativa }
+  const modo = modoRetroativa(form)
+
+  if (modo === "regularizacao") {
+    // Espelho de `validarComercialVenda` (servidor): sem aparelho, sessão fechada, horário no dia e na sessão.
+    if (ctx.temAparelho) {
+      return { ok: false, error: "Venda de aparelho não é regularizada em caixa antigo: use \"Pagamento hoje\" (a garantia conta da entrega efetiva).", field: "modo" }
+    }
+    const hora = (form.horaOriginal ?? "").trim()
+    const parsed = /^\d{2}:\d{2}$/.test(hora) ? parseBusinessDateTimeLocal(`${venda}T${hora}`, FUSO_COMERCIAL) : null
+    if (!parsed || !parsed.ok || parsed.dia !== venda) return { ok: false, error: "Informe o horário original da venda.", field: "horaOriginal" }
+    const sessao = form.sessao
+    if (!sessao?.id) return { ok: false, error: "Selecione a sessão de caixa (já fechada) em que a venda foi recebida.", field: "sessao" }
+    const abre = Date.parse(sessao.abertaEm)
+    const fecha = Date.parse(sessao.fechadaEm)
+    if (!Number.isFinite(abre) || !Number.isFinite(fecha) || parsed.timestampMs < abre || parsed.timestampMs > fecha) {
+      return { ok: false, error: "O horário informado está fora do período da sessão de caixa selecionada.", field: "horaOriginal" }
+    }
+    return { ok: true, retroativa: { modo, ...comum }, regularizacao: { at: parsed.iso, sessaoId: sessao.id } }
   }
+
+  if (modo === "pagamento_existente") {
+    const pe = form.pagamentoExistente
+    if (!pe?.id) return { ok: false, error: "Selecione o pagamento já registrado a vincular.", field: "pagamentoExistente" }
+    if (ctx.totalVenda !== undefined) {
+      const total = reaisLegadoParaCentavos(ctx.totalVenda)
+      const valor = reaisLegadoParaCentavos(pe.valor)
+      if (total !== valor) {
+        return {
+          ok: false,
+          error: `O total da venda (${brlTexto(total)}) precisa ser igual ao pagamento escolhido (${brlTexto(valor)}).`,
+          field: "pagamentoExistente",
+        }
+      }
+    }
+    return { ok: true, retroativa: { modo, ...comum, pagamentoExistente: { tipo: "movimentacao_financeira", id: pe.id } } }
+  }
+
+  // Cenário A: venda registrada agora, no caixa de hoje; a data efetiva é competência comercial.
+  return { ok: true, retroativa: { modo: "pagamento_hoje", ...comum } }
 }
 
 // ── Payload ──────────────────────────────────────────────────────────────────
@@ -152,14 +249,19 @@ export type BuildComercialInput = {
   podeRetroativa: boolean
   agora: Date
   limiteDias: number | null | undefined
+  /** Total da venda (reais) — cenário C exige igualdade com a entrada vinculada. */
+  totalVenda?: number
 }
 
 /**
  * `sale.comercial` da venda, ou `undefined` (venda comum: nenhum campo novo no corpo).
  * `lineIndex` aponta para o índice da linha no `saleLines` REALMENTE enviado.
  */
-export function buildComercialPayload(input: BuildComercialInput): { ok: true; comercial?: SaleComercialRequest } | ComercialFalha {
+export function buildComercialPayload(
+  input: BuildComercialInput,
+): { ok: true; comercial?: SaleComercialRequest; regularizacao?: SaleRegularizacaoOverrides } | ComercialFalha {
   const comercial: SaleComercialRequest = {}
+  let regularizacao: SaleRegularizacaoOverrides | undefined
 
   const comBrinde = input.cart.filter((l) => l.brinde)
   if (comBrinde.length > 0) {
@@ -184,12 +286,146 @@ export function buildComercialPayload(input: BuildComercialInput): { ok: true; c
   if (input.retroativa.ativa) {
     if (!input.recursos.retroativa) return { ok: false, error: "Venda retroativa está desligada nesta unidade." }
     if (!input.podeRetroativa) return { ok: false, error: "Somente gerente ou proprietário registra venda retroativa." }
-    const r = validarRetroativa(input.retroativa, input.agora, input.limiteDias)
+    const r = validarRetroativa(input.retroativa, input.agora, input.limiteDias, {
+      temAparelho: input.cart.some((l) => l.isAparelho === true),
+      totalVenda: input.totalVenda,
+    })
     if (!r.ok) return r
     comercial.retroativa = r.retroativa
+    regularizacao = r.regularizacao
   }
 
-  return comercial.brindes || comercial.retroativa ? { ok: true, comercial } : { ok: true }
+  if (!comercial.brindes && !comercial.retroativa) return { ok: true }
+  return regularizacao ? { ok: true, comercial, regularizacao } : { ok: true, comercial }
+}
+
+/**
+ * Cenário C: a venda é paga INTEIRA pela entrada vinculada — uma única forma à vista com o total
+ * (o motor confere a soma e liga a entrada em vez de criar outra). Sem a prazo, carnê ou vale.
+ */
+export function pagamentoDoVinculo(forma: FormaPagamentoExistente | undefined, total: number): { type: FormaPagamentoExistente; value: number } {
+  return { type: forma ?? "pix", value: Math.round(total * 100) / 100 }
+}
+
+// ── Usado como parte do pagamento (recurso `sales.tradeIn`) ─────────────────
+
+/**
+ * Plano da negociação (espelho de `planoNegociacao` do servidor), em centavos inteiros:
+ * o usado abate até o total da venda; a sobra fica a favor do cliente; o resto é o que ele paga.
+ */
+export function planoUsadoNaVenda(totalVendaReais: number, valorUsadoCentavos: number) {
+  const totalCentavos = reaisLegadoParaCentavos(totalVendaReais)
+  const usado = Number.isSafeInteger(valorUsadoCentavos) && valorUsadoCentavos > 0 ? valorUsadoCentavos : 0
+  const creditoAplicadoCentavos = Math.min(totalCentavos, usado)
+  return {
+    totalCentavos,
+    valorUsadoCentavos: usado,
+    creditoAplicadoCentavos,
+    diferencaClienteCentavos: usado - creditoAplicadoCentavos,
+    aReceberCentavos: totalCentavos - creditoAplicadoCentavos,
+  }
+}
+
+export type FormaRestanteUsado = "dinheiro" | "pix" | "cartaoDebito" | "cartaoCredito"
+export const FORMAS_RESTANTE_USADO: ReadonlyArray<{ forma: FormaRestanteUsado; label: string }> = [
+  { forma: "pix", label: "PIX" },
+  { forma: "dinheiro", label: "Dinheiro" },
+  { forma: "cartaoDebito", label: "Cartão débito" },
+  { forma: "cartaoCredito", label: "Cartão crédito" },
+]
+
+/**
+ * `paymentBreakdown` do restante (SEM `creditoVale` — o servidor calcula o crédito do usado).
+ * As formas precisam somar exatamente o "a receber" do plano; vazio quando o usado cobre tudo.
+ */
+export function pagamentosRestantesUsado(
+  aReceberCentavos: number,
+  valores: Partial<Record<FormaRestanteUsado, number>>,
+): { ok: true; paymentBreakdown: Partial<Record<FormaRestanteUsado, number>> } | ComercialFalha {
+  const paymentBreakdown: Partial<Record<FormaRestanteUsado, number>> = {}
+  let soma = 0
+  for (const { forma } of FORMAS_RESTANTE_USADO) {
+    const v = valores[forma]
+    if (v === undefined || v === 0) continue
+    if (!Number.isFinite(v) || v < 0) return { ok: false, error: "Valor de pagamento inválido.", field: forma }
+    const c = reaisLegadoParaCentavos(v)
+    if (c <= 0) continue
+    paymentBreakdown[forma] = c / 100
+    soma += c
+  }
+  if (soma !== aReceberCentavos) {
+    return { ok: false, error: `As formas de pagamento devem somar ${brlTexto(aReceberCentavos)} (informado: ${brlTexto(soma)}).`, field: "pagamentos" }
+  }
+  return { ok: true, paymentBreakdown }
+}
+
+export const DOC_ORIGEM_USADO = [
+  { tipo: "declaracao_procedencia", label: "Declaração de procedência" },
+  { tipo: "nota_fiscal", label: "Nota fiscal" },
+  { tipo: "recibo", label: "Recibo" },
+  { tipo: "outro", label: "Outro" },
+] as const
+export type DocOrigemUsado = (typeof DOC_ORIGEM_USADO)[number]["tipo"]
+
+export const CONDICOES_USADO = [
+  { condicao: "usado", label: "Usado" },
+  { condicao: "seminovo", label: "Seminovo" },
+  { condicao: "recondicionado", label: "Recondicionado" },
+  { condicao: "novo_aberto", label: "Novo (caixa aberta)" },
+  { condicao: "novo_lacrado", label: "Novo lacrado" },
+] as const
+export type CondicaoUsado = (typeof CONDICOES_USADO)[number]["condicao"]
+
+export type UsadoForm = {
+  marca: string
+  modelo: string
+  armazenamento: string
+  cor: string
+  condicao: CondicaoUsado
+  imei1: string
+  serial: string
+  /** Checklist livre da avaliação (tela, bateria, câmeras, botões…). */
+  checklist: string
+  observacoes: string
+  /** Valor avaliado em reais (texto do input; aceita "1.234,56"). */
+  valorAvaliado: string
+  documentoOrigemTipo: DocOrigemUsado
+  documentoOrigemNumero: string
+  diferencaAFavorDoCliente: "credito_loja" | "conta_pagar"
+}
+
+export const USADO_FORM_VAZIO: UsadoForm = {
+  marca: "", modelo: "", armazenamento: "", cor: "", condicao: "usado", imei1: "", serial: "", checklist: "", observacoes: "",
+  valorAvaliado: "", documentoOrigemTipo: "declaracao_procedencia", documentoOrigemNumero: "", diferencaAFavorDoCliente: "credito_loja",
+}
+
+/** Texto "1.234,56" / "1234.56" → centavos inteiros; null quando inválido. */
+export function centavosDoTexto(raw: string): number | null {
+  const s = raw.trim().replace(/^R\$\s*/i, "")
+  if (!s) return null
+  const norm = s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s
+  if (!/^\d+(\.\d{1,2})?$/.test(norm)) return null
+  const [int, frac = ""] = norm.split(".")
+  const c = Number(int) * 100 + Number((frac + "00").slice(0, 2))
+  return Number.isSafeInteger(c) ? c : null
+}
+
+export const VALOR_MAXIMO_USADO_CENTAVOS = 20_000_000
+
+/** Validação local do usado (o servidor revalida: IMEI por Luhn, cliente com CPF, política de aprovação). */
+export function validarUsadoForm(form: UsadoForm): { ok: true; valorUsadoCentavos: number } | ComercialFalha {
+  if (!form.marca.trim()) return { ok: false, error: "Informe a marca do usado.", field: "marca" }
+  if (!form.modelo.trim()) return { ok: false, error: "Informe o modelo do usado.", field: "modelo" }
+  if (!form.imei1.trim() && !form.serial.trim()) {
+    return { ok: false, error: "Informe o IMEI ou o número de série do usado.", field: "imei1" }
+  }
+  const centavos = centavosDoTexto(form.valorAvaliado) ?? 0
+  if (centavos <= 0) return { ok: false, error: "Informe o valor avaliado do usado.", field: "valorAvaliado" }
+  if (centavos > VALOR_MAXIMO_USADO_CENTAVOS) return { ok: false, error: "Valor avaliado acima do limite (R$ 200.000,00).", field: "valorAvaliado" }
+  if (form.documentoOrigemTipo !== "declaracao_procedencia" && !form.documentoOrigemNumero.trim()) {
+    return { ok: false, error: "Informe o número do documento de origem do usado.", field: "documentoOrigemNumero" }
+  }
+  return { ok: true, valorUsadoCentavos: centavos }
 }
 
 // ── Características (chips) ─────────────────────────────────────────────────
