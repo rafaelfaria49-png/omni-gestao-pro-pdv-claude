@@ -113,3 +113,24 @@ export async function buscarProdutos(storeId: string, q: string, signal?: AbortS
   if (!res.ok) throw new ApiError(data?.error ?? (res.status === 403 ? "Sem permissão para consultar produtos." : "Não foi possível buscar produtos."), undefined, res.status)
   return Array.isArray(data?.produtos) ? data.produtos.slice(0, 20) : []
 }
+
+/** Resposta do cadastro rápido durante a venda (`POST /api/comercial/aparelhos/cadastro-rapido`). */
+export type CadastroRapidoResposta = {
+  ok: true
+  replay: boolean
+  aparelho: AparelhoDTO
+  produtoId: string
+  reservaToken: string
+  reservadoAte: string | null
+  destinoSeAbandonar: "estoque_disponivel"
+}
+
+/** Mesma chave (`operationId`) em nova tentativa/clique duplo devolve a MESMA unidade. */
+export function cadastrarEVenderAgora(storeId: string, body: Record<string, unknown>): Promise<CadastroRapidoResposta> {
+  return apiComercial<CadastroRapidoResposta>(storeId, "/aparelhos/cadastro-rapido", { method: "POST", body })
+}
+
+/** Chave de uma operação de cadastro rápido (uma por formulário aberto). */
+export function novoOperationIdCadastro(): string {
+  return novoOperationId().replace(/^custo_/, "cad_")
+}

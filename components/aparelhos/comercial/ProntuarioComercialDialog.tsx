@@ -16,12 +16,15 @@ import { useReiniciarAoAbrir } from "../use-reiniciar-ao-abrir"
 import { ApiError, apiComercial, type Prontuario } from "./api"
 import { HistoricoTab, IdentificacaoTab, PrecificacaoTab, PreparacaoTab, SegurancaTab } from "./abas"
 import { CustosTab } from "./CustosTab"
+import { FotosTab, TestesTab } from "./TestesFotosTabs"
 import { etapaLabel, parsePercent } from "./labels"
 
-type Aba = "identificacao" | "preparacao" | "custos" | "seguranca" | "precificacao" | "historico"
+type Aba = "identificacao" | "preparacao" | "testes" | "fotos" | "custos" | "seguranca" | "precificacao" | "historico"
 const ABAS: Array<{ id: Aba; label: string }> = [
   { id: "identificacao", label: "Identificação" },
   { id: "preparacao", label: "Preparação" },
+  { id: "testes", label: "Testes" },
+  { id: "fotos", label: "Fotos" },
   { id: "custos", label: "Custos" },
   { id: "seguranca", label: "Segurança" },
   { id: "precificacao", label: "Precificação" },
@@ -106,6 +109,12 @@ export function ProntuarioComercialDialog({ open, onOpenChange, aparelhoId, stor
               </TabsContent>
               <TabsContent forceMount value="preparacao" className="min-w-0 pt-2 data-[state=inactive]:hidden">
                 <PreparacaoTab storeId={storeId} data={data} perms={perms} onChanged={mudou} />
+              </TabsContent>
+              <TabsContent forceMount value="testes" className="min-w-0 pt-2 data-[state=inactive]:hidden">
+                <TestesTab key={`testes-${data.aparelho.version}`} storeId={storeId} data={data} perms={perms} onChanged={mudou} />
+              </TabsContent>
+              <TabsContent forceMount value="fotos" className="min-w-0 pt-2 data-[state=inactive]:hidden">
+                <FotosTab storeId={storeId} data={data} perms={perms} ativa={aba === "fotos"} />
               </TabsContent>
               <TabsContent forceMount value="custos" className="min-w-0 pt-2 data-[state=inactive]:hidden">
                 <CustosTab storeId={storeId} data={data} perms={perms} onChanged={mudou} />
