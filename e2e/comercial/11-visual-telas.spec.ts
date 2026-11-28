@@ -102,8 +102,9 @@ test.describe("@visual telas comerciais", () => {
     await temaAplicado(page, theme)
     const busca = page.getByRole("main").getByRole("textbox", { name: "Buscar por Nº da OS, cliente, aparelho ou IMEI…", exact: true })
     await expect(busca).toBeVisible({ timeout: 60_000 })
-    await busca.fill(os.numero)
-    await page.getByRole("button", { name: new RegExp(os.numero) }).first().click()
+    const numero = os.numero ?? os.id
+    await busca.fill(numero)
+    await page.getByRole("button", { name: new RegExp(numero) }).first().click()
     await page.getByRole("button", { name: /Financeiro/ }).first().click()
     const painel = page.getByRole("region", { name: "Custos e margem da OS" })
     await expect(painel).toBeVisible({ timeout: 30_000 })
