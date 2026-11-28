@@ -46,9 +46,15 @@ describe("VC-00 — recursos multissegmento combináveis (mesmo registry)", () =
   })
   it("recurso em preparação nunca é operacional, mesmo ligado (sem interface falsa)", () => {
     const shop = caps("comercio", { "catalog.serializedDevices": true, "sales.tradeIn": true, "sales.quickDeviceRegistration": true, "sales.detailedWarranty": true })
-    for (const key of ["sales.tradeIn", "sales.quickDeviceRegistration", "sales.detailedWarranty"] as const) {
-      expect(resolveBusinessResource(shop, key)).toMatchObject({ enabled: true, operational: false, stage: "preparation" })
-    }
+    expect(resolveBusinessResource(shop, "sales.quickDeviceRegistration")).toMatchObject({ enabled: true, operational: true, stage: "operational" })
+    // VC-06: usado como parte do pagamento operacional (transação única provada em PG), só por escolha explícita.
+    expect(resolveBusinessResource(shop, "sales.tradeIn")).toMatchObject({ enabled: true, operational: true, stage: "operational" })
+    expect(resolveBusinessResource(caps("comercio", {}), "sales.tradeIn")).toMatchObject({ operational: false, source: "manual" })
+    // Recurso de fato em preparação continua nunca operacional, mesmo ligado.
+    expect(resolveBusinessResource(caps("comercio", { "catalog.weight": true }), "catalog.weight")).toMatchObject({ enabled: true, operational: false, stage: "preparation" })
+    // VC-07: garantias por item operacional, mas só por escolha explícita (desligado sem override).
+    expect(resolveBusinessResource(shop, "sales.detailedWarranty")).toMatchObject({ enabled: true, operational: true, stage: "operational" })
+    expect(resolveBusinessResource(caps("comercio", {}), "sales.detailedWarranty")).toMatchObject({ operational: false, source: "manual" })
   })
   it("permissão/plano continua obrigatório (permitted=false derruba também a dependência)", () => {
     const shop = caps("comercio", { "catalog.serializedDevices": true, "commercial.refurbishment": true })

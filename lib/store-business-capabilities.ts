@@ -78,14 +78,14 @@ export const BUSINESS_RESOURCES = [
     description: "Registra a data efetiva da venda e da entrega com justificativa e permissão; o registro real é imutável." },
   { key: "sales.gifts", label: "Brindes vinculados à venda", stage: "operational", group: "vendas",
     description: "Item entregue sem cobrança, com motivo, baixa de estoque e custo histórico." },
-  { key: "sales.quickDeviceRegistration", label: "Cadastro rápido de aparelho durante a venda", stage: "preparation", group: "vendas",
+  { key: "sales.quickDeviceRegistration", label: "Cadastro rápido de aparelho durante a venda", stage: "operational", group: "vendas",
     module: "deviceCatalog", requires: ["catalog.serializedDevices"],
-    description: "Cadastrar e vender a unidade na mesma tela. Em preparação." },
-  { key: "sales.tradeIn", label: "Usado como parte do pagamento", stage: "preparation", group: "vendas",
+    description: "Cadastrar, conferir, liberar e reservar a unidade na própria venda (gerente ou proprietário). Venda abandonada: a unidade fica no estoque disponível." },
+  { key: "sales.tradeIn", label: "Usado como parte do pagamento", stage: "operational", group: "vendas",
     module: "deviceCatalog", requires: ["catalog.serializedDevices"],
-    description: "Aquisição do usado compensada na venda. Em preparação: sem contrato transacional publicado." },
-  { key: "sales.detailedWarranty", label: "Garantias detalhadas por item", stage: "preparation", group: "posVenda",
-    description: "Garantia legal, contratual, de fabricante e de fornecedor por item. Em preparação." },
+    description: "Aquisição formal do usado + crédito canônico + venda numa única transação: só a diferença entra no caixa." },
+  { key: "sales.detailedWarranty", label: "Garantias detalhadas por item", stage: "operational", group: "posVenda",
+    description: "Por item da venda: legal (CDC art. 26 — 90 ou 30 dias da entrega efetiva), contratual somada, fabricante e fornecedor informativos. Aparelho por IMEI mantém termo próprio." },
 ] as const satisfies readonly BusinessResourceDefinition[]
 export type BusinessResourceKey = (typeof BUSINESS_RESOURCES)[number]["key"]
 
