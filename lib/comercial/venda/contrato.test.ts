@@ -71,6 +71,18 @@ describe("venda retroativa — cenário B (regularização em caixa fechado)", (
   })
 })
 
+describe("cenário C — pagamento já registrado", () => {
+  const c = (extra: Record<string, unknown> = {}) => ({
+    at: AGORA.toISOString(), lines: linhas, paymentBreakdown: { pix: 2500 },
+    comercial: { retroativa: { modo: "pagamento_existente", dataEfetivaVenda: "2026-11-25", justificativa: "Pix recebido antes do registro", pagamentoExistente: { tipo: "movimentacao_financeira", id: "mov-1" } } },
+    ...extra,
+  })
+  it("aceita sem sessão de caixa e recusa quando a venda tenta entrar numa sessão (revisão final P2-1)", () => {
+    expect(validarComercialVenda(c(), ctx())).toMatchObject({ ok: true })
+    expect(validarComercialVenda(c({ sessaoId: "sessao-hoje" }), ctx())).toMatchObject({ ok: false, code: "RETROATIVA_PAGAMENTO_COM_SESSAO" })
+  })
+})
+
 describe("brindes", () => {
   const comBrinde = (b: unknown, lines: Array<Record<string, unknown>> = linhas) => ({ lines, paymentBreakdown: { pix: 2500 }, comercial: { brindes: b } })
   it("linha de preço zero, produto do estoque e motivo → registrado", () => {

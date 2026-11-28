@@ -7,10 +7,13 @@ const mov = (over: Partial<Parameters<typeof filtrarPagamentosExistentes>[0][num
 })
 
 describe("movimentacaoVinculavel — mesma regra do motor (vincularPagamentoExistenteTx)", () => {
-  it("aceita entrada manual (com ou sem referência) e entrada sem referência de outra origem", () => {
+  it("aceita só recebimento manual avulso, sem referência (allowlist — revisão final P2-2)", () => {
     expect(movimentacaoVinculavel(mov())).toBe(true)
-    expect(movimentacaoVinculavel(mov({ referenciaId: "x" }))).toBe(true)
-    expect(movimentacaoVinculavel(mov({ origem: "os", referenciaId: null }))).toBe(true)
+    // Manual já vinculado a algo, ou entrada de outra origem (OS, transferência, suprimento, importação): nunca.
+    expect(movimentacaoVinculavel(mov({ referenciaId: "x" }))).toBe(false)
+    for (const origem of ["os", "transferencia", "suprimento_pdv", "importacao", "receber"]) {
+      expect(movimentacaoVinculavel(mov({ origem, referenciaId: null }))).toBe(false)
+    }
   })
   it("recusa saída, entrada de venda, referência de título/OS e valor não positivo", () => {
     expect(movimentacaoVinculavel(mov({ tipo: "saida" }))).toBe(false)

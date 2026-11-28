@@ -78,7 +78,7 @@ export const COMERCIAL_REJECTION_CODES = [
   "BRINDES_INVALIDOS", "BRINDE_LINHA_INVALIDA", "BRINDE_MOTIVO_OBRIGATORIO",
   "BRINDE_COM_PRECO", "BRINDE_AVULSO", "BRINDE_APARELHO", "BRINDE_SEM_PRODUTO",
   "RETROATIVA_MODO_INVALIDO", "RETROATIVA_DATA_INVALIDA", "RETROATIVA_NAO_PASSADA", "RETROATIVA_JUSTIFICATIVA",
-  "RETROATIVA_APARELHO", "RETROATIVA_HORARIO", "RETROATIVA_PAGAMENTO_OBRIGATORIO", "RETROATIVA_PAGAMENTO_MISTO",
+  "RETROATIVA_APARELHO", "RETROATIVA_HORARIO", "RETROATIVA_PAGAMENTO_OBRIGATORIO", "RETROATIVA_PAGAMENTO_MISTO", "RETROATIVA_PAGAMENTO_COM_SESSAO",
   "REGULARIZACAO_SEM_SESSAO", "REGULARIZACAO_HORARIO", "REGULARIZACAO_FORA_DA_SESSAO",
   "GARANTIAS_INVALIDAS", "GARANTIA_LINHA_INVALIDA", "GARANTIA_APARELHO", "GARANTIA_DURAVEL_OBRIGATORIO",
   "GARANTIA_CONTRATUAL_INVALIDA", "GARANTIA_CONTRATUAL_ACIMA_DO_LIMITE", "GARANTIA_FABRICANTE_INVALIDA", "GARANTIA_FORNECEDOR_INVALIDA",
@@ -230,6 +230,9 @@ export function validarComercialVenda(sale: SaleLike, ctx: ContextoComercial):
       const pb = sale.paymentBreakdown ?? {}
       if (num(pb.aPrazo) > 0 || num(pb.carne) > 0 || num(pb.creditoVale) > 0) {
         return nope(422, "RETROATIVA_PAGAMENTO_MISTO", "O vínculo a pagamento existente vale para venda totalmente paga por esse pagamento (sem a prazo, carnê ou vale).")
+      }
+      if (typeof sale.sessaoId === "string" && sale.sessaoId.trim()) {
+        return nope(422, "RETROATIVA_PAGAMENTO_COM_SESSAO", "Venda ligada a pagamento já registrado não entra em sessão de caixa (o recebimento já existe).", "sessaoId")
       }
       retroativa.pagamentoExistente = { tipo: "movimentacao_financeira", id }
     } else if (modo === "regularizacao") {

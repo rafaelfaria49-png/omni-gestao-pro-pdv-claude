@@ -118,7 +118,8 @@ export async function negociarUsadoComoPagamento(ctx: AparelhoCtx, raw: unknown,
   const parsed = parseNegociacao(raw)
   if (!parsed.ok) return parsed
   const input = parsed.input
-  const ap = parseAparelhoInput(input.aparelhoRaw, { exigeIdentificador: true })
+  // Usado recebido em pagamento exige IMEI/série conferido: é a unicidade que impede 2 negociações do mesmo aparelho.
+  const ap = parseAparelhoInput({ ...((input.aparelhoRaw && typeof input.aparelhoRaw === "object") ? input.aparelhoRaw : {}), identificacaoPendente: false }, { exigeIdentificador: true })
   if (!ap.ok) return ap
   const totalCentavos = reaisLegadoParaCentavos(input.venda.total)
   const plano = planoNegociacao(totalCentavos, input.valorUsadoCentavos)

@@ -21,6 +21,9 @@ export type AjustesRetroativosSessao = {
   }>
   totalOriginalCentavos: number | null
   ajustesCentavos: number
+  /** Só ajustes em dinheiro somam ao dinheiro contado na gaveta (revisão P2-8). */
+  ajustesDinheiroCentavos?: number
+  ajustesOutrasFormasCentavos?: number
   totalRegularizadoCentavos: number | null
 }
 
@@ -41,14 +44,17 @@ export function AjustesRetroativosSessaoView({ ajustes }: { ajustes: AjustesRetr
       </p>
       <div className="grid min-w-0 gap-1 sm:grid-cols-3">
         <p className="min-w-0 text-muted-foreground">
-          Total encerrado (original):{" "}
+          Dinheiro encerrado (original):{" "}
           <span className="font-semibold text-foreground">{ajustes.totalOriginalCentavos != null ? brlC(ajustes.totalOriginalCentavos) : "indisponível"}</span>
         </p>
         <p className="min-w-0 text-muted-foreground">
           Ajustes posteriores: <span className="font-semibold text-foreground">{brlC(ajustes.ajustesCentavos)}</span>
+          {ajustes.ajustesOutrasFormasCentavos ? (
+            <span className="block">em dinheiro {brlC(ajustes.ajustesDinheiroCentavos ?? 0)} · PIX/cartão {brlC(ajustes.ajustesOutrasFormasCentavos)} (fora da gaveta)</span>
+          ) : null}
         </p>
         <p className="min-w-0 text-muted-foreground" data-testid="ajustes-total-regularizado">
-          Total histórico regularizado:{" "}
+          Dinheiro histórico regularizado:{" "}
           <span className="font-semibold text-foreground">{ajustes.totalRegularizadoCentavos != null ? brlC(ajustes.totalRegularizadoCentavos) : "indisponível"}</span>
         </p>
       </div>

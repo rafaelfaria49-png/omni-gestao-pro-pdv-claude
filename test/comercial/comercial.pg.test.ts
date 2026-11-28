@@ -583,6 +583,46 @@ describe("Venda retroativa — cenário D (aparelho vendido antes da implantaç�
 })
 
 
+describe("Revisão final — correções (P2-1..P2-5, P3)", () => {
+  it("transferência entre carteiras nunca vira 'pagamento já registrado' do cliente", async () => {
+    const transf = await db.movimentacaoFinanceira.create({ data: { storeId: LOJA_A, tipo: "entrada", origem: "transferencia", valor: 55, descricao: "Transferência interna" } })
+    const capa = await produtoComSaldo(LOJA_A, "CapaTransf", 2, 10)
+    const { hojeNaLojaV3, somarDiasCivisV3 } = await import("@/lib/operacoes-v3/datas-operacionais-model")
+    const raw = {
+      id: `VDA-COM-${sufixo}-tr`, at: new Date().toISOString(), total: 55, paymentBreakdown: { pix: 55 },
+      lines: [{ inventoryId: capa, produtoId: capa, name: "Capa", quantity: 1, unitPrice: 55, lineTotal: 55 }],
+      comercial: { retroativa: { modo: "pagamento_existente", dataEfetivaVenda: somarDiasCivisV3(hojeNaLojaV3(new Date(), "America/Sao_Paulo"), -1), justificativa: "Teste de transferência indevida", pagamentoExistente: { tipo: "movimentacao_financeira", id: transf.id } } },
+    }
+    const v = validarComercialVenda(raw, { agora: new Date(), operador: "QA", recursos: { retroativa: true, brindes: true }, limiteDias: 30, podeRetroativa: true, sessao: null })
+    if (!v.ok) throw new Error(v.code)
+    await expect(db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, raw as unknown as SalePayload, "QA", { enforceStock: true, requireCaixaSession: true, comercial: v.comercial })))
+      .rejects.toThrow(/recebimento manual avulso/)
+  })
+
+  it("verificação reversa por fornecedor: título sem documento apropriado direto bloqueia consumo de entrada do mesmo fornecedor", async () => {
+    const [u1, u2] = await Promise.all([cadastrar(ADMIN_A), cadastrar(ADMIN_A)])
+    const forn = await db.fornecedor.create({ data: { storeId: LOJA_A, name: `Distribuidora Rev ${sufixo}` } })
+    const t = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, localKey: `pagar:manual:${LOJA_A}:qa-rev`, descricao: "Conectores sem NF", valor: 40, status: "pago", fornecedorId: forn.id } })
+    ok(await lancar(GERENTE_A, u1, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 2, semEntradaEstoque: true } }))
+    const con = await db.produto.create({ data: { storeId: LOJA_A, name: `Conector rev ${sufixo}`, sku: `SKU-rev-${sufixo}`, stock: 0, price: 40 } })
+    await db.$transaction(async (tx) => {
+      const r = await applyStockMutationTx(tx as unknown as StockLedgerTx, { storeId: LOJA_A, principal: null, source: "estoque-actions", operatorLabel: "QA" },
+        { kind: "entrada", produtoId: con.id, quantidade: 2, custoUnitario: 20, origem: "manual", fornecedor: forn.name, idempotencyKey: `qa-rev:${con.id}` })
+      if (!r.ok) throw new Error(r.code)
+    })
+    expect(await lancar(GERENTE_A, u2, { operationId: op(), origem: "estoque", categoria: "peca", produtoId: con.id }))
+      .toMatchObject({ ok: false, code: "CONSUMO_ORIGEM_JA_APROPRIADA" })
+  })
+
+  it("material preexistente é recusado quando o produto tem QUALQUER saldo (mesmo menor que a quantidade)", async () => {
+    const id = await cadastrar(ADMIN_A)
+    const tela = await produtoComSaldo(LOJA_A, "TelaParcial", 1, 80)
+    expect(await lancar(GERENTE_A, id, {
+      operationId: op(), origem: "preexistente", categoria: "peca", produtoId: tela, quantidade: 3, descricao: "Telas", valorCentavos: 24000, justificativa: "Telas antigas já pagas",
+    })).toMatchObject({ ok: false, code: "PREEXISTENTE_EM_ESTOQUE" })
+  })
+})
+
 describe("Isolamento entre lojas e permissões (cenários 37, 38)", () => {
   it("loja B não lê, não lança e não rateia custo da loja A", async () => {
     const id = await cadastrar(ADMIN_A)

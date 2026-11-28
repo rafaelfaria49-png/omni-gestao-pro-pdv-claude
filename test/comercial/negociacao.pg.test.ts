@@ -131,6 +131,13 @@ describe("VC-06 — usado como parte do pagamento (cenários 24, 25, 33, 35, 38)
     expect((await db.clienteCredito.findFirstOrThrow({ where: { vendaOrigemId: `negociacao:${aq.aquisicao!.protocolo}` } })).saldoAtual).toBe(500)
   })
 
+  it("usado sem IMEI/série não entra em negociação, mesmo pedindo identificação pendente (revisão final P2-3)", async () => {
+    const u = await iphone13Liberado()
+    const body = corpo(u, { valorUsado: 1000, pagamentos: { pix: 1500 } }) as Record<string, unknown> & { aparelho: Record<string, unknown> }
+    body.aparelho = { ...body.aparelho, imei1: "", identificacaoPendente: true }
+    expect(await negociarUsadoComoPagamento(ADMIN, body, db)).toMatchObject({ ok: false, code: "IDENTIFICADOR_OBRIGATORIO" })
+  })
+
   it("diferença divergente, gerente sem aprovação segregada e outra loja são recusados", async () => {
     const u = await iphone13Liberado()
     expect(await negociarUsadoComoPagamento(ADMIN, corpo(u, { valorUsado: 1000, pagamentos: { pix: 1400 } }), db)).toMatchObject({ ok: false, code: "DIFERENCA_DIVERGENTE" })
