@@ -31,6 +31,7 @@ import {
 } from "./contracts"
 import { asCentavos, centavosParaReais, ratearCentavos, reaisLegadoParaCentavos } from "./money"
 import { comporCusto, indicadoresPreco } from "./composicao"
+import { valorCitadoComoEvidenciaTx } from "./evidencia-titulo"
 import { comercialInstalado } from "@/lib/comercial/instalacao"
 import { lerOSTravadaV3 } from "@/lib/operacoes-v3/os-payload-lock"
 import { documentoDaOS, produtosDaOSTx } from "@/lib/comercial/os-custos-estoque"
@@ -312,6 +313,11 @@ async function travarOrigemFinanceiraTx(
   }
   if (meta.comercialCustoOperationId) {
     stop(409, "TITULO_JA_APROPRIADO", "Este título foi criado por um custo de preparação e já está apropriado.")
+  }
+  // Revisão final P2-B: título já citado como EVIDÊNCIA de regularização de custo não vira origem de rateio
+  // (mesma trava consultiva, tomada acima).
+  if ((await valorCitadoComoEvidenciaTx(tx, ctx.storeId, of.referenciaId)) > 0) {
+    stop(409, "TITULO_USADO_COMO_EVIDENCIA", "Este título já comprovou a regularização de um custo desconhecido: o mesmo dinheiro não é rateado de novo.")
   }
   // Regra P2-2 (A): compra que ORIGINOU estoque é consumida pelo estoque, nunca apropriada direto.
   // Verificação no servidor a CADA vínculo (entrada posterior também bloqueia); histórico ambíguo falha fechado.

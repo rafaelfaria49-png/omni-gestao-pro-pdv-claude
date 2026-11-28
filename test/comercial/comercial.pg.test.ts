@@ -747,6 +747,32 @@ describe("P3 — regularização auditada de custo desconhecido", () => {
     expect(await db.aparelhoEvento.count({ where: { aparelhoId: id, tipo: "custo_aquisicao_regularizado" } })).toBe(1)
   })
 
+  it("revisão final P2-B: título como evidência segue a origem única — saldo cumulativo, nunca rateado depois, nunca título já apropriado", async () => {
+    const desconhecida = async () => {
+      const u = await cadastrar(ADMIN_A, { custoAquisicao: 0 })
+      ok(await custos.atualizarPerfil(GERENTE_A, u, { custoAquisicaoStatus: "desconhecido", custoAquisicaoJustificativa: "Comprado antes do sistema, sem nota à mão" }, { implantacaoAtiva: true }, D))
+      return u
+    }
+    const [u1, u2, u3, u4] = [await desconhecida(), await desconhecida(), await cadastrar(ADMIN_A), await desconhecida()]
+    const titulo = (k: string, extra: Record<string, unknown> = {}) => db.contaPagarTitulo.create({ data: { storeId: LOJA_A, localKey: `pagar:manual:${LOJA_A}:qa-p2b-${k}-${sufixo}`, descricao: "Compra antiga", valor: 300, status: "pago", ...extra } })
+    const body = (t: string, valorCentavos: number) => ({ operationId: op(), valorCentavos, justificativa: "Título localizado em Contas a Pagar", evidencia: { tipo: "conta_pagar", contaPagarTituloId: t } })
+    const T = await titulo("t")
+    ok(await regUnidade(GERENTE_A, u1, body(T.id, 30000)))
+    // Saldo de evidência esgotado: a 2ª unidade não pode citar o mesmo título.
+    expect(await regUnidade(GERENTE_A, u2, body(T.id, 100))).toMatchObject({ ok: false, code: "EVIDENCIA_DIVERGENTE" })
+    // Já citado como evidência ⇒ não vira origem de rateio.
+    expect(await lancar(GERENTE_A, u3, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: T.id, quantidadeTotal: 1, semEntradaEstoque: true } }))
+      .toMatchObject({ ok: false, code: "TITULO_USADO_COMO_EVIDENCIA" })
+    // Título já rateado ⇒ não comprova outro custo.
+    const T2 = await titulo("t2")
+    ok(await lancar(GERENTE_A, u3, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: T2.id, quantidadeTotal: 2, semEntradaEstoque: true } }))
+    expect(await regUnidade(GERENTE_A, u2, body(T2.id, 100))).toMatchObject({ ok: false, code: "EVIDENCIA_JA_APROPRIADA" })
+    // Título que é a compra de outro aparelho ⇒ não comprova outro custo.
+    const T3 = await titulo("t3", { payload: { metadata: { aparelhoAquisicaoId: "aq-qa" } } })
+    expect(await regUnidade(GERENTE_A, u4, body(T3.id, 100))).toMatchObject({ ok: false, code: "EVIDENCIA_JA_APROPRIADA" })
+    expect(await db.aparelhoEvento.count({ where: { aparelhoId: { in: [u2, u4] }, tipo: "custo_aquisicao_regularizado" } })).toBe(0)
+  })
+
   it("unidade vendida: custo congelado (comercial_vendas_custos) nunca é reescrito — recusa CUSTO_JA_CONGELADO", async () => {
     const id = await cadastrar(TECNICO_A, { custoAquisicao: 900, precoVenda: 0, checklist: { liga: "PASS" }, observacoes: "" })
     await db.aparelhoFisico.update({ where: { id }, data: { precoVenda: 1300 } })

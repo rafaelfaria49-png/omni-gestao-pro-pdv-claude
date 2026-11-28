@@ -15,7 +15,7 @@
 import type { Prisma } from "@/generated/prisma"
 import type { OrdemServico } from "@/types/os"
 import { buildEstoqueMovimentosFromOS } from "@/lib/operacoes/adapters/os-estoque"
-import { temCustoDesconhecidoNoEstoque } from "@/lib/comercial/custos/contracts"
+import { custoEstoqueDesconhecidoEm, temCustoDesconhecidoNoEstoque } from "@/lib/comercial/custos/contracts"
 import type { MaterialDaOS } from "./os-custos-composicao"
 
 type Leitor = Pick<Prisma.TransactionClient, "$queryRaw" | "produto">
@@ -33,12 +33,12 @@ export function prefixoChaveEstoqueOS(osId: string): string {
   return `os:${osId}:`
 }
 
-type MovRow = { produtoId: string | null; produtoNome: string; tipo: string; quantidade: number; custoUnitario: number; metadata: unknown }
+type MovRow = { produtoId: string | null; produtoNome: string; tipo: string; quantidade: number; custoUnitario: number; metadata: unknown; createdAt: Date }
 
 async function movimentosDaOS(db: Leitor, storeId: string, osId: string): Promise<MovRow[]> {
   const prefixo = prefixoChaveEstoqueOS(osId)
   return db.$queryRaw<MovRow[]>`
-    SELECT m."produtoId", m."produtoNome", m."tipo", m."quantidade", m."custoUnitario", p."metadata"
+    SELECT m."produtoId", m."produtoNome", m."tipo", m."quantidade", m."custoUnitario", p."metadata", m."createdAt"
     FROM "movimentacoes_estoque" m
     LEFT JOIN "estoque_produtos" p ON p."id" = m."produtoId" AND p."storeId" = m."storeId"
     WHERE m."storeId" = ${storeId} AND m."origem" = 'os'
@@ -82,7 +82,8 @@ export async function materiaisDaOS(db: Leitor, storeId: string, osId: string, p
     } else if (m.tipo === "entrada") {
       g.entradaQtd += qtd
     }
-    if (temCustoDesconhecidoNoEstoque(m.metadata)) g.desconhecido = true
+    // Revisão final P2-A: saída ocorrida até a regularização (`desconhecidoAte`) continua desconhecida.
+    if (m.tipo === "saida" && custoEstoqueDesconhecidoEm(m.metadata, m.createdAt)) g.desconhecido = true
     porProduto.set(m.produtoId, g)
   }
   const materiais: MaterialDaOS[] = []

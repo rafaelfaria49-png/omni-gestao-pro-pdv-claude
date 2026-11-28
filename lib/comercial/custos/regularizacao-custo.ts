@@ -26,6 +26,7 @@ import { sha256Json } from "@/lib/aparelhos/sale-hook-shared"
 import { statusCustoAquisicao } from "./contracts"
 import { asCentavos, centavosParaReais, reaisLegadoParaCentavos } from "./money"
 import type { FinanceiroAcesso } from "./service"
+import { travarTituloComoOrigemTx, valorCitadoComoEvidenciaTx } from "./evidencia-titulo"
 
 type Db = typeof prisma
 
@@ -78,16 +79,35 @@ export function parseRegularizacaoCusto(raw: unknown, campoValor: "valorCentavos
   }
 }
 
-/** Título citado como evidência: mesma loja, não cancelado e com valor que cobre o custo informado. */
+/**
+ * Título citado como evidência: mesma loja, não cancelado e com SALDO de evidência que cobre o custo
+ * informado (revisão final P2-B · ADR-0025 §2.1). Sob a MESMA trava da origem de rateio: título já rateado,
+ * compra do próprio aparelho, título criado por custo comercial ou de gasto do Gestor Money não comprova
+ * custo; e a soma já citada (unidades + produtos) + este custo nunca passa do valor do título.
+ */
 async function conferirEvidenciaTx(tx: Prisma.TransactionClient, storeId: string, ev: EvidenciaCusto, totalCentavos: number, fin: FinanceiroAcesso) {
   if (ev.tipo !== "conta_pagar") return
   if (!fin.view) stop(403, "SEM_PERMISSAO_FINANCEIRO", "Usar um título de Contas a Pagar como evidência exige acesso ao Financeiro.")
-  const t = await tx.contaPagarTitulo.findFirst({ where: { id: ev.contaPagarTituloId!, storeId }, select: { valor: true, status: true, numeroDocumento: true } })
+  const tituloId = ev.contaPagarTituloId!
+  await travarTituloComoOrigemTx(tx, storeId, tituloId)
+  const t = await tx.contaPagarTitulo.findFirst({ where: { id: tituloId, storeId } })
   if (!t) stop(404, "TITULO_NAO_ENCONTRADO", "Título de Contas a Pagar não encontrado nesta loja.", "evidencia.contaPagarTituloId")
   const s = (t.status ?? "").toLowerCase()
   if (s === "cancelado" || s === "estornado") stop(409, "EVIDENCIA_INVALIDA", "Título cancelado ou estornado não comprova custo.", "evidencia.contaPagarTituloId")
-  if (totalCentavos > reaisLegadoParaCentavos(t.valor)) {
-    stop(422, "EVIDENCIA_DIVERGENTE", "O custo informado supera o valor do título usado como evidência.", "valorCentavos")
+  const meta = ((t.payload as Record<string, unknown> | null)?.metadata ?? {}) as Record<string, unknown>
+  if (meta.aparelhoAquisicaoId || meta.comercialCustoOperationId || (t as { gastoId?: unknown }).gastoId) {
+    stop(409, "EVIDENCIA_JA_APROPRIADA", "Este título já é custo de outra operação (compra de aparelho, custo comercial ou gasto do Gestor Money): não comprova outro custo. "
+      + "Use a nota/recibo da compra, ou corrija o custo pela operação de origem.", "evidencia.contaPagarTituloId")
+  }
+  const origem = await tx.comercialCustoOrigem.findFirst({ where: { storeId, tipo: "conta_pagar", referenciaId: tituloId }, select: { id: true } })
+  if (origem) {
+    stop(409, "EVIDENCIA_JA_APROPRIADA", "Este título já foi rateado como custo (vínculo financeiro): o mesmo dinheiro não comprova outro custo.", "evidencia.contaPagarTituloId")
+  }
+  const valor = reaisLegadoParaCentavos(t.valor)
+  const citado = await valorCitadoComoEvidenciaTx(tx, storeId, tituloId)
+  if (citado + totalCentavos > valor) {
+    const livre = Math.max(0, valor - citado)
+    stop(422, "EVIDENCIA_DIVERGENTE", `O custo informado supera o saldo do título como evidência (disponível: R$ ${(livre / 100).toFixed(2).replace(".", ",")}; já citado em outras regularizações: R$ ${(citado / 100).toFixed(2).replace(".", ",")}).`, "valorCentavos")
   }
   if (!ev.numero) ev.numero = t.numeroDocumento ?? ""
 }
