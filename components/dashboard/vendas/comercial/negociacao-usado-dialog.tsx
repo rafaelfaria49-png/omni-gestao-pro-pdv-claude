@@ -27,12 +27,15 @@ import {
   FORMAS_RESTANTE_USADO,
   USADO_FORM_VAZIO,
   centavosDoTexto,
+  liquidacaoUsadoPrevia,
   pagamentosRestantesUsado,
   planoUsadoNaVenda,
+  textosLiquidacaoUsado,
   validarUsadoForm,
   type CondicaoUsado,
   type DocOrigemUsado,
   type FormaRestanteUsado,
+  type LiquidacaoUsado,
   type UsadoForm,
 } from "../venda-completa-comercial"
 
@@ -51,6 +54,8 @@ export type NegociacaoResultado = {
     creditoAplicadoCentavos: number
     diferencaClienteCentavos: number
     aReceberCentavos: number
+    /** Situação por lado (cliente × loja). Ausente em respostas anteriores a este contrato. */
+    liquidacao?: LiquidacaoUsado
   }
 }
 
@@ -118,6 +123,7 @@ export function NegociacaoUsadoDialog({ open, onOpenChange, storeId, cliente, to
   // Usado cobre tudo: nada a receber (valores digitados antes ficam fora do envio).
   const pagamentos = pagamentosRestantesUsado(plano.aReceberCentavos, plano.aReceberCentavos > 0 ? valoresNum : {})
   const docCliente = normalizeDocDigits(cliente?.document ?? "")
+  const liquidacao = textosLiquidacaoUsado(liquidacaoUsadoPrevia(plano, form.diferencaAFavorDoCliente))
 
   const motivo = (() => {
     if (bloqueio) return bloqueio
@@ -304,6 +310,12 @@ export function NegociacaoUsadoDialog({ open, onOpenChange, storeId, cliente, to
                     </button>
                   ))}
                 </div>
+              </div>
+            )}
+            {valorUsadoCentavos > 0 && (
+              <div className="min-w-0 space-y-0.5 border-t border-border pt-2 text-[11px]" aria-label="Situação após registrar">
+                <p className="text-foreground">{liquidacao.cliente}</p>
+                {liquidacao.loja && <p className="text-muted-foreground">{liquidacao.loja}</p>}
               </div>
             )}
           </section>

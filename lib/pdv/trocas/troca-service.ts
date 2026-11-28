@@ -25,7 +25,7 @@ import "server-only"
 
 import { createHash } from "node:crypto"
 import type { Prisma } from "@/generated/prisma"
-import { vendaTemAparelhoForaDoPayloadTx } from "@/lib/comercial/venda/regularizacao-aparelho"
+import { bloqueioReversaoCenarioDTx } from "@/lib/comercial/venda/regularizacao-aparelho"
 import { prisma } from "@/lib/prisma"
 import { normalizeDocDigits } from "@/lib/cpf"
 import { isSerializedDeviceProduct } from "@/lib/aparelhos/serialized-product"
@@ -316,9 +316,8 @@ async function registrarNaTransacao(
   // (devolvida/recomprada/cancelada → disponível 0). Venda comum nunca consulta as tabelas de aparelho.
   const aparelhosDaVenda = linhasAparelhoDoPayload(venda.payload)
   // Cenário D: aparelho regularizado depois da venda (sem linha no payload) — fail-closed.
-  if (await vendaTemAparelhoForaDoPayloadTx(tx, { storeId, vendaId: venda.id, aparelhoIdsNoPayload: aparelhosDaVenda.map((a) => a.aparelhoId) })) {
-    throw new TrocaError("APARELHO_REGULARIZADO_FORA_DA_VENDA", "Esta venda tem aparelho regularizado depois do registro. Trate a garantia do aparelho antes da troca/devolução.")
-  }
+  const bloqueioD = await bloqueioReversaoCenarioDTx(tx, { storeId, vendaId: venda.id, aparelhoIdsNoPayload: aparelhosDaVenda.map((a) => a.aparelhoId) }, "troca_devolucao")
+  if (bloqueioD) throw new TrocaError("APARELHO_REGULARIZADO_FORA_DA_VENDA", bloqueioD)
   let aparelhosIndisponiveis: Set<string> | undefined
   if (aparelhosDaVenda.length > 0) {
     const ativos = await tx.aparelhoVenda.findMany({

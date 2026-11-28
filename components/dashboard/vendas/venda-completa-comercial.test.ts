@@ -12,6 +12,8 @@ import {
   pagamentoDoVinculo,
   pagamentosRestantesUsado,
   planoUsadoNaVenda,
+  liquidacaoUsadoPrevia,
+  textosLiquidacaoUsado,
   validarUsadoForm,
   aplicarBrinde,
   buildComercialPayload,
@@ -307,6 +309,31 @@ describe("usado como parte do pagamento — plano e pagamentos", () => {
     expect(validarUsadoForm({ ...ok, imei1: "" })).toMatchObject({ ok: false, field: "imei1" })
     expect(validarUsadoForm({ ...ok, valorAvaliado: "0" })).toMatchObject({ ok: false, field: "valorAvaliado" })
     expect(validarUsadoForm({ ...ok, documentoOrigemTipo: "nota_fiscal" })).toMatchObject({ ok: false, field: "documentoOrigemNumero" })
+  })
+})
+
+describe("usado — liquidação por lado (venda quitada × diferença a pagar ao cliente)", () => {
+  it("usado vale mais e a diferença vai para Contas a Pagar: venda quitada E diferença pendente, sem pagamento", () => {
+    const l = liquidacaoUsadoPrevia(planoUsadoNaVenda(2500, 300_000), "conta_pagar")
+    expect(l).toEqual({ cliente: { status: "quitada", recebidoAgoraCentavos: 0, aPrazoCentavos: 0 }, loja: { status: "pendente_contas_a_pagar", valorCentavos: 50_000 } })
+    const t = textosLiquidacaoUsado(l)
+    expect(t.cliente).toBe("Venda quitada pelo cliente.")
+    expect(t.loja?.replace(/\s/g, " ")).toMatch(/^Diferença a pagar ao cliente: R\$ 500,00 — pendente \(Contas a Pagar\)\./)
+    expect(t.loja).toContain("Nenhum pagamento ao cliente foi feito")
+  })
+
+  it("diferença como crédito na loja e sem diferença", () => {
+    expect(textosLiquidacaoUsado(liquidacaoUsadoPrevia(planoUsadoNaVenda(2500, 300_000), "credito_loja")).loja).toMatch(/creditada na loja/)
+    expect(textosLiquidacaoUsado(liquidacaoUsadoPrevia(planoUsadoNaVenda(2500, 100_000), "conta_pagar"))).toEqual({ cliente: "Venda quitada pelo cliente.", loja: null })
+  })
+
+  it("cliente ainda deve (a prazo pelo motor): venda NÃO aparece quitada", () => {
+    const t = textosLiquidacaoUsado({
+      cliente: { status: "saldo_a_prazo", recebidoAgoraCentavos: 50_000, aPrazoCentavos: 100_000 },
+      loja: { status: "sem_diferenca", valorCentavos: 0, tituloId: null },
+    })
+    expect(t.cliente.replace(/\s/g, " ")).toBe("Venda com saldo do cliente a prazo: R$ 1.000,00 pendente em Contas a Receber.")
+    expect(t.loja).toBeNull()
   })
 })
 

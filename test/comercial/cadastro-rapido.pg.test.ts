@@ -82,8 +82,16 @@ describe("cadastro rápido durante a venda", () => {
     expect(unit).toMatchObject({ status: "reservado", propriedade: "loja", origem: "cadastro_manual", restricaoStatus: "conferido_sem_restricao", custoAquisicao: 900, reservaToken: body.reservaToken })
     expect(r.produtoId).toBe(unit.produtoId)
     expect((await db.produto.findUniqueOrThrow({ where: { id: unit.produtoId } })).stock).toBe(1)
+    // P3: o evento ORIGINAL de criação fica intacto (sem chave, sem dados acrescentados depois);
+    // a chave da operação está num evento ADICIONAL `cadastro_rapido` (append-only).
     const criacao = await db.aparelhoEvento.findFirstOrThrow({ where: { storeId: LOJA_A, aparelhoId: unit.id, tipo: "cadastro" } })
-    expect(criacao.idempotencyKey).toBe(`cadastro-rapido:${body.operationId}`)
+    expect(criacao.idempotencyKey).toBeNull()
+    expect((criacao.dados as Record<string, unknown>).cadastroRapido).toBeUndefined()
+    const chaveada = await db.aparelhoEvento.findUniqueOrThrow({ where: { storeId_idempotencyKey: { storeId: LOJA_A, idempotencyKey: `cadastro-rapido:${body.operationId}` } } })
+    expect(chaveada).toMatchObject({ aparelhoId: unit.id, tipo: "cadastro_rapido" })
+    expect(chaveada.createdAt.getTime()).toBeGreaterThanOrEqual(criacao.createdAt.getTime())
+    const criacaoAntes = JSON.stringify(criacao)
+    expect(await db.aparelhoEvento.count({ where: { aparelhoId: unit.id, tipo: "cadastro" } })).toBe(1)
     expect(await db.aparelhoEvento.count({ where: { aparelhoId: unit.id, tipo: { in: ["conferencia_restricao", "liberacao", "reserva"] } } })).toBe(3)
 
     const sale = {
@@ -99,6 +107,8 @@ describe("cadastro rápido durante a venda", () => {
     // Repetir a operação depois da venda não cria nada nem "desvende": recusa honesta.
     expect(await cadastrar(GERENTE_A, body)).toMatchObject({ ok: false, code: "APARELHO_JA_VENDIDO" })
     expect(await db.aparelhoFisico.count({ where: { storeId: LOJA_A, imei1: body.aparelho.imei1 as string } })).toBe(1)
+    // Venda e nova tentativa não reescreveram o evento de criação.
+    expect(JSON.stringify(await db.aparelhoEvento.findUniqueOrThrow({ where: { id: criacao.id } }))).toBe(criacaoAntes)
   })
 
   it("nova tentativa / clique duplo com o mesmo operationId devolve a MESMA unidade; outro conteúdo = 409", async () => {

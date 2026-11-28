@@ -113,6 +113,36 @@ export function planoNegociacao(totalVendaCentavos: number, valorUsadoCentavos: 
   }
 }
 
+/**
+ * Situação de liquidação da negociação, separada por lado (P3 residual · VC-06). Pura.
+ * - cliente: a venda fica QUITADA quando crédito do usado + pagamentos imediatos cobrem o total; com
+ *   `aPrazo` o saldo segue o caminho canônico do motor (título em Contas a Receber) e a venda NÃO está quitada;
+ * - loja: diferença que a loja DEVE ao cliente (usado vale mais) — crédito na loja (já creditado) ou
+ *   obrigação PENDENTE em Contas a Pagar. Nunca é pagamento nem saída de caixa: pagar é no Financeiro.
+ */
+export type LiquidacaoNegociacao = {
+  cliente: { status: "quitada" | "saldo_a_prazo"; recebidoAgoraCentavos: number; aPrazoCentavos: number }
+  loja: { status: "sem_diferenca" | "credito_loja" | "pendente_contas_a_pagar"; valorCentavos: number; tituloId: string | null }
+}
+
+export function liquidacaoNegociacao(
+  plano: ReturnType<typeof planoNegociacao>,
+  paymentBreakdown: Record<string, number>,
+  destino: NegociacaoInput["diferencaAFavorDoCliente"],
+  tituloId: string | null = null,
+): LiquidacaoNegociacao {
+  const aPrazoCentavos = reaisLegadoParaCentavos(paymentBreakdown.aPrazo ?? 0)
+  const loja: LiquidacaoNegociacao["loja"] = plano.diferencaClienteCentavos <= 0
+    ? { status: "sem_diferenca", valorCentavos: 0, tituloId: null }
+    : destino === "conta_pagar"
+      ? { status: "pendente_contas_a_pagar", valorCentavos: plano.diferencaClienteCentavos, tituloId }
+      : { status: "credito_loja", valorCentavos: plano.diferencaClienteCentavos, tituloId: null }
+  return {
+    cliente: { status: aPrazoCentavos > 0 ? "saldo_a_prazo" : "quitada", recebidoAgoraCentavos: plano.aReceberCentavos - aPrazoCentavos, aPrazoCentavos },
+    loja,
+  }
+}
+
 export async function negociarUsadoComoPagamento(ctx: AparelhoCtx, raw: unknown, db: typeof prisma = prisma) {
   if (!ctx.perms.comprarDeCliente || !ctx.perms.vender) return fail(403, "SEM_PERMISSAO", "Sem permissão para negociar usado na venda.")
   const parsed = parseNegociacao(raw)
@@ -149,13 +179,15 @@ export async function negociarUsadoComoPagamento(ctx: AparelhoCtx, raw: unknown,
     const seq = await nextSequenceTx(tx, ctx.storeId, "AQ", ano)
     const protocolo = `AQ-${ano}-${String(seq).padStart(4, "0")}`
     const valorReais = centavosParaReais(input.valorUsadoCentavos)
+    const liquidacao = liquidacaoNegociacao(plano, input.venda.paymentBreakdown, input.diferencaAFavorDoCliente)
     const aquisicao = await tx.aparelhoAquisicao.create({
       data: {
         storeId: ctx.storeId, protocolo, tipo: "negociacao", status: "confirmada", clienteId: cliente.id,
         vendedorNome: cliente.name, vendedorDocMascarado: maskDocumento(doc), vendedorDocHash: sha256Json(["doc", ctx.storeId, doc]),
         documentoOrigemTipo: input.documentoOrigemTipo, documentoOrigemNumero: input.documentoOrigemNumero,
         valorTotal: valorReais, formaPagamento: input.diferencaAFavorDoCliente === "conta_pagar" && plano.diferencaClienteCentavos > 0 ? "outro" : "credito_loja",
-        pagamentoStatus: "pago", observacoes: `Usado recebido como parte do pagamento (operação ${input.operationId}).`,
+        // Compra do usado paga com crédito; com diferença em Contas a Pagar ela fica PARCIAL até o Financeiro pagar.
+        pagamentoStatus: liquidacao.loja.status === "pendente_contas_a_pagar" ? "parcial" : "pago", observacoes: `Usado recebido como parte do pagamento (operação ${input.operationId}).`,
         aprovadaPor: ctx.actorId, aprovadaEm: new Date(), createdBy: ctx.actorId,
       },
     })
@@ -187,6 +219,7 @@ export async function negociarUsadoComoPagamento(ctx: AparelhoCtx, raw: unknown,
         protocolo, aquisicaoId: aquisicao.id, aparelhoId: unit.id, creditoId: credito.id,
         valorUsadoCentavos: input.valorUsadoCentavos, creditoAplicadoCentavos: plano.creditoAplicadoCentavos,
         diferencaClienteCentavos: plano.diferencaClienteCentavos, destinoDiferenca: plano.diferencaClienteCentavos > 0 ? input.diferencaAFavorDoCliente : null,
+        liquidacao: { cliente: liquidacao.cliente, loja: { status: liquidacao.loja.status, valorCentavos: liquidacao.loja.valorCentavos } },
       },
     }
     const r = await upsertVendaInTransaction(tx, ctx.storeId, sale, ctx.actorLabel, {
@@ -222,6 +255,7 @@ export async function negociarUsadoComoPagamento(ctx: AparelhoCtx, raw: unknown,
       protocolo, vendaId: r.venda.id, pedidoId: r.venda.pedidoId, creditoId: credito.id, tituloId,
       valorUsadoCentavos: input.valorUsadoCentavos, creditoAplicadoCentavos: plano.creditoAplicadoCentavos,
       diferencaClienteCentavos: plano.diferencaClienteCentavos, aReceberCentavos: plano.aReceberCentavos,
+      liquidacao: { ...liquidacao, loja: { ...liquidacao.loja, tituloId } },
     }
     await tx.aparelhoEvento.create({
       data: {

@@ -131,6 +131,46 @@ describe("VC-06 — usado como parte do pagamento (cenários 24, 25, 33, 35, 38)
     expect((await db.clienteCredito.findFirstOrThrow({ where: { vendaOrigemId: `negociacao:${aq.aquisicao!.protocolo}` } })).saldoAtual).toBe(500)
   })
 
+  it("P3: venda quitada pelo cliente E diferença a pagar ao cliente pendente (Contas a Pagar), sem pagamento inventado", async () => {
+    const u = await iphone13Liberado()
+    const body = corpo(u, { valorUsado: 3000, pagamentos: {}, diferenca: "conta_pagar" })
+    const r = ok(await negociarUsadoComoPagamento(ADMIN, body, db))
+    const dados = r.dados as { tituloId: string; liquidacao: unknown }
+    expect(dados.liquidacao).toEqual({
+      cliente: { status: "quitada", recebidoAgoraCentavos: 0, aPrazoCentavos: 0 },
+      loja: { status: "pendente_contas_a_pagar", valorCentavos: 50_000, tituloId: dados.tituloId },
+    })
+    const venda = await db.venda.findUniqueOrThrow({ where: { id: r.venda!.id } })
+    expect((venda.payload as { comercial?: { negociacaoUsado?: { liquidacao?: unknown } } }).comercial?.negociacaoUsado?.liquidacao).toEqual({
+      cliente: { status: "quitada", recebidoAgoraCentavos: 0, aPrazoCentavos: 0 },
+      loja: { status: "pendente_contas_a_pagar", valorCentavos: 50_000 },
+    })
+    // A compra do usado NÃO está "paga": parte em crédito, parte pendente no Financeiro.
+    const usado = await db.aparelhoFisico.findUniqueOrThrow({ where: { id: r.aparelhoId } })
+    expect((await db.aparelhoAquisicao.findUniqueOrThrow({ where: { id: usado.aquisicaoId! } })).pagamentoStatus).toBe("parcial")
+    expect(await db.contaPagarTitulo.findUniqueOrThrow({ where: { id: dados.tituloId } })).toMatchObject({ status: "pendente", valor: 500 })
+    // Nenhuma saída de caixa e nenhuma baixa do título.
+    expect(await db.movimentacaoFinanceira.count({ where: { storeId: LOJA, OR: [{ referenciaId: venda.pedidoId }, { referenciaId: dados.tituloId }] } })).toBe(0)
+    // Replay devolve a mesma situação.
+    const again = ok(await negociarUsadoComoPagamento(ADMIN, body, db))
+    expect(again.replay).toBe(true)
+    expect((again.dados as { liquidacao: unknown }).liquidacao).toEqual(dados.liquidacao)
+  })
+
+  it("P3: cliente ainda deve — saldo a prazo pelo caminho canônico do motor (Contas a Receber), venda não aparece quitada", async () => {
+    const u = await iphone13Liberado()
+    const body = corpo(u, { valorUsado: 1000, pagamentos: { pix: 500, aPrazo: 1000 } }) as ReturnType<typeof corpo> & { venda: Record<string, unknown> }
+    body.venda = { ...body.venda, aPrazoConfig: { parcelas: 1 } }
+    const r = ok(await negociarUsadoComoPagamento(ADMIN, body, db))
+    expect((r.dados as { liquidacao: unknown }).liquidacao).toEqual({
+      cliente: { status: "saldo_a_prazo", recebidoAgoraCentavos: 50_000, aPrazoCentavos: 100_000 },
+      loja: { status: "sem_diferenca", valorCentavos: 0, tituloId: null },
+    })
+    const pedidoId = r.venda!.pedidoId
+    expect(await db.contaReceberTitulo.findUniqueOrThrow({ where: { storeId_localKey: { storeId: LOJA, localKey: `pdv-aprazo-${pedidoId}` } } })).toMatchObject({ valor: 1000, status: "pendente" })
+    expect(await db.movimentacaoFinanceira.aggregate({ where: { storeId: LOJA, referenciaId: pedidoId }, _sum: { valor: true } })).toMatchObject({ _sum: { valor: 500 } })
+  })
+
   it("usado sem IMEI/série não entra em negociação, mesmo pedindo identificação pendente (revisão final P2-3)", async () => {
     const u = await iphone13Liberado()
     const body = corpo(u, { valorUsado: 1000, pagamentos: { pix: 1500 } }) as Record<string, unknown> & { aparelho: Record<string, unknown> }

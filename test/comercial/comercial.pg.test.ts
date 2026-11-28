@@ -25,7 +25,8 @@ import { luhnCheckDigit } from "@/lib/aparelhos/imei"
 import * as custos from "@/lib/comercial/custos/service"
 import { registrarSaldoInicial } from "@/lib/comercial/implantacao"
 import { validarComercialVenda } from "@/lib/comercial/venda/contrato"
-import { regularizarAparelhoVendidoAntes, vendaTemAparelhoForaDoPayloadTx } from "@/lib/comercial/venda/regularizacao-aparelho"
+import { bloqueioReversaoCenarioDTx, regularizarAparelhoVendidoAntes, vendaTemAparelhoForaDoPayloadTx } from "@/lib/comercial/venda/regularizacao-aparelho"
+import { regularizarCustoAquisicaoUnidade, regularizarCustoEstoqueProduto } from "@/lib/comercial/custos/regularizacao-custo"
 import { upsertVendaInTransaction, type SalePayload } from "@/lib/ops-upsert-venda"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 
@@ -572,13 +573,67 @@ describe("Venda retroativa — cenário D (aparelho vendido antes da implantaç�
     expect((await db.comercialPerfilUnidade.findFirstOrThrow({ where: { aparelhoId: unit.id } })).preexistente).toBe(true)
     // Replay e duplicidade.
     expect(ok(await regularizarAparelhoVendidoAntes(GERENTE_A, body, D)).replay).toBe(true)
-    expect(await regularizarAparelhoVendidoAntes(GERENTE_A, { ...body, operationId: op() }, D)).toMatchObject({ ok: false, code: "IMEI_DUPLICADO" })
+    expect(await regularizarAparelhoVendidoAntes(GERENTE_A, { ...body, operationId: op() }, D)).toMatchObject({ ok: false, code: "APARELHO_JA_REGULARIZADO" })
     // Vendedor não regulariza; preço acima do total é recusado.
     expect(await regularizarAparelhoVendidoAntes(VENDEDOR_A, { ...body, operationId: op() }, D)).toMatchObject({ ok: false, status: 403 })
     expect(await regularizarAparelhoVendidoAntes(GERENTE_A, { ...body, operationId: op(), precoVenda: 9999, aparelho: { ...body.aparelho, imei1: imei() } }, D)).toMatchObject({ ok: false, code: "PRECO_ACIMA_DA_VENDA" })
     // Cancelamento/troca genéricos dessa venda deixariam a garantia ativa: guarda fail-closed.
     expect(await db.$transaction((tx) => vendaTemAparelhoForaDoPayloadTx(tx, { storeId: LOJA_A, vendaId: v.venda.id, aparelhoIdsNoPayload: [] }))).toBe(true)
+    // P3: a recusa segue fail-closed e diz o próximo passo concreto (termo, onde atender, quem acionar).
+    for (const operacao of ["cancelamento", "troca_devolucao"] as const) {
+      const msg = await db.$transaction((tx) => bloqueioReversaoCenarioDTx(tx, { storeId: LOJA_A, vendaId: v.venda.id, aparelhoIdsNoPayload: [] }, operacao))
+      expect(msg).toContain(`${unit.codigoInterno} (termo ${r.numeroGarantia})`)
+      expect(msg).toContain("nada foi alterado")
+      expect(msg).toContain("Próximo passo: para defeito ou garantia, atenda pelo termo em Cadastros HUB → Aparelhos → Garantias")
+      expect(msg).toContain(`a venda ${v.venda.pedidoId} e o termo ${r.numeroGarantia}`)
+    }
+    expect(await db.$transaction((tx) => bloqueioReversaoCenarioDTx(tx, { storeId: LOJA_A, vendaId: v.venda.id, aparelhoIdsNoPayload: [unit.id] }, "cancelamento"))).toBeNull()
     expect(abertas.length).toBeGreaterThan(0)
+  })
+
+  it("P3: valor acumulado nunca supera a venda; o mesmo aparelho não é regularizado em duas vendas, nem em paralelo", async () => {
+    const { hojeNaLojaV3, somarDiasCivisV3 } = await import("@/lib/operacoes-v3/datas-operacionais-model")
+    const hoje = hojeNaLojaV3(new Date(), "America/Sao_Paulo")
+    const vendaComum = async (sufixoVenda: string, total: number) => {
+      const p = await produtoComSaldo(LOJA_A, `CelD${sufixoVenda}`, 2, 500)
+      const sale = {
+        id: `VDA-COM-${sufixo}-${sufixoVenda}`, at: new Date(Date.now() - 10 * 86_400_000).toISOString(), total, clienteId: clienteA, customerName: "Cliente QA",
+        paymentBreakdown: { dinheiro: total },
+        lines: [{ inventoryId: p, produtoId: p, name: "Celulares (anteriores ao sistema)", quantity: 2, unitPrice: total / 2, lineTotal: total }],
+      } as unknown as SalePayload
+      return (await db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, sale, "QA", { enforceStock: true }), { timeout: 30_000 })).venda
+    }
+    const corpoD = (pedidoId: string, precoVenda: number, imeiD = imei()) => ({
+      operationId: op(), pedidoId, dataVenda: somarDiasCivisV3(hoje, -10), precoVenda, contratualDias: 0,
+      justificativa: "Aparelhos vendidos antes de usarmos o sistema", aparelho: { marca: "Samsung", modelo: "Galaxy A15", condicao: "seminovo", imei1: imeiD },
+    })
+    const v1 = await vendaComum("d2", 2000)
+    ok(await regularizarAparelhoVendidoAntes(GERENTE_A, corpoD(v1.pedidoId, 1200), D))
+    // Cada preço cabe no total (2.000), mas a soma 1.200 + 900 não: recusa com o disponível.
+    const excede = await regularizarAparelhoVendidoAntes(GERENTE_A, corpoD(v1.pedidoId, 900), D)
+    expect(excede).toMatchObject({ ok: false, status: 422, code: "REGULARIZACAO_EXCEDE_VENDA" })
+    expect((excede as apa.Fail).message).toContain("800,00")
+    ok(await regularizarAparelhoVendidoAntes(GERENTE_A, corpoD(v1.pedidoId, 800), D))
+    expect(await db.aparelhoVenda.aggregate({ where: { vendaId: v1.id, status: "ativa" }, _sum: { precoVenda: true } })).toMatchObject({ _sum: { precoVenda: 2000 } })
+    expect(await regularizarAparelhoVendidoAntes(GERENTE_A, corpoD(v1.pedidoId, 0.01), D)).toMatchObject({ ok: false, code: "REGULARIZACAO_EXCEDE_VENDA" })
+
+    // Concorrência na MESMA venda: a trava da venda serializa; só uma cabe no saldo.
+    const v2 = await vendaComum("d3", 1000)
+    const par = await Promise.all([regularizarAparelhoVendidoAntes(GERENTE_A, corpoD(v2.pedidoId, 700), D), regularizarAparelhoVendidoAntes(GERENTE_A, corpoD(v2.pedidoId, 700), D)])
+    expect(par.filter((x) => x.ok)).toHaveLength(1)
+    expect(par.find((x) => !x.ok)).toMatchObject({ code: "REGULARIZACAO_EXCEDE_VENDA" })
+    expect(await db.aparelhoVenda.count({ where: { vendaId: v2.id, status: "ativa" } })).toBe(1)
+
+    // Mesmo aparelho em DUAS vendas diferentes, em paralelo: um só vínculo; o outro aponta a venda existente.
+    const [v3, v4] = [await vendaComum("d4", 1000), await vendaComum("d5", 1000)]
+    const mesmo = imei()
+    const duas = await Promise.all([regularizarAparelhoVendidoAntes(GERENTE_A, corpoD(v3.pedidoId, 500, mesmo), D), regularizarAparelhoVendidoAntes(GERENTE_A, corpoD(v4.pedidoId, 500, mesmo), D)])
+    expect(duas.filter((x) => x.ok)).toHaveLength(1)
+    const recusa = duas.find((x) => !x.ok) as apa.Fail
+    expect(recusa).toMatchObject({ status: 409, code: "APARELHO_JA_REGULARIZADO" })
+    expect(recusa.message).toMatch(/já está vinculado à venda/)
+    expect(await db.aparelhoVenda.count({ where: { storeId: LOJA_A, vendaId: { in: [v3.id, v4.id] } } })).toBe(1)
+    expect(await db.aparelhoFisico.count({ where: { storeId: LOJA_A, imei1: mesmo } })).toBe(1)
   })
 })
 
@@ -641,5 +696,114 @@ describe("Isolamento entre lojas e permissões (cenários 37, 38)", () => {
     expect(await lancar(GERENTE_A, id, {
       operationId: op(), origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "gestor_money_gasto", referenciaId: "g1", quantidadeTotal: 1 },
     }, D)).toMatchObject({ ok: false, code: "GESTOR_MONEY_NAO_DISPONIVEL" })
+  })
+})
+
+describe("P3 — regularização auditada de custo desconhecido", () => {
+  const nf = (numero = "NF-123") => ({ tipo: "nota_fiscal", numero })
+  const regUnidade = (c: apa.AparelhoCtx, id: string, body: unknown, fin: custos.FinanceiroAcesso = finDe(c)) => regularizarCustoAquisicaoUnidade(c, id, body, fin, D)
+
+  it("unidade: evidência + valor + justificativa + permissão; append-only, replay idempotente, composição passa a completa", async () => {
+    const id = await cadastrar(ADMIN_A, { custoAquisicao: 0 })
+    ok(await custos.atualizarPerfil(GERENTE_A, id, { custoAquisicaoStatus: "desconhecido", custoAquisicaoJustificativa: "Comprado antes do sistema, sem nota à mão" }, { implantacaoAtiva: true }, D))
+    expect(ok(await custos.obterProntuario(GERENTE_A, id, {}, D)).composicao).toMatchObject({ aquisicaoStatus: "desconhecido", completo: false, totalCentavos: null })
+    const eventosAntes = await db.aparelhoEvento.findMany({ where: { aparelhoId: id }, orderBy: { createdAt: "asc" } })
+    const body = { operationId: op(), valorCentavos: 25000, justificativa: "Nota fiscal de compra localizada no arquivo", evidencia: nf() }
+
+    // Sem permissão / sem evidência / justificativa curta / valor zero: nada é gravado.
+    expect(await regUnidade(VENDEDOR_A, id, body)).toMatchObject({ ok: false, status: 403, code: "SEM_PERMISSAO_CUSTO" })
+    expect(await regUnidade(GERENTE_A, id, { ...body, evidencia: undefined })).toMatchObject({ ok: false, code: "EVIDENCIA_OBRIGATORIA" })
+    expect(await regUnidade(GERENTE_A, id, { ...body, evidencia: { tipo: "recibo", numero: "" } })).toMatchObject({ ok: false, code: "EVIDENCIA_OBRIGATORIA" })
+    expect(await regUnidade(GERENTE_A, id, { ...body, justificativa: "curta" })).toMatchObject({ ok: false, code: "JUSTIFICATIVA_OBRIGATORIA" })
+    expect(await regUnidade(GERENTE_A, id, { ...body, valorCentavos: 0 })).toMatchObject({ ok: false, code: "VALOR_OBRIGATORIO" })
+    expect(await regUnidade(GERENTE_A, id, { ...body, valorCentavos: 250.5 })).toMatchObject({ ok: false, code: "VALOR_OBRIGATORIO" })
+    // Título de Contas a Pagar como evidência: exige Financeiro e valor que cubra o custo.
+    const titulo = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, localKey: `pagar:manual:${LOJA_A}:qa-regcusto-${sufixo}`, descricao: "Compra antiga", valor: 100, status: "pago", numeroDocumento: "NF-900" } })
+    const evTitulo = { tipo: "conta_pagar", contaPagarTituloId: titulo.id }
+    expect(await regUnidade(GERENTE_A, id, { ...body, operationId: op(), evidencia: evTitulo }, { view: false, edit: false })).toMatchObject({ ok: false, code: "SEM_PERMISSAO_FINANCEIRO" })
+    expect(await regUnidade(GERENTE_A, id, { ...body, operationId: op(), evidencia: evTitulo })).toMatchObject({ ok: false, status: 422, code: "EVIDENCIA_DIVERGENTE" })
+    expect(await db.aparelhoEvento.count({ where: { aparelhoId: id } })).toBe(eventosAntes.length)
+
+    const r = ok(await regUnidade(GERENTE_A, id, body))
+    expect(r).toMatchObject({ replay: false, custoAquisicaoCentavos: 25000, custoStatus: "conhecido" })
+    expect(await db.aparelhoFisico.findUniqueOrThrow({ where: { id } })).toMatchObject({ custoAquisicao: 250, custoTotal: 250 })
+    expect(await db.comercialPerfilUnidade.findFirstOrThrow({ where: { aparelhoId: id } })).toMatchObject({ custoAquisicaoStatus: "conhecido" })
+    expect(ok(await custos.obterProntuario(GERENTE_A, id, {}, D)).composicao).toMatchObject({ aquisicaoStatus: "conhecido", aquisicaoCentavos: 25000, completo: true })
+    // Append-only: eventos anteriores intactos + UM evento novo com de → para, evidência, quem e quando.
+    const eventosDepois = await db.aparelhoEvento.findMany({ where: { aparelhoId: id }, orderBy: { createdAt: "asc" } })
+    expect(eventosDepois.length).toBe(eventosAntes.length + 1)
+    for (const e of eventosAntes) expect(JSON.stringify(eventosDepois.find((x) => x.id === e.id))).toBe(JSON.stringify(e))
+    const ev = eventosDepois.find((e) => e.tipo === "custo_aquisicao_regularizado")!
+    expect(ev).toMatchObject({ operador: "QA GERENTE", idempotencyKey: `custo-regularizado:${id}:${body.operationId}` })
+    expect(ev.dados).toMatchObject({
+      statusAnterior: "desconhecido", statusNovo: "conhecido", custo: { deCentavos: 0, paraCentavos: 25000 },
+      anterior: { custoAquisicaoStatus: "desconhecido", custoAquisicaoJustificativa: "Comprado antes do sistema, sem nota à mão" },
+      evidencia: { tipo: "nota_fiscal", numero: "NF-123" }, justificativa: body.justificativa, custoCongeladoAlterado: false,
+    })
+    // Replay: mesma operação = mesmo resultado, nada novo; outro conteúdo = 409; nova operação = já não é desconhecido.
+    expect(ok(await regUnidade(GERENTE_A, id, body)).replay).toBe(true)
+    expect(await regUnidade(GERENTE_A, id, { ...body, valorCentavos: 26000 })).toMatchObject({ ok: false, code: "OPERACAO_REUTILIZADA" })
+    expect(await regUnidade(GERENTE_A, id, { ...body, operationId: op() })).toMatchObject({ ok: false, code: "CUSTO_NAO_DESCONHECIDO" })
+    expect(await db.aparelhoEvento.count({ where: { aparelhoId: id, tipo: "custo_aquisicao_regularizado" } })).toBe(1)
+  })
+
+  it("unidade vendida: custo congelado (comercial_vendas_custos) nunca é reescrito — recusa CUSTO_JA_CONGELADO", async () => {
+    const id = await cadastrar(TECNICO_A, { custoAquisicao: 900, precoVenda: 0, checklist: { liga: "PASS" }, observacoes: "" })
+    await db.aparelhoFisico.update({ where: { id }, data: { precoVenda: 1300 } })
+    ok(await apa.registrarConferenciaRestricao(GERENTE_A, id, { resultado: "sem_restricao", fonte: "Consulta manual QA" }, D))
+    ok(await apa.liberarParaVenda(GERENTE_A, id, D))
+    const unit = await db.aparelhoFisico.findUniqueOrThrow({ where: { id } })
+    const sale = {
+      id: `VDA-COM-${sufixo}-regc`, at: new Date().toISOString(), total: 1300, clienteId: clienteA, customerName: "Cliente QA", sessaoId: sessaoA,
+      paymentBreakdown: { pix: 1300 },
+      lines: [{ inventoryId: unit.produtoId, produtoId: unit.produtoId, name: "iPhone 11", quantity: 1, unitPrice: 1300, lineTotal: 1300, deviceSale: { version: 1, aparelhoId: id, contratualDias: 0 } }],
+    } as unknown as SalePayload
+    const v = await db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, sale, "QA", { enforceStock: true, requireCaixaSession: true }), { timeout: 30_000 })
+    const antes = await db.comercialVendaCusto.findFirstOrThrow({ where: { vendaId: v.venda.id } })
+    expect(antes).toMatchObject({ custoAquisicaoCentavos: null, completo: false })
+    const r = await regUnidade(GERENTE_A, id, { operationId: op(), valorCentavos: 90000, justificativa: "Nota localizada depois da venda", evidencia: nf("NF-77") })
+    expect(r).toMatchObject({ ok: false, status: 409, code: "CUSTO_JA_CONGELADO" })
+    expect((r as apa.Fail).message).toContain("nada foi alterado")
+    expect(await db.comercialVendaCusto.findFirstOrThrow({ where: { vendaId: v.venda.id } })).toEqual(antes)
+    expect((await db.aparelhoFisico.findUniqueOrThrow({ where: { id } })).custoAquisicao).toBe(0)
+  })
+
+  it("produto do saldo de implantação: sem movimento de estoque; recusa enquanto o custo médio está diluído; resolve com evidência depois que o saldo zera", async () => {
+    const p = await db.produto.create({ data: { storeId: LOJA_A, name: `Película impl ${sufixo}`, sku: `SKU-impl-${sufixo}`, stock: 0, price: 30 } })
+    const impl = ok(await registrarSaldoInicial({ storeId: LOJA_A, actorLabel: "QA" }, { produtoId: p.id, quantidade: 2, custoStatus: "desconhecido", justificativa: "Encontradas no depósito, sem nota" }, db))
+    const body = { operationId: op(), valorUnitarioCentavos: 800, justificativa: "Nota do fornecedor localizada", evidencia: nf("NF-55") }
+    const reg = (c: apa.AparelhoCtx, b: unknown) => regularizarCustoEstoqueProduto(c, p.id, b, finDe(c), D)
+    expect(await reg(VENDEDOR_A, body)).toMatchObject({ ok: false, code: "SEM_PERMISSAO_CUSTO" })
+    const movAntes = await db.movimentacaoEstoque.count({ where: { produtoId: p.id } })
+    const diluido = await reg(GERENTE_A, body)
+    expect(diluido).toMatchObject({ ok: false, status: 409, code: "CUSTO_MEDIO_DILUIDO" })
+    expect((diluido as apa.Fail).message).toContain("Próximo passo")
+    expect((await db.produto.findUniqueOrThrow({ where: { id: p.id } })).metadata).toMatchObject({ comercialCustoEstoque: { desconhecido: true } })
+
+    // O saldo desconhecido sai (consumo real pelo ledger) → o custo médio deixa de conter o saldo de implantação.
+    await db.$transaction(async (tx) => {
+      const s = await applyStockMutationTx(tx as unknown as StockLedgerTx, { storeId: LOJA_A, principal: null, source: "estoque-actions", operatorLabel: "QA" },
+        { kind: "saida", produtoId: p.id, quantidade: 2, origem: "manual", motivo: "Consumo QA", idempotencyKey: `qa-impl-saida:${p.id}` })
+      if (!s.ok) throw new Error(s.code)
+    })
+    const movDepoisSaida = await db.movimentacaoEstoque.count({ where: { produtoId: p.id } })
+    const r = ok(await reg(GERENTE_A, body))
+    expect(r).toMatchObject({ replay: false, custoEstoqueStatus: "regularizado" })
+    // Nenhum movimento de estoque inventado; custo médio intacto.
+    expect(await db.movimentacaoEstoque.count({ where: { produtoId: p.id } })).toBe(movDepoisSaida)
+    expect(movDepoisSaida).toBe(movAntes + 1)
+    const depois = await db.produto.findUniqueOrThrow({ where: { id: p.id } })
+    const marcador = (depois.metadata as { comercialCustoEstoque: Record<string, unknown> }).comercialCustoEstoque
+    expect(marcador).toMatchObject({ desconhecido: false, movimentacaoId: impl.movimentacaoId, quantidade: 2 })
+    expect(typeof marcador.desconhecidoAte).toBe("string")
+    expect(marcador.regularizacoes).toEqual([expect.objectContaining({
+      operationId: body.operationId, por: "QA GERENTE", valorUnitarioCentavos: 800, evidencia: expect.objectContaining({ numero: "NF-55" }),
+      de: { desconhecido: true }, para: { desconhecido: false }, custoMedioAlterado: false, movimentoEstoqueCriado: false,
+    })])
+    expect(ok(await reg(GERENTE_A, body)).replay).toBe(true)
+    expect(await reg(GERENTE_A, { ...body, valorUnitarioCentavos: 900 })).toMatchObject({ ok: false, code: "OPERACAO_REUTILIZADA" })
+    expect(await reg(GERENTE_A, { ...body, operationId: op() })).toMatchObject({ ok: false, code: "CUSTO_NAO_DESCONHECIDO" })
+    // Isolamento entre lojas.
+    expect(await regularizarCustoEstoqueProduto(ADMIN_B, p.id, { ...body, operationId: op() }, finDe(ADMIN_B), D)).toMatchObject({ ok: false, code: "PRODUTO_NAO_ENCONTRADO" })
   })
 })

@@ -149,6 +149,8 @@ import {
   inicioGarantiaPrevia,
   previaGarantias,
   textoGarantiasCupom,
+  liquidacaoUsadoPrevia,
+  textosLiquidacaoUsado,
   type GarantiaLinha,
 } from "./venda-completa-comercial"
 import { NegociacaoUsadoDialog, type NegociacaoConcluida } from "./comercial/negociacao-usado-dialog"
@@ -1541,6 +1543,8 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
     }
     const storeDisplayName = (empresaDocumentos.nomeFantasia || configPadrao.empresa.nomeFantasia || "Loja").trim() || "Loja"
     const usadoNome = [r.usado.marca, r.usado.modelo, r.usado.armazenamento].filter(Boolean).join(" ")
+    // Situação por lado (servidor): venda quitada × diferença a pagar ao cliente pendente em Contas a Pagar.
+    const liquidacao = textosLiquidacaoUsado(d.liquidacao ?? liquidacaoUsadoPrevia(d, r.destinoDiferenca))
     setCupomData({
       numeroPedido: pedidoId,
       at: new Date().toISOString(),
@@ -1553,9 +1557,8 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       tipoVenda: `Usado como parte do pagamento (${d.protocolo})`,
       observacaoGeral: [
         `Usado recebido: ${usadoNome} — avaliado em ${brl(d.valorUsadoCentavos / 100)}.`,
-        d.diferencaClienteCentavos > 0
-          ? `Diferença a favor do cliente: ${brl(d.diferencaClienteCentavos / 100)} (${r.destinoDiferenca === "conta_pagar" ? "a pagar pelo Financeiro" : "crédito na loja"}).`
-          : "",
+        liquidacao.cliente,
+        liquidacao.loja ?? "",
         observacaoGeral,
       ].filter(Boolean).join(" "),
       itens: cart.map((l) => ({
