@@ -54,6 +54,15 @@ Saldo inicial de implantação (`commercial.implantationMode`): entrada de estoq
 - **Lançar despesa no Financeiro para cada peça**: cria saída fictícia e conta duas vezes (despesa + CMV).
 - **Ligar no Gestor Money já**: contratos de #405 não publicados → vínculo `gestor_money_gasto` existe no tipo, mas responde `GESTOR_MONEY_NAO_DISPONIVEL` (fail-closed).
 
+### 2.1 Regra de origem única (decisão do proprietário · revisão P2-2)
+
+- **A.** Compra financeira que ORIGINOU estoque é consumida pelo estoque (custo histórico da entrada). O vínculo direto do título é recusado quando o servidor encontra entrada compatível (mesmo documento, id do título, ou mesmo fornecedor ±30 dias) — inclusive entrada posterior ao primeiro rateio.
+- **B.** Compra financeira SEM entrada de estoque pode ser apropriada direto à unidade, exigindo declaração explícita (`semEntradaEstoque`) além da verificação do servidor; capacidade de valor e quantidade travada, também sob concorrência e retentativa.
+- **C.** Material preexistente já pago: custo histórico sem novo pagamento; recusado se o produto tem saldo.
+- **D.** Nova compra: UMA obrigação canônica, chave presa à(s) unidade(s).
+- Simétrico: material cuja entrada veio de um título já apropriado direto não pode ser consumido do estoque (`CONSUMO_ORIGEM_JA_APROPRIADA`).
+- Custo desconhecido no estoque: o saldo inicial de implantação com custo desconhecido marca o produto (`metadata.comercialCustoEstoque`); o consumo comercial desse produto fica "desconhecido" (o custo médio do ledger é diluído e não é confirmado).
+
 ## 4. Consequências
 
 - O CMV do ledger (média do modelo) continua sendo o do Financeiro/estoque; a margem **por unidade** passa a vir de `comercial_vendas_custos`. O Relatório comercial usa só linhas `completo=true` e declara as excluídas.
