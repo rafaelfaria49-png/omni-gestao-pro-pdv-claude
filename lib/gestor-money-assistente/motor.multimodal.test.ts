@@ -221,7 +221,7 @@ describe("motor multimodal — áudio (G009)", () => {
     )
     expect(r.codigo).toBe("transferencia_entre_dominios_nao_suportada")
     expect(r.rascunho).toBeUndefined()
-    expect(r.mensagens.join("\n")).toContain("TRANSFERENCIA_INTERNA")
+    expect(r.mensagens.join("\n")).toContain("contas do mesmo perfil")
     expect(r.mensagens.join("\n")).toContain("Nada foi registrado")
     expect(c.execucao.chamadas).toHaveLength(0)
   })
