@@ -279,10 +279,10 @@ export function GestorMoneyApp({
       {gateway.mode === "synthetic" && (
         <div
           data-testid="synthetic-mode-banner"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/35 bg-amber-500/15 px-3 py-1.5 text-[11px] font-medium text-amber-900 dark:text-amber-200"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/35 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-foreground"
         >
           <div className="flex items-center gap-2">
-            <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+            <FlaskConical className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
             <span>
               <strong>AMBIENTE DE DEMONSTRAÇÃO</strong> · Perfis, valores e operações fictícios.
             </span>
@@ -435,7 +435,7 @@ export function GestorMoneyApp({
             <div
               role="status"
               data-testid="operation-feedback-banner"
-              className="mx-3.5 mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-700 dark:text-emerald-300 sm:mx-6"
+              className="mx-3.5 mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-foreground sm:mx-6"
             >
               <span className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />

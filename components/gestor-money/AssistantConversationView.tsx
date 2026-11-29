@@ -179,8 +179,8 @@ export function AssistantConversationView({
 
   return (
     <section aria-labelledby="conversa-titulo" className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card shadow-sm" data-testid="assistant-conversation">
-      <header className="flex items-center gap-3 border-b border-border px-4 py-4 sm:px-6">
-        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/12 text-primary">
+      <header className="flex items-center gap-3 border-b border-border px-4 py-3 sm:px-6 sm:py-4">
+        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-500/12 text-foreground">
           <Bot aria-hidden="true" className="h-5 w-5" />
         </div>
         <div className="min-w-0">
@@ -190,7 +190,7 @@ export function AssistantConversationView({
       </header>
 
       {demonstracao && <p className="border-b border-border px-4 py-2 text-sm text-muted-foreground sm:px-6">Conversa de demonstração com dados fictícios.</p>}
-      <ol ref={log} role="log" aria-label="Histórico da conversa" className="max-h-[52dvh] min-h-44 space-y-4 overflow-y-auto overscroll-contain bg-muted/15 px-4 py-4 text-sm sm:px-6">
+      <ol ref={log} role="log" aria-label="Histórico da conversa" className="max-h-[40dvh] min-h-32 space-y-4 overflow-y-auto overscroll-contain bg-muted/15 px-4 py-4 text-sm sm:max-h-[52dvh] sm:min-h-44 sm:px-6">
         {conversa && conversa.historico.length === 0 && (
           <li className="max-w-md text-muted-foreground">
             Pergunte pelo seu saldo, descreva um gasto ou envie um comprovante. Você poderá revisar a proposta antes de confirmar.
@@ -198,7 +198,7 @@ export function AssistantConversationView({
         )}
         {conversa?.historico.map(turno => (
           <li key={turno.id} className="flex min-w-0 flex-col gap-2">
-            <p className="max-w-[90%] self-end whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-primary/15 px-4 py-2.5">
+            <p className="max-w-[90%] self-end whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-emerald-500/12 px-4 py-2.5">
               <span className="sr-only">Você: </span>{turno.entrada}
             </p>
             <div className="max-w-[95%] space-y-1.5 self-start rounded-2xl rounded-bl-sm border border-border bg-card px-4 py-3">
@@ -210,8 +210,8 @@ export function AssistantConversationView({
       </ol>
 
       {rascunho && !verificando && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-primary/20 bg-primary/5 px-4 py-3 sm:px-6" aria-label="Revisão do lançamento">
-          {confirmacao && <Button type="button" disabled={!podeEnviar || Boolean(anexo)} onClick={() => void enviar({ tipo: "confirmar", ...confirmacao })}>Confirmar lançamento</Button>}
+        <div className="flex flex-wrap items-center gap-2 border-t border-emerald-500/25 bg-emerald-500/5 px-4 py-3 sm:px-6" aria-label="Revisão do lançamento">
+          {confirmacao && <Button type="button" className="min-h-10 bg-emerald-700 text-white hover:bg-emerald-800" disabled={!podeEnviar || Boolean(anexo)} onClick={() => void enviar({ tipo: "confirmar", ...confirmacao })}>Confirmar lançamento</Button>}
           {confirmacao && rascunho.valorCentavos && (
             <Button type="button" variant="outline" disabled={!podeEnviar} onClick={() => {
               setNovoValor(formatarCentavosBRL(rascunho.valorCentavos).replace(/^R\$\s*/, ""))
@@ -231,7 +231,7 @@ export function AssistantConversationView({
       {verificando && <div className="border-t border-border px-4 py-3 sm:px-6"><Button type="button" variant="outline" disabled={!podeEnviar} onClick={() => void enviar({ tipo: "texto", texto: "sim" })}>Verificar lançamento pendente</Button></div>}
 
       <div className="space-y-3 border-t border-border px-4 py-4 sm:px-6">
-        {erro && <p role="alert" className="text-sm font-medium text-red-700 dark:text-red-300">{erro}</p>}
+        {erro && <p role="alert" className="rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-2 text-sm font-medium text-foreground">{erro}</p>}
         {status && <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />{status}{ocupado === "lendo" && <Button type="button" size="sm" variant="outline" onClick={cancelarLeitura}>Cancelar leitura</Button>}</div>}
         {falhou && <Button type="button" size="sm" variant="outline" disabled={Boolean(ocupado)} onClick={() => void enviar(falhou.entrada, falhou.id)}>Tentar novamente</Button>}
         {!conversa && !ocupado && <Button type="button" variant="outline" onClick={() => void carregar(new AbortController().signal)}>Carregar conversa</Button>}
@@ -282,9 +282,9 @@ export function AssistantConversationView({
             <input type="file" hidden ref={documento} accept={FORMATOS_DOCUMENTO} onChange={event => arquivoSelecionado("documento", event)} />
             <Button type="button" size="sm" variant="outline" disabled={!podeEnviar} onClick={() => audio.current?.click()}><Paperclip className="h-4 w-4" /> Áudio</Button>
             <Button type="button" size="sm" variant="outline" disabled={!podeEnviar} onClick={() => documento.current?.click()}><FileText className="h-4 w-4" /> Imagem ou PDF</Button>
-            <Button type="button" size="icon" variant="outline" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("audio") }} aria-label="Gravar áudio"><Mic className="h-4 w-4" /></Button>
-            <Button type="button" size="icon" variant="outline" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("documento") }} aria-label="Abrir câmera"><Camera className="h-4 w-4" /></Button>
-            <Button type="submit" className="ml-auto" disabled={!podeEnviar || (!anexo && !texto.trim())}><Send className="h-4 w-4" /> Enviar</Button>
+            <Button type="button" size="icon" variant="outline" className="size-11 sm:size-9" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("audio") }} aria-label="Gravar áudio"><Mic className="h-4 w-4" /></Button>
+            <Button type="button" size="icon" variant="outline" className="size-11 sm:size-9" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("documento") }} aria-label="Abrir câmera"><Camera className="h-4 w-4" /></Button>
+            <Button type="submit" className="ml-auto min-h-10 bg-emerald-700 text-white hover:bg-emerald-800" disabled={!podeEnviar || (!anexo && !texto.trim())}><Send className="h-4 w-4" /> Enviar</Button>
           </div>
         </form>
         <p className="text-sm text-muted-foreground">Os anexos enviados aqui são usados para leitura. Para guardar um arquivo, acesse Comprovantes.</p>

@@ -71,7 +71,7 @@ export function ProfileSwitcher({
           className={cn(
             "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px]",
             ativo.tipo === "PESSOAL"
-              ? "border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300"
+              ? "border-emerald-500/25 bg-emerald-500/8 text-foreground"
               : "border-primary/25 bg-primary/8 text-primary"
           )}
         >

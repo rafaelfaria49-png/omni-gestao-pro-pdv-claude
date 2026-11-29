@@ -233,7 +233,7 @@ function TransactionRow({ linha, expandido, showDay, alternar, snapshot, gateway
       <button type="button" aria-expanded={expandido} aria-controls={detalheId} onClick={alternar}
         className="flex w-full items-center gap-2 px-3 py-3 text-left transition-colors hover:bg-muted/30 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring sm:gap-3 sm:px-4">
         <span className={cn("hidden size-9 shrink-0 place-items-center rounded-xl sm:grid",
-          !transferencia && sentido === "entrada" ? "bg-primary/12 text-emerald-700 dark:text-emerald-300" : "bg-muted text-muted-foreground")}>
+          !transferencia && sentido === "entrada" ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground")}>
           <Icon aria-hidden className="size-4" />
         </span>
         <span className="min-w-0 flex-1">
@@ -244,7 +244,7 @@ function TransactionRow({ linha, expandido, showDay, alternar, snapshot, gateway
         </span>
         <span className="shrink-0 text-right">
           <span className={cn("block text-sm font-bold tabular-nums", !transferencia && sentido === "entrada"
-            ? "text-emerald-700 dark:text-emerald-300" : "text-foreground")}>{prefixo}{formatarCentavosBRL(linha.valorCentavos)}</span>
+            ? "text-primary" : "text-foreground")}>{prefixo}{formatarCentavosBRL(linha.valorCentavos)}</span>
           <span className="mt-0.5 block text-xs text-muted-foreground">{rotulosSituacaoMovimentacao[linha.situacao]}</span>
         </span>
         <ChevronDown aria-hidden className={cn("size-4 shrink-0 text-muted-foreground motion-safe:transition-transform", expandido && "rotate-180")} />
