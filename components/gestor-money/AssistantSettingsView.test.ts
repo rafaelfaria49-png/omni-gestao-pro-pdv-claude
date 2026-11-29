@@ -446,6 +446,6 @@ describe("AssistantSettingsView — Integração WhatsApp G007/G008 (PR #417 -> 
       expect(screen.getByTestId("whatsapp-channel-unavailable-banner")).toBeTruthy()
     })
     expect(screen.getByTestId("whatsapp-real-status-badge").textContent).not.toContain("WhatsApp conectado")
-    expect(screen.getByTestId("assistant-g007-alignment").textContent).toContain("Principal: SESSAO_WEB")
+    expect(screen.getByTestId("whatsapp-channel-unavailable-banner").textContent).toContain("Canal oficial do WhatsApp indisponível")
   })
 })

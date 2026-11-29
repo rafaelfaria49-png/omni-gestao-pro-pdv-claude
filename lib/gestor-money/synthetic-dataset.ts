@@ -143,7 +143,7 @@ export function createSyntheticPersonalState(): PerfilSyntheticState {
     perfilId,
     ownerAdminUserId: "admin-owner-sintetico-01",
     nomeExibicao: "Pessoal (Cofre Privado)",
-    subtitulo: "Independente de loja · Sem storeId · G001",
+    subtitulo: "Perfil pessoal privado",
     ativo: true,
   }
 
@@ -886,7 +886,7 @@ export function createSyntheticCompanyState(): PerfilSyntheticState {
     perfilId,
     storeId,
     nomeExibicao: "Empresa · OmniTech Matriz",
-    subtitulo: `Store ID: ${storeId} · Escopo Empresarial G001`,
+    subtitulo: "Perfil da loja de demonstração",
     ativo: true,
   }
 

@@ -330,6 +330,21 @@ export async function POST(req: Request) {
     }
 
     const doc = resDoc.documento
+    if (doc.efeitoFinanceiro === "PERSPECTIVA_COMERCIAL_A_CONFIRMAR") {
+      return respostaPrivadaJson({
+        ok: false,
+        code: "perspectiva_comercial_pendente",
+        error: "Envie este comprovante na conversa do assistente para identificar se ele corresponde a uma compra ou venda.",
+      }, 422)
+    }
+    if (doc.efeitoFinanceiro === "EXTRATO_INFORMATIVO" || doc.efeitoFinanceiro === "SEM_EFEITO_FINANCEIRO" ||
+      doc.efeitoFinanceiro === "RECEBIMENTO_DECLARADO") {
+      return respostaPrivadaJson({
+        ok: false,
+        code: "requer_conversa_assistente",
+        error: "Use a conversa do assistente para verificar o efeito financeiro deste documento.",
+      }, 422)
+    }
     const naturezaSugerida: "DESPESA" | "DIVIDA" =
       doc.efeitoFinanceiro === "OBRIGACAO_NAO_PAGA" ? "DIVIDA" : "DESPESA"
 

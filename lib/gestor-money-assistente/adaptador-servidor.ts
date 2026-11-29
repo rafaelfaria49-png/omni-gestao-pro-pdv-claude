@@ -9,9 +9,7 @@ import "server-only"
  * - Consultas: G005 `consultarFinanceiro` (motor canônico, base CAIXA_REALIZADO).
  * - Escrita: G004 `prepararRevisaoGasto` → `aplicarOperacaoGasto` (idempotente por chave).
  *
- * DORMENTE: nenhuma rota, Server Action, UI ou worker importa este módulo nesta etapa.
- * Ativação depende de `GESTOR_MONEY_ENABLED`, das migrations G002–G005 em produção e de
- * gate próprio — nada disso é alterado aqui.
+ * A ativação e os gates de acesso são responsabilidade das entradas web e WhatsApp.
  */
 import { prisma } from "@/lib/prisma"
 import { resolveStoreModules } from "@/lib/auth/access-policy"
@@ -28,10 +26,12 @@ import { declararDonoPessoalRls } from "@/lib/gastos/rls-contexto"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import { filtroDoPlano } from "./consultas"
 import { diaCivil, somarDias } from "./datas"
+import { normalizarTexto } from "./texto"
 import type {
   CandidatoDuplicidade,
   PortaArquivamentoDocumento,
   PortaDuplicidadeFinanceira,
+  PortaVendasComerciais,
 } from "./multimodal/contratos"
 import type {
   DependenciasMotor, PerfilAutorizado, PortaAutorizacao, PortaCadastros, PortaConsulta, PortaExecucao,
@@ -129,6 +129,35 @@ export const consultaG005: PortaConsulta = {
   consultar: (ctx, filtro) => consultarFinanceiro(ctx, filtro),
 }
 
+/** Conferência read-only. O número lido pelo OCR jamais fornece a loja da consulta. */
+export const vendasComerciaisGestorMoney: PortaVendasComerciais = {
+  conferir: (ctx, evidencia) => comLeituraFinanceira(ctx, async (db, c) => {
+    if (c.tipo !== "EMPRESA") return { situacao: "NAO_ENCONTRADA" }
+
+    const loja = evidencia.emitente
+      ? await db.store.findUnique({ where: { id: c.storeId }, select: { name: true } })
+      : null
+    const emitente = evidencia.emitente ? normalizarTexto(evidencia.emitente) : ""
+    const nomeLoja = loja?.name ? normalizarTexto(loja.name) : ""
+    const emitenteDaLoja = Boolean(emitente && nomeLoja === emitente)
+    const venda = evidencia.numeroVenda ? await db.venda.findFirst({
+      where: { storeId: c.storeId, pedidoId: evidencia.numeroVenda },
+      select: { pedidoId: true, at: true, total: true },
+    }) : null
+    if (!venda) return { situacao: emitenteDaLoja ? "POSSIVEL_PROPRIA" : "NAO_ENCONTRADA" }
+
+    // Venda.total é legado em reais. A comparação usa centavos e o dia civil da loja.
+    const valorCentavos = Math.round(venda.total * 100)
+    if (!Number.isSafeInteger(valorCentavos) || valorCentavos <= 0 ||
+        String(valorCentavos) !== evidencia.valorCentavos ||
+        diaCivil(venda.at) !== evidencia.data ||
+        (emitente && nomeLoja && !emitenteDaLoja)) {
+      return { situacao: "DIVERGENTE" }
+    }
+    return { situacao: "ENCONTRADA", numeroVenda: venda.pedidoId }
+  }),
+}
+
 /**
  * Busca candidatos de duplicidade EXCLUSIVAMENTE dentro do perfil/loja autorizado (`ctx`),
  * usando transação READ ONLY + RLS G001/G003. Jamais consulta outro usuário, perfil ou loja.
@@ -153,7 +182,13 @@ export const duplicidadeG005: PortaDuplicidadeFinanceira = {
             nomeArquivo: true,
             createdAt: true,
             vinculos: {
+              where: { OR: [
+                { movimentacaoId: { not: null } },
+                { pagarTituloId: { not: null } },
+                { receberTituloId: { not: null } },
+              ] },
               select: { movimentacaoId: true, pagarTituloId: true, receberTituloId: true },
+              orderBy: { id: "asc" },
               take: 1,
             },
           },
@@ -174,6 +209,7 @@ export const duplicidadeG005: PortaDuplicidadeFinanceira = {
             data: diaCivil(doc.createdAt),
             motivo: "MESMO_HASH_ARQUIVO",
             correspondenciaExata: true,
+            ...(vinc ? {} : { vinculoDisponivel: false as const }),
           })
         }
       }
@@ -260,7 +296,7 @@ export function criarArquivamentoG003(storage?: DocumentoStoragePort | null): Po
           arquivado: false,
           motivo: "STORAGE_BLOQUEADO",
           mensagemUsuario:
-            "O arquivo foi processado apenas temporariamente: o armazenamento permanente privado (G003-STORAGE) está bloqueado neste ambiente.",
+            "Li o arquivo temporariamente. O armazenamento privado de comprovantes está indisponível.",
         }
       }
       try {
@@ -276,9 +312,9 @@ export function criarArquivamentoG003(storage?: DocumentoStoragePort | null): Po
       } catch {
         return {
           arquivado: false,
-          motivo: "STORAGE_BLOQUEADO",
+          motivo: "ERRO_STORAGE",
           mensagemUsuario:
-            "Não foi possível arquivar permanentemente no storage privado (G003-STORAGE indisponível ou bloqueado). O arquivo temporário foi descartado com segurança.",
+            "Não foi possível guardar e vincular o comprovante no armazenamento privado.",
         }
       }
     },
@@ -291,7 +327,11 @@ export const execucaoG004: PortaExecucao = {
     try {
       const revisao = await prepararRevisaoGasto(ctx, { grupoChave: input.grupoChave, proposta: input.proposta })
       const r = await aplicarOperacaoGasto(ctx, { revisaoId: revisao.id, versaoEsperada: revisao.versao, chave: input.chave })
-      return { ok: true, operacaoId: r.operacaoId, valorCentavos: r.valorCentavos }
+      const alvoDocumento = r.movimentoIds.length === 1 ? { tipo: "MOVIMENTACAO" as const, id: r.movimentoIds[0] }
+        : r.tituloIds.length === 1 && ["CONTA_PAGAR", "COMPRA_CREDITO"].includes(input.proposta.tipo)
+          ? { tipo: "PAGAR" as const, id: r.tituloIds[0] }
+          : undefined
+      return { ok: true, operacaoId: r.operacaoId, valorCentavos: r.valorCentavos, ...(alvoDocumento ? { alvoDocumento } : {}) }
     } catch (e) {
       if (e instanceof OperacaoGastoError && e.status < 500) return { ok: false, tipo: "DEFINITIVO", codigo: e.code }
       return { ok: false, tipo: "INCERTO", codigo: e instanceof OperacaoGastoError ? e.code : "indisponivel" }
@@ -305,5 +345,6 @@ export const execucaoG004: PortaExecucao = {
  */
 export function dependenciasServidor(repositorio: RepositorioConversa, novoId: () => string): DependenciasMotor {
   return { autorizacao: autorizacaoSessaoWeb, cadastros: cadastrosGestorMoney, consulta: consultaG005,
-    execucao: execucaoG004, repositorio, agora: () => new Date(), novoId }
+    execucao: execucaoG004, duplicidade: duplicidadeG005, vendasComerciais: vendasComerciaisGestorMoney,
+    repositorio, agora: () => new Date(), novoId }
 }

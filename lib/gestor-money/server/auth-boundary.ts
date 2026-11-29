@@ -48,7 +48,7 @@ export function exigirGestorMoneyHabilitado(): NextResponse | null {
       {
         ok: false,
         code: "module_disabled",
-        error: "Gestor Money desligado (GESTOR_MONEY_ENABLED !== 'true').",
+        error: "O Gestor Money está indisponível neste ambiente.",
       },
       404
     )
@@ -78,7 +78,7 @@ export async function requireGestorMoneyApiContext(
         {
           ok: false,
           code: "seletor_perfil_invalido",
-          error: "Seletor de perfil financeiro inválido (PESSOAL não aceita storeId; EMPRESA exige storeId).",
+          error: "Selecione um perfil financeiro válido.",
         },
         422
       ),
@@ -193,7 +193,7 @@ export async function listarPerfisAutorizadosServidor(): Promise<
       perfilId: perfilPessoal.id,
       ownerAdminUserId: userId,
       nomeExibicao: "Pessoal (Cofre Privado)",
-      subtitulo: "Independente de loja · Sem storeId · G001",
+      subtitulo: "Perfil pessoal privado",
       ativo: perfilPessoal.ativo,
     })
   }
@@ -203,13 +203,13 @@ export async function listarPerfisAutorizadosServidor(): Promise<
     if (!canAccessStore(base.session, emp.storeId) || !canUseModule(base.session, "finance", emp.storeId)) {
       continue
     }
-    const storeName = emp.store?.name?.trim() || emp.storeId
+    const storeName = emp.store?.name?.trim()
     perfis.push({
       tipo: "EMPRESA",
       perfilId: emp.id,
       storeId: emp.storeId,
-      nomeExibicao: `Empresa · ${storeName}`,
-      subtitulo: `Store ID: ${emp.storeId} · Escopo Empresarial G001`,
+      nomeExibicao: storeName ? `Empresa · ${storeName}` : "Empresa",
+      subtitulo: "Perfil da loja vinculada",
       ativo: emp.ativo,
     })
   }

@@ -112,7 +112,7 @@ export function CategoriesView({
         <div>
           <h2 className="font-display text-lg font-semibold text-foreground">Categorias financeiras</h2>
           <p className="text-xs text-muted-foreground">
-            10 categorias padrão essenciais + categorias personalizadas com deduplicação NFKC (G002)
+            Organize despesas e receitas com categorias do seu perfil.
           </p>
         </div>
         <Button
@@ -132,14 +132,14 @@ export function CategoriesView({
 
       {/* Filters */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {(["TODAS", "DESPESA", "RECEITA"] as const).map((n) => (
             <Button
               key={n}
               type="button"
               size="sm"
               variant={naturezaFiltro === n ? "default" : "outline"}
-              className="rounded-xl text-xs"
+              className="min-h-10 rounded-xl text-xs"
               onClick={() => setNaturezaFiltro(n)}
             >
               {n === "TODAS" ? "Todas" : n === "DESPESA" ? "Despesas" : "Receitas"}
@@ -151,8 +151,9 @@ export function CategoriesView({
           <Input
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Filtrar categoria..."
-            className="h-9 rounded-xl pl-9 text-xs"
+            aria-label="Buscar categoria"
+            placeholder="Buscar categoria"
+            className="h-11 rounded-xl pl-9 text-sm"
           />
         </div>
       </div>
@@ -173,7 +174,7 @@ export function CategoriesView({
               data-testid={`category-card-${cat.id}`}
               className={cn(
                 "flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm transition-all",
-                !cat.ativo && "opacity-55"
+                !cat.ativo && "bg-muted/25"
               )}
             >
               <div className="flex min-w-0 items-center gap-3">
@@ -217,7 +218,7 @@ export function CategoriesView({
           <DialogHeader>
             <DialogTitle className="font-display">Nova categoria personalizada</DialogTitle>
             <DialogDescription className="text-xs">
-              Isolada no perfil {snapshot.perfil.tipo} · Sem duplicidade por acento/caixa (G002).
+              Use um nome que ainda esteja livre neste perfil.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCriar} className="space-y-4">

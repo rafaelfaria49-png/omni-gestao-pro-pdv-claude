@@ -29,6 +29,7 @@ import {
   duplicidadeG005,
   execucaoG004,
   listarPerfisDoUsuario,
+  vendasComerciaisGestorMoney,
 } from "@/lib/gestor-money-assistente/adaptador-servidor"
 import { diaCivil, somarDias } from "@/lib/gestor-money-assistente/datas"
 import { processarMensagem } from "@/lib/gestor-money-assistente/motor"
@@ -47,6 +48,7 @@ import { RepositorioMemoria } from "@/lib/gestor-money-assistente/simulacao"
 import type { PortaAutorizacao } from "@/lib/gestor-money-assistente/tipos"
 import { TEXTOS } from "@/lib/gestor-money-assistente/whatsapp/gateway"
 import { revogarVinculo } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
+import { COMPROVANTE_VENDA_SINTETICO } from "./comprovante-venda-fixture"
 
 const suite = habilitadoG007 ? describe : describe.skip
 const textos = (l: Array<{ texto: string }>) => l.map((x) => x.texto).join("\n---\n")
@@ -96,6 +98,74 @@ suite("G009 áudio + G010 documentos multimodais (PostgreSQL 17 + worker oficial
   })
   afterAll(async () => {
     await encerrarG007()
+  })
+
+  it("reconhece a venda não fiscal no perfil correto sem duplicar receita, pagamento ou estoque", async () => {
+    const c = await cenarioG007()
+    const doc = COMPROVANTE_VENDA_SINTETICO
+    await owner.store.update({ where: { id: c.L1 }, data: { name: doc.emitente } })
+    const produto = await owner.produto.create({
+      data: { storeId: c.L1, name: doc.itens[0].descricao, price: 59.99, stock: 7 },
+      select: { id: true },
+    })
+    await owner.venda.create({
+      data: {
+        storeId: c.L1,
+        pedidoId: doc.numeroVenda,
+        at: new Date("2026-10-24T17:26:51.000Z"),
+        total: 59.99,
+        payload: { paymentBreakdown: { cartaoCredito: 59.99 } },
+        itens: { create: { inventoryId: produto.id, nome: doc.itens[0].descricao, quantidade: 1, lineTotal: 59.99 } },
+      },
+      select: { id: true },
+    })
+    const evidencia = {
+      numeroVenda: doc.numeroVenda,
+      emitente: doc.emitente,
+      data: doc.data,
+      valorCentavos: doc.valorTotalCentavos,
+    }
+    const empresa = await ctxDe(c.U1, { tipo: "EMPRESA", perfilId: c.E1, storeId: c.L1 })
+    const outra = await ctxDe(c.U1, { tipo: "EMPRESA", perfilId: c.E2, storeId: c.L2 })
+    const pessoal = await ctxDe(c.U1, { tipo: "PESSOAL", perfilId: c.P1 })
+    expect(await vendasComerciaisGestorMoney.conferir(empresa, evidencia)).toEqual({
+      situacao: "ENCONTRADA", numeroVenda: doc.numeroVenda,
+    })
+    expect(await vendasComerciaisGestorMoney.conferir(empresa, { ...evidencia, valorCentavos: "5998" })).toEqual({
+      situacao: "DIVERGENTE",
+    })
+    expect(await vendasComerciaisGestorMoney.conferir(outra, evidencia)).toEqual({ situacao: "NAO_ENCONTRADA" })
+    expect(await vendasComerciaisGestorMoney.conferir(pessoal, evidencia)).toEqual({ situacao: "NAO_ENCONTRADA" })
+
+    const bytes = jpegBytes("venda-aurora")
+    const deps = {
+      downloaderMidia: criarDownloaderMidiaSimulado(new Map([["media-venda-propria", { bytes }]])),
+      provedorDocumento: criarProviderDocumentoSimulado({ [sha256Hex(bytes)]: doc }),
+    }
+    const ler = leitor(c)
+    await parear(c, c.U1, c.T1)
+    ler(c.T1)
+    const wamid = await receber(c, c.T1, "", {
+      tipo: "image", image: { id: "media-venda-propria", mime_type: "image/jpeg" },
+    })
+    await drenar(c, deps)
+    expect(textos(ler(c.T1))).toContain("Em qual perfil")
+    await receber(c, c.T1, "2")
+    await drenar(c, deps)
+    const resposta = textos(ler(c.T1))
+    expect(resposta).toContain(doc.numeroVenda)
+    expect(resposta).toContain("comprovante original no histórico de vendas")
+    expect(resposta).not.toContain("Confirma?")
+    await receber(c, c.T1, "", {
+      wamid, tipo: "image", image: { id: "media-venda-propria", mime_type: "image/jpeg" },
+    })
+    await drenar(c, deps)
+    expect(ler(c.T1)).toHaveLength(0)
+
+    expect(await dinheiro([c.E1, c.E2, c.P1])).toEqual({ ops: [], gastos: [], titulos: [], pagamentos: [], movimentos: [] })
+    expect(await owner.venda.count({ where: { storeId: c.L1 } })).toBe(1)
+    expect(await owner.produto.findUnique({ where: { id: produto.id }, select: { stock: true } })).toEqual({ stock: 7 })
+    expect(await owner.movimentacaoEstoque.count({ where: { produtoId: produto.id } })).toBe(0)
   })
 
   it("1) telefone sem vínculo enviando áudio e imagem recebe onboarding e NUNCA chama downloader nem provider de IA", async () => {
@@ -435,8 +505,8 @@ suite("G009 áudio + G010 documentos multimodais (PostgreSQL 17 + worker oficial
     await receber(c, c.T1, "1")
     await drenar(c, deps)
     const respVinc = textos(ler(c.T1))
-    expect(respVinc).toContain("G003-STORAGE")
-    expect(respVinc).toContain("sem criar nova despesa")
+    expect(respVinc).toContain("O comprovante ficou sem vínculo")
+    expect(respVinc).toContain("Nenhum novo lançamento foi registrado")
 
     const aposSemR2 = await dinheiro([c.P1])
     expect(aposSemR2.ops).toHaveLength(1)

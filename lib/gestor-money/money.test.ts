@@ -4,6 +4,8 @@ import {
   diasEntreDatasCivil,
   formatarCentavosBRL,
   formatarDataBR,
+  hojeSaoPaulo,
+  inicioDiaSaoPauloIso,
   normalizarNomeCategoria,
   parseBRLParaCentavos,
   percentualCentavos,
@@ -48,5 +50,50 @@ describe("lib/gestor-money/money (precisão exata em centavos)", () => {
     expect(variacaoPercentual("12000", "10000")).toBe(20)
     expect(variacaoPercentual("8000", "10000")).toBe(-20)
     expect(variacaoPercentual("5000", "0")).toBeNull()
+  })
+})
+
+describe("inicioDiaSaoPauloIso (contrato temporal G004/G005 — regressão CI 07:59 BRT)", () => {
+  it("mapeia a data civil para 00:00 em America/Sao_Paulo (03:00Z)", () => {
+    expect(inicioDiaSaoPauloIso("2026-11-28")).toBe("2026-11-28T03:00:00.000Z")
+    expect(inicioDiaSaoPauloIso("2026-01-01")).toBe("2026-01-01T03:00:00.000Z")
+    expect(inicioDiaSaoPauloIso("2024-02-29")).toBe("2024-02-29T03:00:00.000Z")
+  })
+
+  it.each([
+    ["00:00Z (21:00 BRT do dia anterior)", "2026-11-28T00:00:00.000Z"],
+    ["02:59Z (23:59 BRT do dia anterior)", "2026-11-28T02:59:59.000Z"],
+    ["03:00Z (00:00 BRT — virada do dia brasileiro)", "2026-11-28T03:00:00.000Z"],
+    ["10:59Z (07:59 BRT — horário da falha no CI)", "2026-11-28T10:59:00.000Z"],
+    ["11:59Z (08:59 BRT — antes do antigo corte T12:00Z)", "2026-11-28T11:59:59.000Z"],
+    ["23:59Z (20:59 BRT)", "2026-11-28T23:59:59.000Z"],
+  ])("lançamento de HOJE às %s é elegível na consulta (ocorridoEm <= asOf) e cai no mesmo dia civil", (_rotulo, agoraIso) => {
+    const agora = new Date(agoraIso)
+    const hoje = hojeSaoPaulo(agora)
+    const ocorridoEm = new Date(inicioDiaSaoPauloIso(hoje))
+    expect(ocorridoEm.getTime()).toBeLessThanOrEqual(agora.getTime())
+    expect(hojeSaoPaulo(ocorridoEm)).toBe(hoje)
+  })
+
+  it("data futura permanece fora do saldo até o seu dia começar em São Paulo", () => {
+    const agora = new Date("2026-11-28T10:59:00.000Z")
+    const amanha = new Date(inicioDiaSaoPauloIso("2026-11-29"))
+    expect(amanha.getTime()).toBeGreaterThan(agora.getTime())
+    expect(hojeSaoPaulo(amanha)).toBe("2026-11-29")
+  })
+
+  it("é determinístico (replay idempotente gera payload idêntico) e rejeita entrada inválida", () => {
+    expect(inicioDiaSaoPauloIso("2026-11-28")).toBe(inicioDiaSaoPauloIso("2026-11-28"))
+    expect(() => inicioDiaSaoPauloIso("28/11/2026")).toThrow(RangeError)
+    expect(() => inicioDiaSaoPauloIso("2026-02-31")).toThrow(RangeError)
+  })
+
+  it("dias históricos de horário de verão continuam no mesmo dia civil", () => {
+    // 2018-11-04: início do horário de verão (00:00 local não existe)
+    const inicioDst = inicioDiaSaoPauloIso("2018-11-04")
+    expect(inicioDst).toBe("2018-11-04T03:00:00.000Z")
+    expect(hojeSaoPaulo(new Date(inicioDst))).toBe("2018-11-04")
+    // 2019-01-15: em horário de verão (UTC-2)
+    expect(inicioDiaSaoPauloIso("2019-01-15")).toBe("2019-01-15T02:00:00.000Z")
   })
 })

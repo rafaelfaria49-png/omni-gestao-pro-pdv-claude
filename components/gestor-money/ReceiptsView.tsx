@@ -29,7 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { EmptyStateCard, ReceiptAttachmentInput, StatusPill } from "./shared"
+import { EmptyStateCard, ReceiptAttachmentInput, rotuloFormatoComprovante, StatusPill } from "./shared"
 
 export function ReceiptsView({
   snapshot,
@@ -49,6 +49,10 @@ export function ReceiptsView({
 
   const diag = snapshot.storageDiagnostico
   const storageBloqueadoReal = gateway.mode === "real" && !(diag?.runtimeLiberado ?? false)
+  const modoDemonstracao = gateway.mode === "synthetic"
+  const movimentosRecentes = [...new Map(snapshot.eventos.map(evento => [evento.movimentoId, evento])).values()]
+    .sort((a, b) => b.ocorridoEm.localeCompare(a.ocorridoEm))
+    .slice(0, 10)
 
   const seletor =
     snapshot.perfil.tipo === "PESSOAL"
@@ -69,7 +73,7 @@ export function ReceiptsView({
       if (alvoSelecao !== "nenhum") {
         const [tipo, ...rest] = alvoSelecao.split(":")
         const id = rest.join(":")
-        if (id && (tipo === "CONTA" || tipo === "PAGAR" || tipo === "MOVIMENTACAO")) {
+        if (id && (tipo === "CONTA" || tipo === "PAGAR" || tipo === "RECEBER" || tipo === "MOVIMENTACAO")) {
           alvo = { tipo, id }
         }
       }
@@ -84,10 +88,10 @@ export function ReceiptsView({
         ok: true,
         operacaoId: doc.id,
         contratoG004: "G003_DOCUMENTO_REGISTRAR",
-        mensagem: `Comprovante "${doc.nomeArquivo}" armazenado com integridade SHA-256 verificada (G003).`,
+        mensagem: `Comprovante “${doc.nomeArquivo}” guardado neste perfil.`,
       })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível enviar o comprovante.")
+    } catch {
+      setError("Não foi possível guardar o comprovante. Confira o arquivo e tente novamente.")
     } finally {
       setUploading(false)
     }
@@ -100,7 +104,7 @@ export function ReceiptsView({
     try {
       const res = await gateway.obterDownloadComprovante(seletor, doc.id)
       setDownloadStatus(
-        `Link temporário autenticado emitido para "${res.documento.nomeArquivo}" (expira em ${res.expiresInSec}s · Cache-Control privado).`
+        `O download de “${res.documento.nomeArquivo}” fica disponível por ${res.expiresInSec} segundos.`
       )
       if (typeof window !== "undefined" && res.signedUrl) {
         const anchor = document.createElement("a")
@@ -110,8 +114,8 @@ export function ReceiptsView({
         anchor.target = "_blank"
         anchor.click()
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Download bloqueado ou indisponível.")
+    } catch {
+      setError("Não foi possível baixar o comprovante neste perfil.")
     } finally {
       setDownloadingId(null)
     }
@@ -121,12 +125,9 @@ export function ReceiptsView({
     <div className="space-y-6" data-testid="gestor-money-comprovantes">
       <div>
         <h2 className="font-display text-lg font-semibold text-foreground">Comprovantes privados</h2>
-        <p className="text-xs text-muted-foreground">
-          Contrato canônico G003 + Gate G003-STORAGE · Namespace isolado por perfil, verificação SHA-256 e download assinado &le; 60s
-        </p>
+        <p className="mt-1 text-sm text-muted-foreground">Guarde recibos e documentos junto dos seus lançamentos.</p>
       </div>
 
-      {/* Honest G003-STORAGE Availability Card */}
       <div
         data-testid="storage-g003-status-card"
         className={cn(
@@ -155,7 +156,7 @@ export function ReceiptsView({
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-display text-sm font-semibold text-foreground">
-                  Status do Storage Privado · Gate G003-STORAGE
+                  Armazenamento de comprovantes
                 </h3>
                 <span
                   data-testid="storage-g003-status-badge"
@@ -169,36 +170,20 @@ export function ReceiptsView({
                   )}
                 >
                   {storageBloqueadoReal && <Lock className="h-3 w-3" />}
-                  {gateway.mode === "synthetic"
-                    ? "SANDBOX EM MEMÓRIA"
+                  {modoDemonstracao
+                    ? "Demonstração"
                     : storageBloqueadoReal
-                      ? `BLOQUEADO · ${diag?.bloqueioCodigo ?? "privacidade_bucket_nao_comprovada"}`
-                      : "R2 PRIVADO VERIFICADO"}
+                      ? "Indisponível"
+                      : "Disponível"}
                 </span>
               </div>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {diag?.motivo ??
-                  "Upload e download permanecem bloqueados (fail-closed) até comprovação real da privacidade do bucket R2."}
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                {modoDemonstracao
+                  ? "Arquivos de teste ficam disponíveis apenas durante a demonstração."
+                  : storageBloqueadoReal
+                    ? "Por segurança, o envio e o download estão suspensos neste ambiente."
+                    : "Seus arquivos ficam restritos ao perfil selecionado. Os links para download são temporários."}
               </p>
-              {diag && (
-                <div className="flex flex-wrap gap-3 pt-1 text-[11px] text-muted-foreground">
-                  <span>
-                    Flag G003-STORAGE: <strong>{diag.flagHabilitada ? "Ativa" : "Desligada"}</strong>
-                  </span>
-                  <span>
-                    Provider R2: <strong>{diag.providerDeclaradoValido ? "Declarado" : "Ausente"}</strong>
-                  </span>
-                  <span>
-                    Privacidade real comprovada:{" "}
-                    <strong>{diag.privacidadeComprovadaNoRuntime ? "Sim" : "Não"}</strong>
-                  </span>
-                </div>
-              )}
-              {storageBloqueadoReal && diag && diag.variaveisFaltando.length > 0 && (
-                <p className="pt-1 font-mono text-[10px] text-muted-foreground">
-                  Variáveis pendentes (somente nomes): {diag.variaveisFaltando.join(", ")}
-                </p>
-              )}
             </div>
           </div>
         </div>
@@ -209,7 +194,7 @@ export function ReceiptsView({
         <div className="mb-3 flex items-center gap-2">
           <Upload className="h-4 w-4 text-primary" />
           <h3 className="font-display text-sm font-semibold text-foreground">
-            Enviar comprovante autenticado (G003)
+            Novo comprovante
           </h3>
         </div>
         <form onSubmit={handleUpload} className="space-y-3.5">
@@ -223,17 +208,17 @@ export function ReceiptsView({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className="text-xs">Vincular a registro do perfil (opcional)</Label>
+              <Label htmlFor="gm-receipt-target" className="text-xs">Vincular a um registro (opcional)</Label>
               <Select
                 value={alvoSelecao}
                 onValueChange={setAlvoSelecao}
                 disabled={uploading || storageBloqueadoReal}
               >
-                <SelectTrigger className="rounded-xl text-xs">
+                <SelectTrigger id="gm-receipt-target" className="min-h-11 w-full rounded-xl text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="nenhum">Sem vínculo imediato (disponível no cofre)</SelectItem>
+                  <SelectItem value="nenhum">Sem vínculo</SelectItem>
                   {snapshot.contas
                     .filter((c) => c.ativo)
                     .map((c) => (
@@ -243,7 +228,17 @@ export function ReceiptsView({
                     ))}
                   {snapshot.pagar.slice(0, 10).map((t) => (
                     <SelectItem key={`PAGAR:${t.id}`} value={`PAGAR:${t.id}`}>
-                      A Pagar · {t.descricao}
+                      Conta a pagar · {t.descricao}
+                    </SelectItem>
+                  ))}
+                  {snapshot.receber.slice(0, 10).map((t) => (
+                    <SelectItem key={`RECEBER:${t.id}`} value={`RECEBER:${t.id}`}>
+                      Conta a receber · {t.descricao}
+                    </SelectItem>
+                  ))}
+                  {movimentosRecentes.map((movimento) => (
+                    <SelectItem key={`MOVIMENTACAO:${movimento.movimentoId}`} value={`MOVIMENTACAO:${movimento.movimentoId}`}>
+                      Movimentação · {movimento.descricao}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -253,7 +248,7 @@ export function ReceiptsView({
               <Button
                 type="submit"
                 size="sm"
-                className="w-full rounded-xl text-xs sm:w-auto"
+                className="min-h-11 w-full rounded-xl text-xs sm:w-auto"
                 disabled={uploading || storageBloqueadoReal || !draft?.conteudoBase64}
                 data-testid="btn-upload-comprovante"
               >
@@ -264,7 +259,7 @@ export function ReceiptsView({
                 ) : (
                   <Upload className="mr-1.5 h-3.5 w-3.5" />
                 )}
-                {storageBloqueadoReal ? "Upload bloqueado (G003-STORAGE)" : "Enviar comprovante"}
+                {storageBloqueadoReal ? "Envio indisponível" : "Enviar comprovante"}
               </Button>
             </div>
           </div>
@@ -293,16 +288,13 @@ export function ReceiptsView({
 
       {/* Private Receipts List */}
       <div className="rounded-2xl border border-border bg-card p-5 shadow-sm" data-testid="receipts-list">
-        <div className="mb-4 flex items-center justify-between gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Paperclip className="h-4 w-4 text-primary" />
             <h3 className="font-display text-sm font-semibold text-foreground">
               Documentos do perfil ({snapshot.documentos.length})
             </h3>
           </div>
-          <span className="text-[11px] text-muted-foreground">
-            Isolamento estrito {snapshot.perfil.tipo} · RLS ativo
-          </span>
         </div>
 
         {snapshot.documentos.length === 0 ? (
@@ -311,7 +303,7 @@ export function ReceiptsView({
             title="Nenhum comprovante registrado"
             description={
               storageBloqueadoReal
-                ? "O envio de novos comprovantes permanece bloqueado até a comprovação real de privacidade do Cloudflare R2 (G003-STORAGE)."
+                ? "Seus comprovantes aparecerão aqui quando o envio estiver disponível."
                 : "Envie um comprovante acima ou anexe durante um lançamento para mantê-lo protegido neste perfil."
             }
           />
@@ -326,13 +318,13 @@ export function ReceiptsView({
                   data-testid={`receipt-row-${doc.id}`}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/20 px-4 py-3 text-xs"
                 >
-                  <div className="min-w-0 space-y-0.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate font-semibold text-foreground">{doc.nomeArquivo}</p>
+                      <p className="min-w-0 break-words font-semibold text-foreground">{doc.nomeArquivo}</p>
                       <StatusPill status={doc.estado} />
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      {doc.mime} · {formatarTamanhoArquivo(doc.bytes)} · Enviado em{" "}
+                      {rotuloFormatoComprovante(doc.mime)} · {formatarTamanhoArquivo(doc.bytes)} · Enviado em{" "}
                       {formatarDataBR(doc.criadoEm)}
                     </p>
                   </div>
@@ -340,7 +332,7 @@ export function ReceiptsView({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="rounded-xl text-xs"
+                    className="min-h-11 shrink-0 rounded-xl text-xs"
                     disabled={bloqueado || downloadingId === doc.id}
                     data-testid={`download-receipt-${doc.id}`}
                     onClick={() => void handleDownload(doc)}
@@ -353,10 +345,10 @@ export function ReceiptsView({
                       <Download className="mr-1.5 h-3.5 w-3.5" />
                     )}
                     {emQuarentena
-                      ? "Em quarentena"
+                      ? "Em análise"
                       : storageBloqueadoReal
-                        ? "Download bloqueado"
-                        : "Baixar (60s)"}
+                        ? "Download indisponível"
+                        : "Baixar"}
                   </Button>
                 </div>
               )

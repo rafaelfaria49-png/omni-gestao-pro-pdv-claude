@@ -26,6 +26,7 @@ import {
 } from "@/lib/gestor-money/reports"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -46,8 +47,8 @@ function DeltaBadge({ pct, invertido = false }: { pct: number | null; invertido?
       className={cn(
         "inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
         bom
-          ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-300"
-          : "bg-rose-500/12 text-rose-600 dark:text-rose-300"
+          ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+          : "bg-rose-500/12 text-rose-700 dark:text-rose-300"
       )}
     >
       {pct >= 0 ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
@@ -104,18 +105,18 @@ export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot
         <div>
           <h2 className="font-display text-lg font-semibold text-foreground">Relatórios financeiros</h2>
           <p className="text-xs text-muted-foreground">
-            Base {snapshot.base} · Fuso {snapshot.timezone} · Moeda {snapshot.moeda} (G005)
+            Valores movimentados em reais, pelo horário de Brasília.
           </p>
         </div>
         <Button
           type="button"
           size="sm"
           variant="outline"
-          className="rounded-xl text-xs"
+          className="min-h-11 rounded-xl text-xs"
           onClick={handleExportCsv}
         >
           <Download className="mr-1.5 h-3.5 w-3.5" />
-          Exportar CSV ({snapshot.proveniencia === "SINTETICO_ISOLADO" ? "sintético" : "real"})
+          Exportar CSV{snapshot.proveniencia === "SINTETICO_ISOLADO" ? " de demonstração" : ""}
         </Button>
       </div>
 
@@ -135,7 +136,7 @@ export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot
               type="button"
               size="sm"
               variant={granularidade === g.id ? "default" : "outline"}
-              className="rounded-xl text-xs"
+              className="min-h-10 rounded-xl text-xs"
               data-testid={`report-granularity-${g.id}`}
               onClick={() => setGranularidade(g.id)}
             >
@@ -146,27 +147,29 @@ export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
-            <span className="text-[11px] text-muted-foreground">Data inicial</span>
+            <Label htmlFor="gm-report-inicio">Data inicial</Label>
             <Input
+              id="gm-report-inicio"
               type="date"
               value={dataInicio}
               onChange={(e) => setDataInicio(e.target.value)}
-              className="h-9 rounded-xl text-xs"
+              className="h-11 rounded-xl text-sm"
             />
           </div>
           <div className="space-y-1">
-            <span className="text-[11px] text-muted-foreground">Data final</span>
+            <Label htmlFor="gm-report-fim">Data final</Label>
             <Input
+              id="gm-report-fim"
               type="date"
               value={dataFim}
               onChange={(e) => setDataFim(e.target.value)}
-              className="h-9 rounded-xl text-xs"
+              className="h-11 rounded-xl text-sm"
             />
           </div>
           <div className="space-y-1">
-            <span className="text-[11px] text-muted-foreground">Filtrar por conta</span>
+            <Label htmlFor="gm-report-conta">Conta</Label>
             <Select value={carteiraId} onValueChange={setCarteiraId}>
-              <SelectTrigger className="h-9 rounded-xl text-xs">
+              <SelectTrigger id="gm-report-conta" className="min-h-11 w-full rounded-xl text-sm">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -180,9 +183,9 @@ export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot
             </Select>
           </div>
           <div className="space-y-1">
-            <span className="text-[11px] text-muted-foreground">Filtrar por categoria</span>
+            <Label htmlFor="gm-report-categoria">Categoria</Label>
             <Select value={categoriaId} onValueChange={setCategoriaId}>
-              <SelectTrigger className="h-9 rounded-xl text-xs">
+              <SelectTrigger id="gm-report-categoria" className="min-h-11 w-full rounded-xl text-sm">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -201,14 +204,14 @@ export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot
       {/* Period Summary KPIs */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
         <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <p className="text-xs text-muted-foreground">Receitas no recorte</p>
-          <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+          <p className="text-xs text-muted-foreground">Receitas no período</p>
+          <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
             {formatarCentavosBRL(relatorio.totalReceitasCentavos)}
           </p>
         </div>
         <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <p className="text-xs text-muted-foreground">Despesas no recorte</p>
-          <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-rose-600 dark:text-rose-400">
+          <p className="text-xs text-muted-foreground">Despesas no período</p>
+          <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-rose-700 dark:text-rose-400">
             {formatarCentavosBRL(relatorio.totalDespesasCentavos)}
           </p>
         </div>
@@ -228,7 +231,7 @@ export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot
               Fluxo {granularidade === "diario" ? "diário" : granularidade === "semanal" ? "semanal" : granularidade === "mensal" ? "mensal" : "no período"}
             </h3>
             <p className="text-xs text-muted-foreground">
-              {relatorio.quantidadeRegistros} lançamentos contabilizados sem dupla contagem de transferências
+              {relatorio.quantidadeRegistros} {relatorio.quantidadeRegistros === 1 ? "lançamento contabilizado" : "lançamentos contabilizados"}
             </p>
           </div>
         </div>
@@ -365,7 +368,7 @@ export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
             <div className="rounded-xl border border-border bg-muted/20 p-4">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground">Receitas (Mês atual vs. anterior)</p>
+                <p className="text-xs font-medium text-muted-foreground">Receitas do mês atual</p>
                 <DeltaBadge pct={relatorio.comparativo.variacaoReceitaPct} />
               </div>
               <p className="mt-2 font-display text-xl font-bold tabular-nums text-foreground">
@@ -378,7 +381,7 @@ export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot
 
             <div className="rounded-xl border border-border bg-muted/20 p-4">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground">Despesas (Mês atual vs. anterior)</p>
+                <p className="text-xs font-medium text-muted-foreground">Despesas do mês atual</p>
                 <DeltaBadge pct={relatorio.comparativo.variacaoDespesaPct} invertido />
               </div>
               <p className="mt-2 font-display text-xl font-bold tabular-nums text-foreground">
@@ -391,7 +394,7 @@ export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot
 
             <div className="rounded-xl border border-border bg-muted/20 p-4">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground">Resultado (Mês atual vs. anterior)</p>
+                <p className="text-xs font-medium text-muted-foreground">Resultado do mês atual</p>
                 <DeltaBadge pct={relatorio.comparativo.variacaoResultadoPct} />
               </div>
               <p className="mt-2 font-display text-xl font-bold tabular-nums text-foreground">

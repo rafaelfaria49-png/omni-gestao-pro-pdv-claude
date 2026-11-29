@@ -97,15 +97,15 @@ export async function detectarCandidatosDuplicidade(input: {
 
   // 1. Verificação local na conversa (estritamente filtrada pelo mesmo perfilId)
   for (const reg of recentesConversa) {
-    if (reg.perfilId && reg.perfilId !== criterios.perfilId) continue
+    if (reg.perfilId !== criterios.perfilId) continue
     const alvoTipo = reg.alvoTipo ?? "MOVIMENTACAO"
     const alvoId = reg.alvoId ?? reg.operacaoId
+    const vinculoDisponivel = Boolean(reg.alvoId && reg.alvoId !== reg.operacaoId)
+    const alvo = { alvoTipo, alvoId, operacaoId: reg.operacaoId, ...(vinculoDisponivel ? {} : { vinculoDisponivel: false as const }) }
 
     if (criterios.sha256 && reg.sha256 && criterios.sha256 === reg.sha256) {
       adicionar({
-        alvoTipo,
-        alvoId,
-        operacaoId: reg.operacaoId,
+        ...alvo,
         descricao: reg.descricao ?? "Lançamento anterior",
         valorCentavos: reg.valorCentavos ?? criterios.valorCentavos ?? "0",
         data: reg.data ?? reg.em.slice(0, 10),
@@ -123,9 +123,7 @@ export async function detectarCandidatosDuplicidade(input: {
       normalizarTexto(criterios.identificadorTransacao) === normalizarTexto(reg.identificadorTransacao)
     ) {
       adicionar({
-        alvoTipo,
-        alvoId,
-        operacaoId: reg.operacaoId,
+        ...alvo,
         descricao: reg.descricao ?? "Lançamento anterior",
         valorCentavos: reg.valorCentavos ?? criterios.valorCentavos ?? "0",
         data: reg.data ?? reg.em.slice(0, 10),
@@ -140,12 +138,12 @@ export async function detectarCandidatosDuplicidade(input: {
     if (
       criterios.numeroDocumento &&
       reg.numeroDocumento &&
-      normalizarTexto(criterios.numeroDocumento) === normalizarTexto(reg.numeroDocumento)
+      normalizarTexto(criterios.numeroDocumento) === normalizarTexto(reg.numeroDocumento) &&
+      criterios.contraparte && reg.contraparte &&
+      normalizarTexto(criterios.contraparte) === normalizarTexto(reg.contraparte)
     ) {
       adicionar({
-        alvoTipo,
-        alvoId,
-        operacaoId: reg.operacaoId,
+        ...alvo,
         descricao: reg.descricao ?? "Lançamento anterior",
         valorCentavos: reg.valorCentavos ?? criterios.valorCentavos ?? "0",
         data: reg.data ?? reg.em.slice(0, 10),
@@ -170,9 +168,7 @@ export async function detectarCandidatosDuplicidade(input: {
           diff === 1
         if (mesmoContexto) {
           adicionar({
-            alvoTipo,
-            alvoId,
-            operacaoId: reg.operacaoId,
+            ...alvo,
             descricao: reg.descricao ?? "Lançamento recente",
             valorCentavos: reg.valorCentavos,
             data: reg.data ?? reg.em.slice(0, 10),
@@ -198,7 +194,6 @@ export async function detectarCandidatosDuplicidade(input: {
         contraparte: criterios.contraparte,
         contaNome: criterios.contaNome,
       })
-      .catch(() => [] as CandidatoDuplicidade[])
 
     for (const c of dbCandidatos) {
       adicionar(c)

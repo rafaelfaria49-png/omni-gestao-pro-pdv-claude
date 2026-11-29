@@ -13,7 +13,6 @@ import { criarCategoriaGasto, definirCategoriaGastoAtiva } from "@/lib/gastos/ca
 import { criarContaFinanceira, definirContaFinanceiraAtiva } from "@/lib/gastos/contas"
 import { GateStorageG003Error } from "@/lib/gastos/documentos-storage"
 import {
-  criarMovimentoFinanceiro,
   FinanceiroScopeError,
   gravarTituloFinanceiro,
 } from "@/lib/gastos/financeiro-scope"
@@ -22,7 +21,7 @@ import {
   corrigirRevisaoGasto,
   prepararRevisaoGasto,
 } from "@/lib/gastos/operacoes"
-import { OperacaoGastoError, type PropostaGasto } from "@/lib/gastos/operacao-schema"
+import { hashOperacaoGasto, normalizarPropostaGasto, OperacaoGastoError, valorPropostaGasto, type PropostaGasto } from "@/lib/gastos/operacao-schema"
 import { comLeituraFinanceira, FinanceiroReadError } from "@/lib/gastos/read-scope"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import {
@@ -51,12 +50,18 @@ import {
   type RegistrarReceitaInput,
   type TransferirInput,
 } from "@/lib/gestor-money/contracts"
-import { hojeSaoPaulo, parseBigIntCentavos } from "@/lib/gestor-money/money"
+import { hojeSaoPaulo, inicioDiaSaoPauloIso, parseBigIntCentavos } from "@/lib/gestor-money/money"
 import { GestorMoneyApiError } from "./auth-boundary"
 import { descreverBloqueioGateStorageG003 } from "./documents-adapter"
 
+/** Instante canônico (início do dia em America/Sao_Paulo) para a data civil informada na UI. */
 function instanteParaDataCivil(dataCivil: string): string {
-  return `${dataCivil}T12:00:00.000Z`
+  try {
+    return inicioDiaSaoPauloIso(dataCivil)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    throw new GestorMoneyApiError("data_invalida", 422, "Informe uma data válida.")
+  }
 }
 
 function adicionarMesesCompetencia(baseYm: string, offset: number): string {
@@ -71,6 +76,10 @@ function dataNoMes(competencia: string, dia: number): string {
   return `${competencia}-${String(clamped).padStart(2, "0")}`
 }
 
+function chavePropostaG004(chave?: string): string {
+  return (chave?.trim() || randomUUID()).slice(0, 160)
+}
+
 /**
  * Aplica proposta canônica G004 seguindo o ciclo obrigatório:
  * `prepararRevisaoGasto` -> `aplicarOperacaoGasto` com chave de idempotência explícita.
@@ -80,9 +89,18 @@ async function executarPropostaG004(
   proposta: PropostaGasto,
   chaveIdempotencia?: string
 ) {
-  const chave = (chaveIdempotencia?.trim() || randomUUID()).slice(0, 160)
-  const grupoChave = `gm-${chave}`.slice(0, 191)
-  const revisao = await prepararRevisaoGasto(ctx, { grupoChave, proposta })
+  const chave = chavePropostaG004(chaveIdempotencia)
+  const grupoChave = `gm-${chave}`
+  const revisao = await prepararRevisaoGasto(ctx, { grupoChave, proposta }).catch((error: unknown) => {
+    if (!(error instanceof OperacaoGastoError) || error.code !== "grupo_conteudo_divergente"
+      || !("dataPagamento" in proposta) || proposta.tipo === "RECEITA_RECEBIDA") throw error
+    // Chaves anteriores podem apontar para a mesma data civil no formato ao meio-dia UTC.
+    // O G004 confere os demais campos e o hash integral antes de repetir a operação.
+    const dataCivil = hojeSaoPaulo(new Date(proposta.dataPagamento))
+    return prepararRevisaoGasto(ctx, {
+      grupoChave, proposta: { ...proposta, dataPagamento: `${dataCivil}T12:00:00.000Z` },
+    })
+  })
   const resultado = await aplicarOperacaoGasto(ctx, {
     revisaoId: revisao.id,
     versaoEsperada: revisao.versao,
@@ -131,7 +149,7 @@ export function mapearErroIntegracaoReal(error: unknown): GestorMoneyApiError {
   return new GestorMoneyApiError(
     "operacao_financeira_indisponivel",
     503,
-    "Não foi possível concluir a operação financeira. Reenvie com a mesma chave de idempotência."
+    "Não foi possível concluir a operação financeira. Atualize o histórico e tente novamente."
   )
 }
 
@@ -176,8 +194,8 @@ export async function registrarDespesaReal(
     operacaoId: resultado.operacaoId,
     contratoG004: proposta.tipo,
     mensagem: p.pagoAgora
-      ? "Despesa registrada e liquidada no motor financeiro G004."
-      : "Despesa agendada em Contas a Pagar no motor G004.",
+      ? "Despesa paga registrada na conta selecionada."
+      : "Despesa registrada em Contas a Pagar.",
   }
 }
 
@@ -193,20 +211,22 @@ export async function registrarReceitaReal(
   const p = parsed.data
 
   if (p.recebidoAgora) {
-    const mov = await criarMovimentoFinanceiro(ctx, {
-      tipo: "entrada",
+    const { resultado } = await executarPropostaG004(ctx, {
+      tipo: "RECEITA_RECEBIDA",
       descricao: p.descricao,
       valorCentavos: p.valorCentavos,
+      moeda: "BRL",
       carteiraId: p.carteiraId,
       categoriaId: p.categoriaId,
       formaPagamento: p.formaPagamento,
-      ocorridoEm: instanteParaDataCivil(p.dataRecebimento),
-    })
+      dataPagamento: instanteParaDataCivil(p.dataRecebimento),
+      ...(p.contraparte ? { contraparteTexto: p.contraparte } : {}),
+    }, chave)
     return {
       ok: true,
-      operacaoId: mov.id,
-      contratoG004: "G002_MOVIMENTO_ENTRADA",
-      mensagem: "Receita registrada e creditada no ledger G002/G005.",
+      operacaoId: resultado.operacaoId,
+      contratoG004: "RECEITA_RECEBIDA",
+      mensagem: "Receita registrada na conta selecionada.",
     }
   }
 
@@ -223,7 +243,7 @@ export async function registrarReceitaReal(
     ok: true,
     operacaoId: titulo.id,
     contratoG004: "G002_TITULO_RECEBER",
-    mensagem: "Receita prevista gravada em Contas a Receber (G002).",
+    mensagem: "Receita prevista registrada em Contas a Receber.",
   }
 }
 
@@ -254,7 +274,7 @@ export async function registrarDividaReal(
     ok: true,
     operacaoId: resultado.operacaoId,
     contratoG004: "CONTA_PAGAR",
-    mensagem: "Dívida registrada como título canônico no motor G004.",
+    mensagem: "Dívida registrada em Contas a Pagar.",
   }
 }
 
@@ -285,8 +305,8 @@ export async function pagarDividaReal(
     operacaoId: resultado.operacaoId,
     contratoG004: "PAGAR_TITULO",
     mensagem: p.quitar
-      ? "Quitação integral aplicada no motor G004."
-      : "Pagamento parcial aplicado no motor G004.",
+      ? "Quitação integral registrada."
+      : "Pagamento parcial registrado.",
   }
 }
 
@@ -319,7 +339,7 @@ export async function transferirReal(
     ok: true,
     operacaoId: resultado.operacaoId,
     contratoG004: "TRANSFERENCIA_INTERNA",
-    mensagem: `Transferência interna concluída no perfil ${ctx.tipo} sem duplicar receitas ou despesas (G004).`,
+    mensagem: "Transferência entre contas concluída.",
   }
 }
 
@@ -348,7 +368,7 @@ export async function criarContaReal(
     ok: true,
     operacaoId: row.id,
     contratoG004: "G002_CONTA_CRIAR",
-    mensagem: `Conta "${row.nome}" persistida no perfil ${ctx.tipo}.`,
+    mensagem: `Conta “${row.nome}” cadastrada neste perfil.`,
   }
 }
 
@@ -382,7 +402,7 @@ export async function criarCategoriaReal(
     ok: true,
     operacaoId: row.id,
     contratoG004: "G002_CATEGORIA_CRIAR",
-    mensagem: `Categoria "${row.nome}" persistida com deduplicação NFKC (G002).`,
+    mensagem: `Categoria “${row.nome}” cadastrada.`,
   }
 }
 
@@ -430,7 +450,7 @@ export async function criarCartaoReal(
     contratoG004: "G004_CARTAO_CADASTRAR",
     mensagem:
       p.limiteCentavos !== undefined && p.limiteCentavos !== null
-        ? `Cartão "${cartao.nome}", limite inicial e ciclo ${competenciaAtual} persistidos (G004).`
+        ? `Cartão “${cartao.nome}” cadastrado com o limite informado.`
         : `Cartão "${cartao.nome}" e ciclo inicial ${competenciaAtual} persistidos (limite não informado).`,
   }
 }
@@ -460,9 +480,9 @@ export async function editarCartaoReal(
     contratoG004: res.eventoLimite ? `G004_CARTAO_LIMITE_${res.eventoLimite.acao}` : "G004_CARTAO_EDITAR",
     mensagem: res.eventoLimite
       ? res.eventoLimite.acao === "REMOCAO"
-        ? `Limite do cartão "${res.cartao.nome}" removido e auditado no histórico (G004).`
-        : `Limite do cartão "${res.cartao.nome}" atualizado e registrado no histórico (G004).`
-      : `Dados do cartão "${res.cartao.nome}" atualizados (G004).`,
+        ? `Limite do cartão “${res.cartao.nome}” removido. A alteração está no histórico.`
+        : `Limite do cartão “${res.cartao.nome}” atualizado.`
+      : `Dados do cartão “${res.cartao.nome}” atualizados.`,
   }
 
   return {
@@ -570,8 +590,8 @@ export async function registrarCompraCartaoReal(
     contratoG004: "COMPRA_CREDITO",
     mensagem:
       p.parcelasTotal > 1
-        ? `Compra parcelada em ${p.parcelasTotal}x registrada nos ciclos do cartão (G004).`
-        : "Compra no cartão registrada na fatura (G004).",
+        ? `Compra em ${p.parcelasTotal} parcelas registrada no cartão.`
+        : "Compra registrada na fatura do cartão.",
   }
 }
 
@@ -586,34 +606,70 @@ export async function pagarFaturaReal(
   }
   const p = parsed.data
 
-  // Planejamento canônico G004/G005 via `planejarPagamentoFaturaGasto` (zero recálculo paralelo):
-  const plano = await planejarPagamentoFaturaGasto(ctx, {
-    cicloId: p.cicloId,
-    ...(p.valorCentavos ? { quitar: false, valorCentavos: p.valorCentavos } : { quitar: true }),
-  })
-
-  if (plano.alocacoes.length === 0) {
-    throw new GestorMoneyApiError("fatura_sem_saldo", 409, "Esta fatura não possui títulos pendentes.")
-  }
-
-  const proposta: PropostaGasto = {
-    tipo: "PAGAR_FATURA",
-    cicloId: p.cicloId,
-    alocacoes: plano.alocacoes.map((a) => ({ tituloId: a.tituloId, valorCentavos: a.valorCentavos })),
-    moeda: "BRL",
-    carteiraId: p.carteiraId,
-    formaPagamento: p.formaPagamento,
-    dataPagamento: instanteParaDataCivil(p.dataPagamento),
-  }
-
-  const { resultado } = await executarPropostaG004(ctx, proposta, chave)
-  return {
+  const chaveFatura = chavePropostaG004(chave)
+  const dataPagamento = instanteParaDataCivil(p.dataPagamento)
+  const valorCentavos = p.valorCentavos ? BigInt(p.valorCentavos).toString() : null
+  const pedidoHash = hashOperacaoGasto({ ...p, dataPagamento, valorCentavos })
+  const feedback = (operacaoId: string): OperacaoFeedback => ({
     ok: true,
-    operacaoId: resultado.operacaoId,
+    operacaoId,
     contratoG004: "PAGAR_FATURA",
     mensagem: p.valorCentavos
-      ? "Pagamento parcial da fatura aplicado no motor G004 com recomposição proporcional do limite."
-      : "Fatura paga atomicamente no motor G004 com recomposição do limite disponível.",
+      ? "Pagamento parcial registrado. O limite disponível foi atualizado."
+      : "Fatura paga. O limite disponível foi atualizado.",
+  })
+
+  // Uma fatura já paga não tem mais o saldo usado no planejamento original.
+  // Antes de recalcular, reutilize a revisão do mesmo pedido e a confirmação canônica.
+  const repetir = async (): Promise<OperacaoFeedback | null> => {
+    if (!chave?.trim()) return null
+    const revisao = await comLeituraFinanceira(ctx, (db, scope) => db.gastoRevisao.findFirst({
+      where: { perfilId: scope.perfilId, storeId: scope.tipo === "EMPRESA" ? scope.storeId : null,
+        grupoChave: `gm-${chaveFatura}`, estado: "APLICADA" },
+      orderBy: { versao: "desc" },
+      select: { id: true, versao: true, proposta: true },
+    }))
+    if (!revisao) return null
+    const salva = normalizarPropostaGasto(revisao.proposta)
+    const compativel = salva.tipo === "PAGAR_FATURA" && salva.cicloId === p.cicloId
+      && salva.carteiraId === p.carteiraId && salva.formaPagamento === p.formaPagamento
+      && hojeSaoPaulo(new Date(salva.dataPagamento)) === p.dataPagamento
+      && (!salva.pedidoHash || salva.pedidoHash === pedidoHash)
+      && (valorCentavos === null || valorPropostaGasto(salva)?.toString() === valorCentavos)
+    if (!compativel) throw new OperacaoGastoError("grupo_conteudo_divergente", 409)
+    const resultado = await aplicarOperacaoGasto(ctx, {
+      revisaoId: revisao.id, versaoEsperada: revisao.versao, chave: chaveFatura,
+    })
+    const anterior = feedback(resultado.operacaoId)
+    return salva.tipo === "PAGAR_FATURA" && !salva.pedidoHash
+      ? { ...anterior, mensagem: "O pagamento já havia sido registrado." }
+      : anterior
+  }
+
+  const repetida = await repetir()
+  if (repetida) return repetida
+
+  try {
+    const plano = await planejarPagamentoFaturaGasto(ctx, {
+      cicloId: p.cicloId,
+      ...(valorCentavos ? { quitar: false, valorCentavos } : { quitar: true }),
+    })
+    const { resultado } = await executarPropostaG004(ctx, {
+      tipo: "PAGAR_FATURA",
+      cicloId: p.cicloId,
+      alocacoes: plano.alocacoes.map((a) => ({ tituloId: a.tituloId, valorCentavos: a.valorCentavos })),
+      moeda: "BRL",
+      carteiraId: p.carteiraId,
+      formaPagamento: p.formaPagamento,
+      dataPagamento,
+      pedidoHash,
+    }, chaveFatura)
+    return feedback(resultado.operacaoId)
+  } catch (error) {
+    // A outra requisição pode ter concluído entre a leitura e o planejamento.
+    const concluida = await repetir()
+    if (concluida) return concluida
+    throw error
   }
 }
 

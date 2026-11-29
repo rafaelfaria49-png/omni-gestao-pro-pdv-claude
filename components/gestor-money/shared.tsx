@@ -106,7 +106,7 @@ export function StatusPill({
     cancelado: "Cancelado",
     DISPONIVEL: "Disponível",
     RETIDO: "Retido",
-    QUARENTENA: "Quarentena",
+    QUARENTENA: "Em análise de segurança",
   }
   return (
     <span
@@ -193,6 +193,10 @@ function bytesParaBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+export function rotuloFormatoComprovante(mime: ComprovanteUploadDraft["mime"]) {
+  return { "application/pdf": "PDF", "image/png": "PNG", "image/jpeg": "JPG", "text/plain": "TXT" }[mime]
+}
+
 export function ReceiptAttachmentInput({
   value,
   onChange,
@@ -216,11 +220,11 @@ export function ReceiptAttachmentInput({
     if (!file) return
     const mimePermitido = DOCUMENTO_MIME_PERMITIDOS.find((m) => m === file.type)
     if (!mimePermitido) {
-      setError("Formato não suportado (G003). Envie PDF, PNG, JPG ou TXT.")
+      setError("Formato incompatível. Envie PDF, PNG, JPG ou TXT.")
       return
     }
     if (file.size <= 0 || file.size > DOCUMENTO_MAX_BYTES) {
-      setError("Arquivo excede o limite máximo de 10 MB.")
+      setError(file.size <= 0 ? "O arquivo está vazio." : "O arquivo excede o limite de 10 MB.")
       return
     }
     try {
@@ -252,14 +256,13 @@ export function ReceiptAttachmentInput({
       {bloqueadoPorStorage ? (
         <div
           data-testid="receipt-storage-blocked-notice"
-          className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-[11px] text-amber-800 dark:text-amber-300"
+          className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-300"
         >
           <p className="font-semibold">
-            Anexo indisponível · Gate G003-STORAGE ({storageDiagnostico?.bloqueioCodigo ?? "privacidade_bucket_nao_comprovada"})
+            Anexos indisponíveis
           </p>
           <p className="mt-0.5 opacity-90">
-            {storageDiagnostico?.motivo ??
-              "Storage privado R2 bloqueado (fail-closed) até comprovação real da privacidade do bucket."}
+            Por segurança, o envio de arquivos está suspenso neste ambiente.
           </p>
         </div>
       ) : value ? (
@@ -269,7 +272,7 @@ export function ReceiptAttachmentInput({
             <div className="min-w-0">
               <p className="truncate text-xs font-medium text-foreground">{value.nomeArquivo}</p>
               <p className="text-[11px] text-muted-foreground">
-                {value.mime} · {formatarTamanhoArquivo(value.bytes)} · Regra G003 válida
+                {rotuloFormatoComprovante(value.mime)} · {formatarTamanhoArquivo(value.bytes)}
               </p>
             </div>
           </div>
@@ -277,7 +280,7 @@ export function ReceiptAttachmentInput({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-7 w-7 shrink-0"
+            className="size-11 shrink-0"
             onClick={() => onChange(undefined)}
             aria-label="Remover comprovante"
           >
@@ -290,7 +293,7 @@ export function ReceiptAttachmentInput({
           disabled={inputDisabled}
           onClick={() => inputRef.current?.click()}
           className={cn(
-            "flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 px-3 py-3 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/60 hover:text-foreground",
+            "flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 px-3 py-3 text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
             inputDisabled && "cursor-not-allowed opacity-50"
           )}
         >
@@ -298,7 +301,7 @@ export function ReceiptAttachmentInput({
           <span>Anexar comprovante (PDF, PNG, JPG ou TXT · máx. 10 MB)</span>
         </button>
       )}
-      {error && <p className="text-xs text-rose-500">{error}</p>}
+      {error && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{error}</p>}
     </div>
   )
 }

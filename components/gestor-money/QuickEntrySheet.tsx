@@ -247,13 +247,13 @@ export function QuickEntrySheet({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-[540px]"
+        className="max-h-[92dvh] overflow-y-auto rounded-2xl px-4 sm:max-w-[540px] sm:px-6"
         data-testid="quick-entry-dialog"
       >
         <DialogHeader>
           <DialogTitle className="font-display text-lg">Lançamento rápido</DialogTitle>
           <DialogDescription className="text-xs">
-            Perfil ativo: <strong>{snapshot.perfil.nomeExibicao}</strong> · Precisão exata em centavos (G004)
+            Este lançamento será registrado no perfil <strong>{snapshot.perfil.nomeExibicao}</strong>.
           </DialogDescription>
         </DialogHeader>
 
@@ -523,7 +523,7 @@ export function QuickEntrySheet({
                 </p>
                 <p className="text-[11px] text-muted-foreground">
                   {liquidadoAgora
-                    ? "Impacta o saldo da conta e o CAIXA_REALIZADO imediatamente."
+                    ? "Atualiza o saldo da conta imediatamente."
                     : "Fica registrada como título em aberto até a liquidação."}
                 </p>
               </div>
@@ -532,7 +532,7 @@ export function QuickEntrySheet({
           )}
 
           <div className="space-y-1.5">
-            <Label>Comprovante (opcional · G003-STORAGE)</Label>
+            <Label>Comprovante (opcional)</Label>
             <ReceiptAttachmentInput
               value={comprovante}
               onChange={setComprovante}

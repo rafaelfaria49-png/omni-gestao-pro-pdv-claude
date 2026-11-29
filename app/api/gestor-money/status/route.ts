@@ -4,6 +4,9 @@ import { respostaFinanceiraPrivada } from "@/lib/gastos/read-scope"
 import type { IntegrationContractStatus } from "@/lib/gestor-money/contracts"
 import { diagnosticarStorageComprovantes } from "@/lib/gestor-money/server/documents-adapter"
 import { canalGestaoLigado } from "@/lib/gestor-money-assistente/whatsapp/webhook"
+import { lerCanalGestaoRegistrado } from "@/lib/gestor-money-assistente/whatsapp/ingress-db"
+import { diagnosticarCapacidadesMultimodais } from "@/lib/gestor-money-assistente/multimodal/contratos"
+import { requireEnterpriseSession } from "@/lib/auth/guard-enterprise"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -18,10 +21,31 @@ export const revalidate = 0
  * - Com `GESTOR_MONEY_ENABLED !== "true"` (padrão em Production), informa
  *   honestamente `MODULE_DISABLED` e todas as rotas operacionais respondem 404.
  */
-export async function GET() {
+export async function GET(req?: Request) {
   const moduleEnabled = gestorMoneyAtivo()
   const foundationMerged = true
+  const resumo = {
+    ok: true, moduleEnabled, foundationMerged,
+    state: moduleEnabled ? "READY" : "MODULE_DISABLED",
+    mensagem: moduleEnabled ? "Gestor Money disponível." : "Gestor Money desativado.",
+  }
+  if (!req || new URL(req.url).searchParams.get("diagnostico") !== "1") {
+    return respostaFinanceiraPrivada(NextResponse.json({ ...resumo, contratos: [] }))
+  }
+  const auth = await requireEnterpriseSession()
+  if (!auth.ok || !["ADMIN", "SUPER_ADMIN"].includes(auth.session.user.role)) {
+    return respostaFinanceiraPrivada(NextResponse.json({ ok: false, error: "Acesso administrativo necessário." }, {
+      status: !auth.ok && auth.status === 401 ? 401 : 403,
+    }))
+  }
   const storageG003 = diagnosticarStorageComprovantes()
+  const canalFlagLigada = canalGestaoLigado(process.env)
+  const canal = canalFlagLigada ? await lerCanalGestaoRegistrado().catch(() => null) : null
+  const multimodal = diagnosticarCapacidadesMultimodais(process.env, {
+    canalOficialDisponivel: canal?.ativo === true,
+    storagePermanenteDisponivel: storageG003.runtimeLiberado,
+    storageMotivo: storageG003.motivo,
+  })
 
   const contratos: IntegrationContractStatus[] = [
     {
@@ -81,27 +105,23 @@ export async function GET() {
     {
       id: "G007",
       nome: "Vínculo de Telefone WhatsApp & Webhook Oficial",
-      disponivelNoRuntime: moduleEnabled && canalGestaoLigado(process.env),
+      disponivelNoRuntime: canal?.ativo === true,
       origem: "app/actions/gestor-money-vinculo.ts + lib/gestor-money-assistente/whatsapp/",
       detalhe:
-        moduleEnabled && canalGestaoLigado(process.env)
-          ? "Ativo no runtime: pareamento G007 via Server Actions canônicas e motor conversacional G008 (somente texto; sem áudio/OCR)."
-          : "Integrado ao código (PR #417); dormente enquanto GESTOR_MONEY_WHATSAPP_GESTAO !== 'ligado'.",
+        canal?.ativo
+          ? "Canal ativo no cadastro de ingresso. Entrega de mensagens e saúde do worker exigem verificação própria."
+          : canalFlagLigada ? "Canal ativo não confirmado pelo ingresso." : "Canal desligado pela configuração.",
     },
   ]
 
   return respostaFinanceiraPrivada(
     NextResponse.json(
       {
-        ok: true,
-        moduleEnabled,
-        foundationMerged,
-        state: moduleEnabled ? "READY" : "MODULE_DISABLED",
-        mensagem: moduleEnabled
-          ? "Integração real G001–G006 ativa neste ambiente isolado."
-          : "Fundação G001–G006 conectada aos endpoints reais, mas dormente (GESTOR_MONEY_ENABLED !== 'true'). Nenhum dado simulado é exibido no modo real.",
+        ...resumo,
         contratos,
         storageG003,
+        multimodal,
+        operacaoProvedores: "NAO_VERIFICADA_POR_ESTA_SONDA",
       },
       { status: 200 }
     )

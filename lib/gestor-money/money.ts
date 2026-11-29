@@ -1,4 +1,5 @@
 import { GESTOR_MONEY_TIMEZONE, type CentavosString } from "./contracts"
+import { ConsultaFinanceiraError, inicioDiaConsulta } from "@/lib/gastos/query-calculo"
 
 const brlFormatter = new Intl.NumberFormat("pt-BR", {
   style: "currency",
@@ -102,6 +103,28 @@ export function hojeSaoPaulo(agora = new Date()): string {
   }).formatToParts(agora)
   const get = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? ""
   return `${get("year")}-${get("month")}-${get("day")}`
+}
+
+/**
+ * Converte uma data civil (YYYY-MM-DD, America/Sao_Paulo) no instante ISO-8601 (UTC)
+ * do INÍCIO desse dia no fuso financeiro canônico.
+ *
+ * Contrato temporal (G004/G005):
+ * - A consulta canônica (`lib/gastos/query.ts`) só considera movimentos com
+ *   `ocorridoEm <= asOf`. Um instante fixo no meio do dia (ex.: `T12:00:00Z` = 09:00 BRT)
+ *   faria lançamentos de HOJE registrados antes desse horário ficarem fora do saldo.
+ * - O início do dia civil é sempre `<= agora` quando a data é hoje, `> agora` quando
+ *   é futura, e pertence ao mesmo dia civil em São Paulo (relatórios por dia corretos).
+ * - É determinístico: replays idempotentes com a mesma chave geram o mesmo payload.
+ */
+export function inicioDiaSaoPauloIso(dataCivil: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dataCivil)) throw new RangeError("Data civil inválida.")
+  try {
+    return inicioDiaConsulta(dataCivil, GESTOR_MONEY_TIMEZONE).toISOString()
+  } catch (error) {
+    if (!(error instanceof ConsultaFinanceiraError)) throw error
+    throw new RangeError("Data civil inválida.")
+  }
 }
 
 export function formatarDataBR(isoDate: string): string {

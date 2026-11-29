@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "lib/gestor-money/**"
+      - "lib/gestor-money-assistente/**"
       - "components/gestor-money/**"
       - "app/actions/gestor-money-vinculo.ts"
       - "app/api/gestor-money/**"
@@ -78,7 +79,9 @@ jobs:
           npx vitest run \
             lib/gestor-money/money.test.ts \
             lib/gestor-money/gateway.test.ts \
+            lib/gestor-money/transactions.test.ts \
             app/api/gestor-money/status/route.test.ts \
+            app/api/gestor-money/assistente/conversa/route.test.ts \
             components/gestor-money/GestorMoneyApp.test.ts \
             components/gestor-money/AssistantSettingsView.test.ts \
             components/gestor-money/MultimodalAssistantPanel.test.ts \
@@ -87,7 +90,8 @@ jobs:
             lib/gestor-money-assistente/multimodal/documento-g010.test.ts \
             lib/gestor-money-assistente/multimodal/midia-seguranca.test.ts \
             lib/auth/proxy-session-gate.test.ts \
-            test/gestor-money/real-integration.pg.test.ts
+            test/gestor-money/real-integration.pg.test.ts \
+            test/gestor-money/conversa-web.pg.test.ts
       - name: Run focused strict TypeScript check for Gestor Money namespaces
         run: |
           cat <<'JSON' > ./tsconfig.gestor-money-ci.json
@@ -99,6 +103,7 @@ jobs:
               "types/**/*.d.ts",
               "app/actions/gestor-money-vinculo.ts",
               "lib/gestor-money/**/*.ts",
+              "lib/gestor-money-assistente/**/*.ts",
               "components/gestor-money/**/*.ts",
               "components/gestor-money/**/*.tsx",
               "app/api/gestor-money/**/*.ts",

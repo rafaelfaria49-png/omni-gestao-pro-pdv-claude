@@ -207,15 +207,15 @@ export async function obterSnapshotReal(
           perfilId: contexto.perfilId,
           ownerAdminUserId: contexto.ownerAdminUserId,
           nomeExibicao: "Pessoal (Cofre Privado)",
-          subtitulo: "Independente de loja · Sem storeId · G001",
+          subtitulo: "Perfil pessoal privado",
           ativo: true,
         }
       : {
           tipo: "EMPRESA",
           perfilId: contexto.perfilId,
           storeId: contexto.storeId,
-          nomeExibicao: `Empresa · ${consulta.lojaNome ?? contexto.storeId}`,
-          subtitulo: `Store ID: ${contexto.storeId} · Escopo Empresarial G001`,
+          nomeExibicao: consulta.lojaNome ? `Empresa · ${consulta.lojaNome}` : "Empresa",
+          subtitulo: "Perfil da loja vinculada",
           ativo: true,
         }
 
@@ -357,7 +357,7 @@ export async function obterSnapshotReal(
           id: aloc.id,
           tipo: rest <= BigInt(0) && valor === t.valorCentavos ? "QUITACAO" : "PAGAMENTO_PARCIAL",
           valorCentavos: valor,
-          dataPagamento: aloc.pagamento.pagoEm.toISOString().slice(0, 10),
+          dataPagamento: hojeSaoPaulo(aloc.pagamento.pagoEm),
           formaPagamento: aloc.pagamento.formaPagamento as MeioPagamentoGasto,
           carteiraId: aloc.pagamento.carteiraId,
           carteiraNome: contaNomeMap.get(aloc.pagamento.carteiraId),
@@ -419,7 +419,7 @@ export async function obterSnapshotReal(
               tipo: "PAGAMENTO_FATURA",
               descricao: `Pagamento Fatura ${cicloDetalhe.competencia}`,
               valorCentavos: av.toString(),
-              data: a.pagamento.pagoEm.toISOString().slice(0, 10),
+              data: hojeSaoPaulo(a.pagamento.pagoEm),
               competencia: cicloDetalhe.competencia,
             })
           }

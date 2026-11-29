@@ -52,13 +52,17 @@ import {
   CONSENTIMENTO_VERSAO_ATUAL,
   confirmarPareamentoPorMensagem,
 } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
+import { requireFinanceiroPerfilAccess } from "@/lib/gastos/access"
+import { aplicarOperacaoGasto } from "@/lib/gastos/apply"
 import { DocumentoStorageFixture } from "@/lib/gastos/documentos-fixture"
 import {
   criarStoragePrivadoR2G003,
   type VerificadorPrivacidadeR2G003,
 } from "@/lib/gastos/documentos-storage"
 import { declararDonoPessoalRls } from "@/lib/gastos/rls-contexto"
+import { prepararRevisaoGasto } from "@/lib/gastos/operacoes"
 import { createRealBoundaryGateway } from "@/lib/gestor-money/gateway"
+import { hojeSaoPaulo, inicioDiaSaoPauloIso } from "@/lib/gestor-money/money"
 import { projetarRelatorioFinanceiro } from "@/lib/gestor-money/reports"
 import {
   definirStorageComprovantesTeste,
@@ -78,6 +82,7 @@ import { GET as cartaoLimitesGet } from "@/app/api/gestor-money/cartoes/[cartaoI
 import { GET as documentosGet, POST as documentosPost } from "@/app/api/gestor-money/documentos/route"
 import { GET as documentoDownloadGet } from "@/app/api/gestor-money/documentos/[documentoId]/download/route"
 import { GET as assistenteGet } from "@/app/api/gestor-money/assistente/route"
+import { GET as movimentacoesGet, POST as movimentacoesPost } from "@/app/api/gestor-money/movimentacoes/route"
 
 function inProcessFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
@@ -93,6 +98,7 @@ function inProcessFetch(input: RequestInfo | URL, init?: RequestInit): Promise<R
   if (pathname === "/api/gestor-money/status") return statusGet()
   if (pathname === "/api/gestor-money/perfis") return perfisGet()
   if (pathname === "/api/gestor-money/snapshot") return snapshotGet(req)
+  if (pathname === "/api/gestor-money/movimentacoes") return method === "POST" ? movimentacoesPost(req) : movimentacoesGet(req)
   if (pathname === "/api/gestor-money/operacoes") return operacoesPost(req)
   if (pathname === "/api/gestor-money/contas") return method === "PATCH" ? contasPatch(req) : contasPost(req)
   if (pathname === "/api/gestor-money/categorias") return method === "PATCH" ? categoriasPatch(req) : categoriasPost(req)
@@ -276,7 +282,7 @@ describe.skipIf(!pgConfig.enabled)(
       expect(revokedEmpresa.status).toBe(403)
     })
 
-    it("3. Fluxo ponta a ponta PESSOAL no PostgreSQL: contas, categorias, despesas idempotentes, receitas, dívidas (parcial+quitação), cartões (limite null honesto + 3x + fatura), relatórios e TRANSFERENCIA_INTERNA PESSOAL canônica (G004)", async () => {
+    it("3. Fluxo ponta a ponta PESSOAL no PostgreSQL: contas, categorias, despesas idempotentes, receitas, dívidas (parcial+quitação), cartões (limite null honesto + 3x + fatura), relatórios e TRANSFERENCIA_INTERNA PESSOAL canônica (G004)", { timeout: 30_000 }, async () => {
       const s = await seedScenario()
       loginAs(s.U1, [s.L1])
       const gw = createRealBoundaryGateway(inProcessFetch)
@@ -346,15 +352,33 @@ describe.skipIf(!pgConfig.enabled)(
       expect(b2.feedback.operacaoId).toBe(b1.feedback.operacaoId)
 
       // Receita recebida (R$ 400,00) + Receita prevista (R$ 150,00)
-      await gw.registrarReceita(selPessoal, {
-        descricao: "Pró-labore Real",
-        valorCentavos: "40000",
-        dataRecebimento: hoje,
-        recebidoAgora: true,
-        categoriaId: catProLabore.operacaoId,
-        carteiraId: contaBanco.operacaoId,
-        formaPagamento: "transferencia",
+      const receita = {
+        seletor: selPessoal,
+        chave: `receita-${randomUUID()}`,
+        operacao: "receita",
+        payload: {
+          descricao: "Pró-labore Real",
+          valorCentavos: "40000",
+          dataRecebimento: hoje,
+          recebidoAgora: true,
+          categoriaId: catProLabore.operacaoId,
+          carteiraId: contaBanco.operacaoId,
+          formaPagamento: "transferencia",
+        },
+      }
+      const enviarReceita = (pedido: typeof receita) => inProcessFetch("/api/gestor-money/operacoes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(pedido),
       })
+      const primeiraReceita = await enviarReceita(receita)
+      expect(primeiraReceita.status).toBe(200)
+      const receitaGravada = (await primeiraReceita.json()).feedback
+      expect(receitaGravada.contratoG004).toBe("RECEITA_RECEBIDA")
+      const replayReceita = await enviarReceita(receita)
+      expect(replayReceita.status).toBe(200)
+      expect((await replayReceita.json()).feedback.operacaoId).toBe(receitaGravada.operacaoId)
+      expect((await enviarReceita({ ...receita, payload: { ...receita.payload, valorCentavos: "50000" } })).status).toBe(409)
       await gw.registrarReceita(selPessoal, {
         descricao: "Reembolso Previsto",
         valorCentavos: "15000",
@@ -435,13 +459,33 @@ describe.skipIf(!pgConfig.enabled)(
       expect(card.ciclos[1].totalCentavos).toBe("20000")
       expect(card.ciclos[2].totalCentavos).toBe("20000")
 
-      await gw.pagarFatura(selPessoal, {
-        cartaoId: card.id,
-        cicloId: card.ciclos[0].id,
-        carteiraId: contaPix.operacaoId,
-        formaPagamento: "pix",
-        dataPagamento: hoje,
+      const fatura = {
+        seletor: selPessoal,
+        chave: `fatura-${randomUUID()}`,
+        operacao: "pagar_fatura",
+        payload: {
+          cartaoId: card.id,
+          cicloId: card.ciclos[0].id,
+          carteiraId: contaPix.operacaoId,
+          formaPagamento: "pix",
+          dataPagamento: hoje,
+        },
+      }
+      const enviarFatura = (pedido: typeof fatura) => inProcessFetch("/api/gestor-money/operacoes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(pedido),
       })
+      const [pagarFatura, replayConcorrente] = await Promise.all([enviarFatura(fatura), enviarFatura(fatura)])
+      expect(pagarFatura.status).toBe(200)
+      expect(replayConcorrente.status).toBe(200)
+      const faturaPaga = (await pagarFatura.json()).feedback
+      expect((await replayConcorrente.json()).feedback.operacaoId).toBe(faturaPaga.operacaoId)
+      const replayFatura = await enviarFatura(fatura)
+      expect(replayFatura.status).toBe(200)
+      expect((await replayFatura.json()).feedback.operacaoId).toBe(faturaPaga.operacaoId)
+      const faturaDivergente = { ...fatura, payload: { ...fatura.payload, carteiraId: contaBanco.operacaoId } }
+      expect((await enviarFatura(faturaDivergente)).status).toBe(409)
 
       // Transferência interna PESSOAL via contrato canônico G004 (`TRANSFERENCIA_INTERNA` — elimina 501!)
       const transfChave = `transf-p-${randomUUID()}`
@@ -484,6 +528,7 @@ describe.skipIf(!pgConfig.enabled)(
       expect(snap.receitasCentavos).toBe("40000")
       expect(snap.despesasCentavos).toBe("125076")
       expect(snap.contasReceberCentavos).toBe("15000")
+      expect(new Set(snap.eventos.map((evento) => evento.ocorridoEm))).toEqual(new Set([inicioDiaSaoPauloIso(hoje)]))
       // Saldos individuais refletem exatamente a transferência de R$ 100,00:
       // Banco: 100000 + 40000 - 25075 - 80000 - 10000 = 24925 | Pix: 50000 - 20001 + 10000 = 39999
       expect(snap.contas.find((c) => c.id === contaBanco.operacaoId)?.saldoCentavos).toBe("24925")
@@ -537,6 +582,37 @@ describe.skipIf(!pgConfig.enabled)(
       expect(snap.despesasCentavos).toBe("0")
       expect(snap.contas.find((c) => c.id === c1.operacaoId)?.saldoCentavos).toBe("170000")
       expect(snap.contas.find((c) => c.id === c2.operacaoId)?.saldoCentavos).toBe("80000")
+      expect(snap.eventos.filter((evento) => evento.transferencia).map((evento) => evento.ocorridoEm))
+        .toEqual([inicioDiaSaoPauloIso(hoje), inicioDiaSaoPauloIso(hoje)])
+
+      const ctx = await requireFinanceiroPerfilAccess(selEmpresa, "edit")
+      if (!ctx.ok) throw new Error("Perfil sintético empresarial indisponível.")
+      const chaveLegada = `transf-legada-${randomUUID()}`
+      const propostaLegada = {
+        tipo: "TRANSFERENCIA_INTERNA",
+        moeda: "BRL",
+        valorCentavos: "200",
+        carteiraOrigemId: c2.operacaoId,
+        carteiraDestinoId: c1.operacaoId,
+        dataPagamento: `${hoje}T12:00:00.000Z`,
+        descricao: "Transferência histórica",
+      }
+      const revisaoLegada = await prepararRevisaoGasto(ctx.contexto, {
+        grupoChave: `gm-${chaveLegada}`, proposta: propostaLegada,
+      })
+      const legado = await aplicarOperacaoGasto(ctx.contexto, {
+        revisaoId: revisaoLegada.id, versaoEsperada: revisaoLegada.versao, chave: chaveLegada,
+      })
+      const replay = await inProcessFetch("/api/gestor-money/operacoes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          seletor: selEmpresa, chave: chaveLegada, operacao: "transferir",
+          payload: { ...propostaLegada, dataTransferencia: hoje },
+        }),
+      })
+      expect(replay.status).toBe(200)
+      expect((await replay.json()).feedback.operacaoId).toBe(legado.operacaoId)
     })
 
     it("5. Comprovantes privados (G003 upload + URL temporária assinada + bloqueio produtivo honesto + isolamento) e Assistente G007/G008 (PR #417)", async () => {
@@ -938,19 +1014,19 @@ describe.skipIf(!pgConfig.enabled)(
           })
         ).rejects.toThrow()
 
-        // 3. Configura exibição do canal oficial GESTAO para validar fluxo completo no runtime web
+        // 3. Um número de exibição não demonstra um canal oficial ativo.
         process.env.GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO = "+5511999990001"
 
         // Sem sessão -> actions retornam Indisponível (fail-closed)
         sessionState.current = null
         expect(await situacaoVinculoWhatsApp()).toEqual({ ok: false, erro: "Indisponível." })
 
-        // Login como U1 -> SEM_VINCULO + canal oficial ativo
+        // Login como U1 -> SEM_VINCULO; este runtime não tem cliente de ingresso.
         loginAs(s.U1, [s.L1])
         const assistPronto = await gw.obterAssistenteConfig(selPessoal)
-        expect(assistPronto.estadoConexao).toBe("AGUARDANDO_VINCULO")
-        expect(assistPronto.podeAlterarConexaoReal).toBe(true)
-        expect(assistPronto.canalAtivo).toBe(true)
+        expect(assistPronto.estadoConexao).toBe("CANAL_INATIVO")
+        expect(assistPronto.podeAlterarConexaoReal).toBe(false)
+        expect(assistPronto.canalAtivo).toBe(false)
 
         const sit0 = await situacaoVinculoWhatsApp()
         expect(sit0.ok).toBe(true)
@@ -1006,7 +1082,7 @@ describe.skipIf(!pgConfig.enabled)(
         expect(JSON.stringify(sitVinc)).not.toContain(telU1A)
 
         const assistAtivo = await gw.obterAssistenteConfig(selPessoal)
-        expect(assistAtivo.estadoConexao).toBe("ATIVO")
+        expect(assistAtivo.estadoConexao).toBe("CANAL_INATIVO")
         expect(assistAtivo.numeroVinculadoMascarado).toBe(d3.dados.telefoneMascarado)
 
         // Isolamento entre usuários + Telefone já vinculado a outra conta + EXPIRADO + BLOQUEADO (em U2)
@@ -1098,6 +1174,69 @@ describe.skipIf(!pgConfig.enabled)(
         if (prevWaNum === undefined) delete process.env.GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO
         else process.env.GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO = prevWaNum
       }
+    })
+    it("central: histórico isolado, transferência, comprovante e ajustes auditados com replay", { timeout: 30_000 }, async () => {
+      const s = await seedScenario()
+      loginAs(s.U1, [s.L1])
+      definirStorageComprovantesTeste(new DocumentoStorageFixture())
+      const seletor = { tipo: "PESSOAL", perfilId: s.P1 } as const
+      const gw = createRealBoundaryGateway(inProcessFetch)
+      const [clock] = await prisma.$queryRaw<Array<{ instante: Date }>>`SELECT statement_timestamp() AS instante`
+      const hoje = hojeSaoPaulo(clock.instante)
+      const periodo = { dataInicio: hoje.slice(0, 8) + "01", dataFim: hoje }
+      const origem = await gw.criarConta(seletor, { nome: "Banco central de teste", tipo: "banco", saldoInicialCentavos: "100000" })
+      const destino = await gw.criarConta(seletor, { nome: "Caixa de teste", tipo: "dinheiro", saldoInicialCentavos: "0" })
+      const categoria = await gw.criarCategoria(seletor, { nome: "Material sintético", natureza: "DESPESA", cor: "#10b981", icone: "tag" })
+      const documento = await gw.enviarComprovante(seletor, {
+        nomeArquivo: "material-sintetico.txt", conteudoBase64: Buffer.from("Comprovante sintético de material").toString("base64"),
+      })
+      await gw.registrarDespesa(seletor, {
+        descricao: "Despesa de material", valorCentavos: "10000", dataGasto: hoje, pagoAgora: true,
+        categoriaId: categoria.operacaoId, carteiraId: origem.operacaoId, formaPagamento: "pix", documentoId: documento.id,
+      })
+      await gw.transferir(seletor, {
+        carteiraOrigemId: origem.operacaoId, carteiraDestinoId: destino.operacaoId, valorCentavos: "20000",
+        dataTransferencia: hoje, descricao: "Transferência sintética",
+      })
+      await gw.registrarDivida(seletor, {
+        credor: "Fornecedor sintético", descricao: "Obrigação sintética", valorOriginalCentavos: "1100",
+        categoriaId: categoria.operacaoId, vencimento: hoje, parcelasTotal: 1,
+      })
+      const linhas = await gw.obterMovimentacoes!(seletor, periodo)
+      expect(linhas).toHaveLength(3)
+      const original = linhas.find(linha => linha.classe === "despesa")!
+      expect(original).toMatchObject({ estornavelCentavos: "10000", documentos: [{ id: documento.id }] })
+      expect(linhas.filter(linha => linha.classe === "transferencia")).toMatchObject([{
+        valorCentavos: "20000",
+        sentidos: [{ id: origem.operacaoId, sentido: "saida" }, { id: destino.operacaoId, sentido: "entrada" }],
+      }])
+      expect(linhas.find(linha => linha.classe === "a_pagar")).toMatchObject({ situacao: "pendente", valorCentavos: "1100" })
+
+      const estorno = { tipo: "estornar", data: hoje, motivo: "Corrigir valor informado", chave: randomUUID(),
+        movimentoId: original.id, valorCentavos: "10000" } as const
+      const correcao = { tipo: "corrigir", data: hoje, chave: randomUUID(), movimentoId: original.id, valorCentavos: "7777",
+        descricao: "Despesa de material corrigida", categoriaId: categoria.operacaoId, carteiraId: origem.operacaoId,
+        formaPagamento: "pix" } as const
+      await expect(gw.ajustarMovimentacao!(seletor, correcao)).rejects.toMatchObject({ code: "correcao_indisponivel" })
+      const estornado = await gw.ajustarMovimentacao!(seletor, estorno)
+      expect((await gw.ajustarMovimentacao!(seletor, estorno)).operacaoId).toBe(estornado.operacaoId)
+      expect((await gw.obterMovimentacoes!(seletor, periodo)).find(linha => linha.id === original.id))
+        .toMatchObject({ situacao: "estornado", podeCorrigirDespesa: true })
+      const corrigido = await gw.ajustarMovimentacao!(seletor, correcao)
+      expect((await gw.ajustarMovimentacao!(seletor, correcao)).operacaoId).toBe(corrigido.operacaoId)
+      await expect(gw.ajustarMovimentacao!(seletor, { ...correcao, chave: randomUUID(), valorCentavos: "8888" }))
+        .rejects.toMatchObject({ code: "operacao_conteudo_divergente" })
+      const historico = await gw.obterMovimentacoes!(seletor, periodo)
+      expect(historico).toHaveLength(5)
+      expect(historico.find(linha => linha.id === original.id)).toMatchObject({
+        descricao: "Despesa de material", situacao: "estornado", podeCorrigirDespesa: false, documentos: [{ id: documento.id }],
+        referencias: [{ tipo: "correcao", id: historico.find(linha => linha.descricao === correcao.descricao)?.id }],
+      })
+      expect(await gw.obterSnapshot(seletor)).toMatchObject({ receitasCentavos: "0", despesasCentavos: "7777", saldoDisponivelCentavos: "92223" })
+
+      loginAs(s.U2, [s.L1])
+      await expect(gw.obterMovimentacoes!(seletor, periodo)).rejects.toMatchObject({ code: "acesso_negado" })
+      await expect(gw.ajustarMovimentacao!({ tipo: "PESSOAL", perfilId: s.P2 }, estorno)).rejects.toMatchObject({ code: "pagamento_indisponivel" })
     })
   }
 )

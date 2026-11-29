@@ -9,7 +9,7 @@ import { GestorMoneyApp } from "@/components/gestor-money/GestorMoneyApp"
 
 export const metadata: Metadata = {
   title: "Gestor Money · OmniGestão Pro",
-  description: "Gestão financeira pessoal e empresarial com isolamento G001–G008.",
+  description: "Organize as finanças pessoais e da sua empresa em perfis separados.",
 }
 
 /**

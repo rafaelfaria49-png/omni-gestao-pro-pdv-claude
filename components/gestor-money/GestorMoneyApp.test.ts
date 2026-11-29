@@ -92,11 +92,12 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     expect(screen.getByTestId("gestor-money-relatorios")).toBeTruthy()
 
     fireEvent.click(screen.getByTestId("nav-assistente"))
+    expect(screen.getByTestId("assistant-conversation")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "WhatsApp e preferências" }))
     expect(screen.getByTestId("gestor-money-assistente")).toBeTruthy()
-    expect(screen.getByTestId("assistant-g007-alignment")).toBeTruthy()
     const connectBtn = screen.getByTestId("btn-conectar-whatsapp-disabled") as HTMLButtonElement
     expect(connectBtn.disabled).toBe(true)
-    expect(screen.getByTestId("whatsapp-real-status-badge").textContent).toContain("Aguardando G007")
+    expect(screen.getByTestId("whatsapp-real-status-badge").textContent).toContain("WhatsApp desativado")
   }, 15_000)
 
   it("nunca exibe R$ 0,00 como limite real quando limiteCentavos é null e usa percentual canônico do backend sem recálculo", async () => {
@@ -248,7 +249,7 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     })
 
     expect(screen.getByTestId("storage-g003-status-badge").textContent).toContain(
-      "privacidade_bucket_nao_comprovada"
+      "Indisponível"
     )
     expect(screen.getByTestId("receipt-storage-blocked-notice")).toBeTruthy()
     expect((screen.getByTestId("btn-upload-comprovante") as HTMLButtonElement).disabled).toBe(true)

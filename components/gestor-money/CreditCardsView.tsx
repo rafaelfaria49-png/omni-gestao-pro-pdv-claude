@@ -315,7 +315,7 @@ export function CreditCardsView({
         <div>
           <h2 className="font-display text-lg font-semibold text-foreground">Cartões de crédito</h2>
           <p className="text-xs text-muted-foreground">
-            Contratos canônicos G004/G005 · Limite total/utilizado/disponível, histórico imutável, parcelamentos e faturas por ciclo
+            Acompanhe o limite, as compras parceladas e as faturas de cada cartão.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -736,7 +736,7 @@ export function CreditCardsView({
                     <EmptyStateCard
                       icon={<SlidersHorizontal className="h-5 w-5" />}
                       title="Nenhuma alteração de limite registrada"
-                      description="Toda definição, alteração ou remoção de limite é gravada de forma imutável em cartoes_limites_eventos (G004)."
+                      description="O histórico mostra quando o limite foi definido, atualizado ou removido."
                       actionLabel="Definir limite"
                       onAction={() => abrirModalEditar(cartaoAtivo)}
                     />
@@ -794,7 +794,7 @@ export function CreditCardsView({
           <DialogHeader>
             <DialogTitle className="font-display">Cadastrar cartão de crédito</DialogTitle>
             <DialogDescription className="text-xs">
-              Contrato canônico G004 · Limite opcional (em branco mantém &ldquo;Não informado&rdquo;, nunca R$ 0,00).
+              Preencha o limite apenas se souber o valor.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCriarCartao} className="space-y-3.5">
@@ -897,7 +897,7 @@ export function CreditCardsView({
           <DialogHeader>
             <DialogTitle className="font-display">Editar cartão e limite</DialogTitle>
             <DialogDescription className="text-xs">
-              Alterações de limite são auditadas de forma imutável em cartoes_limites_eventos (G004).
+              O histórico guarda o limite anterior, o novo valor e o motivo da alteração.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleEditarCartao} className="space-y-3.5">
@@ -1092,7 +1092,7 @@ export function CreditCardsView({
               >
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>
-                  O valor digitado excede o limite disponível atual ({formatarCentavosBRL(cartaoAtivo?.disponivelCentavos)}). O motor G004 recusará a operação por limite insuficiente.
+                  A compra excede o limite disponível de {formatarCentavosBRL(cartaoAtivo?.disponivelCentavos)}.
                 </span>
               </div>
             )}
@@ -1155,7 +1155,7 @@ export function CreditCardsView({
               <div>
                 <p className="text-xs font-medium text-foreground">Pagamento parcial</p>
                 <p className="text-[11px] text-muted-foreground">
-                  Recompõe o limite disponível exatamente no valor pago (G004).
+                  O valor pago volta ao limite disponível do cartão.
                 </p>
               </div>
               <Switch

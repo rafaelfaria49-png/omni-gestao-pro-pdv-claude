@@ -73,20 +73,27 @@ export async function processarMensagem(principal: Principal, bruta: unknown, de
   const t: Turno = { principal, deps, chave, estado: structuredClone(estado), agora, hoje: diaCivil(agora),
     mensagens: [], codigo: "ok", respostaId: deps.novoId(),
     entrada: { mensagemId: entrada.mensagemId, respondendoA: entrada.respondendoA, confirmacaoToken: entrada.confirmacaoToken } }
+  let resposta: RespostaAssistente
   try {
     expirarSeVencido(t)
     const norm = normalizarEntrada(entrada)
     await despachar(t, norm)
-    await persistir(t)
+    resposta = montarResposta(t)
+    await persistir(t, resposta)
   } catch (e) {
     if (e instanceof ConflitoConcorrente) {
+      if (deps.repositorio.salvarComResposta) {
+        const repetida = await deps.repositorio.respostaRegistrada(chave, entrada.mensagemId)
+        if (repetida) return { ...repetida, duplicada: true }
+      }
       // Não registra a resposta: o reenvio da mesma mensagem será reprocessado sobre o estado novo.
       return { mensagens: ["Recebi outra mensagem ao mesmo tempo. Envie novamente, por favor."], codigo: "conflito_concorrente", respostaId: t.respostaId }
     }
     throw e
   }
-  const resposta = montarResposta(t)
-  await deps.repositorio.registrarResposta(chave, entrada.mensagemId, resposta)
+  if (!deps.repositorio.salvarComResposta) {
+    await deps.repositorio.registrarResposta(chave, entrada.mensagemId, resposta)
+  }
   return resposta
 }
 
@@ -133,6 +140,16 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
   }
   const r = t.estado.rascunho
 
+  if (norm.proveniencia !== "TEXTO" && (
+    interp.intencao === "CANCELAMENTO" ||
+    (interp.intencao === "CONFIRMACAO" && !(r?.estado === "COLETANDO" && r.perguntaAtual === "jaFoiPago")) ||
+    r?.perguntaAtual === "duplicidade" || r?.perguntaAtual === "perspectivaComercial"
+  )) {
+    t.codigo = "acao_requer_resposta_direta"
+    t.mensagens.push("Responda diretamente à proposta para confirmar, cancelar ou escolher uma opção.")
+    return
+  }
+
   if (r && (r.estado === "EM_EXECUCAO" || r.estado === "INCERTO")) {
     if (interp.intencao === "CONFIRMACAO") return executar(t, r)
     if (interp.intencao === "CONSULTA" && interp.consulta) return responderConsulta(t, interp, norm.texto)
@@ -140,6 +157,15 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
     t.mensagens.push("Ainda estou verificando se a última operação foi concluída. Ela não será registrada duas vezes.",
       "Responda “sim” para eu verificar agora. Correções e cancelamento ficam bloqueados até a verificação.")
     return
+  }
+
+  if (norm.campos.vendaNoDocumento) {
+    if (r) {
+      t.codigo = "rascunho_pendente"
+      t.mensagens.push("Conclua ou cancele a proposta aberta antes de enviar outro comprovante.")
+      return
+    }
+    return iniciarRascunho(t, "DESPESA", norm.campos, norm)
   }
 
   // Enquanto aguarda resposta a "Ela já foi paga?" (nota fiscal / cupom), "sim"/"não" respondem à pergunta — NÃO confirmam gravação!
@@ -298,7 +324,11 @@ function limparResolvidos(d: DadosRascunho) {
   delete d.carteiraId; delete d.carteiraNome; delete d.carteiraDestinoId; delete d.carteiraDestinoNome; delete d.cicloId; delete d.cicloRotulo
   delete d.cicloRestanteCentavos; delete d.alocacoesFatura; delete d.cartaoDica; delete d.categoriaId; delete d.cartaoId; delete d.cartaoNome
   delete d.cicloIds; delete d.tituloId; delete d.tituloDescricao; delete d.tituloRestanteCentavos; delete d.opcoes
-  delete d.duplicidadeCandidatos; delete d.duplicidadeVerificadaChave
+  delete d.duplicidadeCandidatos; delete d.duplicidadeVerificadaChave; delete d.duplicidadeIgnorada
+  if (d.vendaNoDocumento) {
+    delete d.perspectivaComercial
+    delete d.aguardandoConfirmacaoPagamento
+  }
 }
 
 async function contextoLeitura(t: Turno, r: Rascunho): Promise<unknown | null> {
@@ -316,13 +346,36 @@ async function contextoLeitura(t: Turno, r: Rascunho): Promise<unknown | null> {
 /** Resolve IDs dentro do perfil do rascunho, sempre por leitura autorizada (nunca do texto). */
 async function resolverDados(t: Turno, r: Rascunho) {
   const d = r.dados
+  const ctx = await contextoLeitura(t, r)
+  if (!ctx) return
+  if (d.vendaNoDocumento) {
+    if (r.perfil?.tipo === "EMPRESA") {
+      const conferencia = await t.deps.vendasComerciais?.conferir(ctx, d.vendaNoDocumento).catch(() => null)
+      if (conferencia?.situacao === "ENCONTRADA") {
+        t.estado.rascunho = undefined
+        t.codigo = "venda_original_encontrada"
+        t.mensagens.push(
+          `Encontrei a venda ${conferencia.numeroVenda} neste perfil. Use o comprovante original no histórico de vendas como referência para este arquivo.`,
+          "Nenhuma nova receita, entrada bancária ou movimentação de estoque foi registrada.",
+        )
+        return
+      }
+      if (conferencia?.situacao !== "NAO_ENCONTRADA") {
+        t.estado.rascunho = undefined
+        t.codigo = conferencia ? "venda_original_a_verificar" : "consulta_venda_indisponivel"
+        t.mensagens.push(conferencia
+          ? "O comprovante pode corresponder a uma venda da própria loja. Confira o original no histórico de vendas. Nada foi registrado."
+          : "Não consegui conferir as vendas deste perfil agora. Tente novamente mais tarde. Nada foi registrado.")
+        return
+      }
+    }
+    if (!d.perspectivaComercial) return
+  }
   if (d.formaPagamento === "credito" && r.intencao === "DESPESA") r.intencao = (d.parcelas ?? 1) > 1 ? "PARCELAMENTO" : "COMPRA_CREDITO"
   if ((r.intencao === "COMPRA_CREDITO" || r.intencao === "PARCELAMENTO") && d.formaPagamento && d.formaPagamento !== "credito") {
     r.intencao = "DESPESA"; delete d.cartaoId; delete d.cicloIds
   }
   if (r.intencao === "COMPRA_CREDITO" && (d.parcelas ?? 1) > 1) r.intencao = "PARCELAMENTO"
-  const ctx = await contextoLeitura(t, r)
-  if (!ctx) return
   if (d.categoria && !d.categoriaId) {
     const cats = await t.deps.cadastros.listarCategorias(ctx)
     const cat = cats.find(c => mesmaCategoria(c.nome, d.categoria!))
@@ -470,9 +523,13 @@ async function resolverDados(t: Turno, r: Rascunho) {
   // Detecção de duplicidade (5 camadas) para entradas com comprovante/documento ou hash/id de transação — estritamente no perfil autorizado (`ctx`).
   const temEvidenciaDocumento = Boolean(d.documentoHash || d.identificadorTransacao || d.numeroDocumento || d.tipoDocumento)
   if (temEvidenciaDocumento && r.perfil && !d.duplicidadeIgnorada && (d.valorCentavos || d.documentoHash || d.identificadorTransacao || d.numeroDocumento)) {
-    const chaveVerif = [r.perfil.perfilId, d.documentoHash ?? "", d.identificadorTransacao ?? "", d.numeroDocumento ?? "", d.valorCentavos ?? ""].join("|")
+    const dataReferencia = d.dataEconomica ?? t.hoje
+    const contaNome = d.carteiraNome ?? d.conta
+    const chaveVerif = JSON.stringify([
+      r.perfil.perfilId, d.documentoHash, d.identificadorTransacao, d.numeroDocumento, d.valorCentavos,
+      dataReferencia, d.contraparte, d.descricao, contaNome,
+    ])
     if (d.duplicidadeVerificadaChave !== chaveVerif) {
-      d.duplicidadeVerificadaChave = chaveVerif
       const candidatos = await detectarCandidatosDuplicidade({
         ctx,
         criterios: {
@@ -481,15 +538,16 @@ async function resolverDados(t: Turno, r: Rascunho) {
           identificadorTransacao: d.identificadorTransacao,
           numeroDocumento: d.numeroDocumento,
           valorCentavos: d.valorCentavos,
-          dataReferencia: d.dataEconomica ?? t.hoje,
+          dataReferencia,
           contraparte: d.contraparte,
           descricao: d.descricao,
-          contaNome: d.carteiraNome ?? d.conta,
+          contaNome,
         },
         recentesConversa: t.estado.aplicadosRecentes,
         portaDuplicidade: t.deps.duplicidade,
       })
       d.duplicidadeCandidatos = candidatos.length ? candidatos : undefined
+      d.duplicidadeVerificadaChave = chaveVerif
     }
   }
 }
@@ -514,6 +572,7 @@ function selecionarTitulo(d: DadosRascunho, x: { id: string; descricao: string; 
 
 function pendencias(r: Rascunho): Campo[] {
   const d = r.dados, p: Campo[] = []
+  if (d.vendaNoDocumento && !d.perspectivaComercial) return [r.perfil ? "perspectivaComercial" : "perfil"]
   if (!r.perfil) p.push("perfil")
   if (d.duplicidadeCandidatos?.length && !d.duplicidadeIgnorada) p.push("duplicidade")
   if (d.aguardandoConfirmacaoPagamento) p.push("jaFoiPago")
@@ -646,14 +705,26 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
       )
       return
     }
+    case "perspectivaComercial":
+      t.mensagens.push(`O que este comprovante representa em ${r.perfilRotulo ?? "seu perfil"}?\n${opcoes([
+        { id: "compra", rotulo: "Uma compra feita neste perfil" },
+        { id: "venda", rotulo: "Uma venda feita neste perfil" },
+        { id: "cancelar", rotulo: "Cancelar" },
+      ])}`)
+      return
     case "duplicidade": {
       const principalCand = d.duplicidadeCandidatos![0]
       const desc = `${principalCand.descricao} — ${formatarCentavos(principalCand.valorCentavos)} em ${formatarDataCivil(principalCand.data)}`
       const motivoTxt = rotuloMotivoDuplicidade(principalCand.motivo)
+      if (t.deps.exigirTokenConfirmacao) {
+        t.mensagens.push("Para guardar o arquivo junto ao lançamento existente, use Comprovantes.")
+      }
       t.mensagens.push(
         `Possível duplicidade neste perfil (${motivoTxt}): já existe “${desc}”. O que deseja fazer?\n` +
           opcoes([
-            { id: "vincular", rotulo: "Vincular este comprovante/documento ao lançamento existente (sem criar nova despesa)" },
+            ...(t.deps.exigirTokenConfirmacao || principalCand.vinculoDisponivel === false ? [] : [
+              { id: "vincular", rotulo: "Vincular este comprovante ao lançamento existente" },
+            ]),
             { id: "nova_operacao", rotulo: "Registrar mesmo assim como outra operação separada" },
             { id: "cancelar", rotulo: "Cancelar proposta" },
           ])
@@ -784,6 +855,7 @@ async function complementar(t: Turno, r: Rascunho, interp: Interpretacao, norm: 
   // Resposta textual natural para escolha de duplicidade ("vincular", "outra operação", "cancelar")
   if (r.perguntaAtual === "duplicidade") {
     if (/\b(vincular|mesma compra|mesmo lancamento|anexar|ligar)\b/.test(texto)) {
+      if (t.deps.exigirTokenConfirmacao) return perguntarOuResumir(t, r)
       await aplicarOpcao(t, r, "duplicidade", { id: "vincular", rotulo: "Vincular" })
       return
     }
@@ -797,7 +869,13 @@ async function complementar(t: Turno, r: Rascunho, interp: Interpretacao, norm: 
     }
   }
 
-  const opcao = /^\d{1,2}$/.test(texto) && r.dados.opcoes?.length ? r.dados.opcoes[Number(texto) - 1] : undefined
+  const perspectiva = r.perguntaAtual === "perspectivaComercial"
+    ? /^(?:(?:foi |e )?(?:uma )?compra|eu comprei)$/.test(texto) ? "compra"
+      : /^(?:(?:foi |e )?(?:uma )?(?:minha )?venda|eu vendi)$/.test(texto) ? "venda"
+      : undefined
+    : undefined
+  const opcao = perspectiva ? r.dados.opcoes?.find(x => x.id === perspectiva)
+    : /^\d{1,2}$/.test(texto) ? r.dados.opcoes?.[Number(texto) - 1] : undefined
   let mudou = false
   if (opcao && r.perguntaAtual) {
     mudou = await aplicarOpcao(t, r, r.perguntaAtual, opcao)
@@ -849,6 +927,19 @@ async function aplicarOpcao(t: Turno, r: Rascunho, campo: Campo, opcao: { id: st
       selecionarFatura(d, ciclo)
       return true
     }
+    case "perspectivaComercial":
+      if (opcao.id === "compra") {
+        d.perspectivaComercial = "COMPRA"
+        d.aguardandoConfirmacaoPagamento = d.formaPagamento !== "credito"
+        delete d.opcoes
+        return true
+      }
+      t.estado.rascunho = undefined
+      t.codigo = opcao.id === "venda" ? "documento_venda_a_verificar" : "cancelado"
+      t.mensagens.push(opcao.id === "venda"
+        ? "Confira a venda no histórico correspondente. Este comprovante não confirma o recebimento. Nada foi registrado."
+        : "Proposta cancelada. Nada foi registrado.")
+      return false
     case "titulo": {
       const ctx = await contextoLeitura(t, r)
       if (!ctx) return false
@@ -872,9 +963,9 @@ async function aplicarOpcao(t: Turno, r: Rascunho, campo: Campo, opcao: { id: st
       }
       if (opcao.id === "vincular") {
         const cand = d.duplicidadeCandidatos?.[0]
-        if (!cand || !r.perfil) {
+        if (!cand || !r.perfil || cand.vinculoDisponivel === false) {
           t.estado.rascunho = undefined
-          t.codigo = "cancelado"
+          t.codigo = "vinculo_indisponivel"
           t.mensagens.push("Não encontrei o lançamento de destino para vincular. Nada foi registrado.")
           return false
         }
@@ -889,7 +980,13 @@ async function aplicarOpcao(t: Turno, r: Rascunho, campo: Campo, opcao: { id: st
         let arquivadoPermanente = false
         let documentoId: string | undefined
         let motivoStorage: string | undefined
-        if (arquivo && t.deps.arquivamento) {
+        if (!t.deps.arquivamento) {
+          motivoStorage = "STORAGE_BLOQUEADO"
+          t.mensagens.push("O armazenamento privado de comprovantes está indisponível.")
+        } else if (!arquivo || !d.documentoHash || createHash("sha256").update(arquivo.bytes).digest("hex") !== d.documentoHash) {
+          motivoStorage = "NAO_FORNECIDO"
+          t.mensagens.push("O arquivo original deste comprovante já não está disponível nesta conversa.")
+        } else {
           const resArq = await t.deps.arquivamento.arquivarEVincular(acessoEdit.contexto, {
             nomeArquivo: arquivo.nomeArquivo,
             conteudo: arquivo.bytes,
@@ -902,12 +999,9 @@ async function aplicarOpcao(t: Turno, r: Rascunho, campo: Campo, opcao: { id: st
             motivoStorage = resArq.motivo
             t.mensagens.push(resArq.mensagemUsuario)
           }
-        } else {
-          motivoStorage = "STORAGE_BLOQUEADO"
-          t.mensagens.push("O comprovante foi processado apenas temporariamente (storage permanente G003-STORAGE indisponível neste ambiente).")
         }
         t.estado.rascunho = undefined
-        t.codigo = "documento_vinculado"
+        t.codigo = arquivadoPermanente ? "documento_vinculado" : "vinculo_indisponivel"
         t.vinculoDocumento = {
           alvoTipo: cand.alvoTipo,
           alvoId: cand.alvoId,
@@ -916,7 +1010,9 @@ async function aplicarOpcao(t: Turno, r: Rascunho, campo: Campo, opcao: { id: st
           ...(motivoStorage ? { motivoStorage } : {}),
         }
         t.mensagens.push(
-          `Documento vinculado ao lançamento existente “${cand.descricao}” (${formatarCentavos(cand.valorCentavos)}) sem criar nova despesa.`
+          arquivadoPermanente
+            ? `Comprovante vinculado ao lançamento existente “${cand.descricao}” (${formatarCentavos(cand.valorCentavos)}).`
+            : "O comprovante ficou sem vínculo. Nenhum novo lançamento foi registrado."
         )
         return false
       }
@@ -956,6 +1052,11 @@ function mesclar(r: Rascunho, campos: Extracao): boolean {
 
 async function confirmar(t: Turno, r: Rascunho) {
   const { confirmacaoToken, respondendoA } = t.entrada
+  if (t.deps.exigirTokenConfirmacao && (!confirmacaoToken || !respondendoA)) {
+    t.codigo = "confirmacao_explicita_necessaria"
+    t.mensagens.push("Use o botão Confirmar lançamento depois de conferir os dados.")
+    return perguntarOuResumir(t, r)
+  }
   if ((confirmacaoToken && confirmacaoToken !== r.confirmacaoToken)
     || (respondendoA && respondendoA !== r.confirmacaoMensagemId)) {
     t.codigo = "confirmacao_desatualizada"
@@ -1025,8 +1126,7 @@ async function executar(t: Turno, r: Rascunho) {
         ...(r.dados.documentoHash ? { sha256: r.dados.documentoHash } : {}),
         ...(r.dados.identificadorTransacao ? { identificadorTransacao: r.dados.identificadorTransacao } : {}),
         ...(r.dados.numeroDocumento ? { numeroDocumento: r.dados.numeroDocumento } : {}),
-        alvoTipo: r.intencao === "DIVIDA" ? ("PAGAR" as const) : ("MOVIMENTACAO" as const),
-        alvoId: res.operacaoId,
+        ...(res.alvoDocumento ? { alvoTipo: res.alvoDocumento.tipo, alvoId: res.alvoDocumento.id } : {}),
       }].slice(-20)
     t.codigo = "registrado"
     t.escrita = { operacaoId: res.operacaoId, valorCentavos: res.valorCentavos }
@@ -1116,10 +1216,14 @@ function expirarSeVencido(t: Turno) {
   t.mensagens.push("A operação pendente expirou por segurança e não foi registrada.")
 }
 
-async function persistir(t: Turno) {
+async function persistir(t: Turno, resposta?: RespostaAssistente) {
   const anterior = t.estado.versaoEstado
   const proximo = { ...t.estado, versaoEstado: anterior + 1 }
-  if (!await t.deps.repositorio.salvar(t.chave, proximo, anterior)) throw new ConflitoConcorrente()
+  const repo = t.deps.repositorio
+  const salvo = resposta && repo.salvarComResposta
+    ? await repo.salvarComResposta(t.chave, proximo, anterior, t.entrada.mensagemId, resposta)
+    : await repo.salvar(t.chave, proximo, anterior)
+  if (!salvo) throw new ConflitoConcorrente()
   t.estado.versaoEstado = anterior + 1
 }
 

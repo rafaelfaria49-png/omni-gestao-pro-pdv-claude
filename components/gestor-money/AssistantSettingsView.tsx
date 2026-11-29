@@ -57,7 +57,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { MultimodalAssistantPanel } from "./MultimodalAssistantPanel"
 
 const POLLING_INTERVAL_MS = 4000
 
@@ -452,11 +451,11 @@ export function AssistantSettingsView({
     (!temVinculo || mostrarFormNovoPareamento)
 
   const badgeLabel = whatsappConectadoReal
-    ? "WhatsApp conectado · Canal GESTAO"
+    ? "WhatsApp conectado"
     : !canalOficialDisponivel
       ? config.estadoConexao === "CANAL_INATIVO"
         ? "Desconectado · Canal oficial indisponível"
-        : "Desconectado · Aguardando G007"
+        : "WhatsApp desativado"
       : estadoTela === "PENDENTE"
         ? "Pareamento pendente"
         : estadoTela === "EXPIRADO"
@@ -473,10 +472,10 @@ export function AssistantSettingsView({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-display text-lg font-semibold text-foreground">
-            Assistente WhatsApp (G007 / G008)
+            Assistente no WhatsApp
           </h2>
           <p className="text-xs text-muted-foreground">
-            Pareamento seguro por dupla posse (sessão web + código temporário no WhatsApp), status real do canal GESTAO e políticas autorizadas
+            Vincule seu número com um código temporário para conversar pelo WhatsApp.
           </p>
         </div>
         {(canalDisponivelNoConfig || config.canalFlagLigada) && (
@@ -522,7 +521,7 @@ export function AssistantSettingsView({
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-display text-base font-semibold text-foreground">
-                  Conexão WhatsApp · Canal {config.canalPapel}
+                  Conexão WhatsApp
                 </h3>
                 <span
                   data-testid="whatsapp-real-status-badge"
@@ -545,17 +544,10 @@ export function AssistantSettingsView({
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {canalIndisponivelPorAcao
-                  ? "Canal oficial WhatsApp GESTAO indisponível no momento. O pareamento e o uso pelo WhatsApp permanecem bloqueados até restabelecimento."
-                  : config.estadoDescricao}
+                  ? "O WhatsApp está indisponível no momento. Você pode conversar com o assistente no app."
+                  : whatsappConectadoReal ? "Seu número está vinculado ao assistente." : canalOficialDisponivel ? "Vincule seu número para conversar pelo WhatsApp." : "Você pode conversar com o assistente no app."}
               </p>
               <div className="mt-2 flex flex-wrap gap-3 pt-1 text-[11px] text-muted-foreground">
-                <span>
-                  Canal G006: <strong>{canalOficialDisponivel ? "Ativo" : "Inativo"}</strong>
-                </span>
-                <span>
-                  Worker G006:{" "}
-                  <strong>{canalOficialDisponivel && config.workerFilaAtivo ? "Habilitado (fila assíncrona)" : "Offline"}</strong>
-                </span>
                 <span>
                   Número vinculado:{" "}
                   <strong data-testid="whatsapp-header-linked-number">
@@ -578,13 +570,9 @@ export function AssistantSettingsView({
                 <Lock className="mr-1.5 h-3.5 w-3.5" />
                 {config.estadoConexao === "CANAL_INATIVO"
                   ? "Canal oficial indisponível"
-                  : "Vincular WhatsApp (Requer G007)"}
+                  : "Vincular WhatsApp"}
               </Button>
-              {config.motivoConexaoIndisponivel && (
-                <span className="max-w-[260px] text-right text-[10px] text-muted-foreground">
-                  {config.motivoConexaoIndisponivel}
-                </span>
-              )}
+
             </div>
           )}
         </div>
@@ -597,10 +585,9 @@ export function AssistantSettingsView({
           >
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="space-y-1">
-              <p className="font-semibold">Canal oficial WhatsApp GESTAO indisponível</p>
+              <p className="font-semibold">Canal oficial do WhatsApp indisponível</p>
               <p className="text-[11px] opacity-90">
-                {config.motivoConexaoIndisponivel ??
-                  "O pareamento e o envio de mensagens permanecem bloqueados enquanto o canal oficial não estiver ativo e habilitado neste ambiente."}
+                O envio de mensagens e o vínculo ficam indisponíveis enquanto o canal estiver desativado.
               </p>
               {temVinculo && situacao?.vinculado && (
                 <div className="flex flex-wrap items-center gap-2 pt-1.5">
@@ -690,7 +677,7 @@ export function AssistantSettingsView({
             <div className="flex items-center gap-2">
               <Phone className="h-4 w-4 text-primary" />
               <h3 className="font-display text-sm font-semibold text-foreground">
-                Pareamento do número WhatsApp (G007)
+                Vincular número de WhatsApp
               </h3>
             </div>
             <span className="rounded-full border border-border bg-muted/40 px-2.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -1003,7 +990,7 @@ export function AssistantSettingsView({
                     Aceito vincular meu WhatsApp ao assistente financeiro do OmniGestão
                   </span>
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    Autorizo o uso deste número apenas para comandos de texto autenticados nos meus perfis autorizados (G001). Toda gravação exige confirmação explícita (G004/G008) e o vínculo pode ser revogado a qualquer momento. Versão:{" "}
+                    Autorizo o uso deste número para interagir com o assistente nos meus perfis autorizados. Cada lançamento precisa da minha confirmação. Posso revogar o vínculo a qualquer momento. Versão:{" "}
                     <span className="font-mono">
                       {situacao?.consentimentoVersao ?? CONSENTIMENTO_WHATSAPP_VERSAO}
                     </span>
@@ -1051,7 +1038,7 @@ export function AssistantSettingsView({
               </h3>
             </div>
             <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-              Política G004/G008
+              Confirmação de lançamentos
             </span>
           </div>
 
@@ -1059,7 +1046,7 @@ export function AssistantSettingsView({
             <div>
               <p className="text-xs font-medium text-foreground">Exigir confirmação antes de gravar</p>
               <p className="text-[11px] text-muted-foreground">
-                O assistente prepara revisão G004 e aguarda seu &ldquo;Sim / Confirmar&rdquo; antes de aplicar (invariante obrigatório).
+                Antes de registrar um lançamento, o assistente pede que você confira os dados e confirme.
               </p>
             </div>
             <Switch
@@ -1073,7 +1060,7 @@ export function AssistantSettingsView({
             <div>
               <p className="text-xs font-medium text-foreground">Confirmar troca entre Pessoal e Empresa</p>
               <p className="text-[11px] text-muted-foreground">
-                Impede lançar gasto pessoal na empresa por engano em conversas ambíguas (G001/G008).
+                Ajuda a evitar registros no perfil errado.
               </p>
             </div>
             <Switch
@@ -1102,7 +1089,7 @@ export function AssistantSettingsView({
           {/* Perfis autorizados para esta sessão */}
           <div className="space-y-1.5 rounded-xl border border-border/80 bg-muted/20 p-3">
             <p className="text-[11px] font-semibold text-foreground">
-              Escopos autorizados para o assistente (G001)
+              Perfis autorizados para o assistente
             </p>
             {perfisAutorizados.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">
@@ -1215,7 +1202,7 @@ export function AssistantSettingsView({
           <p className="text-xs text-muted-foreground">
             {gateway.mode === "synthetic"
               ? "As preferências abaixo são validadas em memória no ambiente isolado."
-              : "Políticas de confirmação G004/G008 são aplicadas automaticamente pelo motor; envios proativos agendados não estão ativos nesta etapa."}
+              : "A confirmação de lançamentos é obrigatória. Os avisos agendados estão indisponíveis."}
           </p>
           <Button
             type="submit"
@@ -1229,131 +1216,6 @@ export function AssistantSettingsView({
           </Button>
         </div>
       </form>
-
-      {/* Multimodal Assistant Panel (Audio G009 + Image/PDF G010 + Honest 4-Axis Diagnostic) */}
-      <MultimodalAssistantPanel
-        snapshot={snapshot}
-        config={config}
-        gateway={gateway}
-        onSaved={onSaved}
-      />
-
-      {/* G007 / G008 Contract Readiness (read-only transparency) */}
-      {config.alinhamentoG007 && (
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm" data-testid="assistant-g007-alignment">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-primary" />
-              <h3 className="font-display text-sm font-semibold text-foreground">
-                Contratos G007 & Motor Conversacional G008 (PR #417)
-              </h3>
-            </div>
-            <span className="rounded-full border border-border bg-muted/40 px-2.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              Principal: {whatsappConectadoReal ? "VINCULO_TELEFONE_G007" : "SESSAO_WEB"}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-3">
-            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
-              <p className="text-[11px] text-muted-foreground">VerificadorVinculo (G007)</p>
-              <p className="mt-1 font-semibold text-foreground">
-                {config.alinhamentoG007.verificadorVinculoDisponivel ? "Ativo" : "Dormente"}
-              </p>
-            </div>
-            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
-              <p className="text-[11px] text-muted-foreground">Canal GESTAO (G006)</p>
-              <p className="mt-1 font-semibold text-foreground">
-                {config.alinhamentoG007.canalGestaoRegistrado
-                  ? `${config.canalAtivo ? "Ativo" : "Inativo"} (v${config.alinhamentoG007.canalVersao ?? 1})`
-                  : "Não registrado"}
-              </p>
-            </div>
-            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
-              <p className="text-[11px] text-muted-foreground">Motor G008 (PR #417)</p>
-              <p className="mt-1 font-semibold text-foreground">
-                {config.alinhamentoG007.motorConversacionalPr417 === "ATIVO"
-                  ? "Ativo (somente texto)"
-                  : "Dormente · PR #417"}
-              </p>
-            </div>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-            <span
-              className={cn(
-                "rounded-full border px-2.5 py-0.5",
-                config.alinhamentoG007.homologacoes.whatsappOficial
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                  : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-              )}
-            >
-              WhatsApp oficial: {config.alinhamentoG007.homologacoes.whatsappOficial ? "Canal ativo" : "Não ativo"}
-            </span>
-            <span
-              className={cn(
-                "rounded-full border px-2.5 py-0.5",
-                config.multimodal?.audioG009.homologacaoConcluida
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                  : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-              )}
-            >
-              Áudio (STT):{" "}
-              {config.multimodal?.audioG009.homologacaoConcluida
-                ? "Homologado"
-                : config.multimodal?.audioG009.processamentoDisponivel
-                  ? "Disponível (não homologado)"
-                  : "Indisponível"}
-            </span>
-            <span
-              className={cn(
-                "rounded-full border px-2.5 py-0.5",
-                config.multimodal?.documentoG010.homologacaoConcluida
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                  : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-              )}
-            >
-              Imagem (OCR):{" "}
-              {config.multimodal?.documentoG010.homologacaoConcluida
-                ? "Homologado"
-                : config.multimodal?.documentoG010.processamentoDisponivel
-                  ? "Disponível (não homologado)"
-                  : "Indisponível"}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Real Integration Dependencies Transparency Matrix */}
-      <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
-        <div className="mb-3 flex items-center gap-2">
-          <ShieldAlert className="h-4 w-4 text-primary" />
-          <h3 className="font-display text-sm font-semibold text-foreground">
-            Dependências reais de integração (transparência operacional)
-          </h3>
-        </div>
-        <div className="space-y-2">
-          {config.dependenciasPendentes.map((dep) => (
-            <div
-              key={dep.codigo}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/20 px-3.5 py-2.5 text-xs"
-            >
-              <div>
-                <p className="font-semibold text-foreground">
-                  <span className="mr-2 font-mono text-[11px] text-primary">{dep.codigo}</span>
-                  {dep.titulo}
-                </p>
-                <p className="text-[11px] text-muted-foreground">{dep.detalhe}</p>
-              </div>
-              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                {dep.status === "DISPONIVEL_EM_SANDBOX" || dep.status === "DISPONIVEL_NO_RUNTIME" ? (
-                  <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                ) : (
-                  <Lock className="h-3 w-3 text-amber-500" />
-                )}
-                {dep.status}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
 
       {/* Dialog: Confirmar Revogação do Vínculo WhatsApp */}
       <Dialog open={revogarDialogOpen} onOpenChange={setRevogarDialogOpen}>

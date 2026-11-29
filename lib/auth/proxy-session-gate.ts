@@ -13,6 +13,13 @@ import { CRITICAL_LEGACY_PAGES } from "@/lib/navigation/legacy-routes"
  * bloqueada que barra o ADMIN.
  */
 
+export function isIsolatedGestorMoneyPreview(pathname: string): boolean {
+  return process.env.NODE_ENV !== "production" &&
+    process.env.GESTOR_MONEY_ISOLATED_PREVIEW === "1" &&
+    (pathname === "/gestor-money/preview" || pathname === "/gestor-money/preview/" ||
+      pathname === "/api/gestor-money/assistente/conversa/preview")
+}
+
 /** Estáticos, assets, APIs (que se autoprotegem) e rotas de autenticação. */
 export function isPublicPath(pathname: string): boolean {
   if (pathname.startsWith("/_next")) return true
@@ -34,14 +41,7 @@ export function isPublicPath(pathname: string): boolean {
   if (pathname.startsWith("/workbox-") || pathname.startsWith("/worker-")) return true
   if (/\.(png|svg|ico|webp|jpg|jpeg|gif|webmanifest)$/i.test(pathname)) return true
   if (pathname === "/login" || pathname.startsWith("/login/")) return true
-  if (
-    process.env.NODE_ENV !== "production" &&
-    process.env.GESTOR_MONEY_ISOLATED_PREVIEW === "1" &&
-    (pathname === "/gestor-money/preview" || pathname === "/gestor-money/preview/")
-  ) {
-    return true
-  }
-  return false
+  return isIsolatedGestorMoneyPreview(pathname)
 }
 
 /** Regularização comercial e suporte — acessíveis sem entitlement resolvido. */

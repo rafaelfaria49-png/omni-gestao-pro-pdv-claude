@@ -1,5 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { GET } from "@/app/api/gestor-money/status/route"
+
+const role = vi.hoisted(() => ({ atual: "ADMIN" }))
+vi.mock("@/lib/auth/guard-enterprise", () => ({
+  requireEnterpriseSession: async () => ({ ok: true, session: { user: { role: role.atual } } }),
+}))
+const detalhes = new Request("http://localhost/api/gestor-money/status?diagnostico=1")
 
 describe("GET /api/gestor-money/status", () => {
   const prevEnv = {
@@ -13,6 +19,7 @@ describe("GET /api/gestor-money/status", () => {
   }
 
   afterEach(() => {
+    role.atual = "ADMIN"
     for (const [k, v] of Object.entries(prevEnv)) {
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
@@ -22,7 +29,7 @@ describe("GET /api/gestor-money/status", () => {
   it("retorna MODULE_DISABLED com Cache-Control privado e diagnóstico G003-STORAGE seguro quando desligado", async () => {
     delete process.env.GESTOR_MONEY_ENABLED
     delete process.env.GESTOR_MONEY_STORAGE_G003_ENABLED
-    const res = await GET()
+    const res = await GET(detalhes)
     expect(res.status).toBe(200)
     expect(res.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
 
@@ -67,7 +74,7 @@ describe("GET /api/gestor-money/status", () => {
     process.env.R2_SECRET_ACCESS_KEY = "super-secret-value-never-leak"
     process.env.R2_BUCKET = "bucket-privado-teste"
 
-    const res = await GET()
+    const res = await GET(detalhes)
     const text = await res.text()
     expect(text).not.toContain("key-secret-value-never-leak")
     expect(text).not.toContain("super-secret-value-never-leak")
@@ -99,5 +106,13 @@ describe("GET /api/gestor-money/status", () => {
     expect(body.storageG003.runtimeLiberado).toBe(false)
     expect(body.storageG003.privacidadeComprovadaNoRuntime).toBe(false)
     expect(body.storageG003.bloqueioCodigo).toBe("privacidade_bucket_nao_comprovada")
+  })
+
+  it("reserva detalhes técnicos aos administradores", async () => {
+    const resumo = await (await GET()).json()
+    expect(resumo.contratos).toEqual([])
+    expect(resumo).not.toHaveProperty("storageG003")
+    role.atual = "OPERADOR"
+    expect((await GET(detalhes)).status).toBe(403)
   })
 })

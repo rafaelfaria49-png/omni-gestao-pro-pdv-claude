@@ -213,31 +213,31 @@ export function AccountsWalletsView({
                 data-testid={`wallet-card-${conta.id}`}
                 className={cn(
                   "rounded-2xl border border-border bg-card p-5 shadow-sm transition-all",
-                  !conta.ativo && "opacity-60"
+                  !conta.ativo && "bg-muted/25"
                 )}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <div
-                      className="flex h-11 w-11 items-center justify-center rounded-xl text-white shadow-sm"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
                       style={{ backgroundColor: conta.cor }}
                     >
                       <Icon className="h-5 w-5" />
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-display text-base font-semibold text-foreground">{conta.nome}</h3>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="break-words font-display text-base font-semibold text-foreground">{conta.nome}</h3>
                         <span className="rounded-md bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
                           {rotuloTipoConta(conta.tipo)}
                         </span>
                       </div>
-                      <p className="text-xs text-muted-foreground">
+                      <p className="break-words text-xs text-muted-foreground">
                         {conta.instituicao || "Conta própria"}
                         {conta.identificadorInstrumento ? ` · ${conta.identificadorInstrumento}` : ""}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <span className="text-[11px] text-muted-foreground">{conta.ativo ? "Ativa" : "Inativa"}</span>
                     <Switch
                       checked={conta.ativo}
@@ -247,7 +247,7 @@ export function AccountsWalletsView({
                   </div>
                 </div>
 
-                <div className="mt-4 flex items-end justify-between gap-4 border-t border-border/70 pt-4">
+                <div className="mt-4 flex flex-wrap items-end justify-between gap-4 border-t border-border/70 pt-4">
                   <div>
                     <p className="text-[11px] text-muted-foreground">Saldo atual</p>
                     <p className="font-display text-2xl font-bold tabular-nums text-foreground">
@@ -257,13 +257,13 @@ export function AccountsWalletsView({
                   <div className="flex gap-4 text-right text-xs">
                     <div>
                       <p className="text-[10px] text-muted-foreground">Entradas</p>
-                      <p className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      <p className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                         +{formatarCentavosBRL(conta.entradasCentavos)}
                       </p>
                     </div>
                     <div>
                       <p className="text-[10px] text-muted-foreground">Saídas</p>
-                      <p className="font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+                      <p className="font-semibold tabular-nums text-rose-700 dark:text-rose-400">
                         −{formatarCentavosBRL(conta.saidasCentavos)}
                       </p>
                     </div>
@@ -277,7 +277,7 @@ export function AccountsWalletsView({
 
       {/* Recent internal transfers */}
       <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ArrowLeftRight className="h-4 w-4 text-primary" />
             <h3 className="font-display text-sm font-semibold text-foreground">
@@ -285,7 +285,7 @@ export function AccountsWalletsView({
             </h3>
           </div>
           <span className="text-[11px] text-muted-foreground">
-            Neutras no DRE/Gastos (G005)
+            Movimentam o saldo entre contas
           </span>
         </div>
         {transferencias.length === 0 ? (
@@ -321,7 +321,7 @@ export function AccountsWalletsView({
           <DialogHeader>
             <DialogTitle className="font-display">Nova conta ou carteira</DialogTitle>
             <DialogDescription className="text-xs">
-              Contrato G002 · Vinculada exclusivamente ao perfil {snapshot.perfil.tipo}.
+              A conta pertence ao perfil selecionado.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCriarConta} className="space-y-3.5">

@@ -4,12 +4,12 @@ import * as React from "react"
 import { StudioThemeContext } from "@/components/theme/ThemeProvider"
 import {
   BarChart3,
+  ArrowLeftRight,
   Bot,
   CheckCircle2,
   CreditCard,
   FlaskConical,
   LayoutDashboard,
-  Lock,
   Menu,
   Moon,
   Paperclip,
@@ -17,7 +17,6 @@ import {
   RefreshCw,
   Scale,
   ShieldAlert,
-  ShieldCheck,
   Sun,
   Tag,
   Wallet,
@@ -55,10 +54,13 @@ import { CategoriesView } from "./CategoriesView"
 import { ReportsView } from "./ReportsView"
 import { ReceiptsView } from "./ReceiptsView"
 import { AssistantSettingsView } from "./AssistantSettingsView"
+import { AssistantConversationView } from "./AssistantConversationView"
+import { TransactionsView } from "./TransactionsView"
 import { DashboardSkeleton } from "./shared"
 
 export type GestorMoneySection =
   | "dashboard"
+  | "movimentacoes"
   | "dividas"
   | "cartoes"
   | "contas"
@@ -73,14 +75,15 @@ const NAV_ITEMS: Array<{
   shortLabel: string
   icon: React.ComponentType<{ className?: string }>
 }> = [
-  { id: "dashboard", label: "Dashboard", shortLabel: "Início", icon: LayoutDashboard },
+  { id: "dashboard", label: "Visão geral", shortLabel: "Início", icon: LayoutDashboard },
+  { id: "movimentacoes", label: "Movimentações", shortLabel: "Movimentos", icon: ArrowLeftRight },
   { id: "dividas", label: "Dívidas", shortLabel: "Dívidas", icon: Scale },
   { id: "cartoes", label: "Cartões de Crédito", shortLabel: "Cartões", icon: CreditCard },
   { id: "contas", label: "Contas e Carteiras", shortLabel: "Contas", icon: Wallet },
   { id: "categorias", label: "Categorias", shortLabel: "Categorias", icon: Tag },
   { id: "comprovantes", label: "Comprovantes", shortLabel: "Anexos", icon: Paperclip },
   { id: "relatorios", label: "Relatórios", shortLabel: "Relatórios", icon: BarChart3 },
-  { id: "assistente", label: "Assistente WhatsApp", shortLabel: "Assistente", icon: Bot },
+  { id: "assistente", label: "Assistente", shortLabel: "Assistente", icon: Bot },
 ]
 
 export function GestorMoneyApp({
@@ -91,6 +94,7 @@ export function GestorMoneyApp({
   situacaoVinculoAction,
   cancelarPareamentoAction,
   revogarVinculoAction,
+  leituraSimulada = false,
 }: {
   mode?: "real" | "synthetic"
   customGateway?: GestorMoneyGateway
@@ -99,6 +103,7 @@ export function GestorMoneyApp({
   situacaoVinculoAction?: WhatsAppPairingActions["consultarSituacao"]
   cancelarPareamentoAction?: WhatsAppPairingActions["cancelarPareamento"]
   revogarVinculoAction?: WhatsAppPairingActions["revogarVinculo"]
+  leituraSimulada?: boolean
 }) {
   const gateway = React.useMemo(
     () => customGateway ?? (mode === "synthetic" ? createSyntheticGestorMoneyGateway() : createRealBoundaryGateway()),
@@ -144,6 +149,9 @@ export function GestorMoneyApp({
   const [snapshot, setSnapshot] = React.useState<ConsultaFinanceiraSnapshot | null>(null)
   const [assistenteConfig, setAssistenteConfig] = React.useState<AssistenteWhatsAppConfig | null>(null)
   const [lastFeedback, setLastFeedback] = React.useState<string | null>(null)
+  const [assistantTab, setAssistantTab] = React.useState<"conversa" | "whatsapp">("conversa")
+  const perfilEmUso = React.useRef<TipoPerfilFinanceiro>("PESSOAL")
+  const ultimaCarga = React.useRef(0)
 
   // Quick Entry modal & Mobile "More" sheet
   const [quickEntryOpen, setQuickEntryOpen] = React.useState(false)
@@ -164,10 +172,13 @@ export function GestorMoneyApp({
 
   const loadData = React.useCallback(
     async (targetTipo: TipoPerfilFinanceiro, isRefresh = false) => {
+      if (targetTipo !== perfilEmUso.current) return
+      const pedido = ++ultimaCarga.current
       if (isRefresh) setRefreshing(true)
       else setLoading(true)
       try {
         const [rd, listaPerfis] = await Promise.all([gateway.obterReadiness(), gateway.listarPerfis()])
+        if (pedido !== ultimaCarga.current) return
         setReadiness(rd)
         setPerfis(listaPerfis)
 
@@ -182,13 +193,22 @@ export function GestorMoneyApp({
         const sel = seletorFromPerfil(escolhido)
         const [snap, assist] = await Promise.all([
           gateway.obterSnapshot(sel),
-          gateway.obterAssistenteConfig(sel),
+          gateway.obterAssistenteConfig(sel).catch(() => null),
         ])
+        if (pedido !== ultimaCarga.current) return
         setSnapshot(snap)
         setAssistenteConfig(assist)
+      } catch {
+        if (pedido === ultimaCarga.current) {
+          setSnapshot(null)
+          setAssistenteConfig(null)
+          setReadiness(null)
+        }
       } finally {
-        setLoading(false)
-        setRefreshing(false)
+        if (pedido === ultimaCarga.current) {
+          setLoading(false)
+          setRefreshing(false)
+        }
       }
     },
     [gateway, seletorFromPerfil]
@@ -200,14 +220,16 @@ export function GestorMoneyApp({
 
   const handleSelectProfile = (novoTipo: TipoPerfilFinanceiro) => {
     if (novoTipo === perfilTipo) return
+    perfilEmUso.current = novoTipo
+    ultimaCarga.current++
+    setLoading(true)
+    setSnapshot(null)
+    setAssistenteConfig(null)
+    setQuickEntryOpen(false)
     setPerfilTipo(novoTipo)
     setLastFeedback(null)
     toast({
-      title: `Escopo alternado para ${novoTipo === "PESSOAL" ? "Pessoal" : "Empresa"}`,
-      description:
-        novoTipo === "PESSOAL"
-          ? "Dados estritamente isolados no cofre pessoal (sem loja vinculada · G001)."
-          : "Dados estritamente isolados no escopo empresarial da loja ativa (G001).",
+      title: `Perfil alterado para ${novoTipo === "PESSOAL" ? "Pessoal" : "Empresa"}`,
     })
   }
 
@@ -221,10 +243,11 @@ export function GestorMoneyApp({
   }
 
   const handleOperationSuccess = async (feedback: OperacaoFeedback) => {
-    setLastFeedback(`${feedback.mensagem} (${feedback.contratoG004})`)
+    if (perfilTipo !== perfilEmUso.current) return
+    setLastFeedback(feedback.mensagem)
     toast({
       title: "Operação registrada",
-      description: `${feedback.mensagem} · Contrato ${feedback.contratoG004}`,
+      description: feedback.mensagem,
     })
     await loadData(perfilTipo, true)
   }
@@ -261,12 +284,9 @@ export function GestorMoneyApp({
           <div className="flex items-center gap-2">
             <FlaskConical className="h-3.5 w-3.5 shrink-0" />
             <span>
-              <strong>AMBIENTE ISOLADO · DADOS SINTÉTICOS</strong> — Valores ilustrativos para validação da interface G006-5. Não são dados reais.
+              <strong>AMBIENTE DE DEMONSTRAÇÃO</strong> · Perfis, valores e operações fictícios.
             </span>
           </div>
-          <span className="rounded-full border border-amber-500/40 bg-background/60 px-2 py-0.5 font-mono text-[10px]">
-            PR #405 pendente
-          </span>
         </div>
       )}
 
@@ -282,7 +302,6 @@ export function GestorMoneyApp({
                 <h1 className="font-display text-base font-bold leading-tight tracking-tight text-foreground">
                   Gestor Money
                 </h1>
-                <p className="text-[11px] text-muted-foreground">Omni Premium · G001–G006</p>
               </div>
             </div>
 
@@ -307,7 +326,7 @@ export function GestorMoneyApp({
             </Button>
           </div>
 
-          <nav className="flex-1 space-y-1 p-3" aria-label="Módulos do Gestor Money">
+          <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3" aria-label="Módulos do Gestor Money">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon
               const active = section === item.id
@@ -316,6 +335,7 @@ export function GestorMoneyApp({
                   key={item.id}
                   type="button"
                   data-testid={`nav-${item.id}`}
+                  aria-current={active ? "page" : undefined}
                   onClick={() => setSection(item.id)}
                   className={cn(
                     "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all",
@@ -446,56 +466,20 @@ export function GestorMoneyApp({
                     <div className="space-y-1.5">
                       <h2 className="font-display text-lg font-bold text-foreground">
                         {readiness?.state === "READY"
-                          ? "Gestor Money · Nenhum perfil financeiro provisionado para sua sessão"
+                          ? "Nenhum perfil financeiro disponível"
                           : readiness?.state === "MODULE_DISABLED"
-                            ? "Gestor Money · Módulo integrado em modo dormente"
-                            : "Gestor Money · Aguardando fundação G001–G006 (PR #405)"}
+                            ? "Gestor Money desativado"
+                            : "Gestor Money indisponível"}
                       </h2>
                       <p className="text-sm text-muted-foreground">
                         {readiness?.state === "READY"
-                          ? "A fundação G001–G006 está ativa neste ambiente, mas ainda não existe perfil PESSOAL ou vínculo EMPRESA ativo para o usuário autenticado."
-                          : readiness?.mensagem ??
-                            "Os contratos reais do motor financeiro G001–G006 permanecem dormentes enquanto GESTOR_MONEY_ENABLED estiver desligada."}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        Para manter integridade financeira absoluta, nenhum dado simulado é apresentado no modo real e ações indisponíveis permanecem bloqueadas.
+                          ? "Sua conta ainda não tem acesso a um perfil pessoal ou de empresa."
+                          : "Tente atualizar a página ou entre em contato com o administrador."}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                {readiness && (
-                  <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
-                    <div className="mb-3 flex items-center gap-2">
-                      <ShieldCheck className="h-4 w-4 text-primary" />
-                      <h3 className="font-display text-sm font-semibold text-foreground">
-                        Matriz de prontidão dos contratos (G001–G007)
-                      </h3>
-                    </div>
-                    <div className="space-y-2">
-                      {readiness.contratos.map((c) => (
-                        <div
-                          key={c.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/20 px-3.5 py-2.5 text-xs"
-                        >
-                          <div>
-                            <p className="font-semibold text-foreground">
-                              <span className="mr-2 font-mono text-primary">{c.id}</span>
-                              {c.nome}
-                            </p>
-                            <p className="text-[11px] text-muted-foreground">
-                              {c.origem} — {c.detalhe}
-                            </p>
-                          </div>
-                          <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                            <Lock className="h-3 w-3 text-amber-500" />
-                            {c.disponivelNoRuntime ? "Disponível" : "Pendente"}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
             ) : (
               <>
@@ -544,16 +528,36 @@ export function GestorMoneyApp({
                   />
                 )}
                 {section === "relatorios" && <ReportsView snapshot={snapshot} />}
-                {section === "assistente" && assistenteConfig && (
-                  <AssistantSettingsView
-                    snapshot={snapshot}
-                    perfisAutorizados={perfis}
-                    config={assistenteConfig}
-                    gateway={gateway}
-                    pairingActions={resolvedPairingActions}
-                    onSaved={handleOperationSuccess}
-                    onPairingChanged={() => loadData(perfilTipo, true)}
-                  />
+                {section === "movimentacoes" && (
+                  <TransactionsView key={snapshot.perfil.perfilId} snapshot={snapshot} gateway={gateway} onChanged={handleOperationSuccess} />
+                )}
+                {section === "assistente" && (
+                  <div className="space-y-4">
+                    <div role="group" aria-label="Canais do assistente" className="flex flex-wrap gap-2">
+                      <Button type="button" variant={assistantTab === "conversa" ? "default" : "outline"} aria-pressed={assistantTab === "conversa"} onClick={() => setAssistantTab("conversa")}>Conversa no app</Button>
+                      <Button type="button" variant={assistantTab === "whatsapp" ? "default" : "outline"} aria-pressed={assistantTab === "whatsapp"} onClick={() => setAssistantTab("whatsapp")}>WhatsApp e preferências</Button>
+                    </div>
+                    {assistantTab === "conversa" ? (
+                      <AssistantConversationView
+                        key={snapshot.perfil.perfilId}
+                        perfil={snapshot.perfil}
+                        demonstracao={gateway.mode === "synthetic"}
+                        leituraSimulada={leituraSimulada}
+                        onFinanceUpdated={() => void loadData(perfilTipo, true)}
+                      />
+                    ) : assistenteConfig ? (
+                      <AssistantSettingsView
+                        key={snapshot.perfil.perfilId}
+                        snapshot={snapshot}
+                        perfisAutorizados={perfis}
+                        config={assistenteConfig}
+                        gateway={gateway}
+                        pairingActions={resolvedPairingActions}
+                        onSaved={handleOperationSuccess}
+                        onPairingChanged={() => loadData(perfilTipo, true)}
+                      />
+                    ) : <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">As configurações do WhatsApp estão indisponíveis.</p>}
+                  </div>
                 )}
               </>
             )}
@@ -583,15 +587,16 @@ export function GestorMoneyApp({
 
           <button
             type="button"
-            data-testid="mobile-nav-dividas"
-            onClick={() => setSection("dividas")}
+            data-testid="mobile-nav-movimentacoes"
+            aria-current={section === "movimentacoes" ? "page" : undefined}
+            onClick={() => setSection("movimentacoes")}
             className={cn(
               "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium",
-              section === "dividas" ? "text-primary" : "text-muted-foreground"
+              section === "movimentacoes" ? "text-primary" : "text-muted-foreground"
             )}
           >
-            <Scale className="h-5 w-5" />
-            <span>Dívidas</span>
+            <ArrowLeftRight className="h-5 w-5" />
+            <span>Movimentos</span>
           </button>
 
           <div className="flex items-center justify-center">
@@ -626,7 +631,7 @@ export function GestorMoneyApp({
             onClick={() => setMobileMoreOpen(true)}
             className={cn(
               "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium",
-              ["contas", "categorias", "comprovantes", "relatorios", "assistente"].includes(section)
+              ["dividas", "contas", "categorias", "comprovantes", "relatorios", "assistente"].includes(section)
                 ? "text-primary"
                 : "text-muted-foreground"
             )}
@@ -645,7 +650,7 @@ export function GestorMoneyApp({
           </SheetHeader>
           <div className="mt-4 grid grid-cols-2 gap-2.5">
             {NAV_ITEMS.filter((n) =>
-              ["contas", "categorias", "comprovantes", "relatorios", "assistente"].includes(n.id)
+              ["dividas", "contas", "categorias", "comprovantes", "relatorios", "assistente"].includes(n.id)
             ).map(
               (item) => {
                 const Icon = item.icon

@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto"
+import { PDFDocument } from "pdf-lib"
 import { describe, expect, it, vi } from "vitest"
+import { COMPROVANTE_VENDA_SINTETICO } from "@/test/gastos/comprovante-venda-fixture"
 import { LIMITES_MIDIA, type DocumentoExtraido } from "./contratos"
 import {
   avisoHonestidadeDocumento,
@@ -18,6 +20,33 @@ const IMG_BYTES = Buffer.from("fake-jpeg-bytes-legivel")
 const IMG_SHA = sha256Hex(IMG_BYTES)
 
 describe("documento-g010 — sanitizarDocumentoExtraido", () => {
+  it("preserva os campos da venda não fiscal e não deduz pagamento ou receita", async () => {
+    const provider = criarProviderDocumentoSimulado({ "*": {
+      ...COMPROVANTE_VENDA_SINTETICO,
+      tipoDocumento: "DOCUMENTO_COMERCIAL",
+      numeroVenda: undefined,
+      numeroDocumento: COMPROVANTE_VENDA_SINTETICO.numeroVenda,
+      efeitoFinanceiro: "RECEBIMENTO_DECLARADO",
+    } })
+    const r = await processarDocumentoG010({
+      bytes: IMG_BYTES,
+      mime: "image/jpeg",
+      nomeArquivo: "venda-sintetica.jpg",
+      sha256: IMG_SHA,
+    }, provider)
+    expect(r).toMatchObject({
+      ok: true,
+      documento: COMPROVANTE_VENDA_SINTETICO,
+      referenciaIntegracaoFutura: {
+        categoriaFluxo: "DOCUMENTO_COMERCIAL",
+        documentoHash: IMG_SHA,
+        numeroVenda: COMPROVANTE_VENDA_SINTETICO.numeroVenda,
+      },
+      homologado: false,
+    })
+    expect(sanitizarDocumentoExtraido({ ...COMPROVANTE_VENDA_SINTETICO, hora: "25:99:06" }).hora).toBeUndefined()
+  })
+
   it("preserva centavos exatos, converte decimais sem float e descarta valores inválidos", () => {
     const doc = sanitizarDocumentoExtraido({
       legibilidade: "LEGIVEL",
@@ -192,8 +221,8 @@ describe("documento-g010 — classificação de todos os 11 tipos de documento e
     {
       nome: "doc-comercial.jpg",
       tipo: "DOCUMENTO_COMERCIAL",
-      efeitoEsperado: "COMPRA_A_CONFIRMAR_PAGAMENTO",
-      trechoAviso: "não comprova que já foi pago",
+      efeitoEsperado: "PERSPECTIVA_COMERCIAL_A_CONFIRMAR",
+      trechoAviso: "como ele se relaciona com o seu perfil",
       categoriaIntegracao: "DOCUMENTO_COMERCIAL",
     },
     {
@@ -571,12 +600,14 @@ describe("documento-g010 — criarProviderDocumentoOpenAI", () => {
     )
   })
 
-  it("extrai texto seguro de PDF (até 4000 chars) e envia como texto não confiável", async () => {
+  it("limita texto local e envia PDF válido inline sem criar arquivo externo", async () => {
     const longText = "Boleto Distribuidora Peças R$ 350,00 ".repeat(200)
-    const pdfBytes = Buffer.from(`%PDF-1.4\n1 0 obj\n(${longText}) Tj\nendobj\n%%EOF`)
-    const extraido = extrairTextoSeguroPdf(pdfBytes)
+    const extraido = extrairTextoSeguroPdf(Buffer.from(`%PDF-1.4\n1 0 obj\n(${longText}) Tj\nendobj\n%%EOF`))
     expect(extraido.length).toBeLessThanOrEqual(LIMITES_MIDIA.MAX_TEXTO_OCR)
     expect(extraido).toContain("Boleto Distribuidora")
+    const pdf = await PDFDocument.create()
+    pdf.addPage().drawText("Boleto Distribuidora Peças R$ 350,00")
+    const pdfBytes = Buffer.from(await pdf.save())
 
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
@@ -617,6 +648,26 @@ describe("documento-g010 — criarProviderDocumentoOpenAI", () => {
     expect(res.documento.tipoDocumento).toBe("BOLETO")
     expect(res.documento.efeitoFinanceiro).toBe("OBRIGACAO_NAO_PAGA")
     expect(res.textoBruto?.length).toBeLessThanOrEqual(LIMITES_MIDIA.MAX_TEXTO_OCR)
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string)
+    expect(body.store).toBe(false)
+    expect(body.messages[1].content[1]).toEqual({
+      type: "file",
+      file: { filename: "comprovante.pdf", file_data: `data:application/pdf;base64,${pdfBytes.toString("base64")}` },
+    })
+  })
+
+  it("rejeita PDF com páginas comprimidas demais antes de chamar o serviço", async () => {
+    const pdf = await PDFDocument.create()
+    for (let pagina = 0; pagina <= LIMITES_MIDIA.MAX_PAGINAS_PDF; pagina++) pdf.addPage()
+    const fetchMock = vi.fn()
+    const provider = criarProviderDocumentoOpenAI({ OPENAI_API_KEY: "sk-teste" }, { fetchFn: fetchMock })
+    expect(await provider.extrair({
+      bytes: Buffer.from(await pdf.save()),
+      mime: "application/pdf",
+      nomeArquivo: "longo.pdf",
+      paginasPdf: 1,
+    })).toMatchObject({ ok: false, codigo: "PDF_MUITAS_PAGINAS" })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("trata HTTP 429 como PROVEDOR_ERRO_TEMPORARIO (transitorio: true)", async () => {

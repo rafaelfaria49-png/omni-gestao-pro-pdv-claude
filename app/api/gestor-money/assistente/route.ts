@@ -8,6 +8,7 @@ import { diagnosticarStorageComprovantes } from "@/lib/gestor-money/server/docum
 import { diagnosticarCapacidadesMultimodais } from "@/lib/gestor-money-assistente/multimodal/contratos"
 import { situacaoVinculo } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
 import { canalGestaoLigado } from "@/lib/gestor-money-assistente/whatsapp/webhook"
+import { lerCanalGestaoRegistrado } from "@/lib/gestor-money-assistente/whatsapp/ingress-db"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -42,37 +43,12 @@ export async function GET(req: Request) {
   const canalFlagLigada = canalGestaoLigado(process.env)
   const numeroAssistente = process.env.GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO?.trim() || null
 
-  // Leitura defensiva de whatsapp_canais (G006):
-  // Por isolamento RLS do G006 (`g006_canal_read`), o runtime web normalmente não tem visibilidade
-  // sobre `whatsapp_canais` (apenas `omni_gastos_ingress`/`worker`/`operator`). Quando inacessível,
-  // a disponibilidade no runtime web exige flag ligada + número oficial de exibição configurado;
-  // se a tabela estiver visível e registrar canal inativo, prevalece o bloqueio honesto.
-  const canalGestao = canalFlagLigada
-    ? await prisma.whatsAppCanal
-        .findFirst({
-          where: { papel: "GESTAO", storeId: null },
-          select: { ativo: true, versao: true },
-          orderBy: [{ ativo: "desc" }, { createdAt: "desc" }],
-        })
-        .catch(() => null)
-    : null
-
-  const canalAtivo = canalFlagLigada
-    ? canalGestao !== null
-      ? Boolean(canalGestao.ativo)
-      : Boolean(numeroAssistente)
-    : false
-
-  let situacaoInicial: SituacaoVinculoWhatsAppDados | null = null
-  if (canalFlagLigada) {
-    const rawSit = await situacaoVinculo(prisma, authRes.contexto.userId).catch(() => null)
-    if (rawSit) {
-      situacaoInicial = {
-        ...rawSit,
-        numeroAssistente,
-      }
-    }
-  }
+  const [canalGestao, situacao] = canalFlagLigada ? await Promise.all([
+    lerCanalGestaoRegistrado().catch(() => null),
+    situacaoVinculo(prisma, authRes.contexto.userId).catch(() => null),
+  ]) : [null, null]
+  const canalAtivo = canalFlagLigada && canalGestao?.ativo === true
+  const situacaoInicial: SituacaoVinculoWhatsAppDados | null = situacao ? { ...situacao, numeroAssistente } : null
 
   const vinculado = situacaoInicial?.estado === "VINCULADO" && situacaoInicial.vinculado !== null
   const numeroVinculadoMascarado = situacaoInicial?.vinculado?.telefoneMascarado ?? null
@@ -117,7 +93,7 @@ export async function GET(req: Request) {
     canalPapel: "GESTAO",
     canalAtivo,
     canalFlagLigada,
-    workerFilaAtivo: canalFlagLigada && canalAtivo,
+    workerFilaAtivo: false,
     numeroVinculadoMascarado,
     podeAlterarConexaoReal,
     motivoConexaoIndisponivel,
@@ -166,7 +142,7 @@ export async function GET(req: Request) {
       motorConversacionalPr417:
         canalFlagLigada && canalAtivo ? "ATIVO" : "DORMENTE_PR_417",
       homologacoes: {
-        whatsappOficial: canalFlagLigada && canalAtivo,
+        whatsappOficial: false,
         audioStt: multimodal.audioG009.homologacaoConcluida,
         imagemOcr: multimodal.documentoG010.homologacaoConcluida,
       },

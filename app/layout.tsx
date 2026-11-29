@@ -12,6 +12,7 @@ import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { canAccessPage } from '@/lib/auth/page-access'
 import { getPermissionsFromSession } from '@/lib/auth/enterprise-permissions'
+import { isIsolatedGestorMoneyPreview } from '@/lib/auth/proxy-session-gate'
 import { ASSISTEC_ACTIVE_STORE_COOKIE } from '@/lib/store-defaults'
 
 const inter = localFont({
@@ -75,12 +76,9 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode
 }>) {
-  const session = await auth()
   const path = (await headers()).get('x-omni-pathname') || '/'
-  const isIsolatedGestorPreview =
-    process.env.NODE_ENV !== 'production' &&
-    process.env.GESTOR_MONEY_ISOLATED_PREVIEW === '1' &&
-    (path === '/gestor-money/preview' || path === '/gestor-money/preview/')
+  const isIsolatedGestorPreview = isIsolatedGestorMoneyPreview(path)
+  const session = isIsolatedGestorPreview ? null : await auth()
   const isPublic = path === '/' || path === '/privacy' || path === '/baixar' || path === '/suporte' ||
     path === '/gestao-lojas' || path === '/gestao-lojas/' ||
     isIsolatedGestorPreview ||
@@ -112,9 +110,9 @@ export default async function RootLayout({
           disableTransitionOnChange={false}
         >
           <LegibilityProvider>
-            <SessionProvider session={session}>
-              {children}
-            </SessionProvider>
+            {isIsolatedGestorPreview ? children : (
+              <SessionProvider session={session}>{children}</SessionProvider>
+            )}
           </LegibilityProvider>
           <Toaster />
         </ThemeProvider>

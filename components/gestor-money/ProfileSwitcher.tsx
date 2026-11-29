@@ -24,8 +24,8 @@ export function ProfileSwitcher({
   return (
     <div className={cn("space-y-1.5", compact && "space-y-0")}>
       <div
-        role="tablist"
-        aria-label="Seletor seguro de perfil financeiro"
+        role="group"
+        aria-label="Perfil financeiro"
         className={cn(
           "grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/60 p-1",
           compact && "w-[196px] sm:w-[224px]"
@@ -33,15 +33,14 @@ export function ProfileSwitcher({
       >
         <button
           type="button"
-          role="tab"
-          aria-selected={ativo?.tipo === "PESSOAL"}
+          aria-pressed={ativo?.tipo === "PESSOAL"}
           disabled={disabled || !temPessoal}
           data-testid="profile-switch-pessoal"
           onClick={() => onSelect("PESSOAL")}
           className={cn(
-            "flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all",
+            "flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
             ativo?.tipo === "PESSOAL"
-              ? "bg-emerald-600 text-white shadow-sm dark:bg-emerald-500 dark:text-slate-950"
+              ? "bg-emerald-700 text-white shadow-sm dark:bg-emerald-500 dark:text-slate-950"
               : "text-muted-foreground hover:text-foreground",
             (disabled || !temPessoal) && "cursor-not-allowed opacity-50"
           )}
@@ -51,13 +50,12 @@ export function ProfileSwitcher({
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={ativo?.tipo === "EMPRESA"}
+          aria-pressed={ativo?.tipo === "EMPRESA"}
           disabled={disabled || !temEmpresa}
           data-testid="profile-switch-empresa"
           onClick={() => onSelect("EMPRESA")}
           className={cn(
-            "flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all",
+            "flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
             ativo?.tipo === "EMPRESA"
               ? "bg-primary text-primary-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground",
@@ -80,7 +78,7 @@ export function ProfileSwitcher({
           <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate font-medium">
             {ativo.tipo === "PESSOAL"
-              ? "Isolado · Sem loja (G001)"
+              ? "Perfil pessoal privado"
               : `Loja vinculada · ${ativo.nomeExibicao.replace("Empresa · ", "")}`}
           </span>
         </div>

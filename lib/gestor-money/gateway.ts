@@ -57,6 +57,12 @@ import {
   createSyntheticPersonalState,
   type PerfilSyntheticState,
 } from "./synthetic-dataset"
+import {
+  historicoMovimentacoesDemonstracao,
+  type AjusteMovimentacao,
+  type MovimentacaoHistorico,
+  type PeriodoMovimentacoes,
+} from "./transactions"
 
 export interface GestorMoneyGateway {
   readonly mode: "real" | "synthetic"
@@ -67,6 +73,12 @@ export interface GestorMoneyGateway {
     periodo?: { dataInicio?: string; dataFim?: string }
   ): Promise<ConsultaFinanceiraSnapshot | null>
   obterAssistenteConfig(seletor: FinanceiroPerfilSeletor): Promise<AssistenteWhatsAppConfig>
+  obterMovimentacoes?(
+    seletor: FinanceiroPerfilSeletor,
+    periodo: PeriodoMovimentacoes,
+    signal?: AbortSignal
+  ): Promise<MovimentacaoHistorico[]>
+  ajustarMovimentacao?(seletor: FinanceiroPerfilSeletor, ajuste: AjusteMovimentacao): Promise<OperacaoFeedback>
   salvarPreferenciasAssistente(
     seletor: FinanceiroPerfilSeletor,
     prefs: Pick<AssistenteWhatsAppConfig, "preferenciasConfirmacao" | "notificacoes">
@@ -480,6 +492,10 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
       return buildSnapshotFromState(st, periodo)
     },
 
+    async obterMovimentacoes(seletor, periodo) {
+      return historicoMovimentacoesDemonstracao(buildSnapshotFromState(resolveState(seletor), periodo), periodo)
+    },
+
     async obterAssistenteConfig(seletor) {
       const st = resolveState(seletor)
       return {
@@ -830,6 +846,7 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
           tipo: "saida",
           valorCentavos: p.valorCentavos,
           transferencia: true,
+          grupoTransferenciaId: movOut,
           despesaCentavos: "0",
           receitaCentavos: "0",
           formaPagamento: "transferencia",
@@ -850,6 +867,7 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
           tipo: "entrada",
           valorCentavos: p.valorCentavos,
           transferencia: true,
+          grupoTransferenciaId: movOut,
           despesaCentavos: "0",
           receitaCentavos: "0",
           formaPagamento: "transferencia",
@@ -1439,6 +1457,26 @@ export function createRealBoundaryGateway(fetchImpl: typeof fetch = fetch): Gest
       } catch {
         return null
       }
+    },
+
+    async obterMovimentacoes(seletor, periodo, signal) {
+      const res = await fetchImpl(
+        `/api/gestor-money/movimentacoes?${queryParamsFromSeletor(seletor, periodo)}`,
+        { cache: "no-store", signal }
+      )
+      const data = await parseRealApiResponse<{ ok: true; movimentacoes: MovimentacaoHistorico[] }>(res)
+      return data.movimentacoes
+    },
+
+    async ajustarMovimentacao(seletor, ajuste) {
+      const res = await fetchImpl("/api/gestor-money/movimentacoes", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-gestor-money-ajuste": "1" },
+        cache: "no-store",
+        body: JSON.stringify({ seletor, ajuste }),
+      })
+      const data = await parseRealApiResponse<{ ok: true; feedback: OperacaoFeedback }>(res)
+      return data.feedback
     },
 
     async obterAssistenteConfig(seletor) {

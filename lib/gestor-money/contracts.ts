@@ -356,6 +356,7 @@ export interface EventoFinanceiroResumo {
   tipo: "entrada" | "saida"
   valorCentavos: CentavosString
   transferencia: boolean
+  grupoTransferenciaId?: string
   despesaCentavos: CentavosString
   receitaCentavos: CentavosString
   formaPagamento?: MeioPagamentoGasto
