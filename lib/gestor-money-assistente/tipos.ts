@@ -10,9 +10,12 @@ import type { PropostaGasto } from "@/lib/gastos/operacao-schema"
 import type {
   CandidatoDuplicidade,
   EfeitoFinanceiroDocumento,
+  EvidenciaVendaDocumento,
   ItemDocumentoExtraido,
   PortaArquivamentoDocumento,
   PortaDuplicidadeFinanceira,
+  PortaVendasComerciais,
+  ReferenciaIntegracaoDocumento,
   TipoDocumentoFinanceiro,
 } from "./multimodal/contratos"
 
@@ -70,14 +73,8 @@ export type Extracao = {
   tipoDocumento?: TipoDocumentoFinanceiro
   efeitoFinanceiro?: EfeitoFinanceiroDocumento
   itensDocumento?: ItemDocumentoExtraido[]
-  referenciaIntegracaoFutura?: {
-    categoriaFluxo: "COMPRA_MERCADORIA" | "DOCUMENTO_COMERCIAL" | "COMPROVANTE_FINANCEIRO"
-    documentoHash: string
-    numeroDocumento?: string
-    identificadorTransacao?: string
-    fornecedor?: string
-    itens?: ItemDocumentoExtraido[]
-  }
+  referenciaIntegracaoFutura?: ReferenciaIntegracaoDocumento
+  vendaNoDocumento?: EvidenciaVendaDocumento
 }
 
 export type PlanoConsulta = {
@@ -97,7 +94,7 @@ export type Interpretacao = {
   sinaisSuspeitos: string[]
 }
 
-export type Campo = "valor" | "perfil" | "formaPagamento" | "conta" | "contaDestino" | "fatura" | "vencimento" | "cartao" | "parcelas" | "titulo" | "jaFoiPago" | "duplicidade"
+export type Campo = "valor" | "perfil" | "formaPagamento" | "conta" | "contaDestino" | "fatura" | "vencimento" | "cartao" | "parcelas" | "titulo" | "jaFoiPago" | "duplicidade" | "perspectivaComercial"
 
 export type EstadoRascunho = "COLETANDO" | "AGUARDANDO_CONFIRMACAO" | "EM_EXECUCAO" | "INCERTO"
   | "APLICADO" | "CANCELADO" | "EXPIRADO"
@@ -128,6 +125,8 @@ export type DadosRascunho = Extracao & {
   proveniencia?: Partial<Record<keyof Extracao, Proveniencia>>
   /** G010: nota fiscal/cupom/comercial aguarda confirmar se já foi pago antes de propor GASTO_PAGO vs CONTA_PAGAR. */
   aguardandoConfirmacaoPagamento?: boolean
+  /** Só é definida após o usuário identificar a compra neste perfil. */
+  perspectivaComercial?: "COMPRA"
   /** G009/G010: candidatos de duplicidade encontrados exclusivamente no perfil autorizado. */
   duplicidadeCandidatos?: CandidatoDuplicidade[]
   duplicidadeIgnorada?: boolean
@@ -268,7 +267,12 @@ export interface PortaConsulta {
 }
 
 export type ResultadoExecucao =
-  | { ok: true; operacaoId: string; valorCentavos: string }
+  | {
+      ok: true
+      operacaoId: string
+      valorCentavos: string
+      alvoDocumento?: { tipo: CandidatoDuplicidade["alvoTipo"]; id: string }
+    }
   /** DEFINITIVO: o servidor recusou antes do COMMIT — nada foi gravado. */
   | { ok: false; tipo: "DEFINITIVO"; codigo: string }
   /** INCERTO: não se sabe se houve COMMIT — só a mesma chave pode ser reenviada. */
@@ -299,6 +303,7 @@ export type DependenciasMotor = {
   ttlRascunhoMs?: number
   /** G009/G010: detecção de duplicidade isolada ao perfil/loja autorizado (`ctx`). */
   duplicidade?: PortaDuplicidadeFinanceira
+  vendasComerciais?: PortaVendasComerciais
   /** G003-STORAGE: arquivamento permanente opcional (falha fechado se privacidade R2 não comprovada). */
   arquivamento?: PortaArquivamentoDocumento
   /** Fornecedor efêmero do arquivo em memória para arquivamento sob confirmação explícita. */

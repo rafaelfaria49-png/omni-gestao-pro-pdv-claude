@@ -34,6 +34,7 @@ import {
   duplicidadeG005,
   execucaoG004,
   listarPerfisDoUsuario,
+  vendasComerciaisGestorMoney,
 } from "../adaptador-servidor"
 import type { EntradaConversa } from "../entradas"
 import { processarMensagem, reconciliarPendencia } from "../motor"
@@ -162,6 +163,7 @@ function dependenciasMotor(
     agora: d.agora ?? (() => new Date()),
     novoId: d.novoId ?? (() => randomUUID()),
     duplicidade: d.duplicidade ?? duplicidadeG005,
+    vendasComerciais: vendasComerciaisGestorMoney,
     arquivamento: d.arquivamento ?? criarArquivamentoG003(d.storageDocumentos ?? null),
     ...(midiaEfemera ? { midiaEfemera } : {}),
   }

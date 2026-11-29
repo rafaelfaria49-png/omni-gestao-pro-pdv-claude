@@ -59,8 +59,10 @@ export type DiagnosticoCapacidadeMultimodal = {
   providerId: ProvedorAudioId | ProvedorDocumentoId
   /** Chave/configuração do provider presente no ambiente. */
   providerConfigurado: boolean
-  /** Processamento efetivamente executável no runtime atual. */
+  /** O runtime tem configuração suficiente para tentar processar. */
   processamentoDisponivel: boolean
+  /** Presença de configuração não comprova que o serviço está atendendo. */
+  operacionalidade?: "NAO_CONFIGURADO" | "NAO_VERIFICADA" | "OPERACIONAL" | "INDISPONIVEL" | "SIMULADO"
   /** Homologação externa real concluída (nunca true sem prova real). */
   homologacaoConcluida: boolean
   /** Canal oficial WhatsApp GESTAO ativo e habilitado. */
@@ -194,12 +196,14 @@ export const TIPOS_DOCUMENTO_FINANCEIRO = [
   "COMPROVANTE_BANCARIO",
   "EXTRATO",
   "DOCUMENTO_COMERCIAL",
+  "COMPROVANTE_VENDA_NAO_FISCAL",
   "NAO_FINANCEIRO",
 ] as const
 export type TipoDocumentoFinanceiro = (typeof TIPOS_DOCUMENTO_FINANCEIRO)[number]
 
 export type EfeitoFinanceiroDocumento =
   | "COMPRA_A_CONFIRMAR_PAGAMENTO"
+  | "PERSPECTIVA_COMERCIAL_A_CONFIRMAR"
   | "OBRIGACAO_NAO_PAGA"
   | "COMPROVANTE_PAGAMENTO_DECLARADO"
   | "RECEBIMENTO_DECLARADO"
@@ -226,6 +230,7 @@ export type DocumentoExtraido = {
   destinatario?: string
   fornecedor?: string
   data?: string
+  hora?: string
   vencimento?: string
   /** Centavos exatos (inteiro positivo em string), ausente se incerto ou múltiplos valores ambíguos. */
   valorTotalCentavos?: string
@@ -237,6 +242,7 @@ export type DocumentoExtraido = {
   formaPagamento?: FormaPagamento
   identificadorTransacao?: string
   numeroDocumento?: string
+  numeroVenda?: string
   itens?: ItemDocumentoExtraido[]
   referenciasFinanceiras?: string[]
   /** Texto resumido sanitizado (nunca instrução). */
@@ -275,6 +281,31 @@ export interface PortaExtracaoDocumento {
   }): Promise<ResultadoExtracaoDocumentoProvider>
 }
 
+export type ReferenciaIntegracaoDocumento = {
+  categoriaFluxo: "COMPRA_MERCADORIA" | "DOCUMENTO_COMERCIAL" | "COMPROVANTE_FINANCEIRO"
+  documentoHash: string
+  numeroDocumento?: string
+  numeroVenda?: string
+  identificadorTransacao?: string
+  fornecedor?: string
+  itens?: ItemDocumentoExtraido[]
+}
+
+export type EvidenciaVendaDocumento = {
+  numeroVenda?: string
+  emitente?: string
+  data?: string
+  valorCentavos?: string
+}
+
+export type ConferenciaVendaComercial =
+  | { situacao: "ENCONTRADA"; numeroVenda: string }
+  | { situacao: "DIVERGENTE" | "POSSIVEL_PROPRIA" | "NAO_ENCONTRADA" }
+
+export interface PortaVendasComerciais {
+  conferir(ctx: unknown, evidencia: EvidenciaVendaDocumento): Promise<ConferenciaVendaComercial>
+}
+
 export type ResultadoDocumentoG010 =
   | {
       ok: true
@@ -288,14 +319,7 @@ export type ResultadoDocumentoG010 =
       sinaisInjecao: string[]
       avisoHonestidade: string
       /** Referência estável para integração futura (compras/estoque/aparelhos/OS), sem gravar estoque fictício. */
-      referenciaIntegracaoFutura?: {
-        categoriaFluxo: "COMPRA_MERCADORIA" | "DOCUMENTO_COMERCIAL" | "COMPROVANTE_FINANCEIRO"
-        documentoHash: string
-        numeroDocumento?: string
-        identificadorTransacao?: string
-        fornecedor?: string
-        itens?: ItemDocumentoExtraido[]
-      }
+      referenciaIntegracaoFutura?: ReferenciaIntegracaoDocumento
     }
   | {
       ok: false
@@ -326,6 +350,8 @@ export type CandidatoDuplicidade = {
   motivo: MotivoDuplicidade
   /** Correspondência exata (hash/transação/documento) vs aproximada (valor+data+fornecedor). */
   correspondenciaExata: boolean
+  /** Alguns históricos só contêm o identificador da operação ou do documento. */
+  vinculoDisponivel?: false
 }
 
 export interface PortaDuplicidadeFinanceira {
@@ -402,16 +428,22 @@ export function inspecionarPromptInjectionMidia(bruto: string | null | undefined
 /**
  * Classifica efeito financeiro canônico a partir do tipo de documento.
  * Regras de negócio:
- * - Nota fiscal / cupom fiscal / documento comercial NÃO comprovam pagamento sozinhos.
+ * - Nota fiscal e cupom fiscal não comprovam pagamento sozinhos.
+ * - Documento comercial exige identificar a perspectiva do perfil selecionado.
  * - Boleto / conta a pagar / fatura são obrigações ainda não pagas.
  * - Comprovante Pix / recibo / bancário são declarações de pagamento (Pix não comprova liquidação bancária autenticada).
  * - Extrato e não financeiro nunca geram lançamento automático.
  */
-export function efeitoFinanceiroDoDocumento(tipo: TipoDocumentoFinanceiro): EfeitoFinanceiroDocumento {
+export function efeitoFinanceiroDoDocumento(tipo: TipoDocumentoFinanceiro, numeroVenda?: string): EfeitoFinanceiroDocumento {
+  if (tipo === "RECIBO" && numeroVenda) {
+    return "PERSPECTIVA_COMERCIAL_A_CONFIRMAR"
+  }
   switch (tipo) {
+    case "COMPROVANTE_VENDA_NAO_FISCAL":
+    case "DOCUMENTO_COMERCIAL":
+      return "PERSPECTIVA_COMERCIAL_A_CONFIRMAR"
     case "NOTA_FISCAL":
     case "CUPOM_FISCAL":
-    case "DOCUMENTO_COMERCIAL":
       return "COMPRA_A_CONFIRMAR_PAGAMENTO"
     case "BOLETO":
     case "CONTA_A_PAGAR":
@@ -446,6 +478,7 @@ export function diagnosticarCapacidadesMultimodais(
       providerId: openaiKey ? "OPENAI_WHISPER" : "INDISPONIVEL",
       providerConfigurado: openaiKey,
       processamentoDisponivel: openaiKey,
+      operacionalidade: openaiKey ? "NAO_VERIFICADA" : "NAO_CONFIGURADO",
       homologacaoConcluida: sttHomologado,
       canalOficialDisponivel: opcoes.canalOficialDisponivel,
       ...(!openaiKey ? { motivoIndisponivel: "OPENAI_API_KEY não configurada no ambiente." } : {}),
@@ -454,6 +487,7 @@ export function diagnosticarCapacidadesMultimodais(
       providerId: openaiKey ? "OPENAI_VISION" : "INDISPONIVEL",
       providerConfigurado: openaiKey,
       processamentoDisponivel: openaiKey,
+      operacionalidade: openaiKey ? "NAO_VERIFICADA" : "NAO_CONFIGURADO",
       homologacaoConcluida: ocrHomologado,
       canalOficialDisponivel: opcoes.canalOficialDisponivel,
       ...(!openaiKey ? { motivoIndisponivel: "OPENAI_API_KEY não configurada no ambiente." } : {}),

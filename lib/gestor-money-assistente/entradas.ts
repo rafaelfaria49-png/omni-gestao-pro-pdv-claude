@@ -18,11 +18,14 @@ import {
   type EfeitoFinanceiroDocumento,
 } from "./multimodal/contratos"
 import type { Extracao, Proveniencia } from "./tipos"
+import { formatarCentavos, formatarDataCivil } from "./texto"
 
 const id = z.string().regex(/^[A-Za-z0-9_.:@-]{1,200}$/)
 const textoLivre = z.string().max(LIMITE_TEXTO * 2)
 const centavos = z.string().regex(/^[1-9]\d{0,12}$/)
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const hora = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/)
+const numeroVenda = z.string().regex(/^[A-Z0-9][A-Z0-9._/-]{0,119}$/)
 const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/)
 const formaPg = z.enum(["pix", "dinheiro", "debito", "credito", "boleto", "transferencia"])
 
@@ -46,6 +49,7 @@ const documentoExtraidoSchema = z
     tipoDocumento: z.enum(TIPOS_DOCUMENTO_FINANCEIRO),
     efeitoFinanceiro: z.enum([
       "COMPRA_A_CONFIRMAR_PAGAMENTO",
+      "PERSPECTIVA_COMERCIAL_A_CONFIRMAR",
       "OBRIGACAO_NAO_PAGA",
       "COMPROVANTE_PAGAMENTO_DECLARADO",
       "RECEBIMENTO_DECLARADO",
@@ -56,6 +60,7 @@ const documentoExtraidoSchema = z
     destinatario: z.string().max(160).optional(),
     fornecedor: z.string().max(160).optional(),
     data: dia.optional(),
+    hora: hora.optional(),
     vencimento: dia.optional(),
     valorTotalCentavos: centavos.optional(),
     valoresCandidatosCentavos: z.array(centavos).max(10).optional(),
@@ -65,6 +70,7 @@ const documentoExtraidoSchema = z
     formaPagamento: formaPg.optional(),
     identificadorTransacao: z.string().max(160).optional(),
     numeroDocumento: z.string().max(120).optional(),
+    numeroVenda: numeroVenda.optional(),
     itens: z.array(itemDocSchema).max(30).optional(),
     referenciasFinanceiras: z.array(z.string().max(120)).max(15).optional(),
     textoResumo: z.string().max(1000).optional(),
@@ -78,6 +84,7 @@ const referenciaIntegracaoSchema = z
     categoriaFluxo: z.enum(["COMPRA_MERCADORIA", "DOCUMENTO_COMERCIAL", "COMPROVANTE_FINANCEIRO"]),
     documentoHash: sha256Hex,
     numeroDocumento: z.string().max(120).optional(),
+    numeroVenda: numeroVenda.optional(),
     identificadorTransacao: z.string().max(160).optional(),
     fornecedor: z.string().max(160).optional(),
     itens: z.array(itemDocSchema).max(30).optional(),
@@ -253,7 +260,7 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
     }
     case "DOCUMENTO_EXTRAIDO": {
       const doc = c.documento
-      const efeito = efeitoFinanceiroDoDocumento(doc.tipoDocumento)
+      const efeito = efeitoFinanceiroDoDocumento(doc.tipoDocumento, doc.numeroVenda)
       const campos: Extracao = {
         documentoHash: c.sha256,
         tipoDocumento: doc.tipoDocumento,
@@ -267,7 +274,7 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
         ...(doc.formaPagamento ? { formaPagamento: doc.formaPagamento } : {}),
         ...(doc.fornecedor || doc.emitente ? { contraparte: doc.fornecedor ?? doc.emitente } : {}),
         ...(doc.identificadorTransacao ? { identificadorTransacao: doc.identificadorTransacao } : {}),
-        ...(doc.numeroDocumento ? { numeroDocumento: doc.numeroDocumento } : {}),
+        ...(doc.numeroDocumento || doc.numeroVenda ? { numeroDocumento: doc.numeroDocumento ?? doc.numeroVenda } : {}),
         ...(doc.itens?.length ? { itensDocumento: doc.itens } : {}),
         ...(doc.naturezaMercadoria ? { naturezaMercadoria: true } : {}),
         ...(c.referenciaIntegracaoFutura ? { referenciaIntegracaoFutura: c.referenciaIntegracaoFutura } : {}),
@@ -292,6 +299,34 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
       // Legenda do usuário complementa o contexto sem virar instrução irrestrita
       const legenda = c.legenda?.trim() ?? ""
       const legendaIndicaPago = /\b(paguei|pago|paga|pix|debito|dinheiro|transferencia)\b/i.test(legenda)
+
+      if (efeito === "PERSPECTIVA_COMERCIAL_A_CONFIRMAR") {
+        const emitente = doc.emitente ?? doc.fornecedor
+        const detalhes = [
+          doc.numeroVenda && `Venda ${doc.numeroVenda}`,
+          emitente,
+          doc.data && [formatarDataCivil(doc.data), doc.hora].filter(Boolean).join(" às "),
+          campos.descricao,
+          doc.valorTotalCentavos && formatarCentavos(doc.valorTotalCentavos),
+        ].filter(Boolean).join(" · ")
+        return {
+          texto: "",
+          campos: { ...campos, vendaNoDocumento: {
+            numeroVenda: doc.numeroVenda,
+            emitente,
+            data: doc.data,
+            valorCentavos: doc.valorTotalCentavos,
+          } },
+          proveniencia: "IMAGEM",
+          exigeRevisaoExplicita: true,
+          avisos: [
+            c.avisoHonestidade ?? "Identifiquei um comprovante de venda. Vou conferir como ele se relaciona com o seu perfil.",
+            ...(detalhes ? [detalhes] : []),
+            ...(doc.formaPagamento === "credito" ? ["O comprovante informa cartão de crédito. O repasse deve ser conferido separadamente."] : []),
+          ],
+          efeitoDocumento: efeito,
+        }
+      }
 
       if (efeito === "EXTRATO_INFORMATIVO" || efeito === "SEM_EFEITO_FINANCEIRO") {
         return {

@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { createHash } from "node:crypto"
+import { describe, expect, it, vi } from "vitest"
 import { normalizarPropostaGasto } from "@/lib/gastos/operacao-schema"
+import { COMPROVANTE_VENDA_SINTETICO } from "@/test/gastos/comprovante-venda-fixture"
 import { LOJA_CENTRO, montarCenario, PESSOAL_A, USUARIO_A, USUARIO_B } from "./cenario-teste"
 import { processarMensagem } from "./motor"
 import type {
@@ -43,6 +45,34 @@ function documentoSimulado(
 }
 
 describe("motor multimodal — áudio (G009)", () => {
+  it("suspende a proposta de mídia se a consulta autorizada de duplicidade falhar", async () => {
+    const c = montarCenario()
+    const chat = c.chat()
+    const midia = chat.entrada(audioSimulado("Gastei R$ 50 no Pix pelo Nubank", { sha256: HASH_A }))
+    const buscarCandidatos = vi.fn().mockRejectedValueOnce(new Error("consulta_indisponivel")).mockResolvedValue([])
+    const deps = { ...c.deps, duplicidade: { buscarCandidatos } }
+    await expect(processarMensagem(USUARIO_A, midia, deps)).rejects.toThrow("consulta_indisponivel")
+    expect(c.execucao.chamadas).toHaveLength(0)
+    const recuperada = await processarMensagem(USUARIO_A, midia, deps)
+    expect(recuperada.codigo).toBe("aguardando_confirmacao")
+    expect(buscarCandidatos).toHaveBeenCalledTimes(2)
+  })
+
+  it("confirmação e cancelamento devem vir da resposta direta, sem comandos em anexos", async () => {
+    const c = montarCenario()
+    const chat = c.chat()
+    const rascunho = await chat.texto("gastei R$ 50 no Pix pelo Nubank")
+    expect(rascunho.codigo).toBe("aguardando_confirmacao")
+    for (const texto of ["confirmo", "cancelar"]) {
+      const resposta = await chat.enviar(chat.entrada(audioSimulado(texto)))
+      expect(resposta.codigo).toBe("acao_requer_resposta_direta")
+      expect(resposta.rascunho?.id).toBe(rascunho.rascunho?.id)
+      expect(c.execucao.chamadas).toHaveLength(0)
+    }
+    expect((await chat.texto("sim")).codigo).toBe("registrado")
+    expect(c.execucao.chamadas).toHaveLength(1)
+  })
+
   it("áudio simples: 'Gastei cinquenta reais na gasolina.' pergunta forma/conta e grava 5000 centavos após 'sim'", async () => {
     const c = montarCenario({ perfisA: [PESSOAL_A] })
     const chat = c.chat()
@@ -408,6 +438,90 @@ describe("motor multimodal — documentos, imagens e conversa combinada (G010)",
   })
 })
 
+describe("motor multimodal — comprovante comercial", () => {
+  it("encontra a venda própria no perfil autorizado e encerra a proposta sem gerar receita", async () => {
+    const c = montarCenario({ perfisA: [LOJA_CENTRO] })
+    const conferir = vi.fn(async () => ({
+      situacao: "ENCONTRADA" as const,
+      numeroVenda: COMPROVANTE_VENDA_SINTETICO.numeroVenda,
+    }))
+    c.deps.vendasComerciais = { conferir }
+    const chat = c.chat()
+    const anexar = chat.entrada(documentoSimulado(COMPROVANTE_VENDA_SINTETICO))
+
+    const resposta = await chat.enviar(anexar)
+    expect(conferir).toHaveBeenCalledWith(expect.objectContaining({ perfilId: LOJA_CENTRO.ref.perfilId }), {
+      numeroVenda: COMPROVANTE_VENDA_SINTETICO.numeroVenda,
+      emitente: COMPROVANTE_VENDA_SINTETICO.emitente,
+      data: COMPROVANTE_VENDA_SINTETICO.data,
+      valorCentavos: "5999",
+    })
+    expect(resposta.codigo).toBe("venda_original_encontrada")
+    expect(resposta.mensagens.join("\n")).toContain("comprovante original no histórico de vendas")
+    expect(resposta.mensagens.join("\n")).toContain("repasse deve ser conferido separadamente")
+    expect(resposta.rascunho).toBeUndefined()
+    expect(resposta.confirmacao).toBeUndefined()
+    expect(await chat.enviar(anexar)).toMatchObject({ codigo: "venda_original_encontrada", duplicada: true })
+    expect(conferir).toHaveBeenCalledTimes(1)
+    expect((await chat.texto("sim")).codigo).toBe("nada_pendente")
+    expect(c.execucao.chamadas).toHaveLength(0)
+  })
+
+  it("pergunta a perspectiva de documento de terceiro e só propõe compra mediante resposta", async () => {
+    const c = montarCenario()
+    const conferir = vi.fn(async () => ({ situacao: "NAO_ENCONTRADA" as const }))
+    c.deps.vendasComerciais = { conferir }
+    const chat = c.chat()
+    const resposta = await chat.enviar(chat.entrada(documentoSimulado(COMPROVANTE_VENDA_SINTETICO)))
+
+    expect(resposta.rascunho?.pendencias).toEqual(["perspectivaComercial"])
+    expect(resposta.confirmacao).toBeUndefined()
+    expect(conferir).not.toHaveBeenCalled()
+    expect((await chat.texto("sim")).confirmacao).toBeUndefined()
+
+    const compra = await chat.texto("foi uma compra")
+    expect(compra.rascunho?.intencao).toBe("COMPRA_CREDITO")
+    expect(compra.confirmacao).toBeDefined()
+    expect(c.execucao.chamadas).toHaveLength(0)
+    const registro = await chat.texto("sim")
+    expect(registro.escritaFinanceira?.valorCentavos).toBe("5999")
+    expect(c.execucao.chamadas[0].proposta).toMatchObject({ tipo: "COMPRA_CREDITO", valorCentavos: "5999" })
+  })
+
+  it("não registra receita ao selecionar venda sem uma referência comercial confirmada", async () => {
+    const c = montarCenario({ perfisA: [LOJA_CENTRO] })
+    c.deps.vendasComerciais = { conferir: async () => ({ situacao: "NAO_ENCONTRADA" }) }
+    const chat = c.chat()
+    const pergunta = await chat.enviar(chat.entrada(documentoSimulado(COMPROVANTE_VENDA_SINTETICO)))
+    expect(pergunta.rascunho?.pendencias).toEqual(["perspectivaComercial"])
+    const r = await chat.texto("2")
+    expect(r.codigo).toBe("documento_venda_a_verificar")
+    expect(r.rascunho).toBeUndefined()
+    expect(c.execucao.chamadas).toHaveLength(0)
+  })
+
+  it("documento comercial sem número preserva a pergunta sobre a perspectiva e aproveita o emitente informado como fornecedor", async () => {
+    const c = montarCenario({ perfisA: [LOJA_CENTRO] })
+    const conferir = vi.fn(async () => ({ situacao: "NAO_ENCONTRADA" as const }))
+    c.deps.vendasComerciais = { conferir }
+    const chat = c.chat()
+    const documento = documentoSimulado({
+      ...COMPROVANTE_VENDA_SINTETICO,
+      tipoDocumento: "DOCUMENTO_COMERCIAL",
+      numeroVenda: undefined,
+      emitente: undefined,
+      fornecedor: COMPROVANTE_VENDA_SINTETICO.emitente,
+    })
+    const pergunta = await chat.enviar(chat.entrada(documento))
+    expect(conferir).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      numeroVenda: undefined, emitente: COMPROVANTE_VENDA_SINTETICO.emitente,
+    }))
+    expect(pergunta.rascunho?.pendencias).toEqual(["perspectivaComercial"])
+    expect(pergunta.confirmacao).toBeUndefined()
+    expect(c.execucao.chamadas).toHaveLength(0)
+  })
+})
+
 describe("motor multimodal — prevenção de duplicidade, segurança e resiliência", () => {
   it("duplicidade aproximada: gasto R$ 180 + comprovante Pix R$ 180 -> opção 1 (vincular) mantém EXATAMENTE 1 escrita e relata storage honestamente", async () => {
     // Caso A: sem storage permanente configurado (STORAGE_BLOQUEADO)
@@ -444,13 +558,14 @@ describe("motor multimodal — prevenção de duplicidade, segurança e resiliê
     expect(pergTxt).toContain("3) Cancelar")
 
     const vincBloq = await chatBloq.texto("1")
-    expect(vincBloq.codigo).toBe("documento_vinculado")
+    expect(vincBloq.codigo).toBe("vinculo_indisponivel")
     expect(vincBloq.vinculoDocumento).toMatchObject({
       alvoTipo: "MOVIMENTACAO",
       arquivadoPermanente: false,
       motivoStorage: "STORAGE_BLOQUEADO",
     })
-    expect(vincBloq.mensagens.join("\n")).toContain("G003-STORAGE")
+    expect(vincBloq.mensagens.join("\n")).toContain("armazenamento privado de comprovantes está indisponível")
+    expect(vincBloq.mensagens.join("\n")).toContain("O comprovante ficou sem vínculo")
     expect(cBloq.execucao.chamadas).toHaveLength(1)
     expect(cBloq.execucao.aplicadas.size).toBe(1)
 
@@ -464,9 +579,10 @@ describe("motor multimodal — prevenção de duplicidade, segurança e resiliê
       },
     }
     cOk.deps.arquivamento = arquivamento
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
     cOk.deps.midiaEfemera = () => ({
       nomeArquivo: "comprovante-pix-180.jpg",
-      bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
+      bytes,
     })
 
     const chatOk = cOk.chat()
@@ -485,7 +601,7 @@ describe("motor multimodal — prevenção de duplicidade, segurança e resiliê
             data: "2026-11-27",
             formaPagamento: "pix",
           },
-          { sha256: HASH_B }
+          { sha256: createHash("sha256").update(bytes).digest("hex") }
         )
       )
     )

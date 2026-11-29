@@ -149,7 +149,12 @@ export class ExecucaoSimulada implements PortaExecucao {
     if (falha?.falha === "INCERTO_DEPOIS") return { ok: false, tipo: "INCERTO", codigo: "resposta_perdida" }
     if (falha?.falha === "EXCECAO_DEPOIS") throw new Error("rede_caiu")
     const a = this.aplicadas.get(k)!
-    return { ok: true, operacaoId: a.operacaoId, valorCentavos: a.valorCentavos }
+    const alvoDocumento = proposta.tipo === "CONTA_PAGAR" || (proposta.tipo === "COMPRA_CREDITO" && (proposta.parcelas?.length ?? 1) === 1)
+      ? { tipo: "PAGAR" as const, id: `titulo_${a.operacaoId}` }
+      : ["TRANSFERENCIA_INTERNA", "COMPRA_CREDITO"].includes(proposta.tipo)
+        ? undefined
+        : { tipo: "MOVIMENTACAO" as const, id: `mov_${a.operacaoId}` }
+    return { ok: true, operacaoId: a.operacaoId, valorCentavos: a.valorCentavos, ...(alvoDocumento ? { alvoDocumento } : {}) }
   }
 }
 
