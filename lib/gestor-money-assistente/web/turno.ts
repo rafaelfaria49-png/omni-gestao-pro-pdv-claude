@@ -98,8 +98,10 @@ export function restringirAoPerfil(autorizacao: PortaAutorizacao, perfil: Perfil
 }
 
 function erroMidia(res: { codigo: string; mensagemUsuario: string; transitorio: boolean }) {
-  const status = res.codigo === "PROVEDOR_INDISPONIVEL" || res.transitorio ? 503 : 422
-  return new ErroConversaWeb(status, res.mensagemUsuario)
+  if (res.codigo === "PROVEDOR_INDISPONIVEL" || res.transitorio) {
+    return new ErroConversaWeb(503, "A leitura está indisponível agora. Você pode descrever os dados por texto.")
+  }
+  return new ErroConversaWeb(422, res.mensagemUsuario)
 }
 
 export async function lerMidiaConversa(

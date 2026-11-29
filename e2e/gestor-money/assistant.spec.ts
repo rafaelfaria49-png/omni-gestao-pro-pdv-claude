@@ -22,6 +22,9 @@ async function abrirAssistente(page: Page, mobile: boolean, multimodal = true) {
 test("corrige e confirma a proposta, e recupera o histórico do perfil", async ({ page, isMobile }, testInfo) => {
   const erros: string[] = []
   page.on("pageerror", erro => erros.push(erro.message))
+  page.on("console", msg => {
+    if (msg.type() === "error" && /hydrat|auth.*session|ClientFetchError/i.test(msg.text())) erros.push(msg.text())
+  })
   let conversa = await abrirAssistente(page, isMobile)
   const campo = conversa.getByLabel("Mensagem ao assistente")
   const enviar = conversa.getByRole("button", { name: "Enviar", exact: true })
@@ -76,6 +79,8 @@ test.describe("dispositivos virtuais do Chromium", () => {
     await expect(conversa.getByAltText("Prévia do comprovante")).toBeVisible()
     await conversa.getByRole("button", { name: "Enviar", exact: true }).click()
     await expect(conversa.getByRole("log")).toContainText("Documento enviado")
+    await conversa.getByLabel("Mensagem ao assistente").fill("Nubank")
+    await conversa.getByRole("button", { name: "Enviar", exact: true }).click()
     await expect(conversa.getByRole("log")).toContainText(/249,90/)
     await expect(conversa.getByRole("log")).not.toContainText("Registrado ✅")
   })

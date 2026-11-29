@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import * as React from "react"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { GestorMoneyApp } from "@/components/gestor-money/GestorMoneyApp"
 import {
   createRealBoundaryGateway,
@@ -10,6 +10,13 @@ import {
 } from "@/lib/gestor-money/gateway"
 
 beforeAll(() => {
+  const medir = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    // O jsdom não calcula o espaço disponível para os gráficos.
+    return this.classList.contains("recharts-responsive-container")
+      ? new DOMRect(0, 0, 800, 240)
+      : medir.call(this)
+  })
   class ResizeObserverMock {
     observe() {}
     unobserve() {}
@@ -32,6 +39,8 @@ beforeAll(() => {
   })
 })
 
+afterAll(() => { vi.restoreAllMocks() })
+
 afterEach(() => {
   cleanup()
 })
@@ -45,7 +54,8 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
       expect(screen.getByTestId("gestor-money-dashboard")).toBeTruthy()
     })
 
-    expect(screen.getByTestId("synthetic-mode-banner").textContent).toContain("DADOS SINTÉTICOS")
+    expect(screen.getByTestId("synthetic-mode-banner").textContent).toContain("AMBIENTE DE DEMONSTRAÇÃO")
+    expect(screen.getByTestId("synthetic-mode-banner").textContent).toContain("valores e operações fictícios")
     expect(screen.getByTestId("gestor-money-root").getAttribute("data-profile-scope")).toBe("PESSOAL")
 
     const saldoPessoal = screen.getByTestId("kpi-saldo").textContent

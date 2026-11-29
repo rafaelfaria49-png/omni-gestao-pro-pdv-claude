@@ -269,7 +269,7 @@ async function iniciarRascunho(t: Turno, intencao: IntencaoEscrita, extracao: Ex
     if ((temPessoal && temEmpresa) || /\b(empresa|loja|pj|cnpj)\b/i.test(norm.texto)) {
       t.codigo = "transferencia_entre_dominios_nao_suportada"
       t.mensagens.push(
-        "Transferências entre perfis diferentes (Empresa ↔ Pessoal) não são lançadas automaticamente: o contrato canônico TRANSFERENCIA_INTERNA vale apenas entre contas do mesmo perfil.",
+        "No assistente, uma transferência só pode ligar contas do mesmo perfil.",
         "Para manter o isolamento contábil, registre a saída no perfil de origem e a entrada no perfil de destino separadamente. Nada foi registrado."
       )
       return
@@ -747,7 +747,7 @@ function resumo(r: Rascunho, hoje: string): string[] {
     notasExtras.push("Classificação: compra de mercadoria/peça (referência preparada para integração futura de compras/estoque; nenhuma entrada de estoque fictícia foi criada).")
   }
   if (d.documentoHash && !d.documentoId) {
-    notasExtras.push("Documento processado temporariamente (arquivamento permanente sujeito à disponibilidade do G003-STORAGE privado).")
+    notasExtras.push("O arquivo foi usado para leitura temporária. O arquivamento depende da disponibilidade de armazenamento privado.")
   }
   let linhas: string[]
   switch (r.intencao) {

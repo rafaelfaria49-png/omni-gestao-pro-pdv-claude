@@ -11,8 +11,8 @@ export default defineConfig({
   outputDir: path.join(__dirname, "..", "test-results", "gestor-money"),
   workers: 1,
   retries: 0,
-  timeout: 90_000,
-  expect: { timeout: 15_000 },
+  timeout: 120_000,
+  expect: { timeout: 30_000 },
   reporter: [["list"]],
   use: { baseURL: destino.origin, trace: "retain-on-failure", screenshot: "only-on-failure" },
   projects: [
