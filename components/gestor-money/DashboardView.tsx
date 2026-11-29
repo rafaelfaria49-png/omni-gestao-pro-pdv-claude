@@ -90,7 +90,7 @@ export function DashboardView({
       id: "receitas",
       label: "Receitas realizadas",
       value: formatarCentavosBRL(snapshot.receitasCentavos),
-      hint: `Base ${snapshot.base} no período`,
+      hint: "Entradas recebidas no período",
       icon: TrendingUp,
       accent: "from-sky-500/15 via-sky-500/5 to-transparent border-sky-500/25",
       iconClass: "bg-sky-500/15 text-sky-600 dark:text-sky-400",

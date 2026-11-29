@@ -7,6 +7,7 @@ test.use({
 
 async function abrirAssistente(page: Page, mobile: boolean, multimodal = true) {
   await page.goto(`/gestor-money/preview?multimodal=${multimodal ? "ativo" : "indisponivel"}`)
+  await expect(page.getByTestId("gestor-money-dashboard")).toBeVisible({ timeout: 45_000 })
   if (mobile) {
     await page.getByTestId("mobile-nav-mais").click()
     await page.getByTestId("mobile-more-assistente").click()

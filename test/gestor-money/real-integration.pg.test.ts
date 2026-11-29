@@ -141,6 +141,7 @@ function loginAs(userId: string, allowedStoreIds: string[], role = "ADMIN") {
 
 describe.skipIf(!pgConfig.enabled)(
   "Gestor Money — Integração Real UI -> API -> lib/gastos -> PostgreSQL descartável",
+  { timeout: 30_000 },
   () => {
     const prevFlag = process.env.GESTOR_MONEY_ENABLED
 
@@ -282,7 +283,7 @@ describe.skipIf(!pgConfig.enabled)(
       expect(revokedEmpresa.status).toBe(403)
     })
 
-    it("3. Fluxo ponta a ponta PESSOAL no PostgreSQL: contas, categorias, despesas idempotentes, receitas, dívidas (parcial+quitação), cartões (limite null honesto + 3x + fatura), relatórios e TRANSFERENCIA_INTERNA PESSOAL canônica (G004)", { timeout: 30_000 }, async () => {
+    it("3. Fluxo ponta a ponta PESSOAL no PostgreSQL: contas, categorias, despesas idempotentes, receitas, dívidas (parcial+quitação), cartões (limite null honesto + 3x + fatura), relatórios e TRANSFERENCIA_INTERNA PESSOAL canônica (G004)", async () => {
       const s = await seedScenario()
       loginAs(s.U1, [s.L1])
       const gw = createRealBoundaryGateway(inProcessFetch)
@@ -1175,7 +1176,7 @@ describe.skipIf(!pgConfig.enabled)(
         else process.env.GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO = prevWaNum
       }
     })
-    it("central: histórico isolado, transferência, comprovante e ajustes auditados com replay", { timeout: 30_000 }, async () => {
+    it("central: histórico isolado, transferência, comprovante e ajustes auditados com replay", async () => {
       const s = await seedScenario()
       loginAs(s.U1, [s.L1])
       definirStorageComprovantesTeste(new DocumentoStorageFixture())

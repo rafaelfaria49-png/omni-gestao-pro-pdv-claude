@@ -5,6 +5,7 @@ test("central filtra, detalha e exporta o lançamento correspondente", async ({ 
   const pageErrors: string[] = []
   page.on("pageerror", error => pageErrors.push(error.message))
   await page.goto("/gestor-money/preview")
+  await expect(page.getByTestId("gestor-money-dashboard")).toBeVisible({ timeout: 45_000 })
   await expect(page.getByTestId("synthetic-mode-banner")).toContainText("AMBIENTE DE DEMONSTRAÇÃO")
   await page.getByTestId(isMobile ? "mobile-nav-movimentacoes" : "nav-movimentacoes").click()
   const central = page.getByTestId("gestor-money-movimentacoes")
@@ -37,6 +38,7 @@ test("central separa obrigações do caixa e troca perfil em ambos os temas", as
   const pageErrors: string[] = []
   page.on("pageerror", error => pageErrors.push(error.message))
   await page.goto("/gestor-money/preview")
+  await expect(page.getByTestId("gestor-money-dashboard")).toBeVisible({ timeout: 45_000 })
   await page.getByTestId(isMobile ? "mobile-nav-movimentacoes" : "nav-movimentacoes").click()
   const central = page.getByTestId("gestor-money-movimentacoes")
   const aplicarPeriodo = async () => {

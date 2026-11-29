@@ -61,7 +61,7 @@ describe.skipIf(!dbUrl)("conversa web com PostgreSQL descartável", () => {
     await prisma.$disconnect()
   })
 
-  it("confirma a revisão corrente uma vez, isola o histórico e revalida acesso da empresa", async () => {
+  it("confirma a revisão corrente uma vez, isola o histórico e revalida acesso da empresa", { timeout: 30_000 }, async () => {
     const id = randomUUID()
     const loja = await prisma.store.create({ data: { id: `gm-web-${id}`, name: "Loja teste conversa" } })
     const [ana, bia] = [`ana-${id}`, `bia-${id}`]

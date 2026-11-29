@@ -43,7 +43,7 @@ import {
 } from "@/lib/gestor-money/whatsapp-pairing"
 import { useToast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { ProfileSwitcher } from "./ProfileSwitcher"
 import { DashboardView } from "./DashboardView"
 import { QuickEntrySheet, type QuickEntryTab } from "./QuickEntrySheet"
@@ -326,7 +326,7 @@ export function GestorMoneyApp({
             </Button>
           </div>
 
-          <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3" aria-label="Módulos do Gestor Money">
+          <nav inert={!mounted} className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3" aria-label="Módulos do Gestor Money">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon
               const active = section === item.id
@@ -567,6 +567,7 @@ export function GestorMoneyApp({
 
       {/* Mobile Fixed Bottom Navigation + Central Quick-Entry FAB */}
       <nav
+        inert={!mounted}
         aria-label="Navegação inferior mobile"
         data-testid="mobile-bottom-nav"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg lg:hidden"
@@ -647,6 +648,7 @@ export function GestorMoneyApp({
         <SheetContent side="bottom" className="rounded-t-3xl pb-8">
           <SheetHeader className="text-left">
             <SheetTitle className="font-display text-base">Módulos do Gestor Money</SheetTitle>
+            <SheetDescription>As seções exibem os dados do perfil selecionado.</SheetDescription>
           </SheetHeader>
           <div className="mt-4 grid grid-cols-2 gap-2.5">
             {NAV_ITEMS.filter((n) =>
