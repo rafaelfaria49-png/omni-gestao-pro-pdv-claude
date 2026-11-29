@@ -92,7 +92,7 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
     } }, orderBy: { id: "asc" } }),
     db.contaReceberTitulo.findMany({ where, orderBy: { id: "asc" } }),
     db.movimentacaoFinanceira.findMany({ where, include: { pagamentoFinanceiro: {
-      select: { id: true, tipo: true, valorCentavos: true, alocacoes: {
+      select: { id: true, tipo: true, valorCentavos: true, operacao: { select: { tipo: true } }, alocacoes: {
         select: { id: true, pagarTituloId: true, gastoId: true, valorCentavos: true },
       } },
     } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
@@ -141,6 +141,9 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
   const noPeriodo = (m: typeof movimentos[number]) => elegivel(m) && instante(m) >= range.gte
   type Evento = { id: string; movimentoId: string; carteiraId: string | null; categoriaId: string | null; categoria: string;
     referenciaTituloId: string | null;
+    pagarTituloId: string | null; receberTituloId: string | null; referenciaOrigemId: string | null;
+    formaPagamento: string | null; grupoTransferenciaId: string | null; compensaMovimentoId: string | null;
+    compensadoCentavos: string; pagamentoGastoTipo: string | null;
     descricao: string; origem: string; dia: string; ocorridoEm: string; tipo: string;
     valorCentavos: string; receitaCentavos: string; despesaCentavos: string; transferencia: boolean }
   const eventosCompletos: Evento[] = []
@@ -150,10 +153,12 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
     const transferencia = isOrigemTransferenciaInterna(original.origem)
     const estornoPagar = m.compensaMovimentacaoId ? original.tipo === "saida" : isOrigemEstornoPagar(m.origem)
     const estornoReceber = m.compensaMovimentacaoId ? original.tipo === "entrada" : isOrigemEstornoReceber(m.origem) || isOrigemDevolucaoPdv(m.origem)
+    const origemPagar = Boolean(original.pagarTituloId || (!original.receberTituloId && original.tipo === "saida"
+      && !isOrigemEstornoReceber(original.origem) && !isOrigemDevolucaoPdv(original.origem)))
     const tituloOrigem = comRegistro("movimentacoes_financeiras", m.id, () => original.pagarTituloId ? pagarMap.get(original.pagarTituloId)
       : original.receberTituloId ? receberMap.get(original.receberTituloId)
-      : original.referenciaId ? (original.tipo === "saida" && !isOrigemEstornoReceber(original.origem) && !isOrigemDevolucaoPdv(original.origem)
-        ? tituloPorReferencia(pagarMap, pagarPorChave, original.referenciaId) : tituloPorReferencia(receberMap, receberPorChave, original.referenciaId)) : undefined)
+      : original.referenciaId ? (origemPagar ? tituloPorReferencia(pagarMap, pagarPorChave, original.referenciaId)
+        : tituloPorReferencia(receberMap, receberPorChave, original.referenciaId)) : undefined)
     if ((estornoPagar || estornoReceber) && !m.compensaMovimentacaoId) {
       // Legado só compensa quando há uma referência inequívoca com lastro no ledger.
       const lastro = movimentos.filter(o => !o.compensaMovimentacaoId && o.referenciaId && o.referenciaId === m.referenciaId
@@ -171,9 +176,10 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
       erroRegistro("alocacao_exige_revisao", m.id)
     }
     const partes = alocacoes.length ? alocacoes.map(a => ({ id: a.id, valor: BigInt(a.valorCentavos.toString()),
+      pagarTituloId: a.pagarTituloId && pagarMap.has(a.pagarTituloId) ? a.pagarTituloId : null,
       categoriaId: (a.pagarTituloId ? pagarMap.get(a.pagarTituloId)?.categoriaId : a.gastoId ? gastoMap.get(a.gastoId)?.categoriaId : null) ?? null }))
       : [{ id: m.id, valor: valores.get(m.id)!, categoriaId: original.categoriaId
-        ?? tituloOrigem?.categoriaId ?? null }]
+        ?? tituloOrigem?.categoriaId ?? null, pagarTituloId: origemPagar ? tituloOrigem?.id ?? null : null }]
     for (const parte of partes) {
       if (parte.categoriaId && !catMap.has(parte.categoriaId)) throw new FinanceiroReadError(503)
       if (categoriaId && parte.categoriaId !== categoriaId) continue
@@ -181,6 +187,13 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
       const receita = !transferencia && !despesa
       eventosCompletos.push({ id: parte.id, movimentoId: m.id, carteiraId: m.carteiraId,
         referenciaTituloId: tituloOrigem?.id ?? null,
+        pagarTituloId: parte.pagarTituloId,
+        receberTituloId: origemPagar ? null : tituloOrigem?.id ?? null,
+        referenciaOrigemId: scope.tipo === "EMPRESA" && !transferencia ? original.referenciaId : null,
+        formaPagamento: m.formaPagamento, grupoTransferenciaId: transferencia ? m.operacaoFinanceiraId ?? m.referenciaId : null,
+        compensaMovimentoId: m.compensaMovimentacaoId,
+        compensadoCentavos: (compensacoes.get(m.id) ?? BigInt(0)).toString(),
+        pagamentoGastoTipo: m.pagamentoFinanceiro?.tipo === "PAGAMENTO" ? m.pagamentoFinanceiro.operacao?.tipo ?? null : null,
         categoriaId: parte.categoriaId, categoria: parte.categoriaId ? catMap.get(parte.categoriaId) ?? "Sem categoria" : "Sem categoria",
         descricao: m.descricao, origem: m.origem, dia: diaNoFusoConsulta(instante(m), filtro.timezone),
         ocorridoEm: instante(m).toISOString(), tipo: m.tipo, valorCentavos: parte.valor.toString(), transferencia,
