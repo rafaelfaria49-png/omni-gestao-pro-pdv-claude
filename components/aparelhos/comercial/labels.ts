@@ -15,6 +15,7 @@ export const EVENTO_COMERCIAL_LABEL: Record<string, string> = {
   venda_cancelada: "Venda cancelada", avaliacao_iniciada: "Avaliação iniciada",
   // comerciais
   custo_aplicado: "Custo aplicado", custo_estornado: "Custo estornado",
+  custo_excedente_regularizado: "Excedente de apropriação regularizado",
   preparacao_iniciada: "Preparação iniciada", preparacao_etapa: "Etapa de preparação",
   preparacao_concluida: "Preparação concluída", prontuario_atualizado: "Prontuário atualizado",
 }

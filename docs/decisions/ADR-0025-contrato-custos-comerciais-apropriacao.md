@@ -71,6 +71,14 @@ Saldo inicial de implantação (`commercial.implantationMode`): entrada de estoq
 - Receita da margem: a projeção financeira única da V4 (título verificado = faturada; senão orçamento aprovado/orçado = estimativa). Margem bruta só com receita faturada e custo todo conhecido; com custo estimado ou receita não faturada é "margem estimada"; custo/receita desconhecidos ⇒ sem margem.
 - A apropriação NUNCA escreve o payload da OS (orçamento, timeline, recebíveis, garantia) nem cria Conta a Receber. Recurso `commercial.osCosts` (MANUAL_ONLY, exige `service.technical`). Sem a 2ª migration, `comercialInstalado` = falso para TODO o comercial (o client Prisma já lê a coluna nova): 503 `COMERCIAL_NAO_INSTALADO` e a OS segue intacta.
 
+### 2.3 Excedente de apropriação após alteração financeira
+
+- A origem conserva o valor e a quantidade do primeiro rateio. A capacidade de novos vínculos respeita o valor líquido atual, com a quantidade original como teto. Reduções que deixam saldo suficiente permitem novos rateios dentro desse saldo. Um aumento acima da base original continua exigindo revisão da compra.
+- Títulos cancelados ou estornados por inteiro têm líquido zero. Estornar apenas um pagamento pode reabrir a obrigação no Financeiro. Nesse caso a compra continua tendo o valor do título. No Gestor Money, a capacidade é limitada às parcelas vigentes ou, em gasto pago diretamente, ao valor após os estornos das alocações.
+- Prontuário do aparelho e custos da OS mostram o líquido, o apropriado e o excedente da mesma origem na loja. A leitura inclui as obrigações criadas por rateio de nova compra. Valores e ação exigem permissão de ver custos e acessar o Financeiro. A ação também exige permissão de definir custos.
+- A regularização confirma o saldo mostrado e exige motivo. Sob a trava de origem, estorna o lançamento original e registra um substituto com o valor reduzido, quando resta custo. O ajuste abate até o excedente da origem, limitado ao valor do lançamento escolhido. Se o lançamento for insuficiente, o alerta permanece nos demais alvos afetados. A auditoria grava origem, valores, operador, motivo e o vínculo entre lançamento e substituto. Retentativas da mesma operação devolvem o mesmo ajuste.
+- A regularização atua no saldo das apropriações. O custo congelado de cada venda continua no seu histórico imutável. A ação usa os lançamentos comerciais e a auditoria existentes e dispensa migration própria.
+
 ## 4. Consequências
 
 - O CMV do ledger (média do modelo) continua sendo o do Financeiro/estoque; a margem **por unidade** passa a vir de `comercial_vendas_custos`. O Relatório comercial usa só linhas `completo=true` e declara as excluídas.

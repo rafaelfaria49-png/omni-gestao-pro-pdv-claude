@@ -10,20 +10,15 @@ import { ACESSORIOS_ITENS, sanitizeAcessorios, type Acessorios } from "@/lib/apa
 import { normalizeImei, validateImei } from "@/lib/aparelhos/imei"
 import { APARELHO_CONDICOES, APARELHO_CONDICAO_LABEL } from "@/lib/aparelhos/lifecycle"
 import { CONTRATUAL_MAX_ABSOLUTO_DIAS, localDateKey, rotuloPrazo } from "@/lib/aparelhos/warranty"
-import type { DeviceSaleLineV1 } from "@/lib/aparelhos/device-sale-line"
+import type { CadastroRapidoNoAtendimento, LinhaAparelho } from "@/lib/aparelhos/device-sale-line"
 import { CONSULTA_IMEI_OFICIAL, CUSTO_STATUS, CUSTO_STATUS_LABEL, type CustoStatus } from "@/lib/comercial/custos/contracts"
 import { useStoreBusiness } from "@/lib/use-store-business"
 import { abrirDocumento, abrirPrevia, apiAparelhos, type AparelhoDTO, type PoliticaAparelhos } from "./api"
 import { cadastrarEVenderAgora, novoOperationIdCadastro, type CadastroRapidoResposta } from "./comercial/api"
 import { CoberturaRegua, CondicaoPill, EmptyState, FieldLabel, ImeiInput, ImeiStrip, StatusPill, brl, inputCls } from "./parts"
+import { useDestinoCadastroRapido } from "./DestinoCadastroRapidoDialog"
 
-export type LinhaAparelho = {
-  produtoId: string
-  name: string
-  price: number
-  deviceSale: DeviceSaleLineV1
-  aparelho: Pick<AparelhoDTO, "id" | "codigoInterno" | "marca" | "modelo" | "variante" | "armazenamento" | "cor" | "condicao" | "imei1" | "serial">
-}
+export type { LinhaAparelho }
 
 type VendaBusca = { ok: true; itens: AparelhoDTO[]; politica: PoliticaAparelhos; permissoes: { vender: boolean; reservar: boolean; verCusto?: boolean } }
 
@@ -62,6 +57,7 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
   const [acess, setAcess] = useState<Acessorios>({})
   const [obs, setObs] = useState("")
   const [reservando, setReservando] = useState(false)
+  const [enviandoCadastro, setEnviandoCadastro] = useState(false)
   const [online, setOnline] = useState(true)
   const token = useRef(novoToken())
   const inputRef = useRef<HTMLInputElement>(null)
@@ -71,14 +67,21 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
   const [cadKey, setCadKey] = useState(0)
   const operationId = useRef(novoOperationIdCadastro())
   /** Unidade criada pelo cadastro rápido nesta abertura e ainda não incluída na venda. */
-  const cadastrada = useRef<string | null>(null)
+  const [cadastrada, setCadastrada] = useState<CadastroRapidoResposta | null>(null)
+  const destinoCadastro = useDestinoCadastroRapido(storeId)
+  const cadastroRapido: CadastroRapidoNoAtendimento | undefined = cadastrada?.destinoSeAbandonar === "pendente" ? {
+    aparelhoId: cadastrada.aparelho.id,
+    operationId: cadastrada.operationId,
+    reservaToken: cadastrada.reservaToken,
+    nome: nomeLinhaAparelho(cadastrada.aparelho),
+  } : undefined
 
   useEffect(() => {
     if (!open) return
     setQ(consultaInicial ?? ""); setSel(null); setErro(null); setCustom(""); setObs(""); setEntrega(localDateKey(new Date()))
     setModo("selecionar"); setCadKey((k) => k + 1)
     operationId.current = novoOperationIdCadastro()
-    cadastrada.current = null
+    setCadastrada(null)
     autoSelecionar.current = !!consultaInicial
     token.current = novoToken()
     setOnline(typeof navigator === "undefined" ? true : navigator.onLine)
@@ -104,7 +107,7 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
   const politica = busca?.politica
 
   useEffect(() => {
-    if (!autoSelecionar.current || loading || !busca || busca.consulta !== q.trim()) return
+    if (cadastroRapido || !autoSelecionar.current || loading || !busca || busca.consulta !== q.trim()) return
     autoSelecionar.current = false
     if (itens.length === 1) escolher(itens[0]!)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -119,6 +122,7 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
 
   // Leitor de código de barras: Enter com IMEI completo seleciona a unidade exata.
   function onEnter() {
+    if (cadastroRapido) return
     const consulta = q.trim()
     if (!busca || busca.consulta !== consulta || loading) {
       // Leitor bipou mais rápido que a busca: decide quando a resposta desta consulta chegar.
@@ -131,27 +135,27 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
     else if (itens.length === 1) escolher(itens[0]!)
   }
 
-  /** Cadastro rápido concluído: a unidade já está reservada com o token desta venda → mesmo fluxo da seleção. */
   function onCadastrado(r: CadastroRapidoResposta) {
     token.current = r.reservaToken
-    cadastrada.current = r.aparelho.id
+    setCadastrada(r)
     operationId.current = novoOperationIdCadastro()
     escolher(r.aparelho)
     setModo("selecionar")
-    toast.success(`${r.aparelho.codigoInterno} cadastrado, liberado e reservado para esta venda.`)
+    toast.success(`${r.aparelho.codigoInterno} cadastrado para este atendimento.`)
   }
 
-  /** Venda abandonada: a unidade cadastrada aqui volta já para o estoque disponível (a reserva também expira). */
-  function soltarCadastrada(exceto?: string) {
-    const id = cadastrada.current
+  function soltarReservaLegada(exceto?: string) {
+    const id = cadastrada?.destinoSeAbandonar === "estoque_disponivel" ? cadastrada.aparelho.id : null
     if (!id || id === exceto) return
-    cadastrada.current = null
     void apiAparelhos(storeId, `/${id}/acao?canal=venda`, { method: "POST", body: { acao: "cancelar_reserva", token: token.current } }).catch(() => {})
   }
 
   function fechar(v: boolean) {
-    if (reservando) return
-    if (!v) soltarCadastrada()
+    if (reservando || enviandoCadastro) return
+    if (!v) {
+      if (destinoCadastro.pedirDestino([{ cadastroRapido }], () => setCadastrada(null), () => onOpenChange(false))) return
+      soltarReservaLegada()
+    }
     onOpenChange(v)
   }
 
@@ -169,21 +173,26 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
     if (entrega < hoje) { toast.error("A data de entrega não pode ser anterior a hoje."); return }
     setReservando(true)
     try {
-      await apiAparelhos(storeId, `/${sel.id}/acao?canal=venda`, { method: "POST", body: { acao: "reservar", token: token.current, minutos: 30 } })
+      if (!cadastroRapido) {
+        await apiAparelhos(storeId, `/${sel.id}/acao?canal=venda`, { method: "POST", body: { acao: "reservar", token: token.current, minutos: 30 } })
+      }
       onConfirm({
         produtoId: sel.produtoId,
         name: nomeLinhaAparelho(sel),
         price: sel.precoVenda,
         aparelho: sel,
-        deviceSale: { version: 1, aparelhoId: sel.id, contratualDias: diasEfetivos, dataEntrega: entrega, reservaToken: token.current, acessoriosEntregues: acess, ...(obs.trim() ? { observacoes: obs.trim() } : {}) },
+        ...(cadastroRapido ? { cadastroRapido } : {}),
+        deviceSale: { version: 1, aparelhoId: sel.id, contratualDias: diasEfetivos, dataEntrega: entrega, reservaToken: token.current, acessoriosEntregues: acess,
+          ...(cadastroRapido ? { cadastroRapido: true as const } : {}), ...(obs.trim() ? { observacoes: obs.trim() } : {}) },
       })
-      soltarCadastrada(sel.id)
-      cadastrada.current = null
+      soltarReservaLegada(sel.id)
+      setCadastrada(null)
       onOpenChange(false)
     } catch (e) { toast.error((e as Error).message) } finally { setReservando(false) }
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={fechar}>
       <DialogContent className="flex max-h-[92vh] w-[calc(100vw-2rem)] max-w-4xl flex-col gap-0! p-0! sm:max-w-4xl" onOpenAutoFocus={(e) => { e.preventDefault(); inputRef.current?.focus() }}>
         <DialogHeader className="border-b border-border px-5 py-4 text-left">
@@ -198,7 +207,7 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
               {cadastroRapidoOperacional && (
                 <div role="group" aria-label="Como incluir o aparelho" className="grid min-w-0 grid-cols-2 gap-1 rounded-lg border border-border p-1">
                   {([["selecionar", "Unidade em estoque"], ["cadastrar", "Cadastrar e vender agora"]] as const).map(([m, label]) => (
-                    <button key={m} type="button" aria-pressed={modo === m} onClick={() => setModo(m)}
+                    <button key={m} type="button" aria-pressed={modo === m} disabled={!!cadastroRapido || enviandoCadastro} onClick={() => setModo(m)}
                       className={cn("min-w-0 truncate rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring", modo === m ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted")}>
                       {label}
                     </button>
@@ -208,8 +217,13 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
               {cadastroRapidoOperacional && modo === "cadastrar" ? (
                 politica ? (
                   <CadastroRapidoForm key={cadKey} storeId={storeId} politica={politica} online={online}
-                    podeConcluir={busca?.permissoes.verCusto === true} operationId={operationId} reservaToken={token} onCadastrado={onCadastrado} />
+                    podeConcluir={busca?.permissoes.verCusto === true} operationId={operationId} reservaToken={token} onCadastrado={onCadastrado}
+                    enviando={enviandoCadastro} setEnviando={setEnviandoCadastro} />
                 ) : <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Carregando política da loja…</p>
+              ) : cadastroRapido ? (
+                <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
+                  Aparelho cadastrado para este atendimento. A entrada no estoque será registrada ao concluir a venda.
+                </p>
               ) : (<>
               <div className="relative">
                 <ScanLine className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -289,16 +303,18 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
           </div>
         </div>
         <DialogFooter className="flex-col gap-2 border-t border-border px-5 py-3 sm:flex-row sm:justify-between">
-          <Button variant="ghost" disabled={!sel || !diasValidos} onClick={() => sel && abrirPrevia(storeId, { aparelhoId: sel.id, clienteId: cliente?.id, contratualDias: diasEfetivos, dataEntrega: entrega, acessoriosEntregues: acess, observacoes: obs }).catch((e) => toast.error(e.message))}>
+          <Button variant="ghost" disabled={!sel || !diasValidos || !!cadastroRapido} onClick={() => sel && abrirPrevia(storeId, { aparelhoId: sel.id, clienteId: cliente?.id, contratualDias: diasEfetivos, dataEntrega: entrega, acessoriosEntregues: acess, observacoes: obs }).catch((e) => toast.error(e.message))}>
             <FileText className="mr-2 h-4 w-4" />Prévia do termo (rascunho)
           </Button>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => fechar(false)} disabled={reservando}>Cancelar</Button>
+            <Button variant="outline" onClick={() => fechar(false)} disabled={reservando || enviandoCadastro}>Cancelar</Button>
             <Button onClick={() => void confirmar()} disabled={!sel || !cliente || !online || !diasValidos || reservando}>{reservando && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Incluir na venda</Button>
           </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {destinoCadastro.dialogo}
+    </>
   )
 }
 
@@ -332,10 +348,9 @@ export function validarCadastroRapido(d: CadastroRapidoDraft, exigeConferencia: 
 }
 
 /**
- * "Cadastrar e vender agora" (`sales.quickDeviceRegistration`): uma única operação no servidor cria,
- * confere, libera e reserva a unidade. A mesma `operationId` é reenviada em nova tentativa/clique duplo.
+ * Cadastra fora do saldo com reserva privada. A mesma `operationId` acompanha novas tentativas.
  */
-function CadastroRapidoForm({ storeId, politica, online, podeConcluir, operationId, reservaToken, onCadastrado }: {
+function CadastroRapidoForm({ storeId, politica, online, podeConcluir, operationId, reservaToken, onCadastrado, enviando, setEnviando }: {
   storeId: string
   politica: PoliticaAparelhos
   online: boolean
@@ -344,13 +359,14 @@ function CadastroRapidoForm({ storeId, politica, online, podeConcluir, operation
   operationId: { current: string }
   reservaToken: { current: string }
   onCadastrado: (r: CadastroRapidoResposta) => void
+  enviando: boolean
+  setEnviando: (enviando: boolean) => void
 }) {
   const [d, setD] = useState<CadastroRapidoDraft>(() => ({
     marca: "", modelo: "", armazenamento: "", cor: "", condicao: "seminovo", imei1: "", serial: "",
     conferencia: "", fonte: "Consulta manual no portal oficial (Consulta Aparelho Impedido)",
     preco: "", custoStatus: "", custo: "", custoJustificativa: "", garantia: politica.contratualPadraoDias,
   }))
-  const [enviando, setEnviando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const set = (p: Partial<CadastroRapidoDraft>) => setD((c) => ({ ...c, ...p }))
   const exigeConferencia = politica.liberacaoExigeConferencia && d.condicao !== "novo_lacrado"
@@ -384,8 +400,7 @@ function CadastroRapidoForm({ storeId, politica, online, podeConcluir, operation
   return (
     <div className="min-w-0 space-y-3">
       <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
-        Para o aparelho que já está na loja e ainda não foi cadastrado. Se a venda não for concluída, a unidade fica no
-        estoque disponível da loja — nenhuma entrada é duplicada.
+        Cadastre um aparelho que já está na loja. Se sair sem concluir, ele fica pendente em Cadastros HUB → Aparelhos.
       </p>
       {!podeConcluir && (
         <p role="alert" className="rounded-lg border border-border px-3 py-2 text-xs text-foreground">
@@ -458,7 +473,7 @@ function CadastroRapidoForm({ storeId, politica, online, podeConcluir, operation
 
       {erro && <p role="alert" className="text-sm text-destructive">{erro}</p>}
       <Button className="w-full" onClick={() => void enviar()} disabled={enviando || !online || !podeConcluir}>
-        {enviando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PackagePlus className="mr-2 h-4 w-4" />}Cadastrar, liberar e reservar
+        {enviando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PackagePlus className="mr-2 h-4 w-4" />}Cadastrar para esta venda
       </Button>
     </div>
   )

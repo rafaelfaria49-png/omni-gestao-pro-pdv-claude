@@ -101,6 +101,7 @@ import {
 } from "@/lib/pdv-hold"
 import { usePdvCapabilities } from "@/lib/pdv/use-pdv-capabilities"
 import { VendaAparelhoDialog, DocumentosAparelhoDialog, liberarReservaAparelho, nomeLinhaAparelho, type LinhaAparelho } from "@/components/aparelhos/VendaAparelhoDialog"
+import { useDestinoCadastroRapido } from "@/components/aparelhos/DestinoCadastroRapidoDialog"
 import { useAparelhosVendaHabilitado } from "@/components/aparelhos/use-aparelhos-venda"
 import { CoberturaRegua } from "@/components/aparelhos/parts"
 import { Smartphone } from "lucide-react"
@@ -318,6 +319,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
 
   // ── Carrinho ──────────────────────────────────────────────────────────────
   const [cart, setCart] = useState<CartLine[]>([])
+  const destinoCadastro = useDestinoCadastroRapido(storeId)
   // OMNI-APARELHOS-ENDTOEND-001: venda de aparelho individualizado (unidade + garantia).
   const aparelhosHabilitado = useAparelhosVendaHabilitado()
   const [aparelhoDialog, setAparelhoDialog] = useState<{ open: boolean; produtoId: string | null }>({ open: false, produtoId: null })
@@ -541,7 +543,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       if (!raw) return
       const draft = JSON.parse(raw) as DraftData
       const validCart = (draft.cart ?? []).filter((l) =>
-        isAvulsoSaleLine(l.inventoryId) || inventory.some((i) => i.id === l.inventoryId),
+        l.device?.cadastroRapido || isAvulsoSaleLine(l.inventoryId) || inventory.some((i) => i.id === l.inventoryId),
       )
       if (validCart.length > 0) {
         setCart(validCart)
@@ -775,8 +777,10 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
 
   function removeFromCart(lineId: string) {
     const removida = cart.find((l) => l.lineId === lineId)
+    const remover = () => setCart((prev) => prev.filter((l) => l.lineId !== lineId))
+    if (removida?.device && destinoCadastro.pedirDestino([removida.device], remover)) return
     if (removida?.device) liberarReservaAparelho(storeId, removida.device)
-    setCart((prev) => prev.filter((l) => l.lineId !== lineId))
+    remover()
     if (expandedLineId === lineId) setExpandedLineId(null)
   }
 
@@ -847,7 +851,10 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
    */
   function linhasParaServidor(): { ok: true; lines: SaleLineRecord[] } | { ok: false; error: string } {
     const unresolved = findUnresolvedSaleLines(
-      cart.map((l) => ({ inventoryId: l.inventoryId, name: l.name, isAvulso: l.isAvulso })),
+      cart.map((l) => ({
+        inventoryId: l.inventoryId, name: l.name, isAvulso: l.isAvulso,
+        produtoId: l.device?.produtoId, deviceSale: l.device?.deviceSale,
+      })),
       inventory.map((i) => i.id),
     )
     if (unresolved.length > 0) return { ok: false, error: unresolvedSaleLinesDescription(unresolved) }
@@ -987,6 +994,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         detail: l.detail,
         accessorySelection: l.accessorySelection,
         cartLineKey: l.cartLineKey,
+        ...(l.device?.cadastroRapido ? { device: l.device } : {}),
       })),
       customer: selectedCliente
         ? {
@@ -1057,6 +1065,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
           codigoAvulso: i.codigoAvulso,
           accessorySelection: i.accessorySelection,
           cartLineKey: i.cartLineKey,
+          ...(i.device?.cadastroRapido ? { device: i.device } : {}),
         }
       }),
     )
@@ -1078,8 +1087,22 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
   }
 
   function handleDiscardHold(id: string) {
-    removeHeldSale(storeId, terminalIdForHold, id)
-    setHeldRefresh((n) => n + 1)
+    const held = heldSales.find((sale) => sale.id === id)
+    const descartar = () => {
+      removeHeldSale(storeId, terminalIdForHold, id)
+      setHeldRefresh((n) => n + 1)
+    }
+    function remover(aparelhoId: string) {
+      if (!held) return
+      held.items = held.items.filter((i) => i.device?.aparelho.id !== aparelhoId)
+      saveHeldSale(storeId, terminalIdForHold, held)
+      setHeldRefresh((n) => n + 1)
+    }
+    if (held && destinoCadastro.pedirDestino(held.items.flatMap((i) => i.device ? [i.device] : []), remover, descartar)) {
+      setShowVendaEsperaModal(false)
+      return
+    }
+    descartar()
   }
 
   // ── Validações e abertura do modal ────────────────────────────────────────
@@ -1151,36 +1174,59 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
     }
     const hadItems = cart.length > 0
     const hadLineCount = cart.length
-    setCart([])
-    setExpandedLineId(null)
-    setProductQuery("")
-    setShowProductDropdown(false)
-    scanFeedback.dismiss()
-    setSelectedCliente(null)
-    setClienteQuery("")
-    setShowClienteDropdown(false)
-    setDiscountReais(0)
-    setOrigemOrcamento(false)
-
-    setRetroativa(RETROATIVA_FORM_VAZIA)
-
-    setShowRetroativa(false)
-    setObservacaoGeral("")
-    setEnderecoEntrega(EMPTY_ENDERECO)
-    setShowEnderecoForm(false)
-    setAccessoryProduct(null)
-    releaseSaleAttempt?.(pendingSaleIdentityRef.current?.getIdentity())
-    pendingSaleIdentityRef.current?.clear()
-    try { localStorage.removeItem(DRAFT_KEY(storeId)) } catch { /* ignore */ }
-    if (hadItems) {
-      appendAuditLog({
-        action: "pdv_carrinho_limpo",
-        userLabel: operatorLabel,
-        detail: `Venda Completa — limpeza total da venda (${hadLineCount} linha(s), descontos e dados zerados)`,
-      })
+    function limpar() {
+      setCart([])
+      setExpandedLineId(null)
+      setProductQuery("")
+      setShowProductDropdown(false)
+      scanFeedback.dismiss()
+      setSelectedCliente(null)
+      setClienteQuery("")
+      setShowClienteDropdown(false)
+      setDiscountReais(0)
+      setOrigemOrcamento(false)
+      setRetroativa(RETROATIVA_FORM_VAZIA)
+      setShowRetroativa(false)
+      setObservacaoGeral("")
+      setEnderecoEntrega(EMPTY_ENDERECO)
+      setShowEnderecoForm(false)
+      setAccessoryProduct(null)
+      releaseSaleAttempt?.(pendingSaleIdentityRef.current?.getIdentity())
+      pendingSaleIdentityRef.current?.clear()
+      try { localStorage.removeItem(DRAFT_KEY(storeId)) } catch { /* ignore */ }
+      if (hadItems) {
+        appendAuditLog({
+          action: "pdv_carrinho_limpo",
+          userLabel: operatorLabel,
+          detail: `Venda Completa — limpeza total da venda (${hadLineCount} linha(s), descontos e dados zerados)`,
+        })
+      }
+      toast({ title: "Venda limpa", description: "Sistema pronto para uma venda nova." })
+      productInputRef.current?.focus()
     }
-    toast({ title: "Venda limpa", description: "Sistema pronto para uma venda nova." })
-    productInputRef.current?.focus()
+    if (!destinoCadastro.pedirDestino(cart.flatMap((l) => l.device ? [l.device] : []),
+      (aparelhoId) => setCart((prev) => prev.filter((l) => l.device?.aparelho.id !== aparelhoId)), limpar)) limpar()
+  }
+
+  function handleBack() {
+    if (isSaleFinalizeBusy(isProcessingRef)) {
+      paymentBlockedFeedback.notifyBlocked(FINALIZE_IN_FLIGHT_FEEDBACK.title, FINALIZE_IN_FLIGHT_FEEDBACK)
+      return
+    }
+    function remover(aparelhoId: string) {
+      setCart((prev) => prev.filter((line) => line.device?.aparelho.id !== aparelhoId))
+      // A navegação após a última decisão pode desmontar antes do efeito de gravação.
+      try {
+        const key = DRAFT_KEY(storeId)
+        const raw = localStorage.getItem(key)
+        if (raw) {
+          const draft = JSON.parse(raw) as DraftData
+          draft.cart = draft.cart.filter((line) => line.device?.aparelho.id !== aparelhoId)
+          localStorage.setItem(key, JSON.stringify(draft))
+        }
+      } catch { /* ignore */ }
+    }
+    if (!destinoCadastro.pedirDestino(cart.flatMap((line) => line.device ? [line.device] : []), remover, onBack)) onBack()
   }
 
   // ── Confirmação e finalização ─────────────────────────────────────────────
@@ -1229,6 +1275,8 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
           inventoryId: l.inventoryId,
           name: l.name,
           isAvulso: l.isAvulso,
+          produtoId: l.device?.produtoId,
+          deviceSale: l.device?.deviceSale,
         })),
         inventory.map((i) => i.id),
       )
@@ -1664,7 +1712,8 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
             type="button"
             variant="ghost"
             size="icon"
-            onClick={onBack}
+            onClick={handleBack}
+            aria-label="Voltar"
             className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-5 w-5" />
@@ -2882,6 +2931,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
 
       {/* Avisos dos diálogos de aparelhos (sonner): a tela usa o toast shadcn, sem Toaster sonner próprio. */}
       {aparelhosHabilitado && <SonnerToaster position="top-center" richColors closeButton />}
+      {destinoCadastro.dialogo}
 
       {/* ── Aparelho individualizado (IMEI + garantia) ── */}
       {aparelhosHabilitado && (

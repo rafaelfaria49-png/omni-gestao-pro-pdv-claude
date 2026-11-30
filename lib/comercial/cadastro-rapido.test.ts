@@ -3,8 +3,9 @@ import { luhnCheckDigit } from "@/lib/aparelhos/imei"
 import { aparelhoPermissionsForRole } from "@/lib/aparelhos/permissions"
 import type { AparelhoCtx } from "@/lib/aparelhos/service"
 import {
-  DESTINO_SE_ABANDONAR, cadastrarEVenderAgora, chaveCadastroRapido, hashCadastroRapido, parseCadastroRapidoInput,
+  cadastrarEVenderAgora, chaveCadastroRapido, decidirDestinoCadastroRapido, hashCadastroRapido, parseCadastroRapidoInput,
 } from "./cadastro-rapido"
+import { DESTINO_SE_ABANDONAR } from "./cadastro-rapido-contract"
 
 const body = "35678921234567"
 const IMEI = body + String(luhnCheckDigit(body))
@@ -77,14 +78,17 @@ describe("cadastro rápido — idempotência", () => {
     const a = parseCadastroRapidoInput(base())
     const b = parseCadastroRapidoInput(base({}, { precoVenda: 2400 }))
     const c = parseCadastroRapidoInput(base({ operationId: "cad_outra_operacao_1" }))
-    if (!a.ok || !b.ok || !c.ok) throw new Error("entrada válida esperada")
+    const d = parseCadastroRapidoInput(base({}, { produtoId: "modelo-explicito" }))
+    if (!a.ok || !b.ok || !c.ok || !d.ok) throw new Error("entrada válida esperada")
     const h = hashCadastroRapido("loja-x", a.input)
     expect(hashCadastroRapido("loja-x", b.input)).not.toBe(h)
     expect(hashCadastroRapido("loja-y", a.input)).not.toBe(h)
     expect(hashCadastroRapido("loja-x", c.input)).not.toBe(h)
+    expect(hashCadastroRapido("loja-x", d.input)).not.toBe(h)
+    expect(hashCadastroRapido("loja-x", d.input, true)).toBe(h)
   })
-  it("destino declarado da venda abandonada é o estoque disponível", () => {
-    expect(DESTINO_SE_ABANDONAR).toBe("estoque_disponivel")
+  it("destino padrão da venda abandonada é pendente", () => {
+    expect(DESTINO_SE_ABANDONAR).toBe("pendente")
   })
 })
 
@@ -101,5 +105,9 @@ describe("cadastro rápido — permissões antes de qualquer I/O", () => {
   it("entrada inválida volta sem tocar o banco", async () => {
     expect(await cadastrarEVenderAgora(ctx("GERENTE"), base({}, { imei1: "" }), { implantacaoAtiva: false }, semBanco))
       .toMatchObject({ ok: false, code: "IDENTIFICADOR_OBRIGATORIO" })
+  })
+  it("decisão exige permissão de liberação e identificação da reserva antes de acessar o banco", async () => {
+    expect(await decidirDestinoCadastroRapido(ctx("VENDEDOR"), {}, semBanco)).toMatchObject({ ok: false, status: 403 })
+    expect(await decidirDestinoCadastroRapido(ctx("GERENTE"), { destino: "estoque" }, semBanco)).toMatchObject({ ok: false, status: 400 })
   })
 })

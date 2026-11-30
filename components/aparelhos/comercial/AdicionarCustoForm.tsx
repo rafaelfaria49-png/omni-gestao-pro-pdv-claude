@@ -46,7 +46,7 @@ function previaVinculo(t: TituloOrigem, quantidade: number, quantidadeTotal: num
   const r = restante(t)
   const restQtd = total - t.usadoQuantidade
   if (quantidade >= restQtd) return r.valor
-  return Math.round((t.valorCentavos * quantidade) / total)
+  return Math.min(r.valor, Math.round((t.valorCentavos * quantidade) / total))
 }
 
 type Props = {
@@ -285,7 +285,7 @@ export function AdicionarCustoForm({ storeId, aparelhoId, perms, bloqueio, onDon
                           <span className="block min-w-0 text-xs text-muted-foreground">
                             Total {formatCentavos(t.valorCentavos)} · disponível {formatCentavos(r.valor)}
                             {r.qtd != null ? ` · ${r.qtd} de ${t.quantidadeTotal} un. restantes` : " · quantidade total a informar"}
-                            {esgotado ? " · esgotado" : ""}
+                            {t.excedenteCentavos > 0 ? ` · excedente de ${formatCentavos(t.excedenteCentavos)}` : esgotado ? " · esgotado" : ""}
                           </span>
                         </button>
                       </li>

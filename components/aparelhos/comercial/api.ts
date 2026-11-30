@@ -8,7 +8,7 @@
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import type { AparelhoDTO } from "@/lib/aparelhos/service"
 import type { ComposicaoCusto, IndicadoresPreco } from "@/lib/comercial/custos/composicao"
-import type { ConferenciaKey, CONFERENCIA_VALORES, CustoCategoria, CustoOrigem, CustoStatus } from "@/lib/comercial/custos/contracts"
+import type { AlertaApropriacao, ConferenciaKey, CONFERENCIA_VALORES, CustoCategoria, CustoOrigem, CustoStatus } from "@/lib/comercial/custos/contracts"
 import { ApiError } from "../api"
 
 export { ApiError }
@@ -87,6 +87,7 @@ export type Prontuario = {
   perfil: PerfilComercial
   perfilPersistido: boolean
   lancamentos: LancamentoCusto[]
+  alertasApropriacao: AlertaApropriacao[]
   /** null = usuário sem permissão de ver custo (valores ocultos por inteiro). */
   composicao: ComposicaoCusto | null
   indicadores: IndicadoresPreco | null
@@ -97,6 +98,7 @@ export type Prontuario = {
 export type TituloOrigem = {
   id: string; descricao: string; status: string; vencimento: string | null; numeroDocumento: string | null
   valorCentavos: number; quantidadeTotal: number | null; usadoCentavos: number; usadoQuantidade: number
+  excedenteCentavos: number
 }
 
 export type ProdutoBusca = { id: string; name: string; sku: string | null; barcode: string | null; stock: number }
@@ -122,12 +124,19 @@ export type CadastroRapidoResposta = {
   produtoId: string
   reservaToken: string
   reservadoAte: string | null
-  destinoSeAbandonar: "estoque_disponivel"
+  operationId: string
+  destinoSeAbandonar: "pendente" | "estoque_disponivel"
 }
 
 /** Mesma chave (`operationId`) em nova tentativa/clique duplo devolve a MESMA unidade. */
 export function cadastrarEVenderAgora(storeId: string, body: Record<string, unknown>): Promise<CadastroRapidoResposta> {
   return apiComercial<CadastroRapidoResposta>(storeId, "/aparelhos/cadastro-rapido", { method: "POST", body })
+}
+
+export function decidirDestinoCadastroRapido(
+  storeId: string, body: { aparelhoId: string; operationId: string; reservaToken: string; destino: import("@/lib/comercial/cadastro-rapido-contract").DestinoCadastroRapido },
+): Promise<{ ok: true }> {
+  return apiComercial(storeId, "/aparelhos/cadastro-rapido", { method: "PATCH", body })
 }
 
 /** Chave de uma operação de cadastro rápido (uma por formulário aberto). */

@@ -122,6 +122,18 @@ describe("findUnresolvedSaleLines — fail-closed por superfície", () => {
       ),
     ).toEqual([])
   })
+
+  it("cadastro rápido aguarda validação do servidor pelo produto e unidade já identificados", () => {
+    const deviceSale = { version: 1, aparelhoId: "aparelho-1", cadastroRapido: true, contratualDias: 0 } as const
+    expect(findUnresolvedSaleLines([
+      { inventoryId: "prod-recem-criado", produtoId: "prod-recem-criado", deviceSale },
+      { inventoryId: "fantasma" },
+      { inventoryId: "sem-produto", deviceSale },
+    ], INVENTORY)).toEqual([
+      { inventoryId: "fantasma", name: "fantasma" },
+      { inventoryId: "sem-produto", name: "sem-produto" },
+    ])
+  })
 })
 
 describe("createConfirmedSaleEmitter — exatamente uma vez", () => {

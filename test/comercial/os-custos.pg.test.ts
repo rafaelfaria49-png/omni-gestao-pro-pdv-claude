@@ -288,6 +288,59 @@ describe("VC-08 — compra registrada: capacidade COMPARTILHADA entre aparelho e
     expect(await lancar(os1.id, { origem: "vinculo_financeiro", categoria: "peca", origemFinanceira: { tipo: "conta_pagar", referenciaId: nc.lancamento.contaPagarTituloId!, quantidadeTotal: 1, semEntradaEstoque: true } }))
       .toMatchObject({ ok: false, code: "TITULO_JA_APROPRIADO" })
   })
+
+  it("detecta redução do título em ambos os alvos, resolve só o excesso e reaproveita capacidade compatível", async () => {
+    const t = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, descricao: "Três serviços do fornecedor", valor: 900, status: "pendente" } })
+    const u = ok(await apa.cadastrarAparelho(ctx(LOJA_A, "ADMIN"), { marca: "Apple", modelo: "iPhone 11", condicao: "usado", imei1: imei(), custoAquisicao: 30, checklist: { liga: "FAIL" } }, D))
+    const os1 = await criarOS(LOJA_A, {})
+    const os2 = await criarOS(LOJA_A, {})
+    const vinculo = { origem: "vinculo_financeiro", categoria: "servico_terceirizado", descricao: "Serviço externo",
+      origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 3, semEntradaEstoque: true } }
+    const dispositivo = ok(await custos.lancarCusto(GERENTE_A, u.aparelho.id, { operationId: op(), ...vinculo, valorCentavos: 30000 }, FIN, D)).lancamento
+    const ordem = ok(await lancar(os1.id, { ...vinculo, valorCentavos: 50000 })).lancamento
+    const osAntes = await snapshotOS(os1.id)
+    const tituloAlterado = await db.contaPagarTitulo.update({ where: { id: t.id }, data: { valor: 550 } })
+    const antes = await contagens(LOJA_A)
+    const alerta = { referenciaId: t.id, valorLiquidoCentavos: 55000, valorApropriadoCentavos: 80000, excedenteCentavos: 25000, reducaoCentavos: 25000 }
+    const leAparelho = async () => ok(await custos.obterProntuario(GERENTE_A, u.aparelho.id, { financeiroView: true }, D))
+    expect((await leAparelho()).alertasApropriacao).toMatchObject([{ ...alerta, lancamentoId: dispositivo.id }])
+    expect((await ler(os1.id)).alertasApropriacao).toMatchObject([{ ...alerta, lancamentoId: ordem.id }])
+    expect(ok(await obterCustosOS(GERENTE_A, os1.id, SEM_FIN, D)).alertasApropriacao).toEqual([])
+    expect(await lancar(os2.id, vinculo)).toMatchObject({ ok: false, code: "APROPRIACAO_EXCEDENTE" })
+
+    const body = { operationId: op(), motivo: "Fornecedor concedeu abatimento", regularizacaoExcedente: alerta }
+    const alvo = { tipo: "os", ordemServicoId: os1.id } as const
+    const ajustar = (b = body) => custos.regularizarExcedente(GERENTE_A, alvo, ordem.id, b, FIN, D)
+    expect(await custos.regularizarExcedente(GERENTE_A, { ...alvo, ordemServicoId: os2.id }, ordem.id, body, FIN, D)).toMatchObject({ ok: false, status: 404 })
+    const simultaneos = (await Promise.all([ajustar(), ajustar()])).map((r) => ok(r))
+    expect(simultaneos.map((r) => r.replay).sort()).toEqual([false, true])
+    expect(await ajustar({ ...body, motivo: "Motivo divergente" })).toMatchObject({ ok: false, code: "OPERACAO_REUTILIZADA" })
+    expect(await custos.regularizarExcedente(GERENTE_A, { tipo: "aparelho" }, dispositivo.id, { ...body, operationId: op() }, FIN, D))
+      .toMatchObject({ ok: false, code: "APROPRIACAO_DESATUALIZADA" })
+
+    const apos = await ler(os1.id)
+    expect(apos.alertasApropriacao).toEqual([])
+    expect((await leAparelho()).alertasApropriacao).toEqual([])
+    expect(apos.lancamentos).toHaveLength(2)
+    expect(apos.lancamentos).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: ordem.id, status: "estornado", valorCentavos: 50000, motivoEstorno: body.motivo }),
+      expect.objectContaining({ status: "ativo", valorCentavos: 25000, origemFinanceiraId: ordem.origemFinanceiraId, quantidade: 1 }),
+    ]))
+    expect(apos.composicao?.servicos.valorCentavos).toBe(25000)
+    const logs = await db.logsAuditoria.findMany({ where: { action: "comercial_custo_excedente_regularizado", detail: { contains: ordem.id } } })
+    expect(logs).toHaveLength(1)
+    expect(JSON.parse(logs[0].metadata!)).toMatchObject({
+      storeId: LOJA_A, referenciaId: t.id, lancamentoId: ordem.id, motivo: body.motivo, valorLiquidoCentavos: 55000, valorApropriadoCentavos: 80000, excedenteCentavos: 25000,
+      ajuste: { reduzidoCentavos: 25000, substitutoId: apos.lancamentos.find((l) => l.status === "ativo")!.id },
+    })
+    expect(await db.contaPagarTitulo.findUniqueOrThrow({ where: { id: t.id } })).toEqual(tituloAlterado)
+    expect(await snapshotOS(os1.id)).toBe(osAntes)
+    expect(await contagens(LOJA_A)).toEqual(antes)
+
+    await db.contaPagarTitulo.update({ where: { id: t.id }, data: { valor: 700 } })
+    expect(ok(await lancar(os2.id, vinculo)).lancamento.valorCentavos).toBe(15000)
+    expect(await db.comercialCustoOrigem.findUniqueOrThrow({ where: { id: ordem.origemFinanceiraId! } })).toMatchObject({ valorTotalCentavos: 90000, quantidadeTotal: 3 })
+  })
 })
 
 describe("VC-08 — honestidade: desconhecido sem margem, estimado marcado, OS intacta, loja isolada", () => {

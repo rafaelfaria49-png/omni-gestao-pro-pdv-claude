@@ -12,6 +12,7 @@ import { dataHoraBr, EmptyState, FieldLabel, inputCls, Pill } from "../parts"
 import type { AparelhoPermissions } from "../api"
 import { apiComercial, type LancamentoCusto, type Prontuario } from "./api"
 import { AdicionarCustoForm } from "./AdicionarCustoForm"
+import { RegularizarApropriacao } from "./RegularizarApropriacao"
 import { categoriaCustoLabel, origemCustoLabel, statusCustoLabel } from "./labels"
 
 /** Valor honesto: desconhecido nunca vira R$ 0,00; estimado leva selo. */
@@ -144,7 +145,9 @@ export function CustosTab({ storeId, data, perms, onChanged }: {
           <EmptyState icon={<Receipt className="h-4 w-4" />} title="Nenhum custo aplicado">Peças, serviços, frete e mão de obra aplicados nesta unidade aparecem aqui.</EmptyState>
         ) : (
           <ul className="min-w-0 space-y-2">
-            {[...data.lancamentos].reverse().map((l) => (
+            {[...data.lancamentos].reverse().map((l) => {
+              const alerta = data.alertasApropriacao?.find((a) => a.lancamentoId === l.id)
+              return (
               <li key={l.id} className={cn("min-w-0 space-y-1 rounded-xl border border-border p-3 text-sm", l.status !== "ativo" && "bg-muted/50")}>
                 <div className="flex min-w-0 items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -159,10 +162,12 @@ export function CustosTab({ storeId, data, perms, onChanged }: {
                 <p className="min-w-0 text-xs text-muted-foreground">{dataHoraBr(l.createdAt)} · {l.operador || "sistema"}{l.contaPagarTituloId ? " · obrigação em Contas a Pagar" : ""}</p>
                 {l.justificativa && <p className="min-w-0 text-xs text-muted-foreground">{l.justificativa}</p>}
                 {l.status !== "ativo" && <p className="min-w-0 text-xs text-muted-foreground">Estornado {dataHoraBr(l.estornadoEm)} por {l.estornadoPor || "—"}{l.motivoEstorno ? `: ${l.motivoEstorno}` : ""}</p>}
-                {podeEstornar(l, perms, unidadeVendida) && estorno?.id !== l.id && (
+                {alerta && <RegularizarApropriacao alerta={alerta} storeId={storeId} path={`/custos/${encodeURIComponent(l.id)}/estorno`}
+                  permitido={perms.definirCusto} vendido={unidadeVendida} onChanged={onChanged} />}
+                {!alerta && podeEstornar(l, perms, unidadeVendida) && estorno?.id !== l.id && (
                   <Button size="sm" variant="ghost" onClick={() => setEstorno({ id: l.id, motivo: "" })}><Undo2 className="mr-1.5 h-3.5 w-3.5" />Estornar</Button>
                 )}
-                {estorno?.id === l.id && (
+                {!alerta && estorno?.id === l.id && (
                   <div className="min-w-0 space-y-1.5 pt-1">
                     <FieldLabel htmlFor={`pc-estorno-${l.id}`} required>Motivo do estorno</FieldLabel>
                     <input id={`pc-estorno-${l.id}`} className={inputCls} value={estorno.motivo} maxLength={300} onChange={(e) => setEstorno({ ...estorno, motivo: e.target.value })} placeholder="Mínimo 5 caracteres" />
@@ -177,7 +182,8 @@ export function CustosTab({ storeId, data, perms, onChanged }: {
                   </div>
                 )}
               </li>
-            ))}
+              )
+            })}
           </ul>
         )}
       </section>

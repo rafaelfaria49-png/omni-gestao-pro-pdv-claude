@@ -22,6 +22,17 @@ export type CustoStatus = (typeof CUSTO_STATUS)[number]
 export const ORIGEM_FINANCEIRA_TIPOS = ["conta_pagar", "gestor_money_gasto"] as const
 export type OrigemFinanceiraTipo = (typeof ORIGEM_FINANCEIRA_TIPOS)[number]
 
+export type AlertaApropriacao = {
+  lancamentoId: string
+  tipo: OrigemFinanceiraTipo
+  referenciaId: string
+  descricao: string
+  valorLiquidoCentavos: number
+  valorApropriadoCentavos: number
+  excedenteCentavos: number
+  reducaoCentavos: number
+}
+
 export const CUSTO_ORIGEM_LABEL: Record<CustoOrigem, string> = {
   estoque: "Material do estoque",
   preexistente: "Material preexistente (já pago)",

@@ -3410,6 +3410,7 @@ export function OperationsProvider({
           inventoryId: line.inventoryId,
           quantity: line.quantity,
           unitPrice: line.unitPrice,
+          deviceSale: line.deviceSale,
         })),
         total,
         paymentBreakdown: pb,
@@ -3490,6 +3491,9 @@ export function OperationsProvider({
           if (line.quantity <= 0) return { ok: false, reason: "Quantidade inválida." }
           continue
         }
+        // Cadastro rápido difere de um item disponível: a reserva privada e a
+        // entrada antes da baixa são verificadas na transação do servidor.
+        if (line.deviceSale?.cadastroRapido === true && line.produtoId && line.quantity === 1) continue
         const item = next.inventory.find((i) => i.id === line.inventoryId)
         if (!item) return { ok: false, reason: `Item de estoque não encontrado: ${line.inventoryId}` }
         if (line.quantity <= 0) return { ok: false, reason: "Quantidade inválida." }
@@ -3520,6 +3524,9 @@ export function OperationsProvider({
       // das checagens de saldo local (que seriam um motivo enganoso). Nada é gravado na recusa.
       const offlineNow = isEffectivelyOffline(recomputeConnectivity())
       if (offlineNow) {
+        if (lines.some((line) => line.deviceSale?.cadastroRapido === true)) {
+          return { ok: false, reason: "Conecte-se para finalizar a venda com aparelho de cadastro rápido." }
+        }
         const blockedPayment = offlinePaymentBlockReason(pb)
         if (blockedPayment) return { ok: false, reason: blockedPayment }
         if (!localQueueHealthyRef.current) {
