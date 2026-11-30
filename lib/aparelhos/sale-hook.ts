@@ -77,6 +77,17 @@ type LockedUnit = {
   entradaEstoqueEm: Date | null
 }
 
+/** A venda e a negociação travam as mesmas unidades de saída em ordem de id. */
+export async function travarUnidadesDaVendaTx(tx: Prisma.TransactionClient, storeId: string, aparelhoIds: readonly string[]) {
+  if (!aparelhoIds.length) return []
+  const ids = JSON.stringify(aparelhoIds)
+  return tx.$queryRaw<LockedUnit[]>`
+    SELECT "id", "produtoId", "status", "propriedade", "restricaoStatus", "reservaToken", "reservadoAte", "entradaEstoqueEm"
+    FROM "aparelhos_fisicos" WHERE "storeId" = ${storeId}
+      AND "id" IN (SELECT jsonb_array_elements_text(${ids}::jsonb))
+    ORDER BY "id" COLLATE "C" FOR UPDATE`
+}
+
 /**
  * Pré-validação SEM escrita (chamada antes de `Venda.create`): formato das linhas de
  * aparelho, cliente obrigatório e unicidade da unidade dentro da própria venda.
@@ -132,6 +143,7 @@ export async function applyDeviceSaleLinesTx(
   tx: Prisma.TransactionClient,
   ctx: DeviceSaleContext,
   lines: SaleLineLike[],
+  produtoIdsDaBaixa: readonly string[],
 ): Promise<Array<{ aparelhoId: string; aparelhoVendaId: string; numeroGarantia: string }>> {
   const deviceLines = lines.filter((l) => l.deviceSale !== undefined && l.deviceSale !== null)
   if (deviceLines.length === 0) return []
@@ -163,14 +175,14 @@ export async function applyDeviceSaleLinesTx(
   const results: Array<{ aparelhoId: string; aparelhoVendaId: string; numeroGarantia: string }> = []
 
   const unidades = deviceLines.map((line) => ({ line, ds: parseDeviceSaleLine(line.deviceSale)! }))
-  const ids = JSON.stringify(unidades.map(({ ds }) => ds.aparelhoId))
-  // Ações da ficha também travam unidade antes de estoque. Trave todas na mesma ordem
-  // em vendas com mais de um aparelho e só então faça entradas de cadastro rápido.
-  const lockedRows = await tx.$queryRaw<LockedUnit[]>`
-    SELECT "id", "produtoId", "status", "propriedade", "restricaoStatus", "reservaToken", "reservadoAte", "entradaEstoqueEm"
-    FROM "aparelhos_fisicos" WHERE "storeId" = ${ctx.storeId}
-      AND "id" IN (SELECT jsonb_array_elements_text(${ids}::jsonb))
-    ORDER BY "id" FOR UPDATE`
+  const lockedRows = await travarUnidadesDaVendaTx(tx, ctx.storeId, unidades.map(({ ds }) => ds.aparelhoId))
+  // A regularização histórica referencia o produto antes de numerar a garantia.
+  // Adquira as travas dos produtos na mesma ordem, antes de liberar ou vender as unidades.
+  const produtos = JSON.stringify(produtoIdsDaBaixa)
+  await tx.$queryRaw`
+    SELECT "id" FROM "estoque_produtos" WHERE "storeId" = ${ctx.storeId}
+      AND "id" IN (SELECT jsonb_array_elements_text(${produtos}::jsonb))
+    ORDER BY "id" COLLATE "C" FOR UPDATE`
   const lockedById = new Map(lockedRows.map((row) => [row.id, row]))
   for (const { line, ds } of unidades) {
     const locked = lockedById.get(ds.aparelhoId)

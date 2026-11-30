@@ -83,7 +83,7 @@ export const BUSINESS_RESOURCES = [
     description: "Item entregue sem cobrança, com motivo, baixa de estoque e custo histórico." },
   { key: "sales.quickDeviceRegistration", label: "Cadastro rápido de aparelho durante a venda", stage: "operational", group: "vendas",
     module: "deviceCatalog", requires: ["catalog.serializedDevices"],
-    description: "Cadastrar, conferir, liberar e reservar a unidade na própria venda (gerente ou proprietário). Venda abandonada: a unidade fica no estoque disponível." },
+    description: "Gerente ou proprietário cadastra e confere a unidade na venda. A unidade fica pendente até a venda concluir ou até a liberação autorizada para estoque." },
   { key: "sales.tradeIn", label: "Usado como parte do pagamento", stage: "operational", group: "vendas",
     module: "deviceCatalog", requires: ["catalog.serializedDevices"],
     description: "Aquisição formal do usado + crédito canônico + venda numa única transação: só a diferença entra no caixa." },

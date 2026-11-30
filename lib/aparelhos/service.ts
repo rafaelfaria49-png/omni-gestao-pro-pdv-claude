@@ -1012,7 +1012,7 @@ export async function detalheAparelho(ctx: AparelhoCtx, id: string, db: Db = pri
     ok: true as const,
     aparelho: aparelhoDto(u, ctx.perms),
     produto: u.produto,
-    eventos: u.eventos.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, dados: ctx.perms.verCusto ? e.dados : redactDados(e.dados), operador: e.operador, createdAt: e.createdAt })),
+    eventos: u.eventos.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, dados: dadosEventoVisiveis(e.dados, ctx.perms.verCusto), operador: e.operador, createdAt: e.createdAt })),
     fotos: u.fotos,
     vendas: u.vendas.map((v) => ({ ...v, cliente: v.cliente?.name ?? "" })),
     aquisicao: u.aquisicao ? {
@@ -1033,9 +1033,16 @@ export async function titulosDasAquisicoes(db: Db, storeId: string, ids: string[
   return out
 }
 
-function redactDados(d: unknown): unknown {
+export function dadosEventoVisiveis(d: unknown, verCusto: boolean): unknown {
   if (!d || typeof d !== "object" || Array.isArray(d)) return d
-  const { valor: _v, custo: _c, anterior: _a, ...rest } = d as Record<string, unknown>
+  const dados = { ...d } as Record<string, unknown>
+  const cadastro = dados.cadastroRapido
+  if (cadastro && typeof cadastro === "object" && !Array.isArray(cadastro)) {
+    const { payloadHash: _payload, reservaHash: _reserva, ...visiveis } = cadastro as Record<string, unknown>
+    dados.cadastroRapido = visiveis
+  }
+  if (verCusto) return dados
+  const { valor: _v, custo: _c, anterior: _a, reduzidoCentavos: _r, ...rest } = dados
   return rest
 }
 
@@ -1113,7 +1120,7 @@ export async function historicoLoja(ctx: AparelhoCtx, f: { q?: string; page?: nu
     db.aparelhoEvento.count({ where }),
     db.aparelhoEvento.findMany({ where, orderBy: { createdAt: "desc" }, skip: (page - 1) * 30, take: 30, include: { aparelho: { select: { id: true, codigoInterno: true, marca: true, modelo: true, armazenamento: true } } } }),
   ])
-  return { ok: true as const, total, itens: rows.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, operador: e.operador, createdAt: e.createdAt, dados: ctx.perms.verCusto ? e.dados : redactDados(e.dados), aparelho: e.aparelho })) }
+  return { ok: true as const, total, itens: rows.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, operador: e.operador, createdAt: e.createdAt, dados: dadosEventoVisiveis(e.dados, ctx.perms.verCusto), aparelho: e.aparelho })) }
 }
 
 /** Busca para venda (PDV / Venda Completa): somente unidades vendáveis; nunca expõe custo sem permissão. */

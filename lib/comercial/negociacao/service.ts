@@ -23,6 +23,7 @@ import {
 } from "@/lib/aparelhos/service"
 import { getPoliticaTx, nextSequenceTx } from "@/lib/aparelhos/policy"
 import { podeAprovarAquisicao } from "@/lib/aparelhos/permissions"
+import { parseDeviceSaleLine, travarUnidadesDaVendaTx } from "@/lib/aparelhos/sale-hook"
 import { maskDocumento, sha256Json } from "@/lib/aparelhos/sale-hook-shared"
 import { localDateKey } from "@/lib/aparelhos/warranty"
 import { upsertVendaInTransaction, type SalePayload } from "@/lib/ops-upsert-venda"
@@ -174,6 +175,15 @@ export async function negociarUsadoComoPagamento(ctx: AparelhoCtx, raw: unknown,
     const doc = normalizeDocDigits(cliente.document ?? "")
     if (doc.length !== 11 && doc.length !== 14) stop(422, "DOCUMENTO_CLIENTE_OBRIGATORIO", "Cadastre o CPF/CNPJ do cliente: a compra do usado exige documento do vendedor.", "clienteId")
 
+    // A aquisição do usado referencia o produto recebido. Preserve a ordem da venda
+    // do PDV antes dessa referência, inclusive quando entrada e saída usam o mesmo modelo.
+    const numeracao = await allocateSaleNumberForWriter(tx, ctx.storeId)
+    const unidadesDaVenda = input.venda.lines.flatMap((line) => {
+      const aparelho = parseDeviceSaleLine(line?.deviceSale)
+      return aparelho ? [aparelho.aparelhoId] : []
+    })
+    await travarUnidadesDaVendaTx(tx, ctx.storeId, unidadesDaVenda)
+
     // 1. Aquisição formal + unidade (em avaliação, fora do estoque vendável).
     const ano = Number(localDateKey(new Date()).slice(0, 4))
     const seq = await nextSequenceTx(tx, ctx.storeId, "AQ", ano)
@@ -225,7 +235,7 @@ export async function negociarUsadoComoPagamento(ctx: AparelhoCtx, raw: unknown,
     const r = await upsertVendaInTransaction(tx, ctx.storeId, sale, ctx.actorLabel, {
       enforceStock: true, requireCaixaSession: true, finalizacaoAoVivo: true,
       creditoValeCreditoId: credito.id, comercial,
-      v2: { clientSaleId: input.operationId, allocate: (t) => allocateSaleNumberForWriter(t, ctx.storeId) },
+      v2: { clientSaleId: input.operationId, allocate: async () => numeracao },
     })
     if (r.replayed) stop(409, "OPERACAO_REUTILIZADA", "A chave desta operação já foi usada por outra venda.")
 
