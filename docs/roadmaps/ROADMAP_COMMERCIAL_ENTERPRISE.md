@@ -1,7 +1,7 @@
 ---
 title: Roadmap — Evolução Comercial Enterprise (multissegmento)
 goal: OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001 (+ CONTINUATION, FINAL-CLOSURE-003)
-status: PR 1 (#419) e PR 2 (#420) em draft, CI verde, sem merge; recursos desligados
+status: PR 1 (#419) e PR 2 (#420) em draft, rollout pendente
 last_update: 2026-11-29
 decisoes: [ADR-0025, ADR-0026]
 ---
@@ -66,7 +66,13 @@ física · 🔒 dependência externa · ⬜ não implementado.
 
 ## Homologação Playwright (build de produção + PG descartável)
 
-`node scripts/comercial/run-comercial-e2e.mjs --build` · workflow `comercial-e2e.yml`: **36/36** — cadastro rápido (inclusive modelo novo, vendido sem recarregar) e abandono, aquisição avariada e preparação, retroativa A/B/C/D, brindes, garantia por item, usado com diferença a receber e a pagar, troca/devolução por IMEI, custos de OS, relatórios e recursos multissegmento; passe visual em desktop/mobile × claro/escuro. Achados fora do escopo (não corrigidos): ação do Cadastros HUB → Aparelhos devolve 500 "Sem permissão para esta unidade" ao proprietário (pré-existente, sem efeito visível); `/api/ops/contas-pagar-list` exige módulo `platform`.
+`node scripts/comercial/run-comercial-e2e.mjs --build` · workflow `comercial-e2e.yml`. A rodada FINAL-CLOSURE-003 passou 36/36 cenários, com cadastro rápido, preparação, retroativa A/B/C/D, brindes, usado como pagamento, devolução por IMEI, custos de OS, relatórios e recursos multissegmento em desktop e mobile, nos temas claro e escuro.
+
+## Correções antes do release (FIX-004)
+
+- O cadastro rápido fica pendente até a conclusão da venda ou a liberação explícita por operador autorizado. Ao retirar a unidade da venda, o operador pode liberar para estoque, manter pendente ou cancelar com auditoria. Expiração e fechamento inesperado deixam a unidade pendente.
+- O Cadastros HUB aguarda a unidade ativa e a leitura de configuração antes de abrir Aparelhos a partir de um atalho. A consulta de Contas a Pagar usa a autorização financeira da unidade e a permissão de leitura do papel.
+- O prontuário do aparelho e o painel da OS mostram quando o valor apropriado ultrapassa o líquido atual da origem. A regularização registra motivo e ator, preserva o vínculo com a origem e respeita o custo congelado das vendas. O mesmo fluxo atende Contas a Pagar na #419 e gastos do Gestor Money na #420.
 
 ## Ordem segura de migration e deploy
 

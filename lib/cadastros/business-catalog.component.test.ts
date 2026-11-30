@@ -8,6 +8,7 @@ import type { StoreCapabilitiesV1 } from "@/lib/capabilities-persistence-v1"
 
 const h = vi.hoisted(() => ({
   storeId: "loja-a",
+  dashboardStats: vi.fn(async (_storeId: string) => ({ kpis: [], saude: [] })),
   readProducts: vi.fn(async () => ({ produtos: [], total: 0 })),
   capabilities: { version: 1, business: { primaryBranch: "padaria" } } as StoreCapabilitiesV1,
   canConfigure: true,
@@ -28,7 +29,7 @@ vi.mock("@/lib/use-store-business", () => ({ useStoreBusiness: () => ({
   resource: (key: Parameters<typeof resolveBusinessResource>[1]) => resolveBusinessResource(h.capabilities, key, undefined, h.permitted),
 }) }))
 vi.mock("@/lib/auth/use-enterprise-permissions", () => ({ useEnterprisePermissions: () => ({ ...getEnterprisePermissions("ADMIN"), platformAuthority: false, workspace: { iaMestre: false, omniAgent: false }, modules: { ai: false, marketplace: false, service: h.permitted, deviceCatalog: h.permitted && h.deviceCatalog } }) }))
-vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: "loja-a" }) }))
+vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: h.storeId }) }))
 vi.mock("@/components/configuracoes-v3/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
@@ -38,7 +39,7 @@ vi.mock("@/app/actions/cadastros", () => ({
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),
   upsertCategoria: vi.fn(), upsertMarca: vi.fn(), upsertProduto: h.upsert,
   lookupProdutoPorBarcodeLocal: vi.fn(), resolverCodigoBarras: vi.fn(),
-  getCadastrosDashboardStats: vi.fn(async () => ({ kpis: [], saude: [] })),
+  getCadastrosDashboardStats: h.dashboardStats,
   listEquipamentosModelos: vi.fn(), listClientes: vi.fn(), listFornecedores: vi.fn(),
   listProdutosPaginado: h.readProducts, listServicos: vi.fn(), listTecnicos: vi.fn(), listLogsAuditoriaCadastros: vi.fn(),
   upsertEquipamentoModelo: vi.fn(), upsertFornecedor: vi.fn(), upsertTecnico: vi.fn(), updateCliente: vi.fn(),
@@ -79,6 +80,7 @@ beforeEach(() => {
   h.hydrated = true
   h.refresh.mockClear()
   h.storeId = "loja-a"
+  h.dashboardStats.mockClear()
   h.upsert.mockReset().mockResolvedValue({ ok: true, id: "p-new" })
   h.readProducts.mockClear()
   h.save.mockClear()
@@ -92,6 +94,16 @@ function product(initial?: React.ComponentProps<typeof ProductAIModal>["initial"
 }
 
 describe("Cadastros adaptados por recursos e produto", () => {
+  it("aguarda a unidade ativa para solicitar os indicadores do HUB", async () => {
+    h.storeId = ""
+    const view = render(React.createElement(CadastrosHub))
+    expect(h.dashboardStats).not.toHaveBeenCalled()
+
+    h.storeId = "loja-a"
+    view.rerender(React.createElement(CadastrosHub))
+    await waitFor(() => expect(h.dashboardStats).toHaveBeenCalledExactlyOnceWith("loja-a"))
+  })
+
   it("padaria nova não renderiza aparelhos, exemplos de celulares ou técnicos", async () => {
     product()
     expect(await screen.findAllByPlaceholderText("Ex.: Pão francês")).toHaveLength(1)
