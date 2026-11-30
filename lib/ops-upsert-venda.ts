@@ -1184,6 +1184,17 @@ export async function upsertVendaInTransaction(
   const historicalRecovery = options?.historicalRecovery === true
   const stockAbsorbedByLaterAdjustment: Array<{ produtoId: string; nome: string; quantidade: number }> = []
 
+  // Entrada de cadastro rápido e vínculo da unidade são feitos antes da baixa canônica.
+  // Qualquer falha no estoque, caixa ou financeiro desfaz os dois efeitos da unidade.
+  if (hasDeviceLines) {
+    await deviceSaleModule!.applyDeviceSaleLinesTx(
+      tx,
+      { storeId: lojaId, vendaId: v.id, pedidoId, at, clienteId, operador: (operadorLabel ?? "").trim() || operador,
+        permitirCadastroRapido: enforceStock && !historicalRecovery },
+      lines,
+    )
+  }
+
   for (const [produtoId, qty] of qtyByProdutoId) {
     const resolved = resolvedByDbId.get(produtoId)
     if (!resolved) continue
@@ -1273,15 +1284,6 @@ export async function upsertVendaInTransaction(
         } as SalePayload),
       },
     })
-  }
-
-  // ── 3b. Unidade física do aparelho (mesma transação; lock + snapshot de garantia) ──
-  if (hasDeviceLines) {
-    await deviceSaleModule!.applyDeviceSaleLinesTx(
-      tx,
-      { storeId: lojaId, vendaId: v.id, pedidoId, at, clienteId, operador: (operadorLabel ?? "").trim() || operador },
-      lines,
-    )
   }
 
   // ── 4. MovimentacaoFinanceira (receita à vista PDV) ─────────────────────────

@@ -36,6 +36,14 @@ tags: [vendas, retroativa, caixa, brindes, competencia, idempotencia]
 - Recusas comerciais em duas classes: **estruturais** (só dependem do conteúdo) são definitivas; **contextuais** (dia, permissão, flag, sessão) só encerram a finalização ao vivo de identidade nova e, no reenvio automático, ficam pendentes com ação do operador.
 - Regularização grava `reason: "regularizacao_retroativa"` (distinto do reenvio de venda pendente).
 
+### 2.1 Cadastro rápido da unidade durante a venda
+
+- `sales.quickDeviceRegistration` cria a unidade e seus identificadores no estado canônico `aguardando_conferencia`. A reserva privada do atendimento dura 30 minutos. Até a finalização ou a liberação explícita, a unidade fica fora do saldo comercial e da busca de aparelhos vendáveis.
+- A linha `deviceSale` leva `cadastroRapido: true` e o token da reserva. Sob bloqueio da unidade, o servidor confere loja, produto, identidade, restrição, política de liberação e vigência da reserva. A entrada da unidade e a saída agregada pelo PDV passam pelo ledger canônico na mesma transação da venda, garantia e custo histórico.
+- No abandono manual, o operador escolhe **Salvar aparelho no estoque**, **Salvar como pendente** ou **Cancelar cadastro**. O servidor exige permissão e a reserva do mesmo atendimento, e acrescenta um evento idempotente da decisão. O cancelamento baixa o cadastro com histórico, IMEI e série preservados. A decisão de destino não gera pagamento, obrigação ou movimento de caixa.
+- Expiração ou fechamento inesperado mantém a unidade pendente. Um gerente ou proprietário pode liberá-la em Cadastros HUB → Aparelhos. Reenvios da criação não renovam reservas vencidas nem reabrem decisões encerradas. Reservas comuns que já contam no saldo continuam seguindo o fluxo de aparelhos disponível/reservado.
+- Criação e decisão usam `POST` e `PATCH /api/comercial/aparelhos/cadastro-rapido`. A idempotência por loja e `operationId` usa eventos adicionais. O evento da criação original permanece imutável. O contrato reusa tabelas e estados existentes e dispensa migration própria.
+
 ## 3. Consequências
 
 - Somente o Relatório comercial usa a data efetiva (`payload.comercial.retroativa.dataEfetivaVenda`) como competência. DRE, Relatório Geral, caixa e recebimentos continuam pela data real do registro — adaptar os demais relatórios à competência comercial é pendência declarada (sem dupla contagem: a venda aparece uma vez em cada visão).

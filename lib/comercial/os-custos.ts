@@ -17,6 +17,8 @@ import { projectFinancialOSV4 } from "@/lib/operacoes-v4/financial-projection"
 import { comercialInstalado } from "./instalacao"
 import { fail, type Fail } from "@/lib/aparelhos/service"
 import type { ComercialCtx, FinanceiroAcesso } from "./custos/service"
+import type { AlertaApropriacao } from "./custos/contracts"
+import { listarAlertasApropriacao } from "./custos/apropriacao-financeira"
 import { comporCustosOS, receitaDaProjecaoOS, type ComposicaoCustosOS } from "./os-custos-composicao"
 import { documentoDaOS, materiaisDaOS } from "./os-custos-estoque"
 
@@ -34,6 +36,7 @@ export type CustosOSOk = {
   ok: true
   os: { id: string; codigo: string }
   lancamentos: LancamentoOSDto[]
+  alertasApropriacao: AlertaApropriacao[]
   /** null quando o papel não vê custo (técnico/vendedor). */
   composicao: ComposicaoCustosOS | null
   baixaPendente: boolean
@@ -71,6 +74,7 @@ export async function obterCustosOS(ctx: ComercialCtx, osIdRaw: string, fin: Fin
     payload, prismaValorTotal: row.valorTotal, titulo, loadedAt: new Date().toISOString(),
   })
   const composicao = comporCustosOS({ receita: receitaDaProjecaoOS(projecao), materiais: mat.materiais, lancamentos, pecasSemVinculo: mat.pecasSemVinculo })
+  const alertasApropriacao = verCusto && fin.view ? await listarAlertasApropriacao(db, ctx.storeId, lancamentos) : []
 
   return {
     ok: true,
@@ -83,6 +87,7 @@ export async function obterCustosOS(ctx: ComercialCtx, osIdRaw: string, fin: Fin
       operador: l.operador, createdAt: l.createdAt,
     })),
     composicao: verCusto ? composicao : null,
+    alertasApropriacao,
     baixaPendente: mat.baixaPendente,
     permissoes: {
       lancarEstoque: ctx.perms.editar || ctx.perms.definirCusto, definirCusto: ctx.perms.definirCusto,

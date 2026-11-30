@@ -794,6 +794,46 @@ describe("P3 — regularização auditada de custo desconhecido", () => {
     expect((await db.aparelhoFisico.findUniqueOrThrow({ where: { id } })).custoAquisicao).toBe(0)
   })
 
+  it("regulariza título estornado na unidade vendida e conserva o snapshot completo da venda", async () => {
+    const id = await cadastrar(ADMIN_A, { custoAquisicao: 100, precoVenda: 600, checklist: { liga: "PASS" }, observacoes: "" })
+    const t = await db.contaPagarTitulo.create({ data: { storeId: LOJA_A, descricao: "Tela da unidade vendida", valor: 100, status: "pago" } })
+    const custo = ok(await lancar(GERENTE_A, id, { operationId: op(), origem: "vinculo_financeiro", categoria: "peca",
+      origemFinanceira: { tipo: "conta_pagar", referenciaId: t.id, quantidadeTotal: 1, semEntradaEstoque: true },
+    })).lancamento
+    ok(await apa.registrarConferenciaRestricao(GERENTE_A, id, { resultado: "sem_restricao", fonte: "Consulta manual QA" }, D))
+    ok(await apa.liberarParaVenda(GERENTE_A, id, D))
+    const unit = await db.aparelhoFisico.findUniqueOrThrow({ where: { id } })
+    const sale = {
+      id: `VDA-COM-${sufixo}-ajuste`, at: new Date().toISOString(), total: 600, clienteId: clienteA, customerName: "Cliente QA", sessaoId: sessaoA,
+      paymentBreakdown: { pix: 600 },
+      lines: [{ inventoryId: unit.produtoId, produtoId: unit.produtoId, name: "iPhone 11", quantity: 1, unitPrice: 600, lineTotal: 600, deviceSale: { version: 1, aparelhoId: id, contratualDias: 0 } }],
+    } as unknown as SalePayload
+    const v = await db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, sale, "QA", { enforceStock: true, requireCaixaSession: true }), { timeout: 30_000 })
+    const antes = await db.comercialVendaCusto.findFirstOrThrow({ where: { vendaId: v.venda.id } })
+    expect(antes).toMatchObject({ custoAquisicaoCentavos: 10000, custoAplicadoCentavos: 10000, custoTotalCentavos: 20000, completo: true })
+
+    await db.contaPagarTitulo.update({ where: { id: t.id }, data: { status: "estornada" } })
+    const semEscritaFinanceira = await contagens(LOJA_A)
+    const le = async (financeiroView: boolean) => ok(await custos.obterProntuario(GERENTE_A, id, { financeiroView }, D))
+    expect((await le(false)).alertasApropriacao).toEqual([])
+    expect((await le(true)).alertasApropriacao).toMatchObject([{ lancamentoId: custo.id, referenciaId: t.id, valorLiquidoCentavos: 0, excedenteCentavos: 10000 }])
+    const body = { operationId: op(), motivo: "Estorno integral confirmado no Financeiro", regularizacaoExcedente: { valorLiquidoCentavos: 0, valorApropriadoCentavos: 10000 } }
+    const ajustar = (c: apa.AparelhoCtx, fin = finDe(c)) => custos.regularizarExcedente(c, { tipo: "aparelho" }, custo.id, body, fin, D)
+    expect(await ajustar(ADMIN_B)).toMatchObject({ ok: false, status: 404 })
+    expect(await ajustar(TECNICO_A)).toMatchObject({ ok: false, status: 403, code: "SEM_PERMISSAO_CUSTO" })
+    expect(await ajustar(GERENTE_A, { view: false, edit: true })).toMatchObject({ ok: false, status: 403, code: "SEM_PERMISSAO_FINANCEIRO" })
+    expect(await ajustar(GERENTE_A)).toMatchObject({ ok: true, replay: false, regularizacao: { reduzidoCentavos: 10000, substitutoId: null } })
+    expect(await ajustar(GERENTE_A)).toMatchObject({ ok: true, replay: true, regularizacao: { reduzidoCentavos: 10000, substitutoId: null } })
+    expect((await le(true)).alertasApropriacao).toEqual([])
+    const evento = (await le(false)).eventos.find((e) => e.tipo === "custo_excedente_regularizado")
+    expect(evento?.dados).toMatchObject({ lancamentoId: custo.id, reduzidoCentavos: 10000 })
+    expect(evento?.dados).not.toHaveProperty("referenciaId")
+    expect(evento?.dados).not.toHaveProperty("valorApropriadoCentavos")
+    expect(await db.comercialVendaCusto.findFirstOrThrow({ where: { vendaId: v.venda.id } })).toEqual(antes)
+    expect(await db.aparelhoEvento.count({ where: { storeId: LOJA_A, aparelhoId: id, tipo: "custo_excedente_regularizado" } })).toBe(1)
+    expect(await contagens(LOJA_A)).toEqual(semEscritaFinanceira)
+  })
+
   it("produto do saldo de implantação: sem movimento de estoque; recusa enquanto o custo médio está diluído; resolve com evidência depois que o saldo zera", async () => {
     const p = await db.produto.create({ data: { storeId: LOJA_A, name: `Película impl ${sufixo}`, sku: `SKU-impl-${sufixo}`, stock: 0, price: 30 } })
     const impl = ok(await registrarSaldoInicial({ storeId: LOJA_A, actorLabel: "QA" }, { produtoId: p.id, quantidade: 2, custoStatus: "desconhecido", justificativa: "Encontradas no depósito, sem nota" }, db))

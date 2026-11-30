@@ -20,6 +20,8 @@ import { resolveStoreModules } from "@/lib/auth/access-policy"
 import { resolveBusinessResource } from "@/lib/store-business-capabilities"
 import type { StoreCapabilitiesV1 } from "@/lib/capabilities-persistence-v1"
 import { congelarCustoVendaTx } from "@/lib/comercial/custos/congelamento"
+import { temReservaCadastroRapido } from "@/lib/comercial/cadastro-rapido-contract"
+import { AparelhoFailError, liberarTx } from "./service"
 
 import type { DeviceSaleLineV1 } from "./device-sale-line"
 export type { DeviceSaleLineV1 }
@@ -45,6 +47,7 @@ export function parseDeviceSaleLine(raw: unknown): DeviceSaleLineV1 | null {
     contratualDias: typeof r.contratualDias === "number" ? r.contratualDias : Number.NaN,
     ...(typeof r.dataEntrega === "string" ? { dataEntrega: r.dataEntrega } : {}),
     ...(typeof r.reservaToken === "string" && r.reservaToken.trim() ? { reservaToken: r.reservaToken.trim().slice(0, 128) } : {}),
+    ...(r.cadastroRapido === true ? { cadastroRapido: true as const } : {}),
     ...(r.acessoriosEntregues && typeof r.acessoriosEntregues === "object" ? { acessoriosEntregues: sanitizeAcessorios(r.acessoriosEntregues) } : {}),
     ...(typeof r.observacoes === "string" ? { observacoes: r.observacoes.slice(0, 500) } : {}),
   }
@@ -65,13 +68,13 @@ type SaleLineLike = {
 
 type LockedUnit = {
   id: string
-  storeId: string
   produtoId: string
   status: string
   propriedade: string
   restricaoStatus: string
   reservaToken: string | null
   reservadoAte: Date | null
+  entradaEstoqueEm: Date | null
 }
 
 /**
@@ -117,11 +120,13 @@ export type DeviceSaleContext = {
   at: Date
   clienteId: string | null
   operador: string | null
+  permitirCadastroRapido: boolean
 }
 
 /**
  * Efeito dentro da transação da venda: lock FOR UPDATE da unidade, validação de
- * estado/loja/produto, número de garantia, snapshot e transição para `vendido`.
+ * estado/loja/produto, entrada das unidades de cadastro rápido, garantia e transição
+ * para `vendido`. Roda antes da saída de estoque PDV, na mesma transação.
  */
 export async function applyDeviceSaleLinesTx(
   tx: Prisma.TransactionClient,
@@ -157,12 +162,18 @@ export async function applyDeviceSaleLinesTx(
   const entregaMax = addDaysKey(dataVendaKey, 30)
   const results: Array<{ aparelhoId: string; aparelhoVendaId: string; numeroGarantia: string }> = []
 
-  for (const line of deviceLines) {
-    const ds = parseDeviceSaleLine(line.deviceSale)!
-    // Lock da linha: dois caixas vendendo a mesma unidade serializam aqui; o segundo vê `vendido`.
-    const locked = (await tx.$queryRaw<LockedUnit[]>`
-      SELECT "id", "storeId", "produtoId", "status", "propriedade", "restricaoStatus", "reservaToken", "reservadoAte"
-      FROM "aparelhos_fisicos" WHERE "id" = ${ds.aparelhoId} AND "storeId" = ${ctx.storeId} FOR UPDATE`)[0]
+  const unidades = deviceLines.map((line) => ({ line, ds: parseDeviceSaleLine(line.deviceSale)! }))
+  const ids = JSON.stringify(unidades.map(({ ds }) => ds.aparelhoId))
+  // Ações da ficha também travam unidade antes de estoque. Trave todas na mesma ordem
+  // em vendas com mais de um aparelho e só então faça entradas de cadastro rápido.
+  const lockedRows = await tx.$queryRaw<LockedUnit[]>`
+    SELECT "id", "produtoId", "status", "propriedade", "restricaoStatus", "reservaToken", "reservadoAte", "entradaEstoqueEm"
+    FROM "aparelhos_fisicos" WHERE "storeId" = ${ctx.storeId}
+      AND "id" IN (SELECT jsonb_array_elements_text(${ids}::jsonb))
+    ORDER BY "id" FOR UPDATE`
+  const lockedById = new Map(lockedRows.map((row) => [row.id, row]))
+  for (const { line, ds } of unidades) {
+    const locked = lockedById.get(ds.aparelhoId)
     if (!locked) throw new DeviceSaleError("APARELHO_NAO_ENCONTRADO", "Aparelho não encontrado nesta loja.")
     if (locked.produtoId !== line.produtoId) {
       throw new DeviceSaleError("APARELHO_PRODUTO_DIVERGENTE", "O aparelho selecionado não pertence ao produto da linha.")
@@ -173,12 +184,21 @@ export async function applyDeviceSaleLinesTx(
     if (locked.restricaoStatus === "restricao_conhecida") {
       throw new DeviceSaleError("APARELHO_BLOQUEADO", "Aparelho com restrição registrada. Venda bloqueada.")
     }
-    const reservaValida = locked.status === "reservado" && locked.reservadoAte && locked.reservadoAte.getTime() > Date.now()
+    const reservaCadastro = temReservaCadastroRapido(locked)
+    const reservaValida = !!locked.reservadoAte && locked.reservadoAte.getTime() > Date.now()
     const reservaMinha = reservaValida && !!ds.reservaToken && locked.reservaToken === ds.reservaToken
+    if (reservaCadastro || ds.cadastroRapido) {
+      if (!reservaCadastro || !ds.cadastroRapido || !reservaMinha) {
+        throw new DeviceSaleError("CADASTRO_RAPIDO_RESERVA_INVALIDA", "A reserva do cadastro rápido venceu ou foi encerrada. Consulte o aparelho em Cadastros HUB → Aparelhos.")
+      }
+      if (!ctx.permitirCadastroRapido || !resolveBusinessResource(config?.capabilities ?? null, "sales.quickDeviceRegistration").operational) {
+        throw new DeviceSaleError("CADASTRO_RAPIDO_INDISPONIVEL", "A finalização de um cadastro rápido precisa do recurso habilitado e de uma venda ao vivo com controle de estoque.")
+      }
+    }
     if (locked.status === "reservado" && reservaValida && !reservaMinha) {
       throw new DeviceSaleError("APARELHO_RESERVADO", "Aparelho reservado por outro atendimento.")
     }
-    if (locked.status !== "disponivel" && locked.status !== "reservado") {
+    if (!reservaCadastro && locked.status !== "disponivel" && locked.status !== "reservado") {
       throw new DeviceSaleError(
         locked.status === "vendido" ? "APARELHO_JA_VENDIDO" : "APARELHO_INDISPONIVEL",
         locked.status === "vendido" ? "Este aparelho já foi vendido." : "Aparelho indisponível para venda.",
@@ -203,6 +223,19 @@ export async function applyDeviceSaleLinesTx(
     const ano = Number(dataVendaKey.slice(0, 4))
     const seq = await nextSequenceTx(tx, ctx.storeId, "GAR", ano)
     const numeroGarantia = `GAR-${ano}-${String(seq).padStart(5, "0")}`
+    let statusAntesVenda = locked.status
+    if (reservaCadastro) {
+      try {
+        const liberada = await liberarTx(
+          tx, { storeId: ctx.storeId, actorLabel: ctx.operador ?? "" }, unit,
+          { origem: "cadastro_rapido_venda", vendaId: ctx.vendaId, pedidoId: ctx.pedidoId },
+        )
+        statusAntesVenda = liberada.status
+      } catch (error) {
+        if (error instanceof AparelhoFailError) throw new DeviceSaleError(error.fail.code, error.fail.message)
+        throw error
+      }
+    }
     const acessoriosEntregues = sanitizeAcessorios(ds.acessoriosEntregues ?? unit.acessorios)
     const preco = typeof line.unitPrice === "number" && Number.isFinite(line.unitPrice) ? line.unitPrice : unit.precoVenda
 
@@ -246,7 +279,7 @@ export async function applyDeviceSaleLinesTx(
         storeId: ctx.storeId,
         aparelhoId: unit.id,
         tipo: "venda",
-        deStatus: locked.status,
+        deStatus: statusAntesVenda,
         paraStatus: "vendido",
         operador: ctx.operador ?? "",
         idempotencyKey: `venda:${ctx.vendaId}:${unit.id}`,

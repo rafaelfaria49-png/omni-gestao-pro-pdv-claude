@@ -17,7 +17,6 @@ import { buildIdempotencyKey } from "@/lib/estoque/stock-ledger-contract"
 import { buildContaPagarLocalKey } from "@/lib/financeiro/contracts/local-key"
 import { appendFinanceiroHistorico, buildContaPagarPayload } from "@/lib/financeiro/contracts/payload"
 import { FINANCEIRO_ORIGEM } from "@/lib/financeiro/contracts/origem"
-import { normalizePagarStatus } from "@/lib/financeiro/contracts/status"
 import {
   AparelhoFailError, aparelhoDto, eventoTx, fail, lockUnitTx, runAparelhoTx, transicionarTx,
   type AparelhoCtx, type Fail,
@@ -32,8 +31,10 @@ import {
 } from "./contracts"
 import { asCentavos, centavosParaReais, ratearCentavos, reaisLegadoParaCentavos } from "./money"
 import { comporCusto, indicadoresPreco } from "./composicao"
+import { excedenteApropriado, listarAlertasApropriacao, saldoDaApropriacao, tituloEncerrado, travarOrigemDeCustoTx, valorLiquidoTitulo } from "./apropriacao-financeira"
 import { GestorMoneyOrigemError, lerGastoComoOrigemTx, tituloPertenceAGasto } from "./gestor-money-origem"
 import { valorCitadoComoEvidenciaTx } from "./evidencia-titulo"
+import { parseRegularizacaoExcedente, regularizarExcedenteTx, type RegularizacaoExcedenteInput } from "./regularizacao-excedente"
 import { comercialInstalado } from "@/lib/comercial/instalacao"
 import { lerOSTravadaV3 } from "@/lib/operacoes-v3/os-payload-lock"
 import { documentoDaOS, produtosDaOSTx } from "@/lib/comercial/os-custos-estoque"
@@ -299,12 +300,12 @@ async function travarOrigemFinanceiraTx(
   ctx: ComercialCtx,
   of: NonNullable<LancamentoInput["origemFinanceira"]>,
 ): Promise<OrigemTravada> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`comercial-origem:${ctx.storeId}:${of.tipo}:${of.referenciaId}`}))`
+  await travarOrigemDeCustoTx(tx, ctx.storeId, of.tipo, of.referenciaId)
   let origem = await tx.comercialCustoOrigem.findUnique({
     where: { storeId_tipo_referenciaId: { storeId: ctx.storeId, tipo: of.tipo, referenciaId: of.referenciaId } },
   })
   // Fonte RELIDA a cada rateio (revisão P2-1): gasto do Gestor Money (PR 2) ou título de Contas a Pagar.
-  let fonte: { valorTotalCentavos: number; descricao: string; refEstoque: { id: string; numeroDocumento: string; createdAt: Date; payload: unknown } }
+  let fonte: { valorTotalCentavos: number | null; descricao: string; refEstoque: { id: string; numeroDocumento: string; createdAt: Date; payload: unknown } }
   if (of.tipo === "gestor_money_gasto") {
     let g: Awaited<ReturnType<typeof lerGastoComoOrigemTx>>
     try {
@@ -323,15 +324,12 @@ async function travarOrigemFinanceiraTx(
       ? await tx.contaPagarTitulo.findMany({ where: { id: { in: g.tituloIds }, storeId: ctx.storeId }, select: { id: true, numeroDocumento: true, createdAt: true, payload: true, fornecedorId: true } })
       : []
     for (const t of titulosDoGasto) {
+      if ((await valorCitadoComoEvidenciaTx(tx, ctx.storeId, t.id)) > 0) {
+        stop(409, "TITULO_USADO_COMO_EVIDENCIA", "Um título deste gasto já comprovou outro custo. Revise o vínculo no Financeiro antes de ratear.")
+      }
       if ((await entradasDeEstoqueDoTituloTx(tx, ctx.storeId, t)).length > 0) {
         stop(409, "ORIGEM_COM_ENTRADA_ESTOQUE", "Um título deste gasto tem entrada de estoque compatível. Consuma o material pelo estoque, não pelo gasto.")
       }
-    }
-    // Revisão final P2-C: estorno (parcial) ou título cancelado DEPOIS do 1º rateio reduz a capacidade
-    // líquida do gasto — o rateio para até as apropriações serem revistas (nada é reescrito em silêncio).
-    if (origem && origem.valorTotalCentavos !== g.valorTotalCentavos) {
-      stop(409, "GASTO_ALTERADO", `O valor líquido deste gasto mudou depois do primeiro rateio (estorno ou título cancelado no Gestor Money: R$ ${(origem.valorTotalCentavos / 100).toFixed(2).replace(".", ",")} → R$ ${(g.valorTotalCentavos / 100).toFixed(2).replace(".", ",")}). `
-        + "Revise e estorne as apropriações deste gasto no prontuário/OS antes de continuar.", "origemFinanceira.referenciaId")
     }
     fonte = {
       valorTotalCentavos: g.valorTotalCentavos, descricao: g.descricao,
@@ -340,8 +338,7 @@ async function travarOrigemFinanceiraTx(
   } else {
     const titulo = await tx.contaPagarTitulo.findFirst({ where: { id: of.referenciaId, storeId: ctx.storeId } })
     if (!titulo) stop(404, "TITULO_NAO_ENCONTRADO", "Título não encontrado em Contas a Pagar desta loja.", "origemFinanceira.referenciaId")
-    const st = normalizePagarStatus(titulo.status)
-    if (st === "cancelado" || st === "estornado") stop(409, "TITULO_CANCELADO", "Título cancelado ou estornado não pode ser apropriado.")
+    if (tituloEncerrado(titulo)) stop(409, "TITULO_CANCELADO", "Título cancelado ou estornado não pode ser apropriado.")
     const meta = ((titulo.payload as Record<string, unknown> | null)?.metadata ?? {}) as Record<string, unknown>
     if (meta.aparelhoAquisicaoId) {
       stop(409, "TITULO_E_AQUISICAO", "Este título é a compra do próprio aparelho: o valor já está no custo de aquisição.")
@@ -355,7 +352,7 @@ async function travarOrigemFinanceiraTx(
     if (tituloPertenceAGasto(titulo)) {
       stop(409, "TITULO_DE_GASTO", "Este título pertence a um gasto do Gestor Money: vincule pelo gasto (origem única).")
     }
-    fonte = { valorTotalCentavos: reaisLegadoParaCentavos(titulo.valor), descricao: titulo.descricao, refEstoque: titulo }
+    fonte = { valorTotalCentavos: valorLiquidoTitulo(titulo), descricao: titulo.descricao, refEstoque: titulo }
   }
   // Revisão final P2-B: título já citado como EVIDÊNCIA de regularização de custo não vira origem de rateio
   // (mesma trava consultiva, tomada acima).
@@ -369,11 +366,15 @@ async function travarOrigemFinanceiraTx(
     stop(409, "ORIGEM_COM_ENTRADA_ESTOQUE", `Esta compra tem entrada de estoque compatível (${entradas.length} movimentação(ões)). Consuma o material pelo estoque ("Material do estoque"), não pelo título.`)
   }
   const valorTotalCentavos = fonte.valorTotalCentavos
-  if (origem && origem.valorTotalCentavos !== valorTotalCentavos) {
-    stop(409, "TITULO_ALTERADO", "O valor do título mudou depois do primeiro rateio. Revise as apropriações no prontuário antes de continuar.")
+  if (valorTotalCentavos == null || valorTotalCentavos <= 0) {
+    if (of.tipo === "gestor_money_gasto") stop(409, "GASTO_SEM_VALOR", "Gasto sem valor disponível para ratear.")
+    stop(409, "TITULO_SEM_VALOR", "Este título precisa ter valor válido e maior que zero para ser rateado.")
+  }
+  if (origem && origem.valorTotalCentavos < valorTotalCentavos) {
+    if (of.tipo === "gestor_money_gasto") stop(409, "GASTO_ALTERADO", "O líquido do gasto aumentou depois do primeiro rateio. Revise a origem antes de continuar.")
+    stop(409, "TITULO_ALTERADO", "O valor do título aumentou depois do primeiro rateio. Revise a compra antes de continuar.")
   }
   if (!origem) {
-    if (valorTotalCentavos <= 0) stop(409, "TITULO_SEM_VALOR", "Título sem valor não pode ser rateado.")
     if (!of.quantidadeTotal) stop(400, "QUANTIDADE_ORIGEM_OBRIGATORIA", "Informe a quantidade total comprada neste título (ex.: 5 telas).", "origemFinanceira.quantidadeTotal")
     if (!of.semEntradaEstoque) {
       stop(400, "DECLARACAO_ESTOQUE_OBRIGATORIA", "Confirme que os itens desta compra NÃO deram entrada no estoque. Se deram, use \"Material do estoque\".", "origemFinanceira.semEntradaEstoque")
@@ -391,9 +392,13 @@ async function travarOrigemFinanceiraTx(
     where: { storeId: ctx.storeId, origemFinanceiraId: origem.id, status: "ativo" },
     _sum: { valorCentavos: true, quantidade: true },
   })
+  const usadoCentavos = soma._sum.valorCentavos ?? 0
+  if (excedenteApropriado(valorTotalCentavos, usadoCentavos) > 0) {
+    stop(409, "APROPRIACAO_EXCEDENTE", "O valor apropriado supera o líquido da origem. Regularize o excedente no prontuário do aparelho ou nos custos da OS.", "origemFinanceira.referenciaId")
+  }
   return {
-    id: origem.id, valorTotalCentavos: origem.valorTotalCentavos, quantidadeTotal: origem.quantidadeTotal,
-    usadoCentavos: soma._sum.valorCentavos ?? 0, usadoQuantidade: soma._sum.quantidade ?? 0,
+    id: origem.id, valorTotalCentavos, quantidadeTotal: origem.quantidadeTotal,
+    usadoCentavos, usadoQuantidade: soma._sum.quantidade ?? 0,
   }
 }
 
@@ -402,7 +407,7 @@ export function valorProporcionalDaOrigem(o: Pick<OrigemTravada, "valorTotalCent
   const restanteQtd = o.quantidadeTotal - o.usadoQuantidade
   const restanteValor = o.valorTotalCentavos - o.usadoCentavos
   if (quantidade >= restanteQtd) return restanteValor
-  return Math.round((o.valorTotalCentavos * quantidade) / o.quantidadeTotal)
+  return Math.min(restanteValor, Math.round((o.valorTotalCentavos * quantidade) / o.quantidadeTotal))
 }
 
 /** Critérios (documentados) de "entrada de estoque compatível com o título" — regra P2-2 A. */
@@ -471,9 +476,9 @@ async function produtoComEntradaDeTituloApropriadoTx(tx: Prisma.TransactionClien
   const porGasto = await tx.$queryRaw<Array<{ ok: number }>>`
     SELECT 1 AS ok FROM "movimentacoes_estoque" m
     JOIN "comercial_custos_origens" o ON o."storeId" = m."storeId" AND o."tipo" = 'gestor_money_gasto'
-    JOIN "gastos" g ON g."id" = o."referenciaId"
+    JOIN "gastos" g ON g."id" = o."referenciaId" AND g."storeId" = o."storeId"
     LEFT JOIN "contas_pagar_titulos" t ON t."gastoId" = g."id" AND t."storeId" = m."storeId"
-    LEFT JOIN "fornecedores" f ON f."id" = g."fornecedorId"
+    LEFT JOIN "fornecedores" f ON f."id" = g."fornecedorId" AND f."storeId" = g."storeId"
     WHERE m."storeId" = ${storeId} AND m."produtoId" = ${produtoId} AND m."tipo" = 'entrada'
       AND m."origem" NOT IN ('implantacao', 'devolucao', 'cancelamento_pdv', 'preparacao_comercial_estorno', 'aparelho')
       AND (
@@ -742,12 +747,24 @@ export async function estornarCustoOS(ctx: ComercialCtx, ordemServicoId: string,
   return estornarCustoInterno(ctx, lancamentoId, raw, { tipo: "os", ordemServicoId: str(ordemServicoId, 64) }, db)
 }
 
+type AlvoEstorno = { tipo: "aparelho" } | { tipo: "os"; ordemServicoId: string }
+
+export async function regularizarExcedente(ctx: ComercialCtx, alvo: AlvoEstorno, lancamentoId: string, raw: unknown, fin: FinanceiroAcesso, db: Db = prisma) {
+  if (!ctx.perms.definirCusto || !ctx.perms.verCusto) return fail(403, "SEM_PERMISSAO_CUSTO", "Sem permissão para regularizar esta apropriação.")
+  if (!fin.view) return fail(403, "SEM_PERMISSAO_FINANCEIRO", "Regularizar uma apropriação exige acesso ao Financeiro.")
+  if (!(await comercialInstalado(db))) return naoInstalado()
+  const parsed = parseRegularizacaoExcedente(raw)
+  if (!parsed.ok) return parsed
+  return estornarCustoInterno(ctx, lancamentoId, raw, alvo, db, parsed.input)
+}
+
 async function estornarCustoInterno(
   ctx: ComercialCtx,
   lancamentoId: string,
   raw: unknown,
-  esperado: { tipo: "aparelho" } | { tipo: "os"; ordemServicoId: string },
+  esperado: AlvoEstorno,
   db: Db,
+  ajuste?: RegularizacaoExcedenteInput,
 ) {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
   const motivo = str(r.motivo, 300)
@@ -779,10 +796,15 @@ async function estornarCustoInterno(
       if (found.origem === "estoque") await travarProdutoTx(tx, ctx.storeId, found.produtoId)
     }
     await tx.$queryRaw`SELECT "id" FROM "comercial_custos_lancamentos" WHERE "id" = ${lancamentoId} AND "storeId" = ${ctx.storeId} FOR UPDATE`
-    const l = await tx.comercialCustoLancamento.findUniqueOrThrow({ where: { id: lancamentoId } })
+    const l = await tx.comercialCustoLancamento.findFirstOrThrow({ where: { id: lancamentoId, storeId: ctx.storeId } })
+    if (ajuste) {
+      const r = await regularizarExcedenteTx(tx, ctx, l, unit, ajuste)
+      return { ...r, lancamento: lancamentoDto(r.lancamento, ctx.perms.verCusto) }
+    }
     if (l.status === "estornado") return { ok: true as const, replay: true, lancamento: lancamentoDto(l, ctx.perms.verCusto) }
     exigirPermissaoLancamento(ctx, l.origem as CustoOrigem)
     if (unit?.status === "vendido") stop(409, "CUSTO_JA_CONGELADO", "A unidade já foi vendida: o custo histórico da venda não é alterado.")
+    if (l.origemFinanceiraId || l.contaPagarTituloId) await saldoDaApropriacao(tx, ctx.storeId, l, true)
     if (l.origem === "estoque" && l.produtoId) {
       const unitarioReais = l.valorCentavos != null ? centavosParaReais(Math.round(l.valorCentavos / l.quantidade)) : 0
       const res = await applyStockMutationTx(
@@ -992,7 +1014,7 @@ export async function moverPreparacao(ctx: ComercialCtx, aparelhoId: string, raw
   }, db)
 }
 
-export async function obterProntuario(ctx: ComercialCtx, aparelhoId: string, q: { taxaPercent?: number; margemAlvoPercent?: number } = {}, db: Db = prisma) {
+export async function obterProntuario(ctx: ComercialCtx, aparelhoId: string, q: { taxaPercent?: number; margemAlvoPercent?: number; financeiroView?: boolean } = {}, db: Db = prisma) {
   const unit = await db.aparelhoFisico.findFirst({ where: { id: aparelhoId, storeId: ctx.storeId } })
   if (!unit) return fail(404, "NAO_ENCONTRADO", "Aparelho não encontrado nesta loja.")
   const [perfil, lancamentos, eventos, vendas] = await Promise.all([
@@ -1006,12 +1028,14 @@ export async function obterProntuario(ctx: ComercialCtx, aparelhoId: string, q: 
   ])
   const composicao = comporCusto(unit, perfil, lancamentos)
   const verCusto = ctx.perms.verCusto
+  const alertasApropriacao = verCusto && q.financeiroView ? await listarAlertasApropriacao(db, ctx.storeId, lancamentos) : []
   return {
     ok: true as const,
     aparelho: aparelhoDto(unit, ctx.perms),
     perfil: perfil ?? { ...PERFIL_PADRAO, storeId: ctx.storeId, aparelhoId: unit.id },
     perfilPersistido: !!perfil,
     lancamentos: lancamentos.map((l) => lancamentoDto(l, verCusto)),
+    alertasApropriacao,
     composicao: verCusto ? composicao : null,
     indicadores: verCusto
       ? indicadoresPreco({ composicao, precoVendaCentavos: reaisLegadoParaCentavos(unit.precoVenda), taxaPercent: q.taxaPercent, margemAlvoPercent: q.margemAlvoPercent })
@@ -1029,16 +1053,18 @@ export async function listarOrigensContaPagar(ctx: ComercialCtx, q: string, db: 
     where: {
       storeId: ctx.storeId,
       status: { notIn: ["cancelado", "estornado"] },
+      gastoId: null,
+      ativo: true,
       valor: { gt: 0 },
       ...(termo ? { OR: [{ descricao: { contains: termo, mode: "insensitive" } }, { numeroDocumento: { contains: termo, mode: "insensitive" } }] } : {}),
     },
     orderBy: { createdAt: "desc" },
     take: 60,
-    select: { id: true, descricao: true, valor: true, status: true, vencimento: true, numeroDocumento: true, payload: true, createdAt: true },
+    select: { id: true, descricao: true, valor: true, valorCentavos: true, status: true, vencimento: true, numeroDocumento: true, payload: true },
   })
   const elegiveis = titulos.filter((t) => {
     const meta = ((t.payload as Record<string, unknown> | null)?.metadata ?? {}) as Record<string, unknown>
-    return !meta.aparelhoAquisicaoId && !meta.comercialCustoOperationId
+    return !tituloEncerrado(t) && !meta.aparelhoAquisicaoId && !meta.comercialCustoOperationId
   }).slice(0, 30)
   const origens = await db.comercialCustoOrigem.findMany({
     where: { storeId: ctx.storeId, tipo: "conta_pagar", referenciaId: { in: elegiveis.map((t) => t.id) } },
@@ -1057,12 +1083,15 @@ export async function listarOrigensContaPagar(ctx: ComercialCtx, q: string, db: 
     titulos: elegiveis.map((t) => {
       const o = porRef.get(t.id)
       const s = o ? somaPor.get(o.id) : null
+      const valorCentavos = valorLiquidoTitulo(t) ?? 0
+      const usadoCentavos = s?.valorCentavos ?? 0
       return {
         id: t.id, descricao: t.descricao, status: t.status, vencimento: t.vencimento, numeroDocumento: t.numeroDocumento,
-        valorCentavos: reaisLegadoParaCentavos(t.valor),
+        valorCentavos,
         quantidadeTotal: o?.quantidadeTotal ?? null,
-        usadoCentavos: s?.valorCentavos ?? 0,
+        usadoCentavos,
         usadoQuantidade: s?.quantidade ?? 0,
+        excedenteCentavos: excedenteApropriado(valorCentavos, usadoCentavos),
       }
     }),
   }

@@ -12,9 +12,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { C } from "../tokens";
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers";
 import { ProdutoLookupV4 } from "./ProdutoLookupV4";
+import { RegularizarApropriacao } from "@/components/aparelhos/comercial/RegularizarApropriacao";
 import {
   CATEGORIAS_POR_ORIGEM, CUSTO_CATEGORIA_LABEL, CUSTO_ORIGEM_LABEL, CUSTO_STATUS_LABEL,
-  type CustoCategoria, type CustoOrigem,
+  type AlertaApropriacao, type CustoCategoria, type CustoOrigem,
 } from "@/lib/comercial/custos/contracts";
 import { formatCentavos, parseCentavos } from "@/lib/comercial/custos/money";
 import { SITUACAO_RECEITA_LABEL, type ComposicaoCustosOS } from "@/lib/comercial/os-custos-composicao";
@@ -27,11 +28,12 @@ type Lancamento = {
 type Dados = {
   os: { id: string; codigo: string }
   lancamentos: Lancamento[]
+  alertasApropriacao: AlertaApropriacao[]
   composicao: ComposicaoCustosOS | null
   baixaPendente: boolean
   permissoes: { lancarEstoque: boolean; definirCusto: boolean; financeiroView: boolean; financeiroEdit: boolean; verCusto: boolean }
 };
-type Titulo = { id: string; descricao: string; valorCentavos: number; quantidadeTotal: number | null; usadoCentavos: number; usadoQuantidade: number; numeroDocumento: string };
+type Titulo = { id: string; descricao: string; valorCentavos: number; quantidadeTotal: number | null; usadoCentavos: number; usadoQuantidade: number; numeroDocumento: string; excedenteCentavos: number };
 
 /** Códigos que escondem o painel: o recurso não está disponível para esta OS/usuário. */
 const OCULTAR = new Set(["RECURSO_DESATIVADO", "COMERCIAL_NAO_INSTALADO", "SEM_PERMISSAO", "OS_NAO_ENCONTRADA"]);
@@ -88,11 +90,12 @@ export function CustosMargemOSV4({ storeId, osId }: { storeId: string | null | u
     );
   }
   if (!dados) return null;
-  return <PainelCustos dados={dados} chamar={chamar} recarregar={recarregar} />;
+  return <PainelCustos dados={dados} storeId={sid} chamar={chamar} recarregar={recarregar} />;
 }
 
-function PainelCustos({ dados, chamar, recarregar }: {
+function PainelCustos({ dados, storeId, chamar, recarregar }: {
   dados: Dados
+  storeId: string
   chamar: (path: string, init?: RequestInit) => Promise<{ res: Response; body: (Record<string, unknown> & { ok?: boolean; code?: string; error?: string }) | null }>
   recarregar: () => void
 }) {
@@ -173,7 +176,9 @@ function PainelCustos({ dados, chamar, recarregar }: {
           </div>
         )) : null}
         {dados.lancamentos.length === 0 && (!c || c.componentes.length === 0) ? <div style={{ fontSize: 12, color: C.subtle }}>Nenhum custo registrado nesta OS.</div> : null}
-        {dados.lancamentos.map((l) => (
+        {dados.lancamentos.map((l) => {
+          const alerta = dados.alertasApropriacao?.find((a) => a.lancamentoId === l.id);
+          return (
           <div key={l.id} style={{ minWidth: 0, borderTop: `1px solid ${C.line}`, paddingTop: 6 }}>
             <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", minWidth: 0, fontSize: 12 }}>
               <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", textDecoration: l.status === "estornado" ? "line-through" : undefined, color: l.status === "estornado" ? C.subtle : C.body }}>
@@ -183,7 +188,10 @@ function PainelCustos({ dados, chamar, recarregar }: {
               <span style={{ flex: "none", fontWeight: 600 }}>{dados.permissoes.verCusto ? cents(l.valorCentavos) : "—"}</span>
             </div>
             {l.status === "estornado" && l.motivoEstorno ? <div style={{ fontSize: 10.5, color: C.subtle }}>Motivo: {l.motivoEstorno}</div> : null}
-            {l.status === "ativo" && podeLancar ? (
+            {alerta && <RegularizarApropriacao alerta={alerta} storeId={storeId}
+              path={`/os/${encodeURIComponent(dados.os.id)}/custos/${encodeURIComponent(l.id)}/estorno`}
+              permitido={dados.permissoes.definirCusto} onChanged={recarregar} />}
+            {!alerta && l.status === "ativo" && podeLancar ? (
               estornando === l.id ? (
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6, minWidth: 0 }}>
                   <input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo do estorno (mín. 5 caracteres)" style={{ ...field, flex: "1 1 180px" }} />
@@ -195,7 +203,8 @@ function PainelCustos({ dados, chamar, recarregar }: {
               )
             ) : null}
           </div>
-        ))}
+          );
+        })}
       </div>
     </section>
   );
@@ -341,8 +350,9 @@ function FormCusto({ dados, chamar, onCancelar, onSucesso }: {
             <select value={tituloId} onChange={(e) => setTituloId(e.target.value)} style={field}>
               <option value="">{titulos == null ? "Carregando…" : titulos.length === 0 ? "Nenhuma compra disponível" : "Selecione"}</option>
               {(titulos ?? []).map((t) => (
-                <option key={t.id} value={t.id}>
+                <option key={t.id} value={t.id} disabled={t.excedenteCentavos > 0}>
                   {t.descricao.slice(0, 60)} · {formatCentavos(t.valorCentavos)}{t.quantidadeTotal ? ` · ${t.quantidadeTotal - t.usadoQuantidade} de ${t.quantidadeTotal} disponíveis` : ""}
+                  {t.excedenteCentavos > 0 ? ` · excedente de ${formatCentavos(t.excedenteCentavos)}` : ""}
                 </option>
               ))}
             </select>

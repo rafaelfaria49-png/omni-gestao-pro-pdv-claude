@@ -12,6 +12,7 @@ import type { CapabilitiesSnapshot } from "@/lib/pdv/capability-types"
 import { CAPABILITIES_RUNTIME_VERSION } from "@/lib/pdv/capability-types"
 import { sanitizeHeldSales } from "@/lib/pdv-mount-guards"
 import type { PendingSaleIdentity } from "@/lib/pdv/finalize-modal-contract"
+import type { LinhaAparelho } from "@/lib/aparelhos/device-sale-line"
 
 const HOLDS_KEY_PREFIX = "@omnigestao:pdv-holds:"
 const HOLDS_CHANGED_EVENT = "omnigestao:pdv-holds-changed"
@@ -53,6 +54,8 @@ export type HeldCartItem = {
   produtoId?: string
   /** Preço de catálogo quando o item entrou — detecta mudança de cadastro no resume. */
   catalogUnitPrice?: number
+  /** Cadastro rápido que continua vinculado ao atendimento durante a reserva. */
+  device?: LinhaAparelho
 }
 
 export type HeldSaleCustomer = {

@@ -2,35 +2,26 @@
  * Cadastro rápido de aparelho durante a venda (`sales.quickDeviceRegistration` ·
  * OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001).
  *
- * UMA transação: valida a unidade (IMEI/série OBRIGATÓRIO — unidade vendida nunca fica com
- * identificação pendente) → cria a unidade da LOJA (`cadastro_manual`, `aguardando_conferencia`)
- * → registra a conferência manual de restrição → (opcional) perfil comercial do custo →
- * libera para venda (segregação: só quem tem `alterarStatus`) → reserva para ESTA venda (token, 30 min).
- *
- * Idempotência: `operationId` do cliente vira a `idempotencyKey` de um evento ADICIONAL
- * `cadastro_rapido` (`cadastro-rapido:{operationId}`) — o evento original de criação nunca é alterado.
- * Repetir = mesma unidade (reserva renovada); mesma chave com outro conteúdo = 409. Nunca cria segunda unidade.
- *
- * Venda abandonada: a unidade é mercadoria física que JÁ está na loja → ao vencer/cancelar a
- * reserva ela fica como estoque `disponivel` (uma única entrada no saldo, criada na liberação).
+ * A unidade nasce identificada, fora do saldo, com reserva privada para concluir a venda.
+ * Expiração e fechamento do terminal deixam a unidade pendente. A venda ou a liberação
+ * explícita faz a entrada pelo motor canônico, e cada decisão acrescenta seu evento.
  */
 import { randomUUID } from "node:crypto"
 import type { Prisma, AparelhoFisico } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
 import {
-  AparelhoFailError, aparelhoDto, criarUnidadeTx, eventoTx, fail, liberarTx, lockUnitTx, parseAparelhoInput, runAparelhoTx, transicionarTx,
+  AparelhoFailError, aparelhoDto, criarUnidadeTx, eventoTx, fail, liberarTx, lockUnitTx, parseAparelhoInput, runAparelhoTx, transicionarTx, validarLiberacaoTx,
   type AparelhoCtx, type AparelhoInput, type Fail,
 } from "@/lib/aparelhos/service"
 import { getPoliticaTx } from "@/lib/aparelhos/policy"
 import { sha256Json } from "@/lib/aparelhos/sale-hook-shared"
 import { comercialInstalado } from "./instalacao"
 import { JUSTIFICATIVA_CUSTO_ZERO_MIN, isCustoStatus, type CustoStatus } from "./custos/contracts"
+import { DESTINO_SE_ABANDONAR, DESTINOS_CADASTRO_RAPIDO, temReservaCadastroRapido, type DestinoCadastroRapido } from "./cadastro-rapido-contract"
 
 type Db = typeof prisma
 
 export const CADASTRO_RAPIDO_RESERVA_MINUTOS = 30
-/** Destino da unidade se a venda for abandonada (reserva vencida ou cancelada). */
-export const DESTINO_SE_ABANDONAR = "estoque_disponivel" as const
 
 const OPERATION_ID = /^[A-Za-z0-9_-]{8,100}$/
 const TOKEN = /^[A-Za-z0-9_-]{8,128}$/
@@ -60,9 +51,9 @@ export function chaveCadastroRapido(operationId: string): string {
 /** Validação pura (sem I/O). Identificador SEMPRE obrigatório: `identificacaoPendente` é ignorado aqui. */
 export function parseCadastroRapidoInput(raw: unknown): { ok: true; input: CadastroRapidoInput } | Fail {
   const r = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>
-  const operationId = str(r.operationId, 100)
+  const operationId = typeof r.operationId === "string" ? r.operationId.trim() : ""
   if (!OPERATION_ID.test(operationId)) return fail(400, "OPERACAO_INVALIDA", "operationId inválido (8–100 caracteres A-Z, 0-9, _ ou -).", "operationId")
-  const tokenRaw = str(r.reservaToken, 128)
+  const tokenRaw = typeof r.reservaToken === "string" ? r.reservaToken.trim() : ""
   if (tokenRaw && !TOKEN.test(tokenRaw)) return fail(400, "VALIDACAO", "Token de reserva inválido.", "reservaToken")
 
   const aparelhoRaw = r.aparelho && typeof r.aparelho === "object" && !Array.isArray(r.aparelho) ? (r.aparelho as Record<string, unknown>) : null
@@ -110,9 +101,10 @@ export function parseCadastroRapidoInput(raw: unknown): { ok: true; input: Cadas
 }
 
 /** Impressão digital do conteúdo da operação: mesma chave + outro conteúdo = 409. Não inclui o token da reserva. */
-export function hashCadastroRapido(storeId: string, i: CadastroRapidoInput): string {
+export function hashCadastroRapido(storeId: string, i: CadastroRapidoInput, formatoLegado = false): string {
   const a = i.aparelho
   return sha256Json(["cadastro-rapido", storeId, i.operationId, {
+    ...(!formatoLegado && a.produtoId ? { produtoId: a.produtoId } : {}),
     marca: a.marca, modelo: a.modelo, variante: a.variante, armazenamento: a.armazenamento, memoriaRam: a.memoriaRam, cor: a.cor,
     condicao: a.condicao, imei1: a.imei1, imei2: a.imei2, serial: a.serial, ean: a.ean,
     custoAquisicao: a.custoAquisicao, precoSugerido: a.precoSugerido, precoVenda: a.precoVenda, garantiaContratualDias: a.garantiaContratualDias,
@@ -121,30 +113,11 @@ export function hashCadastroRapido(storeId: string, i: CadastroRapidoInput): str
   }, i.conferencia, i.custoStatus, i.custoJustificativa, i.preexistente])
 }
 
-/** Reserva desta venda dentro da transação (mesma regra de `reservarAparelho`). */
-async function reservarParaVendaTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: AparelhoFisico, token: string): Promise<AparelhoFisico> {
-  const now = Date.now()
-  const ate = new Date(now + CADASTRO_RAPIDO_RESERVA_MINUTOS * 60_000)
-  if (unit.status === "reservado" && unit.reservaToken === token) {
-    return tx.aparelhoFisico.update({ where: { id: unit.id }, data: { reservadoAte: ate } })
-  }
-  if (unit.status === "reservado" && unit.reservadoAte && unit.reservadoAte.getTime() > now) {
-    stop(409, "APARELHO_RESERVADO", `Aparelho reservado por ${unit.reservadoPor || "outro atendimento"} até ${unit.reservadoAte.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`)
-  }
-  if (unit.status === "reservado") {
-    const u = await tx.aparelhoFisico.update({ where: { id: unit.id }, data: { reservaToken: token, reservadoAte: ate, reservadoPor: ctx.actorLabel, version: { increment: 1 } } })
-    await eventoTx(tx, ctx, unit.id, "reserva", "reservado", "reservado", { expirada: true, minutos: CADASTRO_RAPIDO_RESERVA_MINUTOS, cadastroRapido: true })
-    return u
-  }
-  if (unit.status !== "disponivel") {
-    stop(409, unit.status === "vendido" ? "APARELHO_JA_VENDIDO" : "APARELHO_INDISPONIVEL",
-      unit.status === "vendido" ? "Este aparelho já foi vendido." : "Aparelho indisponível para reserva.")
-  }
-  return transicionarTx(tx, ctx, unit, "reservado", "reserva", { minutos: CADASTRO_RAPIDO_RESERVA_MINUTOS, cadastroRapido: true },
-    { reservaToken: token, reservadoAte: ate, reservadoPor: ctx.actorLabel })
+function dadosCadastroRapido(dados: unknown) {
+  return (dados as { cadastroRapido?: { payloadHash?: string; reservaHash?: string; destinoSeAbandonar?: string } } | null)?.cadastroRapido
 }
 
-function resposta(unit: AparelhoFisico, ctx: AparelhoCtx, replay: boolean) {
+function resposta(unit: AparelhoFisico, ctx: AparelhoCtx, input: CadastroRapidoInput, replay: boolean) {
   return {
     ok: true as const,
     replay,
@@ -152,7 +125,8 @@ function resposta(unit: AparelhoFisico, ctx: AparelhoCtx, replay: boolean) {
     produtoId: unit.produtoId,
     reservaToken: unit.reservaToken as string,
     reservadoAte: unit.reservadoAte,
-    destinoSeAbandonar: DESTINO_SE_ABANDONAR,
+    operationId: input.operationId,
+    destinoSeAbandonar: temReservaCadastroRapido(unit) ? DESTINO_SE_ABANDONAR : "estoque_disponivel" as const,
   }
 }
 
@@ -182,12 +156,22 @@ export async function cadastrarEVenderAgora(ctx: AparelhoCtx, raw: unknown, opts
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`cadastro-rapido:${ctx.storeId}:${input.operationId}`}))::text AS lock`
     const anterior = await tx.aparelhoEvento.findUnique({ where: { storeId_idempotencyKey: { storeId: ctx.storeId, idempotencyKey: key } } })
     if (anterior) {
-      const h = ((anterior.dados ?? {}) as { cadastroRapido?: { payloadHash?: unknown } }).cadastroRapido?.payloadHash
-      if (h !== hash) stop(409, "OPERACAO_REUTILIZADA", "Esta operação já foi registrada com outro conteúdo. Recarregue o formulário.")
+      const registro = dadosCadastroRapido(anterior.dados)
+      const hashEsperado = registro?.destinoSeAbandonar === "estoque_disponivel" ? hashCadastroRapido(ctx.storeId, input, true) : hash
+      if (registro?.payloadHash !== hashEsperado) stop(409, "OPERACAO_REUTILIZADA", "Esta operação já foi registrada com outro conteúdo. Recarregue o formulário.")
       const unit = await lockUnitTx(tx, ctx.storeId, anterior.aparelhoId)
-      const reservaValida = unit.status === "reservado" && !!unit.reservadoAte && unit.reservadoAte.getTime() > Date.now()
-      const token = input.reservaToken ?? (reservaValida && unit.reservaToken ? unit.reservaToken : randomUUID())
-      return resposta(await reservarParaVendaTx(tx, ctx, unit, token), ctx, true)
+      if (unit.status === "vendido") stop(409, "APARELHO_JA_VENDIDO", "Este aparelho já foi vendido.")
+      if (unit.createdBy !== ctx.actorId) {
+        stop(409, "APARELHO_RESERVADO", "Este cadastro pertence a outro atendimento.")
+      }
+      if ((!temReservaCadastroRapido(unit) && unit.status !== "reservado") || !unit.reservaToken) {
+        stop(409, "CADASTRO_RAPIDO_ENCERRADO", "Este cadastro saiu do atendimento. Consulte a unidade em Cadastros HUB → Aparelhos.")
+      }
+      if (input.reservaToken && input.reservaToken !== unit.reservaToken) stop(409, "APARELHO_RESERVADO", "Este cadastro pertence a outro atendimento.")
+      if (!unit.reservadoAte || unit.reservadoAte.getTime() <= Date.now()) {
+        stop(409, "CADASTRO_RAPIDO_EXPIRADO", "O prazo do atendimento terminou. Consulte a unidade em Cadastros HUB → Aparelhos.")
+      }
+      return resposta(unit, ctx, input, true)
     }
 
     const politica = await getPoliticaTx(tx, ctx.storeId)
@@ -196,12 +180,6 @@ export async function cadastrarEVenderAgora(ctx: AparelhoCtx, raw: unknown, opts
     }
 
     let unit = await criarUnidadeTx(tx, ctx, input.aparelho, { origem: "cadastro_manual", propriedade: "loja", status: "aguardando_conferencia" })
-    // O evento original de criação NUNCA é alterado (append-only): a chave da operação vai num evento
-    // ADICIONAL, na mesma transação — a nova tentativa encontra a unidade por ele.
-    await eventoTx(tx, ctx, unit.id, "cadastro_rapido", unit.status, unit.status,
-      { cadastroRapido: { operationId: input.operationId, payloadHash: hash, destinoSeAbandonar: DESTINO_SE_ABANDONAR } },
-      { idempotencyKey: key })
-
     if (input.conferencia) {
       unit = await tx.aparelhoFisico.update({
         where: { id: unit.id },
@@ -228,8 +206,63 @@ export async function cadastrarEVenderAgora(ctx: AparelhoCtx, raw: unknown, opts
       await eventoTx(tx, ctx, unit.id, "prontuario_atualizado", unit.status, unit.status, { campos: Object.keys(data), cadastroRapido: true })
     }
 
-    unit = await liberarTx(tx, ctx, unit)
-    unit = await reservarParaVendaTx(tx, ctx, unit, input.reservaToken ?? randomUUID())
-    return resposta(unit, ctx, false)
+    // Valida as mesmas condições da liberação, mas ainda não registra entrada de estoque.
+    await validarLiberacaoTx(tx, ctx, unit)
+    const token = input.reservaToken ?? randomUUID()
+    unit = await tx.aparelhoFisico.update({
+      where: { id: unit.id },
+      data: { reservaToken: token, reservadoAte: new Date(Date.now() + CADASTRO_RAPIDO_RESERVA_MINUTOS * 60_000), reservadoPor: ctx.actorLabel },
+    })
+    // O hash da reserva permite confirmar a mesma decisão após limpar o token da unidade.
+    await eventoTx(tx, ctx, unit.id, "cadastro_rapido", unit.status, unit.status,
+      { cadastroRapido: { operationId: input.operationId, payloadHash: hash, reservaHash: sha256Json(token), destinoSeAbandonar: DESTINO_SE_ABANDONAR } },
+      { idempotencyKey: key })
+    return resposta(unit, ctx, input, false)
+  }, db)
+}
+
+export async function decidirDestinoCadastroRapido(ctx: AparelhoCtx, raw: unknown, db: Db = prisma) {
+  if (!ctx.perms.cadastrar || !ctx.perms.alterarStatus || !ctx.perms.reservar) {
+    return fail(403, "SEM_PERMISSAO", "Somente gerente ou proprietário pode decidir o destino do cadastro rápido.")
+  }
+  const r = (raw ?? {}) as Record<string, unknown>
+  const operationId = typeof r.operationId === "string" ? r.operationId.trim() : ""
+  const token = typeof r.reservaToken === "string" ? r.reservaToken.trim() : ""
+  const aparelhoId = str(r.aparelhoId, 64)
+  const destino = r.destino as DestinoCadastroRapido
+  if (!OPERATION_ID.test(operationId) || !TOKEN.test(token) || !aparelhoId || !DESTINOS_CADASTRO_RAPIDO.includes(destino)) {
+    return fail(400, "VALIDACAO", "Identifique o cadastro, a reserva e a decisão.")
+  }
+  return runAparelhoTx(async (tx) => {
+    const cadastro = await tx.aparelhoEvento.findUnique({
+      where: { storeId_idempotencyKey: { storeId: ctx.storeId, idempotencyKey: chaveCadastroRapido(operationId) } },
+    })
+    if (!cadastro || cadastro.aparelhoId !== aparelhoId) stop(404, "NAO_ENCONTRADO", "Cadastro rápido não encontrado nesta loja.")
+    const unit = await lockUnitTx(tx, ctx.storeId, cadastro.aparelhoId)
+    if (unit.createdBy !== ctx.actorId || dadosCadastroRapido(cadastro.dados)?.reservaHash !== sha256Json(token)) {
+      stop(403, "RESERVA_DE_OUTRO", "Este cadastro pertence a outro atendimento.")
+    }
+    const key = `cadastro-rapido-destino:${operationId}`
+    const anterior = await tx.aparelhoEvento.findUnique({ where: { storeId_idempotencyKey: { storeId: ctx.storeId, idempotencyKey: key } } })
+    if (anterior) {
+      if ((anterior.dados as { destino?: unknown })?.destino !== destino) stop(409, "CADASTRO_RAPIDO_ENCERRADO", "O destino deste cadastro já foi decidido. Consulte a unidade em Cadastros HUB → Aparelhos.")
+      return { ok: true as const, replay: true, destino }
+    }
+    if (!temReservaCadastroRapido(unit) || unit.reservaToken !== token) {
+      stop(409, "CADASTRO_RAPIDO_ENCERRADO", "Este cadastro saiu do atendimento. Consulte a unidade em Cadastros HUB → Aparelhos.")
+    }
+    let atual: AparelhoFisico
+    if (destino === "estoque") {
+      atual = await liberarTx(tx, ctx, unit, { origem: "cadastro_rapido", operationId })
+    } else if (destino === "cancelar") {
+      atual = await transicionarTx(tx, ctx, unit, "baixado", "status", { motivo: "Cadastro rápido cancelado no abandono da venda" })
+    } else {
+      atual = await tx.aparelhoFisico.update({
+        where: { id: unit.id },
+        data: { reservaToken: null, reservadoAte: null, reservadoPor: null, version: { increment: 1 } },
+      })
+    }
+    await eventoTx(tx, ctx, unit.id, "cadastro_rapido_destino", unit.status, atual.status, { destino, operationId }, { idempotencyKey: key })
+    return { ok: true as const, replay: false, destino }
   }, db)
 }

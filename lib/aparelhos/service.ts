@@ -17,6 +17,7 @@ import type { AparelhoPermissions } from "./permissions"
 import { podeAprovarAquisicao } from "./permissions"
 import { comercialInstalado } from "@/lib/comercial/instalacao"
 import { bloqueiaLiberacao } from "@/lib/comercial/custos/contracts"
+import { temReservaCadastroRapido } from "@/lib/comercial/cadastro-rapido-contract"
 import { validateImei, normalizeSerial, maskImei, maskSerial, looksLikeImeiQuery, normalizeImei } from "./imei"
 import {
   APARELHO_CONDICOES, APARELHO_ORIGENS, canTransition, contaNoEstoque, isAparelhoStatus, isNovo,
@@ -31,6 +32,7 @@ import {
 } from "./financeiro"
 
 export type AparelhoCtx = { storeId: string; actorId: string; actorLabel: string; perms: AparelhoPermissions }
+type AparelhoMutationCtx = Pick<AparelhoCtx, "storeId" | "actorLabel">
 export type Fail = { ok: false; status: number; code: string; message: string; field?: string }
 export type Ok<T> = { ok: true } & T
 
@@ -265,7 +267,7 @@ async function syncIdentificadoresTx(tx: Prisma.TransactionClient, storeId: stri
 
 // ─── Estoque ─────────────────────────────────────────────────────────────────
 
-async function moverEstoqueTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: Pick<AparelhoFisico, "id" | "produtoId" | "version" | "custoTotal" | "codigoInterno">, kind: "entrada" | "saida", motivo: string) {
+async function moverEstoqueTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: Pick<AparelhoFisico, "id" | "produtoId" | "version" | "custoTotal" | "codigoInterno">, kind: "entrada" | "saida", motivo: string) {
   const res = await applyStockMutationTx(
     tx as unknown as StockLedgerTx,
     { storeId: ctx.storeId, principal: null, source: "aparelhos", operatorLabel: ctx.actorLabel },
@@ -277,7 +279,7 @@ async function moverEstoqueTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, un
 }
 
 /** Acrescenta um evento (append-only: eventos existentes nunca são alterados). `idempotencyKey` opcional, única por loja. */
-export async function eventoTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, aparelhoId: string, tipo: string, de: string | null, para: string | null, dados: Record<string, unknown> = {}, opts: { idempotencyKey?: string } = {}) {
+export async function eventoTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, aparelhoId: string, tipo: string, de: string | null, para: string | null, dados: Record<string, unknown> = {}, opts: { idempotencyKey?: string } = {}) {
   await tx.aparelhoEvento.create({
     data: {
       storeId: ctx.storeId, aparelhoId, tipo, deStatus: de, paraStatus: para, operador: ctx.actorLabel, dados: dados as Prisma.InputJsonValue,
@@ -293,7 +295,7 @@ export async function lockUnitTx(tx: Prisma.TransactionClient, storeId: string, 
 }
 
 /** Transição genérica com coerência de estoque (entra/sai do saldo ao cruzar a fronteira). */
-export async function transicionarTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: AparelhoFisico, para: AparelhoStatus, tipoEvento: string, dados: Record<string, unknown> = {}, extra: Prisma.AparelhoFisicoUpdateInput = {}) {
+export async function transicionarTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: AparelhoFisico, para: AparelhoStatus, tipoEvento: string, dados: Record<string, unknown> = {}, extra: Prisma.AparelhoFisicoUpdateInput = {}) {
   if (!canTransition(unit.status, para)) {
     stop(409, "TRANSICAO_INVALIDA", `Não é possível passar de "${unit.status}" para "${para}".`)
   }
@@ -403,7 +405,7 @@ export async function cadastrarAparelho(ctx: AparelhoCtx, raw: unknown, db: Db =
   }, db)
 }
 
-export async function liberarTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: AparelhoFisico): Promise<AparelhoFisico> {
+export async function validarLiberacaoTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: AparelhoFisico) {
   const politica = await getPoliticaTx(tx, ctx.storeId)
   if (!unit.imei1 && !unit.serial) {
     stop(409, "IDENTIFICACAO_PENDENTE", "Informe e confira o IMEI ou o número de série antes de liberar a unidade para venda.", "imei1")
@@ -428,7 +430,12 @@ export async function liberarTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, 
     const bloqueio = bloqueiaLiberacao(perfil)
     if (bloqueio) stop(409, "PREPARACAO_PENDENTE", bloqueio)
   }
-  return transicionarTx(tx, ctx, unit, "disponivel", "liberacao", { checklist })
+  return checklist
+}
+
+export async function liberarTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: AparelhoFisico, dados: Record<string, unknown> = {}): Promise<AparelhoFisico> {
+  const checklist = await validarLiberacaoTx(tx, ctx, unit)
+  return transicionarTx(tx, ctx, unit, "disponivel", "liberacao", { ...dados, checklist })
 }
 
 export async function liberarParaVenda(ctx: AparelhoCtx, id: string, db: Db = prisma) {
@@ -516,6 +523,9 @@ export async function atualizarAparelho(ctx: AparelhoCtx, id: string, raw: unkno
     const idsMudam = i.imei1 !== unit.imei1 || i.imei2 !== unit.imei2 || i.serial !== unit.serial
     if (idsMudam && contaNoEstoque(unit.status)) stop(409, "IDENTIFICADOR_BLOQUEADO", "Retire o aparelho da venda antes de corrigir o IMEI ou série.")
     const modeloMuda = i.marca !== unit.marca || i.modelo !== unit.modelo || i.armazenamento !== unit.armazenamento || isNovo(i.condicao) !== isNovo(unit.condicao)
+    if ((idsMudam || modeloMuda) && temReservaCadastroRapido(unit) && unit.reservadoAte && unit.reservadoAte.getTime() > Date.now()) {
+      stop(409, "CADASTRO_RAPIDO_EM_ATENDIMENTO", "Resolva o cadastro rápido deste atendimento antes de corrigir os identificadores ou o modelo.")
+    }
     if (modeloMuda && contaNoEstoque(unit.status)) stop(409, "MODELO_BLOQUEADO", "Retire o aparelho da venda antes de trocar modelo, armazenamento ou condição.")
     const produtoId = modeloMuda ? await resolveProdutoModeloTx(tx, ctx.storeId, { ...i, produtoId: undefined }) : unit.produtoId
     const updated = await tx.aparelhoFisico.update({

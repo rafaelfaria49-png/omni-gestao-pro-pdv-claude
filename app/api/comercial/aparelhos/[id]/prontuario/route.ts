@@ -18,7 +18,7 @@ export async function GET(req: Request, { params }: Params): Promise<NextRespons
     const v = Number(url.searchParams.get(k))
     return Number.isFinite(v) ? v : undefined
   }
-  return jsonResult(await obterProntuario(gate.ctx, id, { taxaPercent: num("taxa"), margemAlvoPercent: num("margem") }))
+  return jsonResult(await obterProntuario(gate.ctx, id, { taxaPercent: num("taxa"), margemAlvoPercent: num("margem"), financeiroView: gate.financeiro.view }))
 }
 
 /** Atualiza categoria, funcionamento, finalidade, defeitos, classe estética, conferências e status do custo. */

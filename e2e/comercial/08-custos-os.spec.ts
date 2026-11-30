@@ -175,4 +175,20 @@ test("08 Custos e margem por OS — 7 origens, seis valores, estorno, sem tocar 
   expect(await fig("Custo dos serviços")).toMatch(/15,00/)
   await expect(painel(page).getByText("Estornado").first()).toBeVisible()
   await painel(page).screenshot({ path: shot("83-os-custos-apos-estorno-desktop.png") })
+
+  // Abatimento posterior da origem em Contas a Pagar. O painel detecta o excesso na leitura.
+  await db.contaPagarTitulo.updateMany({ where: { storeId: STORE, numeroDocumento: `NF-${tag}` }, data: { valor: 70 } })
+  await abrirFinanceiroDaOS(page, codigo)
+  await expect(p.getByText("Apropriação excedente", { exact: true })).toBeVisible()
+  await p.getByRole("button", { name: "Regularizar excedente" }).click()
+  await expect(p.getByText(/Este lançamento será reduzido em.*30,00/)).toBeVisible()
+  await expect(p.getByRole("button", { name: "Confirmar regularização" })).toBeDisabled()
+  await p.getByLabel("Motivo da regularização").fill("Fornecedor confirmou o abatimento parcial")
+  await p.getByRole("button", { name: "Confirmar regularização" }).click()
+  await expect.poll(async () => {
+    const response = await api(page, "GET", `/api/comercial/os/${osId}/custos`)
+    const data = response.json as { lancamentos: Array<{ origem: string; status: string; valorCentavos: number }>; alertasApropriacao: unknown[] }
+    return { alertas: data.alertasApropriacao.length, custo: data.lancamentos.find((l) => l.origem === "vinculo_financeiro" && l.status === "ativo")?.valorCentavos }
+  }, { timeout: 30_000 }).toEqual({ alertas: 0, custo: 7000 })
+  await expect(p.getByText("Apropriação excedente", { exact: true })).toHaveCount(0)
 })

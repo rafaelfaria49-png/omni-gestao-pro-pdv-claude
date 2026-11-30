@@ -1,9 +1,11 @@
 import type { PaymentBreakdownFull, SaleLineRecord, SaleRecord } from "@/lib/operations-sale-types"
+import type { DeviceSaleLineV1 } from "@/lib/aparelhos/device-sale-line"
 
 export type SaleAttemptLine = {
   inventoryId: string
   quantity: number
   unitPrice?: number
+  deviceSale?: DeviceSaleLineV1
 }
 
 export type SaleAttemptFingerprintInput = {
@@ -29,11 +31,13 @@ export function saleAttemptFingerprint(input: SaleAttemptFingerprintInput): stri
       inventoryId: String(line.inventoryId ?? "").trim(),
       quantity: Number(line.quantity) || 0,
       unitPrice: roundMoney(Number(line.unitPrice) || 0),
+      ...(line.deviceSale?.cadastroRapido ? { aparelhoId: line.deviceSale.aparelhoId } : {}),
     }))
     .sort((a, b) => {
       if (a.inventoryId !== b.inventoryId) return a.inventoryId < b.inventoryId ? -1 : 1
       if (a.quantity !== b.quantity) return a.quantity - b.quantity
-      return a.unitPrice - b.unitPrice
+      if (a.unitPrice !== b.unitPrice) return a.unitPrice - b.unitPrice
+      return (a.aparelhoId ?? "").localeCompare(b.aparelhoId ?? "")
     })
   return JSON.stringify({
     lines,
@@ -78,6 +82,7 @@ export function lineRecordsFromAttempt(lines: readonly SaleLineRecord[]): SaleAt
     inventoryId: line.inventoryId,
     quantity: line.quantity,
     unitPrice: line.unitPrice,
+    ...(line.deviceSale?.cadastroRapido ? { deviceSale: line.deviceSale } : {}),
   }))
 }
 

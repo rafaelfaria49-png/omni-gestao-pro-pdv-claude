@@ -36,6 +36,7 @@ function prontuario(): Prontuario {
     } as unknown as Prontuario["aparelho"],
     perfil,
     perfilPersistido: true,
+    alertasApropriacao: [],
     lancamentos: lancamentos.map((l) => ({ ...l, produtoId: null, origemFinanceiraId: null, contaPagarTituloId: null, justificativa: "", estornadoEm: null, estornadoPor: null, motivoEstorno: null, operador: "Gerente", createdAt: "2026-11-20T12:00:00.000Z" })),
     composicao,
     indicadores: indicadoresPreco({ composicao, precoVendaCentavos: reaisLegadoParaCentavos(unit.precoVenda) }),
