@@ -177,7 +177,13 @@ test("08 Custos e margem por OS — 7 origens, seis valores, estorno, sem tocar 
   await painel(page).screenshot({ path: shot("83-os-custos-apos-estorno-desktop.png") })
 
   // Abatimento posterior da origem em Contas a Pagar. O painel detecta o excesso na leitura.
-  await db.contaPagarTitulo.updateMany({ where: { storeId: STORE, numeroDocumento: `NF-${tag}` }, data: { valor: 70 } })
+  const { id: tituloId } = cp.json as { id: string }
+  expect(tituloId).toEqual(expect.any(String))
+  const abatimento = await db.contaPagarTitulo.updateMany({
+    where: { id: tituloId, storeId: STORE },
+    data: { valor: 70, valorCentavos: "7000" },
+  })
+  expect(abatimento.count).toBe(1)
   await abrirFinanceiroDaOS(page, codigo)
   await expect(p.getByText("Apropriação excedente", { exact: true })).toBeVisible()
   await p.getByRole("button", { name: "Regularizar excedente" }).click()
