@@ -52,12 +52,7 @@ test.describe("@visual telas comerciais", () => {
     await page.getByRole("button", { name: "Aparelhos", exact: true }).last().click()
     await expect(page.locator("tbody tr, [data-testid=aparelho-card], li").first()).toBeVisible({ timeout: 30_000 })
     await semRolagemHorizontal(page)
-    // BUG-PRODUTO conhecido (registrado, não corrigido): o Cadastros HUB dispara uma server action que responde 500
-    // ("Sem permissão para esta unidade") a cada abertura, sem efeito visível. Anotado; o resto do console continua estrito.
-    const cinco = erros.filter((e) => /status of 500/.test(e))
-    if (cinco.length) test.info().annotations.push({ type: "BUG-PRODUTO", description: "POST /dashboard/cadastros-v2 (server action) responde 500 'Sem permissão para esta unidade' ao abrir Aparelhos como proprietário." })
-    const outros = erros.filter((e) => !/status of 500/.test(e))
-    expect(outros, outros.join("\n")).toEqual([])
+    expect(erros, erros.join("\n")).toEqual([])
   })
 
   test("Histórico de Caixa — ajustes retroativos auditados @visual", async ({ page, theme }) => {

@@ -90,12 +90,12 @@ function buildContaPagarRowFallback(t: {
 }
 
 export async function GET(req: Request) {
-  const moduleDenied = await requireModuleApi(req, "platform")
+  const moduleDenied = await requireModuleApi(req, "finance")
   if (moduleDenied) return moduleDenied
 
   const storeId = opsLojaIdFromRequest(req)
   if (!storeId) return NextResponse.json({ error: "storeId obrigatório" }, { status: 400 })
-  const denied = await apiGuardFinanceiroViewOrOps(storeId, { skipOpsInDev: true })
+  const denied = await apiGuardFinanceiroViewOrOps(storeId)
   if (denied) return denied
 
   try {
