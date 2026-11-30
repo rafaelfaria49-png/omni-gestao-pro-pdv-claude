@@ -19,7 +19,7 @@ import { buildContaPagarLocalKey } from "@/lib/financeiro/contracts/local-key"
 import { appendFinanceiroHistorico, buildContaPagarPayload } from "@/lib/financeiro/contracts/payload"
 import { FINANCEIRO_ORIGEM } from "@/lib/financeiro/contracts/origem"
 import {
-  AparelhoFailError, aparelhoDto, eventoTx, fail, lockUnitTx, runAparelhoTx, transicionarTx,
+  AparelhoFailError, aparelhoDto, dadosEventoVisiveis, eventoTx, fail, lockUnitTx, runAparelhoTx, transicionarTx,
   type AparelhoCtx, type Fail,
 } from "@/lib/aparelhos/service"
 import { isSerializedDeviceProduct } from "@/lib/aparelhos/serialized-product"
@@ -632,7 +632,7 @@ function hashDoInput(scope: unknown[], input: LancamentoInput): string {
   return sha256Json([...scope, estavel])
 }
 
-/** Trava o produto ANTES da unidade (mesma ordem do motor de venda: produto → unidade) — revisão P2-5. */
+/** O chamador trava a unidade ou a OS antes do produto, como os motores de venda e assistência. */
 async function travarProdutoTx(tx: Prisma.TransactionClient, storeId: string, produtoId: string | null) {
   if (!produtoId) return
   await tx.$queryRaw`SELECT "id" FROM "estoque_produtos" WHERE "id" = ${produtoId} AND "storeId" = ${storeId} FOR UPDATE`
@@ -649,8 +649,8 @@ export async function lancarCusto(ctx: ComercialCtx, aparelhoId: string, raw: un
   } catch (e) { if (e instanceof AparelhoFailError) return e.fail; throw e }
   const hash = hashDoInput(["lancamento", ctx.storeId, aparelhoId], input)
   return runAparelhoTx(async (tx) => {
-    if (input.origem === "estoque") await travarProdutoTx(tx, ctx.storeId, input.produtoId)
     const unit = await lockUnitTx(tx, ctx.storeId, aparelhoId)
+    if (input.origem === "estoque") await travarProdutoTx(tx, ctx.storeId, input.produtoId)
     const replay = await replayOuConflito(tx, ctx.storeId, chaveLancamento(unit.id, input.operationId), hash)
     if (replay) return { ok: true as const, replay: true, lancamento: lancamentoDto(replay, ctx.perms.verCusto) }
     assertUnidadeAceitaCusto(unit)
@@ -785,9 +785,8 @@ async function estornarCustoInterno(
     let unit: AparelhoFisico | null = null
     let documento: string
     if (found.aparelhoId) {
-      // Ordem produto → unidade (a mesma do motor de venda) evita deadlock — revisão P2-5.
-      if (found.origem === "estoque") await travarProdutoTx(tx, ctx.storeId, found.produtoId)
       unit = await lockUnitTx(tx, ctx.storeId, found.aparelhoId)
+      if (found.origem === "estoque") await travarProdutoTx(tx, ctx.storeId, found.produtoId)
       documento = unit.codigoInterno
     } else {
       // Ordem OS → produto (a mesma do adapter oficial de estoque da OS).
@@ -1041,7 +1040,7 @@ export async function obterProntuario(ctx: ComercialCtx, aparelhoId: string, q: 
     indicadores: verCusto
       ? indicadoresPreco({ composicao, precoVendaCentavos: reaisLegadoParaCentavos(unit.precoVenda), taxaPercent: q.taxaPercent, margemAlvoPercent: q.margemAlvoPercent })
       : null,
-    eventos: eventos.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, operador: e.operador, createdAt: e.createdAt, dados: verCusto ? e.dados : null })),
+    eventos: eventos.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, operador: e.operador, createdAt: e.createdAt, dados: verCusto ? dadosEventoVisiveis(e.dados, verCusto) : null })),
     vendas: vendas.map((v) => ({ ...v, custoHistorico: verCusto ? v.custoHistorico : null })),
   }
 }

@@ -1,8 +1,9 @@
+import type { Locator, Page } from "@playwright/test"
 import { fecharComprovante, abrirCaixa, abrirVendaCompleta, closeDb, expect, login, novoImei, readDb, shot, STORE, test } from "./fixtures"
 
 test.afterAll(closeDb)
 
-async function abrirCadastroRapido(page: import("@playwright/test").Page) {
+async function abrirCadastroRapido(page: Page) {
   await page.getByRole("button", { name: "Adicionar aparelho" }).click()
   const dlg = page.getByRole("dialog", { name: "Adicionar aparelho" })
   await expect(dlg).toBeVisible()
@@ -11,7 +12,7 @@ async function abrirCadastroRapido(page: import("@playwright/test").Page) {
   return dlg
 }
 
-async function preencher(dlg: import("@playwright/test").Locator, imei: string, modelo: string, preco: string, custo: string) {
+async function preencher(dlg: Locator, imei: string, modelo: string, preco: string, custo: string) {
   await dlg.locator("#vcr-marca").fill("Apple")
   await dlg.locator("#vcr-modelo").fill(modelo)
   await dlg.locator("#vcr-arm").fill("128 GB")
@@ -22,6 +23,15 @@ async function preencher(dlg: import("@playwright/test").Locator, imei: string, 
   await dlg.locator("#vcr-custo-status").selectOption("conhecido")
   await dlg.locator("#vcr-custo").fill(custo)
   await dlg.getByRole("button", { name: "+ 6 meses" }).click()
+}
+
+async function confirmarDestino(page: Page, dlg: Locator, escolha: string) {
+  const resposta = page.waitForResponse((r) =>
+    r.request().method() === "PATCH" && new URL(r.url()).pathname === "/api/comercial/aparelhos/cadastro-rapido",
+  )
+  await dlg.getByRole("button", { name: escolha, exact: true }).click()
+  expect((await resposta).status()).toBe(200)
+  await expect(dlg).toHaveCount(0)
 }
 
 const tag = Date.now().toString(36).slice(-4).toUpperCase() // modelo novo por execução: o saldo é agregado por modelo
@@ -46,7 +56,7 @@ test("01 Cadastro rápido na Venda Completa: abandono mantém pendente e venda r
   const destino = page.getByRole("dialog", { name: "Destino do aparelho" })
   await expect(destino.getByRole("button", { name: "Salvar aparelho no estoque" })).toBeVisible()
   await expect(destino.getByRole("button", { name: "Cancelar cadastro" })).toBeVisible()
-  await destino.getByRole("button", { name: "Salvar como pendente" }).click()
+  await confirmarDestino(page, destino, "Salvar como pendente")
   await expect(dlg).toHaveCount(0)
   const aband = await db.aparelhoFisico.findUniqueOrThrow({ where: { id: criada.id } })
   expect(aband.status).toBe("aguardando_conferencia")
@@ -119,15 +129,14 @@ test("01-B Cadastro rápido: liberar estoque, cancelar cadastro e fechar sem res
   const estoque = await cadastrar(`iPhone Liberado ${tag}`)
   await estoque.dlg.getByRole("button", { name: "Incluir na venda" }).click()
   await page.getByRole("button", { name: "Limpar tudo" }).click()
-  await destino.getByRole("button", { name: "Salvar aparelho no estoque" }).click()
-  await expect(destino).toHaveCount(0)
+  await confirmarDestino(page, destino, "Salvar aparelho no estoque")
   expect(await db.aparelhoFisico.findUnique({ where: { id: estoque.unit.id } })).toMatchObject({ status: "disponivel", reservaToken: null })
   expect((await db.produto.findUniqueOrThrow({ where: { id: estoque.unit.produtoId } })).stock).toBe(1)
   expect(await db.movimentacaoEstoque.count({ where: { storeId: STORE, produtoId: estoque.unit.produtoId, tipo: "entrada" } })).toBe(1)
 
   const cancelada = await cadastrar(`iPhone Cancelado ${tag}`)
   await cancelada.dlg.getByRole("button", { name: "Cancelar", exact: true }).click()
-  await destino.getByRole("button", { name: "Cancelar cadastro" }).click()
+  await confirmarDestino(page, destino, "Cancelar cadastro")
   await expect(cancelada.dlg).toHaveCount(0)
   expect(await db.aparelhoFisico.findUnique({ where: { id: cancelada.unit.id } })).toMatchObject({ status: "baixado", imei1: cancelada.unit.imei1 })
   expect(await db.aparelhoEvento.findFirst({ where: { storeId: STORE, aparelhoId: cancelada.unit.id, tipo: "cadastro_rapido_destino" } })).toMatchObject({
@@ -141,7 +150,7 @@ test("01-B Cadastro rápido: liberar estoque, cancelar cadastro e fechar sem res
   await destino.getByRole("button", { name: "Voltar à venda" }).click()
   await expect(page.getByText("Garantia dos aparelhos")).toBeVisible()
   await page.getByRole("button", { name: "Voltar", exact: true }).click()
-  await destino.getByRole("button", { name: "Salvar como pendente" }).click()
+  await confirmarDestino(page, destino, "Salvar como pendente")
   await expect(page).toHaveURL(/\/dashboard\/vendas-hub(?:\?.*)?$/)
   expect(await db.aparelhoFisico.findUnique({ where: { id: saida.unit.id } })).toMatchObject({ status: "aguardando_conferencia", reservaToken: null })
   await abrirVendaCompleta(page)

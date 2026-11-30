@@ -107,6 +107,12 @@ describe("cadastro rápido durante a venda", () => {
     expect(criacao.idempotencyKey).toBeNull()
     expect((criacao.dados as Record<string, unknown>).cadastroRapido).toBeUndefined()
     const chaveada = await db.aparelhoEvento.findUniqueOrThrow({ where: { storeId_idempotencyKey: { storeId: LOJA_A, idempotencyKey: `cadastro-rapido:${body.operationId}` } } })
+    expect(chaveada.dados).toHaveProperty("cadastroRapido.reservaHash")
+    const detalhe = ok(await apa.detalheAparelho(GERENTE_A, unit.id, D))
+    const dadosPublicos = detalhe.eventos.find((e) => e.id === chaveada.id)?.dados
+    expect(dadosPublicos).toHaveProperty("cadastroRapido.destinoSeAbandonar", "pendente")
+    expect(dadosPublicos).not.toHaveProperty("cadastroRapido.reservaHash")
+    expect(dadosPublicos).not.toHaveProperty("cadastroRapido.payloadHash")
     expect(chaveada).toMatchObject({ aparelhoId: unit.id, tipo: "cadastro_rapido" })
     expect(chaveada.createdAt.getTime()).toBeGreaterThanOrEqual(criacao.createdAt.getTime())
     const criacaoAntes = JSON.stringify(criacao)

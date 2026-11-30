@@ -4,7 +4,7 @@
 // Serviços reais (aparelhos + custos comerciais + implantação) e motor canônico de venda real.
 // Sem ambiente = BLOQUEIO_EXPLICITO_PG (nunca skip). Prepare com scripts/aparelhos/prepare-pg.mjs
 // (aplica a migration de aparelhos e TODAS as posteriores da branch, inclusive a comercial).
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { Prisma, PrismaClient } from "@/generated/prisma"
 
 function exigirBancoLocal(): string {
@@ -22,8 +22,11 @@ const db = new PrismaClient({ datasourceUrl: exigirBancoLocal() })
 import * as apa from "@/lib/aparelhos/service"
 import { aparelhoPermissionsForRole } from "@/lib/aparelhos/permissions"
 import { luhnCheckDigit } from "@/lib/aparelhos/imei"
+import { nextSequenceTx } from "@/lib/aparelhos/policy"
+import { localDateKey } from "@/lib/aparelhos/warranty"
 import * as custos from "@/lib/comercial/custos/service"
 import { registrarSaldoInicial } from "@/lib/comercial/implantacao"
+import { negociarUsadoComoPagamento } from "@/lib/comercial/negociacao/service"
 import { validarComercialVenda } from "@/lib/comercial/venda/contrato"
 import { bloqueioReversaoCenarioDTx, regularizarAparelhoVendidoAntes, vendaTemAparelhoForaDoPayloadTx } from "@/lib/comercial/venda/regularizacao-aparelho"
 import { regularizarCustoAquisicaoUnidade, regularizarCustoEstoqueProduto } from "@/lib/comercial/custos/regularizacao-custo"
@@ -88,6 +91,16 @@ const contagens = async (storeId: string) => ({
 
 async function sqlErro(p: Promise<unknown>): Promise<string> {
   try { await p; return "SEM_ERRO" } catch (e) { return String((e as Error).message) }
+}
+
+async function aguardarSessaoBloqueada(tx: Prisma.TransactionClient) {
+  await vi.waitFor(async () => {
+    const [trava] = await tx.$queryRaw<Array<{ esperando: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid))
+      ) AS esperando`
+    expect(trava.esperando).toBe(true)
+  }, { timeout: 10_000, interval: 30 })
 }
 
 beforeAll(async () => {
@@ -288,6 +301,102 @@ describe("Custo histórico congelado na venda (cenários 26, 32, 40)", () => {
     expect(await custos.estornarCusto(GERENTE_A, l.id, { motivo: "teste pós-venda" }, D)).toMatchObject({ ok: false, code: "CUSTO_JA_CONGELADO" })
     expect(await lancar(GERENTE_A, id, { operationId: op(), origem: "gerencial", descricao: "x", valorCentavos: 1 }, D)).toMatchObject({ ok: false, code: "UNIDADE_SEM_NOVO_CUSTO" })
   })
+
+  it("venda com aparelho e peça conclui quando um estorno dessa peça espera pela unidade", async () => {
+    const id = await cadastrar(ADMIN_A, { precoVenda: 100, checklist: { liga: "PASS" }, observacoes: "" })
+    const peca = await produtoComSaldo(LOJA_A, "Peça concorrente", 2, 10)
+    const custo = ok(await lancar(GERENTE_A, id, { operationId: op(), origem: "estoque", categoria: "peca", produtoId: peca })).lancamento
+    ok(await apa.registrarConferenciaRestricao(GERENTE_A, id, { resultado: "sem_restricao", fonte: "Consulta manual QA" }, D))
+    ok(await apa.liberarParaVenda(GERENTE_A, id, D))
+    const { produtoId } = await db.aparelhoFisico.findUniqueOrThrow({ where: { id } })
+
+    const unidadeTravada = Promise.withResolvers<void>()
+    const venda = db.$transaction(async (tx) => {
+      await apa.lockUnitTx(tx, LOJA_A, id)
+      unidadeTravada.resolve()
+      // Com a unidade travada, espere o estorno tentar adquiri-la antes de baixar a peça.
+      await aguardarSessaoBloqueada(tx)
+      const sale = {
+        id: `VDA-COM-${sufixo}-CONCORRENTE`, at: new Date().toISOString(), total: 120, clienteId: clienteA, sessaoId: sessaoA,
+        paymentBreakdown: { dinheiro: 120 },
+        lines: [
+          { inventoryId: produtoId, produtoId, name: "iPhone 11", quantity: 1, unitPrice: 100, lineTotal: 100,
+            deviceSale: { version: 1, aparelhoId: id, contratualDias: 0 } },
+          { inventoryId: peca, produtoId: peca, name: "Peça concorrente", quantity: 1, unitPrice: 20, lineTotal: 20 },
+        ],
+      } as unknown as SalePayload
+      return upsertVendaInTransaction(tx, LOJA_A, sale, "Operador QA", { enforceStock: true, requireCaixaSession: true })
+    }, { timeout: 25_000 })
+    const estorno = unidadeTravada.promise.then(() => custos.estornarCusto(GERENTE_A, custo.id, { motivo: "Estorno concorrente" }, D))
+    const [registrada, estornoRecusado] = await Promise.all([venda, estorno])
+
+    expect(estornoRecusado).toMatchObject({ ok: false, code: "CUSTO_JA_CONGELADO" })
+    expect(await db.comercialVendaCusto.findFirstOrThrow({ where: { vendaId: registrada.venda.id } }))
+      .toMatchObject({ custoAplicadoCentavos: 1000 })
+    expect(await db.comercialCustoLancamento.findUnique({ where: { id: custo.id } })).toMatchObject({ status: "ativo" })
+    expect(await db.produto.findUnique({ where: { id: peca } })).toMatchObject({ stock: 0 })
+  }, 35_000)
+
+  it("referência ao mesmo modelo pode numerar sua garantia enquanto uma venda espera pelo produto", async () => {
+    const id = await cadastrar(ADMIN_A, { modelo: "Disputa de garantia", precoVenda: 100, checklist: { liga: "PASS" } })
+    ok(await apa.registrarConferenciaRestricao(GERENTE_A, id, { resultado: "sem_restricao", fonte: "Consulta manual QA" }, D))
+    ok(await apa.liberarParaVenda(GERENTE_A, id, D))
+    const { produtoId } = await db.aparelhoFisico.findUniqueOrThrow({ where: { id } })
+    const produtoReferenciado = Promise.withResolvers<void>()
+    const agora = new Date()
+    const ano = Number(localDateKey(agora).slice(0, 4))
+
+    const garantiaHistorica = db.$transaction(async (tx) => {
+      // O insert da unidade na regularização histórica adquire este lock de FK.
+      await tx.$queryRaw`SELECT "id" FROM "estoque_produtos" WHERE "id" = ${produtoId} AND "storeId" = ${LOJA_A} FOR KEY SHARE`
+      produtoReferenciado.resolve()
+      await aguardarSessaoBloqueada(tx)
+      return nextSequenceTx(tx, LOJA_A, "GAR", ano)
+    }, { timeout: 25_000 })
+
+    const venda = produtoReferenciado.promise.then(() => db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, {
+      id: `VDA-COM-${sufixo}-GARANTIA`, at: agora.toISOString(), total: 100, clienteId: clienteA, sessaoId: sessaoA,
+      paymentBreakdown: { dinheiro: 100 },
+      lines: [{ inventoryId: produtoId, produtoId, name: "Disputa de garantia", quantity: 1, unitPrice: 100, lineTotal: 100,
+        deviceSale: { version: 1, aparelhoId: id, contratualDias: 0 } }],
+    }, "Operador QA", { enforceStock: true, requireCaixaSession: true }), { timeout: 25_000 }))
+    const [numeroHistorico, registrada] = await Promise.all([garantiaHistorica, venda])
+    const garantia = await db.aparelhoVenda.findFirstOrThrow({ where: { vendaId: registrada.venda.id } })
+    expect(garantia.numeroGarantia).toBe(`GAR-${ano}-${String(numeroHistorico + 1).padStart(5, "0")}`)
+    expect(await db.produto.findUnique({ where: { id: produtoId } })).toMatchObject({ stock: 0 })
+  }, 35_000)
+
+  it("negociação do mesmo modelo aguarda a unidade antes de registrar a aquisição do usado", async () => {
+    await db.store.update({ where: { id: LOJA_A }, data: { codigoNumeracaoVenda: `Q${sufixo.slice(-5).toUpperCase()}` } })
+    const id = await cadastrar(ADMIN_A, { modelo: "Disputa de negociação", precoVenda: 100, checklist: { liga: "PASS" } })
+    ok(await apa.registrarConferenciaRestricao(GERENTE_A, id, { resultado: "sem_restricao", fonte: "Consulta manual QA" }, D))
+    ok(await apa.liberarParaVenda(GERENTE_A, id, D))
+    const { produtoId } = await db.aparelhoFisico.findUniqueOrThrow({ where: { id } })
+    const linha = { inventoryId: produtoId, produtoId, name: "Disputa de negociação", quantity: 1, unitPrice: 100, lineTotal: 100,
+      deviceSale: { version: 1 as const, aparelhoId: id, contratualDias: 0 } }
+    const vendaBase = { at: new Date().toISOString(), total: 100, clienteId: clienteA, sessaoId: sessaoA, lines: [linha] }
+    const imeiUsado = imei()
+    const unidadeTravada = Promise.withResolvers<void>()
+
+    const venda = db.$transaction(async (tx) => {
+      await apa.lockUnitTx(tx, LOJA_A, id)
+      unidadeTravada.resolve()
+      await aguardarSessaoBloqueada(tx)
+      return upsertVendaInTransaction(tx, LOJA_A, {
+        ...vendaBase, id: `VDA-COM-${sufixo}-NEGOCIACAO-CONCORRENTE`, paymentBreakdown: { dinheiro: 100 },
+      }, "Operador QA", { enforceStock: true, requireCaixaSession: true })
+    }, { timeout: 25_000 })
+    const negociacao = unidadeTravada.promise.then(() => negociarUsadoComoPagamento(ADMIN_A, {
+      operationId: op(), clienteId: clienteA, valorUsadoCentavos: 5000,
+      aparelho: { marca: "Apple", modelo: "Disputa de negociação", condicao: "usado", imei1: imeiUsado, produtoId },
+      venda: { ...vendaBase, paymentBreakdown: { dinheiro: 50 } },
+    }, db))
+    const [vendaResultado, negociacaoResultado] = await Promise.allSettled([venda, negociacao])
+    expect(vendaResultado).toMatchObject({ status: "fulfilled", value: { replayed: false } })
+    expect(negociacaoResultado).toMatchObject({ status: "rejected", reason: { deviceCode: "APARELHO_JA_VENDIDO" } })
+    expect(await db.aparelhoFisico.count({ where: { storeId: LOJA_A, imei1: imeiUsado } })).toBe(0)
+    expect(await db.aparelhoVenda.count({ where: { storeId: LOJA_A, aparelhoId: id } })).toBe(1)
+  }, 35_000)
 })
 
 describe("Brindes e venda retroativa no motor real (cenários 19, 20, 22)", () => {
@@ -829,6 +938,10 @@ describe("P3 — regularização auditada de custo desconhecido", () => {
     expect(evento?.dados).toMatchObject({ lancamentoId: custo.id, reduzidoCentavos: 10000 })
     expect(evento?.dados).not.toHaveProperty("referenciaId")
     expect(evento?.dados).not.toHaveProperty("valorApropriadoCentavos")
+    const detalheSemCusto = ok(await apa.detalheAparelho(TECNICO_A, id, D))
+    const eventoSemCusto = detalheSemCusto.eventos.find((e) => e.tipo === "custo_excedente_regularizado")
+    expect(eventoSemCusto?.dados).toHaveProperty("lancamentoId", custo.id)
+    expect(eventoSemCusto?.dados).not.toHaveProperty("reduzidoCentavos")
     expect(await db.comercialVendaCusto.findFirstOrThrow({ where: { vendaId: v.venda.id } })).toEqual(antes)
     expect(await db.aparelhoEvento.count({ where: { storeId: LOJA_A, aparelhoId: id, tipo: "custo_excedente_regularizado" } })).toBe(1)
     expect(await contagens(LOJA_A)).toEqual(semEscritaFinanceira)

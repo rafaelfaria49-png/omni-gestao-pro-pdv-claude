@@ -1192,6 +1192,7 @@ export async function upsertVendaInTransaction(
       { storeId: lojaId, vendaId: v.id, pedidoId, at, clienteId, operador: (operadorLabel ?? "").trim() || operador,
         permitirCadastroRapido: enforceStock && !historicalRecovery },
       lines,
+      [...qtyByProdutoId.keys()],
     )
   }
 
