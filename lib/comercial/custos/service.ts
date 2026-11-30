@@ -11,6 +11,7 @@
  */
 import type { Prisma, AparelhoFisico, ComercialCustoLancamento } from "@/generated/prisma"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
+import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import { prisma } from "@/lib/prisma"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { buildIdempotencyKey } from "@/lib/estoque/stock-ledger-contract"
@@ -321,7 +322,7 @@ async function travarOrigemFinanceiraTx(
     }
     // Revisão final P2-6: entradas de estoque compatíveis com QUALQUER título do gasto também bloqueiam.
     const titulosDoGasto = g.tituloIds.length
-      ? await tx.contaPagarTitulo.findMany({ where: { id: { in: g.tituloIds }, storeId: ctx.storeId }, select: { id: true, numeroDocumento: true, createdAt: true, payload: true, fornecedorId: true } })
+      ? await tx.contaPagarTitulo.findMany({ where: leituraEmpresaWhere(ctx.storeId, { id: { in: g.tituloIds } }), select: { id: true, numeroDocumento: true, createdAt: true, payload: true, fornecedorId: true } })
       : []
     for (const t of titulosDoGasto) {
       if ((await valorCitadoComoEvidenciaTx(tx, ctx.storeId, t.id)) > 0) {
@@ -336,7 +337,7 @@ async function travarOrigemFinanceiraTx(
       refEstoque: { id: g.gastoId, numeroDocumento: "", createdAt: g.dataReferencia, payload: { fornecedorNome: g.fornecedorNome } },
     }
   } else {
-    const titulo = await tx.contaPagarTitulo.findFirst({ where: { id: of.referenciaId, storeId: ctx.storeId } })
+    const titulo = await tx.contaPagarTitulo.findFirst({ where: leituraEmpresaWhere(ctx.storeId, { id: of.referenciaId }) })
     if (!titulo) stop(404, "TITULO_NAO_ENCONTRADO", "Título não encontrado em Contas a Pagar desta loja.", "origemFinanceira.referenciaId")
     if (tituloEncerrado(titulo)) stop(409, "TITULO_CANCELADO", "Título cancelado ou estornado não pode ser apropriado.")
     const meta = ((titulo.payload as Record<string, unknown> | null)?.metadata ?? {}) as Record<string, unknown>
@@ -1050,14 +1051,13 @@ export async function listarOrigensContaPagar(ctx: ComercialCtx, q: string, db: 
   if (!ctx.perms.verCusto) return fail(403, "SEM_PERMISSAO_CUSTO", "Sem permissão para ver custos.")
   const termo = q.trim().slice(0, 80)
   const titulos = await db.contaPagarTitulo.findMany({
-    where: {
-      storeId: ctx.storeId,
+    where: leituraEmpresaWhere(ctx.storeId, {
       status: { notIn: ["cancelado", "estornado"] },
       gastoId: null,
       ativo: true,
       valor: { gt: 0 },
       ...(termo ? { OR: [{ descricao: { contains: termo, mode: "insensitive" } }, { numeroDocumento: { contains: termo, mode: "insensitive" } }] } : {}),
-    },
+    }),
     orderBy: { createdAt: "desc" },
     take: 60,
     select: { id: true, descricao: true, valor: true, valorCentavos: true, status: true, vencimento: true, numeroDocumento: true, payload: true },

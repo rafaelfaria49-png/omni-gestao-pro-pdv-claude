@@ -13,7 +13,14 @@ import { isPlatformSession } from "@/lib/auth/access-policy"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { storeIdFromAssistecRequestForRead, storeIdFromAssistecRequestForWrite } from "@/lib/store-id-from-request"
 import { aparelhoPermissionsForRole } from "@/lib/aparelhos/permissions"
+import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { apiGuardLeituraFinanceira } from "@/lib/gastos/read-scope"
 import type { FinanceiroAcesso } from "./custos/service"
+
+async function acessoFinanceiroComercial(req: Request, storeId: string, permissoes: FinanceiroAcesso): Promise<FinanceiroAcesso> {
+  const view = permissoes.view && (!gestorMoneyAtivo() || !(await apiGuardLeituraFinanceira(storeId, undefined, req)))
+  return { view, edit: view && permissoes.edit }
+}
 
 /**
  * Gate HTTP comercial (OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001).
@@ -52,7 +59,8 @@ export async function resolveComercialApi(
   }
   // Permissão financeira pelo papel enterprise (revisão P2-7): ratear/criar obrigação exige Financeiro.
   const perms = getPermissionsFromSession(await auth(), gate.ctx.storeId)
-  return { ok: true, ctx: gate.ctx, capabilities, financeiro: { view: perms.financeiro.view === true, edit: perms.financeiro.edit === true } }
+  const financeiro = await acessoFinanceiroComercial(req, gate.ctx.storeId, perms.financeiro)
+  return { ok: true, ctx: gate.ctx, capabilities, financeiro }
 }
 
 /**
@@ -104,9 +112,10 @@ export async function resolveComercialOSApi(
     }
   }
   const aparelhoPerms = aparelhoPermissionsForRole(session.user.role, { platform: isPlatformSession(session) })
+  const financeiro = await acessoFinanceiroComercial(req, storeId, perms.financeiro)
   return {
     ok: true,
     ctx: { storeId, actorId: String(session.user.id), actorLabel: getOperatorLabelFromSession(session), perms: aparelhoPerms },
-    financeiro: { view: perms.financeiro.view === true, edit: perms.financeiro.edit === true },
+    financeiro,
   }
 }

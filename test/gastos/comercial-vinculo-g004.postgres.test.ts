@@ -12,6 +12,8 @@ import { luhnCheckDigit } from "@/lib/aparelhos/imei"
 import { lancarCusto, lancarCustoOS, obterProntuario, regularizarExcedente } from "@/lib/comercial/custos/service"
 import { obterCustosOS } from "@/lib/comercial/os-custos"
 import { lerGastoComoOrigemTx } from "@/lib/comercial/custos/gestor-money-origem"
+import { resolveComercialOSApi } from "@/lib/comercial/api-gate"
+import { GET as listarContasPagar } from "@/app/api/ops/contas-pagar-list/route"
 
 afterAll(async () => { await prisma.$disconnect() })
 
@@ -30,6 +32,35 @@ const vinculo = (gastoId: string, extra: Record<string, unknown> = {}) => ({
 })
 
 describe("Vínculo comercial com gasto do Gestor Money (origem canônica única)", () => {
+  it("Contas a Pagar e custos comerciais exigem o grant vigente do perfil EMPRESA", async () => {
+    const f = await fixtureG004()
+    const proposta = { tipo: "CONTA_PAGAR", valorCentavos: "12000", dataGasto, vencimento: "2026-11-10" }
+    await aplicarG004(f, { ...proposta, descricao: "Conta empresarial G004" })
+    await aplicarG004(f, { ...proposta, descricao: "Conta pessoal G004" }, randomUUID(), f.P1)
+    await prisma.storeSettings.create({ data: {
+      storeId: f.L1,
+      printerConfig: { capabilities: { version: 1, overrides: { "service.technical": true, "commercial.osCosts": true } } },
+    } })
+    const headers = { "x-assistec-loja-id": f.L1 }
+    const contas = () => listarContasPagar(new Request("http://localhost/api/ops/contas-pagar-list", { headers }))
+    const acessoOS = () => resolveComercialOSApi(new Request("http://localhost/api/comercial/os/qa/custos", { headers }), false)
+
+    const autorizada = await contas()
+    expect(autorizada.status).toBe(200)
+    expect(autorizada.headers.get("cache-control")).toContain("no-store")
+    const payload = await autorizada.json()
+    expect(payload.rows).toContainEqual(expect.objectContaining({ descricao: "Conta empresarial G004" }))
+    expect(JSON.stringify(payload)).not.toContain("Conta pessoal G004")
+    await expect(acessoOS()).resolves.toMatchObject({ ok: true, financeiro: { view: true, edit: true } })
+
+    await prisma.perfilMembro.updateMany({ where: { perfilId: f.E1, storeId: f.L1, adminUserId: f.U1 }, data: { revogadoEm: new Date() } })
+    const revogada = await contas()
+    expect(revogada.status).toBe(403)
+    expect(revogada.headers.get("cache-control")).toContain("no-store")
+    expect(await revogada.text()).not.toContain("Conta empresarial G004")
+    await expect(acessoOS()).resolves.toMatchObject({ ok: true, financeiro: { view: false, edit: false } })
+  })
+
   it("gasto pago de R$ 40 rateado entre 2 aparelhos (R$ 20 cada) sem nenhum fato financeiro novo; 3º excede", async () => {
     const f = await fixtureG004()
     const a = await aplicarG004(f, pagoG004(f))

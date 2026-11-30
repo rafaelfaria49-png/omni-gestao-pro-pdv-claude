@@ -1,6 +1,7 @@
 import type { ComercialCustoLancamento, Prisma } from "@/generated/prisma"
 import { normalizePagarStatus } from "@/lib/financeiro/contracts/status"
 import { travarTituloContaPagar } from "@/lib/financeiro/services/contas-pagar-service"
+import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import type { AlertaApropriacao, OrigemFinanceiraTipo } from "./contracts"
 import { chaveTravaOrigemContaPagar } from "./evidencia-titulo"
 import { GestorMoneyOrigemError, lerGastoComoOrigemTx, travarGastoComoOrigemTx } from "./gestor-money-origem"
@@ -38,7 +39,7 @@ export function excedenteApropriado(valorLiquidoCentavos: number, valorApropriad
 async function lerFonteDaApropriacao(db: Db, storeId: string, tipo: OrigemFinanceiraTipo, referenciaId: string) {
   if (tipo === "conta_pagar") {
     const titulo = await db.contaPagarTitulo.findFirst({
-      where: { storeId, id: referenciaId },
+      where: leituraEmpresaWhere(storeId, { id: referenciaId }),
       select: { descricao: true, valor: true, valorCentavos: true, status: true, ativo: true },
     })
     return { descricao: titulo?.descricao, valorLiquidoCentavos: valorLiquidoTitulo(titulo) }
