@@ -9,7 +9,8 @@ import { aplicarG004, estadoG004, fixtureG004, pagoG004, dataGasto, dataPagament
 import * as apa from "@/lib/aparelhos/service"
 import { aparelhoPermissionsForRole } from "@/lib/aparelhos/permissions"
 import { luhnCheckDigit } from "@/lib/aparelhos/imei"
-import { lancarCusto, lancarCustoOS } from "@/lib/comercial/custos/service"
+import { lancarCusto, lancarCustoOS, obterProntuario, regularizarExcedente } from "@/lib/comercial/custos/service"
+import { obterCustosOS } from "@/lib/comercial/os-custos"
 import { lerGastoComoOrigemTx } from "@/lib/comercial/custos/gestor-money-origem"
 
 afterAll(async () => { await prisma.$disconnect() })
@@ -114,7 +115,7 @@ describe("Vínculo comercial com gasto do Gestor Money (origem canônica única)
     expect(await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { payload: true, valorTotal: true } })).toEqual(osAntes)
   })
 
-  it("revisão final P2-C: estorno PARCIAL reduz a capacidade ao líquido; estorno depois do 1º rateio trava o rateio", async () => {
+  it("estorno parcial usa o líquido e permite apropriar o restante compatível após o primeiro rateio", async () => {
     const f = await fixtureG004()
     const a = await aplicarG004(f, pagoG004(f))
     await aplicarG004(f, { tipo: "ESTORNAR_PAGAMENTO", pagamentoId: a.resultado.pagamentoId, valorCentavos: "1500", dataPagamento, motivo: "Devolução parcial" })
@@ -130,7 +131,44 @@ describe("Vínculo comercial com gasto do Gestor Money (origem canônica única)
     const [v1, v2] = [await unidade(g.L1), await unidade(g.L1)]
     expect(await lancarCusto(ctxDe(g.L1), v1, vinculo(b.resultado.gastoId as string), FIN)).toMatchObject({ ok: true, lancamento: { valorCentavos: 2000 } })
     await aplicarG004(g, { tipo: "ESTORNAR_PAGAMENTO", pagamentoId: b.resultado.pagamentoId, valorCentavos: "1500", dataPagamento, motivo: "Devolução parcial" })
-    expect(await lancarCusto(ctxDe(g.L1), v2, vinculo(b.resultado.gastoId as string), FIN)).toMatchObject({ ok: false, code: "GASTO_ALTERADO" })
+    expect(await lancarCusto(ctxDe(g.L1), v2, vinculo(b.resultado.gastoId as string), FIN)).toMatchObject({ ok: true, lancamento: { valorCentavos: 500 } })
+  })
+
+  it("regulariza excedente do Gestor Money na OS e detecta o estorno integral nos alvos restantes", async () => {
+    const f = await fixtureG004()
+    const c = ctxDe(f.L1)
+    const a = await aplicarG004(f, pagoG004(f))
+    const gastoId = a.resultado.gastoId as string
+    const osId = `os-gm-ajuste-${randomUUID().slice(0, 8)}`
+    await prisma.ordemServico.create({ data: { id: osId, storeId: f.L1, numero: `OS-GM-${osId.slice(-4)}`, equipamento: "Moto G", defeito: "Tela",
+      payload: { id: osId, codigo: `OS-GM-${osId.slice(-4)}`, storeId: f.L1, status: "em_execucao", cliente: { nome: "QA" }, timeline: [] } } })
+    const u = await unidade(f.L1)
+    const aparelho = await lancarCusto(c, u, vinculo(gastoId), FIN)
+    const os = await lancarCustoOS(c, osId, vinculo(gastoId, { categoria: "servico_terceirizado" }), FIN)
+    if (!aparelho.ok || !os.ok) throw new Error("Falha ao apropriar a origem no aparelho e na OS")
+    const estornar = (valorCentavos: string) => aplicarG004(f, { tipo: "ESTORNAR_PAGAMENTO", pagamentoId: a.resultado.pagamentoId, valorCentavos, dataPagamento, motivo: "Devolução do fornecedor" })
+    await estornar("1500")
+    const aposEstornoParcial = await estadoG004(f)
+    const previa = { tipo: "gestor_money_gasto", referenciaId: gastoId, valorLiquidoCentavos: 2500, valorApropriadoCentavos: 4000, excedenteCentavos: 1500 }
+    const leAparelho = () => obterProntuario(c, u, { financeiroView: true })
+    expect(await leAparelho()).toMatchObject({ ok: true, alertasApropriacao: [{ ...previa, lancamentoId: aparelho.lancamento.id }] })
+    expect(await obterCustosOS(c, osId, FIN)).toMatchObject({ ok: true, alertasApropriacao: [{ ...previa, lancamentoId: os.lancamento.id }] })
+    expect(await lancarCustoOS(c, osId, vinculo(gastoId), FIN)).toMatchObject({ ok: false, code: "APROPRIACAO_EXCEDENTE" })
+    const ajuste = { operationId: randomUUID(), motivo: "Abatimento confirmado no Gestor Money", regularizacaoExcedente: previa }
+    const alvoOS = { tipo: "os", ordemServicoId: osId } as const
+    expect(await regularizarExcedente(ctxDe(f.L2), alvoOS, os.lancamento.id, ajuste, FIN)).toMatchObject({ ok: false, status: 404 })
+    expect(await regularizarExcedente(c, alvoOS, os.lancamento.id, ajuste, FIN)).toMatchObject({ ok: true, replay: false, regularizacao: { reduzidoCentavos: 1500, substitutoId: expect.any(String) } })
+    expect(await obterCustosOS(c, osId, FIN)).toMatchObject({ ok: true, alertasApropriacao: [], composicao: { servicos: { valorCentavos: 500 } } })
+    expect(await estadoG004(f)).toBe(aposEstornoParcial)
+
+    await estornar("2500")
+    const aposEstornoIntegral = await estadoG004(f)
+    const integral = { valorLiquidoCentavos: 0, valorApropriadoCentavos: 2500 }
+    expect(await leAparelho()).toMatchObject({ ok: true, alertasApropriacao: [{ ...integral, excedenteCentavos: 2500, reducaoCentavos: 2000 }] })
+    expect(await regularizarExcedente(c, { tipo: "aparelho" }, aparelho.lancamento.id, { ...ajuste, operationId: randomUUID(), regularizacaoExcedente: integral }, FIN))
+      .toMatchObject({ ok: true, regularizacao: { reduzidoCentavos: 2000, substitutoId: null } })
+    expect(await obterCustosOS(c, osId, FIN)).toMatchObject({ ok: true, alertasApropriacao: [{ valorLiquidoCentavos: 0, excedenteCentavos: 500 }] })
+    expect(await estadoG004(f)).toBe(aposEstornoIntegral)
   })
 
   it("revisão final P2-7: gasto pago e depois estornado por inteiro não é origem de apropriação", async () => {

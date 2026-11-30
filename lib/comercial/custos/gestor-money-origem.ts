@@ -10,8 +10,9 @@
  * dinheiro seria apropriado duas vezes. Fail-closed com o módulo desligado (`GESTOR_MONEY_ENABLED`).
  */
 import type { Prisma } from "@/generated/prisma"
+import { normalizePagarStatus } from "@/lib/financeiro/contracts/status"
 import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
-import { reaisLegadoParaCentavos } from "./money"
+import { asCentavos, reaisLegadoParaCentavos } from "./money"
 
 export class GestorMoneyOrigemError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -29,27 +30,45 @@ export type GastoComoOrigem = {
   tituloIds: string[]
 }
 
+/** As mesmas linhas que o Financeiro atualiza ao cancelar uma parcela ou compensar a alocação original. */
+export async function travarGastoComoOrigemTx(tx: Prisma.TransactionClient, storeId: string, gastoId: string) {
+  if (!gestorMoneyAtivo()) return
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT g."id" FROM "gastos" g
+    JOIN "financeiro_perfis" p ON p."id" = g."perfilId" AND p."storeId" = g."storeId" AND p."tipo" = 'EMPRESA'
+    WHERE g."id" = ${gastoId} AND g."storeId" = ${storeId} FOR SHARE OF g`
+  if (rows.length === 0) return
+  await tx.$queryRaw`SELECT "id" FROM "contas_pagar_titulos" WHERE "gastoId" = ${gastoId} AND "storeId" = ${storeId}
+    ORDER BY "id" COLLATE "C" FOR SHARE`
+  await tx.$queryRaw`SELECT "id" FROM "alocacoes_pagamento" WHERE "gastoId" = ${gastoId} AND "storeId" = ${storeId} AND "compensaAlocacaoId" IS NULL
+    ORDER BY "id" COLLATE "C" FOR SHARE`
+}
+
 /** Lê e valida o gasto da loja (perfil EMPRESA da loja). Nunca escreve no Gestor Money. */
 export async function lerGastoComoOrigemTx(
   tx: Prisma.TransactionClient,
-  args: { storeId: string; gastoId: string; env?: Record<string, string | undefined> },
+  args: { storeId: string; gastoId: string; env?: Record<string, string | undefined>; incluirSemSaldo?: boolean },
 ): Promise<GastoComoOrigem> {
   if (!gestorMoneyAtivo(args.env)) {
     throw new GestorMoneyOrigemError(409, "GESTOR_MONEY_NAO_DISPONIVEL", "O Gestor Money está desligado nesta implantação. Vincule pelo título em Contas a Pagar.")
   }
   const gasto = await tx.gasto.findFirst({
-    where: { id: args.gastoId, perfil: { storeId: args.storeId } },
+    where: { id: args.gastoId, storeId: args.storeId, perfil: { storeId: args.storeId, tipo: "EMPRESA" } },
     select: {
       id: true, descricao: true, valorCentavos: true, dataGasto: true, contraparteTexto: true,
-      fornecedor: { select: { name: true } }, titulos: { select: { id: true, status: true, valor: true, ativo: true } },
-      alocacoes: { select: { id: true, valorCentavos: true, estornadoCentavos: true, compensaAlocacaoId: true } },
+      fornecedor: { select: { name: true, storeId: true } },
+      titulos: { where: { storeId: args.storeId }, select: { id: true, status: true, valor: true, valorCentavos: true, ativo: true } },
+      alocacoes: { where: { storeId: args.storeId }, select: { valorCentavos: true, estornadoCentavos: true, compensaAlocacaoId: true } },
     },
   })
   if (!gasto) throw new GestorMoneyOrigemError(404, "GASTO_NAO_ENCONTRADO", "Gasto não encontrado no Gestor Money desta loja.")
-  const valor = Number(gasto.valorCentavos)
-  if (!Number.isSafeInteger(valor) || valor <= 0) throw new GestorMoneyOrigemError(409, "GASTO_SEM_VALOR", "Gasto sem valor não pode ser rateado.")
-  const tituloVivo = (t: { status: string; ativo: boolean }) => t.ativo !== false && !["cancelado", "estornado"].includes(String(t.status).toLowerCase())
-  if (gasto.titulos.length > 0 && !gasto.titulos.some(tituloVivo)) {
+  const valor = asCentavos(Number(gasto.valorCentavos))
+  if (valor === null || (valor === 0 && !args.incluirSemSaldo)) throw new GestorMoneyOrigemError(409, "GASTO_SEM_VALOR", "Gasto sem valor válido não pode ser rateado.")
+  const titulosVigentes = gasto.titulos.filter((t) => {
+    const status = normalizePagarStatus(t.status)
+    return t.ativo && status !== "cancelado" && status !== "estornado"
+  })
+  if (!args.incluirSemSaldo && gasto.titulos.length > 0 && titulosVigentes.length === 0) {
     throw new GestorMoneyOrigemError(409, "GASTO_CANCELADO", "Todos os títulos deste gasto estão cancelados/estornados.")
   }
   // Revisão final P2-C: a capacidade é o valor LÍQUIDO do gasto — com títulos, só os vivos (parcelas
@@ -58,21 +77,26 @@ export async function lerGastoComoOrigemTx(
   // Revisão final P2-7: gasto pago direto (sem título) e depois estornado por inteiro não é origem.
   if (gasto.titulos.length === 0 && gasto.alocacoes.length > 0) {
     // Na #405 o estorno é uma alocação COMPENSATÓRIA (compensaAlocacaoId) — líquido = originais − compensações.
-    const originais = gasto.alocacoes.filter((a) => !a.compensaAlocacaoId).reduce((s, a) => s + Number(a.valorCentavos), 0)
-    const compensado = gasto.alocacoes.filter((a) => a.compensaAlocacaoId).reduce((s, a) => s + Math.abs(Number(a.valorCentavos)), 0)
-    const estornadoMarcado = gasto.alocacoes.filter((a) => !a.compensaAlocacaoId).reduce((s, a) => s + Number(a.estornadoCentavos ?? 0), 0)
-    const liquido = originais - Math.max(compensado, estornadoMarcado)
-    if (!(liquido > 0)) throw new GestorMoneyOrigemError(409, "GASTO_ESTORNADO", "O pagamento deste gasto foi estornado: não pode ser apropriado.")
-    capacidade = Math.min(capacidade, liquido)
+    const originais = gasto.alocacoes.filter((a) => !a.compensaAlocacaoId)
+    const pago = originais.reduce((s, a) => s + BigInt(a.valorCentavos.toString()), BigInt(0))
+    const compensado = gasto.alocacoes.filter((a) => a.compensaAlocacaoId).reduce((s, a) => s + BigInt(a.valorCentavos.toString()), BigInt(0))
+    const estornadoMarcado = originais.reduce((s, a) => s + BigInt(a.estornadoCentavos.toString()), BigInt(0))
+    const liquido = pago - (compensado > estornadoMarcado ? compensado : estornadoMarcado)
+    if (liquido <= BigInt(0) && !args.incluirSemSaldo) throw new GestorMoneyOrigemError(409, "GASTO_ESTORNADO", "O pagamento deste gasto foi estornado: não pode ser apropriado.")
+    capacidade = liquido <= BigInt(0) ? 0 : liquido < BigInt(capacidade) ? Number(liquido) : capacidade
   }
   if (gasto.titulos.length > 0) {
-    capacidade = Math.min(capacidade, gasto.titulos.filter(tituloVivo).reduce((s, t) => s + reaisLegadoParaCentavos(t.valor), 0))
+    capacidade = Math.min(capacidade, titulosVigentes.reduce((s, t) => {
+      const valorLegado = reaisLegadoParaCentavos(t.valor)
+      const valorCanonico = t.valorCentavos == null ? valorLegado : Number(t.valorCentavos)
+      return s + Math.max(0, Math.min(valorLegado, valorCanonico))
+    }, 0))
   }
   return {
     gastoId: gasto.id,
     valorTotalCentavos: capacidade,
     descricao: gasto.descricao.slice(0, 200),
-    fornecedorNome: (gasto.fornecedor?.name ?? gasto.contraparteTexto ?? "").trim(),
+    fornecedorNome: ((gasto.fornecedor?.storeId === args.storeId ? gasto.fornecedor.name : null) ?? gasto.contraparteTexto ?? "").trim(),
     dataReferencia: gasto.dataGasto,
     tituloIds: gasto.titulos.map((t) => t.id),
   }
