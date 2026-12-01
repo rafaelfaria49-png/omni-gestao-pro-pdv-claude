@@ -8,7 +8,7 @@ import { comLeituraFinanceira, requireLeituraFinanceiraEmpresa, FinanceiroReadEr
 import { isOrigemTransferenciaInterna, isOrigemEstornoPagar, isOrigemEstornoReceber, isOrigemDevolucaoPdv } from "@/lib/financeiro/services/movimentacao-financeira-classify"
 import {
   centavosConsulta, saldoTituloConsulta, reaisConsulta, objetoConsulta, diaNoFusoConsulta,
-  intervaloConsulta, FUSO_FINANCEIRO, VERSAO_CALCULO_FINANCEIRO, ConsultaFinanceiraError,
+  intervaloConsulta, validarCompensacaoLegada, FUSO_FINANCEIRO, VERSAO_CALCULO_FINANCEIRO, ConsultaFinanceiraError,
 } from "./query-calculo"
 import { calcularResumoLimiteCartao } from "./cartoes-calculo"
 
@@ -136,6 +136,32 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
     if (total > valores.get(original.id)!) erroRegistro("compensacao_exige_revisao", m.id)
     compensacoes.set(original.id, total)
   }
+  const devRefIds = scope.tipo === "EMPRESA" && scope.storeId
+    ? [...new Set(movimentos
+        .filter(m => !m.compensaMovimentacaoId && isOrigemDevolucaoPdv(m.origem) && m.referenciaId)
+        .map(m => m.referenciaId!))]
+    : []
+  const devolucoes = devRefIds.length && scope.storeId
+    ? await db.devolucaoVenda.findMany({
+        where: { storeId: scope.storeId, id: { in: devRefIds } },
+        select: { id: true, vendaLocalId: true },
+      })
+    : []
+  const devolucaoVendaRef = new Map<string, string>(
+    devolucoes.filter(d => d.vendaLocalId.trim().length > 0).map(d => [d.id, d.vendaLocalId.trim()]),
+  )
+  const movsCompensacao = movimentos.map(o => ({
+    id: o.id,
+    tipo: o.tipo,
+    origem: o.origem,
+    referenciaId: o.referenciaId,
+    compensaMovimentacaoId: o.compensaMovimentacaoId,
+    ehTransferencia: isOrigemTransferenciaInterna(o.origem),
+    ehEstornoPagar: isOrigemEstornoPagar(o.origem),
+    ehEstornoReceber: isOrigemEstornoReceber(o.origem),
+    ehDevolucaoPdv: isOrigemDevolucaoPdv(o.origem),
+  }))
+  const movsCompensacaoMap = new Map(movsCompensacao.map(o => [o.id, o]))
   const instante = (m: typeof movimentos[number]) => m.ocorridoEm ?? m.createdAt
   const elegivel = (m: typeof movimentos[number]) => instante(m) <= asOf && instante(m) < range.lt
   const noPeriodo = (m: typeof movimentos[number]) => elegivel(m) && instante(m) >= range.gte
@@ -160,15 +186,11 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
       : original.referenciaId ? (origemPagar ? tituloPorReferencia(pagarMap, pagarPorChave, original.referenciaId)
         : tituloPorReferencia(receberMap, receberPorChave, original.referenciaId)) : undefined)
     if ((estornoPagar || estornoReceber) && !m.compensaMovimentacaoId) {
-      // Legado só compensa quando há uma referência inequívoca com lastro no ledger.
-      const lastro = movimentos.filter(o => !o.compensaMovimentacaoId && o.referenciaId && o.referenciaId === m.referenciaId
-        && o.tipo !== m.tipo && !isOrigemTransferenciaInterna(o.origem) && !isOrigemEstornoPagar(o.origem) && !isOrigemEstornoReceber(o.origem) && !isOrigemDevolucaoPdv(o.origem))
-      const revertido = movimentos.filter(o => !o.compensaMovimentacaoId && o.referenciaId === m.referenciaId && o.tipo === m.tipo
-        && (isOrigemEstornoPagar(o.origem) || isOrigemEstornoReceber(o.origem) || isOrigemDevolucaoPdv(o.origem)))
-      const vinculado = lastro.reduce((s, o) => s + (compensacoes.get(o.id) ?? BigInt(0)), BigInt(0))
-      if (lastro.length !== 1 || vinculado + revertido.reduce((s, o) => s + valores.get(o.id)!, BigInt(0)) > lastro.reduce((s, o) => s + valores.get(o.id)!, BigInt(0))) {
-        erroRegistro("compensacao_legada_exige_revisao", m.id)
-      }
+      // Legado só compensa quando há lastro real no ledger (incluindo devolução PDV via vendaLocalId
+      // e títulos com múltiplos recebimentos/pagamentos parciais) sem exceder o valor de lastro.
+      comRegistro("movimentacoes_financeiras", m.id, () => {
+        validarCompensacaoLegada(movsCompensacaoMap.get(m.id)!, movsCompensacao, valores, compensacoes, devolucaoVendaRef)
+      })
     }
     const alocacoes = m.pagamentoFinanceiro?.alocacoes ?? []
     if (m.pagamentoFinanceiro && BigInt(m.pagamentoFinanceiro.valorCentavos.toString()) !== valores.get(m.id)) erroRegistro("pagamento_exige_revisao", m.id)
