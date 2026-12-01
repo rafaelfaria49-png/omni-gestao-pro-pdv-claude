@@ -134,3 +134,64 @@ export function intervaloConsulta(inicio: string, fim: string, timezone = FUSO_F
   if (inicio > fim) throw new ConsultaFinanceiraError("periodo_invalido", 422)
   return { gte: inicioDiaConsulta(inicio, timezone), lt: inicioDiaConsulta(deslocarDiaConsulta(fim, 1), timezone) }
 }
+
+export type MovimentoCompensacaoLegada = {
+  id: string
+  tipo: string
+  origem: string
+  referenciaId: string | null
+  compensaMovimentacaoId: string | null
+  ehTransferencia: boolean
+  ehEstornoPagar: boolean
+  ehEstornoReceber: boolean
+  ehDevolucaoPdv: boolean
+}
+
+/**
+ * Valida lastro contábil de estornos/devoluções legados sem `compensaMovimentacaoId`.
+ * - `devolucao_pdv` referencia `devolucoes_venda.id`, cujo lastro no ledger é o `vendaLocalId`
+ *   da venda original (`devolucaoVendaRef`).
+ * - Títulos com múltiplos recebimentos/pagamentos parciais (`receber_parcial` + `receber`) podem
+ *   ter `lastro.length >= 1` compartilhando o mesmo `referenciaId`; continua exigindo lastro
+ *   real (`lastro.length > 0`) e que o total revertido + compensado jamais exceda o total do lastro.
+ */
+export function validarCompensacaoLegada(
+  alvo: MovimentoCompensacaoLegada,
+  movimentos: readonly MovimentoCompensacaoLegada[],
+  valores: ReadonlyMap<string, bigint>,
+  compensacoes: ReadonlyMap<string, bigint>,
+  devolucaoVendaRef: ReadonlyMap<string, string>,
+): void {
+  const refLastro = (item: MovimentoCompensacaoLegada): string | null => {
+    if (!item.referenciaId) return null
+    return item.ehDevolucaoPdv ? (devolucaoVendaRef.get(item.referenciaId) ?? item.referenciaId) : item.referenciaId
+  }
+  const refAlvo = refLastro(alvo)
+  if (!refAlvo) throw new ConsultaFinanceiraError("compensacao_legada_exige_revisao")
+  const ehEstornoOuDevol = (item: MovimentoCompensacaoLegada) =>
+    item.ehEstornoPagar || item.ehEstornoReceber || item.ehDevolucaoPdv
+  const lastro = movimentos.filter((o) =>
+    !o.compensaMovimentacaoId
+    && o.referenciaId === refAlvo
+    && o.tipo !== alvo.tipo
+    && !o.ehTransferencia
+    && !ehEstornoOuDevol(o),
+  )
+  const revertido = movimentos.filter((o) =>
+    !o.compensaMovimentacaoId
+    && refLastro(o) === refAlvo
+    && o.tipo === alvo.tipo
+    && ehEstornoOuDevol(o),
+  )
+  const valorObrigatorio = (id: string): bigint => {
+    const v = valores.get(id)
+    if (v === undefined) throw new ConsultaFinanceiraError("compensacao_legada_exige_revisao")
+    return v
+  }
+  const totalLastro = lastro.reduce((s, o) => s + valorObrigatorio(o.id), BigInt(0))
+  const totalVinculado = lastro.reduce((s, o) => s + (compensacoes.get(o.id) ?? BigInt(0)), BigInt(0))
+  const totalRevertido = revertido.reduce((s, o) => s + valorObrigatorio(o.id), BigInt(0))
+  if (lastro.length === 0 || totalVinculado + totalRevertido > totalLastro) {
+    throw new ConsultaFinanceiraError("compensacao_legada_exige_revisao")
+  }
+}
