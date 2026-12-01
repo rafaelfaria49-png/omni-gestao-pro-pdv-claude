@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { DocumentoStorageFixture, documentoStorageRef } from "./documentos-fixture"
+import { DocumentoStorageFixture, documentoStorageRef, type DocumentoStoragePort } from "./documentos-fixture"
+import { registrarDocumentoGasto } from "./documentos"
 import {
   avaliarProvaPrivacidadeR2G003,
   criarStoragePrivadoR2G003,
@@ -200,5 +201,33 @@ describe("G003-STORAGE gate formal de privacidade R2 (fail-closed)", () => {
     expect(serialized).toContain("DOWNLOAD_ASSINADO")
     expect(serialized).not.toContain(dl.signedUrl)
     expect(serialized).not.toContain("recibo-r2")
+  })
+
+  it("valida magic bytes de WebP (RIFF....WEBP) e rejeita RIFF não-WebP (ex.: WAV) e HTML/SVG antes de tocar o storage", async () => {
+    const fixture = new DocumentoStorageFixture()
+    const wavBytes = Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt ", "latin1")
+    await expect(
+      registrarDocumentoGasto(null, { nomeArquivo: "audio.webp", conteudo: wavBytes, proveniencia: "UPLOAD_INTERNO" }, fixture),
+    ).rejects.toMatchObject({ status: 422 })
+
+    const svgBytes = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>", "utf8")
+    await expect(
+      registrarDocumentoGasto(null, { nomeArquivo: "fake.png", conteudo: svgBytes, proveniencia: "UPLOAD_INTERNO" }, fixture),
+    ).rejects.toMatchObject({ status: 422 })
+
+    // WebP válido passa pela validação de MIME e segue para a verificação do gate/storage (falha só por bucket bloqueado)
+    const webpBytes = Buffer.from("RIFF\x18\x00\x00\x00WEBPVP8 \x0c\x00\x00\x00", "latin1")
+    const storageBloqueado: DocumentoStoragePort = {
+      ambiente: "fixture",
+      verificarBucket: async () => ({ existe: true, publico: null }),
+      enviarConteudoPrivado: fixture.enviarConteudoPrivado.bind(fixture),
+      obterMetadata: fixture.obterMetadata.bind(fixture),
+      abrirConteudoPrivado: fixture.abrirConteudoPrivado.bind(fixture),
+      criarDownloadAssinado: fixture.criarDownloadAssinado.bind(fixture),
+      removerObjeto: fixture.removerObjeto.bind(fixture),
+    }
+    await expect(
+      registrarDocumentoGasto(null, { nomeArquivo: "comprovante.webp", conteudo: webpBytes, proveniencia: "UPLOAD_INTERNO" }, storageBloqueado),
+    ).rejects.toBeInstanceOf(GateStorageG003Error)
   })
 })

@@ -67,7 +67,7 @@ const uploadBodySchema = z
 
 /**
  * Upload autenticado de comprovantes privados (G003).
- * Valida perfil, extensão/bytes reais (PDF/PNG/JPG/TXT <= 10MB) via `registrarDocumentoGasto`.
+ * Valida perfil, extensão/bytes reais (PDF/PNG/JPG/WEBP/TXT <= 10MB) via `registrarDocumentoGasto`.
  * Em runtime produtivo sem liberação G003-STORAGE em `lib/gastos/documentos.ts`, falha fechado com 503.
  */
 export async function POST(req: Request) {

@@ -31,6 +31,7 @@ import {
 import {
   criarProviderDocumentoOpenAI,
   processarDocumentoG010,
+  resolverContraparteDocumento,
 } from "@/lib/gestor-money-assistente/multimodal/documento-g010"
 import { validarBufferMidia } from "@/lib/gestor-money-assistente/multimodal/midia-seguranca"
 
@@ -67,6 +68,7 @@ function rotuloTipoDocumento(tipo: string): string {
     COMPROVANTE_BANCARIO: "Comprovante bancário",
     EXTRATO: "Extrato",
     DOCUMENTO_COMERCIAL: "Documento comercial",
+    COMPROVANTE_VENDA_NAO_FISCAL: "Comprovante de venda não fiscal",
     NAO_FINANCEIRO: "Documento não financeiro",
   }
   return mapa[tipo] ?? "Documento"
@@ -232,7 +234,7 @@ export async function POST(req: Request) {
       if (provider.id !== "INDISPONIVEL") {
         await registrarMidiaProcessadaWeb(authRes.contexto.userId)
       }
-      const nomeArquivo = fileEntry.name?.trim() || `audio.${midia.extensao}`
+      const nomeArquivo = `audio.${midia.extensao}`
       const resAudio = await processarAudioG009(
         {
           bytes: midia.bytes,
@@ -240,6 +242,7 @@ export async function POST(req: Request) {
           nomeArquivo,
           sha256: midia.sha256,
           duracaoSegundos,
+          signal: req.signal,
         },
         provider
       )
@@ -299,6 +302,7 @@ export async function POST(req: Request) {
           : {}),
       }
 
+      let duplicidadeIndisponivel = false
       const candidatosDuplicidade = await duplicidadeG005
         .buscarCandidatos(authRes.contexto, {
           sha256: midia.sha256,
@@ -307,9 +311,17 @@ export async function POST(req: Request) {
           contraparte: proposta.contraparte ?? undefined,
           contaNome: proposta.contaSugeridaNome ?? undefined,
         })
-        .catch(() => [])
+        .catch(() => {
+          duplicidadeIndisponivel = true
+          return []
+        })
 
       const avisosAdicionais: string[] = []
+      if (duplicidadeIndisponivel) {
+        avisosAdicionais.push(
+          "Não foi possível consultar possíveis duplicidades no histórico agora — confira manualmente se este lançamento já existe antes de confirmar."
+        )
+      }
       if (resAudio.baixaConfianca) {
         avisosAdicionais.push(
           "A transcrição apresentou baixa confiança — revise atentamente valor, descrição e conta antes de confirmar."
@@ -373,6 +385,7 @@ export async function POST(req: Request) {
         sha256: midia.sha256,
         paginasPdf: midia.paginasPdf,
         legendaUsuario: legenda,
+        signal: req.signal,
       },
       provider
     )
@@ -408,7 +421,7 @@ export async function POST(req: Request) {
     const naturezaSugerida: "DESPESA" | "DIVIDA" =
       doc.efeitoFinanceiro === "OBRIGACAO_NAO_PAGA" ? "DIVIDA" : "DESPESA"
 
-    const contraparte = doc.fornecedor ?? doc.emitente ?? null
+    const contraparte = resolverContraparteDocumento(doc) ?? null
     const descricaoPadrao =
       doc.textoResumo?.slice(0, 120) ||
       doc.itens?.[0]?.descricao ||
@@ -434,6 +447,7 @@ export async function POST(req: Request) {
       ...(doc.naturezaMercadoria ? { naturezaMercadoria: true } : {}),
     }
 
+    let duplicidadeIndisponivel = false
     const candidatosDuplicidade = await duplicidadeG005
       .buscarCandidatos(authRes.contexto, {
         sha256: midia.sha256,
@@ -443,9 +457,17 @@ export async function POST(req: Request) {
         dataReferencia: doc.data ?? doc.vencimento ?? hoje,
         contraparte: contraparte ?? undefined,
       })
-      .catch(() => [])
+      .catch(() => {
+        duplicidadeIndisponivel = true
+        return []
+      })
 
     const avisosAdicionais: string[] = []
+    if (duplicidadeIndisponivel) {
+      avisosAdicionais.push(
+        "Não foi possível consultar possíveis duplicidades no histórico agora — confira manualmente se este documento já foi lançado antes de confirmar."
+      )
+    }
     if (doc.legibilidade === "PARCIAL") {
       avisosAdicionais.push(
         "Legibilidade parcial detectada: confira todos os campos extraídos antes de confirmar."

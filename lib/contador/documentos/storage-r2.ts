@@ -32,6 +32,7 @@
  * Toda defesa contra path traversal/cross-store fica no service (`validacao.ts`
  * · `storageRefPertence` · `sanitizarSegmentoPath`).
  */
+import { createHash } from "node:crypto"
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -57,12 +58,22 @@ import {
   type UploadAssinado,
 } from "./storage-types"
 
-let clienteMemo: { client: S3Client; cfg: StorageR2Config } | null = null
+let clienteMemo: { fingerprint: string; client: S3Client; cfg: StorageR2Config } | null = null
 
-/** Cria (uma vez) o cliente S3 apontando para o endpoint R2. Sem sessão persistida. */
-function resolverCliente(): { client: S3Client; cfg: StorageR2Config } {
-  if (clienteMemo) return clienteMemo
-  const cfg = lerStorageR2Config()
+function fingerprintConfigR2(cfg: StorageR2Config): string {
+  return createHash("sha256")
+    .update(`${cfg.accountId}|${cfg.bucket}|${cfg.accessKeyId}|${cfg.secretAccessKey}|${cfg.signedUrlTtlSeconds ?? ""}`)
+    .digest("hex")
+}
+
+/** Cria (ou recria em rotação de credenciais) o cliente S3 apontando para o endpoint R2. Sem sessão persistida. */
+function resolverCliente(env: Record<string, string | undefined> = process.env): { client: S3Client; cfg: StorageR2Config } {
+  const cfg = lerStorageR2Config(env)
+  const fingerprint = fingerprintConfigR2(cfg)
+  if (clienteMemo && clienteMemo.fingerprint === fingerprint) return clienteMemo
+  if (clienteMemo) {
+    clienteMemo.client.destroy?.()
+  }
   const s3Config: S3ClientConfig = {
     region: "auto",
     endpoint: cfg.endpoint,
@@ -75,7 +86,7 @@ function resolverCliente(): { client: S3Client; cfg: StorageR2Config } {
     forcePathStyle: true,
   }
   const client = new S3Client(s3Config)
-  clienteMemo = { client, cfg }
+  clienteMemo = { fingerprint, client, cfg }
   return clienteMemo
 }
 
@@ -259,6 +270,7 @@ export const storageR2: StorageDocumentosPort = {
           Bucket: cfg.bucket,
           Key: storageRef,
           ResponseContentDisposition: contentDisposition(nomeArquivo),
+          ResponseCacheControl: "private, no-store, max-age=0",
         }),
         { expiresIn: expira },
       )
@@ -285,4 +297,47 @@ export const storageR2: StorageDocumentosPort = {
     const meta = await this.obterMetadata(storageRef)
     return meta !== null
   },
+}
+
+/**
+ * Erro tipado de conflito de criação exclusiva (HTTP 412 PreconditionFailed no R2).
+ * Usado pelo gate G003-STORAGE para impedir sobrescrita atômica via `If-None-Match: *`.
+ */
+export class StorageConflitoExclusivoError extends StorageError {
+  constructor() {
+    super("enviarConteudoPrivadoExclusivo", "Objeto já existe no storage privado (criação exclusiva).")
+    this.name = "StorageConflitoExclusivoError"
+  }
+}
+
+/**
+ * Upload server-side com CRIAÇÃO EXCLUSIVA atômica (`If-None-Match: *`).
+ * Reutiliza exatamente o mesmo cliente S3 R2 sem alterar o comportamento de upsert do Contador HUB.
+ */
+export async function enviarConteudoPrivadoExclusivoR2(
+  storageRef: string,
+  conteudo: Uint8Array,
+  mime: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<void> {
+  const { client, cfg } = resolverCliente(env)
+  try {
+    await client.send(
+      new PutObjectCommand({
+        Bucket: cfg.bucket,
+        Key: storageRef,
+        Body: Buffer.from(conteudo),
+        ContentType: mime,
+        IfNoneMatch: CRIACAO_EXCLUSIVA,
+      }),
+    )
+  } catch (e) {
+    const name = (e as { name?: string } | null)?.name ?? ""
+    const code = (e as { $metadata?: { httpStatusCode?: number } } | null)?.$metadata?.httpStatusCode
+    if (code === 412 || name === "PreconditionFailed") {
+      throw new StorageConflitoExclusivoError()
+    }
+    if (e instanceof StorageError) throw e
+    throw falha("enviarConteudoPrivadoExclusivo")
+  }
 }

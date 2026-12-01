@@ -9,6 +9,7 @@ import {
   criarProviderDocumentoSimulado,
   extrairTextoSeguroPdf,
   processarDocumentoG010,
+  resolverContraparteDocumento,
   sanitizarDocumentoExtraido,
 } from "./documento-g010"
 
@@ -149,6 +150,46 @@ describe("documento-g010 — sanitizarDocumentoExtraido", () => {
     expect(doc.sinaisInjecao).toContain("instrucao_sobrescrita")
     expect(doc.sinaisInjecao).toContain("bypass_confirmacao")
     expect(doc.sinaisInjecao).toContain("identificador_interno")
+  })
+
+  it("resolve contraparte priorizando destinatario (favorecido) em comprovante Pix/bancário sobre o banco emitente", () => {
+    expect(
+      resolverContraparteDocumento({
+        tipoDocumento: "COMPROVANTE_PIX",
+        emitente: "BANCO SINTETICO DIGITAL S.A.",
+        destinatario: "DISTRIBUIDORA BETA PECAS LTDA",
+      })
+    ).toBe("DISTRIBUIDORA BETA PECAS LTDA")
+
+    expect(
+      resolverContraparteDocumento({
+        tipoDocumento: "COMPROVANTE_BANCARIO",
+        emitente: "Banco Exemplo",
+        destinatario: "Fornecedor Gamma",
+      })
+    ).toBe("Fornecedor Gamma")
+
+    expect(
+      resolverContraparteDocumento({
+        tipoDocumento: "NOTA_FISCAL",
+        emitente: "ATACADO GAMA COMPONENTES LTDA",
+        destinatario: "Minha Loja Ltda",
+      })
+    ).toBe("ATACADO GAMA COMPONENTES LTDA")
+
+    // Em NF/Boleto sem fornecedor nem emitente, nunca atribui o comprador (destinatario) como fornecedor.
+    expect(
+      resolverContraparteDocumento({
+        tipoDocumento: "NOTA_FISCAL",
+        destinatario: "Minha Loja Ltda",
+      })
+    ).toBeUndefined()
+    expect(
+      resolverContraparteDocumento({
+        tipoDocumento: "BOLETO",
+        destinatario: "Minha Loja Ltda",
+      })
+    ).toBeUndefined()
   })
 })
 

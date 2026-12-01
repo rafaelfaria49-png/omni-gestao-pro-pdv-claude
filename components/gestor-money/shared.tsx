@@ -194,7 +194,13 @@ function bytesParaBase64(bytes: Uint8Array): string {
 }
 
 export function rotuloFormatoComprovante(mime: ComprovanteUploadDraft["mime"]) {
-  return { "application/pdf": "PDF", "image/png": "PNG", "image/jpeg": "JPG", "text/plain": "TXT" }[mime]
+  return {
+    "application/pdf": "PDF",
+    "image/png": "PNG",
+    "image/jpeg": "JPG",
+    "image/webp": "WEBP",
+    "text/plain": "TXT",
+  }[mime]
 }
 
 export function ReceiptAttachmentInput({
@@ -220,7 +226,7 @@ export function ReceiptAttachmentInput({
     if (!file) return
     const mimePermitido = DOCUMENTO_MIME_PERMITIDOS.find((m) => m === file.type)
     if (!mimePermitido) {
-      setError("Formato incompatível. Envie PDF, PNG, JPG ou TXT.")
+      setError("Formato incompatível. Envie PDF, PNG, JPG, WEBP ou TXT.")
       return
     }
     if (file.size <= 0 || file.size > DOCUMENTO_MAX_BYTES) {
@@ -245,7 +251,7 @@ export function ReceiptAttachmentInput({
       <input
         ref={inputRef}
         type="file"
-        accept=".pdf,.png,.jpg,.jpeg,.txt"
+        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt"
         className="hidden"
         disabled={inputDisabled}
         onChange={(e) => {

@@ -273,6 +273,7 @@ describe("G009 — Provider OpenAI Whisper (fail-closed, timeout, 429, headers, 
     expect(capturedBody).toBeInstanceOf(FormData)
     expect(capturedBody?.get("model")).toBe("whisper-1")
     expect(capturedBody?.get("language")).toBe("pt")
+    expect(capturedBody?.get("response_format")).toBe("verbose_json")
     expect(String(capturedBody?.get("prompt"))).toContain("Pix")
     expect(capturedBody?.get("file")).toBeTruthy()
 
@@ -310,20 +311,48 @@ describe("G009 — Provider OpenAI Whisper (fail-closed, timeout, 429, headers, 
     expect(res503.transitorio).toBe(true)
   })
 
-  it("trata HTTP 4xx (ex.: 400/401) como PROVEDOR_RESPOSTA_INVALIDA não transitório sem vazar chave", async () => {
+  it("trata HTTP 401/403 como PROVEDOR_INDISPONIVEL e HTTP 400 como PROVEDOR_RESPOSTA_INVALIDA sem vazar chave nem seguir redirect", async () => {
     const chaveSecreta = "sk-segredo-401"
-    const fetch401 = vi.fn(async () => new Response(`Invalid API key ${chaveSecreta}`, { status: 401 }))
+    let capturedRedirect: RequestRedirect | undefined
+    const fetch401 = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedRedirect = init?.redirect
+      return new Response(`Invalid API key ${chaveSecreta}`, { status: 401 })
+    })
 
-    const provider = criarProviderTranscricaoOpenAI(
+    const provider401 = criarProviderTranscricaoOpenAI(
       { OPENAI_API_KEY: chaveSecreta },
       { fetchFn: fetch401 as unknown as typeof fetch }
     )
-    const res = await processarAudioG009(criarAudioTeste(), provider)
-    expect(res.ok).toBe(false)
-    if (res.ok) return
-    expect(res.codigo).toBe("PROVEDOR_RESPOSTA_INVALIDA")
-    expect(res.transitorio).toBe(false)
-    expect(res.mensagemUsuario).not.toContain(chaveSecreta)
+    const res401 = await processarAudioG009(criarAudioTeste(), provider401)
+    expect(capturedRedirect).toBe("error")
+    expect(res401.ok).toBe(false)
+    if (res401.ok) return
+    expect(res401.codigo).toBe("PROVEDOR_INDISPONIVEL")
+    expect(res401.transitorio).toBe(false)
+    expect(res401.mensagemUsuario).not.toContain(chaveSecreta)
+
+    const fetch403 = vi.fn(async () => new Response("Forbidden", { status: 403 }))
+    const provider403 = criarProviderTranscricaoOpenAI(
+      { OPENAI_API_KEY: chaveSecreta },
+      { fetchFn: fetch403 as unknown as typeof fetch }
+    )
+    const res403 = await processarAudioG009(criarAudioTeste(), provider403)
+    expect(res403.ok).toBe(false)
+    if (res403.ok) return
+    expect(res403.codigo).toBe("PROVEDOR_INDISPONIVEL")
+    expect(res403.transitorio).toBe(false)
+
+    const fetch400 = vi.fn(async () => new Response("Invalid audio format", { status: 400 }))
+    const provider400 = criarProviderTranscricaoOpenAI(
+      { OPENAI_API_KEY: chaveSecreta },
+      { fetchFn: fetch400 as unknown as typeof fetch }
+    )
+    const res400 = await processarAudioG009(criarAudioTeste(), provider400)
+    expect(res400.ok).toBe(false)
+    if (res400.ok) return
+    expect(res400.codigo).toBe("PROVEDOR_RESPOSTA_INVALIDA")
+    expect(res400.transitorio).toBe(false)
+    expect(res400.mensagemUsuario).not.toContain(chaveSecreta)
   })
 
   it("aborta por timeout via AbortController e retorna PROVEDOR_TIMEOUT transitório", async () => {

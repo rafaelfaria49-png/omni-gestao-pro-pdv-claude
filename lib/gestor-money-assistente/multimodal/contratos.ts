@@ -466,6 +466,7 @@ export function diagnosticarCapacidadesMultimodais(
   opcoes: {
     canalOficialDisponivel: boolean
     storagePermanenteDisponivel: boolean
+    storagePrivacidadeComprovada?: boolean
     storageMotivo: string
   }
 ): DiagnosticoMultimodalCompleto {
@@ -494,7 +495,7 @@ export function diagnosticarCapacidadesMultimodais(
     },
     storagePermanenteG003: {
       disponivel: opcoes.storagePermanenteDisponivel,
-      privacidadeComprovada: opcoes.storagePermanenteDisponivel,
+      privacidadeComprovada: opcoes.storagePrivacidadeComprovada ?? opcoes.storagePermanenteDisponivel,
       motivo: opcoes.storageMotivo,
     },
   }

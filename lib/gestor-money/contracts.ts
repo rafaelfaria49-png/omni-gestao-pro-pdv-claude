@@ -137,6 +137,7 @@ export const DOCUMENTO_MIME_PERMITIDOS = [
   "application/pdf",
   "image/png",
   "image/jpeg",
+  "image/webp",
   "text/plain",
 ] as const
 
@@ -663,7 +664,7 @@ const comprovanteDraftSchema = z
       .max(180)
       .refine((n) => !n.includes("/") && !n.includes("\\"), "Nome de arquivo inválido."),
     mime: z.enum(DOCUMENTO_MIME_PERMITIDOS, {
-      errorMap: () => ({ message: "Aceito apenas PDF, PNG, JPG ou TXT." }),
+      errorMap: () => ({ message: "Aceito apenas PDF, PNG, JPG, WEBP ou TXT." }),
     }),
     bytes: z.number().int().min(1).max(DOCUMENTO_MAX_BYTES, "Arquivo excede o limite de 10 MB."),
   })

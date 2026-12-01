@@ -330,6 +330,151 @@ describe("motor multimodal — documentos, imagens e conversa combinada (G010)",
     })
   })
 
+  it("nota fiscal com formaPagamento='boleto' e vencimento ainda pergunta 'Ela já foi paga?' e nunca assume paga", async () => {
+    const c = montarCenario({ perfisA: [PESSOAL_A] })
+    const chat = c.chat()
+
+    const r1 = await chat.enviar(
+      chat.entrada(
+        documentoSimulado({
+          legibilidade: "LEGIVEL",
+          tipoDocumento: "NOTA_FISCAL",
+          efeitoFinanceiro: "COMPRA_A_CONFIRMAR_PAGAMENTO",
+          valorTotalCentavos: "37500",
+          emitente: "Atacado Gama Componentes Ltda",
+          formaPagamento: "boleto",
+          vencimento: "2026-12-15",
+          naturezaMercadoria: true,
+        })
+      )
+    )
+    expect(r1.codigo).toBe("pergunta")
+    expect(r1.rascunho?.pendencias).toContain("jaFoiPago")
+    expect(r1.mensagens.at(-1)).toContain("Ela já foi paga?")
+    expect(c.execucao.chamadas).toHaveLength(0)
+
+    const r2 = await chat.texto("não")
+    expect(r2.codigo).toBe("aguardando_confirmacao")
+    expect(r2.rascunho?.intencao).toBe("DIVIDA")
+    expect(c.execucao.chamadas).toHaveLength(0)
+
+    const r3 = await chat.texto("sim")
+    expect(r3.codigo).toBe("registrado")
+    expect(normalizarPropostaGasto(c.execucao.chamadas[0].proposta)).toMatchObject({
+      tipo: "CONTA_PAGAR",
+      valorCentavos: "37500",
+      vencimento: "2026-12-15",
+    })
+  })
+
+  it("respostas negativas naturais em jaFoiPago ('não paguei', 'ainda não foi pago', 'não, vou pagar no pix', 'não, vence dia 20') e legenda negativa viram DIVIDA (nunca pago)", async () => {
+    for (const respostaNegativa of [
+      "não paguei",
+      "ainda não foi pago",
+      "não está pago",
+      "não, vou pagar no pix",
+      "não, vence dia 20",
+    ]) {
+      const c = montarCenario({ perfisA: [PESSOAL_A] })
+      const chat = c.chat()
+
+      const r1 = await chat.enviar(
+        chat.entrada(
+          documentoSimulado({
+            legibilidade: "LEGIVEL",
+            tipoDocumento: "NOTA_FISCAL",
+            efeitoFinanceiro: "COMPRA_A_CONFIRMAR_PAGAMENTO",
+            valorTotalCentavos: "37500",
+            emitente: "Atacado Gama",
+            formaPagamento: "boleto",
+            vencimento: "2026-12-15",
+          })
+        )
+      )
+      expect(r1.rascunho?.pendencias).toContain("jaFoiPago")
+
+      const r2 = await chat.texto(respostaNegativa)
+      expect(r2.rascunho?.intencao).toBe("DIVIDA")
+      expect(r2.codigo).toBe("aguardando_confirmacao")
+      expect(c.execucao.chamadas).toHaveLength(0)
+    }
+
+    // Legenda com negação ("ainda não paguei") não pode pular a pergunta jaFoiPago
+    const cLeg = montarCenario({ perfisA: [PESSOAL_A] })
+    const chatLeg = cLeg.chat()
+    const rLeg = await chatLeg.enviar(
+      chatLeg.entrada(
+        documentoSimulado(
+          {
+            legibilidade: "LEGIVEL",
+            tipoDocumento: "NOTA_FISCAL",
+            efeitoFinanceiro: "COMPRA_A_CONFIRMAR_PAGAMENTO",
+            valorTotalCentavos: "19000",
+            emitente: "Atacado Gama",
+          },
+          { legenda: "ainda não paguei" }
+        )
+      )
+    )
+    expect(rLeg.rascunho?.pendencias).toContain("jaFoiPago")
+    expect(cLeg.execucao.chamadas).toHaveLength(0)
+  })
+
+  it("nota fiscal com formaPagamento='credito' não aborta por sem_cartao antes de perguntar 'Ela já foi paga?'", async () => {
+    const c = montarCenario({ perfisA: [PESSOAL_A] })
+    c.deps.cadastros = { ...c.deps.cadastros, listarCartoes: async () => [] }
+    const chat = c.chat()
+
+    const r1 = await chat.enviar(
+      chat.entrada(
+        documentoSimulado({
+          legibilidade: "LEGIVEL",
+          tipoDocumento: "NOTA_FISCAL",
+          efeitoFinanceiro: "COMPRA_A_CONFIRMAR_PAGAMENTO",
+          valorTotalCentavos: "42000",
+          emitente: "Fornecedor Sem Cartao",
+          formaPagamento: "credito",
+          vencimento: "2026-12-20",
+        })
+      )
+    )
+    expect(r1.codigo).toBe("pergunta")
+    expect(r1.rascunho?.pendencias).toContain("jaFoiPago")
+
+    const r2 = await chat.texto("não paguei")
+    expect(r2.codigo).toBe("aguardando_confirmacao")
+    expect(r2.rascunho?.intencao).toBe("DIVIDA")
+    expect(c.execucao.chamadas).toHaveLength(0)
+  })
+
+  it("comprovante Pix usa destinatario (favorecido) como contraparte em vez do banco emitente", async () => {
+    const c = montarCenario({ perfisA: [PESSOAL_A] })
+    const chat = c.chat()
+
+    const r1 = await chat.enviar(
+      chat.entrada(
+        documentoSimulado(
+          {
+            legibilidade: "LEGIVEL",
+            tipoDocumento: "COMPROVANTE_PIX",
+            efeitoFinanceiro: "COMPROVANTE_PAGAMENTO_DECLARADO",
+            emitente: "BANCO SINTETICO DIGITAL S.A.",
+            destinatario: "DISTRIBUIDORA BETA PECAS LTDA",
+            valorTotalCentavos: "28550",
+            data: "2026-12-01",
+            formaPagamento: "pix",
+            identificadorTransacao: "E00000000202612011432SINT00001",
+          },
+          { legenda: "nubank" }
+        )
+      )
+    )
+    expect(r1.codigo).toBe("aguardando_confirmacao")
+    expect(r1.mensagens.join("\n")).toContain("DISTRIBUIDORA BETA PECAS LTDA")
+    expect(r1.mensagens.join("\n")).not.toContain("BANCO SINTETICO DIGITAL S.A.")
+    expect(c.execucao.chamadas).toHaveLength(0)
+  })
+
   it("boleto não pago (OBRIGACAO_NAO_PAGA) propõe DIVIDA (CONTA_PAGAR) com vencimento e jamais assume pago", async () => {
     const c = montarCenario({ perfisA: [PESSOAL_A] })
     const chat = c.chat()
