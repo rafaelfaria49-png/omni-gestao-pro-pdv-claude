@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { createOS } from "@/app/actions/operacoes"
 import { listClientes, listProdutos } from "@/app/actions/cadastros"
 import { buildFiltroPreset, getResumoExecutivo, type PeriodoFiltro } from "@/lib/financeiro/services/relatorios-financeiros-service"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { requireLeituraFinanceiraEmpresa } from "@/lib/gastos/read-scope"
 import {
   createMovimentacaoEntradaFromOmniAgent,
@@ -175,7 +175,7 @@ export async function executeOmniAgentIntent(
       }
     }
 
-    if (intent === "FINANCE_SUMMARY" && !gestorMoneyAtivo()) {
+    if (intent === "FINANCE_SUMMARY" && !gestorMoneyAtivoParaLoja(storeId)) {
       // Ativação controlada: desligado, o resumo é exatamente o da main (getResumoExecutivo, que
       // despacha para a implementação legada), após a mesma checagem de leitura financeira.
       await requireLeituraFinanceiraEmpresa(storeId)

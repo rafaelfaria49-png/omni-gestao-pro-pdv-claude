@@ -1,4 +1,4 @@
-import { gestorMoneyAtivo } from "./ativacao"
+import { gestorMoneyAtivoParaLoja } from "./ativacao"
 import "server-only"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -62,7 +62,7 @@ function whereScope(scope: Scope) {
 async function revalidarEmpresa(db: Prisma.TransactionClient, storeId: string, userId: string): Promise<Scope> {
   // Revalidação estrita dentro do snapshot só com o Gestor Money ligado. Desligado, a autoridade
   // já foi decidida pela sessão da main em requireLeituraFinanceiraEmpresa (mesma regra dos demais GETs).
-  if (gestorMoneyAtivo()) {
+  if (gestorMoneyAtivoParaLoja(storeId)) {
     const user = await db.adminUser.findUnique({ where: { id: userId }, select: { active: true, role: true } })
     if (!user?.active || !getEnterprisePermissions(user.role).financeiro.view
       || !await db.adminUserStore.findUnique({ where: { adminUserId_storeId: { adminUserId: userId, storeId } }, select: { storeId: true } })) {
@@ -74,7 +74,7 @@ async function revalidarEmpresa(db: Prisma.TransactionClient, storeId: string, u
     membros: { where: { adminUserId: userId, storeId, revogadoEm: null }, select: { id: true } },
   } })
   // Desligado: perfil desativado/sem grant não bloqueia; linhas já adotadas continuam no escopo da loja.
-  if (gestorMoneyAtivo() && p && (p.tipo !== "EMPRESA" || !p.ativo || p.ownerAdminUserId !== null || !p.membros.length)) throw new FinanceiroReadError()
+  if (gestorMoneyAtivoParaLoja(storeId) && p && (p.tipo !== "EMPRESA" || !p.ativo || p.ownerAdminUserId !== null || !p.membros.length)) throw new FinanceiroReadError()
   return { tipo: "EMPRESA", storeId, perfilId: p?.id ?? null }
 }
 

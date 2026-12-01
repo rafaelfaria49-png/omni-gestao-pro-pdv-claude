@@ -32,7 +32,8 @@
 - **Nunca** conceder `INSERT/UPDATE/DELETE` (nem `SELECT` se dispensável) em `public._prisma_migrations`.
 - **Nunca** conceder `TRUNCATE`, `REFERENCES`, `TRIGGER`, `CREATE` no schema `public` ou no banco, nem `ALTER`/`DROP`.
 - **Nunca** conceder membership em `neondb_owner`, `neon_superuser`, `omni_owner`, `omni_migrator`, `omni_gastos_ingress`, `omni_gastos_worker` ou `omni_gastos_operator`.
-- **Nunca** conceder DML nas 6 tabelas internas de mensageria/worker G006 (`whatsapp_canais`, `whatsapp_gestao_inbox`, `gastos_origens_canal`, `gastos_jobs`, `gastos_job_eventos`, `gastos_worker_pulsos`), que possuem papéis técnicos próprios (`omni_gastos_ingress` / `omni_gastos_worker` / `omni_gastos_operator`) e ficam desligadas no piloto.
+- **Nunca** conceder DML nas tabelas internas de mensageria/worker G006 (`whatsapp_canais`, `whatsapp_gestao_inbox`, `gastos_jobs`, `gastos_job_eventos`, `gastos_worker_pulsos`), que possuem papéis técnicos próprios (`omni_gastos_ingress` / `omni_gastos_worker` / `omni_gastos_operator`) e ficam desligadas no piloto.
+- **Exceção técnica estritamente read-only em `public.gastos_origens_canal`**: as policies `g006_worker_operacao` (`financeiro_operacoes`) e `g006_worker_outbox` (`gastos_outbox`) em `20261126140000` foram declaradas sem cláusula `TO` (logo `TO PUBLIC`) com subconsulta `EXISTS (SELECT 1 FROM gastos_origens_canal ...)`. No PostgreSQL, `ExecCheckPermissions` verifica `SELECT` nas tabelas referenciadas pelas policies aplicáveis **antes** de avaliar `current_user = 'omni_gastos_worker'`. Conceder **somente `SELECT`** em `public.gastos_origens_canal` a `omni_runtime_v2` (revogando `INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER`) evita `42501` nas operações de `financeiro_operacoes`/`gastos_outbox`, enquanto a RLS de `gastos_origens_canal` (`g006_origem_read`/`g006_origem_operator_metadata`) garante **0 linhas visíveis** para `omni_runtime_v2`.
 
 ### 2.2. Script SQL de Grants Mínimos (executar com `neondb_owner` após as 11 migrations e autorização humana)
 
@@ -125,6 +126,8 @@ TO omni_runtime_v2;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO omni_runtime_v2;
 
 -- 7. Garantir que _prisma_migrations e tabelas G006 de mensageria NÃO ficam acessíveis ao runtime web
+--    (exceto SELECT estritamente read-only em gastos_origens_canal exigido por ExecCheckPermissions
+--    das policies g006_worker_operacao / g006_worker_outbox; RLS de gastos_origens_canal retorna 0 linhas).
 REVOKE ALL ON TABLE
   public._prisma_migrations,
   public.whatsapp_canais,
@@ -134,6 +137,8 @@ REVOKE ALL ON TABLE
   public.gastos_job_eventos,
   public.gastos_worker_pulsos
 FROM omni_runtime_v2;
+
+GRANT SELECT ON TABLE public.gastos_origens_canal TO omni_runtime_v2;
 
 COMMIT;
 ```
@@ -150,8 +155,10 @@ SELECT current_user, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole
 FROM pg_roles WHERE rolname = current_user;
 -- Esperado: omni_runtime_v2 | f | f | f | f
 
--- 2. Cobertura de tabelas (únicas sem DML devem ser _prisma_migrations e as 6 tabelas G006 de worker/ingress)
-SELECT tablename
+-- 2. Cobertura de tabelas (únicas sem DML completo devem ser _prisma_migrations e as 6 tabelas G006 de worker/ingress;
+--    gastos_origens_canal tem somente SELECT, sem INSERT/UPDATE/DELETE)
+SELECT tablename,
+       has_table_privilege('omni_runtime_v2', format('%I.%I', schemaname, tablename), 'SELECT') AS can_select
 FROM pg_tables
 WHERE schemaname = 'public'
   AND NOT (
@@ -162,10 +169,12 @@ WHERE schemaname = 'public'
   )
 ORDER BY tablename;
 -- Esperado EXATO (7 linhas):
--- _prisma_migrations, gastos_job_eventos, gastos_jobs, gastos_origens_canal,
--- gastos_worker_pulsos, whatsapp_canais, whatsapp_gestao_inbox
+-- _prisma_migrations (f), gastos_job_eventos (f), gastos_jobs (f),
+-- gastos_origens_canal (t — somente SELECT, 0 linhas via RLS),
+-- gastos_worker_pulsos (f), whatsapp_canais (f), whatsapp_gestao_inbox (f)
 
--- 3. Prova de RLS efetiva: sem set_config('app.gm_pessoal_owner'), SELECT em perfis PESSOAL retorna 0 linhas
+-- 3. Provas de RLS efetiva e ExecCheckPermissions (zero 42501 e zero vazamento):
+-- 3a. Sem set_config('app.gm_owner_user', ...), SELECT em perfis PESSOAL retorna 0 linhas
 SELECT count(*) AS perfis_pessoais_visiveis_sem_contexto
 FROM public.financeiro_perfis WHERE tipo = 'PESSOAL';
 -- Esperado: 0 (mesmo quando existir perfil PESSOAL no banco)
@@ -173,6 +182,12 @@ FROM public.financeiro_perfis WHERE tipo = 'PESSOAL';
 SELECT count(*) AS conversas_web_visiveis_sem_contexto
 FROM public.gm_assist_web_conversas;
 -- Esperado: 0
+
+-- 3b. ExecCheckPermissions em financeiro_operacoes / gastos_outbox / gastos_origens_canal (não pode falhar com 42501)
+SELECT count(*) AS operacoes_sem_42501 FROM public.financeiro_operacoes;
+SELECT count(*) AS outbox_sem_42501 FROM public.gastos_outbox;
+SELECT count(*) AS origens_canal_visiveis FROM public.gastos_origens_canal;
+-- Esperado: todas executam sem erro 42501 e origens_canal_visiveis = 0
 ```
 
 ---

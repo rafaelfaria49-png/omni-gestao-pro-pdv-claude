@@ -1,7 +1,7 @@
 "use server";
 
 import { leituraEmpresaWhere, requireLeituraOperacionalEmpresa } from "@/lib/gastos/read-scope"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
@@ -31,7 +31,7 @@ async function authorizeFinancialProjection(storeId: string): Promise<string> {
   );
   if (!guard.ok) throw new Error(guard.error);
   // G003 (reforço) só com o Gestor Money ligado; desligado vale o guard da main acima.
-  if (gestorMoneyAtivo()) await requireLeituraOperacionalEmpresa(sid, p => p.operacoes.editarOs);
+  if (gestorMoneyAtivoParaLoja(sid)) await requireLeituraOperacionalEmpresa(sid, p => p.operacoes.editarOs);
   return sid;
 }
 

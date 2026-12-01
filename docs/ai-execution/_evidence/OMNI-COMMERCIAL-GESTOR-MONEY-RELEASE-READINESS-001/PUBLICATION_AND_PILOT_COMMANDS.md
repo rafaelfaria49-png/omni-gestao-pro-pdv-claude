@@ -35,7 +35,7 @@ ROLLBACK;"
 # Qualquer divergência => PARAR.
 
 # 1.2 Validar por NOME + CHECKSUM SHA-256 + ESTADO contra MIGRATION_MANIFEST.json (não só contagem!)
-node -e '
+@'
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const manifest = JSON.parse(fs.readFileSync("docs/ai-execution/_evidence/OMNI-COMMERCIAL-GESTOR-MONEY-RELEASE-READINESS-001/MIGRATION_MANIFEST.json", "utf8"));
@@ -59,7 +59,10 @@ for (const p of manifest.pending_release_migrations_ordered) {
   if (liveMap.has(p.migration_name)) throw new Error(`Pending migration already applied: ${p.migration_name}`);
 }
 console.log("PREFLIGHT_LEDGER_EXACT_MATCH_OK (31/31 names+sha256+state, 0 excluded, 11 pending absent)");
-'
+'@ | node -
+
+# Limpar PGOPTIONS read-only da sessão ao concluir o preflight (evita bloquear escritas autorizadas nas etapas seguintes)
+Remove-Item Env:PGOPTIONS -ErrorAction SilentlyContinue
 ```
 
 ---
@@ -79,7 +82,7 @@ Executar a partir da worktree no commit final da PR `#421` (nunca usar `prisma/m
 # Montar diretório curado temporário fora do repo contendo:
 # - as 31 migrations já aplicadas (bytes exatos do checksum de Production)
 # - aplicar UMA POR VEZ apenas as 11 migrations de MIGRATION_MANIFEST.json (excluindo P03!)
-node -e '
+@'
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -117,7 +120,7 @@ for (const p of manifest.pending_release_migrations_ordered) {
   });
 }
 console.log("ALL_11_CURATED_MIGRATIONS_APPLIED_OK. Stage:", stage);
-'
+'@ | node -
 ```
 
 - **Em caso de `lock_timeout` (P3009):** conferir `_prisma_migrations WHERE finished_at IS NULL`, rodar `npx prisma migrate resolve --rolled-back <migration_name> --schema <stage>/schema.prisma`, aguardar cessar contenção e repetir o passo daquela migration.
