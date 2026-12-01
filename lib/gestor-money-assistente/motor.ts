@@ -73,20 +73,27 @@ export async function processarMensagem(principal: Principal, bruta: unknown, de
   const t: Turno = { principal, deps, chave, estado: structuredClone(estado), agora, hoje: diaCivil(agora),
     mensagens: [], codigo: "ok", respostaId: deps.novoId(),
     entrada: { mensagemId: entrada.mensagemId, respondendoA: entrada.respondendoA, confirmacaoToken: entrada.confirmacaoToken } }
+  let resposta: RespostaAssistente
   try {
     expirarSeVencido(t)
     const norm = normalizarEntrada(entrada)
     await despachar(t, norm)
-    await persistir(t)
+    resposta = montarResposta(t)
+    await persistir(t, resposta)
   } catch (e) {
     if (e instanceof ConflitoConcorrente) {
+      if (deps.repositorio.salvarComResposta) {
+        const repetida = await deps.repositorio.respostaRegistrada(chave, entrada.mensagemId)
+        if (repetida) return { ...repetida, duplicada: true }
+      }
       // Não registra a resposta: o reenvio da mesma mensagem será reprocessado sobre o estado novo.
       return { mensagens: ["Recebi outra mensagem ao mesmo tempo. Envie novamente, por favor."], codigo: "conflito_concorrente", respostaId: t.respostaId }
     }
     throw e
   }
-  const resposta = montarResposta(t)
-  await deps.repositorio.registrarResposta(chave, entrada.mensagemId, resposta)
+  if (!deps.repositorio.salvarComResposta) {
+    await deps.repositorio.registrarResposta(chave, entrada.mensagemId, resposta)
+  }
   return resposta
 }
 
@@ -709,10 +716,13 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
       const principalCand = d.duplicidadeCandidatos![0]
       const desc = `${principalCand.descricao} — ${formatarCentavos(principalCand.valorCentavos)} em ${formatarDataCivil(principalCand.data)}`
       const motivoTxt = rotuloMotivoDuplicidade(principalCand.motivo)
+      if (t.deps.exigirTokenConfirmacao) {
+        t.mensagens.push("Para guardar o arquivo junto ao lançamento existente, use Comprovantes.")
+      }
       t.mensagens.push(
         `Possível duplicidade neste perfil (${motivoTxt}): já existe “${desc}”. O que deseja fazer?\n` +
           opcoes([
-            ...(principalCand.vinculoDisponivel === false ? [] : [
+            ...(t.deps.exigirTokenConfirmacao || principalCand.vinculoDisponivel === false ? [] : [
               { id: "vincular", rotulo: "Vincular este comprovante ao lançamento existente" },
             ]),
             { id: "nova_operacao", rotulo: "Registrar mesmo assim como outra operação separada" },
@@ -845,6 +855,7 @@ async function complementar(t: Turno, r: Rascunho, interp: Interpretacao, norm: 
   // Resposta textual natural para escolha de duplicidade ("vincular", "outra operação", "cancelar")
   if (r.perguntaAtual === "duplicidade") {
     if (/\b(vincular|mesma compra|mesmo lancamento|anexar|ligar)\b/.test(texto)) {
+      if (t.deps.exigirTokenConfirmacao) return perguntarOuResumir(t, r)
       await aplicarOpcao(t, r, "duplicidade", { id: "vincular", rotulo: "Vincular" })
       return
     }
@@ -1041,6 +1052,11 @@ function mesclar(r: Rascunho, campos: Extracao): boolean {
 
 async function confirmar(t: Turno, r: Rascunho) {
   const { confirmacaoToken, respondendoA } = t.entrada
+  if (t.deps.exigirTokenConfirmacao && (!confirmacaoToken || !respondendoA)) {
+    t.codigo = "confirmacao_explicita_necessaria"
+    t.mensagens.push("Use o botão Confirmar lançamento depois de conferir os dados.")
+    return perguntarOuResumir(t, r)
+  }
   if ((confirmacaoToken && confirmacaoToken !== r.confirmacaoToken)
     || (respondendoA && respondendoA !== r.confirmacaoMensagemId)) {
     t.codigo = "confirmacao_desatualizada"
@@ -1200,10 +1216,14 @@ function expirarSeVencido(t: Turno) {
   t.mensagens.push("A operação pendente expirou por segurança e não foi registrada.")
 }
 
-async function persistir(t: Turno) {
+async function persistir(t: Turno, resposta?: RespostaAssistente) {
   const anterior = t.estado.versaoEstado
   const proximo = { ...t.estado, versaoEstado: anterior + 1 }
-  if (!await t.deps.repositorio.salvar(t.chave, proximo, anterior)) throw new ConflitoConcorrente()
+  const repo = t.deps.repositorio
+  const salvo = resposta && repo.salvarComResposta
+    ? await repo.salvarComResposta(t.chave, proximo, anterior, t.entrada.mensagemId, resposta)
+    : await repo.salvar(t.chave, proximo, anterior)
+  if (!salvo) throw new ConflitoConcorrente()
   t.estado.versaoEstado = anterior + 1
 }
 

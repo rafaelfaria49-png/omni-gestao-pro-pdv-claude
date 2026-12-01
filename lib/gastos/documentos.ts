@@ -109,6 +109,26 @@ export async function listarDocumentosGasto(contexto: unknown) {
   })).map(dto))
 }
 
+/** Metadados de comprovantes vinculados no mesmo perfil, sem conteúdo nem URL. */
+export async function listarDocumentosVinculadosGasto(contexto: unknown) {
+  return comLeituraFinanceira(contexto, async (db, ctx) => {
+    const alvo = {
+      perfilId: ctx.perfilId,
+      storeId: storeDoContexto(ctx),
+      OR: [{ movimentacaoId: { not: null } }, { pagarTituloId: { not: null } }, { receberTituloId: { not: null } }],
+    }
+    const documentos = await db.documentoGasto.findMany({
+      where: { ...documentoWhere(ctx), vinculos: { some: alvo } },
+      select: {
+        ...documentoSelect,
+        vinculos: { where: alvo, select: { movimentacaoId: true, pagarTituloId: true, receberTituloId: true } },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    })
+    return documentos.map(documento => ({ ...dto(documento), estado: documento.estado, vinculos: documento.vinculos }))
+  })
+}
+
 export async function consultarDocumentoGasto(contexto: unknown, documentoId: string) {
   if (!id.safeParse(documentoId).success) throw new FinanceiroReadError(404)
   return comLeituraFinanceira(contexto, async (db, ctx) => {

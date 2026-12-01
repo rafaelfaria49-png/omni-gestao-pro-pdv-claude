@@ -286,6 +286,8 @@ export interface RepositorioConversa {
   carregar(chave: string): Promise<EstadoConversa | null>
   /** CAS: grava só se `versaoAnterior` coincidir; retorna false em conflito. */
   salvar(chave: string, estado: EstadoConversa, versaoAnterior: number): Promise<boolean>
+  /** Publica estado final e resposta juntos para evitar reprocessar uma mensagem durante o CAS. */
+  salvarComResposta?(chave: string, estado: EstadoConversa, versaoAnterior: number, mensagemId: string, resposta: RespostaAssistente): Promise<boolean>
   /** Registro idempotente por mensagem. Retorna a resposta anterior se já processada. */
   respostaRegistrada(chave: string, mensagemId: string): Promise<RespostaAssistente | null>
   registrarResposta(chave: string, mensagemId: string, resposta: RespostaAssistente): Promise<void>
@@ -301,6 +303,8 @@ export type DependenciasMotor = {
   novoId: () => string
   /** Vida útil do rascunho (padrão 15 min; G004 limita a revisão a 24 h). */
   ttlRascunhoMs?: number
+  /** O navegador confirma por ação vinculada ao resumo exibido. */
+  exigirTokenConfirmacao?: boolean
   /** G009/G010: detecção de duplicidade isolada ao perfil/loja autorizado (`ctx`). */
   duplicidade?: PortaDuplicidadeFinanceira
   vendasComerciais?: PortaVendasComerciais

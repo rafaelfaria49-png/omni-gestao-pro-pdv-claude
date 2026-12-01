@@ -2341,6 +2341,7 @@ model AdminUserStore {
  */
 model AdminUser {
   gastosOrigensCanal GastoOrigemCanal[]
+  conversasGestorMoney GmAssistWebConversa[]
   id        String   @id @default(cuid())
   name      String   @default("")
   email     String   @unique
@@ -2450,6 +2451,21 @@ model FinanceiroPerfil {
   membrosEventos PerfilMembroEvento[]
   eventosOperacao FinanceiroOperacaoEvento[]
   outbox GastoOutbox[]
+  conversasWeb GmAssistWebConversa[]
+}
+
+model GmAssistWebConversa {
+  userId        String
+  perfilId      String
+  usuario       AdminUser        @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  perfil        FinanceiroPerfil @relation(fields: [perfilId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  versaoEstado  Int              @default(0)
+  estado        Json
+  historico     Json             @default("[]")
+
+  @@id([userId, perfilId])
+  @@index([perfilId])
+  @@map("gm_assist_web_conversas")
 }
 
 model CategoriaGasto {
