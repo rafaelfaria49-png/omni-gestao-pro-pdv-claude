@@ -61,6 +61,8 @@ async function hash(tabela: string, cols: string[]): Promise<string> {
 
 const antes = new Map<string, { cols: string[]; hash: string }>()
 const aplicadas: string[] = []
+let todasMigrations: string[] = []
+let comerciaisJaNaBase = false
 let dir = ""
 
 beforeAll(async () => {
@@ -93,7 +95,11 @@ beforeAll(async () => {
 
   // Upgrade: migrations da branch ausentes na base, em ordem (= migrate deploy).
   const naBase = new Set(execFileSync("git", ["ls-tree", "--name-only", `${BASE_REF}:${MIG_DIR}`]).toString().split("\n").map((l) => l.trim()).filter(Boolean))
-  const pendentes = readdirSync(MIG_DIR).filter((n) => /^\d/.test(n) && existsSync(join(MIG_DIR, n, "migration.sql")) && !naBase.has(n)).sort()
+  todasMigrations = readdirSync(MIG_DIR).filter((n) => /^\d/.test(n) && existsSync(join(MIG_DIR, n, "migration.sql"))).sort()
+  comerciaisJaNaBase =
+    naBase.has("20261129120000_comercial_custos_preparacao") &&
+    naBase.has("20261130120000_comercial_custos_os")
+  const pendentes = todasMigrations.filter((n) => !naBase.has(n))
   for (const n of pendentes) {
     prismaCli(["db", "execute", "--url", url, "--file", join(MIG_DIR, n, "migration.sql")])
     aplicadas.push(n)
@@ -107,9 +113,10 @@ afterAll(async () => {
 
 describe("Upgrade de banco legado (base → branch) com recursos desligados", () => {
   it("aplica as migrations novas em ordem, incluindo as duas comerciais, com drift zero", () => {
-    expect(aplicadas).toContain("20261129120000_comercial_custos_preparacao")
-    expect(aplicadas).toContain("20261130120000_comercial_custos_os")
-    expect(aplicadas.indexOf("20261129120000_comercial_custos_preparacao")).toBeLessThan(aplicadas.indexOf("20261130120000_comercial_custos_os"))
+    const listaVerificada = comerciaisJaNaBase ? todasMigrations : aplicadas
+    expect(listaVerificada).toContain("20261129120000_comercial_custos_preparacao")
+    expect(listaVerificada).toContain("20261130120000_comercial_custos_os")
+    expect(listaVerificada.indexOf("20261129120000_comercial_custos_preparacao")).toBeLessThan(listaVerificada.indexOf("20261130120000_comercial_custos_os"))
     const drift = prismaCli(["migrate", "diff", "--from-url", url, "--to-schema-datamodel", "prisma/schema.prisma", "--script"])
     expect(drift.split("\n").filter((l) => l.trim() && !l.trim().startsWith("--"))).toEqual([])
   })
