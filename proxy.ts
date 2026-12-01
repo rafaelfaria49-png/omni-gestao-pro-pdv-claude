@@ -14,7 +14,7 @@ import {
 } from "@/lib/contador/auth/legacy-session"
 import { isSegmentoContadorExterno } from "@/lib/contador/auth-externa/proxy-publico"
 import { isRotaLegadaContador, PORTAL_V2_LOGIN } from "@/lib/contador/legado/rota-legada"
-import { isPublicPath, resolveProxyEntry } from "@/lib/auth/proxy-session-gate"
+import { isIsolatedGestorMoneyPreview, isPublicPath, resolveProxyEntry } from "@/lib/auth/proxy-session-gate"
 import { stripSessionCookies } from "@/lib/auth/signout-race-guard"
 import { MELI_CALLBACK_PATH } from "@/lib/marketplace/mercado-livre/config"
 
@@ -172,6 +172,8 @@ const authProxy = auth(async (req) => {
 
 export async function proxy(req: NextRequest, ev: unknown) {
   const { pathname } = req.nextUrl
+  if (isIsolatedGestorMoneyPreview(pathname)) return buildNextWithPath(req)
+
   // Rotas `/api/auth/*` (incluindo `/api/auth/csrf`, `/api/auth/session` e `/api/auth/signout`)
   // já são tratadas diretamente pelo Auth.js com proteção própria; passar pelo wrapper `auth()`
   // aqui executaria `getSession()` redundante e emitiria `Set-Cookie` concorrente.

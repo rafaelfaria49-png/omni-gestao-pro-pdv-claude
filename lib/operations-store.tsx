@@ -142,6 +142,7 @@ import {
   sanitizeSaleRecords,
 } from "@/lib/pdv-mount-guards"
 import { markPdvMountStep } from "@/lib/pdv-mount-diagnostics"
+import type { GarantiaItemPedido } from "@/lib/comercial/garantias/contrato"
 import {
   CATALOG_SYNC_INTERVAL_MS,
   createCatalogSyncController,
@@ -166,6 +167,41 @@ export const LOJA_NAO_RESOLVIDA_MOTIVO =
   "A loja desta sessão ainda não foi carregada. Aguarde alguns segundos ou conecte-se à internet e recarregue a página. Nada foi gravado."
 
 export type { APrazoConfig, CaixaOperacaoRecord, DevolucaoRecord, PaymentBreakdownFull, SaleLineRecord, SaleRecord } from "@/lib/operations-sale-types"
+
+/**
+ * Pedido comercial da venda (OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001 · ADR-0026), enviado em
+ * `body.sale.comercial` aos writers V1/V2. O servidor valida e grava só o objeto canônico
+ * (`lib/comercial/venda/contrato.ts`); ausente = venda comum, corpo idêntico ao de antes.
+ */
+export type SaleComercialRequest = {
+  retroativa?: {
+    modo: "pagamento_hoje" | "regularizacao" | "pagamento_existente"
+    dataEfetivaVenda: string
+    dataEfetivaEntrega?: string
+    justificativa: string
+    /** Só em `pagamento_existente` (cenário C): entrada financeira já registrada a vincular. */
+    pagamentoExistente?: { tipo: "movimentacao_financeira"; id: string }
+  }
+  brindes?: Array<{ lineIndex: number; motivo: string }>
+  /** Garantias detalhadas por item (recurso `sales.detailedWarranty`); datas calculadas pelo servidor. */
+  garantias?: GarantiaItemPedido[]
+}
+
+/**
+ * Overrides de registro da regularização retroativa (cenário B · ADR-0026): instante ORIGINAL da
+ * venda e a sessão de caixa FECHADA que a recebeu. Só com `comercial.retroativa.modo = "regularizacao"`;
+ * ausente = `at` agora e a sessão aberta atual (comportamento de sempre).
+ */
+export type SaleRegularizacaoOverrides = { at: string; sessaoId: string }
+
+/**
+ * Venda retroativa cujo dinheiro NÃO entra no caixa aberto de hoje: B (lançada na sessão original
+ * fechada) e C (vinculada a entrada financeira já registrada). Estoque segue normal.
+ */
+function saleForaDoCaixaDeHoje(sale: SaleRecord): boolean {
+  const modo = (sale as SaleRecord & { comercial?: SaleComercialRequest }).comercial?.retroativa?.modo
+  return modo === "regularizacao" || modo === "pagamento_existente"
+}
 
 /** Variação de produto (tamanho, cor, sabor, etc.) */
 export type ProdutoAtributoDef = {
@@ -399,9 +435,13 @@ function applyLocalConfirmationToState(
       { applyStock: true },
     )
     inventory = applied.state.inventory
-    caixa = { ...caixa, totalEntradas: applied.state.caixa.totalEntradas }
-    dailyLedger = applied.state.dailyLedger
-    customerCredits = applied.state.customerCredits
+    // ADR-0026 B/C: o recebimento pertence à sessão original fechada (B) ou já existe no Financeiro
+    // (C) — não soma nos totais do caixa aberto de hoje. Só a baixa de estoque é aplicada.
+    if (!saleForaDoCaixaDeHoje(current)) {
+      caixa = { ...caixa, totalEntradas: applied.state.caixa.totalEntradas }
+      dailyLedger = applied.state.dailyLedger
+      customerCredits = applied.state.customerCredits
+    }
     if (current.linkedOsId) {
       const now = new Date()
       const linkedOsId = current.linkedOsId
@@ -439,7 +479,8 @@ function discardPendingSaleFromState(prev: OpsState, sale: SaleRecord): OpsState
     sale,
     {
       applyStock: shouldReverseStockOnPendingDiscard(sale),
-      reverseFinance: shouldReverseFinanceOnPendingDiscard(sale),
+      // B/C nunca somaram no caixa de hoje (ver `applyLocalConfirmationToState`): nada a subtrair.
+      reverseFinance: shouldReverseFinanceOnPendingDiscard(sale) && !saleForaDoCaixaDeHoje(sale),
     },
   )
   return {
@@ -671,6 +712,13 @@ interface OperationsContextType {
       discountPercent?: number
     }
     aPrazoConfig?: APrazoConfig
+    /** Retroativa/brindes — opcional; viaja no SaleRecord (inclusive na fila de reenvio). */
+    comercial?: SaleComercialRequest
+    /**
+     * Cenário B (regularização): `at`/`sessaoId` ORIGINAIS gravados no SaleRecord — sobrevivem ao
+     * reenvio como o resto do registro. Ignorado sem `comercial.retroativa.modo = "regularizacao"`.
+     */
+    regularizacao?: SaleRegularizacaoOverrides
   }) => Promise<
     | { ok: true; saleId: string; pending?: boolean; clientSaleId?: string; serverId?: string }
     /** \`code: UNKNOWN_TWIN_CODE\` = aguardando a decisão explícita do operador (\`resolveUnknownTwin\`). */
@@ -3330,6 +3378,8 @@ export function OperationsProvider({
       aPrazoConfig,
       pixQrKind,
       cashTendered,
+      comercial,
+      regularizacao,
     }) => {
       // Sem loja resolvida: recusa antes de qualquer mutação local (carrinho preservado na tela).
       if (!lojaResolvida) return { ok: false, reason: LOJA_NAO_RESOLVIDA_MOTIVO, code: LOJA_NAO_RESOLVIDA_CODE }
@@ -3360,6 +3410,7 @@ export function OperationsProvider({
           inventoryId: line.inventoryId,
           quantity: line.quantity,
           unitPrice: line.unitPrice,
+          deviceSale: line.deviceSale,
         })),
         total,
         paymentBreakdown: pb,
@@ -3417,7 +3468,10 @@ export function OperationsProvider({
         customerCredits: { ...current.customerCredits },
       }
 
-      if (!next.caixa.isOpen) {
+      // ADR-0026 cenário C: pagamento JÁ registrado no Financeiro — nada entra na gaveta de hoje e o
+      // servidor não exige caixa aberto; o PDV também não (A/B seguem exigindo).
+      const pagamentoExistenteC = comercial?.retroativa?.modo === "pagamento_existente"
+      if (!next.caixa.isOpen && !pagamentoExistenteC) {
         if (openCaixaIfClosed) {
           next.caixa = {
             isOpen: true,
@@ -3437,6 +3491,9 @@ export function OperationsProvider({
           if (line.quantity <= 0) return { ok: false, reason: "Quantidade inválida." }
           continue
         }
+        // Cadastro rápido difere de um item disponível: a reserva privada e a
+        // entrada antes da baixa são verificadas na transação do servidor.
+        if (line.deviceSale?.cadastroRapido === true && line.produtoId && line.quantity === 1) continue
         const item = next.inventory.find((i) => i.id === line.inventoryId)
         if (!item) return { ok: false, reason: `Item de estoque não encontrado: ${line.inventoryId}` }
         if (line.quantity <= 0) return { ok: false, reason: "Quantidade inválida." }
@@ -3467,6 +3524,9 @@ export function OperationsProvider({
       // das checagens de saldo local (que seriam um motivo enganoso). Nada é gravado na recusa.
       const offlineNow = isEffectivelyOffline(recomputeConnectivity())
       if (offlineNow) {
+        if (lines.some((line) => line.deviceSale?.cadastroRapido === true)) {
+          return { ok: false, reason: "Conecte-se para finalizar a venda com aparelho de cadastro rápido." }
+        }
         const blockedPayment = offlinePaymentBlockReason(pb)
         if (blockedPayment) return { ok: false, reason: blockedPayment }
         if (!localQueueHealthyRef.current) {
@@ -3559,10 +3619,22 @@ export function OperationsProvider({
       )
       if (already) return reusePending(already)
 
-      const saleRow: SaleRecord = {
+      // `comercial` não faz parte de SaleRecord compartilhado: o objeto viaja inteiro (estado, snapshot
+      // local e reenvio da fila serializam o mesmo registro).
+      // Cenário B: instante e sessão ORIGINAIS (validados de novo pelo servidor). Fora dele: agora + sessão atual.
+      const overrideB =
+        comercial?.retroativa?.modo === "regularizacao" &&
+        regularizacao &&
+        typeof regularizacao.at === "string" &&
+        !Number.isNaN(Date.parse(regularizacao.at)) &&
+        typeof regularizacao.sessaoId === "string" &&
+        regularizacao.sessaoId.trim() !== ""
+          ? { at: new Date(regularizacao.at).toISOString(), sessaoId: regularizacao.sessaoId.trim() }
+          : null
+      const saleRow: SaleRecord & { comercial?: SaleComercialRequest } = {
         id: saleId,
         ...(clientSaleId ? { clientSaleId } : {}),
-        at: new Date().toISOString(),
+        at: overrideB?.at ?? new Date().toISOString(),
         lines: saleLines,
         total,
         customerCpf: cpfNorm || undefined,
@@ -3578,13 +3650,18 @@ export function OperationsProvider({
           ? { cashTendered: Math.round(cashTendered * 100) / 100 }
           : {}),
         cashierId: auditMeta?.cashierId,
-        sessaoId: next.caixaSessaoId ?? current.caixaSessaoId ?? undefined,
+        // C: sem vínculo à sessão de hoje — a venda não entra nos totais nem no fechamento desta gaveta,
+        // e um cancelamento dela também não mexe nesses totais (ela nunca esteve lá).
+        sessaoId: pagamentoExistenteC
+          ? undefined
+          : overrideB?.sessaoId ?? next.caixaSessaoId ?? current.caixaSessaoId ?? undefined,
         terminalId: readSelectedTerminal(lj)?.id || undefined,
         linkedOsId: linkedOsId?.trim() || undefined,
         discountAuthorizedByAdminId: auditMeta?.discountAuthorizedByAdminId,
         discountReais: auditMeta?.discountReais,
         discountPercent: auditMeta?.discountPercent,
         ...(aPrazoConfig ? { aPrazoConfig } : {}),
+        ...(comercial ? { comercial } : {}),
         ...(offlineNow ? { registeredOffline: true } : {}),
         syncPending: true,
         localEffectsApplied: false,
@@ -3595,7 +3672,8 @@ export function OperationsProvider({
           fingerprint,
           clientSaleId,
           saleId,
-          at: saleRow.at,
+          // Cenário B: `saleRow.at` é o instante ORIGINAL (passado); o mapa de tentativas ordena pela hora do registro.
+          at: overrideB ? new Date().toISOString() : saleRow.at,
         })
       }
       openSaleAttemptsRef.current.add(saleLocalKey(saleRow))
@@ -3643,6 +3721,7 @@ export function OperationsProvider({
       // identidade. Só para identidade criada NESTA chamada: uma `clientSaleId` reaproveitada
       // do mapa compartilhado pode estar viva como PENDING em outra aba — o 409 só prova que
       // ela não estava gravada AGORA; fechá-la abriria caminho para 2 identidades.
+      // Recusas da validação comercial (ADR-0026) estão em DEFINITIVE_REJECTION_CODES: mesma regra.
       const disposition = finalizeFailureDisposition({
         code,
         httpStatus: persistResult.httpStatus,

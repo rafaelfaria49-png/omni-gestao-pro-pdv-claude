@@ -21,6 +21,7 @@ import { useReiniciarAoAbrir } from "./use-reiniciar-ao-abrir"
 import { SITUACAO_PAGAMENTO_LABEL, type SituacaoPagamentoAquisicao } from "@/lib/aparelhos/financeiro"
 import { AparelhoFichaDialog } from "./AparelhoFichaDialog"
 import { CompraClienteDialog } from "./CompraClienteDialog"
+import { ImplantacaoAparelhosBarra } from "./comercial/ImplantacaoAparelhos"
 import { CondicaoPill, EmptyState, FieldLabel, Pill, StatusPill, brl, dataBr, dataHoraBr, inputCls, origemLabel } from "./parts"
 
 type Sub = "visao" | "lista" | "compras" | "garantias" | "historico"
@@ -109,6 +110,8 @@ export function AparelhosPanel({ storeId }: { storeId: string }) {
         </Button>
         <p className="text-xs text-muted-foreground">Documento sintético, sem venda ou cadastro. Confira a leitura no papel.</p>
       </div>}
+
+      <ImplantacaoAparelhosBarra storeId={storeId} perms={perms} politica={politica} onFicha={setFicha} onChanged={refresh} />
 
       {sub === "visao" && (
         <VisaoGeral resumo={resumo} storeId={storeId} reload={reload}

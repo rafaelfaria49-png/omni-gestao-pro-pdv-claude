@@ -1,4 +1,5 @@
-import { APARELHO_REVERSAO_NAO_INTEGRADA, AparelhoDevolucaoBloqueadaError, operacaoTocaAparelho } from "@/lib/aparelhos/sale-reversal"
+import { APARELHO_REVERSAO_NAO_INTEGRADA, AparelhoDevolucaoBloqueadaError, linhasAparelhoDoPayload, operacaoTocaAparelho } from "@/lib/aparelhos/sale-reversal"
+import { bloqueioReversaoCenarioDTx } from "@/lib/comercial/venda/regularizacao-aparelho"
 import { isSerializedDeviceProduct } from "@/lib/aparelhos/serialized-product"
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { NextResponse } from "next/server"
@@ -172,10 +173,17 @@ export async function POST(req: Request) {
     let valorTotalEfetivo = data.valorTotal
     // Aparelho por IMEI: devolução ainda não integrada (F8) — fail-closed, nada é gravado.
     if (data.vendaLocalId) {
-      const origem = await prisma.venda.findFirst({ where: { pedidoId: data.vendaLocalId, storeId: lojaId }, select: { payload: true } })
+      const origem = await prisma.venda.findFirst({ where: { pedidoId: data.vendaLocalId, storeId: lojaId }, select: { id: true, payload: true } })
       if (origem && operacaoTocaAparelho(origem.payload, data.itens.map((i) => i.inventoryId ?? ""))) {
         return NextResponse.json({ error: APARELHO_REVERSAO_NAO_INTEGRADA.message, code: APARELHO_REVERSAO_NAO_INTEGRADA.code }, { status: 409 })
       }
+      // Cenário D (aparelho regularizado depois da venda, sem linha no payload): fail-closed.
+      const bloqueioD = origem
+        ? await bloqueioReversaoCenarioDTx(prisma, {
+          storeId: lojaId, vendaId: origem.id, aparelhoIdsNoPayload: linhasAparelhoDoPayload(origem.payload).map((l) => l.aparelhoId),
+        }, "troca_devolucao")
+        : null
+      if (bloqueioD) return NextResponse.json({ error: bloqueioD, code: "APARELHO_REGULARIZADO_FORA_DA_VENDA" }, { status: 409 })
     }
 
     const devolucao = await prisma.$transaction(async (tx) => {

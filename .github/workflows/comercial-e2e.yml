@@ -1,0 +1,83 @@
+name: Comercial enterprise (E2E visual e operacional)
+
+on:
+  pull_request:
+    paths:
+      - "lib/comercial/**"
+      - "components/**/comercial/**"
+      - "components/aparelhos/**"
+      - "components/operacoes-v4-preview/parts/CustosMargemOSV4.tsx"
+      - "app/api/comercial/**"
+      - "app/api/aparelhos/**"
+      - "lib/store-business-capabilities*"
+      - "lib/capabilities-persistence-v1*"
+      - "lib/relatorios/comercial*"
+      - "prisma/schema.prisma"
+      - "prisma/migrations/2026112*/**"
+      - "prisma/migrations/2026113*/**"
+      - "scripts/comercial/**"
+      - "scripts/aparelhos/prepare-pg.mjs"
+      - "e2e/comercial/**"
+      - "e2e/comercial.playwright.config.ts"
+      - ".github/workflows/comercial-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-comercial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: comercial
+          POSTGRES_PASSWORD: isolated_ci_only
+          POSTGRES_DB: comercial_e2e
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U comercial" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      # Banco DESCARTÁVEL do serviço do job (loopback, nome contém comercial_e2e). O runner recusa qualquer outro alvo.
+      COMERCIAL_TEST_DATABASE_URL: postgresql://comercial:isolated_ci_only@127.0.0.1:5432/comercial_e2e
+      DATABASE_URL: postgresql://comercial:isolated_ci_only@127.0.0.1:5432/comercial_e2e
+      DIRECT_URL: postgresql://comercial:isolated_ci_only@127.0.0.1:5432/comercial_e2e
+      AUTH_SECRET: isolated-comercial-fixture-without-production-authority
+      AUTH_TRUST_HOST: "true"
+      VERCEL: "0"
+      VERCEL_ENV: development
+      MIGRATION_AUTHORITY_ENABLED: "false"
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Chromium para o E2E autenticado
+        run: npx playwright install --with-deps chromium
+      - name: Build de produção + banco descartável (baseline + migrations) + E2E (4 projetos)
+        # --build: `npm run build` (migrations desabilitadas) antes de subir `next start`.
+        run: COMERCIAL_E2E_BASE_REF=origin/${{ github.base_ref || 'main' }} APARELHOS_BASE_REF=origin/${{ github.base_ref || 'main' }} node scripts/comercial/run-comercial-e2e.mjs --build
+      - name: Evidências (capturas, relatório JSON, isolamento)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: comercial-e2e-evidencias
+          path: |
+            test-results/comercial-e2e/screens
+            test-results/comercial-e2e/report.json
+            test-results/comercial-e2e/isolation.json
+          if-no-files-found: warn
+      - name: Artefatos de falha (screenshots, contexto)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: comercial-e2e-falhas
+          path: test-results/comercial-e2e/artifacts
+          if-no-files-found: ignore
