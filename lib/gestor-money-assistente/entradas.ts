@@ -12,13 +12,14 @@
 import { z } from "zod"
 import { LIMITE_TEXTO } from "./interpretacao"
 import { analisarSinaisAudioPtBr } from "./multimodal/audio-g009"
+import { resolverContraparteDocumento } from "./multimodal/documento-g010"
 import {
   efeitoFinanceiroDoDocumento,
   TIPOS_DOCUMENTO_FINANCEIRO,
   type EfeitoFinanceiroDocumento,
 } from "./multimodal/contratos"
 import type { Extracao, Proveniencia } from "./tipos"
-import { formatarCentavos, formatarDataCivil } from "./texto"
+import { formatarCentavos, formatarDataCivil, normalizarTexto } from "./texto"
 
 const id = z.string().regex(/^[A-Za-z0-9_.:@-]{1,200}$/)
 const textoLivre = z.string().max(LIMITE_TEXTO * 2)
@@ -261,6 +262,7 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
     case "DOCUMENTO_EXTRAIDO": {
       const doc = c.documento
       const efeito = efeitoFinanceiroDoDocumento(doc.tipoDocumento, doc.numeroVenda)
+      const contraparteDoc = resolverContraparteDocumento(doc)
       const campos: Extracao = {
         documentoHash: c.sha256,
         tipoDocumento: doc.tipoDocumento,
@@ -272,7 +274,7 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
         ...(doc.data ? { dataEconomica: doc.data } : {}),
         ...(doc.vencimento ? { vencimento: doc.vencimento } : {}),
         ...(doc.formaPagamento ? { formaPagamento: doc.formaPagamento } : {}),
-        ...(doc.fornecedor || doc.emitente ? { contraparte: doc.fornecedor ?? doc.emitente } : {}),
+        ...(contraparteDoc ? { contraparte: contraparteDoc } : {}),
         ...(doc.identificadorTransacao ? { identificadorTransacao: doc.identificadorTransacao } : {}),
         ...(doc.numeroDocumento || doc.numeroVenda ? { numeroDocumento: doc.numeroDocumento ?? doc.numeroVenda } : {}),
         ...(doc.itens?.length ? { itensDocumento: doc.itens } : {}),
@@ -298,7 +300,12 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
 
       // Legenda do usuário complementa o contexto sem virar instrução irrestrita
       const legenda = c.legenda?.trim() ?? ""
-      const legendaIndicaPago = /\b(paguei|pago|paga|pix|debito|dinheiro|transferencia)\b/i.test(legenda)
+      const legendaNorm = normalizarTexto(legenda)
+      const legendaNegaPagamento =
+        /\b(?:nao|ainda nao|a pagar|em aberto|vou pagar|sem pagar|vence|vencimento)\b/.test(legendaNorm)
+      const legendaIndicaPago =
+        !legendaNegaPagamento
+        && /\b(paguei|pago|paga|pix|debito|dinheiro|transferencia)\b/.test(legendaNorm)
 
       if (efeito === "PERSPECTIVA_COMERCIAL_A_CONFIRMAR") {
         const emitente = doc.emitente ?? doc.fornecedor
@@ -364,7 +371,8 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
           exigeRevisaoExplicita: true,
           avisos,
           efeitoDocumento: efeito,
-          aguardandoConfirmacaoPagamento: !legendaIndicaPago && !doc.formaPagamento,
+          // Nota fiscal/cupom fiscal nunca comprova pagamento sozinho, mesmo quando imprime forma de pagamento (ex.: boleto/pix).
+          aguardandoConfirmacaoPagamento: !legendaIndicaPago,
         }
       }
 

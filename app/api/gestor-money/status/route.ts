@@ -44,6 +44,7 @@ export async function GET(req?: Request) {
   const multimodal = diagnosticarCapacidadesMultimodais(process.env, {
     canalOficialDisponivel: canal?.ativo === true,
     storagePermanenteDisponivel: storageG003.runtimeLiberado,
+    storagePrivacidadeComprovada: storageG003.privacidadeComprovadaNoRuntime,
     storageMotivo: storageG003.motivo,
   })
 
@@ -73,9 +74,11 @@ export async function GET(req?: Request) {
       origem: "lib/gastos/documentos.ts + documentos-storage.ts + read-scope.ts",
       detalhe: !moduleEnabled
         ? "Integrado ao código (com gate fail-closed G003-STORAGE); dormente enquanto GESTOR_MONEY_ENABLED !== 'true'."
-        : storageG003.runtimeLiberado
+        : storageG003.privacidadeComprovadaNoRuntime
           ? "Ativo no runtime: storage privado R2 comprovado (G003-STORAGE) com download assinado <= 60s."
-          : `Leitura de metadados ativa; upload/download bloqueados (fail-closed · ${storageG003.bloqueioCodigo ?? "privacidade_bucket_nao_comprovada"}) até comprovação real da privacidade do bucket R2.`,
+          : storageG003.runtimeLiberado
+            ? "Configurado no runtime; privacidade real do Cloudflare R2 verificada antes de cada operação (download assinado <= 60s)."
+            : `Leitura de metadados ativa; upload/download bloqueados (fail-closed · ${storageG003.bloqueioCodigo ?? "privacidade_bucket_nao_comprovada"}) até comprovação real da privacidade do bucket R2.`,
     },
     {
       id: "G004",

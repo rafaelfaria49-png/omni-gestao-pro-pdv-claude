@@ -5,7 +5,7 @@ import type { Prisma } from "@/generated/prisma"
 import { comContextoFinanceiro, storeDoContexto, type FinanceiroDb } from "./financeiro-scope"
 import { comLeituraFinanceira, FinanceiroReadError, leituraPerfilWhere } from "./read-scope"
 import { documentoStorageRef, type DocumentoStoragePort } from "./documentos-fixture"
-import { ehStoragePrivadoR2G003 } from "./documentos-storage"
+import { ehStoragePrivadoR2G003, GateStorageG003Error } from "./documentos-storage"
 import type { FinanceiroContextoAutorizado } from "./types"
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,191}$/)
@@ -36,6 +36,9 @@ function mimeDosBytes(bytes: Buffer): string {
   if (bytes.subarray(0, 5).toString("ascii") === "%PDF-") return "application/pdf"
   if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return "image/png"
   if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg"
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP") {
+    return "image/webp"
+  }
   // Texto simples é útil para comprovantes sintéticos. HTML/SVG não são servidos como mídia.
   const text = bytes.toString("utf8")
   if (!text.includes("\uFFFD") && !bytes.some(byte => byte < 9 || byte === 11 || byte === 12 || (byte >= 14 && byte < 32))
@@ -44,10 +47,14 @@ function mimeDosBytes(bytes: Buffer): string {
 }
 
 async function storagePrivado(storage: DocumentoStoragePort) {
-  if (storage.ambiente !== "fixture" && !ehStoragePrivadoR2G003(storage)) throw new FinanceiroReadError(503)
+  if (storage.ambiente !== "fixture" && !ehStoragePrivadoR2G003(storage)) {
+    throw new GateStorageG003Error("verificador_indisponivel")
+  }
   const bucket = await storage.verificarBucket()
   // `publico: null` NUNCA é aceito como prova de privacidade: fail-closed exige `publico === false`.
-  if (!bucket.existe || bucket.publico !== false) throw new FinanceiroReadError(503)
+  if (!bucket.existe) throw new GateStorageG003Error("bucket_inexistente")
+  if (bucket.publico === true) throw new GateStorageG003Error("bucket_publico_detectado")
+  if (bucket.publico !== false) throw new GateStorageG003Error("privacidade_bucket_nao_comprovada")
 }
 
 /** Só o contexto opaco fornece perfil/owner; metadados são derivados dos bytes no servidor. */
@@ -56,10 +63,11 @@ export async function registrarDocumentoGasto(contexto: unknown, input: unknown,
   if (!parsed.success) throw new FinanceiroReadError(422)
   const bytes = Buffer.from(parsed.data.conteudo)
   const mime = mimeDosBytes(bytes), sha256 = createHash("sha256").update(bytes).digest("hex")
+  // Verifica privacidade do bucket ANTES de abrir transação/locks no Postgres (evita segurar FOR SHARE durante IO externo).
+  await storagePrivado(storage)
   let criadoPath: string | undefined
   try {
     return await comContextoFinanceiro(contexto, async (db, ctx) => {
-      await storagePrivado(storage)
       const lock = `gastos:documento:${ctx.perfilId}:${sha256}`
       await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))::text AS lock`
       const existente = await db.documentoGasto.findFirst({ where: { ...documentoWhere(ctx), sha256 }, select: documentoSelect })
@@ -80,7 +88,7 @@ export async function registrarDocumentoGasto(contexto: unknown, input: unknown,
       }, select: documentoSelect })
       return dto(row)
     })
-  } catch {
+  } catch (err) {
     // Se a transação falhou, este path novo nunca pertenceu a outro documento/perfil.
     if (criadoPath) {
       await storage.removerObjeto(criadoPath).catch(() => {
@@ -99,6 +107,8 @@ export async function registrarDocumentoGasto(contexto: unknown, input: unknown,
         }
       })
     }
+    if (err instanceof GateStorageG003Error) throw err
+    if (err instanceof FinanceiroReadError && (err.status === 409 || err.status === 503)) throw err
     throw new FinanceiroReadError()
   }
 }
@@ -140,18 +150,22 @@ export async function consultarDocumentoGasto(contexto: unknown, documentoId: st
 
 export async function autorizarDownloadDocumentoGasto(contexto: unknown, documentoId: string, storage: DocumentoStoragePort) {
   if (!id.safeParse(documentoId).success) throw new FinanceiroReadError(404)
+  // Verifica gate/privacidade ANTES de consultar existência do documento (evita oráculo de existência e locks DB).
+  await storagePrivado(storage)
   return comLeituraFinanceira(contexto, async (db, ctx) => {
     const row = await db.documentoGasto.findFirst({ where: {
       ...documentoWhere(ctx, documentoId), estado: { in: ["DISPONIVEL", "RETIDO"] },
     }, select: { ...documentoSelect, storageRef: true, sha256: true } })
     if (!row || row.storageRef !== documentoStorageRef(ctx.perfilId, row.id)) throw new FinanceiroReadError(404)
-    await storagePrivado(storage)
     // O storageRef persistido também é verificado no consumo; não aceitar path/URL do caller.
     const conteudo = await storage.abrirConteudoPrivado(row.storageRef)
     if (conteudo.length !== row.bytes || createHash("sha256").update(conteudo).digest("hex") !== row.sha256) throw new FinanceiroReadError(404)
     const download = await storage.criarDownloadAssinado(row.storageRef, row.nomeArquivo, DOWNLOAD_TTL)
     return { documento: dto(row), ...download, headers: { "Cache-Control": "private, no-store, max-age=0" } }
-  }).catch(() => { throw new FinanceiroReadError(404) })
+  }).catch((err) => {
+    if (err instanceof GateStorageG003Error) throw err
+    throw new FinanceiroReadError(404)
+  })
 }
 
 /** Vínculos reais e extensíveis por migration futura; não inventar FK de Gasto/Operação G004. */

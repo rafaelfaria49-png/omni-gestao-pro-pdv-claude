@@ -13,6 +13,12 @@ import {
   type DiagnosticoGateStorageG003,
   type EventoAuditoriaStorageG003,
 } from "@/lib/gastos/documentos-storage"
+import {
+  criarVerificadorPrivacidadeR2Real,
+  ENV_KEY_R2_AUDIT_API_TOKEN,
+  possuiProvaPrivacidadeR2EmCache,
+  verificadorPrivacidadeR2Configurado,
+} from "@/lib/gastos/documentos-storage-verificador"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import type { StorageComprovantesDiagnostico } from "@/lib/gestor-money/contracts"
 
@@ -84,12 +90,30 @@ function registrarAuditoriaStorage(evento: EventoAuditoriaStorageG003): void {
 export function diagnosticarStorageComprovantes(
   env: Record<string, string | undefined> = process.env
 ): DiagnosticoStorageComprovantes {
+  const tokenAuditPresente = Boolean(env[ENV_KEY_R2_AUDIT_API_TOKEN]?.trim())
+  const possuiVerificadorPrivacidade = verificadorPrivacidadeR2Configurado(env)
   const canonico: DiagnosticoGateStorageG003 = diagnosticarGateStorageG003(env, {
-    possuiVerificadorPrivacidade: false,
+    possuiVerificadorPrivacidade,
   })
+  const variaveisObrigatorias = [
+    ...canonico.variaveisObrigatorias,
+    ENV_KEY_R2_AUDIT_API_TOKEN,
+  ] as const
+  const variaveisFaltando = tokenAuditPresente || canonico.variaveisFaltando.includes(ENV_KEY_R2_AUDIT_API_TOKEN)
+    ? canonico.variaveisFaltando
+    : ([...canonico.variaveisFaltando, ENV_KEY_R2_AUDIT_API_TOKEN] as const)
   const testeAtivo = process.env.NODE_ENV !== "production" && storageTesteInjetado !== null
   const runtimeLiberado = canonico.runtimeLiberado || testeAtivo
   const bloqueioCodigo = testeAtivo ? null : canonico.bloqueioCodigo
+  const privacidadeComprovadaEmCache = canonico.runtimeLiberado && possuiProvaPrivacidadeR2EmCache(env)
+
+  const motivo = testeAtivo
+    ? "Storage privado de teste isolado ativo neste ambiente não-produtivo (G003)."
+    : canonico.bloqueioCodigo !== null
+      ? descreverBloqueioGateStorageG003(canonico.bloqueioCodigo)
+      : privacidadeComprovadaEmCache
+        ? descreverBloqueioGateStorageG003(null)
+        : "Gate G003-STORAGE configurado; privacidade real do Cloudflare R2 será verificada em runtime antes da primeira operação."
 
   return {
     gate: canonico.gate,
@@ -98,15 +122,13 @@ export function diagnosticarStorageComprovantes(
     flagHabilitada: canonico.flagHabilitada,
     providerDeclaradoValido: canonico.providerDeclaradoValido,
     configR2Completa: canonico.configR2Completa,
-    variaveisObrigatorias: canonico.variaveisObrigatorias,
-    variaveisFaltando: canonico.variaveisFaltando,
-    privacidadeComprovadaNoRuntime: canonico.privacidadeComprovadaNoRuntime,
+    variaveisObrigatorias,
+    variaveisFaltando,
+    privacidadeComprovadaNoRuntime: privacidadeComprovadaEmCache,
     reutilizaAdapter: canonico.reutilizaAdapter,
     liberadoNoMotorG003: runtimeLiberado,
     variaveisR2Presentes: canonico.providerDeclaradoValido && canonico.configR2Completa,
-    motivo: testeAtivo
-      ? "Storage privado de teste isolado ativo neste ambiente não-produtivo (G003)."
-      : descreverBloqueioGateStorageG003(canonico.bloqueioCodigo),
+    motivo,
   }
 }
 
@@ -122,7 +144,9 @@ function exigirStoragePort(storage?: DocumentoStoragePort): DocumentoStoragePort
   if (process.env.NODE_ENV !== "production" && storageTesteInjetado) {
     return storageTesteInjetado
   }
+  const verificadorPrivacidade = criarVerificadorPrivacidadeR2Real(process.env)
   return resolverStorageDocumentosG003({
+    verificadorPrivacidade,
     onAuditoria: registrarAuditoriaStorage,
   })
 }

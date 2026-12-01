@@ -84,6 +84,7 @@ export async function GET(req: Request) {
   const multimodal = diagnosticarCapacidadesMultimodais(process.env, {
     canalOficialDisponivel: canalFlagLigada && canalAtivo,
     storagePermanenteDisponivel: storageDiag.runtimeLiberado,
+    storagePrivacidadeComprovada: storageDiag.privacidadeComprovadaNoRuntime,
     storageMotivo: storageDiag.motivo,
   })
 

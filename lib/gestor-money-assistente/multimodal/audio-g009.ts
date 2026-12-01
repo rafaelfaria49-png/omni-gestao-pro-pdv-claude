@@ -110,10 +110,12 @@ export function criarProviderTranscricaoOpenAI(
         )
         form.append("model", "whisper-1")
         form.append("language", "pt")
+        form.append("response_format", "verbose_json")
         form.append("prompt", PROMPT_FINANCEIRO_PT_BR)
 
         const res = await fetchFn(OPENAI_TRANSCRIPTIONS_URL, {
           method: "POST",
+          redirect: "error",
           headers: { Authorization: `Bearer ${apiKey}` },
           body: form,
           signal: controller.signal,
@@ -125,6 +127,15 @@ export function criarProviderTranscricaoOpenAI(
             codigo: "PROVEDOR_ERRO_TEMPORARIO",
             transitorio: true,
             mensagemUsuario: mensagemPadraoErroProvider("PROVEDOR_ERRO_TEMPORARIO"),
+          }
+        }
+
+        if (res.status === 401 || res.status === 403) {
+          return {
+            ok: false,
+            codigo: "PROVEDOR_INDISPONIVEL",
+            transitorio: false,
+            mensagemUsuario: mensagemPadraoErroProvider("PROVEDOR_INDISPONIVEL"),
           }
         }
 
@@ -190,7 +201,7 @@ export function criarProviderTranscricaoOpenAI(
         const ehAbort =
           timedOut ||
           controller.signal.aborted ||
-          (err instanceof Error && err.name === "AbortError")
+          (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError"))
         if (ehAbort) {
           return {
             ok: false,

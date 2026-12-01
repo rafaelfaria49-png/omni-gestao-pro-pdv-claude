@@ -671,6 +671,7 @@ export function criarProviderDocumentoOpenAI(
       } catch (err) {
         const isAbort =
           timedOut ||
+          controller.signal.aborted ||
           (err instanceof Error &&
             (err.name === "AbortError" || err.name === "TimeoutError"))
         if (isAbort) {
@@ -772,6 +773,22 @@ export function criarProviderDocumentoSimulado(
 
 // ─── Orquestração G010 ─────────────────────────────────────────────────────
 
+/**
+ * Resolve a contraparte/fornecedor canônico do documento:
+ * - Se `fornecedor` foi extraído explicitamente, prevalece.
+ * - Em comprovantes bancários/Pix, `emitente` frequentemente é o banco; o favorecido/fornecedor é `destinatario`.
+ * - Nos demais documentos (NF, cupom, boleto, recibo comercial), `emitente` é o fornecedor.
+ */
+export function resolverContraparteDocumento(
+  doc: Pick<DocumentoExtraido, "tipoDocumento" | "fornecedor" | "destinatario" | "emitente">
+): string | undefined {
+  if (doc.fornecedor) return doc.fornecedor
+  if (doc.tipoDocumento === "COMPROVANTE_PIX" || doc.tipoDocumento === "COMPROVANTE_BANCARIO") {
+    return doc.destinatario ?? doc.emitente
+  }
+  return doc.emitente
+}
+
 function construirReferenciaIntegracaoFutura(
   doc: DocumentoExtraido,
   sha256: string
@@ -798,7 +815,7 @@ function construirReferenciaIntegracaoFutura(
     categoriaFluxo = "COMPROVANTE_FINANCEIRO"
   }
 
-  const fornecedor = doc.fornecedor ?? doc.emitente
+  const fornecedor = resolverContraparteDocumento(doc)
 
   return {
     categoriaFluxo,

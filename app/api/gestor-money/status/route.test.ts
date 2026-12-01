@@ -16,6 +16,7 @@ describe("GET /api/gestor-money/status", () => {
     R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
     R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
     R2_BUCKET: process.env.R2_BUCKET,
+    CLOUDFLARE_R2_AUDIT_API_TOKEN: process.env.CLOUDFLARE_R2_AUDIT_API_TOKEN,
   }
 
   afterEach(() => {
@@ -73,6 +74,7 @@ describe("GET /api/gestor-money/status", () => {
     process.env.R2_ACCESS_KEY_ID = "key-secret-value-never-leak"
     process.env.R2_SECRET_ACCESS_KEY = "super-secret-value-never-leak"
     process.env.R2_BUCKET = "bucket-privado-teste"
+    delete process.env.CLOUDFLARE_R2_AUDIT_API_TOKEN
 
     const res = await GET(detalhes)
     const text = await res.text()
@@ -106,6 +108,22 @@ describe("GET /api/gestor-money/status", () => {
     expect(body.storageG003.runtimeLiberado).toBe(false)
     expect(body.storageG003.privacidadeComprovadaNoRuntime).toBe(false)
     expect(body.storageG003.bloqueioCodigo).toBe("privacidade_bucket_nao_comprovada")
+
+    // Com CLOUDFLARE_R2_AUDIT_API_TOKEN presente mas sem sonda viva em cache, mantém honestidade em storageG003 e multimodal.
+    process.env.CLOUDFLARE_R2_AUDIT_API_TOKEN = "cf-audit-token-never-leak"
+    const resComToken = await GET(detalhes)
+    const textComToken = await resComToken.text()
+    expect(textComToken).not.toContain("cf-audit-token-never-leak")
+    const bodyComToken = JSON.parse(textComToken) as {
+      contratos: Array<{ id: string; detalhe: string }>
+      storageG003: { runtimeLiberado: boolean; privacidadeComprovadaNoRuntime: boolean }
+      multimodal: { storagePermanenteG003: { disponivel: boolean; privacidadeComprovada: boolean } }
+    }
+    expect(bodyComToken.storageG003.runtimeLiberado).toBe(true)
+    expect(bodyComToken.storageG003.privacidadeComprovadaNoRuntime).toBe(false)
+    expect(bodyComToken.multimodal.storagePermanenteG003.disponivel).toBe(true)
+    expect(bodyComToken.multimodal.storagePermanenteG003.privacidadeComprovada).toBe(false)
+    expect(bodyComToken.contratos.find((c) => c.id === "G003")?.detalhe).toContain("verificada antes de cada operação")
   })
 
   it("reserva detalhes técnicos aos administradores", async () => {

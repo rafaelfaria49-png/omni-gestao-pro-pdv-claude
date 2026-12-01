@@ -213,7 +213,7 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
     t.mensagens.push("Não há operação pendente para corrigir. Lançamentos já registrados são corrigidos por estorno no HUB Financeiro — nada foi alterado.")
     return
   }
-  const intencao = intencaoEscrita(interp)
+  const intencao = norm.aguardandoConfirmacaoPagamento ? "DESPESA" : intencaoEscrita(interp)
   if (!intencao) {
     t.codigo = "nao_entendi"
     t.mensagens.push("Não entendi. Posso registrar, por exemplo: “gastei 250 no mercado no Pix”, “estou devendo 800 para o fornecedor, vence dia 10”, “comprei 600 em 3 vezes no cartão” — ou responder “quanto gastei este mês?”.")
@@ -372,6 +372,7 @@ async function resolverDados(t: Turno, r: Rascunho) {
     }
     if (!d.perspectivaComercial) return
   }
+  if (!d.aguardandoConfirmacaoPagamento) {
   if (d.formaPagamento === "credito" && r.intencao === "DESPESA") r.intencao = (d.parcelas ?? 1) > 1 ? "PARCELAMENTO" : "COMPRA_CREDITO"
   if ((r.intencao === "COMPRA_CREDITO" || r.intencao === "PARCELAMENTO") && d.formaPagamento && d.formaPagamento !== "credito") {
     r.intencao = "DESPESA"; delete d.cartaoId; delete d.cicloIds
@@ -438,6 +439,7 @@ async function resolverDados(t: Turno, r: Rascunho) {
       }
       d.cicloIds = ciclos
     }
+  }
   }
   if ((r.intencao === "PAGAMENTO" || r.intencao === "RECEBIMENTO") && !d.tituloId) {
     const abertos = (await titulosDoRascunho(t, r, ctx)).filter(x => BigInt(x.restanteCentavos) > BigInt(0))
@@ -822,13 +824,30 @@ async function complementar(t: Turno, r: Rascunho, interp: Interpretacao, norm: 
 
   // Resposta direta à pergunta multimodal "Ela já foi paga?" (texto ou áudio)
   if (r.perguntaAtual === "jaFoiPago") {
-    const respondeuNao = interp.intencao === "NEGACAO" || /\b(ainda nao|nao foi|a pagar|em aberto|nao paguei|depois|boleto)\b/.test(texto)
-    const respondeuSim = interp.intencao === "CONFIRMACAO" || /\b(sim|ja foi|paguei|pago|paga|pix|debito|dinheiro|transferencia|cartao)\b/.test(texto)
+    const negacaoExplicita =
+      interp.intencao === "NEGACAO"
+      || /^(?:nao|n)\b/.test(texto)
+      || /\b(?:ainda nao|nao foi|nao esta|nao ta|nao paguei|nao pago|nao paga|sem pagar|a pagar|em aberto|vou pagar|vai vencer|vence)\b/.test(texto)
+    const respondeuSim =
+      !negacaoExplicita
+      && (interp.intencao === "CONFIRMACAO" || /\b(sim|ja foi|paguei|pago|paga|pix|debito|dinheiro|transferencia|cartao)\b/.test(texto))
+    const respondeuNao = negacaoExplicita || (!respondeuSim && /\b(depois|boleto)\b/.test(texto))
     if (respondeuNao && !respondeuSim) {
       r.dados.aguardandoConfirmacaoPagamento = false
       r.intencao = "DIVIDA"
       delete r.dados.formaPagamento
-      mesclar(r, campos)
+      delete r.dados.cartaoId
+      delete r.dados.cartaoNome
+      delete r.dados.cicloIds
+      delete r.dados.carteiraId
+      delete r.dados.carteiraNome
+      const camposDivida: Extracao = { ...campos }
+      delete camposDivida.formaPagamento
+      if (!camposDivida.vencimento && camposDivida.dataEconomica) {
+        camposDivida.vencimento = camposDivida.dataEconomica
+        delete camposDivida.dataEconomica
+      }
+      mesclar(r, camposDivida)
       r.versao += 1
       r.atualizadoEm = t.agora.toISOString()
       r.expiraEm = new Date(t.agora.getTime() + (t.deps.ttlRascunhoMs ?? TTL_PADRAO_MS)).toISOString()
@@ -838,8 +857,10 @@ async function complementar(t: Turno, r: Rascunho, interp: Interpretacao, norm: 
     }
     if (respondeuSim) {
       r.dados.aguardandoConfirmacaoPagamento = false
-      if (campos.formaPagamento === "credito" || (campos.parcelas ?? 1) > 1) {
-        r.intencao = (campos.parcelas ?? 1) > 1 ? "PARCELAMENTO" : "COMPRA_CREDITO"
+      const formaFinal = campos.formaPagamento ?? r.dados.formaPagamento
+      const parcelasFinal = campos.parcelas ?? r.dados.parcelas ?? 1
+      if (formaFinal === "credito" || parcelasFinal > 1) {
+        r.intencao = parcelasFinal > 1 ? "PARCELAMENTO" : "COMPRA_CREDITO"
       } else {
         r.intencao = "DESPESA"
       }

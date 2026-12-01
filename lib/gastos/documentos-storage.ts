@@ -31,28 +31,38 @@ import {
   StorageProviderError,
   type StorageR2Config,
 } from "@/lib/contador/documentos/config"
-import { storageR2 } from "@/lib/contador/documentos/storage-r2"
+import {
+  enviarConteudoPrivadoExclusivoR2,
+  StorageConflitoExclusivoError,
+  storageR2,
+} from "@/lib/contador/documentos/storage-r2"
 import type { BucketEstado, StorageDocumentosPort } from "@/lib/contador/documentos/storage-types"
 import { documentoStorageRef, type DocumentoStoragePort } from "./documentos-fixture"
 import { FinanceiroReadError } from "./read-scope"
+import {
+  avaliarProvaPrivacidadeR2G003,
+  ENV_KEY_G003_STORAGE_ENABLED,
+  G003_STORAGE_DOWNLOAD_MAX_TTL_SEG,
+  R2_BUCKET_NAME_RE,
+  type CodigoBloqueioGateStorageG003,
+  type ProvaEscopoCredencialR2,
+  type ProvaPrivacidadeBucketR2,
+  type VerificadorPrivacidadeR2G003,
+} from "./documentos-storage-verificador-core"
 
-export const ENV_KEY_G003_STORAGE_ENABLED = "GESTOR_MONEY_STORAGE_G003_ENABLED" as const
-export const G003_STORAGE_DOWNLOAD_MAX_TTL_SEG = 60 as const
+export {
+  avaliarProvaPrivacidadeR2G003,
+  ENV_KEY_G003_STORAGE_ENABLED,
+  G003_STORAGE_DOWNLOAD_MAX_TTL_SEG,
+  type CodigoBloqueioGateStorageG003,
+  type ProvaEscopoCredencialR2,
+  type ProvaPrivacidadeBucketR2,
+  type VerificadorPrivacidadeR2G003,
+}
 
 const MARCA_STORAGE_G003 = Symbol.for("omni.gestor-money.g003-storage.privado.v1")
 
 type EnvLike = Record<string, string | undefined>
-
-export type CodigoBloqueioGateStorageG003 =
-  | "flag_desligada"
-  | "provider_invalido"
-  | "config_r2_incompleta"
-  | "segredo_em_next_public"
-  | "bucket_inexistente"
-  | "privacidade_bucket_nao_comprovada"
-  | "bucket_publico_detectado"
-  | "escopo_credencial_invalido"
-  | "verificador_indisponivel"
 
 export class GateStorageG003Error extends FinanceiroReadError {
   readonly code: CodigoBloqueioGateStorageG003
@@ -61,38 +71,6 @@ export class GateStorageG003Error extends FinanceiroReadError {
     this.name = "GateStorageG003Error"
     this.code = code
   }
-}
-
-export type ProvaEscopoCredencialR2 = Readonly<{
-  /** A credencial deve estar explicitamente restrita ao bucket configurado. */
-  restritoAoBucket: boolean
-  /** Deve ser `false`: credenciais globais/admin da conta são recusadas. */
-  escopoGlobalConta: boolean
-  /** Deve ser `false`: permissão ampla de `ListBuckets` indica privilégio excessivo. */
-  podeListarTodosBuckets: boolean
-  /** Nome do bucket ao qual o token está efetivamente escopado. */
-  bucketAutorizado: string
-}>
-
-export type ProvaPrivacidadeBucketR2 = Readonly<{
-  /** Estado bruto devolvido por `HeadBucket` (`existe: true`). `publico: null` NÃO basta sozinho. */
-  bucketExiste: boolean
-  /** Deve ser `false`: subdomínio público `*.r2.dev` desligado. */
-  r2DevPublico: boolean | null
-  /** Deve ser `0`: nenhum domínio customizado público associado ao bucket. */
-  dominiosPublicosCount: number | null
-  /** Deve ser `true`: tentativa anônima HTTPS sem credenciais foi recusada (401/403/404). */
-  probeAnonimoNegado: boolean | null
-  /** Validação de privilégio mínimo da credencial utilizada. */
-  escopoCredencial: ProvaEscopoCredencialR2 | null
-}>
-
-export interface VerificadorPrivacidadeR2G003 {
-  verificarPrivacidadeEEscopo(cfg: Readonly<{
-    accountId: string
-    bucket: string
-    endpoint: string
-  }>): Promise<ProvaPrivacidadeBucketR2>
 }
 
 export type EventoAuditoriaStorageG003 = Readonly<{
@@ -130,46 +108,6 @@ function validarPathGastos(path: string): void {
   if (!match || documentoStorageRef(match[1], match[2]) !== path) {
     throw new FinanceiroReadError(404)
   }
-}
-
-/**
- * Avaliação pura e estrita da prova de privacidade real e escopo mínimo do R2.
- * Nunca trata `null`/`undefined` como privado.
- */
-export function avaliarProvaPrivacidadeR2G003(
-  bucketHead: BucketEstado,
-  prova: ProvaPrivacidadeBucketR2 | null | undefined,
-  bucketEsperado: string,
-): Readonly<{ ok: true; bucket: Readonly<{ existe: true; publico: false }> } | { ok: false; code: CodigoBloqueioGateStorageG003 }> {
-  if (!bucketHead.existe || !prova?.bucketExiste) {
-    return Object.freeze({ ok: false, code: "bucket_inexistente" })
-  }
-  if (bucketHead.publico === true || prova.r2DevPublico === true || (typeof prova.dominiosPublicosCount === "number" && prova.dominiosPublicosCount > 0)) {
-    return Object.freeze({ ok: false, code: "bucket_publico_detectado" })
-  }
-  // `publico: null` no HeadBucket (padrão S3 do R2) NUNCA é prova de privacidade:
-  // exigimos comprovação positiva explícita dos 3 sinais de privacidade.
-  if (
-    prova.r2DevPublico !== false
-    || prova.dominiosPublicosCount !== 0
-    || prova.probeAnonimoNegado !== true
-  ) {
-    return Object.freeze({ ok: false, code: "privacidade_bucket_nao_comprovada" })
-  }
-  const escopo = prova.escopoCredencial
-  if (
-    !escopo
-    || escopo.restritoAoBucket !== true
-    || escopo.escopoGlobalConta !== false
-    || escopo.podeListarTodosBuckets !== false
-    || escopo.bucketAutorizado.trim() !== bucketEsperado.trim()
-  ) {
-    return Object.freeze({ ok: false, code: "escopo_credencial_invalido" })
-  }
-  return Object.freeze({
-    ok: true,
-    bucket: Object.freeze({ existe: true as const, publico: false as const }),
-  })
 }
 
 export type DiagnosticoGateStorageG003 = Readonly<{
@@ -219,8 +157,12 @@ export function diagnosticarGateStorageG003(
   }
 
   try {
-    lerStorageR2Config(env)
-    configR2Completa = true
+    const r2Cfg = lerStorageR2Config(env)
+    if (!R2_BUCKET_NAME_RE.test(r2Cfg.bucket)) {
+      faltando.push(`${ENV_KEYS_R2.bucket} (formato inválido para bucket R2)`)
+    } else {
+      configR2Completa = true
+    }
   } catch (e) {
     if (e instanceof StorageConfigError) {
       const temSegredoPublico = e.faltando.some(item => item.includes("NEXT_PUBLIC"))
@@ -288,8 +230,13 @@ function validarConfigGate(env: EnvLike): StorageR2Config {
     throw new GateStorageG003Error("provider_invalido")
   }
   try {
-    return lerStorageR2Config(env)
+    const cfg = lerStorageR2Config(env)
+    if (!R2_BUCKET_NAME_RE.test(cfg.bucket)) {
+      throw new GateStorageG003Error("config_r2_incompleta")
+    }
+    return cfg
   } catch (e) {
+    if (e instanceof GateStorageG003Error) throw e
     if (e instanceof StorageConfigError && e.faltando.some(item => item.includes("NEXT_PUBLIC"))) {
       throw new GateStorageG003Error("segredo_em_next_public")
     }
@@ -365,12 +312,24 @@ export function criarStoragePrivadoR2G003(options: CriarStoragePrivadoR2G003Opti
 
     async enviarConteudoPrivado(path: string, conteudo: Uint8Array, mime: string): Promise<void> {
       validarPathGastos(path)
-      // Criação exclusiva no namespace `gastos/v1/...`: nunca sobrescreve objeto já existente.
-      const existente = await base.obterMetadata(path)
-      if (existente !== null) {
-        throw new FinanceiroReadError(409)
+      if (base === storageR2) {
+        // Criação exclusiva atômica no R2 via `If-None-Match: *` (elimina TOCTOU).
+        try {
+          await enviarConteudoPrivadoExclusivoR2(path, conteudo, mime, env)
+        } catch (err) {
+          if (err instanceof StorageConflitoExclusivoError) {
+            throw new FinanceiroReadError(409)
+          }
+          throw err
+        }
+      } else {
+        // Criação exclusiva para adapters/fakes sem suporte condicional nativo.
+        const existente = await base.obterMetadata(path)
+        if (existente !== null) {
+          throw new FinanceiroReadError(409)
+        }
+        await base.enviarConteudoPrivado(path, conteudo, mime)
       }
-      await base.enviarConteudoPrivado(path, conteudo, mime)
       emitirAuditoria(onAuditoria, {
         acao: "OBJETO_GRAVADO",
         ambiente: "r2_privado_g003",
