@@ -27,6 +27,9 @@ import { statusCustoAquisicao } from "./contracts"
 import { asCentavos, centavosParaReais, reaisLegadoParaCentavos } from "./money"
 import type { FinanceiroAcesso } from "./service"
 import { travarTituloComoOrigemTx, valorCitadoComoEvidenciaTx } from "./evidencia-titulo"
+import { travarTituloContaPagar } from "@/lib/financeiro/services/contas-pagar-service"
+import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
+import { tituloEncerrado, valorLiquidoTitulo } from "./apropriacao-financeira"
 
 type Db = typeof prisma
 
@@ -90,10 +93,10 @@ async function conferirEvidenciaTx(tx: Prisma.TransactionClient, storeId: string
   if (!fin.view) stop(403, "SEM_PERMISSAO_FINANCEIRO", "Usar um título de Contas a Pagar como evidência exige acesso ao Financeiro.")
   const tituloId = ev.contaPagarTituloId!
   await travarTituloComoOrigemTx(tx, storeId, tituloId)
-  const t = await tx.contaPagarTitulo.findFirst({ where: { id: tituloId, storeId } })
+  await travarTituloContaPagar(tx, storeId, { id: tituloId })
+  const t = await tx.contaPagarTitulo.findFirst({ where: leituraEmpresaWhere(storeId, { id: tituloId }) })
   if (!t) stop(404, "TITULO_NAO_ENCONTRADO", "Título de Contas a Pagar não encontrado nesta loja.", "evidencia.contaPagarTituloId")
-  const s = (t.status ?? "").toLowerCase()
-  if (s === "cancelado" || s === "estornado") stop(409, "EVIDENCIA_INVALIDA", "Título cancelado ou estornado não comprova custo.", "evidencia.contaPagarTituloId")
+  if (tituloEncerrado(t)) stop(409, "EVIDENCIA_INVALIDA", "Título cancelado, estornado ou inativo não comprova custo.", "evidencia.contaPagarTituloId")
   const meta = ((t.payload as Record<string, unknown> | null)?.metadata ?? {}) as Record<string, unknown>
   if (meta.aparelhoAquisicaoId || meta.comercialCustoOperationId || (t as { gastoId?: unknown }).gastoId) {
     stop(409, "EVIDENCIA_JA_APROPRIADA", "Este título já é custo de outra operação (compra de aparelho, custo comercial ou gasto do Gestor Money): não comprova outro custo. "
@@ -103,7 +106,7 @@ async function conferirEvidenciaTx(tx: Prisma.TransactionClient, storeId: string
   if (origem) {
     stop(409, "EVIDENCIA_JA_APROPRIADA", "Este título já foi rateado como custo (vínculo financeiro): o mesmo dinheiro não comprova outro custo.", "evidencia.contaPagarTituloId")
   }
-  const valor = reaisLegadoParaCentavos(t.valor)
+  const valor = valorLiquidoTitulo(t) ?? 0
   const citado = await valorCitadoComoEvidenciaTx(tx, storeId, tituloId)
   if (citado + totalCentavos > valor) {
     const livre = Math.max(0, valor - citado)

@@ -7,6 +7,9 @@
 -- NÃO aplicar em Production sem autorização do proprietário (rollout junto com a 20261129120000, backup/PITR).
 -- Reversão (somente sem lançamentos de OS): down.sql.
 
+BEGIN;
+SET LOCAL lock_timeout = '500ms';
+
 -- AlterTable
 ALTER TABLE "comercial_custos_lancamentos" ALTER COLUMN "aparelhoId" DROP NOT NULL;
 ALTER TABLE "comercial_custos_lancamentos" ADD COLUMN "ordemServicoId" TEXT;
@@ -58,3 +61,5 @@ BEGIN
   RETURN NEW;
 END
 $fn$;
+
+COMMIT;

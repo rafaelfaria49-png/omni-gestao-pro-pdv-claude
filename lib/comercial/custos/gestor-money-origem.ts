@@ -11,7 +11,7 @@
  */
 import type { Prisma } from "@/generated/prisma"
 import { normalizePagarStatus } from "@/lib/financeiro/contracts/status"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { asCentavos, reaisLegadoParaCentavos } from "./money"
 
 export class GestorMoneyOrigemError extends Error {
@@ -32,7 +32,7 @@ export type GastoComoOrigem = {
 
 /** As mesmas linhas que o Financeiro atualiza ao cancelar uma parcela ou compensar a alocação original. */
 export async function travarGastoComoOrigemTx(tx: Prisma.TransactionClient, storeId: string, gastoId: string) {
-  if (!gestorMoneyAtivo()) return
+  if (!gestorMoneyAtivoParaLoja(storeId)) return
   const rows = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT g."id" FROM "gastos" g
     JOIN "financeiro_perfis" p ON p."id" = g."perfilId" AND p."storeId" = g."storeId" AND p."tipo" = 'EMPRESA'
@@ -49,7 +49,7 @@ export async function lerGastoComoOrigemTx(
   tx: Prisma.TransactionClient,
   args: { storeId: string; gastoId: string; env?: Record<string, string | undefined>; incluirSemSaldo?: boolean },
 ): Promise<GastoComoOrigem> {
-  if (!gestorMoneyAtivo(args.env)) {
+  if (!gestorMoneyAtivoParaLoja(args.storeId, args.env)) {
     throw new GestorMoneyOrigemError(409, "GESTOR_MONEY_NAO_DISPONIVEL", "O Gestor Money está desligado nesta implantação. Vincule pelo título em Contas a Pagar.")
   }
   const gasto = await tx.gasto.findFirst({

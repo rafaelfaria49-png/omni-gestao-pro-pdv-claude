@@ -57,12 +57,12 @@ export async function requireLeituraOperacionalEmpresa(
   const { requireEnterpriseSession } = await import("@/lib/auth/guard-enterprise")
   const { canAccessStore, getEnterprisePermissions, getPermissionsFromSession } = await import("@/lib/auth/enterprise-permissions")
   const { prisma } = await import("@/lib/prisma")
-  const { gestorMoneyAtivo } = await import("./ativacao")
+  const { gestorMoneyAtivoParaLoja } = await import("./ativacao")
   const session = await requireEnterpriseSession()
   if (!session.ok) throw new FinanceiroReadError(session.status === 401 ? 401 : 403)
   if (!storeId?.trim() || !canAccessStore(session.session, storeId)) throw new FinanceiroReadError()
   const userId = session.session.user.id
-  if (!gestorMoneyAtivo()) {
+  if (!gestorMoneyAtivoParaLoja(storeId)) {
     // Ativação controlada — desligado, a autoridade é exatamente a da main: sessão cujo callback
     // JWT relê usuário ativo/sessionVersion/vínculos do banco a cada request (canAccessStore sobre
     // allowedStoreIds; lojaId só quando não há vínculo nenhum) e permissões por loja/módulo.
@@ -90,10 +90,10 @@ export async function requireLeituraFinanceiraEmpresa(
   const base = await requireLeituraOperacionalEmpresa(storeId, p => p.financeiro.view && check(p))
   const { prisma } = await import("@/lib/prisma")
   const { userId } = base
-  const { gestorMoneyAtivo } = await import("./ativacao")
+  const { gestorMoneyAtivoParaLoja } = await import("./ativacao")
   // Desligado: a leitura empresarial segue a autoridade da main — perfil desativado ou sem grant
   // (de uma ativação anterior) não bloqueia o Financeiro existente.
-  if (!gestorMoneyAtivo()) return { ...base, perfilId: null }
+  if (!gestorMoneyAtivoParaLoja(storeId)) return { ...base, perfilId: null }
   const perfil = await prisma.financeiroPerfil.findUnique({
     where: { storeId },
     select: { id: true, tipo: true, ativo: true,
@@ -110,7 +110,7 @@ export async function requireLeituraContadorEmpresa(scope: Readonly<{ storeId: s
   try {
     if (!scope?.storeId?.trim() || !scope.userId?.trim()) throw new FinanceiroReadError()
     if (!("papel" in scope)) {
-      const atual = await gestorMoneyLigado()
+      const atual = await gestorMoneyLigadoNaLoja(scope.storeId)
         ? await requireLeituraFinanceiraEmpresa(scope.storeId, p => p.hubs.contador)
         : await requireLeituraOperacionalEmpresa(scope.storeId, p => p.hubs.contador)
       if (atual.userId !== scope.userId) throw new FinanceiroReadError()
@@ -132,8 +132,8 @@ export async function requireLeituraContadorEmpresa(scope: Readonly<{ storeId: s
     })
     if (!atual.ok || atual.usuario.id !== scope.userId || atual.papel !== scope.papel) throw new FinanceiroReadError()
     const { prisma } = await import("@/lib/prisma")
-    const { gestorMoneyAtivo } = await import("./ativacao")
-    const perfil = gestorMoneyAtivo() ? await prisma.financeiroPerfil.findUnique({
+    const { gestorMoneyAtivoParaLoja } = await import("./ativacao")
+    const perfil = gestorMoneyAtivoParaLoja(scope.storeId) ? await prisma.financeiroPerfil.findUnique({
       where: { storeId: scope.storeId }, select: { tipo: true, ativo: true, ownerAdminUserId: true },
     }) : null
     if (perfil && (perfil.tipo !== "EMPRESA" || !perfil.ativo || perfil.ownerAdminUserId !== null)) throw new FinanceiroReadError()
@@ -143,7 +143,9 @@ export async function requireLeituraContadorEmpresa(scope: Readonly<{ storeId: s
   }
 }
 
-async function gestorMoneyLigado() { return (await import("./ativacao")).gestorMoneyAtivo() }
+async function gestorMoneyLigadoNaLoja(storeId: string) {
+  return (await import("./ativacao")).gestorMoneyAtivoParaLoja(storeId)
+}
 
 function validarSeletoresEmpresa(req: Request | undefined, storeId: string) {
   if (req) {
@@ -164,7 +166,7 @@ export async function apiGuardLeituraFinanceira(
 ): Promise<NextResponse | null> {
   try {
     // Desligado: como na main (requireModuleApi já exige que TODOS os seletores sejam autorizados).
-    if (await gestorMoneyLigado()) validarSeletoresEmpresa(req, storeId)
+    if (await gestorMoneyLigadoNaLoja(storeId)) validarSeletoresEmpresa(req, storeId)
     await requireLeituraFinanceiraEmpresa(storeId, check)
     return null
   } catch (e) {
@@ -179,7 +181,7 @@ export async function apiGuardLeituraOperacional(
   req?: Request,
 ): Promise<NextResponse | null> {
   try {
-    if (await gestorMoneyLigado()) validarSeletoresEmpresa(req, storeId)
+    if (await gestorMoneyLigadoNaLoja(storeId)) validarSeletoresEmpresa(req, storeId)
     await requireLeituraOperacionalEmpresa(storeId, check)
     return null
   } catch (e) {

@@ -8,7 +8,7 @@
  *  - verificarPeriodoFechado: retorna true se a data está dentro de um período fechado
  */
 
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import { prisma } from "@/lib/prisma"
 import { safeMoney } from "@/lib/financeiro/contracts/valores"
@@ -69,10 +69,10 @@ function toPublico(f: FechamentoFinanceiro): FechamentoPublico {
   }
 }
 
-function dateToDataRef(d: Date): string {
+function dateToDataRef(d: Date, storeId?: string): string {
   // Ativação controlada: desligado, a chave do dia é a da main (UTC), para não mudar a chave de
   // fechamentos já gravados perto da meia-noite; ligado, o dia civil de São Paulo (G004/G005).
-  return gestorMoneyAtivo() ? diaSaoPaulo(d.toISOString()) : d.toISOString().slice(0, 10)
+  return gestorMoneyAtivoParaLoja(storeId) ? diaSaoPaulo(d.toISOString()) : d.toISOString().slice(0, 10)
 }
 
 function primeiroDiaMes(mes: number, ano: number): string {
@@ -123,7 +123,7 @@ export async function verificarPeriodoFechado(
   storeId: string,
   data: Date | string,
 ): Promise<{ fechado: boolean; fechamento?: FechamentoPublico }> {
-  const d = typeof data === "string" ? data.slice(0, 10) : dateToDataRef(data)
+  const d = typeof data === "string" ? data.slice(0, 10) : dateToDataRef(data, storeId)
   const [ano, mes] = d.split("-").map(Number)
   const mesRef = primeiroDiaMes(mes, ano)
 
@@ -151,8 +151,8 @@ export async function fecharDia(
   opts: { observacao?: string; fechadoPor?: string; saldoInformado?: number } = {},
 ): Promise<FechamentoPublico> {
   const d = data
-    ? (typeof data === "string" ? data.slice(0, 10) : dateToDataRef(data))
-    : dateToDataRef(new Date())
+    ? (typeof data === "string" ? data.slice(0, 10) : dateToDataRef(data, storeId))
+    : dateToDataRef(new Date(), storeId)
 
   const [ano, mes] = d.split("-").map(Number)
 
@@ -213,7 +213,7 @@ export async function fecharMes(
   const dataReferencia = primeiroDiaMes(mes, ano)
   // Desligado: o DRE legado (cliente global, como na main) é calculado ANTES da transação — dentro
   // dela disputaria a conexão com a transação interativa e seguraria a trava da competência.
-  const snapshotForaDaTransacao = gestorMoneyAtivo() ? undefined : await getDREMensal(storeId, mes, ano).catch(() => null)
+  const snapshotForaDaTransacao = gestorMoneyAtivoParaLoja(storeId) ? undefined : await getDREMensal(storeId, mes, ano).catch(() => null)
 
   return prisma.$transaction(async tx => {
     await travarCompetenciaFinanceira(tx, storeId, dataReferencia.slice(0, 7))

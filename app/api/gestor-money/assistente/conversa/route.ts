@@ -4,6 +4,7 @@ import { dependenciasServidor } from "@/lib/gestor-money-assistente/adaptador-se
 import { criarProviderTranscricaoOpenAI } from "@/lib/gestor-money-assistente/multimodal/audio-g009"
 import { criarProviderDocumentoOpenAI } from "@/lib/gestor-money-assistente/multimodal/documento-g010"
 import { repositorioConversaWebPg } from "@/lib/gestor-money-assistente/web/persistencia"
+import { atingiuLimiteMidiaWeb, MENSAGEM_LIMITE_MIDIA_WEB, registrarMidiaProcessadaWeb } from "@/lib/gestor-money-assistente/web/limite-midia"
 import { ErroConversaWeb, lerMidiaConversa, lerTurnoWeb, processarTurnoWeb, rotuloTurnoWeb } from "@/lib/gestor-money-assistente/web/turno"
 import type { PerfilAutorizado, Principal } from "@/lib/gestor-money-assistente/tipos"
 
@@ -51,9 +52,18 @@ export async function POST(req: Request) {
     if ("arquivo" in turno) {
       const permiteMidia = await requireGestorMoneyApiContext(seletor(req), "edit")
       if (!permiteMidia.ok) return permiteMidia.response
+      if (await atingiuLimiteMidiaWeb(contexto.userId)) {
+        throw new ErroConversaWeb(429, MENSAGEM_LIMITE_MIDIA_WEB)
+      }
+      const audioProvider = criarProviderTranscricaoOpenAI(process.env)
+      const documentoProvider = criarProviderDocumentoOpenAI(process.env)
+      if ((turno.tipo === "audio" && audioProvider.id !== "INDISPONIVEL")
+        || (turno.tipo === "documento" && documentoProvider.id !== "INDISPONIVEL")) {
+        await registrarMidiaProcessadaWeb(contexto.userId)
+      }
       midia = await lerMidiaConversa(turno, {
-        audio: criarProviderTranscricaoOpenAI(process.env),
-        documento: criarProviderDocumentoOpenAI(process.env),
+        audio: audioProvider,
+        documento: documentoProvider,
       }, req.signal)
       req.signal.throwIfAborted()
       const vigente = await requireGestorMoneyApiContext(seletor(req), "edit")

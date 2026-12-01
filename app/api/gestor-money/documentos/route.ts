@@ -1,5 +1,7 @@
 import { z } from "zod"
+import { requireEnterpriseSession } from "@/lib/auth/guard-enterprise"
 import {
+  exigirGestorMoneyHabilitado,
   requireGestorMoneyApiContext,
   respostaPrivadaJson,
   seletorPerfilApiSchema,
@@ -69,6 +71,15 @@ const uploadBodySchema = z
  * Em runtime produtivo sem liberação G003-STORAGE em `lib/gastos/documentos.ts`, falha fechado com 503.
  */
 export async function POST(req: Request) {
+  const disabled = exigirGestorMoneyHabilitado()
+  if (disabled) return disabled
+  const session = await requireEnterpriseSession()
+  if (!session.ok) {
+    return respostaPrivadaJson(
+      { ok: false, code: session.status === 401 ? "nao_autenticado" : "acesso_negado", error: session.error },
+      session.status === 401 ? 401 : 403
+    )
+  }
   let raw: unknown
   try {
     raw = await req.json()

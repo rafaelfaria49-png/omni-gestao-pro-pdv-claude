@@ -266,7 +266,8 @@ async function iniciarRascunho(t: Turno, intencao: IntencaoEscrita, extracao: Ex
   if (intencao === "TRANSFERENCIA" && extracao.transferenciaEntreDominios) {
     const temPessoal = perfis.some(p => p.ref.tipo === "PESSOAL")
     const temEmpresa = perfis.some(p => p.ref.tipo === "EMPRESA")
-    if ((temPessoal && temEmpresa) || /\b(empresa|loja|pj|cnpj)\b/i.test(norm.texto)) {
+    if ((temPessoal && temEmpresa) || /\b(empresa|loja|pj|cnpj)\b/i.test(norm.texto)
+      || (t.deps.exigirTokenConfirmacao && /\b(pessoal|particular)\b/i.test(norm.texto))) {
       t.codigo = "transferencia_entre_dominios_nao_suportada"
       t.mensagens.push(
         "No assistente, uma transferência só pode ligar contas do mesmo perfil.",

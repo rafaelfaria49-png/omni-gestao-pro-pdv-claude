@@ -1,6 +1,6 @@
 "use server"
 import { ensureDefaultOmniAgentAutomations } from "@/lib/omni-agent/omni-automation-engine"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
 
 import { prisma } from "@/lib/prisma"
@@ -53,7 +53,7 @@ async function logExec(storeId: string, commandId: string, ok: boolean, detail: 
         action: ok ? "OMNI_AGENT_EXEC_OK" : "OMNI_AGENT_EXEC_ERRO",
         userLabel: "Omni Agent HUB",
         // Desligado: trilha detalhada da main. Ligado: minimização do G003 (sem conteúdo privado).
-        detail: gestorMoneyAtivo() ? (ok ? "Comando concluído." : "Comando recusado ou indisponível.") : detail.slice(0, 4000),
+        detail: gestorMoneyAtivoParaLoja(sid) ? (ok ? "Comando concluído." : "Comando recusado ou indisponível.") : detail.slice(0, 4000),
         metadata: omniAgentAuditMetadata(sid, { commandId }),
         source: "omni_agent",
       },
@@ -605,7 +605,7 @@ export async function listOmniAgentAutomations(storeId: string): Promise<OmniAge
 
   await requireLeituraOperacionalEmpresa(sid, p => p.workspace.omniAgent)
   // Desligado: como na main, a lista garante as automações padrão da loja.
-  if (!gestorMoneyAtivo()) await ensureDefaultOmniAgentAutomations(sid)
+  if (!gestorMoneyAtivoParaLoja(sid)) await ensureDefaultOmniAgentAutomations(sid)
 
   const rows = await prisma.omniAgentAutomation.findMany({
     where: { storeId: sid },

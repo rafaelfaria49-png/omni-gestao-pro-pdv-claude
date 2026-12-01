@@ -1,4 +1,4 @@
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivo, gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { GET as getLegadoMain } from "@/lib/financeiro/legado-main/rotas/exportar"
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { ConsultaFinanceiraError, diaNoFusoConsulta, intervaloConsulta } from "@/lib/gastos/query-calculo"
@@ -254,6 +254,7 @@ export async function GET(req: Request) {
   if (!storeId) {
     return respostaFinanceiraPrivada(NextResponse.json({ ok: false, error: "storeId obrigatório" }, { status: 400 }))
   }
+  if (!gestorMoneyAtivoParaLoja(storeId)) return respostaFinanceiraPrivada(await getLegadoMain(req as never))
   const url = new URL(req.url)
 
   const tipo = url.searchParams.get("tipo") ?? "movimentacoes"

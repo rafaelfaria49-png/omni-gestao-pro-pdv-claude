@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { dataCivil } from "@/lib/gastos/operacao-schema"
 import { erroConsultaFinanceira } from "@/lib/gastos/query"
-import { requireGestorMoneyApiContext, respostaPrivadaJson, seletorPerfilApiSchema } from "@/lib/gestor-money/server/auth-boundary"
+import { exigirGestorMoneyHabilitado, requireGestorMoneyApiContext, respostaPrivadaJson, seletorPerfilApiSchema } from "@/lib/gestor-money/server/auth-boundary"
 import { mapearErroIntegracaoReal } from "@/lib/gestor-money/server/operations-adapter"
 import {
   ajusteMovimentacaoSchema,
@@ -43,6 +43,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const disabled = exigirGestorMoneyHabilitado()
+  if (disabled) return disabled
   if (req.headers.get("x-gestor-money-ajuste") !== "1" ||
       req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     return respostaPrivadaJson({ ok: false, code: "origem_invalida", error: "Não foi possível verificar a origem do ajuste." }, 403)

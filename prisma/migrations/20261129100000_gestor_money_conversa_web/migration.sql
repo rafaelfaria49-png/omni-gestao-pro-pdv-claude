@@ -1,3 +1,6 @@
+BEGIN;
+SET LOCAL lock_timeout = '500ms';
+
 CREATE TABLE "gm_assist_web_conversas" (
   "userId" TEXT NOT NULL,
   "perfilId" TEXT NOT NULL,
@@ -17,10 +20,16 @@ ALTER TABLE "gm_assist_web_conversas" FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY "gm_assist_web_sessao_perfil" ON "gm_assist_web_conversas"
   USING (
-    "userId" = current_setting('app.gm_web_user', true)
-    AND "perfilId" = current_setting('app.gm_web_perfil', true)
+    NOT public.gm_papel_g006()
+    AND "userId" = nullif(current_setting('app.gm_web_user', true), '')
+    AND "perfilId" = nullif(current_setting('app.gm_web_perfil', true), '')
   )
   WITH CHECK (
-    "userId" = current_setting('app.gm_web_user', true)
-    AND "perfilId" = current_setting('app.gm_web_perfil', true)
+    NOT public.gm_papel_g006()
+    AND "userId" = nullif(current_setting('app.gm_web_user', true), '')
+    AND "perfilId" = nullif(current_setting('app.gm_web_perfil', true), '')
   );
+
+REVOKE ALL ON public."gm_assist_web_conversas" FROM PUBLIC;
+
+COMMIT;

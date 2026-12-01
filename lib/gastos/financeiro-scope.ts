@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/generated/prisma"
 import { getEnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import type { FinanceiroContextoAutorizado } from "./types"
-import { gestorMoneyAtivo } from "./ativacao"
+import { gestorMoneyAtivoParaLoja } from "./ativacao"
 import { aplicarContextoRls } from "./rls-contexto"
 
 export type FinanceiroDb = Prisma.TransactionClient
@@ -146,7 +146,7 @@ export async function dadosFinanceirosEmpresa(
   db: FinanceiroDb, storeId: string, valor?: number,
   refs: { carteiraId?: string | null; carteiraHistoricaId?: string | null; pagarTituloId?: string; receberTituloId?: string } = {},
 ) {
-  if (!gestorMoneyAtivo()) {
+  if (!gestorMoneyAtivoParaLoja(storeId)) {
     // Gestor Money desligado: comportamento exato do legado (perfilId NULL = empresarial pela
     // Store obrigatória), sem criar/adotar perfil e sem travas novas — mesmo que exista um perfil
     // de uma ativação anterior, inclusive DESATIVADO: o Financeiro existente nunca congela por ele.

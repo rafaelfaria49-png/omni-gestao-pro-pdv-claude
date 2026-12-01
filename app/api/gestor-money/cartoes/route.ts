@@ -1,5 +1,6 @@
 import { z } from "zod"
 import {
+  exigirGestorMoneyHabilitado,
   requireGestorMoneyApiContext,
   respostaPrivadaJson,
   seletorPerfilApiSchema,
@@ -60,6 +61,8 @@ const criarCartaoBodySchema = z
   .strict()
 
 export async function POST(req: Request) {
+  const disabled = exigirGestorMoneyHabilitado()
+  if (disabled) return disabled
   let raw: unknown
   try {
     raw = await req.json()
@@ -97,6 +100,8 @@ const editarCartaoBodySchema = z
  * e auditoria imutável em `cartoes_limites_eventos` (`CADASTRO` | `ALTERACAO` | `REMOCAO`).
  */
 export async function PATCH(req: Request) {
+  const disabled = exigirGestorMoneyHabilitado()
+  if (disabled) return disabled
   let raw: unknown
   try {
     raw = await req.json()

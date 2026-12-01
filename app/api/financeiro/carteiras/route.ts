@@ -1,4 +1,4 @@
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivo, gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { GET as getLegadoMain } from "@/lib/financeiro/legado-main/rotas/carteiras"
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { erroConsultaFinanceira } from "@/lib/gastos/query"
@@ -31,6 +31,7 @@ export async function GET(req: NextRequest) {
 
   const storeId = opsLojaIdFromRequest(req)
   if (!storeId) return respostaFinanceiraPrivada(err("Loja não identificada.", "STORE_REQUIRED", 400))
+  if (!gestorMoneyAtivoParaLoja(storeId)) return respostaFinanceiraPrivada(await getLegadoMain(req as never))
   const denied = await apiGuardLeituraFinanceira(storeId, undefined, req)
   if (denied) return respostaFinanceiraPrivada(denied)
   const apenasAtivas = req.nextUrl.searchParams.get("ativas") === "1"

@@ -3,6 +3,7 @@ import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { canAccessStore, canUseModule, getEnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import { resolveStoreModules } from "@/lib/auth/access-policy"
+import { gestorMoneyAtivoParaLoja } from "./ativacao"
 import { declararDonoPessoalRls } from "./rls-contexto"
 import type {
   FinanceiroAcao,
@@ -45,9 +46,13 @@ export async function requireFinanceiroPerfilAccess(
     if (!parsed.success || (acao !== "view" && acao !== "edit")) return negado()
     const userId = base.session.user.id
     const seletor = parsed.data
-    // Reconciliação main: EMPRESA também exige o módulo finance contratado para a loja (access-policy).
-    if (seletor.tipo === "EMPRESA" && (!canAccessStore(base.session, seletor.storeId)
-      || !canUseModule(base.session, "finance", seletor.storeId))) return negado()
+    // Reconciliação main: EMPRESA também exige o módulo finance contratado para a loja (access-policy)
+    // e respeita a allowlist piloto por loja quando GESTOR_MONEY_PILOT_STORE_IDS estiver definida.
+    if (seletor.tipo === "EMPRESA" && (
+      !canAccessStore(base.session, seletor.storeId)
+      || !canUseModule(base.session, "finance", seletor.storeId)
+      || (Boolean(process.env.GESTOR_MONEY_PILOT_STORE_IDS?.trim()) && !gestorMoneyAtivoParaLoja(seletor.storeId))
+    )) return negado()
     return await emitirContexto(userId, seletor, acao, null)
   } catch {
     return { ok: false, status: 503, error: "Não foi possível validar o acesso financeiro." }
@@ -73,6 +78,7 @@ export async function requireFinanceiroPerfilAccessPorPrincipal(
       || (acao !== "view" && acao !== "edit")) return negado()
     const seletor = parsed.data
     if (seletor.tipo === "EMPRESA") {
+      if (process.env.GESTOR_MONEY_PILOT_STORE_IDS?.trim() && !gestorMoneyAtivoParaLoja(seletor.storeId)) return negado()
       const [user, store] = await Promise.all([
         prisma.adminUser.findUnique({ where: { id: principal.userId }, select: { mustChangePassword: true, role: true } }),
         prisma.store.findUnique({ where: { id: seletor.storeId }, select: { moduleAccess: true } }),

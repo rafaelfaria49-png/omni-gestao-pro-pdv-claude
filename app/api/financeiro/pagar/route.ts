@@ -1,5 +1,5 @@
 import { requireModuleApi } from "@/lib/auth/module-access"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { consultarFinanceiroEmpresa, diaNoFusoConsulta, erroConsultaFinanceira, reaisConsulta, resumoTitulosConsulta } from "@/lib/gastos/query"
 import { estornarPagamentoHub, pagarTituloHub } from "@/lib/gastos/apply"
 import { contextoEmpresaOperacao } from "@/lib/gastos/operacoes"
@@ -298,7 +298,7 @@ export async function GET(req: Request) {
 
   // Ligado: a lista vem da consulta canônica G005 (pago/restante por alocação estruturada, anomalia
   // legada recusada com 409). Desligado: corpo da main abaixo, sem nenhuma alteração.
-  if (gestorMoneyAtivo()) return respostaFinanceiraPrivada(await getPagarGestorMoney(storeId, localKeyParam))
+  if (gestorMoneyAtivoParaLoja(storeId)) return respostaFinanceiraPrivada(await getPagarGestorMoney(storeId, localKeyParam))
 
   try {
     await prismaEnsureConnected()
@@ -464,7 +464,7 @@ export async function PATCH(req: Request) {
 
   // Gestor Money LIGADO: liquidar/parcial/estornar pelo motor G004, com a chave de idempotência do navegador.
   // Desligado (padrão), nada abaixo muda: o caminho da main/#397 segue intacto. `cancelar` é sempre da main.
-  if (gestorMoneyAtivo() && parsed.data.op !== "cancelar") {
+  if (gestorMoneyAtivoParaLoja(storeId) && parsed.data.op !== "cancelar") {
     return respostaFinanceiraPrivada(await patchPagarGestorMoney(storeId, json, actor))
   }
 

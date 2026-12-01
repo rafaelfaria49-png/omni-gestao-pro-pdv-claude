@@ -1,4 +1,4 @@
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import * as legado from "@/lib/financeiro/legado-main/dre"
 import { consultarEventosFinanceirosEmpresaNaTransacao, reaisConsulta } from "@/lib/gastos/query"
 import { diaNoFusoConsulta, intervaloConsulta } from "@/lib/gastos/query-calculo"
@@ -340,7 +340,7 @@ export async function getDREMensal(
   mes?: number,
   ano?: number,
   db: FinanceiroDb = prisma,
-): Promise<DREMensal> { if (!gestorMoneyAtivo()) return legado.getDREMensal(storeId, mes, ano);
+): Promise<DREMensal> { if (!gestorMoneyAtivoParaLoja(storeId)) return legado.getDREMensal(storeId, mes, ano);
   if(db===prisma){
     return prisma.$transaction(async tx=>{
       await tx.$executeRaw`SET TRANSACTION READ ONLY`

@@ -1,5 +1,5 @@
 "use server"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
 
 import { prisma } from "@/lib/prisma"
@@ -71,7 +71,7 @@ async function logMemoryAudit(
         action,
         userLabel: "Omni Agent HUB",
         // Desligado: trilha detalhada da main. Ligado: minimização do G003.
-        detail: gestorMoneyAtivo() ? "Metadados da memória operacional atualizados." : detail.slice(0, 4000),
+        detail: gestorMoneyAtivoParaLoja(storeId) ? "Metadados da memória operacional atualizados." : detail.slice(0, 4000),
         metadata: omniAgentAuditMetadata(storeId, extra),
         source: "omni_agent",
       },

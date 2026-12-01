@@ -8,6 +8,7 @@
  * continua sendo a autoridade (FOR UPDATE + índice único) — esta lista só ajuda a escolher.
  */
 import type { prisma as prismaClient } from "@/lib/prisma"
+import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 
 export const PAGAMENTOS_EXISTENTES_DIAS = 60
 export const PAGAMENTOS_EXISTENTES_MAX = 50
@@ -66,13 +67,12 @@ export async function listarPagamentosExistentes(
 ): Promise<PagamentoExistenteView[]> {
   const desde = new Date(agora.getTime() - PAGAMENTOS_EXISTENTES_DIAS * 24 * 60 * 60 * 1000)
   const movs = await db.movimentacaoFinanceira.findMany({
-    where: {
-      storeId,
+    where: leituraEmpresaWhere(storeId, {
       tipo: "entrada",
       origem: "manual",
       referenciaId: null,
       createdAt: { gte: desde },
-    },
+    }),
     orderBy: { createdAt: "desc" },
     // Folga para as já vinculadas, removidas depois.
     take: PAGAMENTOS_EXISTENTES_MAX * 4,

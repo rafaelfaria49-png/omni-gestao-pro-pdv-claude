@@ -13,12 +13,12 @@ import { isPlatformSession } from "@/lib/auth/access-policy"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { storeIdFromAssistecRequestForRead, storeIdFromAssistecRequestForWrite } from "@/lib/store-id-from-request"
 import { aparelhoPermissionsForRole } from "@/lib/aparelhos/permissions"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { apiGuardLeituraFinanceira } from "@/lib/gastos/read-scope"
 import type { FinanceiroAcesso } from "./custos/service"
 
 async function acessoFinanceiroComercial(req: Request, storeId: string, permissoes: FinanceiroAcesso): Promise<FinanceiroAcesso> {
-  const view = permissoes.view && (!gestorMoneyAtivo() || !(await apiGuardLeituraFinanceira(storeId, undefined, req)))
+  const view = permissoes.view && (!gestorMoneyAtivoParaLoja(storeId) || !(await apiGuardLeituraFinanceira(storeId, undefined, req)))
   return { view, edit: view && permissoes.edit }
 }
 

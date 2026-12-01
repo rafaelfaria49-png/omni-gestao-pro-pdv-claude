@@ -4,12 +4,19 @@ import {
   type MeioPagamentoGasto,
   type PropostaMultimodalExtraida,
 } from "@/lib/gestor-money/contracts"
+import { requireEnterpriseSession } from "@/lib/auth/guard-enterprise"
 import {
+  exigirGestorMoneyHabilitado,
   requireGestorMoneyApiContext,
   respostaPrivadaJson,
 } from "@/lib/gestor-money/server/auth-boundary"
 import { diagnosticarStorageComprovantes } from "@/lib/gestor-money/server/documents-adapter"
 import { duplicidadeG005 } from "@/lib/gestor-money-assistente/adaptador-servidor"
+import {
+  atingiuLimiteMidiaWeb,
+  MENSAGEM_LIMITE_MIDIA_WEB,
+  registrarMidiaProcessadaWeb,
+} from "@/lib/gestor-money-assistente/web/limite-midia"
 import { diaCivil } from "@/lib/gestor-money-assistente/datas"
 import { interpretar } from "@/lib/gestor-money-assistente/interpretacao"
 import {
@@ -65,6 +72,29 @@ function rotuloTipoDocumento(tipo: string): string {
   return mapa[tipo] ?? "Documento"
 }
 
+const MAX_MULTIPART_BYTES =
+  Math.max(LIMITES_MIDIA.MAX_BYTES_AUDIO, LIMITES_MIDIA.MAX_BYTES_DOCUMENTO) + 64 * 1024
+
+class PayloadMultimodalExcedidoError extends Error {}
+
+function limitarCorpoMultipart(req: Request, maxBytes: number): Response {
+  const length = req.headers.get("content-length")
+  if (length !== null && Number(length) > maxBytes) {
+    throw new PayloadMultimodalExcedidoError()
+  }
+  let bytes = 0
+  const body = req.body?.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength
+        if (bytes > maxBytes) throw new PayloadMultimodalExcedidoError()
+        controller.enqueue(chunk)
+      },
+    })
+  )
+  return new Response(body, { headers: { "Content-Type": req.headers.get("content-type") ?? "" } })
+}
+
 /**
  * POST /api/gestor-money/assistente/multimodal
  *
@@ -75,10 +105,27 @@ function rotuloTipoDocumento(tipo: string): string {
  * REGRA INEGOCIÁVEL: ZERO escritas financeiras nesta rota.
  */
 export async function POST(req: Request) {
+  const disabled = exigirGestorMoneyHabilitado()
+  if (disabled) return disabled
+
+  const session = await requireEnterpriseSession()
+  if (!session.ok) {
+    return respostaPrivadaJson(
+      { ok: false, code: session.status === 401 ? "nao_autenticado" : "acesso_negado", error: session.error },
+      session.status === 401 ? 401 : 403
+    )
+  }
+
   let form: FormData
   try {
-    form = await req.formData()
-  } catch {
+    form = await limitarCorpoMultipart(req, MAX_MULTIPART_BYTES).formData()
+  } catch (err) {
+    if (err instanceof PayloadMultimodalExcedidoError) {
+      return respostaPrivadaJson(
+        { ok: false, code: "MIDIA_MUITO_GRANDE", error: "O arquivo excede o tamanho máximo aceito." },
+        413
+      )
+    }
     return respostaPrivadaJson(
       { ok: false, code: "invalid_multipart", error: "Envie os dados em formato multipart/form-data." },
       400
@@ -173,8 +220,18 @@ export async function POST(req: Request) {
   const hoje = diaCivil(new Date())
 
   try {
+    if (await atingiuLimiteMidiaWeb(authRes.contexto.userId)) {
+      return respostaPrivadaJson(
+        { ok: false, code: "LIMITE_MIDIA_EXCEDIDO", error: MENSAGEM_LIMITE_MIDIA_WEB, transitorio: true },
+        429
+      )
+    }
+
     if (tipo === "audio") {
       const provider = criarProviderTranscricaoOpenAI(process.env)
+      if (provider.id !== "INDISPONIVEL") {
+        await registrarMidiaProcessadaWeb(authRes.contexto.userId)
+      }
       const nomeArquivo = fileEntry.name?.trim() || `audio.${midia.extensao}`
       const resAudio = await processarAudioG009(
         {
@@ -304,6 +361,9 @@ export async function POST(req: Request) {
 
     // ── Documento (Imagem / PDF) G010 ──
     const provider = criarProviderDocumentoOpenAI(process.env)
+    if (provider.id !== "INDISPONIVEL") {
+      await registrarMidiaProcessadaWeb(authRes.contexto.userId)
+    }
     const nomeArquivo = fileEntry.name?.trim() || `documento.${midia.extensao}`
     const resDoc = await processarDocumentoG010(
       {

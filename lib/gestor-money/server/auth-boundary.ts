@@ -9,7 +9,7 @@ import {
   getEnterprisePermissions,
 } from "@/lib/auth/enterprise-permissions"
 import { requireFinanceiroPerfilAccess } from "@/lib/gastos/access"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivo, gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { respostaFinanceiraPrivada } from "@/lib/gastos/read-scope"
 import { declararDonoPessoalRls } from "@/lib/gastos/rls-contexto"
 import type { FinanceiroAcao, FinanceiroContextoAutorizado } from "@/lib/gastos/types"
@@ -81,6 +81,20 @@ export async function requireGestorMoneyApiContext(
           error: "Selecione um perfil financeiro válido.",
         },
         422
+      ),
+    }
+  }
+
+  if (parsed.data.tipo === "EMPRESA" && !gestorMoneyAtivoParaLoja(parsed.data.storeId)) {
+    return {
+      ok: false,
+      response: respostaPrivadaJson(
+        {
+          ok: false,
+          code: "module_disabled",
+          error: "O Gestor Money está indisponível para esta unidade.",
+        },
+        404
       ),
     }
   }
@@ -199,7 +213,7 @@ export async function listarPerfisAutorizadosServidor(): Promise<
   }
 
   for (const emp of perfisEmpresaDb) {
-    if (!emp.storeId) continue
+    if (!emp.storeId || !gestorMoneyAtivoParaLoja(emp.storeId)) continue
     if (!canAccessStore(base.session, emp.storeId) || !canUseModule(base.session, "finance", emp.storeId)) {
       continue
     }

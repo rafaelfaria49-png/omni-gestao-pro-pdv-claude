@@ -1,5 +1,6 @@
 import { z } from "zod"
 import {
+  exigirGestorMoneyHabilitado,
   requireGestorMoneyApiContext,
   respostaPrivadaJson,
   seletorPerfilApiSchema,
@@ -30,6 +31,8 @@ const patchBodySchema = z
   .strict()
 
 export async function POST(req: Request) {
+  const disabled = exigirGestorMoneyHabilitado()
+  if (disabled) return disabled
   let raw: unknown
   try {
     raw = await req.json()
@@ -56,6 +59,8 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
+  const disabled = exigirGestorMoneyHabilitado()
+  if (disabled) return disabled
   let raw: unknown
   try {
     raw = await req.json()

@@ -1,5 +1,6 @@
 import { z } from "zod"
 import {
+  exigirGestorMoneyHabilitado,
   requireGestorMoneyApiContext,
   respostaPrivadaJson,
   seletorPerfilApiSchema,
@@ -39,6 +40,8 @@ const envelopeSchema = z
   .strict()
 
 export async function POST(req: Request) {
+  const disabled = exigirGestorMoneyHabilitado()
+  if (disabled) return disabled
   let raw: unknown
   try {
     raw = await req.json()

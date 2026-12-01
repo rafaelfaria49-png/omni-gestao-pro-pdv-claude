@@ -6,6 +6,9 @@
 -- Sem a migration, as rotas comerciais respondem 503 COMERCIAL_NAO_INSTALADO e nenhuma venda comum
 -- consulta estas tabelas. Reversão (somente sem dados reais): down.sql.
 
+BEGIN;
+SET LOCAL lock_timeout = '500ms';
+
 -- CreateTable
 CREATE TABLE "comercial_perfis_unidade" (
     "id" TEXT NOT NULL,
@@ -268,3 +271,5 @@ ALTER TABLE "caixa_regularizacoes" ADD CONSTRAINT "caixa_regularizacoes_ref_ck" 
 ALTER TABLE "caixa_regularizacoes" ADD CONSTRAINT "caixa_regularizacoes_justificativa_ck" CHECK (length(btrim("justificativa")) >= 10);
 CREATE OR REPLACE TRIGGER "caixa_regularizacoes_append_only_trg" BEFORE UPDATE OR DELETE ON "caixa_regularizacoes"
   FOR EACH ROW EXECUTE FUNCTION "comercial_append_only"();
+
+COMMIT;

@@ -7,7 +7,7 @@ import { respostaFinanceiraPrivada } from "@/lib/gastos/read-scope"
 import { aplicarOperacaoGasto } from "@/lib/gastos/apply"
 import { cancelarRevisaoGasto, contextoEmpresaOperacao, corrigirRevisaoGasto, prepararRevisaoGasto } from "@/lib/gastos/operacoes"
 import { identificadorOperacao, chaveOperacao, instante, normalizarPropostaGasto, OperacaoGastoError } from "@/lib/gastos/operacao-schema"
-import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
+import { gestorMoneyAtivo, gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -30,6 +30,7 @@ export async function POST(req: Request) {
   if (moduleDenied) return respostaFinanceiraPrivada(moduleDenied)
   const storeId = storeIdFromAssistecRequestForWrite(req)
   if (!storeId) return responder({ ok: false, code: "store_missing" }, 400)
+  if (!gestorMoneyAtivoParaLoja(storeId)) return responder({ ok: false, code: "not_found" }, 404)
   const denied = await apiGuardFinanceiroEditEnterpriseOrLegacy(storeId)
   if (denied) return respostaFinanceiraPrivada(denied)
   let raw: unknown

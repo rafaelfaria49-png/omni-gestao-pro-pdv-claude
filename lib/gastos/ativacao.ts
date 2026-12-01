@@ -13,3 +13,23 @@
 export function gestorMoneyAtivo(env: Record<string, string | undefined> = process.env): boolean {
   return env.GESTOR_MONEY_ENABLED === "true"
 }
+
+/**
+ * Permite ativação piloto restrita por loja (`GESTOR_MONEY_PILOT_STORE_IDS`, ex.: "loja-1")
+ * sem ativar/auto-criar `FinanceiroPerfil` nem alterar o fluxo legado das demais lojas.
+ * - `GESTOR_MONEY_ENABLED !== "true"` → sempre false.
+ * - `GESTOR_MONEY_PILOT_STORE_IDS` ausente/vazio → vale para todas as lojas.
+ * - `GESTOR_MONEY_PILOT_STORE_IDS` definido → vale SOMENTE para os storeIds listados.
+ */
+export function gestorMoneyAtivoParaLoja(
+  storeId: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (!gestorMoneyAtivo(env)) return false
+  const raw = env.GESTOR_MONEY_PILOT_STORE_IDS?.trim()
+  if (!raw) return true
+  const sid = typeof storeId === "string" ? storeId.trim() : ""
+  if (!sid) return false
+  const permitidas = new Set(raw.split(",").map((s) => s.trim()).filter(Boolean))
+  return permitidas.has(sid)
+}
