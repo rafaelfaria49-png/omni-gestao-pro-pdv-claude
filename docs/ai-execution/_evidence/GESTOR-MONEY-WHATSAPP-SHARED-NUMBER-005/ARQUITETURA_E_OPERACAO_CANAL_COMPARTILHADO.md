@@ -1,5 +1,7 @@
 # Entrada do Gestor Money pelo WhatsApp comercial
 
+O piloto restrito ao proprietário e as condições para reutilizar o número estão no [runbook do piloto](../GESTOR-MONEY-WHATSAPP-SHARED-PILOT-006/PILOTO_FOUNDER.md). Este documento descreve a alternativa web de continuidade.
+
 Data de referência 2 de dezembro de 2026. Base `18b9921` com as entregas #423 e #424 integradas.
 
 ## Inventário e elegibilidade

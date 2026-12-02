@@ -14,6 +14,7 @@ import { sendTemplateMessage, sendTextMessage, WhatsAppCloudApiError } from "@/l
 import type { MensagemResultado, TransporteEnvioG006 } from "@/lib/gastos/outbox"
 import type { FalhaTransporte } from "@/lib/gastos/retry"
 import { formatarCentavos } from "../texto"
+import { CREDENCIAL_PILOTO_FOUNDER, configuracaoPilotoFounder } from "./piloto-founder"
 import type { MensagemConversa, ResultadoTransporte, TransporteConversa } from "./respostas"
 
 export type EnvioRegistrado = { para: string; texto: string; externalMessageId: string; canalId: string }
@@ -83,6 +84,14 @@ export function transporteMetaGestao(opts: OpcoesTransporteMeta = {}): Transport
   return {
     modo: "META",
     async enviar(m, signal) {
+      const reservadoAoPiloto = m.phoneNumberId === env.GESTOR_MONEY_WHATSAPP_PILOTO_PHONE_ID ||
+        m.credenciais.accessToken === env[CREDENCIAL_PILOTO_FOUNDER]
+      if (reservadoAoPiloto) {
+        const piloto = configuracaoPilotoFounder(env)
+        if (!piloto || piloto.phoneNumberId !== m.phoneNumberId || piloto.remetente !== m.destinatarioE164) {
+          return { tipo: "FALHA", falha: { tipo: "CONFIG" } }
+        }
+      }
       const toDigits = m.destinatarioE164.replace(/\D/g, "")
       try {
         const r = (await enviarTexto(m.credenciais, toDigits, m.texto, signal)) as {
@@ -92,7 +101,7 @@ export function transporteMetaGestao(opts: OpcoesTransporteMeta = {}): Transport
         return id ? { tipo: "ACEITO", externalMessageId: id } : { tipo: "FALHA", falha: { tipo: "DESCONHECIDA" } }
       } catch (e) {
         // Fora da janela de 24h (Meta 131047): usa template aprovado configurado, se existir.
-        if (e instanceof WhatsAppCloudApiError && e.metaCode === META_CODE_FORA_JANELA_24H && templateRetomada) {
+        if (!reservadoAoPiloto && e instanceof WhatsAppCloudApiError && e.metaCode === META_CODE_FORA_JANELA_24H && templateRetomada) {
           try {
             const tplRes = (await enviarTemplate(
               m.credenciais,

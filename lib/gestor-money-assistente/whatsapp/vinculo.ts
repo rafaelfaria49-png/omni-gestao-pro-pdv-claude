@@ -20,6 +20,7 @@ export type GmDb = PrismaClient
 type Tx = Prisma.TransactionClient
 
 export const CONSENTIMENTO_VERSAO_ATUAL = "gm-whatsapp-consentimento-v1"
+export const CONSENTIMENTO_PILOTO_FOUNDER = "gm-whatsapp-founder-coexistence-v1"
 export const VALIDADE_DESAFIO_MS = 10 * 60_000
 export const LIMITE_TENTATIVAS = 5
 export const LIMITE_DESAFIOS_HORA = 5
@@ -35,7 +36,7 @@ export function mascararTelefone(e164: string): string {
   return "+" + "*".repeat(Math.max(4, Math.min(11, e164.length - 5))) + e164.slice(-4)
 }
 
-function hashCodigo(salt: string, codigo: string) {
+export function hashCodigo(salt: string, codigo: string) {
   return createHash("sha256").update(`${salt}:${codigo}`).digest("hex")
 }
 
@@ -51,7 +52,9 @@ async function evento(tx: Tx, e: { tipo: string; adminUserId?: string | null; vi
 export async function iniciarPareamento(db: GmDb, input: { userId: string; telefoneE164: string; consentimentoVersao: string }) {
   const telefone = String(input.telefoneE164 ?? "").trim()
   if (!E164.test(telefone)) throw new VinculoError("TELEFONE_INVALIDO")
-  if (input.consentimentoVersao !== CONSENTIMENTO_VERSAO_ATUAL) throw new VinculoError("CONSENTIMENTO_AUSENTE")
+  if (input.consentimentoVersao !== CONSENTIMENTO_VERSAO_ATUAL && input.consentimentoVersao !== CONSENTIMENTO_PILOTO_FOUNDER) {
+    throw new VinculoError("CONSENTIMENTO_AUSENTE")
+  }
   const codigo = String(randomInt(0, 1_000_000)).padStart(6, "0")
   const salt = randomBytes(16).toString("hex")
   try {
@@ -101,22 +104,40 @@ export function extrairCodigo(texto: string): string | null {
  * Mensagem recebida no canal de GESTÃO de um remetente (autenticado pela Meta). Se o texto for um código,
  * confere contra os desafios PENDENTES daquele telefone. Tudo numa transação, sob lock do telefone.
  */
-export async function confirmarPareamentoPorMensagem(db: GmDb, input: { remetenteE164: string; texto: string }): Promise<ResultadoPareamento> {
-  const codigo = extrairCodigo(input.texto)
-  if (!codigo) return { tipo: "NAO_E_CODIGO" }
+export async function confirmarPareamentoPorMensagem(db: GmDb, input: { remetenteE164: string } & (
+  { texto: string; piloto?: never } |
+  { piloto: { userId: string; desafioId: string; inboxId: string; hash: string }; texto?: never }
+)): Promise<ResultadoPareamento> {
+  const codigo = input.piloto ? "" : extrairCodigo(input.texto)
+  if (codigo === null) return { tipo: "NAO_E_CODIGO" }
+  if (input.piloto && !/^[a-f0-9]{64}$/.test(input.piloto.hash)) return { tipo: "SEM_DESAFIO" }
   if (!E164.test(input.remetenteE164)) return { tipo: "SEM_DESAFIO" }
   const telefone = input.remetenteE164
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"gm-assist-telefone:" + telefone}))`
     const [{ agora }] = await tx.$queryRaw<Array<{ agora: Date }>>`SELECT clock_timestamp() AS agora`
-    const pendentes = await tx.$queryRaw<Array<{ id: string; adminUserId: string; codigoSalt: string; codigoHash: string;
+    if (input.piloto) {
+      const { inboxId, desafioId, userId } = input.piloto
+      const aplicado = await tx.gmAssistEvento.findUnique({ where: { id: inboxId } })
+      if (aplicado) {
+        if (aplicado.tipo !== "PILOTO_PAREAMENTO_RECEBIDO" || aplicado.desafioId !== desafioId || aplicado.adminUserId !== userId) return { tipo: "SEM_DESAFIO" as const }
+        const ativo = await tx.gmAssistVinculo.findUnique({ where: { desafioId } })
+        return ativo?.estado === "ATIVO" ? { tipo: "VINCULADO" as const, vinculoId: ativo.id, userId } : { tipo: "SEM_DESAFIO" as const }
+      }
+    }
+    const candidatos = await tx.$queryRaw<Array<{ id: string; adminUserId: string; codigoSalt: string; codigoHash: string;
       tentativas: number; limiteTentativas: number; expiraEm: Date; consentimentoVersao: string }>>`
       SELECT id,"adminUserId","codigoSalt","codigoHash",tentativas,"limiteTentativas","expiraEm","consentimentoVersao"
       FROM gm_assist_desafios WHERE "telefoneE164"=${telefone} AND estado='PENDENTE' ORDER BY "criadoEm" FOR UPDATE`
+    const pendentes = candidatos.filter(d => input.piloto
+      ? d.id === input.piloto.desafioId && d.adminUserId === input.piloto.userId && d.consentimentoVersao === CONSENTIMENTO_PILOTO_FOUNDER
+      : d.consentimentoVersao === CONSENTIMENTO_VERSAO_ATUAL)
     if (!pendentes.length) {
       await evento(tx, { tipo: "CODIGO_SEM_DESAFIO", telefone })
       return { tipo: "SEM_DESAFIO" as const }
     }
+    if (input.piloto) await tx.gmAssistEvento.create({ data: { id: input.piloto.inboxId, tipo: "PILOTO_PAREAMENTO_RECEBIDO",
+      adminUserId: input.piloto.userId, desafioId: input.piloto.desafioId, telefoneMascarado: mascararTelefone(telefone) } })
     const vigentes = []
     let expirou = false
     for (const d of pendentes) {
@@ -127,7 +148,9 @@ export async function confirmarPareamentoPorMensagem(db: GmDb, input: { remetent
       } else vigentes.push(d)
     }
     if (!vigentes.length) return expirou ? { tipo: "EXPIRADO" as const } : { tipo: "SEM_DESAFIO" as const }
-    const certo = vigentes.find(d => timingSafeEqual(Buffer.from(hashCodigo(d.codigoSalt, codigo), "hex"), Buffer.from(d.codigoHash, "hex")))
+    const certo = vigentes.find(d => timingSafeEqual(
+      Buffer.from(input.piloto?.hash ?? hashCodigo(d.codigoSalt, codigo), "hex"), Buffer.from(d.codigoHash, "hex")
+    ))
     if (!certo) {
       let menorRestante = Infinity
       for (const d of vigentes) {
@@ -200,17 +223,19 @@ export async function cancelarPareamento(db: GmDb, userId: string) {
   })
 }
 
-export type VinculoAtivo = { id: string; adminUserId: string; versao: number; telefoneE164: string }
+export type VinculoAtivo = { id: string; adminUserId: string; versao: number; telefoneE164: string;
+  consentimentoVersao: string; consentidoEm: Date }
 
 /** Vínculo ATIVO do remetente com usuário ainda ativo. Ausente = remetente não vinculado. */
 export async function vinculoAtivoPorTelefone(db: GmDb | Tx, telefoneE164: string): Promise<VinculoAtivo | null> {
   if (!E164.test(telefoneE164)) return null
   const v = await db.gmAssistVinculo.findUnique({ where: { ativoTelefone: telefoneE164 },
-    select: { id: true, adminUserId: true, versao: true, telefoneE164: true, estado: true } })
+    select: { id: true, adminUserId: true, versao: true, telefoneE164: true, estado: true, consentimentoVersao: true, consentidoEm: true } })
   if (!v || v.estado !== "ATIVO") return null
   const u = await db.adminUser.findUnique({ where: { id: v.adminUserId }, select: { active: true, mustChangePassword: true } })
   if (!u?.active || u.mustChangePassword) return null
-  return { id: v.id, adminUserId: v.adminUserId, versao: v.versao, telefoneE164: v.telefoneE164 }
+  const { id, adminUserId, versao, telefoneE164: telefone, consentimentoVersao, consentidoEm } = v
+  return { id, adminUserId, versao, telefoneE164: telefone, consentimentoVersao, consentidoEm }
 }
 
 /** Revalidação por id e versão: revogado, reemitido ou usuário inativo → null. */

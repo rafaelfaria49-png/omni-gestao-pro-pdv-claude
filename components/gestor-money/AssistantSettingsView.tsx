@@ -288,6 +288,7 @@ export function AssistantSettingsView({
       const res = await pairingActions.gerarCodigo({
         telefoneE164,
         aceitouConsentimento,
+        ...(situacao?.pilotoFounder ? { consentimentoVersao: situacao.consentimentoVersao } : {}),
       })
       if (!res.ok) {
         if (res.erro === "Indisponível.") {
@@ -326,6 +327,7 @@ export function AssistantSettingsView({
           },
           consentimentoVersao: prev?.consentimentoVersao ?? CONSENTIMENTO_WHATSAPP_VERSAO,
           numeroAssistente: prev?.numeroAssistente ?? null,
+          pilotoFounder: prev?.pilotoFounder,
         })
       }
     } catch {
@@ -840,7 +842,7 @@ export function AssistantSettingsView({
                     variant="outline"
                     className="rounded-xl text-xs"
                     data-testid="btn-copiar-codigo"
-                    onClick={() => void copiarTexto(codigoAtivo.codigo, "codigo")}
+                    onClick={() => void copiarTexto(situacao.pilotoFounder ? `/gestor vincular ${codigoAtivo.codigo}` : codigoAtivo.codigo, "codigo")}
                   >
                     {copiadoCodigo ? (
                       <>
@@ -879,7 +881,7 @@ export function AssistantSettingsView({
                     .
                   </li>
                   <li className="flex flex-wrap items-center gap-1.5">
-                    <span>Envie apenas o código de 6 dígitos para o número do assistente:</span>
+                    <span>{situacao.pilotoFounder ? "Envie /gestor vincular seguido do código de 6 dígitos para:" : "Envie apenas o código de 6 dígitos para o número do assistente:"}</span>
                     {situacao.numeroAssistente ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono font-semibold text-foreground">
                         <span data-testid="whatsapp-assistant-number">{situacao.numeroAssistente}</span>
@@ -996,6 +998,11 @@ export function AssistantSettingsView({
                     </span>
                     .
                   </p>
+                  {situacao?.pilotoFounder && (
+                    <p className="text-[11px] text-muted-foreground">
+                      A sessão dura 30 minutos. As mensagens e os arquivos ficam visíveis no WhatsApp Business e nos dispositivos vinculados ao número de atendimento, cujo acesso deve ser exclusivo do proprietário. Imagens, comprovantes, PDFs e áudios enviados nesta sessão podem ser processados para responder ao seu pedido.
+                    </p>
+                  )}
                 </label>
               </div>
 
@@ -1018,7 +1025,7 @@ export function AssistantSettingsView({
                   {estadoTela === "EXPIRADO" || estadoTela === "BLOQUEADO"
                     ? "Gerar novo código"
                     : temVinculo
-                      ? "Gerar código para novo número"
+                      ? situacao?.pilotoFounder ? "Renovar sessão" : "Gerar código para novo número"
                       : "Iniciar pareamento"}
                 </Button>
               </div>
