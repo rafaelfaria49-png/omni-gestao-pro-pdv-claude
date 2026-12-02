@@ -49,7 +49,7 @@ const SEM_FINANCE = { version: 1, modules: ["home", "pdv", "sales"] }
 const tel = () => "+5511" + String(Math.floor(Math.random() * 1e9)).padStart(9, "0")
 
 /** Cenário: U1 (pessoal + 2 empresas), U2 (pessoal), canal GESTAO ativo, telefones distintos. */
-export async function cenarioG007() {
+export async function cenarioG007(credencialRef = "WHATSAPP_CANAL_TOKEN_G007_SYNTHETIC") {
   await bancoG007()
   const id = `g007-${randomUUID().slice(0, 8)}`
   const L1 = `${id}-L1`, L2 = `${id}-L2`, L3 = `${id}-L3`, U1 = `${id}-U1`, U2 = `${id}-U2`
@@ -71,7 +71,7 @@ export async function cenarioG007() {
     saldoInicial: Number(saldo) / 100, saldoAtual: Number(saldo) / 100, saldoInicialCentavos: saldo, saldoAtualCentavos: saldo, precisaoStatus: "CENTAVOS" } })
   const n = (BigInt("0x" + randomUUID().replaceAll("-", "").slice(0, 12)) % BigInt("100000000000000")).toString()
   const base = await registrarCanal(operator, { phoneNumberId: "700" + n, wabaId: "700007", appId: "710007", telefoneE164: "+1" + n.padStart(14, "0"),
-    papel: "GESTAO", storeId: null, credencialRef: "WHATSAPP_CANAL_TOKEN_G007_SYNTHETIC" })
+    papel: "GESTAO", storeId: null, credencialRef })
   const canal = await configurarCanal(operator, base.canalId, 1, true)
   const T1 = tel(), T2 = tel(), T3 = tel()
   const sim = transporteSimulado()
@@ -113,10 +113,12 @@ export async function receber(c: CenarioG007, de: string, texto: string, extra: 
 /** Ciclos do worker OFICIAL G006 (`rodarWorker`) com o gancho G008, até esvaziar fila e respostas. */
 export async function drenar(c: CenarioG007, d: DependenciasGateway = {}, ciclos = 8) {
   const ac = new AbortController()
+  const env = d.env ?? ENV
   for (let i = 0; i < ciclos; i++) {
     await rodarWorker(worker, CONFIG, { signal: ac.signal, once: true, staging: processadorStagingGestao(d),
-      aposCiclo: cicloGestao(worker, c.sim, ENV, d),
-      envio: { verificarVinculo: verificadorVinculoG006(), transporte: transporteResultadoG006(c.sim), env: ENV } })
+      aposCiclo: cicloGestao(worker, c.sim, env, d),
+      envio: { verificarVinculo: verificadorVinculoG006(owner, env),
+        transporte: transporteResultadoG006(c.sim, { app: owner, fila: worker, env }), env } })
     const [p] = await owner.$queryRaw<Array<{ n: number }>>`SELECT (SELECT count(*) FROM gastos_jobs WHERE estado IN ('PRONTO','RETENTAVEL')
       AND "runAfter"<=clock_timestamp())::int + (SELECT count(*) FROM gm_assist_respostas WHERE estado='PENDENTE' AND "runAfter"<=clock_timestamp())::int
       + (SELECT count(*) FROM gastos_outbox o WHERE NOT EXISTS(SELECT 1 FROM gastos_jobs j WHERE j."outboxId"=o.id)

@@ -14,6 +14,8 @@ import { sendTemplateMessage, sendTextMessage, WhatsAppCloudApiError } from "@/l
 import type { MensagemResultado, TransporteEnvioG006 } from "@/lib/gastos/outbox"
 import type { FalhaTransporte } from "@/lib/gastos/retry"
 import { formatarCentavos } from "../texto"
+import type { PrismaClient } from "@/generated/prisma"
+import { canalDoPiloto, canalReservadoAoPiloto, configuracaoPilotoFounder, iniciarAcaoFounder, origemVigenteDoPiloto } from "./piloto-founder"
 import type { MensagemConversa, ResultadoTransporte, TransporteConversa } from "./respostas"
 
 export type EnvioRegistrado = { para: string; texto: string; externalMessageId: string; canalId: string }
@@ -83,6 +85,13 @@ export function transporteMetaGestao(opts: OpcoesTransporteMeta = {}): Transport
   return {
     modo: "META",
     async enviar(m, signal) {
+      const reservadoAoPiloto = m.pilotoFounder || m.phoneNumberId === env.GESTOR_MONEY_WHATSAPP_PILOTO_PHONE_ID
+      if (reservadoAoPiloto) {
+        const piloto = configuracaoPilotoFounder(env)
+        if (!piloto || piloto.phoneNumberId !== m.phoneNumberId || piloto.remetente !== m.destinatarioE164) {
+          return { tipo: "FALHA", falha: { tipo: "CONFIG" } }
+        }
+      }
       const toDigits = m.destinatarioE164.replace(/\D/g, "")
       try {
         const r = (await enviarTexto(m.credenciais, toDigits, m.texto, signal)) as {
@@ -92,7 +101,7 @@ export function transporteMetaGestao(opts: OpcoesTransporteMeta = {}): Transport
         return id ? { tipo: "ACEITO", externalMessageId: id } : { tipo: "FALHA", falha: { tipo: "DESCONHECIDA" } }
       } catch (e) {
         // Fora da janela de 24h (Meta 131047): usa template aprovado configurado, se existir.
-        if (e instanceof WhatsAppCloudApiError && e.metaCode === META_CODE_FORA_JANELA_24H && templateRetomada) {
+        if (!reservadoAoPiloto && e instanceof WhatsAppCloudApiError && e.metaCode === META_CODE_FORA_JANELA_24H && templateRetomada) {
           try {
             const tplRes = (await enviarTemplate(
               m.credenciais,
@@ -119,11 +128,12 @@ export function textoResultado(m: MensagemResultado): string {
 }
 
 /** Saída do job G006 ENVIAR_RESULTADO pelo mesmo número de gestão (suporta SIMULADO e META). */
-export function transporteResultadoG006(conversa: TransporteConversa): TransporteEnvioG006 {
+export function transporteResultadoG006(conversa: TransporteConversa,
+  deps?: { app: PrismaClient; fila: PrismaClient; env: Record<string, string | undefined> }): TransporteEnvioG006 {
   return {
     modo: conversa.modo,
     async enviar(m, signal) {
-      const r = await conversa.enviar(
+      const enviar = (pilotoFounder?: boolean) => conversa.enviar(
         {
           canalId: m.canalId,
           phoneNumberId: m.phoneNumberId,
@@ -131,10 +141,26 @@ export function transporteResultadoG006(conversa: TransporteConversa): Transport
           texto: textoResultado(m),
           credenciais: m.credenciais,
           respostaRef: m.payload.operacaoId,
+          ...(pilotoFounder ? { pilotoFounder } : {}),
         },
         signal
       )
-      return r
+      if (!deps) return enviar()
+      const canal = await deps.fila.whatsAppCanal.findUnique({ where: { canalId: m.canalId } })
+      if (!canal?.ativo || canal.phoneNumberId !== m.phoneNumberId || canal.wabaId !== m.wabaId || canal.appId !== m.appId) {
+        return { tipo: "FALHA", falha: { tipo: "CONFIG" } }
+      }
+      if (!canalReservadoAoPiloto(canal, deps.env)) return enviar()
+      const piloto = configuracaoPilotoFounder(deps.env)
+      if (!canalDoPiloto(canal, piloto) || !m.origem || m.destinatarioE164 !== piloto.remetente ||
+        !await origemVigenteDoPiloto(deps.fila, piloto, m.origem.inboxId, m.origem.bindingRef)) {
+        return { tipo: "FALHA", falha: { tipo: "CONFIG" } }
+      }
+      const envio = await iniciarAcaoFounder(deps.app, piloto, m.origem.bindingRef, async () => {
+        if (signal?.aborted) return { tipo: "FALHA", falha: { tipo: "TIMEOUT" } } as const
+        return enviar(true)
+      })
+      return envio ? envio.iniciada : { tipo: "FALHA", falha: { tipo: "CONFIG" } }
     },
   }
 }

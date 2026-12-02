@@ -131,7 +131,8 @@ export async function prepararAssistenteWorker(db: PrismaClient, config: ConfigW
   return {
     staging: processadorStagingGestao(depsGateway),
     aposCiclo: cicloGestao(db, transporte, env, depsGateway),
-    envio: { verificarVinculo: verificadorVinculoG006(prismaApp), transporte: transporteResultadoG006(transporte), env },
+    envio: { verificarVinculo: verificadorVinculoG006(prismaApp, env),
+      transporte: transporteResultadoG006(transporte, { app: prismaApp, fila: db, env }), env },
     encerrar: async () => {
       if (appClientProprio && globalPrisma.omniRuntimePrisma === appClientProprio) {
         globalPrisma.omniRuntimePrisma = undefined

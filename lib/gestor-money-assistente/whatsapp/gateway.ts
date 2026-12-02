@@ -38,6 +38,8 @@ import {
 } from "../adaptador-servidor"
 import type { EntradaConversa } from "../entradas"
 import { processarMensagem, reconciliarPendencia } from "../motor"
+import { canalDoPiloto, canalReservadoAoPiloto, CHAVE_RESPOSTA_PILOTO, configuracaoPilotoFounder, origemVigenteDoPiloto, respostaDoPiloto,
+  sessaoFounder, travarSessaoFounder, type PilotoFounder } from "./piloto-founder"
 import { criarProviderTranscricaoOpenAI, processarAudioG009 } from "../multimodal/audio-g009"
 import {
   LIMITES_MIDIA,
@@ -54,7 +56,8 @@ import { criarDownloaderMidiaMeta } from "../multimodal/midia-seguranca"
 import type { DependenciasMotor, PortaAutorizacao, PortaExecucao, RespostaAssistente } from "../tipos"
 import { conversasPendentes, emitirPrincipalVinculo, repositorioConversaPg, verificadorDoPrincipal, vinculoDoPrincipal, VinculoRevogadoError } from "./persistencia"
 import { enfileirarRespostas, enviarRespostasPendentes, respostaIdPorMensagemExterna, type TransporteConversa } from "./respostas"
-import { confirmarPareamentoPorMensagem, extrairCodigo, vinculoAtivoPorTelefone, vinculoVigente, type GmDb, type ResultadoPareamento } from "./vinculo"
+import { CONSENTIMENTO_PILOTO_FOUNDER, confirmarPareamentoPorMensagem, extrairCodigo, vinculoAtivoPorTelefone, vinculoVigente,
+  type GmDb, type ResultadoPareamento, type VinculoAtivo } from "./vinculo"
 
 export type DependenciasGateway = {
   /** Runtime da aplicação (gm_assist_* e serviços G001–G005, que usam o mesmo `@/lib/prisma`). */
@@ -101,22 +104,37 @@ function textoPareamento(r: ResultadoPareamento): string | null {
 }
 
 /** Port G007 exigido pelo G006 (`registrarOrigemCanal`/`executarEnvio`): vínculo ATIVO do remetente. */
-export function verificadorVinculoG006(app: GmDb = prisma): VerificadorVinculo {
-  return async input => {
-    const v = await vinculoAtivoPorTelefone(app, input.remetenteE164)
+export function verificadorVinculoG006(app: GmDb = prisma, env: Record<string, string | undefined> = process.env): VerificadorVinculo {
+  return async (input, tx) => {
+    const canal = await tx.whatsAppCanal.findUnique({ where: { canalId: input.canalId } })
+    if (!canal) return null
+    const reservado = canalReservadoAoPiloto(canal, env)
+    const piloto = reservado ? configuracaoPilotoFounder(env) : null
+    if (reservado && (!canalDoPiloto(canal, piloto) || input.remetenteE164 !== piloto.remetente)) return null
+    const v = piloto ? await sessaoFounder(app, piloto) : await vinculoAtivoPorTelefone(app, input.remetenteE164)
+    if (!piloto && v?.consentimentoVersao === CONSENTIMENTO_PILOTO_FOUNDER) return null
     return v ? { userId: v.adminUserId, bindingRef: v.id, versao: v.versao } : null
   }
 }
 
-function autorizacaoVinculo(app: GmDb): PortaAutorizacao {
+type AcessoPiloto = { config: PilotoFounder; vinculo: VinculoAtivo; ocorridoEm?: Date }
+
+function autorizacaoVinculo(app: GmDb, piloto?: AcessoPiloto): PortaAutorizacao {
+  const validarSessao = piloto && (async () => (await sessaoFounder(app, piloto.config, piloto.ocorridoEm))?.id === piloto.vinculo.id)
   return {
     async listarPerfis(p) {
-      if (p.origem !== "BINDING_G007" || !vinculoDoPrincipal(p)) return []
+      if (p.origem !== "BINDING_G007" || !vinculoDoPrincipal(p) || (validarSessao && !await validarSessao())) return []
       return listarPerfisDoUsuario(p.userId)
     },
     async contexto(p, ref, acao) {
-      if (p.origem !== "BINDING_G007" || !vinculoDoPrincipal(p)) return { ok: false }
-      const r = await requireFinanceiroPerfilAccessPorPrincipal(verificadorDoPrincipal(app, p), ref.tipo === "PESSOAL"
+      if (p.origem !== "BINDING_G007" || !vinculoDoPrincipal(p) || (validarSessao && !await validarSessao())) return { ok: false }
+      const verificar = verificadorDoPrincipal(app, p)
+      const verificador = piloto && validarSessao
+        ? Object.assign(async () => await validarSessao() ? verificar() : null, {
+          naTransacao: (tx: Parameters<typeof travarSessaoFounder>[0]) => travarSessaoFounder(tx, piloto.config, piloto.vinculo.id),
+        })
+        : verificar
+      const r = await requireFinanceiroPerfilAccessPorPrincipal(verificador, ref.tipo === "PESSOAL"
         ? { tipo: "PESSOAL", perfilId: ref.perfilId } : { tipo: "EMPRESA", perfilId: ref.perfilId, storeId: ref.storeId }, acao)
       if (!r.ok || r.contexto.userId !== p.userId) return { ok: false }
       return { ok: true, contexto: r.contexto }
@@ -128,16 +146,27 @@ function autorizacaoVinculo(app: GmDb): PortaAutorizacao {
  * Executor G004 precedido do registro de origem G006. `inboxId` ausente = reconciliação: só prossegue se a
  * origem já existir (ela é sempre registrada antes do primeiro envio; sem ela, nada pode ter sido gravado).
  */
-function execucaoComOrigem(fila: PrismaClient, app: GmDb, inboxId: string | undefined, base: PortaExecucao): PortaExecucao {
+function execucaoComOrigem(fila: PrismaClient, app: GmDb, inboxId: string | undefined, base: PortaExecucao,
+  env: Record<string, string | undefined>, piloto?: AcessoPiloto): PortaExecucao {
   return {
     async executar(ctxOpaco, input) {
       const ctx = ctxOpaco as FinanceiroContextoAutorizado
       const storeId = ctx.tipo === "EMPRESA" ? ctx.storeId : null
       const existente = await fila.gastoOrigemCanal.findUnique({ where: { perfilId_grupoChave: { perfilId: ctx.perfilId, grupoChave: input.grupoChave } } })
+      if (piloto && (existente && (existente.bindingRef !== piloto.vinculo.id ||
+        existente.bindingVersao !== piloto.vinculo.versao || existente.autorAdminUserId !== ctx.userId || existente.storeId !== storeId)
+        || !await origemVigenteDoPiloto(fila, piloto.config, existente?.inboxId ?? inboxId ?? "", piloto.vinculo.id))) {
+        return { ok: false, tipo: "DEFINITIVO", codigo: "acesso_negado" }
+      }
       if (!existente) {
         if (!inboxId) return { ok: false, tipo: "DEFINITIVO", codigo: "origem_ausente" }
         try {
-          await registrarOrigemCanal(fila, { inboxId, perfilId: ctx.perfilId, storeId, grupoChave: input.grupoChave }, verificadorVinculoG006(app))
+          const verificar = verificadorVinculoG006(app, env)
+          await registrarOrigemCanal(fila, { inboxId, perfilId: ctx.perfilId, storeId, grupoChave: input.grupoChave },
+            piloto ? async (entrada, tx) => {
+              const atual = await verificar(entrada, tx)
+              return atual?.bindingRef === piloto.vinculo.id && atual.versao === piloto.vinculo.versao ? atual : null
+            } : verificar)
         } catch {
           return { ok: false, tipo: "DEFINITIVO", codigo: "acesso_negado" }
         }
@@ -152,13 +181,15 @@ function dependenciasMotor(
   fila: PrismaClient,
   inboxId: string | undefined,
   d: DependenciasGateway,
-  midiaEfemera?: () => { nomeArquivo: string; bytes: Uint8Array } | null
+  midiaEfemera?: () => { nomeArquivo: string; bytes: Uint8Array } | null,
+  piloto?: AcessoPiloto,
 ): DependenciasMotor {
   return {
-    autorizacao: autorizacaoVinculo(app),
+    autorizacao: autorizacaoVinculo(app, piloto),
     cadastros: cadastrosGestorMoney,
     consulta: consultaG005,
-    execucao: execucaoComOrigem(fila, app, inboxId, d.execucao ?? execucaoG004),
+    execucao: execucaoComOrigem(fila, app, inboxId, d.execucao ?? execucaoG004, d.env ?? process.env, piloto),
+    ...(piloto ? { exigirRespostaConfirmacao: true } : {}),
     repositorio: repositorioConversaPg(app),
     agora: d.agora ?? (() => new Date()),
     novoId: d.novoId ?? (() => randomUUID()),
@@ -216,6 +247,11 @@ async function processar(
   const [vigente] = await fila.$queryRaw<Array<{ valido: boolean }>>`SELECT g006_canal_vigente(${claim.inboxId}) AS valido`
   if (!vigente?.valido) throw Object.assign(new Error("CANAL_ALTERADO"), { codigo: "CANAL_ALTERADO" })
   const inbox = await fila.whatsAppGestaoInbox.findUniqueOrThrow({ where: { id: claim.inboxId } })
+  const canal = await fila.whatsAppCanal.findUniqueOrThrow({ where: { canalId: inbox.canalId } })
+  const env = d.env ?? process.env
+  const reservado = canalReservadoAoPiloto(canal, env)
+  const piloto = reservado ? configuracaoPilotoFounder(env) : null
+  if (reservado && (!canalDoPiloto(canal, piloto) || piloto.remetente !== inbox.remetenteE164)) return
   const conteudo = inbox.conteudo as {
     tipo?: unknown
     texto?: unknown
@@ -224,9 +260,31 @@ async function processar(
     caption?: unknown
     filename?: unknown
     duracaoSegundos?: unknown
+    pilotoVinculoId?: unknown
+    desafioId?: unknown
+    hash?: unknown
   }
-  const base = { origemRef: `inbox:${inbox.id}`, inboxId: inbox.id, canalId: inbox.canalId, destinatarioE164: inbox.remetenteE164 }
-  const vinculo = await vinculoAtivoPorTelefone(app, inbox.remetenteE164)
+  const base = { origemRef: `${piloto ? CHAVE_RESPOSTA_PILOTO : ""}inbox:${inbox.id}`, inboxId: inbox.id, canalId: inbox.canalId, destinatarioE164: inbox.remetenteE164 }
+  if (piloto && conteudo.tipo === "pareamento-piloto") {
+    if (typeof conteudo.desafioId !== "string" || typeof conteudo.hash !== "string") return
+    const resultado = await confirmarPareamentoPorMensagem(app, { remetenteE164: inbox.remetenteE164,
+      piloto: { userId: piloto.userId, desafioId: conteudo.desafioId, inboxId: inbox.id, hash: conteudo.hash } })
+    if (resultado.tipo === "VINCULADO") await enfileirarRespostas(app, {
+      ...base, vinculoId: resultado.vinculoId, respostaId: null,
+      mensagens: ["Sessão Gestor Money aberta por 30 minutos. Use Responder nesta mensagem ou na última resposta do assistente. Para texto, comece com /gestor (por exemplo, /gestor resumo pessoal do mês). Para áudio, imagem ou PDF, envie o arquivo como resposta. Para confirmar um lançamento, responda à proposta com /gestor sim. Encerre pela opção Revogar no Gestor Money."],
+    })
+    return
+  }
+  const vinculo = piloto ? await sessaoFounder(app, piloto, inbox.ocorridoEm) : await vinculoAtivoPorTelefone(app, inbox.remetenteE164)
+  const respostaPiloto = piloto && vinculo?.id === conteudo.pilotoVinculoId && vinculo
+    ? await respostaDoPiloto(app, { canalId: canal.canalId, externalMessageId: inbox.respondidoA, vinculo, ocorridoEm: inbox.ocorridoEm }) : null
+  if (piloto && !respostaPiloto) return
+  if (!piloto && vinculo?.consentimentoVersao === CONSENTIMENTO_PILOTO_FOUNDER) return
+  const validarSessao = piloto && vinculo
+    ? async () => (await sessaoFounder(app, piloto, inbox.ocorridoEm))?.id === vinculo.id : undefined
+  const acessoPiloto = piloto && vinculo ? { config: piloto, vinculo, ocorridoEm: inbox.ocorridoEm } : undefined
+  // Uma resposta técnica de abertura permite consultas e mídia, mas jamais confirma um rascunho.
+  const respondendoPiloto = respostaPiloto ? respostaPiloto.respostaId ?? "sessao-piloto" : undefined
 
   // ── 1. Fluxo de mídia (G009 áudio / G010 imagem e documento PDF) ──────────
   if (conteudo?.tipo === "audio" || conteudo?.tipo === "foto" || conteudo?.tipo === "documento") {
@@ -257,7 +315,6 @@ async function processar(
       return
     }
 
-    const env = d.env ?? process.env
     const ehAudio = conteudo.tipo === "audio"
     const downloader = d.downloaderMidia ?? criarDownloaderMidiaMeta()
     let credenciais: { phoneNumberId: string; accessToken: string } | undefined
@@ -298,6 +355,7 @@ async function processar(
         : `midia-${inbox.id.slice(0, 12)}.${midia.extensao}`
 
     try {
+      if (validarSessao && !await validarSessao()) return
       let conteudoMotor: EntradaConversa["conteudo"]
       if (ehAudio) {
         const providerAudio = d.provedorAudio ?? criarProviderTranscricaoOpenAI(env)
@@ -373,15 +431,15 @@ async function processar(
 
       // REVALIDAÇÃO OBRIGATÓRIA pós-processamento (revogação durante STT/OCR aborta tudo e nada é gravado!)
       const aindaVigente = await vinculoVigente(app, vinculo.id, vinculo.versao)
-      if (!aindaVigente) {
+      if (!aindaVigente || (validarSessao && !await validarSessao())) {
         await auditarMidia(app, "MIDIA_ABORTADA_REVOGACAO", vinculo.adminUserId, vinculo.id)
-        await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: null, mensagens: [TEXTOS.revogado] })
+        if (!piloto) await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: null, mensagens: [TEXTOS.revogado] })
         return
       }
 
       await auditarMidia(app, "MIDIA_PROCESSADA", vinculo.adminUserId, vinculo.id)
       const principal = emitirPrincipalVinculo(aindaVigente)
-      const respondendoA = await respostaIdPorMensagemExterna(app, inbox.respondidoA)
+      const respondendoA = respondendoPiloto ?? await respostaIdPorMensagemExterna(app, inbox.respondidoA)
       const midiaSnapshot = () => ({ nomeArquivo: nomeArquivoSeguro, bytes: new Uint8Array(midia.bytes) })
       let resposta: RespostaAssistente
       try {
@@ -395,11 +453,11 @@ async function processar(
             ...(respondendoA ? { respondendoA } : {}),
             conteudo: conteudoMotor,
           },
-          dependenciasMotor(app, fila, inbox.id, d, midiaSnapshot)
+          dependenciasMotor(app, fila, inbox.id, d, midiaSnapshot, acessoPiloto)
         )
       } catch (e) {
         if (!(e instanceof VinculoRevogadoError)) throw e
-        await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: null, mensagens: [TEXTOS.revogado] })
+        if (!piloto) await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: null, mensagens: [TEXTOS.revogado] })
         return
       }
       await enfileirarRespostas(app, {
@@ -424,7 +482,7 @@ async function processar(
   const codigo = extrairCodigo(texto)
   const pendenteNoTelefone = codigo
     ? await app.gmAssistDesafio.count({ where: { telefoneE164: inbox.remetenteE164, estado: "PENDENTE" } }) : 0
-  if (!vinculo || (codigo && pendenteNoTelefone > 0)) {
+  if (!piloto && (!vinculo || (codigo && pendenteNoTelefone > 0))) {
     const r = await confirmarPareamentoPorMensagem(app, { remetenteE164: inbox.remetenteE164, texto })
     const msg = textoPareamento(r)
     if (!msg) await app.gmAssistEvento.create({ data: { id: randomUUID(), tipo: "MENSAGEM_SEM_VINCULO" } })
@@ -432,16 +490,17 @@ async function processar(
       mensagens: [msg ?? TEXTOS.onboarding] })
     return
   }
+  if (!vinculo) return
   const principal = emitirPrincipalVinculo(vinculo)
-  const respondendoA = await respostaIdPorMensagemExterna(app, inbox.respondidoA)
+  const respondendoA = respondendoPiloto ?? await respostaIdPorMensagemExterna(app, inbox.respondidoA)
   let resposta: RespostaAssistente
   try {
     resposta = await processarMensagem(principal, { mensagemId: inbox.id, conversaId: vinculo.id, canal: "WHATSAPP_GESTAO",
       recebidaEm: inbox.ocorridoEm.toISOString(), ...(respondendoA ? { respondendoA } : {}), conteudo: { tipo: "TEXTO", texto } },
-      dependenciasMotor(app, fila, inbox.id, d))
+      dependenciasMotor(app, fila, inbox.id, d, undefined, acessoPiloto))
   } catch (e) {
     if (!(e instanceof VinculoRevogadoError)) throw e
-    await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: null, mensagens: [TEXTOS.revogado] })
+    if (!piloto) await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: null, mensagens: [TEXTOS.revogado] })
     return
   }
   await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: resposta.respostaId, mensagens: mensagensParaFila(resposta) })
@@ -453,16 +512,30 @@ async function processar(
  */
 export async function reconciliarConversasGestao(fila: PrismaClient, d: DependenciasGateway = {}, idadeMinimaMs = 60_000) {
   const app = d.app ?? prisma
+  const env = d.env ?? process.env
+  const configPiloto = configuracaoPilotoFounder(env)
   let n = 0
-  for (const c of await conversasPendentes(app, 20, idadeMinimaMs)) {
+  for (const c of await conversasPendentes(app, 20, idadeMinimaMs, configPiloto)) {
     const row = await app.gmAssistVinculo.findUnique({ where: { id: c.vinculoId }, select: { versao: true } })
     const v = row ? await vinculoVigente(app, c.vinculoId, row.versao) : null
     if (!v) continue
-    const r = await reconciliarPendencia(emitirPrincipalVinculo(v), v.id, dependenciasMotor(app, fila, undefined, d)).catch(() => null)
+    const piloto = v.consentimentoVersao === CONSENTIMENTO_PILOTO_FOUNDER ? configPiloto : null
+    if (v.consentimentoVersao === CONSENTIMENTO_PILOTO_FOUNDER && !piloto) continue
+    const validarSessao = piloto ? async () => (await sessaoFounder(app, piloto))?.id === v.id : undefined
+    if (validarSessao && !await validarSessao()) continue
+    const ultima = await fila.whatsAppGestaoInbox.findFirst({
+      where: { remetenteE164: v.telefoneE164, ...(piloto ? {
+        phoneNumberId: piloto.phoneNumberId, conteudo: { path: ["pilotoVinculoId"], equals: v.id },
+      } : { NOT: { phoneNumberId: env.GESTOR_MONEY_WHATSAPP_PILOTO_PHONE_ID ?? "" } }) },
+      include: { canal: true }, orderBy: { recebidoEm: "desc" },
+    })
+    if (piloto && (!ultima || !canalDoPiloto(ultima.canal, piloto))) continue
+    if (!piloto && ultima && canalReservadoAoPiloto(ultima.canal, env)) continue
+    const r = await reconciliarPendencia(emitirPrincipalVinculo(v), v.id,
+      dependenciasMotor(app, fila, undefined, d, undefined, piloto ? { config: piloto, vinculo: v } : undefined)).catch(() => null)
     if (!r) continue
     n++
-    const ultima = await fila.whatsAppGestaoInbox.findFirst({ where: { remetenteE164: v.telefoneE164 }, orderBy: { recebidoEm: "desc" } })
-    if (ultima) await enfileirarRespostas(app, { origemRef: `reconc:${c.chave}:${r.respostaId}`, inboxId: ultima.id, canalId: ultima.canalId,
+    if (ultima) await enfileirarRespostas(app, { origemRef: `${piloto ? CHAVE_RESPOSTA_PILOTO : ""}reconc:${c.chave}:${r.respostaId}`, inboxId: ultima.id, canalId: ultima.canalId,
       destinatarioE164: v.telefoneE164, vinculoId: v.id, respostaId: r.respostaId, mensagens: mensagensParaFila(r) })
   }
   return n

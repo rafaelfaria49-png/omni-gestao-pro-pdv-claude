@@ -465,12 +465,14 @@ export interface SituacaoVinculoWhatsAppDados {
   pendente: { telefoneMascarado: string; expiraEm: string; tentativasRestantes: number } | null
   consentimentoVersao: string
   numeroAssistente: string | null
+  pilotoFounder?: boolean
 }
 
 export interface WhatsAppPairingActions {
   gerarCodigo(input: {
     telefoneE164: string
     aceitouConsentimento: boolean
+    consentimentoVersao?: string
   }): Promise<ResultadoAcaoVinculo<CodigoPareamentoGerado>>
   consultarSituacao(): Promise<ResultadoAcaoVinculo<SituacaoVinculoWhatsAppDados>>
   cancelarPareamento(): Promise<ResultadoAcaoVinculo<{ cancelado: boolean }>>

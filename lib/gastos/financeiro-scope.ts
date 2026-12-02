@@ -225,7 +225,7 @@ export async function comContextoFinanceiro<T>(
   fn: (tx: FinanceiroDb, contexto: FinanceiroContextoAutorizado) => Promise<T>,
 ): Promise<T> {
   // Writers operacionais não carregam NextAuth; o caminho novo exige o módulo G001.
-  const { revalidateFinanceiroContexto } = await import("./access")
+  const { principalVigenteNaTransacao, revalidateFinanceiroContexto } = await import("./access")
   const access = await revalidateFinanceiroContexto(input, "edit")
   if (!access.ok) throw new FinanceiroScopeError(access.status)
   const contexto = access.contexto
@@ -234,6 +234,7 @@ export async function comContextoFinanceiro<T>(
     await aplicarContextoRls(tx, contexto)
     // Travas compartilhadas mantêm ativo/papel e grants desta gravação até o commit.
     await tx.$queryRaw`SELECT "id" FROM "admin_users" WHERE "id" = ${contexto.userId} FOR SHARE`
+    if (!await principalVigenteNaTransacao(tx, contexto)) throw new FinanceiroScopeError()
     const user = await tx.adminUser.findUnique({ where: { id: contexto.userId }, select: { active: true, role: true } })
     if (!user?.active || !getEnterprisePermissions(user.role).financeiro.edit) throw new FinanceiroScopeError()
     await tx.$queryRaw`SELECT "id" FROM "financeiro_perfis" WHERE "id" = ${contexto.perfilId} FOR SHARE`
@@ -253,7 +254,9 @@ export async function comContextoFinanceiro<T>(
         FOR SHARE OF m, s`
       if (!grants.length) throw new FinanceiroScopeError()
     }
-    return fn(tx, contexto)
+    const resultado = await fn(tx, contexto)
+    if (!await principalVigenteNaTransacao(tx, contexto)) throw new FinanceiroScopeError()
+    return resultado
   })
 }
 

@@ -65,6 +65,7 @@ export async function prepararOutbox(db: MensageriaClient, limite = 25) {
 export type MensagemResultado = Readonly<{
   canalId: string; phoneNumberId: string; wabaId: string; appId: string; destinatarioE164: string;
   credenciais: { phoneNumberId: string; accessToken: string };
+  origem?: { inboxId: string; bindingRef: string };
   payload: { versao: "g006-1"; tipo: "RESULTADO_PERSISTIDO"; operacaoId: string; resultado: Prisma.JsonObject };
 }>
 /** G007+: CONFIG/PAYLOAD/POISON só comprovam rejeição antes de qualquer byte
@@ -99,6 +100,7 @@ async function iniciarEnvio(db: MensageriaClient, claim: Claim, deps: Dependenci
     const credenciais = credenciaisDoCanal(inbox.canal, deps.env)
     const mensagem: MensagemResultado = { canalId: inbox.canalId, phoneNumberId: inbox.phoneNumberId, wabaId: inbox.canal.wabaId,
       appId: inbox.canal.appId, destinatarioE164: inbox.remetenteE164, credenciais,
+      origem: { inboxId: inbox.id, bindingRef: vinculo.bindingRef },
       payload: { versao: "g006-1", tipo: "RESULTADO_PERSISTIDO", operacaoId: op.id, resultado } }
     const n = await tx.$executeRaw`UPDATE gastos_jobs SET "envioEstado"='INICIADO',"updatedAt"=clock_timestamp()
       WHERE id=${claim.id} AND "leaseToken"=${claim.leaseToken} AND "leaseUntil">clock_timestamp()`

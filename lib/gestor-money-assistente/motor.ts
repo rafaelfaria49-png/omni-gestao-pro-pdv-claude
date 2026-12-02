@@ -151,11 +151,17 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
   }
 
   if (r && (r.estado === "EM_EXECUCAO" || r.estado === "INCERTO")) {
-    if (interp.intencao === "CONFIRMACAO") return executar(t, r)
+    if (interp.intencao === "CONFIRMACAO") {
+      if (!t.deps.exigirRespostaConfirmacao || (r.confirmacaoMensagemId && t.entrada.respondendoA === r.confirmacaoMensagemId)) return executar(t, r)
+      t.codigo = "confirmacao_desatualizada"
+      t.mensagens.push("Responda à proposta original para verificar esta operação.")
+      return
+    }
     if (interp.intencao === "CONSULTA" && interp.consulta) return responderConsulta(t, interp, norm.texto)
     t.codigo = "aguardando_reconciliacao"
     t.mensagens.push("Ainda estou verificando se a última operação foi concluída. Ela não será registrada duas vezes.",
-      "Responda “sim” para eu verificar agora. Correções e cancelamento ficam bloqueados até a verificação.")
+      t.deps.exigirRespostaConfirmacao ? "Responda “/gestor sim” à proposta original para verificar agora."
+        : "Responda “sim” para eu verificar agora. Correções e cancelamento ficam bloqueados até a verificação.")
     return
   }
 
@@ -1079,7 +1085,7 @@ async function confirmar(t: Turno, r: Rascunho) {
     t.mensagens.push("Use o botão Confirmar lançamento depois de conferir os dados.")
     return perguntarOuResumir(t, r)
   }
-  if ((confirmacaoToken && confirmacaoToken !== r.confirmacaoToken)
+  if ((t.deps.exigirRespostaConfirmacao && !respondendoA) || (confirmacaoToken && confirmacaoToken !== r.confirmacaoToken)
     || (respondendoA && respondendoA !== r.confirmacaoMensagemId)) {
     t.codigo = "confirmacao_desatualizada"
     t.mensagens.push("Essa confirmação é de uma versão anterior da operação. Confira o resumo atual:")
@@ -1110,7 +1116,8 @@ async function executar(t: Turno, r: Rascunho) {
     r.estado = "INCERTO"
     t.codigo = "resultado_incerto"
     t.mensagens.push("Não consegui validar seu acesso agora. A operação não será registrada duas vezes.",
-      "Responda “sim” para tentar de novo com segurança.")
+      t.deps.exigirRespostaConfirmacao ? "Responda “/gestor sim” à proposta original para tentar de novo."
+        : "Responda “sim” para tentar de novo com segurança.")
     return
   }
   if (!acesso.ok) {
@@ -1159,7 +1166,8 @@ async function executar(t: Turno, r: Rascunho) {
     r.estado = "INCERTO"
     t.codigo = "resultado_incerto"
     t.mensagens.push("Não consegui confirmar se a operação foi concluída. Ela NÃO será registrada duas vezes.",
-      "Responda “sim” para eu verificar com segurança.")
+      t.deps.exigirRespostaConfirmacao ? "Responda “/gestor sim” à proposta original para verificar."
+        : "Responda “sim” para eu verificar com segurança.")
     return
   }
   // DEFINITIVO: o servidor recusou antes do COMMIT. Nova versão → novas chaves G004.

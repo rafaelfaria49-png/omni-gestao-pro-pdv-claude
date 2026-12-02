@@ -9,7 +9,8 @@
 import { prisma } from "@/lib/prisma"
 import { requireEnterpriseSession } from "@/lib/auth/guard-enterprise"
 import { canalGestaoLigado } from "@/lib/gestor-money-assistente/whatsapp/webhook"
-import { cancelarPareamento, CONSENTIMENTO_VERSAO_ATUAL, iniciarPareamento, revogarVinculo, situacaoVinculo, VinculoError } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
+import { cancelarPareamento, CONSENTIMENTO_PILOTO_FOUNDER, CONSENTIMENTO_VERSAO_ATUAL, iniciarPareamento, revogarVinculo, situacaoVinculo, VinculoError } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
+import { configuracaoPilotoFounder, sessaoFounder } from "@/lib/gestor-money-assistente/whatsapp/piloto-founder"
 
 type Resultado<T> = { ok: true; dados: T } | { ok: false; erro: string }
 const MENSAGENS: Record<string, string> = {
@@ -23,28 +24,48 @@ const MENSAGENS: Record<string, string> = {
 async function usuario(): Promise<string | null> {
   if (!canalGestaoLigado(process.env)) return null
   const s = await requireEnterpriseSession()
-  return s.ok ? s.session.user.id : null
+  if (!s.ok) return null
+  const userId = s.session.user.id
+  if (process.env.GESTOR_MONEY_WHATSAPP_PILOTO_FOUNDER === "ligado" && configuracaoPilotoFounder(process.env)?.userId !== userId) return null
+  return userId
 }
 
 function falha(e: unknown): { ok: false; erro: string } {
   return { ok: false, erro: e instanceof VinculoError ? MENSAGENS[e.codigo] : "Não foi possível concluir agora." }
 }
 
-export async function gerarCodigoVinculoWhatsApp(input: { telefoneE164: string; aceitouConsentimento: boolean }):
+export async function gerarCodigoVinculoWhatsApp(input: { telefoneE164: string; aceitouConsentimento: boolean; consentimentoVersao?: string }):
   Promise<Resultado<{ codigo: string; expiraEm: string; telefoneMascarado: string }>> {
   const userId = await usuario()
   if (!userId) return { ok: false, erro: "Indisponível." }
+  const piloto = configuracaoPilotoFounder(process.env)
+  if (piloto && input?.telefoneE164 !== piloto.remetente) return { ok: false, erro: "Telefone indisponível para o piloto." }
+  if (piloto && input?.consentimentoVersao !== CONSENTIMENTO_PILOTO_FOUNDER) {
+    return { ok: false, erro: "Atualize a página e aceite os termos do piloto." }
+  }
   try {
     const r = await iniciarPareamento(prisma, { userId, telefoneE164: input?.telefoneE164,
-      consentimentoVersao: input?.aceitouConsentimento === true ? CONSENTIMENTO_VERSAO_ATUAL : "" })
+      consentimentoVersao: input?.aceitouConsentimento === true
+        ? piloto ? CONSENTIMENTO_PILOTO_FOUNDER : CONSENTIMENTO_VERSAO_ATUAL
+        : "" })
     return { ok: true, dados: { codigo: r.codigo, expiraEm: r.expiraEm.toISOString(), telefoneMascarado: r.telefoneMascarado } }
   } catch (e) { return falha(e) }
 }
 
 export async function revogarVinculoWhatsApp(): Promise<Resultado<{ revogado: true }>> {
-  const userId = await usuario()
-  if (!userId) return { ok: false, erro: "Indisponível." }
-  try { await revogarVinculo(prisma, { userId, motivo: "USUARIO" }); return { ok: true, dados: { revogado: true } } } catch (e) { return falha(e) }
+  const s = await requireEnterpriseSession()
+  if (!s.ok) return { ok: false, erro: "Indisponível." }
+  const userId = s.session.user.id
+  try {
+    const encerrarPiloto = process.env.GESTOR_MONEY_WHATSAPP_PILOTO_USER_ID === userId ||
+      Boolean(await prisma.gmAssistVinculo.findFirst({ where: { ativoUsuario: userId, consentimentoVersao: CONSENTIMENTO_PILOTO_FOUNDER },
+        select: { id: true } })) ||
+      Boolean(await prisma.gmAssistDesafio.findFirst({ where: { pendenteUsuario: userId, consentimentoVersao: CONSENTIMENTO_PILOTO_FOUNDER },
+        select: { id: true } }))
+    if (!encerrarPiloto && !canalGestaoLigado(process.env)) return { ok: false, erro: "Indisponível." }
+    await revogarVinculo(prisma, { userId, motivo: "USUARIO", encerrarPiloto })
+    return { ok: true, dados: { revogado: true } }
+  } catch (e) { return falha(e) }
 }
 
 /** Estado para a tela; a confirmação acontece no WhatsApp, então a UI consulta isto até VINCULADO/EXPIRADO. */
@@ -54,7 +75,14 @@ export async function situacaoVinculoWhatsApp() {
   try {
     // Número do assistente só para exibição (o roteamento real é por whatsapp_canais, inacessível ao runtime web).
     const numero = process.env.GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO?.trim() || null
-    return { ok: true as const, dados: { ...(await situacaoVinculo(prisma, userId)), numeroAssistente: numero } }
+    const situacao = await situacaoVinculo(prisma, userId)
+    const piloto = configuracaoPilotoFounder(process.env)
+    if (piloto) {
+      const ativa = await sessaoFounder(prisma, piloto)
+      return { ok: true as const, dados: { ...situacao, estado: !ativa && situacao.vinculado ? "EXPIRADO" as const : situacao.estado,
+        consentimentoVersao: CONSENTIMENTO_PILOTO_FOUNDER, numeroAssistente: piloto.telefone, pilotoFounder: true } }
+    }
+    return { ok: true as const, dados: { ...situacao, numeroAssistente: numero } }
   } catch { return { ok: false as const, erro: "Não foi possível concluir agora." } }
 }
 

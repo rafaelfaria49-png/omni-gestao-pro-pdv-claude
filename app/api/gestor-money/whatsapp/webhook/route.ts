@@ -24,10 +24,10 @@ export async function GET(req: Request) {
   })
 }
 
-async function lerCorpoLimitado(req: Request, maxBytes: number): Promise<string | null> {
+async function lerCorpoLimitado(req: Request, maxBytes: number): Promise<Buffer | null> {
   const contentLength = req.headers.get("content-length")
   if (contentLength !== null && Number(contentLength) > maxBytes) return null
-  if (!req.body) return ""
+  if (!req.body) return Buffer.alloc(0)
   const reader = req.body.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
@@ -45,7 +45,7 @@ async function lerCorpoLimitado(req: Request, maxBytes: number): Promise<string 
   } finally {
     reader.releaseLock()
   }
-  return Buffer.concat(chunks, total).toString("utf8")
+  return Buffer.concat(chunks, total)
 }
 
 export async function POST(req: Request) {
@@ -56,6 +56,10 @@ export async function POST(req: Request) {
   if (rawBody === null) {
     return NextResponse.json({ ok: false, error: "payload_too_large" }, { status: 413, headers: WEBHOOK_HEADERS })
   }
-  const r = await processarWebhookGestao({ rawBody, assinatura: req.headers.get("x-hub-signature-256"), env: process.env, ingress: clienteIngressGestorMoney() })
+  const r = await processarWebhookGestao({
+    rawBody, assinatura: req.headers.get("x-hub-signature-256"), env: process.env,
+    ingress: clienteIngressGestorMoney(),
+    appPiloto: async () => (await import("@/lib/prisma")).prisma,
+  })
   return NextResponse.json(r.body, { status: r.status, headers: WEBHOOK_HEADERS })
 }
