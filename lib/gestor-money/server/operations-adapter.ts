@@ -11,7 +11,7 @@ import {
 } from "@/lib/gastos/cartoes"
 import { criarCategoriaGasto, definirCategoriaGastoAtiva } from "@/lib/gastos/categorias"
 import { criarContaFinanceira, definirContaFinanceiraAtiva } from "@/lib/gastos/contas"
-import { GateStorageG003Error } from "@/lib/gastos/documentos-storage"
+import { GateStorageG003Error, StorageG003IndisponivelError } from "@/lib/gastos/documentos-storage"
 import {
   FinanceiroScopeError,
   gravarTituloFinanceiro,
@@ -142,6 +142,9 @@ export function mapearErroIntegracaoReal(error: unknown): GestorMoneyApiError {
   }
   if (error instanceof FinanceiroScopeError) {
     return new GestorMoneyApiError("escopo_financeiro_invalido", error.status, error.message)
+  }
+  if (error instanceof StorageG003IndisponivelError) {
+    return new GestorMoneyApiError("armazenamento_indisponivel", error.status, error.message)
   }
   if (error instanceof FinanceiroReadError) {
     return new GestorMoneyApiError("leitura_financeira_negada", error.status, error.message)

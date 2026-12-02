@@ -2,10 +2,11 @@ import "server-only"
 import { createHash, randomUUID } from "node:crypto"
 import { z } from "zod"
 import type { Prisma } from "@/generated/prisma"
+import { StorageError } from "@/lib/contador/documentos/storage-types"
 import { comContextoFinanceiro, storeDoContexto, type FinanceiroDb } from "./financeiro-scope"
 import { comLeituraFinanceira, FinanceiroReadError, leituraPerfilWhere } from "./read-scope"
 import { documentoStorageRef, type DocumentoStoragePort } from "./documentos-fixture"
-import { ehStoragePrivadoR2G003, GateStorageG003Error } from "./documentos-storage"
+import { ehStoragePrivadoR2G003, GateStorageG003Error, StorageG003IndisponivelError } from "./documentos-storage"
 import type { FinanceiroContextoAutorizado } from "./types"
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,191}$/)
@@ -108,6 +109,7 @@ export async function registrarDocumentoGasto(contexto: unknown, input: unknown,
       })
     }
     if (err instanceof GateStorageG003Error) throw err
+    if (err instanceof StorageError) throw new StorageG003IndisponivelError()
     if (err instanceof FinanceiroReadError && (err.status === 409 || err.status === 503)) throw err
     throw new FinanceiroReadError()
   }
@@ -158,12 +160,17 @@ export async function autorizarDownloadDocumentoGasto(contexto: unknown, documen
     }, select: { ...documentoSelect, storageRef: true, sha256: true } })
     if (!row || row.storageRef !== documentoStorageRef(ctx.perfilId, row.id)) throw new FinanceiroReadError(404)
     // O storageRef persistido também é verificado no consumo; não aceitar path/URL do caller.
-    const conteudo = await storage.abrirConteudoPrivado(row.storageRef)
-    if (conteudo.length !== row.bytes || createHash("sha256").update(conteudo).digest("hex") !== row.sha256) throw new FinanceiroReadError(404)
-    const download = await storage.criarDownloadAssinado(row.storageRef, row.nomeArquivo, DOWNLOAD_TTL)
-    return { documento: dto(row), ...download, headers: { "Cache-Control": "private, no-store, max-age=0" } }
+    try {
+      const conteudo = await storage.abrirConteudoPrivado(row.storageRef)
+      if (conteudo.length !== row.bytes || createHash("sha256").update(conteudo).digest("hex") !== row.sha256) throw new FinanceiroReadError(404)
+      const download = await storage.criarDownloadAssinado(row.storageRef, row.nomeArquivo, DOWNLOAD_TTL)
+      return { documento: dto(row), ...download, headers: { "Cache-Control": "private, no-store, max-age=0" } }
+    } catch (err) {
+      if (err instanceof StorageError && err.httpStatus !== 404) throw new StorageG003IndisponivelError()
+      throw new FinanceiroReadError(404)
+    }
   }).catch((err) => {
-    if (err instanceof GateStorageG003Error) throw err
+    if (err instanceof GateStorageG003Error || err instanceof StorageG003IndisponivelError) throw err
     throw new FinanceiroReadError(404)
   })
 }

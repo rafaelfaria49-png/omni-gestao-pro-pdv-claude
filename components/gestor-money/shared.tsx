@@ -28,6 +28,7 @@ import {
 import { cn } from "@/lib/utils"
 import {
   DOCUMENTO_MAX_BYTES,
+  DOCUMENTO_UPLOAD_WEB_MAX_BYTES,
   DOCUMENTO_MIME_PERMITIDOS,
   type ComprovanteUploadDraft,
   type StorageComprovantesDiagnostico,
@@ -220,6 +221,8 @@ export function ReceiptAttachmentInput({
   const [error, setError] = React.useState<string | null>(null)
   const bloqueadoPorStorage = mode === "real" && !(storageDiagnostico?.runtimeLiberado ?? false)
   const inputDisabled = Boolean(disabled || bloqueadoPorStorage)
+  const limiteBytes = mode === "real" ? DOCUMENTO_UPLOAD_WEB_MAX_BYTES : DOCUMENTO_MAX_BYTES
+  const limiteMb = limiteBytes / (1024 * 1024)
 
   const handleFile = async (file: File | null | undefined) => {
     setError(null)
@@ -229,8 +232,8 @@ export function ReceiptAttachmentInput({
       setError("Formato incompatível. Envie PDF, PNG, JPG, WEBP ou TXT.")
       return
     }
-    if (file.size <= 0 || file.size > DOCUMENTO_MAX_BYTES) {
-      setError(file.size <= 0 ? "O arquivo está vazio." : "O arquivo excede o limite de 10 MB.")
+    if (file.size <= 0 || file.size > limiteBytes) {
+      setError(file.size <= 0 ? "O arquivo está vazio." : `O arquivo excede o limite de ${limiteMb} MB.`)
       return
     }
     try {
@@ -304,7 +307,7 @@ export function ReceiptAttachmentInput({
           )}
         >
           <Upload className="h-4 w-4" />
-          <span>Anexar comprovante (PDF, PNG, JPG ou TXT · máx. 10 MB)</span>
+          <span>Anexar comprovante (PDF, PNG, JPG, WEBP ou TXT · máx. {limiteMb} MB)</span>
         </button>
       )}
       {error && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{error}</p>}

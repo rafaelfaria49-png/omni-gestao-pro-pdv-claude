@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createHash } from "node:crypto"
+import { StorageError } from "@/lib/contador/documentos/storage-types"
 import { prisma } from "@/lib/prisma"
 import { DocumentoStorageFixture, documentoStorageRef, type DocumentoStoragePort } from "@/lib/gastos/documentos-fixture"
 import {
@@ -289,6 +290,24 @@ describe.skipIf(!process.env.GASTOS_G003_TEST_DATABASE_URL)("G003 documentos / P
     expect(error).not.toHaveBeenCalled()
     vi.spyOn(storage, "abrirConteudoPrivado").mockRejectedValue(new Error("SENTINELA_DOCUMENTO_PRIVADO raw-path/token"))
     await expect(autorizarDownloadDocumentoGasto(ctx, doc.id, storage)).rejects.toMatchObject({ status: 404, message: "Registro financeiro indisponível." })
+  })
+
+  it("distingue storage R2 indisponível de objeto ausente, sem persistir upload interrompido", async () => {
+    const ctx = await contexto(P1)
+    const doc = await registrarDocumentoGasto(ctx, input(), storage)
+    const before = await estadoFinanceiroG003()
+    const erroSeguro = "Falha na operação de storage."
+
+    const get = vi.spyOn(storage, "abrirConteudoPrivado")
+    get.mockRejectedValueOnce(new StorageError("abrirConteudoPrivado", erroSeguro, 404))
+    await expect(autorizarDownloadDocumentoGasto(ctx, doc.id, storage)).rejects.toMatchObject({ status: 404 })
+    get.mockRejectedValueOnce(new StorageError("abrirConteudoPrivado", erroSeguro))
+    await expect(autorizarDownloadDocumentoGasto(ctx, doc.id, storage)).rejects.toMatchObject({ status: 503 })
+
+    vi.spyOn(storage, "enviarConteudoPrivado").mockRejectedValueOnce(new StorageError("enviarConteudoPrivado", erroSeguro))
+    await expect(registrarDocumentoGasto(ctx, input(Buffer.from("outro comprovante sintético")), storage))
+      .rejects.toMatchObject({ status: 503 })
+    expect(await estadoFinanceiroG003()).toBe(before)
   })
 
   it("G003-STORAGE: bloqueia adapter forjado, publico:null e escopo excessivo; libera somente com prova real R2", async () => {
