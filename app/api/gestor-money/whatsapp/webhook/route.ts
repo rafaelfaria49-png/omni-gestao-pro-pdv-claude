@@ -11,9 +11,17 @@ import { META_WEBHOOK_MAX_BODY_BYTES } from "@/lib/whatsapp-meta-webhook-signatu
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
+const WEBHOOK_HEADERS = {
+  "Cache-Control": "no-store, max-age=0",
+  "X-Content-Type-Options": "nosniff",
+} as const
+
 export async function GET(req: Request) {
   const r = handshakeGestao(new URL(req.url), process.env)
-  return new Response(r.body, { status: r.status, headers: { "content-type": "text/plain" } })
+  return new Response(r.body, {
+    status: r.status,
+    headers: { "content-type": "text/plain; charset=utf-8", ...WEBHOOK_HEADERS },
+  })
 }
 
 async function lerCorpoLimitado(req: Request, maxBytes: number): Promise<string | null> {
@@ -42,12 +50,12 @@ async function lerCorpoLimitado(req: Request, maxBytes: number): Promise<string 
 
 export async function POST(req: Request) {
   if (!canalGestaoLigado(process.env)) {
-    return NextResponse.json({ ok: false }, { status: 404 })
+    return NextResponse.json({ ok: false }, { status: 404, headers: WEBHOOK_HEADERS })
   }
   const rawBody = await lerCorpoLimitado(req, META_WEBHOOK_MAX_BODY_BYTES)
   if (rawBody === null) {
-    return NextResponse.json({ ok: false, error: "payload_too_large" }, { status: 413 })
+    return NextResponse.json({ ok: false, error: "payload_too_large" }, { status: 413, headers: WEBHOOK_HEADERS })
   }
   const r = await processarWebhookGestao({ rawBody, assinatura: req.headers.get("x-hub-signature-256"), env: process.env, ingress: clienteIngressGestorMoney() })
-  return NextResponse.json(r.body, { status: r.status })
+  return NextResponse.json(r.body, { status: r.status, headers: WEBHOOK_HEADERS })
 }

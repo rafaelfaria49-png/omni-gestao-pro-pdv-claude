@@ -40,6 +40,8 @@ export async function GET(req?: Request) {
   }
   const storageG003 = diagnosticarStorageComprovantes()
   const canalFlagLigada = canalGestaoLigado(process.env)
+  const envioRealHabilitado = process.env.GESTOR_MONEY_WHATSAPP_ENVIO_REAL === "habilitado"
+  const templateRetomadaConfigurado = Boolean(process.env.GESTOR_MONEY_WHATSAPP_TEMPLATE_RETOMADA?.trim())
   const canal = canalFlagLigada ? await lerCanalGestaoRegistrado().catch(() => null) : null
   const multimodal = diagnosticarCapacidadesMultimodais(process.env, {
     canalOficialDisponivel: canal?.ativo === true,
@@ -101,9 +103,14 @@ export async function GET(req?: Request) {
     {
       id: "G006",
       nome: "Canais, Fila e Outbox WhatsApp GESTAO",
-      disponivelNoRuntime: false,
-      origem: "lib/gastos/channels.ts + worker.ts",
-      detalhe: "Fundação dormente; sem rota pública de ingresso nem worker ativo nesta etapa.",
+      disponivelNoRuntime: canal?.ativo === true && envioRealHabilitado,
+      origem: "lib/gastos/channels.ts + outbox.ts + worker.ts",
+      detalhe:
+        canal?.ativo === true && envioRealHabilitado
+          ? `Canal GESTAO ativo (v${canal.versao}) com envio oficial habilitado${templateRetomadaConfigurado ? " e template 24h configurado" : " (sem template 24h)"}. Saúde do worker persistente verificada via workers/gastos/index.ts --health.`
+          : canalFlagLigada
+            ? "Ingresso habilitado, mas canal ativo ou envio real (GESTOR_MONEY_WHATSAPP_ENVIO_REAL=habilitado) ainda pendente."
+            : "Fundação dormente; canal de gestão e envio oficial desligados por padrão.",
     },
     {
       id: "G007",
@@ -112,7 +119,7 @@ export async function GET(req?: Request) {
       origem: "app/actions/gestor-money-vinculo.ts + lib/gestor-money-assistente/whatsapp/",
       detalhe:
         canal?.ativo
-          ? "Canal ativo no cadastro de ingresso. Entrega de mensagens e saúde do worker exigem verificação própria."
+          ? "Canal ativo no cadastro de ingresso (/api/gestor-money/whatsapp/webhook com HMAC obrigatório). Entrega de mensagens e saúde do worker exigem verificação própria."
           : canalFlagLigada ? "Canal ativo não confirmado pelo ingresso." : "Canal desligado pela configuração.",
     },
   ]

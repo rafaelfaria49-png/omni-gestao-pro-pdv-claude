@@ -8,24 +8,82 @@ import { claimJob, concluirStaging, falharJob, renovarLease, type Claim } from "
 import { executarEnvio, prepararOutbox, type DependenciasEnvio } from "./outbox"
 
 const numero = (padrao: number, minimo: number, maximo: number) => z.coerce.number().int().min(minimo).max(maximo).default(padrao)
-const configSchema = z.object({ ambiente: z.enum(["teste", "homologacao"]), databaseUrl: z.string().url(),
-  bancoHomologacao: z.string().regex(/^gastos_g006_hml_[a-z0-9_]{1,48}$/).optional(),
-  modo: z.enum(["STAGING", "SIMULADO"]).default("STAGING"), concorrencia: numero(1, 1, 8), leaseMs: numero(30_000, 3000, 300_000),
+const configSchema = z.object({ ambiente: z.enum(["teste", "homologacao", "producao"]), databaseUrl: z.string().url(),
+  bancoHomologacao: z.string().regex(/^[a-z0-9_]{1,63}$/).optional(),
+  modo: z.enum(["STAGING", "SIMULADO", "OFICIAL"]).default("STAGING"), concorrencia: numero(1, 1, 8), leaseMs: numero(30_000, 3000, 300_000),
   pollMs: numero(1000, 100, 30_000), envioTimeoutMs: numero(10_000, 1, 60_000), shutdownMs: numero(20_000, 1000, 60_000),
 })
 export type ConfigWorker = z.infer<typeof configSchema>
 
+const QUERY_PARAMS_REMOTO_PERMITIDOS = new Set([
+  "sslmode",
+  "sslaccept",
+  "channel_binding",
+  "pgbouncer",
+  "connection_limit",
+  "pool_timeout",
+  "schema",
+])
+
+function ehHostLocalOuLoopback(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/\.$/, "")
+  if (!h) return true
+  if (h === "localhost" || h === "0.0.0.0" || h === "[::1]" || h === "::1") return true
+  if (/^127\./.test(h)) return true
+  if (h.startsWith("[::ffff:127.") || h.startsWith("::ffff:127.")) return true
+  return false
+}
+
+export function validarParametrosUrlRemota(url: URL): void {
+  for (const [chave, valor] of url.searchParams) {
+    if (
+      !QUERY_PARAMS_REMOTO_PERMITIDOS.has(chave) ||
+      url.searchParams.getAll(chave).length !== 1 ||
+      (chave === "sslmode" && !["require", "verify-full"].includes(valor)) ||
+      (chave === "sslaccept" && valor !== "strict") ||
+      (chave === "schema" && valor !== "public") ||
+      (chave === "channel_binding" && !["require", "prefer"].includes(valor)) ||
+      (chave === "pgbouncer" && !["true", "false"].includes(valor)) ||
+      (["connection_limit", "pool_timeout"].includes(chave) && (!/^[1-9][0-9]?$/.test(valor) || Number(valor) > 60))
+    ) {
+      throw new MensageriaError("CONFIG_INVALIDA")
+    }
+  }
+  const sslmodes = url.searchParams.getAll("sslmode")
+  if (sslmodes.length !== 1 || !["require", "verify-full"].includes(sslmodes[0])) {
+    throw new MensageriaError("CONFIG_INVALIDA")
+  }
+}
+
 /**
- * Datasource Guard (#404) do worker: `teste` só em loopback descartável (recusa nomes de produção);
- * `homologacao` só em alvo hospedado ATESTADO como Preview na política — nunca Production. Um banco de
- * homologação do worker só passa depois de atestado em `lib/db/datasource-policy.mjs`.
+ * Datasource Guard (#404) do worker:
+ * - `teste`: só em loopback descartável (recusa nomes de produção).
+ * - `homologacao`: só em alvo hospedado ATESTADO como Preview na política — nunca Production.
+ * - `producao`: exige URL PostgreSQL remota válida, credenciais explícitas, banco válido,
+ *   TLS `sslmode=require|verify-full` sem parâmetros duplicados nem opções inseguras.
  */
 export function autorizarDatasourceWorker(ambiente: ConfigWorker["ambiente"], url: string): void {
   if (ambiente === "teste") localFixtureDatasource(url)
-  else nonproductionDatasource({ NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "preview", DATABASE_URL: url, DIRECT_URL: url })
+  else if (ambiente === "homologacao") {
+    nonproductionDatasource({ NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "preview", DATABASE_URL: url, DIRECT_URL: url })
+  } else {
+    if (typeof url !== "string" || !url || /[\s\x00-\x1f\x7f#]/.test(url)) {
+      throw new MensageriaError("CONFIG_INVALIDA")
+    }
+    let parsed: URL
+    try { parsed = new URL(url) } catch { throw new MensageriaError("CONFIG_INVALIDA") }
+    if (!["postgresql:", "postgres:"].includes(parsed.protocol)) throw new MensageriaError("CONFIG_INVALIDA")
+    if (ehHostLocalOuLoopback(parsed.hostname)) throw new MensageriaError("CONFIG_INVALIDA")
+    let user: string
+    try { user = decodeURIComponent(parsed.username) } catch { throw new MensageriaError("CONFIG_INVALIDA") }
+    if (!user || !parsed.password || !/^\/[a-z0-9_]{1,63}$/.test(parsed.pathname)) {
+      throw new MensageriaError("CONFIG_INVALIDA")
+    }
+    validarParametrosUrlRemota(parsed)
+  }
 }
 
-/** Não carrega .env, não altera Node global e não permite produção neste GOAL. */
+/** Não carrega .env nem altera Node global. Fail-closed para modo OFICIAL e ambiente producao. */
 export function carregarConfigWorker(env: Record<string, string | undefined>, nodeVersion = process.versions.node,
   autorizarDatasource: typeof autorizarDatasourceWorker = autorizarDatasourceWorker): ConfigWorker {
   if (nodeVersion.split(".")[0] !== "24") throw new MensageriaError("CONFIG_INVALIDA")
@@ -34,22 +92,28 @@ export function carregarConfigWorker(env: Record<string, string | undefined>, no
     pollMs: env.GASTOS_WORKER_POLL_MS, envioTimeoutMs: env.GASTOS_WORKER_SEND_TIMEOUT_MS, shutdownMs: env.GASTOS_WORKER_SHUTDOWN_MS,
     bancoHomologacao: env.GASTOS_WORKER_APPROVED_DATABASE })
   if (!parsed.success) throw new MensageriaError("CONFIG_INVALIDA")
-  const c = parsed.data, url = new URL(c.databaseUrl), local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+  const c = parsed.data, url = new URL(c.databaseUrl), local = ehHostLocalOuLoopback(url.hostname)
   let usuario: string
   try { usuario = decodeURIComponent(url.username) } catch { throw new MensageriaError("CONFIG_INVALIDA") }
-  if (c.ambiente === "homologacao") {
-    const permitidos = new Set(["sslmode", "sslaccept", "connection_limit", "pool_timeout", "schema"])
-    for (const [chave, valor] of url.searchParams) {
-      if (!permitidos.has(chave) || url.searchParams.getAll(chave).length !== 1
-        || (chave === "sslaccept" && valor !== "strict") || (chave === "schema" && valor !== "public")
-        || (["connection_limit", "pool_timeout"].includes(chave) && (!/^[1-9][0-9]?$/.test(valor) || Number(valor) > 60))) {
-        throw new MensageriaError("CONFIG_INVALIDA")
-      }
+  if (c.ambiente === "homologacao" || c.ambiente === "producao") {
+    if (c.ambiente === "homologacao" && (!c.bancoHomologacao || !/^gastos_g006_hml_[a-z0-9_]{1,48}$/.test(c.bancoHomologacao))) {
+      throw new MensageriaError("CONFIG_INVALIDA")
     }
+    if (c.ambiente === "producao" && (env.GASTOS_WORKER_PROD_CONFIRMED !== "true" || !c.bancoHomologacao)) {
+      throw new MensageriaError("CONFIG_INVALIDA")
+    }
+    validarParametrosUrlRemota(url)
+  }
+  const envioOficialAutorizado =
+    env.GESTOR_MONEY_ENABLED === "true" &&
+    env.GESTOR_MONEY_WHATSAPP_GESTAO === "ligado" &&
+    env.GESTOR_MONEY_WHATSAPP_ENVIO_REAL === "habilitado"
+  if (c.modo === "OFICIAL" && (c.ambiente === "teste" || !envioOficialAutorizado)) {
+    throw new MensageriaError("CONFIG_INVALIDA")
   }
   if (!["postgresql:", "postgres:"].includes(url.protocol) || usuario !== "omni_gastos_worker"
     || (c.ambiente === "teste" ? !local || url.pathname !== "/gastos_g006_test"
-      : local || !c.bancoHomologacao || url.pathname !== "/" + c.bancoHomologacao || url.searchParams.get("sslmode") !== "require")
+      : local || !c.bancoHomologacao || url.pathname !== "/" + c.bancoHomologacao)
     || (c.modo === "SIMULADO" && c.ambiente !== "teste") || c.envioTimeoutMs >= c.leaseMs || c.shutdownMs < c.envioTimeoutMs) {
     throw new MensageriaError("CONFIG_INVALIDA")
   }
@@ -125,8 +189,10 @@ export async function processarClaim(db: MensageriaClient, claim: Claim, config:
     }
   })()
   try {
+    const envioSimulado = config.modo === "SIMULADO" && envio?.transporte?.modo === "SIMULADO"
+    const envioOficial = config.modo === "OFICIAL" && envio?.transporte?.modo === "META"
     if (claim.tipo === "STAGING") await (staging ? staging(db, claim, trabalho.signal) : concluirStaging(db, claim))
-    else if (claim.tipo === "ENVIAR_RESULTADO" && config.modo === "SIMULADO" && envio?.transporte?.modo === "SIMULADO") {
+    else if (claim.tipo === "ENVIAR_RESULTADO" && envio && (envioSimulado || envioOficial)) {
       await executarEnvio(db, claim, { ...envio, timeoutMs: config.envioTimeoutMs }, trabalho.signal)
     } else await falharJob(db, claim, { acao: "DLQ", codigo: "POISON_JOB", esperaMs: 0 })
     if (erroLease) throw erroLease
@@ -147,7 +213,10 @@ export async function rodarWorker(db: MensageriaClient, config: ConfigWorker, op
   staging?: ProcessadorStaging; aposCiclo?: (signal: AbortSignal) => Promise<void>;
 }) {
   await validarPapelWorker(db)
-  if (config.modo === "SIMULADO" && !options.envio?.transporte) throw new MensageriaError("CONFIG_INVALIDA")
+  const envioAtivo = config.modo === "SIMULADO" || config.modo === "OFICIAL"
+  if (envioAtivo && !options.envio?.transporte) throw new MensageriaError("CONFIG_INVALIDA")
+  if (config.modo === "SIMULADO" && options.envio?.transporte?.modo !== "SIMULADO") throw new MensageriaError("CONFIG_INVALIDA")
+  if (config.modo === "OFICIAL" && options.envio?.transporte?.modo !== "META") throw new MensageriaError("CONFIG_INVALIDA")
   const owner = randomUUID(), observar = options.observar ?? (() => {})
   // Pulsos não são claims. Expira metadados mortos sem apagar histórico.
   await db.$executeRaw`UPDATE gastos_worker_pulsos SET estado='PARADO' WHERE estado='ATIVO' AND "ultimoPulso"<=clock_timestamp()-interval '60 seconds'`
@@ -165,10 +234,10 @@ export async function rodarWorker(db: MensageriaClient, config: ConfigWorker, op
     do {
       try {
         await db.$executeRaw`UPDATE gastos_worker_pulsos SET "ultimoPulso"=clock_timestamp() WHERE id=${owner}`
-        if (config.modo === "SIMULADO") await prepararOutbox(db)
+        if (envioAtivo) await prepararOutbox(db)
         const resultados = await Promise.allSettled(Array.from({ length: config.concorrencia }, async () => {
           if (options.signal.aborted) return
-          const claim = await claimJob(db, owner, config.leaseMs, config.modo === "SIMULADO")
+          const claim = await claimJob(db, owner, config.leaseMs, envioAtivo)
           if (claim) await processarClaim(db, claim, config, options.envio, options.signal, options.staging)
         }))
         if (options.aposCiclo && !options.signal.aborted) await options.aposCiclo(options.signal)
