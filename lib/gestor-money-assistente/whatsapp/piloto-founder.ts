@@ -69,9 +69,11 @@ export async function travarSessaoFounder(tx: Prisma.TransactionClient, piloto: 
 }
 
 /** A ação externa é iniciada sob a mesma trava da revogação. A resposta da rede é aguardada após o commit. */
-export async function iniciarAcaoFounder<T>(app: GmDb, piloto: PilotoFounder, vinculoId: string, iniciar: () => Promise<T>) {
+export async function iniciarAcaoFounder<T>(app: GmDb, piloto: PilotoFounder, vinculoId: string,
+  iniciar: () => Promise<T>, verificarEnvio?: (tx: Prisma.TransactionClient) => Promise<boolean>) {
   return app.$transaction(async tx => {
     if (!await travarSessaoFounder(tx, piloto, vinculoId)) return null
+    if (verificarEnvio && (!await verificarEnvio(tx) || (await sessaoFounder(tx, piloto))?.id !== vinculoId)) return null
     const iniciada = iniciar()
     // O transporte pode rejeitar enquanto a trava ainda está sendo liberada.
     void iniciada.catch(() => undefined)

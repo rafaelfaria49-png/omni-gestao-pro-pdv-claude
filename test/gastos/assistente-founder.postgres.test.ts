@@ -15,6 +15,7 @@ import { prepararRevisaoGasto } from "@/lib/gastos/operacoes"
 import { aplicarOperacaoGasto } from "@/lib/gastos/apply"
 import { rodarWorker } from "@/lib/gastos/worker"
 import { processadorStagingGestao, reconciliarConversasGestao } from "@/lib/gestor-money-assistente/whatsapp/gateway"
+import { enviarRespostasPendentes } from "@/lib/gestor-money-assistente/whatsapp/respostas"
 
 const suite = habilitadoG007 ? describe : describe.skip
 const hash = (b: Buffer) => createHash("sha256").update(b).digest("hex")
@@ -56,6 +57,11 @@ async function turno(c: CenarioG007, texto: string, contexto: string, deps = { e
   expect((await entregar(c, c.T1, texto, { contexto })).body).toMatchObject({ persistidas: 1 })
   await drenar(c, deps)
   return c.sim.enviados.slice(n).at(-1)
+}
+
+function rodarApenasStaging(env: ReturnType<typeof ambientePiloto>) {
+  return rodarWorker(worker, { ...CONFIG, modo: "STAGING" },
+    { once: true, signal: new AbortController().signal, staging: processadorStagingGestao({ env }) })
 }
 
 suite("Coexistência restrita ao Founder com PostgreSQL e o worker oficial", () => {
@@ -199,14 +205,12 @@ suite("Coexistência restrita ao Founder com PostgreSQL e o worker oficial", () 
     const abertura = await parearPiloto(c)
     const proposta = await turno(c, "/gestor gastei 30 no mercado no pix pelo nubank pessoal", abertura)
     const env = ambientePiloto(c)
-    const claimarSemEnvio = () => rodarWorker(worker, { ...CONFIG, modo: "STAGING" },
-      { once: true, signal: new AbortController().signal, staging: processadorStagingGestao({ env }) })
     const consulta = await entregar(c, c.T1, "/gestor qual é o meu saldo pessoal?", { contexto: abertura })
     expect(consulta.body).toMatchObject({ persistidas: 1 })
-    await claimarSemEnvio()
+    await rodarApenasStaging(env)
     expect(await owner.gmAssistResposta.count({ where: { canalId: c.canal.canalId, estado: "PENDENTE" } })).toBe(1)
     expect((await entregar(c, c.T1, "/gestor sim", { contexto: proposta!.externalMessageId })).body).toMatchObject({ persistidas: 1 })
-    await claimarSemEnvio()
+    await rodarApenasStaging(env)
     expect((await dinheiro([c.P1])).ops).toHaveLength(1)
     const enviosAntes = c.sim.enviados.length
     await revogarVinculo(owner, { userId: c.U1, motivo: "USUARIO", encerrarPiloto: true })
@@ -214,6 +218,30 @@ suite("Coexistência restrita ao Founder com PostgreSQL e o worker oficial", () 
     expect(c.sim.enviados).toHaveLength(enviosAntes)
     expect(await owner.gmAssistResposta.findFirst({ where: { canalId: c.canal.canalId, estado: "FALHA" } }))
       .toMatchObject({ falhaCodigo: "PILOTO_SESSAO_INVALIDA", texto: null })
+  })
+
+  it("um worker atrasado não inicia o envio após perder seu lease", async () => {
+    const c = await cenarioG007(CREDENCIAL_PILOTO_FOUNDER)
+    const abertura = await parearPiloto(c)
+    const env = ambientePiloto(c)
+    expect((await entregar(c, c.T1, "/gestor qual é o meu saldo pessoal?", { contexto: abertura })).body)
+      .toMatchObject({ persistidas: 1 })
+    await rodarApenasStaging(env)
+    const original = worker.$queryRaw.bind(worker)
+    const consultaCanal = vi.spyOn(worker, "$queryRaw").mockImplementation((query, ...params) => {
+      const resultado = original(query, ...params)
+      if (!Array.isArray(query) || !query.join("").includes("g006_canal_vigente")) return resultado
+      return (async () => {
+        await new Promise(resolve => setTimeout(resolve, 2100))
+        return resultado
+      })() as typeof resultado
+    })
+    try {
+      await enviarRespostasPendentes(owner, worker, c.sim, { env, leaseMs: 2000, timeoutMs: 700, limite: 1 })
+      expect(c.sim.enviados).toHaveLength(1)
+    } finally {
+      consultaCanal.mockRestore()
+    }
   })
 
   it("reconciliação exige origem vigente e resposta manual à proposta original", async () => {

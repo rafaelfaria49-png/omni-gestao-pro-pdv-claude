@@ -123,6 +123,11 @@ export async function enviarRespostasPendentes(app: GmDb, fila: PrismaClient, tr
         const envio = await iniciarAcaoFounder(app, piloto, l.vinculoId!, async () => {
           if (cancelar.signal.aborted) return { tipo: "FALHA", falha: { tipo: "TIMEOUT" } } as const
           return enviar()
+        }, async tx => {
+          const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM gm_assist_respostas
+            WHERE id=${l.id} AND estado='ENVIANDO' AND "leaseToken"=${l.leaseToken}
+              AND "leaseUntil">clock_timestamp() FOR SHARE`
+          return rows.length === 1
         })
         return envio ? envio.iniciada : null
       }
