@@ -62,7 +62,7 @@ export function ReceiptsView({
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!draft?.conteudoBase64) {
-      setError("Selecione um arquivo válido (PDF, PNG, JPG ou TXT até 10 MB) para enviar.")
+      setError("Selecione um comprovante válido para enviar.")
       return
     }
     setError(null)

@@ -12,6 +12,7 @@
  * - Jamais toca no namespace `contador/...`, banco de produção ou dados reais de clientes.
  */
 import crypto from "node:crypto"
+import { HeadBucketCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3"
 import {
   ENV_KEY_PROVIDER,
   lerStorageProvider,
@@ -33,6 +34,97 @@ import {
   R2_BUCKET_NAME_RE,
 } from "../lib/gastos/documentos-storage-verificador-core"
 import { diagnosticarCapacidadesMultimodais } from "../lib/gestor-money-assistente/multimodal/contratos"
+
+const JURISDICOES_R2 = ["default", "eu", "us", "fedramp", "fedramp-high"] as const
+
+async function auditarOutrosBuckets(cfg: ReturnType<typeof lerStorageR2Config>, auditToken: string) {
+  const inventario = await Promise.all(JURISDICOES_R2.map(async jurisdicao => {
+    const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${cfg.accountId}/r2/buckets`)
+    url.searchParams.set("per_page", "1000")
+    const buckets = new Set<string>()
+    const cursores = new Set<string>()
+    const signal = AbortSignal.timeout(30_000)
+    let total: number | undefined
+    do {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${auditToken}`, "cf-r2-jurisdiction": jurisdicao },
+        redirect: "error",
+        signal,
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => null) as { errors?: { code?: number; message?: string }[] } | null
+        const erros = Array.isArray(body?.errors) ? body.errors : []
+        const codigos = erros.flatMap(erro => Number.isInteger(erro.code) ? [erro.code] : [])
+        return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [], codigos }
+      }
+      const pagina = await res.json() as {
+        success?: boolean
+        result?: { buckets?: { name?: string }[] }
+        result_info?: { total_count?: number; cursor?: string }
+      }
+      if (pagina.success !== true || !Array.isArray(pagina.result?.buckets)
+        || !Number.isInteger(pagina.result_info?.total_count)) {
+        return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [] }
+      }
+      total ??= pagina.result_info!.total_count
+      if (total !== pagina.result_info!.total_count) {
+        return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [] }
+      }
+      for (const { name } of pagina.result.buckets) {
+        if (!name || !R2_BUCKET_NAME_RE.test(name) || buckets.has(name)) {
+          return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [] }
+        }
+        buckets.add(name)
+      }
+      const cursor = pagina.result_info?.cursor
+      if (!cursor) break
+      if (cursores.has(cursor)) {
+        return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [] }
+      }
+      cursores.add(cursor)
+      url.searchParams.set("cursor", cursor)
+    } while (true)
+    return { jurisdicao, inventarioCompleto: buckets.size === total, status: 200, buckets: [...buckets] }
+  }))
+
+  const prefixo = `gastos/v1/__homolog_scope__/${crypto.randomUUID()}/`
+  const resultados = await Promise.all(inventario.map(async ({ jurisdicao, inventarioCompleto, status, buckets, codigos }) => {
+    const outros = jurisdicao === "default" ? buckets.filter(bucket => bucket !== cfg.bucket) : buckets
+    let negados = 0
+    if (inventarioCompleto && outros.length) {
+      const endpoint = jurisdicao === "default" ? cfg.endpoint : `https://${cfg.accountId}.${jurisdicao}.r2.cloudflarestorage.com`
+      const client = new S3Client({
+        region: "auto",
+        endpoint,
+        forcePathStyle: true,
+        credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey },
+      })
+      try {
+        for (const bucket of outros) {
+          const sonda = { abortSignal: AbortSignal.timeout(10_000) }
+          const [head, listar] = await Promise.allSettled([
+            client.send(new HeadBucketCommand({ Bucket: bucket }), sonda),
+            client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefixo, MaxKeys: 1 }), sonda),
+          ])
+          const headNegado = head.status === "rejected" && head.reason?.$metadata?.httpStatusCode === 403
+          const listarNegado = listar.status === "rejected" && listar.reason?.$metadata?.httpStatusCode === 403
+            && (listar.reason?.name === "AccessDenied" || listar.reason?.name === "Forbidden")
+          if (headNegado && listarNegado) negados++
+        }
+      } finally {
+        client.destroy()
+      }
+    }
+    return { jurisdicao, inventarioCompleto, status, outrosBuckets: outros.length, negados, codigos }
+  }))
+
+  const bucketAlvoNoInventario = inventario.some(lote => lote.jurisdicao === "default" && lote.buckets.includes(cfg.bucket))
+  return {
+    ok: bucketAlvoNoInventario && resultados.every(lote => lote.inventarioCompleto && lote.negados === lote.outrosBuckets),
+    bucketAlvoNoInventario,
+    jurisdicoes: resultados,
+  }
+}
 
 async function verificarR2(executarRoundtrip: boolean) {
   const faltando: string[] = []
@@ -63,8 +155,8 @@ async function verificarR2(executarRoundtrip: boolean) {
     }
   }
 
-  const auditTokenPresente = Boolean(process.env[ENV_KEY_R2_AUDIT_API_TOKEN]?.trim())
-  if (!auditTokenPresente) faltando.push(ENV_KEY_R2_AUDIT_API_TOKEN)
+  const auditToken = process.env[ENV_KEY_R2_AUDIT_API_TOKEN]?.trim()
+  if (!auditToken) faltando.push(ENV_KEY_R2_AUDIT_API_TOKEN)
 
   const verificador = criarVerificadorPrivacidadeR2Real(process.env)
   const bloqueioPre = segredoPublico
@@ -79,7 +171,7 @@ async function verificarR2(executarRoundtrip: boolean) {
             ? "privacidade_bucket_nao_comprovada"
             : null
 
-  if (bloqueioPre || !cfg || !verificador) {
+  if (bloqueioPre || !cfg || !verificador || !auditToken) {
     return {
       ok: false,
       etapa: "config",
@@ -117,12 +209,23 @@ async function verificarR2(executarRoundtrip: boolean) {
     return resultado
   }
 
-  const probeId = `probe-${crypto.randomUUID().slice(0, 12)}`
+  const escopoReal = await auditarOutrosBuckets(cfg, auditToken).catch(() => null)
+  resultado.escopoBucketsReais = escopoReal
+  if (!escopoReal?.ok) {
+    resultado.ok = false
+    resultado.bloqueioCodigo = "escopo_buckets_reais_nao_comprovado"
+    if (!escopoReal?.bucketAlvoNoInventario || escopoReal.jurisdicoes.some(lote => lote.negados !== lote.outrosBuckets)) {
+      return resultado
+    }
+  }
+
+  const probeId = `probe-${crypto.randomUUID()}`
   const pathSintetico = `gastos/v1/__homolog_probe_002__/${probeId}`
   const payload = Buffer.from(`OMNI_G003_SYNTHETIC_PROBE:${probeId}\n`, "utf8")
   const sha256Esperado = crypto.createHash("sha256").update(payload).digest("hex")
 
   const roundtrip: Record<string, unknown> = {}
+  let removerFixture = true
   try {
     await enviarConteudoPrivadoExclusivoR2(pathSintetico, payload, "text/plain", process.env)
     roundtrip.uploadExclusivoOk = true
@@ -146,28 +249,39 @@ async function verificarR2(executarRoundtrip: boolean) {
       "comprovante-sintetico.txt",
       G003_STORAGE_DOWNLOAD_MAX_TTL_SEG,
     )
-    const dlRes = await fetch(dl.signedUrl, { method: "GET", redirect: "error" })
+    const urlAssinada = new URL(dl.signedUrl)
+    const ttlNaAssinatura = Number(urlAssinada.searchParams.get("X-Amz-Expires"))
+    const dlRes = await fetch(urlAssinada, { redirect: "error", signal: AbortSignal.timeout(10_000) })
     const dlBytes = Buffer.from(await dlRes.arrayBuffer())
     const dlSha = crypto.createHash("sha256").update(dlBytes).digest("hex")
     const disp = (dlRes.headers.get("content-disposition") ?? "").toLowerCase()
-    const cacheCtrl = (dlRes.headers.get("cache-control") ?? "").toLowerCase()
+    const cacheCtrl = (dlRes.headers.get("cache-control") ?? "").toLowerCase().split(",").map(item => item.trim())
+    roundtrip.ttlAssinadoOk = Number.isInteger(ttlNaAssinatura)
+      && ttlNaAssinatura > 0
+      && ttlNaAssinatura <= G003_STORAGE_DOWNLOAD_MAX_TTL_SEG
+      && ttlNaAssinatura === dl.expiresInSec
+    roundtrip.cacheControlPrivadoOk = cacheCtrl.includes("private") && cacheCtrl.includes("no-store")
     roundtrip.signedDownloadOk =
       dlRes.status === 200
-      && dl.expiresInSec <= G003_STORAGE_DOWNLOAD_MAX_TTL_SEG
+      && roundtrip.ttlAssinadoOk
       && dlSha === sha256Esperado
       && disp.startsWith("attachment;")
-      && cacheCtrl.includes("no-store")
+      && roundtrip.cacheControlPrivadoOk
 
-    const strippedUrl = dl.signedUrl.split("?")[0]
-    const anonRes = await fetch(strippedUrl, { method: "GET", redirect: "error" })
+    urlAssinada.search = ""
+    const anonRes = await fetch(urlAssinada, { redirect: "error", signal: AbortSignal.timeout(10_000) })
     await anonRes.body?.cancel?.().catch(() => {})
     roundtrip.acessoAnonimoNegado = anonRes.status === 400 || anonRes.status === 401 || anonRes.status === 403
+  } catch (erro) {
+    if (erro instanceof StorageConflitoExclusivoError && !roundtrip.uploadExclusivoOk) removerFixture = false
+    roundtrip.erro = "falha_operacao_r2"
   } finally {
-    let cleanupOk = false
+    let cleanupOk = !removerFixture
     try {
-      await storageR2.removerObjeto(pathSintetico)
-      const apos = await storageR2.obterMetadata(pathSintetico)
-      cleanupOk = apos === null
+      if (removerFixture) {
+        await storageR2.removerObjeto(pathSintetico)
+        cleanupOk = await storageR2.obterMetadata(pathSintetico) === null
+      }
     } catch {
       cleanupOk = false
     }
@@ -177,13 +291,15 @@ async function verificarR2(executarRoundtrip: boolean) {
   resultado.roundtrip = roundtrip
   resultado.ok = Boolean(
     avaliacao.ok
+    && escopoReal?.ok
     && roundtrip.uploadExclusivoOk
     && roundtrip.sobrescritaBloqueada
     && roundtrip.metadataOk
     && roundtrip.sha256Ok
     && roundtrip.signedDownloadOk
     && roundtrip.acessoAnonimoNegado
-    && roundtrip.cleanupOk,
+    && roundtrip.cleanupOk
+    && !roundtrip.erro,
   )
   return resultado
 }

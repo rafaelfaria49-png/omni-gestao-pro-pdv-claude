@@ -73,6 +73,14 @@ export class GateStorageG003Error extends FinanceiroReadError {
   }
 }
 
+export class StorageG003IndisponivelError extends FinanceiroReadError {
+  constructor() {
+    super(503)
+    this.name = "StorageG003IndisponivelError"
+    this.message = "O armazenamento de comprovantes está temporariamente indisponível."
+  }
+}
+
 export type EventoAuditoriaStorageG003 = Readonly<{
   acao:
     | "GATE_VERIFICADO"

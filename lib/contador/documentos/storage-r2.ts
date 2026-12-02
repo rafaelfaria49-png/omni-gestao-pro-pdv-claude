@@ -91,8 +91,8 @@ function resolverCliente(env: Record<string, string | undefined> = process.env):
 }
 
 /** Converte erro/exceção externa em `StorageError` — mensagem genérica e segura. */
-function falha(operacao: string): StorageError {
-  return new StorageError(operacao, `Falha na operação de storage (${operacao}).`)
+function falha(operacao: string, httpStatus?: number): StorageError {
+  return new StorageError(operacao, `Falha na operação de storage (${operacao}).`, httpStatus)
 }
 
 /**
@@ -247,7 +247,10 @@ export const storageR2: StorageDocumentosPort = {
       return Buffer.from(arrayBuffer)
     } catch (e) {
       if (e instanceof StorageError) throw e
-      throw falha("abrirConteudoPrivado")
+      const erro = e as { name?: string; $metadata?: { httpStatusCode?: number } } | null
+      const ausente = erro?.name === "NoSuchKey"
+        || (erro?.$metadata?.httpStatusCode === 404 && erro.name !== "NoSuchBucket")
+      throw falha("abrirConteudoPrivado", ausente ? 404 : undefined)
     }
   },
 
