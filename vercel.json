@@ -13,6 +13,13 @@
       ]
     },
     {
+      "source": "/api/gestor-money/whatsapp/webhook",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, max-age=0" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    },
+    {
       "source": "/api/debug/webhook-echo",
       "headers": [
         { "key": "Cache-Control", "value": "no-store, max-age=0" }

@@ -67,16 +67,22 @@ export type MensagemResultado = Readonly<{
   credenciais: { phoneNumberId: string; accessToken: string };
   payload: { versao: "g006-1"; tipo: "RESULTADO_PERSISTIDO"; operacaoId: string; resultado: Prisma.JsonObject };
 }>
-/** G007: CONFIG/PAYLOAD/POISON só comprovam rejeição antes de qualquer byte
+/** G007+: CONFIG/PAYLOAD/POISON só comprovam rejeição antes de qualquer byte
  * enviado. Após essa fronteira, qualquer dúvida deve ser TIMEOUT/DESCONHECIDA.
- * O G006 só aceita o port SIMULADO; não há implementação Meta aqui.
+ * Aceita transporte SIMULADO (testes) ou META (canal oficial com gate explícito).
  */
-export type TransporteSimulado = { modo: "SIMULADO"; enviar: (mensagem: MensagemResultado, signal?: AbortSignal) => Promise<
-  { tipo: "ACEITO"; externalMessageId: string } | { tipo: "FALHA"; falha: FalhaTransporte }> }
-export type DependenciasEnvio = { verificarVinculo?: VerificadorVinculo; transporte?: TransporteSimulado; env: Record<string, string | undefined>; timeoutMs?: number }
+export type TransporteEnvioG006 = {
+  modo: "SIMULADO" | "META"
+  enviar: (
+    mensagem: MensagemResultado,
+    signal?: AbortSignal
+  ) => Promise<{ tipo: "ACEITO"; externalMessageId: string } | { tipo: "FALHA"; falha: FalhaTransporte }>
+}
+export type TransporteSimulado = TransporteEnvioG006 & { modo: "SIMULADO" }
+export type DependenciasEnvio = { verificarVinculo?: VerificadorVinculo; transporte?: TransporteEnvioG006; env: Record<string, string | undefined>; timeoutMs?: number }
 
 async function iniciarEnvio(db: MensageriaClient, claim: Claim, deps: DependenciasEnvio) {
-  if (deps.transporte?.modo !== "SIMULADO") throw new MensageriaError("CONFIG_INVALIDA")
+  if (deps.transporte?.modo !== "SIMULADO" && deps.transporte?.modo !== "META") throw new MensageriaError("CONFIG_INVALIDA")
   return db.$transaction(async tx => {
     const job = await exigirLease(tx, claim)
     if (job.tipo !== "ENVIAR_RESULTADO" || !job.origemId || !job.outboxId || !["NAO_INICIADO", "REJEITADO"].includes(job.envioEstado)) throw new MensageriaError("POISON_JOB")
@@ -130,7 +136,8 @@ export async function executarEnvio(db: MensageriaClient, claim: Claim, deps: De
     exigirId(resposta.externalMessageId)
     await db.$transaction(async tx => {
       await exigirLease(tx, claim)
-      const resultado = JSON.stringify({ codigo: "ENVIO_ACEITO", operacaoId: mensagem.payload.operacaoId, outboxId: claim.outboxId, prova: "SIMULADA" })
+      const prova = deps.transporte!.modo === "META" ? "META" : "SIMULADA"
+      const resultado = JSON.stringify({ codigo: "ENVIO_ACEITO", operacaoId: mensagem.payload.operacaoId, outboxId: claim.outboxId, prova })
       const n = await tx.$executeRaw`UPDATE gastos_jobs SET estado='CONCLUIDO',"envioEstado"='ACEITO',"externalMessageId"=${resposta.externalMessageId},
         resultado=${resultado}::jsonb,"falhaCodigo"=NULL,"leaseOwner"=NULL,"leaseToken"=NULL,"leaseUntil"=NULL,"updatedAt"=clock_timestamp()
         WHERE id=${claim.id} AND "leaseToken"=${claim.leaseToken} AND "leaseUntil">clock_timestamp()`
@@ -145,16 +152,17 @@ export async function executarEnvio(db: MensageriaClient, claim: Claim, deps: De
   }
 }
 
-export type ProvaSimulada = { modo: "SIMULADO"; jobId: string; canalId: string; evidenciaRef: string;
+export type ProvaReconciliacao = { modo: "SIMULADO" | "META"; jobId: string; canalId: string; evidenciaRef: string;
   estado: "NAO_ENVIADO" | "ACEITO" | "ENTREGUE"; externalMessageId?: string }
+export type ProvaSimulada = ProvaReconciliacao
 
-/** Port de reconciliação sem rota pública; G007 precisa fornecer prova real do provider.
+/** Port de reconciliação sem rota pública; exige prova explícita (SIMULADO em testes ou META em produção).
  * Sem prova explícita NÃO libera retry de envio incerto.
  */
-export async function reconciliarEnvio(db: MensageriaClient, jobId: string, buscarProva: () => Promise<ProvaSimulada>) {
+export async function reconciliarEnvio(db: MensageriaClient, jobId: string, buscarProva: () => Promise<ProvaReconciliacao>) {
   await exigirPapelSql(db, "omni_gastos_operator")
   const prova = await buscarProva()
-  if (prova.modo !== "SIMULADO" || prova.jobId !== jobId) throw new MensageriaError("OPERADOR_NEGADO")
+  if ((prova.modo !== "SIMULADO" && prova.modo !== "META") || prova.jobId !== jobId) throw new MensageriaError("OPERADOR_NEGADO")
   exigirId(prova.evidenciaRef)
   if (prova.estado !== "NAO_ENVIADO" && !prova.externalMessageId) throw new MensageriaError("RESULTADO_INVALIDO")
   return db.$transaction(async tx => {

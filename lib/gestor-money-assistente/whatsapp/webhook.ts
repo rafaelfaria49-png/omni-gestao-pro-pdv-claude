@@ -10,6 +10,7 @@
  *   Meta reentregar. Reentrega do mesmo wamid é idempotente (unique provedor+phoneNumberId+externalMessageId).
  * - Nenhum processamento financeiro nem download de mídia no request: o worker G006 processa a fila.
  */
+import { timingSafeEqual } from "node:crypto"
 import type { PrismaClient } from "@/generated/prisma"
 import { persistirIngresso } from "@/lib/gastos/channels"
 import { MensageriaError } from "@/lib/gastos/messaging-types"
@@ -119,9 +120,17 @@ export async function processarWebhookGestao(input: { rawBody: string; assinatur
   return { status: 200, body: { ok: true, persistidas, ignoradas } }
 }
 
+function tokenIgualTempoConstante(a: string, b: string): boolean {
+  const ba = Buffer.from(a, "utf8")
+  const bb = Buffer.from(b, "utf8")
+  if (ba.length !== bb.length) return false
+  return timingSafeEqual(ba, bb)
+}
+
 export function handshakeGestao(url: URL, env: Record<string, string | undefined>) {
   if (!canalGestaoLigado(env)) return { status: 404, body: "" }
-  const token = env.GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN?.trim()
-  const ok = !!token && url.searchParams.get("hub.mode") === "subscribe" && url.searchParams.get("hub.verify_token") === token
+  const token = env.GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN?.trim() ?? ""
+  const fornecido = url.searchParams.get("hub.verify_token") ?? ""
+  const ok = Boolean(token) && url.searchParams.get("hub.mode") === "subscribe" && tokenIgualTempoConstante(fornecido, token)
   return ok ? { status: 200, body: url.searchParams.get("hub.challenge") ?? "" } : { status: 403, body: "" }
 }

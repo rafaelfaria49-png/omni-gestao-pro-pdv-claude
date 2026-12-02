@@ -2,18 +2,24 @@
  * Transportes de saída do canal de GESTÃO.
  *
  * - `transporteSimulado`: grava em memória (testes/demonstração). Nenhum byte sai da máquina.
- * - `transporteMetaGestao`: reutiliza o cliente Graph existente (`sendTextMessage`, credencial por canal via
- *   `credencialRef`). DESLIGADO: só constrói com `GESTOR_MONEY_WHATSAPP_ENVIO_REAL=habilitado`, que nenhum
- *   ambiente desta entrega define. Mesmo construído, o worker G006 só aceita transporte SIMULADO para o
- *   resultado financeiro (`processarClaim`), então nada real sai sem um gate próprio de ativação.
- * - `transporteResultadoG006`: adapta a mensagem RESULTADO_PERSISTIDO da outbox G006 para texto no mesmo chat.
+ * - `transporteMetaGestao`: reutiliza o cliente Graph oficial existente (`sendTextMessage` e
+ *   `sendTemplateMessage`, credencial por canal via `credencialRef`). Fail-closed por padrão:
+ *   só constrói com `GESTOR_MONEY_WHATSAPP_ENVIO_REAL=habilitado`. Trata 429 (`Retry-After`),
+ *   401/403, 5xx, timeout e fallback para template aprovado da Meta quando fora da janela de 24h
+ *   (código Meta `131047`).
+ * - `transporteResultadoG006`: adapta a mensagem RESULTADO_PERSISTIDO da outbox G006 para texto
+ *   no mesmo chat (suporta tanto `SIMULADO` quanto `META`).
  */
-import { sendTextMessage } from "@/lib/whatsapp"
-import type { MensagemResultado, TransporteSimulado as TransporteResultadoSimulado } from "@/lib/gastos/outbox"
+import { sendTemplateMessage, sendTextMessage, WhatsAppCloudApiError } from "@/lib/whatsapp"
+import type { MensagemResultado, TransporteEnvioG006 } from "@/lib/gastos/outbox"
+import type { FalhaTransporte } from "@/lib/gastos/retry"
 import { formatarCentavos } from "../texto"
 import type { MensagemConversa, ResultadoTransporte, TransporteConversa } from "./respostas"
 
 export type EnvioRegistrado = { para: string; texto: string; externalMessageId: string; canalId: string }
+
+/** Código oficial Meta Graph API: janela de atendimento de 24h expirada (exige template aprovado). */
+export const META_CODE_FORA_JANELA_24H = 131047
 
 export function transporteSimulado(opts: { falhas?: Array<ResultadoTransporte | "EXCECAO"> } = {}) {
   const enviados: EnvioRegistrado[] = []
@@ -34,21 +40,74 @@ export function transporteSimulado(opts: { falhas?: Array<ResultadoTransporte | 
   return t
 }
 
-export const ENVIO_REAL_HABILITADO = () => process.env.GESTOR_MONEY_WHATSAPP_ENVIO_REAL === "habilitado"
+export const ENVIO_REAL_HABILITADO = (env: Record<string, string | undefined> = process.env) =>
+  env.GESTOR_MONEY_WHATSAPP_ENVIO_REAL === "habilitado"
 
-/** Meta Cloud API real — bloqueado por padrão (ver cabeçalho). */
-export function transporteMetaGestao(): TransporteConversa {
-  if (!ENVIO_REAL_HABILITADO()) throw new Error("ENVIO_REAL_DESABILITADO")
+function classificarErroMeta(e: unknown): FalhaTransporte {
+  if (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError")) {
+    return { tipo: "TIMEOUT" }
+  }
+  if (e instanceof WhatsAppCloudApiError) {
+    if (e.status === 429) {
+      return {
+        tipo: "HTTP",
+        status: 429,
+        rejeicaoComprovada: true,
+        ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}),
+      }
+    }
+    return { tipo: "HTTP", status: e.status }
+  }
+  const status = Number(/\((\d{3})\)/.exec(String((e as Error)?.message ?? ""))?.[1])
+  if (Number.isFinite(status) && status >= 100) {
+    return { tipo: "HTTP", status }
+  }
+  return { tipo: "DESCONHECIDA" }
+}
+
+export type OpcoesTransporteMeta = {
+  env?: Record<string, string | undefined>
+  enviarTexto?: typeof sendTextMessage
+  enviarTemplate?: typeof sendTemplateMessage
+}
+
+/** Meta Cloud API real — bloqueado por padrão sem GESTOR_MONEY_WHATSAPP_ENVIO_REAL=habilitado. */
+export function transporteMetaGestao(opts: OpcoesTransporteMeta = {}): TransporteConversa {
+  const env = opts.env ?? process.env
+  if (!ENVIO_REAL_HABILITADO(env)) throw new Error("ENVIO_REAL_DESABILITADO")
+  const enviarTexto = opts.enviarTexto ?? sendTextMessage
+  const enviarTemplate = opts.enviarTemplate ?? sendTemplateMessage
+  const templateRetomada = env.GESTOR_MONEY_WHATSAPP_TEMPLATE_RETOMADA?.trim() || ""
+  const templateIdioma = env.GESTOR_MONEY_WHATSAPP_TEMPLATE_IDIOMA?.trim() || "pt_BR"
+
   return {
     modo: "META",
-    async enviar(m) {
+    async enviar(m, signal) {
+      const toDigits = m.destinatarioE164.replace(/\D/g, "")
       try {
-        const r = await sendTextMessage(m.credenciais, m.destinatarioE164.replace(/\D/g, ""), m.texto) as { messages?: Array<{ id?: string }> }
+        const r = (await enviarTexto(m.credenciais, toDigits, m.texto, signal)) as {
+          messages?: Array<{ id?: string }>
+        }
         const id = r?.messages?.[0]?.id
         return id ? { tipo: "ACEITO", externalMessageId: id } : { tipo: "FALHA", falha: { tipo: "DESCONHECIDA" } }
       } catch (e) {
-        const status = Number(/\((\d{3})\)/.exec(String((e as Error)?.message ?? ""))?.[1])
-        return { tipo: "FALHA", falha: Number.isFinite(status) ? { tipo: "HTTP", status } : { tipo: "DESCONHECIDA" } }
+        // Fora da janela de 24h (Meta 131047): usa template aprovado configurado, se existir.
+        if (e instanceof WhatsAppCloudApiError && e.metaCode === META_CODE_FORA_JANELA_24H && templateRetomada) {
+          try {
+            const tplRes = (await enviarTemplate(
+              m.credenciais,
+              { toDigits, templateName: templateRetomada, languageCode: templateIdioma },
+              signal
+            )) as { messages?: Array<{ id?: string }> }
+            const tplId = tplRes?.messages?.[0]?.id
+            return tplId
+              ? { tipo: "ACEITO", externalMessageId: tplId }
+              : { tipo: "FALHA", falha: { tipo: "DESCONHECIDA" } }
+          } catch (tplErr) {
+            return { tipo: "FALHA", falha: classificarErroMeta(tplErr) }
+          }
+        }
+        return { tipo: "FALHA", falha: classificarErroMeta(e) }
       }
     },
   }
@@ -59,13 +118,22 @@ export function textoResultado(m: MensagemResultado): string {
   return `Registrado ✅${valor ? ` ${valor}` : ""} · operação ${m.payload.operacaoId.slice(0, 8)}. Consulte o detalhe no Gestor Money.`
 }
 
-/** Saída do job G006 ENVIAR_RESULTADO pelo mesmo número de gestão (somente modo SIMULADO, exigência do G006). */
-export function transporteResultadoG006(conversa: ReturnType<typeof transporteSimulado>): TransporteResultadoSimulado {
+/** Saída do job G006 ENVIAR_RESULTADO pelo mesmo número de gestão (suporta SIMULADO e META). */
+export function transporteResultadoG006(conversa: TransporteConversa): TransporteEnvioG006 {
   return {
-    modo: "SIMULADO",
-    async enviar(m) {
-      const r = await conversa.enviar({ canalId: m.canalId, phoneNumberId: m.phoneNumberId, destinatarioE164: m.destinatarioE164,
-        texto: textoResultado(m), credenciais: m.credenciais, respostaRef: m.payload.operacaoId })
+    modo: conversa.modo,
+    async enviar(m, signal) {
+      const r = await conversa.enviar(
+        {
+          canalId: m.canalId,
+          phoneNumberId: m.phoneNumberId,
+          destinatarioE164: m.destinatarioE164,
+          texto: textoResultado(m),
+          credenciais: m.credenciais,
+          respostaRef: m.payload.operacaoId,
+        },
+        signal
+      )
       return r
     },
   }
