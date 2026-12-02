@@ -305,6 +305,7 @@ export type DependenciasMotor = {
   ttlRascunhoMs?: number
   /** O navegador confirma por ação vinculada ao resumo exibido. */
   exigirTokenConfirmacao?: boolean
+  exigirRespostaConfirmacao?: boolean
   /** G009/G010: detecção de duplicidade isolada ao perfil/loja autorizado (`ctx`). */
   duplicidade?: PortaDuplicidadeFinanceira
   vendasComerciais?: PortaVendasComerciais

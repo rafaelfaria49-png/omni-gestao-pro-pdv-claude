@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto"
 import type { PrismaClient } from "@/generated/prisma"
 import { credenciaisDoCanal } from "@/lib/gastos/channels"
 import { decidirFalha, type FalhaTransporte } from "@/lib/gastos/retry"
-import { canalDoPiloto, canalReservadoAoPiloto, CHAVE_RESPOSTA_PILOTO, configuracaoPilotoFounder, sessaoFounder } from "./piloto-founder"
+import { canalDoPiloto, canalReservadoAoPiloto, CHAVE_RESPOSTA_PILOTO, configuracaoPilotoFounder, iniciarAcaoFounder } from "./piloto-founder"
 import type { GmDb } from "./vinculo"
 
 export const LIMITE_TENTATIVAS_RESPOSTA = 5
@@ -22,6 +22,7 @@ export const LIMITE_TENTATIVAS_RESPOSTA = 5
 export type MensagemConversa = Readonly<{
   canalId: string; phoneNumberId: string; destinatarioE164: string; texto: string;
   credenciais: { phoneNumberId: string; accessToken: string }; respostaRef: string;
+  pilotoFounder?: boolean
 }>
 export type ResultadoTransporte = { tipo: "ACEITO"; externalMessageId: string } | { tipo: "FALHA"; falha: FalhaTransporte }
 /** Port de saída. Nos testes: SIMULADO. O Meta real (`transporte-meta.ts`) fica desligado por padrão. */
@@ -95,10 +96,11 @@ export async function enviarRespostasPendentes(app: GmDb, fila: PrismaClient, tr
     if (!canal?.ativo || canal.papel !== "GESTAO") {
       await finalizar(app, l, "FALHA", { falhaCodigo: "CANAL_INVALIDO" }); total.falhas++; continue
     }
-    if (canalReservadoAoPiloto(canal, opts.env) || l.chave.startsWith(CHAVE_RESPOSTA_PILOTO)) {
-      const piloto = configuracaoPilotoFounder(opts.env)
+    const reservado = canalReservadoAoPiloto(canal, opts.env) || l.chave.startsWith(CHAVE_RESPOSTA_PILOTO)
+    const piloto = reservado ? configuracaoPilotoFounder(opts.env) : null
+    if (reservado) {
       if (!canalDoPiloto(canal, piloto) || !l.chave.startsWith(CHAVE_RESPOSTA_PILOTO) || piloto.remetente !== l.destinatarioE164 ||
-        !l.vinculoId || (await sessaoFounder(app, piloto))?.id !== l.vinculoId) {
+        !l.vinculoId) {
         await finalizar(app, l, "FALHA", { falhaCodigo: "PILOTO_SESSAO_INVALIDA" }); total.falhas++; continue
       }
       const [vigente] = await fila.$queryRaw<Array<{ valido: boolean }>>`SELECT g006_canal_vigente(${l.inboxId}) AS valido`
@@ -114,11 +116,24 @@ export async function enviarRespostasPendentes(app: GmDb, fila: PrismaClient, tr
     const cancelar = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      r = await Promise.race([
-        transporte.enviar({ canalId: canal.canalId, phoneNumberId: canal.phoneNumberId, destinatarioE164: l.destinatarioE164,
-          texto: l.texto, credenciais, respostaRef: l.id }, cancelar.signal),
+      const enviar = () => transporte.enviar({ canalId: canal.canalId, phoneNumberId: canal.phoneNumberId, destinatarioE164: l.destinatarioE164,
+        texto: l.texto, credenciais, respostaRef: l.id, ...(piloto ? { pilotoFounder: true } : {}) }, cancelar.signal)
+      const despachar = async () => {
+        if (!piloto) return enviar()
+        const envio = await iniciarAcaoFounder(app, piloto, l.vinculoId!, async () => {
+          if (cancelar.signal.aborted) return { tipo: "FALHA", falha: { tipo: "TIMEOUT" } } as const
+          return enviar()
+        })
+        return envio ? envio.iniciada : null
+      }
+      const resultado = await Promise.race([
+        despachar(),
         new Promise<ResultadoTransporte>(res => { timer = setTimeout(() => { cancelar.abort(); res({ tipo: "FALHA", falha: { tipo: "TIMEOUT" } }) }, timeoutMs) }),
       ])
+      if (!resultado) {
+        await finalizar(app, l, "FALHA", { falhaCodigo: "PILOTO_SESSAO_INVALIDA" }); total.falhas++; continue
+      }
+      r = resultado
     } catch { r = { tipo: "FALHA", falha: { tipo: "DESCONHECIDA" } } } finally { clearTimeout(timer) }
     if (r.tipo === "ACEITO") {
       await finalizar(app, l, "ENVIADA", { externalMessageId: r.externalMessageId }); total.enviadas++; continue

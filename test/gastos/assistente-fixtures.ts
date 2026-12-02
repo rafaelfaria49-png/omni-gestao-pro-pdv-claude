@@ -117,7 +117,8 @@ export async function drenar(c: CenarioG007, d: DependenciasGateway = {}, ciclos
   for (let i = 0; i < ciclos; i++) {
     await rodarWorker(worker, CONFIG, { signal: ac.signal, once: true, staging: processadorStagingGestao(d),
       aposCiclo: cicloGestao(worker, c.sim, env, d),
-      envio: { verificarVinculo: verificadorVinculoG006(owner, env), transporte: transporteResultadoG006(c.sim), env } })
+      envio: { verificarVinculo: verificadorVinculoG006(owner, env),
+        transporte: transporteResultadoG006(c.sim, { app: owner, fila: worker, env }), env } })
     const [p] = await owner.$queryRaw<Array<{ n: number }>>`SELECT (SELECT count(*) FROM gastos_jobs WHERE estado IN ('PRONTO','RETENTAVEL')
       AND "runAfter"<=clock_timestamp())::int + (SELECT count(*) FROM gm_assist_respostas WHERE estado='PENDENTE' AND "runAfter"<=clock_timestamp())::int
       + (SELECT count(*) FROM gastos_outbox o WHERE NOT EXISTS(SELECT 1 FROM gastos_jobs j WHERE j."outboxId"=o.id)

@@ -24,10 +24,10 @@ export async function GET(req: Request) {
   })
 }
 
-async function lerCorpoLimitado(req: Request, maxBytes: number): Promise<string | null> {
+async function lerCorpoLimitado(req: Request, maxBytes: number): Promise<Buffer | null> {
   const contentLength = req.headers.get("content-length")
   if (contentLength !== null && Number(contentLength) > maxBytes) return null
-  if (!req.body) return ""
+  if (!req.body) return Buffer.alloc(0)
   const reader = req.body.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
@@ -45,7 +45,7 @@ async function lerCorpoLimitado(req: Request, maxBytes: number): Promise<string 
   } finally {
     reader.releaseLock()
   }
-  return Buffer.concat(chunks, total).toString("utf8")
+  return Buffer.concat(chunks, total)
 }
 
 export async function POST(req: Request) {

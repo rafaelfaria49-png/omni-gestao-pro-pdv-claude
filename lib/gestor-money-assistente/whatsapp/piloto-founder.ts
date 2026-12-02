@@ -1,4 +1,5 @@
 import { e164 } from "@/lib/gastos/messaging-types"
+import type { Prisma, PrismaClient } from "@/generated/prisma"
 import { CONSENTIMENTO_PILOTO_FOUNDER, vinculoAtivoPorTelefone, type GmDb, type VinculoAtivo } from "./vinculo"
 
 export const CREDENCIAL_PILOTO_FOUNDER = "WHATSAPP_CANAL_TOKEN_FOUNDER_SHARED"
@@ -19,7 +20,8 @@ export type PilotoFounder = {
 }
 
 export function configuracaoPilotoFounder(env: Env): PilotoFounder | null {
-  if (env.GESTOR_MONEY_WHATSAPP_PILOTO_FOUNDER !== "ligado" ||
+  if (env.GESTOR_MONEY_ENABLED !== "true" || env.GESTOR_MONEY_WHATSAPP_GESTAO !== "ligado" ||
+    env.GESTOR_MONEY_WHATSAPP_PILOTO_FOUNDER !== "ligado" ||
     env.GESTOR_MONEY_WHATSAPP_PILOTO_PRIVACIDADE !== "founder-app-exclusivo-v1") return null
   const userId = env.GESTOR_MONEY_WHATSAPP_PILOTO_USER_ID ?? ""
   const remetente = env.GESTOR_MONEY_WHATSAPP_PILOTO_REMETENTE ?? ""
@@ -29,7 +31,7 @@ export function configuracaoPilotoFounder(env: Env): PilotoFounder | null {
   const appId = env.GESTOR_MONEY_WHATSAPP_PILOTO_APP_ID ?? ""
   if (!/^[\w.-]{1,191}$/.test(userId) || !e164.test(remetente) || !e164.test(telefone) || telefone === remetente ||
     ![phoneNumberId, wabaId, appId].every(id => /^\d{1,64}$/.test(id))) return null
-  if (env.VERCEL_ENV === "production" && telefone !== DESTINO_COMERCIAL_FOUNDER) return null
+  if ((env.VERCEL_ENV === "production" || env.GASTOS_WORKER_ENV === "producao") && telefone !== DESTINO_COMERCIAL_FOUNDER) return null
   return { userId, remetente, telefone, phoneNumberId, wabaId, appId }
 }
 
@@ -46,7 +48,7 @@ export function canalDoPiloto(canal: Canal, piloto: PilotoFounder | null): pilot
     canal.appId === piloto.appId && canal.telefoneE164 === piloto.telefone
 }
 
-export async function sessaoFounder(app: GmDb, piloto: PilotoFounder, ocorridoEm?: Date): Promise<VinculoAtivo | null> {
+export async function sessaoFounder(app: GmDb | Prisma.TransactionClient, piloto: PilotoFounder, ocorridoEm?: Date): Promise<VinculoAtivo | null> {
   const vinculo = await vinculoAtivoPorTelefone(app, piloto.remetente)
   if (vinculo?.adminUserId !== piloto.userId || vinculo.consentimentoVersao !== CONSENTIMENTO_PILOTO_FOUNDER) return null
   const [relogio] = await app.$queryRaw<Array<{ agora: Date }>>`SELECT clock_timestamp() AS agora`
@@ -56,6 +58,33 @@ export async function sessaoFounder(app: GmDb, piloto: PilotoFounder, ocorridoEm
   // A Meta envia timestamps com resolução de segundos; a resposta citada ancora o vínculo exato.
   if (ocorridoEm && (ocorridoEm.getTime() < Math.floor(inicio / 1000) * 1000 || ocorridoEm.getTime() > agora + 5000)) return null
   return vinculo
+}
+
+/** A revogação e a renovação atualizam esta mesma linha. O relógio é consultado após obter a trava. */
+export async function travarSessaoFounder(tx: Prisma.TransactionClient, piloto: PilotoFounder, vinculoId: string) {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM gm_assist_vinculos WHERE id=${vinculoId} AND "ativoUsuario"=${piloto.userId}
+      AND "ativoTelefone"=${piloto.remetente} AND estado='ATIVO' FOR SHARE`
+  return rows.length > 0 && (await sessaoFounder(tx, piloto))?.id === vinculoId
+}
+
+/** A ação externa é iniciada sob a mesma trava da revogação. A resposta da rede é aguardada após o commit. */
+export async function iniciarAcaoFounder<T>(app: GmDb, piloto: PilotoFounder, vinculoId: string, iniciar: () => Promise<T>) {
+  return app.$transaction(async tx => {
+    if (!await travarSessaoFounder(tx, piloto, vinculoId)) return null
+    const iniciada = iniciar()
+    // O transporte pode rejeitar enquanto a trava ainda está sendo liberada.
+    void iniciada.catch(() => undefined)
+    return { iniciada }
+  })
+}
+
+export async function origemVigenteDoPiloto(fila: PrismaClient, piloto: PilotoFounder, inboxId: string, vinculoId: string) {
+  const inbox = await fila.whatsAppGestaoInbox.findUnique({ where: { id: inboxId }, include: { canal: true } })
+  if (!inbox?.canal.ativo || inbox.canal.papel !== "GESTAO" || !canalDoPiloto(inbox.canal, piloto) ||
+    inbox.canalVersao !== inbox.canal.versao || inbox.remetenteE164 !== piloto.remetente ||
+    (inbox.conteudo as { pilotoVinculoId?: unknown } | null)?.pilotoVinculoId !== vinculoId) return false
+  return true
 }
 
 export async function respostaDoPiloto(app: GmDb, input: {

@@ -1,13 +1,20 @@
-import { bancoG007, cenarioG007, corpoMeta, dinheiro, drenar, encerrarG007, ENV, habilitadoG007, ingress,
-  owner, SEGREDO, type CenarioG007, type ExtraMensagemMeta } from "./assistente-fixtures"
+import { bancoG007, cenarioG007, CONFIG, corpoMeta, dinheiro, drenar, encerrarG007, ENV, habilitadoG007, ingress,
+  operator, owner, SEGREDO, worker, type CenarioG007, type ExtraMensagemMeta } from "./assistente-fixtures"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { createHash, createHmac } from "node:crypto"
 import { criarDownloaderMidiaSimulado } from "@/lib/gestor-money-assistente/multimodal/midia-seguranca"
 import { criarProviderTranscricaoSimulado } from "@/lib/gestor-money-assistente/multimodal/audio-g009"
 import { criarProviderDocumentoSimulado } from "@/lib/gestor-money-assistente/multimodal/documento-g010"
-import { CREDENCIAL_PILOTO_FOUNDER, configuracaoPilotoFounder, sessaoFounder } from "@/lib/gestor-money-assistente/whatsapp/piloto-founder"
+import { CREDENCIAL_PILOTO_FOUNDER, configuracaoPilotoFounder, sessaoFounder, travarSessaoFounder,
+  VALIDADE_SESSAO_FOUNDER_MS } from "@/lib/gestor-money-assistente/whatsapp/piloto-founder"
 import { CONSENTIMENTO_PILOTO_FOUNDER, confirmarPareamentoPorMensagem, iniciarPareamento, revogarVinculo } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
 import { processarWebhookGestao } from "@/lib/gestor-money-assistente/whatsapp/webhook"
+import { requireFinanceiroPerfilAccessPorPrincipal } from "@/lib/gastos/access"
+import { configurarCanal } from "@/lib/gastos/channels"
+import { prepararRevisaoGasto } from "@/lib/gastos/operacoes"
+import { aplicarOperacaoGasto } from "@/lib/gastos/apply"
+import { rodarWorker } from "@/lib/gastos/worker"
+import { processadorStagingGestao, reconciliarConversasGestao } from "@/lib/gestor-money-assistente/whatsapp/gateway"
 
 const suite = habilitadoG007 ? describe : describe.skip
 const hash = (b: Buffer) => createHash("sha256").update(b).digest("hex")
@@ -44,6 +51,13 @@ async function parearPiloto(c: CenarioG007) {
   return abertura.externalMessageId
 }
 
+async function turno(c: CenarioG007, texto: string, contexto: string, deps = { env: ambientePiloto(c) }) {
+  const n = c.sim.enviados.length
+  expect((await entregar(c, c.T1, texto, { contexto })).body).toMatchObject({ persistidas: 1 })
+  await drenar(c, deps)
+  return c.sim.enviados.slice(n).at(-1)
+}
+
 suite("Coexistência restrita ao Founder com PostgreSQL e o worker oficial", () => {
   beforeAll(bancoG007)
   afterAll(encerrarG007)
@@ -58,7 +72,16 @@ suite("Coexistência restrita ao Founder com PostgreSQL e o worker oficial", () 
     expect((await entregar(c, c.T1, "/gestor vincular 123456", {}, { ...env, GESTOR_MONEY_WHATSAPP_PILOTO_PRIVACIDADE: "" })).body)
       .toMatchObject({ persistidas: 0 })
     const abertura = await parearPiloto(c)
+    expect((await entregar(c, c.T1, "/gestor resumo pessoal", { contexto: abertura },
+      { ...env, GESTOR_MONEY_WHATSAPP_PILOTO_USER_ID: c.U2 })).body).toMatchObject({ persistidas: 0 })
+    expect((await entregar(c, c.T1, "/gestor resumo pessoal", { contexto: abertura },
+      { ...env, GESTOR_MONEY_WHATSAPP_PILOTO_WABA_ID: "999999" })).body).toMatchObject({ persistidas: 0 })
+    expect(configuracaoPilotoFounder({ ...env, GASTOS_WORKER_ENV: "producao" })).toBeNull()
     const { raw } = corpoMeta(c, c.T1, "/gestor quanto gastei este mês pessoal?", { contexto: abertura })
+    const appPiloto = vi.fn(async () => owner)
+    const assinaturaValida = "sha256=" + createHmac("sha256", SEGREDO).update(raw).digest("hex")
+    expect((await processarWebhookGestao({ rawBody: raw, assinatura: assinaturaValida, env, ingress: owner, appPiloto })).status).toBe(503)
+    expect(appPiloto).not.toHaveBeenCalled()
     const eco = raw.replace('"field":"messages"', '"field":"smb_message_echoes"')
     const assinatura = "sha256=" + createHmac("sha256", SEGREDO).update(eco).digest("hex")
     expect((await processarWebhookGestao({ rawBody: eco, assinatura, env, ingress, appPiloto: async () => owner })).body).toMatchObject({ persistidas: 0 })
@@ -125,5 +148,113 @@ suite("Coexistência restrita ao Founder com PostgreSQL e o worker oficial", () 
     expect((await turno("", abertura, { document: { id: "piloto-pdf", mime_type: "application/pdf" } })).texto).toMatch(/extrato|nenhum lançamento/i)
     expect(downloaderMidia.baixar).toHaveBeenCalledTimes(3)
     expect((await dinheiro([c.P1, c.P2, c.E1, c.E2])).ops).toHaveLength(2)
+  })
+
+  it("revogar encerra a sessão e cancela uma renovação já enfileirada", async () => {
+    const c = await cenarioG007(CREDENCIAL_PILOTO_FOUNDER)
+    await parearPiloto(c)
+    const pendente = await iniciarPareamento(owner, { userId: c.U1, telefoneE164: c.T1, consentimentoVersao: CONSENTIMENTO_PILOTO_FOUNDER })
+    expect((await entregar(c, c.T1, `/gestor vincular ${pendente.codigo}`)).body).toMatchObject({ persistidas: 1 })
+    await revogarVinculo(owner, { userId: c.U1, motivo: "USUARIO", encerrarPiloto: true })
+    await drenar(c, { env: ambientePiloto(c) })
+    expect(await owner.gmAssistVinculo.findUnique({ where: { ativoUsuario: c.U1 } })).toBeNull()
+    expect(await owner.gmAssistDesafio.findUnique({ where: { id: pendente.desafioId } })).toMatchObject({ estado: "CANCELADO" })
+    expect(c.sim.enviados).toHaveLength(1)
+  })
+
+  it("protege gravação G004 contra revogação concorrente e revalida o prazo antes do commit", async () => {
+    const c = await cenarioG007(CREDENCIAL_PILOTO_FOUNDER)
+    await parearPiloto(c)
+    const piloto = configuracaoPilotoFounder(ambientePiloto(c))!
+    const vinculo = (await sessaoFounder(owner, piloto))!
+    const verificar = async () => ({ userId: c.U1 })
+    const perfil = { tipo: "PESSOAL", perfilId: c.P1 }
+    const base = await requireFinanceiroPerfilAccessPorPrincipal(verificar, perfil, "edit")
+    if (!base.ok) throw new Error("perfil da fixture sem autorização")
+    const revisao = await prepararRevisaoGasto(base.contexto, { grupoChave: `review-${c.id}`,
+      proposta: { tipo: "RECEITA_RECEBIDA", descricao: "Teste sintético", valorCentavos: "1000", moeda: "BRL",
+        carteiraId: `${c.P1}-NU`, dataPagamento: new Date().toISOString(), formaPagamento: "pix" } })
+    let verificacoes = 0
+    const comSessao = await requireFinanceiroPerfilAccessPorPrincipal(Object.assign(verificar, {
+      naTransacao: async (tx: Parameters<typeof travarSessaoFounder>[0]) => {
+        if (++verificacoes > 1) return false // sessão expira depois das escritas, antes do COMMIT
+        const ativa = await travarSessaoFounder(tx, piloto, vinculo.id)
+        await expect(owner.$queryRaw`SELECT id FROM gm_assist_vinculos WHERE id=${vinculo.id} FOR UPDATE NOWAIT`)
+          .rejects.toMatchObject({ meta: { code: "55P03" } })
+        return ativa
+      },
+    }), perfil, "edit")
+    if (!comSessao.ok) throw new Error("vínculo da fixture sem autorização")
+    await expect(aplicarOperacaoGasto(comSessao.contexto, { revisaoId: revisao.id, versaoEsperada: revisao.versao, chave: `review-${c.id}` }))
+      .rejects.toMatchObject({ code: "acesso_negado" })
+    expect(verificacoes).toBe(2)
+    const estado = await dinheiro([c.P1])
+    expect(estado.ops).toHaveLength(0)
+    expect(estado.movimentos).toHaveLength(0)
+    expect(await owner.gastoOutbox.count({ where: { perfilId: c.P1 } })).toBe(0)
+  })
+
+  it("descarta uma resposta e um resultado financeiro já enfileirados ao revogar a sessão", async () => {
+    const c = await cenarioG007(CREDENCIAL_PILOTO_FOUNDER)
+    const abertura = await parearPiloto(c)
+    const proposta = await turno(c, "/gestor gastei 30 no mercado no pix pelo nubank pessoal", abertura)
+    const env = ambientePiloto(c)
+    const claimarSemEnvio = () => rodarWorker(worker, { ...CONFIG, modo: "STAGING" },
+      { once: true, signal: new AbortController().signal, staging: processadorStagingGestao({ env }) })
+    const consulta = await entregar(c, c.T1, "/gestor qual é o meu saldo pessoal?", { contexto: abertura })
+    expect(consulta.body).toMatchObject({ persistidas: 1 })
+    await claimarSemEnvio()
+    expect(await owner.gmAssistResposta.count({ where: { canalId: c.canal.canalId, estado: "PENDENTE" } })).toBe(1)
+    expect((await entregar(c, c.T1, "/gestor sim", { contexto: proposta!.externalMessageId })).body).toMatchObject({ persistidas: 1 })
+    await claimarSemEnvio()
+    expect((await dinheiro([c.P1])).ops).toHaveLength(1)
+    const enviosAntes = c.sim.enviados.length
+    await revogarVinculo(owner, { userId: c.U1, motivo: "USUARIO", encerrarPiloto: true })
+    await drenar(c, { env })
+    expect(c.sim.enviados).toHaveLength(enviosAntes)
+    expect(await owner.gmAssistResposta.findFirst({ where: { canalId: c.canal.canalId, estado: "FALHA" } }))
+      .toMatchObject({ falhaCodigo: "PILOTO_SESSAO_INVALIDA", texto: null })
+  })
+
+  it("reconciliação exige origem vigente e resposta manual à proposta original", async () => {
+    const c = await cenarioG007(CREDENCIAL_PILOTO_FOUNDER)
+    const abertura = await parearPiloto(c)
+    const proposta = (await turno(c, "/gestor gastei 41 no mercado no pix pelo nubank pessoal", abertura))!
+    const executar = vi.fn(async () => ({ ok: false, tipo: "INCERTO", codigo: "timeout" } as const))
+    const deps = { env: ambientePiloto(c), execucao: { executar } }
+    expect((await turno(c, "/gestor sim", proposta.externalMessageId, deps))?.texto).toContain("proposta original")
+    expect((await turno(c, "/gestor sim", abertura, deps))?.texto).toContain("proposta original")
+    expect(executar).toHaveBeenCalledTimes(1)
+    await configurarCanal(operator, c.canal.canalId, c.canal.versao, true)
+    await reconciliarConversasGestao(worker, deps, 0)
+    expect(executar).toHaveBeenCalledTimes(1)
+    expect((await dinheiro([c.P1])).ops).toHaveLength(0)
+  })
+
+  it("ao expirar no retorno do provedor de áudio, descarta o texto transcrito e a resposta", async () => {
+    const c = await cenarioG007(CREDENCIAL_PILOTO_FOUNDER)
+    const abertura = await parearPiloto(c)
+    const ogg = Buffer.from("OggS\x00\x02\x00\x00expiracao")
+    const provido = criarProviderTranscricaoSimulado({ [hash(ogg)]: "Gastei 100 no mercado no pix pelo nubank pessoal" })
+    let avancou = false
+    const original = owner.$queryRaw.bind(owner)
+    const relogio = vi.spyOn(owner, "$queryRaw").mockImplementation((query, ...params) => {
+      if (avancou && Array.isArray(query) && query.join("") === "SELECT clock_timestamp() AS agora") {
+        return Promise.resolve([{ agora: new Date(Date.now() + VALIDADE_SESSAO_FOUNDER_MS) }]) as ReturnType<typeof owner.$queryRaw>
+      }
+      return original(query, ...params)
+    })
+    try {
+      const r = await entregar(c, c.T1, "", { contexto: abertura, audio: { id: "revisao-ogg", mime_type: "audio/ogg" } })
+      expect(r.body).toMatchObject({ persistidas: 1 })
+      await drenar(c, { env: ambientePiloto(c), downloaderMidia: criarDownloaderMidiaSimulado(new Map([["revisao-ogg", { bytes: ogg }]])),
+        provedorAudio: { ...provido, async transcrever(input) { const resultado = await provido.transcrever(input); avancou = true; return resultado } } })
+      expect(avancou).toBe(true)
+      expect(c.sim.enviados).toHaveLength(1)
+      expect(await owner.gmAssistMensagem.count({ where: { conversa: { adminUserId: c.U1 } } })).toBe(0)
+      expect((await dinheiro([c.P1])).ops).toHaveLength(0)
+    } finally {
+      relogio.mockRestore()
+    }
   })
 })

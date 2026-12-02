@@ -26,7 +26,7 @@ async function usuario(): Promise<string | null> {
   const s = await requireEnterpriseSession()
   if (!s.ok) return null
   const userId = s.session.user.id
-  if (process.env.GESTOR_MONEY_WHATSAPP_PILOTO_FOUNDER && configuracaoPilotoFounder(process.env)?.userId !== userId) return null
+  if (process.env.GESTOR_MONEY_WHATSAPP_PILOTO_FOUNDER === "ligado" && configuracaoPilotoFounder(process.env)?.userId !== userId) return null
   return userId
 }
 
@@ -53,9 +53,19 @@ export async function gerarCodigoVinculoWhatsApp(input: { telefoneE164: string; 
 }
 
 export async function revogarVinculoWhatsApp(): Promise<Resultado<{ revogado: true }>> {
-  const userId = await usuario()
-  if (!userId) return { ok: false, erro: "Indisponível." }
-  try { await revogarVinculo(prisma, { userId, motivo: "USUARIO" }); return { ok: true, dados: { revogado: true } } } catch (e) { return falha(e) }
+  const s = await requireEnterpriseSession()
+  if (!s.ok) return { ok: false, erro: "Indisponível." }
+  const userId = s.session.user.id
+  try {
+    const encerrarPiloto = process.env.GESTOR_MONEY_WHATSAPP_PILOTO_USER_ID === userId ||
+      Boolean(await prisma.gmAssistVinculo.findFirst({ where: { ativoUsuario: userId, consentimentoVersao: CONSENTIMENTO_PILOTO_FOUNDER },
+        select: { id: true } })) ||
+      Boolean(await prisma.gmAssistDesafio.findFirst({ where: { pendenteUsuario: userId, consentimentoVersao: CONSENTIMENTO_PILOTO_FOUNDER },
+        select: { id: true } }))
+    if (!encerrarPiloto && !canalGestaoLigado(process.env)) return { ok: false, erro: "Indisponível." }
+    await revogarVinculo(prisma, { userId, motivo: "USUARIO", encerrarPiloto })
+    return { ok: true, dados: { revogado: true } }
+  } catch (e) { return falha(e) }
 }
 
 /** Estado para a tela; a confirmação acontece no WhatsApp, então a UI consulta isto até VINCULADO/EXPIRADO. */

@@ -5,6 +5,8 @@ on:
     paths:
       - "lib/gestor-money/**"
       - "lib/gestor-money-assistente/**"
+      - "lib/whatsapp-meta-cloud-webhook.ts"
+      - "lib/whatsapp-meta-webhook-signature.ts"
       - "components/gestor-money/**"
       - "app/actions/auth.ts"
       - "app/actions/gestor-money-vinculo.ts"
@@ -93,6 +95,7 @@ jobs:
             lib/gestor-money-assistente/multimodal/midia-seguranca.test.ts \
             lib/auth/proxy-session-gate.test.ts \
             test/gestor-money/entrada-whatsapp.test.ts \
+            test/gestor-money/roteamento-whatsapp.test.ts \
             test/gestor-money/real-integration.pg.test.ts \
             test/gestor-money/conversa-web.pg.test.ts
       - name: Run focused strict TypeScript check for Gestor Money namespaces

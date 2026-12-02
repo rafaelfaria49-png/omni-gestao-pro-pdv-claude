@@ -11,9 +11,10 @@
  *   nenhum texto bruto da mensagem é persistido aqui.
  */
 import { randomUUID } from "node:crypto"
-import type { Prisma } from "@/generated/prisma"
+import { Prisma } from "@/generated/prisma"
 import type { EstadoConversa, Principal, RepositorioConversa, RespostaAssistente } from "../tipos"
-import { vinculoVigente, type GmDb, type VinculoAtivo } from "./vinculo"
+import { VALIDADE_SESSAO_FOUNDER_MS, type PilotoFounder } from "./piloto-founder"
+import { CONSENTIMENTO_PILOTO_FOUNDER, vinculoVigente, type GmDb, type VinculoAtivo } from "./vinculo"
 
 export class VinculoRevogadoError extends Error {
   constructor() { super("vinculo_revogado"); this.name = "VinculoRevogadoError" }
@@ -85,10 +86,14 @@ export function repositorioConversaPg(db: GmDb): RepositorioConversa {
 }
 
 /** Conversas com operação G004 em curso/incerta, para reconciliação periódica pelo worker. */
-export async function conversasPendentes(db: GmDb, limite = 20, idadeMinimaMs = 60_000) {
+export async function conversasPendentes(db: GmDb, limite = 20, idadeMinimaMs = 60_000, piloto: PilotoFounder | null = null) {
+  const sessaoPiloto = piloto ? Prisma.sql`OR (v."adminUserId"=${piloto.userId} AND v."telefoneE164"=${piloto.remetente}
+    AND v."consentidoEm" <= clock_timestamp()
+    AND v."consentidoEm" + ${VALIDADE_SESSAO_FOUNDER_MS} * interval '1 millisecond' > clock_timestamp())` : Prisma.empty
   return db.$queryRaw<Array<{ chave: string; adminUserId: string; vinculoId: string }>>`
     SELECT c.chave,c."adminUserId",c."vinculoId" FROM gm_assist_conversas c JOIN gm_assist_vinculos v ON v.id=c."vinculoId" AND v.estado='ATIVO'
     WHERE c.estado->'rascunho'->>'estado' IN ('EM_EXECUCAO','INCERTO')
       AND c."atualizadoEm" <= clock_timestamp() - ${idadeMinimaMs} * interval '1 millisecond'
+      AND (v."consentimentoVersao" <> ${CONSENTIMENTO_PILOTO_FOUNDER} ${sessaoPiloto})
     ORDER BY c."atualizadoEm" LIMIT ${limite}`
 }

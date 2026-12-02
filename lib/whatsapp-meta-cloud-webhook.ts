@@ -110,9 +110,13 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown): Promise<v
         continue
       }
 
-      // Ingress log sob a loja resolvida (best-effort).
+      // O lote pode conter números de outras lojas ou do canal financeiro.
+      // Persiste no log da loja somente a mudança que foi roteada para ela.
       try {
-        await logWebhookPayload(storeId, raw)
+        await logWebhookPayload(storeId, {
+          object: (raw as { object?: unknown }).object ?? "whatsapp_business_account",
+          entry: [{ id: wabaId, changes: [ch] }],
+        })
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
         await prisma.logsAuditoria.create({

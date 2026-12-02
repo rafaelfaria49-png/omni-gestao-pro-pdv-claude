@@ -12,7 +12,7 @@
  */
 import { timingSafeEqual } from "node:crypto"
 import type { PrismaClient } from "@/generated/prisma"
-import { persistirIngresso } from "@/lib/gastos/channels"
+import { exigirPapelSql, persistirIngresso } from "@/lib/gastos/channels"
 import { MensageriaError } from "@/lib/gastos/messaging-types"
 import { META_WEBHOOK_MAX_BODY_BYTES, verifyMetaXHubSignature256 } from "@/lib/whatsapp-meta-webhook-signature"
 import { canalDoPiloto, canalReservadoAoPiloto, configuracaoPilotoFounder, respostaDoPiloto, sessaoFounder, type PilotoFounder } from "./piloto-founder"
@@ -111,7 +111,7 @@ async function parearPiloto(app: PrismaClient, piloto: PilotoFounder, texto: str
   return { tipo: "pareamento-piloto", desafioId: desafio.id, hash: hashCodigo(desafio.codigoSalt, codigo) }
 }
 
-export async function processarWebhookGestao(input: { rawBody: string; assinatura: string | null; env: Record<string, string | undefined>; ingress: PrismaClient | null;
+export async function processarWebhookGestao(input: { rawBody: string | Buffer; assinatura: string | null; env: Record<string, string | undefined>; ingress: PrismaClient | null;
   appPiloto?: () => Promise<PrismaClient> }) {
   if (!canalGestaoLigado(input.env)) return { status: 404, body: { ok: false } }
   const segredo = input.env.GESTOR_MONEY_WHATSAPP_APP_SECRET?.trim()
@@ -119,21 +119,27 @@ export async function processarWebhookGestao(input: { rawBody: string; assinatur
   if (Buffer.byteLength(input.rawBody) > META_WEBHOOK_MAX_BODY_BYTES) return { status: 413, body: { ok: false } }
   if (!verifyMetaXHubSignature256(input.rawBody, input.assinatura, segredo)) return { status: 401, body: { ok: false, error: "assinatura" } }
   let payload: { object?: unknown; entry?: Array<{ id?: unknown; changes?: Array<{ field?: unknown; value?: { metadata?: { phone_number_id?: unknown }; messages?: MensagemMeta[] } }> }> }
-  try { payload = JSON.parse(input.rawBody) } catch { return { status: 400, body: { ok: false } } }
+  try {
+    payload = JSON.parse(typeof input.rawBody === "string" ? input.rawBody : new TextDecoder("utf-8", { fatal: true }).decode(input.rawBody))
+  } catch { return { status: 400, body: { ok: false } } }
   if (payload?.object !== "whatsapp_business_account" || !Array.isArray(payload.entry)) return { status: 200, body: { ok: true, persistidas: 0 } }
-  let persistidas = 0, ignoradas = 0
+  let persistidas = 0, ignoradas = 0, papelPilotoValidado = false
   for (const entry of payload.entry) {
-    for (const change of entry.changes ?? []) {
+    if (!Array.isArray(entry?.changes)) continue
+    for (const change of entry.changes) {
+      if (!change) continue
       const phoneNumberId = String(change.value?.metadata?.phone_number_id ?? "")
       const mensagens = change.value?.messages ?? []
-      if (!mensagens.length) continue // statuses (entregue/lido): sem conteúdo do usuário
+      if (!Array.isArray(mensagens) || !mensagens.length) continue // statuses (entregue/lido): sem conteúdo do usuário
       const canal = /^[0-9]{1,64}$/.test(phoneNumberId)
         ? await input.ingress.whatsAppCanal.findUnique({ where: { phoneNumberId } }) : null
       if (!canal || canal.papel !== "GESTAO" || !canal.ativo || String(entry.id ?? "") !== canal.wabaId) { ignoradas += mensagens.length; continue }
       const reservadoAoPiloto = canalReservadoAoPiloto(canal, input.env)
       const piloto = reservadoAoPiloto ? configuracaoPilotoFounder(input.env) : null
-      if (reservadoAoPiloto && (!canalDoPiloto(canal, piloto) || change.field !== "messages")) { ignoradas += mensagens.length; continue }
+      if (reservadoAoPiloto && (!canalDoPiloto(canal, piloto) || change.field !== "messages" ||
+        entry.id !== piloto.wabaId || change.value?.metadata?.phone_number_id !== piloto.phoneNumberId)) { ignoradas += mensagens.length; continue }
       for (const m of mensagens) {
+        if (!m || typeof m !== "object") { ignoradas++; continue }
         const ts = Number(m.timestamp)
         const mediaId = extrairMidiaId(m)
         try {
@@ -145,6 +151,12 @@ export async function processarWebhookGestao(input: { rawBody: string; assinatur
               continue
             }
             if (!input.appPiloto) return { status: 503, body: { ok: false, error: "misconfigured" } }
+            if (!papelPilotoValidado) {
+              try { await exigirPapelSql(input.ingress, "omni_gastos_ingress") } catch {
+                return { status: 503, body: { ok: false, error: "misconfigured" } }
+              }
+              papelPilotoValidado = true
+            }
             const entrada = await entradaPiloto(await input.appPiloto(), piloto, canal.canalId, m, ocorridoEm)
             if (!entrada) { ignoradas++; continue }
             conteudo = entrada

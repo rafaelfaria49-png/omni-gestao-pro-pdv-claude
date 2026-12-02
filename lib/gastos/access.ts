@@ -10,6 +10,7 @@ import type {
   FinanceiroAccessResult,
   FinanceiroContextoAutorizado,
 } from "./types"
+import type { FinanceiroDb } from "./financeiro-scope"
 
 const id = z.string().trim().min(1).max(191)
 const seletorSchema = z.discriminatedUnion("tipo", [
@@ -27,7 +28,14 @@ const origens = new WeakMap<object, VerificadorPrincipalFinanceiro>()
  * Prova de identidade emitida no SERVIDOR por um vínculo verificado (G007), nunca por dado do cliente.
  * Devolve o userId enquanto o vínculo estiver ativo; null = revogado/inexistente (fail-closed).
  */
-export type VerificadorPrincipalFinanceiro = () => Promise<{ userId: string } | null>
+export type VerificadorPrincipalFinanceiro = (() => Promise<{ userId: string } | null>) & {
+  naTransacao?: (tx: FinanceiroDb) => Promise<boolean>
+}
+
+export async function principalVigenteNaTransacao(tx: FinanceiroDb, contexto: FinanceiroContextoAutorizado) {
+  const verificar = origens.get(contexto)?.naTransacao
+  return !verificar || await verificar(tx)
+}
 const negado = (): FinanceiroAccessResult => ({
   ok: false, status: 403, error: "Sem acesso ao perfil financeiro.",
 })

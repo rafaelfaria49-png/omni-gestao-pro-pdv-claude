@@ -2,7 +2,7 @@ import "server-only"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/generated/prisma"
 import { getEnterprisePermissions } from "@/lib/auth/enterprise-permissions"
-import { requireFinanceiroPerfilAccess, revalidateFinanceiroContexto } from "./access"
+import { principalVigenteNaTransacao, requireFinanceiroPerfilAccess, revalidateFinanceiroContexto } from "./access"
 import { storeDoContexto, type FinanceiroDb } from "./financeiro-scope"
 import type { FinanceiroContextoAutorizado } from "./types"
 import { hashOperacaoGasto, identificadorOperacao, instante, normalizarPropostaGasto, OperacaoGastoError } from "./operacao-schema"
@@ -53,7 +53,10 @@ export async function emTransacaoGasto<T>(contexto: unknown,
     // RLS: linhas pessoais só nesta transação e só para o dono revalidado acima.
     await aplicarContextoRls(tx, access.contexto)
     await tx.$queryRaw`SELECT id FROM admin_users WHERE id=${access.contexto.userId} FOR SHARE`
-    return fn(tx, access.contexto)
+    if (!await principalVigenteNaTransacao(tx, access.contexto)) throw new OperacaoGastoError("acesso_negado", 403)
+    const resultado = await fn(tx, access.contexto)
+    if (!await principalVigenteNaTransacao(tx, access.contexto)) throw new OperacaoGastoError("acesso_negado", 403)
+    return resultado
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 5000, timeout: 20000 })
 }
 

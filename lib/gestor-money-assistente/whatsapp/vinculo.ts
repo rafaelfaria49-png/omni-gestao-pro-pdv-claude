@@ -114,15 +114,16 @@ export async function confirmarPareamentoPorMensagem(db: GmDb, input: { remetent
   if (!E164.test(input.remetenteE164)) return { tipo: "SEM_DESAFIO" }
   const telefone = input.remetenteE164
   return db.$transaction(async tx => {
+    if (input.piloto) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"gm-assist-desafio:" + input.piloto.userId}))`
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"gm-assist-telefone:" + telefone}))`
-    const [{ agora }] = await tx.$queryRaw<Array<{ agora: Date }>>`SELECT clock_timestamp() AS agora`
     if (input.piloto) {
       const { inboxId, desafioId, userId } = input.piloto
       const aplicado = await tx.gmAssistEvento.findUnique({ where: { id: inboxId } })
       if (aplicado) {
         if (aplicado.tipo !== "PILOTO_PAREAMENTO_RECEBIDO" || aplicado.desafioId !== desafioId || aplicado.adminUserId !== userId) return { tipo: "SEM_DESAFIO" as const }
-        const ativo = await tx.gmAssistVinculo.findUnique({ where: { desafioId } })
-        return ativo?.estado === "ATIVO" ? { tipo: "VINCULADO" as const, vinculoId: ativo.id, userId } : { tipo: "SEM_DESAFIO" as const }
+        const ativo = await tx.gmAssistVinculo.findUnique({ where: { desafioId }, include: { desafio: { select: { codigoHash: true } } } })
+        return ativo?.estado === "ATIVO" && timingSafeEqual(Buffer.from(input.piloto.hash, "hex"), Buffer.from(ativo.desafio.codigoHash, "hex"))
+          ? { tipo: "VINCULADO" as const, vinculoId: ativo.id, userId } : { tipo: "SEM_DESAFIO" as const }
       }
     }
     const candidatos = await tx.$queryRaw<Array<{ id: string; adminUserId: string; codigoSalt: string; codigoHash: string;
@@ -132,6 +133,7 @@ export async function confirmarPareamentoPorMensagem(db: GmDb, input: { remetent
     const pendentes = candidatos.filter(d => input.piloto
       ? d.id === input.piloto.desafioId && d.adminUserId === input.piloto.userId && d.consentimentoVersao === CONSENTIMENTO_PILOTO_FOUNDER
       : d.consentimentoVersao === CONSENTIMENTO_VERSAO_ATUAL)
+    const [{ agora }] = await tx.$queryRaw<Array<{ agora: Date }>>`SELECT clock_timestamp() AS agora`
     if (!pendentes.length) {
       await evento(tx, { tipo: "CODIGO_SEM_DESAFIO", telefone })
       return { tipo: "SEM_DESAFIO" as const }
@@ -197,10 +199,14 @@ export async function confirmarPareamentoPorMensagem(db: GmDb, input: { remetent
 }
 
 /** Revogação pelo próprio usuário (sessão web) ou por segurança. Idempotente: sem vínculo ativo → SEM_VINCULO. */
-export async function revogarVinculo(db: GmDb, input: { userId: string; motivo: "USUARIO" | "SEGURANCA" | "CONTA_INATIVA" }) {
-  return db.$transaction(async tx => {
+export async function revogarVinculo(db: GmDb, input: { userId: string; motivo: "USUARIO" | "SEGURANCA" | "CONTA_INATIVA"; encerrarPiloto?: boolean }) {
+  const resultado = await db.$transaction(async tx => {
+    if (input.encerrarPiloto) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"gm-assist-desafio:" + input.userId}))`
+      await cancelarDesafio(tx, input.userId, CONSENTIMENTO_PILOTO_FOUNDER)
+    }
     const v = await tx.gmAssistVinculo.findUnique({ where: { ativoUsuario: input.userId } })
-    if (!v) throw new VinculoError("SEM_VINCULO")
+    if (!v) return null
     const [{ agora }] = await tx.$queryRaw<Array<{ agora: Date }>>`SELECT clock_timestamp() AS agora`
     const n = await tx.gmAssistVinculo.updateMany({ where: { id: v.id, versao: v.versao, estado: "ATIVO" }, data: { estado: "REVOGADO",
       versao: v.versao + 1, ativoTelefone: null, ativoUsuario: null, revogadoEm: agora, revogacaoMotivo: input.motivo } })
@@ -208,21 +214,27 @@ export async function revogarVinculo(db: GmDb, input: { userId: string; motivo: 
     await evento(tx, { tipo: "VINCULO_REVOGADO", adminUserId: input.userId, vinculoId: v.id, telefone: v.telefoneE164 })
     return { vinculoId: v.id }
   })
+  if (!resultado && !input.encerrarPiloto) throw new VinculoError("SEM_VINCULO")
+  return resultado
 }
 
 /** Desiste do pareamento pendente (o usuário mudou de telefone ou fechou a tela). Idempotente. */
 export async function cancelarPareamento(db: GmDb, userId: string) {
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"gm-assist-desafio:" + userId}))`
-    const d = await tx.gmAssistDesafio.findUnique({ where: { pendenteUsuario: userId }, select: { id: true } })
-    if (!d) return { cancelado: false }
-    const [{ agora }] = await tx.$queryRaw<Array<{ agora: Date }>>`SELECT clock_timestamp() AS agora`
-    await tx.gmAssistDesafio.update({ where: { id: d.id }, data: { estado: "CANCELADO", pendenteUsuario: null, decididoEm: agora } })
-    await evento(tx, { tipo: "DESAFIO_CANCELADO", adminUserId: userId, desafioId: d.id })
-    return { cancelado: true }
+    return cancelarDesafio(tx, userId)
   })
 }
 
+async function cancelarDesafio(tx: Tx, userId: string, consentimentoVersao?: string) {
+  const d = await tx.gmAssistDesafio.findUnique({ where: { pendenteUsuario: userId, consentimentoVersao }, select: { id: true } })
+  if (!d) return { cancelado: false }
+  const [{ agora }] = await tx.$queryRaw<Array<{ agora: Date }>>`SELECT clock_timestamp() AS agora`
+  const n = await tx.gmAssistDesafio.updateMany({ where: { id: d.id, pendenteUsuario: userId, estado: "PENDENTE" },
+    data: { estado: "CANCELADO", pendenteUsuario: null, decididoEm: agora } })
+  if (n.count) await evento(tx, { tipo: "DESAFIO_CANCELADO", adminUserId: userId, desafioId: d.id })
+  return { cancelado: n.count === 1 }
+}
 export type VinculoAtivo = { id: string; adminUserId: string; versao: number; telefoneE164: string;
   consentimentoVersao: string; consentidoEm: Date }
 
