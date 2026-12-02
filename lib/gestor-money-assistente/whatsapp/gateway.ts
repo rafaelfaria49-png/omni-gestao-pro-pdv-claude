@@ -102,7 +102,7 @@ function textoPareamento(r: ResultadoPareamento): string | null {
 }
 
 /** Port G007 exigido pelo G006 (`registrarOrigemCanal`/`executarEnvio`): vínculo ATIVO do remetente. */
-export function verificadorVinculoG006(app: GmDb = prisma, env = process.env): VerificadorVinculo {
+export function verificadorVinculoG006(app: GmDb = prisma, env: Record<string, string | undefined> = process.env): VerificadorVinculo {
   return async (input, tx) => {
     const canal = await tx.whatsAppCanal.findUnique({ where: { canalId: input.canalId } })
     if (!canal) return null
