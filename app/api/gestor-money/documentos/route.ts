@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { requireEnterpriseSession } from "@/lib/auth/guard-enterprise"
+import { DOCUMENTO_UPLOAD_WEB_MAX_BYTES } from "@/lib/gestor-money/contracts"
 import {
   exigirGestorMoneyHabilitado,
   requireGestorMoneyApiContext,
@@ -54,7 +55,7 @@ const uploadBodySchema = z
   .object({
     seletor: seletorPerfilApiSchema,
     nomeArquivo: z.string().trim().min(1).max(180),
-    conteudoBase64: z.string().min(1).max(15_000_000),
+    conteudoBase64: z.string().min(1).max(4 * Math.ceil(DOCUMENTO_UPLOAD_WEB_MAX_BYTES / 3)),
     alvo: z
       .object({
         tipo: z.enum(["PAGAR", "RECEBER", "CONTA", "MOVIMENTACAO"]),
@@ -67,7 +68,7 @@ const uploadBodySchema = z
 
 /**
  * Upload autenticado de comprovantes privados (G003).
- * Valida perfil, extensão/bytes reais (PDF/PNG/JPG/WEBP/TXT <= 10MB) via `registrarDocumentoGasto`.
+ * Valida perfil e bytes reais (PDF/PNG/JPG/WEBP/TXT) via `registrarDocumentoGasto`.
  * Em runtime produtivo sem liberação G003-STORAGE em `lib/gastos/documentos.ts`, falha fechado com 503.
  */
 export async function POST(req: Request) {

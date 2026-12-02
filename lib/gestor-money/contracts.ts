@@ -142,6 +142,8 @@ export const DOCUMENTO_MIME_PERMITIDOS = [
 ] as const
 
 export const DOCUMENTO_MAX_BYTES = 10 * 1024 * 1024
+// 3 MiB em Base64 ocupam 4 MiB, deixando espaço para o JSON no limite da Vercel.
+export const DOCUMENTO_UPLOAD_WEB_MAX_BYTES = 3 * 1024 * 1024
 
 export interface DocumentoComprovante {
   id: string
