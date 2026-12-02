@@ -41,6 +41,7 @@ async function auditarOutrosBuckets(cfg: ReturnType<typeof lerStorageR2Config>, 
   const inventario = await Promise.all(JURISDICOES_R2.map(async jurisdicao => {
     const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${cfg.accountId}/r2/buckets`)
     url.searchParams.set("per_page", "1000")
+    const inventarioIncompleto = { jurisdicao, inventarioCompleto: false, buckets: [] as string[] }
     const buckets = new Set<string>()
     const cursores = new Set<string>()
     const signal = AbortSignal.timeout(30_000)
@@ -52,10 +53,11 @@ async function auditarOutrosBuckets(cfg: ReturnType<typeof lerStorageR2Config>, 
         signal,
       })
       if (!res.ok) {
-        const body = await res.json().catch(() => null) as { errors?: { code?: number; message?: string }[] } | null
+        const body = await res.json().catch(() => null) as { errors?: { code?: number }[] } | null
         const erros = Array.isArray(body?.errors) ? body.errors : []
-        const codigos = erros.flatMap(erro => Number.isInteger(erro.code) ? [erro.code] : [])
-        return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [], codigos }
+        const codigos = erros.map(erro => erro.code)
+          .filter((codigo): codigo is number => typeof codigo === "number" && Number.isInteger(codigo))
+        return { ...inventarioIncompleto, status: res.status, codigos }
       }
       const pagina = await res.json() as {
         success?: boolean
@@ -64,22 +66,22 @@ async function auditarOutrosBuckets(cfg: ReturnType<typeof lerStorageR2Config>, 
       }
       if (pagina.success !== true || !Array.isArray(pagina.result?.buckets)
         || !Number.isInteger(pagina.result_info?.total_count)) {
-        return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [] }
+        return { ...inventarioIncompleto, status: res.status }
       }
       total ??= pagina.result_info!.total_count
       if (total !== pagina.result_info!.total_count) {
-        return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [] }
+        return { ...inventarioIncompleto, status: res.status }
       }
       for (const { name } of pagina.result.buckets) {
         if (!name || !R2_BUCKET_NAME_RE.test(name) || buckets.has(name)) {
-          return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [] }
+          return { ...inventarioIncompleto, status: res.status }
         }
         buckets.add(name)
       }
       const cursor = pagina.result_info?.cursor
       if (!cursor) break
       if (cursores.has(cursor)) {
-        return { jurisdicao, inventarioCompleto: false, status: res.status, buckets: [] }
+        return { ...inventarioIncompleto, status: res.status }
       }
       cursores.add(cursor)
       url.searchParams.set("cursor", cursor)
@@ -88,7 +90,8 @@ async function auditarOutrosBuckets(cfg: ReturnType<typeof lerStorageR2Config>, 
   }))
 
   const prefixo = `gastos/v1/__homolog_scope__/${crypto.randomUUID()}/`
-  const resultados = await Promise.all(inventario.map(async ({ jurisdicao, inventarioCompleto, status, buckets, codigos }) => {
+  const resultados = await Promise.all(inventario.map(async lote => {
+    const { jurisdicao, inventarioCompleto, status, buckets } = lote
     const outros = jurisdicao === "default" ? buckets.filter(bucket => bucket !== cfg.bucket) : buckets
     let negados = 0
     if (inventarioCompleto && outros.length) {
@@ -115,6 +118,7 @@ async function auditarOutrosBuckets(cfg: ReturnType<typeof lerStorageR2Config>, 
         client.destroy()
       }
     }
+    const codigos = "codigos" in lote ? lote.codigos : undefined
     return { jurisdicao, inventarioCompleto, status, outrosBuckets: outros.length, negados, codigos }
   }))
 
