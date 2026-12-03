@@ -41,6 +41,32 @@ o IP WAN mostrado no roteador `192.168.2.1` com o IP público visto de fora. Se 
   Renovação manual a cada 90 dias.
 - **Encerramento**: remover o encaminhamento de porta e o registro DNS ao fim da janela.
 
+## VM gratuita dedicada (levantamento de 03/12/2026, nada criado)
+
+Recomendação: **Oracle Cloud Always Free + hostname sslip.io + Let's Encrypt**, com o Node do
+`serve-meli-qa.mjs` como primeiro terminador TLS. Custo R$ 0; exige que o proprietário crie a conta (fora da
+autorização desta GOAL). Não usa o Windows da assistência nem altera o DNS da HostGator.
+
+| Camada | Escolha | Fonte oficial / observação |
+|---|---|---|
+| VM | `VM.Standard.A1.Flex` (Arm), até 2 OCPU e 12 GB no total, Ubuntu, na **região-casa** (escolher São Paulo `sa-saopaulo-1` no cadastro; não muda depois). A `E2.1.Micro` (1 GB) não comporta o Next.js com folga. | [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) |
+| IP | IP público da VNIC da instância. Hostname derivado do IP: o mesmo enquanto o IP não mudar. | idem |
+| DNS | `meli-qa.<ip-com-traços>.sslip.io`: o resolvedor devolve o IP embutido; sem conta, sem tocar no DNS existente. O serviço vê só o nome consultado, nunca caminho ou query. | [sslip.io](https://sslip.io/) |
+| TLS | Let's Encrypt por HTTP-01 (porta 80 aberta só durante a emissão/renovação, a cada ~60 dias). O certificado fica na VM e é lido pelo `serve-meli-qa.mjs`. | sslip.io documenta emissão por HTTP-01 |
+| Rede | Security List com 443 (e 80 só na emissão); SSH por chave a partir de IP do proprietário. Sem balanceador, WAF ou proxy HTTP no caminho. | — |
+| Banco | Branch Neon schema-only + `meli_qa_app` (seção abaixo). | — |
+
+Riscos e mitigação:
+
+- **Reclamação por ociosidade**: a Oracle pode reciclar instância Always Free ociosa (CPU p95, rede e memória
+  abaixo de 20% por 7 dias). Tratar a VM como descartável: criar para a janela de homologação e recriar por roteiro.
+- **Capacidade**: A1 pode retornar "out of host capacity"; tentar outro domínio de disponibilidade ou outro horário.
+- **Conta**: o cadastro pede verificação de cartão; **não** fazer upgrade para Pay as You Go.
+- **Redirect URI** muda se o IP mudar: cadastrar no DevCenter só depois de o IP estar estável.
+
+Alternativa descartada: Google Cloud e2-micro (Always Free) só em regiões dos EUA, 1 GB de RAM e 1 GB de saída por
+mês ([recursos gratuitos](https://cloud.google.com/free/docs/free-cloud-features#compute)).
+
 ## Procedimento · papel restrito no Neon QA
 
 O cluster de produção não recebe nenhum papel novo. O QA usa um **branch schema-only** (recurso beta do Neon, disponível
@@ -74,8 +100,9 @@ nesse branch não existe no branch de produção, logo não consegue conectar ne
    GRANT SELECT, INSERT, DELETE ON marketplace_listing_links TO meli_qa_app;
    ```
 
-4. Atestar com `scripts/marketplace/qa-datasource.mjs` (PR #415). Ao juntar #415 e M02, acrescentar à matriz as três
-   tabelas M02 e as quatro tabelas de vestuário acima, com `UPDATE` negado em `marketplace_listing_links`.
+4. Atestar com `scripts/marketplace/qa-datasource.mjs`. Na branch de integração M01 + M02 a matriz já inclui as três
+   tabelas M02 e as quatro de vestuário, e a atestação nega `DELETE` em importações e anúncios importados, `UPDATE` em
+   vínculos e qualquer escrita em `estoque_produtos` e `vestuario_variantes`.
 5. Catalogar o endpoint novo em `lib/db/datasource-policy.mjs` (perfil `preview`, endpoint, região, banco e
    `meli_qa_app`) em PR própria. Sem esse perfil, o Datasource Guard recusa a conexão.
 6. Dados: somente lojas, usuários e produtos sintéticos criados no branch. Nunca restaurar o branch a partir da
