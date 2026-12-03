@@ -24,6 +24,7 @@ const USERS = {
   staffA: { role: "VENDEDOR", scope: "STORE", store: A },
   adminB: { role: "ADMIN", scope: "STORE", store: B },
   assist: { role: "ADMIN", scope: "STORE", store: ASSIST },
+  multiAssist: { role: "ADMIN", scope: "STORE", store: ASSIST, extraStore: B },
   nova: { role: "ADMIN", scope: "STORE", store: NOVA, mustChange: true },
   legacyCashier: { role: "CAIXA", scope: null, store: "pilot-legacy" },
   legacySeller: { role: "VENDEDOR", scope: null, store: "pilot-legacy" },
@@ -52,8 +53,9 @@ test.beforeAll(async () => {
   for (const [key, u] of Object.entries(USERS) as Array<[UserKey, (typeof USERS)[UserKey]]>) {
     const data = { email: email(key), name: `Sintético CX ${key}`, role: u.role, lojaId: u.store, accessScope: u.scope,
       password: await bcrypt.hash(passwords[key], 10), mustChangePassword: "mustChange" in u }
+    const stores = "extraStore" in u ? [u.store, u.extraStore] : [u.store]
     await db.adminUser.upsert({ where: { id: `cx-${key}` }, update: data,
-      create: { id: `cx-${key}`, ...data, adminUserStores: { create: [{ storeId: u.store }] } } })
+      create: { id: `cx-${key}`, ...data, adminUserStores: { create: stores.map((storeId) => ({ storeId })) } } })
   }
   const weighed = { storeId: A, name: "Queijo Sintético por Peso CX", price: 49.9, stock: 0, metadata: { comercial: { version: 1, modoVenda: "peso", unidade: "KG", basePreco: "KG" } } }
   await db.produto.upsert({ where: { id: "cx-queijo-kg" }, create: { id: "cx-queijo-kg", ...weighed }, update: weighed })
@@ -150,14 +152,13 @@ test("proprietário preserva visão administrativa, módulos e telas históricas
   await page.screenshot({ path: `${out}/cx-owner-config-390.png`, fullPage: true, animations: "disabled" })
 })
 
-test("Estação persiste o layout canônico e protege rascunhos ao trocar de página ou unidade", async ({ page }) => {
+test("Estação persiste o layout canônico e o modo inicial do Clássico", async ({ page }) => {
   const owner = await loginOwner(ASSIST)
   await setupPage(page, owner)
   await page.goto("/dashboard/configuracoes?sec=pdv")
   const station = page.getByTestId("pdv-station")
   const save = station.getByRole("button", { name: "Salvar alterações" })
   const quickClassic = station.getByTestId("pdv-classic-modo-inicial").getByRole("radio", { name: "Simplificado", exact: true })
-  const beforeB = await settingsOf(B)
   for (const [tile, main, classic] of [
     ["pdv-supermercado", "supermercado", "lovable"],
     ["pdv-assistencia", "classic", "services"],
@@ -183,8 +184,16 @@ test("Estação persiste o layout canônico e protege rascunhos ao trocar de pá
   })
   await page.goto("/dashboard/vendas")
   await expect(page).toHaveURL(/modo=rapido/)
+})
+
+test("Estação protege rascunhos durante salvamento, saída e troca de unidade", async ({ page }) => {
+  const operator = await login("multiAssist")
+  await setupPage(page, operator)
   await page.goto("/dashboard/configuracoes?sec=pdv")
 
+  const station = page.getByTestId("pdv-station")
+  const save = station.getByRole("button", { name: "Salvar alterações" })
+  const beforeB = await settingsOf(B)
   const footer = station.getByRole("textbox", { name: "Rodapé do cupom" })
   const dialog = page.getByRole("alertdialog")
   const leave = station.getByRole("button", { name: "Voltar para Configurações" })
@@ -201,7 +210,7 @@ test("Estação persiste o layout canônico e protege rascunhos ao trocar de pá
     await save.click()
     await leave.click()
     await expect(dialog.getByRole("button", { name: "Salvando…" })).toBeDisabled()
-    await dialog.getByRole("button", { name: "Continuar editando" }).click()
+    await dialog.getByRole("button", { name: "Aguardar conclusão" }).click()
   } finally {
     releasePut()
     await page.unroute(settingsRoute, delaySave)
@@ -214,7 +223,7 @@ test("Estação persiste o layout canônico e protege rascunhos ao trocar de pá
   await dialog.getByRole("button", { name: "Continuar editando" }).click()
   await expect(footer).toHaveValue("Edição temporária QA")
 
-  const outsideLink = page.locator("a[href='/dashboard/relatorios']").filter({ visible: true }).first()
+  const outsideLink = page.locator("a[href^='/dashboard/vendas']").filter({ visible: true }).first()
   await outsideLink.click()
   await expect(dialog.getByRole("button", { name: "Sair sem salvar" })).toBeVisible()
   await dialog.getByRole("button", { name: "Continuar editando" }).click()

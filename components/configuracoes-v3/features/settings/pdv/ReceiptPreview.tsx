@@ -6,7 +6,7 @@
  * por teste (`pdv-station.component.test.ts`).
  */
 import type { PdvImpressaoConfig } from "@/lib/pdv-impressao-config";
-import { resolveCupomRodape } from "@/lib/pdv-impressao-config";
+import { resolveCupomEndereco, resolveCupomRodape } from "@/lib/pdv-impressao-config";
 import { PDV_NON_FISCAL_EXPLANATION, PDV_NON_FISCAL_NOTICE } from "@/lib/pdv-non-fiscal-notice";
 import { brl, COLS, SAMPLE_SALE } from "./pdv-station-model";
 
@@ -32,6 +32,7 @@ export function ReceiptPreview({
   dataHora: string;
 }) {
   const footer = resolveCupomRodape(config, receiptFooter);
+  const enderecoCupom = resolveCupomEndereco(store.enderecoLinha);
   const bobina = config.bobinaTamanho;
   const vias = showVias ? Math.min(5, Math.max(1, Math.round(config.viasCupom) || 1)) : 1;
   const back = Array.from({ length: Math.min(vias - 1, 3) }, (_, i) => i + 1).reverse();
@@ -57,7 +58,7 @@ export function ReceiptPreview({
           ) : null}
           <div style={{ textAlign: "center", fontWeight: 700, marginBottom: 6 }}>{store.nomeFantasia}</div>
           <div style={{ textAlign: "center", fontSize: 11, marginBottom: 4 }}>CNPJ {store.cnpj}</div>
-          {store.enderecoLinha?.trim() ? <div style={{ fontSize: 10, marginBottom: 8 }}>{store.enderecoLinha.trim()}</div> : null}
+          {enderecoCupom ? <div style={{ fontSize: 10, marginBottom: 8 }}>{enderecoCupom}</div> : null}
           <div className="cx-sep" />
           <div style={{ textAlign: "center", margin: "6px 0" }}>
             <div style={{ fontSize: 11, fontWeight: 700 }}>{PDV_NON_FISCAL_NOTICE}</div>
