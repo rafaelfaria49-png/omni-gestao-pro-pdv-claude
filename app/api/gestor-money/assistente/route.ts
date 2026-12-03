@@ -23,7 +23,7 @@ export const revalidate = 0
  *   ou o vínculo do usuário (`gm_assist_vinculos` ATIVO) não estiver disponível.
  * - O vínculo real é gerido exclusivamente pelas Server Actions canônicas em
  *   `app/actions/gestor-money-vinculo.ts` (PR #417).
- * - Áudio (STT) e Imagem (OCR) permanecem honestamente `false` (fora desta etapa).
+ * - As capacidades de áudio e documento seguem o diagnóstico do ambiente.
  */
 export async function GET(req: Request) {
   const url = new URL(req.url)
@@ -99,20 +99,6 @@ export async function GET(req: Request) {
     podeAlterarConexaoReal,
     motivoConexaoIndisponivel,
     situacaoVinculoInicial: situacaoInicial,
-    preferenciasConfirmacao: {
-      exigirConfirmacaoSempre: true,
-      limiteConfirmacaoDuplaCentavos: "50000",
-      confirmarTrocaPerfil: true,
-      exigirComprovanteAcimaCentavos: "25000",
-    },
-    notificacoes: {
-      alertasVencimento: true,
-      diasAntecedenciaVencimento: 3,
-      resumoDiario: false,
-      horarioResumoDiario: "08:30",
-      alertasFaturaCartao: true,
-      alertasDividaVencida: true,
-    },
     dependenciasPendentes: [
       {
         codigo: "G007",

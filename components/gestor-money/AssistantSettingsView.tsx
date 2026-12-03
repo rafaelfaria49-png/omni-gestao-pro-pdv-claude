@@ -29,6 +29,7 @@ import {
   type ConsultaFinanceiraSnapshot,
   type OperacaoFeedback,
   type PerfilResumo,
+  type PreferenciasAssistenteSimuladas,
   type SituacaoVinculoWhatsAppDados,
   type WhatsAppPairingActions,
 } from "@/lib/gestor-money/contracts"
@@ -140,26 +141,6 @@ export function AssistantSettingsView({
   // Relógio visual 1s para contagem regressiva
   const [agoraMs, setAgoraMs] = React.useState<number>(() => Date.now())
 
-  // ── Preferências autorizadas do assistente ──
-  const [exigirConfirmacaoSempre, setExigirConfirmacaoSempre] = React.useState(
-    config.preferenciasConfirmacao.exigirConfirmacaoSempre
-  )
-  const [confirmarTrocaPerfil, setConfirmarTrocaPerfil] = React.useState(
-    config.preferenciasConfirmacao.confirmarTrocaPerfil
-  )
-  const [limiteTexto, setLimiteTexto] = React.useState(
-    (Number(config.preferenciasConfirmacao.limiteConfirmacaoDuplaCentavos) / 100).toFixed(2).replace(".", ",")
-  )
-  const [alertasVencimento, setAlertasVencimento] = React.useState(config.notificacoes.alertasVencimento)
-  const [diasAntecedencia, setDiasAntecedencia] = React.useState<string>(
-    String(config.notificacoes.diasAntecedenciaVencimento)
-  )
-  const [resumoDiario, setResumoDiario] = React.useState(config.notificacoes.resumoDiario)
-  const [horarioResumo, setHorarioResumo] = React.useState(config.notificacoes.horarioResumoDiario)
-  const [alertasFatura, setAlertasFatura] = React.useState(config.notificacoes.alertasFaturaCartao)
-  const [alertasDivida, setAlertasDivida] = React.useState(config.notificacoes.alertasDividaVencida)
-  const [saving, setSaving] = React.useState(false)
-
   const canalDisponivelNoConfig =
     config.podeAlterarConexaoReal &&
     config.canalAtivo &&
@@ -261,11 +242,6 @@ export function AssistantSettingsView({
       void consultarSituacaoReal({ silencioso: true })
     }
   }, [expiraEmAtivo, countdown.expirado, consultarSituacaoReal])
-
-  const seletor =
-    snapshot.perfil.tipo === "PESSOAL"
-      ? ({ tipo: "PESSOAL", perfilId: snapshot.perfil.perfilId } as const)
-      : ({ tipo: "EMPRESA", perfilId: snapshot.perfil.perfilId, storeId: snapshot.perfil.storeId } as const)
 
   const handleIniciarPareamento = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -416,33 +392,6 @@ export function AssistantSettingsView({
       }
     } catch {
       // Sem permissão de clipboard: o usuário pode selecionar manualmente.
-    }
-  }
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSaving(true)
-    try {
-      const limiteCentavos = parseBRLParaCentavos(limiteTexto) ?? "50000"
-      const fb = await gateway.salvarPreferenciasAssistente(seletor, {
-        preferenciasConfirmacao: {
-          exigirConfirmacaoSempre,
-          limiteConfirmacaoDuplaCentavos: limiteCentavos,
-          confirmarTrocaPerfil,
-          exigirComprovanteAcimaCentavos: config.preferenciasConfirmacao.exigirComprovanteAcimaCentavos,
-        },
-        notificacoes: {
-          alertasVencimento,
-          diasAntecedenciaVencimento: (Number(diasAntecedencia) as 1 | 3 | 7) || 3,
-          resumoDiario,
-          horarioResumoDiario: horarioResumo,
-          alertasFaturaCartao: alertasFatura,
-          alertasDividaVencida: alertasDivida,
-        },
-      })
-      await onSaved(fb)
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -1034,195 +983,24 @@ export function AssistantSettingsView({
         </div>
       )}
 
-      {/* Preferências autorizadas do assistente */}
-      <form onSubmit={handleSave} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-primary" />
-              <h3 className="font-display text-sm font-semibold text-foreground">
-                Preferências autorizadas de confirmação
-              </h3>
-            </div>
-            <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-              Confirmação de lançamentos
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
-            <div>
-              <p className="text-xs font-medium text-foreground">Exigir confirmação antes de gravar</p>
-              <p className="text-[11px] text-muted-foreground">
-                Antes de registrar um lançamento, o assistente pede que você confira os dados e confirme.
-              </p>
-            </div>
-            <Switch
-              checked={gateway.mode === "real" ? true : exigirConfirmacaoSempre}
-              disabled={gateway.mode === "real"}
-              onCheckedChange={setExigirConfirmacaoSempre}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
-            <div>
-              <p className="text-xs font-medium text-foreground">Confirmar troca entre Pessoal e Empresa</p>
-              <p className="text-[11px] text-muted-foreground">
-                Ajuda a evitar registros no perfil errado.
-              </p>
-            </div>
-            <Switch
-              checked={gateway.mode === "real" ? true : confirmarTrocaPerfil}
-              disabled={gateway.mode === "real"}
-              onCheckedChange={setConfirmarTrocaPerfil}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="assist-limite" className="text-xs">
-              Limite para confirmação reforçada (R$)
-            </Label>
-            <Input
-              id="assist-limite"
-              value={limiteTexto}
-              disabled={gateway.mode === "real"}
-              onChange={(e) => setLimiteTexto(e.target.value)}
-              className="rounded-xl font-display font-semibold tabular-nums"
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Referência ativa: {formatarCentavosBRL(config.preferenciasConfirmacao.limiteConfirmacaoDuplaCentavos)}
-            </p>
-          </div>
-
-          {/* Perfis autorizados para esta sessão */}
-          <div className="space-y-1.5 rounded-xl border border-border/80 bg-muted/20 p-3">
-            <p className="text-[11px] font-semibold text-foreground">
-              Perfis autorizados para o assistente
-            </p>
-            {perfisAutorizados.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">
-                Perfil ativo: {snapshot.perfil.nomeExibicao}
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {perfisAutorizados.map((p) => (
-                  <span
-                    key={p.perfilId}
-                    className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] text-foreground"
-                  >
-                    {p.nomeExibicao}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Bell className="h-4 w-4 text-primary" />
-              <h3 className="font-display text-sm font-semibold text-foreground">Notificações e alertas</h3>
-            </div>
-            {gateway.mode === "real" && (
-              <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                Sem envio proativo nesta etapa
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
-            <div>
-              <p className="text-xs font-medium text-foreground">Alertas de próximos vencimentos</p>
-              <p className="text-[11px] text-muted-foreground">
-                Notificar contas a pagar e parcelas antes do vencimento.
-              </p>
-            </div>
-            <Switch
-              checked={alertasVencimento}
-              disabled={gateway.mode === "real"}
-              onCheckedChange={setAlertasVencimento}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs">Antecedência</Label>
-              <Select
-                value={diasAntecedencia}
-                disabled={gateway.mode === "real"}
-                onValueChange={setDiasAntecedencia}
-              >
-                <SelectTrigger className="rounded-xl text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="1">1 dia antes</SelectItem>
-                  <SelectItem value="3">3 dias antes</SelectItem>
-                  <SelectItem value="7">7 dias antes</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="assist-hora" className="text-xs">
-                Horário do resumo diário
-              </Label>
-              <Input
-                id="assist-hora"
-                type="time"
-                value={horarioResumo}
-                disabled={gateway.mode === "real"}
-                onChange={(e) => setHorarioResumo(e.target.value)}
-                className="rounded-xl text-xs"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
-            <span className="text-xs font-medium text-foreground">Resumo diário de saldo e vencimentos</span>
-            <Switch
-              checked={resumoDiario}
-              disabled={gateway.mode === "real"}
-              onCheckedChange={setResumoDiario}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
-            <span className="text-xs font-medium text-foreground">Alertas de fechamento/vencimento de fatura</span>
-            <Switch
-              checked={alertasFatura}
-              disabled={gateway.mode === "real"}
-              onCheckedChange={setAlertasFatura}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
-            <span className="text-xs font-medium text-foreground">Alertas de dívidas vencidas</span>
-            <Switch
-              checked={alertasDivida}
-              disabled={gateway.mode === "real"}
-              onCheckedChange={setAlertasDivida}
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card px-5 py-3.5 shadow-sm lg:col-span-2">
-          <p className="text-xs text-muted-foreground">
-            {gateway.mode === "synthetic"
-              ? "As preferências abaixo são validadas em memória no ambiente isolado."
-              : "A confirmação de lançamentos é obrigatória. Os avisos agendados estão indisponíveis."}
-          </p>
-          <Button
-            type="submit"
-            size="sm"
-            className="rounded-xl text-xs"
-            disabled={saving || gateway.mode === "real"}
-            data-testid="btn-salvar-preferencias-assistente"
-          >
-            <Save className="mr-1.5 h-3.5 w-3.5" />
-            Salvar preferências
-          </Button>
-        </div>
-      </form>
+      {gateway.mode === "synthetic" && config.preferenciasConfirmacao && config.notificacoes ? (
+        <PreferenciasAssistentePreview
+          config={{ preferenciasConfirmacao: config.preferenciasConfirmacao, notificacoes: config.notificacoes }}
+          snapshot={snapshot}
+          perfisAutorizados={perfisAutorizados}
+          gateway={gateway}
+          onSaved={onSaved}
+        />
+      ) : (
+        <section aria-labelledby="gestor-money-regras-assistente" className="space-y-2 rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <h3 id="gestor-money-regras-assistente" className="flex items-center gap-2 font-display text-sm font-semibold text-foreground">
+            <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+            Confirmação e avisos
+          </h3>
+          <p className="text-sm text-muted-foreground">O assistente só registra lançamentos após sua confirmação.</p>
+          <p className="text-sm text-muted-foreground">Os avisos agendados estão indisponíveis.</p>
+        </section>
+      )}
 
       {/* Dialog: Confirmar Revogação do Vínculo WhatsApp */}
       <Dialog open={revogarDialogOpen} onOpenChange={setRevogarDialogOpen}>
@@ -1263,5 +1041,245 @@ export function AssistantSettingsView({
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+function PreferenciasAssistentePreview({
+  config,
+  snapshot,
+  perfisAutorizados,
+  gateway,
+  onSaved,
+}: {
+  config: PreferenciasAssistenteSimuladas
+  snapshot: ConsultaFinanceiraSnapshot
+  perfisAutorizados: PerfilResumo[]
+  gateway: GestorMoneyGateway
+  onSaved: (feedback: OperacaoFeedback) => Promise<void> | void
+}) {
+  const [exigirConfirmacaoSempre, setExigirConfirmacaoSempre] = React.useState(
+    config.preferenciasConfirmacao.exigirConfirmacaoSempre
+  )
+  const [confirmarTrocaPerfil, setConfirmarTrocaPerfil] = React.useState(
+    config.preferenciasConfirmacao.confirmarTrocaPerfil
+  )
+  const [limiteTexto, setLimiteTexto] = React.useState(
+    (Number(config.preferenciasConfirmacao.limiteConfirmacaoDuplaCentavos) / 100).toFixed(2).replace(".", ",")
+  )
+  const [alertasVencimento, setAlertasVencimento] = React.useState(config.notificacoes.alertasVencimento)
+  const [diasAntecedencia, setDiasAntecedencia] = React.useState<string>(
+    String(config.notificacoes.diasAntecedenciaVencimento)
+  )
+  const [resumoDiario, setResumoDiario] = React.useState(config.notificacoes.resumoDiario)
+  const [horarioResumo, setHorarioResumo] = React.useState(config.notificacoes.horarioResumoDiario)
+  const [alertasFatura, setAlertasFatura] = React.useState(config.notificacoes.alertasFaturaCartao)
+  const [alertasDivida, setAlertasDivida] = React.useState(config.notificacoes.alertasDividaVencida)
+  const [saving, setSaving] = React.useState(false)
+
+  const seletor =
+    snapshot.perfil.tipo === "PESSOAL"
+      ? ({ tipo: "PESSOAL", perfilId: snapshot.perfil.perfilId } as const)
+      : ({ tipo: "EMPRESA", perfilId: snapshot.perfil.perfilId, storeId: snapshot.perfil.storeId } as const)
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const limiteCentavos = parseBRLParaCentavos(limiteTexto) ?? "50000"
+      const fb = await gateway.salvarPreferenciasAssistente(seletor, {
+        preferenciasConfirmacao: {
+          exigirConfirmacaoSempre,
+          limiteConfirmacaoDuplaCentavos: limiteCentavos,
+          confirmarTrocaPerfil,
+          exigirComprovanteAcimaCentavos: config.preferenciasConfirmacao.exigirComprovanteAcimaCentavos,
+        },
+        notificacoes: {
+          alertasVencimento,
+          diasAntecedenciaVencimento: (Number(diasAntecedencia) as 1 | 3 | 7) || 3,
+          resumoDiario,
+          horarioResumoDiario: horarioResumo,
+          alertasFaturaCartao: alertasFatura,
+          alertasDividaVencida: alertasDivida,
+        },
+      })
+      await onSaved(fb)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handleSave} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-primary" />
+            <h3 className="font-display text-sm font-semibold text-foreground">
+              Preferências autorizadas de confirmação
+            </h3>
+          </div>
+          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+            Confirmação de lançamentos
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
+          <div>
+            <p className="text-xs font-medium text-foreground">Exigir confirmação antes de gravar</p>
+            <p className="text-[11px] text-muted-foreground">
+              Antes de registrar um lançamento, o assistente pede que você confira os dados e confirme.
+            </p>
+          </div>
+          <Switch
+            checked={exigirConfirmacaoSempre}
+            onCheckedChange={setExigirConfirmacaoSempre}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
+          <div>
+            <p className="text-xs font-medium text-foreground">Confirmar troca entre Pessoal e Empresa</p>
+            <p className="text-[11px] text-muted-foreground">
+              Ajuda a evitar registros no perfil errado.
+            </p>
+          </div>
+          <Switch
+            checked={confirmarTrocaPerfil}
+            onCheckedChange={setConfirmarTrocaPerfil}
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="assist-limite" className="text-xs">
+            Limite para confirmação reforçada (R$)
+          </Label>
+          <Input
+            id="assist-limite"
+            value={limiteTexto}
+            onChange={(e) => setLimiteTexto(e.target.value)}
+            className="rounded-xl font-display font-semibold tabular-nums"
+          />
+          <p className="text-[11px] text-muted-foreground">
+            Referência ativa: {formatarCentavosBRL(config.preferenciasConfirmacao.limiteConfirmacaoDuplaCentavos)}
+          </p>
+        </div>
+
+        {/* Perfis autorizados para esta sessão */}
+        <div className="space-y-1.5 rounded-xl border border-border/80 bg-muted/20 p-3">
+          <p className="text-[11px] font-semibold text-foreground">
+            Perfis autorizados para o assistente
+          </p>
+          {perfisAutorizados.length === 0 ? (
+            <p className="text-[11px] text-muted-foreground">
+              Perfil ativo: {snapshot.perfil.nomeExibicao}
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {perfisAutorizados.map((p) => (
+                <span
+                  key={p.perfilId}
+                  className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] text-foreground"
+                >
+                  {p.nomeExibicao}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Bell className="h-4 w-4 text-primary" />
+            <h3 className="font-display text-sm font-semibold text-foreground">Notificações e alertas</h3>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
+          <div>
+            <p className="text-xs font-medium text-foreground">Alertas de próximos vencimentos</p>
+            <p className="text-[11px] text-muted-foreground">
+              Notificar contas a pagar e parcelas antes do vencimento.
+            </p>
+          </div>
+          <Switch
+            checked={alertasVencimento}
+            onCheckedChange={setAlertasVencimento}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <Label className="text-xs">Antecedência</Label>
+            <Select
+              value={diasAntecedencia}
+              onValueChange={setDiasAntecedencia}
+            >
+              <SelectTrigger className="rounded-xl text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="1">1 dia antes</SelectItem>
+                <SelectItem value="3">3 dias antes</SelectItem>
+                <SelectItem value="7">7 dias antes</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="assist-hora" className="text-xs">
+              Horário do resumo diário
+            </Label>
+            <Input
+              id="assist-hora"
+              type="time"
+              value={horarioResumo}
+              onChange={(e) => setHorarioResumo(e.target.value)}
+              className="rounded-xl text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
+          <span className="text-xs font-medium text-foreground">Resumo diário de saldo e vencimentos</span>
+          <Switch
+            checked={resumoDiario}
+            onCheckedChange={setResumoDiario}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
+          <span className="text-xs font-medium text-foreground">Alertas de fechamento/vencimento de fatura</span>
+          <Switch
+            checked={alertasFatura}
+            onCheckedChange={setAlertasFatura}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/25 p-3">
+          <span className="text-xs font-medium text-foreground">Alertas de dívidas vencidas</span>
+          <Switch
+            checked={alertasDivida}
+            onCheckedChange={setAlertasDivida}
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card px-5 py-3.5 shadow-sm lg:col-span-2">
+        <p className="text-xs text-muted-foreground">
+          As preferências são salvas em memória no ambiente isolado.
+        </p>
+        <Button
+          type="submit"
+          size="sm"
+          className="rounded-xl text-xs"
+          disabled={saving}
+          data-testid="btn-salvar-preferencias-assistente"
+        >
+          <Save className="mr-1.5 h-3.5 w-3.5" />
+          Salvar preferências
+        </Button>
+      </div>
+    </form>
   )
 }

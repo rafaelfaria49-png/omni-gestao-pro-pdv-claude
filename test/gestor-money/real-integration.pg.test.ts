@@ -774,6 +774,8 @@ describe.skipIf(!pgConfig.enabled)(
       const assist = await gw.obterAssistenteConfig(selPessoal)
       expect(assist.estadoConexao).toBe("DESCONECTADO_AGUARDANDO_G007")
       expect(assist.podeAlterarConexaoReal).toBe(false)
+      expect(assist.preferenciasConfirmacao).toBeUndefined()
+      expect(assist.notificacoes).toBeUndefined()
       expect(assist.alinhamentoG007?.principalAutorizadoAtual).toBe("SESSAO_WEB")
       expect(assist.alinhamentoG007?.verificadorVinculoDisponivel).toBe(false)
       expect(assist.alinhamentoG007?.homologacoes.whatsappOficial).toBe(false)

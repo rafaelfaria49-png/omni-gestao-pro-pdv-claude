@@ -10,6 +10,7 @@ import {
   type EventoFinanceiroResumo,
   type EvolucaoMensalPonto,
   type PerfilResumo,
+  type PreferenciasAssistenteSimuladas,
   type TituloFinanceiroResumo,
   type TipoPerfilFinanceiro,
 } from "./contracts"
@@ -34,7 +35,7 @@ export interface PerfilSyntheticState {
   eventos: EventoFinanceiroResumo[]
   documentos: DocumentoComprovante[]
   evolucaoHistorica: EvolucaoMensalPonto[]
-  assistente: AssistenteWhatsAppConfig
+  assistente: AssistenteWhatsAppConfig & PreferenciasAssistenteSimuladas
 }
 
 function buildDefaultCategories(
@@ -75,7 +76,7 @@ function buildDefaultCategories(
   return [...base, ...custom]
 }
 
-function buildBaseAssistenteConfig(): AssistenteWhatsAppConfig {
+function buildBaseAssistenteConfig(): AssistenteWhatsAppConfig & PreferenciasAssistenteSimuladas {
   return {
     estadoConexao: "DESCONECTADO_AGUARDANDO_G007",
     estadoDescricao:
