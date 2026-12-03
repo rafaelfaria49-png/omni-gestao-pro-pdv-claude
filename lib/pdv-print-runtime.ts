@@ -7,6 +7,7 @@ import {
 } from "@/lib/escpos"
 import {
   BOBINA_CHARS,
+  resolveCupomEndereco,
   resolveCupomRodape,
   type PdvImpressaoConfig,
 } from "@/lib/pdv-impressao-config"
@@ -157,6 +158,7 @@ export async function printPdvSaleReceipt(params: {
 
   const br = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" })
   const i = params.input
+  const enderecoCupom = resolveCupomEndereco(i.enderecoLinha)
   const itensHtml =
     params.config.comprovanteModo === "simplificado"
       ? `<p style="text-align:center;font-size:11px">${i.itens.length} item(ns)</p>`
@@ -201,7 +203,7 @@ export async function printPdvSaleReceipt(params: {
     buildHtmlBody: () => `
       <div style="text-align:center;font-weight:700;margin-bottom:6px">${escapeHtml(i.nomeFantasia)}</div>
       <div style="text-align:center;font-size:11px;margin-bottom:4px">CNPJ ${escapeHtml(i.cnpj)}</div>
-      ${i.enderecoLinha?.trim() ? `<div style="font-size:10px;margin-bottom:8px">${escapeHtml(i.enderecoLinha.trim())}</div>` : ""}
+      ${enderecoCupom ? `<div style="font-size:10px;margin-bottom:8px">${escapeHtml(enderecoCupom)}</div>` : ""}
       <div style="border-top:1px dashed #000;margin:6px 0"></div>
       ${i.cancelada ? `<div style="text-align:center;font-size:11px;font-weight:700">VENDA CANCELADA</div>` : ""}
       ${buildPdvNonFiscalNoticeHtml()}
