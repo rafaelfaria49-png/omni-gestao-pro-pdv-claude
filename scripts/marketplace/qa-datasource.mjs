@@ -1,7 +1,7 @@
 import { PrismaClient } from "../../generated/prisma/index.js"
 import { nonproductionDatasource } from "../../lib/db/datasource-policy.mjs"
 
-// Contrato do papel para o HUB M01. O UPDATE de uma coluna permite FOR KEY SHARE no PostgreSQL.
+// Contrato do papel para o HUB M01 + M02. O UPDATE de uma coluna permite FOR KEY SHARE no PostgreSQL.
 export const marketplaceQaGrants = [
   ["admin_users", ["SELECT"]],
   ["admin_user_stores", ["SELECT"]],
@@ -12,6 +12,14 @@ export const marketplaceQaGrants = [
   ["marketplace_product_links", ["SELECT"]],
   ["estoque_produtos", ["SELECT"]],
   ["logs_auditoria", ["SELECT", "INSERT"]],
+  // M02: importação e vínculos. UPDATE em external_listings sustenta o SELECT … FOR UPDATE da confirmação.
+  ["marketplace_imports", ["SELECT", "INSERT", "UPDATE"]],
+  ["marketplace_external_listings", ["SELECT", "INSERT", "UPDATE"]],
+  ["marketplace_listing_links", ["SELECT", "INSERT", "DELETE"]],
+  ["vestuario_produtos_grade", ["SELECT"]],
+  ["vestuario_variantes", ["SELECT"]],
+  ["vestuario_cores", ["SELECT"]],
+  ["vestuario_grade_tamanhos", ["SELECT"]],
 ]
 export const marketplaceStoreLockColumn = "updatedAt"
 
@@ -43,6 +51,11 @@ export async function attestMarketplaceQaDatasource(env) {
             AND NOT has_table_privilege(to_regclass('public.logs_auditoria'), 'UPDATE')
             AND NOT has_table_privilege(to_regclass('public.logs_auditoria'), 'DELETE')
             AND NOT has_table_privilege(to_regclass('public.estoque_produtos'), 'UPDATE')
+            AND NOT has_table_privilege(to_regclass('public.estoque_produtos'), 'INSERT')
+            AND NOT has_table_privilege(to_regclass('public.vestuario_variantes'), 'UPDATE')
+            AND NOT has_table_privilege(to_regclass('public.marketplace_imports'), 'DELETE')
+            AND NOT has_table_privilege(to_regclass('public.marketplace_external_listings'), 'DELETE')
+            AND NOT has_table_privilege(to_regclass('public.marketplace_listing_links'), 'UPDATE')
           ) AS permissions
       `)
       const role = decodeURIComponent(expected.username)
