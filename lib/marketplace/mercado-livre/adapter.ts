@@ -100,6 +100,7 @@ function listingAttributes(fields: z.infer<typeof attributes>, sellerCustomField
     sellerCustomField: sellerCustomField?.trim() || null,
     color: valueOf("COLOR") ?? valueOf("MAIN_COLOR"),
     size: valueOf("SIZE"),
+    gtin: valueOf("GTIN"),
   }
 }
 

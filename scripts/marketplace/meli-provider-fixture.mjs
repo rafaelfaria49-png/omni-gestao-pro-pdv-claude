@@ -10,7 +10,23 @@ if (!evidence || process.env.MELI_OAUTH_CLIENT_ID !== clientId) throw new Error(
 const liveFetch = globalThis.fetch
 const codes = new Set()
 const activeRefresh = new Map()
-const sellers = { classic: 745001, different: 745002, slow: 745002, expiring: 745003, revoked: 745003, limited: 745003, lost: 745003, commercial: 745004, fault: 745005 }
+const sellers = { classic: 745001, different: 745002, slow: 745002, expiring: 745003, revoked: 745003, limited: 745003, lost: 745003, commercial: 745004, fault: 745005, catalog: 745006 }
+// M02: catálogo próprio do vendedor 745006 (importação, sugestões por SKU/GTIN e variações).
+const catalogPages = { "": ["MLB8101", "MLB8102"], "cat-1": ["MLB8103"], "cat-2": [] }
+const catalogNext = { "": "cat-1", "cat-1": "cat-2", "cat-2": null }
+const catalogItems = {
+  MLB8101: {
+    title: "Tênis QA", price: 199.9, available_quantity: 5,
+    variations: [
+      { id: 811, available_quantity: 2, attributes: [{ id: "SELLER_SKU", value_name: "TEN-38-QA" }],
+        attribute_combinations: [{ id: "COLOR", value_name: "Preto" }, { id: "SIZE", value_name: "38" }] },
+      { id: 812, available_quantity: 3, attributes: [{ id: "SELLER_SKU", value_name: "AMB-QA" }, { id: "GTIN", value_name: "7891234567895" }],
+        attribute_combinations: [{ id: "COLOR", value_name: "Preto" }, { id: "SIZE", value_name: "40" }] },
+    ],
+  },
+  MLB8102: { title: "Capinha QA", price: 29.9, available_quantity: 11, attributes: [] },
+  MLB8103: { title: "Película QA", price: 19.9, available_quantity: 30, attributes: [{ id: "SELLER_SKU", value_name: "PEL-QA" }] },
+}
 const shortGrants = new Set(["expiring", "revoked", "lost"])
 const grantKey = (kind) => `${clientId}:${sellers[kind]}`
 let sequence = 0
@@ -92,6 +108,11 @@ globalThis.fetch = async (input, init) => {
     if (url.searchParams.get("search_type") !== "scan" || url.searchParams.get("limit") !== "20") {
       return Response.json({ error: "parametros_invalidos" }, { status: 400 })
     }
+    if (kind === "catalog") {
+      const key = scroll ?? ""
+      if (!Object.hasOwn(catalogPages, key)) return Response.json({ error: "scroll_invalido" }, { status: 400 })
+      return Response.json({ results: catalogPages[key], scroll_id: catalogNext[key] })
+    }
     if (kind === "limited" && scroll) return Response.json({}, { status: 429, headers: { "Retry-After": "12" } })
     return Response.json({
       results: scroll === "qa-scroll-2" ? [] : [scroll ? "MLB7402" : "MLB7401"],
@@ -101,6 +122,11 @@ globalThis.fetch = async (input, init) => {
   if (req.method === "GET" && url.pathname === "/items") {
     emit("multiget")
     const item = url.searchParams.get("ids")
+    if (kind === "catalog") {
+      return Response.json((item ?? "").split(",").map((itemId) => Object.hasOwn(catalogItems, itemId) ? { code: 200, body: {
+        id: itemId, seller_id: id, status: "active", currency_id: "BRL", category_id: "MLB43", ...catalogItems[itemId],
+      } } : { code: 404, body: null }))
+    }
     return Response.json([{ code: 200, body: {
       id: item, seller_id: id, status: "active", currency_id: "BRL", price: 69.9, available_quantity: 7, category_id: "MLB42",
       attributes: [{ id: "COLOR", value_name: "Azul" }, { id: "SELLER_SKU", value_name: "SKU-QA" }],

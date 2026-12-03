@@ -177,6 +177,17 @@ function activeRenewal(metadata: Metadata) {
   return metadata.renewal && metadata.renewal.expiresAt > Date.now()
 }
 
+/**
+ * Vendedor reservado a esta unidade (M01). Permanece após desconectar, para manter visíveis
+ * as importações e os vínculos da mesma conta. Leitura no canal continua exigindo o grant.
+ */
+export async function reservedMercadoLivreSeller(
+  tx: Pick<Prisma.TransactionClient, "marketplaceConnection">, storeId: string,
+): Promise<string | null> {
+  const row = await tx.marketplaceConnection.findFirst({ where: whereStore(storeId) })
+  return metadataOf(row).seller?.id ?? null
+}
+
 export async function describeMercadoLivre(storeId: string, config: MercadoLivreConfig | null): Promise<MarketplaceReadConnection> {
   const enabled = config?.storeIds.has(storeId) ?? false
   const initial: MarketplaceReadConnection = {
