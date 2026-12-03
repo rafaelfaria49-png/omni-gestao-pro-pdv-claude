@@ -15,6 +15,7 @@ import type { PrismaClient } from "@/generated/prisma"
 import { credenciaisDoCanal } from "@/lib/gastos/channels"
 import { decidirFalha, type FalhaTransporte } from "@/lib/gastos/retry"
 import { canalDoPiloto, canalReservadoAoPiloto, CHAVE_RESPOSTA_PILOTO, configuracaoPilotoFounder, iniciarAcaoFounder } from "./piloto-founder"
+import { canalDesconectado } from "./coexistencia/desconexao"
 import type { GmDb } from "./vinculo"
 
 export const LIMITE_TENTATIVAS_RESPOSTA = 5
@@ -95,6 +96,10 @@ export async function enviarRespostasPendentes(app: GmDb, fila: PrismaClient, tr
     const canal = await fila.whatsAppCanal.findUnique({ where: { canalId: l.canalId } })
     if (!canal?.ativo || canal.papel !== "GESTAO") {
       await finalizar(app, l, "FALHA", { falhaCodigo: "CANAL_INVALIDO" }); total.falhas++; continue
+    }
+    // Coexistence desconectada (account_update) na versão atual do canal: nenhuma resposta sai até ação do operador.
+    if (await canalDesconectado(fila, canal.canalId, canal.versao)) {
+      await finalizar(app, l, "FALHA", { falhaCodigo: "CANAL_DESCONECTADO" }); total.falhas++; continue
     }
     const reservado = canalReservadoAoPiloto(canal, opts.env) || l.chave.startsWith(CHAVE_RESPOSTA_PILOTO)
     const piloto = reservado ? configuracaoPilotoFounder(opts.env) : null

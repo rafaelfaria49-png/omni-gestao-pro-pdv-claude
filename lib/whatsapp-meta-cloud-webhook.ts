@@ -87,6 +87,15 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown): Promise<v
       const value = (ch as { value?: Record<string, unknown> }).value
       if (!value || typeof value !== "object") continue
 
+      // Coexistence do Gestor Money: `account_update` sempre chega ao callback do app (sem override). Repassa só a
+      // desconexão ao canal financeiro; o fluxo comercial abaixo segue idêntico. A ponte nunca lança.
+      if ((ch as { field?: unknown }).field === "account_update") {
+        const { encaminharAccountUpdateGestao } = await import("@/lib/gestor-money-assistente/whatsapp/coexistencia/ponte-comercial")
+        const { clienteIngressGestorMoney } = await import("@/lib/gestor-money-assistente/whatsapp/ingress-db")
+        await encaminharAccountUpdateGestao({ entry: [{ ...(entry as object), changes: [ch] }] },
+          { auditoria: prisma, ingress: clienteIngressGestorMoney }).catch(() => undefined)
+      }
+
       const phoneNumberId = String((value as { metadata?: { phone_number_id?: string } }).metadata?.phone_number_id ?? "").trim()
 
       // ── Roteamento multi-loja por phone_number_id (F-04/DT-07 · ADR-0006) ──
