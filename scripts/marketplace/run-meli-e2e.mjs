@@ -93,7 +93,7 @@ try {
     { id: "m02-ean", storeId: "meli-qa-m02", name: "Tênis 40 por EAN", barcode: "7891234567895", price: 180, stock: 2 },
     { id: "m02-amb", storeId: "meli-qa-m02", name: "Tênis 40 por SKU", sku: "AMB-QA", price: 180, stock: 1 },
     { id: "m02-pelicula", storeId: "meli-qa-m02", name: "Película interna", sku: "PEL-QA", price: 15, stock: 40 },
-    { id: "m02-outra-loja", storeId: "meli-qa-b", name: "Película da loja B", sku: "PEL-QA", price: 15, stock: 7 },
+    { id: "m02-outra-loja", storeId: "meli-qa-off", name: "Película de outra loja", sku: "PEL-QA", price: 15, stock: 7 },
   ] })
 } finally {
   await db.$disconnect()

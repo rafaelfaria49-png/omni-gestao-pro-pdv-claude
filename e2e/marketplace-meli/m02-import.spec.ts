@@ -49,7 +49,7 @@ test("importa, sugere, revisa e vincula anúncios sem alterar estoque", async ({
     await route.fulfill({ status: 302, headers: { Location: callback.href } })
   })
   page.on("dialog", (dialog) => void dialog.accept())
-  const before = await db.produto.findMany({ where: { storeId: { in: [store, "meli-qa-b"] } }, select: { id: true, stock: true, price: true }, orderBy: { id: "asc" } })
+  const before = await db.produto.findMany({ where: { storeId: { in: [store, "meli-qa-off"] } }, select: { id: true, stock: true, price: true }, orderBy: { id: "asc" } })
 
   await page.goto(dashboard)
   const section = page.locator("#conexoes-marketplace")
@@ -85,7 +85,7 @@ test("importa, sugere, revisa e vincula anúncios sem alterar estoque", async ({
   await capinha.getByRole("button", { name: "Escolher outro produto" }).click()
   await capinha.getByLabel("Escolher produto da unidade").fill("Película")
   await capinha.getByRole("button", { name: "Buscar" }).click()
-  await expect(capinha.getByText("Película da loja B")).toHaveCount(0)
+  await expect(capinha.getByText("Película de outra loja")).toHaveCount(0)
   await capinha.locator("li").filter({ hasText: "Película interna" }).getByRole("button", { name: "Vincular" }).click()
   await expect(capinha.getByText(/por escolha manual em/)).toBeVisible()
   const pelicula = card(panel, "Película QA")
@@ -110,7 +110,7 @@ test("importa, sugere, revisa e vincula anúncios sem alterar estoque", async ({
     "marketplace.mercado_livre.link_confirmed", "marketplace.mercado_livre.link_confirmed", "marketplace.mercado_livre.link_confirmed",
     "marketplace.mercado_livre.link_confirmed", "marketplace.mercado_livre.link_removed", "marketplace.mercado_livre.seller_bound",
   ])
-  expect(await db.produto.findMany({ where: { storeId: { in: [store, "meli-qa-b"] } }, select: { id: true, stock: true, price: true }, orderBy: { id: "asc" } })).toEqual(before)
+  expect(await db.produto.findMany({ where: { storeId: { in: [store, "meli-qa-off"] } }, select: { id: true, stock: true, price: true }, orderBy: { id: "asc" } })).toEqual(before)
   expect(await db.marketplaceProductLink.count({ where: { storeId: store } })).toBe(0)
   expect(await unexpectedProviderCalls()).toBe(0)
 })
