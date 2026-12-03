@@ -55,8 +55,17 @@ export const MANIFESTO = [
     ],
   },
   { db: "aparelhos_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/aparelhos/aparelhos.pg.test.ts"] },
+  // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: custos comerciais, preparação, implantação, brindes e retroativa.
+  { db: "comercial_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/comercial.pg.test.ts", "test/comercial/negociacao.pg.test.ts", "test/comercial/cadastro-rapido.pg.test.ts", "test/comercial/os-aquisicao.pg.test.ts", "test/comercial/os-custos.pg.test.ts"] },
+  // Compatibilidade com o banco ANTERIOR à migration comercial (o teste aplica o down.sql no banco próprio).
+  // Upgrade de banco legado (schema da base + dados) → migrations da branch, recursos desligados; o teste recria o schema.
+  { db: "comercial_legacy_upgrade_ci", envs: ["COMERCIAL_LEGACY_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/comercial/legacy-upgrade.pg.test.ts"] },
+  { db: "comercial_pre_migration_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "COMERCIAL_PRE_MIGRATION_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/pre-migration.pg.test.ts"] },
   // OMNI-PDV-TROCAS-…-P1-002: troca atômica, regularização, a prazo/carnê, fechamento × devolução.
   { db: "pdv_trocas_qa_ci", envs: ["TROCAS_PG_URL"], preparo: "datamodel", arquivos: ["lib/pdv/trocas/troca-service.pg.test.ts"] },
+  // OMNI-GESTOR-MONEY-LEGACY-COMPATIBILITY-FINAL-004: gatilho G002 venda × título com legado cruzado.
+  // Preparo "aparelhos" = migrations REAIS (os gatilhos não estão no datamodel).
+  { db: "gastos_venda_titulo_legado_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "GASTOS_LEGADO_PG_URL"], preparo: "aparelhos", arquivos: ["test/gastos/venda-titulo-legado.pg.test.ts"] },
 ]
 
 const npx = process.platform === "win32" ? "npx.cmd" : "npx"

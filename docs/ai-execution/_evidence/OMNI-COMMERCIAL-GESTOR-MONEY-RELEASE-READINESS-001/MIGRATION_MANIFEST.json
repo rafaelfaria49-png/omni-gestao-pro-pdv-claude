@@ -1,0 +1,419 @@
+{
+  "goal": "OMNI-COMMERCIAL-GESTOR-MONEY-RELEASE-CI-002",
+  "generated_at_utc": "2026-12-01T12:26:46.909Z",
+  "source_commit": "11aeae469555af74c6beec5d71beaf2a2df67523",
+  "hardening_commit": "31f0722da1be7cd841e8928b475e28b80780660f",
+  "baseline_main": "ec0fa1d854d3d03b0f2663130bdae4ffcc186384",
+  "production_target_identity": {
+    "provider": "Neon PostgreSQL 17.12",
+    "project_id": "dry-mouse-36002471",
+    "branch_id": "br-muddy-meadow-ac7ah2wl",
+    "endpoint_id": "ep-summer-tooth-acltc6wi",
+    "database": "omnigestao_prod",
+    "last_authorized_readonly_audit": "2026-11-26T04:04:24.701Z (G001 deploy + preflight-003)"
+  },
+  "prohibitions": [
+    "NEVER run global `prisma migrate deploy` against `prisma/migrations/` (it would also apply excluded Vestuário P03).",
+    "NEVER validate only by row count; ALWAYS validate exact migration_name, SHA-256 checksum, finished_at IS NOT NULL, and rolled_back_at IS NULL.",
+    "NEVER merge PR #421 into main before all 11 pending migrations are applied and verified in omnigestao_prod."
+  ],
+  "excluded_migrations": [
+    {
+      "migration_name": "20261116090000_identificadores_etiquetas_p03",
+      "sha256_lf": "b37b37c26aef8aeb6c5cc1e0394c69a3d14310e4c480e74e280b3b17860a9084",
+      "bytes_lf": 28812,
+      "reason": "OUT_OF_SCOPE_VESTUARIO_P03_SEPARATE_RELEASE_TRACK",
+      "must_be_absent_in_prod_ledger": true
+    }
+  ],
+  "expected_pre_release_ledger": {
+    "count": 31,
+    "g001_already_applied": {
+      "migration_name": "20261126100000_gastos_perfis_autorizacao",
+      "expected_checksum": "06c13027181632a0b2b236fb801214500f4152491ed169e27989120cba8c9dd6",
+      "recorded_finished_at": "2026-11-26T04:04:24.701Z",
+      "checksum_matches_git_lf": true
+    },
+    "entries": [
+      {
+        "migration_name": "0001_init_clientes_produtos",
+        "expected_checksum": "7ae4e7dc14fc4beb552a65ac6f1fddaea543767fc6931810039ef2319b6bea8a",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0002_product_price_cost",
+        "expected_checksum": "eb8c41b2420b3da96da3d1124f4054b2a31af0cdb8eac9b7d1778cd4571ceb1b",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0003_aux_ledger_audit_whatsapp_app_settings",
+        "expected_checksum": "b38bc52d75ed6ec6c74e49fcbce5bd5aa519ff10748d85a0b8f23eb31e127df2",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0004_multistore_stores_units",
+        "expected_checksum": "4f531066bcf87d59a098f208d73463d0fad5bc81205bd6627e2b50e50bd0ddc1",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0005_multitenant_product_sku_composite",
+        "expected_checksum": "6ea8fd3f9c0ce40256d7fd0df5e0c14c668bd20d555a49560859b6c31f37a97c",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0006_store_settings_contact_per_store",
+        "expected_checksum": "808ae27d1fe2cb5996f69c9f39e09e751f726798720ad50ce6b0f5c02af1e416",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0007_ledger_per_store_conta_receber_composite_localkey",
+        "expected_checksum": "61d1a106d333bad7af32a88a5c5278a99def64dbe60116c86da7af494ee26d26",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0008_fornecedores_contas_pagar",
+        "expected_checksum": "fe72697d666d228c5f96863e46c6413e16267878427a7a77d03b39f05781343e",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0009_produto_barcode",
+        "expected_checksum": "027942a22d921b7e43253be80485bea2f217475be00abe9078206492acfe6749",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0010_whatsapp_phone_number",
+        "expected_checksum": "d90b69c402c7e0bfdd5e11c459168a763fa405be94050bfeea9167f63bb33e1d",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0011_deposito_produto_deposito",
+        "expected_checksum": "f082df8cf43e0fdfe5f2d78b429dc711696dcfa3eecf423855c723c83b8ed378",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0012_inventario_assistido",
+        "expected_checksum": "734a458a9548ac6eebea411870b5df1ac366c8878f61bea2d08ebb2d36639008",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0013_fiscal_foundation",
+        "expected_checksum": "caad4da0213d15b1a0a015f22d85cbb82db0fc809c4862a583773e62cfe64448",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0014_contador_hub_nucleo",
+        "expected_checksum": "764422842e151e12db22021cdea4fd16ac92406dc4f566a59037c19702ffd6d7",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0015_contador_identidade_externa",
+        "expected_checksum": "8b24ce37d6d2f4d299de7f6cdd3a6c7fb5492d03f7335aa8e885c1c223ab9c5f",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0016_add_sale_numbering_infrastructure",
+        "expected_checksum": "92b0401a6c195b359a6f9be6facc859089a9b30d2e4a64131ed2edaf3927a675",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0017_contador_agenda",
+        "expected_checksum": "b1ef1aa9106f63ea44bc629d2808179550a845bc7bfbf688cad3766cf89b4ae6",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0018_user_pin_hash",
+        "expected_checksum": "78b3dfe82b5df03297919e70312cc69f01dda4c6579fb8824efcddcf72383992",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0019_movimentacao_estoque_idempotency",
+        "expected_checksum": "642cecfd1fef82b687448f396261678002efd4db1d8468b59fd9b31f4a5996d3",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0020_cliente_document_key",
+        "expected_checksum": "7f2a7450b70cdea334be787ee350974352cdff90a9e5923d0f72c98ba0b7b74f",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0021_cliente_document_key_unique",
+        "expected_checksum": "409d7aeaf6d1a127abcab737583d90015e279a1aa3a4b7cb2edd96f075ab8853",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "0022_pessoas_cadastro_backend",
+        "expected_checksum": "f4d1f09f47e7d70bedab9ec8983aac3e1ea46f992a95d9d1dea12cb9d341ab71",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "20261022120000_platform_pilot_access",
+        "expected_checksum": "6583bb30dc008aa5c8f418e2f4cb8911f2a4c69c641149ae6f70cd34bd38c123",
+        "expected_applied_steps_count": 0,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "20261107120000_catalogo_aparelhos_loja",
+        "expected_checksum": "57b3914343f26652fd5269ae9cc4fa09f8faa922153575792850f830911a6e45",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "20261110120000_aparelhos_fisicos_serializados",
+        "expected_checksum": "0d474a4e4ce1da7b3e9010ca9a0f40ebf4a3eb0b89de0ca50b1860b5248a659a",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "20261113120000_admin_session_revocation",
+        "expected_checksum": "fb96b1dff3f09f02d4b37505df1761335bbe143fbf4e71b517ac9605778b8ce7",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "20261113120000_compat_profissional",
+        "expected_checksum": "a995d46952f472023acb89ea5a427e2d81f1838a33f1015554971964b165f57b",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "20261114120000_compat_catalogo_marcas_lancamento",
+        "expected_checksum": "1754f8effca7e6c12040295cf624194fc5a8e1bba95e681749cfab1cb6779d8c",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "20261115120000_vestuario_p02_grades_catalogo",
+        "expected_checksum": "604f70442501f1253e52bbd7976db4bd69eeff0adc435e8c4829e3bce66d31df",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "20261118120000_solicitacoes_teste_comercial",
+        "expected_checksum": "4c78dfe29d4748e06530dc273c539aa8bd74348682c9d43f2c7a7aeb4e7b33df",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      },
+      {
+        "migration_name": "20261126100000_gastos_perfis_autorizacao",
+        "expected_checksum": "06c13027181632a0b2b236fb801214500f4152491ed169e27989120cba8c9dd6",
+        "expected_applied_steps_count": 1,
+        "must_be_finished": true,
+        "must_not_be_rolled_back": true
+      }
+    ]
+  },
+  "pending_release_migrations_ordered": [
+    {
+      "order": 1,
+      "migration_name": "20261126110000_gastos_contas_writers",
+      "origin": "#405 (G002)",
+      "expected_checksum_lf": "62bf6616f59c792470e469ec07deb517eb89d591a377f80178d0abafaab7197f",
+      "bytes_lf": 22150,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": [
+        "categorias_gastos"
+      ]
+    },
+    {
+      "order": 2,
+      "migration_name": "20261126120000_gastos_readers_documentos",
+      "origin": "#405 (G003)",
+      "expected_checksum_lf": "1512b3b4a67f44883a1452a7ebe1875e133d2d2e4bf89eb26b701e2edafb8d31",
+      "bytes_lf": 11327,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": [
+        "documentos_gastos",
+        "documentos_vinculos"
+      ]
+    },
+    {
+      "order": 3,
+      "migration_name": "20261126130000_gastos_operacoes_atomicas",
+      "origin": "#405 (G004)",
+      "expected_checksum_lf": "0550c18cffe1305dbf00874df20e890decfc4571c122217c01e0e303498475ae",
+      "bytes_lf": 48148,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": [
+        "gastos_revisoes",
+        "financeiro_operacoes",
+        "gastos",
+        "pagamentos_financeiros",
+        "alocacoes_pagamento",
+        "cartoes_instrumentos",
+        "cartoes_ciclos",
+        "financeiro_operacao_eventos",
+        "gastos_outbox"
+      ]
+    },
+    {
+      "order": 4,
+      "migration_name": "20261126140000_gastos_canais_fila_worker",
+      "origin": "#405 (G006)",
+      "expected_checksum_lf": "f501997f55aa0d1c08c0ced6ba720c03ffcbb469f1863bc7b8651487610a2e16",
+      "bytes_lf": 24487,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": [
+        "whatsapp_canais",
+        "whatsapp_gestao_inbox",
+        "gastos_origens_canal",
+        "gastos_jobs",
+        "gastos_job_eventos",
+        "gastos_worker_pulsos"
+      ]
+    },
+    {
+      "order": 5,
+      "migration_name": "20261127100000_gastos_transferencia_interna",
+      "origin": "#405",
+      "expected_checksum_lf": "142b735497e707eb7da4400748c9fbbc671779008e61e37765eb1ef87493aeea",
+      "bytes_lf": 7661,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": []
+    },
+    {
+      "order": 6,
+      "migration_name": "20261127120000_gastos_cartoes_limites",
+      "origin": "#405",
+      "expected_checksum_lf": "35b0ac081fba01de7c2ca50d48c2940ee26f40494b6894cd7337ce26a8fe2f84",
+      "bytes_lf": 4540,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": [
+        "cartoes_limites_eventos"
+      ]
+    },
+    {
+      "order": 7,
+      "migration_name": "20261127140000_gastos_receitas_recebimentos_acessos",
+      "origin": "#405",
+      "expected_checksum_lf": "5f42e637f55cc943028474669bc11778b99757ca903091867ae2b99fc116caa6",
+      "bytes_lf": 13093,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": [
+        "financeiro_perfil_membros_eventos"
+      ]
+    },
+    {
+      "order": 8,
+      "migration_name": "20261128100000_gestor_money_assistente_vinculo_conversa",
+      "origin": "#417",
+      "expected_checksum_lf": "167c35f12550a47193b6ed3a00ca21c7d671740fca1ef0a9d5b21600d6b3318d",
+      "bytes_lf": 13905,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": [
+        "gm_assist_desafios",
+        "gm_assist_vinculos",
+        "gm_assist_eventos",
+        "gm_assist_conversas",
+        "gm_assist_mensagens",
+        "gm_assist_respostas"
+      ]
+    },
+    {
+      "order": 9,
+      "migration_name": "20261129100000_gestor_money_conversa_web",
+      "origin": "#418 + 31f0722",
+      "expected_checksum_lf": "8066ac9fee566ede6628ce98797bb2534ce467af48120f6c0bf14883610deccc",
+      "bytes_lf": 1396,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": [
+        "gm_assist_web_conversas"
+      ]
+    },
+    {
+      "order": 10,
+      "migration_name": "20261129120000_comercial_custos_preparacao",
+      "origin": "#419 + 31f0722",
+      "expected_checksum_lf": "38af05ffa821efb9a932d88dd3ef4fc2a0a26ce660dbfd7b6edd1e16895f0e84",
+      "bytes_lf": 15466,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": [
+        "comercial_perfis_unidade",
+        "comercial_custos_origens",
+        "comercial_custos_lancamentos",
+        "comercial_vendas_custos",
+        "caixa_regularizacoes"
+      ]
+    },
+    {
+      "order": 11,
+      "migration_name": "20261130120000_comercial_custos_os",
+      "origin": "#419 + 31f0722",
+      "expected_checksum_lf": "606ba09a3f02a566881c2ec3c1100e5eb0b12a996142c539ed5d9b6e2aa322eb",
+      "bytes_lf": 4202,
+      "lock_timeout_500ms": true,
+      "expected_applied_steps_count": 1,
+      "tables_created": []
+    }
+  ],
+  "expected_post_release_ledger": {
+    "count": 42,
+    "excluded_must_remain_absent": [
+      "20261116090000_identificadores_etiquetas_p03"
+    ],
+    "expected_rls_tables": 27,
+    "expected_policies": 38,
+    "expected_user_triggers": 72
+  }
+}

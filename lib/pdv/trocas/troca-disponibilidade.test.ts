@@ -173,6 +173,44 @@ describe("validarLinhasDevolucao", () => {
     const d = linhasComDisponibilidade(linhasDaVenda({ lines: [{ inventoryId: "m", name: "iPhone", quantity: 1, unitPrice: 1000, lineTotal: 1000, deviceSale: { imei: "x" } }] }, []), []).linhas
     expect(validarLinhasDevolucao(d, [{ lineIndex: 0, quantidade: 1 }], [119.9])).toMatchObject({ ok: false, code: "APARELHO_REVERSAO_NAO_INTEGRADA" })
   })
+
+  describe("aparelho por IMEI com unidade identificada", () => {
+    const venda = {
+      lines: [
+        { inventoryId: "mod-ip13", produtoId: "mod-ip13", name: "iPhone 13", quantity: 1, unitPrice: 3000, lineTotal: 3000, deviceSale: { version: 1, aparelhoId: "apa-1", contratualDias: 0 } },
+        { inventoryId: "capa", produtoId: "capa", name: "Capa", quantity: 2, unitPrice: 50, lineTotal: 100 },
+      ],
+    }
+    const originais = linhasDaVenda(venda, [])
+
+    it("linha guarda a unidade física e é devolvível (valor = líquido da linha)", () => {
+      expect(originais[0]).toMatchObject({ isDevice: true, aparelhoId: "apa-1" })
+      expect(originais[1]).toMatchObject({ isDevice: false, aparelhoId: "" })
+      const d = linhasComDisponibilidade(originais, []).linhas
+      expect(d[0]).toMatchObject({ destino: "aparelho_imei", disponivel: 1 })
+      const liq = liquidosPorLinha(2900, originais)
+      expect(validarLinhasDevolucao(d, [{ lineIndex: 0, quantidade: 1 }], liq)).toMatchObject({ ok: true, valorTotal: liq[0] })
+    })
+
+    it("quantidade diferente de 1 é recusada", () => {
+      const d = linhasComDisponibilidade(originais, []).linhas
+      expect(validarLinhasDevolucao(d, [{ lineIndex: 0, quantidade: 2 }], [3000, 100])).toMatchObject({ ok: false, code: "APARELHO_QUANTIDADE_INVALIDA" })
+    })
+
+    it("garantia desta venda não ativa (devolvida/recomprada) → disponível 0 e recusa", () => {
+      const d = linhasComDisponibilidade(originais, [], new Set(["apa-1"])).linhas
+      expect(d[0]).toMatchObject({ disponivel: 0, devolvido: 0 })
+      expect(d[1]).toMatchObject({ disponivel: 2 })
+      expect(validarLinhasDevolucao(d, [{ lineIndex: 0, quantidade: 1 }], [3000, 100])).toMatchObject({ ok: false, code: "APARELHO_JA_DEVOLVIDO" })
+    })
+
+    it("já devolvida por este fluxo (lineIndex persistido) → recusa", () => {
+      const dev = { id: "d1", localId: "trc_x", tipo: "vale_credito", at: new Date(), payload: { schema: TROCA_PAYLOAD_SCHEMA, linhas: [{ lineIndex: 0, quantidade: 1 }] }, itens: [] }
+      const d = linhasComDisponibilidade(originais, [dev]).linhas
+      expect(d[0]).toMatchObject({ devolvido: 1, disponivel: 0 })
+      expect(validarLinhasDevolucao(d, [{ lineIndex: 0, quantidade: 1 }], [3000, 100])).toMatchObject({ ok: false, code: "APARELHO_JA_DEVOLVIDO" })
+    })
+  })
 })
 
 describe("planoTroca", () => {

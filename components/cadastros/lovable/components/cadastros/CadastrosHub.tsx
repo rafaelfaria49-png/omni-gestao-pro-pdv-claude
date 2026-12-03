@@ -161,6 +161,7 @@ export function CadastrosHub() {
   }, [storeId]);
   const etiquetasEnabled = !!storeId && etiquetasStoreId === storeId;
   const visibleTab = (id: string) => id === "etiquetas" ? etiquetasEnabled : id === "grades" ? vestuarioEnabled && !!storeId : baseVisibleTab(id);
+  const loadingAparelhos = tab === "aparelhos" && (!storeId || !business.hydrated);
   const selectedTab = visibleTab(tab) ? tab : "dashboard";
   return (
     <div className="w-full min-w-0 max-w-full bg-background text-foreground transition-smooth">
@@ -231,8 +232,13 @@ export function CadastrosHub() {
 
       {/* CONTENT */}
       <main className="w-full min-w-0 pt-5">
-        {selectedTab === "dashboard" && (
+        {(loadingAparelhos || (selectedTab === "dashboard" && !storeId)) && (
+          <p role="status" className="text-sm text-muted-foreground">Carregando dados da unidade…</p>
+        )}
+        {selectedTab === "dashboard" && storeId && !loadingAparelhos && (
           <DashboardPanel
+            key={storeId}
+            storeId={storeId}
             onAction={(targetTab, openNew) => {
               setTab(targetTab);
               if (openNew) {
@@ -340,7 +346,7 @@ export function CadastrosHub() {
 }
 
 /* ───── DASHBOARD ───── */
-function DashboardPanel({ onAction }: { onAction: (tabId: TabId, autoOpen?: boolean) => void }) {
+function DashboardPanel({ storeId, onAction }: { storeId: string; onAction: (tabId: TabId, autoOpen?: boolean) => void }) {
   const visibleTab = useCadastrosAvailability();
   const business = useStoreBusiness();
   const technical = business.resource("service.technical").operational;
@@ -353,8 +359,6 @@ function DashboardPanel({ onAction }: { onAction: (tabId: TabId, autoOpen?: bool
     { l: "Importar planilha", i: Upload, tab: "importacao" as TabId, autoOpen: false },
     { l: "Revisar incompletos", i: AlertTriangle, tab: "produtos" as TabId, autoOpen: false },
   ];
-  const { lojaAtivaId } = useLojaAtiva();
-  const storeId = (lojaAtivaId ?? "").trim();
   const [stats, setStats] = useState<Awaited<ReturnType<typeof getCadastrosDashboardStats>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);

@@ -75,6 +75,8 @@ export function reconcileCartWithCatalog<L extends ReconcilableCartLine>(
   opts: {
     /** Mesmo critério do PDV para "estoque controlado" (serviço/999+ não divergem). */
     isStockControlled?: (item: ReconcileCatalogItem) => boolean
+    /** Linhas de cadastro rápido que entram e saem do estoque na venda, validadas pelo servidor. */
+    entradaNaVenda?: (line: L) => boolean
   } = {},
 ): { lines: L[]; divergences: CartCatalogDivergence[]; changed: boolean } {
   // Catálogo vazio = carga falhou/ainda não veio: não acusa "excluído" em massa.
@@ -89,7 +91,7 @@ export function reconcileCartWithCatalog<L extends ReconcilableCartLine>(
   let changed = false
   const divergences: CartCatalogDivergence[] = []
   const next = lines.map((line) => {
-    if (!isCatalogProductLine(line)) return line
+    if (!isCatalogProductLine(line) || opts.entradaNaVenda?.(line)) return line
     let item = line.produtoId ? byDbId.get(line.produtoId) : undefined
     let patched: L = line
     if (!line.produtoId) {
@@ -127,11 +129,11 @@ export function reconcileCartWithCatalog<L extends ReconcilableCartLine>(
   // Saldo agregado por produto (duas linhas do mesmo produto somam).
   const qtyByProduto = new Map<string, number>()
   for (const line of next) {
-    if (!isCatalogProductLine(line) || !line.produtoId) continue
+    if (!isCatalogProductLine(line) || !line.produtoId || opts.entradaNaVenda?.(line)) continue
     qtyByProduto.set(line.produtoId, (qtyByProduto.get(line.produtoId) ?? 0) + line.quantity)
   }
   for (const line of next) {
-    if (!isCatalogProductLine(line) || !line.produtoId) continue
+    if (!isCatalogProductLine(line) || !line.produtoId || opts.entradaNaVenda?.(line)) continue
     const item = byDbId.get(line.produtoId)
     if (!item) continue
     const controlled = opts.isStockControlled

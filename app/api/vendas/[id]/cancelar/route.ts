@@ -1,4 +1,5 @@
 import { AparelhoCancelamentoBloqueadoError, cancelarAparelhosDaVendaTx, linhasAparelhoDoPayload } from "@/lib/aparelhos/sale-reversal"
+import { bloqueioReversaoCenarioDTx } from "@/lib/comercial/venda/regularizacao-aparelho"
 import { cancelarTitulosAparelhosTx, titulosDaVendaAparelhoWhere } from "@/lib/aparelhos/sale-reversal-finance"
 import { requireModuleApi } from "@/lib/auth/module-access"
 /**
@@ -37,6 +38,7 @@ import { avaliarRecebiveisParaEstorno } from "@/lib/vendas/estorno-recebivel-gua
 import { avaliarSessaoParaEstorno } from "@/lib/vendas/estorno-sessao-guard"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
 import { auth } from "@/auth"
+import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -363,6 +365,10 @@ export async function POST(
       // 1b. Aparelho por IMEI (OMNI-APARELHOS-ENDTOEND-001): garantia cancelada e a unidade
       // volta a revisão, sem reposição comercial automática. Vendas sem
       // aparelho não consultam as tabelas de aparelhos.
+      // Cenário D (aparelho regularizado depois da venda): sem linha de aparelho no payload o
+      // cancelamento genérico deixaria a garantia ativa — recusa explícita (fail-closed).
+      const bloqueioD = await bloqueioReversaoCenarioDTx(tx, { storeId, vendaId: venda.id, aparelhoIdsNoPayload: linhasAparelhoDoPayload(venda.payload).map((l) => l.aparelhoId) }, "cancelamento")
+      if (bloqueioD) throw new AparelhoCancelamentoBloqueadoError(bloqueioD)
       await cancelarAparelhosDaVendaTx(tx, { storeId, vendaId: venda.id, pedidoId, operador: operadorLedger, payload: venda.payload })
       const produtosEmRevisao = new Set(linhasAparelhoDoPayload(venda.payload).map((l) => l.produtoId))
 
@@ -480,6 +486,7 @@ export async function POST(
         if (valorEstorno > 0) {
           await tx.movimentacaoFinanceira.create({
             data: {
+              ...await dadosFinanceirosEmpresa(tx, storeId, valorEstorno),
               storeId,
               tipo: "saida",
               valor: valorEstorno,

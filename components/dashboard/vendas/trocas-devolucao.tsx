@@ -78,7 +78,7 @@ const SITUACAO_LABEL: Record<LinhaView["situacaoCadastro"], string | null> = {
   removido: "Produto removido do cadastro — não volta ao estoque (devolução só financeira).",
   avulso: "Item avulso, sem vínculo de estoque — devolução só financeira.",
   servico: "Serviço — não retorna ao estoque físico.",
-  aparelho_imei: "Aparelho por IMEI — devolução ainda não integrada.",
+  aparelho_imei: "Aparelho por IMEI (1 unidade): o aparelho volta para avaliação — não retorna ao estoque de venda.",
   venda_por_peso: "Vendido por peso (KG) — troca/devolução fracionada ainda não suportada aqui.",
 }
 
@@ -359,6 +359,8 @@ export function TrocasDevolucao({
     if (mode === "troca" && trocaCart.length === 0) return "Adicione o produto que o cliente vai levar."
     if (mode === "troca" && plano.excedente > 0 && !excessHandling) return "Escolha o destino da sobra."
     if (mode === "reembolso" && !formaReembolso) return "Escolha a forma do reembolso."
+    if (mode === "somente_estoque" && selecionadas.some((l) => l.destino === "aparelho_imei"))
+      return "Aparelho por IMEI não volta direto ao estoque: use troca, vale ou reembolso."
     if (mode === "somente_estoque" && !selecionadas.some((l) => l.destino === "retorna_estoque"))
       return "Os itens selecionados não têm vínculo com o estoque."
     if (exigeTitular && (!docDigits || !nome.trim())) return "Informe CPF/CNPJ e nome do titular do vale."
@@ -876,6 +878,12 @@ export function TrocasDevolucao({
                         <span className="font-semibold text-foreground">{l.disponivel}</span>
                         {l.accessoryLabel ? ` · ${l.accessoryLabel}` : ""}
                       </p>
+                      {l.aparelho && (
+                        <p className="text-[11px] tabular-nums text-muted-foreground" data-testid="troca-linha-aparelho">
+                          {l.aparelho.codigoInterno}
+                          {l.aparelho.imeiMascarado ? ` · IMEI ${l.aparelho.imeiMascarado}` : l.aparelho.serialMascarado ? ` · Série ${l.aparelho.serialMascarado}` : ""}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-1 self-start rounded-md border border-border bg-background p-0.5 sm:self-center">
                       <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label={`Diminuir ${l.name}`} disabled={q <= 0} onClick={() => setQty(l, q - 1)}>
@@ -890,7 +898,7 @@ export function TrocasDevolucao({
                         variant="ghost"
                         className="h-8 w-8"
                         aria-label={`Aumentar ${l.name}`}
-                        disabled={q >= l.disponivel || l.destino === "aparelho_imei" || l.destino === "venda_por_peso"}
+                        disabled={q >= l.disponivel || (l.destino === "aparelho_imei" && !l.aparelhoId) || l.destino === "venda_por_peso"}
                         onClick={() => setQty(l, q + 1)}
                       >
                         <Plus className="h-3.5 w-3.5" />
@@ -1268,6 +1276,7 @@ function EfeitosSimulados({ r }: { r: ResultadoTroca }) {
     nao_revendavel: "não volta (defeito)",
     sem_vinculo_estoque: "sem vínculo de estoque",
     servico: "serviço (sem estoque)",
+    aparelho_imei: "aparelho volta para avaliação (não retorna ao estoque de venda)",
   }
   const absorvidos = new Set((r.estoqueAbsorvidoPorAjuste ?? []).map((a) => a.produtoId))
   const reg = r.regularizacao

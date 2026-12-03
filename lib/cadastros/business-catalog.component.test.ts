@@ -8,6 +8,7 @@ import type { StoreCapabilitiesV1 } from "@/lib/capabilities-persistence-v1"
 
 const h = vi.hoisted(() => ({
   storeId: "loja-a",
+  dashboardStats: vi.fn(async (_storeId: string) => ({ kpis: [], saude: [] })),
   readProducts: vi.fn(async () => ({ produtos: [], total: 0 })),
   capabilities: { version: 1, business: { primaryBranch: "padaria" } } as StoreCapabilitiesV1,
   canConfigure: true,
@@ -28,7 +29,7 @@ vi.mock("@/lib/use-store-business", () => ({ useStoreBusiness: () => ({
   resource: (key: Parameters<typeof resolveBusinessResource>[1]) => resolveBusinessResource(h.capabilities, key, undefined, h.permitted),
 }) }))
 vi.mock("@/lib/auth/use-enterprise-permissions", () => ({ useEnterprisePermissions: () => ({ ...getEnterprisePermissions("ADMIN"), platformAuthority: false, workspace: { iaMestre: false, omniAgent: false }, modules: { ai: false, marketplace: false, service: h.permitted, deviceCatalog: h.permitted && h.deviceCatalog } }) }))
-vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: "loja-a" }) }))
+vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: h.storeId }) }))
 vi.mock("@/components/configuracoes-v3/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
@@ -38,7 +39,7 @@ vi.mock("@/app/actions/cadastros", () => ({
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),
   upsertCategoria: vi.fn(), upsertMarca: vi.fn(), upsertProduto: h.upsert,
   lookupProdutoPorBarcodeLocal: vi.fn(), resolverCodigoBarras: vi.fn(),
-  getCadastrosDashboardStats: vi.fn(async () => ({ kpis: [], saude: [] })),
+  getCadastrosDashboardStats: h.dashboardStats,
   listEquipamentosModelos: vi.fn(), listClientes: vi.fn(), listFornecedores: vi.fn(),
   listProdutosPaginado: h.readProducts, listServicos: vi.fn(), listTecnicos: vi.fn(), listLogsAuditoriaCadastros: vi.fn(),
   upsertEquipamentoModelo: vi.fn(), upsertFornecedor: vi.fn(), upsertTecnico: vi.fn(), updateCliente: vi.fn(),
@@ -79,6 +80,7 @@ beforeEach(() => {
   h.hydrated = true
   h.refresh.mockClear()
   h.storeId = "loja-a"
+  h.dashboardStats.mockClear()
   h.upsert.mockReset().mockResolvedValue({ ok: true, id: "p-new" })
   h.readProducts.mockClear()
   h.save.mockClear()
@@ -92,6 +94,16 @@ function product(initial?: React.ComponentProps<typeof ProductAIModal>["initial"
 }
 
 describe("Cadastros adaptados por recursos e produto", () => {
+  it("aguarda a unidade ativa para solicitar os indicadores do HUB", async () => {
+    h.storeId = ""
+    const view = render(React.createElement(CadastrosHub))
+    expect(h.dashboardStats).not.toHaveBeenCalled()
+
+    h.storeId = "loja-a"
+    view.rerender(React.createElement(CadastrosHub))
+    await waitFor(() => expect(h.dashboardStats).toHaveBeenCalledExactlyOnceWith("loja-a"))
+  })
+
   it("padaria nova não renderiza aparelhos, exemplos de celulares ou técnicos", async () => {
     product()
     expect(await screen.findAllByPlaceholderText("Ex.: Pão francês")).toHaveLength(1)
@@ -275,7 +287,8 @@ describe("Editor oficial de configuração", () => {
     fireEvent.click(box)
     fireEvent.click(box)
     expect(screen.getAllByText("Sugestão do ramo").length).toBe(5)
-    expect(screen.getAllByText("Ativação manual").length).toBe(1)
+    // IMEI + 9 recursos comerciais avançados (inclui custos e margem por OS): todos só por ativação manual.
+    expect(screen.getAllByText("Ativação manual").length).toBe(10)
     expect((screen.getByRole("button", { name: "Salvar ramo e recursos" }) as HTMLButtonElement).disabled).toBe(true)
   })
   it.each(["padaria", "assistencia", "acessorios"] as const)("%s: aparelhos por IMEI aparece desligado e como ativação manual, não como sugestão", (branch) => {
@@ -301,6 +314,70 @@ describe("Editor oficial de configuração", () => {
     await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
     expect(h.save.mock.calls[0][0]).toEqual({ printerConfig: { capabilities: { version: 1, business: {},
       overrides: { "catalog.serializedDevices": true } } } })
+  })
+  it("agrupa recursos por tema, mostra N de M ativos e recolhe/expande o grupo", () => {
+    h.capabilities = { version: 1, business: { primaryBranch: "assistencia" } }
+    render(React.createElement(BusinessResourcesCard))
+    expect(screen.getByRole("button", { name: /Vendas e atendimento/ })).toBeTruthy()
+    expect(screen.getByRole("button", { name: /Assistência técnicas*1 de 2 ativos/ })).toBeTruthy()
+    expect(screen.getByTestId("business-resources-total").textContent).toMatch(/^3 de 15 ativos$/)
+    const trigger = screen.getByRole("button", { name: /Assistência técnicas*1 de 2 ativos/ })
+    fireEvent.click(trigger)
+    expect(screen.queryByRole("checkbox", { name: /^Assistência técnica/ })).toBeNull()
+    fireEvent.click(trigger)
+    expect(screen.getByRole("checkbox", { name: /^Assistência técnica/ })).toBeTruthy()
+  })
+  it("busca ignora acento e filtros separam ativos, desligados e em preparação", () => {
+    h.capabilities = { version: 1, business: { primaryBranch: "assistencia" } }
+    render(React.createElement(BusinessResourcesCard))
+    fireEvent.change(screen.getByRole("searchbox", { name: "Buscar recurso" }), { target: { value: "assistencia tecnica" } })
+    expect(screen.getByRole("checkbox", { name: /^Assistência técnica/ })).toBeTruthy()
+    expect(screen.queryByRole("checkbox", { name: /Produtos por peso/ })).toBeNull()
+    fireEvent.change(screen.getByRole("searchbox", { name: "Buscar recurso" }), { target: { value: "zzzz" } })
+    expect(screen.getByText(/Nenhum recurso encontrado/)).toBeTruthy()
+    fireEvent.change(screen.getByRole("searchbox", { name: "Buscar recurso" }), { target: { value: "" } })
+    fireEvent.click(screen.getByRole("button", { name: "Em preparação" }))
+    expect(screen.getByRole("checkbox", { name: /Produtos por peso/ })).toBeTruthy()
+    expect(screen.queryByRole("checkbox", { name: /^Assistência técnica/ })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Ativos" }))
+    expect(screen.getByRole("checkbox", { name: /^Assistência técnica/ })).toBeTruthy()
+    expect(screen.queryByRole("checkbox", { name: /Aparelhos por IMEI/ })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Desligados" }))
+    expect(screen.getByRole("checkbox", { name: /Aparelhos por IMEI/ })).toBeTruthy()
+    expect(screen.queryByRole("checkbox", { name: /^Assistência técnica/ })).toBeNull()
+  })
+  it("recurso com dependência ligado sem a dependência mostra o que falta", () => {
+    h.capabilities = { version: 1, business: { primaryBranch: "assistencia" }, overrides: { "commercial.refurbishment": true } }
+    render(React.createElement(BusinessResourcesCard))
+    const box = screen.getByRole("checkbox", { name: /Preparação para revenda/ })
+    expect(box.getAttribute("aria-describedby")).toBeTruthy()
+    expect(box.closest("label")!.textContent).toMatch(/Requer: Aparelhos por IMEI/)
+  })
+  it("venda retroativa: limite de dias é salvo como objeto pelo mesmo caminho de patch", async () => {
+    h.capabilities = { version: 1, business: { primaryBranch: "assistencia" } }
+    render(React.createElement(BusinessResourcesCard))
+    expect(screen.queryByLabelText("Limite de dias retroativos")).toBeNull()
+    fireEvent.click(screen.getByRole("checkbox", { name: /Venda retroativa/ }))
+    const days = screen.getByLabelText("Limite de dias retroativos") as HTMLInputElement
+    expect(days.value).toBe("30")
+    fireEvent.change(days, { target: { value: "45" } })
+    fireEvent.click(screen.getByRole("button", { name: "Salvar ramo e recursos" }))
+    await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
+    expect(h.save.mock.calls[0][0]).toEqual({ printerConfig: { capabilities: { version: 1, business: {},
+      overrides: { "sales.retroactive": { enabled: true, limiteDias: 45 } } } } })
+  })
+  it("venda retroativa: valor fora de 1..365 não entra no payload (grava só o liga)", async () => {
+    h.capabilities = { version: 1, business: { primaryBranch: "assistencia" } }
+    render(React.createElement(BusinessResourcesCard))
+    const box = screen.getByRole("checkbox", { name: /Venda retroativa/ })
+    fireEvent.click(box)
+    const days = screen.getByLabelText("Limite de dias retroativos") as HTMLInputElement
+    fireEvent.change(days, { target: { value: "400" } })
+    expect(days.getAttribute("aria-invalid")).toBe("true")
+    fireEvent.click(screen.getByRole("button", { name: "Salvar ramo e recursos" }))
+    await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
+    expect(h.save.mock.calls[0][0]).toEqual({ printerConfig: { capabilities: { version: 1, business: {},
+      overrides: { "sales.retroactive": true } } } })
   })
   it("ligar e desligar aparelhos por IMEI volta à ativação manual sem gravar nada", () => {
     render(React.createElement(BusinessResourcesCard))
