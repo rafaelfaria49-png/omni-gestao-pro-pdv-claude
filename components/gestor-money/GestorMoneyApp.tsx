@@ -535,7 +535,9 @@ export function GestorMoneyApp({
                   <div className="space-y-4">
                     <div role="group" aria-label="Canais do assistente" className="flex flex-wrap gap-2">
                       <Button type="button" variant={assistantTab === "conversa" ? "default" : "outline"} aria-pressed={assistantTab === "conversa"} onClick={() => setAssistantTab("conversa")}>Conversa no app</Button>
-                      <Button type="button" variant={assistantTab === "whatsapp" ? "default" : "outline"} aria-pressed={assistantTab === "whatsapp"} onClick={() => setAssistantTab("whatsapp")}>WhatsApp e preferências</Button>
+                      <Button type="button" variant={assistantTab === "whatsapp" ? "default" : "outline"} aria-pressed={assistantTab === "whatsapp"} onClick={() => setAssistantTab("whatsapp")}>
+                        {gateway.mode === "synthetic" ? "WhatsApp e preferências" : "WhatsApp"}
+                      </Button>
                     </div>
                     {assistantTab === "conversa" ? (
                       <AssistantConversationView

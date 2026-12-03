@@ -61,6 +61,27 @@ async function baseFixtures(configOverride?: Partial<AssistenteWhatsAppConfig>) 
 }
 
 describe("AssistantSettingsView — Integração WhatsApp G007/G008 (PR #417 -> #418)", () => {
+  it("mostra a política real sem exibir preferências simuladas como configuradas", async () => {
+    const { gw, perfis, snapshot, config } = await baseFixtures()
+
+    render(
+      React.createElement(AssistantSettingsView, {
+        snapshot,
+        perfisAutorizados: perfis,
+        config,
+        gateway: { ...gw, mode: "real" },
+        pairingActions: createUnavailableWhatsAppPairingActions(),
+        onSaved: vi.fn(),
+      })
+    )
+
+    expect(screen.getByText("O assistente só registra lançamentos após sua confirmação.")).toBeTruthy()
+    expect(screen.getByText("Os avisos agendados estão indisponíveis.")).toBeTruthy()
+    expect(screen.queryByRole("switch")).toBeNull()
+    expect(screen.queryByText(/Limite para confirmação reforçada/)).toBeNull()
+    expect(screen.queryByTestId("btn-salvar-preferencias-assistente")).toBeNull()
+  })
+
   it("1. Telefone sem vínculo -> pareamento pendente (código temporário, instruções, contagem regressiva) -> cancelamento -> volta para SEM_VINCULO", async () => {
     const { gw, perfis, snapshot, config } = await baseFixtures()
     const pairing = createSyntheticWhatsAppPairingActions({

@@ -34,6 +34,7 @@ import {
   type PagarDividaInput,
   type PagarFaturaInput,
   type PerfilResumo,
+  type PreferenciasAssistenteSimuladas,
   type ProximoVencimentoItem,
   type RegistrarCompraCartaoInput,
   type RegistrarDespesaInput,
@@ -81,7 +82,7 @@ export interface GestorMoneyGateway {
   ajustarMovimentacao?(seletor: FinanceiroPerfilSeletor, ajuste: AjusteMovimentacao): Promise<OperacaoFeedback>
   salvarPreferenciasAssistente(
     seletor: FinanceiroPerfilSeletor,
-    prefs: Pick<AssistenteWhatsAppConfig, "preferenciasConfirmacao" | "notificacoes">
+    prefs: PreferenciasAssistenteSimuladas
   ): Promise<OperacaoFeedback>
   registrarDespesa(seletor: FinanceiroPerfilSeletor, input: RegistrarDespesaInput): Promise<OperacaoFeedback>
   registrarReceita(seletor: FinanceiroPerfilSeletor, input: RegistrarReceitaInput): Promise<OperacaoFeedback>
@@ -1480,25 +1481,18 @@ export function createRealBoundaryGateway(fetchImpl: typeof fetch = fetch): Gest
     },
 
     async obterAssistenteConfig(seletor) {
-      try {
-        const res = await fetchImpl(
-          `/api/gestor-money/assistente?${queryParamsFromSeletor(seletor)}`,
-          { cache: "no-store" }
-        )
-        if (res.ok) {
-          const data = (await res.json()) as { ok?: boolean; config?: AssistenteWhatsAppConfig }
-          if (data.ok && data.config) return data.config
-        }
-      } catch {
-        /* fallback seguro para estado desconectado honesto */
-      }
-      return createSyntheticPersonalState().assistente
+      const res = await fetchImpl(
+        `/api/gestor-money/assistente?${queryParamsFromSeletor(seletor)}`,
+        { cache: "no-store" }
+      )
+      const data = await parseRealApiResponse<{ ok: true; config: AssistenteWhatsAppConfig }>(res)
+      return data.config
     },
 
     async salvarPreferenciasAssistente() {
       throw new GestorMoneyBoundaryError(
         "assistente_preferencias_pendente_g007",
-        "Persistência real das preferências do assistente WhatsApp aguarda etapa G007."
+        "O assistente não oferece preferências editáveis neste ambiente."
       )
     },
 

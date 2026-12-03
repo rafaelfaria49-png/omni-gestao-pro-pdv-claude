@@ -317,9 +317,9 @@ describe("Gestor Money — Fronteira Isolada e Contratos G001–G006", () => {
     expect(await realGw.listarPerfis()).toEqual([])
     expect(await realGw.obterSnapshot({ tipo: "PESSOAL", perfilId: "p1" })).toBeNull()
 
-    const assist = await realGw.obterAssistenteConfig({ tipo: "PESSOAL", perfilId: "p1" })
-    expect(assist.estadoConexao).toBe("DESCONECTADO_AGUARDANDO_G007")
-    expect(assist.podeAlterarConexaoReal).toBe(false)
+    await expect(
+      realGw.obterAssistenteConfig({ tipo: "PESSOAL", perfilId: "p1" })
+    ).rejects.toThrow(/GESTOR_MONEY_ENABLED/)
 
     await expect(
       realGw.registrarDespesa(

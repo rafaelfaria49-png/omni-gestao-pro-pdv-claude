@@ -486,17 +486,7 @@ export type EstadoConexaoWhatsApp =
   | "ATIVO"
   | "ERRO_CREDENCIAIS"
 
-export interface AssistenteWhatsAppConfig {
-  estadoConexao: EstadoConexaoWhatsApp
-  estadoDescricao: string
-  canalPapel: "GESTAO"
-  canalAtivo: boolean
-  canalFlagLigada?: boolean
-  workerFilaAtivo: boolean
-  numeroVinculadoMascarado: string | null
-  podeAlterarConexaoReal: boolean
-  motivoConexaoIndisponivel: string | null
-  situacaoVinculoInicial?: SituacaoVinculoWhatsAppDados | null
+export interface PreferenciasAssistenteSimuladas {
   preferenciasConfirmacao: {
     exigirConfirmacaoSempre: boolean
     limiteConfirmacaoDuplaCentavos: CentavosString
@@ -511,6 +501,19 @@ export interface AssistenteWhatsAppConfig {
     alertasFaturaCartao: boolean
     alertasDividaVencida: boolean
   }
+}
+
+export interface AssistenteWhatsAppConfig extends Partial<PreferenciasAssistenteSimuladas> {
+  estadoConexao: EstadoConexaoWhatsApp
+  estadoDescricao: string
+  canalPapel: "GESTAO"
+  canalAtivo: boolean
+  canalFlagLigada?: boolean
+  workerFilaAtivo: boolean
+  numeroVinculadoMascarado: string | null
+  podeAlterarConexaoReal: boolean
+  motivoConexaoIndisponivel: string | null
+  situacaoVinculoInicial?: SituacaoVinculoWhatsAppDados | null
   dependenciasPendentes: Array<{
     codigo: string
     titulo: string
