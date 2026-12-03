@@ -1243,7 +1243,7 @@
   {
     "file": "app/api/ops/contas-pagar-list/route.ts",
     "method": "GET",
-    "access": "platform"
+    "access": "finance"
   },
   {
     "file": "app/api/ops/contas-pagar-persist/route.ts",

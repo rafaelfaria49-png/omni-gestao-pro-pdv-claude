@@ -49,12 +49,18 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (lojaId && !ids.includes(lojaId)) return error("A loja principal deve pertencer às unidades permitidas.", 400)
     if (await prisma.store.count({ where: { id: { in: ids } } }) !== ids.length) return error("Unidade inválida.", 400)
     const password = b.password ? await bcrypt.hash(b.password, 12) : undefined
+    const prevIds = new Set(existing.adminUserStores.map((s) => s.storeId))
+    const nextIds = new Set(ids)
+    const toRemove = [...prevIds].filter((sid) => !nextIds.has(sid))
+    const toAdd = ids.filter((sid) => !prevIds.has(sid))
     const user = await prisma.$transaction(async (tx) => {
-      await tx.adminUserStore.deleteMany({ where: { adminUserId: id } })
+      if (toRemove.length) {
+        await tx.adminUserStore.deleteMany({ where: { adminUserId: id, storeId: { in: toRemove } } })
+      }
       return tx.adminUser.update({ where: { id }, data: {
         name: b.name, role, active: b.active, accessScope, lojaId,
         ...(password ? { password, mustChangePassword: true } : {}), sessionVersion: { increment: 1 },
-        adminUserStores: { create: ids.map((storeId) => ({ storeId })) },
+        ...(toAdd.length ? { adminUserStores: { create: toAdd.map((storeId) => ({ storeId })) } } : {}),
       }, select: userSelect })
     })
     try {

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next'
-import { Inter, Space_Grotesk } from 'next/font/google'
+import localFont from 'next/font/local'
 import { Analytics } from '@vercel/analytics/next'
 import { ThemeProvider } from '@/components/theme-provider'
 import { LegibilityProvider } from '@/components/theme/LegibilityProvider'
@@ -12,18 +12,25 @@ import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { canAccessPage } from '@/lib/auth/page-access'
 import { getPermissionsFromSession } from '@/lib/auth/enterprise-permissions'
+import { isIsolatedGestorMoneyPreview } from '@/lib/auth/proxy-session-gate'
 import { ASSISTEC_ACTIVE_STORE_COOKIE } from '@/lib/store-defaults'
 
-const inter = Inter({
-  subsets: ['latin'],
+const inter = localFont({
+  src: './fonts/inter/InterVariable.woff2',
+  weight: '100 900',
+  style: 'normal',
   variable: '--font-sans',
   display: 'swap',
+  fallback: ['system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
 })
 
-const spaceGrotesk = Space_Grotesk({
-  subsets: ['latin'],
+const spaceGrotesk = localFont({
+  src: './fonts/space-grotesk/SpaceGrotesk-Variable.woff2',
+  weight: '300 700',
+  style: 'normal',
   variable: '--font-display',
   display: 'swap',
+  fallback: ['system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
 })
 
 const appUrl =
@@ -69,10 +76,12 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode
 }>) {
-  const session = await auth()
   const path = (await headers()).get('x-omni-pathname') || '/'
+  const isIsolatedGestorPreview = isIsolatedGestorMoneyPreview(path)
+  const session = isIsolatedGestorPreview ? null : await auth()
   const isPublic = path === '/' || path === '/privacy' || path === '/baixar' || path === '/suporte' ||
     path === '/gestao-lojas' || path === '/gestao-lojas/' ||
+    isIsolatedGestorPreview ||
     path.startsWith('/login') || path === '/portal' || path.startsWith('/portal/') ||
     path === '/contador' || path.startsWith('/contador/') || path.startsWith('/contador-externo')
   if (!isPublic && !path.startsWith('/dashboard') && path !== '/conta/seguranca') {
@@ -101,9 +110,9 @@ export default async function RootLayout({
           disableTransitionOnChange={false}
         >
           <LegibilityProvider>
-            <SessionProvider session={session}>
-              {children}
-            </SessionProvider>
+            {isIsolatedGestorPreview ? children : (
+              <SessionProvider session={session}>{children}</SessionProvider>
+            )}
           </LegibilityProvider>
           <Toaster />
         </ThemeProvider>

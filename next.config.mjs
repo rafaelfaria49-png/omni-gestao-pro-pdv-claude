@@ -202,6 +202,12 @@ const nextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
   /** Next.js 16 usa Turbopack por padrão; o plugin PWA injeta webpack — config vazia evita erro de build. */
   turbopack: {},
+  experimental: {
+    // A configuração Webpack do plugin PWA desabilita a detecção automática
+    // dos workers. Isole as compilações sequenciais para liberar memória entre elas.
+    webpackBuildWorker: true,
+    webpackMemoryOptimizations: true,
+  },
   env,
   /**
    * CATALOGO-APARELHOS-SEEDS-TRACING-002 — o loader server-only (`lib/catalogo-aparelhos/

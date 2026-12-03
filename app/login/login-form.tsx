@@ -8,10 +8,12 @@ import { signInAction } from "@/app/actions/auth"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { GESTOR_MONEY_DASHBOARD_PATH } from "@/lib/gestor-money/entrada-web"
 import {
   isCachePurgeRetryNeeded,
   markCachePurgeRetryNeeded,
   purgeAuthenticatedBrowserCaches,
+  setLocalSignOutInProgress,
   triggerSilentServiceWorkerUpdate,
 } from "@/lib/auth/pwa-cache-privacy"
 
@@ -28,7 +30,13 @@ function SubmitButton() {
   )
 }
 
-export function LoginForm({ showDesktopDownload = false }: { showDesktopDownload?: boolean }) {
+export function LoginForm({
+  showDesktopDownload = false,
+  continuarGestorMoney = false,
+}: {
+  showDesktopDownload?: boolean
+  continuarGestorMoney?: boolean
+}) {
   const [state, formAction] = useActionState(signInAction, { error: null })
   const [showPassword, setShowPassword] = useState(false)
   const [cacheCleanupWarning, setCacheCleanupWarning] = useState<string | null>(null)
@@ -38,6 +46,7 @@ export function LoginForm({ showDesktopDownload = false }: { showDesktopDownload
   // silencioso do SW, sem tocar em localStorage/IndexedDB (fila offline do PDV preservada).
   useEffect(() => {
     let active = true
+    setLocalSignOutInProgress(false)
     const hadRetryFlag = isCachePurgeRetryNeeded()
     triggerSilentServiceWorkerUpdate()
     void purgeAuthenticatedBrowserCaches().then((res) => {
@@ -74,7 +83,9 @@ export function LoginForm({ showDesktopDownload = false }: { showDesktopDownload
             </svg>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">OmniGestão Pro</h1>
-          <p className="text-sm text-muted-foreground">Faça login para acessar o painel</p>
+          <p className="text-sm text-muted-foreground">
+            {continuarGestorMoney ? "Faça login para acessar o Gestor Money" : "Faça login para acessar o painel"}
+          </p>
         </div>
 
         <Card className="border-border bg-card shadow-sm">
@@ -92,6 +103,7 @@ export function LoginForm({ showDesktopDownload = false }: { showDesktopDownload
               }}
               className="space-y-4"
             >
+              {continuarGestorMoney && <input type="hidden" name="callbackUrl" value={GESTOR_MONEY_DASHBOARD_PATH} />}
               <div className="space-y-1.5">
                 <Label htmlFor="email">Email</Label>
                 <Input
