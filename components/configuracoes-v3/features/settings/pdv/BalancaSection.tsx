@@ -35,7 +35,7 @@ export function BalancaSection({
         description="Visor com o peso recebido da balança, exibido ao lado do total da venda."
         scope="unidade"
         pending={dirty}
-        extra={dirty ? <UndoButton label="Balança" onClick={onUndo} /> : null}
+        extra={dirty ? <UndoButton label="Balança" onClick={onUndo} disabled={toggleDisabled} /> : null}
       />
       <div className="cx-rows">
         {visor ? (

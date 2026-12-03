@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   pdvParams: {} as Record<string, unknown>,
   printerConfig: {} as Record<string, unknown>,
   refresh: vi.fn(async () => {}),
+  revalidate: vi.fn(),
   toast: vi.fn(),
   cache: { src: null as unknown, value: null as unknown as ReturnType<typeof parseImpressaoFromPrinterConfig> },
 }))
@@ -42,7 +43,7 @@ vi.mock("@/components/theme/ThemeProvider", async (importOriginal) => ({
 }))
 vi.mock("@/lib/store-settings-provider", () => ({
   useStoreSettings: () => ({
-    hydrated: true, loaded: true, storeId: "loja-a", refresh: h.refresh,
+    hydrated: true, loaded: true, storeId: "loja-a", refresh: h.refresh, revalidate: h.revalidate,
     blob: {}, capabilities: null, pdvScaleVisorVisible: false,
     pdvParams: h.pdvParams as StorePdvParams,
     settings: { receiptFooter: "Rodapé geral", printerConfig: h.printerConfig },
@@ -78,6 +79,7 @@ beforeEach(() => {
   h.permissions = perms("bakery")
   h.pdvParams = { garantiaPadraoDias: 90, validadeOrcamentoDias: 7, incluirImpostoEstimadoNoPdv: false, aliquotaImpostoEstimadoPdv: 0, moduloControleConsumo: false }
   h.printerConfig = {}
+  h.revalidate.mockReset()
   h.refresh.mockClear()
   h.toast.mockClear()
 })
@@ -173,6 +175,13 @@ describe("Configurações → Impressão", () => {
 
   it("envia só as chaves alteradas de impressão; host/vias/gaveta/automática ocultos não viajam", async () => {
     h.printerConfig = { ...stored, impressao: { ...stored.impressao, imprimirAutomatico: true } }
+    h.revalidate.mockResolvedValue({
+      ok: true,
+      settings: {
+        receiptFooter: "Volte sempre",
+        printerConfig: { ...stored, impressao: { ...stored.impressao, imprimirAutomatico: true, rodapeCupom: "Volte sempre", logoNoCupom: false } },
+      },
+    })
     stubFetch(() => Response.json({ ok: true }))
     render(React.createElement(PdvSection))
     fireEvent.change(screen.getByLabelText("Rodapé do cupom"), { target: { value: "  Volte sempre  " } })
@@ -207,7 +216,8 @@ describe("Configurações → Impressão", () => {
     vi.stubGlobal("open", vi.fn(() => ({ document: { open() {}, write(html: string) { written += html }, close() {} } })))
     render(React.createElement(PdvSection))
     fireEvent.click(screen.getByRole("button", { name: "Prévia no navegador" }))
-    await waitFor(() => expect(written).toContain("PRÉVIA — sem valor fiscal"), { timeout: 5000 })
+    await waitFor(() => expect(written).toContain("EXEMPLO-0001"), { timeout: 5000 })
+    expect(written).toContain("Produto de exemplo 1")
     expect(written).toContain("Padaria Sintética")
     expect(written).toContain("Rua Sintética, 1")
     expect(calls).toHaveLength(0)

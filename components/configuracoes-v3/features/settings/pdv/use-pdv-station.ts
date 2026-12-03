@@ -4,14 +4,12 @@
  * Estado e salvamento da aba PDV e impressão (“Estação de caixa”).
  *
  * Três blocos independentes, como antes — caixa (fluxo, modo inicial, leitor), balança (visor) e impressão —,
- * gravados pela mesma barra, cada um com o seu PUT parcial (sem transação artificial): uma falha parcial é dita
- * como tal e só o bloco recusado continua pendente.
+ * gravados pela mesma barra, com PUT parcial e releitura de cada bloco.
  *
  * Isolamento por unidade: a estação é remontada a cada troca de unidade (`PdvSection`), só edita e grava com as
- * configurações DESTA unidade carregadas (`loaded`) e confere a unidade antes de gravar. A guarda de troca de
- * unidade e de saída com pendências é a da PR #406 (Fase 2) — não há uma segunda infraestrutura aqui.
+ * configurações DESTA unidade carregadas e confere a unidade antes de gravar.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/configuracoes-v3/hooks/use-toast";
 import { useEnterprisePermissions } from "@/lib/auth/use-enterprise-permissions";
 import { usesClientExperience } from "@/lib/navigation/client-experience";
@@ -20,16 +18,18 @@ import { useStoreSettings } from "@/lib/store-settings-provider";
 import { useStoreBusiness } from "@/lib/use-store-business";
 import { experimentalPdvEnabled } from "@/lib/feature-flags";
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers";
-import { defaultPdvImpressaoConfig, type PdvImpressaoConfig } from "@/lib/pdv-impressao-config";
+import { defaultPdvImpressaoConfig, parseImpressaoFromPrinterConfig, type PdvImpressaoConfig } from "@/lib/pdv-impressao-config";
 import { configPadrao } from "@/lib/config-empresa";
 import { writePdvMainLayout } from "@/lib/pdv-layout-storage";
 import { notifyPdvMainLayoutChanged, writePdvClassicLayout } from "@/lib/pdv-classic-layout";
 import { writeOmnigestaoPdvModoPreferencia } from "@/lib/omnigestao-pdv-modo";
 import { nomeFantasiaOuFallbackUnidade } from "@/lib/store-display-name";
+import { isStoreSettingsReadbackError, StoreSettingsReadbackError } from "@/lib/store-settings-readback";
+import type { StoreSettingsApi, StoreSettingsPutPayload } from "@/lib/store-settings-types";
 import { changedFields } from "../sections/settings-patch";
 import {
   caixaPatch,
-  effectiveModo,
+  mainLayoutForFlow,
   normalizeImpressao,
   PDV_FLOWS,
   readCaixa,
@@ -45,6 +45,19 @@ import type { ReceiptStore } from "./ReceiptPreview";
 
 const STORE_CHANGED_MSG = "A unidade ativa mudou ou ainda está carregando. Nada foi gravado; confira e salve de novo.";
 
+type StationWrite = {
+  patch: StoreSettingsPutPayload;
+  apply: (settings: StoreSettingsApi) => void;
+};
+
+/** Compara apenas os campos enviados, inclusive dentro de impressao e pdvParams. */
+function matchesPatch(actual: unknown, expected: unknown): boolean {
+  if (expected === null || typeof expected !== "object") return Object.is(actual, expected);
+  if (actual === null || typeof actual !== "object") return false;
+  const record = actual as Record<string, unknown>;
+  return Object.entries(expected).every(([key, value]) => matchesPatch(record[key], value));
+}
+
 export function usePdvStation() {
   const permissions = useEnterprisePermissions();
   const client = usesClientExperience(permissions) === true;
@@ -53,7 +66,14 @@ export function usePdvStation() {
   const { lojaAtivaId, lojaAtivaRaw, empresaDocumentos, getEnderecoDocumentos } = useLojaAtiva();
   const store = useStoreSettings();
   const business = useStoreBusiness();
-  const { hydrated, loaded, settings, refresh, storeId } = store;
+  const { hydrated, settings, revalidate, storeId } = store;
+  const scopedStoreId = lojaAtivaId?.trim() || "";
+  const loaded = store.loaded && !!scopedStoreId && scopedStoreId === storeId;
+  const activeStoreRef = useRef("");
+  useLayoutEffect(() => {
+    activeStoreRef.current = scopedStoreId === storeId ? scopedStoreId : "";
+    return () => { activeStoreRef.current = ""; };
+  }, [scopedStoreId, storeId]);
 
   const noLoja = !lojaAtivaId?.trim();
   const lojaNome =
@@ -61,7 +81,7 @@ export function usePdvStation() {
   const printerConfig = useMemo(() => safePrinterRecord(settings?.printerConfig), [settings?.printerConfig]);
 
   /*
-   * Carregamento. Cada `refresh()` do provider volta `hydrated`/`loaded` para false até a releitura terminar:
+   * Cada releitura do provider volta `hydrated`/`loaded` para false até terminar:
    * o esqueleto aparece só antes da PRIMEIRA leitura desta unidade; depois, uma recarga (ex.: após salvar) apenas
    * trava os controles. Leitura que terminou sem dados (`hydrated && !loaded`) é falha: nada fica editável.
    */
@@ -124,11 +144,14 @@ export function usePdvStation() {
   const [partialSaved, setPartialSaved] = useState(false);
   const [visorSavedNote, setVisorSavedNote] = useState(false);
   const inFlightRef = useRef(false);
+  const unconfirmed = useRef(new Map<PdvBlockId, StationWrite>());
+  const hasUnconfirmed = failures.some((failure) => failure.confirmationPending);
+  const confirmationOnly = hasUnconfirmed && failures.every((failure) => failure.confirmationPending);
   const failureOf = (block: PdvBlockId) => failures.find((f) => f.block === block);
 
   useEffect(() => {
     // Sincroniza com o servidor sobre o estado mais recente (nunca o de antes do clique); rascunho não é tocado.
-    if (saving === "balanca" || !business.ready) return;
+    if (saving !== null || !business.ready) return;
     const server = business.pdvScaleVisorVisible;
     const serverStore = business.storeId;
     setVisorState((v) =>
@@ -162,82 +185,102 @@ export function usePdvStation() {
   const showScale = business.canConfigure;
   const shortcuts = { whatsapp: permissions?.hubs?.whatsapp === true, operacoes: permissions?.hubs?.operacoes === true };
 
-  const busy = !loaded || saving !== null;
+  const busy = !loaded || saving !== null || hasUnconfirmed;
   const disabled = busy || noLoja;
 
-  const put = async (lojaHeader: string, body: unknown) => {
+  const put = async (lojaHeader: string, body: StoreSettingsPutPayload) => {
     const res = await fetch(`/api/stores/${encodeURIComponent(lojaHeader)}/settings`, {
       method: "PUT",
       credentials: "include",
       headers: { "Content-Type": "application/json", [ASSISTEC_LOJA_HEADER]: lojaHeader },
       body: JSON.stringify(body),
     });
-    const data = (await res.json().catch(() => null)) as
-      | { error?: string; ok?: boolean; settings?: { storeId?: string; printerConfig?: Record<string, unknown> } }
-      | null;
-    if (!res.ok) throw new Error(data?.error || `Falha ao salvar (HTTP ${res.status})`);
-    return data;
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(data?.error || `Falha ao salvar (HTTP ${res.status})`);
+    }
   };
 
-  const saveBlock = async (block: PdvBlockId, lojaHeader: string) => {
+  const buildWrite = (block: PdvBlockId, lojaHeader: string): StationWrite | null => {
     if (block === "caixa") {
-      const draft = caixa;
-      const patch = caixaPatch(caixaSaved, draft);
-      if (!patch) return;
-      await put(lojaHeader, { printerConfig: patch });
-      try {
-        if (draft.flow === "supermercado") {
-          writePdvMainLayout(lojaHeader, "supermercado");
-          writeOmnigestaoPdvModoPreferencia("normal", lojaHeader);
-        } else if (draft.flow === "next") {
-          writePdvMainLayout(lojaHeader, "next");
-          writeOmnigestaoPdvModoPreferencia("normal", lojaHeader);
-        } else {
-          writePdvMainLayout(lojaHeader, "classic");
-          writePdvClassicLayout(draft.flow === "assistencia" ? "services" : "lovable", lojaHeader);
-          writeOmnigestaoPdvModoPreferencia(draft.flow === "classico" && draft.modo === "rapido" ? "rapido" : "normal", lojaHeader);
-        }
-        notifyPdvMainLayoutChanged();
-      } catch {
-        /* espelhos locais: best-effort, como antes */
-      }
-      setCaixaSaved({ flow: draft.flow, modo: effectiveModo(draft), scan: draft.scan });
-      await refresh().catch(() => {});
-      return;
+      const patch = caixaPatch(caixaSaved, caixa);
+      if (!patch) return null;
+      return {
+        patch: { printerConfig: patch },
+        apply: (confirmed) => {
+          const saved = readCaixa(safePrinterRecord(confirmed.printerConfig), lojaHeader);
+          if ("pdvMainLayout" in patch) try {
+            writePdvMainLayout(lojaHeader, mainLayoutForFlow(saved.flow));
+            if (mainLayoutForFlow(saved.flow) === "classic") {
+              writePdvClassicLayout(saved.flow === "assistencia" ? "services" : "lovable", lojaHeader);
+            }
+            writeOmnigestaoPdvModoPreferencia(saved.modo, lojaHeader);
+            notifyPdvMainLayoutChanged();
+          } catch {
+            /* Espelhos locais são auxiliares ao estado confirmado pelo servidor. */
+          }
+          setCaixaSaved(saved);
+          setCaixa(saved);
+        },
+      };
     }
     if (block === "balanca") {
-      // Sem unidade pronta não há como confirmar a gravação: falha explícita, nunca “salvo” silencioso.
-      if (!visorState || !business.ready || !business.canConfigure || business.storeId !== visorState.storeId) {
+      if (!visorState || !business.ready || !business.canConfigure || visorState.storeId !== lojaHeader) {
         throw new Error(VISOR_FAILED_MSG);
       }
-      const { storeId: visorStore, draft } = visorState;
-      const data = await put(visorStore, { printerConfig: { pdvScaleVisorVisible: draft } }).catch(() => {
-        throw new Error(VISOR_FAILED_MSG);
-      });
-      if (data?.ok !== true || data?.settings?.storeId !== visorStore || data?.settings?.printerConfig?.pdvScaleVisorVisible !== draft) {
-        throw new Error(VISOR_FAILED_MSG);
-      }
-      setVisorState((v) => (v && v.storeId === visorStore ? { ...v, savedValue: draft } : v));
-      setVisorSavedNote(true);
-      await business.refresh().catch(() => {});
-      return;
+      const { draft } = visorState;
+      return {
+        patch: { printerConfig: { pdvScaleVisorVisible: draft } },
+        apply: () => {
+          setVisorState({ storeId: lojaHeader, savedValue: draft, draft });
+          setVisorSavedNote(true);
+        },
+      };
     }
     // Impressão: primeiro o que foi editado; só esses campos são normalizados e enviados.
     const edited = changedFields(impSaved, imp);
-    if (!edited) return;
+    if (!edited || !printMode) return null;
     const normalized = normalizeImpressao(imp);
     const changes = Object.fromEntries(
       (Object.keys(edited) as Array<keyof PdvImpressaoConfig>).map((key) => [key, normalized[key]]),
     ) as Partial<PdvImpressaoConfig>;
-    await put(lojaHeader, {
-      printerConfig: { impressao: changes },
-      // Rodapé geral só acompanha uma alteração explícita e não vazia do rodapé do cupom.
-      ...(changes.rodapeCupom ? { receiptFooter: changes.rodapeCupom } : {}),
-    });
-    const merged: PdvImpressaoConfig = { ...impSaved, ...changes };
-    setImp(merged);
-    setImpSaved(merged);
-    await refresh().catch(() => {});
+    return {
+      patch: {
+        printerConfig: { impressao: changes },
+        // Rodapé geral só acompanha uma alteração explícita e não vazia do rodapé do cupom.
+        ...(changes.rodapeCupom ? { receiptFooter: changes.rodapeCupom } : {}),
+      },
+      apply: (confirmed) => {
+        const saved = parseImpressaoFromPrinterConfig(confirmed.printerConfig);
+        setImp(saved);
+        setImpSaved(saved);
+      },
+    };
+  };
+
+  const saveBlock = async (block: PdvBlockId, lojaHeader: string) => {
+    if (activeStoreRef.current !== lojaHeader) throw new Error(STORE_CHANGED_MSG);
+    let write = unconfirmed.current.get(block);
+    if (!write) {
+      write = buildWrite(block, lojaHeader) ?? undefined;
+      if (!write) return;
+      await put(lojaHeader, write.patch);
+      unconfirmed.current.set(block, write);
+    }
+    const result = await revalidate().catch(() => null);
+    if (activeStoreRef.current !== lojaHeader) throw new StoreSettingsReadbackError(lojaHeader, "store_changed");
+    if (!result?.ok || result.stale || !result.settings) {
+      throw new StoreSettingsReadbackError(lojaHeader, result?.reason ?? "readback_failed");
+    }
+    if (!matchesPatch(result.settings, write.patch)) {
+      throw new StoreSettingsReadbackError(
+        lojaHeader,
+        "readback_mismatch",
+        "A releitura retornou valores diferentes dos enviados. Confira o estado salvo antes de editar novamente.",
+      );
+    }
+    write.apply(result.settings);
+    unconfirmed.current.delete(block);
   };
 
   const saveAll = async () => {
@@ -247,8 +290,8 @@ export function usePdvStation() {
       toast({ title: "Nenhuma unidade ativa", description: "Defina a unidade ativa na seção Lojas e tente novamente.", variant: "destructive" });
       return;
     }
-    const blocks = dirtyBlocks;
-    if (!loaded || storeId !== lojaHeader) {
+    const blocks = loaded ? dirtyBlocks : dirtyBlocks.filter((block) => unconfirmed.current.has(block));
+    if (!blocks.length || activeStoreRef.current !== lojaHeader) {
       // Os rascunhos só valem para a unidade cujas configurações estão na tela.
       setFailures(blocks.map((block) => ({ block, message: STORE_CHANGED_MSG })));
       setPartialSaved(false);
@@ -265,7 +308,11 @@ export function usePdvStation() {
           await saveBlock(block, lojaHeader);
           ok.push(block);
         } catch (e) {
-          failed.push({ block, message: e instanceof Error ? e.message : "Erro inesperado" });
+          failed.push({
+            block,
+            message: e instanceof Error ? e.message : "Erro inesperado",
+            confirmationPending: isStoreSettingsReadbackError(e),
+          });
         }
       }
     } finally {
@@ -310,9 +357,19 @@ export function usePdvStation() {
     clearFailure("impressao");
   };
   const discardAll = () => {
-    undoCaixa();
-    undoVisor();
-    undoImp();
+    if (hasUnconfirmed && loaded) {
+      const currentCaixa = readCaixa(printerConfig, lojaAtivaId);
+      setCaixaSaved(currentCaixa);
+      setCaixa(currentCaixa);
+      setImpSaved(store.impressaoConfig);
+      setImp(store.impressaoConfig);
+      setVisorState(visorFromServer());
+    } else {
+      undoCaixa();
+      undoVisor();
+      undoImp();
+    }
+    unconfirmed.current.clear();
     setFailures([]);
     setPartialSaved(false);
   };
@@ -329,6 +386,8 @@ export function usePdvStation() {
     // contexto
     lojaNome,
     noLoja,
+    client,
+    platform,
     hasLogo: !!lojaAtivaRaw?.logoUrl,
     receiptFooter: settings?.receiptFooter ?? null,
     receiptStore,
@@ -372,10 +431,12 @@ export function usePdvStation() {
     failures,
     failureOf,
     partialSaved,
+    hasUnconfirmed,
+    confirmationOnly,
     anyDirty,
     pendingCount,
     dirtyBlocks,
-    canSave: !saving && anyDirty && !noLoja && loaded,
+    canSave: !saving && anyDirty && !noLoja && (loaded || hasUnconfirmed),
     saveAll,
     discardAll,
   };

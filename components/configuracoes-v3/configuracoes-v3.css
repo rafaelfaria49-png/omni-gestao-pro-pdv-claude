@@ -430,6 +430,20 @@ html[data-legibility="high"] .configuracoes-v3-root input.cfg-cb:focus-visible +
 }
 
 /* Container query principal baseada na área útil real após L1 + L2 sidebars */
+.cfg-pdv-shell {
+  container: cfg-pdv-shell / inline-size;
+}
+
+.cfg-pdv-sidebar { display: none; }
+.cfg-pdv-menu { display: flex; }
+.cfg-pdv-menu [aria-label="Abrir navegação de Configurações"] { min-width: 44px; min-height: 44px; }
+
+@container cfg-pdv-shell (min-width: 1280px) {
+  .cfg-pdv-sidebar { display: flex; width: 232px; }
+  .cfg-pdv-sidebar .settings-sidebar-aside { width: 100%; }
+  .cfg-pdv-menu { display: none; }
+}
+
 .configuracoes-v3-root .cfg-content-container {
   container-type: inline-size;
   container-name: cfg-page;

@@ -8,12 +8,13 @@
 import type { LucideIcon } from "lucide-react"
 import { Cpu, LayoutGrid, Store, Wrench } from "lucide-react"
 import type { PdvImpressaoConfig } from "@/lib/pdv-impressao-config"
+import type { PdvMainLayoutKind } from "@/lib/store-settings-types"
+import { resolvePdvClassicLayoutServerFirst, resolvePdvMainLayoutServerFirst } from "@/lib/pdv-settings-server-first"
 import {
   DEFAULT_PDV_SCAN_UNREGISTERED_ACTION,
   normalizePdvScanUnregisteredAction,
   type PdvScanUnregisteredAction,
 } from "@/lib/pdv-scan-unregistered-action"
-import { readPdvMainLayout } from "@/lib/pdv-layout-storage"
 import { readOmnigestaoPdvModoPreferencia } from "@/lib/omnigestao-pdv-modo"
 
 export type PdvFlowId = "classico" | "assistencia" | "supermercado" | "next"
@@ -38,8 +39,6 @@ export type PdvFlowOption = {
   whenToUse: string
   icon: LucideIcon
   route: string
-  /** Há capturas reais do PDV por tema em `public/images/pdv-<id>/<tema>.png`. */
-  realShots: boolean
   testId: string
 }
 
@@ -51,7 +50,6 @@ export const PDV_FLOWS: PdvFlowOption[] = [
     whenToUse: "Ideal para atendimento de balcão rápido com alta variedade de itens.",
     icon: LayoutGrid,
     route: "/dashboard/vendas",
-    realShots: false,
     testId: "pdv-classic",
   },
   {
@@ -61,7 +59,6 @@ export const PDV_FLOWS: PdvFlowOption[] = [
     whenToUse: "Indicado para prestadores de serviços, oficinas e assistência técnica.",
     icon: Wrench,
     route: "/dashboard/vendas",
-    realShots: true,
     testId: "pdv-assistencia",
   },
   {
@@ -71,7 +68,6 @@ export const PDV_FLOWS: PdvFlowOption[] = [
     whenToUse: "Ideal para lojas de assistência, acessórios, variedades e faturamentos rápidos.",
     icon: Store,
     route: "/dashboard/vendas",
-    realShots: false,
     testId: "pdv-supermercado",
   },
   {
@@ -81,7 +77,6 @@ export const PDV_FLOWS: PdvFlowOption[] = [
     whenToUse: "Experiência premium de alta produtividade e performance visual.",
     icon: Cpu,
     route: "/dashboard/pdv-next",
-    realShots: true,
     testId: "pdv-black-edition",
   },
 ]
@@ -113,34 +108,27 @@ export const DEFAULT_SCAN = DEFAULT_PDV_SCAN_UNREGISTERED_ACTION
 
 /* ── Leitura do printerConfig: mesma precedência da implementação anterior ── */
 
-function readLocalPdvMain(storeId: string | null | undefined): "classic" | "supermercado" | "next" {
-  const fromScoped = readPdvMainLayout(storeId)
-  if (fromScoped) return fromScoped
-  return "classic"
-}
-
-function isOfficialFlowCard(v: unknown): v is PdvFlowId {
-  return v === "classico" || v === "assistencia" || v === "supermercado" || v === "next"
-}
+export const mainLayoutForFlow = (flow: PdvFlowId): PdvMainLayoutKind =>
+  flow === "supermercado" || flow === "next" ? flow : "classic"
 
 export function resolveFlowFromPrinterConfig(
   printerConfig: Record<string, unknown> | null,
   storeId: string | null | undefined,
 ): PdvFlowId {
-  const rawCard = printerConfig?.[V3_PDV_SECTION_CARD_KEY]
-  if (rawCard === "ia") return "assistencia"
-  if (rawCard === "rapido") return "classico"
-  if (isOfficialFlowCard(rawCard)) return rawCard
+  const card = printerConfig?.[V3_PDV_SECTION_CARD_KEY]
+  const canonical = printerConfig?.pdvMainLayout
+  const serverCard = typeof card === "string" ? card : undefined
+  const main = resolvePdvMainLayoutServerFirst(
+    canonical === "classic" || canonical === "supermercado" || canonical === "next"
+      ? canonical
+      : serverCard,
+    storeId,
+  ).value
+  if (main !== "classic") return main
 
-  if (readLocalPdvMain(storeId) === "supermercado") return "supermercado"
-  if (readLocalPdvMain(storeId) === "next") return "next"
-
-  const pdvParamsRaw = printerConfig?.pdvParams
-  const pdvParams =
-    pdvParamsRaw && typeof pdvParamsRaw === "object" ? (pdvParamsRaw as Record<string, unknown>) : null
-  if (pdvParams?.pdvClassicLayout === "services") return "assistencia"
-
-  return "classico"
+  const classic = safePrinterRecord(printerConfig?.pdvParams).pdvClassicLayout
+  const serverClassic = typeof classic === "string" ? classic : undefined
+  return resolvePdvClassicLayoutServerFirst(serverClassic, storeId, serverCard).value === "services" ? "assistencia" : "classico"
 }
 
 export function resolveClassicModoInicial(
@@ -150,11 +138,9 @@ export function resolveClassicModoInicial(
 ): ClassicModoInicial {
   if (flow !== "classico") return "normal"
 
-  const rawCard = printerConfig?.[V3_PDV_SECTION_CARD_KEY]
-  if (rawCard === "rapido") return "rapido"
-
   const mirror = printerConfig?.[V3_PDV_CLASSIC_MODO_KEY]
   if (mirror === "rapido" || mirror === "normal") return mirror
+  if (printerConfig?.[V3_PDV_SECTION_CARD_KEY] === "rapido") return "rapido"
 
   return readOmnigestaoPdvModoPreferencia(storeId) === "rapido" ? "rapido" : "normal"
 }
@@ -190,6 +176,7 @@ export function caixaPatch(saved: CaixaDraft, draft: CaixaDraft): Record<string,
   const patch: Record<string, unknown> = {
     ...(flowChanged
       ? {
+          pdvMainLayout: mainLayoutForFlow(draft.flow),
           pdvParams: { pdvClassicLayout: draft.flow === "assistencia" ? "services" : "lovable" },
           [V3_PDV_SECTION_CARD_KEY]: draft.flow,
           [V3_PDV_CLASSIC_MODO_KEY]: modo,
@@ -222,7 +209,7 @@ export const PDV_BLOCK_LABEL: Record<PdvBlockId, string> = {
   impressao: "Impressão",
 }
 
-export type PdvFailure = { block: PdvBlockId; message: string }
+export type PdvFailure = { block: PdvBlockId; message: string; confirmationPending?: boolean }
 
 /** Visor de peso: salvo e rascunho num só estado, sempre de UMA unidade. */
 export type VisorState = { storeId: string; savedValue: boolean; draft: boolean }

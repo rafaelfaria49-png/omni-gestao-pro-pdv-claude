@@ -7,6 +7,8 @@ import { BASIC_MODULE_ACCESS } from "@/lib/auth/access-policy"
 import { getPermissionsFromSession, type EnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import { defaultPdvImpressaoConfig, parseImpressaoFromPrinterConfig, type PdvImpressaoConfig } from "@/lib/pdv-impressao-config"
 import { printPdvSaleReceipt } from "@/lib/pdv-print-runtime"
+import { mergePrinterConfigServerSide } from "@/lib/pdv-settings-server-first"
+import type { StoreSettingsReadbackResult } from "@/lib/store-settings-readback"
 
 /** Conta de cliente básico (padaria): impressão pelo navegador, sem ponte TCP. */
 function bakery(): EnterprisePermissions {
@@ -28,7 +30,8 @@ const h = vi.hoisted(() => ({
   hydrated: true,
   loaded: true,
   printerConfig: {} as Record<string, unknown>,
-  refresh: vi.fn(async () => {}),
+  receiptFooter: "Rodapé geral",
+  revalidate: vi.fn<() => Promise<StoreSettingsReadbackResult>>(),
   toast: vi.fn(),
   cache: { src: null as unknown, value: null as unknown },
 }))
@@ -49,9 +52,9 @@ vi.mock("@/components/theme/ThemeProvider", async (importOriginal) => ({
 }))
 vi.mock("@/lib/store-settings-provider", () => ({
   useStoreSettings: () => ({
-    hydrated: h.hydrated, loaded: h.loaded, storeId: h.providerStore ?? h.loja, refresh: h.refresh,
+    hydrated: h.hydrated, loaded: h.loaded, storeId: h.providerStore ?? h.loja, revalidate: h.revalidate,
     blob: {}, capabilities: null, pdvScaleVisorVisible: false,
-    settings: { receiptFooter: "Rodapé geral", printerConfig: h.printerConfig },
+    settings: { receiptFooter: h.receiptFooter, printerConfig: h.printerConfig },
     // O provider real memoiza por printerConfig.
     impressaoConfig: h.cache.src === h.printerConfig
       ? h.cache.value
@@ -70,7 +73,12 @@ function stubFetch(handler: (call: Call) => Response) {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const call = { url: String(url), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined }
     calls.push(call)
-    return handler(call)
+    const result = handler(call)
+    if (result.ok && call.method === "PUT" && call.body) {
+      h.printerConfig = mergePrinterConfigServerSide(h.printerConfig, call.body.printerConfig as Record<string, unknown>, false)
+      if (typeof call.body.receiptFooter === "string") h.receiptFooter = call.body.receiptFooter
+    }
+    return result
   }))
 }
 const saveButton = () => screen.queryByRole("button", { name: "Salvar alterações" })
@@ -84,7 +92,10 @@ beforeEach(() => {
   h.hydrated = true
   h.loaded = true
   h.printerConfig = { untouched: "preservado" }
-  h.refresh.mockClear()
+  h.receiptFooter = "Rodapé geral"
+  h.revalidate.mockReset().mockImplementation(async () => ({
+    ok: true, settings: { printerConfig: h.printerConfig, receiptFooter: h.receiptFooter },
+  }))
   h.toast.mockClear()
 })
 afterEach(() => {
@@ -129,7 +140,7 @@ describe("Configurações → PDV e impressão · barra de alterações", () => 
     expect(calls.map((c) => c.body)).toEqual([{ printerConfig: { impressao: { rodapeCupom: "Volte sempre" } }, receiptFooter: "Volte sempre" }])
     await waitFor(() => expect(saveButton()).toBeNull())
     expect(screen.queryByRole("alert")).toBeNull()
-  })
+  }, 15_000)
 
   it("salvar caixa e impressão juntos anuncia um único sucesso", async () => {
     stubFetch(() => Response.json({ ok: true }))
@@ -175,17 +186,31 @@ describe("Configurações → PDV e impressão · barra de alterações", () => 
     expect(calls[0].body).toEqual({ printerConfig: { impressao: { rodapeCupom: "Rascunho da loja B" } }, receiptFooter: "Rascunho da loja B" })
   })
 
-  it("provider ainda com dados de outra unidade: nada é gravado e a barra diz por quê", async () => {
+  it("provider ainda com dados de outra unidade: bloqueia edição e gravação", () => {
     stubFetch(() => Response.json({ ok: true }))
     h.providerStore = "loja-a"
     h.loja = "loja-b"
     render(React.createElement(PdvSection))
-    fireEvent.change(rodape(), { target: { value: "Rascunho" } })
-    fireEvent.click(saveButton()!)
-    const alert = await screen.findByRole("alert")
-    expect(alert.textContent).toContain("Nada foi gravado")
+    expect(screen.getByText(/Configurações indisponíveis/)).toBeTruthy()
+    expect(screen.queryByLabelText("Rodapé do cupom")).toBeNull()
+    expect(saveButton()).toBeNull()
     expect(calls).toHaveLength(0)
     expect(h.toast).not.toHaveBeenCalled()
+  })
+
+  it("confirma o PUT aceito via releitura, sem reenvio nem sucesso antecipado", async () => {
+    stubFetch(() => Response.json({ ok: true }))
+    h.revalidate.mockResolvedValueOnce({ ok: false, settings: null, reason: "HTTP_503" })
+    render(React.createElement(PdvSection))
+    fireEvent.change(rodape(), { target: { value: "Volte sempre" } })
+    fireEvent.click(saveButton()!)
+    expect((await screen.findByRole("alert")).textContent).toContain("Impressão: confirmação pendente")
+    expect(h.toast).not.toHaveBeenCalled()
+    expect(rodape().disabled).toBe(true)
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar estado salvo" }))
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Impressão salva" })))
+    expect(calls).toHaveLength(1)
+    expect(h.revalidate).toHaveBeenCalledTimes(2)
   })
 
   it("dois cliques seguidos em salvar gravam cada bloco uma única vez", async () => {

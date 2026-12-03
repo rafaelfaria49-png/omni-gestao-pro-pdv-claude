@@ -6,16 +6,17 @@
  * Configurações à esquerda; à direita, o que está em vigor (“em vigor → novo”) e a prévia do cupom.
  * Este arquivo só compõe a tela. Estado e salvamentos: `use-pdv-station.ts`. Uma responsabilidade por componente:
  * `TelaCaixaSection` (layout e modo inicial), `LeitorSection`, `BalancaSection`, `ImpressaoSection`,
- * `DesktopStationRow` (configuração deste computador), `StationSummary` (resumo e prévia), `PendingDock` (barra).
+ * `DesktopStationRow` (configuração deste computador) e `StationSummary` (resumo e prévia).
  */
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Building2, TriangleAlert } from "lucide-react";
 import { TooltipProvider } from "@/components/configuracoes-v3/components/ui/tooltip";
 import { useToast } from "@/components/configuracoes-v3/hooks/use-toast";
 import { useConfiguracoesNav } from "@/components/configuracoes-v3/contexts/ConfiguracoesNavContext";
 import { UnidadeAtivaRequiredBanner } from "../components/UnidadeAtivaRequiredBanner";
-import { buildStationSpecs, type PdvFlowId } from "./pdv-station-model";
-import { Row, SectionHead, ShortcutLink } from "./pdv-station-controls";
+import { SettingsDirtyDock } from "../components/SettingsDirtyDock";
+import { buildStationSpecs, PDV_BLOCK_LABEL, type PdvFlowId } from "./pdv-station-model";
+import { PendingDot, Row, SectionHead, ShortcutLink } from "./pdv-station-controls";
 import { SkeletonSections } from "./pdv-station-visuals";
 import { ReceiptPreview } from "./ReceiptPreview";
 import { StationPanel, StationStrip } from "./StationSummary";
@@ -24,7 +25,6 @@ import { LeitorSection } from "./LeitorSection";
 import { BalancaSection } from "./BalancaSection";
 import { ImpressaoSection } from "./ImpressaoSection";
 import { DesktopStationRow } from "./DesktopStationRow";
-import { PendingDock } from "./PendingDock";
 import { FlowPreviewDialog } from "./FlowPreviewDialog";
 import { usePdvStation } from "./use-pdv-station";
 import { usePrintActions } from "./use-print-actions";
@@ -41,13 +41,26 @@ export function PdvStation() {
 
 function PdvStationContent() {
   const s = usePdvStation();
-  const { navigateToSection } = useConfiguracoesNav();
+  const { navigateToSection, setSectionDirty, setSectionSaving } = useConfiguracoesNav();
   const { toast } = useToast();
   const desktop = useDesktopPrintAvailable();
   const station = useDesktopStation(desktop, toast);
-  const print = usePrintActions(s.imp, s.receiptStore);
+  const dirty = s.anyDirty || station.unsaved;
+  const saving = s.saving !== null || station.saving;
+  // O shell do Omni Premium já intercepta saída de rota, seção e troca de unidade.
+  useLayoutEffect(() => {
+    setSectionDirty("pdv", dirty);
+    return () => setSectionDirty("pdv", false);
+  }, [dirty, setSectionDirty]);
+  useLayoutEffect(() => {
+    setSectionSaving("pdv", saving);
+    return () => setSectionSaving("pdv", false);
+  }, [saving, setSectionSaving]);
+
   const [previewId, setPreviewId] = useState<PdvFlowId | null>(null);
+  const previewTrigger = useRef<HTMLElement | null>(null);
   const [dataHora] = useState(() => new Date().toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }));
+  const print = usePrintActions(s.imp, s.receiptStore, dataHora);
 
   const specs = buildStationSpecs({
     caixaSaved: s.caixaSaved,
@@ -63,6 +76,14 @@ function PdvStationContent() {
   const receipt = (
     <ReceiptPreview config={s.imp} store={s.receiptStore} receiptFooter={s.receiptFooter} showVias={s.printMode === "platform"} dataHora={dataHora} />
   );
+  const shortcutsVisible = s.shortcuts.whatsapp || s.shortcuts.operacoes;
+  const anchors = [
+    { id: "tela", label: "Tela do caixa", visible: true, pending: s.flowPending || s.modoPending },
+    { id: "leitor", label: "Leitor", visible: true, pending: s.scanPending },
+    { id: "balanca", label: "Balança", visible: s.showScale, pending: s.visorDirty },
+    { id: "impressao", label: "Impressão", visible: !!s.printMode, pending: s.impDirty || station.unsaved },
+    { id: "atalhos", label: "Atalhos", visible: shortcutsVisible, pending: false },
+  ];
 
   return (
     <div className="cx-root" data-testid="pdv-station">
@@ -90,7 +111,11 @@ function PdvStationContent() {
 
       {s.noLoja ? (
         <div className="mb-8">
-          <UnidadeAtivaRequiredBanner hint="Layout e modo do PDV são salvos por unidade neste navegador e na API." />
+          <UnidadeAtivaRequiredBanner
+            hint="Layout e modo do PDV são salvos por unidade."
+            clientMode={s.client}
+            onSelectStore={s.platform ? () => navigateToSection("lojas") : undefined}
+          />
         </div>
       ) : null}
 
@@ -102,6 +127,21 @@ function PdvStationContent() {
             a página para tentar novamente.
           </span>
         </p>
+      ) : null}
+
+      {!s.initialLoading && (!s.loadFailed || s.hasData) ? (
+        <nav aria-label="Nesta estação" className="cx-index mb-5 flex flex-wrap gap-x-4 gap-y-1 border-y">
+          {anchors.filter((anchor) => anchor.visible).map(({ id, label, pending }) => (
+            <a
+              key={id}
+              href={`#pdv-${id}`}
+              className="cx-touch inline-flex min-h-9 items-center gap-2 rounded-sm px-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              {label}
+              {pending ? <><PendingDot /><span className="sr-only">com alterações pendentes</span></> : null}
+            </a>
+          ))}
+        </nav>
       ) : null}
 
       {/* Resumo compacto (larguras estreitas) */}
@@ -122,7 +162,10 @@ function PdvStationContent() {
                 flowPending={s.flowPending}
                 modoPending={s.modoPending}
                 onUndo={s.undoTela}
-                onPreview={setPreviewId}
+                onPreview={(id) => {
+                  previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                  setPreviewId(id);
+                }}
               />
               <LeitorSection
                 scan={s.caixa.scan}
@@ -137,7 +180,7 @@ function PdvStationContent() {
                   visor={s.visorState}
                   dirty={s.visorDirty}
                   manual={s.visorManual}
-                  toggleDisabled={s.saving !== null || !s.visorReady}
+                  toggleDisabled={s.disabled || !s.visorReady}
                   statusMessage={
                     s.noLoja
                       ? "Escolha uma unidade para configurar o visor."
@@ -171,7 +214,7 @@ function PdvStationContent() {
                   failure={s.failureOf("impressao")}
                 />
               ) : null}
-              {s.shortcuts.whatsapp || s.shortcuts.operacoes ? (
+              {shortcutsVisible ? (
                 <section id="pdv-atalhos" className="cx-section" aria-labelledby="atalhos-title">
                   <SectionHead id="atalhos" title="Atalhos relacionados" description="Outros caminhos de venda ligados ao PDV." />
                   <div className="cx-rows">
@@ -210,21 +253,46 @@ function PdvStationContent() {
       </div>
 
       {s.anyDirty || s.failures.length ? (
-        <PendingDock
-          saving={s.saving}
-          failures={s.failures}
-          partialSaved={s.partialSaved}
-          pendingCount={s.pendingCount}
-          dirtyBlocks={s.dirtyBlocks}
-          canSave={s.canSave}
-          onDiscard={s.discardAll}
-          onSave={() => void s.saveAll()}
+        <SettingsDirtyDock
+          saving={s.saving !== null}
+          dirtySections={s.dirtyBlocks.map((block) => ({ id: block, label: PDV_BLOCK_LABEL[block] }))}
+          pendingConfirmationOnly={s.confirmationOnly}
+          saveLabel={s.hasUnconfirmed ? "Confirmar e salvar pendentes" : "Salvar alterações"}
+          saveDisabled={!s.canSave}
+          onDiscardAll={s.discardAll}
+          onSaveAll={() => void s.saveAll()}
+          summaryContent={
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <PendingDot />
+              <div className="min-w-0">
+                <p className="font-medium">
+                  {s.pendingCount} {s.hasUnconfirmed
+                    ? s.pendingCount === 1 ? "alteração pendente" : "alterações pendentes"
+                    : s.pendingCount === 1 ? "alteração não salva" : "alterações não salvas"}
+                </p>
+                {s.saving === null && s.failures.length ? (
+                  <div role="alert">
+                    <ul>
+                      {s.failures.map(({ block, message, confirmationPending }) => (
+                        <li key={block}>
+                          <strong>{PDV_BLOCK_LABEL[block]}{confirmationPending ? ": confirmação pendente" : ": não foi salvo"}</strong>
+                          <p>{message}</p>
+                        </li>
+                      ))}
+                    </ul>
+                    {s.partialSaved ? <p>As demais alterações já estão em vigor.</p> : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          }
         />
       ) : null}
 
       <FlowPreviewDialog
         flowId={previewId}
         onClose={() => setPreviewId(null)}
+        restoreFocus={() => previewTrigger.current?.focus()}
         selected={previewId !== null && s.caixa.flow === previewId}
         inUse={previewId !== null && s.caixaSaved.flow === previewId}
         disabled={s.disabled}

@@ -27,7 +27,7 @@ export function useDesktopStation(enabled: boolean, toast: Toast) {
   const [deviceName, setDeviceName] = useState("");
   const [bobina, setBobina] = useState<DesktopBobina>("80mm");
   const [saved, setSaved] = useState<{ deviceName: string; bobina: DesktopBobina } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<"save" | "test" | null>(null);
 
   const reload = useCallback(async () => {
     const bridge = getDesktopPrintBridge();
@@ -48,7 +48,7 @@ export function useDesktopStation(enabled: boolean, toast: Toast) {
   }, [enabled, reload]);
 
   const save = async () => {
-    setBusy(true);
+    setOperation("save");
     try {
       const res = await setDesktopStation({ deviceName, bobina });
       if (res.ok) {
@@ -58,25 +58,25 @@ export function useDesktopStation(enabled: boolean, toast: Toast) {
         toast({ title: "Não foi possível salvar a impressora", description: res.error, variant: "destructive" });
       }
     } finally {
-      setBusy(false);
+      setOperation(null);
     }
   };
 
   const test = async () => {
-    setBusy(true);
+    setOperation("test");
     try {
       const res = await desktopPrintTest();
       if (res.ok) toast({ title: "Teste enviado à fila do Windows", description: `${res.deviceName} — confira o papel impresso.` });
       else toast({ title: "O teste não foi impresso", description: res.error, variant: "destructive" });
     } finally {
-      setBusy(false);
+      setOperation(null);
     }
   };
 
   const unsaved = !!deviceName && (deviceName !== saved?.deviceName || bobina !== saved?.bobina);
   const missing = !!saved && printers.length > 0 && !printers.some((p) => p.name === saved.deviceName);
 
-  return { printers, deviceName, setDeviceName, bobina, setBobina, saved, busy, unsaved, missing, reload, save, test };
+  return { printers, deviceName, setDeviceName, bobina, setBobina, saved, busy: operation !== null, saving: operation === "save", unsaved, missing, reload, save, test };
 }
 
 export type DesktopStationState = ReturnType<typeof useDesktopStation>;

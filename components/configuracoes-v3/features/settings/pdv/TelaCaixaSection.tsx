@@ -38,7 +38,7 @@ export function TelaCaixaSection({
         description="Qual PDV abre quando o operador entra no caixa. Vale para todos os computadores desta unidade."
         scope="unidade"
         pending={flowPending || modoPending}
-        extra={flowPending || modoPending ? <UndoButton label="Tela do caixa" onClick={onUndo} /> : null}
+        extra={flowPending || modoPending ? <UndoButton label="Tela do caixa" onClick={onUndo} disabled={disabled} /> : null}
       />
       <RadioGroupPrimitive.Root
         className="cx-tiles"

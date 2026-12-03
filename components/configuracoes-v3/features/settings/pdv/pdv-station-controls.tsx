@@ -244,12 +244,13 @@ export function Stepper({
   );
 }
 
-export function UndoButton({ label, onClick }: { label: string; onClick: () => void }) {
+export function UndoButton({ label, onClick, disabled }: { label: string; onClick: () => void; disabled: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="cx-touch inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      disabled={disabled}
+      className="cx-touch inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
       aria-label={`Desfazer alterações em ${label}`}
     >
       <RotateCcw className="h-3.5 w-3.5" aria-hidden />

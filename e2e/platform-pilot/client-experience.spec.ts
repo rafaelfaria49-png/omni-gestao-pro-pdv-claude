@@ -1,4 +1,4 @@
-import { test, expect, request, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test"
+import { test, expect, request, type APIRequestContext, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test"
 import { randomBytes } from "node:crypto"
 import bcrypt from "bcryptjs"
 import { PrismaClient } from "../../generated/prisma"
@@ -150,6 +150,140 @@ test("proprietário preserva visão administrativa, módulos e telas históricas
   await page.screenshot({ path: `${out}/cx-owner-config-390.png`, fullPage: true, animations: "disabled" })
 })
 
+test("Estação persiste o layout canônico e protege rascunhos ao trocar de página ou unidade", async ({ page }) => {
+  const owner = await loginOwner(ASSIST)
+  await setupPage(page, owner)
+  await page.goto("/dashboard/configuracoes?sec=pdv")
+  const station = page.getByTestId("pdv-station")
+  const save = station.getByRole("button", { name: "Salvar alterações" })
+  const beforeB = await settingsOf(B)
+  for (const [tile, main, classic] of [
+    ["pdv-supermercado", "supermercado", "lovable"],
+    ["pdv-assistencia", "classic", "services"],
+    ["pdv-classic", "classic", "lovable"],
+  ] as const) {
+    const layout = station.getByTestId(tile).getByRole("radio")
+    await layout.click()
+    if (tile === "pdv-classic") await station.getByRole("radio", { name: "Simplificado" }).click()
+    await save.click()
+    await expect(save).toHaveCount(0)
+    const stored = await settingsOf(ASSIST)
+    expect(stored.pdvMainLayout).toBe(main)
+    expect(stored.pdvParams.pdvClassicLayout).toBe(classic)
+    expect(stored.v3PdvClassicModoInicial).toBe(tile === "pdv-classic" ? "rapido" : "normal")
+    await page.reload()
+    await expect(layout).toBeChecked()
+  }
+  await expect(station.getByRole("radio", { name: "Simplificado" })).toBeChecked()
+  await page.goto("/dashboard/vendas")
+  await expect(page).toHaveURL(/modo=rapido/)
+  await page.goto("/dashboard/configuracoes?sec=pdv")
+
+  const footer = station.getByRole("textbox", { name: "Rodapé do cupom" })
+  const dialog = page.getByRole("alertdialog")
+  const leave = station.getByRole("button", { name: "Voltar para Configurações" })
+  const settingsRoute = `**/api/stores/${ASSIST}/settings`
+  let releasePut!: () => void
+  const holdPut = new Promise<void>((resolve) => { releasePut = resolve })
+  const delaySave = async (route: Route) => {
+    if (route.request().method() === "PUT") await holdPut
+    await route.continue()
+  }
+  await page.route(settingsRoute, delaySave)
+  try {
+    await footer.fill("Rodapé confirmado QA")
+    await save.click()
+    await leave.click()
+    await expect(dialog.getByRole("button", { name: "Salvando…" })).toBeDisabled()
+    await dialog.getByRole("button", { name: "Continuar editando" }).click()
+  } finally {
+    releasePut()
+    await page.unroute(settingsRoute, delaySave)
+  }
+  await expect(station.getByRole("region", { name: "Alterações pendentes" })).toHaveCount(0)
+
+  await footer.fill("Edição temporária QA")
+  await leave.click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole("button", { name: "Continuar editando" }).click()
+  await expect(footer).toHaveValue("Edição temporária QA")
+
+  const outsideLink = page.locator("a[href='/dashboard/relatorios']").filter({ visible: true }).first()
+  await outsideLink.click()
+  await expect(dialog.getByRole("button", { name: "Sair sem salvar" })).toBeVisible()
+  await dialog.getByRole("button", { name: "Continuar editando" }).click()
+  await expect(footer).toHaveValue("Edição temporária QA")
+
+  const changeStore = async () => {
+    await page.getByRole("button", { name: /Loja ativa:.*Trocar de loja/ }).filter({ visible: true }).first().click()
+    await page.getByRole("menuitem", { name: "Comércio Sintético CX B" }).click()
+  }
+  await changeStore()
+  await expect(dialog.getByRole("button", { name: "Descartar e trocar unidade" })).toBeVisible()
+  await dialog.getByRole("button", { name: "Continuar editando" }).click()
+  await expect(footer).toHaveValue("Edição temporária QA")
+  await changeStore()
+  await dialog.getByRole("button", { name: "Descartar e trocar unidade" }).click()
+  await expect(footer).toHaveValue("")
+  expect(await settingsOf(B)).toEqual(beforeB)
+  expect((await settingsOf(ASSIST)).impressao.rodapeCupom).toBe("Rodapé confirmado QA")
+})
+
+test("Estação adapta navegação, alvos e contraste em dez temas e Alta Legibilidade", async ({ page }) => {
+  const owner = await loginOwner(ASSIST)
+  await setupPage(page, owner)
+  await page.setViewportSize({ width: 1680, height: 960 })
+  await page.goto("/dashboard/configuracoes?sec=pdv")
+  await expect(page.getByRole("complementary", { name: "Navegação de Configurações" })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole("button", { name: "Abrir navegação de Configurações" }).click()
+  const menu = page.getByRole("dialog", { name: "Navegação de Configurações" })
+  await expect(menu).toBeVisible()
+  await menu.getByRole("button", { name: "Fechar navegação de Configurações" }).click()
+  const reader = page.getByRole("navigation", { name: "Nesta estação" }).getByRole("link", { name: "Leitor" })
+  await expect(reader).toBeVisible()
+  expect((await reader.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  await noHorizontalOverflow(page)
+
+  const warning = page.locator("#pdv-leitor [data-pdv-scan-inline]")
+  const ratios = await warning.evaluate((element) => {
+    const html = document.documentElement
+    const initialTheme = html.dataset.theme
+    const initialLegibility = html.dataset.legibility
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext("2d", { willReadFrequently: true })!
+    const luminance = (color: string) => {
+      context.clearRect(0, 0, 1, 1)
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+      const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data).map((channel) => {
+        const value = channel / 255
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    try {
+      const themes = ["light", "soft-ice", "midnight", "black", "quantum-violet", "coffee-gold", "ruby-black", "neon-ice", "violet-ice", "coffee-cream"]
+      return themes.flatMap((theme) => ["normal", "high"].map((legibility) => {
+        html.dataset.theme = theme
+        html.dataset.legibility = legibility
+        const style = getComputedStyle(element)
+        const foreground = luminance(style.color)
+        const background = luminance(style.backgroundColor)
+        return { theme, legibility, ratio: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05) }
+      }))
+    } finally {
+      if (initialTheme === undefined) delete html.dataset.theme
+      else html.dataset.theme = initialTheme
+      if (initialLegibility === undefined) delete html.dataset.legibility
+      else html.dataset.legibility = initialLegibility
+    }
+  })
+  for (const { theme, legibility, ratio } of ratios) expect(ratio, `${theme} / ${legibility}`).toBeGreaterThanOrEqual(4.5)
+  await page.screenshot({ path: `${out}/cx-station-390.png`, fullPage: true, animations: "disabled" })
+})
+
 test("contas internas legadas mantêm papéis e restrições anteriores", async ({ page }) => {
   const cashier = await login("legacyCashier"), seller = await login("legacySeller")
   for (const [ctx, role] of [[cashier, "CAIXA"], [seller, "VENDEDOR"]] as const) {
@@ -276,7 +410,8 @@ test("cliente padaria: configurações permitidas, patches parciais e campos ocu
     // Prévia explícita pelo navegador: nenhuma venda, pagamento, gravação ou ponte TCP.
     const vendasAntes = await db.venda.count({ where: { storeId: A } })
     const [preview] = await Promise.all([pdv.waitForEvent("popup"), pdv.getByRole("button", { name: "Prévia no navegador" }).click()])
-    await expect(preview.locator("body")).toContainText("PRÉVIA — sem valor fiscal")
+    await expect(preview.locator("body")).toContainText("EXEMPLO-0001")
+    await expect(preview.locator("body")).toContainText("Produto de exemplo 1")
     await expect(preview.locator("body")).toContainText("Volte sempre CX")
     await preview.close()
     expect(await db.venda.count({ where: { storeId: A } })).toBe(vendasAntes)

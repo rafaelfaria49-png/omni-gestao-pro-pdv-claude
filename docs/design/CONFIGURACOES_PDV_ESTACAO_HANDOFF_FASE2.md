@@ -5,6 +5,15 @@ Fase 1 entregue na branch `claude/configuracoes-pdv-estacao-001` (PR draft). Var
 definitiva**. Evidências (capturas, auditorias, protótipo, canvas): pasta local
 `docs/ai-execution/_evidence/OMNI-CONFIGURACOES-PDV-ESTACAO-PHASE1-CLOSEOUT-002/` (não versionada).
 
+## Atualização para a retomada da PR #407
+
+- A Estação registra edição e salvamento no shell da PR #406. O mesmo diálogo trata a saída da seção, links do shell e troca de unidade. A barra compartilhada apresenta o resultado de cada bloco.
+- O salvamento confirma os campos enviados com o GET da unidade. Quando o PUT foi aceito, **Confirmar estado salvo** refaz a leitura. Layout, modo inicial, leitor, visor e impressão continuam em patches independentes.
+- **Ver tela** usa esquemas que acompanham o tema ativo. As capturas de ambientes com dados de identificação foram removidas. A prévia do cupom no navegador usa a venda sintética mostrada na página e o gerador real de impressão.
+- Impressão direta no Windows e leitura de peso são verificáveis com simuladores. A homologação exige equipamento real.
+
+As seções abaixo preservam o diagnóstico e o aceite original da Fase 1.
+
 ## 1. Bloqueios da publicação definitiva
 
 A Fase 1 pode ser revisada e testada, mas **não deve ir para produção** antes de:

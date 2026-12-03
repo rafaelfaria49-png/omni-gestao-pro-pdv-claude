@@ -2,7 +2,7 @@
 
 /** Leitor de código de barras: o que o caixa faz com código não cadastrado, e como isso aparece no caixa. */
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
-import { TriangleAlert } from "lucide-react";
+import { PdvScanInlineNotFound } from "@/components/dashboard/vendas/pdv-scan-inline-feedback";
 import type { PdvScanUnregisteredAction } from "@/lib/pdv-scan-unregistered-action";
 import { DEFAULT_SCAN, SCAN_OPTIONS, type PdvFailure } from "./pdv-station-model";
 import { BlockAlert, SectionHead, UndoButton } from "./pdv-station-controls";
@@ -30,7 +30,7 @@ export function LeitorSection({
         description="O que o caixa faz quando o código bipado não está cadastrado. Vale para Clássico, Assistência, Rápido e Venda Completa."
         scope="unidade"
         pending={pending}
-        extra={pending ? <UndoButton label="Leitor" onClick={onUndo} /> : null}
+        extra={pending ? <UndoButton label="Leitor" onClick={onUndo} disabled={disabled} /> : null}
       />
       <RadioGroupPrimitive.Root
         className="grid gap-1"
@@ -75,20 +75,7 @@ function ScanPreview({ action }: { action: PdvScanUnregisteredAction }) {
     <div className="mt-4 rounded-lg border border-border bg-card p-3">
       <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Como aparece no caixa</p>
       <div className="relative h-11 overflow-hidden rounded-lg border border-border bg-background" aria-hidden>
-        {/* Mesma composição do aviso real (components/dashboard/vendas/pdv-scan-inline-feedback.tsx) */}
-        <div className="absolute inset-0 flex items-center gap-1.5 overflow-hidden bg-background px-2.5 text-[13px] font-semibold text-destructive">
-          <TriangleAlert className="h-4 w-4 shrink-0" />
-          <span className="truncate">
-            Produto não cadastrado · <span className="font-mono">{code}</span>
-            {action === "warn_offer_avulso" ? (
-              <>
-                {" · "}
-                <kbd className="rounded border border-destructive/30 bg-destructive/10 px-1 py-px font-sans text-[10px] font-bold uppercase">Insert</kbd> para
-                Item Avulso
-              </>
-            ) : null}
-          </span>
-        </div>
+        <PdvScanInlineNotFound feedback={{ code, seq: 0, suggestsAvulso: action === "warn_offer_avulso" }} />
       </div>
       <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
         {action === "warn_continue"

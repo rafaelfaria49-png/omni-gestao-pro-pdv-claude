@@ -12,10 +12,10 @@ import { buildPdvReceiptEscPos } from "@/lib/escpos";
 import { sendEscPosViaProxy } from "@/lib/thermal-print";
 import { printPdvSaleReceipt } from "@/lib/pdv-print-runtime";
 import { configPadrao } from "@/lib/config-empresa";
-import { normalizeImpressao } from "./pdv-station-model";
+import { normalizeImpressao, SAMPLE_SALE } from "./pdv-station-model";
 import type { ReceiptStore } from "./ReceiptPreview";
 
-export function usePrintActions(imp: PdvImpressaoConfig, receiptStore: ReceiptStore) {
+export function usePrintActions(imp: PdvImpressaoConfig, receiptStore: ReceiptStore, dataHora: string) {
   const { toast } = useToast();
   const { settings } = useStoreSettings();
   const [testing, setTesting] = useState(false);
@@ -59,15 +59,12 @@ export function usePrintActions(imp: PdvImpressaoConfig, receiptStore: ReceiptSt
       logoUrl: receiptStore.logoUrl ?? null,
       forceBrowserFallback: true,
       input: {
-        nomeFantasia: receiptStore.nomeFantasia,
-        cnpj: receiptStore.cnpj,
-        enderecoLinha: receiptStore.enderecoLinha,
-        itens: [{ name: "PRÉVIA — sem valor fiscal", quantity: 1, unitPrice: 0, lineTotal: 0 }],
-        subtotal: 0,
+        ...receiptStore,
+        ...SAMPLE_SALE,
+        itens: SAMPLE_SALE.itens.map((item) => ({ ...item, unitPrice: item.lineTotal / item.quantity })),
         taxes: 0,
         discount: 0,
-        total: 0,
-        dataHora: new Date().toLocaleString("pt-BR"),
+        dataHora,
       },
     });
     if (!result.ok) toast({ title: "Prévia indisponível", description: result.error, variant: "destructive" });

@@ -61,7 +61,7 @@ export function ImpressaoSection({
         }
         scope="unidade"
         pending={dirty}
-        extra={dirty ? <UndoButton label="Impressão" onClick={onUndo} /> : null}
+        extra={dirty ? <UndoButton label="Impressão" onClick={onUndo} disabled={disabled} /> : null}
       />
 
       <Eyebrow>Cupom</Eyebrow>

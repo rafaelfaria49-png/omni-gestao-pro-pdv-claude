@@ -143,14 +143,19 @@ describe("Provider e cartão reais com servidor/serial simulados", () => {
     fireEvent.click(await screen.findByRole("switch", { name: VISOR }))
     save()
     const alert = await screen.findByRole("alert")
-    expect(alert.textContent).toContain("Não foi possível salvar o visor de peso. Suas alterações continuam pendentes; tente novamente.")
+    expect(alert.textContent).toContain(kind === "server" ? "Balança: não foi salvo" : "Balança: confirmação pendente")
     await act(async () => {})
     // O rascunho sobrevive à falha e à sincronização seguinte com o servidor.
     expect(isOn(visorSwitch())).toBe(false)
     expect(screen.queryByText("Preferência do visor salva nesta unidade.")).toBeNull()
-    expect(screen.getByRole("button", { name: "Salvar alterações" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: kind === "server" ? "Salvar alterações" : "Confirmar estado salvo" })).toBeTruthy()
     expect(records["loja-a"].pdvScaleVisorVisible).toBeUndefined()
-    fireEvent.click(screen.getByRole("button", { name: "Desfazer alterações em Balança" }))
+    if (kind === "malformed") {
+      fireEvent.click(screen.getByRole("button", { name: "Confirmar estado salvo" }))
+      await screen.findByRole("alert")
+      expect(writes).toHaveLength(1)
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Descartar" }))
     expect(isOn(visorSwitch())).toBe(true)
     expect(screen.queryByRole("alert")).toBeNull()
   })

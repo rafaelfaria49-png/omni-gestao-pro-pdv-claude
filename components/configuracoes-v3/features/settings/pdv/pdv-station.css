@@ -1,8 +1,7 @@
 /*
  * Configurações → PDV e impressão (“Estação de caixa”).
  *
- * Só deriva dos tokens do tema ativo (app/globals.css e, dentro de Configurações, a paleta de
- * configuracoes-v3.css) por color-mix — nenhum tema próprio. Misturas entre dois tokens em OKLAB:
+ * Deriva dos tokens Omni Premium da seção Configurações. Misturas entre dois tokens em OKLAB:
  * em OKLCH o matiz é interpolado e o âmbar de pendência desviava para o verde no Midnight.
  * Tamanhos de texto ficam em classes Tailwind no markup, para que styles/legibility.css os reforce.
  * Exceção de domínio documentada: o papel térmico da prévia é branco em todos os temas
@@ -12,24 +11,22 @@
 
 @layer components {
 .cx-root {
-  --cx-raised: var(--card);
-  --cx-inset: color-mix(in oklab, var(--muted) 70%, var(--background));
-  --cx-hover: color-mix(in oklch, var(--foreground) 5%, transparent);
-  --cx-press: color-mix(in oklch, var(--foreground) 8%, transparent);
-  --cx-line: color-mix(in oklch, var(--border) 90%, transparent);
-  --cx-line-strong: color-mix(in oklab, var(--border) 70%, var(--foreground) 12%);
-  --cx-ink: var(--foreground);
-  --cx-ink-3: var(--muted-foreground);
-  --cx-accent-ink: color-mix(in oklab, var(--primary) 60%, var(--foreground));
-  /* Seleção: acento puxado para a tinta. No Light (vermelho da marca) vira bordô — nunca “erro”. */
-  --cx-select: color-mix(in oklab, var(--primary) 42%, var(--foreground));
+  --cx-raised: var(--cfg-surface);
+  --cx-inset: var(--cfg-inset);
+  --cx-hover: color-mix(in oklch, var(--cfg-fg) 5%, transparent);
+  --cx-press: color-mix(in oklch, var(--cfg-fg) 8%, transparent);
+  --cx-line: var(--cfg-border);
+  --cx-line-strong: var(--cfg-border-strong);
+  --cx-ink: var(--cfg-fg);
+  --cx-ink-3: var(--cfg-muted);
+  --cx-accent-ink: var(--cfg-primary-text);
+  --cx-select: color-mix(in oklab, var(--cfg-primary-text) 60%, var(--cfg-fg));
   --cx-select-halo: color-mix(in oklch, var(--cx-select) 14%, transparent);
   /* Âmbar puxado para a tinta: ≥ 3:1 sobre o fundo nos temas claros e escuros. */
-  --cx-pending: color-mix(in oklab, var(--warning) 68%, var(--foreground));
-  --cx-pending-soft: color-mix(in oklch, var(--warning) 20%, transparent);
-  --cx-switch-off: color-mix(in oklab, var(--foreground) 14%, var(--background));
-  --cx-switch-edge: color-mix(in oklab, var(--foreground) 50%, var(--background));
-  --cx-shadow-float: 0 14px 36px -14px oklch(0 0 0 / 0.38), 0 2px 6px -2px oklch(0 0 0 / 0.14);
+  --cx-pending: var(--cfg-warning-fg);
+  --cx-pending-soft: var(--cfg-warning-soft);
+  --cx-switch-off: var(--cfg-switch-off);
+  --cx-switch-edge: color-mix(in oklab, var(--cfg-fg) 50%, var(--cfg-canvas));
   --cx-paper: oklch(0.993 0.002 250);
   --cx-paper-ink: oklch(0.2 0.01 250);
   --cx-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -56,6 +53,8 @@
 }
 
 /* ── Seções e linhas (folha aberta, sem cartões) ────────────────────────── */
+.cx-index { border-color: var(--cx-line); color: var(--cx-ink-3); }
+.cx-index a:hover { color: var(--cx-ink); }
 .cx-section { scroll-margin-top: 12px; }
 .cx-section + .cx-section { margin-top: 40px; }
 .cx-rows { border-top: 1px solid var(--cx-line); }
@@ -115,10 +114,8 @@
   width: 22px;
   height: 22px;
   border-radius: 999px;
-  /* Mesma cor do contorno de seleção (≥ 3:1 sobre o fundo em todos os temas). Dentro de Configurações,
-     a paleta local do Midnight deixa --primary-foreground sobre --primary em 2:1. */
   background: var(--cx-select);
-  color: var(--background);
+  color: var(--cfg-canvas);
   box-shadow: 0 0 0 3px var(--cx-raised);
 }
 @container cxpdv (max-width: 599px) {
@@ -351,25 +348,13 @@
 .cx-logo-slot { display: grid; place-items: center; height: 40px; margin-bottom: 6px; }
 
 /* ── Barra de alterações pendentes ──────────────────────────────────────── */
-.cx-dock {
-  position: sticky;
-  bottom: 16px;
-  z-index: 20;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 16px;
-  margin-top: 28px;
-  padding: 10px 10px 10px 16px;
-  border-radius: calc(var(--radius) + 8px);
-  border: 1px solid var(--cx-line-strong);
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: var(--cx-shadow-float);
-  animation: cx-rise 0.18s ease-out both;
-}
-.cx-dock[data-tone="error"] { border-color: color-mix(in oklch, var(--destructive) 55%, transparent); }
+.cx-root .cfg-dirty-dock { animation: cx-rise 0.18s ease-out both; }
+.cx-root .cfg-dirty-dock:has([role="alert"]) { border-color: var(--cfg-danger-border); }
 @keyframes cx-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+@container cxpdv (max-width: 599px) {
+  .cx-root .cfg-dirty-dock button { min-height: 44px !important; }
+}
 
 /* ── Esqueleto ──────────────────────────────────────────────────────────── */
 .cx-skel { border-radius: var(--radius); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
