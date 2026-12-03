@@ -156,6 +156,7 @@ test("Estação persiste o layout canônico e protege rascunhos ao trocar de pá
   await page.goto("/dashboard/configuracoes?sec=pdv")
   const station = page.getByTestId("pdv-station")
   const save = station.getByRole("button", { name: "Salvar alterações" })
+  const quickClassic = station.getByTestId("pdv-classic-modo-inicial").getByRole("radio", { name: "Simplificado", exact: true })
   const beforeB = await settingsOf(B)
   for (const [tile, main, classic] of [
     ["pdv-supermercado", "supermercado", "lovable"],
@@ -164,7 +165,7 @@ test("Estação persiste o layout canônico e protege rascunhos ao trocar de pá
   ] as const) {
     const layout = station.getByTestId(tile).getByRole("radio")
     await layout.click()
-    if (tile === "pdv-classic") await station.getByRole("radio", { name: "Simplificado" }).click()
+    if (tile === "pdv-classic") await quickClassic.click()
     await save.click()
     await expect(save).toHaveCount(0)
     const stored = await settingsOf(ASSIST)
@@ -174,7 +175,12 @@ test("Estação persiste o layout canônico e protege rascunhos ao trocar de pá
     await page.reload()
     await expect(layout).toBeChecked()
   }
-  await expect(station.getByRole("radio", { name: "Simplificado" })).toBeChecked()
+  await expect(quickClassic).toBeChecked()
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("omnigestao-pdv-modo")) localStorage.removeItem(key)
+    }
+  })
   await page.goto("/dashboard/vendas")
   await expect(page).toHaveURL(/modo=rapido/)
   await page.goto("/dashboard/configuracoes?sec=pdv")
@@ -224,6 +230,7 @@ test("Estação persiste o layout canônico e protege rascunhos ao trocar de pá
   await expect(footer).toHaveValue("Edição temporária QA")
   await changeStore()
   await dialog.getByRole("button", { name: "Descartar e trocar unidade" }).click()
+  await expect(footer).toBeEnabled()
   await expect(footer).toHaveValue("")
   expect(await settingsOf(B)).toEqual(beforeB)
   expect((await settingsOf(ASSIST)).impressao.rodapeCupom).toBe("Rodapé confirmado QA")
