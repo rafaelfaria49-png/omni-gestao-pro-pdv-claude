@@ -8,19 +8,22 @@
   - Instância única: define GASTOS_WORKER_LOCK_FILE (o worker sai com código 3 se já houver outro processo vivo).
   - Reinício com backoff exponencial (5 s → 5 min) após falha; volta a 5 s depois de 10 min estável.
   - Logs JSON do worker (sem segredo nem PII) em %ProgramData%\OmniGestao\logs, um arquivo por dia, retenção de 14 dias.
-  - Encerramento: parar a Tarefa Agendada envia término ao processo; leases e envios INICIADOS ficam duráveis no PostgreSQL
-    e são recuperados pelo próximo worker (lease vencida → RETENTAVEL ou ENVIO_INCERTO, nunca reenvio cego).
+  - Encerramento: use Parar-WorkerGestorMoney.ps1 (para a tarefa E o node; só parar a tarefa pode deixar o node vivo).
+    Leases e envios INICIADOS ficam duráveis no PostgreSQL e são recuperados pelo próximo worker
+    (lease vencida → RETENTAVEL ou ENVIO_INCERTO, nunca reenvio cego).
   Não ativa nada por si: os gates (GESTOR_MONEY_*, GASTOS_WORKER_*) vêm do arquivo de ambiente autorizado.
 #>
 [CmdletBinding()]
 param(
   [string]$EnvFile = (Join-Path $env:ProgramData "OmniGestao\gestor-money-worker.env"),
-  [string]$RepoDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path,
+  [string]$RepoDir = "",
   [string]$LogDir = (Join-Path $env:ProgramData "OmniGestao\logs"),
   [switch]$Once
 )
 
 $ErrorActionPreference = "Stop"
+# $PSScriptRoot não existe nos valores padrão de param() no Windows PowerShell 5.1.
+if (-not $RepoDir) { $RepoDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path }
 
 if (-not (Test-Path -LiteralPath $EnvFile)) { Write-Error "Arquivo de ambiente ausente: $EnvFile"; exit 2 }
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
@@ -34,6 +37,8 @@ foreach ($linha in Get-Content -LiteralPath $EnvFile -Encoding UTF8) {
   $k = $l.Substring(0, $i).Trim()
   $v = $l.Substring($i + 1).Trim().Trim('"')
   if ($k -notmatch '^[A-Z][A-Z0-9_]{0,127}$') { continue }
+  # Variáveis que mudam o que é executado nunca vêm do arquivo de ambiente.
+  if (@("PATH", "PATHEXT", "NODE_OPTIONS", "NODE_PATH", "COMSPEC", "PSMODULEPATH") -contains $k) { continue }
   [Environment]::SetEnvironmentVariable($k, $v, "Process")
   $nomes += $k
 }

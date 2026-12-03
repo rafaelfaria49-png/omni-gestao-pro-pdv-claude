@@ -12,12 +12,14 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
   [string]$NomeTarefa = "OmniGestao-GestorMoney-Worker",
-  [string]$RepoDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path,
+  [string]$RepoDir = "",
   [string]$EnvFile = (Join-Path $env:ProgramData "OmniGestao\gestor-money-worker.env"),
   [switch]$Remover
 )
 
 $ErrorActionPreference = "Stop"
+# $PSScriptRoot não existe nos valores padrão de param() no Windows PowerShell 5.1.
+if (-not $RepoDir) { $RepoDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path }
 
 if ($Remover) {
   if ($PSCmdlet.ShouldProcess($NomeTarefa, "Parar e remover a tarefa agendada")) {

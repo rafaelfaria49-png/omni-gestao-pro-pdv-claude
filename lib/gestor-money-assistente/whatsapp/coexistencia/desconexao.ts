@@ -102,7 +102,10 @@ export async function registrarDesconexoesGestao(ingress: PrismaClient, payload:
         r.canaisAfetados.push(canal.canalId)
       } catch (e) {
         // Canal desativado/alterado entre a leitura e a gravação já está bloqueado: nada a marcar.
-        if (e instanceof MensageriaError && (e.codigo === "CANAL_INVALIDO" || e.codigo === "CANAL_ALTERADO")) { r.ignoradas++; continue }
+        // Envelope permanente (inválido ou reentrega antiga de canal recadastrado) não pode virar retry eterno.
+        if (e instanceof MensageriaError && ["CANAL_INVALIDO", "CANAL_ALTERADO", "REPLAY_DIVERGENTE", "INGRESSO_INVALIDO"].includes(e.codigo)) {
+          r.ignoradas++; continue
+        }
         throw e
       }
     }

@@ -20,7 +20,8 @@ export const metadata: Metadata = { title: "Gestor Money · Coexistence · OmniG
 export default async function GestorMoneyCoexistenciaPage() {
   if (!configuracaoCoex(process.env)) notFound()
   const session = await auth()
-  if (String(session?.user?.role ?? "").toUpperCase() !== "SUPER_ADMIN" || !isPlatformSession(session)) notFound()
+  if (String(session?.user?.role ?? "").toUpperCase() !== "SUPER_ADMIN" || !isPlatformSession(session) ||
+    session?.user?.mustChangePassword) notFound()
   return (
     <div className="mx-auto w-full min-w-0 max-w-2xl space-y-4 py-6">
       <CoexistenciaSignupPanel

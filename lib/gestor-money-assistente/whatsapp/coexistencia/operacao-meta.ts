@@ -7,6 +7,7 @@
  *   Recusa sem confirmação explícita, sem WABA exclusiva, com número comercial protegido ou callback fora do domínio.
  * Nunca chama `/register`, `smb_app_data` nem envia mensagens. Nunca imprime token.
  */
+import { DESTINO_COMERCIAL_FOUNDER } from "../piloto-founder"
 import { SUFIXOS_COMERCIAIS_PROTEGIDOS, type FetchGraph } from "./onboarding"
 
 export const CAMINHO_CALLBACK_FINANCEIRO = "/api/gestor-money/whatsapp/webhook"
@@ -17,6 +18,8 @@ const digitos = (s: string) => s.replace(/\D/g, "")
 export type VerificacaoNumero = {
   wabaId: string; phoneNumberId: string; exclusiva: boolean; numeroComercial: boolean; isOnBizApp: boolean | null
   platformType: string | null; appsInscritos: string[]; overrideCallback: string | null; finalTelefone: string | null
+  /** Só para comparação interna; o CLI imprime apenas `finalTelefone`. */
+  telefoneCompleto: string | null
 }
 
 async function ler(fetchFn: FetchGraph, url: string, token: string) {
@@ -48,13 +51,18 @@ export async function verificarNumeroFinanceiro(input: { wabaId: string; phoneNu
     overrideCallback: typeof cfg.whatsapp_business_account === "string" ? cfg.whatsapp_business_account
       : typeof cfg.phone_number === "string" ? cfg.phone_number : null,
     finalTelefone: exibido ? exibido.slice(-4) : null,
+    telefoneCompleto: exibido || null,
   }
 }
 
-export function validarCallbackFinanceiro(url: string): boolean {
+/** Host oficial do callback financeiro. Fora dele (typo, domínio parecido) a inscrição é recusada. */
+export const HOST_CALLBACK_FINANCEIRO_PADRAO = "omni-gestao-pro.vercel.app"
+
+export function validarCallbackFinanceiro(url: string, hostPermitido = HOST_CALLBACK_FINANCEIRO_PADRAO): boolean {
   try {
     const u = new URL(url)
-    return u.protocol === "https:" && u.pathname === CAMINHO_CALLBACK_FINANCEIRO && !u.search && !u.hash && url.length <= 200
+    return u.protocol === "https:" && u.hostname === hostPermitido && !u.port && !u.username && !u.password &&
+      u.pathname === CAMINHO_CALLBACK_FINANCEIRO && !u.search && !u.hash && url.length <= 200
   } catch { return false }
 }
 
@@ -63,11 +71,17 @@ export type ResultadoInscricao = { ok: true; simulado: boolean; verificacao: Ver
 export async function inscreverComOverride(input: {
   wabaId: string; phoneNumberId: string; token: string; graphVersion: string; appId: string
   callbackUrl: string; verifyToken: string; confirmacao: string
+  /** E.164 do número financeiro autorizado (produção: fixo no 0730). */
+  destinoE164?: string
+  hostCallback?: string
 }, fetchFn: FetchGraph): Promise<ResultadoInscricao> {
-  if (!validarCallbackFinanceiro(input.callbackUrl)) return { ok: false, codigo: "CALLBACK_INVALIDO" }
+  if (!validarCallbackFinanceiro(input.callbackUrl, input.hostCallback)) return { ok: false, codigo: "CALLBACK_INVALIDO" }
   if (input.verifyToken.length < 16) return { ok: false, codigo: "VERIFY_TOKEN_INVALIDO" }
   const v = await verificarNumeroFinanceiro(input, fetchFn)
   if (v.numeroComercial) return { ok: false, codigo: "NUMERO_COMERCIAL" }
+  // Só o número financeiro autorizado: impede mover o webhook de outra WABA (ex.: de outra loja) por engano.
+  const destino = digitos(input.destinoE164 ?? DESTINO_COMERCIAL_FOUNDER)
+  if (!v.telefoneCompleto || v.telefoneCompleto !== destino) return { ok: false, codigo: "NUMERO_DIVERGENTE" }
   if (!v.exclusiva) return { ok: false, codigo: "WABA_NAO_EXCLUSIVA" }
   if (v.isOnBizApp !== true || v.platformType !== "CLOUD_API") return { ok: false, codigo: "NUMERO_FORA_DO_APP" }
   if (v.appsInscritos.some(id => id !== input.appId)) return { ok: false, codigo: "OUTROS_APPS_INSCRITOS" }
@@ -79,5 +93,8 @@ export async function inscreverComOverride(input: {
   })
   const corpo = (await r.json().catch(() => ({}))) as { success?: unknown }
   if (r.status !== 200 || corpo.success !== true) return { ok: false, codigo: `GRAPH_${r.status}` }
-  return { ok: true, simulado: false, verificacao: await verificarNumeroFinanceiro(input, fetchFn) }
+  const depois = await verificarNumeroFinanceiro(input, fetchFn)
+  // Read-back: a Meta precisa refletir exatamente o callback financeiro pedido.
+  if (depois.overrideCallback !== input.callbackUrl) return { ok: false, codigo: "OVERRIDE_NAO_CONFIRMADO" }
+  return { ok: true, simulado: false, verificacao: depois }
 }

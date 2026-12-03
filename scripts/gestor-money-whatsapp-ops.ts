@@ -121,12 +121,15 @@ async function main() {
     }
     const ids = { wabaId: exigirArg("waba-id"), phoneNumberId: exigirArg("phone-number-id"), token, graphVersion }
     if (cmd === "meta-check") {
-      process.stdout.write(JSON.stringify({ ok: true, verificacao: await verificarNumeroFinanceiro(ids, fetchFn) }) + "\n")
+      // O número completo fica só na comparação interna; a saída mostra os 4 finais.
+      const { telefoneCompleto: _omitido, ...verificacao } = await verificarNumeroFinanceiro(ids, fetchFn)
+      void _omitido
+      process.stdout.write(JSON.stringify({ ok: true, verificacao }) + "\n")
       return
     }
     const r = await inscreverComOverride({ ...ids, appId: exigirArg("app-id"), callbackUrl: exigirArg("callback-url"),
       verifyToken: process.env.GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN?.trim() ?? "", confirmacao: arg("confirmar") }, fetchFn)
-    process.stdout.write(JSON.stringify(r) + "\n")
+    process.stdout.write(JSON.stringify(r.ok ? { ...r, verificacao: { ...r.verificacao, telefoneCompleto: undefined } } : r) + "\n")
     if (!r.ok) process.exitCode = 1
     return
   }

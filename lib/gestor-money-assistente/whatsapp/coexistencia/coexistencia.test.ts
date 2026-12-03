@@ -196,7 +196,7 @@ describe("account_update de Coexistence", () => {
     expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: "whatsapp_meta_account_update", detail: "PARTNER_REMOVED" }) })
     const quebrado = { whatsAppCanal: { findMany: vi.fn(async () => { throw new Error("db") }) } } as unknown as PrismaClient
     await expect(encaminharAccountUpdateGestao(accountUpdate("PARTNER_REMOVED"), { auditoria: { logsAuditoria: { create } }, ingress: () => quebrado }))
-      .resolves.toEqual({ eventos: 1, registradas: 0 })
+      .resolves.toEqual({ eventos: 1, registradas: 0, falhou: true })
     expect(create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ action: "gm_coex_desconexao_falha_registro" }) })
     expect(await encaminharAccountUpdateGestao({ entry: [{ id: "1", changes: [{ field: "messages", value: {} }] }] },
       { auditoria: { logsAuditoria: { create } }, ingress: () => { throw new Error("não deveria") } })).toEqual({ eventos: 0, registradas: 0 })
@@ -246,9 +246,16 @@ describe("inscrição com override (passo do operador)", () => {
     expect(simulado).toMatchObject({ ok: true, simulado: true, verificacao: { exclusiva: true, numeroComercial: false, isOnBizApp: true } })
     expect(meta.chamadas.some(c => c.method === "POST")).toBe(false)
     const real = metaSimulada()
-    const fetchComPost: FetchGraph = async (url, init) => init?.method === "POST"
-      ? (real.chamadas.push({ url, method: "POST", body: init.body }), { status: 200, json: async () => ({ success: true }) })
-      : real.fetchFn(url, init)
+    let inscrito = false
+    const fetchComPost: FetchGraph = async (url, init) => {
+      if (init?.method === "POST") { inscrito = true; real.chamadas.push({ url, method: "POST", body: init.body }); return { status: 200, json: async () => ({ success: true }) } }
+      if (inscrito && new URL(url).pathname.endsWith(`/${PNID}`)) return { status: 200, json: async () => ({ id: PNID, display_phone_number: "+55 14 99861-0730",
+        is_on_biz_app: true, platform_type: "CLOUD_API", webhook_configuration: { whatsapp_business_account: base.callbackUrl } }) }
+      return real.fetchFn(url, init)
+    }
+    // Sem read-back do override na Meta: recusa mesmo com POST aceito.
+    const semReadBack: FetchGraph = async (url, init) => init?.method === "POST" ? { status: 200, json: async () => ({ success: true }) } : metaSimulada().fetchFn(url, init)
+    expect(await inscreverComOverride({ ...base, confirmacao: CONFIRMACAO_INSCRICAO }, semReadBack)).toEqual({ ok: false, codigo: "OVERRIDE_NAO_CONFIRMADO" })
     expect(await inscreverComOverride({ ...base, confirmacao: CONFIRMACAO_INSCRICAO }, fetchComPost)).toMatchObject({ ok: true, simulado: false })
     const posts = real.chamadas.filter(c => c.method === "POST")
     expect(posts).toHaveLength(1)
@@ -260,6 +267,8 @@ describe("inscrição com override (passo do operador)", () => {
     ["NUMERO_COMERCIAL", { numeros: [{ id: PNID, display_phone_number: "+55 14 99999-8812" }] }],
     ["WABA_NAO_EXCLUSIVA", { numeros: [{ id: PNID, display_phone_number: "+55 14 99861-0730" }, { id: "2", display_phone_number: "+55 11 9" }] }],
     ["OUTROS_APPS_INSCRITOS", { inscritos: ["2202427980234937"] }],
+    ["NUMERO_DIVERGENTE", { numeros: [{ id: PNID, display_phone_number: "+55 11 91234-5678" }],
+      numero: { id: PNID, display_phone_number: "+55 11 91234-5678", is_on_biz_app: true, platform_type: "CLOUD_API" } }],
     ["NUMERO_FORA_DO_APP", { numero: { id: PNID, display_phone_number: "+55 14 99861-0730", is_on_biz_app: false, platform_type: "CLOUD_API" } }],
   ] as const)("recusa %s mesmo com confirmação", async (codigo, opts) => {
     const meta = metaSimulada(opts as Parameters<typeof metaSimulada>[0])
@@ -272,6 +281,8 @@ describe("inscrição com override (passo do operador)", () => {
     expect(validarCallbackFinanceiro("https://omni-gestao-pro.vercel.app/api/webhooks/whatsapp")).toBe(false)
     expect(validarCallbackFinanceiro("http://omni-gestao-pro.vercel.app/api/gestor-money/whatsapp/webhook")).toBe(false)
     expect(validarCallbackFinanceiro(base.callbackUrl + "?x=1")).toBe(false)
+    expect(validarCallbackFinanceiro("https://omni-gestao-pro.vercel.app.evil.tld/api/gestor-money/whatsapp/webhook")).toBe(false)
+    expect(validarCallbackFinanceiro("https://omni-gestao-pro.vercel.app:8443/api/gestor-money/whatsapp/webhook")).toBe(false)
   })
 })
 
@@ -292,6 +303,9 @@ describe("worker: instância única", () => {
     expect(adquirirInstanciaUnica(caminho, { pid: 404, vivo: pid => pid !== 303 })).not.toBeNull()
     b!.liberar() // não remove a trava que agora é do 404
     expect(adquirirInstanciaUnica(caminho, { pid: 505, vivo: () => true })).toBeNull()
+    // PID reaproveitado após reboot: trava anterior ao boot é órfã mesmo com o PID "vivo".
+    writeFileSync(caminho, JSON.stringify({ pid: 606, inicioMs: 1_000 }))
+    expect(adquirirInstanciaUnica(caminho, { pid: 707, vivo: () => true, agora: () => 10_000_000, boot: () => 5_000_000 })).not.toBeNull()
     expect(() => adquirirInstanciaUnica("relativo.lock")).toThrow()
   })
 })

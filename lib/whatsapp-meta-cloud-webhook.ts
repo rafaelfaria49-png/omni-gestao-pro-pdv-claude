@@ -70,7 +70,8 @@ function maskId(id: string): string {
  * Processa payload JSON do webhook Cloud API (após validação opcional de assinatura).
  * Idempotente por `externalMessageId` (wamid).
  */
-export async function processMetaWhatsAppWebhookPayload(raw: unknown): Promise<void> {
+export async function processMetaWhatsAppWebhookPayload(raw: unknown,
+  opcoes: { /** A rota já tratou `account_update` de forma síncrona (antes do 200). */ accountUpdateTratado?: boolean } = {}): Promise<void> {
   if (!raw || typeof raw !== "object") return
 
   const entries = (raw as { entry?: unknown[] }).entry
@@ -89,7 +90,7 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown): Promise<v
 
       // Coexistence do Gestor Money: `account_update` sempre chega ao callback do app (sem override). Repassa só a
       // desconexão ao canal financeiro; o fluxo comercial abaixo segue idêntico. A ponte nunca lança.
-      if ((ch as { field?: unknown }).field === "account_update") {
+      if ((ch as { field?: unknown }).field === "account_update" && !opcoes.accountUpdateTratado) {
         const { encaminharAccountUpdateGestao } = await import("@/lib/gestor-money-assistente/whatsapp/coexistencia/ponte-comercial")
         const { clienteIngressGestorMoney } = await import("@/lib/gestor-money-assistente/whatsapp/ingress-db")
         await encaminharAccountUpdateGestao({ entry: [{ ...(entry as object), changes: [ch] }] },

@@ -17,7 +17,7 @@ const mascarar = (id: string) => (id.length > 7 ? `${id.slice(0, 4)}***${id.slic
 
 export async function encaminharAccountUpdateGestao(envelope: unknown, deps: {
   auditoria: Auditoria; ingress: () => PrismaClient | null
-}): Promise<{ eventos: number; registradas: number }> {
+}): Promise<{ eventos: number; registradas: number; falhou?: true }> {
   const eventos = extrairAccountUpdates(envelope)
   if (!eventos.length) return { eventos: 0, registradas: 0 }
   for (const e of eventos) {
@@ -35,6 +35,7 @@ export async function encaminharAccountUpdateGestao(envelope: unknown, deps: {
     await deps.auditoria.logsAuditoria.create({ data: { action: "gm_coex_desconexao_falha_registro", userLabel: "ingress",
       detail: "Marcador de desconexão não gravado; operador deve desativar o canal (deactivate-channel).", source: "webhook" } })
       .catch(() => undefined)
-    return { eventos: eventos.length, registradas: 0 }
+    // O chamador síncrono devolve 500 para a Meta reentregar (sem isso a desconexão se perderia).
+    return { eventos: eventos.length, registradas: 0, falhou: true }
   }
 }
