@@ -61,4 +61,6 @@ export type MarketplaceReadPage = {
   listings: MarketplaceReadListing[]
   nextCursor: string | null
   unavailable: number
+  /** `paging.total` informado pelo provedor, quando presente. */
+  total?: number
 }

@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma"
 import type { MarketplaceReadOnlyAdapter } from "../read-only-adapter"
 import type { MarketplaceReadPage } from "../read-only-types"
 import type { MercadoLivreConfig } from "./config"
-import { readMercadoLivreAds, reservedMercadoLivreSeller } from "./connection-service"
+import { readMercadoLivreAdsScoped, reservedMercadoLivreSeller } from "./connection-service"
 import { MeliFailure, meliFailure, type MeliFailureCode } from "./errors"
 import { flattenListing, rowChanged, type ExternalListingRow } from "./import-core"
 
@@ -164,10 +164,10 @@ export async function continueMercadoLivreImport(
   if (claim.kind === "failed") throw new MeliFailure(claim.code)
   if (claim.kind === "done") return toDTO(claim.row)
 
-  let page: MarketplaceReadPage
+  let read: { page: MarketplaceReadPage; sellerId: string }
   try {
     // A leitura reaproveita renovação, limites e cursor autenticado da M01. Nenhuma transação fica aberta.
-    page = await readMercadoLivreAds(config, adapter, actor.storeId, claim.row.cursor ?? undefined)
+    read = await readMercadoLivreAdsScoped(config, adapter, actor.storeId, claim.row.cursor ?? undefined)
   } catch (error) {
     const failure = meliFailure(error)
     // O scroll do canal pode ter avançado: qualquer falha exige recomeçar da primeira página.
@@ -179,14 +179,23 @@ export async function continueMercadoLivreImport(
     })
     throw failure
   }
-  return storePage(actor, importId, claim.lease, page)
+  const stored = await storePage(actor, importId, claim.lease, read.page, read.sellerId)
+  if ("failed" in stored) throw new MeliFailure(stored.failed)
+  return stored.import
 }
 
-async function storePage(actor: Actor, importId: string, lease: Date, page: MarketplaceReadPage) {
+async function storePage(
+  actor: Actor, importId: string, lease: Date, page: MarketplaceReadPage, readSellerId: string,
+): Promise<{ import: MarketplaceImportDTO } | { failed: MeliFailureCode }> {
   return withImportLock(actor.storeId, async (tx) => {
     const row = await tx.marketplaceImport.findFirst({ where: { id: importId, storeId: actor.storeId } })
     if (!row || row.status !== "running" || row.leaseExpiresAt?.getTime() !== lease.getTime()) {
       throw new MeliFailure("import_interrupted")
+    }
+    // O grant usado na leitura precisa ser do vendedor desta importação.
+    if (readSellerId !== row.sellerId) {
+      await failImport(tx, actor, row, "account_mismatch")
+      return { failed: "account_mismatch" as const }
     }
     const scope = { storeId: actor.storeId, provider, sellerId: row.sellerId }
     const rows = new Map<string, ExternalListingRow>()
@@ -224,6 +233,13 @@ async function storePage(actor: Actor, importId: string, lease: Date, page: Mark
       })
     }
     const done = page.nextCursor === null
+    const expectedTotal = row.expectedTotal ?? page.total ?? null
+    const seen = row.itemsSeen + row.unavailable + page.listings.length + page.unavailable
+    if (done && expectedTotal !== null && seen < expectedTotal) {
+      // Scan encerrado antes do total informado pelo canal: não é uma importação completa.
+      await failImport(tx, actor, row, "import_interrupted")
+      return { failed: "import_interrupted" as const }
+    }
     let rowsUnseen = 0
     if (done) {
       // Só uma importação completa pode afirmar que um anúncio deixou de aparecer.
@@ -241,6 +257,7 @@ async function storePage(actor: Actor, importId: string, lease: Date, page: Mark
         rowsCreated: { increment: created },
         rowsUpdated: { increment: changed },
         cursor: page.nextCursor,
+        expectedTotal,
         leaseExpiresAt: null,
         ...(done && { status: "completed", finishedAt: now, rowsUnseen }),
       },
@@ -251,6 +268,6 @@ async function storePage(actor: Actor, importId: string, lease: Date, page: Mark
         rowsCreated: updated.rowsCreated, rowsUpdated: updated.rowsUpdated, rowsUnseen, unavailable: updated.unavailable,
       })
     }
-    return toDTO(updated)
+    return { import: toDTO(updated) }
   })
 }

@@ -417,6 +417,13 @@ async function authorizeRead(
 export async function readMercadoLivreAds(
   config: MercadoLivreConfig, adapter: MarketplaceReadOnlyAdapter, storeId: string, cursor?: string,
 ): Promise<MarketplaceReadPage> {
+  return (await readMercadoLivreAdsScoped(config, adapter, storeId, cursor)).page
+}
+
+/** Mesma leitura, informando o vendedor cujo grant foi usado (a importação confere com o seu escopo). */
+export async function readMercadoLivreAdsScoped(
+  config: MercadoLivreConfig, adapter: MarketplaceReadOnlyAdapter, storeId: string, cursor?: string,
+): Promise<{ page: MarketplaceReadPage; sellerId: string }> {
   const authorization = await authorizeRead(config, adapter, storeId, cursor)
   const startedAt = Date.now()
   let page: MarketplaceReadPage
@@ -438,10 +445,10 @@ export async function readMercadoLivreAds(
       await writeState(tx, storeId, { ...metadata, state: "validated" })
     }
   })
-  return {
+  return { sellerId: authorization.sellerId, page: {
     ...page,
     nextCursor: page.nextCursor && sealMeli(config, vaultContext("listings-page", authorization), JSON.stringify({
       scrollId: page.nextCursor, expiresAt: startedAt + CURSOR_TTL_MS,
     })),
-  }
+  } }
 }

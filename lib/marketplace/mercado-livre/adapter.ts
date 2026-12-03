@@ -38,6 +38,7 @@ const sellerResponse = z.object({
 const scanResponse = z.object({
   results: z.array(itemId).max(PAGE_SIZE),
   scroll_id: z.string().min(1).max(2048).nullish(),
+  paging: z.object({ total: z.number().int().nonnegative().safe() }).nullish(),
 })
 
 const itemResponse = z.object({
@@ -184,7 +185,8 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
       accessToken,
       pagination: Boolean(cursor),
     }))
-    if (!page.results.length) return { listings: [], nextCursor: null, unavailable: 0 }
+    const total = page.paging ? { total: page.paging.total } : {}
+    if (!page.results.length) return { listings: [], nextCursor: null, unavailable: 0, ...total }
     if (!page.scroll_id || new Set(page.results).size !== page.results.length) throw new MeliFailure("communication_error")
     const lookup = new URLSearchParams({ ids: page.results.join(","), attributes: itemFields })
     const batch = parse(multigetResponse, await this.request(`/items?${lookup}`, { accessToken }))
@@ -203,7 +205,7 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
       items.set(item.id, projectListing(item))
     }
     const listings = page.results.flatMap((id) => items.get(id) ?? [])
-    return { listings, nextCursor: page.scroll_id, unavailable: page.results.length - listings.length }
+    return { listings, nextCursor: page.scroll_id, unavailable: page.results.length - listings.length, ...total }
   }
 
   private async token(params: Record<string, string>): Promise<MarketplaceGrant> {

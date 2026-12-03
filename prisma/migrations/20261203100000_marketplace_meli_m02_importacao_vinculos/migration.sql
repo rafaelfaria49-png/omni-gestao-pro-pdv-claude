@@ -1,3 +1,8 @@
+-- M02 · aditiva: três tabelas novas. As FKs pegam SHARE ROW EXCLUSIVE em stores, estoque_produtos e
+-- vestuario_variantes; o timeout evita enfileirar escritas do PDV atrás de uma transação longa.
+-- Se estourar, a migration falha sem efeito: repita em janela de baixo movimento.
+SET lock_timeout = '5s';
+
 -- CreateTable
 CREATE TABLE "marketplace_imports" (
     "id" TEXT NOT NULL,
@@ -11,6 +16,7 @@ CREATE TABLE "marketplace_imports" (
     "rowsUpdated" INTEGER NOT NULL DEFAULT 0,
     "rowsUnseen" INTEGER NOT NULL DEFAULT 0,
     "unavailable" INTEGER NOT NULL DEFAULT 0,
+    "expectedTotal" INTEGER,
     "cursor" TEXT,
     "leaseExpiresAt" TIMESTAMP(3),
     "errorCode" TEXT,

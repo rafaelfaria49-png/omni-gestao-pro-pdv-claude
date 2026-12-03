@@ -1134,6 +1134,8 @@ model MarketplaceImport {
   rowsUpdated    Int                 @default(0) @map("rowsUpdated")
   rowsUnseen     Int                 @default(0) @map("rowsUnseen")
   unavailable    Int                 @default(0) @map("unavailable")
+  /** `paging.total` do canal na leitura; scan que termina antes dele não conclui a importação. */
+  expectedTotal  Int?                @map("expectedTotal")
   cursor         String?             @map("cursor") @db.Text
   /** Página reservada por um worker; vencida = importação interrompida. */
   leaseExpiresAt DateTime?           @map("leaseExpiresAt")

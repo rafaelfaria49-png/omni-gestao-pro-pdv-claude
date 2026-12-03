@@ -44,6 +44,10 @@ As tabelas simuladas da Fase 2 (`marketplace_product_links`, `marketplace_listin
 Concorrência: confirmação usa lock por anúncio e por alvo, mais `SELECT … FOR UPDATE` na linha do anúncio, que
 serializa com a importação. A chave única do vínculo cobre a última corrida.
 
+Conclusão da importação exige duas confirmações: o vendedor do grant usado em cada página é o vendedor da importação
+(`account_mismatch` caso contrário) e, quando o canal informa `paging.total`, itens vistos + indisponíveis precisam
+alcançá-lo. Scan que termina antes encerra como `import_interrupted`, sem marcar ausentes.
+
 ## Isolamento
 
 - Toda rota passa por `requireModuleApi`, `requireMarketplaceApi` (sessão, assinatura, membership, `hubs.marketplace`)
@@ -71,6 +75,17 @@ desfazer. Os textos dizem explicitamente que nada é alterado no canal nem no es
   idempotência, lease, falha, reimportação, sugestões, grade/variante, versão, concorrência, desfazer, isolamento por loja
   e vendedor, FKs compostas.
 - `e2e/marketplace-meli/m02-import.spec.ts`: HUB real com NextAuth, PostgreSQL descartável e provedor simulado.
+
+## Revisão independente de segurança (03/12/2026)
+
+Sem achado crítico, alto ou médio. Tratados: conferência do vendedor por página, guarda de `paging.total` e
+`lock_timeout = 5s` na migration (as FKs travam `stores`, `estoque_produtos` e `vestuario_variantes` por instantes;
+aplicar em janela de baixo movimento). Decisões registradas:
+
+- Exclusão física de produto ou variante remove o vínculo em cascata sem evento `link_removed` (mesmo comportamento de
+  `marketplace_product_links`); o histórico de confirmação permanece em `logs_auditoria`.
+- Leitura e escrita de vínculos usam a mesma permissão do HUB Marketplace; perfil só-leitura fica para decisão de produto.
+- Busca usa `contains` do Prisma (curingas `%`/`_` não escapados), sempre restrita à loja e ao vendedor.
 
 ## Pendências desta camada
 

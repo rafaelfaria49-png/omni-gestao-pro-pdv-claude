@@ -111,7 +111,7 @@ globalThis.fetch = async (input, init) => {
     if (kind === "catalog") {
       const key = scroll ?? ""
       if (!Object.hasOwn(catalogPages, key)) return Response.json({ error: "scroll_invalido" }, { status: 400 })
-      return Response.json({ results: catalogPages[key], scroll_id: catalogNext[key] })
+      return Response.json({ results: catalogPages[key], scroll_id: catalogNext[key], paging: { total: 3, limit: 20 } })
     }
     if (kind === "limited" && scroll) return Response.json({}, { status: 429, headers: { "Retry-After": "12" } })
     return Response.json({

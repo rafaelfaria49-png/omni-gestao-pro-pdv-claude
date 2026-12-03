@@ -56,6 +56,7 @@ class FakeAdapter implements MarketplaceReadOnlyAdapter {
   readonly provider = "MERCADO_LIVRE" as const
   calls: (string | undefined)[] = []
   failOn: string | null = null
+  total: number | undefined
   constructor(public pages: MarketplaceReadListing[][], public sellerId: string) {}
   authorizationUrl(): string { throw new Error("não usado") }
   exchangeCode(): never { throw new Error("não usado") }
@@ -67,7 +68,7 @@ class FakeAdapter implements MarketplaceReadOnlyAdapter {
     if (this.failOn !== null && cursor === this.failOn) throw new MeliFailure("communication_error")
     const index = cursor ? Number(cursor.slice(1)) : 0
     const listings = this.pages[index] ?? []
-    return { listings, nextCursor: listings.length ? `c${index + 1}` : null, unavailable: 0 }
+    return { listings, nextCursor: listings.length ? `c${index + 1}` : null, unavailable: 0, ...(this.total !== undefined && { total: this.total }) }
   }
 }
 
@@ -190,6 +191,18 @@ describe("M02 · importação paginada", () => {
     const latest = await db.marketplaceImport.findFirstOrThrow({ where: { storeId: A }, orderBy: { startedAt: "desc" } })
     expect(latest).toMatchObject({ status: "failed", errorCode: "communication_error", cursor: null })
     expect(await db.marketplaceExternalListing.count({ where: { storeId: A, syncState: "not_seen" } })).toBe(0)
+  })
+
+  it("scan que termina antes do paging.total do canal não conclui nem marca ausentes", async () => {
+    const adapter = new FakeAdapter([[listing("MLB9002", { sku: "sku-b" })]], SELLER_A)
+    adapter.total = 4
+    await rejects(runImport(adapter), "import_interrupted")
+    const latest = await db.marketplaceImport.findFirstOrThrow({ where: { storeId: A }, orderBy: { startedAt: "desc" } })
+    expect(latest).toMatchObject({ status: "failed", errorCode: "import_interrupted", expectedTotal: 4, rowsUnseen: 0 })
+    expect(await db.marketplaceExternalListing.count({ where: { storeId: A, syncState: "not_seen" } })).toBe(0)
+    const complete = new FakeAdapter(catalog(), SELLER_A)
+    complete.total = 3
+    expect(await runImport(complete)).toMatchObject({ status: "completed", rowsUnseen: 0 })
   })
 
   it("reimportação completa atualiza versão do que mudou e marca o que sumiu", async () => {
