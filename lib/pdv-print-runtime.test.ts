@@ -67,6 +67,18 @@ afterEach(() => {
 })
 
 describe("PDV thermal print runtime", () => {
+  it("omite a linha de endereço vazia no HTML e no ESC/POS", async () => {
+    const input = { ...receipt, enderecoLinha: ",  - , / - CEP: " }
+    const bytes = buildPdvReceiptEscPos(input)
+    expect(new TextDecoder("windows-1252").decode(bytes)).not.toContain("CEP:")
+
+    const browser = captureBrowserPrint()
+    await printPdvSaleReceipt({ config: config(), input, forceBrowserFallback: true })
+    const printed = browser.document().querySelector(".wrap")
+    expect(printed?.textContent).toContain(receipt.nomeFantasia)
+    expect(printed?.textContent).not.toContain("CEP:")
+  })
+
   it("inclui dinheiro recebido e troco no ESC/POS real", () => {
     const bytes = buildPdvReceiptEscPos(receipt)
     const text = Buffer.from(bytes).toString("latin1")

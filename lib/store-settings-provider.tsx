@@ -325,8 +325,8 @@ export function StoreSettingsProvider({ children }: { children: ReactNode }) {
   )
 
   const resolvedClassicLayout = useMemo(
-    () => resolvePdvClassicLayoutServerFirst(blob.pdvParams?.pdvClassicLayout, storeId),
-    [blob.pdvParams?.pdvClassicLayout, storeId]
+    () => resolvePdvClassicLayoutServerFirst(blob.pdvParams?.pdvClassicLayout, storeId, blob.v3PdvSectionCard),
+    [blob.pdvParams?.pdvClassicLayout, blob.v3PdvSectionCard, storeId]
   )
 
   const resolvedScanUnregisteredAction = useMemo(
