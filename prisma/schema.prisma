@@ -831,7 +831,11 @@ model Produto {
   name         String   @map("name")
   brand        String   @default("") @map("brand")
   supplierName String   @default("") @map("supplierName")
-  stock        Int      @default(0) @map("stock")
+  /**
+   * Saldo na unidade comercial do produto. UN: inteiro. KG: até 3 casas, sempre
+   * quantizado em milésimos pelo boundary canônico (`lib/estoque/stock-quantity.ts`).
+   */
+  stock        Float    @default(0) @map("stock")
   /**
    * Custo unitário (planilhas/backup): coluna `price_cost` no Supabase.
    */
@@ -892,10 +896,10 @@ model MovimentacaoEstoque {
   /** "manual" | "importacao" | "os" | "pdv" | "cancelamento_pdv" | "correcao_pdv" | "devolucao" | "inventario" | "cadastro" */
   origem String @default("manual") @map("origem")
 
-  /** Delta assinado aplicado ao saldo (+ entrada, +/- ajuste). */
-  quantidade    Int @map("quantidade")
-  estoqueAntes  Int @map("estoqueAntes")
-  estoqueDepois Int @map("estoqueDepois")
+  /** Delta assinado aplicado ao saldo (+ entrada, +/- ajuste). Unidade e precisão de `Produto.stock`. */
+  quantidade    Float @map("quantidade")
+  estoqueAntes  Float @map("estoqueAntes")
+  estoqueDepois Float @map("estoqueDepois")
 
   custoUnitario    Float @default(0) @map("custoUnitario")
   custoMedioAntes  Float @default(0) @map("custoMedioAntes")
@@ -968,7 +972,8 @@ model ProdutoDeposito {
   produto    Produto  @relation(fields: [produtoId], references: [id], onDelete: Cascade)
   depositoId String   @map("depositoId")
   deposito   Deposito @relation(fields: [depositoId], references: [id], onDelete: Cascade)
-  quantidade Int      @default(0) @map("quantidade")
+  /** Unidade e precisão de `Produto.stock`. */
+  quantidade Float    @default(0) @map("quantidade")
   createdAt  DateTime @default(now()) @map("createdAt")
   updatedAt  DateTime @default(now()) @updatedAt @map("updatedAt")
 
@@ -1666,7 +1671,10 @@ model ItemVenda {
   venda         Venda   @relation(fields: [vendaId], references: [id], onDelete: Cascade)
   inventoryId   String? @map("inventoryId")
   nome          String  @default("") @map("nome")
-  quantidade    Int     @default(1) @map("quantidade")
+  /** UN keeps the legacy integer OID. KG uses NULL so required-Int clients fail closed. */
+  quantidade    Int?    @default(1) @map("quantidade")
+  /** Exact KG quantity. CHECK limits precision to three decimals without SQL rounding. */
+  quantidadeKg  Decimal? @map("quantidadeKg") @db.Decimal(65, 30)
   precoUnitario Float   @default(0) @map("precoUnitario")
   lineTotal     Float   @default(0) @map("lineTotal")
 
@@ -1719,7 +1727,10 @@ model ItemDevolucaoVenda {
   devolucao     DevolucaoVenda @relation(fields: [devolucaoId], references: [id], onDelete: Cascade)
   inventoryId   String?        @map("inventoryId")
   nome          String         @default("") @map("nome")
-  quantidade    Int            @default(1) @map("quantidade")
+  /** UN keeps the legacy integer quantity. KG uses NULL so required-Int clients fail closed (same contract as ItemVenda). */
+  quantidade    Int?           @default(1) @map("quantidade")
+  /** Exact KG quantity (up to 3 decimals) — CHECK `itens_devolucao_venda_quantity_contract`. */
+  quantidadeKg  Decimal?       @map("quantidadeKg") @db.Decimal(65, 30)
   valorUnitario Float          @default(0) @map("valorUnitario")
   valorTotal    Float          @default(0) @map("valorTotal")
 
