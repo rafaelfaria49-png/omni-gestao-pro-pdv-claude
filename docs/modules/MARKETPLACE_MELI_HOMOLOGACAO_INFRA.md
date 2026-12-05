@@ -48,32 +48,36 @@ o sistema operacional e o runtime. Kit versionado em `scripts/marketplace/qa-hos
 
 | Item | Valor |
 |---|---|
-| Instância | `omni-marketplace-qa` · `i-0c3990094aa76fa36` · `t3.small` (2 vCPU, créditos Standard, 2 GB) · `us-east-2` |
+| Instância | `omni-marketplace-qa` · `t3.small` (2 vCPU, créditos Standard, 2 GB) · `us-east-2` |
 | Disco / SO | gp3 20 GiB criptografado · Ubuntu 24.04.5 LTS x86-64 (sem `do-release-upgrade`, sem Ubuntu Pro) |
-| Rede | IPv4 público dinâmico `18.221.181.137` (NAT 1:1 para o privado `172.31.5.132`) · SG `sg-04f5a404cfa92340e` |
-| SSH | só chave (`ubuntu`); `PermitRootLogin no`, senha e keyboard-interactive desligados (`/etc/ssh/sshd_config.d/90-omni-qa.conf`). Fingerprint ED25519 `SHA256:SglsBoWZW4PRHNr/GiRdKsW5y/Ys1j1e/2Hsu2v516U` |
+| Rede | IPv4 público dinâmico `18.221.181.137` (NAT 1:1 para o privado `172.31.5.132`) · Security Group dedicado |
+| SSH | só chave (`ubuntu`); `PermitRootLogin no`, senha e keyboard-interactive desligados (`/etc/ssh/sshd_config.d/90-omni-qa.conf`). Fingerprint ED25519 conferido com o registrado pelo Founder (fora do repositório) |
 | Pacotes | atualizações aplicadas; `unattended-upgrades` ativo; swap 2 GiB (`/swapfile`, 0600, fstab, `swappiness=10`) |
 | Node | 24.x (NodeSource, repositório apt assinado), mesmo major do `engines` e do CI |
 | Usuário de serviço | `omni-qa` (sistema, sem shell, sem sudo). Release `root:omni-qa` 0750, somente leitura para o serviço |
 | Runtime | `omni-meli-qa.service`: `serve-meli-qa.mjs` termina TLS em `172.31.5.132:443`; Next.js só em `127.0.0.1:3120`. `CAP_NET_BIND_SERVICE` como única capability, `ProtectSystem=strict`, `MemoryMax=1400M`, `Restart=on-failure`. `systemd-analyze security` = 3.0 OK |
 | Logs | journald (`SystemMaxUse=200M`, 14 dias). O ingresso grava só `{requestId, method, route, status}`; a saída do Next é descartada pelo supervisor |
-| Segredos | `/etc/omni-meli-qa/qa.env` e `owner.url` 0600 `root:root` (lidos pelo systemd); TLS 0640 `root:omni-qa`. Gerados no host e nunca impressos |
+| Segredos | `/etc/omni-meli-qa/qa.env` 0600 `root:root` (lido pelo systemd); `owner.url` 0600 `root:root` (só manutenção manual, o serviço nunca o lê); `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` própria do host (a do build fica no artefato público); TLS 0640 `root:omni-qa`. Gerados no host e nunca impressos |
 | Banco QA | PostgreSQL 16 do próprio host, **só loopback** (`omni_meli_qa`), dados 100% sintéticos, papel `meli_qa_app` com a matriz de `qa-datasource.mjs`. O Datasource Guard aceita loopback no perfil Preview sem catalogar endpoint novo |
 
 ### Artefato e implantação (sem build no host de 2 GB)
 
-1. O job `marketplace-meli` do CI (Ubuntu 24.04, Node 24) roda typecheck, lint, unit, build e E2E e então empacota
-   `.next` + `generated/prisma` no artefato `meli-qa-runtime-linux-x64` (com `head`, commit construído e **tree**).
-2. Baixar (`gh run download <run> -n meli-qa-runtime-linux-x64`) e copiar para `~/stage/art` por `scp`.
-3. No host: `scripts/marketplace/qa-host/deploy-release.sh <sha-completo> ~/stage/art`. Confere o SHA-256, faz checkout
-   do commit, exige que a tree do checkout seja a do artefato, roda `npm ci --ignore-scripts` (só instalação) e troca o
-   link `/srv/omni-meli-qa/current` de forma atômica.
+1. O job `marketplace-meli` do CI (Ubuntu 24.04, Node 24) faz checkout do **head** da PR, roda typecheck, lint, unit,
+   build e E2E e então (só em runs do próprio repositório, nunca de forks) empacota `.next` + `generated/prisma` no
+   artefato `meli-qa-runtime-linux-x64` (com `head` e **tree**) e assina a proveniência (`attest-build-provenance`).
+2. Na máquina do operador: `gh run download <run> -n meli-qa-runtime-linux-x64` e `gh attestation verify` (comando no
+   cabeçalho de `deploy-release.sh`, com `--signer-workflow` e `--source-digest <sha>`); depois `scp` para `~/stage/art`.
+3. No host: `scripts/marketplace/qa-host/deploy-release.sh <sha-completo> <run-id> ~/stage/art`. Confere pela API pública
+   que o run é do workflow oficial, deste repositório, concluído com sucesso para o SHA; o SHA-256; que o tarball só tem
+   `.next/` e `generated/prisma/` (sem links nem `..`); que head e tree do artefato são os do checkout. Roda
+   `npm ci --ignore-scripts` (só instalação), extrai apenas os dois diretórios, limpa o cache do Next, recusa
+   sobrescrever uma release existente e troca o link `/srv/omni-meli-qa/current` de forma atômica.
 4. `sudo systemctl restart omni-meli-qa` e aguardar `MARKETPLACE_QA_HTTPS_LISTENING` no journal. Se a atestação do
    datasource falhar, o serviço registra só `MARKETPLACE_QA_START_BLOCKED`.
 
 ### Banco QA do host (ensaio do Neon QA)
 
-`scripts/marketplace/qa-host/provision-db.mjs` (loopback apenas) cria o schema da `main`, registra as 43 migrations da
+`scripts/marketplace/qa-host/provision-db.mjs` (loopback apenas; rodar de um clone completo com `origin/main`, URLs lidas de arquivo 0600) cria o schema da `main`, registra as 43 migrations da
 base com `migrate resolve --applied`, aplica a M02 pelo **executor oficial `prisma migrate deploy`**, exige
 `migrate diff --exit-code` = 0, cria `meli_qa_app` e semeia 2 lojas, 2 usuários, 5 produtos e 2 variantes sintéticos.
 Execução de 05/12/2026: `BASELINE_OK (43 registradas; pendente só a M02)` → `MIGRATE_DEPLOY_OK` → `DRIFT_ZERO` →
@@ -86,9 +90,10 @@ Execução de 05/12/2026: `BASELINE_OK (43 registradas; pendente só a M02)` →
 |---|---|
 | Elastic IP | **Recomendado, não criado.** Sem custo adicional com a instância ligada (o IPv4 público já é cobrado a US$ 0,005/h); com a instância parada custa US$ 0,005/h (~US$ 3,65/mês). Ao associar, o IP muda: atualizar `MELI_QA_ORIGIN` e emitir o certificado depois. |
 | Hostname | `meli-qa.<ip-com-traços>.sslip.io` (hoje `meli-qa.18-221-181-137.sslip.io` → `18.221.181.137`). **Risco:** `sslip.io` não está na Public Suffix List; todos os nomes dividem o limite do Let's Encrypt (50 certificados por domínio registrado a cada 7 dias) e a emissão pode ser recusada. Fallback: subdomínio DuckDNS (`duckdns.org` está na PSL; exige conta do Founder). Nomes `*.compute.amazonaws.com` não servem. |
-| Certificado | Hoje há um **autoassinado provisório** (7 dias) só para o smoke interno. Emissão: liberar TCP 80 no SG e rodar `sudo certbot certonly --standalone -d <host> --deploy-hook /etc/letsencrypt/renewal-hooks/deploy/omni-meli-qa.sh`; conferir com `openssl x509 -enddate`. |
+| Certificado | Hoje há um **autoassinado provisório** (7 dias) só para o smoke interno. Emissão: liberar TCP 80 no SG e rodar `sudo certbot certonly --standalone -d <host>` (o hook já instalado em `renewal-hooks/deploy/` roda sozinho); conferir com `openssl x509 -enddate`. |
 | Renovação | `certbot.timer` (2×/dia) + hook de deploy instalado (copia o par para `/etc/omni-meli-qa/tls` e reinicia o serviço). Renovação automática exige TCP 80 aberto (nada escuta na 80 fora dos segundos da renovação). Sem 80 permanente: abrir a 80 a cada ~60 dias e rodar `sudo certbot renew`. |
 | Porta 443 | Só depois do certificado válido e de autorização: regra TCP 443 `0.0.0.0/0` no SG. O processo já escuta no IP privado; nada muda no host. |
+| Cache | ISR/escritas do Next em `.next/server` falham em silêncio (release somente leitura); o HUB Marketplace é dinâmico e não depende disso. |
 | Proibido | Proxy/CDN/balanceador na frente (registrariam a query do callback), DNS da HostGator, portas 3120/5432 públicas. |
 
 ### Custos (estimativa us-east-2 on-demand, conferir no Billing)

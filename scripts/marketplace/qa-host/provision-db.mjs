@@ -8,14 +8,14 @@
  * atestada em `qa-datasource.mjs` e dados 100% sintéticos (duas lojas para provar isolamento).
  *
  * Recusa qualquer host fora do loopback. Não imprime senhas: a senha do usuário QA vai para `QA_ADMIN_SECRET_FILE` (0600).
- * Uso (no host, como usuário administrativo, nunca pelo serviço):
- *   QA_BOOTSTRAP_DATABASE_URL=postgresql://meli_qa_owner:<s>@127.0.0.1:5432/omni_meli_qa \
- *   QA_APP_DATABASE_URL=postgresql://meli_qa_app:<s>@127.0.0.1:5432/omni_meli_qa \
- *   QA_ADMIN_SECRET_FILE=/home/ubuntu/stage/qa-admin.txt node scripts/marketplace/qa-host/provision-db.mjs
+ * Uso (no host, como usuário administrativo, nunca pelo serviço), a partir de um CLONE COMPLETO do commit (com
+ * `origin/main` e `npm ci`), não da release instalada (que não tem .git). As URLs ficam num arquivo 0600, nunca na
+ * linha de comando:  set -a; . ~/stage/qa-db.env; set +a; node scripts/marketplace/qa-host/provision-db.mjs
+ * (qa-db.env define QA_BOOTSTRAP_DATABASE_URL, QA_APP_DATABASE_URL e QA_ADMIN_SECRET_FILE)
  */
 import { execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import bcrypt from "bcryptjs"
@@ -44,6 +44,8 @@ delete env.QA_APP_DATABASE_URL
 const prisma = (args, opts = {}) =>
   execFileSync(process.execPath, ["node_modules/prisma/build/index.js", ...args], { env, stdio: ["ignore", "pipe", "inherit"], ...opts }).toString()
 
+// Falha cedo: o arquivo da senha sintética precisa ser novo (0600) antes de qualquer escrita no banco.
+const secretFd = openSync(secretFile, "wx", 0o600)
 const db = new PrismaClient({ datasourceUrl: bootstrap })
 const dir = mkdtempSync(join(tmpdir(), "meli-qa-db-"))
 try {
@@ -53,7 +55,7 @@ try {
   // 1. Baseline = schema da base, como num branch schema-only do alvo.
   writeFileSync(join(dir, "base.prisma"), execFileSync("git", ["show", `${baseRef}:prisma/schema.prisma`]))
   writeFileSync(join(dir, "baseline.sql"), prisma(["migrate", "diff", "--from-empty", "--to-schema-datamodel", join(dir, "base.prisma"), "--script"]))
-  prisma(["db", "execute", "--url", bootstrap, "--file", join(dir, "baseline.sql")])
+  prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", join(dir, "baseline.sql")])
   const base = new Set(execFileSync("git", ["ls-tree", "--name-only", `${baseRef}:${MIG_DIR}`]).toString().split("\n").map((l) => l.trim()).filter(Boolean))
   const all = readdirSync(MIG_DIR).filter(isMigration).sort()
   const pending = all.filter((name) => !base.has(name))
@@ -64,13 +66,16 @@ try {
   prisma(["migrate", "deploy"])
   console.log("MIGRATE_DEPLOY_OK")
   try {
-    prisma(["migrate", "diff", "--from-url", bootstrap, "--to-schema-datamodel", "prisma/schema.prisma", "--exit-code"])
+    prisma(["migrate", "diff", "--from-schema-datasource", "prisma/schema.prisma", "--to-schema-datamodel", "prisma/schema.prisma", "--exit-code"])
   } catch {
     throw new Error("DRIFT: o banco não corresponde ao schema da branch.")
   }
   console.log("DRIFT_ZERO")
 
   // 3. Papel restrito com a matriz atestada.
+  // Pré-checagem: um CREATE ROLE com erro seria registrado com a senha pelo log de erros do PostgreSQL.
+  const [role] = await db.$queryRaw`SELECT count(*)::int AS total FROM pg_roles WHERE rolname = 'meli_qa_app'`
+  if (role.total !== 0) throw new Error("O papel meli_qa_app já existe no cluster; remova-o antes de provisionar.")
   await db.$executeRawUnsafe(`CREATE ROLE meli_qa_app LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD '${runtime.password}'`)
   await db.$executeRawUnsafe(`REVOKE CREATE ON SCHEMA public FROM PUBLIC`)
   await db.$executeRawUnsafe(`REVOKE CREATE, TEMPORARY ON DATABASE "${decodeURIComponent(boot.pathname.slice(1))}" FROM PUBLIC`)
@@ -115,9 +120,10 @@ try {
   for (const [size, sku] of [[m, "QA-CAM-AZ-M"], [g, "QA-CAM-AZ-G"]]) {
     await db.vestuarioVariante.create({ data: { storeId: "meli-qa-loja", produtoId: "qa-camiseta", gradeId: grade.id, corId: azul.id, tamanhoId: size.id, sku } })
   }
-  writeFileSync(secretFile, `gestor@marketplace-qa.invalid\noutra@marketplace-qa.invalid\n${password}\n`, { mode: 0o600, flag: "wx" })
+  writeFileSync(secretFd, `gestor@marketplace-qa.invalid\noutra@marketplace-qa.invalid\n${password}\n`)
   console.log("SYNTHETIC_SEED_OK (2 lojas, 2 usuários, 5 produtos, 2 variantes)")
 } finally {
+  closeSync(secretFd)
   await db.$disconnect()
   rmSync(dir, { recursive: true, force: true })
 }

@@ -27,6 +27,11 @@ jobs:
     name: OAuth, isolamento, consulta e E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    # id-token/attestations: só para a atestação de proveniência do artefato QA (forks não recebem).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     services:
       postgres:
         image: postgres:17
@@ -51,7 +56,10 @@ jobs:
       MIGRATION_AUTHORITY_ENABLED: "false"
       MELI_OAUTH_ENABLED: "0"
     steps:
+      # Testa e empacota exatamente o head da PR (o artefato QA é implantado a partir dele).
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -67,16 +75,22 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=6144
       - run: npx playwright install --with-deps chromium
       - run: node scripts/marketplace/run-meli-e2e.mjs
-      # Artefato Linux x86-64 do runtime QA (EC2): só o build já exercitado pelo E2E acima.
-      # Sem segredos: o build usa apenas os fixtures de CI deste job.
+      # Artefato Linux x86-64 do runtime QA (EC2): só o build já exercitado pelo E2E acima, só em runs do próprio
+      # repositório. Sem segredos: o build usa apenas os fixtures de CI deste job. A chave de Server Actions gerada no
+      # build é substituída no host (NEXT_SERVER_ACTIONS_ENCRYPTION_KEY).
       - name: Empacotar runtime QA Linux x86-64
-        env:
-          QA_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
-          printf 'head=%s\nbuilt=%s\ntree=%s\n' "$QA_HEAD_SHA" "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" > .next/QA_SOURCE_COMMIT
+          printf 'head=%s\ntree=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" > .next/QA_SOURCE_COMMIT
           tar --exclude=.next/cache -czf meli-qa-runtime-linux-x64.tgz .next generated/prisma
           sha256sum meli-qa-runtime-linux-x64.tgz | tee meli-qa-runtime-linux-x64.tgz.sha256
+      - name: Atestar proveniência do runtime QA
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: meli-qa-runtime-linux-x64.tgz
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
         with:
           name: meli-qa-runtime-linux-x64
           path: |
@@ -84,13 +98,4 @@ jobs:
             meli-qa-runtime-linux-x64.tgz.sha256
           if-no-files-found: error
           retention-days: 3
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: marketplace-meli-qa
-          path: |
-            test-results/marketplace-meli/provider-events.log
-            test-results/marketplace-meli/ingress-events.jsonl
-            test-results/marketplace-meli/playwright/**/*.png
-          if-no-files-found: ignore
-          retention-days: 7
+
