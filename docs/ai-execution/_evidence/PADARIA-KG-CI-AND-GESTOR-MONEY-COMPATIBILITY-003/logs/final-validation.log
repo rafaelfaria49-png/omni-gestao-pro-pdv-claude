@@ -1,0 +1,40 @@
+== 1 GM g005 g006 g007 (Node 24)
+exit=0
+GM_PG_GRUPO g005 OK {"total":44,"ok":44,"falhas":0,"pulados":0,"arquivosFalhos":0,"semExecucao":[]}
+GM_PG_GRUPO g006 OK {"total":54,"ok":54,"falhas":0,"pulados":0,"arquivosFalhos":0,"semExecucao":[]}
+GM_PG_GRUPO g007 OK {"total":43,"ok":43,"falhas":0,"pulados":0,"arquivosFalhos":0,"semExecucao":[]}
+GM_PG_OK
+== 2 mutante: sem enterManualKgTransaction no RECEBER_TITULO
+1
+exit=1
+GM_PG_GRUPO g005 FALHOU {"total":44,"ok":43,"falhas":1,"pulados":0,"arquivosFalhos":2,"semExecucao":[]}
+  FAIL contratos-assistente.postgres.test.ts :: GM-KG: RECEBER_TITULO recebe título de venda KG a prazo; escritor sem a barreira KG segue  :: PrismaClientUnknownRequestError: 
+GM_PG_FALHOU g005
+apply restaurado
+== 3 mutante: sem a migration REVOKE
+exit=1
+GM_PG_GRUPO g006 FALHOU {"total":54,"ok":49,"falhas":5,"pulados":0,"arquivosFalhos":2,"semExecucao":[]}
+  FAIL worker-recovery.integration.test.ts :: S: worker/monitor e auditoria não publicam payload, valor, telefone ou token :: MensageriaError: CONFIG_INVALIDA
+  FAIL worker-recovery.integration.test.ts :: M/N: reconciliação comprovada autoriza mesma identidade; entrega não é inferida do aceite :: AssertionError: expected 2 to be 1 // Object.is equality
+  FAIL worker-recovery.integration.test.ts :: F/T: mata processo próprio após claim; novo entrypoint retoma o MESMO job :: AssertionError: expected { exit: 1, …(1) } to match object { exit: +0 }
+  FAIL worker-recovery.integration.test.ts :: health informa modo real e recusa pulso expirado; bootstrap marca pulso morto PARADO :: MensageriaError: CONFIG_INVALIDA
+  FAIL worker-recovery.integration.test.ts :: loop com concorrência dois aguarda lotes e encerra cooperativamente por AbortSignal :: MensageriaError: CONFIG_INVALIDA
+GM_PG_FALHOU g006
+migration.sql
+== 4 build (sem banco)
+exit=0
+MIGRATION_SKIPPED
+PROXY_PRISMA_ARTIFACT_VERIFIED
+== 5 runner PG KG (banco novo)
+exit=0
+Migration / Prisma315 / RLS compatibility: 39 checks PASS
+integration 96/96
+== 6 E2E KG
+exit=0
+  13 passed (46.1s)
+== 7 typecheck
+exit=0
+== FIM
+ M lib/cadastros/produto-ficha-link.component.test.ts
+ M lib/gastos/apply.ts
+?? prisma/migrations/20261205120000_manual_kg_funcoes_menor_privilegio/

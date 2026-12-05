@@ -44,6 +44,8 @@ vi.mock("@/app/actions/cadastros", () => ({
 }))
 // Vestuário P02 (main): Server Action real exige sessão/NextAuth — mock igual ao business-catalog.
 vi.mock("@/app/actions/vestuario-catalogo", () => ({ getVestuarioCatalogoStatus: vi.fn(async () => ({ enabled: false })) }))
+// Vestuário P03 (main 2de250e): CadastrosHub importa a Server Action de identificação (NextAuth) — mesmo mock dos testes da main.
+vi.mock("@/app/actions/identificacao-etiquetas", () => ({ getIdentificacaoStatus: vi.fn(async () => ({ enabled: false })) }))
 vi.mock("@/components/cadastros/lovable/components/cadastros/MovimentacaoEstoqueModal", () => ({ MovimentacaoEstoqueModal: () => null, HistoricoEstoqueGeralModal: () => null }))
 vi.mock("@/components/cadastros/lovable/components/cadastros/ClienteEditor", () => ({ ClienteEditorDialog: () => null }))
 vi.mock("@/components/cadastros/lovable/components/cadastros/ImportacaoHub", () => ({ ImportacaoHub: () => null }))

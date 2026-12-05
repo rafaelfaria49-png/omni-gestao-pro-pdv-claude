@@ -256,6 +256,7 @@ Production (`20261110…` a `20261130…`); as 4 KG têm datas **anteriores** a 
 2. `prisma migrate diff --from-url <caminho Production> --to-schema-datamodel prisma/schema.prisma` = **vazio**.
 3. Banco com as 43 da main registradas em `_prisma_migrations`: `prisma migrate deploy` aplica
    **exatamente as 4 KG**, em ordem de nome, apesar de serem mais antigas; `migrate status` = em dia.
+   (GOAL 003 acrescentou a 5ª, `20261205120000` — só `REVOKE`, posterior a todas; ver GM-KG abaixo.)
 4. Nenhuma migration da main posterior a 20261025 altera `venda_itens`, `itens_devolucao_venda`,
    `devolucoes_venda`, `produto_depositos` ou `movimentacoes_estoque`; em `estoque_produtos` só há
    FKs, índice GIN de chaves (`p03`, sem `stock`) e o trigger `p03_produto_keys_trg` (não depende do tipo
@@ -267,8 +268,8 @@ confirmar 43 finalizadas com checksums iguais aos arquivos, como manda o gate.
 
 | Origem | Toca colunas KG? | Fecho |
 | --- | --- | --- |
-| Gestor Money (assistente, WhatsApp, `/api/gestor-money*`) | **não toca colunas KG**; lê `vendas` (`pedidoId`, `at`, `total`). Escreve `gastos_*`/`gm_*` **e**, no `RECEBER_TITULO`, `contas_receber_titulos` + `movimentacoes_financeiras` — sobre título de venda KG falha fechado (gate **GM-KG**, abaixo) | mesmo deployment do app: coberto por J3/J4/J6 |
-| Worker Windows do Gestor Money (`workers/gastos`, #428 — tarefa agendada com credencial própria) | mesmo caminho `lib/gastos/worker` → `apply.ts`: idem linha acima (GM-KG) | **fora do corte HTTP**: tem `DATABASE_URL` própria — parar a tarefa (`Parar-WorkerGestorMoney.ps1`) no J0 e religar só após o J11; incluir no inventário da janela |
+| Gestor Money (assistente, WhatsApp, `/api/gestor-money*`) | **não toca colunas KG**; lê `vendas` (`pedidoId`, `at`, `total`). Escreve `gastos_*`/`gm_*` **e**, no `RECEBER_TITULO`, `contas_receber_titulos` + `movimentacoes_financeiras` — declara a barreira KG só nesse ramo (GM-KG resolvido, abaixo) | mesmo deployment do app: coberto por J3/J4/J6 |
+| Worker Windows do Gestor Money (`workers/gastos`, #428 — tarefa agendada com credencial própria) | papel `omni_gastos_worker`: só tabelas de fila/inbox (atestação `validarPapelWorker`), **sem** grant em tabela KG nem EXECUTE em função KG (migration `20261205120000`). Com o assistente ligado, a 2ª conexão de app (`GASTOS_WORKER_APP_DATABASE_URL`) usa o mesmo `apply.ts` (linha acima) | **fora do corte HTTP**: tem `DATABASE_URL` própria — parar a tarefa (`Parar-WorkerGestorMoney.ps1`) no J0 e religar só após o J11; incluir no inventário da janela |
 | `scripts/gestor-money-whatsapp-ops.ts` (operador, credencial própria) | **não** — sem `venda*`/`produto*`/`estoque` | fora do corte; não precisa de congelamento KG |
 | OmniGestão Desktop (Electron/MSIX) e PWA | **não diretamente** — só carregam a origem web (`/login`); sem credencial de banco | o servidor novo grava; janela aberta com bundle antigo só envia JSON — o boundary novo decide. Recarregar os caixas após o J4 (J0 já fecha as lojas) |
 | Workers/crons | `vercel.json` sem crons; worker fiscal XSD é offline | — |
@@ -280,23 +281,40 @@ tudo. Provado em PG 17 (`_evidence/…/new-client-x-pre-kg-db.json`): o cliente 
 ausente), escrita de estoque `22P03` (inteira ou fracionária); leitura de venda sem itens e de estoque OK.
 Logo, dentro de **W1** e com a trava ligada: J0–J3 iguais → **J4 = merge da PR de integração** (PDV em
 manutenção até o 9b; nada corrompe) → J6 corte → J8 `20261025` (script de aplicação + `migrate resolve`) →
-J10 → **9b** `prisma migrate deploy` do head aprovado (aplica `20261029`, `20261106`, `20261108`, mesmo
+J10 → **9b** `prisma migrate deploy` do head aprovado (aplica `20261029`, `20261106`, `20261108` e `20261205`, mesmo
 com nomes anteriores às 19 da main — provado) → J11 remove a trava. **W2 e W3 deixam de existir** (não há
 merge posterior); o smoke da venda UN e do F8 UN passa para o J12. **F1** (flags KG por loja) continua
 separado e posterior. `MIGRATION_AUTHORITY_ENABLED=false` continua obrigatório: um build com autoridade
 aplicaria a `20261025` sem o papel de dono e deixaria `P3009`.
 
-**Achado de integração — Gestor Money × guardas KG (aberto, fora do escopo autorizado).** Os gatilhos
-`manual_kg_guard_title` e `manual_kg_guard_finance_sale` exigem `omni.manual_kg_writer` em QUALQUER escrita
-sobre título/movimento de venda KG. Os writers da main que passam por `naTransacaoDoTituloContaReceber`
-(F9 recebimentos, pagamento legado, estorno #384/#397, cancelamento) já declaram o escritor. O Gestor Money
-**não**: `lib/gastos/apply.ts` (`RECEBER_TITULO`: `contaReceberTitulo.update` + `movimentacaoFinanceira.create`
-com `referenciaId` do título), `lib/gastos/financeiro-scope.ts` (adoção de `perfilId` no título) e o gatilho
-`gastos_*` que atualiza `movimentacoes_financeiras."compensadoGastosCentavos"`. Em loja com venda KG a prazo,
-receber esse título pelo Gestor Money **falha fechado** (`MANUAL_KG_COMPATIBLE_WRITER_REQUIRED`, nada gravado) —
-sem corrupção, mas sem a operação. Hoje: Gestor Money e venda KG desligados em Production, então sem efeito.
-**Antes de ligar os dois na mesma loja**, a frente do Gestor Money precisa declarar o escritor KG nessas
-transações (o GOAL atual proíbe alterar o Gestor Money). Gate novo: **GM-KG**.
+**Gestor Money × guardas KG — gate GM-KG (resolvido no GOAL `PADARIA-KG-CI-AND-GESTOR-MONEY-COMPATIBILITY-003`).**
+Os gatilhos `manual_kg_guard_title` e `manual_kg_guard_finance_sale` exigem `omni.manual_kg_writer` (barreira de
+versão local à transação, não autenticação) em qualquer escrita sobre título/movimento de venda KG. Matriz dos
+escritores do Gestor Money (leitura de código + PG real):
+
+| Escritor | Credencial | Alcança tabela guardada por KG? | Decisão |
+| --- | --- | --- | --- |
+| Worker G006 (Vercel/Windows, `lib/gastos/worker.ts`) | `omni_gastos_worker` | **não** — grants só em fila/inbox; a atestação recusa qualquer outro privilégio | nenhuma autoridade KG |
+| Ingresso WhatsApp | `omni_gastos_ingress` | **não** — só inbox | nenhuma |
+| Operador (`scripts/gestor-money-whatsapp-ops.ts`) | `omni_gastos_operator` | **não** | nenhuma |
+| `aplicarOperacaoGasto` — `RECEBER_TITULO` (web `/api/gestor-money*`, assistente G007 na conexão de app, worker com assistente) | runtime do app | **sim** — `contas_receber_titulos` (payload/status/perfil) + `movimentacoes_financeiras` (entrada `receber`) | **declara** `enterManualKgTransaction` só neste ramo, dentro da transação, antes do lock do título — o mesmo escritor de dinheiro do Financeiro (`naTransacaoDoTituloContaReceber`) |
+| `aplicarOperacaoGasto` — demais tipos (gasto, `RECEITA_RECEBIDA`, transferência, pagar/fatura/estornos) | runtime do app | **não** — `contas_pagar_titulos`, movimentos próprios (`referenciaId` = operação G004) e compensação sobre saídas de pagar | não declara |
+| `pagarTituloHub`/`estornarPagamentoHub` (`/api/financeiro/pagar`) | runtime do app | **não** — contas a pagar | não declara |
+| `gravarTituloFinanceiro`/`criarMovimentoFinanceiro` (`financeiro-scope.ts`) | runtime do app | **não** — linhas novas com chave do G004 | não declara |
+| Adoção de `perfilId` (`dadosFinanceirosEmpresa`, Gestor Money ligado) | transação do chamador | só quando o chamador já escreve o título/venda: venda/correção/troca/cancelamento KG e Financeiro (`naTransacaoDoTituloContaReceber`) já declaram | herda a declaração do chamador |
+
+Provas (G005, PG real, papel não superusuário): `RECEBER_TITULO` quita título amarrado a venda KG; o mesmo
+`UPDATE` fora do contrato segue recusado (`MANUAL_KG_COMPATIBLE_WRITER_REQUIRED`) antes e **depois** da operação
+(a barreira não vaza da transação); `RECEITA_RECEBIDA` não declara e não toca o título.
+
+**Menor privilégio (mesmo GOAL).** As 15 funções KG (`manual_kg_*`, `f8_kg_return_*`) são SECURITY DEFINER e
+herdavam EXECUTE de PUBLIC: qualquer papel — inclusive o worker G006 — consultava, como dono e por fora do RLS,
+se uma venda/título era KG e quanto restava a devolver; a atestação do worker recusava os 7 helpers não-gatilho (`CONFIG_INVALIDA`,
+causa da falha g006/g007 do CI). A migration subtrativa **`20261205120000_manual_kg_funcoes_menor_privilegio`**
+faz `REVOKE ALL … FROM PUBLIC` nas 15, sem GRANT novo, e **recusa o próprio registro** (`MANUAL_KG_FUNCTIONS_STILL_PUBLIC`) se aplicada por papel que não é dono (REVOKE sem efeito). Os gatilhos continuam disparando (disparo não exige
+EXECUTE; os helpers rodam como dono dentro da função SECURITY DEFINER) — provado pelo verificador: 0 funções KG
+executáveis por PUBLIC/runtime, chamada direta negada, escritor declarado aceito e não declarado recusado.
+Entra no mesmo `migrate deploy` do 9b (data posterior às 43 da main: ordem natural).
 
 **Concorrência devolução × correção de peso (revisão independente, corrigido).** A correção KG
 (`manual-kg-correction-service`) trava `vendas` FOR UPDATE e só então conta devoluções; o `registrarTroca` (#401)

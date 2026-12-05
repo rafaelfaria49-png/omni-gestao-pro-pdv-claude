@@ -9,6 +9,7 @@ const url = "postgresql://manual_kg@127.0.0.1:55479/manual_kg_sale_isolated"
 if (process.env.DATABASE_URL !== url || process.env.DIRECT_URL !== url || process.env.MIGRATION_AUTHORITY_ENABLED !== "false") throw Error("DISPOSABLE_DATABASE_REQUIRED")
 const db = new PrismaClient({ datasourceUrl: url }), evidence = { oldHead: "104d768d7b7497fe34e2872f4253c4fd97feb5bb", productionWrites: 0, checks: {} }
 function check(name, value) { assert(value, name); evidence.checks[name] = true }
+async function deniedBecause(name, reason, fn) { let error; try { await fn() } catch (e) { error = e } const text = String(error?.message ?? error); check(name, !!error && [reason].flat().every((r) => r.test(text))) }
 async function denied(name, fn) { let error; try { await fn() } catch (e) { error = e } check(name, !!error); return error.code ?? error.name }
 const generation = ".local-kg/prisma-315"
 await mkdir(generation, { recursive: true })
@@ -90,7 +91,23 @@ try {
     await db.$executeRawUnsafe('CREATE POLICY kg_probe_hide ON public.vendas FOR ALL TO kg_runtime_probe USING (false) WITH CHECK (false)')
     runtime = new OldClient({ datasourceUrl: url.replace('manual_kg@', 'kg_runtime_probe@') })
     check("rlsProbeReallyHidesSale", await runtime.venda.findUnique({ where: { id: sale.id } }) === null)
-    await denied("rlsHiddenSaleStillBlocksEconomicWriter", () => runtime.movimentacaoFinanceira.create({ data: { storeId: store.id, origem: "venda", referenciaId: sale.pedidoId, valor: 7 } }))
+    await deniedBecause("rlsHiddenSaleStillBlocksEconomicWriter", /MANUAL_KG_COMPATIBLE_WRITER_REQUIRED/, () => runtime.movimentacaoFinanceira.create({ data: { storeId: store.id, origem: "venda", referenciaId: sale.pedidoId, valor: 7 } }))
+    // 20261205120000 (menor privilégio): nenhuma função KG executável por PUBLIC; o papel não lê a venda pelos helpers
+    // SECURITY DEFINER; o gatilho segue disparando e aceitando o escritor declarado (rollback no fim).
+    const [acl] = await db.$queryRawUnsafe(`SELECT count(*)::int total, count(*) FILTER (WHERE has_function_privilege('public', p.oid, 'EXECUTE'))::int publico,
+      count(*) FILTER (WHERE has_function_privilege('kg_runtime_probe', p.oid, 'EXECUTE'))::int runtime
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND (p.proname LIKE 'manual\\_kg\\_%' OR p.proname LIKE 'f8\\_kg\\_return\\_%')`)
+    check("kgFunctionsNotExecutableByPublic", acl.total === 15 && acl.publico === 0 && acl.runtime === 0)
+    await deniedBecause("runtimeCannotCallKgHelperDirectly", [/(42501|permission denied|permiss[aã]o negada)/, /manual_kg_reference_protected/], () => runtime.$queryRawUnsafe('SELECT public.manual_kg_reference_protected($1,$2)', store.id, sale.pedidoId))
+    await deniedBecause("runtimeCannotCallKgSaldoHelperDirectly", [/(42501|permission denied|permiss[aã]o negada)/, /f8_kg_return_saldo_disp/], () => runtime.$queryRawUnsafe("SELECT public.f8_kg_return_saldo_disp($1,$2,$3,$4)", store.id, sale.id, "x", "x"))
+    let declaredWriterReachedEnd = false
+    await runtime.$transaction(async (tx) => {
+      await tx.$queryRawUnsafe("SELECT set_config('omni.manual_kg_writer', 'additive-v2', true)")
+      await tx.movimentacaoFinanceira.create({ data: { storeId: store.id, origem: "venda", referenciaId: sale.pedidoId, valor: 7 } })
+      declaredWriterReachedEnd = true
+      throw Error("ROLLBACK_PROBE")
+    }).catch((e) => { if (e?.message !== "ROLLBACK_PROBE") throw e })
+    check("triggersStillFireAndAcceptDeclaredWriterWithoutExecute", declaredWriterReachedEnd)
   } finally {
     await runtime?.$disconnect()
     await db.$executeRawUnsafe('DROP POLICY IF EXISTS kg_probe_hide ON public.vendas')

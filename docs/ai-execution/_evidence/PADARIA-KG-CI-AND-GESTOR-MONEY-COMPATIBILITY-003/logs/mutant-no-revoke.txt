@@ -1,0 +1,223 @@
+
+=== Gestor Money PG (nativo): g006 (porta 55516)
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file C:\Users\rafae\AppData\Local\Temp\aparelhos-pg-BOXMq1\reset.sql
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma migrate diff --from-empty --to-schema-datamodel C:\Users\rafae\AppData\Local\Temp\aparelhos-pg-BOXMq1\base.prisma --script
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file C:\Users\rafae\AppData\Local\Temp\aparelhos-pg-BOXMq1\baseline.sql
+BASELINE_OK (origin/main antes de 20261110120000_aparelhos_fisicos_serializados)
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261025120000_estoque_quantidade_fracionada\migration.sql
+MIGRATION_OK 20261025120000_estoque_quantidade_fracionada
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261029120000_manual_kg_sale_quantity\migration.sql
+MIGRATION_OK 20261029120000_manual_kg_sale_quantity
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261106120000_manual_kg_title_guard_indexed\migration.sql
+MIGRATION_OK 20261106120000_manual_kg_title_guard_indexed
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261108120000_f8_devolucao_kg_fracionada\migration.sql
+MIGRATION_OK 20261108120000_f8_devolucao_kg_fracionada
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261110120000_aparelhos_fisicos_serializados\migration.sql
+MIGRATION_OK 20261110120000_aparelhos_fisicos_serializados
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261113120000_admin_session_revocation\migration.sql
+MIGRATION_OK 20261113120000_admin_session_revocation
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261113120000_compat_profissional\migration.sql
+MIGRATION_OK 20261113120000_compat_profissional
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261114120000_compat_catalogo_marcas_lancamento\migration.sql
+MIGRATION_OK 20261114120000_compat_catalogo_marcas_lancamento
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261115120000_vestuario_p02_grades_catalogo\migration.sql
+MIGRATION_OK 20261115120000_vestuario_p02_grades_catalogo
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261116090000_identificadores_etiquetas_p03\migration.sql
+MIGRATION_OK 20261116090000_identificadores_etiquetas_p03
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261118120000_solicitacoes_teste_comercial\migration.sql
+MIGRATION_OK 20261118120000_solicitacoes_teste_comercial
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261126100000_gastos_perfis_autorizacao\migration.sql
+MIGRATION_OK 20261126100000_gastos_perfis_autorizacao
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261126110000_gastos_contas_writers\migration.sql
+MIGRATION_OK 20261126110000_gastos_contas_writers
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261126120000_gastos_readers_documentos\migration.sql
+MIGRATION_OK 20261126120000_gastos_readers_documentos
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261126130000_gastos_operacoes_atomicas\migration.sql
+MIGRATION_OK 20261126130000_gastos_operacoes_atomicas
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261126140000_gastos_canais_fila_worker\migration.sql
+MIGRATION_OK 20261126140000_gastos_canais_fila_worker
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261127100000_gastos_transferencia_interna\migration.sql
+MIGRATION_OK 20261127100000_gastos_transferencia_interna
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261127120000_gastos_cartoes_limites\migration.sql
+MIGRATION_OK 20261127120000_gastos_cartoes_limites
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261127140000_gastos_receitas_recebimentos_acessos\migration.sql
+MIGRATION_OK 20261127140000_gastos_receitas_recebimentos_acessos
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261128100000_gestor_money_assistente_vinculo_conversa\migration.sql
+MIGRATION_OK 20261128100000_gestor_money_assistente_vinculo_conversa
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261129100000_gestor_money_conversa_web\migration.sql
+MIGRATION_OK 20261129100000_gestor_money_conversa_web
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261129120000_comercial_custos_preparacao\migration.sql
+MIGRATION_OK 20261129120000_comercial_custos_preparacao
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --file prisma\migrations\20261130120000_comercial_custos_os\migration.sql
+MIGRATION_OK 20261130120000_comercial_custos_os
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma migrate diff --from-url postgresql://gastos_g006_owner@127.0.0.1:55516/gastos_g006_test --to-schema-datamodel prisma/schema.prisma --script
+DRIFT_ZERO
+(node:16832) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+ RUN  v4.1.4 C:/Projetos/omni-gestao/.worktrees/padaria-kg-full-stack-001
+
+ ❯ test/gastos/worker-recovery.integration.test.ts (31 tests | 5 failed) 5167ms
+     ✓ G: dispatcher não observa outbox durante COMMIT financeiro bloqueado por barreira  464ms
+     ✓ A16/O/P: saída usa canal e resultado persistidos; replay dispatch nunca reaplica dinheiro 198ms
+     ✓ K: HTTP 401 estaciona sem falso sucesso financeiro/envio 155ms
+     ✓ K: HTTP 403 estaciona sem falso sucesso financeiro/envio 134ms
+     ✓ K/N: {"tipo":"TIMEOUT"} mantém ENVIO_INCERTO sem retry cego 151ms
+     ✓ K/N: {"tipo":"HTTP","status":500} mantém ENVIO_INCERTO sem retry cego 134ms
+     ✓ K/N: {"tipo":"HTTP","status":503} mantém ENVIO_INCERTO sem retry cego 111ms
+     ✓ K/N: {"tipo":"HTTP","status":429} mantém ENVIO_INCERTO sem retry cego 89ms
+     ✓ 429 com rejeição comprovada permite retry do MESMO job, sem operação monetária nova 153ms
+     ✓ timeout efetivo do port, mesmo ignorando AbortSignal, termina em incerteza 85ms
+     ✓ Q: usuário ou grant revogado antes da execução impede transporte 72ms
+     ✓ binding ausente/revogado ou versão antiga não é substituído por sessão/owner 73ms
+     ✓ Q: USUARIO_INATIVO antes da execução bloqueia o job 74ms
+     ✓ Q: PAPEL_REVOGADO antes da execução bloqueia o job 76ms
+     ✓ Q: MEMBERSHIP_REMOVIDA antes da execução bloqueia o job 70ms
+     ✓ Q: PERFIL_INATIVO antes da execução bloqueia o job 67ms
+     ✓ Q: BINDING_VERSAO antes da execução bloqueia o job 77ms
+     ✓ origem fixa não pode ser trocada por replay de outra mensagem/grupo 51ms
+     ✓ falha da fila após commit financeiro não perde resultado nem repete operação 88ms
+     ✓ resposta externa aceita e falha SQL ao salvar não vira sucesso nem reenvio 94ms
+     ✓ P: rotação/inativação não troca credencial nem canal de saída 80ms
+     ✓ R: pessoal global e empresa distintos; mesmo canal não concede perfil estrangeiro 102ms
+     × S: worker/monitor e auditoria não publicam payload, valor, telefone ou token 72ms
+     × M/N: reconciliação comprovada autoriza mesma identidade; entrega não é inferida do aceite 55ms
+     × F/T: mata processo próprio após claim; novo entrypoint retoma o MESMO job 660ms
+     ✓ H/N/O: queda após commit financeiro e INICIADO nunca reenfileira dinheiro/envio cego  366ms
+     ✓ SQL direto do operador/worker não libera envio incerto nem regride aceite/entrega 94ms
+     ✓ origem registrada após a operação não autoriza dispatch, inclusive por INSERT direto 64ms
+     × health informa modo real e recusa pulso expirado; bootstrap marca pulso morto PARADO 8ms
+     ✓ processarClaim renova lease durante transporte lento e conclui com o mesmo token  1131ms
+     × loop com concorrência dois aguarda lotes e encerra cooperativamente por AbortSignal 82ms
+ ✓ test/gastos/channels.postgres.test.ts (14 tests) 677ms
+ ✓ test/gastos/queue.postgres.test.ts (9 tests) 520ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/gastos/worker-recovery.integration.test.ts > G006 worker recovery / outbox real e transporte SIMULADO > S: worker/monitor e auditoria não publicam payload, valor, telefone ou token
+MensageriaError: CONFIG_INVALIDA
+ ❯ validarPapelWorker lib/gastos/worker.ts:152:64
+    150|       'gastos_origens_canal'::regclass,'gastos_jobs'::regclass,'gastos…
+    151|     (SELECT rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname=c…
+    152|   if (!r || r.indevido || r.owner || !r.rls || r.criado) throw new Men…
+       |                                                                ^
+    153| }
+    154|
+ ❯ rodarWorker lib/gastos/worker.ts:215:3
+ ❯ test/gastos/worker-recovery.integration.test.ts:241:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  test/gastos/worker-recovery.integration.test.ts > G006 worker recovery / outbox real e transporte SIMULADO > M/N: reconciliação comprovada autoriza mesma identidade; entrega não é inferida do aceite
+AssertionError: expected 2 to be 1 // Object.is equality
+
+- Expected
++ Received
+
+- 1
++ 2
+
+ ❯ pronto test/gastos/worker-recovery.integration.test.ts:23:40
+     21|   await concluirStaging(worker, (await claimJob(worker, "staging-inici…
+     22|   const resultado = await p.aplicar()
+     23|   expect(await prepararOutbox(worker)).toBe(1)
+       |                                        ^
+     24|   const claim = (await claimJob(worker, "dispatcher", leaseMs, true))!
+     25|   expect(claim.tipo).toBe("ENVIAR_RESULTADO")
+ ❯ test/gastos/worker-recovery.integration.test.ts:248:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  test/gastos/worker-recovery.integration.test.ts > G006 worker recovery / outbox real e transporte SIMULADO > F/T: mata processo próprio após claim; novo entrypoint retoma o MESMO job
+AssertionError: expected { exit: 1, …(1) } to match object { exit: +0 }
+(1 matching property omitted from actual)
+
+- Expected
++ Received
+
+  {
+-   "exit": 0,
++   "exit": 1,
+  }
+
+ ❯ entryOnce test/gastos/worker-recovery.integration.test.ts:69:28
+     67|   child.stdout.on("data", b => { output += b.toString() }); child.stde…
+     68|   const exit = await new Promise<number | null>(r => child.once("exit"…
+     69|   expect({ exit, output }).toMatchObject({ exit: 0 })
+       |                            ^
+     70|   expect(output).toContain('"evento":"PARADA"')
+     71|   return { pid: child.pid, exit, output, cloud: false }
+ ❯ test/gastos/worker-recovery.integration.test.ts:267:22
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  test/gastos/worker-recovery.integration.test.ts > G006 worker recovery / outbox real e transporte SIMULADO > health informa modo real e recusa pulso expirado; bootstrap marca pulso morto PARADO
+MensageriaError: CONFIG_INVALIDA
+ ❯ validarPapelWorker lib/gastos/worker.ts:152:64
+    150|       'gastos_origens_canal'::regclass,'gastos_jobs'::regclass,'gastos…
+    151|     (SELECT rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname=c…
+    152|   if (!r || r.indevido || r.owner || !r.rls || r.criado) throw new Men…
+       |                                                                ^
+    153| }
+    154|
+ ❯ healthWorker lib/gastos/worker.ts:165:3
+ ❯ test/gastos/worker-recovery.integration.test.ts:319:12
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL  test/gastos/worker-recovery.integration.test.ts > G006 worker recovery / outbox real e transporte SIMULADO > loop com concorrência dois aguarda lotes e encerra cooperativamente por AbortSignal
+MensageriaError: CONFIG_INVALIDA
+ ❯ validarPapelWorker lib/gastos/worker.ts:152:64
+    150|       'gastos_origens_canal'::regclass,'gastos_jobs'::regclass,'gastos…
+    151|     (SELECT rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname=c…
+    152|   if (!r || r.indevido || r.owner || !r.rls || r.criado) throw new Men…
+       |                                                                ^
+    153| }
+    154|
+ ❯ rodarWorker lib/gastos/worker.ts:215:3
+ ❯ test/gastos/worker-recovery.integration.test.ts:350:7
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+
+ Test Files  1 failed | 2 passed (3)
+      Tests  5 failed | 49 passed (54)
+   Start at  00:46:30
+   Duration  9.69s (transform 644ms, setup 0ms, import 2.81s, tests 6.36s, environment 0ms)
+
+JSON report written to C:/Users/rafae/AppData/Local/Temp/claude/s/231009471879/scratchpad/gm/run-g006-A4maqE/vitest.json
+GM_PG_GRUPO g006 FALHOU {"total":54,"ok":49,"falhas":5,"pulados":0,"arquivosFalhos":2,"semExecucao":[]}
+  FAIL worker-recovery.integration.test.ts :: S: worker/monitor e auditoria não publicam payload, valor, telefone ou token :: MensageriaError: CONFIG_INVALIDA
+  FAIL worker-recovery.integration.test.ts :: M/N: reconciliação comprovada autoriza mesma identidade; entrega não é inferida do aceite :: AssertionError: expected 2 to be 1 // Object.is equality
+  FAIL worker-recovery.integration.test.ts :: F/T: mata processo próprio após claim; novo entrypoint retoma o MESMO job :: AssertionError: expected { exit: 1, …(1) } to match object { exit: +0 }
+  FAIL worker-recovery.integration.test.ts :: health informa modo real e recusa pulso expirado; bootstrap marca pulso morto PARADO :: MensageriaError: CONFIG_INVALIDA
+  FAIL worker-recovery.integration.test.ts :: loop com concorrência dois aguarda lotes e encerra cooperativamente por AbortSignal :: MensageriaError: CONFIG_INVALIDA
+
+GM_PG_FALHOU g006
