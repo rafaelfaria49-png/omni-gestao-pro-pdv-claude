@@ -8,6 +8,7 @@ async function main() {
   const config = carregarConfigWorker(process.env)
   const db = new PrismaClient({ datasources: { db: { url: config.databaseUrl } }, log: [] })
   const parar = new AbortController()
+  let trava: { liberar(): void } | null = null
   let deadline: ReturnType<typeof setTimeout> | undefined
   const shutdown = () => {
     if (parar.signal.aborted) return
@@ -24,6 +25,17 @@ async function main() {
       process.stdout.write(JSON.stringify(health) + "\n")
       if (!health.ok) process.exitCode = 1
     } else {
+      // Instância única por máquina (opt-in): segundo processo sai sem tocar na fila.
+      const caminhoTrava = process.env.GASTOS_WORKER_LOCK_FILE?.trim()
+      if (caminhoTrava) {
+        const { adquirirInstanciaUnica } = await import("./instancia-unica")
+        trava = adquirirInstanciaUnica(caminhoTrava)
+        if (!trava) {
+          process.stdout.write(JSON.stringify({ evento: "INSTANCIA_DUPLICADA", versao: "g006-1" }) + "\n")
+          process.exitCode = 3
+          return
+        }
+      }
       const observar = (evento: object) => process.stdout.write(JSON.stringify(evento) + "\n")
       // G007/G008 opt-in (worker-assistente.ts): exige --conditions=react-server, modo SIMULADO e a 2ª conexão.
       const assistente = process.env.GASTOS_WORKER_ASSISTENTE === "ligado"
@@ -35,6 +47,7 @@ async function main() {
       } finally { await assistente?.encerrar() }
     }
   } finally {
+    trava?.liberar()
     clearTimeout(deadline); process.removeListener("SIGTERM", shutdown); process.removeListener("SIGINT", shutdown)
     await db.$disconnect()
   }

@@ -1,6 +1,7 @@
 "use client";
 
 import { Save } from "lucide-react";
+import type { ReactNode } from "react";
 import { Button } from "@/components/configuracoes-v3/components/ui/button";
 
 export interface DirtySectionSummary {
@@ -13,6 +14,9 @@ export interface SettingsDirtyDockProps {
   saving?: boolean;
   /** Quando true, não há edições novas locais — apenas confirmação pendente após envio aceito. */
   pendingConfirmationOnly?: boolean;
+  summaryContent?: ReactNode;
+  saveLabel?: string;
+  saveDisabled?: boolean;
   onDiscardAll: () => void;
   onSaveAll: () => void;
 }
@@ -25,6 +29,9 @@ export function SettingsDirtyDock({
   dirtySections,
   saving = false,
   pendingConfirmationOnly = false,
+  summaryContent,
+  saveLabel,
+  saveDisabled = false,
   onDiscardAll,
   onSaveAll,
 }: SettingsDirtyDockProps) {
@@ -49,7 +56,7 @@ export function SettingsDirtyDock({
       className="pointer-events-none sticky bottom-3 z-20 mt-4 flex justify-center px-2"
     >
       <div className="cfg-dirty-dock pointer-events-auto flex max-w-full flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-xs">
-        <div className="flex min-w-0 items-center gap-2 font-medium" style={{ color: "var(--cfg-fg)" }}>
+        {summaryContent ?? <div className="flex min-w-0 items-center gap-2 font-medium" style={{ color: "var(--cfg-fg)" }}>
           <span
             aria-hidden="true"
             className="h-2 w-2 shrink-0 rounded-full"
@@ -59,9 +66,9 @@ export function SettingsDirtyDock({
             {pendingConfirmationOnly ? "Confirmação pendente em " : "Alterações pendentes em "}
             <strong className="font-semibold">{summary}</strong>
           </span>
-        </div>
+        </div>}
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -74,11 +81,11 @@ export function SettingsDirtyDock({
           <Button
             type="button"
             size="sm"
-            disabled={saving}
+            disabled={saving || saveDisabled}
             onClick={onSaveAll}
           >
             <Save className="size-3.5" aria-hidden="true" />
-            {actionLabel}
+            {saving || pendingConfirmationOnly ? actionLabel : saveLabel ?? actionLabel}
           </Button>
         </div>
       </div>

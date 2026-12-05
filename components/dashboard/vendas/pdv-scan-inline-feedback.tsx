@@ -11,7 +11,7 @@ import type { PdvScanInlineFeedbackState } from "@/lib/pdv-scan-input"
  *
  * Renderizado DENTRO do wrapper `relative` do input: a mensagem sobrepõe o campo — o input
  * real continua `value=""` e focado, sem layout shift. Ícone + texto (não só cor) com tokens
- * do tema (`text-destructive`, `bg-background`): legível nos temas Padrão claro, Midnight e
+ * do tema (tinta destrutiva reforçada sobre `bg-background`): legível nos temas Padrão claro, Midnight e
  * Black Edition. `pointer-events-none` nunca rouba o clique/scan; `role="status"` +
  * `aria-live="polite"` anuncia sem mover o foco — o operador segue pronto para bipar.
  *
@@ -33,7 +33,7 @@ export function PdvScanInlineNotFound({
       aria-live="polite"
       data-pdv-scan-inline=""
       className={cn(
-        "pointer-events-none absolute inset-0 z-10 flex items-center gap-1.5 overflow-hidden rounded-lg bg-background px-2.5 text-[13px] font-semibold text-destructive",
+        "pointer-events-none absolute inset-0 z-10 flex items-center gap-1.5 overflow-hidden rounded-lg bg-background px-2.5 text-[13px] font-semibold text-[color:color-mix(in_oklab,var(--destructive)_66%,var(--foreground))]",
         className,
       )}
     >

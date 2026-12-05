@@ -403,9 +403,9 @@ export default function ConfiguracoesV3Page() {
         setSectionSaving={setSectionSaving}
         savingSections={savingSections}
       >
-        <div className="configuracoes-v3-root configuracoes-v3-app flex h-full w-full text-foreground">
+        <div className={`configuracoes-v3-root configuracoes-v3-app flex h-full w-full text-foreground ${permittedActive === "pdv" ? "cfg-pdv-shell" : ""}`}>
           {/* Sidebar contextual (L2) — largura proporcional à sidebar global (L1) */}
-          <div className={permittedActive === "pdv" ? "hidden" : "hidden lg:flex h-full shrink-0"}>
+          <div className={permittedActive === "pdv" ? "cfg-pdv-sidebar h-full shrink-0" : "hidden lg:flex h-full shrink-0"}>
             <SettingsSidebar
               active={permittedActive}
               onChange={handleChange}
@@ -416,9 +416,8 @@ export default function ConfiguracoesV3Page() {
           {/* Conteúdo */}
           <main className="relative flex-1 min-w-0 flex flex-col h-full">
             {/* Top bar mobile / tablet (< lg) */}
-            {permittedActive !== "pdv" && (
               <header
-                className="flex items-center justify-between gap-3 border-b px-4 py-2.5 lg:hidden"
+                className={`items-center justify-between gap-3 border-b px-4 py-2.5 ${permittedActive === "pdv" ? "cfg-pdv-menu" : "flex lg:hidden"}`}
                 style={{
                   backgroundColor: "var(--cfg-surface)",
                   borderColor: "var(--cfg-border)",
@@ -462,15 +461,15 @@ export default function ConfiguracoesV3Page() {
                     </SheetContent>
                   </Sheet>
                   <div className="min-w-0 leading-tight">
-                    <p className="text-[11px] font-medium" style={{ color: "var(--cfg-muted)" }}>
+                    <p className={permittedActive === "pdv" ? "text-sm font-medium" : "text-[11px] font-medium"} style={{ color: "var(--cfg-muted)" }}>
                       Configurações
                     </p>
-                    <h1
+                    {permittedActive !== "pdv" ? <h1
                       className="truncate text-sm font-semibold tracking-tight sm:text-base"
                       style={{ color: "var(--cfg-fg)" }}
                     >
                       {currentLabel}
-                    </h1>
+                    </h1> : null}
                   </div>
                 </div>
 
@@ -490,9 +489,8 @@ export default function ConfiguracoesV3Page() {
                   <span className="truncate">{storePillName}</span>
                 </span>
               </header>
-            )}
 
-            <div className="flex-1 min-h-0 overflow-y-auto scroll-elegant">
+            <div className={`flex-1 min-h-0 overflow-y-auto scroll-elegant ${permittedActive === "pdv" ? "motion-safe:scroll-smooth" : ""}`}>
               <div
                 key={`${permittedActive}-${storeScopeKey}`}
                 className={`cfg-content-container mx-auto w-full animate-fade-in ${

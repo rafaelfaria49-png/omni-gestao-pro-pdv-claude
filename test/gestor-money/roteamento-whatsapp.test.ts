@@ -22,7 +22,22 @@ describe("Isolamento do envelope da Meta", () => {
     expect(verifyMetaXHubSignature256(invalido, assinatura, segredo)).toBe(false)
   })
 
+  it("account_update (Coexistence) é só auditado/repassado; mensagens das lojas seguem idênticas no mesmo lote", async () => {
+    mocks.registro.mockClear(); mocks.auditoria.mockClear()
+    const lojaA = { field: "messages", value: { metadata: { phone_number_id: "1" }, statuses: [{ id: "da-loja-a" }] } }
+    const desconexao = { field: "account_update", value: { event: "PARTNER_REMOVED", waba_info: { waba_id: "4445556667" },
+      disconnection_info: { reason: "PRIMARY_INACTIVITY", initiated_by: "SYSTEM" } } }
+    mocks.resolver.mockImplementation(async id => (id === "1" ? "loja-a" : null))
+    await processMetaWhatsAppWebhookPayload({ object: "whatsapp_business_account", entry: [{ id: "4445556667", time: 1, changes: [desconexao, lojaA] }] })
+    expect(mocks.registro.mock.calls).toEqual([
+      ["loja-a", { object: "whatsapp_business_account", entry: [{ id: "4445556667", changes: [lojaA] }] }],
+    ])
+    expect(mocks.auditoria).toHaveBeenCalledWith({ data: expect.objectContaining({ action: "whatsapp_meta_account_update",
+      userLabel: "waba:4445***667", detail: "PARTNER_REMOVED:PRIMARY_INACTIVITY" }) })
+  })
+
   it("audita cada change só na sua loja e descarta do log comercial o número de gestão", async () => {
+    mocks.registro.mockClear()
     const lojaA = { field: "messages", value: { metadata: { phone_number_id: "1" }, statuses: [{ id: "da-loja-a" }] } }
     const lojaB = { field: "messages", value: { metadata: { phone_number_id: "2" }, statuses: [{ id: "da-loja-b" }] } }
     const financeiro = { field: "messages", value: { metadata: { phone_number_id: "3" }, messages: [{ id: "somente-gestao" }] } }
