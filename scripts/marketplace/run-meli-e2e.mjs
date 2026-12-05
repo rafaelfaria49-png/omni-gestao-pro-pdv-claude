@@ -65,6 +65,7 @@ try {
     { id: "meli-qa-off", cnpj: "00.000.000/0003-53" },
     { id: "meli-qa-no-module", cnpj: "00.000.000/0004-34" },
     { id: "meli-qa-new", cnpj: "00.000.000/0005-15" },
+    { id: "meli-qa-m02", cnpj: "00.000.000/0006-04" },
   ]
   await db.store.createMany({ data: stores.map((store) => ({
     ...store, name: store.id, moduleAccess: store.id === "meli-qa-no-module" ? { version: 1, modules: ["home"] } : Prisma.DbNull,
@@ -73,6 +74,7 @@ try {
     ["manager-a", ["meli-qa-a", "meli-qa-off", "meli-qa-no-module", "meli-qa-new"]],
     ["manager-b", ["meli-qa-b"]],
     ["second-a", ["meli-qa-a"]],
+    ["manager-m02", ["meli-qa-m02"]],
   ]
   const passwordHash = await bcrypt.hash(password, 10)
   for (const [name, units] of users) await db.adminUser.create({ data: {
@@ -85,6 +87,14 @@ try {
     syncLogs: { create: { storeId: "meli-qa-a", message: "Pedidos importados" } },
   } })
   await db.produto.create({ data: { id: "meli-qa-item", storeId: "meli-qa-a", name: "Produto interno QA", sku: "INT-QA", price: 10.25, stock: 19 } })
+  // M02: alvos de correspondência por SKU e GTIN. O vínculo nunca altera estes valores.
+  await db.produto.createMany({ data: [
+    { id: "m02-tenis-38", storeId: "meli-qa-m02", name: "Tênis 38 interno", sku: "ten-38-qa", price: 180, stock: 4 },
+    { id: "m02-ean", storeId: "meli-qa-m02", name: "Tênis 40 por EAN", barcode: "7891234567895", price: 180, stock: 2 },
+    { id: "m02-amb", storeId: "meli-qa-m02", name: "Tênis 40 por SKU", sku: "AMB-QA", price: 180, stock: 1 },
+    { id: "m02-pelicula", storeId: "meli-qa-m02", name: "Película interna", sku: "PEL-QA", price: 15, stock: 40 },
+    { id: "m02-outra-loja", storeId: "meli-qa-off", name: "Película de outra loja", sku: "PEL-QA", price: 15, stock: 7 },
+  ] })
 } finally {
   await db.$disconnect()
 }
@@ -127,7 +137,7 @@ const app = spawn(process.execPath, [
   env: {
     ...localEnv, NODE_ENV: "production", AUTH_URL: origin, NEXTAUTH_URL: origin, AUTH_TRUST_HOST: "true", AUTH_SECRET: authSecret,
     NEXT_TELEMETRY_DISABLED: "1", VERCEL_ENV: "preview", MELI_OAUTH_ENABLED: "1",
-    MELI_OAUTH_STORE_ALLOWLIST: "meli-qa-a,meli-qa-b,meli-qa-no-module,meli-qa-new",
+    MELI_OAUTH_STORE_ALLOWLIST: "meli-qa-a,meli-qa-b,meli-qa-no-module,meli-qa-new,meli-qa-m02",
     MELI_OAUTH_CLIENT_ID: "99990001", MELI_OAUTH_CLIENT_SECRET: clientSecret, MELI_OAUTH_ENCRYPTION_KEY: encryptionKey,
     MELI_OAUTH_REDIRECT_URI: origin + "/api/marketplace/mercado-livre/callback", MELI_E2E_PROVIDER_EVENTS: events,
   },
