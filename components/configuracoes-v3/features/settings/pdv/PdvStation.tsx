@@ -22,6 +22,7 @@ import { ReceiptPreview } from "./ReceiptPreview";
 import { StationPanel, StationStrip } from "./StationSummary";
 import { TelaCaixaSection } from "./TelaCaixaSection";
 import { LeitorSection } from "./LeitorSection";
+import { TrocasPesoSection } from "./TrocasPesoSection";
 import { BalancaSection } from "./BalancaSection";
 import { ImpressaoSection } from "./ImpressaoSection";
 import { DesktopStationRow } from "./DesktopStationRow";
@@ -65,6 +66,7 @@ function PdvStationContent() {
   const specs = buildStationSpecs({
     caixaSaved: s.caixaSaved,
     caixa: s.caixa,
+    trocas: { saved: s.trocasSaved, draft: s.trocas },
     visor: s.visorState,
     showScale: s.showScale,
     printMode: s.printMode,
@@ -80,6 +82,7 @@ function PdvStationContent() {
   const anchors = [
     { id: "tela", label: "Tela do caixa", visible: true, pending: s.flowPending || s.modoPending },
     { id: "leitor", label: "Leitor", visible: true, pending: s.scanPending },
+    { id: "trocas", label: "Trocas por peso", visible: true, pending: s.trocasDirty },
     { id: "balanca", label: "Balança", visible: s.showScale, pending: s.visorDirty },
     { id: "impressao", label: "Impressão", visible: !!s.printMode, pending: s.impDirty || station.unsaved },
     { id: "atalhos", label: "Atalhos", visible: shortcutsVisible, pending: false },
@@ -174,6 +177,16 @@ function PdvStationContent() {
                 pending={s.scanPending}
                 onUndo={s.undoLeitor}
                 failure={s.failureOf("caixa")}
+              />
+              <TrocasPesoSection
+                value={s.trocas}
+                saved={s.trocasSaved}
+                onChange={s.setTrocasDraft}
+                disabled={s.disabled}
+                canEdit={s.canEditTrocasPeso}
+                pending={s.trocasDirty}
+                onUndo={s.undoTrocas}
+                failure={s.failureOf("trocas")}
               />
               {s.showScale ? (
                 <BalancaSection

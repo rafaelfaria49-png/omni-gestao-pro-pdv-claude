@@ -31,6 +31,8 @@ import { useLojaAtiva } from "@/lib/loja-ativa"
 import { useCaixa } from "@/components/dashboard/caixa/caixa-provider"
 import { readSelectedTerminal } from "@/lib/pdv-terminal"
 import { planoTroca, valorDevolucaoLinha } from "@/lib/pdv/trocas/troca-disponibilidade"
+import { parseManualKg } from "@/lib/vendas/manual-kg-contract"
+import { formatStockQuantity } from "@/lib/estoque/stock-quantity"
 import { normalizarTermoBusca } from "@/lib/pdv/trocas/troca-busca-termo"
 import {
   formatInstantBusinessPtBr,
@@ -79,7 +81,17 @@ const SITUACAO_LABEL: Record<LinhaView["situacaoCadastro"], string | null> = {
   avulso: "Item avulso, sem vínculo de estoque — devolução só financeira.",
   servico: "Serviço — não retorna ao estoque físico.",
   aparelho_imei: "Aparelho por IMEI (1 unidade): o aparelho volta para avaliação — não retorna ao estoque de venda.",
-  venda_por_peso: "Vendido por peso (KG) — troca/devolução fracionada ainda não suportada aqui.",
+  venda_por_peso: "Vendido por peso — informe o peso devolvido em kg (até 3 casas) e a condição do produto.",
+}
+
+/** Quantidade legível: linha por peso em kg com 3 casas (pt-BR); demais em unidades. */
+function qtdTexto(l: { kgGramas?: number | null; porPeso?: boolean }, n: number): string {
+  return l.porPeso && l.kgGramas != null ? `${formatStockQuantity(n, "KG")} kg` : String(n)
+}
+
+/** Item devolvido no cupom/comprovante: KG com 3 casas + "kg"; UN como `N×`. */
+function qtdDevolvida(i: { quantidade: number; unidade?: "KG" }): string {
+  return i.unidade === "KG" ? `${formatStockQuantity(i.quantidade, "KG")} kg` : `${i.quantidade}×`
 }
 
 const FORMA_LABEL: Record<string, string> = {
@@ -186,6 +198,9 @@ export function TrocasDevolucao({
   const [simulando, setSimulando] = useState(false)
   // ── Item com defeito: não volta ao estoque vendável (P1-003) ─────────────────
   const [avariaByLine, setAvariaByLine] = useState<Record<number, boolean>>({})
+  // Linha vendida por peso: texto digitado (pt-BR, vírgula) e condição EXPLÍCITA da mercadoria.
+  const [kgTextoByLine, setKgTextoByLine] = useState<Record<number, string>>({})
+  const [kgCondicaoByLine, setKgCondicaoByLine] = useState<Record<number, "apto" | "nao_apto">>({})
 
   // ── Devoluções antigas só deste terminal (P1-002) ───────────────────────────
   const [acaoLocal, setAcaoLocal] = useState<{ id: string; tipo: "arquivar" } | null>(null)
@@ -216,6 +231,8 @@ export function TrocasDevolucao({
     setRegDiferencaRecebida("")
     setSimulacao(null)
     setAvariaByLine({})
+    setKgTextoByLine({})
+    setKgCondicaoByLine({})
     setAcaoLocal(null)
     setMotivoArquivo("")
     setCpf("")
@@ -368,6 +385,8 @@ export function TrocasDevolucao({
       return "Na regularização, informe a data/hora real, a sessão de caixa da época e a justificativa."
     if (regularizar && mode === "troca" && (!(parseValor(regTotalConfirmado) > 0) || regDiferencaRecebida.trim() === ""))
       return "Confirme o valor cobrado pela nova compra na ocasião e a diferença efetivamente recebida."
+    if (selecionadas.some((l) => l.situacaoCadastro === "venda_por_peso" && !kgCondicaoByLine[l.lineIndex]))
+      return "Informe se o produto vendido por peso volta ao estoque (apto) ou não."
     if (selecionadas.some((l) => avariaByLine[l.lineIndex]) && motivo.trim().length < 5)
       return "Descreva no motivo o defeito do item que não volta ao estoque."
     if (docDigits && docDigits.length !== 11 && docDigits.length !== 14) return "CPF/CNPJ deve ter 11 ou 14 dígitos."
@@ -440,11 +459,15 @@ export function TrocasDevolucao({
       operationId,
       pedidoIdOrigem: venda.pedidoId,
       modo: mode,
-      linhas: selecionadas.map((l) => ({
-        lineIndex: l.lineIndex,
-        quantidade: qtyByLine[l.lineIndex] ?? 0,
-        ...(avariaByLine[l.lineIndex] ? { naoRevendavel: true } : {}),
-      })),
+      linhas: selecionadas.map((l) =>
+        l.situacaoCadastro === "venda_por_peso"
+          ? { lineIndex: l.lineIndex, quantidadeKg: (qtyByLine[l.lineIndex] ?? 0).toFixed(3), naoRevendavel: avariaByLine[l.lineIndex] === true }
+          : {
+              lineIndex: l.lineIndex,
+              quantidade: qtyByLine[l.lineIndex] ?? 0,
+              ...(avariaByLine[l.lineIndex] ? { naoRevendavel: true } : {}),
+            },
+      ),
       clienteDoc: docDigits || undefined,
       clienteNome: nome.trim() || undefined,
       motivo: motivo.trim() || undefined,
@@ -730,8 +753,8 @@ export function TrocasDevolucao({
                   {mostrar.map((l) => (
                     <p key={l.lineIndex} className="mt-0.5 truncate text-[11px] text-muted-foreground">
                       {l.name}
-                      {codigoDaLinha(l) ? ` · ${codigoDaLinha(l)}` : ""} · vendido {l.quantity} · devolvido {l.devolvido} · disponível{" "}
-                      <span className="font-semibold text-foreground">{l.disponivel}</span>
+                      {codigoDaLinha(l) ? ` · ${codigoDaLinha(l)}` : ""} · vendido {qtdTexto(l, l.quantity)} · devolvido {qtdTexto(l, l.devolvido)} · disponível{" "}
+                      <span className="font-semibold text-foreground">{qtdTexto(l, l.disponivel)}</span>
                     </p>
                   ))}
                   {v.clienteNome && <p className="truncate text-[11px] text-muted-foreground">Cliente: {v.clienteNome}</p>}
@@ -865,7 +888,18 @@ export function TrocasDevolucao({
             <h3 className="text-xs font-bold text-foreground">Quantidade a devolver</h3>
             {venda.linhas.map((l) => {
               const q = qtyByLine[l.lineIndex] ?? 0
-              const aviso = SITUACAO_LABEL[l.situacaoCadastro]
+              const porPeso = l.situacaoCadastro === "venda_por_peso"
+              const pesoLiberado = porPeso && l.kgGramas != null && venda.trocasPesoPermitidas && l.disponivel > 0
+              const kgTexto = kgTextoByLine[l.lineIndex] ?? ""
+              const kgParse = kgTexto.trim() ? parseManualKg(kgTexto) : null
+              const kgErro = !kgParse ? "" : !kgParse.ok ? kgParse.reason : kgParse.value > l.disponivel + 1e-9 ? `Acima do disponível (${qtdTexto(l, l.disponivel)}).` : ""
+              const aviso = !porPeso
+                ? SITUACAO_LABEL[l.situacaoCadastro]
+                : l.kgGramas == null
+                  ? "Vendido por peso fora do contrato KG — troca/devolução não suportada para esta linha."
+                  : !venda.trocasPesoPermitidas
+                    ? "Esta loja não aceita trocas de produtos vendidos por peso (Estação de caixa). Produtos por unidade continuam liberados."
+                    : SITUACAO_LABEL.venda_por_peso
               const codigo = codigoDaLinha(l)
               return (
                 <div key={l.lineIndex} className="min-w-0 rounded-lg border border-border bg-muted/20 px-3 py-2">
@@ -874,8 +908,8 @@ export function TrocasDevolucao({
                       <p className="truncate text-sm font-semibold text-foreground">{l.name}</p>
                       <p className="text-[11px] text-muted-foreground">
                         {codigo ? `${codigo} · ` : ""}
-                        {formatBrl(l.valorLiquido)} · vendido {l.quantity} · devolvido {l.devolvido} · disponível{" "}
-                        <span className="font-semibold text-foreground">{l.disponivel}</span>
+                        {formatBrl(l.valorLiquido)} · vendido {qtdTexto(l, l.quantity)} · devolvido {qtdTexto(l, l.devolvido)} · disponível{" "}
+                        <span className="font-semibold text-foreground">{qtdTexto(l, l.disponivel)}</span>
                         {l.accessoryLabel ? ` · ${l.accessoryLabel}` : ""}
                       </p>
                       {l.aparelho && (
@@ -885,6 +919,27 @@ export function TrocasDevolucao({
                         </p>
                       )}
                     </div>
+                    {porPeso ? (
+                      <div className="flex min-w-0 items-center gap-1.5 self-start sm:self-center">
+                        <Input
+                          inputMode="decimal"
+                          className="h-8 w-24 min-w-0 text-right tabular-nums"
+                          placeholder="0,000"
+                          aria-label={`Peso devolvido de ${l.name} (kg)`}
+                          data-testid="troca-linha-peso"
+                          disabled={!pesoLiberado}
+                          value={kgTexto}
+                          onChange={(e) => {
+                            const texto = e.target.value
+                            const p = texto.trim() ? parseManualKg(texto) : null
+                            setKgTextoByLine((prev) => ({ ...prev, [l.lineIndex]: texto }))
+                            // Só peso válido e dentro do disponível entra na seleção — nunca ajustado em silêncio.
+                            setQtyByLine((prev) => ({ ...prev, [l.lineIndex]: p && p.ok && p.value <= l.disponivel + 1e-9 ? p.value : 0 }))
+                          }}
+                        />
+                        <span className="text-xs text-muted-foreground">kg</span>
+                      </div>
+                    ) : (
                     <div className="flex items-center gap-1 self-start rounded-md border border-border bg-background p-0.5 sm:self-center">
                       <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label={`Diminuir ${l.name}`} disabled={q <= 0} onClick={() => setQty(l, q - 1)}>
                         <Minus className="h-3.5 w-3.5" />
@@ -904,7 +959,13 @@ export function TrocasDevolucao({
                         <Plus className="h-3.5 w-3.5" />
                       </Button>
                     </div>
+                    )}
                   </div>
+                  {porPeso && kgErro && (
+                    <p className="mt-1 text-[11px] text-destructive" role="alert">
+                      {kgErro}
+                    </p>
+                  )}
                   {l.disponivel === 0 && l.devolvido > 0 && (
                     <p className="mt-1 text-[11px] text-muted-foreground">
                       Já devolvido em {l.devolucoes.map((d) => d.localId).join(", ")}.{" "}
@@ -914,6 +975,31 @@ export function TrocasDevolucao({
                     </p>
                   )}
                   {aviso && <p className="mt-1 text-[11px] text-muted-foreground">{aviso}</p>}
+                  {q > 0 && porPeso && (
+                    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-foreground" role="radiogroup" aria-label={`Condição de ${l.name}`}>
+                      <span className="font-semibold">Condição:</span>
+                      {(
+                        [
+                          ["apto", "Apto — volta ao estoque"],
+                          ["nao_apto", "Não apto — não volta ao estoque (descreva no motivo)"],
+                        ] as const
+                      ).map(([valor, rotulo]) => (
+                        <label key={valor} className="flex min-w-0 items-center gap-1.5">
+                          <input
+                            type="radio"
+                            name={`troca-kg-condicao-${l.lineIndex}`}
+                            className="h-3.5 w-3.5 accent-primary"
+                            checked={kgCondicaoByLine[l.lineIndex] === valor}
+                            onChange={() => {
+                              setKgCondicaoByLine((prev) => ({ ...prev, [l.lineIndex]: valor }))
+                              setAvariaByLine((prev) => ({ ...prev, [l.lineIndex]: valor === "nao_apto" }))
+                            }}
+                          />
+                          {rotulo}
+                        </label>
+                      ))}
+                    </div>
+                  )}
                   {q > 0 && l.destino === "retorna_estoque" && (
                     <label className="mt-1 flex items-center gap-1.5 text-[11px] text-foreground">
                       <input
@@ -1291,7 +1377,7 @@ function EfeitosSimulados({ r }: { r: ResultadoTroca }) {
       )}
       {r.itensDevolvidos.map((i) => (
         <p key={i.lineIndex}>
-          ↩ {i.quantidade}× {i.nome}: {i.produtoId && absorvidos.has(i.produtoId) ? "já refletido por contagem de inventário posterior (estoque não muda)" : DESTINO[i.destino] ?? i.destino}
+          ↩ {qtdDevolvida(i)} {i.nome}: {i.produtoId && absorvidos.has(i.produtoId) ? "já refletido por contagem de inventário posterior (estoque não muda)" : DESTINO[i.destino] ?? i.destino}
         </p>
       ))}
       {r.itensNovos.map((i) => (
@@ -1371,8 +1457,8 @@ function CupomTroca({
   const quando = dataHora(data.at)
   const imprimir = () => {
     const esc = escapeHtml
-    const tabela = (rows: Array<{ nome: string; quantidade: number; valor: number }>) =>
-      rows.map((i) => `<tr><td>${esc(i.nome)}</td><td style="text-align:right">${i.quantidade}</td><td style="text-align:right">${formatBrl(i.valor)}</td></tr>`).join("")
+    const tabela = (rows: Array<{ nome: string; quantidade: string | number; valor: number }>) =>
+      rows.map((i) => `<tr><td>${esc(i.nome)}</td><td style="text-align:right">${esc(String(i.quantidade))}</td><td style="text-align:right">${formatBrl(i.valor)}</td></tr>`).join("")
     openThermalHtmlPrint(
       `
       <div style="text-align:center;font-weight:700">${esc(nomeLoja)}</div>
@@ -1385,7 +1471,7 @@ function CupomTroca({
       ${data.clienteNome ? `<p style="margin:2px 0;font-size:11px">Cliente: ${esc(data.clienteNome)}</p>` : ""}
       <div style="border-top:1px dashed #000;margin:6px 0"></div>
       <p style="font-weight:700;margin:4px 0">Itens devolvidos</p>
-      <table style="width:100%;font-size:11px;border-collapse:collapse">${tabela(data.itensDevolvidos.map((i) => ({ nome: i.nome, quantidade: i.quantidade, valor: i.valor })))}</table>
+      <table style="width:100%;font-size:11px;border-collapse:collapse">${tabela(data.itensDevolvidos.map((i) => ({ nome: i.nome, quantidade: i.unidade === "KG" ? qtdDevolvida(i) : String(i.quantidade), valor: i.valor })))}</table>
       <p style="text-align:right;margin:4px 0">Total devolvido: <strong>${formatBrl(data.valorDevolvido)}</strong></p>
       ${
         data.itensNovos.length > 0
@@ -1436,7 +1522,7 @@ function CupomTroca({
           {data.clienteNome && <Linha rotulo="Cliente" valor={data.clienteNome} />}
           <Separator />
           {data.itensDevolvidos.map((i) => (
-            <Linha key={`d${i.lineIndex}`} rotulo={`↩ ${i.quantidade}× ${i.nome}`} valor={formatBrl(i.valor)} />
+            <Linha key={`d${i.lineIndex}`} rotulo={`↩ ${qtdDevolvida(i)} ${i.nome}`} valor={formatBrl(i.valor)} />
           ))}
           {data.itensNovos.map((i) => (
             <Linha key={`n${i.produtoId}`} rotulo={`＋ ${i.quantidade}× ${i.nome}`} valor={formatBrl(i.valorTotal)} />

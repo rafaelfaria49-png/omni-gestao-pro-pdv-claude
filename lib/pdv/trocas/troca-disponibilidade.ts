@@ -10,6 +10,11 @@
  *    nunca ultrapassar o valor efetivamente pago na linha somando devoluções parciais);
  *  - destino físico de cada linha (produto volta ao estoque; serviço, item avulso ou
  *    produto removido nunca geram movimento inventado).
+ *
+ * PADARIA-KG-FULL-STACK-CURRENT-MAIN-RECONCILIATION-001 — linha vendida POR PESO (contrato
+ * manual KG da pilha #315/#335) é devolvível em kg com 3 casas quando a linha foi VERIFICADA
+ * contra `venda_itens` (`verificarLinhasKg`). Toda conta de quantidade e valor dessas linhas
+ * usa unidades mínimas inteiras (gramas × centavos) — nunca Float em milésimos.
  */
 import { resolveSaleLineItemType, type SaleLineItemType } from "@/lib/sale-line-classification"
 import { isVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
@@ -66,6 +71,45 @@ export type LinhaVendaOriginal = {
    * contrato de devolução fracionada (#336) existir.
    */
   porPeso: boolean
+  /**
+   * Gramas vendidas na linha KG VERIFICADA (payload `quantityUnit: "KG"` + `ItemVenda.quantidadeKg`
+   * idêntico, venda com marcador do protocolo). `null` = linha por peso fora do contrato
+   * (legado/inconsistente): segue recusada, nunca arredondada nem reinterpretada.
+   */
+  kgGramas: number | null
+  /** `ItemVenda.id` gravado na linha pelo escritor KG (`line.itemId`). */
+  itemId: string
+  /** `ItemVenda.inventoryId` da linha KG verificada: chave do teto no banco (`f8_kg_return_saldo_disp`). */
+  itemInventoryId: string
+}
+
+/** Gramas exatas de um texto/número em kg com até 3 casas (`"0.350"`, `0.35`). `null` fora do contrato. */
+export function gramasExatas(v: unknown): number | null {
+  const t = typeof v === "number" ? (Number.isFinite(v) ? String(v) : "") : typeof v === "string" ? v.trim() : ""
+  const m = /^(\d{1,12})(?:\.(\d{1,3}))?$/.exec(t)
+  if (!m) return null
+  const g = Number(m[1]) * 1000 + Number((m[2] ?? "").padEnd(3, "0"))
+  return Number.isSafeInteger(g) && g > 0 ? g : null
+}
+
+/**
+ * Gramas de um valor lido do BANCO (`Decimal(65,30)`): zeros à direita da escala são
+ * removidos antes da regra de 3 casas ("0.350000…" = 350 g; "0.3501" continua inválido).
+ * Entrada do operador usa `gramasExatas` direto (sem tolerância de escala).
+ */
+export function gramasDoBanco(v: unknown): number | null {
+  if (v === null || v === undefined) return null
+  const t = String(v).trim()
+  return gramasExatas(/^\d+\.\d+$/.test(t) ? t.replace(/0+$/, "").replace(/\.$/, "") : t)
+}
+
+/** Quantidade da linha em unidades mínimas inteiras (KG verificado = gramas; demais = unidades). */
+export function unidadesMinimas(linha: Pick<LinhaVendaOriginal, "kgGramas">, quantidade: number): number {
+  return linha.kgGramas !== null ? Math.round(quantidade * 1000) : quantidade
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000
 }
 
 export type ItemVendaRow = {
@@ -75,6 +119,8 @@ export type ItemVendaRow = {
   quantidade: number | null
   precoUnitario: number
   lineTotal: number
+  /** Peso exato (Decimal) da linha KG; ausente/nulo em UN. */
+  quantidadeKg?: unknown
 }
 
 /** `inventoryId` que é código de balcão (SKU/EAN), não id técnico (cuid) nem linha virtual. */
@@ -105,7 +151,7 @@ export function linhasDaVenda(payload: unknown, itens: ItemVendaRow[]): LinhaVen
       const l = asRecord(rawLine) ?? {}
       const inventoryId = str(l.inventoryId)
       const rawQty = num(l.quantity)
-      const porPeso = l.vendaPorPeso === true || !Number.isInteger(rawQty)
+      const porPeso = l.quantityUnit === "KG" || l.vendaPorPeso === true || !Number.isInteger(rawQty)
       const quantity = porPeso ? Math.max(0, rawQty) : Math.max(0, Math.round(rawQty))
       const unitPrice = num(l.unitPrice)
       const lineTotal = l.lineTotal !== undefined ? num(l.lineTotal) : arredonda2(unitPrice * quantity)
@@ -131,18 +177,24 @@ export function linhasDaVenda(payload: unknown, itens: ItemVendaRow[]): LinhaVen
         snapshotBarcode: str(l.barcode) || str(l.codigoBarras),
         codigoNaVenda: itemType === "produto" ? codigoOperacional(inventoryId, str(l.produtoId)) : "",
         porPeso,
+        // Só a linha do contrato KG (`quantityUnit: "KG"`) é candidata; a verificação contra o
+        // banco (`verificarLinhasKg`) decide. Peso legado (sem o contrato) nunca vira gramas.
+        kgGramas: porPeso && l.quantityUnit === "KG" ? gramasExatas(rawQty) : null,
+        itemId: str(l.itemId),
+        itemInventoryId: "",
       }
     })
   }
   return itens.map((it, lineIndex) => {
     const inventoryId = it.inventoryId ?? ""
     const itemType = resolveSaleLineItemType({ inventoryId })
+    const kgTexto = it.quantidadeKg === null || it.quantidadeKg === undefined ? null : String(it.quantidadeKg)
     return {
       lineIndex,
       inventoryId,
       produtoId: "",
       name: it.nome || "Item",
-      quantity: it.quantidade == null ? 0 : Math.max(0, Math.round(it.quantidade)),
+      quantity: it.quantidade == null ? (kgTexto !== null ? Math.max(0, Number(kgTexto) || 0) : 0) : Math.max(0, Math.round(it.quantidade)),
       unitPrice: it.precoUnitario,
       lineTotal: it.lineTotal,
       itemType,
@@ -155,7 +207,31 @@ export function linhasDaVenda(payload: unknown, itens: ItemVendaRow[]): LinhaVen
       codigoNaVenda: "",
       // ItemVenda sem quantidade inteira (KG grava o peso em outra coluna) = venda por peso.
       porPeso: it.quantidade == null || !Number.isInteger(it.quantidade),
+      // Venda legada SEM payload de linhas: sem `itemId` não há verificação de identidade — recusada.
+      kgGramas: null,
+      itemId: "",
+      itemInventoryId: "",
     }
+  })
+}
+
+/**
+ * Confirma as linhas KG contra `venda_itens` (fonte que o banco usa para o teto). A linha só
+ * vira devolvível por peso quando: a venda carrega o marcador do protocolo manual KG, o
+ * `itemId` do payload aponta para um `ItemVenda` com `quantidadeKg` e o peso é idêntico ao
+ * do payload. Qualquer divergência zera `kgGramas` (fail-closed, sem reinterpretar saldo).
+ */
+export function verificarLinhasKg(
+  linhas: LinhaVendaOriginal[],
+  ctx: { vendaManualKg: boolean; itens: Array<{ id?: string; inventoryId: string | null; quantidade: number | null; quantidadeKg?: unknown }> },
+): LinhaVendaOriginal[] {
+  return linhas.map((l) => {
+    if (l.kgGramas === null) return l
+    const row = ctx.vendaManualKg && l.itemId ? ctx.itens.find((i) => i.id === l.itemId) : undefined
+    const gramasBanco = row && row.quantidade === null && row.quantidadeKg != null ? gramasDoBanco(row.quantidadeKg) : null
+    const inv = (row?.inventoryId ?? "").trim()
+    if (gramasBanco === null || gramasBanco !== l.kgGramas || !inv) return { ...l, kgGramas: null }
+    return { ...l, itemInventoryId: inv }
   })
 }
 
@@ -168,7 +244,7 @@ export type DevolucaoPersistida = {
   payload: unknown
   /** Valor devolvido gravado no documento (financeiro), quando disponível. */
   valorTotal?: number
-  itens: Array<{ inventoryId: string | null; nome: string; quantidade: number }>
+  itens: Array<{ inventoryId: string | null; nome: string; quantidade: number | null; quantidadeKg?: unknown }>
 }
 
 export type AlocacaoLinha = {
@@ -186,7 +262,9 @@ function linhasExplicitas(payload: unknown): Array<{ lineIndex: number; quantida
     const l = asRecord(raw)
     if (!l) continue
     const lineIndex = Math.trunc(num(l.lineIndex))
-    const quantidade = Math.max(0, Math.round(num(l.quantidade)))
+    // Linha KG grava `gramas` (inteiro exato); `quantidade` (kg) é só leitura humana.
+    const gramas = typeof l.gramas === "number" && Number.isSafeInteger(l.gramas) && l.gramas > 0 ? l.gramas : null
+    const quantidade = gramas !== null ? gramas / 1000 : Math.max(0, Math.round(num(l.quantidade)))
     if (lineIndex >= 0 && quantidade > 0) out.push({ lineIndex, quantidade })
   }
   return out
@@ -211,9 +289,9 @@ export function alocarDevolucoes(
   const naoAlocado: Array<{ localId: string; nome: string; quantidade: number }> = []
   const add = (idx: number, localId: string, q: number) => {
     const a = porLinha[idx]!
-    a.devolvido += q
+    a.devolvido = round3(a.devolvido + q)
     const ex = a.devolucoes.find((d) => d.localId === localId)
-    if (ex) ex.quantidade += q
+    if (ex) ex.quantidade = round3(ex.quantidade + q)
     else a.devolucoes.push({ localId, quantidade: q })
   }
 
@@ -228,6 +306,12 @@ export function alocarDevolucoes(
       continue
     }
     for (const it of dev.itens) {
+      if (it.quantidade == null) {
+        // Item KG sem `linhas` explícitas não tem identidade de linha: inconsistência visível,
+        // nunca distribuída por nome/SKU (o teto do banco continua valendo).
+        naoAlocado.push({ localId: dev.localId, nome: it.nome, quantidade: Number(String(it.quantidadeKg ?? 0)) || 0 })
+        continue
+      }
       let restante = Math.max(0, Math.round(it.quantidade))
       const chave = chaveLegada((it.inventoryId ?? "").trim(), it.nome)
       for (const l of linhas) {
@@ -235,6 +319,7 @@ export function alocarDevolucoes(
         const chaveLinha = chaveLegada(l.inventoryId, l.name)
         const casaPorProduto = !!(it.inventoryId && l.produtoId && it.inventoryId.trim() === l.produtoId)
         if (chaveLinha !== chave && !casaPorProduto) continue
+        if (l.porPeso) continue // legado inteiro nunca abate peso
         const livre = l.quantity - porLinha[l.lineIndex]!.devolvido
         if (livre <= 0) continue
         const q = Math.min(livre, restante)
@@ -277,6 +362,18 @@ export function liquidosPorLinha(totalVenda: number, linhas: LinhaVendaOriginal[
  */
 export function valorDevolucaoLinha(linha: LinhaVendaOriginal, liquidoLinha: number, jaDevolvido: number, qtd: number): number {
   if (linha.quantity <= 0 || qtd <= 0) return 0
+  if (linha.kgGramas !== null) {
+    // KG: acumulado em centavos × gramas inteiros (meio centavo para cima). A última devolução
+    // recebe exatamente o que falta do líquido pago da linha (absorve o arredondamento).
+    const total = BigInt(linha.kgGramas)
+    const cent = BigInt(Math.max(0, Math.round(liquidoLinha * 100)))
+    const acum = (g: number) => {
+      const gg = BigInt(Math.min(Math.max(0, g), linha.kgGramas!))
+      return Number((BigInt(2) * cent * gg + total) / (BigInt(2) * total))
+    }
+    const antes = Math.round(jaDevolvido * 1000)
+    return (acum(antes + Math.round(qtd * 1000)) - acum(antes)) / 100
+  }
   const liquido = arredonda2(Math.max(0, liquidoLinha))
   const acumulado = (q: number) => arredonda2((liquido * Math.min(q, linha.quantity)) / linha.quantity)
   return arredonda2(acumulado(jaDevolvido + qtd) - acumulado(jaDevolvido))
@@ -317,7 +414,7 @@ export function linhasComDisponibilidade(
       return {
         ...l,
         devolvido: a.devolvido,
-        disponivel: unidadeFora ? 0 : Math.max(0, l.quantity - a.devolvido),
+        disponivel: unidadeFora ? 0 : Math.max(0, round3(l.quantity - a.devolvido)),
         devolucoes: a.devolucoes,
         destino: destinoFisicoDaLinha(l),
       }
@@ -330,10 +427,20 @@ export function linhasComDisponibilidade(
  * `naoRevendavel`: o item voltou com defeito/sem condição de venda — NÃO retorna ao estoque
  * comercializável (P1-003). Tratamento explícito do operador, nunca inferido.
  */
-export type PedidoLinhaDevolucao = { lineIndex: number; quantidade: number; naoRevendavel?: boolean }
+export type PedidoLinhaDevolucao = {
+  lineIndex: number
+  /** UN: unidades inteiras. Ausente em linha KG. */
+  quantidade?: number
+  /** KG: peso em kg com até 3 casas (`"0.350"`). Exclusivo de linha vendida por peso. */
+  quantidadeKg?: string
+  naoRevendavel?: boolean
+}
+
+/** Política KG lida NO COMMIT pelo escritor (loja + schema). */
+export type PoliticaKgDevolucao = { permitido: true } | { permitido: false; code: string; message: string }
 
 export type ValidacaoLinhas =
-  | { ok: true; linhas: Array<{ linha: LinhaComDisponibilidade; quantidade: number; valor: number; naoRevendavel: boolean }>; valorTotal: number }
+  | { ok: true; linhas: Array<{ linha: LinhaComDisponibilidade; quantidade: number; gramas: number | null; valor: number; naoRevendavel: boolean }>; valorTotal: number }
   | { ok: false; code: string; message: string }
 
 /**
@@ -345,12 +452,13 @@ export function validarLinhasDevolucao(
   disponiveis: LinhaComDisponibilidade[],
   pedido: PedidoLinhaDevolucao[],
   liquidos: number[],
+  politicaKg: PoliticaKgDevolucao = { permitido: false, code: "DEVOLUCAO_POR_PESO_NAO_SUPORTADA", message: "Troca/devolução por peso indisponível." },
 ): ValidacaoLinhas {
   if (!Array.isArray(pedido) || pedido.length === 0) {
     return { ok: false, code: "SEM_LINHAS", message: "Selecione ao menos um item e a quantidade a devolver." }
   }
   const vistos = new Set<number>()
-  const out: Array<{ linha: LinhaComDisponibilidade; quantidade: number; valor: number; naoRevendavel: boolean }> = []
+  const out: Array<{ linha: LinhaComDisponibilidade; quantidade: number; gramas: number | null; valor: number; naoRevendavel: boolean }> = []
   for (const p of pedido) {
     if (!Number.isInteger(p.lineIndex) || vistos.has(p.lineIndex)) {
       return { ok: false, code: "LINHA_INVALIDA", message: "Linha da venda inválida ou repetida." }
@@ -358,36 +466,67 @@ export function validarLinhasDevolucao(
     vistos.add(p.lineIndex)
     const linha = disponiveis.find((l) => l.lineIndex === p.lineIndex)
     if (!linha) return { ok: false, code: "LINHA_INEXISTENTE", message: "O item não consta nesta venda." }
-    if (!Number.isInteger(p.quantidade) || p.quantidade <= 0) {
+    if (linha.destino === "venda_por_peso") {
+      if (linha.kgGramas === null) {
+        return {
+          ok: false,
+          code: "DEVOLUCAO_POR_PESO_NAO_SUPORTADA",
+          message: `${linha.name} foi vendido por peso fora do contrato KG: troca/devolução não é suportada para esta linha.`,
+        }
+      }
+      if (!politicaKg.permitido) return { ok: false, code: politicaKg.code, message: politicaKg.message }
+      const g = p.quantidade === undefined ? gramasExatas(p.quantidadeKg) : null
+      if (g === null) {
+        return {
+          ok: false,
+          code: "QUANTIDADE_KG_INVALIDA",
+          message: `${linha.name}: informe o peso devolvido em kg, maior que zero e com até 3 casas (mínimo 0,001 kg).`,
+        }
+      }
+      if (typeof p.naoRevendavel !== "boolean") {
+        return {
+          ok: false,
+          code: "CONDICAO_MERCADORIA_OBRIGATORIA_KG",
+          message: `${linha.name}: informe se o produto volta ao estoque (apto para revenda) ou não.`,
+        }
+      }
+      const livre = Math.max(0, linha.kgGramas - Math.round(linha.devolvido * 1000))
+      if (g > livre) {
+        const kg = (n: number) => `${(n / 1000).toLocaleString("pt-BR", { minimumFractionDigits: 3, maximumFractionDigits: 3, useGrouping: false })} kg`
+        return {
+          ok: false,
+          code: "DEVOLUCAO_ACIMA_DO_DISPONIVEL",
+          message: `${linha.name}: vendido ${kg(linha.kgGramas)}, já devolvido ${kg(Math.round(linha.devolvido * 1000))}, disponível ${kg(livre)}.`,
+        }
+      }
+      const quantidade = g / 1000
+      out.push({ linha, quantidade, gramas: g, valor: valorDevolucaoLinha(linha, liquidos[linha.lineIndex] ?? 0, linha.devolvido, quantidade), naoRevendavel: p.naoRevendavel })
+      continue
+    }
+    if (p.quantidadeKg !== undefined || !Number.isInteger(p.quantidade) || (p.quantidade ?? 0) <= 0) {
       return { ok: false, code: "QUANTIDADE_INVALIDA", message: `Quantidade inválida para ${linha.name}.` }
     }
-    if (linha.destino === "venda_por_peso") {
-      return {
-        ok: false,
-        code: "DEVOLUCAO_POR_PESO_NAO_SUPORTADA",
-        message: `${linha.name} foi vendido por peso: troca/devolução fracionada ainda não é suportada neste fluxo.`,
-      }
-    }
+    const qtd = p.quantidade as number
     if (linha.destino === "aparelho_imei") {
       // Sem a unidade física gravada na linha não há como reverter garantia e unidade: fail-closed.
       if (!linha.aparelhoId) {
         return { ok: false, code: "APARELHO_REVERSAO_NAO_INTEGRADA", message: "Devolução de aparelho por IMEI ainda não é integrada." }
       }
-      if (linha.quantity !== 1 || p.quantidade !== 1) {
+      if (linha.quantity !== 1 || qtd !== 1) {
         return { ok: false, code: "APARELHO_QUANTIDADE_INVALIDA", message: `${linha.name}: aparelho por IMEI é devolvido por unidade (quantidade 1).` }
       }
       if (linha.disponivel <= 0) {
         return { ok: false, code: "APARELHO_JA_DEVOLVIDO", message: `${linha.name}: esta unidade já foi devolvida ou mudou de situação (recompra, cancelamento).` }
       }
     }
-    if (p.quantidade > linha.disponivel) {
+    if (qtd > linha.disponivel) {
       return {
         ok: false,
         code: "DEVOLUCAO_ACIMA_DO_DISPONIVEL",
         message: `${linha.name}: vendido ${linha.quantity}, já devolvido ${linha.devolvido}, disponível ${linha.disponivel}.`,
       }
     }
-    out.push({ linha, quantidade: p.quantidade, valor: valorDevolucaoLinha(linha, liquidos[linha.lineIndex] ?? 0, linha.devolvido, p.quantidade), naoRevendavel: p.naoRevendavel === true })
+    out.push({ linha, quantidade: qtd, gramas: null, valor: valorDevolucaoLinha(linha, liquidos[linha.lineIndex] ?? 0, linha.devolvido, qtd), naoRevendavel: p.naoRevendavel === true })
   }
   return { ok: true, linhas: out, valorTotal: arredonda2(out.reduce((s, l) => s + l.valor, 0)) }
 }
@@ -395,8 +534,9 @@ export function validarLinhasDevolucao(
 /** Status agregado da venda após devoluções (mesma regra da rota legada). */
 export function statusVendaAposDevolucoes(statusAtual: string, linhas: LinhaComDisponibilidade[]): string {
   if (statusAtual === "cancelada") return statusAtual
-  const vendido = linhas.reduce((s, l) => s + l.quantity, 0)
-  const devolvido = linhas.reduce((s, l) => s + l.devolvido, 0)
+  // Unidades mínimas por linha (KG = gramas): venda mista nunca soma kg com unidade em Float.
+  const vendido = linhas.reduce((s, l) => s + unidadesMinimas(l, l.quantity), 0)
+  const devolvido = linhas.reduce((s, l) => s + unidadesMinimas(l, l.devolvido), 0)
   if (vendido > 0 && devolvido >= vendido) return "devolvida"
   if (devolvido > 0) return "parcialmente_devolvida"
   return statusAtual

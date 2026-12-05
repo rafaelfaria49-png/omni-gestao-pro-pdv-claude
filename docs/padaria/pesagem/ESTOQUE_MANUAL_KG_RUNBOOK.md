@@ -218,6 +218,86 @@ F8_KG_UN_MIXED_EXCHANGE=SUPPORTED   # por linha, venda mista nunca bloqueada int
   `run-manual-kg-e2e.mjs` **13/13**, typecheck/eslint/build limpos. Evidência:
   `_evidence/PADARIA-KG-F8-TROCAS-CONFIGURAVEIS-FINAL-001/`.
 
+### 0.4 2026-12-04 — reconciliação com a main atual (`73f2ac3`): F8 #401 e Estação #407
+
+GOAL `PADARIA-KG-FULL-STACK-CURRENT-MAIN-RECONCILIATION-001`. A pilha #315 → #335 → #336 → #337 foi
+integrada por **um** merge sobre a main `73f2ac3` (branch `work/padaria-kg-full-stack-current-main-001`;
+as 4 branches originais ficam intactas). **Supera trechos do §0.3** onde a main mudou:
+
+- **Motor de trocas = #401** (`lib/pdv/trocas/troca-service.ts`, `POST /api/ops/trocas`, payload
+  `pdv-troca-v1`, linha por `lineIndex`, idempotência por `operationId`). O escritor #331 embutido na
+  #336 (`lib/pdv/devolucao/registrar-devolucao.ts`, elegibilidade/pendências, fila offline) **não foi
+  trazido** — a #331 nunca entrou na main e a #401 a substituiu. O contrato KG foi portado para o #401:
+  linha KG = `quantityUnit: "KG"` no payload **e** `ItemVenda.quantidadeKg` idêntico (via `itemId`) em
+  venda com marcador `manualKgSale`; peso em gramas inteiras (mínimo 0,001 kg, 3 casas); crédito
+  proporcional em centavos×gramas (a última devolução absorve o arredondamento); política da loja lida no
+  commit (`TROCA_KG_DESATIVADA_LOJA`) só quando há linha KG no pedido — **UN nunca é bloqueada por ela**;
+  condição obrigatória por linha KG (`naoRevendavel` explícito: apto volta ao estoque em kg exatos; não
+  apto exige motivo e não move estoque). Escrita KG sob os dois GUCs (`omni.f8_kg_return_writer` e
+  `omni.manual_kg_writer`); o banco revalida política, teto e unicidade.
+- **Rota legada `/api/ops/devolucao`** (inteira, mantida pela main para clientes antigos): venda com
+  marcador KG ou `ItemVenda.quantidade` nulo → **409 `DEVOLUCAO_POR_PESO_USE_TROCAS`** sem gravar; erro
+  do trigger (`MANUAL_KG_PARTIAL_RETURN_BLOCKED`/`F8_KG_*`) também vira 409, não 500.
+- **Configuração**: a UI antiga (PdvSection) não volta. A política `printerConfig.pdvTrocasPeso` virou
+  um bloco próprio da Estação de caixa (#407, `TrocasPesoSection`): barra de alterações, PUT parcial só
+  com a chave, releitura, permissão `pdv.configTrocasPeso` (somente leitura para os demais) e auditoria
+  pelo diff de `printerConfig`. Bloco separado: recusa de permissão não derruba as outras seções.
+- **Vocabulário de condição**: o #401 tem dois estados (apto / não apto com motivo). `nao_recebido` e
+  `descarte` do §0.3 ficam representados como "não apto" + motivo descritivo.
+
+**MIG-X revalidado em PG 17 descartável (2026-12-04).** A main ganhou 19 migrations depois das 24 de
+Production (`20261110…` a `20261130…`); as 4 KG têm datas **anteriores** a elas. Provado:
+1. Caminho de Production (base no schema da migration 24 + main 25–43 + KG ×4) e caminho lexicográfico
+   (base 23 + todas em ordem de nome, KG intercaladas) aplicam sem erro e geram **o mesmo schema** em
+   todos os objetos KG (única diferença: CHECKs de `catalogo_aparelhos_loja` que o baseline por
+   `migrate diff` não emite — artefato do método, alheio ao KG).
+2. `prisma migrate diff --from-url <caminho Production> --to-schema-datamodel prisma/schema.prisma` = **vazio**.
+3. Banco com as 43 da main registradas em `_prisma_migrations`: `prisma migrate deploy` aplica
+   **exatamente as 4 KG**, em ordem de nome, apesar de serem mais antigas; `migrate status` = em dia.
+4. Nenhuma migration da main posterior a 20261025 altera `venda_itens`, `itens_devolucao_venda`,
+   `devolucoes_venda`, `produto_depositos` ou `movimentacoes_estoque`; em `estoque_produtos` só há
+   FKs, índice GIN de chaves (`p03`, sem `stock`) e o trigger `p03_produto_keys_trg` (não depende do tipo
+   de `stock`); em `vendas`, o trigger `gastos_venda_titulo_escopo` (colunas `contaReceberTituloId`/`storeId`).
+**Pendente (exige autorização):** reler `_prisma_migrations` de Production (só leitura) no J4/J8 para
+confirmar 43 finalizadas com checksums iguais aos arquivos, como manda o gate.
+
+**Inventário de escritores — acréscimos desde 2026-11-08 (leitura de código, não de infraestrutura):**
+
+| Origem | Toca colunas KG? | Fecho |
+| --- | --- | --- |
+| Gestor Money (assistente, WhatsApp, `/api/gestor-money*`) | **não** — lê `vendas` (`pedidoId`, `at`, `total`); escreve só tabelas `gastos_*`/`gm_*` | mesmo deployment do app: coberto por J3/J4/J6 |
+| `scripts/gestor-money-whatsapp-ops.ts` (operador, credencial própria) | **não** — sem `venda*`/`produto*`/`estoque` | fora do corte; não precisa de congelamento KG |
+| OmniGestão Desktop (Electron/MSIX) e PWA | **não diretamente** — só carregam a origem web (`/login`); sem credencial de banco | o servidor novo grava; janela aberta com bundle antigo só envia JSON — o boundary novo decide. Recarregar os caixas após o J4 (J0 já fecha as lojas) |
+| Workers/crons | `vercel.json` sem crons; worker fiscal XSD é offline | — |
+
+**Sequência com UMA PR de integração (substitui W2/W3 separadas — proposta, exige ensaio e autorização).**
+O plano A4–A8 publicava #315 (W1), #335 (W2) e #336 (W3) em merges distintos. Agora há um único merge com
+tudo. Provado em PG 17 (`_evidence/…/new-client-x-pre-kg-db.json`): o cliente desta branch contra o banco
+**sem** as migrations KG falha **fechado** — leitura de venda com itens `P2022` (`venda_itens.quantidadeKg`
+ausente), escrita de estoque `22P03` (inteira ou fracionária); leitura de venda sem itens e de estoque OK.
+Logo, dentro de **W1** e com a trava ligada: J0–J3 iguais → **J4 = merge da PR de integração** (PDV em
+manutenção até o 9b; nada corrompe) → J6 corte → J8 `20261025` (script de aplicação + `migrate resolve`) →
+J10 → **9b** `prisma migrate deploy` do head aprovado (aplica `20261029`, `20261106`, `20261108`, mesmo
+com nomes anteriores às 19 da main — provado) → J11 remove a trava. **W2 e W3 deixam de existir** (não há
+merge posterior); o smoke da venda UN e do F8 UN passa para o J12. **F1** (flags KG por loja) continua
+separado e posterior. `MIGRATION_AUTHORITY_ENABLED=false` continua obrigatório: um build com autoridade
+aplicaria a `20261025` sem o papel de dono e deixaria `P3009`.
+
+**Achado de integração — Gestor Money × guardas KG (aberto, fora do escopo autorizado).** Os gatilhos
+`manual_kg_guard_title` e `manual_kg_guard_finance_sale` exigem `omni.manual_kg_writer` em QUALQUER escrita
+sobre título/movimento de venda KG. Os writers da main que passam por `naTransacaoDoTituloContaReceber`
+(F9 recebimentos, pagamento legado, estorno #384/#397, cancelamento) já declaram o escritor. O Gestor Money
+**não**: `lib/gastos/apply.ts` (`RECEBER_TITULO`: `contaReceberTitulo.update` + `movimentacaoFinanceira.create`
+com `referenciaId` do título), `lib/gastos/financeiro-scope.ts` (adoção de `perfilId` no título) e o gatilho
+`gastos_*` que atualiza `movimentacoes_financeiras."compensadoGastosCentavos"`. Em loja com venda KG a prazo,
+receber esse título pelo Gestor Money **falha fechado** (`MANUAL_KG_COMPATIBLE_WRITER_REQUIRED`, nada gravado) —
+sem corrupção, mas sem a operação. Hoje: Gestor Money e venda KG desligados em Production, então sem efeito.
+**Antes de ligar os dois na mesma loja**, a frente do Gestor Money precisa declarar o escritor KG nessas
+transações (o GOAL atual proíbe alterar o Gestor Money). Gate novo: **GM-KG**.
+
+Inventário de **infraestrutura** (deployments Vercel, previews, envs, sessões) continua exigindo leitura
+autorizada no início da janela (§2) — não feita neste GOAL.
+
 ## 1. Por que a ordem importa (provado em PG 17 descartável)
 
 | Cliente Prisma × colunas | Leitura | Escrita |

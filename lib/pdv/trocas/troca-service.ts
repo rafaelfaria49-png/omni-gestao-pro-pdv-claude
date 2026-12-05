@@ -20,6 +20,14 @@
  * (rateio do desconto global, centavo a centavo) e o preço da nova compra vem do
  * cadastro (`Produto.price`). Sem migration: o vínculo e as linhas exatas (`lineIndex`)
  * vivem em `DevolucaoVenda.payload` (schema `pdv-troca-v1`).
+ *
+ * Padaria KG (PADARIA-KG-FULL-STACK-CURRENT-MAIN-RECONCILIATION-001): linha vendida por peso
+ * pelo protocolo manual KG é devolvível em kg (3 casas, mínimo 0,001 kg) quando a política da
+ * loja (`printerConfig.pdvTrocasPeso`, padrão ATIVADO) e o schema fracionário estão prontos —
+ * lidos NO COMMIT, após o lock. Venda mista devolve por linha: desligar KG nunca bloqueia UN.
+ * Venda protegida pelo protocolo KG só é tocada com os escritores declarados na transação
+ * (`omni.f8_kg_return_writer` + `omni.manual_kg_writer`); os gatilhos do banco revalidam
+ * política, teto por produto e unicidade da linha KG.
  */
 import "server-only"
 
@@ -45,18 +53,31 @@ import { allocateSaleNumberForWriter } from "@/lib/vendas/sale-writer-v2"
 import { isRetryableSaleNumberingTransactionError } from "@/lib/vendas/server-sale-numbering"
 import { parseClientSaleId } from "@/lib/vendas/sale-identity-contracts"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
+import { MANUAL_KG_SALE } from "@/lib/vendas/manual-kg-contract"
+import { enterManualKgTransaction } from "@/lib/vendas/manual-kg-server"
+import { isKgItem } from "@/lib/vendas/item-quantity"
+import { productCommercialFromMetadata } from "@/lib/cadastros/product-commercial-contract"
+import {
+  TROCA_KG_DESATIVADA_MENSAGEM,
+  enterF8KgReturnTransaction,
+  f8KgReturnSchemaReady,
+  trocasPesoPermitidasTx,
+} from "@/lib/pdv/devolucao/trocas-peso-policy"
 import { ehTituloDaVenda, recebimentoDaVenda, titulosDaVendaWhere } from "@/lib/pdv/trocas/troca-recebimento"
 import {
   TROCA_PAYLOAD_SCHEMA,
   arredonda2,
   liquidosPorLinha,
   linhasComDisponibilidade,
+  gramasExatas,
   linhasDaVenda,
   paymentBreakdownDaTroca,
   planoTroca,
   statusVendaAposDevolucoes,
   validarLinhasDevolucao,
+  verificarLinhasKg,
   type DestinoFisico,
+  type PoliticaKgDevolucao,
   type DevolucaoPersistida,
   type FormaDiferenca,
   type PedidoLinhaDevolucao,
@@ -128,7 +149,9 @@ export type RegistrarTrocaInput = {
 export type ItemDevolvidoResultado = {
   lineIndex: number
   nome: string
+  /** UN: unidades. KG: kg com 3 casas (`unidade: "KG"`). */
   quantidade: number
+  unidade?: "KG"
   valor: number
   destino: DestinoFisico
   produtoId: string | null
@@ -187,7 +210,14 @@ function hashPedido(input: RegistrarTrocaInput): string {
   const canon = {
     pedido: input.pedidoIdOrigem.trim(),
     modo: input.modo,
-    linhas: [...input.linhas].sort((a, b) => a.lineIndex - b.lineIndex).map((l) => [l.lineIndex, l.quantidade, l.naoRevendavel === true]),
+    // UN mantém a tupla original (replays antigos continuam batendo); KG entra em gramas exatas.
+    linhas: [...input.linhas]
+      .sort((a, b) => a.lineIndex - b.lineIndex)
+      .map((l) =>
+        l.quantidadeKg !== undefined
+          ? [l.lineIndex, `kg:${gramasExatas(l.quantidadeKg) ?? l.quantidadeKg}`, l.naoRevendavel === true]
+          : [l.lineIndex, l.quantidade, l.naoRevendavel === true],
+      ),
     novos: [...(input.novosItens ?? [])].sort((a, b) => a.produtoId.localeCompare(b.produtoId)).map((n) => [n.produtoId, n.quantidade]),
     fd: input.formaDiferenca ?? null,
     reg: input.regularizacao
@@ -235,6 +265,11 @@ async function replayExistente(
 }
 
 type ProdutoResolvido = { id: string; metadata: unknown }
+
+/** Persistência da linha no payload: KG grava `gramas` exatas (a leitura não depende de Float). */
+function linhaPersistida(s: { linha: { lineIndex: number }; quantidade: number; gramas: number | null }) {
+  return { lineIndex: s.linha.lineIndex, quantidade: s.quantidade, ...(s.gramas !== null ? { gramas: s.gramas } : {}) }
+}
 
 async function resolverProdutoDaLinha(
   tx: Prisma.TransactionClient,
@@ -302,17 +337,20 @@ async function registrarNaTransacao(
       payload: true,
       clienteNome: true,
       contaReceberTituloId: true,
-      itens: { select: { inventoryId: true, nome: true, quantidade: true, precoUnitario: true, lineTotal: true }, orderBy: { id: "asc" } },
+      itens: { select: { id: true, inventoryId: true, nome: true, quantidade: true, quantidadeKg: true, precoUnitario: true, lineTotal: true }, orderBy: { id: "asc" } },
     },
   })
   if (!venda) throw new TrocaError("VENDA_NAO_ENCONTRADA", "Venda não encontrada nesta loja.", 404)
+  // Mesmo critério de `manual_kg_venda_protected` no banco: marcador do protocolo OU linha KG.
+  const vendaManualKg = (venda.payload as { manualKgSale?: unknown } | null)?.manualKgSale === MANUAL_KG_SALE
+  const vendaKgProtegida = vendaManualKg || venda.itens.some(isKgItem)
   if (venda.status === "cancelada") throw new TrocaError("VENDA_CANCELADA", "Venda cancelada não admite troca ou devolução.")
 
   const devolucoesExistentes: DevolucaoPersistida[] = await tx.devolucaoVenda.findMany({
     where: { storeId, vendaLocalId: pedidoId },
-    select: { id: true, localId: true, tipo: true, at: true, payload: true, valorTotal: true, itens: { select: { inventoryId: true, nome: true, quantidade: true } } },
+    select: { id: true, localId: true, tipo: true, at: true, payload: true, valorTotal: true, itens: { select: { inventoryId: true, nome: true, quantidade: true, quantidadeKg: true } } },
   })
-  const linhasOriginais = linhasDaVenda(venda.payload, venda.itens)
+  const linhasOriginais = verificarLinhasKg(linhasDaVenda(venda.payload, venda.itens), { vendaManualKg, itens: venda.itens })
   // Aparelho por IMEI: a unidade só é devolvível enquanto a garantia DESTA venda está `ativa`
   // (devolvida/recomprada/cancelada → disponível 0). Venda comum nunca consulta as tabelas de aparelho.
   const aparelhosDaVenda = linhasAparelhoDoPayload(venda.payload)
@@ -330,8 +368,29 @@ async function registrarNaTransacao(
   }
   const { linhas: disponiveis } = linhasComDisponibilidade(linhasOriginais, devolucoesExistentes, aparelhosIndisponiveis)
   const liquidos = liquidosPorLinha(venda.total, linhasOriginais)
-  const validacao = validarLinhasDevolucao(disponiveis, input.linhas, liquidos)
-  if (!validacao.ok) throw new TrocaError(validacao.code, validacao.message)
+  // Política KG + readiness do schema: lidas NO COMMIT (pós-lock), só quando o pedido toca linha KG.
+  let politicaKg: PoliticaKgDevolucao = {
+    permitido: false,
+    code: "DEVOLUCAO_POR_PESO_NAO_SUPORTADA",
+    message: "Troca/devolução por peso indisponível.",
+  }
+  if (input.linhas.some((p) => linhasOriginais[p.lineIndex]?.kgGramas != null)) {
+    if (!(await f8KgReturnSchemaReady(tx))) {
+      politicaKg = {
+        permitido: false,
+        code: "TROCA_KG_SCHEMA_INDISPONIVEL",
+        message: "Troca por peso indisponível: o banco desta instalação ainda não tem o contrato fracionário de devolução. Nada foi gravado.",
+      }
+    } else if (!(await trocasPesoPermitidasTx(tx, storeId))) {
+      politicaKg = { permitido: false, code: "TROCA_KG_DESATIVADA_LOJA", message: TROCA_KG_DESATIVADA_MENSAGEM }
+    } else {
+      politicaKg = { permitido: true }
+    }
+  }
+  const validacao = validarLinhasDevolucao(disponiveis, input.linhas, liquidos, politicaKg)
+  if (!validacao.ok) {
+    throw new TrocaError(validacao.code, validacao.message, validacao.code.includes("QUANTIDADE") || validacao.code.startsWith("CONDICAO") ? 422 : 409)
+  }
 
   const selecionadas = validacao.linhas
   const selecionadasAparelho = selecionadas.filter((s) => s.linha.destino === "aparelho_imei")
@@ -452,7 +511,7 @@ async function registrarNaTransacao(
   if (input.modo === "reembolso" && !input.formaReembolso) {
     throw new TrocaError("FORMA_REEMBOLSO_OBRIGATORIA", "Informe a forma do reembolso.", 422)
   }
-  if (input.modo === "somente_estoque" && !selecionadas.some((s) => s.linha.destino === "retorna_estoque")) {
+  if (input.modo === "somente_estoque" && !selecionadas.some((s) => s.linha.destino === "retorna_estoque" || s.gramas !== null)) {
     throw new TrocaError(
       "SEM_VINCULO_ESTOQUE",
       "Os itens selecionados não têm vínculo com o estoque (serviço ou item avulso). Use reembolso ou vale.",
@@ -501,6 +560,10 @@ async function registrarNaTransacao(
       }
       if (prod.vestuarioGrade) {
         throw new TrocaError("NOVO_ITEM_COM_GRADE", `${prod.name} tem grade de variações: não suportado na troca imediata.`)
+      }
+      if (productCommercialFromMetadata(prod.metadata).unidade !== "UN") {
+        // A nova compra da troca é sempre em unidades: produto por peso é vendido pelo PDV (peso manual).
+        throw new TrocaError("NOVO_ITEM_POR_PESO", `${prod.name} é vendido por peso: registre a compra pelo PDV, não na troca imediata.`)
       }
       const valorUnitario = arredonda2(prod.price)
       if (!(valorUnitario > 0)) throw new TrocaError("NOVO_ITEM_SEM_PRECO", `${prod.name} está sem preço de venda no cadastro.`)
@@ -608,6 +671,22 @@ async function registrarNaTransacao(
     : null
   const tipo = TIPO_PERSISTIDO[input.modo]
 
+  // Venda protegida pelo protocolo KG (inclusive mista e linhas UN): escritores declarados na
+  // MESMA transação — sem eles os gatilhos recusam devolução e status (falha fechada).
+  if (vendaKgProtegida) {
+    await enterF8KgReturnTransaction(tx)
+    await enterManualKgTransaction(tx)
+  }
+  // Linhas KG: uma linha de `itens_devolucao_venda` por produto (índice único do banco),
+  // com o `inventoryId` de `venda_itens` (chave do teto `f8_kg_return_saldo_disp`).
+  const itensKg = new Map<string, { nome: string; gramas: number; valor: number }>()
+  for (const s of selecionadas) {
+    if (s.gramas === null) continue
+    const k = s.linha.itemInventoryId
+    const atual = itensKg.get(k)
+    itensKg.set(k, { nome: atual?.nome ?? s.linha.name, gramas: (atual?.gramas ?? 0) + s.gramas, valor: arredonda2((atual?.valor ?? 0) + s.valor) })
+  }
+
   // ── 1. Documento de devolução (linhas exatas por lineIndex) ──────────────────────
   const dev = await tx.devolucaoVenda.create({
     data: {
@@ -629,16 +708,28 @@ async function registrarNaTransacao(
         operationId: input.operationId,
         requestHash,
         status: "processando",
-        linhas: selecionadas.map((s) => ({ lineIndex: s.linha.lineIndex, quantidade: s.quantidade })),
+        linhas: selecionadas.map(linhaPersistida),
       } as Prisma.InputJsonValue,
       itens: {
-        create: selecionadas.map((s) => ({
-          inventoryId: s.linha.inventoryId || null,
-          nome: s.linha.name,
-          quantidade: s.quantidade,
-          valorUnitario: arredonda2(s.valor / s.quantidade),
-          valorTotal: s.valor,
-        })),
+        create: [
+          ...selecionadas
+            .filter((s) => s.gramas === null)
+            .map((s) => ({
+              inventoryId: s.linha.inventoryId || null,
+              nome: s.linha.name,
+              quantidade: s.quantidade,
+              valorUnitario: arredonda2(s.valor / s.quantidade),
+              valorTotal: s.valor,
+            })),
+          ...Array.from(itensKg, ([inventoryId, k]) => ({
+            inventoryId,
+            nome: k.nome,
+            quantidade: null,
+            quantidadeKg: (k.gramas / 1000).toFixed(3),
+            valorUnitario: arredonda2(k.valor / (k.gramas / 1000)),
+            valorTotal: k.valor,
+          })),
+        ],
       },
     },
     select: { id: true },
@@ -661,25 +752,34 @@ async function registrarNaTransacao(
       })
       continue
     }
-    let destino = s.linha.destino
+    // Linha KG verificada volta ao estoque como produto (o destino `venda_por_peso` só marca a
+    // linha para a validação por peso).
+    let destino: DestinoFisico = s.gramas !== null ? "retorna_estoque" : s.linha.destino
     let produtoId: string | null = null
     if (destino === "retorna_estoque" && s.naoRevendavel) {
       // Defeito / sem condição de venda: não volta ao estoque vendável (tratamento explícito).
       destino = "nao_revendavel"
     }
     if (destino === "retorna_estoque") {
-      const prod = await resolverProdutoDaLinha(tx, storeId, s.linha.produtoId, s.linha.inventoryId)
+      const prod = await resolverProdutoDaLinha(tx, storeId, s.linha.produtoId || s.linha.itemInventoryId, s.linha.inventoryId)
       if (!prod) {
         destino = "sem_vinculo_estoque" // produto removido do cadastro: nenhum saldo inventado
       } else {
         if (isSerializedDeviceProduct(prod.metadata)) {
           throw new TrocaError(APARELHO_REVERSAO_NAO_INTEGRADA.code, APARELHO_REVERSAO_NAO_INTEGRADA.message)
         }
-        produtoId = prod.id
-        entradaPorProduto.set(prod.id, (entradaPorProduto.get(prod.id) ?? 0) + s.quantidade)
+        // A unidade HISTÓRICA da linha decide: KG nunca vira UN no saldo (nem 1 UN vira 1 kg).
+        // Cadastro que mudou de unidade depois da venda: sem movimento (nenhum saldo inventado).
+        const unidadeAtual = productCommercialFromMetadata(prod.metadata).unidade
+        if ((s.gramas !== null) !== (unidadeAtual === "KG") || unidadeAtual === "G") {
+          destino = "sem_vinculo_estoque"
+        } else {
+          produtoId = prod.id
+          entradaPorProduto.set(prod.id, Math.round(((entradaPorProduto.get(prod.id) ?? 0) + s.quantidade) * 1000) / 1000)
+        }
       }
     }
-    itensDevolvidos.push({ lineIndex: s.linha.lineIndex, nome: s.linha.name, quantidade: s.quantidade, valor: s.valor, destino, produtoId })
+    itensDevolvidos.push({ lineIndex: s.linha.lineIndex, nome: s.linha.name, quantidade: s.quantidade, ...(s.gramas !== null ? { unidade: "KG" as const } : {}), valor: s.valor, destino, produtoId })
   }
   if (selecionadasAparelho.length > 0) {
     try {
@@ -864,8 +964,7 @@ async function registrarNaTransacao(
         requestHash,
         status: "confirmada",
         linhas: selecionadas.map((s) => ({
-          lineIndex: s.linha.lineIndex,
-          quantidade: s.quantidade,
+          ...linhaPersistida(s),
           destino: itensDevolvidos.find((i) => i.lineIndex === s.linha.lineIndex)?.destino,
           ...(s.linha.destino === "aparelho_imei" ? { aparelhoId: s.linha.aparelhoId } : {}),
         })),
@@ -881,7 +980,7 @@ async function registrarNaTransacao(
       localId: input.operationId,
       tipo,
       at,
-      payload: { schema: TROCA_PAYLOAD_SCHEMA, linhas: selecionadas.map((s) => ({ lineIndex: s.linha.lineIndex, quantidade: s.quantidade })) },
+      payload: { schema: TROCA_PAYLOAD_SCHEMA, linhas: selecionadas.map(linhaPersistida) },
       itens: [],
     },
   ])

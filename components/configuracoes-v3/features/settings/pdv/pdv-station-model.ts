@@ -16,6 +16,12 @@ import {
   type PdvScanUnregisteredAction,
 } from "@/lib/pdv-scan-unregistered-action"
 import { readOmnigestaoPdvModoPreferencia } from "@/lib/omnigestao-pdv-modo"
+import {
+  DEFAULT_TROCAS_PESO,
+  normalizeTrocasPesoValue,
+  TROCAS_PESO_KEY,
+  type TrocasPesoValue,
+} from "@/lib/pdv/devolucao/trocas-peso-policy"
 
 export type PdvFlowId = "classico" | "assistencia" | "supermercado" | "next"
 export type ClassicModoInicial = "normal" | "rapido"
@@ -187,6 +193,28 @@ export function caixaPatch(saved: CaixaDraft, draft: CaixaDraft): Record<string,
   return Object.keys(patch).length ? patch : null
 }
 
+/* ── Bloco “trocas por peso” (PADARIA-KG) ─────────────────────────────────── */
+
+export const TROCAS_PESO_OPTIONS: { id: TrocasPesoValue; title: string; description: string }[] = [
+  {
+    id: "enabled",
+    title: "Permitir trocas e devoluções por peso",
+    description: "O F8 aceita produtos vendidos por KG, inclusive quantidades parciais e vendas com produtos por unidade.",
+  },
+  {
+    id: "disabled",
+    title: "Não aceitar trocas voluntárias por peso",
+    description: "O F8 recusa linhas por peso desta unidade. Produtos por unidade continuam liberados.",
+  },
+]
+
+/** Mesma leitura do servidor (`trocasPesoPermitidas`): ausente = permitido; valor inválido = desativado (fail-closed). */
+export function readTrocasPeso(printerConfig: Record<string, unknown>): TrocasPesoValue {
+  return printerConfig[TROCAS_PESO_KEY] === undefined
+    ? DEFAULT_TROCAS_PESO
+    : normalizeTrocasPesoValue(printerConfig[TROCAS_PESO_KEY]) ?? "disabled"
+}
+
 /* ── Bloco “impressão” ────────────────────────────────────────────────────── */
 
 export function normalizeImpressao(form: PdvImpressaoConfig): PdvImpressaoConfig {
@@ -201,10 +229,11 @@ export function normalizeImpressao(form: PdvImpressaoConfig): PdvImpressaoConfig
 
 /* ── Blocos independentes da barra de alterações ─────────────────────────── */
 
-export type PdvBlockId = "caixa" | "balanca" | "impressao"
+export type PdvBlockId = "caixa" | "trocas" | "balanca" | "impressao"
 
 export const PDV_BLOCK_LABEL: Record<PdvBlockId, string> = {
   caixa: "Tela do caixa e leitor",
+  trocas: "Trocas por peso",
   balanca: "Balança",
   impressao: "Impressão",
 }
@@ -223,7 +252,7 @@ export type PrintMode = "platform" | "browser" | null
 
 /* ── Resumo da estação: “em vigor → novo” ─────────────────────────────────── */
 
-export type AnchorId = "tela" | "leitor" | "balanca" | "impressao" | "atalhos"
+export type AnchorId = "tela" | "leitor" | "trocas" | "balanca" | "impressao" | "atalhos"
 export type StationSpec = { anchor: AnchorId; label: string; from: string; to: string }
 
 const flowShort = (c: CaixaDraft) => {
@@ -231,11 +260,14 @@ const flowShort = (c: CaixaDraft) => {
   return c.flow === "classico" ? `${name} · ${c.modo === "rapido" ? "Simplificado" : "Completo"}` : name
 }
 const scanShort = (s: PdvScanUnregisteredAction) => SCAN_OPTIONS.find((o) => o.id === s)?.short ?? ""
+const trocasShort = (v: TrocasPesoValue) => (v === "enabled" ? "Permitidas" : "Desativadas")
 const visorLabel = (v: boolean) => (v ? "Visor visível" : "Visor oculto")
 
 export function buildStationSpecs(i: {
   caixaSaved: CaixaDraft
   caixa: CaixaDraft
+  /** Política de trocas por peso (salvo → rascunho); omitida = não exibida no resumo. */
+  trocas?: { saved: TrocasPesoValue; draft: TrocasPesoValue }
   visor: Pick<VisorState, "savedValue" | "draft"> | null
   showScale: boolean
   printMode: PrintMode
@@ -268,6 +300,9 @@ export function buildStationSpecs(i: {
   return [
     { anchor: "tela", label: "PDV", from: flowShort(i.caixaSaved), to: flowShort(i.caixa) },
     { anchor: "leitor", label: "Leitor", from: scanShort(i.caixaSaved.scan), to: scanShort(i.caixa.scan) },
+    ...(i.trocas
+      ? [{ anchor: "trocas" as const, label: "Trocas KG", from: trocasShort(i.trocas.saved), to: trocasShort(i.trocas.draft) }]
+      : []),
     ...(i.showScale && i.visor
       ? [{ anchor: "balanca" as const, label: "Balança", from: visorLabel(i.visor.savedValue), to: visorLabel(i.visor.draft) }]
       : []),

@@ -1,7 +1,6 @@
 "use client"
 
 import { MANUAL_KG_SALE, saleQuantityGrams } from "@/lib/vendas/manual-kg-contract"
-import { toStockUnits } from "@/lib/estoque/stock-quantity"
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { APARELHO_REVERSAO_NAO_INTEGRADA } from "@/lib/aparelhos/sale-reversal"
@@ -748,16 +747,7 @@ interface OperationsContextType {
   >
   registrarDevolucao: (input: {
     saleId: string
-    lines: {
-      inventoryId: string
-      produtoId?: string
-      quantity: number
-      /** Linha KG: peso em kg com até 3 casas (`quantity` carrega o mesmo valor). */
-      quantidadeKg?: number
-      quantityUnit?: "KG"
-      condicao?: string
-      justificativa?: string
-    }[]
+    lines: { inventoryId: string; quantity: number }[]
     mode: "vale_credito" | "somente_estoque"
     customerCpf: string
     customerName: string
@@ -3952,26 +3942,14 @@ export function OperationsProvider({
       if (req.quantity <= 0) {
         return { ok: false, reason: "Quantidade inválida." }
       }
-      // Gramas exatas pelo boundary canônico (Float 1,001*1000 = 1001,0000000001 —
-      // comparação de igualdade em double recusaria pesos legítimos de 3 casas).
-      if (linhaKg && toStockUnits(req.quantity, "KG") === null) {
-        return { ok: false, reason: `${saleLine.name}: peso inválido — use até 3 casas decimais (ex.: 0,750 kg).` }
-      }
       if (canReturn < req.quantity) {
         return { ok: false, reason: `Devolução maior que o disponível para ${saleLine.name}.` }
       }
       // Aparelho por IMEI: devolução ainda não integrada (F8). Recusa ANTES de gravar algo local
       // (estoque/crédito), igual ao servidor — nunca uma devolução parcial pendente para sempre.
       if (saleLine.deviceSale) return { ok: false, reason: APARELHO_REVERSAO_NAO_INTEGRADA.message }
-      if (linhaKg && !req.condicao) {
-        return { ok: false, reason: `${saleLine.name}: informe a condição da mercadoria (apta para revenda, não apta, não recebida ou descarte).` }
-      }
-      if (req.condicao && req.condicao !== "apto_revenda" && !(req.justificativa ?? "").trim()) {
-        return { ok: false, reason: `${saleLine.name}: mercadoria fora de condição de revenda exige justificativa.` }
-      }
-      const geraEntradaLocal = (req.condicao ?? "apto_revenda") === "apto_revenda"
-      const inv = linhaKg ? undefined : next.inventory.find((i) => i.id === req.inventoryId)
-      if (!linhaKg && !inv) return { ok: false, reason: "Produto não está mais no cadastro de estoque." }
+      const inv = next.inventory.find((i) => i.id === req.inventoryId)
+      if (!inv) return { ok: false, reason: "Produto não está mais no cadastro de estoque." }
 
       const unit = saleLine.lineTotal / saleLine.quantity
       const valor = Math.round(unit * req.quantity * 100) / 100
@@ -3980,13 +3958,9 @@ export function OperationsProvider({
       creditIssued += mode === "vale_credito" ? valor : 0
       outLines.push({
         inventoryId: req.inventoryId,
-        ...(req.produtoId || saleLine.produtoId ? { produtoId: req.produtoId || saleLine.produtoId } : {}),
         name: saleLine.name,
         quantity: req.quantity,
         valor,
-        ...(linhaKg ? { quantityUnit: "KG" as const, quantidadeKg: req.quantity } : {}),
-        ...(req.condicao ? { condicao: req.condicao } : {}),
-        ...((req.justificativa ?? "").trim() ? { justificativa: req.justificativa!.trim() } : {}),
       })
     }
 
@@ -4030,14 +4004,10 @@ export function OperationsProvider({
         const sale = next.sales.find((s) => s.id === devRow.saleId)
         const saleLine = sale?.lines.find((l) => l.inventoryId === it.inventoryId)
         const valorUnitario = saleLine ? (saleLine.lineTotal / saleLine.quantity) : 0
-        const kg = it.quantityUnit === "KG"
         return {
           inventoryId: it.inventoryId,
-          ...(it.produtoId || saleLine?.produtoId ? { produtoId: it.produtoId || saleLine?.produtoId } : {}),
           nome: it.name,
-          ...(kg ? { quantidadeKg: String(it.quantidadeKg ?? it.quantity) } : { quantidade: it.quantity }),
-          ...(it.condicao ? { condicao: it.condicao } : {}),
-          ...(it.justificativa ? { justificativa: it.justificativa } : {}),
+          quantidade: it.quantity,
           valorUnitario,
           valorTotal: it.valor,
         }

@@ -45,8 +45,8 @@ import * as aparelhos from "@/lib/aparelhos/service"
 import { aparelhoPermissionsForRole } from "@/lib/aparelhos/permissions"
 import { luhnCheckDigit } from "@/lib/aparelhos/imei"
 import { POST as postCancelar } from "@/app/api/vendas/[id]/cancelar/route"
-import { POST as postDevolucao } from "@/app/api/ops/devolucao/route"
-import { GET as getElegibilidade } from "@/app/api/ops/devolucao/elegibilidade/route"
+import { registrarTroca, TrocaError } from "@/lib/pdv/trocas/troca-service"
+import { detalheVendaParaTroca } from "@/lib/pdv/trocas/troca-consulta"
 
 const url = "postgresql://manual_kg@127.0.0.1:55479/manual_kg_sale_isolated"
 const enabled = process.env.MANUAL_KG_TEST_DATABASE_URL === url
@@ -100,11 +100,18 @@ async function cancelar(id: string, loja = A) {
   )
   return { status: res.status, body: await res.json() }
 }
-async function devolver(body: Record<string, unknown>, loja = A) {
-  const res = await postDevolucao(new Request("http://localhost/api/ops/devolucao", {
-    method: "POST", headers: headers(loja), body: JSON.stringify({ clienteNome: NOME, clienteDoc: CPF, sessaoId: loja + "-cash", ...body }),
-  }))
-  return { status: res.status, body: await res.json() }
+/** F8 de produção (motor #401): devolve o código da recusa em vez de lançar. */
+async function devolverKg(pedido: string, quantidadeKg: string, loja = A) {
+  try {
+    await registrarTroca({
+      storeId: loja, operationId: "trc_kgcont" + randomUUID().replace(/-/g, "").slice(0, 20), pedidoIdOrigem: pedido, modo: "vale_credito",
+      linhas: [{ lineIndex: 0, quantidadeKg, naoRevendavel: false }], clienteDoc: CPF, clienteNome: NOME, sessaoId: loja + "-cash", operadorLabel: "Operador",
+    })
+    return { ok: true as const }
+  } catch (e) {
+    if (e instanceof TrocaError) return { ok: false as const, code: e.code, status: e.status }
+    throw e
+  }
 }
 
 /** Saldo como texto do PostgreSQL — sem passar por double do JS. */
@@ -225,13 +232,10 @@ suite("KG continuidade — reconciliação com a main 09e9764 (PostgreSQL real)"
     const antes = await efeitos(sale.id!, [pao.id])
     const c = await cancelar(sale.id!, B)
     expect(c.status).toBe(404)
-    const eleg = await getElegibilidade(new Request(`http://localhost/api/ops/devolucao/elegibilidade?q=${encodeURIComponent(sale.id!)}`, { headers: { "x-assistec-loja-id": B } }))
-    const elegBody = await eleg.json()
-    expect(JSON.stringify(elegBody)).not.toContain(pao.id)
-    const d = await devolver({ localId: "KC-" + randomUUID(), tipo: "vale_credito", vendaLocalId: sale.id, itens: [{ inventoryId: pao.id, quantidadeKg: "0.100", condicao: "apto_revenda" }] }, B)
+    // Consulta da troca (F8 #401) escopada por loja: a loja B não enxerga a venda de A.
+    expect(await detalheVendaParaTroca(B, sale.id!)).toBeNull()
     // A venda não existe para a loja B: recusa sem gravar.
-    expect(d.status, JSON.stringify(d.body)).toBe(409)
-    expect(d.body.code).toBe("VENDA_ORIGEM_NAO_ENCONTRADA")
+    expect(await devolverKg(sale.id!, "0.100", B)).toMatchObject({ ok: false, code: "VENDA_NAO_ENCONTRADA", status: 404 })
     // Venda de B não baixa o produto de A.
     await expect(persist(venda([{ id: pao.id, name: pao.name, quantity: 0.1, price: 20 }], { kg: true, storeId: B }), B)).rejects.toThrow()
     expect(await efeitos(sale.id!, [pao.id])).toEqual(antes)
