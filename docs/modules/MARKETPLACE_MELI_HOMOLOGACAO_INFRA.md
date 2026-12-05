@@ -18,7 +18,7 @@ aberta e nenhum túnel foi criado.
 | Cloudflare Tunnel (conta existente) | R$ 0 | **Não**: a borda da Cloudflare termina o TLS e vê a URL completa. Hostname estável exige zona DNS na Cloudflare; hoje **nenhum domínio do proprietário está na Cloudflare** (DNS de `rafacellassistec.com.br` na HostGator). Quick Tunnel tem hostname temporário. TCP sem inspeção na borda (Spectrum) é pago. | Descartada. |
 | Mover o DNS de `rafacellassistec.com.br` para a Cloudflare | R$ 0 | Não resolve o ponto acima e arrisca a loja Tray e o e-mail do apex. | Não recomendada. |
 | Máquina Windows do Founder como host | R$ 0 | **Sim, se houver IPv4 público alcançável**: o Node termina TLS; roteador e provedor só encaminham TCP. | Bloqueada pela rede (abaixo). |
-| VM gratuita em nuvem nova | R$ 0 | Sim | Exige criar conta em serviço novo: **fora da autorização** desta GOAL. |
+| VM em nuvem | créditos AWS | Sim | **Escolhida**: EC2 `omni-marketplace-qa` (seção abaixo). |
 
 ### Rede da máquina do Founder (medição local, sem abrir portas)
 
@@ -41,31 +41,76 @@ o IP WAN mostrado no roteador `192.168.2.1` com o IP público visto de fora. Se 
   Renovação manual a cada 90 dias.
 - **Encerramento**: remover o encaminhamento de porta e o registro DNS ao fim da janela.
 
-## VM gratuita dedicada (levantamento de 03/12/2026, nada criado)
+## Host QA real · AWS EC2 (GOAL MARKETPLACE-MELI-AWS-QA-FULL-SETUP-004, 05/12/2026)
 
-Recomendação: **Oracle Cloud Always Free + hostname sslip.io + Let's Encrypt**, com o Node do
-`serve-meli-qa.mjs` como primeiro terminador TLS. Custo R$ 0; exige que o proprietário crie a conta (fora da
-autorização desta GOAL). Não usa o Windows da assistência nem altera o DNS da HostGator.
+Substitui a recomendação Oracle Always Free (nunca criada). A instância foi criada pelo Founder; esta GOAL configurou só
+o sistema operacional e o runtime. Kit versionado em `scripts/marketplace/qa-host/`.
 
-| Camada | Escolha | Fonte oficial / observação |
-|---|---|---|
-| VM | `VM.Standard.A1.Flex` (Arm), até 2 OCPU e 12 GB no total, Ubuntu, na **região-casa** (escolher São Paulo `sa-saopaulo-1` no cadastro; não muda depois). A `E2.1.Micro` (1 GB) não comporta o Next.js com folga. | [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) |
-| IP | IP público da VNIC da instância. Hostname derivado do IP: o mesmo enquanto o IP não mudar. | idem |
-| DNS | `meli-qa.<ip-com-traços>.sslip.io`: o resolvedor devolve o IP embutido; sem conta, sem tocar no DNS existente. O serviço vê só o nome consultado, nunca caminho ou query. | [sslip.io](https://sslip.io/) |
-| TLS | Let's Encrypt por HTTP-01 (porta 80 aberta só durante a emissão/renovação, a cada ~60 dias). O certificado fica na VM e é lido pelo `serve-meli-qa.mjs`. | sslip.io documenta emissão por HTTP-01 |
-| Rede | Security List com 443 (e 80 só na emissão); SSH por chave a partir de IP do proprietário. Sem balanceador, WAF ou proxy HTTP no caminho. | — |
-| Banco | Branch Neon schema-only + `meli_qa_app` (seção abaixo). | — |
+| Item | Valor |
+|---|---|
+| Instância | `omni-marketplace-qa` · `i-0c3990094aa76fa36` · `t3.small` (2 vCPU, créditos Standard, 2 GB) · `us-east-2` |
+| Disco / SO | gp3 20 GiB criptografado · Ubuntu 24.04.5 LTS x86-64 (sem `do-release-upgrade`, sem Ubuntu Pro) |
+| Rede | IPv4 público dinâmico `18.221.181.137` (NAT 1:1 para o privado `172.31.5.132`) · SG `sg-04f5a404cfa92340e` |
+| SSH | só chave (`ubuntu`); `PermitRootLogin no`, senha e keyboard-interactive desligados (`/etc/ssh/sshd_config.d/90-omni-qa.conf`). Fingerprint ED25519 `SHA256:SglsBoWZW4PRHNr/GiRdKsW5y/Ys1j1e/2Hsu2v516U` |
+| Pacotes | atualizações aplicadas; `unattended-upgrades` ativo; swap 2 GiB (`/swapfile`, 0600, fstab, `swappiness=10`) |
+| Node | 24.x (NodeSource, repositório apt assinado), mesmo major do `engines` e do CI |
+| Usuário de serviço | `omni-qa` (sistema, sem shell, sem sudo). Release `root:omni-qa` 0750, somente leitura para o serviço |
+| Runtime | `omni-meli-qa.service`: `serve-meli-qa.mjs` termina TLS em `172.31.5.132:443`; Next.js só em `127.0.0.1:3120`. `CAP_NET_BIND_SERVICE` como única capability, `ProtectSystem=strict`, `MemoryMax=1400M`, `Restart=on-failure`. `systemd-analyze security` = 3.0 OK |
+| Logs | journald (`SystemMaxUse=200M`, 14 dias). O ingresso grava só `{requestId, method, route, status}`; a saída do Next é descartada pelo supervisor |
+| Segredos | `/etc/omni-meli-qa/qa.env` e `owner.url` 0600 `root:root` (lidos pelo systemd); TLS 0640 `root:omni-qa`. Gerados no host e nunca impressos |
+| Banco QA | PostgreSQL 16 do próprio host, **só loopback** (`omni_meli_qa`), dados 100% sintéticos, papel `meli_qa_app` com a matriz de `qa-datasource.mjs`. O Datasource Guard aceita loopback no perfil Preview sem catalogar endpoint novo |
 
-Riscos e mitigação:
+### Artefato e implantação (sem build no host de 2 GB)
 
-- **Reclamação por ociosidade**: a Oracle pode reciclar instância Always Free ociosa (CPU p95, rede e memória
-  abaixo de 20% por 7 dias). Tratar a VM como descartável: criar para a janela de homologação e recriar por roteiro.
-- **Capacidade**: A1 pode retornar "out of host capacity"; tentar outro domínio de disponibilidade ou outro horário.
-- **Conta**: o cadastro pede verificação de cartão; **não** fazer upgrade para Pay as You Go.
-- **Redirect URI** muda se o IP mudar: cadastrar no DevCenter só depois de o IP estar estável.
+1. O job `marketplace-meli` do CI (Ubuntu 24.04, Node 24) roda typecheck, lint, unit, build e E2E e então empacota
+   `.next` + `generated/prisma` no artefato `meli-qa-runtime-linux-x64` (com `head`, commit construído e **tree**).
+2. Baixar (`gh run download <run> -n meli-qa-runtime-linux-x64`) e copiar para `~/stage/art` por `scp`.
+3. No host: `scripts/marketplace/qa-host/deploy-release.sh <sha-completo> ~/stage/art`. Confere o SHA-256, faz checkout
+   do commit, exige que a tree do checkout seja a do artefato, roda `npm ci --ignore-scripts` (só instalação) e troca o
+   link `/srv/omni-meli-qa/current` de forma atômica.
+4. `sudo systemctl restart omni-meli-qa` e aguardar `MARKETPLACE_QA_HTTPS_LISTENING` no journal. Se a atestação do
+   datasource falhar, o serviço registra só `MARKETPLACE_QA_START_BLOCKED`.
 
-Alternativa descartada: Google Cloud e2-micro (Always Free) só em regiões dos EUA, 1 GB de RAM e 1 GB de saída por
-mês ([recursos gratuitos](https://cloud.google.com/free/docs/free-cloud-features#compute)).
+### Banco QA do host (ensaio do Neon QA)
+
+`scripts/marketplace/qa-host/provision-db.mjs` (loopback apenas) cria o schema da `main`, registra as 43 migrations da
+base com `migrate resolve --applied`, aplica a M02 pelo **executor oficial `prisma migrate deploy`**, exige
+`migrate diff --exit-code` = 0, cria `meli_qa_app` e semeia 2 lojas, 2 usuários, 5 produtos e 2 variantes sintéticos.
+Execução de 05/12/2026: `BASELINE_OK (43 registradas; pendente só a M02)` → `MIGRATE_DEPLOY_OK` → `DRIFT_ZERO` →
+`ROLE_MATRIX_OK` → `SYNTHETIC_SEED_OK`. Um branch Neon schema-only também chega **sem** linhas em
+`_prisma_migrations`: o mesmo registro `migrate resolve --applied` das 43 anteriores é necessário antes do deploy.
+
+### HTTPS e hostname estável — pendentes de autorização
+
+| Passo | Situação |
+|---|---|
+| Elastic IP | **Recomendado, não criado.** Sem custo adicional com a instância ligada (o IPv4 público já é cobrado a US$ 0,005/h); com a instância parada custa US$ 0,005/h (~US$ 3,65/mês). Ao associar, o IP muda: atualizar `MELI_QA_ORIGIN` e emitir o certificado depois. |
+| Hostname | `meli-qa.<ip-com-traços>.sslip.io` (hoje `meli-qa.18-221-181-137.sslip.io` → `18.221.181.137`). **Risco:** `sslip.io` não está na Public Suffix List; todos os nomes dividem o limite do Let's Encrypt (50 certificados por domínio registrado a cada 7 dias) e a emissão pode ser recusada. Fallback: subdomínio DuckDNS (`duckdns.org` está na PSL; exige conta do Founder). Nomes `*.compute.amazonaws.com` não servem. |
+| Certificado | Hoje há um **autoassinado provisório** (7 dias) só para o smoke interno. Emissão: liberar TCP 80 no SG e rodar `sudo certbot certonly --standalone -d <host> --deploy-hook /etc/letsencrypt/renewal-hooks/deploy/omni-meli-qa.sh`; conferir com `openssl x509 -enddate`. |
+| Renovação | `certbot.timer` (2×/dia) + hook de deploy instalado (copia o par para `/etc/omni-meli-qa/tls` e reinicia o serviço). Renovação automática exige TCP 80 aberto (nada escuta na 80 fora dos segundos da renovação). Sem 80 permanente: abrir a 80 a cada ~60 dias e rodar `sudo certbot renew`. |
+| Porta 443 | Só depois do certificado válido e de autorização: regra TCP 443 `0.0.0.0/0` no SG. O processo já escuta no IP privado; nada muda no host. |
+| Proibido | Proxy/CDN/balanceador na frente (registrariam a query do callback), DNS da HostGator, portas 3120/5432 públicas. |
+
+### Custos (estimativa us-east-2 on-demand, conferir no Billing)
+
+| Item | 24×7 (730 h) |
+|---|---|
+| `t3.small` Linux (~US$ 0,0208/h) | ~US$ 15,18 |
+| IPv4 público (US$ 0,005/h) | ~US$ 3,65 |
+| gp3 20 GiB (~US$ 0,08/GB-mês) | ~US$ 1,60 |
+| Tráfego de saída (homologação, < 1 GB) | ~US$ 0 |
+| **Total** | **~US$ 20,4/mês** em créditos. Parada: ~US$ 1,60 (+ US$ 3,65 se houver Elastic IP) |
+
+Créditos Standard do `t3`: acima da linha de base a CPU é limitada, sem cobrança extra. Alertas: AWS Budgets com
+orçamento mensal de US$ 25 (avisos em 50/80/100%) e alertas de Free Tier no Billing — ação do Founder.
+
+### Parar, retomar e encerrar
+
+- **Parar** (fora das janelas): console EC2 → Stop. Sem Elastic IP o IP público muda na retomada.
+- **Retomar**: iniciar a instância; `omni-meli-qa` e `postgresql` sobem sozinhos. Se o IP mudou, atualizar
+  `MELI_QA_ORIGIN`, certificado e Redirect URI no DevCenter.
+- **Encerrar o QA**: desconectar o app no DevCenter, `sudo systemctl disable --now omni-meli-qa`, terminar a instância
+  (o disco é apagado junto), liberar o Elastic IP e remover as regras 80/443 do SG.
 
 ## Procedimento · papel restrito no Neon QA
 
@@ -109,6 +154,16 @@ nesse branch não existe no branch de produção, logo não consegue conectar ne
    produção (o restore copia dados).
 
 ## Configuração final do DevCenter
+
+Documentação oficial conferida em 05/12/2026 (páginas "Autenticação e Autorização", atualizada em 29/12/2025, e
+"Gerenciar IPs", 30/12/2025): `redirect_uri` precisa ser **exatamente** igual à cadastrada e sem partes variáveis; com
+PKCE habilitado, `code_challenge` passa a ser obrigatório (`S256` recomendado); escopos aceitos `offline_access`, `read`
+e `write`; nenhuma restrição de domínio documentada para a Redirect URI — a aceitação do hostname `sslip.io` só se
+confirma ao salvar a aplicação. A lista de IPs permitidos é exclusiva de integradores habilitados (opcional; exigiria
+Elastic IP).
+
+Redirect URI do host AWS (muda se o IP mudar; com Elastic IP, recalcular):
+`https://meli-qa.18-221-181-137.sslip.io/api/marketplace/mercado-livre/callback`.
 
 Depois do aceite do ingresso (nunca antes), na aplicação **de QA** do Mercado Livre:
 
