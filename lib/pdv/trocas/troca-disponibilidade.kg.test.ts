@@ -74,7 +74,7 @@ describe("verificarLinhasKg — identidade contra venda_itens", () => {
 
   it("fail-closed: sem marcador manual KG, peso divergente ou itemId desconhecido", () => {
     expect(linhas([], payload, itensBanco, false)[0]!.kgGramas).toBeNull()
-    expect(linhas([], payload, [{ ...itensBanco[0]!, quantidadeKg: "0.351" }, itensBanco[1]!])[0]!.kgGramas).toBeNull()
+    expect(linhas([], payload, [{ ...itensBanco[0]!, quantidadeKg: "0.351" } as never, itensBanco[1]!])[0]!.kgGramas).toBeNull()
     expect(linhas([], payload, [{ ...itensBanco[0]!, id: "outro" }, itensBanco[1]!])[0]!.kgGramas).toBeNull()
     expect(linhas([], payload, [{ ...itensBanco[0]!, quantidade: 1 } as never, itensBanco[1]!])[0]!.kgGramas).toBeNull()
   })

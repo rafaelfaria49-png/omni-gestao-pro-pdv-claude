@@ -1,0 +1,2 @@
+tests 96 fail 1
+FAIL: correção de peso concorrente: a devolução espera a trava da venda e valida contra o peso N | AssertionError: expected true to be false // Object.is equality

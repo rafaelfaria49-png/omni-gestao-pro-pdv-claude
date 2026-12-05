@@ -378,7 +378,15 @@ export function TrocasDevolucao({
     if (mode === "reembolso" && !formaReembolso) return "Escolha a forma do reembolso."
     if (mode === "somente_estoque" && selecionadas.some((l) => l.destino === "aparelho_imei"))
       return "Aparelho por IMEI não volta direto ao estoque: use troca, vale ou reembolso."
-    if (mode === "somente_estoque" && !selecionadas.some((l) => l.destino === "retorna_estoque"))
+    // Linha KG (contrato verificado) marcada "apto" volta ao estoque pelo peso — igual ao servidor.
+    if (
+      mode === "somente_estoque" &&
+      !selecionadas.some(
+        (l) =>
+          l.destino === "retorna_estoque" ||
+          (l.situacaoCadastro === "venda_por_peso" && l.kgGramas != null && kgCondicaoByLine[l.lineIndex] === "apto"),
+      )
+    )
       return "Os itens selecionados não têm vínculo com o estoque."
     if (exigeTitular && (!docDigits || !nome.trim())) return "Informe CPF/CNPJ e nome do titular do vale."
     if (regularizar && (!parsedRegData?.ok || !regSessaoId || regJustificativa.trim().length < 10))

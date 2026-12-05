@@ -174,6 +174,15 @@ export async function POST(req: Request) {
       }
       return NextResponse.json({ error: "Numeração de vendas indisponível. Tente novamente.", code }, { status: 503 })
     }
+    // Recusa dos gatilhos KG (política desligada entre a leitura e o INSERT, teto de saldo, escritor):
+    // nada foi gravado — é conflito de estado, não falha do servidor.
+    const kgTrigger = /\b(F8_KG_[A-Z_]+|MANUAL_KG_[A-Z_]+)\b/.exec(e instanceof Error ? e.message : String(e))?.[1]
+    if (kgTrigger) {
+      return NextResponse.json(
+        { error: "A troca por peso foi recusada pelo banco (política da loja ou saldo mudou). Nada foi gravado; consulte a venda novamente.", code: kgTrigger },
+        { status: 409 },
+      )
+    }
     console.error("[ops/trocas]", e instanceof Error ? e.message : String(e))
     return NextResponse.json({ error: "Falha ao registrar a troca. Nada foi gravado.", code: "TROCA_FALHOU" }, { status: 500 })
   }

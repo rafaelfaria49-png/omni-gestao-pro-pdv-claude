@@ -222,7 +222,9 @@ F8_KG_UN_MIXED_EXCHANGE=SUPPORTED   # por linha, venda mista nunca bloqueada int
 
 GOAL `PADARIA-KG-FULL-STACK-CURRENT-MAIN-RECONCILIATION-001`. A pilha #315 → #335 → #336 → #337 foi
 integrada por **um** merge sobre a main `73f2ac3` (branch `work/padaria-kg-full-stack-current-main-001`;
-as 4 branches originais ficam intactas). **Supera trechos do §0.3** onde a main mudou:
+as 4 branches originais ficam intactas) e, no GOAL `PADARIA-KG-FULL-STACK-VALIDATION-RESUME-002`, atualizada
+com a main `4e71a27` (#428 Gestor Money Coexistence — 29 arquivos, nenhum em comum com o KG, sem schema/migration).
+**Supera trechos do §0.3** onde a main mudou:
 
 - **Motor de trocas = #401** (`lib/pdv/trocas/troca-service.ts`, `POST /api/ops/trocas`, payload
   `pdv-troca-v1`, linha por `lineIndex`, idempotência por `operationId`). O escritor #331 embutido na
@@ -265,7 +267,8 @@ confirmar 43 finalizadas com checksums iguais aos arquivos, como manda o gate.
 
 | Origem | Toca colunas KG? | Fecho |
 | --- | --- | --- |
-| Gestor Money (assistente, WhatsApp, `/api/gestor-money*`) | **não** — lê `vendas` (`pedidoId`, `at`, `total`); escreve só tabelas `gastos_*`/`gm_*` | mesmo deployment do app: coberto por J3/J4/J6 |
+| Gestor Money (assistente, WhatsApp, `/api/gestor-money*`) | **não toca colunas KG**; lê `vendas` (`pedidoId`, `at`, `total`). Escreve `gastos_*`/`gm_*` **e**, no `RECEBER_TITULO`, `contas_receber_titulos` + `movimentacoes_financeiras` — sobre título de venda KG falha fechado (gate **GM-KG**, abaixo) | mesmo deployment do app: coberto por J3/J4/J6 |
+| Worker Windows do Gestor Money (`workers/gastos`, #428 — tarefa agendada com credencial própria) | mesmo caminho `lib/gastos/worker` → `apply.ts`: idem linha acima (GM-KG) | **fora do corte HTTP**: tem `DATABASE_URL` própria — parar a tarefa (`Parar-WorkerGestorMoney.ps1`) no J0 e religar só após o J11; incluir no inventário da janela |
 | `scripts/gestor-money-whatsapp-ops.ts` (operador, credencial própria) | **não** — sem `venda*`/`produto*`/`estoque` | fora do corte; não precisa de congelamento KG |
 | OmniGestão Desktop (Electron/MSIX) e PWA | **não diretamente** — só carregam a origem web (`/login`); sem credencial de banco | o servidor novo grava; janela aberta com bundle antigo só envia JSON — o boundary novo decide. Recarregar os caixas após o J4 (J0 já fecha as lojas) |
 | Workers/crons | `vercel.json` sem crons; worker fiscal XSD é offline | — |
@@ -294,6 +297,14 @@ receber esse título pelo Gestor Money **falha fechado** (`MANUAL_KG_COMPATIBLE_
 sem corrupção, mas sem a operação. Hoje: Gestor Money e venda KG desligados em Production, então sem efeito.
 **Antes de ligar os dois na mesma loja**, a frente do Gestor Money precisa declarar o escritor KG nessas
 transações (o GOAL atual proíbe alterar o Gestor Money). Gate novo: **GM-KG**.
+
+**Concorrência devolução × correção de peso (revisão independente, corrigido).** A correção KG
+(`manual-kg-correction-service`) trava `vendas` FOR UPDATE e só então conta devoluções; o `registrarTroca` (#401)
+pegava apenas o advisory `pdv-devolucao:` e lia a venda sem trava — uma correção concorrente que reduzisse o peso
+deixava a devolução validar contra o peso antigo (devolução acima do vendido; o teto do banco também lia a linha
+antiga). Agora o `registrarTroca` trava a linha da venda logo após o advisory (ordem advisory → venda, a mesma do
+cancelamento; a correção não pega o advisory, então não há ciclo). Teste PG determinístico + mutante em
+`_evidence/PADARIA-KG-FULL-STACK-VALIDATION-RESUME-002/`. Gatilhos KG recusados na rota de trocas → 409 (antes 500).
 
 Inventário de **infraestrutura** (deployments Vercel, previews, envs, sessões) continua exigindo leitura
 autorizada no início da janela (§2) — não feita neste GOAL.

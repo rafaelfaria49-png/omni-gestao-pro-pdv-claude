@@ -322,6 +322,11 @@ async function registrarNaTransacao(
 
   // Serializa TODA devolução da mesma venda (troca, vale, reembolso, legado).
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pdv-devolucao:${storeId}:${pedidoId}`}))`
+  // Trava também a LINHA da venda: a correção de peso KG (`manual-kg-correction-service`) trava a
+  // venda com FOR UPDATE antes de contar as devoluções, sem o advisory acima. Sem esta trava, uma
+  // correção concorrente reduziria o peso vendido entre a leitura abaixo e o commit da devolução.
+  // Ordem advisory → venda é a mesma do cancelamento; a correção não pega o advisory (sem ciclo).
+  await tx.$queryRaw`SELECT id FROM public.vendas WHERE "storeId" = ${storeId} AND "pedidoId" = ${pedidoId} FOR UPDATE`
 
   const replay1 = await replayExistente(tx, input, requestHash)
   if (replay1) return { replayed: true, resultado: replay1 }

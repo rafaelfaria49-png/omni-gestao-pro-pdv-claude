@@ -42,6 +42,7 @@ import { upsertVendaInTransaction, type SalePayload } from "@/lib/ops-upsert-ven
 import { MANUAL_KG_SALE, saleLineTotalCents } from "@/lib/vendas/manual-kg-contract"
 import { registrarTroca, TrocaError, type RegistrarTrocaInput } from "@/lib/pdv/trocas/troca-service"
 import { detalheVendaParaTroca } from "@/lib/pdv/trocas/troca-consulta"
+import { enterManualKgTransaction } from "@/lib/vendas/manual-kg-server"
 import { POST as postDevolucaoLegada } from "@/app/api/ops/devolucao/route"
 import { POST as postCancelar } from "@/app/api/vendas/[id]/cancelar/route"
 import { PUT as putStoreSettings } from "@/app/api/stores/[id]/settings/route"
@@ -283,14 +284,52 @@ suite("F8 (#401) × KG — trocas por peso (PostgreSQL real)", { timeout: 30_000
     expect((await trocar(sale2.id!, [kg(0, "0.201")], { operationId })).ok).toBe(false)
   })
 
+  it("correção de peso concorrente: a devolução espera a trava da venda e valida contra o peso NOVO (sem devolver acima do vendido)", async () => {
+    const pao = await produto({ name: "Pão correção corrida", price: 20, metadata: KG, sku: "PCC", estoque: 2 })
+    const sale = venda([{ id: pao.id, name: pao.name, quantity: 0.5, price: 20 }])
+    await persist(sale)
+    const row = await prisma.venda.findFirstOrThrow({ where: { storeId: A, pedidoId: sale.id! }, include: { itens: true } })
+    // Simula a correção (manual-kg-correction-service): trava a venda FOR UPDATE e reduz o peso a
+    // 0,300 kg sob o escritor KG, segurando a transação aberta enquanto a devolução de 0,500 começa.
+    let liberar!: () => void
+    const portao = new Promise<void>((r) => { liberar = r })
+    let travou!: () => void
+    const travada = new Promise<void>((r) => { travou = r })
+    const correcao = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM public.vendas WHERE "storeId" = ${A} AND "pedidoId" = ${sale.id!} FOR UPDATE`
+      await enterManualKgTransaction(tx)
+      await tx.itemVenda.update({ where: { id: row.itens[0]!.id }, data: { quantidadeKg: "0.3", lineTotal: 6 } })
+      const p = structuredClone(row.payload) as { total: number; lines: Array<{ quantity: number; lineTotal: number }>; paymentBreakdown: { dinheiro: number } }
+      p.total = 6; p.lines[0]!.quantity = 0.3; p.lines[0]!.lineTotal = 6; p.paymentBreakdown = { dinheiro: 6 }
+      await tx.venda.update({ where: { id: row.id }, data: { total: 6, payload: p as never } })
+      travou()
+      await portao
+    }, { timeout: 30000, maxWait: 30000 })
+    await travada
+    let terminou = false
+    const devolucao = trocar(sale.id!, [kg(0, "0.500")]).then((r) => { terminou = true; return r })
+    await new Promise((r) => setTimeout(r, 400))
+    expect(terminou).toBe(false)
+    liberar()
+    await correcao
+    const r = await devolucao
+    expect(r.ok).toBe(false)
+    expect(r.ok ? null : r.code).toBe("DEVOLUCAO_ACIMA_DO_DISPONIVEL")
+    expect(await devolucoes(sale.id!)).toBe(0)
+    expect((await trocar(sale.id!, [kg(0, "0.300")])).ok).toBe(true)
+    expect(await valeDaVenda(sale.id!)).toBe(6)
+  })
+
   it("cancelamento depois de devolução KG é recusado (MANUAL_KG_CANCELLATION_STALE); estoque e vale não dobram", async () => {
     const pao = await produto({ name: "Pão cancelamento", price: 20, metadata: KG, sku: "PCA", estoque: 2 })
     const sale = venda([{ id: pao.id, name: pao.name, quantity: 1, price: 20 }])
-    const v = await persist(sale)
+    await persist(sale)
     expect((await trocar(sale.id!, [kg(0, "0.300")])).ok).toBe(true)
     const estoqueAntes = await estoque(pao.id)
-    const r = await cancelar((v as { venda: { id: string } }).venda.id)
+    const valeAntes = await valeDaVenda(sale.id!)
+    const r = await cancelar(sale.id!)
     expect(r.status).toBe(409)
+    expect(await valeDaVenda(sale.id!)).toBeCloseTo(valeAntes, 9)
     expect(await estoque(pao.id)).toBeCloseTo(estoqueAntes, 9)
   })
 
@@ -323,7 +362,7 @@ suite("F8 (#401) × KG — trocas por peso (PostgreSQL real)", { timeout: 30_000
 
   it("defesa em profundidade: escrita DIRETA sem o writer do F8 é recusada pelo trigger do banco", async () => {
     const pao = await produto({ name: "Pão trigger KG", price: 20, metadata: KG, sku: "PTG", estoque: 1 })
-    const sale = venda([{ id: pao.id, name: pao.name, quantity: 0.5, price: 20 }], { kg: true })
+    const sale = venda([{ id: pao.id, name: pao.name, quantity: 0.5, price: 20 }])
     await persist(sale)
     // Sem o GUC do escritor F8: nem o documento, nem a linha KG passam.
     await expect(prisma.devolucaoVenda.create({

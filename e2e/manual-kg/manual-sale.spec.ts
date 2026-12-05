@@ -394,7 +394,7 @@ test("authenticated F8 (#401): UN return in a KG store issues credit, a KG sale 
  const troca = { operationId: "trc_" + randomUUID().replaceAll("-", ""), pedidoIdOrigem: origem.id, modo: "vale_credito", clienteNome: "Cliente sintético", clienteDoc: cpf, sessaoId: STORE + "-cash", linhas: [{ lineIndex: 0, quantidade: 1 }] }
  const [first, replay] = await Promise.all([1, 2].map(() => auth.post("/api/ops/trocas", { headers: H, data: troca })))
  expect([first.status(), replay.status()]).toEqual([200, 200])
- expect((await first.json()).resultado.creditoEmitido).toBe(3)
+ expect((await first.json()).resultado.valeEmitido).toBe(3)
  expect(await db.devolucaoVenda.count({ where: { storeId: STORE, localId: troca.operationId } })).toBe(1)
  expect((await db.produto.findUniqueOrThrow({ where: { id: un.id } })).stock).toBe(9)
  const nova = { id: "F8-KG-" + randomUUID(), manualKgSale: "classic-manual-kg-v1", sessaoId: STORE + "-cash", total: 3, customerName: "Cliente sintético", customerCpf: cpf,
@@ -411,7 +411,7 @@ test("authenticated F8 (#401): UN return in a KG store issues credit, a KG sale 
  expect((await db.produto.findUniqueOrThrow({ where: { id: kg.id } })).stock).toBe(9.85)
  const kgVolta = await auth.post("/api/ops/trocas", { headers: H, data: { ...troca, operationId: "trc_" + randomUUID().replaceAll("-", ""), pedidoIdOrigem: nova.id, linhas: [{ lineIndex: 0, quantidadeKg: "0.150", naoRevendavel: false }] } })
  expect(kgVolta.status()).toBe(200)
- expect((await kgVolta.json()).resultado.creditoEmitido).toBe(3)
+ expect((await kgVolta.json()).resultado.valeEmitido).toBe(3)
  expect((await db.produto.findUniqueOrThrow({ where: { id: kg.id } })).stock).toBe(10)
  const acima = await auth.post("/api/ops/trocas", { headers: H, data: { ...troca, operationId: "trc_" + randomUUID().replaceAll("-", ""), pedidoIdOrigem: nova.id, linhas: [{ lineIndex: 0, quantidadeKg: "0.001", naoRevendavel: false }] } })
  expect(acima.status()).toBe(409)

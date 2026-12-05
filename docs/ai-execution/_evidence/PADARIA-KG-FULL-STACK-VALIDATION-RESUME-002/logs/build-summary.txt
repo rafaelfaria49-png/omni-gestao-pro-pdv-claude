@@ -1,0 +1,5 @@
+MIGRATION_SKIPPED
+✓ Compiled successfully in 2.1min
+PROXY_PRISMA_ARTIFACT_VERIFIED
+real	2m56.188s
+exit=0
