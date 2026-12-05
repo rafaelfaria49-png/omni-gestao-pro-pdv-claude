@@ -13,9 +13,18 @@
  *   npx tsx scripts/gestor-money-whatsapp-ops.ts deactivate-channel --canal-id=... --versao=2
  *   npx tsx scripts/gestor-money-whatsapp-ops.ts reprocess --job-id=... --motivo=CONFIG_CORRIGIDA|PROVEDOR_RESTAURADO|REVISAO_TECNICA
  *   npx tsx scripts/gestor-money-whatsapp-ops.ts reconcile --job-id=... --canal-id=... --estado=ENTREGUE|ACEITO|NAO_ENVIADO --evidencia=... [--wamid=...]
+ *   npx tsx scripts/gestor-money-whatsapp-ops.ts disconnections            (Coexistence: canais com account_update de desconexão)
+ *
+ * Coexistence (Meta Graph, sem banco; token lido da env indicada em --cred-ref, nunca impresso):
+ *   npx tsx scripts/gestor-money-whatsapp-ops.ts meta-check --cred-ref=WHATSAPP_CANAL_TOKEN_FOUNDER_SHARED --waba-id=... --phone-number-id=...
+ *   npx tsx scripts/gestor-money-whatsapp-ops.ts meta-subscribe-override --cred-ref=... --waba-id=... --phone-number-id=... --app-id=...
+ *     --callback-url=https://<dominio>/api/gestor-money/whatsapp/webhook [--confirmar=INSCREVER_OVERRIDE_FINANCEIRO]
+ *     (sem --confirmar só simula; exige GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN)
  */
 import { PrismaClient } from "../generated/prisma"
-import { configurarCanal, registrarCanal } from "../lib/gastos/channels"
+import { configurarCanal, exigirPapelSql, registrarCanal } from "../lib/gastos/channels"
+import { inscreverComOverride, verificarNumeroFinanceiro } from "../lib/gestor-money-assistente/whatsapp/coexistencia/operacao-meta"
+import type { FetchGraph } from "../lib/gestor-money-assistente/whatsapp/coexistencia/onboarding"
 import { codigoRedigido, MensageriaError } from "../lib/gastos/messaging-types"
 import { reconciliarEnvio } from "../lib/gastos/outbox"
 import { reprocessarJob } from "../lib/gastos/queue"
@@ -72,6 +81,56 @@ async function main() {
     } finally {
       await db.$disconnect()
     }
+    return
+  }
+
+  if (cmd === "disconnections") {
+    // Leitura com o papel do WORKER (o operador só vê id/canalId do inbox). Sem PII: IDs técnicos e evento.
+    const config = carregarConfigWorker(process.env)
+    const db = new PrismaClient({ datasources: { db: { url: config.databaseUrl } }, log: [] })
+    try {
+      await db.$connect()
+      await exigirPapelSql(db, "omni_gastos_worker")
+      const canais = await db.whatsAppCanal.findMany({ where: { papel: "GESTAO" }, select: { canalId: true, versao: true, ativo: true } })
+      const desconectados = []
+      for (const c of canais) {
+        const m = await db.whatsAppGestaoInbox.findFirst({ where: { canalId: c.canalId, canalVersao: c.versao,
+          conteudo: { path: ["desconexaoMeta"], equals: true } }, select: { conteudo: true, ocorridoEm: true } })
+        if (m) desconectados.push({ canalId: c.canalId, versao: c.versao, ativo: c.ativo,
+          evento: (m.conteudo as { evento?: string }).evento ?? null, ocorridoEm: m.ocorridoEm.toISOString() })
+      }
+      process.stdout.write(JSON.stringify({ ok: true, desconectados,
+        acao: desconectados.length ? "deactivate-channel --canal-id=<id> --versao=<versao> (papel operador)" : null }) + "\n")
+    } finally {
+      await db.$disconnect()
+    }
+    return
+  }
+
+  // Coexistence (Meta, sem banco). `meta-check` só lê; `meta-subscribe-override` simula sem
+  // `--confirmar=INSCREVER_OVERRIDE_FINANCEIRO` e recusa número comercial, WABA compartilhada ou outro app inscrito.
+  if (cmd === "meta-check" || cmd === "meta-subscribe-override") {
+    const credRef = exigirArg("cred-ref")
+    if (!/^WHATSAPP_CANAL_TOKEN_[A-Z0-9_]{1,100}$/.test(credRef)) throw new MensageriaError("CONFIG_INVALIDA")
+    const token = process.env[credRef]?.trim()
+    if (!token) throw new MensageriaError("CONFIG_INVALIDA")
+    const graphVersion = process.env.GESTOR_MONEY_COEX_GRAPH_VERSION?.trim() || "v25.0"
+    const fetchFn: FetchGraph = async (url, init) => {
+      const r = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) })
+      return { status: r.status, json: () => r.json() }
+    }
+    const ids = { wabaId: exigirArg("waba-id"), phoneNumberId: exigirArg("phone-number-id"), token, graphVersion }
+    if (cmd === "meta-check") {
+      // O número completo fica só na comparação interna; a saída mostra os 4 finais.
+      const { telefoneCompleto: _omitido, ...verificacao } = await verificarNumeroFinanceiro(ids, fetchFn)
+      void _omitido
+      process.stdout.write(JSON.stringify({ ok: true, verificacao }) + "\n")
+      return
+    }
+    const r = await inscreverComOverride({ ...ids, appId: exigirArg("app-id"), callbackUrl: exigirArg("callback-url"),
+      verifyToken: process.env.GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN?.trim() ?? "", confirmacao: arg("confirmar") }, fetchFn)
+    process.stdout.write(JSON.stringify(r.ok ? { ...r, verificacao: { ...r.verificacao, telefoneCompleto: undefined } } : r) + "\n")
+    if (!r.ok) process.exitCode = 1
     return
   }
 

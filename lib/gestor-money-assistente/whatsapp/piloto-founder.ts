@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma"
 import { CONSENTIMENTO_PILOTO_FOUNDER, vinculoAtivoPorTelefone, type GmDb, type VinculoAtivo } from "./vinculo"
 
 export const CREDENCIAL_PILOTO_FOUNDER = "WHATSAPP_CANAL_TOKEN_FOUNDER_SHARED"
-const DESTINO_COMERCIAL_FOUNDER = "+5514998610730"
+export const DESTINO_COMERCIAL_FOUNDER = "+5514998610730"
 export const VALIDADE_SESSAO_FOUNDER_MS = 30 * 60_000
 export const CHAVE_RESPOSTA_PILOTO = "piloto-founder:"
 

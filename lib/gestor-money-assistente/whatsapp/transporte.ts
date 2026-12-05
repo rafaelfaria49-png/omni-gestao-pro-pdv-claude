@@ -17,6 +17,7 @@ import { formatarCentavos } from "../texto"
 import type { PrismaClient } from "@/generated/prisma"
 import { canalDoPiloto, canalReservadoAoPiloto, configuracaoPilotoFounder, iniciarAcaoFounder, origemVigenteDoPiloto } from "./piloto-founder"
 import type { MensagemConversa, ResultadoTransporte, TransporteConversa } from "./respostas"
+import { canalDesconectado } from "./coexistencia/desconexao"
 
 export type EnvioRegistrado = { para: string; texto: string; externalMessageId: string; canalId: string }
 
@@ -150,6 +151,8 @@ export function transporteResultadoG006(conversa: TransporteConversa,
       if (!canal?.ativo || canal.phoneNumberId !== m.phoneNumberId || canal.wabaId !== m.wabaId || canal.appId !== m.appId) {
         return { tipo: "FALHA", falha: { tipo: "CONFIG" } }
       }
+      // Coexistence desconectada (account_update): rejeição comprovada antes de qualquer byte, sem retry.
+      if (await canalDesconectado(deps.fila, canal.canalId, canal.versao)) return { tipo: "FALHA", falha: { tipo: "CONFIG" } }
       if (!canalReservadoAoPiloto(canal, deps.env)) return enviar()
       const piloto = configuracaoPilotoFounder(deps.env)
       if (!canalDoPiloto(canal, piloto) || !m.origem || m.destinatarioE164 !== piloto.remetente ||
