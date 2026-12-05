@@ -66,7 +66,7 @@ o sistema operacional e o runtime. Kit versionado em `scripts/marketplace/qa-hos
    build e E2E e então (só em runs do próprio repositório, nunca de forks) empacota `.next` + `generated/prisma` no
    artefato `meli-qa-runtime-linux-x64` (com `head` e **tree**) e assina a proveniência (`attest-build-provenance`).
 2. Na máquina do operador: `gh run download <run> -n meli-qa-runtime-linux-x64` e `gh attestation verify` (comando no
-   cabeçalho de `deploy-release.sh`, com `--signer-workflow` e `--source-digest <sha>`); depois `scp` para `~/stage/art`.
+   cabeçalho de `deploy-release.sh`, com `--signer-workflow`, conferindo que a atestação pertence ao `<run-id>`); depois `scp` para `~/stage/art`.
 3. No host: `scripts/marketplace/qa-host/deploy-release.sh <sha-completo> <run-id> ~/stage/art`. Confere pela API pública
    que o run é do workflow oficial, deste repositório, concluído com sucesso para o SHA; o SHA-256; que o tarball só tem
    `.next/` e `generated/prisma/` (sem links nem `..`); que head e tree do artefato são os do checkout. Roda

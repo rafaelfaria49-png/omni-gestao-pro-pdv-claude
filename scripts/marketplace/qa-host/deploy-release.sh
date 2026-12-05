@@ -4,7 +4,9 @@
 # ANTES (na máquina do operador, com gh autenticado), provar a origem do artefato:
 #   gh attestation verify meli-qa-runtime-linux-x64.tgz --repo rafaelfaria49-png/omni-gestao-pro-pdv-claude \
 #     --signer-workflow rafaelfaria49-png/omni-gestao-pro-pdv-claude/.github/workflows/marketplace-meli.yml \
-#     --source-digest <sha-completo> --deny-self-hosted-runners
+#     --deny-self-hosted-runners --format json --jq '.[].verificationResult.signature.certificate.runInvocationURI'
+#   A saída precisa terminar em /actions/runs/<run-id>/attempts/N. Em PR, a atestação registra o commit de MERGE
+#   (github.sha), não o head; o vínculo com o head é o run-id, conferido abaixo pela API (head_sha == SHA).
 #
 # No host (como ubuntu): deploy-release.sh <sha-completo> <run-id> <dir com .tgz e .sha256>
 # Confere: run do workflow oficial, deste repositório, concluído com sucesso para o SHA (API pública);
@@ -17,7 +19,8 @@ TGZ="$ART/meli-qa-runtime-linux-x64.tgz"
 [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$RUN" =~ ^[0-9]{1,20}$ ]] || { echo "SHA completo e run-id numérico obrigatórios"; exit 1; }
 DEST="/srv/omni-meli-qa/releases/$SHA-$RUN"
 STAGE="/home/ubuntu/stage/rel-$SHA-$RUN"
-[[ -e "$DEST" ]] && { echo "RELEASE_JA_EXISTE (não sobrescreve a release em uso)"; exit 1; }
+# /srv/omni-meli-qa é 0750 root:omni-qa: só o sudo enxerga o conteúdo.
+sudo test -e "$DEST" && { echo "RELEASE_JA_EXISTE (não sobrescreve a release em uso)"; exit 1; }
 
 # 1. Origem: run público do workflow oficial, sucesso, mesmo head e mesmo repositório (sem forks).
 curl -fsS -m 20 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$OWNER_REPO/actions/runs/$RUN" |
@@ -49,7 +52,7 @@ rm -rf "$STAGE/.next/cache" && ln -s /var/lib/omni-meli-qa/next-cache "$STAGE/.n
 rm -rf "$STAGE/.git"
 
 # 4. Instalação somente leitura para o serviço e troca atômica do link.
-sudo mv "$STAGE" "$DEST"
+sudo mv -T "$STAGE" "$DEST"
 sudo chown -R root:omni-qa "$DEST"
 sudo chmod -R u=rwX,g=rX,o= "$DEST"
 sudo install -d -m 0750 -o omni-qa -g omni-qa /var/lib/omni-meli-qa/next-cache
