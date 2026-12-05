@@ -1,3 +1,4 @@
+import { manualKgAvailable, isManualKgProduct } from "@/lib/vendas/manual-kg-server"
 import { isSerializedDeviceProduct } from "@/lib/aparelhos/serialized-product"
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { NextResponse } from "next/server"
@@ -12,6 +13,7 @@ import { auth } from "@/auth"
 import { canAccessStore } from "@/lib/auth/enterprise-permissions"
 import { getProdutoFiscal, isProdutoFiscalVazio, type ProdutoFiscal } from "@/lib/produto-fiscal"
 import { projectProdutoAccessoryConfig, type ProdutoAcessoriosMetadataV1 } from "@/lib/acessorios"
+import { inventoryWeightSaleProjection } from "@/lib/pdv-weight-sale-guard"
 import { productCommercialCatalogProjection } from "@/lib/cadastros/product-commercial-contract"
 import { readCatalogVersion } from "@/lib/estoque/catalog-version"
 // (sem normalizeNameForMatch — tabela `product` é minimalista)
@@ -79,11 +81,16 @@ type InvPayload = {
   fiscal?: ProdutoFiscal
   /** Configuração saneada de acessórios; metadata bruto nunca é exposto ao PDV. */
   accessoryConfig?: ProdutoAcessoriosMetadataV1
+  /**
+   * Produto declarado por peso: o PDV recusa no ato de adicionar, antes do
+   * pagamento (o servidor já recusa a venda com `PRODUTO_POR_PESO_NAO_OPERACIONAL`).
+   */
+  vendaPesoIndisponivel?: true
   /** Modelo de aparelho por IMEI: o PDV abre a seleção da unidade (venda exige unidade). */
   serializedDevice?: true
 }
 
-function rowToItem(row: Produto): InvPayload {
+function rowToItem(row: Produto, manualKgReleased = false): InvPayload {
   const sku = typeof (row as unknown as { sku?: unknown }).sku === "string" ? String((row as unknown as { sku: string }).sku) : ""
   const barcode =
     typeof (row as unknown as { barcode?: unknown }).barcode === "string"
@@ -111,6 +118,8 @@ function rowToItem(row: Produto): InvPayload {
     category: typeof (row as unknown as { category?: unknown }).category === "string" ? (row as unknown as { category: string }).category : "",
     ...(isProdutoFiscalVazio(fiscal) ? {} : { fiscal }),
     ...(accessoryConfig ? { accessoryConfig } : {}),
+    ...inventoryWeightSaleProjection(row.metadata),
+    ...(manualKgReleased && isManualKgProduct(row.metadata) ? { manualKgSaleAvailable: true as const } : {}),
     ...(isSerializedDeviceProduct(row.metadata) ? { serializedDevice: true as const } : {}),
   }
 }
@@ -167,9 +176,10 @@ export async function GET(req: Request) {
     const rows = await withDbRetry("findMany", () =>
       prisma.produto.findMany({ where: { storeId: lojaIdRecebido }, orderBy: { name: "asc" } })
     )
+    const manualKgReleased = await manualKgAvailable(prisma, lojaIdRecebido)
     console.log("Dados encontrados no banco (por loja):", rows.length)
     return NextResponse.json({
-      items: rows.map(rowToItem),
+      items: rows.map((row) => rowToItem(row, manualKgReleased)),
       version,
       _lojaIdRecebido: lojaIdRecebido,
       _gateBypassedInDev: !gate.ok && bypassSubscriptionCheck(),

@@ -56,6 +56,36 @@ describe("G004 receita e recebimento canônicos", () => {
     expect(await saldo(f.conta())).toBe("180000")
   })
 
+  it("GM-KG: RECEBER_TITULO recebe título de venda KG a prazo; escritor sem a barreira KG segue recusado", async () => {
+    const f = await fixtureG005(), ctx = await f.contexto()
+    const t = await gravarTituloFinanceiro(ctx, { natureza: "RECEBER", chave: "kg-aprazo", descricao: "Venda KG a prazo", valorCentavos: "1890", vencimento: "2026-10-30", carteiraId: f.conta() })
+    // Venda KG sintética amarrada ao título (só o escritor KG cria venda com o contrato).
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('omni.manual_kg_writer', 'additive-v2', true)`
+      await tx.venda.create({ data: { storeId: f.L1, pedidoId: `VDA-GMKG-${f.id}`, total: 18.9, contaReceberTituloId: t.id,
+        payload: { manualKgSale: "classic-manual-kg-v1" } } })
+    })
+    const antes = await prisma.contaReceberTitulo.findUniqueOrThrow({ where: { id: t.id } })
+    // Negativa: escrita no título fora de um escritor compatível continua fechada pelo gatilho.
+    await expect(prisma.contaReceberTitulo.update({ where: { id: t.id }, data: { descricao: "sem barreira" } }))
+      .rejects.toThrow(/MANUAL_KG_COMPATIBLE_WRITER_REQUIRED/)
+    // RECEITA_RECEBIDA não toca o título (só o ramo RECEBER_TITULO declara a barreira — ver apply.ts).
+    await aplicarG005(f, { tipo: "RECEITA_RECEBIDA", descricao: "Avulsa", valorCentavos: "100", carteiraId: f.conta(), formaPagamento: "pix", dataPagamento }, "kg-receita")
+    expect(await prisma.contaReceberTitulo.findUniqueOrThrow({ where: { id: t.id } })).toEqual(antes)
+    // Positiva: recebimento canônico do G004 quita o título KG.
+    const r = await aplicarG005(f, { tipo: "RECEBER_TITULO", tituloId: t.id, quitar: true, carteiraId: f.conta(), formaPagamento: "pix", dataPagamento }, "kg-receber")
+    expect(r.resultado).toMatchObject({ estado: "APLICADA", valorCentavos: "1890", tituloIds: [t.id] })
+    expect((await prisma.contaReceberTitulo.findUniqueOrThrow({ where: { id: t.id } })).status).toBe("pago")
+    const movs = await prisma.movimentacaoFinanceira.findMany({ where: { receberTituloId: t.id } })
+    expect(movs.map((m) => [m.tipo, m.origem, m.valorCentavos?.toString()])).toEqual([["entrada", "receber", "1890"]])
+    // A barreira é local à transação: numa transação nova (conexão fixa) não há declaração e a escrita é recusada.
+    await expect(prisma.$transaction(async (tx) => {
+      const [{ w }] = await tx.$queryRaw<Array<{ w: string | null }>>`SELECT current_setting('omni.manual_kg_writer', true) AS w`
+      expect(w ?? "").toBe("")
+      await tx.contaReceberTitulo.update({ where: { id: t.id }, data: { descricao: "sem barreira" } })
+    })).rejects.toThrow(/MANUAL_KG_COMPATIBLE_WRITER_REQUIRED/)
+  })
+
   it("RECEBER_TITULO isola perfis: título EMPRESA não é recebido no PESSOAL e vice-versa", async () => {
     const f = await fixtureG005(), ctx = await f.contexto()
     const t = await gravarTituloFinanceiro(ctx, { natureza: "RECEBER", chave: "isolado", descricao: "Empresa", valorCentavos: "1000", vencimento: "2026-10-30", carteiraId: f.conta() })

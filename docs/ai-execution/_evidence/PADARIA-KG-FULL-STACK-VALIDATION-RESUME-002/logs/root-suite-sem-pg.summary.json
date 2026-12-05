@@ -1,0 +1,18 @@
+{
+  "branch": {
+    "files": 3664,
+    "tests": 14033,
+    "passed": 12850,
+    "failed": 382,
+    "skipped": 801,
+    "failedFiles": 102
+  },
+  "mainBaseline4e71a27_sameFailingFiles": {
+    "filesRun": 50,
+    "filesFailed": 50,
+    "tests": 679,
+    "failed": 364
+  },
+  "node": "v26.12.1",
+  "note": "Falhas restantes = ambiente local (Node 26 sem localStorage no jsdom; xmllint/Java ausentes; CRLF em testes estaticos; suites test/gastos/*.postgres sem banco). Todas falham igual na main 4e71a27. 2 arquivos KG-only falham so por ambiente (localStorage / junction de node_modules). 2 regressoes KG reais (mocks sem set_config do escritor KG) corrigidas: receber-liquidar-saldo.test.ts e canonical-list.test.ts (18/18)."
+}

@@ -43,13 +43,26 @@ class DevolucaoAcimaDoDisponivelError extends Error {
   }
 }
 
+/**
+ * Padaria KG: venda com linha por peso só é devolvida pelo motor de trocas (POST /api/ops/trocas),
+ * que grava o peso exato com o escritor F8 × KG. Esta rota legada é inteira (Int) — recusa
+ * explícita aqui; o trigger do banco também recusa (MANUAL_KG_PARTIAL_RETURN_BLOCKED).
+ */
+class DevolucaoVendaPorPesoLegadaError extends Error {
+  readonly code = "DEVOLUCAO_POR_PESO_USE_TROCAS"
+  constructor() {
+    super("Venda com produto por peso: use Trocas e devoluções (F8) para devolver informando o peso.")
+    this.name = "DevolucaoVendaPorPesoLegadaError"
+  }
+}
+
 /** Replay legítimo = mesma venda e mesmos itens/quantidades. */
 function isMesmaDevolucaoLegada(
-  existing: { vendaLocalId: string; itens: Array<{ inventoryId: string | null; quantidade: number }> },
+  existing: { vendaLocalId: string; itens: Array<{ inventoryId: string | null; quantidade: number | null }> },
   data: { vendaLocalId: string; itens: Array<{ inventoryId?: string; quantidade: number }> },
 ): boolean {
   if ((existing.vendaLocalId || "") !== (data.vendaLocalId || "")) return false
-  const assinatura = (rows: Array<{ inventoryId?: string | null; quantidade: number }>) =>
+  const assinatura = (rows: Array<{ inventoryId?: string | null; quantidade: number | null }>) =>
     rows
       .map((r) => `${(r.inventoryId ?? "").trim()}×${r.quantidade}`)
       .sort()
@@ -208,6 +221,10 @@ export async function POST(req: Request) {
           },
         })
         if (vendaOrigem) {
+          const marcadorKg = (vendaOrigem.payload as { manualKgSale?: unknown } | null)?.manualKgSale
+          if (marcadorKg != null || vendaOrigem.itens.some((iv) => iv.quantidade === null)) {
+            throw new DevolucaoVendaPorPesoLegadaError()
+          }
           // Quantidade é autoridade do SERVIDOR: devoluções já persistidas desta venda
           // (inclusive as do fluxo novo) — nunca o `qtyReturned` do navegador.
           const anteriores = await tx.devolucaoVenda.findMany({
@@ -249,7 +266,7 @@ export async function POST(req: Request) {
           let todasResolvidas = true
           for (const it of data.itens) {
             const orig = vendaOrigem.itens.find((iv) => iv.inventoryId === it.inventoryId)
-            if (!orig || orig.quantidade <= 0) {
+            if (!orig || orig.quantidade === null || orig.quantidade <= 0) {
               todasResolvidas = false
               break
             }
@@ -432,10 +449,14 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ ok: true, devolucaoId: devolucao.id, devolucao })
   } catch (e) {
-    if (e instanceof AparelhoDevolucaoBloqueadaError || e instanceof DevolucaoAcimaDoDisponivelError || e instanceof VendaComSaldoEmAbertoError) {
+    if (e instanceof AparelhoDevolucaoBloqueadaError || e instanceof DevolucaoAcimaDoDisponivelError || e instanceof VendaComSaldoEmAbertoError || e instanceof DevolucaoVendaPorPesoLegadaError) {
       return NextResponse.json({ error: e.message, code: e.code }, { status: 409 })
     }
     const msg = e instanceof Error ? e.message : String(e)
+    // Barreira do banco (venda KG por SQL/cliente legado): recusa definitiva, não erro de servidor.
+    if (/MANUAL_KG_PARTIAL_RETURN_BLOCKED|F8_KG_[A-Z_]+|MANUAL_KG_COMPATIBLE_WRITER_REQUIRED/.test(msg)) {
+      return NextResponse.json({ error: new DevolucaoVendaPorPesoLegadaError().message, code: "DEVOLUCAO_POR_PESO_USE_TROCAS" }, { status: 409 })
+    }
     console.error("[ops/devolucao]", msg)
     return NextResponse.json({ error: "Falha ao persistir devolução" }, { status: 500 })
   }

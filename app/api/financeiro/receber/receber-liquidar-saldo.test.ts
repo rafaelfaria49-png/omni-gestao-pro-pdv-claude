@@ -63,6 +63,8 @@ const h = vi.hoisted(() => {
       // O PATCH parcial/liquidar usa o motor do `receber-lote` (OMNI-FINANCEIRO-F9-ESTORNOS-
       // CONSOLIDACAO-FINAL-001): trava consultiva da chave + busca de títulos já com a operação.
       if (sql.includes("pg_advisory_xact_lock")) return [{ lock: "" }]
+      // Título de venda KG: a transação do título declara o escritor KG (manual_kg_guard_title).
+      if (sql.includes("set_config('omni.manual_kg_writer'")) return [{ set_config: "additive-v2" }]
       if (sql.includes("'historico' @>")) {
         const [{ loteId }] = JSON.parse(String(values[1])) as Array<{ loteId: string }>
         return [...titulos.values()]

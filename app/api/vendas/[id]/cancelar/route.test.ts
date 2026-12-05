@@ -94,7 +94,8 @@ const h = vi.hoisted(() => {
     $executeRaw: async () => 0,
     venda: {
       findFirst: async ({ where }: { where: Row }) =>
-        db.vendas.find((v) => v.pedidoId === where.pedidoId && v.storeId === where.storeId) ?? null,
+        // Releitura sob lock da F8/KG busca por `id`; o PDV busca por `pedidoId`.
+        db.vendas.find((v) => (where.id !== undefined ? v.id === where.id : v.pedidoId === where.pedidoId) && v.storeId === where.storeId) ?? null,
       findUnique: async ({ where }: { where: { id: string } }) => db.vendas.find((v) => v.id === where.id) ?? null,
       update: async ({ where, data }: { where: { id: string }; data: Row }) => {
         const v = db.vendas.find((x) => x.id === where.id)

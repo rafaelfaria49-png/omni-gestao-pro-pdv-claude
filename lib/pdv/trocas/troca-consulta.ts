@@ -17,8 +17,12 @@ import {
   liquidosPorLinha,
   linhasComDisponibilidade,
   linhasDaVenda,
+  verificarLinhasKg,
+  type ItemVendaRow,
   type LinhaComDisponibilidade,
 } from "@/lib/pdv/trocas/troca-disponibilidade"
+import { MANUAL_KG_SALE } from "@/lib/vendas/manual-kg-contract"
+import { trocasPesoPermitidas } from "@/lib/pdv/devolucao/trocas-peso-policy"
 import { normalizarTermoBusca } from "@/lib/pdv/trocas/troca-busca-termo"
 import { linhasAparelhoDoPayload } from "@/lib/aparelhos/sale-reversal"
 import { maskImei, maskSerial } from "@/lib/aparelhos/imei"
@@ -63,7 +67,8 @@ export type DevolucaoHistoricoView = {
   operador: string
   motivo: string
   clienteNome: string
-  itens: Array<{ nome: string; quantidade: number; valorTotal: number }>
+  /** KG: `quantidade` em kg (3 casas) com `unidade: "KG"`. */
+  itens: Array<{ nome: string; quantidade: number; unidade?: "KG"; valorTotal: number }>
   /** Fluxo novo: vínculo e financeiro exatos. Legado: `null` (não inferimos). */
   novaVenda: { pedidoId: string; total: number } | null
   diferenca: { valor: number; forma: string | null } | null
@@ -85,7 +90,15 @@ export type VendaTrocaView = {
   naoAlocado: Array<{ localId: string; nome: string; quantidade: number }>
   /** Esta venda nasceu de uma troca (venda substituta). */
   trocaOrigem: { vendaOrigem: string; devolucaoId: string } | null
+  /**
+   * Política da loja para trocas de produtos vendidos por peso (`printerConfig.pdvTrocasPeso`,
+   * padrão ATIVADO). Só orienta a tela: o escritor relê no commit.
+   */
+  trocasPesoPermitidas: boolean
 }
+
+type ItemVendaConsulta = ItemVendaRow & { id: string }
+type ItemDevolucaoConsulta = { inventoryId: string | null; nome: string; quantidade: number | null; quantidadeKg: unknown; valorTotal: number }
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null
@@ -135,12 +148,14 @@ async function aparelhosDasVendas(storeId: string, vendas: Array<{ id: string; p
 }
 
 function montarView(
-  venda: { pedidoId: string; at: Date; total: number; status: string; clienteNome: string | null; payload: unknown; itens: Array<{ inventoryId: string | null; nome: string; quantidade: number; precoUnitario: number; lineTotal: number }> },
-  devolucoes: Array<{ id: string; localId: string; tipo: string; at: Date; valorTotal: number; creditoEmitido: number; operador: string; motivo: string; clienteNome: string; payload: unknown; itens: Array<{ inventoryId: string | null; nome: string; quantidade: number; valorTotal: number }> }>,
+  venda: { pedidoId: string; at: Date; total: number; status: string; clienteNome: string | null; payload: unknown; itens: ItemVendaConsulta[] },
+  devolucoes: Array<{ id: string; localId: string; tipo: string; at: Date; valorTotal: number; creditoEmitido: number; operador: string; motivo: string; clienteNome: string; payload: unknown; itens: ItemDevolucaoConsulta[] }>,
   produtos: ProdutoCodigos[],
-  aparelhos?: AparelhosDaVenda,
+  aparelhos: AparelhosDaVenda | undefined,
+  trocasPeso: boolean,
 ): VendaTrocaView {
-  const originais = linhasDaVenda(venda.payload, venda.itens)
+  const vendaManualKg = (asRecord(venda.payload)?.manualKgSale ?? null) === MANUAL_KG_SALE
+  const originais = verificarLinhasKg(linhasDaVenda(venda.payload, venda.itens), { vendaManualKg, itens: venda.itens })
   const { linhas, naoAlocado } = linhasComDisponibilidade(originais, devolucoes, aparelhos?.indisponiveis)
   const liquidos = liquidosPorLinha(venda.total, originais)
   const acha = (l: LinhaComDisponibilidade) =>
@@ -198,7 +213,11 @@ function montarView(
           operador: d.operador,
           motivo: d.motivo,
           clienteNome: d.clienteNome,
-          itens: d.itens.map((i) => ({ nome: i.nome, quantidade: i.quantidade, valorTotal: i.valorTotal })),
+          itens: d.itens.map((i) =>
+            i.quantidade === null
+              ? { nome: i.nome, quantidade: Number(String(i.quantidadeKg ?? 0)) || 0, unidade: "KG" as const, valorTotal: i.valorTotal }
+              : { nome: i.nome, quantidade: i.quantidade, valorTotal: i.valorTotal },
+          ),
           novaVenda: nova && typeof nova.pedidoId === "string" ? { pedidoId: nova.pedidoId, total: Number(nova.total) || 0 } : null,
           diferenca: dif ? { valor: Number(dif.valor) || 0, forma: typeof dif.forma === "string" ? dif.forma : null } : null,
           reembolso: reemb ? { valor: Number(reemb.valor) || 0, forma: String(reemb.forma ?? "") } : null,
@@ -211,7 +230,14 @@ function montarView(
       trocaOrigemRaw && typeof trocaOrigemRaw.vendaOrigem === "string"
         ? { vendaOrigem: trocaOrigemRaw.vendaOrigem, devolucaoId: String(trocaOrigemRaw.devolucaoId ?? "") }
         : null,
+    trocasPesoPermitidas: trocasPeso,
   }
+}
+
+/** Política KG da loja para orientar a tela (ausência de StoreSettings = padrão ATIVADO). */
+async function trocasPesoDaLoja(storeId: string): Promise<boolean> {
+  const s = await prisma.storeSettings.findUnique({ where: { storeId }, select: { printerConfig: true } })
+  return trocasPesoPermitidas({ printerConfig: s?.printerConfig ?? undefined })
 }
 
 const VENDA_SELECT = {
@@ -222,7 +248,7 @@ const VENDA_SELECT = {
   status: true,
   clienteNome: true,
   payload: true,
-  itens: { select: { inventoryId: true, nome: true, quantidade: true, precoUnitario: true, lineTotal: true }, orderBy: { id: "asc" as const } },
+  itens: { select: { id: true, inventoryId: true, nome: true, quantidade: true, quantidadeKg: true, precoUnitario: true, lineTotal: true }, orderBy: { id: "asc" as const } },
 } as const
 
 const DEVOLUCAO_SELECT = {
@@ -237,22 +263,23 @@ const DEVOLUCAO_SELECT = {
   clienteNome: true,
   payload: true,
   vendaLocalId: true,
-  itens: { select: { inventoryId: true, nome: true, quantidade: true, valorTotal: true } },
+  itens: { select: { inventoryId: true, nome: true, quantidade: true, quantidadeKg: true, valorTotal: true } },
 } as const
 
-function chavesDasLinhas(views: Array<{ payload: unknown; itens: Array<{ inventoryId: string | null; nome: string; quantidade: number; precoUnitario: number; lineTotal: number }> }>): string[] {
+function chavesDasLinhas(views: Array<{ payload: unknown; itens: ItemVendaRow[] }>): string[] {
   return views.flatMap((v) => linhasDaVenda(v.payload, v.itens).flatMap((l) => [l.inventoryId, l.produtoId]))
 }
 
 export async function detalheVendaParaTroca(storeId: string, pedidoId: string): Promise<VendaTrocaView | null> {
   const venda = await prisma.venda.findFirst({ where: { storeId, pedidoId: pedidoId.trim() }, select: VENDA_SELECT })
   if (!venda) return null
-  const [devolucoes, produtos, aparelhos] = await Promise.all([
+  const [devolucoes, produtos, aparelhos, trocasPeso] = await Promise.all([
     prisma.devolucaoVenda.findMany({ where: { storeId, vendaLocalId: venda.pedidoId }, select: DEVOLUCAO_SELECT }),
     produtosPorChaves(storeId, chavesDasLinhas([venda])),
     aparelhosDasVendas(storeId, [venda]),
+    trocasPesoDaLoja(storeId),
   ])
-  return montarView(venda, devolucoes, produtos, aparelhos.get(venda.id))
+  return montarView(venda, devolucoes, produtos, aparelhos.get(venda.id), trocasPeso)
 }
 
 export type BuscaTrocaParams = { storeId: string; q: string; dias: number; take: number; skip: number }
@@ -332,13 +359,17 @@ export async function buscarVendasParaTroca(params: BuscaTrocaParams): Promise<B
     prisma.venda.findMany({ where: { storeId, pedidoId: { in: pedidoIds } }, select: VENDA_SELECT }),
     prisma.devolucaoVenda.findMany({ where: { storeId, vendaLocalId: { in: pedidoIds } }, select: DEVOLUCAO_SELECT }),
   ])
-  const [prodLinhas, aparelhos] = await Promise.all([produtosPorChaves(storeId, chavesDasLinhas(vendas)), aparelhosDasVendas(storeId, vendas)])
+  const [prodLinhas, aparelhos, trocasPeso] = await Promise.all([
+    produtosPorChaves(storeId, chavesDasLinhas(vendas)),
+    aparelhosDasVendas(storeId, vendas),
+    trocasPesoDaLoja(storeId),
+  ])
   const idSet = new Set(ids)
   const views = pedidoIds
     .map((pid) => vendas.find((v) => v.pedidoId === pid))
     .filter((v): v is NonNullable<typeof v> => Boolean(v))
     .map((v) => {
-      const view = montarView(v, devolucoes.filter((d) => d.vendaLocalId === v.pedidoId), prodLinhas, aparelhos.get(v.id))
+      const view = montarView(v, devolucoes.filter((d) => d.vendaLocalId === v.pedidoId), prodLinhas, aparelhos.get(v.id), trocasPeso)
       view.linhas = view.linhas.map((l) => ({
         ...l,
         corresponde:

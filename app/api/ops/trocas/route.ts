@@ -39,8 +39,19 @@ const schema = z.object({
   operationId: z.string().min(12).max(120),
   pedidoIdOrigem: z.string().min(1).max(80),
   modo: z.enum(["troca", "vale_credito", "reembolso", "somente_estoque"]),
+  // UN: `quantidade` inteira. KG (linha vendida por peso): `quantidadeKg` em kg com até 3 casas,
+  // ponto decimal ("0.350"). Exatamente um dos dois por linha; a unidade da LINHA é validada no escritor.
   linhas: z
-    .array(z.object({ lineIndex: z.number().int().min(0), quantidade: z.number().int().min(1), naoRevendavel: z.boolean().optional() }))
+    .array(
+      z
+        .object({
+          lineIndex: z.number().int().min(0),
+          quantidade: z.number().int().min(1).optional(),
+          quantidadeKg: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/).optional(),
+          naoRevendavel: z.boolean().optional(),
+        })
+        .refine((l) => (l.quantidade === undefined) !== (l.quantidadeKg === undefined)),
+    )
     .min(1)
     .max(100),
   novosItens: z.array(z.object({ produtoId: z.string().min(1).max(120), quantidade: z.number().int().min(1).max(999) })).max(50).optional(),
@@ -162,6 +173,15 @@ export async function POST(req: Request) {
         )
       }
       return NextResponse.json({ error: "Numeração de vendas indisponível. Tente novamente.", code }, { status: 503 })
+    }
+    // Recusa dos gatilhos KG (política desligada entre a leitura e o INSERT, teto de saldo, escritor):
+    // nada foi gravado — é conflito de estado, não falha do servidor.
+    const kgTrigger = /\b(F8_KG_[A-Z_]+|MANUAL_KG_[A-Z_]+)\b/.exec(e instanceof Error ? e.message : String(e))?.[1]
+    if (kgTrigger) {
+      return NextResponse.json(
+        { error: "A troca por peso foi recusada pelo banco (política da loja ou saldo mudou). Nada foi gravado; consulte a venda novamente.", code: kgTrigger },
+        { status: 409 },
+      )
     }
     console.error("[ops/trocas]", e instanceof Error ? e.message : String(e))
     return NextResponse.json({ error: "Falha ao registrar a troca. Nada foi gravado.", code: "TROCA_FALHOU" }, { status: 500 })

@@ -1,0 +1,8 @@
+{
+ "readVendaItens": "FAIL P2022 The column `venda_itens.quantidadeKg` does not exist in the current database.",
+ "readVendaComItens": "FAIL P2022 The column `venda_itens.quantidadeKg` does not exist in the current database.",
+ "readVendaSemItens": "OK {\"id\":\"v1\",\"total\":7}",
+ "readProdutoStock": "OK {\"id\":\"p1\",\"stock\":5}",
+ "writeStockFraction": "FAIL PrismaClientUnknownRequestError ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: \"22P03\", message: \"incor",
+ "writeStockInteger": "FAIL PrismaClientUnknownRequestError ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: \"22P03\", message: \"incor"
+}

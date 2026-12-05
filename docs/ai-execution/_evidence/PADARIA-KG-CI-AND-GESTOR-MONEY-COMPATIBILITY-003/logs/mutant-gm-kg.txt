@@ -1,0 +1,168 @@
+
+=== Gestor Money PG (nativo): g005 (porta 55506)
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file C:\Users\rafae\AppData\Local\Temp\aparelhos-pg-ah1W9D\reset.sql
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma migrate diff --from-empty --to-schema-datamodel C:\Users\rafae\AppData\Local\Temp\aparelhos-pg-ah1W9D\base.prisma --script
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file C:\Users\rafae\AppData\Local\Temp\aparelhos-pg-ah1W9D\baseline.sql
+BASELINE_OK (origin/main antes de 20261110120000_aparelhos_fisicos_serializados)
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261025120000_estoque_quantidade_fracionada\migration.sql
+MIGRATION_OK 20261025120000_estoque_quantidade_fracionada
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261029120000_manual_kg_sale_quantity\migration.sql
+MIGRATION_OK 20261029120000_manual_kg_sale_quantity
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261106120000_manual_kg_title_guard_indexed\migration.sql
+MIGRATION_OK 20261106120000_manual_kg_title_guard_indexed
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261108120000_f8_devolucao_kg_fracionada\migration.sql
+MIGRATION_OK 20261108120000_f8_devolucao_kg_fracionada
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261110120000_aparelhos_fisicos_serializados\migration.sql
+MIGRATION_OK 20261110120000_aparelhos_fisicos_serializados
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261113120000_admin_session_revocation\migration.sql
+MIGRATION_OK 20261113120000_admin_session_revocation
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261113120000_compat_profissional\migration.sql
+MIGRATION_OK 20261113120000_compat_profissional
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261114120000_compat_catalogo_marcas_lancamento\migration.sql
+MIGRATION_OK 20261114120000_compat_catalogo_marcas_lancamento
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261115120000_vestuario_p02_grades_catalogo\migration.sql
+MIGRATION_OK 20261115120000_vestuario_p02_grades_catalogo
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261116090000_identificadores_etiquetas_p03\migration.sql
+MIGRATION_OK 20261116090000_identificadores_etiquetas_p03
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261118120000_solicitacoes_teste_comercial\migration.sql
+MIGRATION_OK 20261118120000_solicitacoes_teste_comercial
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261126100000_gastos_perfis_autorizacao\migration.sql
+MIGRATION_OK 20261126100000_gastos_perfis_autorizacao
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261126110000_gastos_contas_writers\migration.sql
+MIGRATION_OK 20261126110000_gastos_contas_writers
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261126120000_gastos_readers_documentos\migration.sql
+MIGRATION_OK 20261126120000_gastos_readers_documentos
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261126130000_gastos_operacoes_atomicas\migration.sql
+MIGRATION_OK 20261126130000_gastos_operacoes_atomicas
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261126140000_gastos_canais_fila_worker\migration.sql
+MIGRATION_OK 20261126140000_gastos_canais_fila_worker
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261127100000_gastos_transferencia_interna\migration.sql
+MIGRATION_OK 20261127100000_gastos_transferencia_interna
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261127120000_gastos_cartoes_limites\migration.sql
+MIGRATION_OK 20261127120000_gastos_cartoes_limites
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261127140000_gastos_receitas_recebimentos_acessos\migration.sql
+MIGRATION_OK 20261127140000_gastos_receitas_recebimentos_acessos
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261128100000_gestor_money_assistente_vinculo_conversa\migration.sql
+MIGRATION_OK 20261128100000_gestor_money_assistente_vinculo_conversa
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261129100000_gestor_money_conversa_web\migration.sql
+MIGRATION_OK 20261129100000_gestor_money_conversa_web
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261129120000_comercial_custos_preparacao\migration.sql
+MIGRATION_OK 20261129120000_comercial_custos_preparacao
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261130120000_comercial_custos_os\migration.sql
+MIGRATION_OK 20261130120000_comercial_custos_os
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma db execute --url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --file prisma\migrations\20261205120000_manual_kg_funcoes_menor_privilegio\migration.sql
+MIGRATION_OK 20261205120000_manual_kg_funcoes_menor_privilegio
+npm notice run omni-gestao-pro@0.1.0 npx
+npm notice run prisma migrate diff --from-url postgresql://gastos_g005@127.0.0.1:55506/gastos_g005_test --to-schema-datamodel prisma/schema.prisma --script
+DRIFT_ZERO
+(node:12688) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+ RUN  v4.1.4 C:/Projetos/omni-gestao/.worktrees/padaria-kg-full-stack-001
+
+stderr | test/gastos/consumidores-g005.postgres.test.ts > G005 correções da R1 com PostgreSQL real > diagnóstico estável sem PII; título anômalo não bloqueia eventos/DRE e auditoria é somente leitura
+{"evento":"consulta_financeira_inconsistente","code":"precisao_legada_exige_revisao","tabela":"contas_pagar_titulos","registroId":"cmx9vd4zx000lh2xo8jeo7qdd"}
+
+stderr | test/gastos/consumidores-g005.postgres.test.ts > G005 correções da R1 com PostgreSQL real > diagnóstico estável sem PII; título anômalo não bloqueia eventos/DRE e auditoria é somente leitura
+{"evento":"consulta_financeira_inconsistente","code":"precisao_legada_exige_revisao","tabela":"contas_pagar_titulos","registroId":"cmx9vd4zx000lh2xo8jeo7qdd"}
+
+ ✓ test/gastos/consumidores-g005.postgres.test.ts (11 tests) 2585ms
+     ✓ diagnóstico estável sem PII; título anômalo não bloqueia eventos/DRE e auditoria é somente leitura  524ms
+     ✓ parcial 365,01 − 200 = 165,01 e quitação = zero em todos os leitores reais  609ms
+     ✓ o Provider real do HUB apresenta a parcial oficial e muda para zero após quitação  368ms
+     ✓ fatura com categorias diferentes e estorno alocado não duplicam caixa nem atribuem tudo a uma categoria  347ms
+stderr | test/gastos/reconciliacao.postgres.test.ts > G005 filtros, precisão, período e privacidade PostgreSQL > FK explícita não é sombreada por localKey alheio; referência legada ambígua exige revisão
+{"evento":"consulta_financeira_inconsistente","code":"vinculo_legado_exige_revisao","tabela":"movimentacoes_financeiras","registroId":"cmx9vd82o0030h2go82in1n4j"}
+
+stderr | test/gastos/reconciliacao.postgres.test.ts > G005 filtros, precisão, período e privacidade PostgreSQL > anomalia legada é recusa explícita, sem corrigir/round/write no GET
+{"evento":"consulta_financeira_inconsistente","code":"precisao_legada_exige_revisao","tabela":"contas_pagar_titulos","registroId":"cmx9vd90j007eh2gob9oyvozo"}
+
+ ✓ test/gastos/reconciliacao.postgres.test.ts (12 tests) 2753ms
+     ✓ oito posições exatas, crédito/fatura/transferência/estorno sem duplicar despesa  1326ms
+     ✓ agrega mais de uma página e usa categoria estruturada, jamais descrição  352ms
+     ✓ ocorridoEm e meia-noite SP prevalecem sobre sincronização; estorno posterior mantém o mês original  318ms
+ ✓ test/gastos/contratos-produto.postgres.test.ts (9 tests) 1259ms
+     ✓ 05: 'quanto gastei no mercado este mês?' vem do motor (categoria estruturada), não de texto nem de total sugerido  304ms
+ ❯ test/gastos/contratos-assistente.postgres.test.ts (10 tests | 1 failed) 1111ms
+     ✓ RECEITA_RECEBIDA PESSOAL: uma entrada categorizada, sem fato/pagamento, idempotente 220ms
+     ✓ RECEITA_RECEBIDA EMPRESA: uma entrada categorizada, sem fato/pagamento, idempotente 99ms
+     ✓ RECEBER_TITULO: parcial 200 de 800 deixa 600; quitação zera; nunca recebe acima do aberto 142ms
+     × GM-KG: RECEBER_TITULO recebe título de venda KG a prazo; escritor sem a barreira KG segue recusado 87ms
+     ✓ RECEBER_TITULO isola perfis: título EMPRESA não é recebido no PESSOAL e vice-versa 38ms
+     ✓ planejar 'pagar 150 da fatura' aloca nos títulos abertos do ciclo; aplicar recompõe exatamente  364ms
+     ✓ o CHECK aceita PROCESSADO_G008 além dos estados G006 4ms
+     ✓ provisionar cria o perfil e o 1º membro; conceder/revogar auditados; último membro protegido 68ms
+     ✓ GERENTE não concede; ADMIN de outra loja ou sem vínculo não provisiona; ADMIN não-membro não concede 26ms
+     ✓ concessões concorrentes do mesmo usuário geram UM membro e UM evento 59ms
+ ✓ test/gastos/hub-pagar-g004.postgres.test.ts (2 tests) 705ms
+     ✓ LIGADO: parcial do HUB sai com chave de idempotência e vira pagamento G004; repetir não paga de novo  549ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/gastos/contratos-assistente.postgres.test.ts > G004 receita e recebimento canônicos > GM-KG: RECEBER_TITULO recebe título de venda KG a prazo; escritor sem a barreira KG segue recusado
+PrismaClientUnknownRequestError: 
+Invalid `tx.contaReceberTitulo.update()` invocation in
+C:/Projetos/omni-gestao/.worktrees/padaria-kg-full-stack-001/lib/gastos/apply.ts:298:33
+
+  295 const payload = appendFinanceiroHistorico(base, { tipo: "pagamento", valor: Number(valor) / 100, formaPagamento: p.formaPagamento,
+  296   movimentoId, operacaoId: op.id, at: ocorridoEm.toISOString() })
+  297 const depois = saldoTituloConsulta({ ...titulo, payload: payload as Prisma.JsonValue, alocacoesPagamento: [] })
+→ 298 await tx.contaReceberTitulo.update(
+Error occurred during query execution:
+ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "23514", message: "MANUAL_KG_COMPATIBLE_WRITER_REQUIRED", severity: "ERROR", detail: None, column: None, hint: None }), transient: false })
+ ❯ ei.handleRequestError generated/prisma/runtime/library.js:125:7458
+ ❯ ei.handleAndLogRequestError generated/prisma/runtime/library.js:125:6593
+ ❯ ei.request generated/prisma/runtime/library.js:125:6300
+ ❯ a generated/prisma/runtime/library.js:134:9551
+ ❯ aplicarEntradaGasto lib/gastos/apply.ts:298:5
+    296|       movimentoId, operacaoId: op.id, at: ocorridoEm.toISOString() })
+    297|     const depois = saldoTituloConsulta({ ...titulo, payload: payload a…
+    298|     await tx.contaReceberTitulo.update({ where: { id: titulo.id }, dat…
+       |     ^
+    299|       status: depois.restante === BigInt(0) ? "pago" : "parcial", ...(…
+    300|   }
+ ❯ prisma.$transaction.isolationLevel lib/gastos/operacoes.ts:57:23
+ ❯ Proxy._transactionWithCallback generated/prisma/runtime/library.js:134:8120
+ ❯ aplicarG005 test/gastos/g005-fixtures.ts:67:49
+ ❯ test/gastos/contratos-assistente.postgres.test.ts:76:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 4 passed (5)
+      Tests  1 failed | 43 passed (44)
+   Start at  00:44:54
+   Duration  19.88s (transform 2.21s, setup 0ms, import 10.69s, tests 8.41s, environment 0ms)
+
+JSON report written to C:/Users/rafae/AppData/Local/Temp/claude/s/231009471879/scratchpad/gm/run-g005-A6ZkI1/vitest.json
+GM_PG_GRUPO g005 FALHOU {"total":44,"ok":43,"falhas":1,"pulados":0,"arquivosFalhos":2,"semExecucao":[]}
+  FAIL contratos-assistente.postgres.test.ts :: GM-KG: RECEBER_TITULO recebe título de venda KG a prazo; escritor sem a barreira KG segue  :: PrismaClientUnknownRequestError: 
+
+GM_PG_FALHOU g005

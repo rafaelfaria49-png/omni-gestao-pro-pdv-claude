@@ -5,6 +5,7 @@ import type { Prisma } from "@/generated/prisma"
 import { projetarPagamentoEstruturadoContaPagar } from "@/lib/financeiro/services/contas-pagar-service"
 import { saldoCarteiraGasto, travarCarteirasGasto } from "@/lib/financeiro/services/carteiras-service"
 import { criarMovimentoOperacaoGasto, criarMovimentosTransferenciaGasto } from "@/lib/financeiro/services/movimentacoes-service"
+import { enterManualKgTransaction } from "@/lib/vendas/manual-kg-server"
 import { storeDoContexto, type FinanceiroDb } from "./financeiro-scope"
 import type { FinanceiroContextoAutorizado } from "./types"
 import { agoraDoBanco, autorizarOperacaoNaTransacao, emTransacaoGasto, exigirRevisaoPronta, lockGasto, travarRevisaoGasto } from "./operacoes"
@@ -258,6 +259,10 @@ async function aplicarEntradaGasto(tx: FinanceiroDb, ctx: FinanceiroContextoAuto
   let titulo: Awaited<ReturnType<typeof tx.contaReceberTitulo.findFirst>> = null
   let valor: bigint
   if (p.tipo === "RECEBER_TITULO") {
+    // GM-KG: receber título é o mesmo escritor de dinheiro do Financeiro (`naTransacaoDoTituloContaReceber`), que já
+    // declara a barreira de versão KG — local à transação, não é autenticação nem toca quantidade. Sem isso, título de
+    // venda KG a prazo recusaria o recebimento (MANUAL_KG_COMPATIBLE_WRITER_REQUIRED). Só este ramo declara.
+    await enterManualKgTransaction(tx)
     await tx.$queryRaw`SELECT id FROM contas_receber_titulos WHERE id=${p.tituloId} AND "storeId" IS NOT DISTINCT FROM ${store}
       AND ("perfilId"=${ctx.perfilId} OR ("perfilId" IS NULL AND ${ctx.tipo === "EMPRESA"})) FOR UPDATE`
     titulo = await tx.contaReceberTitulo.findFirst({ where: { id: p.tituloId, storeId: store, ativo: true,
