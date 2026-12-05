@@ -17,6 +17,7 @@ import { MensageriaError } from "@/lib/gastos/messaging-types"
 import { META_WEBHOOK_MAX_BODY_BYTES, verifyMetaXHubSignature256 } from "@/lib/whatsapp-meta-webhook-signature"
 import { canalDoPiloto, canalReservadoAoPiloto, configuracaoPilotoFounder, respostaDoPiloto, sessaoFounder, type PilotoFounder } from "./piloto-founder"
 import { CONSENTIMENTO_PILOTO_FOUNDER, hashCodigo } from "./vinculo"
+import { canalDesconectado, META_DESCONEXAO, registrarDesconexoesGestao } from "./coexistencia/desconexao"
 
 export function canalGestaoLigado(env: Record<string, string | undefined>) {
   return env.GESTOR_MONEY_ENABLED === "true" && env.GESTOR_MONEY_WHATSAPP_GESTAO === "ligado"
@@ -124,16 +125,27 @@ export async function processarWebhookGestao(input: { rawBody: string | Buffer; 
   } catch { return { status: 400, body: { ok: false } } }
   if (payload?.object !== "whatsapp_business_account" || !Array.isArray(payload.entry)) return { status: 200, body: { ok: true, persistidas: 0 } }
   let persistidas = 0, ignoradas = 0, papelPilotoValidado = false
+  let desconexoes = 0
   for (const entry of payload.entry) {
     if (!Array.isArray(entry?.changes)) continue
     for (const change of entry.changes) {
       if (!change) continue
-      const phoneNumberId = String(change.value?.metadata?.phone_number_id ?? "")
+      // account_update (Coexistence): só desconexão é registrada; nunca inicia conversa nem reativa canal.
+      if (change.field === META_DESCONEXAO) {
+        try { desconexoes += (await registrarDesconexoesGestao(input.ingress, { entry: [{ ...entry, changes: [change] }] })).registradas }
+        catch { return { status: 500, body: { ok: false } } }
+        continue
+      }
       const mensagens = change.value?.messages ?? []
+      // Allowlist de campos: só `messages` carrega conteúdo de usuário. `history`, `smb_message_echoes`,
+      // `smb_app_state_sync` e demais nunca iniciam conversa, resposta ou registro financeiro.
+      if (change.field !== "messages") { if (Array.isArray(mensagens)) ignoradas += mensagens.length; continue }
+      const phoneNumberId = String(change.value?.metadata?.phone_number_id ?? "")
       if (!Array.isArray(mensagens) || !mensagens.length) continue // statuses (entregue/lido): sem conteúdo do usuário
       const canal = /^[0-9]{1,64}$/.test(phoneNumberId)
         ? await input.ingress.whatsAppCanal.findUnique({ where: { phoneNumberId } }) : null
       if (!canal || canal.papel !== "GESTAO" || !canal.ativo || String(entry.id ?? "") !== canal.wabaId) { ignoradas += mensagens.length; continue }
+      if (await canalDesconectado(input.ingress, canal.canalId, canal.versao)) { ignoradas += mensagens.length; continue }
       const reservadoAoPiloto = canalReservadoAoPiloto(canal, input.env)
       const piloto = reservadoAoPiloto ? configuracaoPilotoFounder(input.env) : null
       if (reservadoAoPiloto && (!canalDoPiloto(canal, piloto) || change.field !== "messages" ||
@@ -175,7 +187,7 @@ export async function processarWebhookGestao(input: { rawBody: string | Buffer; 
       }
     }
   }
-  return { status: 200, body: { ok: true, persistidas, ignoradas } }
+  return { status: 200, body: { ok: true, persistidas, ignoradas, ...(desconexoes ? { desconexoes } : {}) } }
 }
 
 function tokenIgualTempoConstante(a: string, b: string): boolean {

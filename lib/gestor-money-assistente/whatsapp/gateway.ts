@@ -56,6 +56,7 @@ import { criarDownloaderMidiaMeta } from "../multimodal/midia-seguranca"
 import type { DependenciasMotor, PortaAutorizacao, PortaExecucao, RespostaAssistente } from "../tipos"
 import { conversasPendentes, emitirPrincipalVinculo, repositorioConversaPg, verificadorDoPrincipal, vinculoDoPrincipal, VinculoRevogadoError } from "./persistencia"
 import { enfileirarRespostas, enviarRespostasPendentes, respostaIdPorMensagemExterna, type TransporteConversa } from "./respostas"
+import { canalDesconectado, ehMarcadorDesconexao } from "./coexistencia/desconexao"
 import { CONSENTIMENTO_PILOTO_FOUNDER, confirmarPareamentoPorMensagem, extrairCodigo, vinculoAtivoPorTelefone, vinculoVigente,
   type GmDb, type ResultadoPareamento, type VinculoAtivo } from "./vinculo"
 
@@ -214,6 +215,16 @@ class ErroMidiaTransitorio extends Error {
 export function processadorStagingGestao(d: DependenciasGateway = {}): ProcessadorStaging {
   const app = d.app ?? prisma
   return async (fila, claim, signal) => {
+    // Coexistence desconectada: o marcador conclui como staging privado; mensagens do canal bloqueado vão à DLQ
+    // sem motor, mídia, IA ou resposta. Liberação só por ação do operador (nova versão do canal).
+    if (claim.inboxId) {
+      const inbox = await fila.whatsAppGestaoInbox.findUnique({ where: { id: claim.inboxId },
+        select: { canalId: true, conteudo: true, canal: { select: { versao: true } } } })
+      if (inbox && ehMarcadorDesconexao(inbox.conteudo)) { await concluirStaging(fila, claim); return }
+      if (inbox && await canalDesconectado(fila, inbox.canalId, inbox.canal.versao)) {
+        await falharJob(fila, claim, { acao: "DLQ", codigo: "CANAL_ALTERADO", esperaMs: 0 }); return
+      }
+    }
     try {
       await processar(fila, app, claim, d, signal)
       // PROCESSADO_G008 (#405): a mensagem foi efetivamente tratada pelo assistente (motor, mídia, pareamento ou onboarding).

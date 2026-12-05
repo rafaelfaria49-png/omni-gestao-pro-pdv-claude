@@ -270,6 +270,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true }, { status: 200 })
   }
 
+  // ── Coexistence (Gestor Money): `account_update` não aceita override na Meta e chega aqui. ──
+  // Tratado ANTES do 200: se o marcador de desconexão não for gravado, 500 faz a Meta reentregar.
+  // Mensagens comerciais do mesmo lote são idempotentes por wamid na reentrega.
+  const { extrairAccountUpdates } = await import("@/lib/gestor-money-assistente/whatsapp/coexistencia/desconexao")
+  const temAccountUpdate = extrairAccountUpdates(parsed).length > 0
+  if (temAccountUpdate) {
+    const { encaminharAccountUpdateGestao } = await import("@/lib/gestor-money-assistente/whatsapp/coexistencia/ponte-comercial")
+    const { clienteIngressGestorMoney } = await import("@/lib/gestor-money-assistente/whatsapp/ingress-db")
+    const r = await encaminharAccountUpdateGestao(parsed, { auditoria: prisma, ingress: clienteIngressGestorMoney })
+    if (r.falhou) {
+      return new Response("retry", { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } })
+    }
+  }
+
   // ── Processar payload em background ──────────────────────────────────────────
   after(async () => {
     try {
@@ -312,7 +326,7 @@ export async function POST(request: Request) {
       }))
 
       const processStart = Date.now()
-      await processMetaWhatsAppWebhookPayload(parsed)
+      await processMetaWhatsAppWebhookPayload(parsed, { accountUpdateTratado: temAccountUpdate })
       console.info("[whatsapp-webhook:POST:DONE]", JSON.stringify({
         elapsed_ms: Date.now() - processStart,
       }))
