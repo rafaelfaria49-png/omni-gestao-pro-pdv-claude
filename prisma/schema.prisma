@@ -114,6 +114,8 @@ model Store {
   marketplaceConnections   MarketplaceConnection[]
   marketplaceSyncLogs      MarketplaceSyncLog[]
   marketplaceProductLinks  MarketplaceProductLink[]
+  marketplaceImports          MarketplaceImport[]
+  marketplaceExternalListings MarketplaceExternalListing[]
   movimentacoesEstoque     MovimentacaoEstoque[]
   creditos                 ClienteCredito[]
   usosCredito              UsoCreditoCliente[]
@@ -851,6 +853,7 @@ model Produto {
   media                     ProductMedia[]
   marketplaceListings     MarketplaceListing[]
   marketplaceProductLinks MarketplaceProductLink[]
+  marketplaceListingLinks MarketplaceListingLink[]
   marketplaceSyncLogs     MarketplaceSyncLog[]
   movimentacoesEstoque    MovimentacaoEstoque[]
   produtoDepositos        ProdutoDeposito[]
@@ -1111,6 +1114,106 @@ model ProductMedia {
   @@index([storeId])
   @@index([productId])
   @@map("product_media")
+}
+
+/**
+ * M02 · Importação paginada de anúncios (somente leitura no canal). Uma página por chamada;
+ * o cursor é selado pelo backend e expira junto com o scroll do provedor.
+ */
+model MarketplaceImport {
+  id             String              @id @default(cuid())
+  storeId        String              @map("storeId")
+  store          Store               @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  provider       MarketplaceProvider @map("provider")
+  sellerId       String              @map("sellerId")
+  /** running | completed | failed */
+  status         String              @default("running") @map("status")
+  pages          Int                 @default(0) @map("pages")
+  itemsSeen      Int                 @default(0) @map("itemsSeen")
+  rowsCreated    Int                 @default(0) @map("rowsCreated")
+  rowsUpdated    Int                 @default(0) @map("rowsUpdated")
+  rowsUnseen     Int                 @default(0) @map("rowsUnseen")
+  unavailable    Int                 @default(0) @map("unavailable")
+  /** `paging.total` do canal na leitura; scan que termina antes dele não conclui a importação. */
+  expectedTotal  Int?                @map("expectedTotal")
+  cursor         String?             @map("cursor") @db.Text
+  /** Página reservada por um worker; vencida = importação interrompida. */
+  leaseExpiresAt DateTime?           @map("leaseExpiresAt")
+  errorCode      String?             @map("errorCode")
+  startedBy      String              @map("startedBy")
+  startedAt      DateTime            @default(now()) @map("startedAt")
+  finishedAt     DateTime?           @map("finishedAt")
+  updatedAt      DateTime            @updatedAt @map("updatedAt")
+
+  @@index([storeId, provider, startedAt])
+  @@map("marketplace_imports")
+}
+
+/**
+ * M02 · Projeção local de um anúncio (ou de uma variação) do vendedor conectado.
+ * Não altera produto, estoque ou preço internos.
+ */
+model MarketplaceExternalListing {
+  id                  String              @id @default(cuid())
+  storeId             String              @map("storeId")
+  store               Store               @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  provider            MarketplaceProvider @map("provider")
+  sellerId            String              @map("sellerId")
+  externalItemId      String              @map("externalItemId")
+  /** "" = anúncio sem variações. */
+  externalVariationId String              @default("") @map("externalVariationId")
+  title               String              @map("title")
+  status              String              @map("status")
+  price               Float?              @map("price")
+  currency            String?             @map("currency")
+  availableQuantity   Int?                @map("availableQuantity")
+  sku                 String?             @map("sku")
+  sellerCustomField   String?             @map("sellerCustomField")
+  gtin                String?             @map("gtin")
+  color               String?             @map("color")
+  size                String?             @map("size")
+  categoryId          String?             @map("categoryId")
+  userProductId       String?             @map("userProductId")
+  familyId            String?             @map("familyId")
+  imageUrl            String?             @map("imageUrl")
+  /** active | not_seen (ausente na última importação completa). */
+  syncState           String              @default("active") @map("syncState")
+  version             Int                 @default(1) @map("version")
+  firstImportId       String              @map("firstImportId")
+  lastImportId        String              @map("lastImportId")
+  firstSeenAt         DateTime            @default(now()) @map("firstSeenAt")
+  lastSeenAt          DateTime            @map("lastSeenAt")
+  updatedAt           DateTime            @updatedAt @map("updatedAt")
+
+  link MarketplaceListingLink?
+
+  @@unique([storeId, provider, sellerId, externalItemId, externalVariationId], name: "marketplace_external_listing_key")
+  @@unique([id, storeId], name: "id_storeId")
+  @@index([storeId, provider, sellerId, syncState])
+  @@map("marketplace_external_listings")
+}
+
+/**
+ * M02 · Associação confirmada por uma pessoa entre anúncio externo e produto (ou variante) da mesma loja.
+ * FKs compostas impedem vínculo entre lojas.
+ */
+model MarketplaceListingLink {
+  id                String                     @id @default(cuid())
+  storeId           String                     @map("storeId")
+  externalListingId String                     @unique @map("externalListingId")
+  externalListing   MarketplaceExternalListing @relation(fields: [externalListingId, storeId], references: [id, storeId], onDelete: Cascade, onUpdate: Restrict)
+  produtoId         String                     @map("produtoId")
+  produto           Produto                    @relation(fields: [produtoId, storeId], references: [id, storeId], onDelete: Cascade, onUpdate: Restrict)
+  varianteId        String?                    @map("varianteId")
+  variante          VestuarioVariante?         @relation(fields: [varianteId, storeId, produtoId], references: [id, storeId, produtoId], onDelete: Cascade, onUpdate: Restrict)
+  /** sku | gtin | manual — calculado pelo backend no momento da confirmação. */
+  matchedBy         String                     @map("matchedBy")
+  confirmedBy       String                     @map("confirmedBy")
+  confirmedAt       DateTime                   @default(now()) @map("confirmedAt")
+
+  @@unique([externalListingId, storeId], name: "externalListingId_storeId")
+  @@index([storeId, produtoId, varianteId])
+  @@map("marketplace_listing_links")
 }
 
 model MarketplaceListing {
@@ -4607,6 +4710,7 @@ model VestuarioVariante {
   updatedAt      DateTime              @updatedAt @map("updatedAt")
   identificadores IdentificadorProduto[]
   chavesIdentificacao IdentificadorChave[]
+  marketplaceListingLinks MarketplaceListingLink[]
 
   @@unique([id, storeId, produtoId], name: "id_storeId_produtoId")
   @@unique([storeId, produtoId, corId, tamanhoId], name: "storeId_produtoId_corId_tamanhoId")
