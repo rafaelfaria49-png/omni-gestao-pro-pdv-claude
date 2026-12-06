@@ -90,10 +90,10 @@ suite("entrypoint real do worker G006 + assistente G007/G008", () => {
     const execs = await drenarReal()
     expect(execs[0].eventos.map(e => e.evento)).toEqual(expect.arrayContaining(["ASSISTENTE_PRONTO", "INICIO", "PARADA"]))
     expect(await owner.gmAssistVinculo.count({ where: { ativoUsuario: c.U1 } })).toBe(1)
-    await receber(c, c.T1, "gastei 77 no mercado no pix pelo nubank pessoal"); await drenarReal()
+    await receber(c, c.T1, "gastei 77 no mercado no pix pelo itau na loja centro"); await drenarReal()
     await receber(c, c.T1, "sim")
     const finais = await drenarReal()
-    const m = await dinheiro([c.P1])
+    const m = await dinheiro([c.E1])
     expect(m.ops).toHaveLength(1)
     expect(String(m.gastos[0].valorCentavos)).toBe("7700")
     expect(await codigos(c.U1)).toEqual(["aguardando_confirmacao", "registrado"])
@@ -106,38 +106,45 @@ suite("entrypoint real do worker G006 + assistente G007/G008", () => {
     const respostas = await owner.gmAssistResposta.findMany({ where: { destinatarioE164: c.T1 } })
     expect(respostas.length).toBeGreaterThan(0)
     expect(respostas.every(r => r.estado === "ENVIADA" && r.texto === null)).toBe(true) // minimização após entrega
+    // Padrão de produção (processo real, sem override de teste): canal WhatsApp só EMPRESA.
+    const pessoalAntes = await dinheiro([c.P1])
+    await receber(c, c.T1, "gastei 5 no mercado no pix pelo nubank pessoal"); await drenarReal()
+    await receber(c, c.T1, "sim"); await drenarReal()
+    await receber(c, c.T1, "quanto gastei este mês no pessoal?"); await drenarReal()
+    expect(await dinheiro([c.P1])).toEqual(pessoalAntes)
+    expect((await codigos(c.U1)).filter(x => x === "perfil_indisponivel")).toHaveLength(2)
   })
 
   it("reinício: worker anterior morre com a lease; o processo real recupera sem duplicar", async () => {
     const c = await cenarioG007()
     const d = await iniciarPareamento(owner, { userId: c.U1, telefoneE164: c.T1, consentimentoVersao: CONSENTIMENTO_VERSAO_ATUAL })
     await receber(c, c.T1, d.codigo); await drenarReal()
-    await receber(c, c.T1, "gastei 12 no mercado no pix pelo nubank pessoal"); await drenarReal()
+    await receber(c, c.T1, "gastei 12 no mercado no pix pelo itau na loja centro"); await drenarReal()
     await receber(c, c.T1, "sim")
     const morta = (await claimJob(worker, "worker-que-caiu", 3000))! // pega o job e "morre" sem renovar a lease
     expect(morta.tipo).toBe("STAGING")
     await new Promise(r => setTimeout(r, 3500))
     await drenarReal()
-    expect((await dinheiro([c.P1])).ops).toHaveLength(1)
+    expect((await dinheiro([c.E1])).ops).toHaveLength(1)
     expect((await owner.gastoJobEvento.findMany({ where: { jobId: morta.id } })).some(e => e.codigo === "LEASE_RECUPERADA")).toBe(true)
     await drenarReal() // novo ciclo não regrava
-    expect((await dinheiro([c.P1])).ops).toHaveLength(1)
+    expect((await dinheiro([c.E1])).ops).toHaveLength(1)
   })
 
   it("duplicidade (mesma wamid + dois “sim” em paralelo) e revogação imediata no processo real", async () => {
     const c = await cenarioG007()
     const d = await iniciarPareamento(owner, { userId: c.U1, telefoneE164: c.T1, consentimentoVersao: CONSENTIMENTO_VERSAO_ATUAL })
     await receber(c, c.T1, d.codigo); await drenarReal()
-    const w = await receber(c, c.T1, "gastei 31 no mercado no pix pelo nubank pessoal")
-    await receber(c, c.T1, "gastei 31 no mercado no pix pelo nubank pessoal", { wamid: w })
+    const w = await receber(c, c.T1, "gastei 31 no mercado no pix pelo itau na loja centro")
+    await receber(c, c.T1, "gastei 31 no mercado no pix pelo itau na loja centro", { wamid: w })
     await drenarReal()
     await receber(c, c.T1, "sim"); await receber(c, c.T1, "confirmo")
     await drenarReal()
-    expect((await dinheiro([c.P1])).ops).toHaveLength(1)
-    await receber(c, c.T1, "gastei 9 no mercado no pix pelo nubank pessoal"); await drenarReal()
+    expect((await dinheiro([c.E1])).ops).toHaveLength(1)
+    await receber(c, c.T1, "gastei 9 no mercado no pix pelo itau na loja centro"); await drenarReal()
     await revogarVinculo(owner, { userId: c.U1, motivo: "SEGURANCA" })
     await receber(c, c.T1, "sim"); await drenarReal()
-    expect((await dinheiro([c.P1])).ops).toHaveLength(1) // nada depois da revogação
+    expect((await dinheiro([c.E1])).ops).toHaveLength(1) // nada depois da revogação
   })
 
   it("sem o opt-in do assistente o entrypoint é o G006 original (inbox fica AGUARDANDO_VINCULO)", async () => {

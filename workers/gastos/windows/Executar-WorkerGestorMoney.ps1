@@ -18,6 +18,8 @@ param(
   [string]$EnvFile = (Join-Path $env:ProgramData "OmniGestao\gestor-money-worker.env"),
   [string]$RepoDir = "",
   [string]$LogDir = (Join-Path $env:ProgramData "OmniGestao\logs"),
+  # node.exe do Node 24 (lado a lado; o Node do PATH pode ser outra versão). Vazio = node do PATH.
+  [string]$NodeExe = "",
   [switch]$Once
 )
 
@@ -25,7 +27,7 @@ $ErrorActionPreference = "Stop"
 # $PSScriptRoot não existe nos valores padrão de param() no Windows PowerShell 5.1.
 if (-not $RepoDir) { $RepoDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path }
 
-if (-not (Test-Path -LiteralPath $EnvFile)) { Write-Error "Arquivo de ambiente ausente: $EnvFile"; exit 2 }
+if (-not (Test-Path -LiteralPath $EnvFile)) { [Console]::Error.WriteLine("Arquivo de ambiente ausente: $EnvFile"); exit 2 }
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 $nomes = @()
@@ -47,7 +49,22 @@ if (-not $env:GASTOS_WORKER_LOCK_FILE) {
 }
 $env:NODE_ENV = "production"
 
-$node = (Get-Command node -ErrorAction Stop).Source
+if ($NodeExe) {
+  if (-not (Test-Path -LiteralPath $NodeExe -PathType Leaf)) { [Console]::Error.WriteLine("node.exe ausente: $NodeExe"); exit 4 }
+  $node = (Resolve-Path -LiteralPath $NodeExe).Path
+} else {
+  $node = (Get-Command node -ErrorAction Stop).Source
+}
+# O worker exige Node 24 (package.json "engines"); outra versão é recusada antes de iniciar.
+$versaoNode = (& $node --version).Trim()
+if ($versaoNode -notmatch '^v24\.') {
+  # (Escrever-Log ainda não foi definida neste ponto do script.)
+  Add-Content -LiteralPath (Join-Path $LogDir ("worker-" + (Get-Date -Format "yyyyMMdd") + ".log")) -Encoding UTF8 `
+    -Value ((@{ evento = "SUPERVISOR_NODE_RECUSADO"; versao = $versaoNode; ts = (Get-Date).ToString("o") } | ConvertTo-Json -Compress))
+  # Sem Write-Error: com ErrorActionPreference=Stop ele lançaria e o código de saída viraria 1.
+  [Console]::Error.WriteLine("Node 24 obrigatório; encontrado $versaoNode em $node. Use -NodeExe.")
+  exit 4
+}
 $argumentos = @("--conditions=react-server", "--import", "./workers/gastos/react-server-preload.mjs", "--import", "tsx", "workers/gastos/index.ts")
 if ($Once) { $argumentos += "--once" }
 

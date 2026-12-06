@@ -145,7 +145,7 @@ Fontes lidas em 04/12: *Meta Terms for WhatsApp Business Platform* (a URL `whats
 
 ### 9.2 Restringir o canal WhatsApp ao perfil Empresa
 
-Viável sem afetar Web/Mobile: o WhatsApp usa sua própria porta de autorização (`autorizacaoVinculo` em `whatsapp/gateway.ts`, origem `BINDING_G007`), separada da porta web (`autorizacaoSessaoWeb`, origem `SESSAO_WEB`). Filtrar `tipo === "EMPRESA"` em `listarPerfis` e recusar `PESSOAL` em `contexto` **só ali** mudaria apenas o canal; a lista compartilhada `listarPerfisDoUsuario` e as telas web/mobile ficariam intactas. **Não implementado** nesta PR (decisão de produto do Founder; não é exigência da política).
+Viável sem afetar Web/Mobile: o WhatsApp usa sua própria porta de autorização (`autorizacaoVinculo` em `whatsapp/gateway.ts`, origem `BINDING_G007`), separada da porta web (`autorizacaoSessaoWeb`, origem `SESSAO_WEB`). Filtrar `tipo === "EMPRESA"` em `listarPerfis` e recusar `PESSOAL` em `contexto` **só ali** mudaria apenas o canal; a lista compartilhada `listarPerfisDoUsuario` e as telas web/mobile ficariam intactas. **Implementado** no GOAL `GESTOR-MONEY-FINANCIAL-WABA-READINESS-006` (decisão do Founder: canal só Empresa) — ver `../GESTOR-MONEY-FINANCIAL-WABA-READINESS-006/README.md`.
 
 ## 10. Checklist final de ativação (atualizado 2026-12-04)
 
@@ -155,8 +155,8 @@ Viável sem afetar Web/Mobile: o WhatsApp usa sua própria porta de autorizaçã
 | 2 | Merge com todas as flags ausentes | aguarda Founder |
 | 3 | Topologia do 8812 comprovada e isolada (§1.1) | **feito** |
 | 4 | Business ID correto registrado: `844282315437370` | **feito** |
-| 5 | WABA do 0730 definida (3321365464739666 atribuída ao System User ou WABA nova exclusiva) | **pendente — Founder** |
-| 6 | Decisão: canal WhatsApp só Empresa ou Empresa + Pessoal (§9.2) | **pendente — Founder** |
+| 5 | WABA do 0730 definida (3321365464739666 atribuída ao System User ou WABA nova exclusiva) | **feito** — `3321365464739666` atribuída (só visualização de modelos), vazia; ver READINESS-006 |
+| 6 | Decisão: canal WhatsApp só Empresa ou Empresa + Pessoal (§9.2) | **decidido: só Empresa** — implementado em READINESS-006 |
 | 7 | App Review / Tech Provider suficiente para o Embedded Signup no portfólio próprio | pendente — validar no 1º onboarding |
 | 8 | Segredos: `GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN`, `GESTOR_MONEY_WHATSAPP_APP_SECRET`, token do System User com a WABA do 0730 | pendente — Founder |
 | 9 | Máquina Windows do worker + Tarefa Agendada (`-WhatIf` antes) | pendente |

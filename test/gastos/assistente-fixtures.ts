@@ -110,8 +110,19 @@ export async function receber(c: CenarioG007, de: string, texto: string, extra: 
   return corpo.wamid
 }
 
+/**
+ * Suítes legadas do motor/G004 exercitam também o perfil PESSOAL pelo canal. Em produção o canal WhatsApp é
+ * só EMPRESA (`PERFIS_CANAL_WHATSAPP`); estas suítes declaram o modo de teste explicitamente. Testes do padrão
+ * de produção passam `{ somenteTestePerfisWhatsApp: PERFIS_CANAL_WHATSAPP }`.
+ */
+export const PERFIS_TESTE_LEGADO = Object.freeze(["EMPRESA", "PESSOAL"] as const)
+export function comPessoalTeste<T extends DependenciasGateway>(d: T): T {
+  return { somenteTestePerfisWhatsApp: PERFIS_TESTE_LEGADO, ...d }
+}
+
 /** Ciclos do worker OFICIAL G006 (`rodarWorker`) com o gancho G008, até esvaziar fila e respostas. */
-export async function drenar(c: CenarioG007, d: DependenciasGateway = {}, ciclos = 8) {
+export async function drenar(c: CenarioG007, dEntrada: DependenciasGateway = {}, ciclos = 8) {
+  const d = comPessoalTeste(dEntrada)
   const ac = new AbortController()
   const env = d.env ?? ENV
   for (let i = 0; i < ciclos; i++) {

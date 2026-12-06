@@ -1,5 +1,5 @@
 import { bancoG007, cenarioG007, CONFIG, corpoMeta, dinheiro, drenar, encerrarG007, ENV, habilitadoG007, ingress,
-  operator, owner, SEGREDO, worker, type CenarioG007, type ExtraMensagemMeta } from "./assistente-fixtures"
+  comPessoalTeste, operator, owner, SEGREDO, worker, type CenarioG007, type ExtraMensagemMeta } from "./assistente-fixtures"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { createHash, createHmac } from "node:crypto"
 import { criarDownloaderMidiaSimulado } from "@/lib/gestor-money-assistente/multimodal/midia-seguranca"
@@ -61,7 +61,7 @@ async function turno(c: CenarioG007, texto: string, contexto: string, deps = { e
 
 function rodarApenasStaging(env: ReturnType<typeof ambientePiloto>) {
   return rodarWorker(worker, { ...CONFIG, modo: "STAGING" },
-    { once: true, signal: new AbortController().signal, staging: processadorStagingGestao({ env }) })
+    { once: true, signal: new AbortController().signal, staging: processadorStagingGestao(comPessoalTeste({ env })) })
 }
 
 suite("Coexistência restrita ao Founder com PostgreSQL e o worker oficial", () => {
@@ -254,7 +254,7 @@ suite("Coexistência restrita ao Founder com PostgreSQL e o worker oficial", () 
     expect((await turno(c, "/gestor sim", abertura, deps))?.texto).toContain("proposta original")
     expect(executar).toHaveBeenCalledTimes(1)
     await configurarCanal(operator, c.canal.canalId, c.canal.versao, true)
-    await reconciliarConversasGestao(worker, deps, 0)
+    await reconciliarConversasGestao(worker, comPessoalTeste(deps), 0)
     expect(executar).toHaveBeenCalledTimes(1)
     expect((await dinheiro([c.P1])).ops).toHaveLength(0)
   })
