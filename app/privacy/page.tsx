@@ -13,7 +13,7 @@ const OPERADORES_PT = [
   ["Vercel Inc.", "Hospedagem da aplicação e das funções de servidor; métricas de acesso agregadas (Vercel Web Analytics).", "Funções em São Paulo, Brasil (região gru1); rede de entrega global; registros e instalações principais do fornecedor nos EUA."],
   ["Neon (banco de dados PostgreSQL)", "Banco de dados principal da aplicação.", "AWS São Paulo, Brasil (sa-east-1); acesso administrativo do fornecedor a partir de outros países conforme seus termos."],
   ["Cloudflare, Inc. (R2)", "Armazenamento privado de documentos, comprovantes e mídias enviados pelos usuários.", "Fora do Brasil (o R2 não oferece região na América do Sul; local exato do bucket em confirmação); empresa sediada nos EUA."],
-  ["OpenAI OpCo, LLC", "Recursos de IA acionados pelo usuário: análise de conversa e sugestão de resposta no HUB WhatsApp (o atendente revisa antes de enviar), transcrição de áudio e leitura de comprovantes do Gestor Money e assistentes de cadastro.", "Estados Unidos."],
+  ["OpenAI OpCo, LLC", "Recursos de IA: análise de conversa e sugestão de resposta no HUB WhatsApp (geradas ao abrir a conversa, desligáveis pela empresa; o atendente revisa antes de enviar), transcrição de áudio e leitura de comprovantes do Gestor Money e assistentes de cadastro.", "Estados Unidos."],
   ["Meta Platforms (WhatsApp Business Platform)", "Envio e recebimento de mensagens do WhatsApp em nome da empresa cliente. A Meta atua conforme os próprios termos.", "Conforme os termos da Meta."],
 ] as const
 
@@ -21,7 +21,7 @@ const OPERADORES_EN = [
   ["Vercel Inc.", "Application hosting and server functions; aggregated visit metrics (Vercel Web Analytics).", "Functions in São Paulo, Brazil (gru1 region); global delivery network; vendor logs and primary facilities in the US."],
   ["Neon (PostgreSQL database)", "Main application database.", "AWS São Paulo, Brazil (sa-east-1); vendor administrative access from other countries under its terms."],
   ["Cloudflare, Inc. (R2)", "Private storage of documents, receipts and media uploaded by users.", "Outside Brazil (R2 offers no South American region; exact bucket location being confirmed); US-headquartered company."],
-  ["OpenAI OpCo, LLC", "User-triggered AI features: conversation analysis and reply suggestions in the WhatsApp HUB (the agent reviews before sending), Gestor Money audio transcription and receipt reading, and data-entry assistants.", "United States."],
+  ["OpenAI OpCo, LLC", "AI features: conversation analysis and reply suggestions in the WhatsApp HUB (generated when a conversation is opened, can be turned off by the business; the agent reviews before sending), Gestor Money audio transcription and receipt reading, and data-entry assistants.", "United States."],
   ["Meta Platforms (WhatsApp Business Platform)", "Sending and receiving WhatsApp messages on behalf of the client business. Meta acts under its own terms.", "Under Meta's terms."],
 ] as const
 
@@ -62,7 +62,9 @@ export default function PrivacyPage() {
               Papéis: para os dados de conta dos usuários do sistema, atuamos como <strong>controlador</strong>. Para os
               dados que cada empresa cliente cadastra ou recebe (clientes dela, vendas, ordens de serviço, finanças e
               conversas de WhatsApp), a <strong>empresa cliente é a controladora</strong> e nós atuamos como{" "}
-              <strong>operador</strong>, tratando os dados apenas para prestar o serviço contratado.
+              <strong>operador</strong>, tratando os dados apenas para prestar o serviço contratado. Os dados do
+              perfil <strong>Pessoal</strong> do Gestor Money (finanças pessoais do próprio usuário) não pertencem à empresa
+              cliente: para eles atuamos como <strong>controlador</strong>, apenas para prestar o serviço ao usuário.
             </p>
           </Secao>
 
@@ -100,10 +102,11 @@ export default function PrivacyPage() {
             <p>
               No Gestor Money, mensagens de texto são interpretadas por regras do próprio sistema; quando a empresa usa
               esses recursos, áudios são enviados à OpenAI para transcrição e imagens/documentos de comprovantes para
-              extração de dados (valor, data, estabelecimento). No HUB WhatsApp, quando o atendente pede uma análise da
-              conversa ou uma sugestão de resposta, as mensagens recentes da conversa e dados do cliente (nome, telefone,
-              ordens de serviço e vendas em aberto) são enviados à OpenAI; a sugestão só é enviada ao cliente se o
-              atendente a aprovar. A OpenAI não usa dados da API para treinar
+              extração de dados (valor, data, estabelecimento). No HUB WhatsApp, quando o atendente abre uma conversa, o
+              sistema gera automaticamente uma análise da conversa e uma sugestão de resposta: as mensagens recentes da
+              conversa e dados do cliente (nome, telefone, ordens de serviço e vendas em aberto) são enviados à OpenAI. A
+              empresa pode desligar esse recurso na opção “Sugerir respostas” das configurações de IA do HUB, e nenhuma
+              sugestão é enviada ao cliente sem que o atendente a aprove. A OpenAI não usa dados da API para treinar
               modelos e pode manter registros de monitoramento de abuso por até 30 dias (a transcrição de áudio não é
               retida). Os dados recebidos pela plataforma da Meta não são usados por nós nem pelos nossos fornecedores
               para criar, treinar ou melhorar modelos de inteligência artificial.
@@ -122,8 +125,8 @@ export default function PrivacyPage() {
           <Secao titulo="6. Transferência internacional">
             <p>
               Alguns operadores ficam ou acessam dados fora do Brasil (principalmente nos Estados Unidos). Essas
-              transferências ocorrem para executar o contrato com a empresa cliente e com as garantias previstas nos
-              termos de cada fornecedor, conforme o art. 33 da Lei 13.709/2018 (LGPD).
+              transferências seguem as hipóteses do art. 33 da Lei 13.709/2018 (LGPD), incluindo as cláusulas
+              contratuais de proteção de dados firmadas com cada fornecedor.
             </p>
           </Secao>
 
@@ -133,15 +136,16 @@ export default function PrivacyPage() {
               exclusão automática por prazo: após o encerramento da conta, ou mediante solicitação, os dados são excluídos
               ou anonimizados, exceto os que precisamos manter por obrigação legal (por exemplo, registros fiscais e
               contábeis) ou para o exercício regular de direitos. Cópias de segurança são substituídas no ciclo normal do
-              fornecedor. Comprovantes em quarentena de segurança são revistos em até 30 dias.
+              fornecedor. Documentos recebidos sem vínculo com um lançamento ficam retidos e marcados para revisão em 30 dias.
             </p>
           </Secao>
 
           <Secao titulo="8. Seus direitos">
             <p>
               Você pode pedir confirmação do tratamento, acesso, correção, anonimização, bloqueio ou eliminação de dados
-              desnecessários, portabilidade, informação sobre compartilhamento e revisão de decisões automatizadas
-              (art. 18 da LGPD). Se você é cliente de uma empresa que usa o {LEGAL.produto}, a empresa é a controladora:
+              desnecessários, portabilidade, informação sobre compartilhamento, informação sobre a possibilidade de não consentir e as
+              consequências da negativa, revogação do consentimento, oposição a tratamento irregular e revisão de decisões
+              automatizadas (art. 18 e art. 20 da LGPD). Se você é cliente de uma empresa que usa o {LEGAL.produto}, a empresa é a controladora:
               fale primeiro com ela; nós a apoiaremos no atendimento. Para pedir exclusão, veja{" "}
               <Link href="/data-deletion">Exclusão de dados</Link>. Você também pode reclamar à ANPD.
             </p>
@@ -183,7 +187,9 @@ export default function PrivacyPage() {
               Roles: for system users&apos; account data we act as <strong>controller</strong>. For data each client business
               registers or receives (its customers, sales, service orders, finances and WhatsApp conversations), the{" "}
               <strong>client business is the controller</strong> and we act as <strong>processor</strong>, handling the data
-              only to provide the contracted service.
+              only to provide the contracted service. Data in the Gestor Money{" "}
+              <strong>Personal</strong> profile (the user&apos;s own personal finances) does not belong to the client
+              business: for it we act as <strong>controller</strong>, only to provide the service to that user.
             </p>
           </Secao>
           <Secao nivel={3} titulo="2. Data we process">
@@ -218,9 +224,11 @@ export default function PrivacyPage() {
             <p>
               In Gestor Money, text messages are interpreted by the system&apos;s own rules; when the business uses these
               features, audio is sent to OpenAI for transcription and receipt images/documents to extract data (amount,
-              date, merchant). In the WhatsApp HUB, when the agent asks for a conversation analysis or a reply suggestion,
-              the conversation&apos;s recent messages and customer data (name, phone, open service orders and sales) are sent
-              to OpenAI; a suggestion is only sent to the customer if the agent approves it. OpenAI does not use API data to train models and may keep abuse-monitoring logs for up
+              date, merchant). In the WhatsApp HUB, when an agent opens a conversation, the system automatically generates a
+              conversation analysis and a reply suggestion: the conversation&apos;s recent messages and customer data (name,
+              phone, open service orders and sales) are sent to OpenAI. The business can turn this off with the
+              “Suggest replies” option in the HUB&apos;s AI settings, and no suggestion is sent to the customer unless the agent
+              approves it. OpenAI does not use API data to train models and may keep abuse-monitoring logs for up
               to 30 days (audio transcription is not retained). Data received through Meta&apos;s platform is not used by us
               or our vendors to create, train or improve artificial intelligence models.
             </p>
@@ -236,8 +244,8 @@ export default function PrivacyPage() {
           <Secao nivel={3} titulo="6. International transfers">
             <p>
               Some processors are located in, or access data from, outside Brazil (mainly the United States). These
-              transfers are made to perform the contract with the client business and with the safeguards in each
-              vendor&apos;s terms, under article 33 of Brazilian Law 13,709/2018 (LGPD).
+              transfers follow the cases set out in article 33 of Brazilian Law 13,709/2018 (LGPD), including the
+              data protection contractual clauses agreed with each vendor.
             </p>
           </Secao>
           <Secao nivel={3} titulo="7. How long we keep data">
@@ -245,13 +253,15 @@ export default function PrivacyPage() {
               We keep data while the business account is active and needed for the service. There is currently no
               automatic time-based deletion: after the account is closed, or upon request, data is deleted or anonymized,
               except what we must keep by law (for example, tax and accounting records) or to exercise legal rights.
-              Backups are replaced in the vendor&apos;s normal cycle. Receipts held in security quarantine are reviewed within 30 days.
+              Backups are replaced in the vendor&apos;s normal cycle. Documents received without a link to an entry are retained and flagged for review after 30 days.
             </p>
           </Secao>
           <Secao nivel={3} titulo="8. Your rights">
             <p>
               You may request confirmation of processing, access, correction, anonymization, blocking or deletion of
-              unnecessary data, portability, information about sharing and review of automated decisions (LGPD art. 18).
+              unnecessary data, portability, information about sharing, information about the possibility of not consenting and its
+              consequences, withdrawal of consent, objection to irregular processing and review of automated decisions (LGPD
+              articles 18 and 20).
               If you are a customer of a business that uses {LEGAL.produto}, that business is the controller: contact it
               first; we will support it. To request deletion, see <Link href="/data-deletion">Data deletion</Link>. You may
               also file a complaint with Brazil&apos;s data protection authority (ANPD).

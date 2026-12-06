@@ -103,8 +103,9 @@ WhatsApp Manager da conta de teste.
   **Empresa** (server-side, PR #432, `PERFIS_CANAL_WHATSAPP=["EMPRESA"]`), com confirmação antes de
   gravar. Não há assistente de propósito geral no canal: texto é interpretado por regras
   determinísticas (`lib/gestor-money-assistente/texto.ts`, sem LLM).
-- IA de terceiros é **acessória**: análise de conversa e sugestão de resposta no HUB WhatsApp (sob demanda
-  do atendente, que aprova antes de enviar) e, no Gestor Money, transcrição de áudio e leitura de
+- IA de terceiros é **acessória**: análise de conversa e sugestão de resposta no HUB WhatsApp (gerada
+  automaticamente ao abrir uma conversa quando "Sugerir respostas" está ligado — padrão ligado, a empresa pode
+  desligar; o atendente aprova antes de enviar) e, no Gestor Money, transcrição de áudio e leitura de
   comprovantes atrás de flags — tudo pela OpenAI. Dados da Plataforma **não** são usados para treinar modelos (OpenAI não treina com dados da API
   por padrão; nenhum ajuste fino é feito).
 - Compartilhamento com terceiro só como prestador de serviço da empresa (cláusula 4.1(b)/4.7).
@@ -129,10 +130,11 @@ WhatsApp Manager da conta de teste.
 1. Open `https://<demo-host>/login` (demo environment with fictitious data only).
 2. Sign in with the reviewer credentials provided in this field (email + password).
 3. You land on "Aurora Assistência Técnica (Demonstração)". Open **WhatsApp HUB** in the left menu.
-4. Messages sent to the test number **+1 …3865** (Meta test number) appear in **Caixa de Entrada**
-   (Inbox). Open the conversation, type a reply at the bottom and press send; the message is delivered
-   through the WhatsApp Cloud API. Because this is a Meta test number, only registered test recipients
-   receive messages — the videos show the full round trip.
+4. Open **Caixa de Entrada** (Inbox) and the conversation "Destinatário de teste (demonstração)". Type a
+   reply at the bottom and press send; the message is sent through the WhatsApp Cloud API from a Meta test
+   number. Meta test numbers only deliver to registered test recipients and only within the customer's
+   24-hour service window, so a send from your session may be rejected by Meta — video A shows the full
+   flow with a registered recipient. This demo environment sends only; it does not receive webhooks.
 5. Message templates for the business are managed in WhatsApp Manager (video B).
 No payment or subscription is required. The account only sees this fictitious business.
 
@@ -159,10 +161,10 @@ apenas à equipe da Meta), copiadas do arquivo gerado fora do repositório
 - [ ] PR desta tarefa revisada e mergeada com autorização (publica /privacy, /terms, /data-deletion).
 - [ ] Textos jurídicos aprovados pelo Founder (entidade, contato, retenção).
 - [ ] Ambiente demo publicado, `--verify` ok, credenciais no campo do analista.
-- [ ] Override do webhook da WABA de teste para a demo (escrita autorizada).
+- [ ] Celular do Founder cadastrado como destinatário do Test Number (sem override de webhook — a demo só envia).
 - [ ] Vídeos A e B gravados com dados sintéticos.
 - [ ] Permissões: só `whatsapp_business_messaging`, `whatsapp_business_management`, `public_profile`.
 - [ ] Facebook Login = Sim; URLs de termos e exclusão preenchidas; operadores/países revisados.
 - [ ] Tech Provider: fluxo "Tech Provider onboarding" iniciado no app (Use cases › WhatsApp › Customize).
-- [ ] Forma de pagamento nas WABAs (141006) — exigência da Meta para clientes enviarem mensagens.
+- [ ] Forma de pagamento nas WABAs (141006): **não** é pré-requisito do App Review nem dos vídeos (resposta na janela de 24 h); só será exigida para conversas iniciadas pela empresa em produção — decisão de custo do Founder, fora deste GOAL.
 - [ ] Clicar em **enviar** (rascunho não é analisado).

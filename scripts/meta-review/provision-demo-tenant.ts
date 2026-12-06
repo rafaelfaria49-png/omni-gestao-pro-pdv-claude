@@ -18,6 +18,10 @@
  *   META_REVIEW_TEST_PHONE_NUMBER_ID  opcional: número de TESTE da Meta a mapear para a loja demo
  *   META_REVIEW_TEST_WABA_ID          opcional: WABA de teste do número acima
  *   META_REVIEW_TEST_TOKEN_ENV_KEY    opcional: NOME da env com o token do número de teste (o token nunca vai ao banco)
+ *   META_REVIEW_TEST_RECIPIENT_DIGITS opcional: celular (só dígitos, com DDI) cadastrado como destinatário de teste
+ *                                     na Meta. Cria só o contato e uma conversa VAZIA na loja demo (nenhuma mensagem
+ *                                     fabricada), para o vídeo A responder pelo HUB dentro da janela de 24 h aberta
+ *                                     por uma mensagem real do celular. Exige o número de teste mapeado.
  *
  * Travas (falha fechada):
  *   - o database precisa conter "demo" ou "review" no nome e NÃO pode conter "prod";
@@ -117,6 +121,11 @@ async function provisionar(db: PrismaClient, raizRepo: string) {
     const outro = await db.whatsAppPhoneNumber.findUnique({ where: { phoneNumberId }, select: { storeId: true } })
     if (outro && outro.storeId !== DEMO_STORE_ID) falhar("phone_number_id já mapeado para outra loja")
   }
+  const destinatario = (process.env.META_REVIEW_TEST_RECIPIENT_DIGITS ?? "").trim()
+  if (destinatario) {
+    if (!/^\d{10,15}$/.test(destinatario)) falhar("META_REVIEW_TEST_RECIPIENT_DIGITS precisa ter só dígitos com DDI (10 a 15)")
+    if (!phoneNumberId) falhar("META_REVIEW_TEST_RECIPIENT_DIGITS exige META_REVIEW_TEST_PHONE_NUMBER_ID (número de teste)")
+  }
   const hash = trocarSenha ? await bcrypt.hash(senha, 12) : undefined
 
   const moduleAccess = { version: 1, modules: [...DEMO_MODULES] }
@@ -197,6 +206,16 @@ async function provisionar(db: PrismaClient, raizRepo: string) {
         update: { storeId: DEMO_STORE_ID, wabaId: (process.env.META_REVIEW_TEST_WABA_ID ?? "").trim(), tokenEnvKey, active: true },
         create: { phoneNumberId, storeId: DEMO_STORE_ID, wabaId: (process.env.META_REVIEW_TEST_WABA_ID ?? "").trim(), tokenEnvKey, displayPhone: "Número de teste Meta" },
       })
+    }
+
+    if (destinatario) {
+      const contato = await tx.whatsAppContact.upsert({
+        where: { whatsapp_contact_store_phone: { storeId: DEMO_STORE_ID, phoneDigits: destinatario } },
+        create: { storeId: DEMO_STORE_ID, phoneDigits: destinatario, waExternalId: destinatario, displayName: "Destinatário de teste (demonstração)" },
+        update: {},
+      })
+      const existente = await tx.whatsAppConversation.findFirst({ where: { storeId: DEMO_STORE_ID, contactId: contato.id }, select: { id: true } })
+      if (!existente) await tx.whatsAppConversation.create({ data: { storeId: DEMO_STORE_ID, contactId: contato.id } })
     }
   }, { timeout: 30_000, maxWait: 10_000 })
 

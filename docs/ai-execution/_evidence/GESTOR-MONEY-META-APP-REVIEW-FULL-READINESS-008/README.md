@@ -14,7 +14,9 @@ Production, 8812 e 0730 intocados, nenhum token gerado ou revogado.
 | `META_APP_REVIEW_FINAL_ANSWERS.md` | Documento único para preencher o painel: negócio, KEEP/REMOVE, Facebook Login, justificativas PT/EN, tratamento de dados, instruções do analista, campos a mudar, checklist |
 | `DATA_PROCESSORS.md` | Operadores que recebem dados da Meta, países, retenção, fontes (confirmado × a confirmar) |
 | `DEMO_ENVIRONMENT.md` | Ambiente demo isolado: desenho, script, validação local, validade de 12 meses, autorizações |
-| `VIDEO_SCRIPTS.md` | Roteiros dos vídeos A e B (PT/EN) e por que não há vídeo C |
+| `VIDEO_SCRIPTS.md` | Roteiro operacional definitivo dos vídeos A e B (GOAL 009) e por que não há vídeo C |
+| `TEXTOS_LEGAIS_PARA_APROVACAO.md` | Texto integral das três páginas (gerado do código), com checklist de aprovação e decisões pendentes (GOAL 009) |
+| `ACOES_DO_FOUNDER.md` | Lista única e ordenada das ações manuais restantes (GOAL 009) |
 | `docs/compliance/PROCEDIMENTO_SOLICITACOES_AUTORIDADES.md` | Procedimento + modelo de registro de pedidos de autoridades (proposta) |
 
 ## Código desta PR
@@ -70,3 +72,23 @@ Consulta somente leitura em `omnigestao_prod` (transação READ ONLY): **0** pen
 - **P1-A** — fluxo HUB WhatsApp → OpenAI (análise/sugestão) não declarado: declarado em `/privacy` §4 e tabela de operadores, `DATA_PROCESSORS.md` e `META_APP_REVIEW_FINAL_ANSWERS.md` §5.
 - **P1-B** — `prisma migrate deploy` sem alvo explícito no roteiro da demo: `DATABASE_URL`/`DIRECT_URL` explícitos + conferência `current_database()` em `DEMO_ENVIRONMENT.md` §2.
 - **P2** — "isolamento" → separação lógica; promessa de exclusão suavizada + `docs/compliance/RUNBOOK_EXCLUSAO_DADOS.md`; níveis de título na versão EN; `next-env.d.ts` revertido; aviso do `WHATSAPP_APP_SECRET` compartilhado; script de provisionamento (exceção `Recusa`, checagens antes da transação, timeout, diretório da credencial, raiz via git, verificação exata de módulos/ativo/token, exit 3, nota `icacls`).
+
+## GOAL 009 — FINAL-GATE (2026-12-06)
+
+CI do HEAD 6938294 conferida pelo orquestrador: 8 aprovados, 0 falhas, 1 skip. Custo adicional autorizado: R$ 0,00.
+
+**Segunda revisão independente:** REQUEST_CHANGES — 1 P1, 3 P2, 5 P3; nenhum P0. Todos tratados:
+
+- **P1-1** — a análise de IA do HUB dispara **sozinha ao abrir a conversa** (`components/whatsapp/use-whatsapp-ai-analysis.ts:109-123`; confirmado no navegador: `POST …/ai-analysis` ao abrir), mas os textos diziam "sob demanda". Corrigido em `/privacy` §4 e tabela (PT/EN), `DATA_PROCESSORS.md` e `META_APP_REVIEW_FINAL_ANSWERS.md` §5, citando o desligamento em "Sugerir respostas" (`ai-conversation-analysis.ts:292`).
+- **P2-1** — `prisma db execute` não imprime SELECT: trocado por `psql -tAc` com comparação e `throw` antes do `migrate deploy`.
+- **P2-2** — `/data-deletion` prometia acesso restrito e eliminação automática: agora "mantidos pelo prazo legal e, após, excluídos ou anonimizados mediante revisão".
+- **P2-3** — base do art. 33: redação neutra (hipóteses do art. 33 + cláusulas contratuais com cada fornecedor); revisão jurídica recomendada.
+- **P3** — papel de controlador no perfil Pessoal; direitos completos (revogação, não consentir, oposição, art. 20); "quarentena" → documentos sem vínculo marcados para revisão em 30 dias; `store:false` citado com precisão; entidade tratada como "hoje operado por" (sem titularidade).
+
+**Demo sem segredo de produção:** a demo passa a só enviar (sem `WHATSAPP_APP_SECRET`, sem override de webhook). Script ganhou `META_REVIEW_TEST_RECIPIENT_DIGITS` (contato + conversa vazia, sem mensagem fabricada); validado em PG17 descartável e no navegador (DEMO_ENVIRONMENT §3).
+
+**Custos (somente leitura):** Vercel Pro com crédito mensal já consumido → demo sem build (prebuilt, sem Git) ≈ US$ 0,01–0,10/mês; plano Neon não legível por SQL (DEMO_ENVIRONMENT §0).
+
+**Re-verificação da segunda revisão:** APPROVE — P0/P1/P2 abertos: nenhum. P3 remanescentes: revisão jurídica do art. 33 antes de publicar; instrução §7 ao analista avisa que o envio pode ser recusado pela Meta fora da janela.
+
+**Validações GOAL 009:** `npm run typecheck` OK · ESLint (arquivos alterados) OK · Vitest focado (Node 24) 31 arquivos, 437 passaram + 1 falha esperada · `npm run build` (Node 24, heap 8 GB) Compiled successfully, `/privacy` `/terms` `/data-deletion` geradas.

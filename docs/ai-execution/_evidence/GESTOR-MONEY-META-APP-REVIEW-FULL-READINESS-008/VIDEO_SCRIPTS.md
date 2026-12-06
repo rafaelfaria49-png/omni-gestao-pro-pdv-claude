@@ -1,60 +1,63 @@
-# Roteiros dos vídeos do App Review (GOAL 008)
+# Roteiros dos vídeos do App Review — versão operacional definitiva (GOAL 009)
 
-Regras da Meta (página App Review de Solution Providers, lida em 2026-12-06): **um vídeo por
-permissão**, sem misturar permissões; vídeo de tela (screenshot não vale); mostrar a interface da
-empresa. Todos os vídeos usam a **WABA de teste** `2424357994736049` ("Test Number", Cloud API) e
-o ambiente demo — nunca o 8812, o 0730 ou dados reais.
+Regras da Meta (página de App Review para Solution Providers, lida em 2026-12-06): **um vídeo por
+permissão**, sem misturar permissões; gravação de tela (print não vale); mostrar a interface real.
+Os dois vídeos usam a **WABA de teste** `2424357994736049` ("Test Number", Cloud API), nunca o 8812, o
+0730 ou dados reais. Nada é simulado: toda mensagem mostrada é enviada de verdade pela API.
 
-Gravação: tela do computador em 1080p (Xbox Game Bar `Win+Alt+R` ou OBS) + celular espelhado ou
-filmado ao lado. Antes de gravar: fechar abas com dados reais, esconder favoritos, conferir que nenhum
-token/senha aparece (o login do revisor é digitado com o campo de senha mascarado).
+Permissões com vídeo: `whatsapp_business_messaging` (A) e `whatsapp_business_management` (B).
+`business_management` e `email` serão removidas — sem vídeo C.
 
-## Vídeo A — `whatsapp_business_messaging`
+## Preparação (uma vez, antes de gravar)
 
-**Pré-requisitos (Founder):** ambiente demo publicado; override do webhook da WABA de teste apontando
-para a demo; celular de gravação cadastrado como destinatário de teste; número de teste mapeado
-(`provision-demo-tenant.ts` com `META_REVIEW_TEST_PHONE_NUMBER_ID`).
+| # | Quem | O quê | Pronto quando |
+| --- | --- | --- | --- |
+| P1 | Founder | Demo publicada (DEMO_ENVIRONMENT §9) **ou** decisão de gravar no ambiente local | URL abre `/login` |
+| P2 | Founder | Celular de gravação cadastrado como destinatário do Test Number (WhatsApp Manager › API Setup › "To") | Aparece na lista de destinatários |
+| P3 | Founder | Token de System User só da WABA de teste salvo como `WHATSAPP_ACCESS_TOKEN_META_REVIEW` no projeto demo | `vercel env ls` mostra o nome |
+| P4 | Founder/Claude | Rodar o script com `META_REVIEW_TEST_PHONE_NUMBER_ID` (id do Test Number), `META_REVIEW_TEST_WABA_ID`, `META_REVIEW_TEST_TOKEN_ENV_KEY` e `META_REVIEW_TEST_RECIPIENT_DIGITS` (celular, só dígitos com 55) e depois `--verify` | `ok:true`, `numerosWhatsApp:1` |
+| P5 | Founder | Navegador limpo (janela anônima), sem abas com dados reais, zoom 100%, 1080p | — |
+| P6 | Founder | Gravador: Xbox Game Bar (`Win+Alt+R`) ou OBS; celular espelhado (ex.: Phone Link) ou filmado ao lado | Teste de 5 s gravado |
 
-| # | Tela | Ação | Legenda PT | Caption EN |
+## Vídeo A — `whatsapp_business_messaging` (60–90 s)
+
+**Ordem importa:** o passo A3 abre a janela de atendimento de 24 h na Meta; sem ele o envio em texto
+livre é recusado (`131047`). A mensagem do celular **não aparece** na inbox da demo (a demo não recebe
+webhook — DEMO_ENVIRONMENT §7); isso é esperado e não deve ser escondido nem simulado.
+
+| # | Tela | Ação | Legenda na tela (EN) | Conferência PT |
 | --- | --- | --- | --- | --- |
-| 1 | Navegador | Abrir `https://<demo>/login`, entrar com o revisor | Login no OmniGestão Pro (empresa fictícia) | Signing in to OmniGestão Pro (fictitious business) |
-| 2 | Painel | Abrir **WhatsApp HUB** | HUB de atendimento WhatsApp da empresa | The business WhatsApp customer-service hub |
-| 3 | Celular | Enviar "Olá, minha OS está pronta?" ao número de teste | Cliente fictício escreve para a empresa | A test customer messages the business |
-| 4 | Navegador | A conversa aparece na Caixa de Entrada; abrir | Mensagem recebida pela API oficial (webhook) | Message received through the official API (webhook) |
-| 5 | Navegador | Responder "Olá! A OS-DEMO-0001 está pronta para retirada." e enviar | Resposta enviada pelo OmniGestão via WhatsApp Cloud API | Reply sent by OmniGestão via WhatsApp Cloud API |
-| 6 | Celular | Mostrar a resposta chegando no WhatsApp | A mesma mensagem recebida no WhatsApp do cliente | The same message received in the customer's WhatsApp |
+| A1 | Navegador | Abrir `https://<demo>/login`; entrar com o revisor (senha mascarada) | Signing in to OmniGestão Pro (fictitious demo business) | Login na empresa fictícia |
+| A2 | Navegador | Menu **WhatsApp HUB** › **Caixa de Entrada** | The business's WhatsApp inbox inside OmniGestão Pro | Caixa de entrada do HUB |
+| A3 | Celular | No WhatsApp, enviar ao número de teste: "Olá, minha ordem de serviço está pronta?" | The customer messages the business's WhatsApp number (opens the 24h service window) | Cliente escreve (abre a janela de 24 h) |
+| A4 | Navegador | Abrir a conversa **Destinatário de teste (demonstração)** | Opening the customer's conversation | Abre a conversa |
+| A5 | Navegador | Digitar "Olá! Sua OS-DEMO-0001 está pronta para retirada." e clicar em enviar | OmniGestão sends a reply through the WhatsApp Cloud API (whatsapp_business_messaging) | Envio pela Cloud API |
+| A6 | Navegador | Mostrar a mensagem enviada na conversa | Message sent from the app | Mensagem registrada como enviada |
+| A7 | Celular | Mostrar a mensagem chegando no WhatsApp | The same message delivered to the customer's WhatsApp | Recebida no celular |
 
-Passos que exigem o Founder: 3 e 6 (celular). Duração alvo: 60–90 s.
+Se A5 falhar: `131047` → repetir A3 e enviar em até 24 h; `131030` → o celular não está cadastrado (P2);
+`131042`/141006 → **parar** e reportar (não cadastrar pagamento sem decisão do Founder).
 
-## Vídeo B — `whatsapp_business_management`
+## Vídeo B — `whatsapp_business_management` (45–75 s)
 
-A Meta aceita gravar **o app ou o WhatsApp Manager** criando um modelo de mensagem. O OmniGestão
-**ainda não tem** criação real de modelos (o painel "Templates" do HUB é marcado como *Preview* e não
-deve aparecer no vídeo como se fosse real). Por isso o vídeo usa o **WhatsApp Manager**, que é a via
-oficial aceita, e a descrição escrita explica como o app usa a permissão nos ativos dos clientes
-(Embedded Signup: `debug_token`, `GET /<WABA>/phone_numbers`, `POST /<WABA>/subscribed_apps`).
+O OmniGestão **não tem** criação real de modelos (a aba "Templates" do HUB é *Preview* e não aparece no
+vídeo). A Meta aceita gravar o **WhatsApp Manager** criando um modelo; a descrição escrita explica como o
+app usa a permissão nos ativos dos clientes (cadastro integrado: leitura da WABA e dos números, inscrição
+do app na WABA).
 
-| # | Tela | Ação | Legenda PT | Caption EN |
+| # | Tela | Ação | Legenda na tela (EN) | Conferência PT |
 | --- | --- | --- | --- | --- |
-| 1 | business.facebook.com › WhatsApp Manager | Selecionar a conta **Test WhatsApp Business Account** | Conta WhatsApp de teste da empresa | The business test WhatsApp account |
-| 2 | Gerenciar modelos | **Criar modelo** › Categoria **Utilidade** › nome `os_pronta_demo` › idioma Português (BR) | Criando modelo de aviso de ordem de serviço | Creating a service-order notification template |
-| 3 | Editor | Corpo: "Olá {{1}}, sua ordem de serviço {{2}} está pronta para retirada." com exemplos "Ana", "OS-DEMO-0001" | Modelo utilitário usado pelo OmniGestão | Utility template used by OmniGestão |
-| 4 | Editor | **Enviar** › mostrar status "Em análise"/"Ativo" | Modelo enviado para aprovação | Template submitted for approval |
+| B1 | business.facebook.com › WhatsApp Manager | Selecionar **Test WhatsApp Business Account** (`2424…`) | The business's test WhatsApp Business Account | Conta de teste |
+| B2 | Gerenciar modelos | **Criar modelo** › Categoria **Utilidade** › nome `os_pronta_demo` › Português (BR) | Creating a service-order notification template | Criando o modelo |
+| B3 | Editor | Corpo: "Olá {{1}}, sua ordem de serviço {{2}} está pronta para retirada." Exemplos: "Ana", "OS-DEMO-0001" | Utility template used by OmniGestão to notify customers | Modelo utilitário |
+| B4 | Editor | **Enviar** › mostrar o status ("Em análise" ou "Ativo") | Template submitted for review | Enviado para aprovação |
 
-Escrita na Meta (criar modelo na WABA de teste): feita pelo Founder durante a gravação.
-Alternativa futura (planejada, não implementada): tela real de modelos no HUB com `POST /<WABA>/message_templates`.
+Escrita na Meta (criar o modelo na WABA de teste): feita pelo Founder durante a gravação — é a única
+escrita na Meta deste roteiro e precisa da autorização dele.
 
-## Vídeo C — `business_management`
+## Depois de gravar
 
-**Não gravar.** A auditoria recomenda **REMOVER** a permissão: o código não chama nenhum endpoint de
-Business Manager e o Embedded Signup não depende dela (ver META_APP_REVIEW_FINAL_ANSWERS §2). Se o
-Founder decidir mantê-la, não há fluxo legítimo para demonstrar hoje — seria preciso implementar um
-recurso real antes, nunca uma tela feita só para a revisão.
-
-## Checklist de gravação
-
-- [ ] Ambiente demo no ar e `--verify` = `ok:true` no dia.
-- [ ] Nenhum dado real, token, senha, ID completo de produção na tela.
-- [ ] Um vídeo por permissão, nomes `A-whatsapp_business_messaging.mp4`, `B-whatsapp_business_management.mp4`.
-- [ ] Legendas em inglês na tela (ou narração em inglês); roteiro PT para conferência.
-- [ ] Vídeo sem cortes que escondam etapas; sem edição que simule recurso inexistente.
+- [ ] Nomes: `A-whatsapp_business_messaging.mp4`, `B-whatsapp_business_management.mp4`.
+- [ ] Nenhum dado real, token, senha ou ID completo de produção visível; legendas em inglês.
+- [ ] Sem cortes que escondam etapas e sem edição que simule recurso inexistente.
+- [ ] Anexar cada vídeo à sua permissão no formulário; descrições de META_APP_REVIEW_FINAL_ANSWERS §4.

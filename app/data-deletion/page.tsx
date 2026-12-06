@@ -49,7 +49,7 @@ export default function DataDeletionPage() {
             <ul>
               <li><strong>Excluídos:</strong> conta e credenciais de acesso, mapeamento da conta/número do WhatsApp, conversas e mídias recebidas pelo WhatsApp, arquivos e comprovantes armazenados e cadastros sem obrigação de guarda.</li>
               <li><strong>Anonimizados:</strong> registros que precisam continuar íntegros para a contabilidade da empresa (por exemplo, totais de vendas), quando o vínculo com a pessoa não for necessário.</li>
-              <li><strong>Mantidos pelo prazo legal:</strong> documentos fiscais, registros contábeis e financeiros exigidos por lei e registros necessários para defesa em processos. Ficam com acesso restrito e são eliminados ao fim do prazo.</li>
+              <li><strong>Mantidos pelo prazo legal:</strong> documentos fiscais, registros contábeis e financeiros exigidos por lei e registros necessários para defesa em processos. São mantidos pelo prazo legal e, após o seu término, excluídos ou anonimizados mediante revisão.</li>
               <li><strong>Cópias de segurança:</strong> são substituídas no ciclo normal do fornecedor e não são usadas para restaurar dados excluídos, salvo determinação legal.</li>
             </ul>
           </Secao>
@@ -93,7 +93,7 @@ export default function DataDeletionPage() {
             <ul>
               <li><strong>Deleted:</strong> account and access credentials, WhatsApp account/number mapping, conversations and media received through WhatsApp, stored files and receipts, and records with no retention obligation.</li>
               <li><strong>Anonymized:</strong> records that must stay intact for the business&apos;s accounting (for example, sales totals), when the link to the person is not needed.</li>
-              <li><strong>Kept for the legal period:</strong> tax documents, accounting and financial records required by law and records needed to defend legal claims. They remain access-restricted and are erased when the period ends.</li>
+              <li><strong>Kept for the legal period:</strong> tax documents, accounting and financial records required by law and records needed to defend legal claims. They are kept for the legal period and, once it ends, deleted or anonymized after review.</li>
               <li><strong>Backups:</strong> replaced in the vendor&apos;s normal cycle and not used to restore deleted data unless legally required.</li>
             </ul>
           </Secao>
