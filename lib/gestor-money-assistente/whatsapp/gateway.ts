@@ -300,7 +300,7 @@ async function processar(
       piloto: { userId: piloto.userId, desafioId: conteudo.desafioId, inboxId: inbox.id, hash: conteudo.hash } })
     if (resultado.tipo === "VINCULADO") await enfileirarRespostas(app, {
       ...base, vinculoId: resultado.vinculoId, respostaId: null,
-      mensagens: ["Sessão Gestor Money aberta por 30 minutos. Use Responder nesta mensagem ou na última resposta do assistente. Para texto, comece com /gestor (por exemplo, /gestor resumo pessoal do mês). Para áudio, imagem ou PDF, envie o arquivo como resposta. Para confirmar um lançamento, responda à proposta com /gestor sim. Encerre pela opção Revogar no Gestor Money."],
+      mensagens: ["Sessão Gestor Money aberta por 30 minutos. Use Responder nesta mensagem ou na última resposta do assistente. Para texto, comece com /gestor (por exemplo, /gestor resumo do mês da empresa). Para áudio, imagem ou PDF, envie o arquivo como resposta. Para confirmar um lançamento, responda à proposta com /gestor sim. Encerre pela opção Revogar no Gestor Money."],
     })
     return
   }

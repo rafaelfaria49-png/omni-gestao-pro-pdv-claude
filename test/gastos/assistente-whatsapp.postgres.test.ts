@@ -186,7 +186,9 @@ suite("G007 vínculo + G008 conversa persistente (PostgreSQL descartável)", () 
 
   it("padrão de produção: canal WhatsApp só EMPRESA — PESSOAL não é listado, consultado nem lançado; EMPRESA grava", async () => {
     const c = await cenarioG007(), ler = leitor(c)
-    const producao = { somenteTestePerfisWhatsApp: PERFIS_CANAL_WHATSAPP }
+    // Campo AUSENTE (undefined anula o modo legado de `comPessoalTeste`): exercita o fallback real de produção.
+    const producao = { somenteTestePerfisWhatsApp: undefined }
+    expect(PERFIS_CANAL_WHATSAPP).toEqual(["EMPRESA"])
     await parear(c, c.U1, c.T1); ler(c.T1)
     const antes = await dinheiro([c.P1])
     // Negativo: lançamento explícito no PESSOAL.

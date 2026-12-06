@@ -14,6 +14,8 @@ param(
   [string]$NomeTarefa = "OmniGestao-GestorMoney-Worker",
   [string]$RepoDir = "",
   [string]$EnvFile = (Join-Path $env:ProgramData "OmniGestao\gestor-money-worker.env"),
+  # node.exe do Node 24 lado a lado (ex.: %ProgramData%\OmniGestao\runtime\node-v24.23.0-win-x64\node.exe).
+  [string]$NodeExe = "",
   [switch]$Remover
 )
 
@@ -31,6 +33,10 @@ if ($Remover) {
 
 $script = Join-Path $PSScriptRoot "Executar-WorkerGestorMoney.ps1"
 $argumentos = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '" -EnvFile "' + $EnvFile + '" -RepoDir "' + $RepoDir + '"'
+if ($NodeExe) {
+  if (-not (Test-Path -LiteralPath $NodeExe -PathType Leaf)) { throw "node.exe ausente: $NodeExe" }
+  $argumentos += ' -NodeExe "' + (Resolve-Path -LiteralPath $NodeExe).Path + '"'
+}
 $acao = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $argumentos -WorkingDirectory $RepoDir
 $gatilhos = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"))
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
