@@ -5,7 +5,7 @@
  */
 // Fixture primeiro: registra os mocks (@/auth nulo, @/lib/prisma descartável) antes de qualquer serviço.
 import { bancoG007, cenarioG007, corpoMeta, dinheiro, drenar, encerrarG007, ENV, habilitadoG007, hashCodigo, ingress, leitor,
-  owner, parear, receber, worker, type CenarioG007 } from "./assistente-fixtures"
+  comPessoalTeste, owner, parear, receber, worker, type CenarioG007 } from "./assistente-fixtures"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { randomBytes, randomUUID } from "node:crypto"
 import { consultarFinanceiro } from "@/lib/gastos/query"
@@ -13,7 +13,7 @@ import { claimJob } from "@/lib/gastos/queue"
 import { requireFinanceiroPerfilAccess, requireFinanceiroPerfilAccessPorPrincipal } from "@/lib/gastos/access"
 import { validarPapelWorker } from "@/lib/gastos/worker"
 import { execucaoG004 } from "@/lib/gestor-money-assistente/adaptador-servidor"
-import { processadorStagingGestao, reconciliarConversasGestao, TEXTOS } from "@/lib/gestor-money-assistente/whatsapp/gateway"
+import { PERFIS_CANAL_WHATSAPP, processadorStagingGestao, reconciliarConversasGestao, TEXTOS } from "@/lib/gestor-money-assistente/whatsapp/gateway"
 import { cancelarPareamento, revogarVinculo, iniciarPareamento, situacaoVinculo, CONSENTIMENTO_VERSAO_ATUAL, VinculoError } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
 import { processarWebhookGestao } from "@/lib/gestor-money-assistente/whatsapp/webhook"
 import { formatarCentavos } from "@/lib/gestor-money-assistente/texto"
@@ -184,6 +184,37 @@ suite("G007 vínculo + G008 conversa persistente (PostgreSQL descartável)", () 
     expect((await requireFinanceiroPerfilAccess({ tipo: "PESSOAL", perfilId: c.P1 }, "view")).ok).toBe(false) // sem sessão web
   })
 
+  it("padrão de produção: canal WhatsApp só EMPRESA — PESSOAL não é listado, consultado nem lançado; EMPRESA grava", async () => {
+    const c = await cenarioG007(), ler = leitor(c)
+    const producao = { somenteTestePerfisWhatsApp: PERFIS_CANAL_WHATSAPP }
+    await parear(c, c.U1, c.T1); ler(c.T1)
+    const antes = await dinheiro([c.P1])
+    // Negativo: lançamento explícito no PESSOAL.
+    await receber(c, c.T1, "gastei 250 no mercado no pix pelo nubank pessoal"); await drenar(c, producao)
+    expect(textos(ler(c.T1))).toContain("Não encontrei esse perfil entre os que você pode usar. Nada foi registrado.")
+    await receber(c, c.T1, "sim"); await drenar(c, producao)
+    ler(c.T1)
+    // Negativo: consulta ao PESSOAL.
+    await receber(c, c.T1, "quanto gastei este mês no pessoal?"); await drenar(c, producao)
+    expect(textos(ler(c.T1))).toContain("Não encontrei esse perfil entre os que você pode consultar.")
+    expect(await dinheiro([c.P1])).toEqual(antes)
+    // Negativo: seleção — a lista de perfis oferecida não contém o Pessoal.
+    await receber(c, c.T1, "gastei 120 de energia no pix"); await drenar(c, producao)
+    const pergunta = textos(ler(c.T1))
+    expect(pergunta).toContain("Em qual perfil")
+    const opcoes = pergunta.split("\n").filter(l => /^\d\)/.test(l))
+    expect(opcoes.some(l => /pessoal/i.test(l))).toBe(false)
+    // Positivo: EMPRESA escolhida grava na loja certa (multi-tenant preservado).
+    const n = opcoes.findIndex(l => l.includes("Loja Centro")) + 1
+    expect(n).toBeGreaterThan(0)
+    await receber(c, c.T1, String(n)); await drenar(c, producao)
+    await receber(c, c.T1, "sim"); await drenar(c, producao)
+    const m = await dinheiro([c.P1, c.E1, c.E2, c.E3])
+    expect(m.gastos).toHaveLength(1)
+    expect(m.gastos[0]).toMatchObject({ perfilId: c.E1, storeId: c.L1 })
+    expect(await dinheiro([c.P1])).toEqual(antes)
+  })
+
   it("isolamento entre usuários: U2 só vê e grava no próprio pessoal", async () => {
     const c = await cenarioG007(), ler = leitor(c)
     await parear(c, c.U1, c.T1); await parear(c, c.U2, c.T2); ler(c.T1); ler(c.T2)
@@ -267,7 +298,7 @@ suite("G007 vínculo + G008 conversa persistente (PostgreSQL descartável)", () 
       } }
       const claim = (await claimJob(worker, "worker-morto", 3000))!
       expect(claim.tipo).toBe("STAGING")
-      const morto = processadorStagingGestao({ execucao: zumbi })(worker, claim, new AbortController().signal).catch(() => "lease_perdida")
+      const morto = processadorStagingGestao(comPessoalTeste({ execucao: zumbi }))(worker, claim, new AbortController().signal).catch(() => "lease_perdida")
       await new Promise(r => setTimeout(r, 4000)) // lease vence
       await drenar(c) // novo worker reivindica (LEASE_RECUPERADA) e conclui
       expect((await dinheiro([c.P1])).ops).toHaveLength(1)
@@ -297,7 +328,7 @@ suite("G007 vínculo + G008 conversa persistente (PostgreSQL descartável)", () 
     expect(primeira).toContain("Registrado ✅")
     expect((await dinheiro([c.P1])).ops).toHaveLength(1)
     // Reconciliação periódica do worker (sem mensagem do usuário) com a MESMA chave.
-    expect(await reconciliarConversasGestao(worker, { execucao: incerta }, 0)).toBe(1)
+    expect(await reconciliarConversasGestao(worker, comPessoalTeste({ execucao: incerta }), 0)).toBe(1)
     await drenar(c)
     expect((await dinheiro([c.P1])).ops).toHaveLength(1)
     expect(textos(ler(c.T1))).not.toContain("Registrado ✅") // reconciliação não duplica a mensagem de resultado
@@ -333,7 +364,7 @@ suite("G007 vínculo + G008 conversa persistente (PostgreSQL descartável)", () 
     await receber(c, c.T1, "gastei 22 no mercado no pix pelo nubank pessoal"); await drenar(c)
     await receber(c, c.T1, "sim")
     const claim = (await claimJob(worker, "so-staging", 30_000, false))!
-    await processadorStagingGestao()(worker, claim, new AbortController().signal)
+    await processadorStagingGestao(comPessoalTeste({}))(worker, claim, new AbortController().signal)
     await revogarVinculo(owner, { userId: c.U1, motivo: "SEGURANCA" })
     ler(c.T1)
     await drenar(c)

@@ -75,7 +75,21 @@ export type DependenciasGateway = {
   arquivamento?: PortaArquivamentoDocumento
   storageDocumentos?: DocumentoStoragePort | null
   env?: Record<string, string | undefined>
+  /**
+   * SOMENTE TESTES do motor/G004 legados. Produção (worker, webhook) nunca define este campo e o canal WhatsApp
+   * atende apenas o perfil EMPRESA (decisão do Founder, GOAL GESTOR-MONEY-FINANCIAL-WABA-READINESS-006).
+   * Nenhuma variável de ambiente o liga.
+   */
+  somenteTestePerfisWhatsApp?: readonly PerfilCanalWhatsApp[]
 }
+
+export type PerfilCanalWhatsApp = "EMPRESA" | "PESSOAL"
+
+/**
+ * Perfis financeiros que o canal WhatsApp pode listar, consultar e lançar. O perfil PESSOAL continua disponível
+ * na Web e no Mobile (porta `autorizacaoSessaoWeb`, origem `SESSAO_WEB`), que não passam por aqui.
+ */
+export const PERFIS_CANAL_WHATSAPP: readonly PerfilCanalWhatsApp[] = Object.freeze(["EMPRESA"])
 
 export const TEXTOS = {
   onboarding: "Olá! Este é o assistente de gestão do OmniGestão. Para usar, vincule este WhatsApp: entre no OmniGestão, " +
@@ -120,14 +134,18 @@ export function verificadorVinculoG006(app: GmDb = prisma, env: Record<string, s
 
 type AcessoPiloto = { config: PilotoFounder; vinculo: VinculoAtivo; ocorridoEm?: Date }
 
-function autorizacaoVinculo(app: GmDb, piloto?: AcessoPiloto): PortaAutorizacao {
+export function autorizacaoVinculo(app: GmDb, piloto?: AcessoPiloto,
+  perfisPermitidos: readonly PerfilCanalWhatsApp[] = PERFIS_CANAL_WHATSAPP): PortaAutorizacao {
+  const permitido = (tipo: string) => (perfisPermitidos as readonly string[]).includes(tipo)
   const validarSessao = piloto && (async () => (await sessaoFounder(app, piloto.config, piloto.ocorridoEm))?.id === piloto.vinculo.id)
   return {
     async listarPerfis(p) {
       if (p.origem !== "BINDING_G007" || !vinculoDoPrincipal(p) || (validarSessao && !await validarSessao())) return []
-      return listarPerfisDoUsuario(p.userId)
+      return (await listarPerfisDoUsuario(p.userId)).filter(x => permitido(x.ref.tipo))
     },
     async contexto(p, ref, acao) {
+      // Recusa antes de qualquer leitura: perfil fora do canal nunca é consultado nem recebe lançamento.
+      if (!permitido(ref.tipo)) return { ok: false }
       if (p.origem !== "BINDING_G007" || !vinculoDoPrincipal(p) || (validarSessao && !await validarSessao())) return { ok: false }
       const verificar = verificadorDoPrincipal(app, p)
       const verificador = piloto && validarSessao
@@ -137,7 +155,7 @@ function autorizacaoVinculo(app: GmDb, piloto?: AcessoPiloto): PortaAutorizacao 
         : verificar
       const r = await requireFinanceiroPerfilAccessPorPrincipal(verificador, ref.tipo === "PESSOAL"
         ? { tipo: "PESSOAL", perfilId: ref.perfilId } : { tipo: "EMPRESA", perfilId: ref.perfilId, storeId: ref.storeId }, acao)
-      if (!r.ok || r.contexto.userId !== p.userId) return { ok: false }
+      if (!r.ok || r.contexto.userId !== p.userId || !permitido(r.contexto.tipo)) return { ok: false }
       return { ok: true, contexto: r.contexto }
     },
   }
@@ -186,7 +204,7 @@ function dependenciasMotor(
   piloto?: AcessoPiloto,
 ): DependenciasMotor {
   return {
-    autorizacao: autorizacaoVinculo(app, piloto),
+    autorizacao: autorizacaoVinculo(app, piloto, d.somenteTestePerfisWhatsApp ?? PERFIS_CANAL_WHATSAPP),
     cadastros: cadastrosGestorMoney,
     consulta: consultaG005,
     execucao: execucaoComOrigem(fila, app, inboxId, d.execucao ?? execucaoG004, d.env ?? process.env, piloto),
