@@ -43,7 +43,9 @@ async function serve() {
   const ready = waitForQaNext(app)
   app.stdout.resume()
   const done = new Promise((resolve) => app.once("exit", (...result) => resolve(result)))
-  const stop = () => { app.kill(); ingress.close() }
+  // Parada pedida (SIGTERM do systemd): o Next pode sair com código ≠ 0 e isso não é falha de partida.
+  let stopping = false
+  const stop = () => { stopping = true; app.kill(); ingress.close() }
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)
   try {
@@ -52,7 +54,7 @@ async function serve() {
     await once(ingress, "listening")
     console.log("MARKETPLACE_QA_HTTPS_LISTENING")
     const [status, signal] = await done
-    if (status !== 0 && !signal) throw new Error("Runtime de QA indisponível.")
+    if (status !== 0 && !signal && !stopping) throw new Error("Runtime de QA indisponível.")
   } finally {
     stop()
     process.off("SIGINT", stop)

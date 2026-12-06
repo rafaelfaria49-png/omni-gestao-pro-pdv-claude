@@ -50,7 +50,7 @@ o sistema operacional e o runtime. Kit versionado em `scripts/marketplace/qa-hos
 |---|---|
 | Instância | `omni-marketplace-qa` · `t3.small` (2 vCPU, créditos Standard, 2 GB) · `us-east-2` |
 | Disco / SO | gp3 20 GiB criptografado · Ubuntu 24.04.5 LTS x86-64 (sem `do-release-upgrade`, sem Ubuntu Pro) |
-| Rede | IPv4 público dinâmico `18.221.181.137` (NAT 1:1 para o privado `172.31.5.132`) · Security Group dedicado |
+| Rede | **Elastic IP `18.190.227.243`** (GOAL 005; NAT 1:1 para o privado `172.31.5.132`; o IP dinâmico anterior `18.221.181.137` foi liberado) · Security Group dedicado |
 | SSH | só chave (`ubuntu`); `PermitRootLogin no`, senha e keyboard-interactive desligados (`/etc/ssh/sshd_config.d/90-omni-qa.conf`). Fingerprint ED25519 conferido com o registrado pelo Founder (fora do repositório) |
 | Pacotes | atualizações aplicadas; `unattended-upgrades` ativo; swap 2 GiB (`/swapfile`, 0600, fstab, `swappiness=10`) |
 | Node | 24.x (NodeSource, repositório apt assinado), mesmo major do `engines` e do CI |
@@ -84,17 +84,52 @@ Execução de 05/12/2026: `BASELINE_OK (43 registradas; pendente só a M02)` →
 `ROLE_MATRIX_OK` → `SYNTHETIC_SEED_OK`. Um branch Neon schema-only também chega **sem** linhas em
 `_prisma_migrations`: o mesmo registro `migrate resolve --applied` das 43 anteriores é necessário antes do deploy.
 
-### HTTPS e hostname estável — pendentes de autorização
+### HTTPS público (GOAL MARKETPLACE-MELI-AWS-PUBLIC-HTTPS-005)
 
 | Passo | Situação |
 |---|---|
-| Elastic IP | **Recomendado, não criado.** Sem custo adicional com a instância ligada (o IPv4 público já é cobrado a US$ 0,005/h); com a instância parada custa US$ 0,005/h (~US$ 3,65/mês). Ao associar, o IP muda: atualizar `MELI_QA_ORIGIN` e emitir o certificado depois. |
-| Hostname | `meli-qa.<ip-com-traços>.sslip.io` (hoje `meli-qa.18-221-181-137.sslip.io` → `18.221.181.137`). **Risco:** `sslip.io` não está na Public Suffix List; todos os nomes dividem o limite do Let's Encrypt (50 certificados por domínio registrado a cada 7 dias) e a emissão pode ser recusada. Fallback: subdomínio DuckDNS (`duckdns.org` está na PSL; exige conta do Founder). Nomes `*.compute.amazonaws.com` não servem. |
-| Certificado | Hoje há um **autoassinado provisório** (7 dias) só para o smoke interno. Emissão: liberar TCP 80 no SG e rodar `sudo certbot certonly --standalone -d <host>` (o hook já instalado em `renewal-hooks/deploy/` roda sozinho); conferir com `openssl x509 -enddate`. |
-| Renovação | `certbot.timer` (2×/dia) + hook de deploy instalado (copia o par para `/etc/omni-meli-qa/tls` e reinicia o serviço). Renovação automática exige TCP 80 aberto (nada escuta na 80 fora dos segundos da renovação). Sem 80 permanente: abrir a 80 a cada ~60 dias e rodar `sudo certbot renew`. |
-| Porta 443 | Só depois do certificado válido e de autorização: regra TCP 443 `0.0.0.0/0` no SG. O processo já escuta no IP privado; nada muda no host. |
+| Elastic IP | `18.190.227.243`, um único, associado à `i-0c3990094aa76fa36` pelo Founder no console. Ligada: sem custo extra além do IPv4 (US$ 0,005/h); parada: US$ 0,005/h. |
+| Hostname | `omni-marketplace-qa.duckdns.org` (DuckDNS, conta do Founder; `duckdns.org` está na Public Suffix List, então o limite do Let's Encrypt é só deste nome). O token DuckDNS nunca vai ao host nem ao repositório: o IP é fixo, não há cliente de DNS dinâmico. `sslip.io` descartado (fora da PSL). DNS da HostGator intocado. |
+| Certificado | `scripts/marketplace/qa-host/enable-https.sh <host> <email|-> staging` (ensaio `--dry-run` no staging do Let's Encrypt) e depois `... production`. `certbot --standalone`, chave ECDSA, cert-name `omni-meli-qa`. O hook de deploy copia o par para `/etc/omni-meli-qa/tls` (0640 `root:omni-qa`) e reinicia o serviço; o script grava `MELI_QA_ORIGIN=https://<host>` e valida a cadeia sem `-k`. |
+| TLS | O Node (`serve-meli-qa.mjs`) continua o **primeiro terminador TLS**, só TLS 1.2+; Next.js e PostgreSQL só no loopback; nenhum proxy. |
+| Porta 80 | Aberta no SG (`0.0.0.0/0`, exigência da validação HTTP-01 feita de vários pontos). No host **nada escuta na 80** além do servidor embutido do certbot nos segundos da emissão/renovação; não há login, sessão nem callback em HTTP (conexão recusada). |
+| Renovação | `certbot.timer` (2×/dia) renova a partir de 30 dias do vencimento; o hook de deploy reinicia o serviço. Prova: `sudo certbot renew --dry-run`. |
+| Porta 443 | Aberta no SG somente depois de `HTTPS_CERT_OK`. |
+| Contas sintéticas | Antes da exposição, senhas trocadas para valores aleatórios **distintos** de 28 caracteres (bcrypt 12), guardados só no host (`~/stage/qa-admin.txt` 0600); sessões anteriores apagadas. Nenhuma credencial no repositório. |
 | Cache | ISR/escritas do Next em `.next/server` falham em silêncio (release somente leitura); o HUB Marketplace é dinâmico e não depende disso. |
 | Proibido | Proxy/CDN/balanceador na frente (registrariam a query do callback), DNS da HostGator, portas 3120/5432 públicas. |
+
+Ordem executada em 05–06/12/2026: Elastic IP → regra 80 (o SG `launch-wizard-1` tinha uma 3ª regra SSH no lugar da
+HTTP; corrigida pelo Founder) → `enable-https.sh … staging` (`HTTPS_STAGING_OK`) → `… production` → regra 443.
+Na primeira emissão o certbot **não** roda os hooks de `renewal-hooks/deploy/` (só no `renew`); o script chama o hook
+e exige que o par instalado seja idêntico ao de `live/`.
+
+### Homologação externa (06/12/2026, de rede fora da AWS, sem `-k`)
+
+| Verificação | Resultado |
+|---|---|
+| DNS | 1.1.1.1 e 8.8.8.8 → `18.190.227.243` |
+| Cadeia | `CN=omni-marketplace-qa.duckdns.org` ← Let's Encrypt YE2 ← ISRG Root YE ← ISRG Root X2 ← X1; `-verify_return_error -verify_hostname` OK; ECDSA; válido até 06/03/2027 |
+| Protocolos | TLS 1.0/1.1 recusados pelo servidor (`alert protocol version`, mesmo com cliente em `SECLEVEL=0`); TLS 1.2 (ECDHE-ECDSA-AES128-GCM) e 1.3 aceitos |
+| Host divergente | IP direto → 421 |
+| Sem sessão | HUB → 307 `/login`; status/importações/vínculos/anúncios/iniciar OAuth → 401 |
+| Login | senha errada → `CredentialsSignin`; os 2 gestores sintéticos entram; cookie de sessão `Secure` |
+| Isolamento | gestor de outra loja → 403 em status, importações, vínculos e produtos da `meli-qa-loja` |
+| Origem | `status` é leitura (POST só para fugir do cache do SW): com Origin alheia responde sem capacidades; sem `Access-Control-Allow-*`, o navegador de outra origem não lê a resposta. Mutações exigem Origin = origem QA (`http.ts`) |
+| Callback | `code`+`state` sintéticos → 403; sem `state` → 403 (OAuth oficial desligado). Fluxo completo com `state`, PKCE S256, replay, expiração e isolamento coberto pelo E2E com provedor simulado no CI do mesmo SHA |
+| Logout | replay do cookie antigo → 307 `/login` (revogação de sessão) |
+| Logs | journal: 0 ocorrências dos marcadores de `code`/`state`, 0 de senha/segredo/token/cookie/URL de banco; o ingresso grava só `{requestId, method, route, status}` |
+| Portas | 443 aberta; 80 recusa (nada escuta fora da emissão); 22 só para os IPs do Founder; 21, 25, 3000, 3120, 5432, 6543, 8080, 8443 filtradas |
+| Rotas fora do Marketplace | 275 rotas de API estáticas varridas sem sessão (GET+POST): 2xx só em health/versão/verificação de webhook; nenhuma devolve dado de loja; `pg_stat_user_tables` sem escrita. O papel `meli_qa_app` só escreve em sessões, auditoria e tabelas Marketplace |
+| Restart | `systemctl restart` → 200 externo em segundos, `NRestarts=0` |
+| Renovação | `certbot renew --dry-run` OK; `certbot.timer` 2×/dia |
+
+Auditoria SSH (journal desde 04/12 21:21 UTC; `wtmp` desde o boot): nenhuma tentativa falha ou usuário inválido; logins só
+com a chave do projeto (operador) e duas chaves efêmeras do **EC2 Instance Connect** (`3.16.146.3`, faixa us-east-2,
+05/12 03:08 e 04:31 UTC, acessos do Founder pelo console). `authorized_keys` só com a chave do projeto.
+
+Pendências não bloqueantes: sem HSTS (a 80 não serve nada); 22 aberta só a IPs do Founder, a varredura de outra rede não é
+possível daqui.
 
 ### Custos (estimativa us-east-2 on-demand, conferir no Billing)
 
@@ -107,13 +142,18 @@ Execução de 05/12/2026: `BASELINE_OK (43 registradas; pendente só a M02)` →
 | **Total** | **~US$ 20,4/mês** em créditos. Parada: ~US$ 1,60 (+ US$ 3,65 se houver Elastic IP) |
 
 Créditos Standard do `t3`: acima da linha de base a CPU é limitada, sem cobrança extra. Alertas: AWS Budgets com
-orçamento mensal de US$ 25 (avisos em 50/80/100%) e alertas de Free Tier no Billing — ação do Founder.
+orçamento mensal de US$ 25 (avisos em 50/80/100%), **sem** deduzir créditos (Billing → Budgets → Cost budget → desmarcar
+*Credits* nas opções de custo), e alertas de Free Tier no Billing — ação do Founder pelo console (sem chave IAM).
 
 ### Parar, retomar e encerrar
 
 - **Parar** (fora das janelas): console EC2 → Stop. Sem Elastic IP o IP público muda na retomada.
 - **Retomar**: iniciar a instância; `omni-meli-qa` e `postgresql` sobem sozinhos. Se o IP mudou, atualizar
   `MELI_QA_ORIGIN`, certificado e Redirect URI no DevCenter.
+- **Backup do banco QA** (sintético, loopback): `sudo -u postgres pg_dump -Fc omni_meli_qa > ~/omni_meli_qa-$(date +%F).dump`
+  (o arquivo fica 0600). **Restaurar**: `sudo systemctl stop omni-meli-qa`, `sudo -u postgres pg_restore --clean
+  --if-exists -d omni_meli_qa <arquivo>`, reiniciar (o serviço reatesta o datasource com `qa-datasource.mjs` na partida):
+  `sudo systemctl start omni-meli-qa`. Nunca restaurar dump de Production.
 - **Encerrar o QA**: desconectar o app no DevCenter, `sudo systemctl disable --now omni-meli-qa`, terminar a instância
   (o disco é apagado junto), liberar o Elastic IP e remover as regras 80/443 do SG.
 
@@ -163,12 +203,12 @@ nesse branch não existe no branch de produção, logo não consegue conectar ne
 Documentação oficial conferida em 05/12/2026 (páginas "Autenticação e Autorização", atualizada em 29/12/2025, e
 "Gerenciar IPs", 30/12/2025): `redirect_uri` precisa ser **exatamente** igual à cadastrada e sem partes variáveis; com
 PKCE habilitado, `code_challenge` passa a ser obrigatório (`S256` recomendado); escopos aceitos `offline_access`, `read`
-e `write`; nenhuma restrição de domínio documentada para a Redirect URI — a aceitação do hostname `sslip.io` só se
+e `write`; nenhuma restrição de domínio documentada para a Redirect URI — a aceitação do hostname DuckDNS só se
 confirma ao salvar a aplicação. A lista de IPs permitidos é exclusiva de integradores habilitados (opcional; exigiria
 Elastic IP).
 
-Redirect URI do host AWS (muda se o IP mudar; com Elastic IP, recalcular):
-`https://meli-qa.18-221-181-137.sslip.io/api/marketplace/mercado-livre/callback`.
+Redirect URI do host AWS (hostname estável, independe do IP):
+`https://omni-marketplace-qa.duckdns.org/api/marketplace/mercado-livre/callback`.
 
 Depois do aceite do ingresso (nunca antes), na aplicação **de QA** do Mercado Livre:
 
