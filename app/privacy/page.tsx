@@ -1,93 +1,284 @@
-import type { Metadata } from "next";
+import type { Metadata } from "next"
+import Link from "next/link"
+import { Email, LegalDocument, Secao } from "@/components/legal/LegalDocument"
+import { LEGAL } from "@/lib/legal/entidade"
 
 export const metadata: Metadata = {
   title: "Política de Privacidade — OmniGestão Pro",
-  description:
-    "Saiba como a OmniGestão Pro coleta, utiliza e protege seus dados pessoais.",
-};
+  description: "Como o OmniGestão Pro trata dados pessoais, inclusive dados recebidos pela integração com o WhatsApp Business Platform.",
+  alternates: { canonical: "/privacy" },
+}
+
+const OPERADORES_PT = [
+  ["Vercel Inc.", "Hospedagem da aplicação e das funções de servidor; métricas de acesso agregadas (Vercel Web Analytics).", "Funções em São Paulo, Brasil (região gru1); rede de entrega global; registros e instalações principais do fornecedor nos EUA."],
+  ["Neon (banco de dados PostgreSQL)", "Banco de dados principal da aplicação.", "AWS São Paulo, Brasil (sa-east-1); acesso administrativo do fornecedor a partir de outros países conforme seus termos."],
+  ["Cloudflare, Inc. (R2)", "Armazenamento privado de documentos, comprovantes e mídias enviados pelos usuários.", "Fora do Brasil (o R2 não oferece região na América do Sul; local exato do bucket em confirmação); empresa sediada nos EUA."],
+  ["OpenAI OpCo, LLC", "Recursos de IA acionados pelo usuário: análise de conversa e sugestão de resposta no HUB WhatsApp (o atendente revisa antes de enviar), transcrição de áudio e leitura de comprovantes do Gestor Money e assistentes de cadastro.", "Estados Unidos."],
+  ["Meta Platforms (WhatsApp Business Platform)", "Envio e recebimento de mensagens do WhatsApp em nome da empresa cliente. A Meta atua conforme os próprios termos.", "Conforme os termos da Meta."],
+] as const
+
+const OPERADORES_EN = [
+  ["Vercel Inc.", "Application hosting and server functions; aggregated visit metrics (Vercel Web Analytics).", "Functions in São Paulo, Brazil (gru1 region); global delivery network; vendor logs and primary facilities in the US."],
+  ["Neon (PostgreSQL database)", "Main application database.", "AWS São Paulo, Brazil (sa-east-1); vendor administrative access from other countries under its terms."],
+  ["Cloudflare, Inc. (R2)", "Private storage of documents, receipts and media uploaded by users.", "Outside Brazil (R2 offers no South American region; exact bucket location being confirmed); US-headquartered company."],
+  ["OpenAI OpCo, LLC", "User-triggered AI features: conversation analysis and reply suggestions in the WhatsApp HUB (the agent reviews before sending), Gestor Money audio transcription and receipt reading, and data-entry assistants.", "United States."],
+  ["Meta Platforms (WhatsApp Business Platform)", "Sending and receiving WhatsApp messages on behalf of the client business. Meta acts under its own terms.", "Under Meta's terms."],
+] as const
+
+function Tabela({ linhas, cab }: { linhas: ReadonlyArray<readonly [string, string, string]>; cab: [string, string, string] }) {
+  return (
+    <div className="min-w-0 overflow-x-auto rounded-md border border-border">
+      <table className="w-full min-w-[36rem] text-left text-sm">
+        <thead className="bg-muted text-muted-foreground">
+          <tr>{cab.map((c) => <th key={c} className="px-3 py-2 font-medium">{c}</th>)}</tr>
+        </thead>
+        <tbody>
+          {linhas.map(([a, b, c]) => (
+            <tr key={a} className="border-t border-border align-top">
+              <td className="px-3 py-2 font-medium">{a}</td><td className="px-3 py-2">{b}</td><td className="px-3 py-2">{c}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
 export default function PrivacyPage() {
   return (
-    <main className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto max-w-3xl px-6 py-16">
-        <header className="mb-10 border-b border-border pb-8">
-          <p className="mb-2 text-sm font-medium tracking-widest text-muted-foreground uppercase">
-            OmniGestão Pro
-          </p>
-          <h1 className="text-4xl font-bold tracking-tight">
-            Política de Privacidade
-          </h1>
-          <p className="mt-3 text-sm text-muted-foreground">
-            Última atualização:{" "}
-            <time dateTime="2026-10-15">15 de outubro de 2026</time>
-          </p>
-        </header>
-
-        <article className="space-y-8 text-base leading-relaxed">
-          <section>
+    <LegalDocument
+      atual="/privacy"
+      tituloPt="Política de Privacidade"
+      tituloEn="Privacy Policy"
+      pt={
+        <>
+          <Secao titulo="1. Quem somos">
             <p>
-              Este aviso descreve o tratamento operacional de dados na <strong>OmniGestão Pro</strong>.
-              A definição de responsabilidades, bases jurídicas e retenção deve ser validada
-              pelo responsável pela operação. Este aviso não atesta conformidade LGPD plena.
+              O {LEGAL.produto} é um sistema de gestão (ERP) para pequenas e médias empresas: vendas, ordens de serviço,
+              estoque, financeiro e atendimento pelo WhatsApp. Hoje ele é operado por <strong>{LEGAL.entidade}</strong>{" "}
+              ({LEGAL.nomeComercial}), no {LEGAL.pais}. Contato para assuntos de privacidade: <Email />.
             </p>
-          </section>
-
-          <section>
-            <h2 className="mb-3 text-xl font-semibold">
-              Coleta e uso de informações
-            </h2>
             <p>
-              O cadastro pode conter nome, contato, CPF/CNPJ, endereço e informações
-              relacionadas ao atendimento. O acesso depende da operação, do perfil
-              autenticado e da unidade autorizada. Evite inserir dados pessoais
-              desnecessários em campos livres e arquivos.
+              Papéis: para os dados de conta dos usuários do sistema, atuamos como <strong>controlador</strong>. Para os
+              dados que cada empresa cliente cadastra ou recebe (clientes dela, vendas, ordens de serviço, finanças e
+              conversas de WhatsApp), a <strong>empresa cliente é a controladora</strong> e nós atuamos como{" "}
+              <strong>operador</strong>, tratando os dados apenas para prestar o serviço contratado.
             </p>
-          </section>
+          </Secao>
 
-          <section>
-            <h2 className="mb-3 text-xl font-semibold">
-              Compartilhamento de dados
-            </h2>
+          <Secao titulo="2. Dados que tratamos">
+            <ul>
+              <li><strong>Conta:</strong> nome, e-mail, senha (armazenada só como hash), papel, loja vinculada e registros de sessão.</li>
+              <li><strong>Dados da operação da empresa:</strong> cadastros de clientes e fornecedores, produtos, vendas, ordens de serviço e lançamentos financeiros que a empresa insere.</li>
+              <li><strong>WhatsApp Business Platform:</strong> número e nome de perfil do contato, conteúdo das mensagens, mídias (áudio, imagem, documento), status de entrega e identificadores técnicos da conta WhatsApp da empresa (WABA, número e modelos de mensagem).</li>
+              <li><strong>Dados técnicos:</strong> registros de acesso e de erro mantidos pela hospedagem e métricas agregadas de visitas, sem cookies de publicidade.</li>
+            </ul>
+          </Secao>
+
+          <Secao titulo="3. Para que usamos">
+            <ul>
+              <li>Autenticar usuários e controlar o acesso por empresa, loja e papel.</li>
+              <li>Executar as funções do sistema pedidas pela empresa: vender, emitir ordens de serviço, controlar estoque e finanças, conversar com clientes pelo WhatsApp.</li>
+              <li>Segurança, prevenção de fraude e abuso, auditoria e diagnóstico de falhas.</li>
+              <li>Cumprir obrigações legais e regulatórias.</li>
+            </ul>
+            <p>Não vendemos dados pessoais e não usamos dados para publicidade.</p>
+          </Secao>
+
+          <Secao id="whatsapp" titulo="4. Integração com o WhatsApp e uso de inteligência artificial">
             <p>
-              A operação utiliza hospedagem e integrações configuradas. O inventário
-              de operadores, destinatários e finalidades precisa ser confirmado
-              pelo responsável antes de autorizar novos compartilhamentos.
+              Quando a empresa conecta a própria conta do WhatsApp Business Platform, enviamos e recebemos mensagens em
+              nome dela pela API oficial da Meta. Os dados recebidos da Meta são usados somente para prestar esse serviço
+              à empresa que os recebeu e nunca são compartilhados com outra empresa cliente.
             </p>
-          </section>
-
-          <section>
-            <h2 className="mb-3 text-xl font-semibold">Solicitações sobre dados pessoais</h2>
             <p>
-              O uso da plataforma não constitui, por si só, consentimento. Solicitações
-              de acesso, correção e exclusão exigem verificação de identidade,
-              autorização e análise de retenção. O encaminhamento interno não
-              executa automaticamente esses direitos. Registros financeiros, fiscais,
-              vendas e ordens de serviço não são eliminados por esse fluxo.
+              <strong>Gestor Money pelo WhatsApp</strong> é o assistente de gestão financeira da empresa: registra e
+              consulta lançamentos do perfil financeiro <strong>Empresa</strong>, sempre com confirmação. Ele não é um
+              assistente de uso geral e não responde a assuntos fora da gestão financeira. O perfil financeiro{" "}
+              <strong>Pessoal</strong> não fica disponível pelo WhatsApp, só na Web e no aplicativo.
             </p>
-          </section>
-
-          <section>
-            <h2 className="mb-3 text-xl font-semibold">Contato</h2>
             <p>
-              Canal de contato informado nesta página (a designação de responsável
-              e o procedimento de atendimento ainda dependem de validação administrativa):{" "}
-              <a
-                href="mailto:rafacellassistec49@gmail.com"
-                className="font-medium text-primary underline underline-offset-4 hover:opacity-80 transition-opacity"
-              >
-                rafacellassistec49@gmail.com
-              </a>
+              No Gestor Money, mensagens de texto são interpretadas por regras do próprio sistema; quando a empresa usa
+              esses recursos, áudios são enviados à OpenAI para transcrição e imagens/documentos de comprovantes para
+              extração de dados (valor, data, estabelecimento). No HUB WhatsApp, quando o atendente pede uma análise da
+              conversa ou uma sugestão de resposta, as mensagens recentes da conversa e dados do cliente (nome, telefone,
+              ordens de serviço e vendas em aberto) são enviados à OpenAI; a sugestão só é enviada ao cliente se o
+              atendente a aprovar. A OpenAI não usa dados da API para treinar
+              modelos e pode manter registros de monitoramento de abuso por até 30 dias (a transcrição de áudio não é
+              retida). Os dados recebidos pela plataforma da Meta não são usados por nós nem pelos nossos fornecedores
+              para criar, treinar ou melhorar modelos de inteligência artificial.
             </p>
-          </section>
-        </article>
+          </Secao>
 
-        <footer className="mt-16 border-t border-border pt-8 text-center text-sm text-muted-foreground">
-          <p>
-            &copy; {new Date().getFullYear()} OmniGestão Pro. Todos os direitos
-            reservados.
-          </p>
-        </footer>
-      </div>
-    </main>
-  );
+          <Secao titulo="5. Com quem compartilhamos (operadores)">
+            <p>Usamos estes fornecedores para operar o serviço. Cada um recebe apenas o necessário para a sua função:</p>
+            <Tabela cab={["Fornecedor", "Função", "Onde processa"]} linhas={OPERADORES_PT} />
+            <p>
+              Também podemos compartilhar dados quando exigido por lei ou ordem de autoridade competente, sempre após
+              análise da legitimidade do pedido e limitado ao mínimo necessário (ver item 9).
+            </p>
+          </Secao>
+
+          <Secao titulo="6. Transferência internacional">
+            <p>
+              Alguns operadores ficam ou acessam dados fora do Brasil (principalmente nos Estados Unidos). Essas
+              transferências ocorrem para executar o contrato com a empresa cliente e com as garantias previstas nos
+              termos de cada fornecedor, conforme o art. 33 da Lei 13.709/2018 (LGPD).
+            </p>
+          </Secao>
+
+          <Secao titulo="7. Por quanto tempo guardamos">
+            <p>
+              Mantemos os dados enquanto a conta da empresa estiver ativa e for necessária para o serviço. Hoje não há
+              exclusão automática por prazo: após o encerramento da conta, ou mediante solicitação, os dados são excluídos
+              ou anonimizados, exceto os que precisamos manter por obrigação legal (por exemplo, registros fiscais e
+              contábeis) ou para o exercício regular de direitos. Cópias de segurança são substituídas no ciclo normal do
+              fornecedor. Comprovantes em quarentena de segurança são revistos em até 30 dias.
+            </p>
+          </Secao>
+
+          <Secao titulo="8. Seus direitos">
+            <p>
+              Você pode pedir confirmação do tratamento, acesso, correção, anonimização, bloqueio ou eliminação de dados
+              desnecessários, portabilidade, informação sobre compartilhamento e revisão de decisões automatizadas
+              (art. 18 da LGPD). Se você é cliente de uma empresa que usa o {LEGAL.produto}, a empresa é a controladora:
+              fale primeiro com ela; nós a apoiaremos no atendimento. Para pedir exclusão, veja{" "}
+              <Link href="/data-deletion">Exclusão de dados</Link>. Você também pode reclamar à ANPD.
+            </p>
+          </Secao>
+
+          <Secao titulo="9. Pedidos de autoridades">
+            <p>
+              Pedidos de autoridades públicas são analisados quanto à legitimidade e à base legal antes de qualquer
+              resposta, podem ser contestados quando indevidos, são atendidos com o mínimo de dados necessário e ficam
+              registrados com fundamento, resposta e responsáveis.
+            </p>
+          </Secao>
+
+          <Secao titulo="10. Segurança">
+            <p>
+              Conexões com HTTPS, senhas com hash, controle de acesso por empresa, loja e papel, separação lógica dos dados
+              por empresa (toda consulta é limitada à loja autorizada), armazenamento privado de arquivos e credenciais da Meta mantidas fora do banco de dados.
+              Nenhuma medida é infalível; se houver incidente relevante, comunicaremos os afetados e a ANPD conforme a lei.
+            </p>
+          </Secao>
+
+          <Secao titulo="11. Alterações e contato">
+            <p>
+              Podemos atualizar esta política; a data de vigência no topo indica a versão atual. Dúvidas e solicitações:{" "}
+              <Email />. Veja também os <Link href="/terms">Termos de Serviço</Link>.
+            </p>
+          </Secao>
+        </>
+      }
+      en={
+        <>
+          <Secao nivel={3} titulo="1. Who we are">
+            <p>
+              {LEGAL.produto} is a management system (ERP) for small and medium businesses: sales, service orders,
+              inventory, finance and WhatsApp customer service. It is currently operated by <strong>{LEGAL.entidade}</strong>{" "}
+              ({LEGAL.nomeComercial}), in Brazil. Privacy contact: <Email />.
+            </p>
+            <p>
+              Roles: for system users&apos; account data we act as <strong>controller</strong>. For data each client business
+              registers or receives (its customers, sales, service orders, finances and WhatsApp conversations), the{" "}
+              <strong>client business is the controller</strong> and we act as <strong>processor</strong>, handling the data
+              only to provide the contracted service.
+            </p>
+          </Secao>
+          <Secao nivel={3} titulo="2. Data we process">
+            <ul>
+              <li><strong>Account:</strong> name, email, password (stored only as a hash), role, linked store and session records.</li>
+              <li><strong>Business operation data:</strong> customers, suppliers, products, sales, service orders and financial entries entered by the business.</li>
+              <li><strong>WhatsApp Business Platform:</strong> contact phone number and profile name, message content, media (audio, image, document), delivery status and technical identifiers of the business WhatsApp account (WABA, phone number and message templates).</li>
+              <li><strong>Technical data:</strong> access and error logs kept by the hosting provider and aggregated visit metrics, with no advertising cookies.</li>
+            </ul>
+          </Secao>
+          <Secao nivel={3} titulo="3. Why we use it">
+            <ul>
+              <li>Authenticate users and control access by business, store and role.</li>
+              <li>Run the features requested by the business: sales, service orders, inventory, finance and WhatsApp conversations with its customers.</li>
+              <li>Security, fraud and abuse prevention, auditing and troubleshooting.</li>
+              <li>Comply with legal and regulatory obligations.</li>
+            </ul>
+            <p>We do not sell personal data and do not use data for advertising.</p>
+          </Secao>
+          <Secao nivel={3} titulo="4. WhatsApp integration and use of artificial intelligence">
+            <p>
+              When a business connects its own WhatsApp Business Platform account, we send and receive messages on its
+              behalf through Meta&apos;s official API. Data received from Meta is used only to provide this service to the
+              business that received it and is never shared with another client business.
+            </p>
+            <p>
+              <strong>Gestor Money on WhatsApp</strong> is the business financial-management assistant: it records and
+              queries entries of the <strong>Business</strong> financial profile, always with confirmation. It is not a
+              general-purpose assistant and does not answer topics outside financial management. The{" "}
+              <strong>Personal</strong> financial profile is not available on WhatsApp, only on the web and mobile app.
+            </p>
+            <p>
+              In Gestor Money, text messages are interpreted by the system&apos;s own rules; when the business uses these
+              features, audio is sent to OpenAI for transcription and receipt images/documents to extract data (amount,
+              date, merchant). In the WhatsApp HUB, when the agent asks for a conversation analysis or a reply suggestion,
+              the conversation&apos;s recent messages and customer data (name, phone, open service orders and sales) are sent
+              to OpenAI; a suggestion is only sent to the customer if the agent approves it. OpenAI does not use API data to train models and may keep abuse-monitoring logs for up
+              to 30 days (audio transcription is not retained). Data received through Meta&apos;s platform is not used by us
+              or our vendors to create, train or improve artificial intelligence models.
+            </p>
+          </Secao>
+          <Secao nivel={3} titulo="5. Who we share data with (processors)">
+            <p>We use these vendors to run the service. Each receives only what its function requires:</p>
+            <Tabela cab={["Vendor", "Function", "Where it processes"]} linhas={OPERADORES_EN} />
+            <p>
+              We may also disclose data when required by law or by a competent authority, always after reviewing the
+              legitimacy of the request and limited to the minimum necessary (see section 9).
+            </p>
+          </Secao>
+          <Secao nivel={3} titulo="6. International transfers">
+            <p>
+              Some processors are located in, or access data from, outside Brazil (mainly the United States). These
+              transfers are made to perform the contract with the client business and with the safeguards in each
+              vendor&apos;s terms, under article 33 of Brazilian Law 13,709/2018 (LGPD).
+            </p>
+          </Secao>
+          <Secao nivel={3} titulo="7. How long we keep data">
+            <p>
+              We keep data while the business account is active and needed for the service. There is currently no
+              automatic time-based deletion: after the account is closed, or upon request, data is deleted or anonymized,
+              except what we must keep by law (for example, tax and accounting records) or to exercise legal rights.
+              Backups are replaced in the vendor&apos;s normal cycle. Receipts held in security quarantine are reviewed within 30 days.
+            </p>
+          </Secao>
+          <Secao nivel={3} titulo="8. Your rights">
+            <p>
+              You may request confirmation of processing, access, correction, anonymization, blocking or deletion of
+              unnecessary data, portability, information about sharing and review of automated decisions (LGPD art. 18).
+              If you are a customer of a business that uses {LEGAL.produto}, that business is the controller: contact it
+              first; we will support it. To request deletion, see <Link href="/data-deletion">Data deletion</Link>. You may
+              also file a complaint with Brazil&apos;s data protection authority (ANPD).
+            </p>
+          </Secao>
+          <Secao nivel={3} titulo="9. Requests from public authorities">
+            <p>
+              Requests from public authorities are reviewed for legitimacy and legal basis before any response, may be
+              challenged when improper, are answered with the minimum data necessary and are recorded with their basis,
+              response and the people responsible.
+            </p>
+          </Secao>
+          <Secao nivel={3} titulo="10. Security">
+            <p>
+              HTTPS connections, hashed passwords, access control by business, store and role, logical separation of data
+              by business (every query is limited to the authorized store), private file storage and Meta credentials kept outside the database. No measure is infallible; in
+              case of a relevant incident we will notify affected people and the ANPD as required by law.
+            </p>
+          </Secao>
+          <Secao nivel={3} titulo="11. Changes and contact">
+            <p>
+              We may update this policy; the effective date at the top shows the current version. Questions and requests:{" "}
+              <Email />. See also the <Link href="/terms">Terms of Service</Link>.
+            </p>
+          </Secao>
+        </>
+      }
+    />
+  )
 }
