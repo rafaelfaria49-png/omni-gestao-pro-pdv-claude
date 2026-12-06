@@ -79,15 +79,17 @@ depende da demo.
 | ID | `prj_wjkH…avuz` | `prj_IbJi…fw3H` |
 | Criado | 12/04/2026 | 08/05/2026 |
 | Git | `rafaelfaria49-png/omni-gestao-pro-pdv-claude`, branch `main` | **o mesmo repositório e branch** |
-| Último deploy de produção | 06/12 10:53 UTC, `c84849a` | **06/12 10:53 UTC, `c84849a`** (mesmo push) |
+| Último deploy de produção | 06/12 10:53 UTC, `c84849a` | **Corrigido no GOAL 011:** produção congelada em 15/10/2026 (`e9eb984`); os deploys de produção posteriores ficam CANCELED |
 | Região das funções | `gru1` | `iad1` |
-| Domínio | `omni-gestao-pro.vercel.app` (Production real) | só `*.vercel.app` do time, protegido por Vercel Authentication (`all_except_custom_domains`) |
-| Ignored Build Step | — | constrói **só produção** (`VERCEL_ENV === 'production'`) |
+| Domínio | `omni-gestao-pro.vercel.app` (Production real) | **Corrigido no GOAL 011:** `omni-gestao-pi.vercel.app` responde **200 sem login**; só as URLs de deployment ficam atrás da Vercel Authentication |
+| Ignored Build Step | — | **Corrigido no GOAL 011:** exit 0 em produção = **pula** produção; constrói **preview de toda branch** (89 previews desde 27/11) |
 | Variáveis | 165 (Production real) | 15, legadas: `DATABASE_URL`, `WHATSAPP_ACCESS_TOKEN`, `STRIPE_SECRET_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`… (valores não lidos) |
 | Uso nov/2026 | US$ 25,31 (faturado 9,96) | **US$ 12,52 (faturado 6,55)**: Build CPU 11,53; Function Invocations **0**; Fluid CPU US$ 0,0001 |
 
-Conclusão: `omni-gestao` é um **projeto legado duplicado** — recompila cada merge da `main` em `iad1`, não
-recebe tráfego (0 invocações em novembro), não tem domínio e guarda cópias de segredos antigos. Referência no
+> Correções e evidências completas em `EXECUCAO_011.md` §1.
+
+Conclusão: `omni-gestao` é um **projeto legado duplicado** — recompila um preview a cada push em `iad1`, não
+recebe tráfego (0 invocações em novembro e dezembro), não tem domínio próprio e guarda cópias de segredos antigos. Referência no
 código: só `lib/db/datasource-policy.mjs` o lista como projeto de produção (para bloquear datasource local) —
 desconectar o Git não exige mudar código.
 

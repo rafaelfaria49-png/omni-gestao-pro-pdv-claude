@@ -100,3 +100,7 @@ Evidências dos painéis incorporadas (R2 ENAM/privado, Cloudflare, Inc.; Neon L
 `1323305813272939` com as duas permissões). Única mudança de código: tabela de operadores de `/privacy` (PT+EN).
 Auditoria Vercel somente leitura: `omni-gestao` é cópia sombra da `main` sem tráfego (≈ US$ 12,5/mês de uso só em
 builds). Detalhes, decisões e handoff em `EXECUCAO_010.md`.
+
+## GOAL 011 — BROWSER-FINALIZATION (2026-12-06)
+
+Verificações somente leitura (Vercel, Neon, Cloudflare, Meta) e plano reordenado com autorizações A1–A6 em `EXECUCAO_011.md`. Corrige o §5 do GOAL 010 (o legado constrói só previews; a produção dele, de 15/10, é pública).
