@@ -43,8 +43,8 @@ Providers e alerta que pedir permissão desnecessária é causa comum de reprova
 Observações:
 - Remover permissões é feito pelo Founder no painel (App Review › Permissions and features › remover
   da solicitação). Não foi removida nenhuma permissão nesta tarefa.
-- Conferir que a configuração do Embedded Signup (Config ID `1323305813272939`) pede **só**
-  `whatsapp_business_management` e `whatsapp_business_messaging`.
+- Embedded Signup (Config ID `1323305813272939`): **confirmado no painel (GOAL 010)** — solicita as duas
+  permissões do WhatsApp (`whatsapp_business_management` e `whatsapp_business_messaging`).
 - O token de System User usado em leituras tem `business_management` no escopo — isso é do token do
   Founder, não do pedido do app, e não muda a recomendação.
 
@@ -116,8 +116,8 @@ WhatsApp Manager da conta de teste.
 
 | Pergunta | Resposta |
 | --- | --- |
-| Operadores com acesso a Dados da Plataforma | Sim: Vercel Inc., Neon, Cloudflare, Inc. (R2), OpenAI OpCo, LLC — detalhe em `DATA_PROCESSORS.md` |
-| Países | Brasil e Estados Unidos (R2: localização exata a confirmar — **F**) |
+| Operadores com acesso a Dados da Plataforma | Sim: Vercel Inc.; Databricks, Inc. (Neon); Cloudflare, Inc. (R2); OpenAI OpCo, LLC — detalhe em `DATA_PROCESSORS.md` |
+| Países | **Brasil e Estados Unidos** — confirmado (GOAL 010): Vercel gru1 e Neon sa-east-1 no Brasil; R2 `omni-contador-documentos-prod` em ENAM (leste da América do Norte, EUA); OpenAI e sedes nos EUA |
 | Entidade responsável | **RF DE LIMA TAGUAI** (RafaCell Assistec), como registrado no portfólio 844282315437370 — **condicionado à confirmação jurídica do Founder** |
 | Solicitações de autoridades | Manter "Nenhuma das opções acima" até adotar `docs/compliance/PROCEDIMENTO_SOLICITACOES_AUTORIDADES.md`; depois marcar as opções efetivamente em prática (instruções no §9 do procedimento) |
 | URL da Política de Privacidade | `https://omni-gestao-pro.vercel.app/privacy` (atualizada nesta PR — publicar após aprovação) |

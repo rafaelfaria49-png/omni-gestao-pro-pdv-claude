@@ -1,5 +1,9 @@
 # Ações manuais do Founder — ordem de execução (GOAL 009)
 
+> **GOAL 010:** esta lista foi **substituída** por `EXECUCAO_010.md` §2 (decisões D1–D6), §6 (execução pelo
+> Codex no navegador, H1–H8) e §7 (o mínimo que continua com o Founder). Itens 3 e 4 abaixo já foram
+> resolvidos (R2 = ENAM; Neon = Launch, Databricks, Inc.); resta só a aceitação dos DPAs (H1).
+
 Lista única que substitui as listas parciais de META_APP_REVIEW_FINAL_ANSWERS §8–§9, DEMO_ENVIRONMENT §6
 e VIDEO_SCRIPTS "Preparação". Custo adicional autorizado: **R$ 0,00** — os itens marcados 💲 têm o custo
 indicado e só seguem com decisão explícita.

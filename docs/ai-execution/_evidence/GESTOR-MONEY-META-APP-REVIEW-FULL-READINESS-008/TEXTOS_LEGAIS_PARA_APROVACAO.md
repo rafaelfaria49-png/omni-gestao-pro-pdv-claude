@@ -28,7 +28,8 @@ Marque cada item. Qualquer alteração de texto deve ser pedida por seção (ex.
    conversa, com o recurso ligado por padrão. Alternativa: tornar a análise sob demanda no código (outro GOAL)
    e, só depois, suavizar o texto.
 4. **Transferência internacional.** Redação neutra (art. 33 da LGPD + cláusulas contratuais com cada fornecedor);
-   os DPAs de Neon e Cloudflare ainda precisam ser confirmados no painel de cada conta.
+   os DPAs de Neon (Databricks, Inc.) e Cloudflare, Inc. ainda precisam ser confirmados no painel de cada conta
+   (GOAL 010: entidades e locais confirmados; só a aceitação do DPA continua pendente — não muda o texto publicado).
 
 ---
 
@@ -71,8 +72,8 @@ Usamos estes fornecedores para operar o serviço. Cada um recebe apenas o necess
 | Fornecedor | Função | Onde processa |
 | --- | --- | --- |
 | Vercel Inc. | Hospedagem da aplicação e das funções de servidor; métricas de acesso agregadas (Vercel Web Analytics). | Funções em São Paulo, Brasil (região gru1); rede de entrega global; registros e instalações principais do fornecedor nos EUA. |
-| Neon (banco de dados PostgreSQL) | Banco de dados principal da aplicação. | AWS São Paulo, Brasil (sa-east-1); acesso administrativo do fornecedor a partir de outros países conforme seus termos. |
-| Cloudflare, Inc. (R2) | Armazenamento privado de documentos, comprovantes e mídias enviados pelos usuários. | Fora do Brasil (o R2 não oferece região na América do Sul; local exato do bucket em confirmação); empresa sediada nos EUA. |
+| Neon (Databricks, Inc.) — banco de dados PostgreSQL | Banco de dados principal da aplicação. | AWS São Paulo, Brasil (sa-east-1); acesso administrativo do fornecedor a partir de outros países conforme seus termos. |
+| Cloudflare, Inc. (R2) | Armazenamento privado de documentos, comprovantes e mídias enviados pelos usuários. | Estados Unidos (bucket privado na região leste da América do Norte — ENAM); empresa sediada nos EUA. |
 | OpenAI OpCo, LLC | Recursos de IA: análise de conversa e sugestão de resposta no HUB WhatsApp (geradas ao abrir a conversa, desligáveis pela empresa; o atendente revisa antes de enviar), transcrição de áudio e leitura de comprovantes do Gestor Money e assistentes de cadastro. | Estados Unidos. |
 | Meta Platforms (WhatsApp Business Platform) | Envio e recebimento de mensagens do WhatsApp em nome da empresa cliente. A Meta atua conforme os próprios termos. | Conforme os termos da Meta. |
 
@@ -143,8 +144,8 @@ We use these vendors to run the service. Each receives only what its function re
 | Vendor | Function | Where it processes |
 | --- | --- | --- |
 | Vercel Inc. | Application hosting and server functions; aggregated visit metrics (Vercel Web Analytics). | Functions in São Paulo, Brazil (gru1 region); global delivery network; vendor logs and primary facilities in the US. |
-| Neon (PostgreSQL database) | Main application database. | AWS São Paulo, Brazil (sa-east-1); vendor administrative access from other countries under its terms. |
-| Cloudflare, Inc. (R2) | Private storage of documents, receipts and media uploaded by users. | Outside Brazil (R2 offers no South American region; exact bucket location being confirmed); US-headquartered company. |
+| Neon (Databricks, Inc.) — PostgreSQL database | Main application database. | AWS São Paulo, Brazil (sa-east-1); vendor administrative access from other countries under its terms. |
+| Cloudflare, Inc. (R2) | Private storage of documents, receipts and media uploaded by users. | United States (private bucket in the Eastern North America region — ENAM); US-headquartered company. |
 | OpenAI OpCo, LLC | AI features: conversation analysis and reply suggestions in the WhatsApp HUB (generated when a conversation is opened, can be turned off by the business; the agent reviews before sending), Gestor Money audio transcription and receipt reading, and data-entry assistants. | United States. |
 | Meta Platforms (WhatsApp Business Platform) | Sending and receiving WhatsApp messages on behalf of the client business. Meta acts under its own terms. | Under Meta's terms. |
 

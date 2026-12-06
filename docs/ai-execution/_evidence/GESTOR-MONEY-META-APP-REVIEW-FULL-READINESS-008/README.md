@@ -16,7 +16,8 @@ Production, 8812 e 0730 intocados, nenhum token gerado ou revogado.
 | `DEMO_ENVIRONMENT.md` | Ambiente demo isolado: desenho, script, validação local, validade de 12 meses, autorizações |
 | `VIDEO_SCRIPTS.md` | Roteiro operacional definitivo dos vídeos A e B (GOAL 009) e por que não há vídeo C |
 | `TEXTOS_LEGAIS_PARA_APROVACAO.md` | Texto integral das três páginas (gerado do código), com checklist de aprovação e decisões pendentes (GOAL 009) |
-| `ACOES_DO_FOUNDER.md` | Lista única e ordenada das ações manuais restantes (GOAL 009) |
+| `ACOES_DO_FOUNDER.md` | Lista de ações do GOAL 009 (substituída pelo GOAL 010) |
+| `EXECUCAO_010.md` | GOAL 010: evidências incorporadas, decisões D1–D6, demo de custo líquido negativo, viabilidade dos vídeos, auditoria Vercel e handoff H1–H8 para o Codex |
 | `docs/compliance/PROCEDIMENTO_SOLICITACOES_AUTORIDADES.md` | Procedimento + modelo de registro de pedidos de autoridades (proposta) |
 
 ## Código desta PR
@@ -92,3 +93,10 @@ CI do HEAD 6938294 conferida pelo orquestrador: 8 aprovados, 0 falhas, 1 skip. C
 **Re-verificação da segunda revisão:** APPROVE — P0/P1/P2 abertos: nenhum. P3 remanescentes: revisão jurídica do art. 33 antes de publicar; instrução §7 ao analista avisa que o envio pode ser recusado pela Meta fora da janela.
 
 **Validações GOAL 009:** `npm run typecheck` OK · ESLint (arquivos alterados) OK · Vitest focado (Node 24) 31 arquivos, 437 passaram + 1 falha esperada · `npm run build` (Node 24, heap 8 GB) Compiled successfully, `/privacy` `/terms` `/data-deletion` geradas.
+
+## GOAL 010 — EXECUTION (2026-12-06)
+
+Evidências dos painéis incorporadas (R2 ENAM/privado, Cloudflare, Inc.; Neon Launch, Databricks, Inc.; Config ID
+`1323305813272939` com as duas permissões). Única mudança de código: tabela de operadores de `/privacy` (PT+EN).
+Auditoria Vercel somente leitura: `omni-gestao` é cópia sombra da `main` sem tráfego (≈ US$ 12,5/mês de uso só em
+builds). Detalhes, decisões e handoff em `EXECUCAO_010.md`.
