@@ -56,7 +56,7 @@ Parar sem publicar se houver regressão, conflito ou arquivo inesperado.
 ## 3. Decisões de produto — APROVADAS pelo Founder (GOAL A3)
 
 Todas aprovadas na GOAL `OPS-V3-PRODUCT-CLOSURE-A3-001`, com as restrições dela (resumidas no
-relatório da A3). O estado de implementação de cada uma está no relatório final da A3, não aqui.
+relatório da A3). Estado de implementação em `RELATORIO_FINAL_A3_001.md` (mesma pasta).
 Texto original da proposta mantido abaixo para rastreabilidade.
 
 | ID | Proposta | Entrega prevista |
@@ -67,7 +67,10 @@ Texto original da proposta mantido abaixo para rastreabilidade.
 | D-ENUM | PR independente: migration aditiva `Cancelada`, compatibilidade entre versões do Prisma, backfill, testes e rollback; nenhuma migration em Production sem autorização específica | PR própria, sem aplicar |
 | D-AR-CLIENTE | Correção cirúrgica na criação de clientes (Cadastros) com idempotência por loja + operação; sem fundir clientes distintos nem tocar outros fluxos | PR própria (toca Cadastros) |
 
-## 4. Pendências técnicas (registradas na 003; o andamento está no relatório da A3)
+## 4. Pendências técnicas (registradas na 003; andamento em `RELATORIO_FINAL_A3_001.md`)
+
+Resumo do andamento na A3: P-1 coberta (#436) · P-2 coberta (#441) · P-3 coberta (#439) ·
+P-4 **parcial** (#442: leitura pura; fonte única **não** feita) · P-5, P-6, P-7, P-8 seguem registradas.
 
 | # | Pendência | Plano |
 |---|---|---|
@@ -80,15 +83,23 @@ Texto original da proposta mantido abaixo para rastreabilidade.
 | P-7 | Demais falhas locais preexistentes (scans estáticos com timeout de 5 s sob carga; arquivos só-PG rodando sem PG) | Ajustar o runner/timeout sem enfraquecer asserção |
 | P-8 | Nits: `faturarOS` pode deixar `Venda` órfã; `OSDetalhe` imprime antes do fetch | Entram no backlog §7.1 |
 
-## 5. Handoff Antigravity — Fase B (sem redesign neste GOAL)
+## 5. Handoff Antigravity — Fase B (sem redesign neste GOAL; atualizado na A3)
 
-Escopo visual a executar pelo Antigravity sobre a `main` com A1+A2:
+Escopo visual a executar pelo Antigravity sobre a `main` com A1+A2 (+ as PRs da A3 que o Founder
+mergear). Fonte da auditoria original (preservada, não mover): `docs/ai-execution/_evidence/
+OPS-V3-PREMIUM-FULL-MATURITY-AUDIT-001/` — 7 documentos versionados na `main` + 36 screenshots
+**não versionados**, só no checkout principal (`screenshots/`).
 
-- Limpeza visual; unificação de KPIs; consolidação de duplicidades; navegação simplificada.
-- Layout alvo 1366×768; workspace em abas.
+- Consolidação de duplicidades (`MATRIZ_DUPLICIDADES_OPERACOES_V3.md`) e navegação simplificada.
+- Fonte única de KPIs (as abertas passam a excluir canceladas quando a D-ENUM for ativada; não duplicar a regra no cliente).
+- Workspace compacto em abas; layout alvo 1366×768.
 - Controle de qualidade editável (editor V3 inexistente hoje).
 - Retry de estoque acessível na UI (a action e a caracterização já existem).
-- Impressões e recibos (cabeçalho de loja no recibo; F06/F07).
+- Impressões e recibos (cabeçalho de loja no recibo; F06/F07; comprovante do caixa da D-CAIXA).
+- Refinamento visual premium (`PROPOSTA_VISUAL_OPERACOES_V3_PREMIUM.md`).
+- **Novos da A3 (backend pronto, sem UI):** telas do Caixa para buscar OS, ver resumo, receber e
+  entregar (`lib/operacoes-v3/caixa-os-actions.ts`, `receberOSNoCaixaV3`, `entregarOSNoCaixaV3`);
+  controle "movimenta estoque" (sim/não) nos painéis de orçamento V3/V4 (hoje só na Nova OS).
 
 Contratos que a Fase B **não pode** quebrar:
 
@@ -101,3 +112,8 @@ Contratos que a Fase B **não pode** quebrar:
 - `use-ordem-v3` descarta resposta de OS antiga (proteção de OS obsoleta).
 - Datas civis via helpers V3; rascunho preservado nos modais.
 - Tokens semânticos, `min-w-0`, AppShell como único dono do scroll; sidebar global intocada.
+- (A3) Caixa só por `receberOSNoCaixaV3`/`entregarOSNoCaixaV3`/`caixa-os-actions` (nunca pelas actions do HUB);
+  resultados sem payload da OS.
+- (A3) Leitura de OS é pura: status efetivo da garantia vem da hidratação; não reintroduzir escrita em leitura.
+- (A3) `movimentaEstoqueV3`: ausente = legado; só gravar quando o operador escolher.
+- (A3) Atendimento Rápido conclui pela entrega oficial; não criar caminho paralelo de entrega.
