@@ -84,7 +84,7 @@ function centavosParaCampo(centavos: number): string {
 type SplitDraft = { forma: FormaRecebimentoV3 | typeof A_PRAZO | ""; valorStr: string };
 
 export function PdvServicoV3() {
-  const { ordens, storeId, selectedOsId, openOS, notificar, reload: reloadLista, mudarStatus } = useOperacoesV3();
+  const { ordens, primeiraCarga, loading: carregandoLista, storeId, selectedOsId, openOS, notificar, reload: reloadLista, mudarStatus } = useOperacoesV3();
 
   // OS candidatas: não canceladas com algum valor previsto (orçamento ou espelho).
   const cobravel = useMemo(
@@ -396,7 +396,10 @@ export function PdvServicoV3() {
                   ))}
                 </select>
               </label>
-              {cobravel.length === 0 ? (
+              {/* A2-001 · F14: na primeira carga a lista ainda não chegou — não afirmar "nenhuma OS". */}
+              {primeiraCarga && carregandoLista ? (
+                <p className="mt-2 text-xs text-muted-foreground">Carregando ordens de serviço…</p>
+              ) : cobravel.length === 0 ? (
                 <p className="mt-2 text-xs text-muted-foreground">Nenhuma OS com valor a receber nesta unidade.</p>
               ) : null}
             </div>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType }
 import { ChevronRight, Maximize2, Minimize2, Plus, RefreshCw, Search } from "lucide-react";
 import { useLojaAtiva } from "@/lib/loja-ativa";
 import { cn } from "@/lib/utils";
-import { aplicarTransicaoStatusV3 } from "@/lib/operacoes-v3/status-actions";
+import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { statusMetaV3, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
 import { OperacoesV3Context, type OperacoesV3ContextValue } from "./context/OperacoesV3Context";
 import { NovaOSEnterpriseModalV3, type NovaOSModoV3 } from "./components/NovaOSEnterpriseModalV3";
@@ -177,7 +177,9 @@ export function OperacoesV3Shell() {
         return false;
       }
       try {
-        await aplicarTransicaoStatusV3(storeId, osId, to);
+        // A2-001 · F13: recusa devolvida (legível em produção), não lançada.
+        const r = await mudarStatusOSV3ComResultado(storeId, osId, to);
+        if (!r.ok) throw new Error(r.mensagem);
         reload();
         notificar(`Status atualizado para "${statusMetaV3(to).label}".`);
         return true;

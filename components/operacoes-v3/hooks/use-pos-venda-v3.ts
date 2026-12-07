@@ -8,7 +8,8 @@
 // ============================================================================
 
 import { useCallback, useState } from "react";
-import { registrarEntregaV3, salvarAssinaturaRetiradaV3, type RegistrarEntregaInputV3 } from "@/lib/operacoes-v3/entrega-actions";
+import { salvarAssinaturaRetiradaV3, type RegistrarEntregaInputV3 } from "@/lib/operacoes-v3/entrega-actions";
+import { registrarEntregaV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { abrirRetornoV3, finalizarRetornoV3 } from "@/lib/operacoes-v3/retorno-actions";
 
 export type PosVendaPending = "entrega" | "retorno" | "finalizar" | "assinatura" | null;
@@ -16,6 +17,8 @@ export type PosVendaPending = "entrega" | "retorno" | "finalizar" | "assinatura"
 export interface PosVendaState {
   pending: PosVendaPending;
   error: string | null;
+  /** F11c: a ação valeu, mas um efeito secundário (baixa de estoque) ficou pendente. */
+  aviso: string | null;
   entregar: (input: RegistrarEntregaInputV3) => Promise<boolean>;
   abrirRetorno: (motivo: string) => Promise<boolean>;
   finalizarRetorno: (retornoId: string, observacao?: string) => Promise<boolean>;
@@ -25,6 +28,7 @@ export interface PosVendaState {
 export function usePosVendaV3(storeId: string | null, osId: string | null, onChanged?: () => void): PosVendaState {
   const [pending, setPending] = useState<PosVendaPending>(null);
   const [error, setError] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
 
   const run = useCallback(
     async (kind: Exclude<PosVendaPending, null>, fn: (sid: string, id: string) => Promise<unknown>): Promise<boolean> => {
@@ -33,6 +37,7 @@ export function usePosVendaV3(storeId: string | null, osId: string | null, onCha
       if (!sid || !id) return false;
       setPending(kind);
       setError(null);
+      setAviso(null);
       try {
         await fn(sid, id);
         onChanged?.();
@@ -48,7 +53,13 @@ export function usePosVendaV3(storeId: string | null, osId: string | null, onCha
   );
 
   const entregar = useCallback(
-    (input: RegistrarEntregaInputV3) => run("entrega", (sid, id) => registrarEntregaV3(sid, id, input)),
+    // A2-001 · F13: a recusa da guarda (saldo, autorização) chega legível em produção.
+    (input: RegistrarEntregaInputV3) =>
+      run("entrega", async (sid, id) => {
+        const r = await registrarEntregaV3ComResultado(sid, id, input);
+        if (!r.ok) throw new Error(r.mensagem);
+        if (r.aviso) setAviso(r.aviso);
+      }),
     [run],
   );
   const abrirRetorno = useCallback((motivo: string) => run("retorno", (sid, id) => abrirRetornoV3(sid, id, { motivo })), [run]);
@@ -61,5 +72,5 @@ export function usePosVendaV3(storeId: string | null, osId: string | null, onCha
     [run],
   );
 
-  return { pending, error, entregar, abrirRetorno, finalizarRetorno, salvarAssinaturaRetirada };
+  return { pending, error, aviso, entregar, abrirRetorno, finalizarRetorno, salvarAssinaturaRetirada };
 }

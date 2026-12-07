@@ -75,7 +75,7 @@ vi.mock("@/lib/prisma", async (importOriginal) => {
 
 import type { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
-import { updateOSPayload } from "@/app/actions/operacoes";
+import { updateOSPayload, updateOSStatus } from "@/app/actions/operacoes";
 import { estornarRecebimentoOSV3, lancarOSAPrazoV3, receberOSV3 } from "@/lib/operacoes-v3/pdv-servico-actions";
 import { registrarEntregaV3 } from "@/lib/operacoes-v3/entrega-actions";
 import { finalizarAtendimentoRapidoV3 } from "@/lib/operacoes-v3/atendimento-rapido-actions";
@@ -236,16 +236,22 @@ describe("F04 · updateOSPayload não troca estado de domínio do servidor", () 
     expect(coluna).toBe("Pronto");
   });
 
-  it("status pelo patch genérico exige a permissão do status: técnico não cancela; gerente cancela", async () => {
+  // A2-001 endureceu N01: o patch genérico não cancela para NINGUÉM (pulava o contrato de
+  // cancelamento: título travado + recusa com recebimento). Cancelar = `updateOSStatus`/V3,
+  // com a permissão do status.
+  it("status pelo patch genérico: ninguém cancela por ele; o técnico não cancela; o gerente cancela pela ação de status", async () => {
     const sid = await novaLoja();
     const osId = await novaOS(sid);
     sessao.role = "TECNICO";
     const antes = await fotoLoja(sid);
-    await expect(updateOSPayload(sid, osId, { status: "cancelada" } as never)).rejects.toThrow(/Sem permissão/);
-    await expect(updateOSPayload(sid, osId, { operacaoStatus: "cancelada" } as never)).rejects.toThrow(/Sem permissão/);
+    await expect(updateOSPayload(sid, osId, { status: "cancelada" } as never)).rejects.toThrow(/ação de cancelamento/);
+    await expect(updateOSPayload(sid, osId, { operacaoStatus: "cancelada" } as never)).rejects.toThrow(/ação de cancelamento/);
+    await expect(updateOSStatus(sid, osId, "cancelada")).rejects.toThrow(/Sem permissão/);
     expect(await fotoLoja(sid)).toBe(antes);
     sessao.role = "GERENTE";
-    await updateOSPayload(sid, osId, { status: "cancelada" } as never);
+    await expect(updateOSPayload(sid, osId, { status: "cancelada" } as never)).rejects.toThrow(/ação de cancelamento/);
+    expect(await fotoLoja(sid)).toBe(antes);
+    await updateOSStatus(sid, osId, "cancelada");
     expect((await lerOS(osId)).payload.status).toBe("cancelada");
   });
 });
@@ -263,8 +269,9 @@ describe("F02 · movimentar dinheiro exige `gerarCobranca` (técnico executa ser
     await expect(receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 420 }], sessaoId: caixa, operacaoId: gerarOperacaoIdV3() })).rejects.toThrow(/Sem permissão/);
     await expect(lancarOSAPrazoV3(sid, osId, { vencimento: VENC, operacaoId: gerarOperacaoIdV3() })).rejects.toThrow(/Sem permissão/);
     // Revisão P1-2: `faturamento*` pelo patch genérico cancelaria o título JÁ RECEBIDO ou reescreveria o valor.
-    await expect(updateOSPayload(sid, pagaId, { faturamentoPendente: false } as never)).rejects.toThrow(/Sem permissão para gerar cobrança/);
-    await expect(updateOSPayload(sid, osId, { faturamentoPendente: true, faturamentoStatus: "pendente", faturamentoTotal: 1 } as never)).rejects.toThrow(/Sem permissão para gerar cobrança/);
+    // A2-001: o patch genérico recusa `faturamento*` para QUALQUER papel (ver suíte A2 com gerente/admin).
+    await expect(updateOSPayload(sid, pagaId, { faturamentoPendente: false } as never)).rejects.toThrow(/cobrança da OS não pode ser alterada/);
+    await expect(updateOSPayload(sid, osId, { faturamentoPendente: true, faturamentoStatus: "pendente", faturamentoTotal: 1 } as never)).rejects.toThrow(/cobrança da OS não pode ser alterada/);
     await expect(estornarRecebimentoOSV3(sid, pagaId, { sessaoId: caixa, motivo: "QA", recebidoEsperado: 420 })).rejects.toThrow(/Sem permissão/);
     expect(await fotoLoja(sid)).toBe(antes);
   });

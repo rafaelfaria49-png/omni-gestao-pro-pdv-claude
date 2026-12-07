@@ -26,6 +26,7 @@ import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { erroConflitoConcorrenciaV3 } from "@/lib/operacoes-v4/entrada-form";
 import type { ChecklistEntradaItemV3, ChecklistEstadoV3, DiagnosticoTecnicoV3, SenhaTipoV3 } from "./workspace-model";
+import { checklistEntradaSchemaV3, diagnosticoSchemaV3, exigirEntradaValidaV3, senhaAcessoriosSchemaV3 } from "./limites-entrada-model";
 
 type OSPayloadFull = OrdemServico & Record<string, unknown>;
 
@@ -85,6 +86,7 @@ export async function salvarChecklistEntradaV3(
   // Autorização/storeId preservados; a escrita usa exclusivamente o LATEST relido
   // na transação, depois da trava da linha da OS.
   const { id, sid, session } = await autorizar(storeId, osId);
+  exigirEntradaValidaV3(checklistEntradaSchemaV3, itens ?? [], "checklist de entrada");
   const checklist = (Array.isArray(itens) ? itens : []).map((i) => {
     const estado: ChecklistEstadoV3 = i.estado === "ok" || i.estado === "ruim" ? i.estado : "nao_testado";
     return { id: String(i.id), label: String(i.label), estado };
@@ -135,6 +137,7 @@ export async function salvarSenhaAcessoriosV3(
   input: { senha: string; senhaTipo: SenhaTipoV3; acessorios: string[] },
 ): Promise<OrdemServico> {
   const { sid, id, session } = await autorizar(storeId, osId);
+  exigirEntradaValidaV3(senhaAcessoriosSchemaV3, input, "senha e acessórios");
   const senha = (input.senha ?? "").trim();
   const senhaTipo: SenhaTipoV3 = input.senhaTipo === "texto" || input.senhaTipo === "padrao" ? input.senhaTipo : "numerica";
   const acessorios = (Array.isArray(input.acessorios) ? input.acessorios : []).map((a) => String(a).trim()).filter(Boolean);
@@ -159,6 +162,7 @@ export async function salvarDiagnosticoV3(
   input: { inicial: string; final: string; causa: string; solucao: string },
 ): Promise<OrdemServico> {
   const { sid, id, session } = await autorizar(storeId, osId);
+  exigirEntradaValidaV3(diagnosticoSchemaV3, input, "diagnóstico");
   const operador = operadorLabel(session);
   const diagnosticoV3: DiagnosticoTecnicoV3 = {
     inicial: (input.inicial ?? "").trim(),

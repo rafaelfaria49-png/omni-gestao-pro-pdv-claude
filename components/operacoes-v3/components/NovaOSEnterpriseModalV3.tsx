@@ -89,6 +89,8 @@ import {
   montarDataOperacionalOpcionalV3,
   previsaoVencidaV3,
   type CampoDataOperacionalV3,
+  ancoraDiaIsoV3,
+  diaNaLojaV3,
 } from "@/lib/operacoes-v3/datas-operacionais-model";
 import { ButtonV3 } from "./UiV3";
 import { DataOperacionalCampoV3 } from "./DataOperacionalCampoV3";
@@ -541,7 +543,9 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
 
   if (!open) return null;
 
-  const stepId = STEPS[step].id;
+  // A2-001 · F08: ao alternar Nova OS (8 passos) → Orçamento (7), o render roda antes do efeito
+  // que zera `step` — clampa para nunca ler um passo inexistente (tela branca).
+  const stepId = (STEPS[Math.min(step, STEPS.length - 1)] ?? STEPS[0]).id;
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={orcamento ? "Novo orçamento" : "Nova OS"}>
@@ -994,7 +998,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   </select>
                 </Campo>
                 <Campo label="Vencimento previsto">
-                  <input className={inputCls} type="date" value={toDateInput(draft.pagamento.vencimentoPrevisto)} onChange={(e) => setPagamento({ vencimentoPrevisto: e.target.value ? new Date(e.target.value).toISOString() : undefined })} />
+                  <input className={inputCls} type="date" value={toDateInput(draft.pagamento.vencimentoPrevisto)} onChange={(e) => setPagamento({ vencimentoPrevisto: e.target.value ? ancoraDiaIsoV3(e.target.value) : undefined })} />
                 </Campo>
                 <Campo label="Sinal informado (R$)" hint="Apenas registrado — não recebido">
                   <input className={inputCls} type="number" min={0} step="0.01" value={draft.pagamento.sinal || ""} onChange={(e) => setPagamento({ sinal: num(e.target.value) })} placeholder="0,00" />
@@ -1237,11 +1241,9 @@ function horaCurta(iso: string): string {
 // Helpers de data (datetime-local / date) ↔ ISO
 // ---------------------------------------------------------------------------
 
+// A2-001 · F15b: dia CIVIL da loja nos dois sentidos — gravar `new Date("aaaa-mm-dd")` era
+// meia-noite UTC (= véspera às 21h em UTC-3) e o vencimento voltava 1 dia na tela/impressão.
 function toDateInput(iso?: string): string {
   if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const off = d.getTimezoneOffset();
-  const local = new Date(d.getTime() - off * 60000);
-  return local.toISOString().slice(0, 10);
+  return diaNaLojaV3(iso);
 }

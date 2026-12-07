@@ -119,14 +119,15 @@ export function ProvaEntradaV3({
 
   const editKey = `${os.id}:${os.atualizadoEm ?? ""}`;
   useEffect(() => {
-    setIdent(prova.identificacao);
-    setEstado(prova.estadoFisico);
-    setAvarias(prova.avarias);
-    setCred(prova.credenciais);
-    setAcessorios(prova.acessorios);
-    setIdentDirty(false);
-    setDirty(false);
-    setAcDirty(false);
+    // A2-001 · F15b: salvar OUTRA seção muda `atualizadoEm` e recarrega a OS — o rascunho
+    // ainda não salvo DESTA seção é preservado (antes era sobrescrito em silêncio).
+    if (!identDirty) setIdent(prova.identificacao);
+    if (!dirty) {
+      setEstado(prova.estadoFisico);
+      setAvarias(prova.avarias);
+      setCred(prova.credenciais);
+    }
+    if (!acDirty) setAcessorios(prova.acessorios);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editKey]);
 
