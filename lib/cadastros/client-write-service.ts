@@ -162,7 +162,8 @@ function nomeClienteParaGravar(nome: string, atual?: string | null): string {
   return nomeCadastroParaGravar(nome, "pessoa", atual)
 }
 
-const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9:_-]{8,160}$/
+// Aceita todo operacaoId válido da V3 (OPERACAO_ID_PATTERN_V3 inclui ".") com o prefixo da origem.
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9.:_-]{8,160}$/
 
 /**
  * OPS-V3-A3 · D-AR-CLIENTE — id determinístico do cliente criado por uma operação

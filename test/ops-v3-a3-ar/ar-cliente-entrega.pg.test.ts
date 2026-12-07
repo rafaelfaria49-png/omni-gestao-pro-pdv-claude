@@ -213,6 +213,8 @@ describe("D-AR-CLIENTE · cliente novo idempotente por loja + operação", () =>
   it("chave inválida é recusada; sem chave o cadastro segue o fluxo de sempre (id gerado, nada muda)", async () => {
     const sid = await novaLoja();
     expect(await createClient(contexto(sid), { nome: "Chave Ruim QA" }, { idempotencyKey: "x" })).toMatchObject({ ok: false, code: "VALIDATION" });
+    // Todo operacaoId aceito pela V3 (inclui ".") gera chave válida.
+    expect(clientIdForIdempotencyKey(sid, "atendimento-rapido:op.qa.2026-12-07_x")).toMatch(/^cli_op_/);
     const sem = await createClient(contexto(sid), { nome: "Sem Chave QA" });
     expect(sem.ok && !sem.id.startsWith("cli_op_")).toBe(true);
     expect(await prisma.cliente.count({ where: { storeId: sid } })).toBe(1);
