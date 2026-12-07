@@ -45,7 +45,20 @@ Nenhuma credencial é revogada por P1/P2 (rotação exige auditoria de dependên
 
 ## 4. Build e publicação da demo
 
-Ver §4 do relatório final abaixo (preenchido após o build).
+| Tentativa | Resultado |
+| --- | --- |
+| `vercel build` local, Windows, Node 24 (4×) | Next compila; a etapa de empacotamento da Vercel falha no Windows (`Unable to find lambda for route: /contador-externo/convite`). Ajustes só locais em `.vercel/.env.production.local` (gitignored): `VERCEL_URL` vazio e URLs `[SENSITIVE]` no pull. Nenhuma mudança de código |
+| Container Linux `node:24` (Docker Desktop) | VM do Docker com 3,9 GB (host 7,7 GB) morreu no build (exige 6–8 GB) |
+| **Build remoto único na Vercel** (`vercel deploy --prod`, projeto sem Git, `DATABASE_URL` de build apontando para `127.0.0.1:1`) | **READY** em 174 s — `dpl_4ZbVC41EjrXt1oECPoPj5bKGEcs7`, commit 4820a84 |
+
+Validação pública (`https://omni-gestao-meta-review.vercel.app`, sem login): `/` 200, `/login` 200, `/privacy` 200
+(contém "Databricks", "ENAM" e a nova redação de transferência), `/terms` 200, `/data-deletion` 200,
+`/dashboard` → 307 `/login`. Banco ainda não conectado (aguarda F1).
+
+**Custo:** Neon Free R$ 0,00. Vercel: um build de ~3 min (≈ US$ 0,03 pelo histórico de Build CPU do time) +
+armazenamento do deployment (≈ US$ 0,004/mês). Mais **um** build será necessário depois de F1+F3 (variáveis de
+banco e token só valem em novo deployment) ⇒ total estimado **≈ US$ 0,07 em dezembro**, dentro do teto de
+US$ 0,10. Conferir em `vercel usage --group-by project` amanhã (o painel atrasa).
 
 ## 5. Ações do Founder (mínimo inevitável)
 
@@ -56,7 +69,11 @@ Ver §4 do relatório final abaixo (preenchido após o build).
   deploy) o agente faz sem exibir o valor.
 - **F2 — Verificação de identidade na Meta** (chave de acesso) em Business Settings › Usuários do sistema,
   para o agente criar o System User `meta-review-demo` com acesso **só** ao app e à WABA de teste.
-- **F3 — Gerar o token** desse System User e gravá-lo direto na Vercel:
-  `vercel env add WHATSAPP_ACCESS_TOKEN_META_REVIEW production --sensitive` (com `VERCEL_PROJECT_ID` da demo).
+- **F3 — Gerar o token** desse System User (permissões `whatsapp_business_messaging` +
+  `whatsapp_business_management`, sem expiração) e gravá-lo direto na Vercel, colando quando pedido:
+  `$env:VERCEL_ORG_ID="team_IInBSQbKO8P5XpAsvz16Kc3g"; $env:VERCEL_PROJECT_ID="prj_uhlQGBnFVMOZxGyt5boKfriR3MW0"; vercel env add WHATSAPP_ACCESS_TOKEN_META_REVIEW production --sensitive`
+- Depois de F1 e F3 o agente faz, sem exibir valores: URL direta, `current_database()` = `omnigestao_meta_review_demo`,
+  `prisma migrate deploy` só no banco demo, `provision-demo-tenant.ts` + `--verify`, `DATABASE_URL`/`DIRECT_URL` na
+  Vercel e **um** novo deploy.
 - **F4 — Número destinatário** dos testes reais (outro celular ou o 8812 só para receber).
 - **F5 — Aprovar A2** (§2) para liberar A3, e **P1** (§3) se quiser a proteção do legado.
