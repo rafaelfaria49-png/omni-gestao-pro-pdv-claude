@@ -125,8 +125,8 @@ export default function PrivacyPage() {
           <Secao titulo="6. Transferência internacional">
             <p>
               Alguns operadores ficam ou acessam dados fora do Brasil (principalmente nos Estados Unidos). Essas
-              transferências seguem as hipóteses do art. 33 da Lei 13.709/2018 (LGPD), incluindo as cláusulas
-              contratuais de proteção de dados firmadas com cada fornecedor.
+              transferências seguem as hipóteses do art. 33 da Lei 13.709/2018 (LGPD) e os termos de proteção de
+              dados de cada fornecedor, que fazem parte dos respectivos contratos de serviço.
             </p>
           </Secao>
 
@@ -244,8 +244,8 @@ export default function PrivacyPage() {
           <Secao nivel={3} titulo="6. International transfers">
             <p>
               Some processors are located in, or access data from, outside Brazil (mainly the United States). These
-              transfers follow the cases set out in article 33 of Brazilian Law 13,709/2018 (LGPD), including the
-              data protection contractual clauses agreed with each vendor.
+              transfers follow the cases set out in article 33 of Brazilian Law 13,709/2018 (LGPD) and each vendor's
+              data protection terms, which are part of the respective service agreements.
             </p>
           </Secao>
           <Secao nivel={3} titulo="7. How long we keep data">
