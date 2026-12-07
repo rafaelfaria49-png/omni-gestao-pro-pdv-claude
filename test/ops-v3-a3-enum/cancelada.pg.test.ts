@@ -35,7 +35,6 @@ import { prismaStatusToOperacaoStatus } from "@/components/operacoes/lovable/uti
 import { hydrateOSRows } from "@/lib/operacoes/services/hydration-service";
 import { operationsReport } from "@/lib/relatorios/operations";
 import type { ReportQuery } from "@/lib/relatorios/contracts";
-// @ts-expect-error — módulo .mjs do script operacional (sem tipos).
 import { executarBackfillCancelada, enumTemCancelada } from "@/scripts/ops/os-status-cancelada-core.mjs";
 
 function exigirBancoLocal(): void {
