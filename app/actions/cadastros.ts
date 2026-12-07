@@ -1126,12 +1126,18 @@ export async function createCliente(
     /** Array legado de labels OU objeto estruturado (`{labels, address, ...}`). */
     tags?: string[] | Record<string, unknown>;
     active?: boolean;
-  }
+  },
+  /**
+   * OPS-V3-A3 · D-AR-CLIENTE — chave de idempotência do fluxo chamador (Atendimento
+   * Rápido: loja + operacaoId). Reenvio da mesma operação devolve o mesmo cliente.
+   */
+  opcoes?: { idempotencyKey?: string },
 ): Promise<{ id: string }> {
   await requireModuleAction(storeId, "sharedCatalog")
 
   const gate = await requireCadastrosActionAccess(storeId, "shared");
   const principal = cadastrosAuditPrincipalFromSession(gate.session);
+  const idempotencyKey = typeof opcoes?.idempotencyKey === "string" ? opcoes.idempotencyKey : undefined;
   try {
     const result = await createClient(
       { storeId: gate.storeId, principal },
@@ -1145,6 +1151,7 @@ export async function createCliente(
         ...(input.tags !== undefined ? { tags: input.tags } : {}),
         ...(input.active !== undefined ? { active: input.active } : {}),
       } as ClientWriteInput,
+      idempotencyKey !== undefined ? { idempotencyKey } : undefined,
     );
     if (!result.ok) throw mapClientWriteFailureToActionError(result);
     revalidatePath("/dashboard/cadastros-v2");

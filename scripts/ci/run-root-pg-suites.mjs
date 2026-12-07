@@ -54,6 +54,8 @@ export const MANIFESTO = [
       "test/ops-v4-financeiro-retirada-garantia-002/recebimento-elegivel.pg.test.ts",
     ],
   },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · D-AR-CLIENTE: cliente idempotente por loja + operação; AR conclui pela entrega oficial.
+  { db: "ops_v3_a3_ar_qa_ci", envs: ["OPS_V3_A3_AR_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-ar/ar-cliente-entrega.pg.test.ts"] },
   // OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001: saga do Atendimento Rápido, RBAC financeiro, patch genérico.
   { db: "ops_v3_a1_qa_ci", envs: ["OPS_V3_A1_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-critical-integrity-a1-001/integridade.pg.test.ts"] },
   // OPS-V3-FOUNDATION-COMPLETENESS-A2-001: entrega/cancelamento legados pelo contrato oficial, N02 autorizado, DTO de listagem, baixa de estoque.
