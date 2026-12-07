@@ -209,7 +209,7 @@ export function getEnterprisePermissions(role: string | undefined | null): Enter
     case "vendedor":
     default:
       return merge({
-        // A3 · D-CAIXA: receber/entregar OS no caixa é do perfil Caixa (e de quem já opera OS).
+        // A3 · D-CAIXA: receber/entregar OS no caixa é do Caixa, Gerente e Admin; vendedor não.
         workspace: { iaMestre: false, omniAgent: false },
         hubs: {
           marketingIa: false,

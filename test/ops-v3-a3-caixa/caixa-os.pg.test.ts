@@ -219,8 +219,8 @@ describe("D-CAIXA-2 · Caixa entrega só OS liberada e aprovada pela guarda fina
     const pronta = await novaOS(sid);
     await expect(
       entregarOSNoCaixaV3(sid, pronta, { semCobranca: { categoria: "cortesia", motivo: "QA" } } as never),
-    ).rejects.toThrow();
-    // A forma do caixa ignora campos extras: sem dispensa, a guarda financeira oficial bloqueia o saldo.
+    ).rejects.toThrow(/situação financeira desta OS. Revise a cobrança antes de entregar/);
+    // A forma do caixa descarta a dispensa: quem recusa é a guarda financeira OFICIAL (não a dispensa).
     expect((await lerOS(pronta)).operacaoStatusV3).toBe("pronta");
     expect((await lerOS(pronta)).entregaSemCobrancaV3).toBeUndefined();
   });
