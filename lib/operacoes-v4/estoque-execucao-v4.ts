@@ -7,6 +7,7 @@
  */
 import type { OrdemServico, PecaUsada } from "@/types/os";
 import { selectEstoquePecaSource } from "@/lib/operacoes/services/orcamento-builder";
+import { pecaPodeMovimentarEstoqueV3 } from "@/lib/operacoes-v3/movimenta-estoque-model";
 
 export interface PecaConsumoV4 {
   id: string;
@@ -14,6 +15,8 @@ export interface PecaConsumoV4 {
   quantidade: number;
   /** Tem `produtoId` ou SKU — o adapter ainda confirma o match no servidor. */
   vinculada: boolean;
+  /** A3 · D-ESTOQUE: marcada para NÃO movimentar o estoque (nunca entra na baixa). */
+  semMovimento?: boolean;
   origem: "payload.pecas" | "payload.orcamento.pecas";
 }
 
@@ -55,12 +58,14 @@ export function projetarConsumoEstoqueV4(os: OrdemServico | null | undefined): C
   for (const [i, p] of fonte.rows.entries()) {
     const quantidade = qty(p.quantidade);
     if (quantidade < 1) continue;
-    const vinculada = pecaVinculada(p);
+    const semMovimento = !pecaPodeMovimentarEstoqueV3(p);
+    const vinculada = !semMovimento && pecaVinculada(p);
     pecas.push({
       id: txt(p.id) || txt((p as { produtoId?: unknown }).produtoId) || `peca_${i}`,
       nome: txt(p.nome) || "Peça",
       quantidade,
       vinculada,
+      ...(semMovimento ? { semMovimento } : {}),
       origem: fonte.source,
     });
   }
@@ -69,7 +74,7 @@ export function projetarConsumoEstoqueV4(os: OrdemServico | null | undefined): C
   return {
     pecas,
     vinculadaCount,
-    semVinculoCount: pecas.length - vinculadaCount,
+    semVinculoCount: pecas.filter((p) => !p.vinculada && !p.semMovimento).length,
     jaConsumido,
     podeBaixar: !jaConsumido && vinculadaCount > 0,
   };

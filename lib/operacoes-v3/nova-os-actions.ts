@@ -213,6 +213,8 @@ async function criarOSCore(
         ...(it.barcode?.trim() ? { barcode: it.barcode.trim() } : {}),
         kindV3: it.kind,
         baixaEstoqueV3: it.baixaEstoque,
+        // A3 · D-ESTOQUE: só a escolha explícita é gravada; ausente segue o legado no adapter.
+        ...(it.movimentaEstoque === "sim" || it.movimentaEstoque === "nao" ? { movimentaEstoqueV3: it.movimentaEstoque } : {}),
       };
     });
 
