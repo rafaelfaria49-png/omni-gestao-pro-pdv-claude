@@ -51,6 +51,7 @@ const SUFIXO = Date.now().toString(36);
 let seq = 0;
 const SENHA = "SENHA-QA-3141";
 const PIN = "PIN-QA-2718";
+const SENHA_LEGADO = "LEGADO-QA-1618";
 const GOOGLE = "conta.qa.secreta@example.test";
 const FOTO = "data:image/png;base64,QUFBQUFBQUFBQUFBQUFBQUFB";
 
@@ -83,6 +84,7 @@ async function novaOSComSegredos(storeId: string): Promise<string> {
         cliente: { nome: `Cliente REST ${n}` },
         equipamento: { tipo: "Smartphone", marca: "Apple", modelo: "iPhone 12", senha: SENHA },
         senhaEquipamento: SENHA,
+        aparelho: { imei: "350000000000002", senha: SENHA_LEGADO, senhaTipo: "numerica" },
         senhaEquipamentoTipo: "numerica",
         provaEntradaV3: { credenciais: { tipo: "pin", pin: PIN, contaGoogle: GOOGLE }, fotos: [{ id: "f1", url: FOTO }] },
         status: "diagnostico", operacaoStatus: "diagnostico", operacaoStatusV3: "diagnostico",
@@ -103,6 +105,7 @@ const req = (path: string, storeId: string, init?: RequestInit) =>
 function semSegredos(texto: string): void {
   expect(texto).not.toContain(SENHA);
   expect(texto).not.toContain(PIN);
+  expect(texto).not.toContain(SENHA_LEGADO);
   expect(texto).not.toContain(GOOGLE);
   expect(texto).not.toContain("data:image/png;base64");
 }
