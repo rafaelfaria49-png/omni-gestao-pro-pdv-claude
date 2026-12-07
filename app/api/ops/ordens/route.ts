@@ -10,6 +10,7 @@ import {
   apiGuardOperacoesEditEnterpriseOrLegacySubAdmin,
   apiGuardOperacoesHubOrLegacy,
 } from "@/lib/auth/api-enterprise-guard"
+import { projetarOSListagem } from "@/lib/operacoes/os-listagem-dto"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -47,7 +48,10 @@ export async function GET(req: Request) {
         garantiasOperacionais: r.garantiasOperacionais ?? [],
       }))
     )
-    return NextResponse.json({ ordens })
+    // OPS-V3-A3 · P-2: leitura em LISTA nunca devolve credencial do aparelho nem imagem embarcada
+    // (mesma projeção da listagem oficial, A2 · F12). O PUT continua sendo a importação one-shot
+    // de loja vazia (409 com OS existentes) — nunca regrava a partir deste GET.
+    return NextResponse.json({ ordens: ordens.map(projetarOSListagem) })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     console.error("[ops/ordens GET]", msg)
