@@ -6,6 +6,8 @@ import type { OrdemServico, OSStatus } from "@/types/os"
 import { prisma, withPrismaSafe } from "@/lib/prisma"
 import { hydrateOSRows, type PrismaOSRow } from "@/lib/operacoes/services/hydration-service"
 import { expirarGarantiasVencidas } from "@/lib/operacoes/services/garantia-operacional-service"
+import { projetarOSListagem } from "@/lib/operacoes/os-listagem-dto"
+import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise"
 
 /** Payload lido do Prisma + hidratação (mesmo shape usado pelo Operações HUB). */
 export type OrdemServicoLeitura = OrdemServico & { operacaoStatus?: OSStatus }
@@ -122,7 +124,9 @@ export async function listOrdens(lojaId: string, filters?: ListOrdensFilters): P
     [] as DbOrdemRow[]
   )
 
-  return hydrateOSRows<OrdemServicoLeitura>(mapRows(rows as DbOrdemRow[]))
+  // A2-001 · F12: a listagem não carrega senha/credenciais do aparelho nem imagens
+  // embarcadas — o detalhe autorizado (`getOrdem`) é a única fonte desses dados.
+  return hydrateOSRows<OrdemServicoLeitura>(mapRows(rows as DbOrdemRow[])).map(projetarOSListagem)
 }
 
 /**
@@ -143,6 +147,11 @@ export async function getOrdem(
   const storeId = normalizeLojaId(lojaId)
   const id = (osId ?? "").trim()
   if (!storeId || !id) return null
+
+  // A2-001 · F12: o detalhe traz senha/credenciais do aparelho e imagens — só para quem
+  // opera OS na loja (`hubs.operacoes`), não para qualquer perfil com o módulo contratado.
+  const guard = await requireEnterpriseWith(storeId, (p) => p.hubs.operacoes, "Sem permissão para abrir esta OS.")
+  if (!guard.ok) throw new Error(guard.error)
 
   const row = await withPrismaSafe(
     async (db) => {

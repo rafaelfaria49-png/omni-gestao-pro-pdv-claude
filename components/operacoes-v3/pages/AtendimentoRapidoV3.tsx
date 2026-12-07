@@ -12,10 +12,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AlertCircle, Check, Clock, Info, Loader2, Lock, Plus, Search, Sparkles, User, Wallet, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { listClientes } from "@/api/clientes";
-import {
-  finalizarAtendimentoRapidoV3,
-  type FinalizarAtendimentoRapidoResultV3,
-} from "@/lib/operacoes-v3/atendimento-rapido-actions";
+import type { FinalizarAtendimentoRapidoResultV3 } from "@/lib/operacoes-v3/atendimento-rapido-actions";
+import { finalizarAtendimentoRapidoV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { getCaixaSessaoAbertaV3 } from "@/lib/operacoes-v3/pdv-servico-actions";
 import { gerarOperacaoIdV3 } from "@/lib/operacoes-v3/recebimento-misto-model";
 import {
@@ -284,7 +282,10 @@ export function AtendimentoRapidoV3() {
     try {
       const operacao = operacaoParaEnvioAtendimentoRapidoV3(operacaoPendentePorLojaV3.get(sid), input, gerarOperacaoIdV3);
       operacaoPendentePorLojaV3.set(sid, operacao);
-      const res = await finalizarAtendimentoRapidoV3(sid, { ...input, operacaoId: operacao.operacaoId });
+      // A2-001 · F13: "O pagamento foi registrado na OS X…" precisa chegar ao operador em produção.
+      const r = await finalizarAtendimentoRapidoV3ComResultado(sid, { ...input, operacaoId: operacao.operacaoId });
+      if (!r.ok) throw new Error(r.mensagem);
+      const res = r.valor;
       operacaoPendentePorLojaV3.delete(sid);
       setSucesso(res);
       notificar(`Serviço registrado: OS ${res.codigo ?? res.osId} · ${formatBRL(res.valorRecebido)}.`);

@@ -26,7 +26,7 @@ import { EmptyStateV3 } from "../components/EmptyStateV3";
 import { ButtonV3 } from "../components/UiV3";
 import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
 import { statusMetaV3, statusV3FromOS, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
-import { aplicarTransicaoStatusV3 } from "@/lib/operacoes-v3/status-actions";
+import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { lerRecepcaoV3 } from "@/lib/operacoes-v3/workspace-model";
 import { lerPagamentoV3, PAGAMENTO_STATUS_META_V3 } from "@/lib/operacoes-v3/payment-model";
 import type { EmpresaPrintInputV3 } from "@/lib/operacoes-v3/print-model";
@@ -168,7 +168,8 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
         return false;
       }
       try {
-        await aplicarTransicaoStatusV3(storeId, os.id, "cancelada", { motivo });
+        const r = await mudarStatusOSV3ComResultado(storeId, os.id, "cancelada", { motivo });
+        if (!r.ok) throw new Error(r.mensagem);
         reloadOrdem();
         reloadLista();
         notificar(`Status atualizado para "${statusMetaV3("cancelada").label}".`);
@@ -199,8 +200,9 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
       <ButtonV3 variant="outline" onClick={() => setPrintTipo("os_cliente")}>
         <Printer className="h-4 w-4" aria-hidden /> Imprimir
       </ButtonV3>
-      <ButtonV3 variant="outline" onClick={() => irPara("anexos")}>
-        <Camera className="h-4 w-4" aria-hidden /> Anexos
+      {/* A2-001 · F10: as fotos vivem na Prova de Entrada (a seção #anexos não existe mais — botão morto). */}
+      <ButtonV3 variant="outline" onClick={() => irPara("prova-entrada")}>
+        <Camera className="h-4 w-4" aria-hidden /> Fotos
       </ButtonV3>
       <ButtonV3 variant="outline" onClick={() => irPara("garantia")}>
         <ShieldCheck className="h-4 w-4" aria-hidden /> Garantia

@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { C, fmt } from "../tokens";
 import type { V4Vals } from "../use-v4-preview";
 import { useLojaAtiva } from "@/lib/loja-ativa";
-import { finalizarAtendimentoRapidoV3 } from "@/lib/operacoes-v3/atendimento-rapido-actions";
+import { finalizarAtendimentoRapidoV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import {
   resolverDatasAtendimentoFormV3,
   validarAtendimentoRapidoV3,
@@ -130,7 +130,9 @@ function AtendimentoRapidoModalContent({ v }: { v: V4Vals }) {
     try {
       const operacao = operacaoParaEnvioAtendimentoRapidoV3(operacaoPendentePorLojaV4.get(sid), inputV3, gerarOperacaoIdV3);
       operacaoPendentePorLojaV4.set(sid, operacao);
-      const resultado = await finalizarAtendimentoRapidoV3(sid, { ...inputV3, operacaoId: operacao.operacaoId });
+      const r = await finalizarAtendimentoRapidoV3ComResultado(sid, { ...inputV3, operacaoId: operacao.operacaoId });
+      if (!r.ok) throw new Error(r.mensagem);
+      const resultado = r.valor;
       operacaoPendentePorLojaV4.delete(sid);
       v.onAtendimentoRapidoConcluido(resultado.osId);
     } catch (e) {

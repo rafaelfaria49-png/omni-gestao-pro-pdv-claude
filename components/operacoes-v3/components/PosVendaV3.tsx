@@ -87,7 +87,7 @@ export function PosVendaV3({
   /** Abre "Corrigir datas" (correção auditada; nunca refaz a entrega). */
   onCorrigirDatas?: () => void;
 }) {
-  const { pending, error, entregar, abrirRetorno, finalizarRetorno, salvarAssinaturaRetirada } = usePosVendaV3(storeId, os.id, onChanged);
+  const { pending, error, aviso, entregar, abrirRetorno, finalizarRetorno, salvarAssinaturaRetirada } = usePosVendaV3(storeId, os.id, onChanged);
 
   const status = statusV3FromOS(os);
   const entrega = lerEntregaV3(os);
@@ -340,6 +340,11 @@ export function PosVendaV3({
       </section>
 
       {error ? <p className="mt-3 text-xs text-destructive">{error}</p> : null}
+      {aviso ? (
+        <p role="status" className="mt-3 text-xs text-warning">
+          {aviso}
+        </p>
+      ) : null}
     </div>
   );
 }

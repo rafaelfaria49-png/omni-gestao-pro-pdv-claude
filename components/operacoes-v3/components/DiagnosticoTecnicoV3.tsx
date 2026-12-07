@@ -39,11 +39,13 @@ export function DiagnosticoTecnicoV3({
 
   const editKey = `${os.id}:${os.atualizadoEm ?? ""}`;
   useEffect(() => {
+    // A2-001 · F15b: salvar OUTRA seção muda `atualizadoEm` e recarrega a OS — o rascunho
+    // ainda não salvo DESTA seção é preservado (antes era sobrescrito em silêncio).
+    if (dirty) return;
     setInicial(inicialData.inicial);
     setFinal(inicialData.final);
     setCausa(inicialData.causa);
     setSolucao(inicialData.solucao);
-    setDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editKey]);
 
