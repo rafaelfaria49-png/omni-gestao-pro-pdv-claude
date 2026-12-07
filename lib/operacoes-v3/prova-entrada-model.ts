@@ -125,9 +125,19 @@ export interface VeredictoFotoV3 {
   motivo?: string;
 }
 
+/**
+ * A1-001 (F12): só imagem RASTER em base64 (o que as telas geram: JPEG/PNG do canvas).
+ * `data:image/svg+xml` (e qualquer outro tipo) é recusado — SVG carrega script/markup.
+ */
+const DATA_URL_IMAGEM_RASTER_V3 = /^data:image\/(?:png|jpe?g|webp|gif);base64,/i;
+
+export function dataUrlImagemRasterV3(dataUrl: string): boolean {
+  return DATA_URL_IMAGEM_RASTER_V3.test((dataUrl ?? "").trim());
+}
+
 export function validarFotoEntradaV3(dataUrl: string, atuais: number): VeredictoFotoV3 {
   const v = (dataUrl ?? "").trim();
-  if (!v.startsWith("data:image/")) return { ok: false, motivo: "Arquivo inválido — selecione uma imagem." };
+  if (!dataUrlImagemRasterV3(v)) return { ok: false, motivo: "Arquivo inválido — selecione uma imagem." };
   if (atuais >= FOTO_MAX_V3) return { ok: false, motivo: `Limite de ${FOTO_MAX_V3} fotos por OS atingido.` };
   if (bytesDeDataUrlV3(v) > FOTO_MAX_BYTES_V3) return { ok: false, motivo: "Imagem muito grande mesmo após compressão. Tente outra foto." };
   return { ok: true };
@@ -204,7 +214,7 @@ export const ASSINATURA_MAX_BYTES_V3 = 200 * 1024;
 
 export function validarAssinaturaV3(dataUrl: string): VeredictoFotoV3 {
   const v = (dataUrl ?? "").trim();
-  if (!v.startsWith("data:image/")) return { ok: false, motivo: "Assinatura inválida." };
+  if (!dataUrlImagemRasterV3(v)) return { ok: false, motivo: "Assinatura inválida." };
   if (bytesDeDataUrlV3(v) > ASSINATURA_MAX_BYTES_V3) return { ok: false, motivo: "Assinatura muito grande." };
   return { ok: true };
 }

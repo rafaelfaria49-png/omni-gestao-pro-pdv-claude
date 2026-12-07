@@ -11,7 +11,7 @@
  *
  * Fake em memória do `@/lib/prisma` (vitest `node`, sem banco).
  */
-import { describe, expect, it, vi, beforeEach } from "vitest"
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 
 type Row = Record<string, unknown>
 
@@ -320,5 +320,47 @@ describe("os-estoque via boundary (CAD-R2-009)", () => {
     expect(r.ok).toBe(false)
     expect(h.produtos[0]!.stock).toBe(5)
     expect(h.movs).toHaveLength(0)
+  })
+})
+
+// OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001 (F11): dentro da transação da OS, a resolução
+// das peças em produtos usa o `tx` — nunca o pool global (que, no Postgres real, abre OUTRA
+// conexão: não enxerga o que a transação já gravou e disputa o pool sob trava).
+describe("A1-001 · F11 · resolução de produto usa a transação do chamador", () => {
+  const globalProduto = h.prisma.produto
+  const pool = {
+    findFirst: async () => {
+      throw new Error("pool global usado dentro da transação da OS")
+    },
+  }
+  beforeEach(() => {
+    ;(h.prisma as { produto: unknown }).produto = pool
+  })
+  afterEach(() => {
+    ;(h.prisma as { produto: unknown }).produto = globalProduto
+  })
+
+  it("consumo: baixa pela transação, sem tocar o pool global", async () => {
+    h.addProduto({ stock: 5 })
+    h.addOS("os-1", osPayload([{ id: "peca-1", produtoId: "p1", nome: "Tela", quantidade: 2 }]))
+    const r = await consumeEstoqueFromOS({ storeId: h.STORE, osId: "os-1" })
+    expect(r).toMatchObject({ ok: true, status: "consumed" })
+    expect(h.produtos[0]!.stock).toBe(3)
+  })
+
+  it("delta de revisão: também pela transação", async () => {
+    h.addProduto({ stock: 5 })
+    h.addOS("os-1", { ...osPayload([{ id: "peca-1", produtoId: "p1", nome: "Tela", quantidade: 2 }]) })
+    ;(h.prisma as { produto: unknown }).produto = globalProduto
+    expect(await consumeEstoqueFromOS({ storeId: h.STORE, osId: "os-1" })).toMatchObject({ ok: true })
+    ;(h.prisma as { produto: unknown }).produto = pool
+    const d = await applyEstoqueDelta({
+      storeId: h.STORE,
+      osId: "os-1",
+      osPayload: { ...osPayload([{ id: "peca-1", produtoId: "p1", nome: "Tela", quantidade: 3 }]), estoqueConsumido: true } as never,
+      revisaoKey: "REV-A1",
+    })
+    expect(d).toMatchObject({ ok: true, status: "applied" })
+    expect(h.produtos[0]!.stock).toBe(2)
   })
 })

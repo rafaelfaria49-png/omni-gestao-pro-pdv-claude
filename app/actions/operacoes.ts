@@ -432,6 +432,19 @@ export async function updateOSPayload(
   await requireModuleAction(storeId, "service")
 
   await requireOperacaoAuth(storeId, (p) => p.operacoes.editarOs, "Sem permissão para editar a OS.");
+  // A1-001: status pelo patch genérico exige a MESMA permissão de `updateOSStatus`
+  // (entregar/cancelar não são "editar"; cancelar também cancela a Conta a Receber).
+  const statusPedido = computeEffectiveOperacaoStatus(patch);
+  if (statusPedido === "entregue") {
+    await requireOperacaoAuth(storeId, (p) => p.operacoes.entregarOs, "Sem permissão para alterar o status desta OS.");
+  } else if (statusPedido === "cancelada") {
+    await requireOperacaoAuth(storeId, (p) => p.operacoes.cancelarOs, "Sem permissão para alterar o status desta OS.");
+  }
+  // A1-001 (revisão P1-2): `faturamento*` pelo patch cria, reescreve ou CANCELA a Conta a Receber
+  // da OS (inclusive título já recebido) — é cobrança: mesma exigência do `gerarCobrancaOSAction`.
+  if (Object.keys(patch ?? {}).some((campo) => campo.startsWith("faturamento"))) {
+    await requireOperacaoAuth(storeId, (p) => p.operacoes.gerarCobranca, "Sem permissão para gerar cobrança.");
+  }
   validatePatchIdentifiers({ storeId, osId, patch });
   return aplicarPatchOSPayloadSobTrava(storeId, osId, () => ({ patch, transitionOpts }));
 }

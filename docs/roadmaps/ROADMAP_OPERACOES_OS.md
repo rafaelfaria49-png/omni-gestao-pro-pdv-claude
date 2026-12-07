@@ -109,6 +109,37 @@ OS é o **eixo do prestador** (assistência técnica, oficina, serviço técnico
 | Migrar `budget-policy-service` para regras tabeladas | M | Bloco anterior aprovado |
 | PDF de OS estilizado (template imprimível) | M | Decisão de biblioteca PDF |
 
+### 7.1 Operações V3 — integridade e segurança (auditoria `OPS-V3-PREMIUM-FULL-MATURITY-AUDIT-001`, revalidada em `OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001`)
+
+> Detalhe e evidência: `docs/ai-execution/_evidence/OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001/`.
+> Status "corrigido na PR A1" = só vale depois do merge da PR draft da A1.
+
+| Item | Sev. | Status | Pré-req |
+|---|---|---|---|
+| F01 Saga do Atendimento Rápido (compensação pelo ledger, idempotência, coluna `status`) | P0 | Corrigido na PR A1 | Merge da PR A1 |
+| F02 Técnico movimentava dinheiro (receber/estornar/a prazo/sem cobrança exigem `gerarCobranca`) | P0 | Corrigido na PR A1 | Merge da PR A1 |
+| F02b Perfil `caixa` sem acesso ao PDV de Serviço | P0→decisão | **Bloqueado — decisão do Founder** (nova política na matriz) | Decisão comercial |
+| F03 Autorização antes de gravar no Atendimento Rápido | P0 | Corrigido na PR A1 | Merge da PR A1 |
+| F04 Patch genérico forjava estado do servidor (`*V3`/`*V4`/`estoque*`) | P0 | Corrigido na PR A1 | Merge da PR A1 |
+| N01 Status cancelada/entregue pelo patch genérico só com `editarOs` | P1 | Corrigido na PR A1 | Merge da PR A1 |
+| N02 `faturamento*` pelo patch genérico cancelava título já recebido (só `editarOs`) | P0 | Corrigido na PR A1 | Merge da PR A1 |
+| N03 Entrega pelo status legado (`updateOSStatus`/patch) pula a guarda financeira V3 | P1 | Fase B (plano transversal: rotear OS V3 para a entrega V3) | Plano aprovado |
+| Exigir `gerarCobranca` para "entrega sem cobrança" (hoje basta `entregarOs`) | — | **Decisão do Founder** (não aplicado: regra nova) | Decisão comercial |
+| Cliente "novo" duplicado em duplo envio do Atendimento Rápido (OS excedente já é cancelada) | P3 | Fase B | — |
+| F11 Pool global dentro da transação (estoque da OS, período fechado do a prazo) | P1 | Corrigido na PR A1 | Merge da PR A1 |
+| F11b `baixaEstoqueV3` ignorado pelo adapter de estoque | P1 | **Bloqueado — decisão de produto** (muda custo/estoque comercial) | Decisão de produto |
+| F11c Retry de baixa de estoque best-effort na UI | P1 | Fase B | — |
+| F12 Credenciais do aparelho no payload de `listOrdens` (DTO de listagem) | P1 | Fase B (plano transversal) | Plano aprovado |
+| F12b SVG em foto/assinatura | P3 | Endurecido na PR A1 (não reproduzido) | — |
+| F15 Assinatura em branco após resize | P1 | Corrigido na PR A1 | Merge da PR A1 |
+| F15b Reset de rascunho por `atualizadoEm` + vencimento −1 dia (UTC-3) | P1 | Fase B | — |
+| F17 Escrita em leitura (`getOrdem` expira garantias) + fonte única de garantia | P2 | Fase B (ADR) | ADR |
+| F18 OS órfã no Orçamento Rápido de técnico | P1 | Corrigido na PR A1 | Merge da PR A1 |
+| F18b Zod/limites de payload nas actions V3 | P1 | Fase B | — |
+| Enum `StatusOrdemServico` sem `Cancelada` (coluna de OS cancelada = `Aberto`) | P2 | **Bloqueado — migration** | Autorização de schema |
+| `hardening-p1-transitivos.pg.ts`: 19 falhas pré-existentes na `main` `c84849a` | P1 (teste) | Aberto (não causado pela A1) | Investigação própria |
+| F05–F08, F10, F13, F14, F16 (UX/visual/documentos) | P1 | Fase B (redesign) | — |
+
 ---
 
 ## 8. Fases
