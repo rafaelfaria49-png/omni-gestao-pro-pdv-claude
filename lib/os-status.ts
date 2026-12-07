@@ -7,7 +7,12 @@ export const STATUS_OS_OPTIONS: { value: StatusOrdemServico; label: string }[] =
   { value: "Entregue", label: "Entregue" },
 ]
 
+/**
+ * OPS-V3-A3 · D-ENUM — `Cancelada` é só LIDO aqui (rótulo). Não entra em STATUS_OS_OPTIONS:
+ * o seletor legado nunca grava cancelamento — cancelar é o writer oficial da V3.
+ */
 export function labelStatusOS(s: StatusOrdemServico): string {
+  if (s === "Cancelada") return "Cancelada"
   return STATUS_OS_OPTIONS.find((o) => o.value === s)?.label ?? s
 }
 

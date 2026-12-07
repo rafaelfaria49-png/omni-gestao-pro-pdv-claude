@@ -30,7 +30,7 @@ type DbOrdemRow = {
   numero: string | null
   clienteId: string | null
   defeito: string
-  status: "Aberto" | "EmAnalise" | "Pronto" | "Entregue"
+  status: "Aberto" | "EmAnalise" | "Pronto" | "Entregue" | "Cancelada"
   payload: unknown
   createdAt: Date
   updatedAt: Date
