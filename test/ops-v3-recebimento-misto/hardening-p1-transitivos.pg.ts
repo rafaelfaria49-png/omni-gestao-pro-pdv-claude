@@ -132,7 +132,7 @@ import {
   liquidarContaReceber,
   registrarPagamentoParcial,
 } from "@/lib/financeiro/services/contas-receber-service";
-import { applyOperacaoHubAcao, gerarCobrancaOSAction, syncOperacaoItensComOrcamento, updateOSPayload } from "@/app/actions/operacoes";
+import { applyOperacaoHubAcao, gerarCobrancaOSAction, syncOperacaoItensComOrcamento, updateOSPayload, updateOSStatus } from "@/app/actions/operacoes";
 import { consumeEstoqueFromOS, restoreEstoqueFromOS } from "@/lib/operacoes/adapters/os-estoque";
 import { POST as persistPOST } from "@/app/api/ops/contas-receber-persist/route";
 import { POST as legacyPOST } from "@/app/api/ops/sync-legacy-financeiro/route";
@@ -205,17 +205,30 @@ async function novaOS(storeId: string, payload: Payload = {}, valorTotal = 400):
   return row.id;
 }
 
+/**
+ * A2-001: o patch genérico não grava mais `faturamento*` (a cobrança nasce da aprovação do
+ * orçamento, pelas ações próprias). O bloco "orçamento aprovado → faturamento pendente 400" é
+ * semeado como a aprovação o grava; nenhum título nasce aqui.
+ */
+async function semearFaturamento400(osId: string): Promise<void> {
+  const row = await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId } });
+  await prisma.ordemServico.update({
+    where: { id: osId },
+    data: { payload: { ...(row.payload as Payload), ...FATURAMENTO_400, faturamentoReferencia: `OS-QA · ${osId}` } as Prisma.InputJsonValue },
+  });
+}
+
+/** Writer legítimo do título: patch do orçamento vigente → updateOSPayload → sync → adapter (OS → título). */
+async function sincronizarOrcamentoVigente(storeId: string, osId: string): Promise<unknown> {
+  const row = await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId } });
+  return updateOSPayload(storeId, osId, { orcamento: (row.payload as Payload).orcamento } as never);
+}
+
 /** OS aprovada e faturável (400) cujo título nasce pelo caminho real updateOSPayload → sync → adapter. */
 async function novaOSFaturavelComTitulo(storeId: string): Promise<string> {
   const osId = await novaOS(storeId);
-  await updateOSPayload(storeId, osId, {
-    faturamentoPendente: true,
-    faturamentoStatus: "pendente",
-    faturamentoOrigem: "orcamento_os",
-    faturamentoTotal: 400,
-    faturamentoCriadoEm: "2026-10-01T12:00:00.000Z",
-    faturamentoReferencia: `OS-QA · ${osId}`,
-  } as never);
+  await semearFaturamento400(osId);
+  await sincronizarOrcamentoVigente(storeId, osId);
   const t = await prisma.contaReceberTitulo.findMany({ where: { storeId } });
   expect(t).toHaveLength(1);
   expect(t[0]!.valor).toBe(400);
@@ -262,6 +275,12 @@ async function estado(storeId: string, osId: string, escopo?: { sessaoId: string
 }
 
 type Estado = Awaited<ReturnType<typeof estado>>;
+
+/** Linha inteira do título da OS (conteúdo + updatedAt): prova de "nenhuma escrita". */
+async function fotoTituloDaOS(storeId: string, osId: string) {
+  const t = await prisma.contaReceberTitulo.findUnique({ where: { storeId_localKey: { storeId, localKey: localKeyContaReceberOSV3(storeId, osId) } } });
+  return t ? { ...t, updatedAt: t.updatedAt.toISOString() } : null;
+}
 
 /** Todo dinheiro que entrou (caixa/movimentação) tem a baixa correspondente no título. */
 function ledgerCoerente(s: Estado) {
@@ -450,7 +469,15 @@ describe("P1-T1 · updateOSPayload → adapter os-faturamento × recebimento mis
       const osId = await novaOSFaturavelComTitulo(storeId);
       const sessaoId = await abrirCaixa(storeId);
       const K = opId();
-      const patchA = { faturamentoPendente: false, faturamentoStatus: "cancelado" } as never;
+      // A2-001: o patch genérico não cancela mais o faturamento — recusado na porta, nada muda.
+      const antesDaPorta = await fotoTituloDaOS(storeId, osId);
+      await expect(updateOSPayload(storeId, osId, { faturamentoPendente: false, faturamentoStatus: "cancelado" } as never)).rejects.toThrow(
+        /cobrança da OS não pode ser alterada/,
+      );
+      expect(await fotoTituloDaOS(storeId, osId)).toEqual(antesDaPorta);
+      // O cancelamento do título pela OS segue alcançável pelo cancelamento legado (Kanban →
+      // updateOSStatus), agora no contrato seguro: título travado sob a OS, recusa com recebido.
+      const cancelarOS = () => updateOSStatus(storeId, osId, "cancelada");
 
       let pA: Promise<unknown>;
       let pB: Promise<unknown>;
@@ -461,7 +488,7 @@ describe("P1-T1 · updateOSPayload → adapter os-faturamento × recebimento mis
           metodos: ["update", "updateMany"],
           quando: (a) => dadosGravados(a).some((d) => d.status === "cancelado"),
         });
-        pA = updateOSPayload(storeId, osId, patchA);
+        pA = cancelarOS();
         await pausa.naBarreira;
         pB = registrarRecebimentoMistoOSV3(storeId, osId, misto(sessaoId, K));
         observado = await concluiuOuEsperaTrava(pB);
@@ -470,20 +497,30 @@ describe("P1-T1 · updateOSPayload → adapter os-faturamento × recebimento mis
         const pausa = pausaRecebimentoNoCaixa();
         pB = registrarRecebimentoMistoOSV3(storeId, osId, misto(sessaoId, K));
         await pausa.naBarreira;
-        pA = updateOSPayload(storeId, osId, patchA);
+        pA = cancelarOS();
         observado = await concluiuOuEsperaTrava(pA);
         pausa.liberar();
       }
       const [rA, rB] = await Promise.allSettled([pA, pB]);
-      console.info(`[P1-T1 cancel] ${ordem} · concorrente=${observado} · B=${JSON.stringify(rB.status === "fulfilled" ? rB.value : String(rB.reason))}`);
+      console.info(`[P1-T1 cancel] ${ordem} · concorrente=${observado} · A=${rA.status === "fulfilled" ? "ok" : String(rA.reason)} · B=${JSON.stringify(rB.status === "fulfilled" ? rB.value : String(rB.reason))}`);
       naoEhDeadlock(rA);
       naoEhDeadlock(rB);
-      expect(rA.status).toBe("fulfilled");
       const s = await estado(storeId, osId);
       console.info(`[P1-T1 cancel] ${ordem} · ${JSON.stringify(resumo(s))}`);
-      expect.soft(s.titulo?.status).toBe("cancelado");
       ledgerCoerente(s);
       const registrou = rB.status === "fulfilled" && (rB.value as Payload).ok === true;
+      if (ordem === "A_le_antes") {
+        // Cancelamento comita antes (título ainda sem recebido); K relê a OS cancelada e não cobra.
+        expect(rA.status).toBe("fulfilled");
+        expect.soft(registrou).toBe(false);
+        expect.soft(s.titulo?.status).toBe("cancelado");
+      } else {
+        // K comita antes; o cancelamento relê o título com recebido sob a trava e recusa.
+        expect(rA).toMatchObject({ status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/Estorne o recebimento/) }) });
+        expect.soft(registrou).toBe(true);
+        expect.soft(s.titulo?.status).not.toBe("cancelado");
+        expect.soft(s.payload.status).not.toBe("cancelada");
+      }
       expect.soft(s.pagamentos).toHaveLength(registrou ? 1 : 0);
       expect.soft(s.marcadores).toHaveLength(registrou ? 1 : 0);
       // Retry de K nunca cria dinheiro novo.
@@ -677,7 +714,8 @@ const misto500 = (sessaoId: string, K: string): RegistrarRecebimentoMistoInputV3
  * `payload.valorTotal` ainda em 400 os totais divergiriam e recebimento novo é recusado por elegibilidade.
  */
 async function faturamentoVigente500(storeId: string, osId: string) {
-  await updateOSPayload(storeId, osId, { orcamento: orcamento(500, "aprovado"), faturamentoTotal: 500, valorTotal: 500 } as never);
+  // A2-001: `faturamentoTotal` sai da revisão do orçamento aprovado (política), não do patch.
+  await updateOSPayload(storeId, osId, { orcamento: orcamento(500, "aprovado"), valorTotal: 500 } as never);
   const s = await estado(storeId, osId);
   expect(s.titulo?.valor).toBe(500);
   expect(s.os.valorTotal === null ? null : Number(s.os.valorTotal)).not.toBe(400);
@@ -810,10 +848,11 @@ describe("P1-T6 · trava vazia → título criado no meio → A nunca grava sobr
   it("updateOSPayload → adapter (trava da OS) × lote PDV 350 (só trava do título): baixa preservada; caixa/mov únicos", async () => {
     const storeId = await novaLoja();
     const osId = await novaOS(storeId);
+    await semearFaturamento400(osId); // faturamento aprovado; título ainda ausente
     const sessaoId = await abrirCaixa(storeId);
     const { rA, rC, observado } = await corridaTravaVazia({
       storeId,
-      iniciarA: () => updateOSPayload(storeId, osId, { ...FATURAMENTO_400, faturamentoReferencia: `OS-QA · ${osId}` } as never),
+      iniciarA: () => sincronizarOrcamentoVigente(storeId, osId),
       criarTitulo: () => tituloOS400(storeId, osId),
       pagar: () => postarLote(storeId, sessaoId, osId, 350),
     });
@@ -1198,7 +1237,8 @@ describe("P2-T5 · gerar cobrança (V2) decide sobre o faturamento MAIS RECENTE"
       metodos: ["update"],
       quando: (a) => (a.data as Payload | undefined)?.payload?.faturamentoTotal === 500,
     });
-    const pB = updateOSPayload(storeId, osId, { faturamentoTotal: 500 } as never);
+    // A2-001: revisão pelo writer legítimo (orçamento aprovado 500 → a política grava faturamentoTotal 500).
+    const pB = updateOSPayload(storeId, osId, { orcamento: orcamento(500, "aprovado"), valorTotal: 500 } as never);
     await pausa.naBarreira;
     const pA = gerarCobrancaOSAction(storeId, osId, { modo: "parcelado", numParcelas: 2 });
     const observado = await concluiuOuEsperaTrava(pA);
@@ -1278,7 +1318,8 @@ async function lojaSeed(): Promise<string> {
 /** OS 400 com título pelo caminho real (updateOSPayload → adapter) — conferido pela localKey (loja compartilhada). */
 async function novaOSComTituloEm(storeId: string): Promise<string> {
   const osId = await novaOS(storeId);
-  await updateOSPayload(storeId, osId, { ...FATURAMENTO_400, faturamentoReferencia: `OS-QA · ${osId}` } as never);
+  await semearFaturamento400(osId);
+  await sincronizarOrcamentoVigente(storeId, osId);
   const t = await prisma.contaReceberTitulo.findMany({ where: { storeId, localKey: localKeyContaReceberOSV3(storeId, osId) } });
   expect(t).toHaveLength(1);
   expect(t[0]!.valor).toBe(400);
@@ -1576,7 +1617,8 @@ async function novaOSFaturavelComPecaConsumida(storeId: string) {
       pecas: [{ id: "peca-qa-r4", produtoId: produto.id, nome: "Tela QA", quantidade: 4, valorUnitario: 100, observacao: "rascunho-QA" }],
     },
   });
-  await updateOSPayload(storeId, osId, { ...FATURAMENTO_400, faturamentoReferencia: `OS-QA · ${osId}` } as never);
+  await semearFaturamento400(osId);
+  await sincronizarOrcamentoVigente(storeId, osId);
   expect(await prisma.contaReceberTitulo.count({ where: { storeId } })).toBe(1);
   await syncOperacaoItensComOrcamento(storeId, osId);
   expect(await consumeEstoqueFromOS({ storeId, osId })).toMatchObject({ ok: true, status: "consumed" });

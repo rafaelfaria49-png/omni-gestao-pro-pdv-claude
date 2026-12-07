@@ -364,3 +364,22 @@ describe("A1-001 · F11 · resolução de produto usa a transação do chamador"
     expect(h.produtos[0]!.stock).toBe(2)
   })
 })
+
+/**
+ * A2-001 · Etapa 4 — CARACTERIZAÇÃO da política atual de `baixaEstoqueV3` (sem mudança).
+ * Hoje o adapter baixa TODA peça que casa com um produto do catálogo, qualquer que seja a
+ * flag gravada pela Nova OS. Honrar `false` exige decisão de produto: o checkbox da Nova OS
+ * V3 nasce DESMARCADO, então `false` hoje não prova escolha explícita do operador (ver
+ * PLANO_ESTOQUE_BAIXA_FLAG.md da evidência A2). Quando a política mudar, ESTES testes mudam
+ * junto, de forma deliberada.
+ */
+describe("A2-001 · Etapa 4 · `baixaEstoqueV3` é ignorada pelo adapter (política atual)", () => {
+  it.each([{ baixaEstoqueV3: false }, { baixaEstoqueV3: true }, {}])("peça vinculada %j baixa o estoque real", async (flag) => {
+    h.addProduto({ stock: 5 })
+    h.addOS("os-1", osPayload([{ id: "peca-1", produtoId: "p1", nome: "Tela", quantidade: 1, ...flag }]))
+    const r = await consumeEstoqueFromOS({ storeId: h.STORE, osId: "os-1" })
+    expect(r).toMatchObject({ ok: true, status: "consumed" })
+    expect(h.produtos[0]!.stock).toBe(4)
+    expect(h.movs).toHaveLength(1)
+  })
+})
