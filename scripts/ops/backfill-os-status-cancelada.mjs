@@ -14,6 +14,12 @@
  *   opções: --store=<storeId>  --lote=<n>
  * `--apply` exige OS_STATUS_CANCELADA_COLUNA=1 no ambiente do operador (confirma a etapa 3);
  * `--rollback` exige a flag DESLIGADA. Conexão pela política de datasource NÃO-produtiva.
+ *
+ * PRODUCTION: este CLI recusa Production (scriptDatasource). Rodar em Production exige um
+ * procedimento próprio, autorizado pelo Founder, com o mesmo núcleo (`os-status-cancelada-core.mjs`).
+ * ATENÇÃO (rollback de deploy): depois que existir QUALQUER linha `Cancelada`, um build ANTERIOR a esta
+ * PR (Vercel instant rollback/promote, worker com cliente Prisma antigo) falha ao ler essas OS. Antes de
+ * voltar o código para trás: desligar a flag e rodar `--rollback` até zerar as linhas `Cancelada`.
  */
 import { PrismaClient } from "../../generated/prisma/index.js";
 import { scriptDatasource } from "../prisma-datasource.mjs";

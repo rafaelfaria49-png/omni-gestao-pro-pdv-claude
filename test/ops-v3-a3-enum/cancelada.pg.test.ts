@@ -152,26 +152,30 @@ describe("D-ENUM · relatório de OS lê a coluna quando o payload não é confi
 });
 
 describe("D-ENUM · backfill idempotente + rollback", () => {
-  it("dry-run só conta; apply converte SÓ as canceladas em `Aberto` (V3 decide antes do legado), por loja e em lotes; reexecutar = 0; rollback devolve", async () => {
+  it("dry-run só conta; apply converte SÓ as canceladas em coluna não-final (V3 decide antes do legado), por loja e em lotes; reexecutar = 0; rollback devolve", async () => {
     const sid = await novaLoja();
     const outra = await novaLoja();
     const cancV3 = await novaOS(sid, { operacaoStatusV3: "cancelada", status: "cancelada" }, "Aberto");
     const cancLegado = await novaOS(sid, { operacaoStatusV3: undefined, operacaoStatus: undefined, status: "cancelada" }, "Aberto");
     const v3Aberta = await novaOS(sid, { operacaoStatusV3: "aberta", status: "cancelada" }, "Aberto"); // V3 válido decide: NÃO cancelada
     const realmenteAberta = await novaOS(sid, { operacaoStatusV3: "aberta", status: "aberta" }, "Aberto");
-    const entregue = await novaOS(sid, { operacaoStatusV3: "cancelada" }, "Entregue"); // só converte a partir de `Aberto`
+    const entregue = await novaOS(sid, { operacaoStatusV3: "cancelada" }, "Entregue"); // final/contraditória: revisão humana
+    const colapsoAntigo = await novaOS(sid, { operacaoStatusV3: "cancelada" }, "EmAnalise"); // colapso antigo (antes da F01)
+    const comEspaco = await novaOS(sid, { operacaoStatusV3: undefined, operacaoStatus: " cancelada ", status: "aberta" }, "Aberto"); // servidor faz trim
     const deOutraLoja = await novaOS(outra, { operacaoStatusV3: "cancelada" }, "Aberto");
     const antes = await prisma.ordemServico.findUniqueOrThrow({ where: { id: cancV3 }, select: { payload: true, updatedAt: true } });
 
-    expect(await executarBackfillCancelada(prisma, { modo: "dry-run", storeId: sid })).toMatchObject({ candidatas: 2, alteradas: 0 });
+    expect(await executarBackfillCancelada(prisma, { modo: "dry-run", storeId: sid })).toMatchObject({ candidatas: 4, alteradas: 0 });
     expect(await coluna(cancV3)).toBe("Aberto");
 
-    expect(await executarBackfillCancelada(prisma, { modo: "apply", storeId: sid, lote: 1 })).toMatchObject({ candidatas: 2, alteradas: 2, lotes: 2 });
+    expect(await executarBackfillCancelada(prisma, { modo: "apply", storeId: sid, lote: 1 })).toMatchObject({ candidatas: 4, alteradas: 4, lotes: 4 });
     expect(await coluna(cancV3)).toBe("Cancelada");
     expect(await coluna(cancLegado)).toBe("Cancelada");
     expect(await coluna(v3Aberta)).toBe("Aberto");
     expect(await coluna(realmenteAberta)).toBe("Aberto");
     expect(await coluna(entregue)).toBe("Entregue");
+    expect(await coluna(colapsoAntigo)).toBe("Cancelada");
+    expect(await coluna(comEspaco)).toBe("Cancelada");
     expect(await coluna(deOutraLoja)).toBe("Aberto");
     const depois = await prisma.ordemServico.findUniqueOrThrow({ where: { id: cancV3 }, select: { payload: true, updatedAt: true } });
     expect(depois.payload).toEqual(antes.payload);
@@ -179,9 +183,10 @@ describe("D-ENUM · backfill idempotente + rollback", () => {
 
     expect(await executarBackfillCancelada(prisma, { modo: "apply", storeId: sid })).toMatchObject({ candidatas: 0, alteradas: 0 });
 
-    expect(await executarBackfillCancelada(prisma, { modo: "rollback", storeId: sid })).toMatchObject({ alteradas: 2 });
+    expect(await executarBackfillCancelada(prisma, { modo: "rollback", storeId: sid })).toMatchObject({ alteradas: 4 });
     expect(await coluna(cancV3)).toBe("Aberto");
     expect(await coluna(cancLegado)).toBe("Aberto");
+    expect(await coluna(colapsoAntigo)).toBe("Aberto"); // valor do writer com a flag desligada
     expect(await executarBackfillCancelada(prisma, { modo: "rollback", storeId: sid })).toMatchObject({ alteradas: 0 });
   });
 });

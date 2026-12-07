@@ -1,10 +1,14 @@
 /**
  * OPS-V3-PRODUCT-CLOSURE-A3-001 · D-ENUM — núcleo do backfill/rollback da coluna `status`
- * das OS canceladas (`Aberto` → `Cancelada`). Sem dependência de app: só SQL parametrizado
+ * das OS canceladas (coluna não-final `Aberto`/`EmAnalise`/`Pronto` → `Cancelada`). Sem dependência de app: só SQL parametrizado
  * sobre um cliente Prisma (`$queryRawUnsafe` / `$executeRawUnsafe`), para o CLI e os testes.
  *
  * Regra de "cancelada" = a MESMA do servidor (`statusV3FromOS`): se `payload.operacaoStatusV3`
  * é um status V3 válido ele decide; senão vale `payload.operacaoStatus ?? payload.status`.
+ * Origem do apply: os valores NÃO-finais (`Aberto` e os colapsos antigos `EmAnalise`/`Pronto`, gravados
+ * antes da correção F01). `Entregue` + V3 cancelada é contraditório (entrega é final) e fica para revisão
+ * humana. Rollback: `Cancelada` → `Aberto`, o valor que o writer grava para cancelada com a flag desligada
+ * (os colapsos antigos e errados não são restaurados).
  * Idempotente: só toca linhas ainda no valor de origem; reexecutar não muda nada.
  * Não altera `payload`, `updatedAt` nem qualquer outra coluna.
  */
@@ -18,7 +22,7 @@ const LISTA_V3 = STATUS_V3.map((s) => `'${s}'`).join(",");
 
 export const COND_CANCELADA_SQL = `(CASE WHEN payload->>'operacaoStatusV3' IN (${LISTA_V3})
   THEN payload->>'operacaoStatusV3' = 'cancelada'
-  ELSE COALESCE(payload->>'operacaoStatus', payload->>'status') = 'cancelada' END)`;
+  ELSE btrim(COALESCE(payload->>'operacaoStatus', payload->>'status')) = 'cancelada' END)`;
 
 /** O valor `Cancelada` já existe no enum (migration aplicada)? */
 export async function enumTemCancelada(db) {
@@ -43,10 +47,11 @@ export async function executarBackfillCancelada(db, opts) {
 
   const filtroLoja = storeId ? `AND "storeId" = $1` : "";
   const params = storeId ? [storeId] : [];
-  const origem = modo === "rollback" ? "Cancelada" : "Aberto";
+  const ORIGEM_APPLY_SQL = `status::text IN ('Aberto', 'EmAnalise', 'Pronto')`;
   const destino = modo === "rollback" ? "Aberto" : "Cancelada";
   // Rollback devolve TODAS as `Cancelada` ao valor histórico (a flag deve estar desligada antes).
-  const condicao = modo === "rollback" ? `status::text = 'Cancelada'` : `status::text = 'Aberto' AND ${COND_CANCELADA_SQL}`;
+  const condicao = modo === "rollback" ? `status::text = 'Cancelada'` : `${ORIGEM_APPLY_SQL} AND ${COND_CANCELADA_SQL}`;
+  const guardaOrigem = modo === "rollback" ? `o.status::text = 'Cancelada'` : `o.${ORIGEM_APPLY_SQL}`;
 
   const [{ n }] = await db.$queryRawUnsafe(
     `SELECT count(*)::int AS n FROM ordens_servico WHERE ${condicao} ${filtroLoja}`,
@@ -63,7 +68,7 @@ export async function executarBackfillCancelada(db, opts) {
          ORDER BY id LIMIT ${lote} FOR UPDATE SKIP LOCKED
        )
        UPDATE ordens_servico o SET status = '${destino}'::"StatusOrdemServico"
-         FROM alvo WHERE o.id = alvo.id AND o.status::text = '${origem}'`,
+         FROM alvo WHERE o.id = alvo.id AND ${guardaOrigem}`,
       ...params,
     );
     if (!feitas) break;
