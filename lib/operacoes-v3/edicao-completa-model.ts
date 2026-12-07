@@ -17,7 +17,7 @@ export const edicaoCompletaSchemaV3 = z.object({
   problema: texto.min(1),
   observacaoCliente: texto,
   servicos: z.array(z.object({ id: z.string().min(1), descricao: texto.trim().min(1), valor: dinheiro, custoV3: dinheiro.optional(), desconto: dinheiro.optional(), kindV3: z.enum(["cobrado", "brinde", "interno"]).optional() }).passthrough()).max(100),
-  pecas: z.array(z.object({ id: z.string().min(1), nome: texto.trim().min(1), quantidade: z.number().int().positive(), valorUnitario: dinheiro, custoUnitario: dinheiro.optional(), desconto: dinheiro.optional(), kindV3: z.enum(["cobrado", "brinde", "interno"]).optional(), produtoId: z.string().optional() }).passthrough()).max(100),
+  pecas: z.array(z.object({ id: z.string().min(1), nome: texto.trim().min(1), quantidade: z.number().int().positive(), valorUnitario: dinheiro, custoUnitario: dinheiro.optional(), desconto: dinheiro.optional(), kindV3: z.enum(["cobrado", "brinde", "interno"]).optional(), produtoId: z.string().optional(), movimentaEstoqueV3: z.enum(["sim", "nao"]).optional() }).passthrough()).max(100),
   desconto: dinheiro,
   pagamento: z.object({ vencimento: z.string().regex(/^$|^\d{4}-\d{2}-\d{2}$/), formaPreferida: texto }),
   garantias: z.array(z.object({ linhaId: z.string().min(1), descricao: texto, modeloId: texto, prazoDias: z.number().int().min(0).max(36500), termoCustom: texto.optional(), origem: z.enum(["servico", "variante", "legado", "edicao"]), inicioOriginal: texto.optional(), vencimentoOriginal: texto.optional() })).max(100),
