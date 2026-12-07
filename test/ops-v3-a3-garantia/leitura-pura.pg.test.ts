@@ -28,6 +28,9 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import type { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { getOrdem } from "@/app/actions/ordens";
+import { reemitirTermoGarantiaLegadoV3 } from "@/lib/operacoes-v3/garantia-actions";
+import { assinaturaGarantiasServicosV3 } from "@/lib/operacoes-v3/garantia-servicos-model";
+import { lerVersoesTermoGarantiaV3 } from "@/lib/operacoes-v3/garantia-termos-model";
 
 function exigirBancoLocal(): void {
   const urls = [process.env.OPS_V3_A3_GARANTIA_TEST_DATABASE_URL, process.env.DATABASE_URL, process.env.DIRECT_URL].map((v) => (v ?? "").trim());
@@ -87,5 +90,32 @@ describe("P-4 · getOrdem é leitura pura", () => {
 
     const depois = await prisma.garantiaOrdemServico.findMany({ where: { storeId: sid }, orderBy: { id: "asc" } });
     expect(depois).toEqual(antes);
+  });
+});
+
+describe("P-4 · writers persistem a expiração (a leitura não grava mais)", () => {
+  it("reemissão do termo legado: garantia `ativa` já vencida vira `expirada` e não entra no termo", async () => {
+    const sid = `qa-a3gar-${SUFIXO}-${++seq}`;
+    await prisma.store.create({ data: { id: sid, name: `Loja QA A3 Garantia ${seq}` } });
+    sessao.allowedStoreIds.push(sid);
+    const osId = `os-qa-a3gar-${SUFIXO}-${seq}`;
+    const payload = {
+      id: osId, codigo: `OS-QA-GAR-${seq}`, storeId: sid, status: "entregue", operacaoStatusV3: "entregue",
+      cliente: { nome: "Cliente Termo" }, timeline: [], entregaV3: { entregueEm: "2026-01-01T12:00:00.000Z" },
+    };
+    await prisma.ordemServico.create({
+      data: { id: osId, storeId: sid, numero: `OS-QA-GAR-${seq}`, equipamento: "Moto G", defeito: "Bateria", status: "Entregue", valorTotal: 100, payload: payload as unknown as Prisma.InputJsonValue },
+    });
+    const vencida = await prisma.garantiaOrdemServico.create({
+      data: { storeId: sid, ordemServicoId: osId, prazoDias: 90, dataInicio: new Date("2026-01-01T12:00:00.000Z"), dataFim: new Date("2026-04-01T12:00:00.000Z"), status: "ativa" },
+    });
+
+    await reemitirTermoGarantiaLegadoV3(sid, osId, { motivo: "QA A3 P-4", esperado: assinaturaGarantiasServicosV3(payload) });
+
+    expect((await prisma.garantiaOrdemServico.findUniqueOrThrow({ where: { id: vencida.id } })).status).toBe("expirada");
+    const salvo = (await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { payload: true } })).payload;
+    const versoes = lerVersoesTermoGarantiaV3(salvo as object);
+    expect(versoes).toHaveLength(1);
+    expect((versoes[0]!.documento.coberturas ?? []).map((c) => c.linhaId)).not.toContain(vencida.id);
   });
 });
