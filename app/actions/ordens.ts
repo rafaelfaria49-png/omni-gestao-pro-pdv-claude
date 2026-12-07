@@ -5,7 +5,6 @@ import type { Prisma } from "@/generated/prisma"
 import type { OrdemServico, OSStatus } from "@/types/os"
 import { prisma, withPrismaSafe } from "@/lib/prisma"
 import { hydrateOSRows, type PrismaOSRow } from "@/lib/operacoes/services/hydration-service"
-import { expirarGarantiasVencidas } from "@/lib/operacoes/services/garantia-operacional-service"
 import { projetarOSListagem } from "@/lib/operacoes/os-listagem-dto"
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise"
 
@@ -132,15 +131,15 @@ export async function listOrdens(lojaId: string, filters?: ListOrdensFilters): P
 /**
  * Uma OS por id + loja (multi-tenant). Somente leitura.
  *
- * `opts.readOnly` (default `false`): quando `true`, NÃO executa a manutenção de garantias vencidas
- * (`expirarGarantiasVencidas`, que é um `updateMany`). Caminho usado pela Operações V4 Preview, que
- * precisa ser estritamente sem efeito colateral de escrita. O fluxo normal (V3 e demais leitores)
- * mantém a expiração automática inalterada.
+ * OPS-V3-A3 · P-4: a leitura é SEMPRE pura — nenhuma escrita (a antiga manutenção
+ * `expirarGarantiasVencidas` saiu daqui). Garantia vencida é lida como `expirada` pela
+ * hidratação (status efetivo); a expiração persistida continua nos writers de garantia/entrega.
+ * `opts.readOnly` é mantido por compatibilidade de assinatura (sem efeito).
  */
 export async function getOrdem(
   lojaId: string,
   osId: string,
-  opts?: { readOnly?: boolean },
+  _opts?: { readOnly?: boolean },
 ): Promise<OrdemServicoLeitura | null> {
   await requireModuleAction(lojaId, "service")
 
@@ -155,10 +154,6 @@ export async function getOrdem(
 
   const row = await withPrismaSafe(
     async (db) => {
-      // Preview (readOnly) é estritamente leitura: pula a manutenção de garantias (write).
-      if (!opts?.readOnly) {
-        await expirarGarantiasVencidas(db, { storeId, ordemServicoId: id })
-      }
       return db.ordemServico.findFirst({
         where: { id, storeId },
         include: {

@@ -64,6 +64,8 @@ export const MANIFESTO = [
   // Compatibilidade com o banco ANTERIOR à migration comercial (o teste aplica o down.sql no banco próprio).
   // Upgrade de banco legado (schema da base + dados) → migrations da branch, recursos desligados; o teste recria o schema.
   { db: "comercial_legacy_upgrade_ci", envs: ["COMERCIAL_LEGACY_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/comercial/legacy-upgrade.pg.test.ts"] },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · P-4: leitura da OS (getOrdem) não grava garantia; status efetivo calculado.
+  { db: "ops_v3_a3_garantia_qa_ci", envs: ["OPS_V3_A3_GARANTIA_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-garantia/leitura-pura.pg.test.ts"] },
   { db: "comercial_pre_migration_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "COMERCIAL_PRE_MIGRATION_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/pre-migration.pg.test.ts"] },
   // OMNI-PDV-TROCAS-…-P1-002: troca atômica, regularização, a prazo/carnê, fechamento × devolução.
   { db: "pdv_trocas_qa_ci", envs: ["TROCAS_PG_URL"], preparo: "datamodel", arquivos: ["lib/pdv/trocas/troca-service.pg.test.ts"] },
