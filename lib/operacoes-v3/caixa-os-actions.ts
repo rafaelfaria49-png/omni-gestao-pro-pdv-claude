@@ -1,0 +1,156 @@
+"use server";
+
+// ============================================================================
+// OPS-V3-PRODUCT-CLOSURE-A3-001 · D-CAIXA-1 / D-CAIXA-2 (aprovadas pelo Founder)
+// ----------------------------------------------------------------------------
+// Leituras do perfil Caixa para receber e entregar OS no caixa: localizar a OS da PRÓPRIA
+// loja, ver o resumo financeiro e reimprimir o comprovante. Gate: `pdv.receberOs` (ou quem já
+// opera cobrança de OS). Nada aqui grava. Projeções SEM senha, credenciais, fotos, checklist,
+// diagnóstico, custos ou dados técnicos — só número, cliente, equipamento, status e valores.
+// Receber e entregar ficam nos writers oficiais (`receberOSNoCaixaV3`, `entregarOSNoCaixaV3`).
+// ============================================================================
+
+import { auth } from "@/auth";
+import { prisma } from "@/lib/prisma";
+import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
+import { registroFinanceiroDaEmpresa } from "@/lib/gastos/financeiro-scope";
+import { sumPagamentosFromHistoricoPayload } from "@/lib/financeiro/services/contas-receber-service";
+import { lerReciboPersistidoV4 } from "@/lib/operacoes-v4/recibo-persistido-v4";
+import type { OrdemServico } from "@/types/os";
+import { localKeyContaReceberOSV3, type ComprovanteReciboV3 } from "./payment-model";
+import { statusV3FromOS } from "./status-machine";
+import { autorizadaParaEntregaFinanceiraV3, projetarEntregaFinanceiraV3 } from "./delivery-financial-guard";
+
+const SEM_PERMISSAO_CAIXA_OS = "Seu perfil não pode consultar OS no caixa.";
+const LIMITE_BUSCA = 20;
+
+export type OSCaixaResumoV3 = {
+  osId: string;
+  numero: string;
+  cliente: string;
+  equipamento: string;
+  /** Status operacional da OS (V3). */
+  status: string;
+  total: number | null;
+  recebido: number | null;
+  saldo: number | null;
+  /** Tecnicamente liberada (Pronta/Recebida) E aprovada pela guarda financeira oficial agora. */
+  entregavel: boolean;
+  /** Motivo do bloqueio de entrega, quando houver (texto operacional). */
+  motivoBloqueioEntrega?: string;
+};
+
+type Payload = OrdemServico & Record<string, unknown>;
+
+function texto(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}
+
+async function exigirCaixaOS(storeId: string): Promise<string> {
+  const sid = (storeId ?? "").trim();
+  assertActiveStoreId(sid, "Caixa · OS");
+  const session = await auth();
+  if (!session?.user?.id) throw new Error("Faça login para consultar OS no caixa.");
+  const guard = await requireEnterpriseWith(
+    sid,
+    (p) => p.pdv.receberOs || p.pdv.entregarOs || (p.operacoes.editarOs && p.operacoes.gerarCobranca),
+    SEM_PERMISSAO_CAIXA_OS,
+  );
+  if (!guard.ok) throw new Error(guard.error);
+  return sid;
+}
+
+function resumir(
+  sid: string,
+  row: { id: string; numero: string | null; equipamento: string; valorTotal: number; payload: unknown },
+  titulo: Parameters<typeof projetarEntregaFinanceiraV3>[0]["titulo"],
+): OSCaixaResumoV3 {
+  const payload = (row.payload && typeof row.payload === "object" ? row.payload : {}) as Payload;
+  const status = statusV3FromOS(payload);
+  const projecao = projetarEntregaFinanceiraV3({ storeId: sid, osId: row.id, payload, prismaValorTotal: Number(row.valorTotal ?? 0), titulo });
+  const liberada = status === "pronta" || status === "recebida";
+  const financeiroOk = autorizadaParaEntregaFinanceiraV3(projecao.decisao);
+  const recebido = titulo ? sumPagamentosFromHistoricoPayload(titulo.payload) : projecao.totalEsperado == null ? null : 0;
+  return {
+    osId: row.id,
+    numero: texto(row.numero) || texto((payload as { codigo?: unknown }).codigo) || row.id,
+    cliente: texto(payload.cliente?.nome) || "Cliente",
+    equipamento:
+      [texto((payload.equipamento as { marca?: unknown } | undefined)?.marca), texto((payload.equipamento as { modelo?: unknown } | undefined)?.modelo)].filter(Boolean).join(" ") ||
+      texto(row.equipamento),
+    status,
+    total: projecao.totalEsperado,
+    recebido,
+    saldo: projecao.saldo ?? (projecao.totalEsperado != null && recebido != null ? Math.max(0, projecao.totalEsperado - recebido) : null),
+    entregavel: liberada && financeiroOk,
+    ...(!liberada
+      ? { motivoBloqueioEntrega: "A OS ainda não foi liberada pela bancada (precisa estar Pronta)." }
+      : !financeiroOk
+        ? { motivoBloqueioEntrega: projecao.motivoBloqueio || "A cobrança da OS precisa estar em dia para entregar." }
+        : {}),
+  };
+}
+
+async function titulosPorOS(sid: string, osIds: string[]) {
+  const keys = osIds.map((id) => localKeyContaReceberOSV3(sid, id));
+  const rows = keys.length ? await prisma.contaReceberTitulo.findMany({ where: { storeId: sid, localKey: { in: keys } } }) : [];
+  const porKey = new Map(rows.map((t) => [t.localKey ?? "", registroFinanceiroDaEmpresa(t, sid)]));
+  return (osId: string) => porKey.get(localKeyContaReceberOSV3(sid, osId)) ?? null;
+}
+
+/** Localiza OS da própria loja por número ou nome do cliente (até 20). */
+export async function buscarOSNoCaixaV3(storeId: string, termo: string): Promise<OSCaixaResumoV3[]> {
+  const sid = await exigirCaixaOS(storeId);
+  const q = (termo ?? "").trim().slice(0, 80);
+  if (q.length < 2) return [];
+  const rows = await prisma.ordemServico.findMany({
+    where: {
+      storeId: sid,
+      OR: [
+        { numero: { contains: q, mode: "insensitive" } },
+        { cliente: { name: { contains: q, mode: "insensitive" } } },
+        { payload: { path: ["cliente", "nome"], string_contains: q } },
+        { payload: { path: ["codigo"], string_contains: q } },
+      ],
+    },
+    orderBy: { updatedAt: "desc" },
+    take: LIMITE_BUSCA,
+    select: { id: true, numero: true, equipamento: true, valorTotal: true, payload: true },
+  });
+  const titulo = await titulosPorOS(sid, rows.map((r) => r.id));
+  return rows.map((r) => resumir(sid, r, titulo(r.id)));
+}
+
+/** Resumo financeiro de UMA OS da própria loja (total, recebido, saldo e se pode entregar). */
+export async function resumoOSNoCaixaV3(storeId: string, osId: string): Promise<OSCaixaResumoV3> {
+  const sid = await exigirCaixaOS(storeId);
+  const id = (osId ?? "").trim();
+  const row = await prisma.ordemServico.findFirst({
+    where: { id, storeId: sid },
+    select: { id: true, numero: true, equipamento: true, valorTotal: true, payload: true },
+  });
+  if (!row) throw new Error("OS não encontrada nesta loja.");
+  const titulo = await titulosPorOS(sid, [row.id]);
+  return resumir(sid, row, titulo(row.id));
+}
+
+/**
+ * Comprovante do recebimento VIGENTE mais recente da OS, para (re)impressão no caixa. Só é
+ * oferecido quando o acumulado do comprovante gravado pelo writer oficial é o recebido atual
+ * do título (um recebimento estornado ou feito fora da OS nunca é reimpresso).
+ */
+export async function comprovanteOSNoCaixaV3(storeId: string, osId: string): Promise<{ disponivel: true; recibo: ComprovanteReciboV3 } | { disponivel: false; mensagem: string }> {
+  const sid = await exigirCaixaOS(storeId);
+  const id = (osId ?? "").trim();
+  const row = await prisma.ordemServico.findFirst({ where: { id, storeId: sid }, select: { id: true, payload: true } });
+  if (!row) throw new Error("OS não encontrada nesta loja.");
+  const titulo = (await titulosPorOS(sid, [row.id]))(row.id);
+  const recebidoAtual = titulo ? sumPagamentosFromHistoricoPayload(titulo.payload) : 0;
+  const leitura = lerReciboPersistidoV4({ os: row.payload as { timeline?: unknown }, recebidoAtual });
+  if (leitura.estado === "disponivel") return { disponivel: true, recibo: leitura.persistido.recibo };
+  return {
+    disponivel: false,
+    mensagem: leitura.estado === "sem_recebimento" ? "Esta OS ainda não tem recebimento." : "Não há comprovante válido para o recebimento atual desta OS.",
+  };
+}

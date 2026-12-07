@@ -43,6 +43,8 @@ export const MANIFESTO = [
       "lib/operacoes-v3/workspace-actions.pg.test.ts",
     ],
   },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · D-CAIXA-1/2: Caixa recebe e entrega OS pelos writers oficiais (sem HUB Operações).
+  { db: "ops_v3_a3_caixa_qa_ci", envs: ["OPS_V3_A3_CAIXA_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-caixa/caixa-os.pg.test.ts"] },
   { db: "ops_v4_fluxo_006_qa_ci", envs: [FLUXO], preparo: "datamodel", arquivos: ["test/ops-v4-fluxo-curto-006/retirada.pg.test.ts"] },
   { db: "ops_v4_fluxo_007_qa_ci", envs: [FLUXO], preparo: "datamodel", arquivos: ["test/ops-v4-fluxo-curto-007/retorno.pg.test.ts"] },
   {

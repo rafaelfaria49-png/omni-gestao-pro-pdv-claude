@@ -132,6 +132,37 @@ type ResultadoEntregaV3 =
     };
 
 export async function registrarEntregaV3(storeId: string, osId: string, input: RegistrarEntregaInputV3 = {}): Promise<OrdemServico> {
+  return registrarEntregaInternaV3(storeId, osId, input, "operacoes");
+}
+
+/** A3 · D-CAIXA-2: entrada aceita do caixa — sem data retroativa e sem pedir dispensa de cobrança. */
+export interface EntregarOSNoCaixaInputV3 {
+  recebidoPor?: string;
+  observacao?: string;
+  assinaturaRetirada?: string;
+}
+export type EntregarOSNoCaixaResultV3 = { osId: string; entregue: true; entregueEm: string | null };
+
+/**
+ * A3 · D-CAIXA-2: o perfil Caixa registra a entrega pelo MESMO caminho oficial (mesma trava,
+ * idempotência, guarda financeira refeita no servidor, garantia, estoque e evento), com gate
+ * próprio `pdv.entregarOs`. Só OS tecnicamente liberada (Pronta/Recebida) e aprovada pela guarda
+ * financeira oficial: o caixa não pede entrega sem cobrança nem data retroativa — uma dispensa
+ * já autorizada por quem pode (gerente) continua valendo, porque é a guarda oficial que decide.
+ * Resultado sem o payload da OS.
+ */
+export async function entregarOSNoCaixaV3(storeId: string, osId: string, input: EntregarOSNoCaixaInputV3 = {}): Promise<EntregarOSNoCaixaResultV3> {
+  const os = await registrarEntregaInternaV3(
+    storeId,
+    osId,
+    { recebidoPor: input?.recebidoPor, observacao: input?.observacao, assinaturaRetirada: input?.assinaturaRetirada },
+    "caixa",
+  );
+  const entregueEm = (os as unknown as { entregueEm?: unknown }).entregueEm;
+  return { osId: (osId ?? "").trim(), entregue: true, entregueEm: typeof entregueEm === "string" ? entregueEm : null };
+}
+
+async function registrarEntregaInternaV3(storeId: string, osId: string, input: RegistrarEntregaInputV3, perfil: "operacoes" | "caixa"): Promise<OrdemServico> {
   const sid = (storeId ?? "").trim();
   const id = (osId ?? "").trim();
   assertActiveStoreId(sid, "Operações V3");
@@ -139,8 +170,14 @@ export async function registrarEntregaV3(storeId: string, osId: string, input: R
 
   const session = await auth();
   if (!session?.user?.id) throw new Error("Faça login para registrar a entrega.");
-  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.entregarOs, "Sem permissão para entregar esta OS.");
+  const guard =
+    perfil === "caixa"
+      ? await requireEnterpriseWith(sid, (p) => p.pdv.entregarOs, "Seu perfil não pode entregar OS no caixa.")
+      : await requireEnterpriseWith(sid, (p) => p.operacoes.entregarOs, "Sem permissão para entregar esta OS.");
   if (!guard.ok) throw new Error(guard.error);
+  if (perfil === "caixa" && (input.semCobranca || input.dataEntrega)) {
+    throw new Error("No caixa a entrega é registrada agora e só com a cobrança em dia. Peça ao gerente para autorizar exceções.");
+  }
 
   const operador = operadorLabel(session);
   const recebidoPorInformado = (input.recebidoPor ?? "").trim();

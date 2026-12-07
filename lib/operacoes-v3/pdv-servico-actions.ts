@@ -463,7 +463,41 @@ export async function receberOSV3<I extends ReceberOSInputV3>(storeId: string, o
   }
 }
 
-async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, input: ReceberOSInputV3): Promise<ReceberOSResultV3 | RecusaConfirmacaoImediataV3> {
+/**
+ * A3 · D-CAIXA-1: o perfil Caixa recebe OS pelo MESMO writer (mesmas travas, replay, sessão
+ * ABERTA da loja, elegibilidade comercial e título), com gate próprio `pdv.receberOs` — sem
+ * `operacoes.*`, sem desconto, estorno ou a prazo (esses writers seguem exigindo
+ * `editarOs && gerarCobranca`). Resultado SEM o payload da OS (senha, credenciais, fotos e
+ * dados técnicos ficam de fora); comprovante e espelho de pagamento vão juntos.
+ */
+export type ReceberOSNoCaixaResultV3 = Omit<ReceberOSResultV3, "os"> & { osId: string };
+
+export async function receberOSNoCaixaV3(storeId: string, osId: string, input: Omit<ReceberOSInputV3, "confirmacaoClienteV3">): Promise<ReceberOSNoCaixaResultV3> {
+  const entrada: ReceberOSInputV3 = {
+    valor: input?.valor,
+    forma: input?.forma,
+    linhas: input?.linhas,
+    sessaoId: input?.sessaoId,
+    intencao: input?.intencao,
+    observacao: input?.observacao,
+    operacaoId: input?.operacaoId,
+    saldoEsperado: input?.saldoEsperado,
+  };
+  if (!(entrada.sessaoId ?? "").trim()) throw new Error("Caixa fechado: abra o caixa no PDV antes de receber.");
+  const r = await executarRecebimentoImediatoOSV3(storeId, osId, entrada, "caixa");
+  if ("estado" in r) throw new Error(r.mensagem);
+  return {
+    osId: (osId ?? "").trim(),
+    pagamento: r.pagamento,
+    valorRecebido: r.valorRecebido,
+    op: r.op,
+    recibo: r.recibo,
+    ...(r.operacaoId ? { operacaoId: r.operacaoId } : {}),
+    ...(r.jaRegistrado ? { jaRegistrado: true } : {}),
+  };
+}
+
+async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, input: ReceberOSInputV3, perfil: "operacoes" | "caixa" = "operacoes"): Promise<ReceberOSResultV3 | RecusaConfirmacaoImediataV3> {
   const sid = (storeId ?? "").trim();
   const id = (osId ?? "").trim();
   assertActiveStoreId(sid, "Operações V3");
@@ -473,7 +507,11 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
   if (!session?.user?.id) throw new Error("Faça login para receber a OS.");
   // A1-001 (F02): movimentar dinheiro exige `gerarCobranca` (mesma regra do recebimento misto);
   // `editarOs` sozinho (ex.: técnico) não recebe, não estorna nem formaliza a prazo.
-  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs && p.operacoes.gerarCobranca, "Sem permissão para receber esta OS.");
+  // A3 · D-CAIXA-1: no caixa o gate é `pdv.receberOs` (perfil Caixa), nunca `operacoes.*`.
+  const guard =
+    perfil === "caixa"
+      ? await requireEnterpriseWith(sid, (p) => p.pdv.receberOs, "Seu perfil não pode receber OS no caixa.")
+      : await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs && p.operacoes.gerarCobranca, "Sem permissão para receber esta OS.");
   if (!guard.ok) throw new Error(guard.error);
 
   if (input.confirmacaoClienteV3 && !OPERACAO_ID_PATTERN_V3.test(input.operacaoId ?? "")) throw new Error("Identificador da confirmação original obrigatório.");
