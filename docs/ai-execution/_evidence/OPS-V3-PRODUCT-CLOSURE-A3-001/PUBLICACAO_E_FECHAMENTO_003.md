@@ -212,12 +212,16 @@ Procedimento recomendado no dia:
 2. Sem `terminalId`, o `/abrir` devolve a sessão já aberta da loja (`alreadyOpen`) — mesmo a de outro operador — e
    ela **não** vira própria.
 
-**Crédito no Caixa — fail-closed até a decisão do Founder:**
-- OS com saldo formalizado a prazo (`ALLOW_AUTHORIZED_CREDIT`) **não** sai pelo Caixa. O resumo mostra
-  `entregavel: false` com o motivo "saldo a prazo… Peça ao gerente para entregar pela Operações".
-- A entrega a prazo continua pela Operações (`operacoes.entregarOs`).
-- A decisão recomendada (o Caixa entrega crédito já autorizado por quem pode) **só será implementada depois da
-  confirmação expressa do Founder**.
+**Crédito no Caixa — `AUTHORIZED_CREDIT_DELIVERY=APPROVED` (Founder, GOAL OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004):**
+- OS com saldo **já formalizado a prazo** por quem concede crédito (`lancarOSAPrazoV3` / recebimento misto —
+  `operacoes.editarOs && gerarCobranca`; o perfil Caixa não tem) **sai pelo Caixa**: o resumo mostra
+  `entregavel: true` e o novo campo `saldoAPrazo: { valor, vencimento }` — a UI precisa deixar claro que esse
+  saldo **continua em aberto** (a entrega não quita, não cria movimento de caixa e não altera `aPrazoV3`).
+- A decisão é a da guarda oficial recalculada sob a trava da OS: estorno/baixa que deixe o saldo acima do crédito
+  autorizado, espelho `aPrazoV3` sem o marcador do servidor no título, ou título ausente ⇒ bloqueado.
+- O Caixa continua sem formalizar crédito, ampliar limite, dispensar saldo ou mudar condições.
+- Trilha: o evento `entrega_cliente` grava `canalEntrega` e, com crédito, `entregaAPrazo` (saldo, valor autorizado,
+  vencimento, quem autorizou e quando).
 
 **Revogação da dispensa** — `revogarEntregaSemCobrancaV3ComResultado(storeId, osId, { motivo })`. É tela do
 gerente/bancada, com o gate `operacoes.entregarOs`, sem PIN (revogar só restringe).
@@ -241,7 +245,7 @@ gerente/bancada, com o gate `operacoes.entregarOs`, sem PIN (revogar só restrin
   `entregaSemCobrancaHistoricoV3` com `substituidaEm`/`substituidaPorId` (B-5).
 - Definir a variável em Production é decisão do Founder — ver `docs/security/SUPERVISOR_PIN_AUDITORIA_E_PROPOSTA_003.md` (#443).
 
-**Novos estados a desenhar:** sessão de outro operador **na HUB** · crédito bloqueado no Caixa · dispensa
+**Novos estados a desenhar:** sessão de outro operador **na HUB** · entrega com saldo a prazo no Caixa (`saldoAPrazo`, saldo segue em aberto) · dispensa
 revogada · loja sem PIN de supervisor habilitado.
 
 ### 5.3 Riscos residuais e decisões pendentes (SECURITY-CLOSURE-003)

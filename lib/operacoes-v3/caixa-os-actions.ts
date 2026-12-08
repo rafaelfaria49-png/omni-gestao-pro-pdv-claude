@@ -42,6 +42,11 @@ export type OSCaixaResumoV3 = {
   entregavel: boolean;
   /** Motivo do bloqueio de entrega, quando houver (texto operacional). */
   motivoBloqueioEntrega?: string;
+  /**
+   * SECURITY-004: saldo JÁ formalizado a prazo pelo gerente (guarda oficial). A entrega no caixa
+   * não quita nem altera esse saldo — a UI deve mostrar que ele continua em aberto.
+   */
+  saldoAPrazo?: { valor: number; vencimento: string | null };
 };
 
 type Payload = OrdemServico & Record<string, unknown>;
@@ -94,9 +99,11 @@ function resumir(
     (!dispensaPreAutorizadaPorSupervisorV3(payload.entregaSemCobrancaV3, sid) ||
       !globalSupervisorPinListedForStore(sid) ||
       !supervisoresAtivos.has(String((payload.entregaSemCobrancaV3 as { supervisorId?: unknown } | undefined)?.supervisorId ?? "")));
-  // SECURITY-CLOSURE-003: entrega com saldo a prazo no caixa aguarda a decisão do Founder (fail-closed).
-  const creditoNoCaixa = projecao.decisao === "ALLOW_AUTHORIZED_CREDIT";
-  const financeiroOk = autorizadaParaEntregaFinanceiraV3(projecao.decisao) && !semCobrancaSemGerente && !creditoNoCaixa;
+  // SECURITY-004 · AUTHORIZED_CREDIT_DELIVERY=APPROVED: saldo JÁ formalizado a prazo (guarda oficial
+  // ALLOW_AUTHORIZED_CREDIT) é entregável no caixa; o saldo continua em aberto no título.
+  const creditoFormalizado = projecao.decisao === "ALLOW_AUTHORIZED_CREDIT";
+  const financeiroOk = autorizadaParaEntregaFinanceiraV3(projecao.decisao) && !semCobrancaSemGerente;
+  const aPrazo = creditoFormalizado ? (payload.aPrazoV3 as { vencimento?: unknown } | undefined) : undefined;
   const recebido = titulo ? sumPagamentosFromHistoricoPayload(titulo.payload) : projecao.totalEsperado == null ? null : 0;
   return {
     osId: row.id,
@@ -110,12 +117,13 @@ function resumir(
     recebido,
     saldo: projecao.saldo ?? (projecao.totalEsperado != null && recebido != null ? Math.max(0, projecao.totalEsperado - recebido) : null),
     entregavel: liberada && financeiroOk,
+    ...(creditoFormalizado && projecao.saldo != null
+      ? { saldoAPrazo: { valor: projecao.saldo, vencimento: texto(aPrazo?.vencimento) || null } }
+      : {}),
     ...(!liberada
       ? { motivoBloqueioEntrega: "A OS ainda não foi liberada pela bancada (precisa estar Pronta)." }
       : semCobrancaSemGerente
         ? { motivoBloqueioEntrega: "Entrega sem cobrança no caixa só com a dispensa autorizada pelo gerente." }
-        : creditoNoCaixa
-          ? { motivoBloqueioEntrega: "Esta OS tem saldo a prazo: a entrega no caixa ainda não está liberada para crédito. Peça ao gerente para entregar pela Operações." }
         : !financeiroOk
           ? { motivoBloqueioEntrega: projecao.motivoBloqueio || "A cobrança da OS precisa estar em dia para entregar." }
         : {}),

@@ -496,12 +496,28 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
       const ativo = await tx.user.findFirst({ where: { id: supervisorDaDispensa, ...SUPERVISOR_ROLE_FILTER }, select: { id: true } });
       if (!ativo) throw new Error("A dispensa de cobrança desta OS não tem mais um gerente autorizado. Peça nova autorização.");
     }
-    // SECURITY-CLOSURE-003 · decisão de produto PENDENTE (Founder): o caixa entregar OS com saldo
-    // já formalizado a prazo por quem pode. Até a confirmação, fail-closed — o caixa não entrega
-    // com crédito; a entrega a prazo continua pela Operações (gate `operacoes.entregarOs`).
-    if (perfil === "caixa" && projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_CREDIT") {
-      throw new Error("Esta OS tem saldo a prazo: a entrega no caixa ainda não está liberada para crédito. Peça ao gerente para entregar pela Operações.");
-    }
+    // OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004 · AUTHORIZED_CREDIT_DELIVERY=APPROVED (Founder):
+    // o Caixa ENTREGA OS cujo saldo JÁ foi formalizado a prazo por quem pode conceder crédito
+    // (`lancarOSAPrazoV3` / recebimento misto: `operacoes.editarOs && gerarCobranca` — o perfil
+    // Caixa não tem). Nada aqui concede, amplia ou dispensa crédito: a decisão é a da guarda
+    // oficial recalculada AGORA, sob a trava da OS (autorização `pendente`, título da própria OS,
+    // valor ≥ saldo atual e ≤ título, marcador `a_prazo_autorizado` gravado pelo servidor no
+    // ledger). Estorno/baixa concorrente que invalide a formalização cai em BLOCK_PENDING_BALANCE.
+    // O caixa não envia `semCobranca` nem `dataEntrega` (recusado acima) e não toca em `aPrazoV3`.
+    const entregaAPrazo =
+      projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_CREDIT" && payload.aPrazoV3 && typeof payload.aPrazoV3 === "object"
+        ? (() => {
+            const a = payload.aPrazoV3 as Record<string, unknown>;
+            return {
+              saldo: projecaoFinanceira.saldo,
+              valorAutorizado: a.valor,
+              vencimento: a.vencimento,
+              autorizadoPor: a.autorizadoPor,
+              autorizadoEm: a.autorizadoEm,
+              tituloLocalKey: a.tituloLocalKey,
+            };
+          })()
+        : null;
 
     // Revisão B-5: uma dispensa ATIVA substituída pela dispensa pedida nesta entrega (Operações) vai
     // para o histórico — quem pré-autorizou, quando e por quê não somem do registro.
@@ -561,6 +577,9 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
         observacao,
         decisaoFinanceira: projecaoFinanceira.decisao,
         entregaSemCobranca: !!autorizacaoSemCobranca,
+        // SECURITY-004: canal da entrega e, com crédito, o snapshot da formalização usada (auditoria).
+        canalEntrega: perfil,
+        ...(entregaAPrazo ? { entregaAPrazo } : {}),
         // Data efetiva em campo próprio; o evento continua com o horário real do registro.
         ...(input.dataEntrega ? { entregueEm } : {}),
         ...(entregaRetroativa ? { entregaRetroativa: true } : {}),

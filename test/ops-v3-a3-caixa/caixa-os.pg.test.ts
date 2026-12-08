@@ -665,19 +665,167 @@ describe("SECURITY-CLOSURE-003 · revisão B-3: resumo do caixa revalida o super
   });
 });
 
-describe("SECURITY-CLOSURE-003 · crédito no caixa: fail-closed até a decisão do Founder", () => {
-  it("OS com saldo formalizado a prazo: o Caixa não entrega (nem aparece entregável); a Operações entrega", async () => {
+// OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004 · AUTHORIZED_CREDIT_DELIVERY=APPROVED (Founder): o Caixa
+// entrega OS com saldo JÁ formalizado a prazo pelo gerente; nunca concede, amplia ou dispensa crédito.
+describe("SECURITY-004 · crédito autorizado: o Caixa entrega OS com saldo formalizado a prazo", () => {
+  const eventoEntrega = (p: Payload) => (p.timeline as Payload[]).find((e) => e.tipo === "entrega_cliente");
+
+  it("positivo: entregável no resumo; entrega sem quitar, sem mexer no crédito e sem movimento de caixa; trilha auditável", async () => {
+    const sid = await novaLoja();
+    const osId = await novaOS(sid);
+    sessao.role = "GERENTE";
+    await lancarOSAPrazoV3(sid, osId, { vencimento: VENC, operacaoId: gerarOperacaoIdV3() });
+    const aPrazoAntes = (await lerOS(osId)).aPrazoV3;
+    const tituloAntes = await titulo(sid, osId);
+    sessao.role = "CAIXA";
+    expect(await resumoOSNoCaixaV3(sid, osId)).toMatchObject({ entregavel: true, saldo: 420, saldoAPrazo: { valor: 420, vencimento: VENC } });
+    expect((await resumoOSNoCaixaV3(sid, osId)).motivoBloqueioEntrega).toBeUndefined();
+
+    await expect(entregarOSNoCaixaV3(sid, osId, { recebidoPor: "Cliente" })).resolves.toMatchObject({ osId, entregue: true });
+    const p = await lerOS(osId);
+    expect(p.operacaoStatusV3).toBe("entregue");
+    // O crédito continua exatamente como o gerente formalizou; o título segue em aberto.
+    expect(p.aPrazoV3).toEqual(aPrazoAntes);
+    const t = await titulo(sid, osId);
+    expect(t?.status).toBe(tituloAntes?.status);
+    expect(t?.status).not.toBe("pago");
+    expect(pagamentosDo(t)).toEqual([]);
+    expect(await prisma.caixaOperacao.count({ where: { storeId: sid } })).toBe(0);
+    expect(eventoEntrega(p)?.metadata).toMatchObject({
+      decisaoFinanceira: "ALLOW_AUTHORIZED_CREDIT",
+      canalEntrega: "caixa",
+      entregaAPrazo: { saldo: 420, valorAutorizado: 420, vencimento: VENC },
+    });
+    // Replay: idempotente (uma entrega só).
+    await entregarOSNoCaixaV3(sid, osId);
+    expect(((await lerOS(osId)).timeline as Payload[]).filter((e) => e.tipo === "entrega_cliente")).toHaveLength(1);
+  });
+
+  it("positivo: parte paga no caixa depois da formalização — o resto a prazo continua entregável", async () => {
+    const sid = await novaLoja();
+    const caixa = await abrirCaixa(sid);
+    const osId = await novaOS(sid);
+    sessao.role = "GERENTE";
+    await lancarOSAPrazoV3(sid, osId, { vencimento: VENC, operacaoId: gerarOperacaoIdV3() });
+    sessao.role = "CAIXA";
+    await receberOSNoCaixaV3(sid, osId, { linhas: [{ forma: "pix", valor: 100 }], sessaoId: caixa, operacaoId: gerarOperacaoIdV3() });
+    expect(await resumoOSNoCaixaV3(sid, osId)).toMatchObject({ entregavel: true, saldo: 320, saldoAPrazo: { valor: 320 } });
+    await entregarOSNoCaixaV3(sid, osId);
+    expect(eventoEntrega(await lerOS(osId))?.metadata).toMatchObject({ decisaoFinanceira: "ALLOW_AUTHORIZED_CREDIT", entregaAPrazo: { saldo: 320 } });
+  });
+
+  it("negativo: saldo SEM formalização a prazo continua bloqueado no caixa", async () => {
+    const sid = await novaLoja();
+    const osId = await novaOS(sid);
+    expect(await resumoOSNoCaixaV3(sid, osId)).toMatchObject({ entregavel: false });
+    expect((await resumoOSNoCaixaV3(sid, osId)).saldoAPrazo).toBeUndefined();
+    await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow();
+    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
+  });
+
+  it("negativo: estorno depois da formalização deixa o saldo ACIMA do crédito autorizado — caixa bloqueado", async () => {
+    const sid = await novaLoja();
+    sessao.role = "GERENTE";
+    const caixaGerente = await abrirCaixa(sid);
+    const osId = await novaOS(sid);
+    await receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 100 }], sessaoId: caixaGerente, operacaoId: gerarOperacaoIdV3() });
+    await lancarOSAPrazoV3(sid, osId, { vencimento: VENC, operacaoId: gerarOperacaoIdV3() });
+    expect((await lerOS(osId)).aPrazoV3).toMatchObject({ valor: 320 });
+    await estornarRecebimentoOSV3(sid, osId, { sessaoId: caixaGerente, motivo: "QA estorno" });
+    sessao.role = "CAIXA";
+    expect(await resumoOSNoCaixaV3(sid, osId)).toMatchObject({ entregavel: false });
+    await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow(/saldo pendente/i);
+    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
+  });
+
+  it("negativo: espelho `aPrazoV3` sem o marcador do servidor no título (forjado/importado) não libera o caixa", async () => {
+    const sid = await novaLoja();
+    const caixa = await abrirCaixa(sid);
+    const osId = await novaOS(sid);
+    // Título REAL da OS (recebimento parcial), mas sem nenhuma formalização a prazo no ledger.
+    await receberOSNoCaixaV3(sid, osId, { linhas: [{ forma: "pix", valor: 100 }], sessaoId: caixa, operacaoId: gerarOperacaoIdV3() });
+    expect(await titulo(sid, osId)).not.toBeNull();
+    const p = await lerOS(osId);
+    await prisma.ordemServico.update({
+      where: { id: osId },
+      data: {
+        payload: {
+          ...p,
+          aPrazoV3: { modo: "a_prazo", status: "pendente", valor: 320, vencimento: VENC, tituloLocalKey: localKeyContaReceberOSV3(sid, osId), autorizadoEntrega: true, autorizadoEm: new Date().toISOString(), autorizadoPor: "Forjado" },
+        } as unknown as Prisma.InputJsonValue,
+      },
+    });
+    expect(await resumoOSNoCaixaV3(sid, osId)).toMatchObject({ entregavel: false });
+    await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow();
+    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
+  });
+
+  it("permissões: Vendedor/Técnico não entregam no caixa; loja fora do acesso recusa; Caixa segue sem formalizar crédito", async () => {
+    const sid = await novaLoja();
+    const osId = await novaOS(sid);
+    sessao.role = "CAIXA";
+    await expect(lancarOSAPrazoV3(sid, osId, { vencimento: VENC, operacaoId: gerarOperacaoIdV3() })).rejects.toThrow(/Sem permissão/);
+    sessao.role = "GERENTE";
+    await lancarOSAPrazoV3(sid, osId, { vencimento: VENC, operacaoId: gerarOperacaoIdV3() });
+    for (const papel of ["VENDEDOR", "TECNICO"]) {
+      sessao.role = papel;
+      await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow(/não pode entregar OS no caixa/);
+    }
+    sessao.role = "CAIXA";
+    sessao.allowedStoreIds.splice(sessao.allowedStoreIds.indexOf(sid), 1);
+    await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow();
+    sessao.allowedStoreIds.push(sid);
+    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
+    // Pelo caixa não há dispensa: um `semCobranca` injetado é descartado pelo writer do caixa — a
+    // entrega acontece pelo crédito formalizado, sem dispensa gravada.
+    await entregarOSNoCaixaV3(sid, osId, { semCobranca: { categoria: "cortesia", motivo: "x" } } as never);
+    const p = await lerOS(osId);
+    expect(p.operacaoStatusV3).toBe("entregue");
+    expect(p.entregaSemCobrancaV3).toBeUndefined();
+    expect(eventoEntrega(p)?.metadata).toMatchObject({ decisaoFinanceira: "ALLOW_AUTHORIZED_CREDIT", entregaSemCobranca: false });
+  });
+
+  it("concorrência: entrega no caixa × estorno do gerente na mesma OS — nunca entrega com crédito inválido", async () => {
+    const sid = await novaLoja();
+    sessao.role = "GERENTE";
+    const caixaGerente = await abrirCaixa(sid);
+    const osId = await novaOS(sid);
+    await receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 100 }], sessaoId: caixaGerente, operacaoId: gerarOperacaoIdV3() });
+    await lancarOSAPrazoV3(sid, osId, { vencimento: VENC, operacaoId: gerarOperacaoIdV3() });
+    // As duas chamadas compartilham o mock de sessão: o papel GERENTE cobre os dois gates
+    // (`pdv.entregarOs` e `operacoes.gerarCobranca`), e o caixa usado é o do próprio gerente.
+    const [entrega, estorno] = await Promise.allSettled([
+      entregarOSNoCaixaV3(sid, osId, { recebidoPor: "Cliente" }),
+      estornarRecebimentoOSV3(sid, osId, { sessaoId: caixaGerente, motivo: "QA concorrente" }),
+    ]);
+    const p = await lerOS(osId);
+    const t = await titulo(sid, osId);
+    // Lado recusado nunca deixa efeito parcial. (A frio, o estorno pode estourar o timeout da
+    // transação interativa esperando a trava da OS — falha segura, sem escrita.)
+    if (estorno.status === "rejected") expect(pagamentosDo(t)).toEqual([100]);
+    if (entrega.status === "fulfilled") {
+      // Entregou ANTES do estorno, sob a trava: o snapshot prova crédito válido naquele instante.
+      expect(p.operacaoStatusV3).toBe("entregue");
+      expect(eventoEntrega(p)?.metadata).toMatchObject({ decisaoFinanceira: "ALLOW_AUTHORIZED_CREDIT", entregaAPrazo: { saldo: 320, valorAutorizado: 320 } });
+    } else {
+      // Recusada: só porque o estorno venceu a trava e o saldo passou do crédito autorizado.
+      expect(estorno.status).toBe("fulfilled");
+      expect(String((entrega.reason as Error).message)).toMatch(/saldo pendente/i);
+      expect(p.operacaoStatusV3).toBe("pronta");
+    }
+  });
+
+  it("concorrência: duas entregas simultâneas no caixa — uma entrega só", async () => {
     const sid = await novaLoja();
     const osId = await novaOS(sid);
     sessao.role = "GERENTE";
     await lancarOSAPrazoV3(sid, osId, { vencimento: VENC, operacaoId: gerarOperacaoIdV3() });
     sessao.role = "CAIXA";
-    expect(await resumoOSNoCaixaV3(sid, osId)).toMatchObject({ entregavel: false, motivoBloqueioEntrega: expect.stringMatching(/saldo a prazo/) });
-    await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow(/saldo a prazo/);
-    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
-    sessao.role = "GERENTE";
-    await registrarEntregaV3(sid, osId, { recebidoPor: "Cliente" });
-    expect((await lerOS(osId)).operacaoStatusV3).toBe("entregue");
+    const r = await Promise.allSettled([entregarOSNoCaixaV3(sid, osId), entregarOSNoCaixaV3(sid, osId)]);
+    expect(r.every((x) => x.status === "fulfilled")).toBe(true);
+    const p = await lerOS(osId);
+    expect((p.timeline as Payload[]).filter((e) => e.tipo === "entrega_cliente")).toHaveLength(1);
+    expect((p.termosGarantiaV3 ?? []).length).toBe(1);
   });
 });
 
