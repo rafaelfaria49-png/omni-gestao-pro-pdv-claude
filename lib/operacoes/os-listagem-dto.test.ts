@@ -79,4 +79,14 @@ describe("A2-001 · F12 — projeção de listagem da OS", () => {
     expect(comDadosSensiveisDoDetalhe(lista, { ...completa, id: "outra" } as never)).toBe(lista);
     expect(comDadosSensiveisDoDetalhe(lista, null)).toBe(lista);
   });
+
+  it("A3 · P-2: senha do legado `aparelho.senha` sai da listagem (tipo fica) e volta pelo detalhe", () => {
+    const completa = { ...osCompleta(), aparelho: { imei: "350000000000001", senha: "2468", senhaTipo: "numerica" } };
+    const p = projetarOSListagem(completa) as Record<string, any>;
+    expect(p.aparelho).toEqual({ imei: "350000000000001", senhaTipo: "numerica" });
+    expect(JSON.stringify(p)).not.toContain("2468");
+    expect(completa.aparelho.senha).toBe("2468");
+    const v = comDadosSensiveisDoDetalhe(p, completa as never) as Record<string, any>;
+    expect(v.aparelho).toEqual({ imei: "350000000000001", senha: "2468", senhaTipo: "numerica" });
+  });
 });
