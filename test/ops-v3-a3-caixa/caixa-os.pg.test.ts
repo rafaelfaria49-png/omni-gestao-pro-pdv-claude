@@ -45,6 +45,7 @@ import {
 } from "@/lib/operacoes-v3/caixa-sessao-autorizacao";
 import { createPinAuthorizationToken, resolvePinAuthorizationSecret } from "@/lib/auth/pin-authorization";
 import { POST as abrirCaixaRota } from "@/app/api/ops/caixa/abrir/route";
+import { entregarOSNoCaixaV3ComResultado, receberOSNoCaixaV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { gerarOperacaoIdV3, hojeLojaV3 } from "@/lib/operacoes-v3/recebimento-misto-model";
 import { localKeyContaReceberOSV3 } from "@/lib/operacoes-v3/payment-model";
 import { getOrdem } from "@/app/actions/ordens";
@@ -353,6 +354,20 @@ describe("D-CAIXA-1 · sessão AUTORIZADA: própria, compartilhada com superviso
     const op = await prisma.caixaOperacao.findFirstOrThrow({ where: { storeId: sid, tipo: "recebimento_cr" } });
     expect(op.sessaoId).toBe(alheia);
     expect(op.payload).toMatchObject({ operadorId: sessao.id, autorizacaoSessaoV3: { tipo: "compartilhada", sessaoId: alheia, supervisorId, supervisorNome: "Gerente QA A3C" } });
+  });
+
+  it("versões com resultado (F13): a recusa de regra chega ao operador como texto, não como erro genérico", async () => {
+    const sid = await novaLoja();
+    const alheia = await abrirCaixa(sid, "qa-a3c-outro-operador");
+    const propria = await abrirCaixa(sid);
+    const osId = await novaOS(sid);
+    const r1 = await receberOSNoCaixaV3ComResultado(sid, osId, { linhas: [{ forma: "pix", valor: 10 }], sessaoId: alheia, operacaoId: gerarOperacaoIdV3() });
+    expect(r1).toEqual({ ok: false, mensagem: expect.stringMatching(/outro operador/) });
+    const r2 = await receberOSNoCaixaV3ComResultado(sid, osId, { linhas: [{ forma: "pix", valor: 10 }], sessaoId: propria, operacaoId: gerarOperacaoIdV3(), saldoEsperado: 999 });
+    expect(r2).toEqual({ ok: false, mensagem: expect.stringMatching(/saldo desta OS mudou/) });
+    const r3 = await receberOSNoCaixaV3ComResultado(sid, osId, { linhas: [{ forma: "pix", valor: 420 }], sessaoId: propria, operacaoId: gerarOperacaoIdV3() });
+    expect(r3).toMatchObject({ ok: true, valor: { valorRecebido: 420 } });
+    expect(await entregarOSNoCaixaV3ComResultado(sid, osId)).toMatchObject({ ok: true, valor: { entregue: true } });
   });
 
   it("sessão legada (sem autoria) exige supervisor; várias sessões abertas: só a informada recebe", async () => {

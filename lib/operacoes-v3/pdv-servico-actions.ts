@@ -487,7 +487,15 @@ export async function receberOSNoCaixaV3(storeId: string, osId: string, input: O
     saldoEsperado: input?.saldoEsperado,
   };
   if (!(entrada.sessaoId ?? "").trim()) throw new Error("Caixa fechado: abra o caixa no PDV antes de receber.");
-  const r = await executarRecebimentoImediatoOSV3(storeId, osId, entrada, "caixa");
+  let r: Awaited<ReturnType<typeof executarRecebimentoImediatoOSV3>>;
+  try {
+    r = await executarRecebimentoImediatoOSV3(storeId, osId, entrada, "caixa");
+  } catch (e) {
+    // Recusas de regra (sessão, saldo, período, elegibilidade) viram `Error` simples para a
+    // mensagem chegar ao operador pelo contrato `ResultadoAcaoV3` (F13); o resto segue igual.
+    if (e instanceof RecusaRecebimentoImediatoV3 || e instanceof RecebimentoInelegivelErroV3) throw new Error(e.message);
+    throw e;
+  }
   if ("estado" in r) throw new Error(r.mensagem);
   return {
     osId: (osId ?? "").trim(),

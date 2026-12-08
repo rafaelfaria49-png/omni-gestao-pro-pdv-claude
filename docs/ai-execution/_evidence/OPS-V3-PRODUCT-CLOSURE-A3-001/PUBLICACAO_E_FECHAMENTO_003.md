@@ -117,3 +117,68 @@ Contratos que a Fase B **não pode** quebrar:
 - (A3) Leitura de OS é pura: status efetivo da garantia vem da hidratação; não reintroduzir escrita em leitura.
 - (A3) `movimentaEstoqueV3`: ausente = legado; só gravar quando o operador escolher.
 - (A3) Atendimento Rápido conclui pela entrega oficial; não criar caminho paralelo de entrega.
+
+### 5.1 Atualização OPS-V3-A3-FINAL-RECONCILIATION-002 (2026-12-08) — contratos definitivos para a Fase B
+
+Estado funcional real (backend pronto, **sem UI**; nada disto está na `main` até o merge de #437/#438):
+
+| Frente | PR | Estado |
+|---|---|---|
+| Caixa recebe/entrega OS | #438 | servidor + testes PG reais; UI a fazer |
+| "Movimenta estoque" sim/não | #437 | servidor + Nova OS; painéis de orçamento a fazer |
+| `Cancelada` na coluna | #440 | DRAFT, **bloqueada** (migration); runbook em `docs/deploy/RUNBOOK_OS_STATUS_CANCELADA_D_ENUM.md` |
+
+**Ações que a UI do Caixa usa** (sempre as versões `…ComResultado`, que devolvem `{ ok, valor | mensagem, aviso? }`
+e preservam o texto da recusa em produção — `lib/operacoes-v3/acoes-resultado-actions.ts`):
+
+| Ação | Uso |
+|---|---|
+| `buscarOSNoCaixaV3(storeId, termo)` / `resumoOSNoCaixaV3(storeId, osId)` | localizar OS e mostrar total, recebido, saldo, `entregavel` e `motivoBloqueioEntrega` (sem dados sensíveis) |
+| `sessoesCaixaParaReceberOSV3(storeId)` | sessões ABERTAS da loja: `sessaoId`, `terminalId`, `operador`, `abertaEm`, `propria` (sem valores) |
+| `receberOSNoCaixaV3ComResultado(storeId, osId, { linhas, sessaoId, operacaoId, saldoEsperado, intencao?, observacao? })` | recebimento integral ou parcial |
+| `entregarOSNoCaixaV3ComResultado(storeId, osId, { recebidoPor?, observacao?, assinaturaRetirada? })` | entrega; pode vir `aviso` (baixa de estoque pendente) |
+| `comprovanteOSNoCaixaV3(storeId, osId)` | reimpressão do comprovante vigente |
+| `autorizarEntregaSemCobrancaV3ComResultado(storeId, osId, { categoria, motivo })` | **tela do gerente/bancada, não do Caixa** |
+
+**Seleção de sessão autorizada (D-CAIXA-1):**
+- A UI **sempre** envia o `sessaoId` escolhido; o servidor nunca escolhe. Com uma única sessão `propria`, pré-selecionar;
+  com várias, o operador escolhe explicitamente (mostrar terminal + operador + horário de abertura).
+- Sessão `propria: true` → recebe direto.
+- Sessão de outro operador (ou sessão antiga sem autoria) → pedir o PIN do supervisor pelo fluxo canônico
+  `/api/auth/admin` com `action = "caixa_os_sessao_compartilhada"` e `resource = "sessao:<storeId>:<sessaoId>"`
+  (constantes em `lib/operacoes-v3/caixa-sessao-autorizacao.ts`); a autorização vale ~15 min (TTL do token) e
+  só para aquela sessão. Pertencer à loja **não** basta.
+- Sem sessão aberta → estado "Caixa fechado: abra o caixa no PDV" (não oferecer receber).
+- Sessões abertas pela rota oficial a partir desta versão gravam a autoria; sessões abertas antes ficam "sem
+  operador registrado" e exigem supervisor (comunicar isso na UI).
+
+**Recebimento integral e parcial:** valor ≤ saldo; enviar `saldoEsperado` (o saldo que a tela mostrou) — se mudou,
+a recusa "O saldo desta OS mudou…" pede para atualizar. `operacaoId` gerado UMA vez por confirmação e reenviado em
+retry (replay não cobra de novo; resposta traz `jaRegistrado`). Split de formas permitido. Sem desconto, estorno,
+a prazo ou data retroativa no Caixa (essas ações recusam o perfil).
+
+**Entrega com dispensa autorizada (D-CAIXA-2):**
+- Só OS Pronta/Recebida e aprovada pela guarda financeira oficial (`entregavel` do resumo é a fonte; não recalcular no cliente).
+- OS sem valor a cobrar só sai pelo Caixa com dispensa **pré-autorizada pelo gerente** (PIN de supervisor,
+  `action = "os_entrega_sem_cobranca"`, `resource = "os:<storeId>:<osId>"`), feita antes, fora do Caixa.
+  O resumo mostra "Entrega sem cobrança no caixa só com a dispensa autorizada pelo gerente" quando falta.
+- A dispensa **não perdoa saldo**: OS com valor a cobrar recusa a pré-autorização.
+- O Caixa nunca envia `semCobranca` nem `dataEntrega` (o tipo de entrada nem tem esses campos).
+
+**Controle de estoque por peça (#437):** `movimentaEstoqueV3` por peça — `true` movimenta, `false` nunca movimenta
+(custo comercial fica separado, fonte `sem_movimento_os`), ausente = legado. Só gravar quando o operador escolher;
+validado no servidor (Edição completa recusa valor inválido).
+
+**Dados sensíveis:** respostas do Caixa não trazem payload da OS, senha, credenciais, fotos, checklist, diagnóstico,
+custos ou peças; não buscar a OS completa por outras actions na tela do Caixa (`getOrdem` recusa o perfil).
+
+**Estados de erro e bloqueios operacionais a desenhar:** caixa fechado · sessão de outro operador (pedir supervisor)
+· sessão sem operador registrado · saldo mudou · período financeiro fechado · OS não liberada pela bancada · saldo
+pendente · dispensa ausente · OS de outra loja (não encontrada) · perfil sem permissão · falha genérica com retry
+seguro (mesmo `operacaoId`) · aviso pós-entrega de baixa de estoque pendente.
+
+**Dependência da ativação futura de `Cancelada` (#440):** enquanto a migration não for autorizada, OS cancelada
+continua com coluna `Aberto`; status exibido vem sempre do payload/hidratação (`statusV3FromOS`). KPIs de abertas e
+filtros não devem duplicar regra no cliente — passam a excluir canceladas sozinhos quando a flag for ligada.
+
+Fora do escopo desta atualização: protótipos B1/B2 (não modificados), C1–C5 (não iniciados).
