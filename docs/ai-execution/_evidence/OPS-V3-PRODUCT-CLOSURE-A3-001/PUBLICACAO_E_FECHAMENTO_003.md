@@ -186,3 +186,53 @@ continua com coluna `Aberto`; status exibido vem sempre do payload/hidratação 
 filtros não devem duplicar regra no cliente — passam a excluir canceladas sozinhos quando a flag for ligada.
 
 Fora do escopo desta atualização: protótipos B1/B2 (não modificados), C1–C5 (não iniciados).
+
+### 5.2 Atualização OPS-V3-A3-SECURITY-CLOSURE-003 (2026-12-08) — muda contratos da Fase B
+
+O estado mudou desde a 5.1:
+- **#437 já está na `main`** (6c45d14).
+- **#438 agora depende da #443** (consumo central do PIN de supervisor) — merge na ordem **#443 → #438**.
+- Backend pronto, **sem UI**.
+
+**Sessão de caixa — a MESMA regra vale no Caixa E no HUB de Operações** (imediato, misto/a prazo com entrada, estorno):
+- sessão **própria** (aberta pelo usuário, autoria gravada por `/api/ops/caixa/abrir`) → direto;
+- sessão de **outro operador** ou **legada** (sem autoria) → só com o PIN do supervisor escopado àquela sessão
+  (`caixa_os_sessao_compartilhada` / `sessao:<storeId>:<sessaoId>`), consumido pelo helper central;
+- `getCaixaSessaoAbertaV3` (HUB, Atendimento Rápido) devolve **só a sessão própria**; sem ela, `{ aberta: false }`
+  ("abra o caixa"). A HUB **não** oferece mais a sessão de outro operador. Para usar uma sessão compartilhada, a
+  Fase B precisa do pedido de PIN na HUB (hoje só existe o contrato no servidor);
+- recusa no misto: `code: "sessao_caixa_nao_autorizada"` (nova); no imediato/estorno, mensagem "outro operador" /
+  "não tem operador registrado".
+
+**Impacto no deploy, para comunicar à loja:** sessões abertas **antes** do deploy ficam sem autoria. Receber em
+qualquer uma delas, pela HUB ou pelo Caixa, passa a pedir supervisor.
+
+Procedimento recomendado no dia:
+1. Fechar o caixa e reabrir pelo PDV **com terminal**.
+2. Sem `terminalId`, o `/abrir` devolve a sessão já aberta da loja (`alreadyOpen`) — mesmo a de outro operador — e
+   ela **não** vira própria.
+
+**Crédito no Caixa — fail-closed até a decisão do Founder:**
+- OS com saldo formalizado a prazo (`ALLOW_AUTHORIZED_CREDIT`) **não** sai pelo Caixa. O resumo mostra
+  `entregavel: false` com o motivo "saldo a prazo… Peça ao gerente para entregar pela Operações".
+- A entrega a prazo continua pela Operações (`operacoes.entregarOs`).
+- A decisão recomendada (o Caixa entrega crédito já autorizado por quem pode) **só será implementada depois da
+  confirmação expressa do Founder**.
+
+**Revogação da dispensa** — `revogarEntregaSemCobrancaV3ComResultado(storeId, osId, { motivo })`. É tela do
+gerente/bancada, com o gate `operacoes.entregarOs`, sem PIN (revogar só restringe).
+- Só vale para dispensa **ativa e ainda não usada**. Dispensa usada (OS entregue / snapshot gravado) é recusada:
+  nada retroativo.
+- A dispensa fica `status: "revogado"` com `revogadoPorId/Nome`, `revogadoEm` e `motivoRevogacao`.
+- A revogação gera uma cópia em `entregaSemCobrancaHistoricoV3` e o evento `entrega_sem_cobranca_revogada` na timeline.
+- Corre sob a MESMA trava da entrega: ou entrega, ou revoga — nunca os dois.
+- Uma nova autorização posterior substitui a dispensa revogada sem apagar o histórico.
+
+**Lojas do PIN global (`SUPERVISOR_PIN_STORE_IDS`):**
+- Com a lista definida, fora dela o PIN não emite e não é aceito. Isso vale para sessão compartilhada,
+  pré-autorização e entrega pela dispensa (o resumo mostra `entregavel: false`).
+- Sem a lista, o contrato anterior continua.
+- Definir a variável em Production é decisão do Founder — ver `docs/security/SUPERVISOR_PIN_AUDITORIA_E_PROPOSTA_003.md` (#443).
+
+**Novos estados a desenhar:** sessão de outro operador **na HUB** · crédito bloqueado no Caixa · dispensa
+revogada · loja sem PIN de supervisor habilitado.

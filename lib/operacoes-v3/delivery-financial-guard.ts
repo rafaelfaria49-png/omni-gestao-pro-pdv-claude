@@ -38,6 +38,11 @@ export interface EntregaSemCobrancaV3 {
   supervisorId?: string;
   solicitadoPorId?: string;
   solicitadoPorNome?: string;
+  /** SECURITY-CLOSURE-003: revogação (antes de usada) — quem, quando e por quê. Nunca apagada. */
+  revogadoPorId?: string;
+  revogadoPorNome?: string;
+  revogadoEm?: string;
+  motivoRevogacao?: string;
 }
 
 export type EntregaFinanceiraDecisaoV3 =

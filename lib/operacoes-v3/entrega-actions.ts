@@ -16,7 +16,6 @@
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
 import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { EventoTimeline, OrdemServico } from "@/types/os";
@@ -24,7 +23,7 @@ import { prisma } from "@/lib/prisma";
 import { registroFinanceiroDaEmpresa } from "@/lib/gastos/financeiro-scope";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
-import { ADMIN_AUTHORIZATION_COOKIE, resolvePinAuthorizationSecret, verifyPinAuthorizationToken } from "@/lib/auth/pin-authorization";
+import { globalSupervisorPinAllowedForStore, verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
 import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { operacaoStatusToPrismaStatus } from "@/components/operacoes/lovable/utils/os-status";
@@ -193,9 +192,10 @@ export async function autorizarEntregaSemCobrancaV3(
   if (!session?.user?.id) throw new Error("Faça login para autorizar a entrega sem cobrança.");
   const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.entregarOs, "Sem permissão para autorizar entrega sem cobrança.");
   if (!guard.ok) throw new Error(guard.error);
-  const jar = await cookies();
-  const pin = await verifyPinAuthorizationToken(jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value, resolvePinAuthorizationSecret(), {
-    userId: session.user.id,
+  // SECURITY-CLOSURE-003: consumo CENTRAL do token (escopo exato, lojas do PIN global,
+  // supervisor revalidado) — e, de novo, dentro da transação.
+  const pin = await verifyScopedSupervisorAuthorization({
+    session,
     storeId: sid,
     action: ACAO_ENTREGA_SEM_COBRANCA_V3,
     resource: recursoEntregaSemCobrancaV3(sid, id),
@@ -204,7 +204,7 @@ export async function autorizarEntregaSemCobrancaV3(
   const solicitante = operadorLabel(session);
 
   const resultado = await comOSTravadaV3(sid, id, async (tx, row) => {
-    const supervisor = await tx.user.findFirst({ where: { id: pin.payload.supervisorId, ...SUPERVISOR_ROLE_FILTER }, select: { id: true, name: true } });
+    const supervisor = await tx.user.findFirst({ where: { id: pin.supervisorId, ...SUPERVISOR_ROLE_FILTER }, select: { id: true, name: true } });
     if (!supervisor) throw new Error("Supervisor não está mais autorizado.");
     const payload = row.payload;
     const from = statusV3FromOS(payload);
@@ -267,6 +267,78 @@ export async function autorizarEntregaSemCobrancaV3(
     return { autorizacao, jaAutorizada: false };
   });
   if (!resultado.jaAutorizada) {
+    revalidatePath("/dashboard/operacoes-v3");
+    revalidatePath("/dashboard/operacoes-v4-preview");
+  }
+  return { osId: id, ...resultado };
+}
+
+export type RevogarEntregaSemCobrancaResultV3 = { osId: string; autorizacao: EntregaSemCobrancaV3; jaRevogada: boolean };
+
+/**
+ * SECURITY-CLOSURE-003 · revogação da dispensa de cobrança AINDA NÃO USADA.
+ *
+ * - Sob a MESMA trava por OS da entrega (`comOSTravadaV3`): ou a entrega vence e a revogação é
+ *   recusada (a dispensa já foi usada — nada retroativo), ou a revogação vence e a entrega relê a
+ *   dispensa `revogado`, que a guarda oficial não aceita (`status === "ativo"`).
+ * - Nunca apaga: a dispensa fica gravada com `status: "revogado"` + quem/quando/motivo, e uma cópia
+ *   vai para `entregaSemCobrancaHistoricoV3` (uma nova autorização posterior não a sobrescreve).
+ * - Revogar só RESTRINGE (a OS volta a exigir cobrança): gate de quem autoriza/entrega pela
+ *   Operações (`operacoes.entregarOs`), motivo obrigatório, sem PIN.
+ */
+export async function revogarEntregaSemCobrancaV3(storeId: string, osId: string, input: { motivo: string }): Promise<RevogarEntregaSemCobrancaResultV3> {
+  const sid = (storeId ?? "").trim();
+  const id = (osId ?? "").trim();
+  assertActiveStoreId(sid, "Operações V3");
+  if (!id) throw new Error("OS não informada.");
+  const motivo = (input?.motivo ?? "").trim();
+  if (motivo.length < 3) throw new Error("Informe o motivo da revogação.");
+  if (motivo.length > 500) throw new Error("Motivo da revogação muito longo.");
+  const session = await auth();
+  if (!session?.user?.id) throw new Error("Faça login para revogar a dispensa de cobrança.");
+  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.entregarOs, "Sem permissão para revogar a dispensa de cobrança.");
+  if (!guard.ok) throw new Error(guard.error);
+  const revogadoPorId = session.user.id;
+  const revogadoPorNome = operadorLabel(session);
+
+  const resultado = await comOSTravadaV3(sid, id, async (tx, row) => {
+    const payload = row.payload;
+    const atual = payload.entregaSemCobrancaV3 as (Partial<EntregaSemCobrancaV3> & Record<string, unknown>) | undefined;
+    if (!atual || typeof atual !== "object" || Array.isArray(atual) || atual.storeId !== sid) {
+      throw new Error("Esta OS não tem dispensa de cobrança.");
+    }
+    if (atual.status === "revogado") return { autorizacao: atual as EntregaSemCobrancaV3, jaRevogada: true };
+    if (atual.status !== "ativo") throw new Error("Esta OS não tem dispensa de cobrança ativa.");
+    // Já USADA (entrega gravou o snapshot financeiro nela) ou OS entregue: é registro do fato.
+    if (statusV3FromOS(payload) === "entregue" || atual.snapshotFinanceiro) {
+      throw new Error("A OS já foi entregue com esta dispensa: ela não pode ser revogada retroativamente. Use a correção financeira auditada.");
+    }
+
+    const now = nowIso();
+    const revogada = { ...atual, status: "revogado", revogadoPorId, revogadoPorNome, revogadoEm: now, motivoRevogacao: motivo } as EntregaSemCobrancaV3;
+    const historico = Array.isArray(payload.entregaSemCobrancaHistoricoV3) ? (payload.entregaSemCobrancaHistoricoV3 as unknown[]) : [];
+    const timeline = Array.isArray(payload.timeline) ? (payload.timeline as EventoTimeline[]) : [];
+    const evento = makeEvento("observacao", revogadoPorNome, `Dispensa de cobrança revogada: ${motivo}`, {
+      evento: "entrega_sem_cobranca_revogada",
+      categoria: atual.categoria,
+      motivoOriginal: atual.motivo,
+      autorizadoPorId: atual.autorizadoPorId,
+      autorizadoEm: atual.autorizadoEm,
+      revogadoPorId,
+      revogadoEm: now,
+      motivoRevogacao: motivo,
+    });
+    const next = {
+      ...payload,
+      entregaSemCobrancaV3: revogada,
+      entregaSemCobrancaHistoricoV3: [...historico, revogada],
+      timeline: [...timeline, evento],
+      atualizadoEm: now,
+    } as OSPayloadFull;
+    await tx.ordemServico.update({ where: { id: row.id }, data: { payload: next as unknown as Prisma.InputJsonValue } });
+    return { autorizacao: revogada, jaRevogada: false };
+  });
+  if (!resultado.jaRevogada) {
     revalidatePath("/dashboard/operacoes-v3");
     revalidatePath("/dashboard/operacoes-v4-preview");
   }
@@ -416,9 +488,17 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
     // O supervisor da dispensa pré-autorizada é revalidado AGORA (papel canônico): a gravação no
     // payload não é a prova sozinha — quem perdeu o papel não sustenta mais a dispensa no caixa.
     if (perfil === "caixa" && projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_NO_CHARGE") {
+      // SECURITY-CLOSURE-003: a dispensa nasceu do PIN global — fora das lojas dele não vale.
+      if (!globalSupervisorPinAllowedForStore(sid)) throw new Error("A dispensa de cobrança desta OS não pode ser usada nesta loja. Peça ao gerente para entregar pela Operações.");
       const supervisorDaDispensa = String((payload.entregaSemCobrancaV3 as { supervisorId?: unknown }).supervisorId ?? "");
       const ativo = await tx.user.findFirst({ where: { id: supervisorDaDispensa, ...SUPERVISOR_ROLE_FILTER }, select: { id: true } });
       if (!ativo) throw new Error("A dispensa de cobrança desta OS não tem mais um gerente autorizado. Peça nova autorização.");
+    }
+    // SECURITY-CLOSURE-003 · decisão de produto PENDENTE (Founder): o caixa entregar OS com saldo
+    // já formalizado a prazo por quem pode. Até a confirmação, fail-closed — o caixa não entrega
+    // com crédito; a entrega a prazo continua pela Operações (gate `operacoes.entregarOs`).
+    if (perfil === "caixa" && projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_CREDIT") {
+      throw new Error("Esta OS tem saldo a prazo: a entrega no caixa ainda não está liberada para crédito. Peça ao gerente para entregar pela Operações.");
     }
 
     const autorizacaoSemCobranca =

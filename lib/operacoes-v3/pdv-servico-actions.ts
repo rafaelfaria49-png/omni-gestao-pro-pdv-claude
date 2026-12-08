@@ -33,15 +33,14 @@ import { requireModuleAction } from "@/lib/auth/module-access"
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
 import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { EventoTimeline, OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
-import { ADMIN_AUTHORIZATION_COOKIE, resolvePinAuthorizationSecret, verifyPinAuthorizationToken } from "@/lib/auth/pin-authorization";
-import { ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, exigirSessaoCaixaAutorizadaV3, recursoSessaoCaixaV3, SessaoCaixaNaoAutorizadaV3, type AutorizacaoSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
+import { verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
+import { ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, exigirSessaoCaixaAutorizadaV3, lerAberturaSessaoCaixaV3, recursoSessaoCaixaV3, SessaoCaixaNaoAutorizadaV3, type AutorizacaoSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { normalizeReceberStatus, RECEBER_STATUS } from "@/lib/financeiro/contracts/status";
 import {
@@ -192,17 +191,48 @@ export interface CaixaSessaoV3 {
   abertaEm?: string;
 }
 
+/**
+ * Sessão de caixa que ESTE usuário pode usar sem autorização extra: a aberta por ele (autoria
+ * gravada pela rota oficial `/api/ops/caixa/abrir`). SECURITY-CLOSURE-003: antes devolvia a sessão
+ * aberta MAIS RECENTE da loja (de qualquer operador) e a HUB lançava nela — seleção arbitrária.
+ * Sessão de outro operador ou legada (sem autoria) não é oferecida; usar uma exige o supervisor.
+ */
 export async function getCaixaSessaoAbertaV3(storeId: string): Promise<CaixaSessaoV3> {
   await requireModuleAction(storeId, "service")
   const sid = (storeId ?? "").trim();
   if (!sid) return { aberta: false };
+  const session = await auth();
+  const usuarioId = session?.user?.id?.trim();
+  if (!usuarioId) return { aberta: false };
   const sessao = await prisma.sessaoCaixa.findFirst({
-    where: { storeId: sid, status: "ABERTA" },
+    where: { storeId: sid, status: "ABERTA", payload: { path: ["aberturaV3", "usuarioId"], equals: usuarioId } },
     orderBy: { abertaEm: "desc" },
     select: { id: true, operador: true, abertaEm: true },
   });
   if (!sessao) return { aberta: false };
   return { aberta: true, sessaoId: sessao.id, operador: sessao.operador, abertaEm: sessao.abertaEm.toISOString() };
+}
+
+/**
+ * Supervisor que autorizou ESTE usuário a usar ESTA sessão de caixa (token escopado à ação
+ * `caixa_os_sessao_compartilhada` + sessão desta loja), pelo consumidor CENTRAL (lojas do PIN
+ * global, supervisor revalidado). `null` = sem autorização — a decisão final (própria ×
+ * compartilhada × recusa) é de `exigirSessaoCaixaAutorizadaV3`, na transação.
+ */
+async function supervisorDaSessaoCompartilhadaV3(session: Session, storeId: string, sessaoId: string | null | undefined): Promise<string | null> {
+  const sessao = (sessaoId ?? "").trim();
+  if (!sessao) return null;
+  // Sessão PRÓPRIA (ou inexistente) não precisa de co-assinatura — e o token nem é lido. A autoria
+  // é imutável (gravada na abertura); a decisão final continua na transação.
+  const row = await prisma.sessaoCaixa.findFirst({ where: { id: sessao, storeId }, select: { payload: true } });
+  if (!row || lerAberturaSessaoCaixaV3(row.payload)?.usuarioId === session.user?.id) return null;
+  const pin = await verifyScopedSupervisorAuthorization({
+    session,
+    storeId,
+    action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3,
+    resource: recursoSessaoCaixaV3(storeId, sessao),
+  });
+  return pin.ok ? pin.supervisorId : null;
 }
 
 // ----------------------------------------------------------------------------
@@ -547,20 +577,11 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
   const sessaoId = (input.sessaoId ?? "").trim();
   const operador = operadorLabel(session);
   const operadorId = session.user.id;
-  // A3 · D-CAIXA-1: no perfil Caixa, sessão de OUTRO operador (ou sem autoria) só com o token de
-  // supervisor escopado a ESTA sessão desta loja. O token é só verificado aqui; a decisão final
-  // (sessão própria × compartilhada × recusa) é tomada DENTRO da transação, com a sessão travada.
-  let supervisorIdDoToken: string | null = null;
-  if (perfil === "caixa" && sessaoId) {
-    const jar = await cookies();
-    const pin = await verifyPinAuthorizationToken(jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value, resolvePinAuthorizationSecret(), {
-      userId: operadorId,
-      storeId: sid,
-      action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3,
-      resource: recursoSessaoCaixaV3(sid, sessaoId),
-    });
-    supervisorIdDoToken = pin.ok ? pin.payload.supervisorId : null;
-  }
+  // A3 · D-CAIXA-1 + SECURITY-CLOSURE-003 (paridade HUB): em QUALQUER perfil (Caixa ou
+  // Operações), sessão de OUTRO operador (ou sem autoria) só com o token de supervisor escopado a
+  // ESTA sessão desta loja. O token é só verificado aqui; a decisão final (sessão própria ×
+  // compartilhada × recusa) é tomada DENTRO da transação, com a sessão travada.
+  const supervisorIdDoToken = await supervisorDaSessaoCompartilhadaV3(session, sid, sessaoId);
   const total = somaSplitV3(linhas);
   const obsBase = (input.observacao ?? "").trim();
   // Identidade = TOTAL por forma (centavos) + sessão + loja/OS. O v1 (pré-fix) da MESMA
@@ -613,16 +634,15 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
     // 3) Sessão de caixa ABERTA da loja, travada: o fechamento do caixa espera este recebimento.
     const sessao = sessaoId ? await travarSessaoCaixa(tx, sid, sessaoId) : null;
     if (!sessao || sessao.status !== "ABERTA") throw new RecusaRecebimentoImediatoV3("Caixa fechado: abra o caixa no PDV antes de receber.");
-    // A3 · D-CAIXA-1: o Caixa só lança na PRÓPRIA sessão ou numa sessão que o supervisor
-    // autorizou para ele. Pertencer à loja não basta; o servidor nunca escolhe a sessão.
-    let autorizacaoSessaoV3: AutorizacaoSessaoCaixaV3 | null = null;
-    if (perfil === "caixa") {
-      try {
-        autorizacaoSessaoV3 = await exigirSessaoCaixaAutorizadaV3(tx, { storeId: sid, sessaoId: sessao.id, usuarioId: operadorId, supervisorIdDoToken });
-      } catch (e) {
-        if (e instanceof SessaoCaixaNaoAutorizadaV3) throw new RecusaRecebimentoImediatoV3(e.message);
-        throw e;
-      }
+    // A3 · D-CAIXA-1 + SECURITY-CLOSURE-003: quem recebe (Caixa ou HUB de Operações) só lança na
+    // PRÓPRIA sessão ou numa sessão que o supervisor autorizou para ele. Pertencer à loja não
+    // basta; o servidor nunca escolhe a sessão.
+    let autorizacaoSessaoV3: AutorizacaoSessaoCaixaV3;
+    try {
+      autorizacaoSessaoV3 = await exigirSessaoCaixaAutorizadaV3(tx, { storeId: sid, sessaoId: sessao.id, usuarioId: operadorId, supervisorIdDoToken });
+    } catch (e) {
+      if (e instanceof SessaoCaixaNaoAutorizadaV3) throw new RecusaRecebimentoImediatoV3(e.message);
+      throw e;
     }
 
     // 4) OS travada, com o payload MAIS RECENTE — e só preço comercialmente elegível recebe.
@@ -843,6 +863,9 @@ export async function estornarRecebimentoOSV3(storeId: string, osId: string, inp
   const sessaoId = (input.sessaoId ?? "").trim();
   const operador = operadorLabel(session);
   const dataHora = nowIso();
+  // SECURITY-CLOSURE-003 (paridade): o estorno TIRA dinheiro da gaveta — mesma regra de sessão do
+  // recebimento (própria ou autorizada pelo supervisor), decidida na transação.
+  const supervisorIdDoToken = await supervisorDaSessaoCompartilhadaV3(session, sid, sessaoId);
 
   // UMA transação sob a trava por OS: o título é lido DEPOIS de qualquer recebimento
   // concorrente (misto/canônico) ter commitado — o estorno nunca reverte com base num
@@ -852,6 +875,7 @@ export async function estornarRecebimentoOSV3(storeId: string, osId: string, inp
     await conferirPendenciaFinanceiraV3(tx, sid, id, "", "outro");
     const sessao = sessaoId ? await travarSessaoCaixa(tx, sid, sessaoId) : null;
     if (!sessao || sessao.status !== "ABERTA") throw new Error("Caixa fechado: abra o caixa para estornar o recebimento.");
+    const autorizacaoSessaoV3 = await exigirSessaoCaixaAutorizadaV3(tx, { storeId: sid, sessaoId: sessao.id, usuarioId: session.user.id, supervisorIdDoToken });
     const { rowId, payload, os } = await lerOSTravadaV3(tx, sid, id);
 
     const localKey = localKeyContaReceberOSV3(sid, id);
@@ -927,6 +951,7 @@ export async function estornarRecebimentoOSV3(storeId: string, osId: string, inp
               ...(forma ? { formaPagamento: forma } : {}),
               refCaixaOperacaoId: parcela.operacao.id,
               historicoIndex: alvo.index,
+              autorizacaoSessaoV3,
               localId: `ops-v3-estorno:${sid}:${id}:${alvo.index}:${parcela.operacao.id}`,
             } as Prisma.InputJsonValue,
           },
@@ -944,7 +969,7 @@ export async function estornarRecebimentoOSV3(storeId: string, osId: string, inp
       autor: operador,
       autorTipo: "usuario",
       conteudo: `Estorno de recebimento: R$ ${estornado.toFixed(2)} · saldo R$ ${mirror.saldo.toFixed(2)} (${mirror.status}).${input.motivo ? " Motivo: " + input.motivo : ""}`,
-      metadata: { estornado, saldo: mirror.saldo, status: mirror.status, sessaoId: sessao.id, modo: "ultimo_pagamento" },
+      metadata: { estornado, saldo: mirror.saldo, status: mirror.status, sessaoId: sessao.id, modo: "ultimo_pagamento", autorizacaoSessaoV3 },
       criadoEm: dataHora,
     };
     const timeline = Array.isArray(payload.timeline) ? (payload.timeline as EventoTimeline[]) : [];
@@ -1213,7 +1238,15 @@ export async function registrarRecebimentoMistoOSV3(
   );
   if (!guard.ok) return falhaMistaV3("sem_permissao", guard.error);
 
-  const ctx = { storeId: sid, osId: id, operador: operadorLabel(session), operadorId: session.user.id, agora: nowIso() };
+  const ctx = {
+    storeId: sid,
+    osId: id,
+    operador: operadorLabel(session),
+    operadorId: session.user.id,
+    agora: nowIso(),
+    // SECURITY-CLOSURE-003: sessão de outro operador só com o supervisor (decidido na transação).
+    supervisorIdSessaoCompartilhada: await supervisorDaSessaoCompartilhadaV3(session, sid, input?.sessaoId),
+  };
   // Identidade da confirmação: a data de hoje não importa para ela (só valida vencimento ≥ hoje).
   const identidade = normalizarRecebimentoMistoV3(input, DATA_MINIMA_REPLAY_V3);
   // O opt-in de confirmação exige prova SERIALIZADA: validação prévia não libera uma

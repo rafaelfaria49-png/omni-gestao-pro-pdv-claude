@@ -22,6 +22,7 @@ import { localKeyContaReceberOSV3, type ComprovanteReciboV3 } from "./payment-mo
 import { statusV3FromOS } from "./status-machine";
 import { autorizadaParaEntregaFinanceiraV3, projetarEntregaFinanceiraV3 } from "./delivery-financial-guard";
 import { dispensaPreAutorizadaPorSupervisorV3, lerAberturaSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
+import { globalSupervisorPinAllowedForStore } from "@/lib/auth/supervisor-authorization";
 
 const SEM_PERMISSAO_CAIXA_OS = "Seu perfil não pode consultar OS no caixa.";
 const LIMITE_BUSCA = 20;
@@ -72,8 +73,12 @@ function resumir(
   const projecao = projetarEntregaFinanceiraV3({ storeId: sid, osId: row.id, payload, prismaValorTotal: Number(row.valorTotal ?? 0), titulo });
   const liberada = status === "pronta" || status === "recebida";
   // D-CAIXA-2: no caixa, "sem cobrança" só com a dispensa pré-autorizada pelo gerente.
-  const semCobrancaSemGerente = projecao.decisao === "ALLOW_AUTHORIZED_NO_CHARGE" && !dispensaPreAutorizadaPorSupervisorV3(payload.entregaSemCobrancaV3, sid);
-  const financeiroOk = autorizadaParaEntregaFinanceiraV3(projecao.decisao) && !semCobrancaSemGerente;
+  const semCobrancaSemGerente =
+    projecao.decisao === "ALLOW_AUTHORIZED_NO_CHARGE" &&
+    (!dispensaPreAutorizadaPorSupervisorV3(payload.entregaSemCobrancaV3, sid) || !globalSupervisorPinAllowedForStore(sid));
+  // SECURITY-CLOSURE-003: entrega com saldo a prazo no caixa aguarda a decisão do Founder (fail-closed).
+  const creditoNoCaixa = projecao.decisao === "ALLOW_AUTHORIZED_CREDIT";
+  const financeiroOk = autorizadaParaEntregaFinanceiraV3(projecao.decisao) && !semCobrancaSemGerente && !creditoNoCaixa;
   const recebido = titulo ? sumPagamentosFromHistoricoPayload(titulo.payload) : projecao.totalEsperado == null ? null : 0;
   return {
     osId: row.id,
@@ -91,6 +96,8 @@ function resumir(
       ? { motivoBloqueioEntrega: "A OS ainda não foi liberada pela bancada (precisa estar Pronta)." }
       : semCobrancaSemGerente
         ? { motivoBloqueioEntrega: "Entrega sem cobrança no caixa só com a dispensa autorizada pelo gerente." }
+        : creditoNoCaixa
+          ? { motivoBloqueioEntrega: "Esta OS tem saldo a prazo: a entrega no caixa ainda não está liberada para crédito. Peça ao gerente para entregar pela Operações." }
         : !financeiroOk
           ? { motivoBloqueioEntrega: projecao.motivoBloqueio || "A cobrança da OS precisa estar em dia para entregar." }
         : {}),

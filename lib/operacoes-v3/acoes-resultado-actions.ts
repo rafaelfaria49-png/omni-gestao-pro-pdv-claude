@@ -14,7 +14,9 @@ import {
   autorizarEntregaSemCobrancaV3,
   entregarOSNoCaixaV3,
   registrarEntregaV3,
+  revogarEntregaSemCobrancaV3,
   type AutorizarEntregaSemCobrancaResultV3,
+  type RevogarEntregaSemCobrancaResultV3,
   type EntregarOSNoCaixaInputV3,
   type EntregarOSNoCaixaResultV3,
   type RegistrarEntregaInputV3,
@@ -137,5 +139,18 @@ export async function autorizarEntregaSemCobrancaV3ComResultado(
     () => autorizarEntregaSemCobrancaV3(storeId, osId, solicitacao),
     "Não foi possível registrar a autorização agora. Atualize a OS e tente de novo.",
     "dispensa-cobranca",
+  );
+}
+
+/** SECURITY-CLOSURE-003: revoga a dispensa ainda não usada (motivo obrigatório; trilha preservada). */
+export async function revogarEntregaSemCobrancaV3ComResultado(
+  storeId: string,
+  osId: string,
+  input: { motivo: string },
+): Promise<ResultadoAcaoV3<RevogarEntregaSemCobrancaResultV3>> {
+  return comResultadoV3(
+    () => revogarEntregaSemCobrancaV3(storeId, osId, input),
+    "Não foi possível revogar a dispensa agora. Atualize a OS e tente de novo.",
+    "dispensa-cobranca-revogacao",
   );
 }
