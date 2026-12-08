@@ -65,4 +65,22 @@ describe("projetarConsumoEstoqueV4", () => {
     expect(view.pecas).toEqual([]);
     expect(view.podeBaixar).toBe(false);
   });
+
+  it("A3 · D-ESTOQUE: peça marcada para não movimentar não conta como baixa pendente nem como sem vínculo", () => {
+    const view = projetarConsumoEstoqueV4(
+      os({
+        pecas: [
+          { id: "p1", nome: "Tela", quantidade: 1, produtoId: "prod-a", movimentaEstoqueV3: "nao" },
+          { id: "p2", nome: "Bateria", quantidade: 1, produtoId: "prod-b", baixaEstoqueV3: false },
+        ] as never,
+      }),
+    );
+    expect(view.pecas[0]).toMatchObject({ vinculada: false, semMovimento: true });
+    expect(view.pecas[1]).toMatchObject({ vinculada: true });
+    expect(view.pecas[1]!.semMovimento).toBeUndefined();
+    expect([view.vinculadaCount, view.semVinculoCount]).toEqual([1, 0]);
+    expect(view.podeBaixar).toBe(true);
+    const soNao = projetarConsumoEstoqueV4(os({ pecas: [{ id: "p1", nome: "Tela", quantidade: 1, produtoId: "prod-a", movimentaEstoqueV3: "nao" }] as never }));
+    expect(soNao.podeBaixar).toBe(false);
+  });
 });

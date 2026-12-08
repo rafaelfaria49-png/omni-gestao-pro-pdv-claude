@@ -26,7 +26,8 @@ export const SITUACAO_RECEITA_LABEL: Record<SituacaoReceitaOS, string> = {
 
 export type ReceitaOS = { valorCentavos: number | null; situacao: SituacaoReceitaOS; detalhe: string }
 
-export type FonteMaterialOS = "consumo_os" | "previsto_os" | "consumo_legado"
+/** `sem_movimento_os` (A3 · D-ESTOQUE): peça com `movimentaEstoqueV3: "nao"` — custo comercial da linha, sem baixa física. */
+export type FonteMaterialOS = "consumo_os" | "previsto_os" | "consumo_legado" | "sem_movimento_os"
 
 /** Peça do orçamento baixada (ou a baixar) pelo adapter oficial — custo lido do razão. */
 export type MaterialDaOS = {
