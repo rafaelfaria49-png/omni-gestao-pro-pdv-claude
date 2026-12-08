@@ -632,8 +632,15 @@ describe("PG · Atendimento rápido retroativo (D11/D12)", () => {
     expect(p.aberturaV3.recepcao).toMatchObject({ dataEntrada: servico.iso, dataEntradaMeta: servico.meta });
     // Auditoria: nenhum evento retrodatado; a data efetiva vai em campo próprio.
     expect(p.timeline.every((e: Payload) => pertoDeAgora(e.criadoEm))).toBe(true);
-    const conclusao = p.timeline.find((e: Payload) => e.metadata?.atendimentoRapido === true && e.metadata?.para === "entregue");
+    // OPS-V3-A3-001: o atendimento libera ("pronta") e a ENTREGA OFICIAL registra a saída
+    // com a data efetiva informada (evento de agora, data em campo próprio).
+    const conclusao = p.timeline.find((e: Payload) => e.metadata?.atendimentoRapido === true && e.metadata?.para === "pronta");
     expect(conclusao.metadata.concluidoEm).toBe(servico.iso);
+    const entrega = p.timeline.filter((e: Payload) => e.tipo === "entrega_cliente");
+    expect(entrega).toHaveLength(1);
+    expect(entrega[0].metadata).toMatchObject({ para: "entregue", entregueEm: servico.iso });
+    expect(p.entregaV3).toMatchObject({ entregueEm: servico.iso });
+    expect(p.termosGarantiaV3).toHaveLength(1);
     // Dinheiro: na sessão ABERTA atual, com o horário real.
     const caixa = await prisma.caixaOperacao.findMany({ where: { storeId } });
     expect(caixa).toHaveLength(1);

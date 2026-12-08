@@ -9,7 +9,8 @@ import { requireModuleAction } from "@/lib/auth/module-access"
 //   1. resolve o cliente (Cliente Balcão singleton / novo / existente);
 //   2. cria a OS pelo caminho seguro `criarOSEnterpriseV3` (Nova OS write-path);
 //   3. recebe o pagamento por `receberOSV3` → entra no caixa/fechamento;
-//   4. conclui marcando a OS como "entregue" + tag `atendimentoRapidoV3`.
+//   4. conclui: libera ("pronta" + tag `atendimentoRapidoV3`) e entrega pelo writer OFICIAL
+//      `registrarEntregaV3` (guarda financeira, termo de garantia, estoque, evento) — A3.
 //
 // NÃO modifica PDV de produtos/finalizeSaleTransaction, Financeiro, estoque,
 // WhatsApp/Portal, BL-07, Marketplace nem Fiscal — só CHAMA serviços existentes.
@@ -44,6 +45,7 @@ import { gerarOrcamentoDaOS, aprovarOrcamentoV3 } from "./orcamento-actions";
 import { projetarStatusV2, statusV3FromOS } from "./status-machine";
 import { mutarPayloadOSV3, type OSPayloadV3 } from "./os-payload-lock";
 import { compensarOSIncompletaV3 } from "./compensacao-os";
+import { registrarEntregaV3 } from "./entrega-actions";
 import { resolverClienteOperacoesV3, type ClienteResolvidoOperacoesV3 } from "./cliente-resolver";
 import {
   chavePedidoAtendimentoRapidoV3,
@@ -127,6 +129,7 @@ export async function finalizarAtendimentoRapidoV3(
     forma: input.formaPagamento,
     concluidoEm,
     concluidoEmMeta: datas.datas.conclusao.meta,
+    entregaInformada: (input.dataConclusao ?? "").trim() !== "",
   };
   const observacaoRecebimento = `Atendimento rápido: ${input.servico.nome.trim()}`;
   const chavePedido = chavePedidoAtendimentoRapidoV3(input);
@@ -164,7 +167,13 @@ export async function finalizarAtendimentoRapidoV3(
   } else if (input.cliente.modo === "novo") {
     const nome = input.cliente.nome?.trim();
     if (!nome) throw new Error("Informe o nome do novo cliente ou use Cliente balcão.");
-    cliente = await resolverClienteOperacoesV3(sid, { modo: "novo", nome, telefone: input.cliente.telefone?.trim() || undefined }, opts);
+    // D-AR-CLIENTE: o cliente novo é idempotente por loja + operação — o reenvio do MESMO
+    // atendimento (ex.: após falha antes do recebimento) nunca cadastra um 2º cliente.
+    cliente = await resolverClienteOperacoesV3(
+      sid,
+      { modo: "novo", nome, telefone: input.cliente.telefone?.trim() || undefined },
+      { ...opts, chaveIdempotencia: `atendimento-rapido:${operacaoId}` },
+    );
   } else {
     cliente = await resolverClienteOperacoesV3(sid, { modo: "balcao" }, opts);
   }
@@ -200,7 +209,7 @@ export async function finalizarAtendimentoRapidoV3(
       operacaoId,
     });
 
-    // 4. Conclui: marca como ENTREGUE (serviço de balcão concluído) + tag. Serviço-only → sem estoque.
+    // 4. Conclui pela ENTREGA OFICIAL (guarda financeira + garantia + evento). Serviço-only → sem estoque.
     await concluirAtendimentoRapidoV3(sid, osId, conclusao);
 
     revalidatePath("/dashboard/operacoes-v3");
@@ -262,6 +271,8 @@ interface ConcluirInfoV3 {
   /** Saída EFETIVA do atendimento (pode ser anterior ao registro). */
   concluidoEm: string;
   concluidoEmMeta: DataOperacionalMetaV3 | null;
+  /** O operador informou a data de conclusão: ela vira a data efetiva da entrega oficial. */
+  entregaInformada: boolean;
 }
 
 function chaveLockAtendimentoRapidoV3(storeId: string, operacaoId: string): string {
@@ -352,22 +363,38 @@ async function retomarAtendimentoRapidoV3(
   };
 }
 
+/**
+ * OPS-V3-A3-001 — o Atendimento Rápido conclui pela ENTREGA OFICIAL (`registrarEntregaV3`):
+ *   1. libera o serviço de balcão (status "pronta" + marcador `atendimentoRapidoV3`), sob a
+ *      trava da OS; idempotente (retomada não duplica evento nem marcador);
+ *   2. entrega pelo writer oficial — guarda financeira refeita no servidor, termo de garantia
+ *      versionado, baixa de estoque pelo adapter oficial (serviço-only → nada a baixar),
+ *      evento `os_entregue` e idempotência de entrega. Nada de "entregue" por patch direto.
+ * A data efetiva informada pelo operador vira a data efetiva da entrega (validada pelo writer).
+ */
 async function concluirAtendimentoRapidoV3(sid: string, osId: string, info: ConcluirInfoV3): Promise<void> {
-  await mutarPayloadOSV3({
+  const estado = await mutarPayloadOSV3<"entregue" | "liberada">({
     storeId: sid,
     osId,
     aceitarPayloadVazio: true,
-    aoAusente: () => undefined,
+    aoAusente: () => {
+      throw new Error("OS do atendimento não encontrada.");
+    },
     mutate: ({ payload }) => {
-      // Idempotente: já concluída (retomada/duplo envio) = nada a gravar. Cancelada nunca é concluída.
+      // Idempotente: já entregue (retomada/duplo envio) = nada a gravar. Cancelada nunca é concluída.
       const atual = statusV3FromOS(payload);
-      if (atual === "entregue") return { payload: null, resultado: undefined };
+      if (atual === "entregue") return { payload: null, resultado: "entregue" };
       if (atual === "cancelada") throw new Error("A OS deste atendimento foi cancelada; confira a OS antes de continuar.");
       const timeline = Array.isArray(payload.timeline) ? (payload.timeline as EventoTimeline[]) : [];
       const prev = isRecord(payload.atendimentoRapidoV3) ? payload.atendimentoRapidoV3 : {};
+      const prevSemPendencia: Record<string, unknown> = { ...prev };
+      delete prevSemPendencia.conclusaoPendente;
+      const statusAlvo = atual === "pronta" || atual === "recebida" ? atual : "pronta";
+      // Já liberada por uma tentativa anterior (a entrega falhou depois): sem 2º evento.
+      const jaLiberada = statusAlvo === atual && typeof prev.registradoEm === "string";
       // Auditoria: o evento é do momento REAL do registro (servidor); a data efetiva
       // do atendimento fica em campo próprio — a timeline nunca é retrodatada.
-      const registradoEm = nowIso();
+      const registradoEm = jaLiberada ? (prev.registradoEm as string) : nowIso();
       const evento: EventoTimeline = {
         id: eventId(),
         tipo: "mudanca_status",
@@ -375,21 +402,19 @@ async function concluirAtendimentoRapidoV3(sid: string, osId: string, info: Conc
         autorTipo: "usuario",
         conteudo: `Atendimento rápido concluído (${info.servico}).`,
         metadata: {
-          para: "entregue",
+          de: atual,
+          para: statusAlvo,
           atendimentoRapido: true,
           concluidoEm: info.concluidoEm,
           ...(info.concluidoEmMeta ? { precisao: info.concluidoEmMeta.precisao } : {}),
         },
         criadoEm: registradoEm,
       };
-      const statusV2 = projetarStatusV2("entregue");
-      const prevSemPendencia: Record<string, unknown> = { ...prev };
-      delete prevSemPendencia.conclusaoPendente;
+      const statusV2 = projetarStatusV2(statusAlvo);
       const nextPayload: Record<string, unknown> = {
         ...payload,
-        operacaoStatusV3: "entregue",
+        operacaoStatusV3: statusAlvo,
         status: statusV2,
-        entregueEm: info.concluidoEm,
         atendimentoRapidoV3: {
           ...prevSemPendencia,
           versao: 1,
@@ -401,11 +426,17 @@ async function concluirAtendimentoRapidoV3(sid: string, osId: string, info: Conc
           registradoEm,
           operador: info.operador,
         },
-        timeline: [...timeline, evento],
-        atualizadoEm: registradoEm,
+        timeline: jaLiberada ? timeline : [...timeline, evento],
+        atualizadoEm: nowIso(),
       };
       // F01: coluna Prisma `status` junto do payload (relatórios/V2 leem a coluna).
-      return { payload: nextPayload as OSPayloadV3, colunas: { status: operacaoStatusToPrismaStatus(statusV2) }, resultado: undefined };
+      return { payload: nextPayload as OSPayloadV3, colunas: { status: operacaoStatusToPrismaStatus(statusV2) }, resultado: "liberada" };
     },
+  });
+  if (estado === "entregue") return;
+
+  await registrarEntregaV3(sid, osId, {
+    observacao: `Atendimento rápido: ${info.servico}`,
+    ...(info.entregaInformada ? { dataEntrega: { iso: info.concluidoEm, meta: info.concluidoEmMeta } } : {}),
   });
 }
