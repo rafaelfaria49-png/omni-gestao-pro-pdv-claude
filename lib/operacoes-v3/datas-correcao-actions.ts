@@ -22,6 +22,7 @@ import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
+import { expirarGarantiasVencidas } from "@/lib/operacoes/services/garantia-operacional-service";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
@@ -109,6 +110,9 @@ export async function corrigirDatasOSV3(
         await tx.$queryRaw`
           SELECT "id" FROM "garantia_ordem_servico" WHERE "storeId" = ${sid} AND "ordemServicoId" = ${id} FOR UPDATE
         `;
+        // A3 · P-4: a leitura da OS não persiste mais a expiração; este writer a persiste
+        // (sob a trava) antes de planejar, para nunca deslocar uma garantia já vencida.
+        await expirarGarantiasVencidas(tx, { storeId: sid, ordemServicoId: id });
       }
       const garantias = mexeEntrega
         ? (

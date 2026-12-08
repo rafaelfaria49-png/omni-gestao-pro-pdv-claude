@@ -4,7 +4,8 @@
 // A listagem (`listOrdens`/`listOS`) alimenta Kanban, Lista, Bancada, PDV de Serviço,
 // rails da V4 e o store do HUB legado — telas que nunca precisam de credencial do
 // aparelho nem de imagem embarcada. Esta projeção remove:
-//   • senha do aparelho (`senhaEquipamento`, `equipamento.senha`) e as credenciais da
+//   • senha do aparelho (`senhaEquipamento`, `equipamento.senha` e o legado `aparelho.senha`)
+//     e as credenciais da
 //     prova de entrada (`pin`, `senha`, `contaGoogle`, `contaApple`) — fica só o TIPO;
 //   • toda imagem embarcada (`data:`…) — fotos/assinaturas de entrada e de retirada.
 // Exceção deliberada: `anexos` (o HUB legado relê a lista e regrava `anexos` inteiro pelo
@@ -53,6 +54,12 @@ export function projetarOSListagem<T>(os: T): T {
     delete equipamento.senha;
     out.equipamento = equipamento;
   }
+  // A3 · P-2: OS antigas do painel legado (/dashboard/os) gravavam `aparelho.senha`.
+  if (isRecord(out.aparelho)) {
+    const aparelho = { ...out.aparelho };
+    delete aparelho.senha;
+    out.aparelho = aparelho;
+  }
   const prova = out.provaEntradaV3;
   if (isRecord(prova) && isRecord(prova.credenciais)) {
     const credenciais = { ...prova.credenciais };
@@ -77,6 +84,9 @@ export function comDadosSensiveisDoDetalhe<T>(daLista: T, detalhe: T | null | un
   }
   if (isRecord(detalhe.equipamento) && "senha" in detalhe.equipamento) {
     out.equipamento = { ...(isRecord(daLista.equipamento) ? daLista.equipamento : {}), senha: detalhe.equipamento.senha };
+  }
+  if (isRecord(detalhe.aparelho) && "senha" in detalhe.aparelho) {
+    out.aparelho = { ...(isRecord(daLista.aparelho) ? daLista.aparelho : {}), senha: detalhe.aparelho.senha };
   }
   delete out[MARCA_LISTAGEM_SEM_SENSIVEIS];
   return out as T;
