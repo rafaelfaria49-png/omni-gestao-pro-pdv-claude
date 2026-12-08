@@ -149,6 +149,8 @@ e preservam o texto da recusa em produção — `lib/operacoes-v3/acoes-resultad
   (constantes em `lib/operacoes-v3/caixa-sessao-autorizacao.ts`); a autorização vale ~15 min (TTL do token) e
   só para aquela sessão. Pertencer à loja **não** basta.
 - Sem sessão aberta → estado "Caixa fechado: abra o caixa no PDV" (não oferecer receber).
+- Abrir caixa: a UI **sempre** envia `terminalId` para `/api/ops/caixa/abrir`; sem ele, a rota devolve qualquer
+  sessão ABERTA da loja (`alreadyOpen`), possivelmente de outro operador — e o recebimento então pede supervisor.
 - Sessões abertas pela rota oficial a partir desta versão gravam a autoria; sessões abertas antes ficam "sem
   operador registrado" e exigem supervisor (comunicar isso na UI).
 
@@ -162,6 +164,8 @@ a prazo ou data retroativa no Caixa (essas ações recusam o perfil).
 - OS sem valor a cobrar só sai pelo Caixa com dispensa **pré-autorizada pelo gerente** (PIN de supervisor,
   `action = "os_entrega_sem_cobranca"`, `resource = "os:<storeId>:<osId>"`), feita antes, fora do Caixa.
   O resumo mostra "Entrega sem cobrança no caixa só com a dispensa autorizada pelo gerente" quando falta.
+- O gerente da dispensa é revalidado na entrega: se perdeu o papel, o Caixa recebe "não tem mais um gerente
+  autorizado" e é preciso nova autorização. Não há (ainda) revogação nem validade da dispensa.
 - A dispensa **não perdoa saldo**: OS com valor a cobrar recusa a pré-autorização.
 - O Caixa nunca envia `semCobranca` nem `dataEntrega` (o tipo de entrada nem tem esses campos).
 

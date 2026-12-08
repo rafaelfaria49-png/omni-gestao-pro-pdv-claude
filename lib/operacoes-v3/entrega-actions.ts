@@ -413,6 +413,13 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
     ) {
       throw new Error("Entrega sem cobrança no caixa só com a dispensa autorizada pelo gerente.");
     }
+    // O supervisor da dispensa pré-autorizada é revalidado AGORA (papel canônico): a gravação no
+    // payload não é a prova sozinha — quem perdeu o papel não sustenta mais a dispensa no caixa.
+    if (perfil === "caixa" && projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_NO_CHARGE") {
+      const supervisorDaDispensa = String((payload.entregaSemCobrancaV3 as { supervisorId?: unknown }).supervisorId ?? "");
+      const ativo = await tx.user.findFirst({ where: { id: supervisorDaDispensa, ...SUPERVISOR_ROLE_FILTER }, select: { id: true } });
+      if (!ativo) throw new Error("A dispensa de cobrança desta OS não tem mais um gerente autorizado. Peça nova autorização.");
+    }
 
     const autorizacaoSemCobranca =
       projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_NO_CHARGE"

@@ -421,6 +421,20 @@ describe("D-CAIXA-2 · entrega com dispensa PRÉ-autorizada pelo gerente", () =>
     expect((p.timeline as Payload[]).some((e) => e.metadata?.evento === "entrega_sem_cobranca_pre_autorizada" && e.metadata?.supervisorId === supervisorId)).toBe(true);
   });
 
+  it("dispensa cujo gerente perdeu o papel não serve mais no caixa", async () => {
+    const sid = await novaLoja();
+    const osId = await novaOS(sid, "pronta", 0);
+    const gerente = (await prisma.user.create({ data: { name: "Gerente temporário QA", role: "ADMIN", pin: `opaque:qa-a3c-temp:${SUFIXO}:${seq}` } })).id;
+    sessao.role = "GERENTE";
+    sessao.token = await tokenSupervisor({ storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, resource: recursoEntregaSemCobrancaV3(sid, osId), supervisor: gerente });
+    await autorizarEntregaSemCobrancaV3(sid, osId, { categoria: "cortesia", motivo: "Autorizada antes do rebaixamento" });
+    await prisma.user.update({ where: { id: gerente }, data: { role: "CAIXA" } });
+    sessao.role = "CAIXA";
+    sessao.token = "";
+    await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow(/não tem mais um gerente autorizado/);
+    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
+  });
+
   it("dispensa sem a autorização do gerente (outra origem) não serve no caixa", async () => {
     const sid = await novaLoja();
     const osId = await novaOS(sid, "pronta", 0);
