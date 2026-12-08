@@ -94,7 +94,7 @@ export async function requireEstornoStepUp(
   if (!alvo) return NEGADO
 
   // OPS-V3-A3-SECURITY-CLOSURE-003: verificação CENTRAL — mesmo solicitante da sessão
-  // corrente, conta elegível ao PIN global (não-STORE), `action` + `resource` estritos
+  // corrente, loja entre as do PIN global (`SUPERVISOR_PIN_STORE_IDS`), `action` + `resource` estritos
   // (token genérico ou de outra venda não passa) e supervisor REVALIDADO agora: supervisor
   // rebaixado/removido depois da emissão não autoriza mais (antes autorizava com nome null).
   let reason: SupervisorAuthorizationFailure | null = null
