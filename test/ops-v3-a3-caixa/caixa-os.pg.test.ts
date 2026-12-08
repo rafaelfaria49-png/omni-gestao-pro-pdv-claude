@@ -6,9 +6,17 @@
 // estorno, dispensa de cobrança ou data retroativa. A matriz de permissão é a REAL por papel;
 // só a SESSÃO (`@/auth`), `next/cache` e o evento do Omni Agent são simulados. Ausência de
 // banco = BLOQUEIO_EXPLICITO_PG (nunca skip). Massa sintética (`qa-a3c-*`), sem dado produtivo.
+// OPS-V3-A3-FINAL-RECONCILIATION-002: sessão AUTORIZADA (própria × compartilhada com o PIN do
+// supervisor escopado à sessão) e entrega com dispensa PRÉ-autorizada pelo gerente. O token de
+// supervisor é o REAL (`createPinAuthorizationToken`), lido do cookie simulado (`next/headers`).
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const sessao = vi.hoisted(() => ({ id: "qa-a3c-user", name: "Caixa QA A3", role: "CAIXA", allowedStoreIds: [] as string[] }));
+const sessao = vi.hoisted(() => {
+  // Segredo só deste processo de teste (nunca o de um ambiente real).
+  process.env.PIN_AUTHORIZATION_SECRET = "qa-a3c-segredo-local-somente-teste-0123456789";
+  return { id: "qa-a3c-user", name: "Caixa QA A3", role: "CAIXA", allowedStoreIds: [] as string[], token: "" };
+});
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => (sessao.token ? { value: sessao.token } : undefined) }) }));
 vi.mock("@/auth", () => ({
   auth: vi.fn(async () => ({
     user: {
@@ -27,8 +35,16 @@ vi.mock("@/lib/omni-agent/domain-events", () => ({ emitOsFinalizadaOmniEvent: vi
 import type { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { estornarRecebimentoOSV3, lancarOSAPrazoV3, receberOSNoCaixaV3, receberOSV3 } from "@/lib/operacoes-v3/pdv-servico-actions";
-import { entregarOSNoCaixaV3, registrarEntregaV3 } from "@/lib/operacoes-v3/entrega-actions";
-import { buscarOSNoCaixaV3, comprovanteOSNoCaixaV3, resumoOSNoCaixaV3 } from "@/lib/operacoes-v3/caixa-os-actions";
+import { autorizarEntregaSemCobrancaV3, entregarOSNoCaixaV3, registrarEntregaV3 } from "@/lib/operacoes-v3/entrega-actions";
+import { buscarOSNoCaixaV3, comprovanteOSNoCaixaV3, resumoOSNoCaixaV3, sessoesCaixaParaReceberOSV3 } from "@/lib/operacoes-v3/caixa-os-actions";
+import {
+  ACAO_CAIXA_SESSAO_COMPARTILHADA_V3,
+  ACAO_ENTREGA_SEM_COBRANCA_V3,
+  recursoEntregaSemCobrancaV3,
+  recursoSessaoCaixaV3,
+} from "@/lib/operacoes-v3/caixa-sessao-autorizacao";
+import { createPinAuthorizationToken, resolvePinAuthorizationSecret } from "@/lib/auth/pin-authorization";
+import { POST as abrirCaixaRota } from "@/app/api/ops/caixa/abrir/route";
 import { gerarOperacaoIdV3, hojeLojaV3 } from "@/lib/operacoes-v3/recebimento-misto-model";
 import { localKeyContaReceberOSV3 } from "@/lib/operacoes-v3/payment-model";
 import { getOrdem } from "@/app/actions/ordens";
@@ -59,7 +75,9 @@ let seq = 0;
 type Payload = Record<string, any>;
 const SENSIVEIS = ["senha", "senhaAcesso", "credenciais", "fotos", "fotosEntrada", "checklist", "diagnostico", "laudo", "payload", "custo", "pecas"];
 
+let supervisorId = "";
 beforeAll(async () => {
+  supervisorId = (await prisma.user.create({ data: { name: "Gerente QA A3C", role: "ADMIN", pin: `opaque:qa-a3c:${SUFIXO}` } })).id;
   await prisma.adminUser.upsert({
     where: { id: sessao.id },
     update: { active: true, role: "CAIXA" },
@@ -71,7 +89,16 @@ afterAll(async () => {
 });
 beforeEach(() => {
   sessao.role = "CAIXA";
+  sessao.token = "";
 });
+
+/** Token REAL de supervisor, assinado para este usuário + loja + ação + recurso. */
+async function tokenSupervisor(p: { storeId: string; action: string; resource: string; userId?: string; supervisor?: string }): Promise<string> {
+  return createPinAuthorizationToken(
+    { userId: p.userId ?? sessao.id, storeId: p.storeId, supervisorId: p.supervisor ?? supervisorId, action: p.action, resource: p.resource },
+    resolvePinAuthorizationSecret()!,
+  );
+}
 
 async function novaLoja(): Promise<string> {
   const id = `qa-a3c-${SUFIXO}-${++seq}`;
@@ -79,8 +106,16 @@ async function novaLoja(): Promise<string> {
   sessao.allowedStoreIds.push(id);
   return id;
 }
-async function abrirCaixa(storeId: string): Promise<string> {
-  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "Caixa QA", status: "ABERTA" } })).id;
+/** Sessão com a autoria que a rota oficial grava (`payload.aberturaV3`). Default: o usuário da sessão. */
+async function abrirCaixa(storeId: string, usuarioId: string | null = sessao.id, status: "ABERTA" | "FECHADA" = "ABERTA"): Promise<string> {
+  return (
+    await prisma.sessaoCaixa.create({
+      data: {
+        storeId, operador: "Caixa QA", status, ...(status === "FECHADA" ? { fechadaEm: new Date() } : {}),
+        ...(usuarioId ? { payload: { aberturaV3: { usuarioId, em: new Date().toISOString() } } } : {}),
+      },
+    })
+  ).id;
 }
 /** OS com orçamento aprovado (420), garantia de 90 dias e dado sensível no payload. */
 async function novaOS(storeId: string, status: "pronta" | "em_execucao" = "pronta", total = 420): Promise<string> {
@@ -150,7 +185,7 @@ describe("D-CAIXA-1 · Caixa recebe OS (integral e parcial) pelo writer oficial"
     const sid = await novaLoja();
     const outra = await novaLoja();
     const caixaOutra = await abrirCaixa(outra);
-    const fechada = (await prisma.sessaoCaixa.create({ data: { storeId: sid, operador: "QA", status: "FECHADA", fechadaEm: new Date() } })).id;
+    const fechada = await abrirCaixa(sid, sessao.id, "FECHADA");
     const osId = await novaOS(sid);
     await expect(receberOSNoCaixaV3(sid, osId, { linhas: [{ forma: "pix", valor: 10 }], sessaoId: "" })).rejects.toThrow(/Caixa fechado/);
     await expect(receberOSNoCaixaV3(sid, osId, { linhas: [{ forma: "pix", valor: 10 }], sessaoId: fechada })).rejects.toThrow(/Caixa fechado/);
@@ -251,5 +286,149 @@ describe("D-CAIXA · busca, resumo e comprovante sem dados sensíveis, só da pr
     const comp = await comprovanteOSNoCaixaV3(sid, osId);
     expect(comp).toMatchObject({ disponivel: true, recibo: { valorPago: 420, saldoRestante: 0 } });
     semSensiveis(comp);
+  });
+});
+
+describe("D-CAIXA-1 · sessão AUTORIZADA: própria, compartilhada com supervisor, nunca escolhida pelo servidor", () => {
+  const receber = (sid: string, osId: string, sessaoId: string, valor = 10) =>
+    receberOSNoCaixaV3(sid, osId, { linhas: [{ forma: "pix", valor }], sessaoId, operacaoId: gerarOperacaoIdV3() });
+
+  it("a rota oficial grava a autoria; o Caixa recebe na PRÓPRIA sessão com operador e sessão rastreados", async () => {
+    const sid = await novaLoja();
+    const res = await abrirCaixaRota(
+      new Request("http://localhost/api/ops/caixa/abrir", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-assistec-loja-id": sid },
+        body: JSON.stringify({ saldoInicial: 0, terminalId: "PDV1", operador: "Rótulo livre do cliente" }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const caixa = ((await res.json()) as { sessaoId: string }).sessaoId;
+    const gravada = await prisma.sessaoCaixa.findUniqueOrThrow({ where: { id: caixa } });
+    // A autoria é o id da sessão autenticada — nunca o rótulo enviado pelo navegador.
+    expect((gravada.payload as Payload).aberturaV3.usuarioId).toBe(sessao.id);
+
+    const outraSessao = await abrirCaixa(sid, "qa-a3c-outro-operador");
+    const lista = await sessoesCaixaParaReceberOSV3(sid);
+    expect(Object.fromEntries(lista.map((s) => [s.sessaoId, s.propria]))).toEqual({ [caixa]: true, [outraSessao]: false });
+    for (const s of lista) expect(Object.keys(s).sort()).toEqual(["abertaEm", "operador", "propria", "sessaoId", "terminalId"]);
+
+    const osId = await novaOS(sid);
+    const r = await receber(sid, osId, caixa, 100);
+    expect(r).toMatchObject({ valorRecebido: 100 });
+    const ops = await prisma.caixaOperacao.findMany({ where: { storeId: sid, tipo: "recebimento_cr" } });
+    expect(ops.map((o) => o.sessaoId)).toEqual([caixa]);
+    expect(ops[0]!.payload).toMatchObject({ operadorId: sessao.id, autorizacaoSessaoV3: { tipo: "propria", sessaoId: caixa } });
+    const evento = ((await lerOS(osId)).timeline as Payload[]).find((e) => e.metadata?.operacaoId === r.operacaoId);
+    expect(evento?.metadata).toMatchObject({ sessaoId: caixa, operadorId: sessao.id, autorizacaoSessaoV3: { tipo: "propria" } });
+  });
+
+  it("sessão de OUTRO operador: recusada sem o supervisor; token de outra sessão, ação, usuário ou loja não serve", async () => {
+    const sid = await novaLoja();
+    const outraLoja = await novaLoja();
+    const alheia = await abrirCaixa(sid, "qa-a3c-outro-operador");
+    const propria = await abrirCaixa(sid);
+    const osId = await novaOS(sid);
+    await expect(receber(sid, osId, alheia)).rejects.toThrow(/outro operador/);
+
+    const tentativas = [
+      { storeId: sid, action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, resource: recursoSessaoCaixaV3(sid, propria) },
+      { storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, resource: recursoSessaoCaixaV3(sid, alheia) },
+      { storeId: sid, action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, resource: recursoSessaoCaixaV3(sid, alheia), userId: "qa-a3c-outro-operador" },
+      { storeId: outraLoja, action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, resource: recursoSessaoCaixaV3(sid, alheia) },
+    ];
+    for (const t of tentativas) {
+      sessao.token = await tokenSupervisor(t);
+      await expect(receber(sid, osId, alheia)).rejects.toThrow(/outro operador/);
+    }
+    // Supervisor que perdeu o papel não autoriza mais (revalidado na transação).
+    const rebaixado = (await prisma.user.create({ data: { name: "Ex-gerente QA", role: "CAIXA", pin: `opaque:qa-a3c-rebaixado:${SUFIXO}` } })).id;
+    sessao.token = await tokenSupervisor({ storeId: sid, action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, resource: recursoSessaoCaixaV3(sid, alheia), supervisor: rebaixado });
+    await expect(receber(sid, osId, alheia)).rejects.toThrow(/outro operador/);
+    expect(await titulo(sid, osId)).toBeNull();
+    expect(await prisma.caixaOperacao.count({ where: { storeId: sid } })).toBe(0);
+
+    sessao.token = await tokenSupervisor({ storeId: sid, action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, resource: recursoSessaoCaixaV3(sid, alheia) });
+    await receber(sid, osId, alheia, 50);
+    const op = await prisma.caixaOperacao.findFirstOrThrow({ where: { storeId: sid, tipo: "recebimento_cr" } });
+    expect(op.sessaoId).toBe(alheia);
+    expect(op.payload).toMatchObject({ operadorId: sessao.id, autorizacaoSessaoV3: { tipo: "compartilhada", sessaoId: alheia, supervisorId, supervisorNome: "Gerente QA A3C" } });
+  });
+
+  it("sessão legada (sem autoria) exige supervisor; várias sessões abertas: só a informada recebe", async () => {
+    const sid = await novaLoja();
+    const legada = await abrirCaixa(sid, null);
+    const propria1 = await abrirCaixa(sid);
+    const propria2 = await abrirCaixa(sid);
+    const osId = await novaOS(sid);
+    await expect(receber(sid, osId, legada)).rejects.toThrow(/não tem operador registrado/);
+    await expect(receberOSNoCaixaV3(sid, osId, { linhas: [{ forma: "pix", valor: 10 }], operacaoId: gerarOperacaoIdV3() } as never)).rejects.toThrow(/Caixa fechado/);
+    await receber(sid, osId, propria2, 20);
+    const ops = await prisma.caixaOperacao.findMany({ where: { storeId: sid } });
+    expect(ops.map((o) => o.sessaoId)).toEqual([propria2]);
+    expect(ops.some((o) => o.sessaoId === propria1 || o.sessaoId === legada)).toBe(false);
+  });
+});
+
+describe("D-CAIXA-2 · entrega com dispensa PRÉ-autorizada pelo gerente", () => {
+  it("Caixa não entrega OS sem valor sem a dispensa do gerente; Caixa não autoriza; gerente autoriza com PIN; Caixa entrega", async () => {
+    const sid = await novaLoja();
+    const osId = await novaOS(sid, "pronta", 0);
+    await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow();
+    expect((await resumoOSNoCaixaV3(sid, osId)).entregavel).toBe(false);
+
+    // O Caixa não dispensa cobrança, nem com um token válido.
+    sessao.token = await tokenSupervisor({ storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, resource: recursoEntregaSemCobrancaV3(sid, osId) });
+    await expect(autorizarEntregaSemCobrancaV3(sid, osId, { categoria: "cortesia", motivo: "Cliente fidelidade" })).rejects.toThrow(/Sem permissão/);
+
+    sessao.role = "GERENTE";
+    sessao.token = "";
+    await expect(autorizarEntregaSemCobrancaV3(sid, osId, { categoria: "cortesia", motivo: "Cliente fidelidade" })).rejects.toThrow(/PIN de supervisor/);
+    sessao.token = await tokenSupervisor({ storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, resource: recursoEntregaSemCobrancaV3(sid, "outra-os") });
+    await expect(autorizarEntregaSemCobrancaV3(sid, osId, { categoria: "cortesia", motivo: "Cliente fidelidade" })).rejects.toThrow(/PIN de supervisor/);
+    expect((await lerOS(osId)).entregaSemCobrancaV3).toBeUndefined();
+
+    sessao.token = await tokenSupervisor({ storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, resource: recursoEntregaSemCobrancaV3(sid, osId) });
+    const a = await autorizarEntregaSemCobrancaV3(sid, osId, { categoria: "cortesia", motivo: "Cliente fidelidade" });
+    expect(a).toMatchObject({ jaAutorizada: false, autorizacao: { origem: "pre_autorizacao_supervisor", supervisorId, autorizadoPorId: supervisorId, solicitadoPorId: sessao.id, status: "ativo" } });
+    expect((await autorizarEntregaSemCobrancaV3(sid, osId, { categoria: "cortesia", motivo: "Cliente fidelidade" })).jaAutorizada).toBe(true);
+    await expect(autorizarEntregaSemCobrancaV3(sid, osId, { categoria: "garantia", motivo: "Outro motivo" })).rejects.toThrow(/já tem uma dispensa/);
+    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
+
+    sessao.role = "CAIXA";
+    sessao.token = "";
+    expect(await resumoOSNoCaixaV3(sid, osId)).toMatchObject({ entregavel: true });
+    await entregarOSNoCaixaV3(sid, osId, { recebidoPor: "Cliente" });
+    const p = await lerOS(osId);
+    expect(p.operacaoStatusV3).toBe("entregue");
+    expect(p.entregaSemCobrancaV3).toMatchObject({ origem: "pre_autorizacao_supervisor", supervisorId, snapshotFinanceiro: { decisao: "ALLOW_AUTHORIZED_NO_CHARGE" } });
+    expect((p.termosGarantiaV3 ?? []).length).toBeGreaterThan(0);
+    expect((p.timeline as Payload[]).some((e) => e.metadata?.evento === "entrega_sem_cobranca_pre_autorizada" && e.metadata?.supervisorId === supervisorId)).toBe(true);
+  });
+
+  it("dispensa sem a autorização do gerente (outra origem) não serve no caixa", async () => {
+    const sid = await novaLoja();
+    const osId = await novaOS(sid, "pronta", 0);
+    const p = await lerOS(osId);
+    const semGerente = { versao: 1, categoria: "cortesia", motivo: "Sem gerente", autorizadoPorId: sessao.id, autorizadoPorNome: "Caixa", autorizadoEm: new Date().toISOString(), storeId: sid, status: "ativo" };
+    await prisma.ordemServico.update({ where: { id: osId }, data: { payload: { ...p, entregaSemCobrancaV3: semGerente } as unknown as Prisma.InputJsonValue } });
+    await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow(/autorizada pelo gerente/);
+    expect(await resumoOSNoCaixaV3(sid, osId)).toMatchObject({ entregavel: false, motivoBloqueioEntrega: expect.stringMatching(/autorizada pelo gerente/) });
+    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
+  });
+
+  it("a dispensa não perdoa saldo: OS com valor a cobrar não recebe pré-autorização", async () => {
+    const sid = await novaLoja();
+    const caixa = await abrirCaixa(sid);
+    const osId = await novaOS(sid);
+    await receberOSNoCaixaV3(sid, osId, { linhas: [{ forma: "pix", valor: 100 }], sessaoId: caixa, operacaoId: gerarOperacaoIdV3() });
+    sessao.role = "GERENTE";
+    sessao.token = await tokenSupervisor({ storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, resource: recursoEntregaSemCobrancaV3(sid, osId) });
+    await expect(autorizarEntregaSemCobrancaV3(sid, osId, { categoria: "cortesia", motivo: "Tentar perdoar saldo" })).rejects.toThrow(/tem valor a cobrar/);
+    expect((await lerOS(osId)).entregaSemCobrancaV3).toBeUndefined();
+    sessao.role = "CAIXA";
+    sessao.token = "";
+    await expect(entregarOSNoCaixaV3(sid, osId)).rejects.toThrow();
+    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
   });
 });

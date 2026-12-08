@@ -33,12 +33,15 @@ import { requireModuleAction } from "@/lib/auth/module-access"
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { EventoTimeline, OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { ADMIN_AUTHORIZATION_COOKIE, resolvePinAuthorizationSecret, verifyPinAuthorizationToken } from "@/lib/auth/pin-authorization";
+import { ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, exigirSessaoCaixaAutorizadaV3, recursoSessaoCaixaV3, SessaoCaixaNaoAutorizadaV3, type AutorizacaoSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { normalizeReceberStatus, RECEBER_STATUS } from "@/lib/financeiro/contracts/status";
 import {
@@ -535,6 +538,21 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
 
   const sessaoId = (input.sessaoId ?? "").trim();
   const operador = operadorLabel(session);
+  const operadorId = session.user.id;
+  // A3 · D-CAIXA-1: no perfil Caixa, sessão de OUTRO operador (ou sem autoria) só com o token de
+  // supervisor escopado a ESTA sessão desta loja. O token é só verificado aqui; a decisão final
+  // (sessão própria × compartilhada × recusa) é tomada DENTRO da transação, com a sessão travada.
+  let supervisorIdDoToken: string | null = null;
+  if (perfil === "caixa" && sessaoId) {
+    const jar = await cookies();
+    const pin = await verifyPinAuthorizationToken(jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value, resolvePinAuthorizationSecret(), {
+      userId: operadorId,
+      storeId: sid,
+      action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3,
+      resource: recursoSessaoCaixaV3(sid, sessaoId),
+    });
+    supervisorIdDoToken = pin.ok ? pin.payload.supervisorId : null;
+  }
   const total = somaSplitV3(linhas);
   const obsBase = (input.observacao ?? "").trim();
   // Identidade = TOTAL por forma (centavos) + sessão + loja/OS. O v1 (pré-fix) da MESMA
@@ -587,6 +605,17 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
     // 3) Sessão de caixa ABERTA da loja, travada: o fechamento do caixa espera este recebimento.
     const sessao = sessaoId ? await travarSessaoCaixa(tx, sid, sessaoId) : null;
     if (!sessao || sessao.status !== "ABERTA") throw new RecusaRecebimentoImediatoV3("Caixa fechado: abra o caixa no PDV antes de receber.");
+    // A3 · D-CAIXA-1: o Caixa só lança na PRÓPRIA sessão ou numa sessão que o supervisor
+    // autorizou para ele. Pertencer à loja não basta; o servidor nunca escolhe a sessão.
+    let autorizacaoSessaoV3: AutorizacaoSessaoCaixaV3 | null = null;
+    if (perfil === "caixa") {
+      try {
+        autorizacaoSessaoV3 = await exigirSessaoCaixaAutorizadaV3(tx, { storeId: sid, sessaoId: sessao.id, usuarioId: operadorId, supervisorIdDoToken });
+      } catch (e) {
+        if (e instanceof SessaoCaixaNaoAutorizadaV3) throw new RecusaRecebimentoImediatoV3(e.message);
+        throw e;
+      }
+    }
 
     // 4) OS travada, com o payload MAIS RECENTE — e só preço comercialmente elegível recebe.
     const { rowId, payload, os, valorTotalColuna } = await lerOSTravadaV3(tx, sid, id);
@@ -685,6 +714,8 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
             operacaoId,
             requestFingerprint,
             localId: `ops-v3-receber:${sid}:${id}:${operacaoId}:${indice}`,
+            operadorId,
+            ...(autorizacaoSessaoV3 ? { autorizacaoSessaoV3 } : {}),
           } as Prisma.InputJsonValue,
         },
       });
@@ -721,6 +752,8 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
         status: mirror.status,
         sessaoId: sessao.id,
         operacaoId,
+        operadorId,
+        ...(autorizacaoSessaoV3 ? { autorizacaoSessaoV3 } : {}),
         comprovante: recibo,
       },
       criadoEm: dataHora,

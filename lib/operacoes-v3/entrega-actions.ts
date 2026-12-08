@@ -16,6 +16,7 @@
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { EventoTimeline, OrdemServico } from "@/types/os";
@@ -23,6 +24,8 @@ import { prisma } from "@/lib/prisma";
 import { registroFinanceiroDaEmpresa } from "@/lib/gastos/financeiro-scope";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { ADMIN_AUTHORIZATION_COOKIE, resolvePinAuthorizationSecret, verifyPinAuthorizationToken } from "@/lib/auth/pin-authorization";
+import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { operacaoStatusToPrismaStatus } from "@/components/operacoes/lovable/utils/os-status";
 import { projetarStatusV2, statusV3FromOS } from "./status-machine";
@@ -57,6 +60,12 @@ import { chaveLockRecebimentoMistoV3, travarOS } from "./recebimento-misto-servi
 import { comPadroesGarantiaServicosV3 } from "./garantia-servicos-model";
 import { adicionarVersaoTermoGarantiaV3 } from "./garantia-termos-model";
 import { lerEmpresaTermoGarantiaV3 } from "./garantia-empresa-server";
+import {
+  ACAO_ENTREGA_SEM_COBRANCA_V3,
+  dispensaPreAutorizadaPorSupervisorV3,
+  ORIGEM_PRE_AUTORIZACAO_SUPERVISOR_V3,
+  recursoEntregaSemCobrancaV3,
+} from "./caixa-sessao-autorizacao";
 
 type OSPayloadFull = OrdemServico & Record<string, unknown>;
 
@@ -160,6 +169,108 @@ export async function entregarOSNoCaixaV3(storeId: string, osId: string, input: 
   );
   const entregueEm = (os as unknown as { entregueEm?: unknown }).entregueEm;
   return { osId: (osId ?? "").trim(), entregue: true, entregueEm: typeof entregueEm === "string" ? entregueEm : null };
+}
+
+export type AutorizarEntregaSemCobrancaResultV3 = { osId: string; autorizacao: EntregaSemCobrancaV3; jaAutorizada: boolean };
+
+/**
+ * A3 · D-CAIXA-2: o GERENTE pré-autoriza a entrega sem cobrança de UMA OS (Pronta/Recebida),
+ * para o Caixa poder entregá-la depois. Prova = token de PIN de supervisor escopado a esta OS
+ * desta loja (mesmo mecanismo do estorno de venda e da Edição completa), com o supervisor
+ * revalidado na transação. Só vale para OS sem valor a cobrar: com cobrança, a guarda oficial
+ * continua exigindo o pagamento (a dispensa não "perdoa" saldo). Não entrega a OS.
+ */
+export async function autorizarEntregaSemCobrancaV3(
+  storeId: string,
+  osId: string,
+  solicitacao: EntregaSemCobrancaSolicitacaoV3,
+): Promise<AutorizarEntregaSemCobrancaResultV3> {
+  const sid = (storeId ?? "").trim();
+  const id = (osId ?? "").trim();
+  assertActiveStoreId(sid, "Operações V3");
+  if (!id) throw new Error("OS não informada.");
+  const session = await auth();
+  if (!session?.user?.id) throw new Error("Faça login para autorizar a entrega sem cobrança.");
+  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.entregarOs, "Sem permissão para autorizar entrega sem cobrança.");
+  if (!guard.ok) throw new Error(guard.error);
+  const jar = await cookies();
+  const pin = await verifyPinAuthorizationToken(jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value, resolvePinAuthorizationSecret(), {
+    userId: session.user.id,
+    storeId: sid,
+    action: ACAO_ENTREGA_SEM_COBRANCA_V3,
+    resource: recursoEntregaSemCobrancaV3(sid, id),
+  });
+  if (!pin.ok) throw new Error("Autorização do gerente (PIN de supervisor) obrigatória para dispensar a cobrança.");
+  const solicitante = operadorLabel(session);
+
+  const resultado = await comOSTravadaV3(sid, id, async (tx, row) => {
+    const supervisor = await tx.user.findFirst({ where: { id: pin.payload.supervisorId, ...SUPERVISOR_ROLE_FILTER }, select: { id: true, name: true } });
+    if (!supervisor) throw new Error("Supervisor não está mais autorizado.");
+    const payload = row.payload;
+    const from = statusV3FromOS(payload);
+    if (from !== "pronta" && from !== "recebida") throw new Error("A dispensa só pode ser autorizada para OS Pronta ou Recebida, antes da entrega.");
+
+    const now = nowIso();
+    const supervisorNome = supervisor.name.trim() || supervisor.id;
+    const autorizacao: EntregaSemCobrancaV3 = {
+      ...criarAutorizacaoEntregaSemCobrancaV3({ solicitacao, storeId: sid, autorizadoPorId: supervisor.id, autorizadoPorNome: supervisorNome, autorizadoEm: now }),
+      origem: ORIGEM_PRE_AUTORIZACAO_SUPERVISOR_V3,
+      supervisorId: supervisor.id,
+      solicitadoPorId: session.user.id,
+      solicitadoPorNome: solicitante,
+    };
+    const atual = payload.entregaSemCobrancaV3 as Partial<EntregaSemCobrancaV3> | undefined;
+    if (atual && typeof atual === "object" && atual.status === "ativo") {
+      // Repetição da MESMA autorização é idempotente; outra dispensa ativa não é sobrescrita.
+      if (dispensaPreAutorizadaPorSupervisorV3(atual, sid) && atual.categoria === autorizacao.categoria && atual.motivo === autorizacao.motivo) {
+        return { autorizacao: atual as EntregaSemCobrancaV3, jaAutorizada: true };
+      }
+      throw new Error("Esta OS já tem uma dispensa de cobrança ativa.");
+    }
+
+    // A dispensa só é gravada se a guarda OFICIAL, com ela, liberaria a entrega sem cobrança.
+    let titulo: (NonNullable<Awaited<ReturnType<typeof prisma.contaReceberTitulo.findUnique>>> & { storeId: string }) | null = null;
+    let falhaLeituraTitulo = false;
+    try {
+      const tituloLido = await tx.contaReceberTitulo.findUnique({ where: { storeId_localKey: { storeId: sid, localKey: localKeyContaReceberOSV3(sid, id) } } });
+      titulo = tituloLido ? registroFinanceiroDaEmpresa(tituloLido, sid) : null;
+    } catch {
+      falhaLeituraTitulo = true;
+    }
+    const projecao = projetarEntregaFinanceiraV3({
+      storeId: sid,
+      osId: id,
+      payload: { ...payload, entregaSemCobrancaV3: autorizacao },
+      prismaValorTotal: Number(row.valorTotal ?? 0),
+      titulo,
+      falhaLeituraTitulo,
+    });
+    if (projecao.decisao !== "ALLOW_AUTHORIZED_NO_CHARGE") {
+      throw new Error(
+        projecao.decisao === "BLOCK_PENDING_BALANCE" || projecao.decisao === "ALLOW_PAID" || projecao.decisao === "ALLOW_AUTHORIZED_CREDIT"
+          ? "Esta OS tem valor a cobrar: a dispensa de cobrança não se aplica. Receba o valor ou revise o orçamento."
+          : mensagemBloqueioEntregaFinanceiraV3(projecao.decisao),
+      );
+    }
+
+    const timeline = Array.isArray(payload.timeline) ? (payload.timeline as EventoTimeline[]) : [];
+    const evento = makeEvento("observacao", solicitante, `Entrega sem cobrança pré-autorizada por ${supervisorNome} (${autorizacao.categoria}): ${autorizacao.motivo}`, {
+      evento: "entrega_sem_cobranca_pre_autorizada",
+      categoria: autorizacao.categoria,
+      motivo: autorizacao.motivo,
+      supervisorId: supervisor.id,
+      solicitadoPorId: session.user.id,
+      autorizadoEm: now,
+    });
+    const next = { ...payload, entregaSemCobrancaV3: autorizacao, timeline: [...timeline, evento], atualizadoEm: now } as OSPayloadFull;
+    await tx.ordemServico.update({ where: { id: row.id }, data: { payload: next as unknown as Prisma.InputJsonValue } });
+    return { autorizacao, jaAutorizada: false };
+  });
+  if (!resultado.jaAutorizada) {
+    revalidatePath("/dashboard/operacoes-v3");
+    revalidatePath("/dashboard/operacoes-v4-preview");
+  }
+  return { osId: id, ...resultado };
 }
 
 async function registrarEntregaInternaV3(storeId: string, osId: string, input: RegistrarEntregaInputV3, perfil: "operacoes" | "caixa"): Promise<OrdemServico> {
@@ -292,6 +403,15 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
     });
     if (!autorizadaParaEntregaFinanceiraV3(projecaoFinanceira.decisao)) {
       throw new Error(mensagemBloqueioEntregaFinanceiraV3(projecaoFinanceira.decisao));
+    }
+    // A3 · D-CAIXA-2: no caixa, "sem cobrança" só com a dispensa PRÉ-autorizada pelo gerente
+    // (supervisor por PIN, gravada antes da entrega). Nenhuma outra origem de dispensa serve.
+    if (
+      perfil === "caixa" &&
+      projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_NO_CHARGE" &&
+      !dispensaPreAutorizadaPorSupervisorV3(payload.entregaSemCobrancaV3, sid)
+    ) {
+      throw new Error("Entrega sem cobrança no caixa só com a dispensa autorizada pelo gerente.");
     }
 
     const autorizacaoSemCobranca =

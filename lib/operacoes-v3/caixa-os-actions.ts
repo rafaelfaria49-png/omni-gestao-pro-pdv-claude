@@ -21,6 +21,7 @@ import type { OrdemServico } from "@/types/os";
 import { localKeyContaReceberOSV3, type ComprovanteReciboV3 } from "./payment-model";
 import { statusV3FromOS } from "./status-machine";
 import { autorizadaParaEntregaFinanceiraV3, projetarEntregaFinanceiraV3 } from "./delivery-financial-guard";
+import { dispensaPreAutorizadaPorSupervisorV3, lerAberturaSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
 
 const SEM_PERMISSAO_CAIXA_OS = "Seu perfil não pode consultar OS no caixa.";
 const LIMITE_BUSCA = 20;
@@ -70,7 +71,9 @@ function resumir(
   const status = statusV3FromOS(payload);
   const projecao = projetarEntregaFinanceiraV3({ storeId: sid, osId: row.id, payload, prismaValorTotal: Number(row.valorTotal ?? 0), titulo });
   const liberada = status === "pronta" || status === "recebida";
-  const financeiroOk = autorizadaParaEntregaFinanceiraV3(projecao.decisao);
+  // D-CAIXA-2: no caixa, "sem cobrança" só com a dispensa pré-autorizada pelo gerente.
+  const semCobrancaSemGerente = projecao.decisao === "ALLOW_AUTHORIZED_NO_CHARGE" && !dispensaPreAutorizadaPorSupervisorV3(payload.entregaSemCobrancaV3, sid);
+  const financeiroOk = autorizadaParaEntregaFinanceiraV3(projecao.decisao) && !semCobrancaSemGerente;
   const recebido = titulo ? sumPagamentosFromHistoricoPayload(titulo.payload) : projecao.totalEsperado == null ? null : 0;
   return {
     osId: row.id,
@@ -86,8 +89,10 @@ function resumir(
     entregavel: liberada && financeiroOk,
     ...(!liberada
       ? { motivoBloqueioEntrega: "A OS ainda não foi liberada pela bancada (precisa estar Pronta)." }
-      : !financeiroOk
-        ? { motivoBloqueioEntrega: projecao.motivoBloqueio || "A cobrança da OS precisa estar em dia para entregar." }
+      : semCobrancaSemGerente
+        ? { motivoBloqueioEntrega: "Entrega sem cobrança no caixa só com a dispensa autorizada pelo gerente." }
+        : !financeiroOk
+          ? { motivoBloqueioEntrega: projecao.motivoBloqueio || "A cobrança da OS precisa estar em dia para entregar." }
         : {}),
   };
 }
@@ -97,6 +102,38 @@ async function titulosPorOS(sid: string, osIds: string[]) {
   const rows = keys.length ? await prisma.contaReceberTitulo.findMany({ where: { storeId: sid, localKey: { in: keys } } }) : [];
   const porKey = new Map(rows.map((t) => [t.localKey ?? "", registroFinanceiroDaEmpresa(t, sid)]));
   return (osId: string) => porKey.get(localKeyContaReceberOSV3(sid, osId)) ?? null;
+}
+
+export type SessaoCaixaParaOSV3 = {
+  sessaoId: string;
+  terminalId: string | null;
+  operador: string;
+  abertaEm: string;
+  /** Aberta por este usuário: recebe sem autorização extra. As demais exigem o PIN do supervisor. */
+  propria: boolean;
+};
+
+/**
+ * D-CAIXA-1: sessões de caixa ABERTAS desta loja, para o Caixa ESCOLHER explicitamente em qual
+ * receber (o servidor nunca escolhe). Sem valores, saldo ou movimentação — só identificação.
+ */
+export async function sessoesCaixaParaReceberOSV3(storeId: string): Promise<SessaoCaixaParaOSV3[]> {
+  const sid = await exigirCaixaOS(storeId);
+  const session = await auth();
+  const usuarioId = session?.user?.id ?? "";
+  const rows = await prisma.sessaoCaixa.findMany({
+    where: { storeId: sid, status: "ABERTA" },
+    orderBy: { abertaEm: "desc" },
+    take: 20,
+    select: { id: true, terminalId: true, operador: true, abertaEm: true, payload: true },
+  });
+  return rows.map((r) => ({
+    sessaoId: r.id,
+    terminalId: r.terminalId ?? null,
+    operador: r.operador,
+    abertaEm: r.abertaEm.toISOString(),
+    propria: !!usuarioId && lerAberturaSessaoCaixaV3(r.payload)?.usuarioId === usuarioId,
+  }));
 }
 
 /** Localiza OS da própria loja por número ou nome do cliente (até 20). */
