@@ -31,9 +31,16 @@ import { auth } from "@/auth"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { apiGuardFinanceiroEditEnterpriseOrLegacy } from "@/lib/auth/api-enterprise-guard"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
+import {
+  autorizarSessaoCaixaNaTx,
+  CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA,
+  SessaoCaixaNaoAutorizadaV3,
+  supervisorDoTokenParaSessaoCaixa,
+} from "@/lib/caixa/sessao-caixa-autorizada"
 import { logAuditoriaFinanceira, extractAuditoriaActor } from "@/lib/financeiro/services/auditoria-actor"
 import {
   RECEBIMENTO_LOTE_MAX_ITENS,
+  RecebimentoLoteError,
   executarRecebimentoLote,
   isRecebimentoLoteError,
   validarRecebimentoLote,
@@ -130,6 +137,8 @@ export async function POST(request: Request) {
       )
     }
 
+    // B-2: token de supervisor só é lido para sessão de outro operador; a decisão é na transação, sob a trava.
+    const supervisorIdDoToken = await supervisorDoTokenParaSessaoCaixa(session, storeId, parsed.data.sessaoId)
     const outcome = await prisma.$transaction(
       (tx) =>
         executarRecebimentoLote(
@@ -143,6 +152,16 @@ export async function POST(request: Request) {
             userLabel,
           },
           validacao.itens,
+          {
+            autorizarSessao: async (t) => {
+              try {
+                await autorizarSessaoCaixaNaTx(t, { storeId, sessaoId: parsed.data.sessaoId, usuarioId: session?.user?.id, supervisorIdDoToken })
+              } catch (e) {
+                if (e instanceof SessaoCaixaNaoAutorizadaV3) throw new RecebimentoLoteError(CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA, 403, e.message)
+                throw e
+              }
+            },
+          },
         ),
       TX_OPTS,
     )

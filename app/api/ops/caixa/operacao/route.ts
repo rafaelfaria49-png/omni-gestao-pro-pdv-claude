@@ -10,6 +10,12 @@ import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-se
 import { createEntrada, createSaida } from "@/lib/financeiro/services/movimentacoes-service"
 import type { EnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import type { Prisma } from "@/generated/prisma"
+import {
+  autorizarSessaoCaixaNaTx,
+  CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA,
+  SessaoCaixaNaoAutorizadaV3,
+  supervisorDoTokenParaSessaoCaixa,
+} from "@/lib/caixa/sessao-caixa-autorizada"
 import { z } from "zod"
 
 export const runtime = "nodejs"
@@ -105,6 +111,19 @@ export async function POST(req: Request) {
       if (jaRegistrada) {
         return NextResponse.json({ ok: true, operacao: jaRegistrada, deduped: true })
       }
+    }
+
+    // B-2: sangria/suprimento/devolução só na sessão do próprio usuário — ou na de outro operador com o
+    // supervisor autorizando ESTA sessão (contrato canônico). Vem DEPOIS do replay idempotente: retry de
+    // operação já gravada devolve a original sem escrever nada.
+    try {
+      const supervisorIdDoToken = await supervisorDoTokenParaSessaoCaixa(session, lojaId, sessaoId)
+      await autorizarSessaoCaixaNaTx(prisma, { storeId: lojaId, sessaoId, usuarioId: session?.user?.id, supervisorIdDoToken })
+    } catch (e) {
+      if (e instanceof SessaoCaixaNaoAutorizadaV3) {
+        return NextResponse.json({ error: e.message, code: CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA }, { status: 403 })
+      }
+      throw e
     }
 
     const payloadFinal: Record<string, unknown> = {

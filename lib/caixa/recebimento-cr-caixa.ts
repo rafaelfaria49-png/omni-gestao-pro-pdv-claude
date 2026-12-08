@@ -13,6 +13,9 @@
  *
  * Regras de negócio:
  *  - Só cria a operação se HOUVER `SessaoCaixa` ABERTA (loja / sessão / terminal).
+ *  - B-2 (SECURITY-004): a sessão precisa ser do PRÓPRIO usuário (autoria da abertura) — ou, com `sessaoId`
+ *    explícito de outro operador, autorizada pelo supervisor para ESTA sessão. Sem `sessaoId`, o espelho NUNCA
+ *    cai na "sessão aberta mais recente da loja" de outra pessoa: devolve `caixa_de_outro_operador`.
  *  - Sem caixa aberto: NÃO finge sucesso — retorna `{ vinculado:false, motivo:"sem_caixa_aberto" }`.
  *  - Idempotente por `idempotencyKey` (ex.: `movimentoId` da baixa): grava
  *    `payload.localId = "rc-caixa:<storeId>:<idempotencyKey>"` e nunca duplica.
@@ -23,6 +26,7 @@
  */
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/generated/prisma"
+import { autorizarSessaoCaixaNaTx, SessaoCaixaNaoAutorizadaV3, sessaoCaixaPropriaAberta } from "@/lib/caixa/sessao-caixa-autorizada"
 
 export type RegistrarRecebimentoCrInput = {
   storeId: string
@@ -41,11 +45,18 @@ export type RegistrarRecebimentoCrInput = {
   sessaoId?: string
   /** Quando informado (sem sessaoId), restringe a busca da sessão aberta ao terminal. */
   terminalId?: string
+  /** B-2: id da sessão de login (autoria). Sem ele, nenhuma sessão é "própria". */
+  usuarioId?: string | null
+  /** B-2: supervisor do token escopado à sessão (só para `sessaoId` de outro operador). */
+  supervisorIdDoToken?: string | null
 }
 
 export type RegistrarRecebimentoCrResult =
   | { vinculado: true; sessaoId: string; jaRegistrado: boolean }
-  | { vinculado: false; motivo: "sem_caixa_aberto" | "valor_invalido" | "erro" }
+  | {
+      vinculado: false
+      motivo: "sem_caixa_aberto" | "caixa_de_outro_operador" | "sessao_nao_autorizada" | "valor_invalido" | "erro"
+    }
 
 function money(v: unknown): number {
   const n = typeof v === "number" ? v : parseFloat(String(v ?? "0"))
@@ -90,21 +101,39 @@ export async function registrarRecebimentoCrSeCaixaAberto(
     const valor = money(input.valor)
     if (!(valor > 0)) return { vinculado: false, motivo: "valor_invalido" }
 
-    const sessao = await resolveSessaoCaixaAberta(storeId, {
-      sessaoId: input.sessaoId,
-      terminalId: input.terminalId,
-    })
-    if (!sessao) return { vinculado: false, motivo: "sem_caixa_aberto" }
-
     const idemKey = (input.idempotencyKey || "").trim()
     const localId = `rc-caixa:${storeId}:${idemKey || `${input.localKey ?? input.tituloId ?? "?"}:${valor}`}`
 
-    // Idempotência: não duplica a operação para o mesmo recebimento (retry / clique duplo).
+    // Idempotência: não duplica a operação para o mesmo recebimento (retry / clique duplo). Vem ANTES da
+    // escolha da sessão: o retry devolve o vínculo original mesmo que a sessão não seja mais elegível.
     const existing = await prisma.caixaOperacao.findFirst({
       where: { storeId, tipo: "recebimento_cr", payload: { path: ["localId"], equals: localId } },
       select: { id: true, sessaoId: true },
     })
     if (existing) return { vinculado: true, sessaoId: existing.sessaoId, jaRegistrado: true }
+
+    let sessao: { id: string } | null
+    if (input.sessaoId?.trim()) {
+      sessao = await resolveSessaoCaixaAberta(storeId, { sessaoId: input.sessaoId })
+      if (!sessao) return { vinculado: false, motivo: "sem_caixa_aberto" }
+      try {
+        await autorizarSessaoCaixaNaTx(prisma, {
+          storeId,
+          sessaoId: sessao.id,
+          usuarioId: input.usuarioId,
+          supervisorIdDoToken: input.supervisorIdDoToken ?? null,
+        })
+      } catch (e) {
+        if (e instanceof SessaoCaixaNaoAutorizadaV3) return { vinculado: false, motivo: "sessao_nao_autorizada" }
+        throw e
+      }
+    } else {
+      sessao = await sessaoCaixaPropriaAberta(storeId, input.usuarioId, input.terminalId)
+      if (!sessao) {
+        const outra = await resolveSessaoCaixaAberta(storeId, { terminalId: input.terminalId })
+        return { vinculado: false, motivo: outra ? "caixa_de_outro_operador" : "sem_caixa_aberto" }
+      }
+    }
 
     const forma = ((input.formaPagamento || "dinheiro").trim().toLowerCase()) || "dinheiro"
     const origem = (input.origem || "financeiro").trim() || "financeiro"
