@@ -25,7 +25,7 @@ import { requireModuleApi } from "@/lib/auth/module-access"
  */
 
 import { NextResponse } from "next/server"
-import { cookies, headers } from "next/headers"
+import { headers } from "next/headers"
 import { auth } from "@/auth"
 import { prisma, prismaEnsureConnected } from "@/lib/prisma"
 import { canAccessStore } from "@/lib/auth/enterprise-permissions"
@@ -33,7 +33,6 @@ import { getSessionEntitlement } from "@/lib/auth/session-entitlement"
 import { storeIdFromAssistecRequestForRead } from "@/lib/store-id-from-request"
 import { extractClientIp } from "@/lib/contador/auth/legacy-session"
 import {
-  ADMIN_AUTHORIZATION_COOKIE,
   buildPinAuthorizationClearCookieOptions,
   buildPinAuthorizationCookieOptions,
   buildPinRateLimitKey,
@@ -42,13 +41,15 @@ import {
   isBlockedLegacySupervisorPin,
   logPinAuthorizationEvent,
   resolvePinAuthorizationSecret,
-  verifyPinAuthorizationToken,
   type PinAuthorizationEvent,
 } from "@/lib/auth/pin-authorization"
 import {
   authenticateSupervisorPin,
-  SUPERVISOR_ROLE_FILTER,
 } from "@/lib/auth/verify-supervisor-pin"
+import {
+  globalSupervisorPinAllowedForStore,
+  verifyGenericSupervisorAuthorization,
+} from "@/lib/auth/supervisor-authorization"
 // Motor ÚNICO de rate limit do repositório (em memória, por instância). O nome é
 // histórico — nasceu no portal do contador —, mas a chave é namespacada por
 // `buildPinRateLimitKey`, então os orçamentos não se cruzam. Duplicar o motor era
@@ -159,24 +160,16 @@ export async function GET(request: Request) {
   const storeId = storeIdFromAssistecRequestForRead(request)
   if (!storeId) return NextResponse.json({ authenticated: false })
 
-  const jar = await cookies()
-  const verification = await verifyPinAuthorizationToken(
-    jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value,
-    resolvePinAuthorizationSecret(),
-    { userId, storeId },
-  )
-  if (!verification.ok) return NextResponse.json({ authenticated: false })
-
+  // OPS-V3-A3-SECURITY-CLOSURE-003: consulta GENÉRICA ("há supervisor autorizado?").
+  // Token escopado (estorno da venda X, sessão de caixa Y…) não responde `true` aqui, a
+  // sessão de cliente (STORE) não usa o PIN global, e o supervisor é revalidado.
   try {
     await prismaEnsureConnected()
-    const supervisor = await prisma.user.findFirst({
-      where: { id: verification.payload.supervisorId, ...SUPERVISOR_ROLE_FILTER },
-      select: { id: true, name: true },
-    })
-    if (!supervisor) return NextResponse.json({ authenticated: false })
+    const result = await verifyGenericSupervisorAuthorization({ session, storeId })
+    if (!result.ok) return NextResponse.json({ authenticated: false })
     return NextResponse.json({
       authenticated: true,
-      admin: { id: supervisor.id, name: supervisor.name },
+      admin: { id: result.supervisorId, name: result.supervisorNome ?? "" },
     })
   } catch {
     return NextResponse.json({ authenticated: false })
@@ -304,6 +297,25 @@ export async function POST(request: Request) {
       userId,
       storeId: requestedStoreId,
       reasonCode: "store_not_found",
+    })
+  }
+
+  // OPS-V3-A3-SECURITY-CLOSURE-003: o supervisor do PIN é o registro GLOBAL `User`, sem
+  // vínculo com loja nem empresa. Com `SUPERVISOR_PIN_STORE_IDS` definida, a co-assinatura só
+  // é emitida para as lojas listadas — recusa ANTES de qualquer consulta de PIN. Mesma
+  // resposta da loja negada (não vira oráculo); a auditoria distingue o motivo.
+  if (!globalSupervisorPinAllowedForStore(storeId)) {
+    await audit("PIN_SUPERVISOR_LOJA_NEGADA", {
+      userId,
+      storeId,
+      ipHash,
+      detail: "PIN global de supervisor não habilitado para esta unidade (SUPERVISOR_PIN_STORE_IDS).",
+    })
+    return deny(403, "store_forbidden", "pin_auth_store_denied", {
+      ipHash,
+      userId,
+      storeId,
+      reasonCode: "store_not_eligible",
     })
   }
 
