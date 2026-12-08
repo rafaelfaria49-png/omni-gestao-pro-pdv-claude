@@ -75,6 +75,18 @@ export function globalSupervisorPinAllowedForStore(storeId: string | null | unde
   return lista.length === 0 || lista.includes(loja)
 }
 
+/**
+ * Versão ESTRITA, para ações NOVAS que movem dinheiro sob o PIN global (sessão de caixa de outro
+ * operador, entrega sem cobrança no caixa): só vale em loja LISTADA. Sem a lista, nega — essas ações
+ * não herdam o contrato aberto do F-3 (revisão independente SECURITY-CLOSURE-003, B-1).
+ */
+export function globalSupervisorPinListedForStore(storeId: string | null | undefined, env: EnvLike = process.env): boolean {
+  const loja = (storeId ?? "").trim()
+  if (!loja) return false
+  const lista = (env[ENV_SUPERVISOR_PIN_STORE_IDS] ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+  return lista.includes(loja)
+}
+
 async function revalidarSupervisor(
   db: SupervisorLookupDb,
   supervisorId: string,
@@ -100,6 +112,8 @@ export async function verifyScopedSupervisorAuthorization(input: {
   action: string
   resource: string
   db?: SupervisorLookupDb
+  /** Ação nova que move dinheiro: exige a loja LISTADA em `SUPERVISOR_PIN_STORE_IDS` (sem lista = nega). */
+  exigirLojaListada?: boolean
 }): Promise<SupervisorAuthorizationResult> {
   const userId = input.session?.user?.id?.trim()
   if (!userId) return { ok: false, reason: "no_session" }
@@ -107,7 +121,8 @@ export async function verifyScopedSupervisorAuthorization(input: {
   const action = input.action.trim()
   const resource = input.resource.trim()
   if (!storeId || !action || !resource) return { ok: false, reason: "scope_required" }
-  if (!globalSupervisorPinAllowedForStore(storeId)) return { ok: false, reason: "store_not_eligible" }
+  const lojaElegivel = input.exigirLojaListada ? globalSupervisorPinListedForStore(storeId) : globalSupervisorPinAllowedForStore(storeId)
+  if (!lojaElegivel) return { ok: false, reason: "store_not_eligible" }
 
   const verification = await verifyPinAuthorizationToken(await lerToken(), resolvePinAuthorizationSecret(), {
     userId,

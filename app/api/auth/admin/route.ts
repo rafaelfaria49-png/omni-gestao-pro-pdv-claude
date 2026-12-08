@@ -161,8 +161,9 @@ export async function GET(request: Request) {
   if (!storeId) return NextResponse.json({ authenticated: false })
 
   // OPS-V3-A3-SECURITY-CLOSURE-003: consulta GENÉRICA ("há supervisor autorizado?").
-  // Token escopado (estorno da venda X, sessão de caixa Y…) não responde `true` aqui, a
-  // sessão de cliente (STORE) não usa o PIN global, e o supervisor é revalidado.
+  // Token escopado (estorno da venda X, sessão de caixa Y…) não responde `true` aqui, a loja
+  // precisa estar entre as do PIN global (`SUPERVISOR_PIN_STORE_IDS`, quando definida) e o
+  // supervisor é revalidado. `accessScope` NÃO é critério (STORE é o padrão de toda conta).
   try {
     await prismaEnsureConnected()
     const result = await verifyGenericSupervisorAuthorization({ session, storeId })

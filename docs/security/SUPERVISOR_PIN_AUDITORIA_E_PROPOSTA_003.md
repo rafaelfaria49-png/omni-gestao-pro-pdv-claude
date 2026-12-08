@@ -47,6 +47,10 @@ Contenção entregue (sem migration): `SUPERVISOR_PIN_STORE_IDS` — com a lista
 é aceito nas lojas listadas (emissor, consumidor escopado e genérico). **Sem a lista, o comportamento
 anterior continua** (para não derrubar a operação no deploy). Definir a variável em Production é decisão
 do Founder (não feito).
+**Ações NOVAS que movem dinheiro sob o PIN** (#438: sessão de caixa de outro operador, entrega sem cobrança
+no caixa) **não herdam o contrato aberto**: `exigirLojaListada` / `globalSupervisorPinListedForStore`. Sem a
+lista, ficam DESLIGADAS. Recebimento na sessão própria e entrega de OS paga não dependem do PIN e seguem
+normais (revisão independente, B-1).
 
 ### F-4 · Rate limit e emissão — sem achado novo
 Orçamento por usuário (v3), loja canônica provada no banco, PIN legado bloqueado, log sem PIN: conferidos.
@@ -70,6 +74,7 @@ SELECT metadata::jsonb->>'storeId' AS loja, count(*) AS usos
 3. Lojas fora da lista: PIN global recusado (403 `store_forbidden`, auditoria `SUPERVISOR_PIN_STORE_IDS`).
    Fluxos afetados nessas lojas: estorno de venda, edição completa da OS, autorizações genéricas do PDV e,
    com a #438, sessão compartilhada e dispensa de cobrança. Até a §5 existir, elas ficam sem co-assinatura.
+   Sem a variável, sessão compartilhada e dispensa no caixa (#438) ficam desligadas em TODAS as lojas.
 4. Rollback: remover a variável + redeploy (volta ao contrato anterior).
 
 ## 5. Proposta estrutural (migration — NÃO executada; exige autorização)

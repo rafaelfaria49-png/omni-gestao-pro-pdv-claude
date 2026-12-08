@@ -23,6 +23,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: { user: { findFirst: h.findFirst } } })
 import {
   ENV_SUPERVISOR_PIN_STORE_IDS,
   globalSupervisorPinAllowedForStore,
+  globalSupervisorPinListedForStore,
   verifyGenericSupervisorAuthorization,
   verifyScopedSupervisorAuthorization,
 } from "./supervisor-authorization"
@@ -153,5 +154,23 @@ describe("lojas do PIN global (SUPERVISOR_PIN_STORE_IDS)", () => {
     // consumidor global (sem loja): vale a loja DO TOKEN
     expect(await verifyGenericSupervisorAuthorization({ session: sessao() })).toEqual({ ok: false, reason: "store_not_eligible" })
     expect(h.findFirst).not.toHaveBeenCalled()
+  })
+})
+
+describe("ações novas que movem dinheiro (exigirLojaListada) — revisão B-1", () => {
+  it("sem a lista: o contrato aberto NÃO vale para elas (nega), mesmo com token perfeito", async () => {
+    await armar()
+    expect(await verifyScopedSupervisorAuthorization({ session: sessao(), storeId: LOJA, action: ACAO, resource: RECURSO, exigirLojaListada: true })).toEqual({ ok: false, reason: "store_not_eligible" })
+    expect(globalSupervisorPinListedForStore(LOJA, {})).toBe(false)
+    expect(h.findFirst).not.toHaveBeenCalled()
+  })
+
+  it("com a loja listada: autoriza; loja fora da lista: nega", async () => {
+    await armar()
+    process.env[ENV_SUPERVISOR_PIN_STORE_IDS] = `outra, ${LOJA}`
+    expect((await verifyScopedSupervisorAuthorization({ session: sessao(), storeId: LOJA, action: ACAO, resource: RECURSO, exigirLojaListada: true })).ok).toBe(true)
+    process.env[ENV_SUPERVISOR_PIN_STORE_IDS] = "outra"
+    expect(await verifyScopedSupervisorAuthorization({ session: sessao(), storeId: LOJA, action: ACAO, resource: RECURSO, exigirLojaListada: true })).toEqual({ ok: false, reason: "store_not_eligible" })
+    expect(globalSupervisorPinListedForStore("", { [ENV_SUPERVISOR_PIN_STORE_IDS]: "x" })).toBe(false)
   })
 })
