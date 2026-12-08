@@ -231,8 +231,27 @@ gerente/bancada, com o gate `operacoes.entregarOs`, sem PIN (revogar só restrin
 **Lojas do PIN global (`SUPERVISOR_PIN_STORE_IDS`):**
 - Com a lista definida, fora dela o PIN não emite e não é aceito. Isso vale para sessão compartilhada,
   pré-autorização e entrega pela dispensa (o resumo mostra `entregavel: false`).
-- Sem a lista, o contrato anterior continua.
+- **Sem a lista, as duas ações NOVAS ficam DESLIGADAS em todas as lojas** (revisão independente, B-1):
+  sessão de caixa de outro operador (HUB e Caixa) e dispensa de cobrança (pré-autorizar e entregar no
+  caixa). O caixa PRÓPRIO e a entrega pela Operações não dependem da lista. Os consumidores ANTIGOS do PIN
+  (estorno, descontos etc.) mantêm o contrato anterior sem a lista (F-3, decisão do Founder pendente).
+- O resumo do caixa (`buscarOSNoCaixaV3`/`resumoOSNoCaixaV3`) revalida o supervisor da dispensa: supervisor
+  rebaixado/removido → `entregavel: false` (B-3).
+- Entrega pela Operações com nova dispensa por cima de uma pré-autorização ATIVA: a anterior vai para
+  `entregaSemCobrancaHistoricoV3` com `substituidaEm`/`substituidaPorId` (B-5).
 - Definir a variável em Production é decisão do Founder — ver `docs/security/SUPERVISOR_PIN_AUDITORIA_E_PROPOSTA_003.md` (#443).
 
 **Novos estados a desenhar:** sessão de outro operador **na HUB** · crédito bloqueado no Caixa · dispensa
 revogada · loja sem PIN de supervisor habilitado.
+
+### 5.3 Riscos residuais e decisões pendentes (SECURITY-CLOSURE-003)
+
+| Item | Estado | Próximo passo |
+|---|---|---|
+| F-3 · PIN global sem vínculo supervisor↔loja | **P1 estrutural, contido** — ações novas exigem loja listada; consumidores antigos seguem abertos sem a lista | Founder: definir `SUPERVISOR_PIN_STORE_IDS` em Production e/ou autorizar a migration de vínculo (proposta em `docs/security/SUPERVISOR_PIN_AUDITORIA_E_PROPOSTA_003.md` §5, #443) |
+| B-2 · posse da sessão fora da V3 | P2 pré-existente | PR própria: levar a regra própria/compartilhada/recusa (de `caixa-sessao-autorizacao.ts`) para `/api/pdv/receber-conta`, `/api/ops/caixa/operacao`, `recebimento-lote-service` e `lib/caixa/recebimento-cr-caixa.ts`, decidida dentro da transação |
+| Crédito no caixa (`ALLOW_AUTHORIZED_CREDIT`) | fail-closed | Founder decide se o Caixa pode entregar OS com saldo já formalizado a prazo |
+| Token escopado reutilizável por 15 min (mesmo usuário, loja, ação e recurso) | por desenho | — |
+| Sessões abertas antes da rota oficial (sem `aberturaV3`) | deixam de ser "próprias" no deploy | Fechar e reabrir o caixa depois do deploy |
+
+Nenhuma migration, flag ou backfill em Production neste GOAL.

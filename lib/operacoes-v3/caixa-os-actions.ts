@@ -22,7 +22,8 @@ import { localKeyContaReceberOSV3, type ComprovanteReciboV3 } from "./payment-mo
 import { statusV3FromOS } from "./status-machine";
 import { autorizadaParaEntregaFinanceiraV3, projetarEntregaFinanceiraV3 } from "./delivery-financial-guard";
 import { dispensaPreAutorizadaPorSupervisorV3, lerAberturaSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
-import { globalSupervisorPinAllowedForStore } from "@/lib/auth/supervisor-authorization";
+import { globalSupervisorPinListedForStore } from "@/lib/auth/supervisor-authorization";
+import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
 
 const SEM_PERMISSAO_CAIXA_OS = "Seu perfil não pode consultar OS no caixa.";
 const LIMITE_BUSCA = 20;
@@ -63,10 +64,25 @@ async function exigirCaixaOS(storeId: string): Promise<string> {
   return sid;
 }
 
+/** Supervisores (das dispensas pré-autorizadas destas OS) que AINDA são supervisores — mesma revalidação do writer. */
+async function supervisoresAtivosDasDispensas(rows: Array<{ payload: unknown }>): Promise<Set<string>> {
+  const ids = [
+    ...new Set(
+      rows
+        .map((r) => ((r.payload as Payload | null)?.entregaSemCobrancaV3 as { supervisorId?: unknown } | undefined)?.supervisorId)
+        .filter((v): v is string => typeof v === "string" && v.trim().length > 0),
+    ),
+  ];
+  if (ids.length === 0) return new Set();
+  const ativos = await prisma.user.findMany({ where: { id: { in: ids }, ...SUPERVISOR_ROLE_FILTER }, select: { id: true } });
+  return new Set(ativos.map((u) => u.id));
+}
+
 function resumir(
   sid: string,
   row: { id: string; numero: string | null; equipamento: string; valorTotal: number; payload: unknown },
   titulo: Parameters<typeof projetarEntregaFinanceiraV3>[0]["titulo"],
+  supervisoresAtivos: Set<string>,
 ): OSCaixaResumoV3 {
   const payload = (row.payload && typeof row.payload === "object" ? row.payload : {}) as Payload;
   const status = statusV3FromOS(payload);
@@ -75,7 +91,9 @@ function resumir(
   // D-CAIXA-2: no caixa, "sem cobrança" só com a dispensa pré-autorizada pelo gerente.
   const semCobrancaSemGerente =
     projecao.decisao === "ALLOW_AUTHORIZED_NO_CHARGE" &&
-    (!dispensaPreAutorizadaPorSupervisorV3(payload.entregaSemCobrancaV3, sid) || !globalSupervisorPinAllowedForStore(sid));
+    (!dispensaPreAutorizadaPorSupervisorV3(payload.entregaSemCobrancaV3, sid) ||
+      !globalSupervisorPinListedForStore(sid) ||
+      !supervisoresAtivos.has(String((payload.entregaSemCobrancaV3 as { supervisorId?: unknown } | undefined)?.supervisorId ?? "")));
   // SECURITY-CLOSURE-003: entrega com saldo a prazo no caixa aguarda a decisão do Founder (fail-closed).
   const creditoNoCaixa = projecao.decisao === "ALLOW_AUTHORIZED_CREDIT";
   const financeiroOk = autorizadaParaEntregaFinanceiraV3(projecao.decisao) && !semCobrancaSemGerente && !creditoNoCaixa;
@@ -163,7 +181,8 @@ export async function buscarOSNoCaixaV3(storeId: string, termo: string): Promise
     select: { id: true, numero: true, equipamento: true, valorTotal: true, payload: true },
   });
   const titulo = await titulosPorOS(sid, rows.map((r) => r.id));
-  return rows.map((r) => resumir(sid, r, titulo(r.id)));
+  const supervisores = await supervisoresAtivosDasDispensas(rows);
+  return rows.map((r) => resumir(sid, r, titulo(r.id), supervisores));
 }
 
 /** Resumo financeiro de UMA OS da própria loja (total, recebido, saldo e se pode entregar). */
@@ -176,7 +195,7 @@ export async function resumoOSNoCaixaV3(storeId: string, osId: string): Promise<
   });
   if (!row) throw new Error("OS não encontrada nesta loja.");
   const titulo = await titulosPorOS(sid, [row.id]);
-  return resumir(sid, row, titulo(row.id));
+  return resumir(sid, row, titulo(row.id), await supervisoresAtivosDasDispensas([row]));
 }
 
 /**

@@ -222,15 +222,17 @@ export async function getCaixaSessaoAbertaV3(storeId: string): Promise<CaixaSess
 async function supervisorDaSessaoCompartilhadaV3(session: Session, storeId: string, sessaoId: string | null | undefined): Promise<string | null> {
   const sessao = (sessaoId ?? "").trim();
   if (!sessao) return null;
-  // Sessão PRÓPRIA (ou inexistente) não precisa de co-assinatura — e o token nem é lido. A autoria
-  // é imutável (gravada na abertura); a decisão final continua na transação.
-  const row = await prisma.sessaoCaixa.findFirst({ where: { id: sessao, storeId }, select: { payload: true } });
-  if (!row || lerAberturaSessaoCaixaV3(row.payload)?.usuarioId === session.user?.id) return null;
+  // Sessão PRÓPRIA, FECHADA ou inexistente não precisa de co-assinatura — e o token nem é lido. A
+  // autoria é imutável (gravada na abertura); a decisão final (inclusive "Caixa fechado") continua na transação.
+  const row = await prisma.sessaoCaixa.findFirst({ where: { id: sessao, storeId }, select: { payload: true, status: true } });
+  if (!row || row.status !== "ABERTA" || lerAberturaSessaoCaixaV3(row.payload)?.usuarioId === session.user?.id) return null;
   const pin = await verifyScopedSupervisorAuthorization({
     session,
     storeId,
     action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3,
     resource: recursoSessaoCaixaV3(storeId, sessao),
+    // Ação nova sob o PIN global: só em loja LISTADA (revisão independente, B-1).
+    exigirLojaListada: true,
   });
   return pin.ok ? pin.supervisorId : null;
 }
@@ -1238,15 +1240,15 @@ export async function registrarRecebimentoMistoOSV3(
   );
   if (!guard.ok) return falhaMistaV3("sem_permissao", guard.error);
 
-  const ctx = {
-    storeId: sid,
-    osId: id,
-    operador: operadorLabel(session),
-    operadorId: session.user.id,
-    agora: nowIso(),
-    // SECURITY-CLOSURE-003: sessão de outro operador só com o supervisor (decidido na transação).
-    supervisorIdSessaoCompartilhada: await supervisorDaSessaoCompartilhadaV3(session, sid, input?.sessaoId),
-  };
+  // SECURITY-CLOSURE-003: sessão de outro operador só com o supervisor (decidido na transação).
+  // Revisão B-4: falha ao conferir a co-assinatura vira recusa do contrato (fail-closed), não erro cru.
+  let supervisorIdSessaoCompartilhada: string | null;
+  try {
+    supervisorIdSessaoCompartilhada = await supervisorDaSessaoCompartilhadaV3(session, sid, input?.sessaoId);
+  } catch {
+    return falhaMistaV3("sessao_caixa_nao_autorizada", "Não foi possível conferir a autorização desta sessão de caixa agora. Tente de novo.");
+  }
+  const ctx = { storeId: sid, osId: id, operador: operadorLabel(session), operadorId: session.user.id, agora: nowIso(), supervisorIdSessaoCompartilhada };
   // Identidade da confirmação: a data de hoje não importa para ela (só valida vencimento ≥ hoje).
   const identidade = normalizarRecebimentoMistoV3(input, DATA_MINIMA_REPLAY_V3);
   // O opt-in de confirmação exige prova SERIALIZADA: validação prévia não libera uma

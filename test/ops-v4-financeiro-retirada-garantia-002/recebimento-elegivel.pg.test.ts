@@ -29,6 +29,8 @@ vi.mock("@/auth", () => ({
   })),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// Requisição sem co-assinatura de supervisor (cookie de autorização ausente) — como em produção.
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 // Barreira na escrita (mesmo padrão de `test/ops-v3-recebimento-misto/hardening-p1-transitivos.pg.ts`):
 // a transação real para DEPOIS de gravar, segurando as travas, até o teste liberar.

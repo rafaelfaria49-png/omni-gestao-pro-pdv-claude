@@ -23,7 +23,7 @@ import { prisma } from "@/lib/prisma";
 import { registroFinanceiroDaEmpresa } from "@/lib/gastos/financeiro-scope";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
-import { globalSupervisorPinAllowedForStore, verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
+import { globalSupervisorPinListedForStore, verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
 import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { operacaoStatusToPrismaStatus } from "@/components/operacoes/lovable/utils/os-status";
@@ -199,6 +199,8 @@ export async function autorizarEntregaSemCobrancaV3(
     storeId: sid,
     action: ACAO_ENTREGA_SEM_COBRANCA_V3,
     resource: recursoEntregaSemCobrancaV3(sid, id),
+    // Ação nova sob o PIN global: só em loja LISTADA (revisão independente, B-1).
+    exigirLojaListada: true,
   });
   if (!pin.ok) throw new Error("Autorização do gerente (PIN de supervisor) obrigatória para dispensar a cobrança.");
   const solicitante = operadorLabel(session);
@@ -489,7 +491,7 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
     // payload não é a prova sozinha — quem perdeu o papel não sustenta mais a dispensa no caixa.
     if (perfil === "caixa" && projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_NO_CHARGE") {
       // SECURITY-CLOSURE-003: a dispensa nasceu do PIN global — fora das lojas dele não vale.
-      if (!globalSupervisorPinAllowedForStore(sid)) throw new Error("A dispensa de cobrança desta OS não pode ser usada nesta loja. Peça ao gerente para entregar pela Operações.");
+      if (!globalSupervisorPinListedForStore(sid)) throw new Error("A dispensa de cobrança desta OS não pode ser usada nesta loja. Peça ao gerente para entregar pela Operações.");
       const supervisorDaDispensa = String((payload.entregaSemCobrancaV3 as { supervisorId?: unknown }).supervisorId ?? "");
       const ativo = await tx.user.findFirst({ where: { id: supervisorDaDispensa, ...SUPERVISOR_ROLE_FILTER }, select: { id: true } });
       if (!ativo) throw new Error("A dispensa de cobrança desta OS não tem mais um gerente autorizado. Peça nova autorização.");
@@ -500,6 +502,17 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
     if (perfil === "caixa" && projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_CREDIT") {
       throw new Error("Esta OS tem saldo a prazo: a entrega no caixa ainda não está liberada para crédito. Peça ao gerente para entregar pela Operações.");
     }
+
+    // Revisão B-5: uma dispensa ATIVA substituída pela dispensa pedida nesta entrega (Operações) vai
+    // para o histórico — quem pré-autorizou, quando e por quê não somem do registro.
+    const dispensaAnterior = payload.entregaSemCobrancaV3 as (EntregaSemCobrancaV3 & Record<string, unknown>) | undefined;
+    const historicoSubstituida =
+      autorizacaoSolicitada && dispensaAnterior && typeof dispensaAnterior === "object" && dispensaAnterior.status === "ativo"
+        ? [
+            ...(Array.isArray(payload.entregaSemCobrancaHistoricoV3) ? (payload.entregaSemCobrancaHistoricoV3 as unknown[]) : []),
+            { ...dispensaAnterior, substituidaEm: now, substituidaPorId: session.user.id },
+          ]
+        : null;
 
     const autorizacaoSemCobranca =
       projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_NO_CHARGE"
@@ -580,6 +593,7 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
         ...(assinaturaRetirada ? { assinaturaRetirada: { dataUrl: assinaturaRetirada, criadoEm: now, por: recebidoPor } } : {}),
       },
       ...(autorizacaoSemCobranca ? { entregaSemCobrancaV3: autorizacaoSemCobranca } : {}),
+      ...(autorizacaoSemCobranca && historicoSubstituida ? { entregaSemCobrancaHistoricoV3: historicoSubstituida } : {}),
       timeline: [...timeline, ...eventos],
       atualizadoEm: now,
     } as OSPayloadFull;
