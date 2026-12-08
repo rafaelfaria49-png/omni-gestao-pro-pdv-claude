@@ -22,6 +22,7 @@ import { assinaturaGarantiasServicosV3, gravarCoberturasGarantiaV3, lerCobertura
 import { adicionarVersaoTermoGarantiaV3, lerVersoesTermoGarantiaV3 } from "./garantia-termos-model";
 import { lerEmpresaTermoGarantiaV3 } from "./garantia-empresa-server";
 import { lerEntregaV3 } from "./pos-venda-model";
+import { expirarGarantiasVencidas } from "@/lib/operacoes/services/garantia-operacional-service";
 import type { DocumentoTipoV3 } from "./documentos";
 import { emitirEventoOperacaoV3 } from "./event-publisher";
 import { mutarPayloadOSV3, type TxOSPayloadV3 } from "./os-payload-lock";
@@ -133,6 +134,8 @@ export async function reemitirTermoGarantiaLegadoV3(storeId: string, osId: strin
     const gp = (payload.aberturaV3 as { garantiaPrevista?: unknown } | undefined)?.garantiaPrevista;
     if (!lerCoberturasGarantiaV3(payload).length && !gp && !payload.garantia) {
       await tx.$queryRaw`SELECT "id" FROM "garantia_ordem_servico" WHERE "storeId" = ${sid} AND "ordemServicoId" = ${id} FOR UPDATE`;
+      // A3 · P-4: expiração persistida pelo writer (a leitura da OS não grava mais); vencida não entra no termo.
+      await expirarGarantiasVencidas(tx, { storeId: sid, ordemServicoId: id });
       const linhas = await tx.garantiaOrdemServico.findMany({ where: { storeId: sid, ordemServicoId: id, status: "ativa" }, orderBy: { dataInicio: "desc" }, select: { id: true, prazoDias: true, cobertura: true, dataInicio: true, dataFim: true } });
       fonte = { ...payload, garantiasOperacionais: linhas.map((l) => ({ ...l, dataInicio: l.dataInicio.toISOString(), dataFim: l.dataFim.toISOString() })) } as OSPayloadFull;
     }
