@@ -30,6 +30,7 @@ import { mergeClientEditorTags } from "./client-privacy"
  */
 import "server-only"
 
+import { createHash } from "node:crypto"
 import { Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
 import { cadastrosAuditLogFields } from "@/lib/cadastros/cadastros-audit-principal"
@@ -159,6 +160,49 @@ function asTrimmedText(value: unknown): string | null | undefined {
  */
 function nomeClienteParaGravar(nome: string, atual?: string | null): string {
   return nomeCadastroParaGravar(nome, "pessoa", atual)
+}
+
+// Aceita todo operacaoId válido da V3 (OPERACAO_ID_PATTERN_V3 inclui ".") com o prefixo da origem.
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9.:_-]{8,160}$/
+
+/**
+ * OPS-V3-A3 · D-AR-CLIENTE — id determinístico do cliente criado por uma operação
+ * idempotente: derivado de (loja, chave), logo nunca colide entre lojas. `null` =
+ * chave fora do formato aceito.
+ */
+export function clientIdForIdempotencyKey(storeId: string, key: string): string | null {
+  const k = (key ?? "").trim()
+  if (!storeId || !IDEMPOTENCY_KEY_PATTERN.test(k)) return null
+  return `cli_op_${createHash("sha256").update(`ops-v3-a3|${storeId}|${k}`).digest("hex").slice(0, 32)}`
+}
+
+function normIdentidadeOperacao(v: string | null | undefined): string {
+  return (v ?? "").trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+/**
+ * Reenvio da MESMA operação: o cliente já criado por ela só é devolvido quando nome,
+ * telefone e documento conferem. Divergência é conflito — nunca funde clientes distintos.
+ */
+async function replayIdempotentCreate(
+  tx: ClientWriteTx,
+  ctx: TrustedContext,
+  id: string,
+  patch: NormalizedPatch,
+): Promise<ClientWriteResult | null> {
+  const existing = await tx.cliente.findFirst({ where: { id, storeId: ctx.storeId }, select: FOUND_SELECT })
+  if (!existing) return null
+  const nome = normIdentidadeOperacao(existing.name)
+  const mesmoNome =
+    nome === normIdentidadeOperacao(patch.name) || nome === normIdentidadeOperacao(nomeClienteParaGravar(patch.name ?? ""))
+  const mesmoTelefone =
+    normIdentidadeOperacao(existing.phone) === normIdentidadeOperacao(patch.phoneTouched ? patch.phone : null)
+  const documento = patch.documentTouched ? (patch.document ?? "") : ""
+  const mesmoDocumento =
+    normIdentidadeOperacao(existing.document) === normIdentidadeOperacao(documento) &&
+    (existing.documentKey ?? null) === toStrongDocumentKey(documento)
+  if (mesmoNome && mesmoTelefone && mesmoDocumento) return { ok: true, id: existing.id, operacao: "create" }
+  return { ok: false, code: "IDENTITY_CONFLICT", message: CLIENT_WRITE_MESSAGES.idempotencyMismatch }
 }
 
 function isPrismaKnownError(e: unknown, code: "P2002" | "P2025"): boolean {
@@ -549,6 +593,16 @@ export async function createClientTx(
   const patch = normalized.patch
   if (!patch.name) return clientWriteInvalid(CLIENT_WRITE_MESSAGES.nameRequired, "nome")
 
+  // D-AR-CLIENTE: operação idempotente → id derivado de (loja, chave); o reenvio devolve o
+  // MESMO cliente ANTES do dedupe (que veria o próprio cliente como duplicata).
+  let idempotentId: string | null = null
+  if (opts?.idempotencyKey !== undefined) {
+    idempotentId = clientIdForIdempotencyKey(ctx.storeId, opts.idempotencyKey)
+    if (!idempotentId) return clientWriteInvalid(CLIENT_WRITE_MESSAGES.idempotencyInvalid)
+    const replay = await replayIdempotentCreate(tx, ctx, idempotentId, patch)
+    if (replay) return replay
+  }
+
   const signals = signalsFromPatchAndExisting(patch)
   const verdict = await classifyIncoming({
     storeId: ctx.storeId,
@@ -560,6 +614,7 @@ export async function createClientTx(
 
   const incomingDocument = patch.documentTouched ? (patch.document ?? "") : ""
   const data: Prisma.ClienteUncheckedCreateInput = {
+    ...(idempotentId ? { id: idempotentId } : {}),
     storeId: ctx.storeId,
     name: nomeClienteParaGravar(patch.name),
     kind: patch.kind ?? "PF",
@@ -607,8 +662,16 @@ export async function createClient(
   const db = deps?.db ?? (prisma as unknown as ClientWriteDb)
   const pre = normalizePatch(input ?? {}, { requireName: true })
   if (!pre.ok) return pre.error
+  const run = () => db.$transaction((tx) => createClientTx(tx, context, input, opts, deps))
   try {
-    return await db.$transaction((tx) => createClientTx(tx, context, input, opts, deps))
+    try {
+      return await run()
+    } catch (e) {
+      // D-AR-CLIENTE: corrida da MESMA operação idempotente — a outra transação criou o
+      // cliente; a nova tentativa o relê e devolve (ou recusa se os dados divergirem).
+      if (opts?.idempotencyKey !== undefined && isPrismaKnownError(e, "P2002")) return await run()
+      throw e
+    }
   } catch (e) {
     // CAD-R2-019: corrida concorrente fechada pelo banco vira conflito de
     // identidade (409), nunca 500 genérico. Sem PII no log.

@@ -138,9 +138,19 @@ function mergeOrcamentoFromPrismaRow(r: PrismaOSRow, m: OrdemServico): Orcamento
   };
 }
 
+/**
+ * OPS-V3-A3 · P-4 — status EFETIVO na leitura: `ativa` com `dataFim` no passado é lida como
+ * `expirada` (sem gravar nada). A expiração persistida continua a cargo dos writers.
+ */
+export function statusEfetivoGarantiaOperacional(status: string, dataFim: Date, agora: Date = new Date()): GarantiaOrdemServicoLeitura["status"] {
+  if (status === "ativa" && dataFim.getTime() < agora.getTime()) return "expirada";
+  return status as GarantiaOrdemServicoLeitura["status"];
+}
+
 function mapGarantiasOperacionais(
   rows: NonNullable<PrismaOSRow["garantiasOperacionais"]>,
 ): GarantiaOrdemServicoLeitura[] {
+  const agora = new Date();
   return rows.map((r) => ({
     id: r.id,
     ordemServicoId: r.ordemServicoId,
@@ -150,7 +160,7 @@ function mapGarantiasOperacionais(
     observacoes: r.observacoes,
     dataInicio: r.dataInicio.toISOString(),
     dataFim: r.dataFim.toISOString(),
-    status: r.status as GarantiaOrdemServicoLeitura["status"],
+    status: statusEfetivoGarantiaOperacional(r.status, r.dataFim, agora),
     createdAt: r.createdAt.toISOString(),
   }));
 }
