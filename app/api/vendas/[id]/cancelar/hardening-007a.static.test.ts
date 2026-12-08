@@ -72,7 +72,9 @@ describe("A. step-up é exigido NO SERVIDOR (BLOCKER-1)", () => {
 
   it("o autorizador da resposta vem do TOKEN, não do texto do cliente (§5)", () => {
     expect(rota).toContain("autorizadoPor: { supervisorId: stepUp.supervisorId, nome: stepUp.supervisorNome }")
-    expect(consumoCentral).toContain("supervisorId: verification.payload.supervisorId")
+    // SECURITY-004: a referência do supervisor (id + tipo + credencial) sai do payload ASSINADO.
+    expect(consumoCentral).toContain("const ref = refDoPayload(payload)")
+    expect(consumoCentral).toContain("supervisorId: ref.supervisorId")
   })
 })
 

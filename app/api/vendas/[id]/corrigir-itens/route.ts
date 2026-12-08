@@ -26,7 +26,7 @@ import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { requireCorrecaoVendaAuth } from "@/lib/vendas/guard-correcao-venda"
 import { assertVendaFiscalEditavel } from "@/lib/fiscal/venda-fiscal-state-machine"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
-import { authenticateSupervisorPin } from "@/lib/auth/verify-supervisor-pin"
+import { autenticarSupervisorPinInline, respostaSupervisorPinNegado } from "@/lib/auth/supervisor-pin-inline"
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
 import { isVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
@@ -49,6 +49,8 @@ export const revalidate = 0
 type CorrigirItensBody = {
   motivo?: string
   supervisorPin?: string
+  /** SECURITY-004: supervisor escolhido na tela (opcional; obrigatório quando o PIN não identifica um só). */
+  supervisorId?: string
   /** Total atual conhecido pelo cliente (concorrência otimista). */
   expectedTotal?: number
   itens?: CorrecaoLineInput[]
@@ -164,10 +166,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         { status: 403 },
       )
     }
-    const admin = await authenticateSupervisorPin(supervisorPin)
-    if (!admin) {
-      return NextResponse.json({ ok: false, error: "PIN de supervisor inválido", code: "pin_invalid" }, { status: 401 })
-    }
+    // SECURITY-004: PIN escopado à loja (individual com vínculo; global só onde ainda vale) + rate limit.
+    const admin = await autenticarSupervisorPinInline({ userId: session?.user?.id ?? "", storeId, pin: supervisorPin, supervisorId: body.supervisorId, acao: "venda_corrigir_itens" })
+    if (!admin.ok) return respostaSupervisorPinNegado(admin)
     const supervisorName = admin.name || "Supervisor"
 
     // Período/caixa fechado (F-02) — usa a data da venda.

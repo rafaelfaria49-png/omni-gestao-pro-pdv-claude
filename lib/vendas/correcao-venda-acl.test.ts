@@ -197,7 +197,9 @@ describe("Wiring — cada rota corrigir* reforça sessão/loja/permissão (anti-
       const src = read(f)
       expect(src).toContain("opsLojaIdFromRequest(")
       expect(src).toContain("supervisorPin")
-      expect(src).toContain("authenticateSupervisorPin")
+      // SECURITY-004: PIN no corpo passa pelo helper escopado por loja (vínculo/política + rate limit).
+      expect(src).toContain("autenticarSupervisorPinInline")
+      expect(src).not.toContain("authenticateSupervisorPin(")
       expect(src).not.toMatch(/where:\s*\{\s*pin:/)
     })
 

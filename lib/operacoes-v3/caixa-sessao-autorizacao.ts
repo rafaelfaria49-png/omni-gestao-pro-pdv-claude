@@ -14,7 +14,7 @@
 // ============================================================================
 
 import type { Prisma } from "@/generated/prisma";
-import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
+import { revalidarSupervisor, supervisorRefDe, type SupervisorDb, type SupervisorRef } from "@/lib/auth/supervisor-credentials";
 
 /** Ação do token de supervisor que autoriza usar a sessão de caixa de outro operador. */
 export const ACAO_CAIXA_SESSAO_COMPARTILHADA_V3 = "caixa_os_sessao_compartilhada";
@@ -35,18 +35,18 @@ export function lerAberturaSessaoCaixaV3(payload: unknown): { usuarioId: string 
 
 export type AutorizacaoSessaoCaixaV3 =
   | { tipo: "propria"; sessaoId: string }
-  | { tipo: "compartilhada"; sessaoId: string; supervisorId: string; supervisorNome: string };
+  | { tipo: "compartilhada"; sessaoId: string; supervisorId: string; supervisorNome: string; supervisorKind: SupervisorRef["kind"] };
 
 export class SessaoCaixaNaoAutorizadaV3 extends Error {}
 
 /**
  * Decide, DENTRO da transação e depois da trava da sessão, se este usuário pode lançar
- * nesta sessão. `supervisorIdDoToken` só chega preenchido quando o token escopado
+ * nesta sessão. `supervisorDoToken` só chega preenchido quando o token escopado
  * (usuário + loja + ação + ESTA sessão) já foi verificado pelo chamador.
  */
 export async function exigirSessaoCaixaAutorizadaV3(
-  tx: Pick<Prisma.TransactionClient, "sessaoCaixa" | "user">,
-  p: { storeId: string; sessaoId: string; usuarioId: string; supervisorIdDoToken?: string | null },
+  tx: Pick<Prisma.TransactionClient, "sessaoCaixa"> & SupervisorDb,
+  p: { storeId: string; sessaoId: string; usuarioId: string; supervisorDoToken?: SupervisorRef | null },
 ): Promise<AutorizacaoSessaoCaixaV3> {
   const row = await tx.sessaoCaixa.findFirst({
     where: { id: p.sessaoId, storeId: p.storeId },
@@ -56,14 +56,12 @@ export async function exigirSessaoCaixaAutorizadaV3(
   const abertura = lerAberturaSessaoCaixaV3(row.payload);
   if (abertura && abertura.usuarioId === p.usuarioId) return { tipo: "propria", sessaoId: row.id };
 
-  const supervisorId = (p.supervisorIdDoToken ?? "").trim();
-  if (supervisorId) {
-    // Supervisor ainda existe com o papel canônico (mesma regra da Edição completa).
-    const supervisor = await tx.user.findFirst({
-      where: { id: supervisorId, ...SUPERVISOR_ROLE_FILTER },
-      select: { id: true, name: true },
-    });
-    if (supervisor) return { tipo: "compartilhada", sessaoId: row.id, supervisorId: supervisor.id, supervisorNome: supervisor.name.trim() || supervisor.id };
+  const ref = p.supervisorDoToken ?? null;
+  if (ref) {
+    // SECURITY-004: revalidação CENTRAL na transação — individual (vínculo/pertença/papel/versão) ou
+    // PIN global (só loja listada + política). Ação nova que move dinheiro ⇒ `strict`.
+    const supervisor = await revalidarSupervisor(tx, ref, { storeId: p.storeId, action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, strict: true });
+    if (supervisor) return { tipo: "compartilhada", sessaoId: row.id, supervisorId: ref.supervisorId, supervisorNome: supervisor.name.trim() || ref.supervisorId, supervisorKind: ref.kind };
   }
   throw new SessaoCaixaNaoAutorizadaV3(
     abertura
@@ -88,6 +86,13 @@ export function recursoEntregaSemCobrancaV3(storeId: string, osId: string): stri
 
 /** Origem gravada na dispensa pré-autorizada (a dispensa feita na própria entrega não tem). */
 export const ORIGEM_PRE_AUTORIZACAO_SUPERVISOR_V3 = "pre_autorizacao_supervisor";
+
+/** SECURITY-004: referência do supervisor gravada na dispensa (sem `supervisorKind` = PIN global legado). */
+export function supervisorRefDaDispensaV3(autorizacao: unknown): SupervisorRef | null {
+  if (!autorizacao || typeof autorizacao !== "object" || Array.isArray(autorizacao)) return null;
+  const a = autorizacao as Record<string, unknown>;
+  return supervisorRefDe({ supervisorId: a.supervisorId, supervisorKind: a.supervisorKind, credentialId: a.credentialId });
+}
 
 /** A dispensa persistida foi pré-autorizada por supervisor (e segue ativa nesta loja)? */
 export function dispensaPreAutorizadaPorSupervisorV3(autorizacao: unknown, storeId: string): boolean {

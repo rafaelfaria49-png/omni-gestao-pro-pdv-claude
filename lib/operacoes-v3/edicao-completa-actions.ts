@@ -9,7 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { getSessionEntitlement } from "@/lib/auth/session-entitlement";
 import { verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
-import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
+import { revalidarSupervisor } from "@/lib/auth/supervisor-credentials";
 import { toStrongDocumentKey } from "@/lib/cadastros/client-identity/document";
 import { getContaReceberByLocalKey, travarTituloContaReceber } from "@/lib/financeiro/services/contas-receber-service";
 import { recebimentoLoteAdvisoryLock } from "@/lib/financeiro/services/recebimento-lote-service";
@@ -136,8 +136,10 @@ export async function salvarEdicaoCompletaOSV3(storeId: string, osId: string, en
   if (!pin.ok) throw new Error("Autorização específica de supervisor obrigatória. Revise e solicite o PIN novamente.");
   const resultado = await prisma.$transaction(async (tx) => {
     const c = await carregarTravado(tx, storeId, osId);
-    const supervisor = await tx.user.findFirst({ where: { id: pin.payload.supervisorId, ...SUPERVISOR_ROLE_FILTER }, select: { id: true, name: true } });
-    if (!supervisor) throw new Error("Supervisor não está mais autorizado.");
+    // SECURITY-004: revalidação central na transação (individual ou PIN global, conforme o token).
+    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId, action: ACAO_EDICAO_OS_V3 });
+    if (!revalidado) throw new Error("Supervisor não está mais autorizado.");
+    const supervisor = { id: pin.ref.supervisorId, name: revalidado.name };
     const edicoes = Array.isArray(c.row.payload.edicoesCompletasV3) ? c.row.payload.edicoesCompletasV3 as Array<Record<string, unknown>> : [];
     const requestHash = hash([d, r]);
     const replay = edicoes.find((e) => e.operacaoId === r.operacaoId);

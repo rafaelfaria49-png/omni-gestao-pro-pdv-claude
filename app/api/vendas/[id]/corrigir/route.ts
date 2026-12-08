@@ -46,7 +46,7 @@ import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/mov
 import { cancelContaReceber, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { aPrazoExigeCliente, podeLimparCliente, tituloEditavel, parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
-import { authenticateSupervisorPin } from "@/lib/auth/verify-supervisor-pin"
+import { autenticarSupervisorPinInline, respostaSupervisorPinNegado } from "@/lib/auth/supervisor-pin-inline"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 
 export const runtime = "nodejs"
@@ -86,6 +86,8 @@ function compactBreakdown(pb: PaymentBreakdownFull): Partial<PaymentBreakdownFul
 type CorrigirBody = {
   motivo: string
   supervisorPin?: string
+  /** SECURITY-004: supervisor escolhido na tela (opcional; obrigatório quando o PIN não identifica um só). */
+  supervisorId?: string
   novaFormaPagamento?: Partial<PaymentBreakdownFull>
   /** Vencimento DD/MM/AAAA do título à prazo gerado pela correção (F3). Opcional. */
   aPrazoVencimento?: string | null
@@ -212,13 +214,9 @@ export async function POST(
           { status: 403 },
         )
       }
-      const admin = await authenticateSupervisorPin(supervisorPin)
-      if (!admin) {
-        return NextResponse.json(
-          { ok: false, error: "PIN de supervisor inválido", code: "pin_invalid" },
-          { status: 401 },
-        )
-      }
+      // SECURITY-004: PIN escopado à loja (individual com vínculo; global só onde ainda vale) + rate limit.
+      const admin = await autenticarSupervisorPinInline({ userId: session?.user?.id ?? "", storeId, pin: supervisorPin, supervisorId: body.supervisorId, acao: "venda_corrigir" })
+      if (!admin.ok) return respostaSupervisorPinNegado(admin)
       const supervisorName = admin.name || "Supervisor"
 
       // 2) Caixa/período fechado (F-02) — mesmo comportamento do cancelamento.
@@ -543,10 +541,9 @@ export async function POST(
           { status: 403 },
         )
       }
-      const adminCli = await authenticateSupervisorPin(supervisorPin)
-      if (!adminCli) {
-        return NextResponse.json({ ok: false, error: "PIN de supervisor inválido", code: "pin_invalid" }, { status: 401 })
-      }
+      // SECURITY-004: PIN escopado à loja (individual com vínculo; global só onde ainda vale) + rate limit.
+      const adminCli = await autenticarSupervisorPinInline({ userId: session?.user?.id ?? "", storeId, pin: supervisorPin, supervisorId: body.supervisorId, acao: "venda_corrigir" })
+      if (!adminCli.ok) return respostaSupervisorPinNegado(adminCli)
       correcao.supervisorNome = adminCli.name || "Supervisor"
       // Títulos à prazo desta venda (para regras de obrigatoriedade/propagação).
       const titulosVenda = await prisma.contaReceberTitulo.findMany({

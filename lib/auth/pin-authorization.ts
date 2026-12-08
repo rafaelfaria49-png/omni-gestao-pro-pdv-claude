@@ -97,6 +97,14 @@ export type PinAuthorizationPayload = Readonly<{
   /** Epoch-seconds. */
   exp: number
   nonce: string
+  /**
+   * SECURITY-004: tipo do supervisor. Ausente = PIN GLOBAL legado (`supervisorId` = `User.id`).
+   * `"store"` = supervisor INDIVIDUAL (`supervisorId` = `AdminUser.id`), com a credencial e a versão
+   * dela no momento da emissão — rotação/revogação invalida o token no consumo.
+   */
+  supervisorKind?: "store"
+  credentialId?: string
+  credentialVersion?: number
 }>
 
 export type PinAuthorizationFailure =
@@ -191,6 +199,10 @@ export async function createPinAuthorizationToken(
     /** Escopo opcional — quando presente, vira parte do payload ASSINADO. */
     action?: string
     resource?: string
+    /** SECURITY-004: supervisor individual (ausente = PIN global legado). */
+    supervisorKind?: "store"
+    credentialId?: string
+    credentialVersion?: number
   },
   secret: string,
   nowMs: number = Date.now(),
@@ -208,6 +220,9 @@ export async function createPinAuthorizationToken(
     nonce: randomNonce(),
     ...(action ? { action } : {}),
     ...(resource ? { resource } : {}),
+    ...(input.supervisorKind === "store" && input.credentialId && Number.isInteger(input.credentialVersion)
+      ? { supervisorKind: "store" as const, credentialId: input.credentialId, credentialVersion: input.credentialVersion }
+      : {}),
   }
   const body = base64UrlEncode(encoder.encode(JSON.stringify(payload)))
   const key = await deriveKey(secret)
@@ -226,7 +241,14 @@ function isPayloadShape(value: unknown): value is PinAuthorizationPayload {
     typeof p.exp === "number" &&
     typeof p.nonce === "string" &&
     (p.action === undefined || typeof p.action === "string") &&
-    (p.resource === undefined || typeof p.resource === "string")
+    (p.resource === undefined || typeof p.resource === "string") &&
+    // SECURITY-004: tipo individual exige credencial + versão; qualquer outro valor é malformado.
+    (p.supervisorKind === undefined ||
+      (p.supervisorKind === "store" &&
+        typeof p.credentialId === "string" &&
+        p.credentialId.length > 0 &&
+        typeof p.credentialVersion === "number" &&
+        Number.isInteger(p.credentialVersion)))
   )
 }
 

@@ -36,6 +36,9 @@ export interface EntregaSemCobrancaV3 {
   /** A3 · D-CAIXA-2: presente só na dispensa PRÉ-autorizada pelo supervisor (antes da entrega). */
   origem?: "pre_autorizacao_supervisor";
   supervisorId?: string;
+  /** SECURITY-004: tipo do supervisor da pré-autorização (ausente = PIN global legado) e credencial individual. */
+  supervisorKind?: "legacy_global" | "store";
+  credentialId?: string;
   solicitadoPorId?: string;
   solicitadoPorNome?: string;
   /** SECURITY-CLOSURE-003: revogação (antes de usada) — quem, quando e por quê. Nunca apagada. */

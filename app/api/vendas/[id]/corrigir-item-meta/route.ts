@@ -17,7 +17,7 @@ import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { requireCorrecaoVendaAuth } from "@/lib/vendas/guard-correcao-venda"
 import { assertVendaFiscalEditavel } from "@/lib/fiscal/venda-fiscal-state-machine"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
-import { authenticateSupervisorPin } from "@/lib/auth/verify-supervisor-pin"
+import { autenticarSupervisorPinInline, respostaSupervisorPinNegado } from "@/lib/auth/supervisor-pin-inline"
 import type { Prisma } from "@/generated/prisma"
 
 export const runtime = "nodejs"
@@ -31,6 +31,8 @@ type Body = {
   itemIndex?: number
   motivo?: string
   supervisorPin?: string
+  /** SECURITY-004: supervisor escolhido na tela (opcional; obrigatório quando o PIN não identifica um só). */
+  supervisorId?: string
   metadata?: Partial<Record<MetaKey, string | null>>
 }
 
@@ -104,8 +106,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!supervisorPin) {
       return NextResponse.json({ ok: false, error: "PIN de supervisor obrigatório", code: "pin_required" }, { status: 403 })
     }
-    const admin = await authenticateSupervisorPin(supervisorPin)
-    if (!admin) return NextResponse.json({ ok: false, error: "PIN de supervisor inválido", code: "pin_invalid" }, { status: 401 })
+    // SECURITY-004: PIN escopado à loja (individual com vínculo; global só onde ainda vale) + rate limit.
+    const admin = await autenticarSupervisorPinInline({ userId: session?.user?.id ?? "", storeId, pin: supervisorPin, supervisorId: body.supervisorId, acao: "venda_corrigir_item_meta" })
+    if (!admin.ok) return respostaSupervisorPinNegado(admin)
     const supervisorName = admin.name || "Supervisor"
 
     const operador = session?.user ? getOperatorLabelFromSession(session) : "Operador"

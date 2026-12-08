@@ -254,8 +254,46 @@ revogada · loja sem PIN de supervisor habilitado.
 |---|---|---|
 | F-3 · PIN global sem vínculo supervisor↔loja | **P1 estrutural, contido** — ações novas exigem loja listada; consumidores antigos seguem abertos sem a lista | Founder: definir `SUPERVISOR_PIN_STORE_IDS` em Production e/ou autorizar a migration de vínculo (proposta em `docs/security/SUPERVISOR_PIN_AUDITORIA_E_PROPOSTA_003.md` §5, #443) |
 | B-2 · posse da sessão fora da V3 | P2 pré-existente | PR própria: levar a regra própria/compartilhada/recusa (de `caixa-sessao-autorizacao.ts`) para `/api/pdv/receber-conta`, `/api/ops/caixa/operacao`, `recebimento-lote-service` e `lib/caixa/recebimento-cr-caixa.ts`, decidida dentro da transação |
-| Crédito no caixa (`ALLOW_AUTHORIZED_CREDIT`) | fail-closed | Founder decide se o Caixa pode entregar OS com saldo já formalizado a prazo |
+| Crédito no caixa (`ALLOW_AUTHORIZED_CREDIT`) | **APPROVED** (Founder, SECURITY-004) — #438 entrega OS com saldo já formalizado a prazo | UI: mostrar `saldoAPrazo` (saldo segue em aberto) |
 | Token escopado reutilizável por 15 min (mesmo usuário, loja, ação e recurso) | por desenho | — |
 | Sessões abertas antes da rota oficial (sem `aberturaV3`) | deixam de ser "próprias" no deploy | Fechar e reabrir o caixa depois do deploy |
 
 Nenhuma migration, flag ou backfill em Production neste GOAL.
+
+### 5.4 Atualização OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004 (2026-12-08) — supervisor individual
+
+Backend pronto em PR **DRAFT** (`claude/supervisor-pin-structural-004`). A migration aditiva **não** foi aplicada em
+Production. Desenho: `docs/security/SUPERVISOR_PIN_ESTRUTURAL_004.md`; operação: `docs/security/RUNBOOK_SUPERVISOR_PIN_INDIVIDUAL_004.md`.
+Protótipo 004 do Antigravity **não modificado**.
+
+**O que muda para a UI:**
+- O pedido de PIN (`POST /api/auth/admin`) aceita `supervisorId` opcional. A tela pode listar quem co-assina na loja
+  com `GET /api/admin/supervisores` → `supervisores: [{ id, nome }]` (sem dados sensíveis).
+  - Fluxo recomendado: escolher a pessoa e depois digitar o PIN.
+  - Sem escolha também funciona quando o PIN casa com um único supervisor.
+- **Novos estados a desenhar** no pedido de PIN:
+  - `409 supervisor_required`: o PIN casa com mais de um supervisor, ou a loja tem muitos. A tela pede a escolha
+    de quem está assinando e reenvia com `supervisorId`.
+  - `423 supervisor_locked`: supervisor bloqueado por 15 min após erros seguidos.
+  - `429`: muitas tentativas deste usuário; mostrar `retryAfterSeconds`.
+  - `403 store_forbidden`: a loja não tem quem co-assine. Indicar ao ADMIN o cadastro de supervisor.
+- As cinco rotas `app/api/vendas/[id]/corrigir*` aceitam `supervisorId` no corpo e devolvem os mesmos 401/409/423/429.
+- **Tela nova de gestão** (Configurações → Segurança / Supervisores; layout a definir), sobre `GET/POST /api/admin/supervisores`
+  com o header da loja:
+  - "Meu PIN de supervisor": definir ou trocar com a **senha da conta**; 6–12 dígitos; validade e status em
+    `minhaCredencial`.
+  - "Supervisores da loja" (ADMIN): conceder vínculo, opcionalmente por ação, e revogar com motivo.
+  - "PIN global nesta loja" (ADMIN): `pinGlobalAceitoNaLoja`; desligar só com ≥1 supervisor (`loja_sem_supervisor`).
+  - Revogar/reativar credencial: a própria pessoa revoga; **só a plataforma** reativa.
+- Crédito no Caixa (#438): o resumo traz `saldoAPrazo: { valor, vencimento }` com `entregavel: true`. Mostrar que o
+  saldo **segue em aberto** (a entrega não quita).
+
+**Contratos que a UI não pode quebrar:**
+- O PIN nunca é guardado nem logado no cliente.
+- `supervisorId` só escolhe **quem** assina; o servidor continua validando PIN, vínculo, pertença e papel.
+- Não exibir se um PIN "já existe".
+- Sessão compartilhada e dispensa no Caixa passam a funcionar **sem** `SUPERVISOR_PIN_STORE_IDS` quando a loja tem
+  supervisor individual. Com o PIN global, continuam exigindo a loja listada.
+
+**Achados novos corrigidos (backend):** as rotas `corrigir*` ignoravam a lista de lojas (N-1) e não tinham limite de
+tentativas de PIN (N-2).

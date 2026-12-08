@@ -16,6 +16,9 @@ import { ESTORNO_STEP_UP_ACTION } from "@/lib/vendas/estorno-step-up-contract"
 // `vi.mock` abaixo é içado pelo vitest acima deste import, então o guard já carrega
 // com `next/headers` e `@/lib/prisma` substituídos.
 import { requireEstornoStepUp } from "./guard-estorno-venda"
+// SECURITY-004: o mock de Prisma deste arquivo é só `user` — simula banco SEM as tabelas do supervisor
+// individual (caminho legado, contrato anterior). O individual é provado em PG real (test/supervisor-pin-structural-004).
+import { __setSupervisorIndividualInstaladoForTests } from "@/lib/auth/supervisor-credentials"
 
 const SECRET = "segredo-de-teste-nao-usado-em-producao"
 const cookieJar = new Map<string, string>()
@@ -63,6 +66,7 @@ async function armarToken(
 }
 
 beforeEach(() => {
+  __setSupervisorIndividualInstaladoForTests(false)
   cookieJar.clear()
   findFirst.mockReset()
   findFirst.mockResolvedValue({ id: SUPER, name: "Carla Souza" })
