@@ -36,7 +36,10 @@ export async function enumTemCancelada(db) {
 /**
  * @param {object} db cliente Prisma
  * @param {{ modo: "dry-run" | "apply" | "rollback", storeId?: string, lote?: number }} opts
- * @returns {Promise<{ modo: string, candidatas: number, alteradas: number, lotes: number }>}
+ * @returns {Promise<{ modo: string, candidatas: number, alteradas: number, lotes: number, restantes: number }>}
+ * `restantes` = recontagem DEPOIS do laço: linhas travadas por uma escrita concorrente são puladas
+ * (`SKIP LOCKED`) e um writer ainda com a flag ligada pode gravar `Cancelada` durante o rollback —
+ * só `restantes === 0` prova que não sobrou linha a converter.
  */
 export async function executarBackfillCancelada(db, opts) {
   const modo = opts?.modo ?? "dry-run";
@@ -57,7 +60,7 @@ export async function executarBackfillCancelada(db, opts) {
     `SELECT count(*)::int AS n FROM ordens_servico WHERE ${condicao} ${filtroLoja}`,
     ...params,
   );
-  if (modo === "dry-run") return { modo, candidatas: n, alteradas: 0, lotes: 0 };
+  if (modo === "dry-run") return { modo, candidatas: n, alteradas: 0, lotes: 0, restantes: n };
 
   let alteradas = 0;
   let lotes = 0;
@@ -75,5 +78,9 @@ export async function executarBackfillCancelada(db, opts) {
     alteradas += feitas;
     lotes += 1;
   }
-  return { modo, candidatas: n, alteradas, lotes };
+  const [{ n: restantes }] = await db.$queryRawUnsafe(
+    `SELECT count(*)::int AS n FROM ordens_servico WHERE ${condicao} ${filtroLoja}`,
+    ...params,
+  );
+  return { modo, candidatas: n, alteradas, lotes, restantes };
 }

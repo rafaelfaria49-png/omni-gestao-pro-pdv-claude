@@ -190,3 +190,41 @@ describe("D-ENUM · backfill idempotente + rollback", () => {
     expect(await executarBackfillCancelada(prisma, { modo: "rollback", storeId: sid })).toMatchObject({ alteradas: 0 });
   });
 });
+
+describe("D-ENUM · rollback sob escrita concorrente (OPS-V3-A3-FINAL-RECONCILIATION-002)", () => {
+  it("linha travada por outra transação é pulada e acusada em `restantes`; escrita tardia também; reexecutar zera", async () => {
+    const sid = await novaLoja();
+    const a = await novaOS(sid, { operacaoStatusV3: "cancelada" }, "Aberto");
+    const b = await novaOS(sid, { operacaoStatusV3: "cancelada" }, "Aberto");
+    expect(await executarBackfillCancelada(prisma, { modo: "apply", storeId: sid })).toMatchObject({ alteradas: 2, restantes: 0 });
+
+    // Um writer concorrente segura a linha `a` (FOR UPDATE) enquanto o rollback roda.
+    let liberar!: () => void;
+    const segurando = new Promise<void>((r) => (liberar = r));
+    let travou!: () => void;
+    const travada = new Promise<void>((r) => (travou = r));
+    const concorrente = prisma.$transaction(
+      async (t) => {
+        await t.$queryRawUnsafe(`SELECT id FROM ordens_servico WHERE id = $1 FOR UPDATE`, a);
+        travou();
+        await segurando;
+      },
+      { timeout: 30_000 },
+    );
+    await travada;
+    const r1 = await executarBackfillCancelada(prisma, { modo: "rollback", storeId: sid });
+    expect(r1).toMatchObject({ alteradas: 1, restantes: 1 });
+    expect(await coluna(a)).toBe("Cancelada");
+    expect(await coluna(b)).toBe("Aberto");
+    liberar();
+    await concorrente;
+
+    // Instância ainda com a flag ligada grava `Cancelada` DEPOIS do rollback: a recontagem acusa.
+    await prisma.$executeRawUnsafe(`UPDATE ordens_servico SET status = 'Cancelada'::"StatusOrdemServico" WHERE id = $1`, b);
+    expect(await executarBackfillCancelada(prisma, { modo: "dry-run", storeId: sid })).toMatchObject({ candidatas: 0 });
+    const r2 = await executarBackfillCancelada(prisma, { modo: "rollback", storeId: sid });
+    expect(r2).toMatchObject({ alteradas: 2, restantes: 0 });
+    expect(await coluna(a)).toBe("Aberto");
+    expect(await coluna(b)).toBe("Aberto");
+  });
+});

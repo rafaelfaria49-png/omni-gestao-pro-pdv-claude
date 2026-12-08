@@ -41,7 +41,14 @@ if (modo === "rollback" && flag) {
 
 const prisma = new PrismaClient({ datasourceUrl: scriptDatasource() });
 executarBackfillCancelada(prisma, { modo, storeId: arg("store"), lote: arg("lote") })
-  .then((r) => console.log(`[${r.modo.toUpperCase()}] candidatas=${r.candidatas} alteradas=${r.alteradas} lotes=${r.lotes}`))
+  .then((r) => {
+    console.log(`[${r.modo.toUpperCase()}] candidatas=${r.candidatas} alteradas=${r.alteradas} lotes=${r.lotes} restantes=${r.restantes}`);
+    // Linha travada por escrita concorrente (SKIP LOCKED) ou gravada durante a execução: NÃO concluído.
+    if (r.modo !== "dry-run" && r.restantes > 0) {
+      console.error(`[INCOMPLETO] restantes=${r.restantes}. Reexecute até restantes=0 (no rollback: só então volte o código).`);
+      process.exitCode = 2;
+    }
+  })
   .catch((e) => {
     console.error(`[ERRO] ${e instanceof Error ? e.message : String(e)}`);
     process.exitCode = 1;
