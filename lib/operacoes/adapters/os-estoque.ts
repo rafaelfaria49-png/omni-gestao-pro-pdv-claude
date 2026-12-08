@@ -7,6 +7,7 @@ import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract";
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service";
 import { lerOSTravadaV3 } from "@/lib/operacoes-v3/os-payload-lock";
 import { assertProductCommercialSaleSupported } from "@/lib/cadastros/product-commercial-contract";
+import { pecaPodeMovimentarEstoqueV3 } from "@/lib/operacoes-v3/movimenta-estoque-model";
 
 export type EstoqueMovimentoPayload = {
   id: string;
@@ -23,7 +24,8 @@ export type EstoqueMovimentoPayload = {
 export type EstoqueBuildIgnored = {
   source: "payload.pecas" | "payload.orcamento.pecas";
   ref: string;
-  reason: "no_produto_match" | "invalid_qty";
+  /** `sem_movimento_fisico`: peça com `movimentaEstoqueV3: "nao"` explícito (D-ESTOQUE, A3). */
+  reason: "no_produto_match" | "invalid_qty" | "sem_movimento_fisico";
 };
 
 export type EstoqueBuildItem = {
@@ -114,6 +116,12 @@ export async function buildEstoqueMovimentosFromOS(os: OrdemServico, db: Estoque
 
   for (const group of listCandidatePecas(os)) {
     for (const p of group.rows) {
+      // A3 · D-ESTOQUE: "nao" explícito nunca movimenta. Consumo e delta passam por aqui; a
+      // restauração parte do ledger consumido, então nunca devolve o que não foi baixado.
+      if (!pecaPodeMovimentarEstoqueV3(p)) {
+        ignored.push({ source: group.source, ref: p.id || p.nome, reason: "sem_movimento_fisico" });
+        continue;
+      }
       const quantidade = safeQty(p.quantidade);
       if (quantidade < 1) {
         ignored.push({ source: group.source, ref: p.id, reason: "invalid_qty" });
