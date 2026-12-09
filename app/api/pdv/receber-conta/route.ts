@@ -174,7 +174,7 @@ export async function POST(request: Request) {
     const parcial = parsed.data.op === "parcial"
     const sessao = { id: parsed.data.sessaoId }
     // Token de supervisor só é lido quando a sessão é de outro operador; a decisão é na transação.
-    const supervisorIdDoToken = await supervisorDoTokenParaSessaoCaixa(session, storeId, sessao.id)
+    const supervisorDoToken = await supervisorDoTokenParaSessaoCaixa(session, storeId, sessao.id)
 
     // Título + histórico + movimentação + operação de caixa numa ÚNICA unidade
     // transacional. Qualquer falha aqui desfaz a baixa — nada de título quitado sem
@@ -234,7 +234,7 @@ export async function POST(request: Request) {
       // B-2: dinheiro NOVO só na sessão do próprio usuário ou na de outro com supervisor autorizando ESTA
       // sessão (contrato canônico da V3), decidido sob a trava acima. O replay não passa por aqui.
       try {
-        await autorizarSessaoCaixaNaTx(tx, { storeId, sessaoId: sessao.id, usuarioId: session?.user?.id, supervisorIdDoToken })
+        await autorizarSessaoCaixaNaTx(tx, { storeId, sessaoId: sessao.id, usuarioId: session?.user?.id, supervisorDoToken })
       } catch (e) {
         if (e instanceof SessaoCaixaNaoAutorizadaV3) {
           return { kind: "erro" as const, code: CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA, status: 403, mensagem: e.message }

@@ -27,6 +27,8 @@ import {
 
 export { SessaoCaixaNaoAutorizadaV3 }
 
+export type SupervisorSessaoCaixa = Extract<Awaited<ReturnType<typeof verifyScopedSupervisorAuthorization>>, { ok: true }>
+
 /** Código estável devolvido pelas rotas quando a sessão não é do usuário nem foi autorizada. */
 export const CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA = "sessao_caixa_nao_autorizada"
 
@@ -38,7 +40,7 @@ export async function supervisorDoTokenParaSessaoCaixa(
   session: Session | null,
   storeId: string,
   sessaoId: string | null | undefined,
-): Promise<string | null> {
+): Promise<SupervisorSessaoCaixa | null> {
   const sessao = (sessaoId ?? "").trim()
   const usuarioId = session?.user?.id
   if (!sessao || !usuarioId) return null
@@ -52,22 +54,26 @@ export async function supervisorDoTokenParaSessaoCaixa(
     // Sessão de outro operador sob o PIN global: só em loja LISTADA (mesma regra da V3, B-1).
     exigirLojaListada: true,
   })
-  return pin.ok ? pin.supervisorId : null
+  return pin.ok ? pin : null
 }
 
 /** Dentro da transação (depois da trava da sessão): própria ⇒ ok; compartilhada ⇒ só com supervisor válido. */
 export async function autorizarSessaoCaixaNaTx(
-  tx: Pick<Prisma.TransactionClient, "sessaoCaixa" | "user">,
-  p: { storeId: string; sessaoId: string; usuarioId: string | null | undefined; supervisorIdDoToken: string | null },
+  tx: Prisma.TransactionClient,
+  p: { storeId: string; sessaoId: string; usuarioId: string | null | undefined; supervisorDoToken: SupervisorSessaoCaixa | null },
 ): Promise<AutorizacaoSessaoCaixaV3> {
   const usuarioId = (p.usuarioId ?? "").trim()
   if (!usuarioId) throw new SessaoCaixaNaoAutorizadaV3("Sessão de login sem usuário identificado: entre de novo para receber no caixa.")
-  return exigirSessaoCaixaAutorizadaV3(tx, {
+  const supervisor = p.supervisorDoToken
+  const entrada = {
     storeId: p.storeId,
     sessaoId: p.sessaoId,
     usuarioId,
-    supervisorIdDoToken: p.supervisorIdDoToken,
-  })
+    // A 004 consome a referência completa. A versão anterior da V3 usa apenas o ID do PIN global.
+    supervisorDoToken: supervisor && "ref" in supervisor ? supervisor.ref : null,
+    supervisorIdDoToken: supervisor?.supervisorId ?? null,
+  }
+  return exigirSessaoCaixaAutorizadaV3(tx, entrada)
 }
 
 /**
@@ -79,12 +85,13 @@ export async function sessaoCaixaPropriaAberta(
   storeId: string,
   usuarioId: string | null | undefined,
   terminalId?: string | null,
+  db: Pick<Prisma.TransactionClient, "sessaoCaixa"> = prisma,
 ): Promise<{ id: string } | null> {
   const uid = (usuarioId ?? "").trim()
   const sid = (storeId ?? "").trim()
   if (!uid || !sid) return null
   const term = (terminalId ?? "").trim()
-  const abertas = await prisma.sessaoCaixa.findMany({
+  const abertas = await db.sessaoCaixa.findMany({
     where: { storeId: sid, status: "ABERTA", ...(term ? { terminalId: term } : {}) },
     orderBy: { abertaEm: "desc" },
     select: { id: true, payload: true },

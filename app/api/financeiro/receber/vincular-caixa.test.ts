@@ -79,7 +79,14 @@ const h = vi.hoisted(() => {
   }
 
   return {
-    prisma,
+    prisma: Object.assign(prisma, {
+      $transaction: async (fn: (tx: typeof prisma) => unknown) => fn(prisma),
+      $queryRaw: async (sql: TemplateStringsArray, ...values: string[]) => {
+        if (sql.join("").includes("sessoes_caixa")) return sessoes.filter((row) => row.id === values[0] && row.storeId === values[1]);
+        if (sql.join("").includes("pg_advisory_xact_lock")) return [];
+        throw new Error("Consulta inesperada");
+      },
+    }),
     sessoes,
     operacoes,
     abrirCaixa: () => {

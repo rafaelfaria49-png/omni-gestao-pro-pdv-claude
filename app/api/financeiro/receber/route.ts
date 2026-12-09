@@ -357,7 +357,7 @@ export async function PATCH(req: Request) {
         terminalId: parsed.data.terminalId,
         // B-2: só no caixa PRÓPRIO — ou no `sessaoId` de outro operador com supervisor autorizando ESTA sessão.
         usuarioId: session?.user?.id ?? null,
-        supervisorIdDoToken: parsed.data.sessaoId
+        supervisorDoToken: parsed.data.sessaoId
           ? await supervisorDoTokenParaSessaoCaixa(session, storeId, parsed.data.sessaoId)
           : null,
       })

@@ -208,6 +208,18 @@ describe("/api/ops/caixa/operacao — sangria/suprimento/devolução", () => {
     expect((await replay.json()).deduped).toBe(true);
     expect(await caixaOps(A)).toBe(1);
   });
+
+  it("dois suprimentos concorrentes com o mesmo localId gravam uma operação e um movimento", async () => {
+    const A = await loja();
+    const sessao = await sessaoCaixa(A, DONO);
+    como(DONO, [A]);
+    const corpo = { sessaoId: sessao, tipo: "suprimento", valor: 50, motivo: "Troco QA", localId: `qa-b2-${SUF}-sup-corrida` };
+    const respostas = await Promise.all(Array.from({ length: 2 }, () => operacaoCaixa(req("/api/ops/caixa/operacao", "POST", A, corpo))));
+    expect(respostas.map((r) => r.status)).toEqual([200, 200]);
+    expect((await Promise.all(respostas.map((r) => r.json()))).filter((r) => r.deduped)).toHaveLength(1);
+    expect(await caixaOps(A)).toBe(1);
+    expect(await prisma.movimentacaoFinanceira.count({ where: { storeId: A } })).toBe(1);
+  });
 });
 
 describe("Financeiro → vincular-caixa — nunca 'a sessão aberta mais recente da loja' de outra pessoa", () => {
@@ -217,6 +229,18 @@ describe("Financeiro → vincular-caixa — nunca 'a sessão aberta mais recente
     );
     return (await r.json()) as { vinculadoCaixa: boolean; sessaoId?: string; motivo?: string };
   };
+
+  it("concorrência do mesmo recebimento produz um único espelho mesmo com duas sessões", async () => {
+    const A = await loja();
+    const sessaoId = await sessaoCaixa(A, DONO);
+    const outraSessaoId = await sessaoCaixa(A, DONO);
+    como(DONO, [A]);
+    const movimentoId = `qa-b2-${SUF}-espelho-corrida`;
+    const [a, b] = await Promise.all([vincular(A, { sessaoId, movimentoId }), vincular(A, { sessaoId: outraSessaoId, movimentoId })]);
+    expect(a.vinculadoCaixa).toBe(true);
+    expect(b).toMatchObject({ vinculadoCaixa: true, sessaoId: a.sessaoId });
+    expect(await caixaOps(A)).toBe(1);
+  });
 
   it("vincula ao caixa PRÓPRIO mesmo havendo um mais recente de outro operador", async () => {
     const A = await loja();

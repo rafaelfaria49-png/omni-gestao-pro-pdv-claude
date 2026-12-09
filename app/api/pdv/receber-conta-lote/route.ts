@@ -138,7 +138,7 @@ export async function POST(request: Request) {
     }
 
     // B-2: token de supervisor só é lido para sessão de outro operador; a decisão é na transação, sob a trava.
-    const supervisorIdDoToken = await supervisorDoTokenParaSessaoCaixa(session, storeId, parsed.data.sessaoId)
+    const supervisorDoToken = await supervisorDoTokenParaSessaoCaixa(session, storeId, parsed.data.sessaoId)
     const outcome = await prisma.$transaction(
       (tx) =>
         executarRecebimentoLote(
@@ -155,7 +155,7 @@ export async function POST(request: Request) {
           {
             autorizarSessao: async (t) => {
               try {
-                await autorizarSessaoCaixaNaTx(t, { storeId, sessaoId: parsed.data.sessaoId, usuarioId: session?.user?.id, supervisorIdDoToken })
+                await autorizarSessaoCaixaNaTx(t, { storeId, sessaoId: parsed.data.sessaoId, usuarioId: session?.user?.id, supervisorDoToken })
               } catch (e) {
                 if (e instanceof SessaoCaixaNaoAutorizadaV3) throw new RecebimentoLoteError(CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA, 403, e.message)
                 throw e
