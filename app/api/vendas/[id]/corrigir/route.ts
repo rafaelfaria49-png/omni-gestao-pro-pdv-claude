@@ -46,7 +46,7 @@ import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/mov
 import { cancelContaReceber, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { aPrazoExigeCliente, podeLimparCliente, tituloEditavel, parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
-import { autenticarSupervisorPinInline, exigirSupervisorNaEscrita, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
+import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 
 export const runtime = "nodejs"
@@ -316,11 +316,12 @@ export async function POST(
         ` (corrigido de ${describePayment(compactBreakdown(oldPbNorm))} em ${now.toLocaleDateString("pt-BR")})`
 
       await prisma.$transaction(async (tx) => {
-        await exigirSupervisorNaEscrita(tx, admin.ref, { storeId, action: "venda_corrigir" })
+        await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir" })
         // Reconciliação de títulos na mesma transação da correção de pagamento.
         if (plan.reconcileTitulos) {
           const targetLocalKey = `pdv-aprazo-${pedidoId}`
           const titulos = await tx.contaReceberTitulo.findMany({
+            orderBy: { id: "asc" },
             where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
             select: { id: true, localKey: true, status: true },
           })
@@ -329,9 +330,10 @@ export async function POST(
             if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
             // Mantém o título-alvo (será atualizado pelo upsert) quando ainda haverá à prazo.
             if (plan.criarTituloValor !== null && t.localKey === targetLocalKey) continue
-            await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", tx)
-            const res = await cancelContaReceber({ db: tx, storeId, id: t.id, motivo: motivo.trim(), userLabel: operador })
+            const res = await cancelContaReceber({ db: tx, storeId, id: t.id, motivo: motivo.trim(), userLabel: operador, exigirSemRecebimento: true })
             if (!res.ok) throw new Error("Não foi possível cancelar o título durante a correção.")
+            const estorno = await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", tx)
+            if (!estorno.ok) throw new Error("Não foi possível compensar o título durante a correção.")
             titulosCancelados += 1
           }
 
@@ -627,7 +629,7 @@ export async function POST(
 
     await prisma.$transaction(async (tx) => {
       if (supervisorCliente) {
-        await exigirSupervisorNaEscrita(tx, supervisorCliente, { storeId, action: "venda_corrigir" })
+        await exigirSupervisorNaCorrecaoVenda(tx, supervisorCliente, { storeId, pedidoId, action: "venda_corrigir" })
         const ids = atualizacaoTitulos?.ids ?? []
         const atuais = ids.length ? await tx.contaReceberTitulo.findMany({ where: { storeId, id: { in: ids } } }) : []
         for (const titulo of atuais) {

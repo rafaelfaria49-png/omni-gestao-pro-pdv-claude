@@ -12,7 +12,7 @@ vi.mock("@/auth", () => ({ auth: async () => null }))
 vi.mock("@/lib/vendas/guard-correcao-venda", () => ({ requireCorrecaoVendaAuth: async () => ({ ok: true, session: null }) }))
 vi.mock("@/lib/auth/supervisor-pin-inline", () => ({
   autenticarSupervisorPinInline: async () => ({ ok: true, id: "sup", name: "Supervisor", ref: { kind: "legacy_global", supervisorId: "sup" } }),
-  exigirSupervisorNaEscrita: vi.fn(async () => undefined),
+  exigirSupervisorNaCorrecaoVenda: vi.fn(async () => undefined),
   SupervisorNaoAutorizadoParaEscrita: class extends Error {},
   respostaSupervisorPinNegado: () => Response.json({ ok: false }, { status: 401 }),
 }))

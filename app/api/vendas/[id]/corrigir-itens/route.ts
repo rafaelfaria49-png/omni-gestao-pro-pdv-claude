@@ -26,7 +26,7 @@ import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { requireCorrecaoVendaAuth } from "@/lib/vendas/guard-correcao-venda"
 import { assertVendaFiscalEditavel } from "@/lib/fiscal/venda-fiscal-state-machine"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
-import { autenticarSupervisorPinInline, exigirSupervisorNaEscrita, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
+import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
 import { isVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
@@ -239,7 +239,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       ? ((payload as Record<string, unknown>).correcoes as unknown[]).length
       : 0
     await prisma.$transaction(async (tx) => {
-      await exigirSupervisorNaEscrita(tx, admin.ref, { storeId, action: "venda_corrigir_itens" })
+      await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_itens" })
       // 1) Estoque: aplica delta por produto pelo boundary canônico (lock +
       // ownership + depósito + ledger na MESMA transação da correção).
       // CAD-R2-009 §5: contexto confiável usa SOMENTE o rótulo server-derived

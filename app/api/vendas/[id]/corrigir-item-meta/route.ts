@@ -17,7 +17,7 @@ import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { requireCorrecaoVendaAuth } from "@/lib/vendas/guard-correcao-venda"
 import { assertVendaFiscalEditavel } from "@/lib/fiscal/venda-fiscal-state-machine"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
-import { autenticarSupervisorPinInline, exigirSupervisorNaEscrita, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
+import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
 import type { Prisma } from "@/generated/prisma"
 
 export const runtime = "nodejs"
@@ -159,7 +159,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     newPayload.correcoes = correcoes
 
     await prisma.$transaction(async (tx) => {
-      await exigirSupervisorNaEscrita(tx, admin.ref, { storeId, action: "venda_corrigir_item_meta" })
+      await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_item_meta" })
       await tx.venda.update({
         where: { id: venda.id },
         data: { payload: newPayload as unknown as Prisma.InputJsonValue },

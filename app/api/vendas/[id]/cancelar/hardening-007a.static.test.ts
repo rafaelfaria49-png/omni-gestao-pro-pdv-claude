@@ -91,15 +91,14 @@ describe("B. guarda de recebível quitado (BLOCKER-2)", () => {
   })
 
   it("`{ ok:false }` de cancelContaReceber é verificado, não silenciado (§8)", () => {
-    expect(rota).toContain("if (res.ok) {")
-    expect(rota).toContain("titulosRecusados.push(")
-    // a contagem só sobe dentro do ramo de sucesso
     const bloco = rota.slice(at(rota, "const res = await cancelContaReceber"))
-    expect(bloco).toMatch(/if \(res\.ok\) \{\s*titulosCancelados \+= 1\s*\} else \{\s*titulosRecusados\.push\(/)
+    expect(bloco).toMatch(/if \(!res\.ok\) \{[^}]*throw new TituloCancelamentoRecusado/)
+    expect(at(bloco, "throw new TituloCancelamentoRecusado")).toBeLessThan(at(bloco, "await estornarMovimentacaoPorReferencia"))
+    expect(at(bloco, "titulosCancelados += 1")).toBeGreaterThan(at(bloco, "if (!estorno.ok) throw"))
   })
 
   it("as recusas são reportadas na resposta", () => {
-    expect(rota).toContain("titulosAprazoRecusados: titulosRecusados")
+    expect(rota).toContain("titulosAprazoRecusados: [{ localKey: e.localKey, reason: e.reason }]")
   })
 
   it("a UI recebe o flag agregado, sem N+1 (§17)", () => {

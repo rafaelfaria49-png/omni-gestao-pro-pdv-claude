@@ -58,6 +58,12 @@ function arredonda2(n: number): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100
 }
 
+class TituloCancelamentoRecusado extends Error {
+  constructor(readonly localKey: string, readonly reason: string) {
+    super("A situação de uma parcela impede o cancelamento da venda. Revise a cobrança e tente novamente.")
+  }
+}
+
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -286,7 +292,7 @@ export async function POST(
     }> = []
 
     let estornoReceber = false
-    const titulosRecusados: Array<{ localKey: string; reason: string }> = []
+
     await prisma.$transaction(async (tx) => {
       // Mesmo lock das devoluções/trocas (`/api/ops/trocas`, `/api/ops/devolucao`): uma troca
       // que comitasse entre a leitura acima e este ponto não entraria no netting.
@@ -507,17 +513,20 @@ export async function POST(
       // A mesma transação preserva a autorização durante a compensação das parcelas.
       const titulosAprazo = vendaComAparelho ? [] : await tx.contaReceberTitulo.findMany({
         where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
+        orderBy: { id: "asc" },
         select: { id: true, localKey: true },
       })
       for (const titulo of titulosAprazo) {
-        const estorno = await estornarMovimentacaoPorReferencia(storeId, titulo.id, "receber", tx)
-        if (estorno.ok && estorno.action === "created") estornoReceber = true
+        // Cancelar verifica e trava o título antes que o estorno ao razão trave a carteira.
         const res = await cancelContaReceber({ db: tx, storeId, id: titulo.id, motivo: motivo.trim(), userLabel: operadorCancelamento })
-        if (res.ok) {
-          titulosCancelados += 1
-        } else {
-          titulosRecusados.push({ localKey: titulo.localKey ?? titulo.id, reason: res.reason })
+        if (!res.ok) {
+          if (res.reason === "titulo_estornado") continue
+          throw new TituloCancelamentoRecusado(titulo.localKey ?? titulo.id, res.reason)
         }
+        const estorno = await estornarMovimentacaoPorReferencia(storeId, titulo.id, "receber", tx)
+        if (!estorno.ok) throw new TituloCancelamentoRecusado(titulo.localKey ?? titulo.id, estorno.reason)
+        if (estorno.action === "created") estornoReceber = true
+        titulosCancelados += 1
       }
     })
 
@@ -532,7 +541,7 @@ export async function POST(
       estornoVenda: estornoVendaRealizado,
       estornoFinanceiro: estornoReceber || estornoVendaRealizado,
       titulosAprazoCancelados: titulosCancelados,
-      titulosAprazoRecusados: titulosRecusados,
+      titulosAprazoRecusados: [],
       // Autorizador vem do TOKEN assinado, não de texto enviado pelo cliente (007A §5).
       autorizadoPor: { supervisorId: stepUp.supervisorId, nome: stepUp.supervisorNome },
       devolucoesMantidas: devolucoes.length,
@@ -544,6 +553,9 @@ export async function POST(
       },
     })
   } catch (e) {
+    if (e instanceof TituloCancelamentoRecusado) {
+      return NextResponse.json({ ok: false, error: e.message, code: "titulo_nao_cancelado", titulosAprazoRecusados: [{ localKey: e.localKey, reason: e.reason }] }, { status: 409 })
+    }
     if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
       return NextResponse.json({ ok: false, error: e.message, code: "step_up_required" }, { status: 403 })
     }

@@ -13,14 +13,25 @@
  * trilha em `logs_auditoria`. Nunca loga nem devolve o PIN.
  */
 import { prisma } from "@/lib/prisma"
-export { exigirSupervisorNaEscrita, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-credentials"
+export { SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-credentials"
 import { buildPinRateLimitKey } from "@/lib/auth/pin-authorization"
-import { autenticarSupervisorNaLoja, type SupervisorRef } from "@/lib/auth/supervisor-credentials"
+import { autenticarSupervisorNaLoja, exigirSupervisorNaEscrita, type SupervisorDb, type SupervisorRef } from "@/lib/auth/supervisor-credentials"
+import type { Prisma } from "@/generated/prisma"
 import {
   checkContadorRateLimit,
   registerContadorAuthFailure,
   registerContadorAuthSuccess,
 } from "@/lib/contador/auth/rate-limit"
+
+/** Correções, cancelamentos e devoluções da mesma venda usam a mesma trava. */
+export async function exigirSupervisorNaCorrecaoVenda(
+  tx: SupervisorDb & Pick<Prisma.TransactionClient, "$executeRaw">,
+  ref: SupervisorRef,
+  ctx: { storeId: string; pedidoId: string; action: string },
+): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pdv-devolucao:${ctx.storeId}:${ctx.pedidoId}`}))`
+  await exigirSupervisorNaEscrita(tx, ref, ctx)
+}
 
 export type SupervisorPinInlineResult =
   | { ok: true; id: string; name: string; ref: SupervisorRef }

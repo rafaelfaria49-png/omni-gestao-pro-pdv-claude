@@ -21,7 +21,7 @@ import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { requireCorrecaoVendaAuth } from "@/lib/vendas/guard-correcao-venda"
 import { assertVendaFiscalEditavel } from "@/lib/fiscal/venda-fiscal-state-machine"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
-import { autenticarSupervisorPinInline, exigirSupervisorNaEscrita, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
+import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
@@ -155,15 +155,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
     let titulosCancelados = 0
     await prisma.$transaction(async (tx) => {
-      await exigirSupervisorNaEscrita(tx, admin.ref, { storeId, action: "venda_corrigir_parcelas" })
+      await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_parcelas" })
       // 1) Cancela/estorna títulos antigos cujo localKey NÃO será reaproveitado.
-      for (const t of existentes) {
+      for (const t of [...existentes].sort((a, b) => a.id.localeCompare(b.id))) {
         const st = normalizeReceberStatus(t.status)
         if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
         if (novosLocalKeys.has(t.localKey ?? "")) continue // será atualizado in-place
-        await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", tx)
-        const res = await cancelContaReceber({ db: tx, storeId, id: t.id, motivo, userLabel: operador })
+        const res = await cancelContaReceber({ db: tx, storeId, id: t.id, motivo, userLabel: operador, exigirSemRecebimento: true })
         if (!res.ok) throw new Error("Não foi possível cancelar o título durante o reparcelamento.")
+        const estorno = await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", tx)
+        if (!estorno.ok) throw new Error("Não foi possível compensar o título durante o reparcelamento.")
         titulosCancelados += 1
       }
 
