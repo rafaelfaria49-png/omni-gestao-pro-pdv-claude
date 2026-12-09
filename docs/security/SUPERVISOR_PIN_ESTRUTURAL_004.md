@@ -58,7 +58,7 @@ falha é auditada (`supervisor-pin-inline`).
   legado), `credentialVersion`, `active`, `expiresAt`, `failedAttempts`, `lockedUntil`, `pinRotatedAt`,
   `revokedAt/revokedById`, `createdById`.
 - `supervisor_store_grants`: `(credentialId, storeId)` único, `actions[]` (vazio = todas), `active`,
-  `expiresAt`, `grantedById`, `revokedAt/revokedById`.
+  `expiresAt`, `grantVersion`, `grantedById`, `revokedAt/revokedById`.
 - `supervisor_store_policies`: `storeId` (PK), `legacyGlobalPinAllowed` (padrão `true`), `updatedById`.
 - FKs com `ON DELETE CASCADE` para `admin_users`/`stores`. Nenhuma coluna existente é alterada.
   `SET LOCAL lock_timeout = '500ms'` dentro de `BEGIN/COMMIT`.
@@ -80,7 +80,7 @@ falha é auditada (`supervisor-pin-inline`).
 - **Consumir.** O consumidor central (`verifyScoped…` / `verifyGeneric…`) chama `revalidarSupervisor` a cada uso:
   - **Individual:** a credencial precisa estar ativa, não revogada, não vencida e na **mesma versão**. A conta
     precisa estar ativa, com papel de supervisor e com pertença à loja. O vínculo da loja precisa estar ativo,
-    não revogado, não vencido e com a ação permitida.
+    não revogado, não vencido, da mesma versão e com a ação permitida.
   - **Legado:** a env e a política da loja precisam aceitar o PIN global, e o `User` ADMIN precisa existir.
   - As ações novas que movem dinheiro (sessão de caixa de outro operador, entrega sem cobrança) revalidam
     **dentro da transação** em modo `strict`: o PIN global exige a loja **listada**. A edição completa da OS
@@ -89,10 +89,9 @@ falha é auditada (`supervisor-pin-inline`).
   - o vínculo pode ser revogado pelo ADMIN da loja ou pela própria pessoa;
   - a credencial pode ser revogada pela plataforma ou pela própria pessoa;
   - perder a pertença, ser rebaixado de papel ou ter a conta desativada também revoga.
-  - Credencial revogada não se "auto-reativa" trocando o PIN; só a plataforma reativa.
+  - A plataforma autoriza a redefinição de uma credencial revogada. O supervisor precisa confirmar sua senha e criar outro PIN antes de voltar a co-assinar.
 - **Rotacionar.** A rotação aumenta `credentialVersion`: os tokens do PIN antigo morrem e o PIN antigo deixa de
-  casar. As dispensas já gravadas guardam só `credentialId`, sem a versão, para que trocar o PIN não desfaça
-  uma dispensa legítima; o vínculo e a credencial continuam sendo revalidados na entrega.
+  casar. As dispensas gravadas guardam `credentialId` e `grantVersion`. A rotação normal preserva a dispensa, mas revogar o vínculo ou a credencial invalida as autorizações anteriores mesmo após uma nova concessão.
 - **Bloquear.** Com supervisor escolhido, 5 erros dirigidos bloqueiam a credencial por 15 minutos.
   - O bloqueio fica **no banco**: vale entre instâncias serverless e o incremento é atômico.
   - Sem escolha não há bloqueio por pessoa, porque isso deixaria derrubar todos os supervisores. Nesse caso vale
@@ -105,8 +104,7 @@ falha é auditada (`supervisor-pin-inline`).
 
 ### 4.3 Compatibilidade de deploy
 - **Código antes da migration:** `supervisorIndividualInstalado()` consulta `to_regclass`, que é seguro dentro
-  de transação e tem resultado em cache. Sem as tabelas, o comportamento é exatamente o legado. Provado contra
-  um banco sem a migration.
+  de transação. Sem as tabelas, a aplicação usa a política legada. A leitura acompanha a aplicação e a reversão da migration sem cache de disponibilidade.
 - **Migration antes do código:** as tabelas novas ficam vazias e o código antigo as ignora.
 - **Rollback de código** com a migration aplicada: o código antigo ignora as tabelas, e os tokens individuais
   emitidos não são entendidos pelo código antigo (são recusados, ou seja, falham fechado).

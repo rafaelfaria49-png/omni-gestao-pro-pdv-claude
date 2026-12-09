@@ -66,8 +66,7 @@ A API é `GET/POST /api/admin/supervisores`, com o header `x-assistec-loja-id: <
 | Loja ficou sem supervisor depois do cutover | A plataforma pode religar o PIN global (`legacyGlobalPinAllowed:true`) em loja própria explicitamente listada em `SUPERVISOR_PIN_STORE_IDS` enquanto provisiona alguém. |
 
 ## 5. Rollback
-1. **Rollback funcional** (sem tocar no banco): religar o PIN global nas lojas
-   (`politica_pin_global` = `true`). Isso desfaz o cutover.
+1. **Rollback funcional** pela plataforma, com autorização. Religar o PIN global apenas em lojas próprias explicitamente listadas em `SUPERVISOR_PIN_STORE_IDS` (`politica_pin_global` = `true`).
 2. **Rollback de código** 🔒: reverter o deploy na Vercel. O código antigo ignora as tabelas novas. Tokens
    individuais em circulação (15 min) deixam de ser aceitos, ou seja, falham fechado.
 3. **Rollback de schema** 🔒 (último recurso; **apaga** credenciais, vínculos e políticas):

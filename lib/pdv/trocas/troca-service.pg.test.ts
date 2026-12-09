@@ -8,6 +8,8 @@
  *   TROCAS_PG_URL=postgresql://pgadmin@127.0.0.1:<porta>/<db> npx vitest run lib/pdv/trocas/troca-service.pg.test.ts
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { ADMIN_AUTHORIZATION_COOKIE, createPinAuthorizationToken } from "@/lib/auth/pin-authorization"
+import { ESTORNO_STEP_UP_ACTION } from "@/lib/vendas/estorno-step-up-contract"
 
 const PG_URL = process.env.TROCAS_PG_URL?.trim() ?? ""
 function isLoopback(raw: string): boolean {
@@ -24,13 +26,17 @@ const RUN = Boolean(PG_URL)
 const SUF = Math.random().toString(36).slice(2, 7)
 const LOJA = `trc-a-${SUF}`
 const LOJA_B = `trc-b-${SUF}`
+const SUPERVISOR_ID = `trc-supervisor-${SUF}`
+const PIN_AUTH_SECRET = "qa-trocas-local-estorno-token"
 
-const authState = vi.hoisted(() => ({ session: null as unknown }))
+const authState = vi.hoisted(() => ({ session: null as unknown, token: "" }))
 vi.mock("@/auth", () => ({ auth: async () => authState.session }))
 vi.mock("@/lib/auth/module-access", () => ({ requireModuleApi: async () => null }))
 vi.mock("@/lib/auth/api-enterprise-guard", () => ({ apiGuardEnterpriseOrOps: async () => null }))
 vi.mock("@/lib/auth/guard-enterprise", () => ({ requireEnterpriseWith: async () => ({ ok: true }) }))
-vi.mock("@/lib/vendas/guard-estorno-venda", () => ({ requireEstornoStepUp: async () => ({ ok: true }) }))
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => name === ADMIN_AUTHORIZATION_COOKIE ? { value: authState.token } : undefined }),
+}))
 vi.mock("@/lib/auth/store-admin-cash-guard", () => ({ storeAdminCashApprovalDenied: async () => null }))
 vi.mock("@/lib/ops-api-gate", async (orig) => ({ ...(await orig<Record<string, unknown>>()), opsLojaIdFromRequest: (req: Request) => req.headers.get("x-assistec-loja-id") }))
 
@@ -94,6 +100,8 @@ describe.skipIf(!RUN)("trocas/devoluções — PostgreSQL descartável real", ()
     process.env.DATABASE_URL = PG_URL
     process.env.DIRECT_URL = PG_URL
     authState.session = { user: { id: "pg-user", name: "Operador PG", role: "ADMIN" } }
+    vi.stubEnv("PIN_AUTHORIZATION_SECRET", PIN_AUTH_SECRET)
+    vi.stubEnv("SUPERVISOR_PIN_STORE_IDS", LOJA)
     const { PrismaClient } = await import("@/generated/prisma")
     db = new PrismaClient({ datasources: { db: { url: PG_URL } }, log: [] })
     svc = await import("./troca-service")
@@ -102,6 +110,7 @@ describe.skipIf(!RUN)("trocas/devoluções — PostgreSQL descartável real", ()
     ;({ POST: cancelarPOST } = (await import("@/app/api/vendas/[id]/cancelar/route")) as unknown as { POST: typeof cancelarPOST })
     ;({ POST: fecharPOST } = await import("@/app/api/ops/caixa/fechar/route"))
 
+    await db.user.create({ data: { id: SUPERVISOR_ID, name: "Supervisor PG", role: "ADMIN", pin: `opaque:${SUPERVISOR_ID}` } })
     await db.store.create({ data: { id: LOJA, name: "Troca PG A", codigoNumeracaoVenda: `T${SUF.slice(0, 3).toUpperCase()}` } })
     await db.store.create({ data: { id: LOJA_B, name: "Troca PG B", codigoNumeracaoVenda: `U${SUF.slice(0, 3).toUpperCase()}` } })
     sessaoAberta = (await db.sessaoCaixa.create({ data: { storeId: LOJA, operador: "PG", status: "ABERTA" } })).id
@@ -138,7 +147,9 @@ describe.skipIf(!RUN)("trocas/devoluções — PostgreSQL descartável real", ()
       await db.produto.deleteMany({ where: { storeId } })
       await db.sessaoCaixa.deleteMany({ where: { storeId } })
     }
+    await db.user.deleteMany({ where: { id: SUPERVISOR_ID } })
     await db.$disconnect()
+    vi.unstubAllEnvs()
   })
 
   it("REGRESSÃO 000760: 119,90 → 129,90 com R$ 10,00 em dinheiro, sem CPF, atômica e confirmada após releitura", async () => {
@@ -337,8 +348,11 @@ describe.skipIf(!RUN)("trocas/devoluções — PostgreSQL descartável real", ()
   })
 
   describe("cancelamento depois de troca/vale (revisão independente P1)", () => {
-    const cancelar = (pedidoId: string) =>
-      cancelarPOST(
+    const cancelar = async (pedidoId: string) => {
+      authState.token = await createPinAuthorizationToken({
+        userId: "pg-user", storeId: LOJA, supervisorId: SUPERVISOR_ID, action: ESTORNO_STEP_UP_ACTION, resource: pedidoId,
+      }, PIN_AUTH_SECRET)
+      return cancelarPOST(
         new Request(`http://local/api/vendas/${pedidoId}/cancelar`, {
           method: "POST",
           headers: { "content-type": "application/json", "x-assistec-loja-id": LOJA },
@@ -346,6 +360,7 @@ describe.skipIf(!RUN)("trocas/devoluções — PostgreSQL descartável real", ()
         }),
         { params: Promise.resolve({ id: pedidoId }) },
       )
+    }
 
     it("venda à vista virou vale integral: cancelar NÃO estorna em dinheiro o que já virou crédito", async () => {
       await vendaOriginal("VDA-PG-CANC1", [{ inventoryId: "p2", produtoId: "p2", name: "P2", quantity: 1, unitPrice: 15, lineTotal: 15 }])
