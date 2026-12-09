@@ -39,6 +39,7 @@ export interface EntregaSemCobrancaV3 {
   /** SECURITY-004: tipo do supervisor da pré-autorização (ausente = PIN global legado) e credencial individual. */
   supervisorKind?: "legacy_global" | "store";
   credentialId?: string;
+  grantVersion?: number;
   solicitadoPorId?: string;
   solicitadoPorNome?: string;
   /** SECURITY-CLOSURE-003: revogação (antes de usada) — quem, quando e por quê. Nunca apagada. */

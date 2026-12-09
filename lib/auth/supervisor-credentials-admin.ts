@@ -22,6 +22,7 @@ import { hashSupervisorPin, verifySupervisorPin } from "@/lib/auth/pin-hash"
 import {
   contaPertenceALoja,
   contaPodeSerSupervisor,
+  globalSupervisorPinListedForStore,
   listarSupervisoresDaLoja,
   supervisorIndividualInstalado,
 } from "@/lib/auth/supervisor-credentials"
@@ -44,6 +45,7 @@ export class SupervisorGestaoErro extends Error {
       | "sem_permissao"
       | "sem_pertenca"
       | "loja_sem_supervisor"
+      | "acao_invalida"
       | "nao_encontrado",
     message: string,
   ) {
@@ -135,7 +137,7 @@ export async function definirPinProprio(ator: Ator, input: { senhaAtual: string;
     if (atual && (await verifySupervisorPin(pin, atual.pinHash))) throw new SupervisorGestaoErro("pin_repetido", "O novo PIN precisa ser diferente do atual.")
     const salvo = atual
       ? await tx.supervisorCredential.update({
-          where: { id: atual.id },
+          where: { id: atual.id, revokedAt: null, credentialVersion: atual.credentialVersion },
           data: { pinHash, credentialVersion: { increment: 1 }, pinRotatedAt: agora, expiresAt, failedAttempts: 0, lockedUntil: null, active: true },
         })
       : await tx.supervisorCredential.create({
@@ -158,7 +160,10 @@ export async function concederLoja(
   await exigirInstalado()
   const storeId = (input.storeId ?? "").trim()
   const alvoId = (input.adminUserId ?? "").trim()
-  const actions = [...new Set((input.actions ?? []).map((a) => a.trim()).filter((a) => /^[\w.:@/-]{1,128}$/.test(a)))]
+  const actions = [...new Set((input.actions ?? []).map((a) => a.trim()))]
+  if (actions.some((a) => !/^[\w.:@/-]{1,128}$/.test(a))) {
+    throw new SupervisorGestaoErro("acao_invalida", "Informe apenas ações de supervisor válidas.")
+  }
   return prisma.$transaction(async (tx) => {
     const quem = await carregarConta(tx, ator.id, storeId)
     if (!podeAdministrarLoja(quem, storeId)) throw new SupervisorGestaoErro("sem_permissao", "Só o administrador da loja ou a plataforma concede vínculo de supervisor.")
@@ -172,7 +177,7 @@ export async function concederLoja(
     const grant = await tx.supervisorStoreGrant.upsert({
       where: { credentialId_storeId: { credentialId: cred.id, storeId } },
       create: { credentialId: cred.id, storeId, actions, expiresAt: input.expiresAt ?? null, grantedById: ator.id },
-      update: { actions, expiresAt: input.expiresAt ?? null, active: true, revokedAt: null, revokedById: null, grantedById: ator.id, grantedAt: new Date() },
+      update: { actions, expiresAt: input.expiresAt ?? null, grantVersion: { increment: 1 }, active: true, revokedAt: null, revokedById: null, grantedById: ator.id, grantedAt: new Date() },
     })
     await auditar(tx, "SUPERVISOR_LOJA_CONCEDIDA", ator.id, `Vínculo de supervisor concedido a ${alvoId} na loja ${storeId}.`, {
       adminUserId: alvoId,
@@ -196,7 +201,7 @@ export async function revogarLoja(ator: Ator, input: { adminUserId: string; stor
     const cred = await tx.supervisorCredential.findUnique({ where: { adminUserId: alvoId }, select: { id: true } })
     const grant = cred ? await tx.supervisorStoreGrant.findUnique({ where: { credentialId_storeId: { credentialId: cred.id, storeId } } }) : null
     if (!cred || !grant) throw new SupervisorGestaoErro("nao_encontrado", "Vínculo não encontrado.")
-    await tx.supervisorStoreGrant.update({ where: { id: grant.id }, data: { active: false, revokedAt: new Date(), revokedById: ator.id } })
+    await tx.supervisorStoreGrant.update({ where: { id: grant.id }, data: { active: false, revokedAt: new Date(), revokedById: ator.id, grantVersion: { increment: 1 } } })
     await auditar(tx, "SUPERVISOR_LOJA_REVOGADA", ator.id, `Vínculo de supervisor de ${alvoId} revogado na loja ${storeId}: ${(input.motivo ?? "").slice(0, 300)}`, {
       adminUserId: alvoId,
       storeId,
@@ -218,6 +223,7 @@ export async function revogarCredencial(ator: Ator, input: { adminUserId: string
       where: { id: cred.id },
       data: { active: false, revokedAt: new Date(), revokedById: ator.id, credentialVersion: { increment: 1 } },
     })
+    await tx.supervisorStoreGrant.updateMany({ where: { credentialId: cred.id }, data: { grantVersion: { increment: 1 } } })
     await auditar(tx, "SUPERVISOR_CREDENCIAL_REVOGADA", ator.id, `Credencial de supervisor de ${alvoId} revogada: ${(input.motivo ?? "").slice(0, 300)}`, {
       adminUserId: alvoId,
       credentialId: cred.id,
@@ -225,7 +231,7 @@ export async function revogarCredencial(ator: Ator, input: { adminUserId: string
   })
 }
 
-/** Reativa uma credencial revogada (só plataforma). Vínculos revogados continuam revogados. */
+/** A plataforma autoriza a redefinição. A credencial só volta a valer após a pessoa escolher outro PIN. */
 export async function reativarCredencial(ator: Ator, input: { adminUserId: string; motivo: string }): Promise<void> {
   await exigirInstalado()
   const alvoId = (input.adminUserId ?? "").trim()
@@ -234,11 +240,12 @@ export async function reativarCredencial(ator: Ator, input: { adminUserId: strin
     if (!(quem && quem.active && ehPlataforma(quem))) throw new SupervisorGestaoErro("sem_permissao", "Só a plataforma reativa credencial de supervisor.")
     const cred = await tx.supervisorCredential.findUnique({ where: { adminUserId: alvoId }, select: { id: true } })
     if (!cred) throw new SupervisorGestaoErro("nao_encontrado", "Credencial não encontrada.")
-    await tx.supervisorCredential.update({
-      where: { id: cred.id },
-      data: { active: true, revokedAt: null, revokedById: null, credentialVersion: { increment: 1 }, failedAttempts: 0, lockedUntil: null },
+    const atualizada = await tx.supervisorCredential.updateMany({
+      where: { id: cred.id, revokedAt: { not: null } },
+      data: { active: false, revokedAt: null, revokedById: null, credentialVersion: { increment: 1 }, failedAttempts: 0, lockedUntil: null },
     })
-    await auditar(tx, "SUPERVISOR_CREDENCIAL_REATIVADA", ator.id, `Credencial de supervisor de ${alvoId} reativada: ${(input.motivo ?? "").slice(0, 300)}`, {
+    if (!atualizada.count) return
+    await auditar(tx, "SUPERVISOR_CREDENCIAL_REATIVADA", ator.id, `Redefinição de PIN de ${alvoId} autorizada pela plataforma: ${(input.motivo ?? "").slice(0, 300)}`, {
       adminUserId: alvoId,
       credentialId: cred.id,
     })
@@ -255,6 +262,9 @@ export async function definirPoliticaPinGlobal(ator: Ator, input: { storeId: str
   await prisma.$transaction(async (tx) => {
     const quem = await carregarConta(tx, ator.id, storeId)
     if (!podeAdministrarLoja(quem, storeId)) throw new SupervisorGestaoErro("sem_permissao", "Só o administrador da loja ou a plataforma muda a política do PIN global.")
+    if (input.legacyGlobalPinAllowed && (!quem || !ehPlataforma(quem) || !globalSupervisorPinListedForStore(storeId))) {
+      throw new SupervisorGestaoErro("sem_permissao", "Só a plataforma pode religar o PIN global em uma loja expressamente listada.")
+    }
     await tx.supervisorStorePolicy.upsert({
       where: { storeId },
       create: { storeId, legacyGlobalPinAllowed: input.legacyGlobalPinAllowed, updatedById: ator.id },

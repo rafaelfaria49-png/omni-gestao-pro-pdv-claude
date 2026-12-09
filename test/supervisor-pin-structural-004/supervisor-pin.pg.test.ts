@@ -184,7 +184,7 @@ describe("supervisor individual: PIN próprio + vínculo real com a loja", () =>
     expect(await consumir(B)).toMatchObject({ ok: false, reason: "store_mismatch" });
     // Token FORJADO (assinatura válida) dizendo loja B com a credencial de A: o vínculo barra.
     const cred = await prisma.supervisorCredential.findFirstOrThrow({ where: { grants: { some: { storeId: A } } }, orderBy: { createdAt: "desc" } });
-    h.jar.set(ADMIN_AUTHORIZATION_COOKIE, await createPinAuthorizationToken({ userId: op, storeId: B, supervisorId: cred.adminUserId, action: ACAO, resource: RECURSO, supervisorKind: "store", credentialId: cred.id, credentialVersion: cred.credentialVersion }, resolvePinAuthorizationSecret()!));
+    h.jar.set(ADMIN_AUTHORIZATION_COOKIE, await createPinAuthorizationToken({ userId: op, storeId: B, supervisorId: cred.adminUserId, action: ACAO, resource: RECURSO, supervisorKind: "store", credentialId: cred.id, credentialVersion: cred.credentialVersion, grantVersion: 1 }, resolvePinAuthorizationSecret()!));
     expect(await consumir(B)).toMatchObject({ ok: false, reason: "supervisor_revoked" });
   });
 
@@ -210,6 +210,20 @@ describe("supervisor individual: PIN próprio + vínculo real com a loja", () =>
       expect(await consumir(A), nome).toMatchObject({ ok: false, reason: "supervisor_revoked" });
       expect((await pedirToken(A, "640219", { supervisorId: g })).status, nome).not.toBe(200);
     }
+  });
+
+  it("reconceder o vínculo permite nova autorização e mantém o token anterior revogado", async () => {
+    const A = await loja();
+    const supervisor = await provisionar(A, "628407");
+    const admin = await conta("ADMIN", [A]);
+    logar(await conta("CAIXA", [A]), [A]);
+    const escopo = { supervisorId: supervisor, action: ACAO, resource: RECURSO };
+    expect((await pedirToken(A, "628407", escopo)).status).toBe(200);
+    await revogarLoja({ id: admin }, { adminUserId: supervisor, storeId: A, motivo: "revogação QA" });
+    await concederLoja({ id: admin }, { adminUserId: supervisor, storeId: A });
+    expect(await consumir(A)).toMatchObject({ ok: false, reason: "supervisor_revoked" });
+    expect((await pedirToken(A, "628407", escopo)).status).toBe(200);
+    expect((await consumir(A)).ok).toBe(true);
   });
 
   it("rotação segura: senha da conta obrigatória; versão nova invalida tokens; PIN antigo deixa de valer", async () => {
@@ -375,12 +389,17 @@ describe("administrador global e PIN operacional", () => {
     const caixa = await conta("CAIXA", [A]);
     await expect(definirPinProprio({ id: caixa }, { senhaAtual: SENHA, novoPin: "248695" })).rejects.toMatchObject({ code: "papel_invalido" });
     // Credencial revogada: a pessoa não se "auto-reativa" trocando o PIN; só a plataforma reativa.
+    await expect(concederLoja({ id: adminA }, { adminUserId: gerente, storeId: A, actions: ["inválida !"] })).rejects.toMatchObject({ code: "acao_invalida" });
+    await concederLoja({ id: adminA }, { adminUserId: gerente, storeId: A });
     await revogarCredencial({ id: gerente }, { adminUserId: gerente, motivo: "QA saída" });
     await expect(definirPinProprio({ id: gerente }, { senhaAtual: SENHA, novoPin: "359706" })).rejects.toMatchObject({ code: "credencial_revogada" });
     await expect(reativarCredencial({ id: adminA }, { adminUserId: gerente, motivo: "QA" })).rejects.toMatchObject({ code: "sem_permissao" });
     const plat = await conta("SUPER_ADMIN", [], { plataforma: true });
     await reativarCredencial({ id: plat }, { adminUserId: gerente, motivo: "QA volta" });
+    expect((await autenticarSupervisorNaLoja({ pin: "137584", storeId: A, supervisorId: gerente })).ok).toBe(false);
+    await expect(definirPinProprio({ id: gerente }, { senhaAtual: SENHA, novoPin: "137584" })).rejects.toMatchObject({ code: "pin_repetido" });
     await definirPinProprio({ id: gerente }, { senhaAtual: SENHA, novoPin: "359706" });
+    expect((await autenticarSupervisorNaLoja({ pin: "359706", storeId: A, supervisorId: gerente })).ok).toBe(true);
   });
 });
 
@@ -414,8 +433,12 @@ describe("transição do PIN GLOBAL (legado) — por loja, sem copiar o PIN para
     expect((await pedirToken(A, "460817")).status).toBe(200);
     // Outra loja não migrada: PIN global continua.
     expect((await pedirToken(B, pinLegado)).status).toBe(200);
-    // Rollback do cutover: religa.
-    await definirPoliticaPinGlobal({ id: adminA }, { storeId: A, legacyGlobalPinAllowed: true });
+    // Rollback do cutover: apenas plataforma e loja própria explicitamente listada.
+    const plataforma = await conta("SUPER_ADMIN", [], { plataforma: true });
+    await expect(definirPoliticaPinGlobal({ id: plataforma }, { storeId: A, legacyGlobalPinAllowed: true })).rejects.toMatchObject({ code: "sem_permissao" });
+    process.env[ENV_SUPERVISOR_PIN_STORE_IDS] = A;
+    await expect(definirPoliticaPinGlobal({ id: adminA }, { storeId: A, legacyGlobalPinAllowed: true })).rejects.toMatchObject({ code: "sem_permissao" });
+    await definirPoliticaPinGlobal({ id: plataforma }, { storeId: A, legacyGlobalPinAllowed: true });
     expect((await pedirToken(A, pinLegado)).status).toBe(200);
   });
 
@@ -426,7 +449,7 @@ describe("transição do PIN GLOBAL (legado) — por loja, sem copiar o PIN para
     const op = await conta("CAIXA", [A]);
     const sessaoId = (await prisma.sessaoCaixa.create({ data: { storeId: A, operador: "Dono QA", status: "ABERTA", payload: { aberturaV3: { usuarioId: dono, em: new Date().toISOString() } } } })).id;
     const cred = await prisma.supervisorCredential.findUniqueOrThrow({ where: { adminUserId: g } });
-    const individual = { kind: "store" as const, supervisorId: g, credentialId: cred.id, credentialVersion: cred.credentialVersion };
+    const individual = { kind: "store" as const, supervisorId: g, credentialId: cred.id, credentialVersion: cred.credentialVersion, grantVersion: 1 };
     const r = await prisma.$transaction((tx) => exigirSessaoCaixaAutorizadaV3(tx, { storeId: A, sessaoId, usuarioId: op, supervisorDoToken: individual }));
     expect(r).toMatchObject({ tipo: "compartilhada", supervisorId: g, supervisorKind: "store" });
     const legado = await prisma.user.findFirstOrThrow({ where: { name: "PIN global QA" } });

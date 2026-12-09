@@ -61,9 +61,9 @@ A API é `GET/POST /api/admin/supervisores`, com o header `x-assistec-loja-id: <
 | Supervisor esqueceu o PIN | Define um novo com a própria senha (`definir_pin`). O PIN antigo e os tokens dele morrem. |
 | Supervisor bloqueado (`423`) | Esperar 15 min. Se for ataque, revogar a credencial e investigar. |
 | Saída de funcionário | O ADMIN revoga o vínculo (`revogar_loja`). A plataforma revoga a credencial (`revogar_credencial`). Desativar a conta também basta, com efeito imediato. |
-| Credencial revogada por engano | Só a plataforma reativa (`reativar_credencial`). A pessoa então define um PIN novo. |
+| Credencial revogada por engano | A plataforma autoriza a redefinição (`reativar_credencial`). A credencial permanece inativa até a pessoa confirmar a senha e definir um PIN diferente. |
 | PIN colide entre dois supervisores (`409 supervisor_required`) | A tela precisa enviar `supervisorId` (frontend pendente). Até lá, um dos dois troca o PIN. |
-| Loja ficou sem supervisor depois do cutover | ADMIN religa o PIN global na loja (`legacyGlobalPinAllowed:true`) **só se for loja própria** e enquanto provisiona alguém. |
+| Loja ficou sem supervisor depois do cutover | A plataforma pode religar o PIN global (`legacyGlobalPinAllowed:true`) em loja própria explicitamente listada em `SUPERVISOR_PIN_STORE_IDS` enquanto provisiona alguém. |
 
 ## 5. Rollback
 1. **Rollback funcional** (sem tocar no banco): religar o PIN global nas lojas

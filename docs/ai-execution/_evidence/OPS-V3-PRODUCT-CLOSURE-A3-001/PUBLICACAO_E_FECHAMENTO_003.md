@@ -283,8 +283,8 @@ Protótipo 004 do Antigravity **não modificado**.
   - "Meu PIN de supervisor": definir ou trocar com a **senha da conta**; 6–12 dígitos; validade e status em
     `minhaCredencial`.
   - "Supervisores da loja" (ADMIN): conceder vínculo, opcionalmente por ação, e revogar com motivo.
-  - "PIN global nesta loja" (ADMIN): `pinGlobalAceitoNaLoja`; desligar só com ≥1 supervisor (`loja_sem_supervisor`).
-  - Revogar/reativar credencial: a própria pessoa revoga; **só a plataforma** reativa.
+  - "PIN global nesta loja": `pinGlobalAceitoNaLoja`; ADMIN pode desligar com ao menos um supervisor válido (`loja_sem_supervisor`). Só a plataforma pode religar em loja própria explicitamente listada.
+  - A própria pessoa pode revogar a credencial. A plataforma autoriza a redefinição. Mostrar a credencial como inativa até a pessoa confirmar a senha da conta e salvar outro PIN. Autorizações emitidas antes da revogação continuam inválidas.
 - Crédito no Caixa (#438): o resumo traz `saldoAPrazo: { valor, vencimento }` com `entregavel: true`. Mostrar que o
   saldo **segue em aberto** (a entrega não quita).
 
@@ -294,6 +294,7 @@ Protótipo 004 do Antigravity **não modificado**.
 - Não exibir se um PIN "já existe".
 - Sessão compartilhada e dispensa no Caixa passam a funcionar **sem** `SUPERVISOR_PIN_STORE_IDS` quando a loja tem
   supervisor individual. Com o PIN global, continuam exigindo a loja listada.
+- A mesma regra cobre F5, recebimento em lote, sangria, suprimento e o vínculo no Financeiro com sessão explícita (#445). Quando o servidor devolver `sessao_caixa_nao_autorizada` ou `sessao_nao_autorizada`, oferecer seleção de supervisor para aquela sessão. Reenviar a mesma chave de idempotência ao retomar. Ações com sessão fechada exigem que o operador selecione uma sessão aberta.
 
 **Achados novos corrigidos (backend):** as rotas `corrigir*` ignoravam a lista de lojas (N-1) e não tinham limite de
 tentativas de PIN (N-2).

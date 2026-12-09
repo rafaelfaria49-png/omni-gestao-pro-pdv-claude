@@ -3,7 +3,7 @@
 -- copiada ou apagada (users / admin_users / admin_user_stores / stores ficam intactos).
 -- NÃO copia o PIN global para ninguém: as tabelas nascem vazias; o provisionamento é manual, por pessoa
 -- (runbook docs/security/RUNBOOK_SUPERVISOR_PIN_INDIVIDUAL_004.md).
--- Sem esta migration o código trata "tabela ausente" (P2021) como "sem supervisores individuais" e o PIN
+-- Sem esta migration o código detecta as tabelas ausentes e o PIN
 -- global segue o contrato anterior (SUPERVISOR_PIN_STORE_IDS) — o deploy do código antes do schema não
 -- derruba PDV, Caixa nem Operações.
 -- NÃO aplicar em Production sem autorização do Founder. Reversão (antes de provisionar): down.sql.
@@ -37,6 +37,7 @@ CREATE TABLE "supervisor_store_grants" (
     "credentialId" TEXT NOT NULL,
     "storeId" TEXT NOT NULL,
     "actions" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "grantVersion" INTEGER NOT NULL DEFAULT 1,
     "active" BOOLEAN NOT NULL DEFAULT true,
     "expiresAt" TIMESTAMP(3),
     "grantedById" TEXT NOT NULL,

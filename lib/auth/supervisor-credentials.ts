@@ -50,6 +50,7 @@ export type SupervisorRef =
       /** `AdminUser.id` — a pessoa. */
       supervisorId: string
       credentialId: string
+      grantVersion: number
       /** Presente em tokens: rotação/revogação invalida. Ausente em registros persistidos (dispensa). */
       credentialVersion?: number
     }
@@ -57,7 +58,7 @@ export type SupervisorRef =
 export type SupervisorRevalidado = { id: string; name: string }
 
 /** Contexto de uso: loja e ação da co-assinatura. `strict` = ação nova que move dinheiro. */
-export type SupervisorUsoCtx = { storeId: string; action?: string | null; strict?: boolean; now?: Date }
+export type SupervisorUsoCtx = { storeId: string; action?: string | null; strict?: boolean; now?: Date; travarVinculo?: boolean }
 
 /** Mínimo do cliente Prisma (global ou transação). */
 export type SupervisorDb = Pick<Prisma.TransactionClient, "user" | "supervisorCredential" | "supervisorStorePolicy" | "$queryRaw">
@@ -88,29 +89,24 @@ export function globalSupervisorPinListedForStore(storeId: string | null | undef
 
 // ─── Detecção do esquema (migration aplicada?) ────────────────────────────────────────────────────
 
-let esquemaCache: { ok: boolean; em: number } | null = null
-const ESQUEMA_RECHECK_MS = 60_000
+let esquemaOverrideTests: boolean | null = null
 
 /**
  * As três tabelas existem? `to_regclass` nunca lança — seguro dentro de transação (uma consulta a
- * tabela inexistente abortaria a transação do chamador). Positivo fica em cache; negativo é
- * reconferido a cada minuto (a migration pode ser aplicada com o app no ar).
+ * tabela inexistente abortaria a transação do chamador). A decisão acompanha migrations e rollback.
  */
 export async function supervisorIndividualInstalado(db: Pick<SupervisorDb, "$queryRaw"> = prisma): Promise<boolean> {
-  const agora = Date.now()
-  if (esquemaCache && (esquemaCache.ok || agora - esquemaCache.em < ESQUEMA_RECHECK_MS)) return esquemaCache.ok
+  if (esquemaOverrideTests !== null) return esquemaOverrideTests
   const rows = await db.$queryRaw<Array<{ ok: boolean }>>`
     SELECT (to_regclass('supervisor_credentials') IS NOT NULL
         AND to_regclass('supervisor_store_grants') IS NOT NULL
         AND to_regclass('supervisor_store_policies') IS NOT NULL) AS ok`
-  const ok = rows[0]?.ok === true
-  esquemaCache = { ok, em: agora }
-  return ok
+  return rows[0]?.ok === true
 }
 
 /** Só testes: força o resultado da detecção (null = volta a detectar). */
 export function __setSupervisorIndividualInstaladoForTests(ok: boolean | null): void {
-  esquemaCache = ok === null ? null : { ok, em: Number.MAX_SAFE_INTEGER }
+  esquemaOverrideTests = ok
 }
 
 // ─── Política do legado por loja ─────────────────────────────────────────────────────────────────
@@ -190,7 +186,7 @@ type CredencialCarregada = {
   failedAttempts: number
   lockedUntil: Date | null
   adminUser: ContaSupervisor
-  grants: Array<{ storeId: string; active: boolean; revokedAt: Date | null; expiresAt: Date | null; actions: string[] }>
+  grants: Array<{ storeId: string; grantVersion: number; active: boolean; revokedAt: Date | null; expiresAt: Date | null; actions: string[] }>
 }
 
 /** A credencial (já carregada com conta + vínculo DESTA loja) vale para este uso agora? */
@@ -215,7 +211,7 @@ const SELECT_CREDENCIAL = (storeId: string) =>
     failedAttempts: true,
     lockedUntil: true,
     adminUser: { select: SELECT_CONTA(storeId) },
-    grants: { where: { storeId }, select: { storeId: true, active: true, revokedAt: true, expiresAt: true, actions: true } },
+    grants: { where: { storeId }, select: { storeId: true, grantVersion: true, active: true, revokedAt: true, expiresAt: true, actions: true } },
   }) as const
 
 /**
@@ -233,6 +229,11 @@ export async function revalidarSupervisor(db: SupervisorDb, ref: SupervisorRef, 
     return u ? { id: u.id, name: u.name } : null
   }
   if (!(await supervisorIndividualInstalado(db))) return null
+  // A revogação usa a mesma ordem de travas: credencial → vínculo.
+  if (ctx.travarVinculo) {
+    await db.$queryRaw`SELECT "id" FROM "supervisor_credentials" WHERE "id" = ${ref.credentialId} FOR SHARE`
+    await db.$queryRaw`SELECT "id" FROM "supervisor_store_grants" WHERE "credentialId" = ${ref.credentialId} AND "storeId" = ${storeId} FOR SHARE`
+  }
   const now = ctx.now ?? new Date()
   const c = (await db.supervisorCredential.findUnique({
     where: { id: ref.credentialId },
@@ -240,6 +241,7 @@ export async function revalidarSupervisor(db: SupervisorDb, ref: SupervisorRef, 
   })) as CredencialCarregada | null
   if (!c || c.adminUserId !== ref.supervisorId) return null
   if (ref.credentialVersion !== undefined && ref.credentialVersion !== c.credentialVersion) return null
+  if (ref.grantVersion !== c.grants.find((g) => g.storeId === storeId)?.grantVersion) return null
   if (!credencialValeNaLoja(c, { ...ctx, storeId }, now)) return null
   return { id: c.adminUser.id, name: c.adminUser.name }
 }
@@ -262,7 +264,7 @@ async function queimarTempo(pin: string): Promise<void> {
   await bcrypt.compare(pin, await dummySupervisorPinHash())
 }
 
-async function registrarFalhaDirigida(credentialId: string, now: Date): Promise<void> {
+async function registrarFalhaDirigida(c: Pick<CredencialCarregada, "id" | "credentialVersion">, now: Date): Promise<void> {
   // Atômico (duas falhas concorrentes não se perdem) e vale entre instâncias.
   // As colunas são `timestamp` SEM fuso gravadas em UTC pelo Prisma: o instante vai como texto ISO e é
   // convertido explicitamente para UTC — um Date cru seria convertido pelo fuso da SESSÃO do banco.
@@ -274,12 +276,33 @@ async function registrarFalhaDirigida(credentialId: string, now: Date): Promise<
                                 THEN (${bloqueadoAte}::timestamptz AT TIME ZONE 'UTC')
                                 ELSE "lockedUntil" END,
            "updatedAt" = (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-     WHERE "id" = ${credentialId}`
+     WHERE "id" = ${c.id} AND "credentialVersion" = ${c.credentialVersion} AND "active" = true`
 }
 
-async function limparFalhas(c: { id: string; failedAttempts: number; lockedUntil: Date | null }): Promise<void> {
-  if (c.failedAttempts === 0 && !c.lockedUntil) return
-  await prisma.supervisorCredential.update({ where: { id: c.id }, data: { failedAttempts: 0, lockedUntil: null } })
+async function confirmarPinValido(c: CredencialCarregada, ctx: SupervisorUsoCtx, now: Date): Promise<AutenticacaoSupervisorLoja> {
+  const grant = c.grants.find((g) => g.storeId === ctx.storeId)
+  if (!grant) return { ok: false, reason: "no_match" }
+  // O resultado do bcrypt pode chegar depois de uma rotação ou de um bloqueio concorrente.
+  const atualizado = await prisma.supervisorCredential.updateMany({
+    where: {
+      id: c.id,
+      credentialVersion: c.credentialVersion,
+      active: true,
+      revokedAt: null,
+      OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }],
+    },
+    data: { failedAttempts: 0, lockedUntil: null },
+  })
+  if (atualizado.count !== 1) return { ok: false, reason: "no_match" }
+  const ref = {
+    kind: "store" as const,
+    supervisorId: c.adminUserId,
+    credentialId: c.id,
+    credentialVersion: c.credentialVersion,
+    grantVersion: grant.grantVersion,
+  }
+  const supervisor = await revalidarSupervisor(prisma, ref, ctx)
+  return supervisor ? { ok: true, ref, nome: supervisor.name } : { ok: false, reason: "no_match" }
 }
 
 /**
@@ -319,6 +342,10 @@ export async function autenticarSupervisorNaLoja(
       orderBy: { createdAt: "asc" },
       take: SUPERVISOR_MAX_CANDIDATES_WITHOUT_SELECTION + 1,
     })) as CredencialCarregada[]
+    // Se a busca foi truncada, exigir escolha antes do filtro evita ocultar uma segunda correspondência.
+    if (!escolhido && candidatas.length > SUPERVISOR_MAX_CANDIDATES_WITHOUT_SELECTION) {
+      return { ok: false, reason: "selection_required" }
+    }
     candidatas = candidatas.filter((c) => credencialValeNaLoja(c, ctx, now))
   }
 
@@ -333,14 +360,12 @@ export async function autenticarSupervisorNaLoja(
       return { ok: false, reason: "locked" }
     }
     if (!(await verifySupervisorPin(pin, c.pinHash, env))) {
-      await registrarFalhaDirigida(c.id, now)
+      await registrarFalhaDirigida(c, now)
       return { ok: false, reason: "no_match" }
     }
-    await limparFalhas(c)
-    return { ok: true, ref: { kind: "store", supervisorId: c.adminUserId, credentialId: c.id, credentialVersion: c.credentialVersion }, nome: c.adminUser.name }
+    return confirmarPinValido(c, ctx, now)
   }
 
-  if (candidatas.length > SUPERVISOR_MAX_CANDIDATES_WITHOUT_SELECTION) return { ok: false, reason: "selection_required" }
   const casam: CredencialCarregada[] = []
   for (const c of candidatas) {
     if (c.lockedUntil && c.lockedUntil.getTime() > now.getTime()) continue
@@ -349,8 +374,7 @@ export async function autenticarSupervisorNaLoja(
   if (casam.length > 1) return { ok: false, reason: "ambiguous" }
   if (casam.length === 1) {
     const c = casam[0]!
-    await limparFalhas(c)
-    return { ok: true, ref: { kind: "store", supervisorId: c.adminUserId, credentialId: c.id, credentialVersion: c.credentialVersion }, nome: c.adminUser.name }
+    return confirmarPinValido(c, ctx, now)
   }
 
   if (await legacyGlobalPinAllowedForStore(prisma, storeId, { strict: input.strict }, env)) {
@@ -387,20 +411,24 @@ export function supervisorRefDe(input: {
   supervisorKind?: unknown
   credentialId?: unknown
   credentialVersion?: unknown
+  grantVersion?: unknown
 }): SupervisorRef | null {
   const supervisorId = typeof input.supervisorId === "string" ? input.supervisorId.trim() : ""
   if (!supervisorId) return null
   if (input.supervisorKind === "store") {
     const credentialId = typeof input.credentialId === "string" ? input.credentialId.trim() : ""
-    if (!credentialId) return null
+    const grantVersion = input.grantVersion
+    if (!credentialId || typeof grantVersion !== "number" || !Number.isInteger(grantVersion) || grantVersion < 1) return null
     const v = input.credentialVersion
-    return { kind: "store", supervisorId, credentialId, ...(typeof v === "number" && Number.isInteger(v) ? { credentialVersion: v } : {}) }
+    return { kind: "store", supervisorId, credentialId, grantVersion, ...(typeof v === "number" && Number.isInteger(v) ? { credentialVersion: v } : {}) }
   }
   if (input.supervisorKind !== undefined && input.supervisorKind !== null && input.supervisorKind !== "legacy_global") return null
   return { kind: "legacy_global", supervisorId }
 }
 
-/** Campos para PERSISTIR a referência num registro (ex.: dispensa) — sem a versão (rotação não revoga). */
-export function camposSupervisorRef(ref: SupervisorRef): { supervisorKind: SupervisorRef["kind"]; credentialId?: string } {
-  return ref.kind === "store" ? { supervisorKind: "store", credentialId: ref.credentialId } : { supervisorKind: "legacy_global" }
+/** A dispensa acompanha a versão do vínculo. A rotação normal do PIN invalida cookies, mas preserva dispensas. */
+export function camposSupervisorRef(ref: SupervisorRef): { supervisorKind: SupervisorRef["kind"]; credentialId?: string; grantVersion?: number } {
+  return ref.kind === "store"
+    ? { supervisorKind: "store", credentialId: ref.credentialId, grantVersion: ref.grantVersion }
+    : { supervisorKind: "legacy_global" }
 }

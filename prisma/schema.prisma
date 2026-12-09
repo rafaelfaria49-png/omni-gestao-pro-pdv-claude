@@ -5418,6 +5418,8 @@ model SupervisorStoreGrant {
   store        Store                @relation(fields: [storeId], references: [id], onDelete: Cascade)
   /// Ações de supervisor permitidas nesta loja. Vazio = todas (inclusive autorização genérica).
   actions      String[]             @default([]) @map("actions")
+  /// Invalida autorizações emitidas antes de revogar ou alterar este vínculo.
+  grantVersion Int                  @default(1)
   active       Boolean              @default(true) @map("active")
   expiresAt    DateTime?            @map("expiresAt")
   grantedById  String               @map("grantedById")

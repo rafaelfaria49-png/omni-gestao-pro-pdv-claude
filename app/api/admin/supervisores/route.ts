@@ -57,6 +57,7 @@ const STATUS: Record<SupervisorGestaoErro["code"], number> = {
   pin_invalido: 422,
   pin_repetido: 422,
   papel_invalido: 422,
+  acao_invalida: 422,
   credencial_revogada: 409,
   sem_credencial: 409,
   sem_permissao: 403,

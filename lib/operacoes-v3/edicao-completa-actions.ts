@@ -137,7 +137,7 @@ export async function salvarEdicaoCompletaOSV3(storeId: string, osId: string, en
   const resultado = await prisma.$transaction(async (tx) => {
     const c = await carregarTravado(tx, storeId, osId);
     // SECURITY-004: revalidação central na transação (individual ou PIN global, conforme o token).
-    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId, action: ACAO_EDICAO_OS_V3 });
+    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId, action: ACAO_EDICAO_OS_V3, travarVinculo: true });
     if (!revalidado) throw new Error("Supervisor não está mais autorizado.");
     const supervisor = { id: pin.ref.supervisorId, name: revalidado.name };
     const edicoes = Array.isArray(c.row.payload.edicoesCompletasV3) ? c.row.payload.edicoesCompletasV3 as Array<Record<string, unknown>> : [];

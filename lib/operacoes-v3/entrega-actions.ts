@@ -208,7 +208,7 @@ export async function autorizarEntregaSemCobrancaV3(
 
   const resultado = await comOSTravadaV3(sid, id, async (tx, row) => {
     // SECURITY-004: revalidação central na transação (individual: vínculo/pertença/papel/versão; global: lista+política).
-    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, strict: true });
+    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, strict: true, travarVinculo: true });
     if (!revalidado) throw new Error("Supervisor não está mais autorizado.");
     const supervisor = { id: pin.ref.supervisorId, name: revalidado.name };
     const payload = row.payload;
@@ -501,7 +501,7 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
       if (refDispensa?.kind === "legacy_global" && !(await legacyGlobalPinAllowedForStore(tx, sid, { strict: true }))) {
         throw new Error("A dispensa de cobrança desta OS não pode ser usada nesta loja. Peça ao gerente para entregar pela Operações.");
       }
-      const ativo = refDispensa ? await revalidarSupervisor(tx, refDispensa, { storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, strict: true }) : null;
+      const ativo = refDispensa ? await revalidarSupervisor(tx, refDispensa, { storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, strict: true, travarVinculo: true }) : null;
       if (!ativo) throw new Error("A dispensa de cobrança desta OS não tem mais um gerente autorizado nesta loja. Peça nova autorização ou entregue pela Operações.");
     }
     // OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004 · AUTHORIZED_CREDIT_DELIVERY=APPROVED (Founder):

@@ -60,7 +60,7 @@ export async function exigirSessaoCaixaAutorizadaV3(
   if (ref) {
     // SECURITY-004: revalidação CENTRAL na transação — individual (vínculo/pertença/papel/versão) ou
     // PIN global (só loja listada + política). Ação nova que move dinheiro ⇒ `strict`.
-    const supervisor = await revalidarSupervisor(tx, ref, { storeId: p.storeId, action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, strict: true });
+    const supervisor = await revalidarSupervisor(tx, ref, { storeId: p.storeId, action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, strict: true, travarVinculo: true });
     if (supervisor) return { tipo: "compartilhada", sessaoId: row.id, supervisorId: ref.supervisorId, supervisorNome: supervisor.name.trim() || ref.supervisorId, supervisorKind: ref.kind };
   }
   throw new SessaoCaixaNaoAutorizadaV3(
@@ -91,7 +91,7 @@ export const ORIGEM_PRE_AUTORIZACAO_SUPERVISOR_V3 = "pre_autorizacao_supervisor"
 export function supervisorRefDaDispensaV3(autorizacao: unknown): SupervisorRef | null {
   if (!autorizacao || typeof autorizacao !== "object" || Array.isArray(autorizacao)) return null;
   const a = autorizacao as Record<string, unknown>;
-  return supervisorRefDe({ supervisorId: a.supervisorId, supervisorKind: a.supervisorKind, credentialId: a.credentialId });
+  return supervisorRefDe({ supervisorId: a.supervisorId, supervisorKind: a.supervisorKind, credentialId: a.credentialId, grantVersion: a.grantVersion });
 }
 
 /** A dispensa persistida foi pré-autorizada por supervisor (e segue ativa nesta loja)? */

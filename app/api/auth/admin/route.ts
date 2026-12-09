@@ -436,7 +436,7 @@ export async function POST(request: Request) {
       action,
       resource,
       ...(ref.kind === "store"
-        ? { supervisorKind: "store" as const, credentialId: ref.credentialId, credentialVersion: ref.credentialVersion }
+        ? { supervisorKind: "store" as const, credentialId: ref.credentialId, credentialVersion: ref.credentialVersion, grantVersion: ref.grantVersion }
         : {}),
     },
     secret,
