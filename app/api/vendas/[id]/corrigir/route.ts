@@ -43,6 +43,7 @@ import {
 } from "@/lib/financeiro/correcao-pagamento-plan"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
+import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
 import { cancelContaReceber, travarTitulosContaReceberPorId, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { aPrazoExigeCliente, podeLimparCliente, tituloEditavel, parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
@@ -332,6 +333,7 @@ export async function POST(
             const st = normalizeReceberStatus(t.status)
             return st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL
           })) throw new Error("Os títulos mudaram. Atualize a venda antes de corrigir o pagamento.")
+          const carteirasParaRecalcular = new Set<string>()
           for (const t of titulosTravados) {
             const st = normalizeReceberStatus(t.status)
             if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
@@ -339,7 +341,7 @@ export async function POST(
             if (plan.criarTituloValor !== null && t.localKey === targetLocalKey) continue
             const res = await cancelContaReceber({ db: tx, storeId, id: t.id, motivo: motivo.trim(), userLabel: operador, exigirSemRecebimento: true })
             if (!res.ok) throw new Error("Não foi possível cancelar o título durante a correção.")
-            const estorno = await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", tx)
+            const estorno = await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", { db: tx, carteirasParaRecalcular })
             if (!estorno.ok) throw new Error("Não foi possível compensar o título durante a correção.")
             titulosCancelados += 1
           }
@@ -374,6 +376,9 @@ export async function POST(
           } else {
             // Não há mais à prazo — solta a FK rápida (títulos ficam cancelados/auditados).
             updateData.contaReceberTituloId = null
+          }
+          for (const carteiraId of [...carteirasParaRecalcular].sort()) {
+            await recalcularSaldoCarteira(carteiraId, storeId, tx)
           }
         }
 

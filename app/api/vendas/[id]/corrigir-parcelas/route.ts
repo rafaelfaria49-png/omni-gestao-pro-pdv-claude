@@ -25,6 +25,7 @@ import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respost
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
+import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
 import { cancelContaReceber, travarTitulosContaReceberPorId, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { computeParcelamentoPlan, round2 } from "@/lib/vendas/correcao-parcelamento-plan"
@@ -164,13 +165,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         return st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL
       })) throw new Error("As parcelas mudaram. Atualize a venda antes de reparcelar.")
       // Títulos reaproveitados também ficam travados até o commit.
+      const carteirasParaRecalcular = new Set<string>()
       for (const t of titulosTravados) {
         const st = normalizeReceberStatus(t.status)
         if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
         if (novosLocalKeys.has(t.localKey ?? "")) continue // será atualizado in-place
         const res = await cancelContaReceber({ db: tx, storeId, id: t.id, motivo, userLabel: operador, exigirSemRecebimento: true })
         if (!res.ok) throw new Error("Não foi possível cancelar o título durante o reparcelamento.")
-        const estorno = await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", tx)
+        const estorno = await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", { db: tx, carteirasParaRecalcular })
         if (!estorno.ok) throw new Error("Não foi possível compensar o título durante o reparcelamento.")
         titulosCancelados += 1
       }
@@ -208,6 +210,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           })
           primeiroTituloId = t?.id ?? null
         }
+      }
+
+      for (const carteiraId of [...carteirasParaRecalcular].sort()) {
+        await recalcularSaldoCarteira(carteiraId, storeId, tx)
       }
 
       // 3) Atualiza payload (aPrazoConfig) + FK + auditoria.

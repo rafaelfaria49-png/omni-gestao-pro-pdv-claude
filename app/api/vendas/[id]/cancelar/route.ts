@@ -22,6 +22,7 @@ import { NextResponse } from "next/server"
 import { prisma, prismaEnsureConnected } from "@/lib/prisma"
 import { opsLojaIdFromRequest, requireOpsSubscription } from "@/lib/ops-api-gate"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
+import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
 import { cancelContaReceber, travarTitulosContaReceberPorId } from "@/lib/financeiro/services/contas-receber-service"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise"
@@ -517,6 +518,7 @@ export async function POST(
         select: { id: true, localKey: true },
       })
       await travarTitulosContaReceberPorId(tx, storeId, titulosAprazo.map((titulo) => titulo.id))
+      const carteirasParaRecalcular = new Set<string>()
       for (const titulo of titulosAprazo) {
         // Cancelar verifica e trava o título antes que o estorno ao razão trave a carteira.
         const res = await cancelContaReceber({ db: tx, storeId, id: titulo.id, motivo: motivo.trim(), userLabel: operadorCancelamento })
@@ -524,10 +526,13 @@ export async function POST(
           if (res.reason === "titulo_estornado") continue
           throw new TituloCancelamentoRecusado(titulo.localKey ?? titulo.id, res.reason)
         }
-        const estorno = await estornarMovimentacaoPorReferencia(storeId, titulo.id, "receber", tx)
+        const estorno = await estornarMovimentacaoPorReferencia(storeId, titulo.id, "receber", { db: tx, carteirasParaRecalcular })
         if (!estorno.ok) throw new TituloCancelamentoRecusado(titulo.localKey ?? titulo.id, estorno.reason)
         if (estorno.action === "created") estornoReceber = true
         titulosCancelados += 1
+      }
+      for (const carteiraId of [...carteirasParaRecalcular].sort()) {
+        await recalcularSaldoCarteira(carteiraId, storeId, tx)
       }
     })
 
