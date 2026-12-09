@@ -46,7 +46,7 @@ import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/mov
 import { cancelContaReceber, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { aPrazoExigeCliente, podeLimparCliente, tituloEditavel, parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
-import { autenticarSupervisorPinInline, respostaSupervisorPinNegado } from "@/lib/auth/supervisor-pin-inline"
+import { autenticarSupervisorPinInline, exigirSupervisorNaEscrita, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 
 export const runtime = "nodejs"
@@ -310,67 +310,64 @@ export async function POST(
         }
       }
 
-      // 4) Reconciliação de títulos à prazo (FORA da transação — reuso de serviços
-      //    que usam o prisma global, exatamente como o cancelamento faz). Idempotente.
-      if (plan.reconcileTitulos) {
-        const targetLocalKey = `pdv-aprazo-${pedidoId}`
-        const titulos = await prisma.contaReceberTitulo.findMany({
-          where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
-          select: { id: true, localKey: true, status: true },
-        })
-        for (const t of titulos) {
-          const st = normalizeReceberStatus(t.status)
-          if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
-          // Mantém o título-alvo (será atualizado pelo upsert) quando ainda haverá à prazo.
-          if (plan.criarTituloValor !== null && t.localKey === targetLocalKey) continue
-          try {
-            await estornarMovimentacaoPorReferencia(storeId, t.id, "receber")
-          } catch (e) {
-            console.error("[vendas/corrigir] estorno título falhou:", t.localKey, e)
-          }
-          const res = await cancelContaReceber({ storeId, id: t.id, motivo: motivo.trim(), userLabel: operador })
-          if (res.ok) titulosCancelados += 1
-          else console.error("[vendas/corrigir] cancelContaReceber falhou:", t.localKey, res.reason)
-        }
-
-        if (plan.criarTituloValor !== null) {
-          const vencimento = aPrazoVencStr ?? new Date(venda.at.getTime() + 30 * 86_400_000).toLocaleDateString("pt-BR")
-          await upsertContaReceber({
-            storeId,
-            localKey: targetLocalKey,
-            descricao: `Venda PDV ${pedidoId} — À prazo (correção de pagamento)`,
-            cliente: clienteNomeEfetivo || venda.clienteNome || "Cliente",
-            valor: plan.criarTituloValor,
-            vencimento,
-            status: "pendente",
-            payloadPatch: {
-              tipo: "pdv_aprazo",
-              numeroParcela: 1,
-              totalParcelas: 1,
-              origemCorrecao: true,
-              vendas: [{ saleId: pedidoId, total: plan.criarTituloValor }],
-            },
-            historicoEntrada: { tipo: "correcao_pagamento", userLabel: operador, motivo: motivo.trim() },
-          })
-          tituloCriado = true
-          // Mantém a FK rápida coerente.
-          const titNovo = await prisma.contaReceberTitulo.findUnique({
-            where: { storeId_localKey: { storeId, localKey: targetLocalKey } },
-            select: { id: true },
-          })
-          if (titNovo) updateData.contaReceberTituloId = titNovo.id
-        } else {
-          // Não há mais à prazo — solta a FK rápida (títulos ficam cancelados/auditados).
-          updateData.contaReceberTituloId = null
-        }
-      }
-
       // 5) Transação atômica: caixa à vista + crédito/vale + payload/auditoria + FK.
       const descEntrada =
         `Venda PDV ${pedidoId} — ${describePayment(compactBreakdown(newPbNorm))}` +
         ` (corrigido de ${describePayment(compactBreakdown(oldPbNorm))} em ${now.toLocaleDateString("pt-BR")})`
 
       await prisma.$transaction(async (tx) => {
+        await exigirSupervisorNaEscrita(tx, admin.ref, { storeId, action: "venda_corrigir" })
+        // Reconciliação de títulos na mesma transação da correção de pagamento.
+        if (plan.reconcileTitulos) {
+          const targetLocalKey = `pdv-aprazo-${pedidoId}`
+          const titulos = await tx.contaReceberTitulo.findMany({
+            where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
+            select: { id: true, localKey: true, status: true },
+          })
+          for (const t of titulos) {
+            const st = normalizeReceberStatus(t.status)
+            if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
+            // Mantém o título-alvo (será atualizado pelo upsert) quando ainda haverá à prazo.
+            if (plan.criarTituloValor !== null && t.localKey === targetLocalKey) continue
+            await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", tx)
+            const res = await cancelContaReceber({ db: tx, storeId, id: t.id, motivo: motivo.trim(), userLabel: operador })
+            if (!res.ok) throw new Error("Não foi possível cancelar o título durante a correção.")
+            titulosCancelados += 1
+          }
+
+          if (plan.criarTituloValor !== null) {
+            const vencimento = aPrazoVencStr ?? new Date(venda.at.getTime() + 30 * 86_400_000).toLocaleDateString("pt-BR")
+            await upsertContaReceber({
+              db: tx,
+              storeId,
+              localKey: targetLocalKey,
+              descricao: `Venda PDV ${pedidoId} — À prazo (correção de pagamento)`,
+              cliente: clienteNomeEfetivo || venda.clienteNome || "Cliente",
+              valor: plan.criarTituloValor,
+              vencimento,
+              status: "pendente",
+              payloadPatch: {
+                tipo: "pdv_aprazo",
+                numeroParcela: 1,
+                totalParcelas: 1,
+                origemCorrecao: true,
+                vendas: [{ saleId: pedidoId, total: plan.criarTituloValor }],
+              },
+              historicoEntrada: { tipo: "correcao_pagamento", userLabel: operador, motivo: motivo.trim() },
+            })
+            tituloCriado = true
+            // Mantém a FK rápida coerente.
+            const titNovo = await tx.contaReceberTitulo.findUnique({
+              where: { storeId_localKey: { storeId, localKey: targetLocalKey } },
+              select: { id: true },
+            })
+            if (titNovo) updateData.contaReceberTituloId = titNovo.id
+          } else {
+            // Não há mais à prazo — solta a FK rápida (títulos ficam cancelados/auditados).
+            updateData.contaReceberTituloId = null
+          }
+        }
+
         // 5a) Caixa/financeiro à vista (origem "venda") → reconciliar ao alvo.
         const existingEntrada = await tx.movimentacaoFinanceira.findFirst({
           where: { storeId, referenciaId: pedidoId, tipo: "entrada", origem: "venda" },
@@ -533,7 +530,8 @@ export async function POST(
     // ── Correção de cliente (F3) ────────────────────────────────────────────────
     // PIN de supervisor obrigatório para troca de cliente (Parte 11). O bloco de
     // pagamento retorna cedo, então aqui sempre validamos (cliente/observação).
-    let titulosClienteAtualizados = 0
+    let supervisorCliente: import("@/lib/auth/supervisor-credentials").SupervisorRef | undefined
+    let atualizacaoTitulos: { ids: string[]; nome: string } | undefined
     if (hasClienteChange) {
       if (!supervisorPin?.trim()) {
         return NextResponse.json(
@@ -544,6 +542,7 @@ export async function POST(
       // SECURITY-004: PIN escopado à loja (individual com vínculo; global só onde ainda vale) + rate limit.
       const adminCli = await autenticarSupervisorPinInline({ userId: session?.user?.id ?? "", storeId, pin: supervisorPin, supervisorId: body.supervisorId, acao: "venda_corrigir" })
       if (!adminCli.ok) return respostaSupervisorPinNegado(adminCli)
+      supervisorCliente = adminCli.ref
       correcao.supervisorNome = adminCli.name || "Supervisor"
       // Títulos à prazo desta venda (para regras de obrigatoriedade/propagação).
       const titulosVenda = await prisma.contaReceberTitulo.findMany({
@@ -602,24 +601,9 @@ export async function POST(
         newPayload.customerName = novoClienteNome ?? null
       }
 
-      // Propaga o novo cliente para os títulos à prazo ABERTOS (campo `cliente`).
       if (temAPrazoAberto && nomeClienteFinal) {
-        titulosClienteAtualizados = await prisma.$transaction(async (tx) => {
-          const atuais = await tx.contaReceberTitulo.findMany({
-            where: { storeId, id: { in: titulosAbertos.map((t) => t.id) } },
-          })
-          for (const titulo of atuais) {
-            await tx.contaReceberTitulo.update({
-              where: { id: titulo.id },
-              data: { ...await dadosFinanceirosEmpresa(tx, storeId, undefined, {
-                receberTituloId: titulo.id, carteiraHistoricaId: titulo.carteiraId,
-              }), cliente: nomeClienteFinal },
-            })
-          }
-          return atuais.length
-        })
+        atualizacaoTitulos = { ids: titulosAbertos.map((t) => t.id), nome: nomeClienteFinal }
       }
-      correcao.titulosClienteAtualizados = titulosClienteAtualizados
     }
 
     // ── Correção de observação ──────────────────────────────────────────────────
@@ -641,12 +625,28 @@ export async function POST(
     correcoes.push(correcao)
     newPayload.correcoes = correcoes
 
-    await prisma.venda.update({
-      where: { id: venda.id },
-      data: {
-        ...updateData,
-        payload: newPayload as unknown as import("@/generated/prisma").Prisma.InputJsonValue,
-      },
+    await prisma.$transaction(async (tx) => {
+      if (supervisorCliente) {
+        await exigirSupervisorNaEscrita(tx, supervisorCliente, { storeId, action: "venda_corrigir" })
+        const ids = atualizacaoTitulos?.ids ?? []
+        const atuais = ids.length ? await tx.contaReceberTitulo.findMany({ where: { storeId, id: { in: ids } } }) : []
+        for (const titulo of atuais) {
+          await tx.contaReceberTitulo.update({
+            where: { id: titulo.id },
+            data: { ...await dadosFinanceirosEmpresa(tx, storeId, undefined, {
+              receberTituloId: titulo.id, carteiraHistoricaId: titulo.carteiraId,
+            }), cliente: atualizacaoTitulos?.nome },
+          })
+        }
+        correcao.titulosClienteAtualizados = atuais.length
+      }
+      await tx.venda.update({
+        where: { id: venda.id },
+        data: {
+          ...updateData,
+          payload: newPayload as unknown as import("@/generated/prisma").Prisma.InputJsonValue,
+        },
+      })
     })
 
     return NextResponse.json({
@@ -657,6 +657,9 @@ export async function POST(
       correcao,
     })
   } catch (e) {
+    if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
+      return respostaSupervisorPinNegado({ ok: false, status: 401, code: "pin_invalid", error: e.message })
+    }
     const msg = e instanceof Error ? e.message : String(e)
     console.error("[vendas/corrigir]", msg)
     return NextResponse.json(

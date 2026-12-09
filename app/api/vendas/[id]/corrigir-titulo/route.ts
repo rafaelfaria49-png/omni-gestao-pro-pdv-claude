@@ -23,7 +23,7 @@ import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { requireCorrecaoVendaAuth } from "@/lib/vendas/guard-correcao-venda"
 import { assertVendaFiscalEditavel } from "@/lib/fiscal/venda-fiscal-state-machine"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
-import { autenticarSupervisorPinInline, respostaSupervisorPinNegado } from "@/lib/auth/supervisor-pin-inline"
+import { autenticarSupervisorPinInline, exigirSupervisorNaEscrita, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
 import { mergeFinanceiroPayload, appendFinanceiroHistorico } from "@/lib/financeiro/contracts/payload"
 import { tituloEditavel, parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
 import type { Prisma } from "@/generated/prisma"
@@ -152,6 +152,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     })
 
     await prisma.$transaction(async (tx) => {
+      await exigirSupervisorNaEscrita(tx, admin.ref, { storeId, action: "venda_corrigir_titulo" })
       await tx.contaReceberTitulo.update({
         where: { id: titulo.id },
         data: {
@@ -196,6 +197,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       observacaoAlterada: mudaObservacao,
     })
   } catch (e) {
+    if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
+      return respostaSupervisorPinNegado({ ok: false, status: 401, code: "pin_invalid", error: e.message })
+    }
     const msg = e instanceof Error ? e.message : String(e)
     console.error("[vendas/corrigir-titulo]", msg)
     return NextResponse.json(

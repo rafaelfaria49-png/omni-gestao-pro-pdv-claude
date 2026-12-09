@@ -224,6 +224,11 @@ export async function revalidarSupervisor(db: SupervisorDb, ref: SupervisorRef, 
   const storeId = (ctx.storeId ?? "").trim()
   if (!storeId || !ref.supervisorId) return null
   if (ref.kind === "legacy_global") {
+    if (ctx.travarVinculo) {
+      // A troca de política prende a mesma loja, inclusive se a primeira linha ainda não existe.
+      await db.$queryRaw`SELECT "id" FROM "stores" WHERE "id" = ${storeId} FOR SHARE`
+      await db.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${ref.supervisorId} FOR SHARE`
+    }
     if (!(await legacyGlobalPinAllowedForStore(db, storeId, { strict: ctx.strict }))) return null
     const u = await db.user.findFirst({ where: { id: ref.supervisorId, ...SUPERVISOR_ROLE_FILTER }, select: { id: true, name: true } })
     return u ? { id: u.id, name: u.name } : null
@@ -231,6 +236,8 @@ export async function revalidarSupervisor(db: SupervisorDb, ref: SupervisorRef, 
   if (!(await supervisorIndividualInstalado(db))) return null
   // A revogação usa a mesma ordem de travas: credencial → vínculo.
   if (ctx.travarVinculo) {
+    await db.$queryRaw`SELECT "id" FROM "admin_users" WHERE "id" = ${ref.supervisorId} FOR UPDATE`
+    await db.$queryRaw`SELECT "id" FROM "admin_user_stores" WHERE "adminUserId" = ${ref.supervisorId} ORDER BY "id" FOR SHARE`
     await db.$queryRaw`SELECT "id" FROM "supervisor_credentials" WHERE "id" = ${ref.credentialId} FOR SHARE`
     await db.$queryRaw`SELECT "id" FROM "supervisor_store_grants" WHERE "credentialId" = ${ref.credentialId} AND "storeId" = ${storeId} FOR SHARE`
   }
@@ -244,6 +251,24 @@ export async function revalidarSupervisor(db: SupervisorDb, ref: SupervisorRef, 
   if (ref.grantVersion !== c.grants.find((g) => g.storeId === storeId)?.grantVersion) return null
   if (!credencialValeNaLoja(c, { ...ctx, storeId }, now)) return null
   return { id: c.adminUser.id, name: c.adminUser.name }
+}
+
+export class SupervisorNaoAutorizadoParaEscrita extends Error {
+  constructor() {
+    super("Supervisor não está mais autorizado. Solicite uma nova autorização.")
+  }
+}
+
+/** Mantém a autorização válida até o commit do writer que consome a co-assinatura. */
+export async function exigirSupervisorNaEscrita(
+  tx: SupervisorDb,
+  ref: SupervisorRef,
+  ctx: { storeId: string; action: string; expiraEmSegundos?: number },
+): Promise<void> {
+  const supervisor = await revalidarSupervisor(tx, ref, { ...ctx, travarVinculo: true })
+  if (!supervisor || (ctx.expiraEmSegundos !== undefined && ctx.expiraEmSegundos * 1000 <= Date.now())) {
+    throw new SupervisorNaoAutorizadoParaEscrita()
+  }
 }
 
 // ─── Autenticação do PIN numa loja (emissão e rotas que recebem o PIN no corpo) ──────────────────

@@ -265,6 +265,7 @@ export async function definirPoliticaPinGlobal(ator: Ator, input: { storeId: str
     if (input.legacyGlobalPinAllowed && (!quem || !ehPlataforma(quem) || !globalSupervisorPinListedForStore(storeId))) {
       throw new SupervisorGestaoErro("sem_permissao", "Só a plataforma pode religar o PIN global em uma loja expressamente listada.")
     }
+    await tx.$queryRaw`SELECT "id" FROM "stores" WHERE "id" = ${storeId} FOR NO KEY UPDATE`
     await tx.supervisorStorePolicy.upsert({
       where: { storeId },
       create: { storeId, legacyGlobalPinAllowed: input.legacyGlobalPinAllowed, updatedById: ator.id },

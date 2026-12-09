@@ -94,8 +94,8 @@ describe("B. guarda de recebível quitado (BLOCKER-2)", () => {
     expect(rota).toContain("if (res.ok) {")
     expect(rota).toContain("titulosRecusados.push(")
     // a contagem só sobe dentro do ramo de sucesso
-    const bloco = rota.slice(at(rota, "const res = await cancelContaReceber"), at(rota, "} catch (e) {\n          titulosRecusados"))
-    expect(bloco.indexOf("titulosCancelados += 1")).toBeGreaterThan(bloco.indexOf("if (res.ok) {"))
+    const bloco = rota.slice(at(rota, "const res = await cancelContaReceber"))
+    expect(bloco).toMatch(/if \(res\.ok\) \{\s*titulosCancelados \+= 1\s*\} else \{\s*titulosRecusados\.push\(/)
   })
 
   it("as recusas são reportadas na resposta", () => {

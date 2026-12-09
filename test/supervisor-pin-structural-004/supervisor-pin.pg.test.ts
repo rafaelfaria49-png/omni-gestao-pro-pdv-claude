@@ -46,7 +46,7 @@ import { hashSupervisorPin } from "@/lib/auth/pin-hash";
 import { __resetContadorRateLimitForTests } from "@/lib/contador/auth/rate-limit";
 import { POST as emitir } from "@/app/api/auth/admin/route";
 import { ENV_SUPERVISOR_PIN_STORE_IDS, verifyGenericSupervisorAuthorization, verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
-import { autenticarSupervisorNaLoja, listarSupervisoresDaLoja, SUPERVISOR_MAX_FAILED_ATTEMPTS, supervisorIndividualInstalado } from "@/lib/auth/supervisor-credentials";
+import { autenticarSupervisorNaLoja, exigirSupervisorNaEscrita, listarSupervisoresDaLoja, SUPERVISOR_MAX_FAILED_ATTEMPTS, supervisorIndividualInstalado } from "@/lib/auth/supervisor-credentials";
 import {
   concederLoja,
   definirPinProprio,
@@ -224,6 +224,21 @@ describe("supervisor individual: PIN próprio + vínculo real com a loja", () =>
     expect(await consumir(A)).toMatchObject({ ok: false, reason: "supervisor_revoked" });
     expect((await pedirToken(A, "628407", escopo)).status).toBe(200);
     expect((await consumir(A)).ok).toBe(true);
+  });
+
+  it("revogação após validar o PIN impede a gravação na transação", async () => {
+    const A = await loja();
+    const g = await provisionar(A, "640528");
+    const auth = await autenticarSupervisorNaLoja({ pin: "640528", storeId: A, supervisorId: g, action: "venda_corrigir_itens" });
+    expect(auth.ok).toBe(true);
+    if (!auth.ok) throw new Error("Credencial sintética inválida");
+    await revogarLoja({ id: g }, { adminUserId: g, storeId: A, motivo: "revogação entre o PIN e a escrita" });
+    const sentinela = "QA_ESCRITA_COM_SUPERVISOR_REVOGADO";
+    await expect(prisma.$transaction(async (tx) => {
+      await exigirSupervisorNaEscrita(tx, auth.ref, { storeId: A, action: "venda_corrigir_itens" });
+      await tx.logsAuditoria.create({ data: { action: sentinela, userLabel: g, detail: "escrita de teste" } });
+    })).rejects.toThrow("Supervisor não está mais autorizado");
+    expect(await prisma.logsAuditoria.count({ where: { action: sentinela, userLabel: g } })).toBe(0);
   });
 
   it("rotação segura: senha da conta obrigatória; versão nova invalida tokens; PIN antigo deixa de valer", async () => {

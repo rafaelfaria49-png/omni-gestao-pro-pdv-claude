@@ -13,6 +13,7 @@
  * trilha em `logs_auditoria`. Nunca loga nem devolve o PIN.
  */
 import { prisma } from "@/lib/prisma"
+export { exigirSupervisorNaEscrita, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-credentials"
 import { buildPinRateLimitKey } from "@/lib/auth/pin-authorization"
 import { autenticarSupervisorNaLoja, type SupervisorRef } from "@/lib/auth/supervisor-credentials"
 import {

@@ -17,7 +17,7 @@ import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { requireCorrecaoVendaAuth } from "@/lib/vendas/guard-correcao-venda"
 import { assertVendaFiscalEditavel } from "@/lib/fiscal/venda-fiscal-state-machine"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
-import { autenticarSupervisorPinInline, respostaSupervisorPinNegado } from "@/lib/auth/supervisor-pin-inline"
+import { autenticarSupervisorPinInline, exigirSupervisorNaEscrita, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
 import type { Prisma } from "@/generated/prisma"
 
 export const runtime = "nodejs"
@@ -158,13 +158,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     correcoes.push(correcao)
     newPayload.correcoes = correcoes
 
-    await prisma.venda.update({
-      where: { id: venda.id },
-      data: { payload: newPayload as unknown as Prisma.InputJsonValue },
+    await prisma.$transaction(async (tx) => {
+      await exigirSupervisorNaEscrita(tx, admin.ref, { storeId, action: "venda_corrigir_item_meta" })
+      await tx.venda.update({
+        where: { id: venda.id },
+        data: { payload: newPayload as unknown as Prisma.InputJsonValue },
+      })
     })
 
     return NextResponse.json({ ok: true, pedidoId, itemIndex, metadata: novaMeta })
   } catch (e) {
+    if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
+      return respostaSupervisorPinNegado({ ok: false, status: 401, code: "pin_invalid", error: e.message })
+    }
     const msg = e instanceof Error ? e.message : String(e)
     console.error("[vendas/corrigir-item-meta]", msg)
     return NextResponse.json(

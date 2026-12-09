@@ -132,7 +132,7 @@ describe("§6D — token válido", () => {
   it("ALLOW e devolve o supervisor vindo do TOKEN (não do corpo da requisição)", async () => {
     await armarToken()
     const r = await requireEstornoStepUp(USER, STORE, VENDA_A)
-    expect(r).toEqual({ ok: true, supervisorId: SUPER, supervisorNome: "Carla Souza" })
+    expect(r).toEqual({ ok: true, supervisorId: SUPER, supervisorNome: "Carla Souza", ref: { kind: "legacy_global", supervisorId: SUPER }, expiraEmSegundos: expect.any(Number) })
   })
 
   // OPS-V3-A3-SECURITY-CLOSURE-003: contrato MUDOU de propósito — a autorização exige o
