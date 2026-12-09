@@ -25,7 +25,7 @@ import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respost
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
-import { cancelContaReceber, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { cancelContaReceber, travarTitulosContaReceberPorId, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { computeParcelamentoPlan, round2 } from "@/lib/vendas/correcao-parcelamento-plan"
 import { aPrazoExigeCliente } from "@/lib/vendas/correcao-cliente-titulo-plan"
@@ -156,8 +156,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     let titulosCancelados = 0
     await prisma.$transaction(async (tx) => {
       await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_parcelas" })
-      // 1) Cancela/estorna títulos antigos cujo localKey NÃO será reaproveitado.
-      for (const t of [...existentes].sort((a, b) => a.id.localeCompare(b.id))) {
+      const ids = existentes.map((t) => t.id)
+      await travarTitulosContaReceberPorId(tx, storeId, ids)
+      const titulosTravados = await tx.contaReceberTitulo.findMany({ where: { storeId, id: { in: ids } }, orderBy: { id: "asc" } })
+      if (titulosTravados.length !== ids.length || titulosTravados.some((t) => {
+        const st = normalizeReceberStatus(t.status)
+        return st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL
+      })) throw new Error("As parcelas mudaram. Atualize a venda antes de reparcelar.")
+      // Títulos reaproveitados também ficam travados até o commit.
+      for (const t of titulosTravados) {
         const st = normalizeReceberStatus(t.status)
         if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
         if (novosLocalKeys.has(t.localKey ?? "")) continue // será atualizado in-place

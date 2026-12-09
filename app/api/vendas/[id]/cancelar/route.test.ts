@@ -315,6 +315,7 @@ vi.mock("@/lib/financeiro/services/movimentacoes-service", () => ({
   }),
 }))
 vi.mock("@/lib/financeiro/services/contas-receber-service", () => ({
+  travarTitulosContaReceberPorId: async () => undefined,
   cancelContaReceber: vi.fn(async () => ({ ok: true })),
 }))
 vi.mock("@/lib/financeiro/services/fechamento-service", () => ({

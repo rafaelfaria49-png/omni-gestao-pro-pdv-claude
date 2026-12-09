@@ -1,7 +1,7 @@
 import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import { prisma } from "@/lib/prisma"
 import { dadosFinanceirosEmpresa, emTransacaoFinanceira, limparOwnershipSnapshot, manterReferenciaSnapshot, referenciaSnapshotEmpresa, registroFinanceiroDaEmpresa, type SnapshotVinculoAviso } from "@/lib/gastos/financeiro-scope"
-import type { Prisma } from "@/generated/prisma"
+import { Prisma } from "@/generated/prisma"
 import type { ContaReceberTitulo } from "@/generated/prisma"
 import { mergeFinanceiroPayload, appendFinanceiroHistorico } from "@/lib/financeiro/contracts/payload"
 import { RECEBER_STATUS, normalizeReceberStatus, type ReceberStatusCanon } from "@/lib/financeiro/contracts/status"
@@ -380,6 +380,15 @@ export async function gravarTituloContaReceberTravado(p: {
  * tela/import nunca é comparado com um ledger antigo nem grava por cima de um pagamento ou
  * de um título criado em paralelo.
  */
+/** Operações com várias parcelas travam todos os títulos antes de movimentar carteiras. */
+export async function travarTitulosContaReceberPorId(tx: ContaReceberDbClient, storeId: string, ids: readonly string[]): Promise<void> {
+  if (!ids.length) return
+  await tx.$queryRaw`
+    SELECT "id" FROM "contas_receber_titulos"
+    WHERE "storeId" = ${storeId} AND "id" IN (${Prisma.join(ids)})
+    ORDER BY "id" FOR UPDATE`
+}
+
 export async function upsertContaReceber(input: UpsertContaReceberInput): Promise<ContaReceberTitulo> {
   const storeId = safeStr(input.storeId).trim()
   const localKey = safeStr(input.localKey).trim()

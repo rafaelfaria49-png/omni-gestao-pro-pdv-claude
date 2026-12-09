@@ -43,7 +43,7 @@ import {
 } from "@/lib/financeiro/correcao-pagamento-plan"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
-import { cancelContaReceber, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { cancelContaReceber, travarTitulosContaReceberPorId, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { aPrazoExigeCliente, podeLimparCliente, tituloEditavel, parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
 import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
@@ -325,7 +325,14 @@ export async function POST(
             where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
             select: { id: true, localKey: true, status: true },
           })
-          for (const t of titulos) {
+          const ids = titulos.map((t) => t.id)
+          await travarTitulosContaReceberPorId(tx, storeId, ids)
+          const titulosTravados = await tx.contaReceberTitulo.findMany({ where: { storeId, id: { in: ids } }, orderBy: { id: "asc" } })
+          if (titulosTravados.length !== ids.length || titulosTravados.some((t) => {
+            const st = normalizeReceberStatus(t.status)
+            return st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL
+          })) throw new Error("Os títulos mudaram. Atualize a venda antes de corrigir o pagamento.")
+          for (const t of titulosTravados) {
             const st = normalizeReceberStatus(t.status)
             if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
             // Mantém o título-alvo (será atualizado pelo upsert) quando ainda haverá à prazo.
