@@ -1,6 +1,7 @@
 import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import { prisma } from "@/lib/prisma"
-import { dadosFinanceirosEmpresa, emTransacaoFinanceira, limparOwnershipSnapshot, manterReferenciaSnapshot, referenciaSnapshotEmpresa, registroFinanceiroDaEmpresa, type SnapshotVinculoAviso } from "@/lib/gastos/financeiro-scope"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
+import { dadosFinanceirosEmpresa, emTransacaoFinanceira, FINANCEIRO_CONTA_LOCK_PREFIX, resolverPerfilEmpresa, limparOwnershipSnapshot, manterReferenciaSnapshot, referenciaSnapshotEmpresa, registroFinanceiroDaEmpresa, type SnapshotVinculoAviso } from "@/lib/gastos/financeiro-scope"
 import { Prisma } from "@/generated/prisma"
 import type { ContaReceberTitulo } from "@/generated/prisma"
 import { mergeFinanceiroPayload, appendFinanceiroHistorico } from "@/lib/financeiro/contracts/payload"
@@ -380,13 +381,31 @@ export async function gravarTituloContaReceberTravado(p: {
  * tela/import nunca é comparado com um ledger antigo nem grava por cima de um pagamento ou
  * de um título criado em paralelo.
  */
-/** Operações com várias parcelas travam todos os títulos antes de movimentar carteiras. */
-export async function travarTitulosContaReceberPorId(tx: ContaReceberDbClient, storeId: string, ids: readonly string[]): Promise<void> {
+/** A compensação em lote segue a ordem título → perfil → carteiras do Financeiro. */
+export async function travarTitulosECarteirasParaEstornoReceber(tx: ContaReceberDbClient, storeId: string, ids: readonly string[]): Promise<void> {
   if (!ids.length) return
-  await tx.$queryRaw`
-    SELECT "id" FROM "contas_receber_titulos"
+  const titulos = await tx.$queryRaw<Array<{ carteiraId: string | null }>>`
+    SELECT "carteiraId" FROM "contas_receber_titulos"
     WHERE "storeId" = ${storeId} AND "id" IN (${Prisma.join(ids)})
     ORDER BY "id" FOR UPDATE`
+  if (!gestorMoneyAtivoParaLoja(storeId)) return
+
+  const originais = await tx.movimentacaoFinanceira.findMany({
+    where: {
+      storeId, referenciaId: { in: [...ids] }, tipo: "entrada",
+      OR: [{ origem: "receber" }, { origem: "receber_parcial" }, { origem: { startsWith: "receber_parcial_" } }],
+    },
+    select: { carteiraId: true },
+  })
+  const carteiras = [...new Set([...titulos, ...originais]
+    .map((item) => item.carteiraId)
+    .filter((id): id is string => Boolean(id)))].sort()
+  if (!carteiras.length) return
+  await resolverPerfilEmpresa(tx, storeId)
+  for (const carteiraId of carteiras) {
+    const lock = `${FINANCEIRO_CONTA_LOCK_PREFIX}:${storeId}:${carteiraId}`
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))::text AS lock`
+  }
 }
 
 export async function upsertContaReceber(input: UpsertContaReceberInput): Promise<ContaReceberTitulo> {

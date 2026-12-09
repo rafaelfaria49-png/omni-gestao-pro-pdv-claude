@@ -44,7 +44,7 @@ import {
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
 import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
-import { cancelContaReceber, travarTitulosContaReceberPorId, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { cancelContaReceber, travarTitulosECarteirasParaEstornoReceber, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { aPrazoExigeCliente, podeLimparCliente, tituloEditavel, parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
 import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
@@ -327,7 +327,7 @@ export async function POST(
             select: { id: true, localKey: true, status: true },
           })
           const ids = titulos.map((t) => t.id)
-          await travarTitulosContaReceberPorId(tx, storeId, ids)
+          await travarTitulosECarteirasParaEstornoReceber(tx, storeId, ids)
           const titulosTravados = await tx.contaReceberTitulo.findMany({ where: { storeId, id: { in: ids } }, orderBy: { id: "asc" } })
           if (titulosTravados.length !== ids.length || titulosTravados.some((t) => {
             const st = normalizeReceberStatus(t.status)
