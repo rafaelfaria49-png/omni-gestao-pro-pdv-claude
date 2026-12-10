@@ -147,7 +147,42 @@ function fontePecas(os: OrdemServico): PecaV3[] {
 }
 function fonteServicos(os: OrdemServico): ServicoV3[] {
   const orc = orcamentoRealV3(os);
-  return orc?.servicos ?? [];
+  if (orc) return orc.servicos ?? [];
+  return servicosDaAberturaV3(os);
+}
+
+/**
+ * OS aberta pela Nova OS sem orçamento guarda os serviços em `servicosCatalogo`
+ * (é deles que `createOS` soma o `valorTotal`). Sem este fallback a via do cliente
+ * saía "Nenhum serviço/peça lançado" e Total R$ 0,00 numa OS de R$ 350,00.
+ */
+function servicosDaAberturaV3(os: OrdemServico): ServicoV3[] {
+  const linhas = (os as { servicosCatalogo?: unknown }).servicosCatalogo;
+  if (!Array.isArray(linhas)) return [];
+  const out: ServicoV3[] = [];
+  linhas.forEach((raw, i) => {
+    if (!raw || typeof raw !== "object") return;
+    const l = raw as {
+      servicoId?: unknown;
+      descricao?: unknown;
+      valorVenda?: unknown;
+      custoInterno?: unknown;
+      kindV3?: unknown;
+      prazoGarantiaDias?: unknown;
+      garantiaModeloId?: unknown;
+    };
+    const kind = l.kindV3 === "brinde" || l.kindV3 === "interno" ? l.kindV3 : "cobrado";
+    out.push({
+      id: typeof l.servicoId === "string" && l.servicoId ? l.servicoId : `abertura-${i}`,
+      descricao: typeof l.descricao === "string" ? l.descricao : "",
+      valor: typeof l.valorVenda === "number" && Number.isFinite(l.valorVenda) ? Math.max(0, l.valorVenda) : 0,
+      custoV3: typeof l.custoInterno === "number" && Number.isFinite(l.custoInterno) ? Math.max(0, l.custoInterno) : 0,
+      kindV3: kind,
+      prazoGarantiaDias: typeof l.prazoGarantiaDias === "number" ? l.prazoGarantiaDias : undefined,
+      garantiaModeloId: typeof l.garantiaModeloId === "string" ? l.garantiaModeloId : undefined,
+    });
+  });
+  return out;
 }
 
 /** Itens que aparecem ao cliente. Exclui kind="interno". Nunca inclui custo. */
@@ -448,11 +483,9 @@ export interface DocumentoOSV3 {
 export function blocoInternoV3(os: OrdemServico, opts?: { podeVerCustos?: boolean }): InternoPrintV3 {
   const custosVisiveis = opts?.podeVerCustos !== false;
   const orc = orcamentoRealV3(os);
-  const servicos = orc?.servicos ?? [];
+  const servicos = fonteServicos(os);
   const pecas = orc?.pecas ?? (os.pecas as PecaV3[] | undefined) ?? [];
-  const totais = orc
-    ? computeTotaisV3({ servicos, pecas, desconto: orc.desconto })
-    : { subtotal: 0, desconto: 0, total: 0, custo: 0, lucro: 0 };
+  const totais = computeTotaisV3({ servicos, pecas, desconto: orc ? orc.desconto : 0 });
 
   const itensInternos: InternoPrintV3["itensInternos"] = [];
   for (const sv of servicos) {

@@ -107,3 +107,14 @@ describe("C5 · contrato real de /api/catalogo/aparelhos/search no autocomplete 
     expect(normalizarResultadosModeloV3(undefined)).toEqual([]);
   });
 });
+
+describe("C5 · modelo escolhido no catálogo não repete a marca", () => {
+  it("remove o prefixo da marca do nome canônico, preservando os demais casos", async () => {
+    const { modeloSemPrefixoMarcaV3 } = await import("@/components/operacoes-v3/components/DeviceCatalogAutocompleteV3");
+    expect(modeloSemPrefixoMarcaV3("Samsung Galaxy A54", "Samsung")).toBe("Galaxy A54");
+    expect(modeloSemPrefixoMarcaV3("Apple iPhone 13", "apple")).toBe("iPhone 13");
+    expect(modeloSemPrefixoMarcaV3("Redmi Note 12", "Xiaomi")).toBe("Redmi Note 12");
+    expect(modeloSemPrefixoMarcaV3("Samsung", "Samsung")).toBe("Samsung");
+    expect(modeloSemPrefixoMarcaV3("Moto G84", "")).toBe("Moto G84");
+  });
+});

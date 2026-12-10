@@ -341,3 +341,23 @@ describe("print — documento completo", () => {
     expect(doc.impressoEm).toBe("2026-06-05T12:00:00.000Z");
   });
 });
+
+describe("C5 · OS aberta sem orçamento imprime os serviços de servicosCatalogo", () => {
+  it("via do cliente lista o serviço cobrado e soma o total; interno fica fora", () => {
+    const os = {
+      id: "os-c5",
+      codigo: "OS-2026-00001",
+      servicosCatalogo: [
+        { servicoId: "nova-1", descricao: "Troca de tela A54", valorVenda: 350, custoInterno: 120, kindV3: "cobrado", prazoGarantiaDias: 90, termoGarantia: "" },
+        { servicoId: "nova-2", descricao: "Limpeza interna", valorVenda: 0, custoInterno: 10, kindV3: "interno", prazoGarantiaDias: 0, termoGarantia: "" },
+      ],
+      pecas: [],
+    } as unknown as Parameters<typeof itensImprimiveisV3>[0];
+    const itens = itensImprimiveisV3(os);
+    expect(itens).toHaveLength(1);
+    expect(itens[0]).toMatchObject({ descricao: "Troca de tela A54", subtotal: 350, valorUnitario: 350 });
+    expect(resumoFinanceiroImprimivelV3(os).total).toBe(350);
+    const interno = blocoInternoV3(os, { podeVerCustos: true });
+    expect(interno.itensInternos.map((i) => i.descricao)).toEqual(["Limpeza interna"]);
+  });
+});

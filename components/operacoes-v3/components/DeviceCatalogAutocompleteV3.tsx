@@ -41,6 +41,22 @@ interface ModeloResultado {
  * `/api/catalogo/aparelhos/search` devolve resultados PLANOS (`{ modelKey, canonicalName, brand, … }`);
  * aceita também o formato aninhado `{ model }`. Itens sem `modelKey`/`canonicalName` são descartados.
  */
+/**
+ * O nome canônico do catálogo já inclui a marca ("Samsung Galaxy A54"), mas a OS guarda
+ * `marca` e `modelo` separados e as telas exibem `marca + modelo`. Sem isso o rótulo saía
+ * "Samsung Samsung Galaxy A54".
+ */
+export function modeloSemPrefixoMarcaV3(canonicalName: string, marca: string): string {
+  const nome = canonicalName.trim();
+  const m = marca.trim();
+  if (!m) return nome;
+  if (nome.toLowerCase().startsWith(`${m.toLowerCase()} `)) {
+    const resto = nome.slice(m.length).trim();
+    if (resto) return resto;
+  }
+  return nome;
+}
+
 export function normalizarResultadosModeloV3(raw: unknown): ModeloResultado[] {
   if (!Array.isArray(raw)) return [];
   const out: ModeloResultado[] = [];
@@ -251,9 +267,10 @@ export function DeviceCatalogAutocompleteV3({
   const escolherModelo = useCallback(
     (item: ModeloResultado) => {
       const m = item.model;
+      const marcaEscolhida = m.brand || marca;
       onChange({
-        marca: m.brand || marca,
-        modelo: m.canonicalName,
+        marca: marcaEscolhida,
+        modelo: modeloSemPrefixoMarcaV3(m.canonicalName, marcaEscolhida),
         modelKey: m.modelKey,
       });
       setModeloOpen(false);
@@ -351,8 +368,12 @@ export function DeviceCatalogAutocompleteV3({
   const modeloExatoEncontrado = useMemo(() => {
     const q = normalize(modelo);
     if (!q) return true;
-    return modelos.some((m) => normalize(m.model.canonicalName) === q);
-  }, [modelos, modelo]);
+    return modelos.some(
+      (m) =>
+        normalize(m.model.canonicalName) === q ||
+        normalize(modeloSemPrefixoMarcaV3(m.model.canonicalName, m.model.brand || marca)) === q,
+    );
+  }, [modelos, modelo, marca]);
 
   const corExataEncontrada = useMemo(() => {
     const q = normalize(cor);
@@ -421,7 +442,7 @@ export function DeviceCatalogAutocompleteV3({
                   onClick={() => escolherMarca(m.nome)}
                   className={cn(
                     "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors",
-                    idx === marcaHighlight ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-muted/60",
+                    idx === marcaHighlight ? "bg-primary/10 text-primary" : "text-foreground hover:bg-muted/60",
                   )}
                 >
                   <span className="truncate font-medium">{m.nome}</span>
@@ -503,7 +524,7 @@ export function DeviceCatalogAutocompleteV3({
                       onClick={() => escolherModelo(item)}
                       className={cn(
                         "flex w-full items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors",
-                        idx === modeloHighlight ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-muted/60",
+                        idx === modeloHighlight ? "bg-primary/10 text-primary" : "text-foreground hover:bg-muted/60",
                       )}
                     >
                       <span className="min-w-0">
@@ -604,7 +625,7 @@ export function DeviceCatalogAutocompleteV3({
                 onClick={() => escolherCor(c.label)}
                 className={cn(
                   "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors",
-                  idx === corHighlight ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-muted/60",
+                  idx === corHighlight ? "bg-primary/10 text-primary" : "text-foreground hover:bg-muted/60",
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
