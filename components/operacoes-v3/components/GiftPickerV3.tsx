@@ -76,7 +76,8 @@ const MODE_META: Record<GiftPickerModeV3, { titulo: string; subtitulo: string; d
   pelicula: {
     titulo: "Selecionar película de brinde",
     subtitulo: "Escolha a película real do catálogo (valor cobrado R$ 0,00; custo interno contabilizado).",
-    defaultQuery: "pelicula",
+    // "pel" casa "Película" e "Pelicula": a busca do catálogo (listProdutos) não ignora acento.
+    defaultQuery: "pel",
   },
   outro: {
     titulo: "Selecionar brinde do catálogo",
@@ -227,7 +228,7 @@ export function GiftPickerV3({
       if (comboStep === "capinha") {
         setComboCapinha({ produto, quantidade: qtd });
         setComboStep("pelicula");
-        setQ("pelicula");
+        setQ("pel");
         setQuantidade(1);
       } else {
         setComboPelicula({ produto, quantidade: qtd });
@@ -325,7 +326,7 @@ export function GiftPickerV3({
               type="button"
               onClick={() => {
                 setComboStep("pelicula");
-                setQ("pelicula");
+                setQ("pel");
               }}
               className={cn(
                 "flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors",

@@ -292,7 +292,7 @@ export function OperacoesV3Shell() {
           {/* Grupo direito */}
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             {unidade ? (
-              <span className="hidden truncate text-[11.5px] text-[var(--ops-v3-muted)] lg:inline" title={unidade}>
+              <span className="hidden max-w-[12rem] truncate text-[11.5px] text-[var(--ops-v3-muted)] lg:inline-block xl:max-w-[18rem] 2xl:max-w-[26rem]" title={unidade}>
                 {unidade}
               </span>
             ) : null}
