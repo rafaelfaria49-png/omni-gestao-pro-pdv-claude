@@ -11,7 +11,6 @@
 //   4. Caixa/Período fechado (BE-05)    — ajuste compensatório no caixa atual
 // ============================================================================
 
-import { createHash } from "node:crypto";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowRightLeft, Gift, Lock, PackagePlus, Percent, RefreshCw, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -57,14 +56,14 @@ const inputCls =
 
 async function sha256Hex40(parts: unknown[]): Promise<string> {
   const txt = JSON.stringify(parts);
-  if (typeof window !== "undefined" && window.crypto?.subtle) {
-    const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
-    return Array.from(new Uint8Array(buf))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("")
-      .slice(0, 40);
+  if (typeof window === "undefined" || !window.crypto?.subtle) {
+    throw new Error("Navegador sem suporte a criptografia segura para autorizar a correção.");
   }
-  return createHash("sha256").update(txt).digest("hex").slice(0, 40);
+  const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 40);
 }
 
 export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onClose, onSaved }: Props) {
@@ -330,6 +329,12 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
             </DialogDescription>
           </DialogHeader>
 
+          {snap && !snap.escritaHabilitada ? (
+            <p role="status" data-testid="central-correcao-escrita-bloqueada" className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs font-medium text-foreground">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+              <span>{snap.escritaBloqueadaMotivo}</span>
+            </p>
+          ) : null}
           {erro ? (
             <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive">
               {erro}
@@ -604,7 +609,7 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
                 <ButtonV3 variant="outline" disabled={busy} onClick={onClose}>
                   Fechar
                 </ButtonV3>
-                <ButtonV3 variant="primary" disabled={busy || motivo.trim().length < 10} onClick={() => void solicitarAutorizacao()}>
+                <ButtonV3 variant="primary" disabled={busy || !snap?.escritaHabilitada || motivo.trim().length < 10} onClick={() => void solicitarAutorizacao()}>
                   <RefreshCw className="h-4 w-4" />
                   Solicitar PIN e aplicar
                 </ButtonV3>

@@ -57,6 +57,7 @@ import { validarNovaOSDraftV3, type NovaOSSenhaTipoV3 } from "./nova-os-model";
 import { buildRetornoAtendimentoDraftV3, type RetornoRecepcaoInputV3 } from "./retorno-atendimento";
 import { mutarPayloadOSV3, type MutacaoPayloadOSV3, type OSTravadaV3, type TxOSPayloadV3 } from "./os-payload-lock";
 import { statusV3FromOS } from "./status-machine";
+import { redigirCustosOSV3 } from "./cost-privacy";
 
 type OSPayloadFull = OrdemServico & Record<string, unknown>;
 type RetornoBruto = Record<string, unknown> & { id: string };
@@ -114,7 +115,7 @@ function revalidar(): void {
 }
 
 /** Auth + leitura para DECIDIR (ex.: o atendimento a criar). Gravações relêem sob a trava (`mutar`). */
-async function carregar(storeId: string, osId: string): Promise<{ id: string; session: Session | null; payload: OSPayloadFull }> {
+async function carregar(storeId: string, osId: string): Promise<{ id: string; session: Session | null; payload: OSPayloadFull; podeVerCustos: boolean }> {
   const sid = (storeId ?? "").trim();
   const id = (osId ?? "").trim();
   assertActiveStoreId(sid, "Operações V3");
@@ -127,7 +128,7 @@ async function carregar(storeId: string, osId: string): Promise<{ id: string; se
   if (!row) throw new Error("OS não encontrada.");
   const payload = row.payload as unknown as OSPayloadFull | null;
   if (!payload || typeof payload !== "object") throw new Error("OS sem payload compatível.");
-  return { id, session, payload };
+  return { id, session, payload, podeVerCustos: Boolean(guard.permissions?.operacoes?.verCustos) };
 }
 
 /**
@@ -747,7 +748,7 @@ export async function classificarRetornoV3(
   retornoId: string,
   input: { classificacao: RetornoClassificacaoV3; justificativa?: string },
 ): Promise<OrdemServico> {
-  const { id, session } = await carregar(storeId, osId);
+  const { id, session, podeVerCustos } = await carregar(storeId, osId);
   const rid = (retornoId ?? "").trim();
   if (!rid) throw new Error("Retorno não informado.");
   if (!isRetornoClassificacaoV3(input?.classificacao)) {
@@ -789,5 +790,5 @@ export async function classificarRetornoV3(
     return { payload: proximo, resultado: proximo as unknown as OrdemServico };
   });
 
-  return salva;
+  return redigirCustosOSV3(salva, podeVerCustos);
 }

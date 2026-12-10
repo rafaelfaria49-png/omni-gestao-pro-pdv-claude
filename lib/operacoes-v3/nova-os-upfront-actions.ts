@@ -26,6 +26,8 @@ import {
 } from "./pdv-servico-actions";
 import { somaSplitV3, validarSplitV3, type SplitLinhaV3 } from "./payment-model";
 import { gerarOperacaoIdV3 } from "./recebimento-misto-model";
+import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { redigirCustosOSV3 } from "./cost-privacy";
 
 export type RecebimentoInicialModoV3 =
   | "posterior"
@@ -65,6 +67,24 @@ export async function criarOSComRecebimentoInicialV3(
 ): Promise<CriarOSComRecebimentoResultV3> {
   const sid = (storeId ?? "").trim();
   if (!sid) throw new Error("Selecione uma unidade ativa.");
+  // SEC-02: o retorno serializado ao cliente nunca carrega custo/margem sem `verCustos`.
+  const acesso = await requireEnterpriseWith(sid, (p) => p.operacoes.criarOs, "Sem permissão para abrir OS nesta unidade.");
+  if (!acesso.ok) throw new Error(acesso.error);
+  const podeVerCustos = Boolean(acesso.permissions?.operacoes?.verCustos);
+  const r = await criarOSComRecebimentoInicialInternoV3(sid, draft, recebimento, opts);
+  return {
+    ...r,
+    os: redigirCustosOSV3(r.os, podeVerCustos),
+    ...(r.recebimento ? { recebimento: { ...r.recebimento, os: redigirCustosOSV3(r.recebimento.os, podeVerCustos) } } : {}),
+  };
+}
+
+async function criarOSComRecebimentoInicialInternoV3(
+  sid: string,
+  draft: NovaOSDraftV3,
+  recebimento: RecebimentoInicialInputV3,
+  opts?: { osIdExistente?: string },
+): Promise<CriarOSComRecebimentoResultV3> {
 
   const modo = recebimento?.modo ?? "posterior";
   const exigeRecebimentoAgora = modo === "sinal_agora" || modo === "integral_agora";

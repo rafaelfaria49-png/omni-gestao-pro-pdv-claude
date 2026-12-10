@@ -375,7 +375,7 @@ export async function enviarOrcamentoV3(storeId: string, osId: string): Promise<
     origem: "orcamento",
     metadata: { reenvio, total: computeTotaisV3(enviado).total, validoAte: enviado.validoAte },
   });
-  return os;
+  return redigirCustosOSV3(os, podeVerCustos);
 }
 
 /**
@@ -453,7 +453,7 @@ export async function aprovarOrcamentoV3(
     origem: "orcamento",
     metadata: { total: computeTotaisV3(aprovado).total },
   });
-  return os;
+  return redigirCustosOSV3(os, podeVerCustos);
 }
 
 /** Quem não pode aprovar recebe a orientação de quem pode (GOAL 002, item C). */
@@ -539,7 +539,7 @@ export async function recusarOrcamentoV3(
     extra: null,
   };
   });
-  return os;
+  return redigirCustosOSV3(os, podeVerCustos);
 }
 
 // ----------------------------------------------------------------------------
@@ -592,5 +592,5 @@ export async function registrarEnvioOrcamento(
     },
   });
   revalidatePath("/dashboard/operacoes-v3");
-  return nextPayload as unknown as OrdemServico;
+  return redigirCustosOSV3(nextPayload as unknown as OrdemServico, podeVerCustos);
 }

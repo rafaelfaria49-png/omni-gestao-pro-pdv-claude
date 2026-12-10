@@ -65,6 +65,7 @@ const ctxBase = (ordens: OrdemServico[], selectedOsId: string): OperacoesV3Conte
   abrirNovaOS: vi.fn(),
   notificar: vi.fn(),
   acaoEmConstrucao: vi.fn(),
+  podeVerCustos: false,
 });
 
 function leitura(over: Record<string, unknown> = {}) {

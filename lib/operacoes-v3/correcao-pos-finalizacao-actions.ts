@@ -57,6 +57,8 @@ import {
   ACAO_CORRECAO_FORMA_V3,
   ACAO_DELTA_ESTOQUE_POS_ENTREGA_V3,
   ACAO_REGULARIZAR_DIFERENCA_V3,
+  assertEscritaCorrecaoPosFinalizacaoV3,
+  CORRECAO_POS_FINALIZACAO_ESCRITA_V3,
   planejarCorrecaoFormaV3,
   planejarDeltaEstoquePosEntregaV3,
   planejarRegularizacaoDiferencaV3,
@@ -136,6 +138,9 @@ export interface CentralCorrecaoSnapshotV3 {
   caixaAtualAberto: boolean;
   caixaAtualSessaoId: string | null;
   pagamentosAtivos: PagamentoAtivoCorrecaoV3[];
+  /** C5: escrita fail-closed até os writers comporem os serviços canônicos. */
+  escritaHabilitada: boolean;
+  escritaBloqueadaMotivo: string | null;
 }
 
 function lerHistoricoTitulo(payload: unknown): Array<Record<string, unknown>> {
@@ -251,6 +256,8 @@ export async function carregarCentralCorrecaoOSV3(
     caixaAtualAberto: Boolean(sessaoAtual),
     caixaAtualSessaoId: sessaoAtual?.id ?? null,
     pagamentosAtivos,
+    escritaHabilitada: CORRECAO_POS_FINALIZACAO_ESCRITA_V3.habilitada,
+    escritaBloqueadaMotivo: CORRECAO_POS_FINALIZACAO_ESCRITA_V3.habilitada ? null : CORRECAO_POS_FINALIZACAO_ESCRITA_V3.motivo,
   };
 }
 
@@ -267,6 +274,7 @@ export async function corrigirFormaRecebimentoOSV3(input: {
   motivo: string;
   operacaoId: string;
 }): Promise<{ os: OrdemServico; valorPreservado: number; formaAnterior: FormaRecebimentoV3; formaNova: FormaRecebimentoV3 }> {
+  assertEscritaCorrecaoPosFinalizacaoV3();
   const sid = (input.storeId ?? "").trim();
   const osId = (input.osId ?? "").trim();
   const operacaoId = opIdSchema.parse(input.operacaoId);
@@ -501,6 +509,7 @@ export async function regularizarDiferencaPosPagamentoOSV3(input: {
   motivo: string;
   operacaoId: string;
 }): Promise<{ os: OrdemServico; novoTotal: number; valorDiferenca: number; destino: DestinoDiferencaPosPagamentoV3; creditoId?: string }> {
+  assertEscritaCorrecaoPosFinalizacaoV3();
   const sid = (input.storeId ?? "").trim();
   const osId = (input.osId ?? "").trim();
   const operacaoId = opIdSchema.parse(input.operacaoId);
@@ -730,6 +739,7 @@ export async function registrarDeltaEstoquePosEntregaOSV3(input: {
   motivo: string;
   operacaoId: string;
 }): Promise<{ os: OrdemServico; baixouEstoque: boolean; estoqueDepois?: number }> {
+  assertEscritaCorrecaoPosFinalizacaoV3();
   const sid = (input.storeId ?? "").trim();
   const osId = (input.osId ?? "").trim();
   const operacaoId = opIdSchema.parse(input.operacaoId);
@@ -923,6 +933,7 @@ export async function lancarAjusteCompensatorioCaixaFechadoOSV3(input: {
   motivo: string;
   operacaoId: string;
 }): Promise<{ os: OrdemServico; sessaoCompensatoriaId: string; valor: number }> {
+  assertEscritaCorrecaoPosFinalizacaoV3();
   const sid = (input.storeId ?? "").trim();
   const osId = (input.osId ?? "").trim();
   const operacaoId = opIdSchema.parse(input.operacaoId);

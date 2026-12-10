@@ -28,6 +28,33 @@ export const ACAO_REGULARIZAR_DIFERENCA_V3 = "operacoes_v3:regularizar_diferenca
 export const ACAO_DELTA_ESTOQUE_POS_ENTREGA_V3 = "operacoes_v3:delta_estoque_pos_entrega";
 export const ACAO_AJUSTE_CAIXA_FECHADO_V3 = "operacoes_v3:ajuste_compensatorio_caixa_fechado";
 
+/**
+ * C5 (OPS-V3-PREMIUM-PRODUCTION-INTEGRATION-C1-C5-001) — escrita da Central de Correção DESLIGADA.
+ *
+ * A revisão independente da C5 reprovou os writers BE-02/03/04/05 (P0/P1):
+ *  - lançavam `CaixaOperacao(devolucao)`, tipo que o fechamento de caixa NÃO agrega
+ *    (`aggregateCaixaOperacoes`) — reclassificação inflava o caixa, estorno sumia;
+ *  - BE-02 não localizava a entrada de caixa original (nenhum writer grava `pagamentoId`),
+ *    furando a trava de sessão/período fechado e assumindo forma "dinheiro";
+ *  - BE-03 não baixava título nem `MovimentacaoFinanceira` (2º desconto devolvia em dobro);
+ *  - BE-04 baixava estoque fora de `OrdemServicoItem` (dupla baixa na entrega/delta, sem restauração);
+ *  - BE-05 aceitava valor/forma sem vínculo com pagamento real.
+ * A correção exige compor os serviços canônicos do Financeiro (estorno por identidade do
+ * pagamento + novo recebimento) e do estoque (`applyStockMutationTx`), que são core e
+ * dependem de autorização explícita. Até lá: leitura permitida, escrita fail-closed no servidor.
+ */
+export const CORRECAO_POS_FINALIZACAO_ESCRITA_V3 = {
+  habilitada: false,
+  motivo:
+    "Correções pós-finalização estão temporariamente indisponíveis nesta versão. Para trocar forma ou valor recebido, estorne o recebimento no PDV de Serviços (caixa aberto) e receba novamente; para itens, use a Edição completa da OS.",
+} as const;
+
+export function assertEscritaCorrecaoPosFinalizacaoV3(): void {
+  if (!CORRECAO_POS_FINALIZACAO_ESCRITA_V3.habilitada) {
+    throw new Error(CORRECAO_POS_FINALIZACAO_ESCRITA_V3.motivo);
+  }
+}
+
 export const FORMAS_CORRECAO_V3: FormaRecebimentoV3[] = [
   "dinheiro",
   "pix",

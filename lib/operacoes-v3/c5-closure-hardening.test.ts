@@ -1,0 +1,92 @@
+// @vitest-environment node
+//
+// OPS-V3-PREMIUM-PRODUCTION-INTEGRATION-C1-C5-001 · C5 — travas das correções da revisão independente.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const guard = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("next/headers", () => ({ cookies: vi.fn(async () => ({ get: () => undefined })) }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/lib/auth/session-entitlement", () => ({ getSessionEntitlement: vi.fn(async () => ({ ok: false })) }));
+vi.mock("@/lib/auth/guard-enterprise", () => ({
+  requireEnterpriseWith: vi.fn(async () => {
+    guard.calls += 1;
+    return { ok: false, error: "nao deveria chegar aqui" };
+  }),
+}));
+
+import {
+  corrigirFormaRecebimentoOSV3,
+  lancarAjusteCompensatorioCaixaFechadoOSV3,
+  registrarDeltaEstoquePosEntregaOSV3,
+  regularizarDiferencaPosPagamentoOSV3,
+} from "./correcao-pos-finalizacao-actions";
+import { CORRECAO_POS_FINALIZACAO_ESCRITA_V3 } from "./correcao-pos-finalizacao-model";
+import { redigirCustosOSV3 } from "./cost-privacy";
+
+const base = { storeId: "loja-qa", osId: "os-qa", motivo: "Motivo suficientemente longo", operacaoId: "op-qa-12345678" };
+
+describe("C5 · Central de Correção pós-finalização é fail-closed no servidor", () => {
+  beforeEach(() => {
+    guard.calls = 0;
+  });
+
+  it("a flag de escrita está desligada nesta versão", () => {
+    expect(CORRECAO_POS_FINALIZACAO_ESCRITA_V3.habilitada).toBe(false);
+  });
+
+  it("os quatro writers recusam antes de qualquer guarda, PIN ou acesso ao banco", async () => {
+    const msg = CORRECAO_POS_FINALIZACAO_ESCRITA_V3.motivo;
+    await expect(corrigirFormaRecebimentoOSV3({ ...base, pagamentoId: "p1", formaNova: "pix" })).rejects.toThrow(msg);
+    await expect(
+      regularizarDiferencaPosPagamentoOSV3({ ...base, descontoAdicional: 10, destino: "estorno_caixa" }),
+    ).rejects.toThrow(msg);
+    await expect(
+      registrarDeltaEstoquePosEntregaOSV3({
+        ...base,
+        produtoId: "prod-1",
+        nome: "Capinha",
+        quantidade: 1,
+        custoUnitario: 5,
+        kind: "brinde",
+        movimentaEstoque: "sim",
+      }),
+    ).rejects.toThrow(msg);
+    await expect(
+      lancarAjusteCompensatorioCaixaFechadoOSV3({ ...base, formaAnterior: "dinheiro", formaNova: "pix", valor: 5000 }),
+    ).rejects.toThrow(msg);
+    expect(guard.calls).toBe(0);
+  });
+});
+
+describe("C5 · SEC-02 — snapshots de política de orçamento também são redigidos", () => {
+  it("remove custo de orcamentoHistorico[].orcamento e mantém valores comerciais", () => {
+    const os = {
+      id: "os-1",
+      orcamentoHistorico: [
+        {
+          revisadoEm: "2026-12-01T10:00:00.000Z",
+          totalAnterior: 300,
+          totalNovo: 290,
+          orcamento: {
+            total: 300,
+            custoTotal: 120,
+            servicos: [{ id: "s1", valor: 200, custoV3: 80 }],
+            pecas: [{ id: "p1", valorUnitario: 100, custoUnitario: 40 }],
+          },
+        },
+      ],
+      orcamentoRevisaoAtual: { totalAnterior: 300, totalNovo: 290, custoTotal: 120 },
+    };
+    const r = redigirCustosOSV3(os, false) as typeof os;
+    const snap = r.orcamentoHistorico[0]!.orcamento as Record<string, any>;
+    expect(snap.custoTotal).toBeUndefined();
+    expect(snap.servicos[0].custoV3).toBeUndefined();
+    expect(snap.pecas[0].custoUnitario).toBeUndefined();
+    expect(snap.servicos[0].valor).toBe(200);
+    expect((r.orcamentoRevisaoAtual as Record<string, unknown>).custoTotal).toBeUndefined();
+    expect(JSON.stringify(r)).not.toMatch(/custo/i);
+    // Quem pode ver custos recebe o objeto intacto.
+    expect(redigirCustosOSV3(os, true)).toBe(os);
+  });
+});

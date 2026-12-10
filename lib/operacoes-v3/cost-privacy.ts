@@ -69,6 +69,14 @@ export function redigirCustosOSV3<T>(os: T, podeVerCustos: boolean): T {
   if ("pecas" in out) out.pecas = redigirListaItens(out.pecas);
   if ("servicosCatalogo" in out) out.servicosCatalogo = redigirListaItens(out.servicosCatalogo);
 
+  // Snapshots de política de orçamento (`orcamento-policy-service`) carregam o orçamento integral.
+  if ("orcamentoRevisaoAtual" in out) out.orcamentoRevisaoAtual = redigirOrcamento(out.orcamentoRevisaoAtual);
+  if (Array.isArray(out.orcamentoHistorico)) {
+    out.orcamentoHistorico = out.orcamentoHistorico.map((h) =>
+      isRecord(h) ? { ...h, orcamento: redigirOrcamento(h.orcamento) } : h,
+    );
+  }
+
   if (Array.isArray(out.orcamentoVersoesV3)) {
     out.orcamentoVersoesV3 = out.orcamentoVersoesV3.map((v) =>
       isRecord(v) ? { ...v, snapshot: redigirOrcamento(v.snapshot) } : v,
