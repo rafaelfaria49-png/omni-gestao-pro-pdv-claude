@@ -5,6 +5,7 @@ import { ArrowLeft, CalendarClock, Camera, CreditCard, FileText, Globe, History,
 import type { OrdemServico } from "@/types/os";
 import { SectionShellV3 } from "../components/SectionShellV3";
 import { OSHeaderV3 } from "../components/OSHeaderV3";
+import { CentralCorrecaoOSDialog } from "../components/CentralCorrecaoOSDialog";
 import { EdicaoCompletaOSDialog } from "../components/EdicaoCompletaOSDialog";
 import { OSCommandBarV3 } from "../components/OSCommandBarV3";
 import { OSSectionV3 } from "../components/OSSectionV3";
@@ -116,6 +117,7 @@ function Picker() {
 
 function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => void }) {
   const [edicaoAberta, setEdicaoAberta] = useState(false);
+  const [correcaoAberta, setCorrecaoAberta] = useState(false);
   const { acaoEmConstrucao, navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar, podeVerCustos } = useOperacoesV3();
   const { empresaDocumentos } = useLojaAtiva();
   const pagV3 = lerPagamentoV3(os);
@@ -197,6 +199,9 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
       <ButtonV3 variant="outline" onClick={() => setEdicaoAberta(true)}>
         <Pencil className="h-4 w-4" aria-hidden /> Editar OS
       </ButtonV3>
+      <ButtonV3 variant="outline" onClick={() => setCorrecaoAberta(true)}>
+        <CreditCard className="h-4 w-4" aria-hidden /> Central de Correção
+      </ButtonV3>
       <ButtonV3 variant="outline" onClick={() => setPrintTipo("os_cliente")}>
         <Printer className="h-4 w-4" aria-hidden /> Imprimir
       </ButtonV3>
@@ -229,7 +234,37 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
       </div>
 
       <OSHeaderV3 os={os} actions={quickActions} />
-      {edicaoAberta && storeId && <EdicaoCompletaOSDialog key={`${storeId}:${os.id}`} open storeId={storeId} osId={os.id} onClose={() => setEdicaoAberta(false)} onSaved={refresh} />}
+      {edicaoAberta && storeId && (
+        <EdicaoCompletaOSDialog
+          key={`${storeId}:${os.id}`}
+          open
+          storeId={storeId}
+          osId={os.id}
+          onClose={() => setEdicaoAberta(false)}
+          onSaved={refresh}
+          onOpenCorrigirDatas={() => {
+            setEdicaoAberta(false);
+            setCorrigirDatasAberto(true);
+          }}
+          onOpenCentralCorrecao={() => {
+            setEdicaoAberta(false);
+            setCorrecaoAberta(true);
+          }}
+        />
+      )}
+      {correcaoAberta && storeId && (
+        <CentralCorrecaoOSDialog
+          open
+          storeId={storeId}
+          osId={os.id}
+          deviceLabel={[os.equipamento?.marca, os.equipamento?.modelo].filter(Boolean).join(" ").trim() || undefined}
+          onClose={() => setCorrecaoAberta(false)}
+          onSaved={() => {
+            refresh();
+            notificar("Correção aplicada com auditoria.");
+          }}
+        />
+      )}
       <OSCommandBarV3 os={os} onMudarStatus={onMudarStatus} onCancelar={onCancelarOS} onAcao={acaoEmConstrucao} />
       <OSTimelineV3 os={os} />
 
