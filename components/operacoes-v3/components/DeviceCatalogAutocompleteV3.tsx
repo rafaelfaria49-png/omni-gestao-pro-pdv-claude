@@ -37,8 +37,38 @@ interface ModeloResultado {
   aliases?: string[];
 }
 
+/**
+ * `/api/catalogo/aparelhos/search` devolve resultados PLANOS (`{ modelKey, canonicalName, brand, … }`);
+ * aceita também o formato aninhado `{ model }`. Itens sem `modelKey`/`canonicalName` são descartados.
+ */
+export function normalizarResultadosModeloV3(raw: unknown): ModeloResultado[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ModeloResultado[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const m = (r.model && typeof r.model === "object" ? r.model : r) as Record<string, unknown>;
+    const modelKey = typeof m.modelKey === "string" ? m.modelKey : "";
+    const canonicalName = typeof m.canonicalName === "string" ? m.canonicalName : "";
+    if (!modelKey || !canonicalName) continue;
+    out.push({
+      model: {
+        modelKey,
+        canonicalName,
+        brand: typeof m.brand === "string" ? m.brand : "",
+        commercialLine: typeof m.commercialLine === "string" ? m.commercialLine : undefined,
+        source: m.source === "loja" ? "loja" : "global",
+      },
+      aliases: Array.isArray(r.aliases) ? (r.aliases as unknown[]).filter((a): a is string => typeof a === "string") : undefined,
+    });
+  }
+  return out;
+}
+
 interface CorCatalogo {
-  key: string;
+  /** A API de cores identifica por `id`; `key` fica como alias opcional. */
+  key?: string;
+  id?: string;
   label: string;
   ativo: boolean;
   origem: "padrao" | "loja";
@@ -197,7 +227,7 @@ export function DeviceCatalogAutocompleteV3({
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (modeloReqRef.current !== reqId) return;
-          setModelos(Array.isArray(data?.results) ? (data.results as ModeloResultado[]) : []);
+          setModelos(normalizarResultadosModeloV3(data?.results));
           setModeloHighlight(0);
         })
         .catch(() => {
@@ -566,7 +596,7 @@ export function DeviceCatalogAutocompleteV3({
           >
             {coresFiltradas.map((c, idx) => (
               <button
-                key={c.key}
+                key={c.key || c.id || c.label}
                 type="button"
                 role="option"
                 aria-selected={idx === corHighlight}

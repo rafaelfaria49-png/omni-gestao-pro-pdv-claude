@@ -169,9 +169,15 @@ export function GiftPickerV3({
       }
 
       if (pelRes.status === "fulfilled" && pelRes.value) {
-        const groups = Array.isArray(pelRes.value.groups)
-          ? (pelRes.value.groups as { members?: { canonicalName?: string }[] }[])
-          : [];
+        // `/api/catalogo/peliculas/search` devolve `results[].peliculaGroups[]`; `groups` fica como fallback.
+        type GrupoPeliculaV3 = { members?: { canonicalName?: string }[] };
+        const groups: GrupoPeliculaV3[] = Array.isArray(pelRes.value.results)
+          ? (pelRes.value.results as { peliculaGroups?: GrupoPeliculaV3[] }[]).flatMap((r) =>
+              Array.isArray(r?.peliculaGroups) ? r.peliculaGroups : [],
+            )
+          : Array.isArray(pelRes.value.groups)
+            ? (pelRes.value.groups as GrupoPeliculaV3[])
+            : [];
         const nomes = groups
           .flatMap((g) => (g.members ?? []).map((m) => m.canonicalName || ""))
           .filter(Boolean);

@@ -90,3 +90,20 @@ describe("C5 · SEC-02 — snapshots de política de orçamento também são red
     expect(redigirCustosOSV3(os, true)).toBe(os);
   });
 });
+
+describe("C5 · contrato real de /api/catalogo/aparelhos/search no autocomplete da Nova OS", () => {
+  it("aceita o formato PLANO devolvido pela API (antes derrubava o HUB lendo `model.canonicalName`)", async () => {
+    const { normalizarResultadosModeloV3 } = await import("@/components/operacoes-v3/components/DeviceCatalogAutocompleteV3");
+    const r = normalizarResultadosModeloV3([
+      { modelKey: "samsung_galaxy_a54", brand: "Samsung", canonicalName: "Samsung Galaxy A54", aliases: ["A54"], source: "global" },
+      { model: { modelKey: "loja_x", brand: "Moto", canonicalName: "Moto X Loja", source: "loja" } },
+      { brand: "sem chave" },
+      null,
+    ]);
+    expect(r).toEqual([
+      { model: { modelKey: "samsung_galaxy_a54", canonicalName: "Samsung Galaxy A54", brand: "Samsung", commercialLine: undefined, source: "global" }, aliases: ["A54"] },
+      { model: { modelKey: "loja_x", canonicalName: "Moto X Loja", brand: "Moto", commercialLine: undefined, source: "loja" }, aliases: undefined },
+    ]);
+    expect(normalizarResultadosModeloV3(undefined)).toEqual([]);
+  });
+});
