@@ -86,18 +86,18 @@ describe("print — resumo financeiro (só previsão salva)", () => {
   });
 });
 
-describe("print — senha + checklist", () => {
-  it("senha padrão vira sequência e não expõe valor", () => {
+describe("print — senha + checklist (SEC-01: zero credenciais impressas)", () => {
+  it("senha padrão nunca expõe sequência nem valor na impressão", () => {
     const sa = senhaImprimivelV3(os({ senhaEquipamento: "1-5-9", senhaEquipamentoTipo: "padrao", equipamento: {} }));
     expect(sa.isPadrao).toBe(true);
-    expect(sa.sequencia).toEqual([1, 5, 9]);
+    expect(sa.sequencia).toEqual([]);
     expect(sa.valor).toBe("");
     expect(sa.temSenha).toBe(true);
   });
 
-  it("senha numérica mantém valor", () => {
+  it("senha numérica nunca expõe valor textual na impressão", () => {
     const sa = senhaImprimivelV3(os({ senhaEquipamento: "1234", senhaEquipamentoTipo: "numerica", equipamento: {} }));
-    expect(sa).toMatchObject({ tipo: "numerica", isPadrao: false, valor: "1234", temSenha: true });
+    expect(sa).toMatchObject({ tipo: "numerica", isPadrao: false, valor: "", sequencia: [], temSenha: true });
   });
 
   it("checklist imprimível traz label + estadoLabel", () => {

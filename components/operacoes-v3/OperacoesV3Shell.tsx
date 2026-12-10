@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useSession } from "next-auth/react";
 import { ChevronRight, Maximize2, Minimize2, Plus, RefreshCw, Search } from "lucide-react";
 import { useLojaAtiva } from "@/lib/loja-ativa";
+import { getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 import { cn } from "@/lib/utils";
 import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { statusMetaV3, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
@@ -75,8 +77,13 @@ interface ToastItem {
 }
 
 export function OperacoesV3Shell() {
+  const { data: session } = useSession();
   const { lojaAtivaId, empresaDocumentos } = useLojaAtiva();
   const storeId = (lojaAtivaId ?? "").trim() || null;
+  const podeVerCustos = useMemo(
+    () => getPermissionsFromSession(session ?? null, storeId).operacoes.verCustos,
+    [session, storeId],
+  );
   const { ordens, loading, primeiraCarga, error, reload } = useOrdensV3(storeId);
 
   const [activeScreen, setActiveScreen] = useState<ScreenId>("dashboard");
@@ -113,7 +120,7 @@ export function OperacoesV3Shell() {
 
   const notificar = useCallback((msg: string) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, msg }]);
+    setToasts((t) => [...t, { id, msg }].slice(-2));
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2800);
   }, []);
 
@@ -210,9 +217,10 @@ export function OperacoesV3Shell() {
       mudarStatus,
       abrirNovaOS,
       notificar,
+      podeVerCustos,
       acaoEmConstrucao,
     }),
-    [storeId, activeScreen, selectedOsId, navigate, openOS, ordens, loading, primeiraCarga, error, reload, mudarStatus, abrirNovaOS, notificar, acaoEmConstrucao],
+    [storeId, activeScreen, selectedOsId, navigate, openOS, ordens, loading, primeiraCarga, error, reload, mudarStatus, abrirNovaOS, notificar, podeVerCustos, acaoEmConstrucao],
   );
 
   const ActiveScreen = SCREENS[activeScreen];
@@ -372,13 +380,13 @@ export function OperacoesV3Shell() {
           )}
         </div>
 
-        {/* ── Toasts (feedback único, role=status) ────────────────────────── */}
+        {/* ── Toasts (topo-centro compacto, máximo 2, nunca obstruem rodapés) ── */}
         {toasts.length > 0 ? (
-          <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4" role="status" aria-live="polite">
-            {toasts.map((t) => (
+          <div className="pointer-events-none fixed inset-x-0 top-3 z-[70] flex flex-col items-center gap-1.5 px-4" role="status" aria-live="polite">
+            {toasts.slice(novaOSOpen || seletorOpen || retornoOpen ? -1 : -2).map((t) => (
               <div
                 key={t.id}
-                className={`${styles.toastIn} pointer-events-auto max-w-md rounded-full border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-4 py-2 text-center text-[12.5px] font-medium text-[var(--ops-v3-body)] shadow-[var(--ops-v3-shadow-toast)]`}
+                className={`${styles.toastIn} pointer-events-auto max-w-md rounded-full border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-4 py-1.5 text-center text-[12.5px] font-medium text-[var(--ops-v3-body)] shadow-[var(--ops-v3-shadow-toast)]`}
               >
                 {t.msg}
               </div>

@@ -56,6 +56,7 @@ export function PrintPreviewV3({
   onClose,
   onPrinted,
   whatsapp,
+  podeVerCustos = false,
 }: {
   /** Documento a imprimir; null = fechado. */
   tipo: DocumentoTipoV3 | null;
@@ -65,6 +66,8 @@ export function PrintPreviewV3({
   onPrinted?: (tipo: DocumentoTipoV3, versao?: number) => void;
   /** Link wa.me já montado (mesmo contrato do orçamento). Só documentos visíveis ao cliente. */
   whatsapp?: LinkWaV4 | null;
+  /** SEC-02: autoriza exibição de custos/lucro na Via Interna. */
+  podeVerCustos?: boolean;
 }) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -90,7 +93,7 @@ export function PrintPreviewV3({
       case "os_cliente":
         return <OSPrintDocumentV3 doc={montarDocumentoOSV3(osImpressao!, empresa, { variante: "cliente" })} />;
       case "comprovante_interno":
-        return <OSPrintDocumentV3 doc={montarDocumentoOSV3(osImpressao!, empresa, { variante: "interna" })} />;
+        return <OSPrintDocumentV3 doc={montarDocumentoOSV3(osImpressao!, empresa, { variante: "interna", podeVerCustos })} />;
       case "termo_garantia":
         return <TermoGarantiaDocV3 doc={docGarantia!} />;
       case "termo_entrega":
@@ -104,7 +107,7 @@ export function PrintPreviewV3({
       default:
         return null;
     }
-  }, [open, os, osImpressao, tipo, empresa, docGarantia]);
+  }, [open, os, osImpressao, tipo, empresa, docGarantia, podeVerCustos]);
 
   if (!open || !mounted || !conteudo || !tipo) return null;
 
@@ -120,7 +123,7 @@ export function PrintPreviewV3({
   return (
     <Dialog.Root open={open} onOpenChange={(value) => { if (!value) onClose(); }}><Dialog.Portal>
     <Dialog.Content data-og-print-overlay aria-describedby={undefined} onOpenAutoFocus={() => { retornoFoco.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }} onEscapeKeyDown={(e) => e.stopPropagation()} onCloseAutoFocus={(e) => { e.preventDefault(); retornoFoco.current?.focus(); }} className="fixed inset-0 z-[80] overflow-y-auto bg-zinc-700/60 outline-none">
-      <style dangerouslySetInnerHTML={{ __html: PRINT_CSS }} />
+      <style>{PRINT_CSS}</style>
 
       {/* A2-001 · F05: o portal fica fora do `.skin` da V3 — sem o escopo, o CTA "Imprimir" perdia a cor. */}
       <div data-no-print className={`${styles.skin} sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5 shadow-sm`}>

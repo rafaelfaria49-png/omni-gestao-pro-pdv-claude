@@ -7,6 +7,9 @@ import { prisma, withPrismaSafe } from "@/lib/prisma"
 import { hydrateOSRows, type PrismaOSRow } from "@/lib/operacoes/services/hydration-service"
 import { projetarOSListagem } from "@/lib/operacoes/os-listagem-dto"
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise"
+import { getPermissionsFromSession } from "@/lib/auth/enterprise-permissions"
+import { auth } from "@/auth"
+import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy"
 
 /** Payload lido do Prisma + hidratação (mesmo shape usado pelo Operações HUB). */
 export type OrdemServicoLeitura = OrdemServico & { operacaoStatus?: OSStatus }
@@ -123,9 +126,14 @@ export async function listOrdens(lojaId: string, filters?: ListOrdensFilters): P
     [] as DbOrdemRow[]
   )
 
-  // A2-001 · F12: a listagem não carrega senha/credenciais do aparelho nem imagens
-  // embarcadas — o detalhe autorizado (`getOrdem`) é a única fonte desses dados.
-  return hydrateOSRows<OrdemServicoLeitura>(mapRows(rows as DbOrdemRow[])).map(projetarOSListagem)
+  const session = await auth()
+  const podeVerCustos = getPermissionsFromSession(session, storeId).operacoes.verCustos
+
+  // A2-001 · F12 + SEC-02: a listagem não carrega senha/credenciais do aparelho, imagens
+  // embarcadas nem custos internos para perfis sem `operacoes.verCustos`.
+  return hydrateOSRows<OrdemServicoLeitura>(mapRows(rows as DbOrdemRow[]))
+    .map(projetarOSListagem)
+    .map((o) => redigirCustosOSV3(o, podeVerCustos))
 }
 
 /**
@@ -167,5 +175,5 @@ export async function getOrdem(
 
   if (!row) return null
   const [out] = hydrateOSRows<OrdemServicoLeitura>(mapRows([row as DbOrdemRow]))
-  return out ?? null
+  return out ? redigirCustosOSV3(out, guard.permissions.operacoes.verCustos) : null
 }

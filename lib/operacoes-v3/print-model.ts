@@ -92,6 +92,15 @@ function s(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
 }
 
+/** SEC-01: bloqueia SVG/JS em URLs de imagem renderizadas nos documentos impressos. */
+export function urlImagemSeguraPrintV3(raw: unknown): string {
+  const val = s(raw);
+  if (!val) return "";
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(val)) return val;
+  if (/^https?:\/\//i.test(val) || val.startsWith("/")) return val;
+  return "";
+}
+
 export function dadosEmpresaPrintV3(input?: EmpresaPrintInputV3): EmpresaPrintV3 {
   const e = input ?? {};
   const nome = s(e.nomeFantasia) || s(e.razaoSocial) || (e.semFallback ? "" : EMPRESA_FALLBACK_NOME);
@@ -112,7 +121,7 @@ export function dadosEmpresaPrintV3(input?: EmpresaPrintInputV3): EmpresaPrintV3
     cidadeUf: cidadeUf.trim().replace(/^[/·\s]+|[/·\s]+$/g, ""),
     telefone,
     email,
-    logoUrl: s(e.logoUrl),
+    logoUrl: urlImagemSeguraPrintV3(e.logoUrl),
     responsavel: s(e.responsavel),
     temDados,
   };
@@ -273,6 +282,12 @@ export interface SenhaPrintV3 {
   temSenha: boolean;
 }
 
+/**
+ * SEC-01 (C1): Nenhuma senha textual, PIN ou sequência de padrão 3×3 é exposta
+ * em documentos impressos (Via do Cliente, Via Interna, Orçamento, Garantia,
+ * Entrega, Recibo ou Etiqueta). Informa apenas se há credencial registrada no
+ * sistema para exibição de aviso de privacidade.
+ */
 export function senhaImprimivelV3(os: OrdemServico): SenhaPrintV3 {
   const sa = lerSenhaAcessoriosV3(os);
   if (sa.senhaTipo === "padrao") {
@@ -280,9 +295,9 @@ export function senhaImprimivelV3(os: OrdemServico): SenhaPrintV3 {
       .split("-")
       .map((n) => Number(n))
       .filter((n) => Number.isInteger(n) && n >= 1 && n <= 9);
-    return { tipo: "padrao", isPadrao: true, valor: "", sequencia, temSenha: sequencia.length > 0 };
+    return { tipo: "padrao", isPadrao: true, valor: "", sequencia: [], temSenha: sequencia.length > 0 };
   }
-  return { tipo: sa.senhaTipo, isPadrao: false, valor: sa.senha, sequencia: [], temSenha: !!sa.senha };
+  return { tipo: sa.senhaTipo, isPadrao: false, valor: "", sequencia: [], temSenha: !!sa.senha };
 }
 
 /** Observações visíveis ao cliente (exclui internas). */
@@ -337,7 +352,7 @@ export function provaEntradaImprimivelV3(os: OrdemServico): ProvaEntradaPrintV3 
   const p = lerProvaEntradaV3(os);
   const resumo = resumoEstadoFisicoV3(p.estadoFisico);
   const acessoriosLabel = new Map(ACESSORIOS_ENTRADA_V3.map((a) => [a.id, a.label]));
-  const assinaturaClienteDataUrl = s(p.assinaturaCliente?.dataUrl).startsWith("data:image/") ? s(p.assinaturaCliente?.dataUrl) : undefined;
+  const assinaturaClienteDataUrl = urlImagemSeguraPrintV3(p.assinaturaCliente?.dataUrl) || undefined;
   const temDados =
     provaEntradaCriadaV3(os) ||
     resumo.avariado > 0 ||
@@ -371,6 +386,8 @@ export type VariantePrintV3 = "cliente" | "interna";
 
 /** Bloco exclusivo da VIA INTERNA (nunca entregue ao cliente). */
 export interface InternoPrintV3 {
+  /** SEC-02: indica se custos/lucro estão autorizados para o perfil solicitante. */
+  custosVisiveis: boolean;
   custo: number;
   lucro: number;
   itensInternos: { descricao: string; categoria: "Serviço" | "Peça"; qtd: number; custo: number }[];
@@ -428,7 +445,8 @@ export interface DocumentoOSV3 {
 }
 
 /** Bloco interno (custo/lucro/itens internos/observações internas) — apenas via interna. */
-export function blocoInternoV3(os: OrdemServico): InternoPrintV3 {
+export function blocoInternoV3(os: OrdemServico, opts?: { podeVerCustos?: boolean }): InternoPrintV3 {
+  const custosVisiveis = opts?.podeVerCustos !== false;
   const orc = orcamentoRealV3(os);
   const servicos = orc?.servicos ?? [];
   const pecas = orc?.pecas ?? (os.pecas as PecaV3[] | undefined) ?? [];
@@ -439,11 +457,11 @@ export function blocoInternoV3(os: OrdemServico): InternoPrintV3 {
   const itensInternos: InternoPrintV3["itensInternos"] = [];
   for (const sv of servicos) {
     if (linhaKind(sv) !== "interno") continue;
-    itensInternos.push({ descricao: sv.descricao || "Serviço", categoria: "Serviço", qtd: 1, custo: servicoCusto(sv) });
+    itensInternos.push({ descricao: sv.descricao || "Serviço", categoria: "Serviço", qtd: 1, custo: custosVisiveis ? servicoCusto(sv) : 0 });
   }
   for (const p of pecas) {
     if (linhaKind(p) !== "interno") continue;
-    itensInternos.push({ descricao: p.nome || "Peça", categoria: "Peça", qtd: Math.max(1, Math.trunc(p.quantidade || 1)), custo: pecaCusto(p) });
+    itensInternos.push({ descricao: p.nome || "Peça", categoria: "Peça", qtd: Math.max(1, Math.trunc(p.quantidade || 1)), custo: custosVisiveis ? pecaCusto(p) : 0 });
   }
 
   const observacoesInternas = (Array.isArray(os.observacoes) ? (os.observacoes as ObservacaoTecnica[]) : [])
@@ -451,7 +469,13 @@ export function blocoInternoV3(os: OrdemServico): InternoPrintV3 {
     .map((o) => s(o.conteudo))
     .filter(Boolean);
 
-  return { custo: totais.custo, lucro: totais.lucro, itensInternos, observacoesInternas };
+  return {
+    custosVisiveis,
+    custo: custosVisiveis ? totais.custo : 0,
+    lucro: custosVisiveis ? totais.lucro : 0,
+    itensInternos,
+    observacoesInternas,
+  };
 }
 
 /** A OS é um Atendimento Rápido (tag gravada na conclusão)? */
@@ -463,7 +487,7 @@ export function isAtendimentoRapidoV3(os: OrdemServico): boolean {
 export function montarDocumentoOSV3(
   os: OrdemServico,
   empresa?: EmpresaPrintInputV3,
-  opts?: { variante?: VariantePrintV3; now?: Date },
+  opts?: { variante?: VariantePrintV3; now?: Date; podeVerCustos?: boolean },
 ): DocumentoOSV3 {
   const now = opts?.now ?? new Date();
   const variante: VariantePrintV3 = opts?.variante ?? "cliente";
@@ -479,7 +503,7 @@ export function montarDocumentoOSV3(
 
   return {
     variante,
-    interno: variante === "interna" ? blocoInternoV3(os) : undefined,
+    interno: variante === "interna" ? blocoInternoV3(os, { podeVerCustos: opts?.podeVerCustos }) : undefined,
     empresa: dadosEmpresaPrintV3(empresa),
     numero: os.codigo || "—",
     statusLabel: statusMetaV3(statusV3FromOS(os)).label,

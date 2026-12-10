@@ -116,7 +116,7 @@ function Picker() {
 
 function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => void }) {
   const [edicaoAberta, setEdicaoAberta] = useState(false);
-  const { acaoEmConstrucao, navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar } = useOperacoesV3();
+  const { acaoEmConstrucao, navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar, podeVerCustos } = useOperacoesV3();
   const { empresaDocumentos } = useLojaAtiva();
   const pagV3 = lerPagamentoV3(os);
   const osStatus = statusV3FromOS(os);
@@ -304,6 +304,7 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
               onChanged={refresh}
               onIniciarServico={() => onMudarStatus("em_execucao")}
               notificar={notificar}
+              podeVerCustos={podeVerCustos}
             />
           </div>
 
@@ -439,6 +440,7 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
         empresa={empresaPrint}
         onClose={() => setPrintTipo(null)}
         onPrinted={(t) => garantiaActions.registrarImpressao(t)}
+        podeVerCustos={podeVerCustos}
       />
       <CorrigirDatasModalV3
         open={corrigirDatasAberto}
