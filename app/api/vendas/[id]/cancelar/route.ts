@@ -23,7 +23,8 @@ import { prisma, prismaEnsureConnected } from "@/lib/prisma"
 import { opsLojaIdFromRequest, requireOpsSubscription } from "@/lib/ops-api-gate"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
 import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
-import { cancelContaReceber, travarTitulosECarteirasParaEstornoReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { cancelContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { consultarTitulosDaVenda, travarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise"
 import { exigirSupervisorNaEscrita, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-credentials"
@@ -198,14 +199,13 @@ export async function POST(
     // ── Guard de recebíveis (GOAL 007A · BLOCKER-2) ─────────────────────────────
     // Corre ANTES de qualquer mutação. Venda com título já quitado não passa por aqui:
     // `cancelContaReceber` recusa título pago, e deixar seguir produzia venda cancelada
-    // convivendo com título PAGO. Os títulos são os mesmos que o passo 4 cancelaria
-    // (`localKey LIKE 'pdv-aprazo-<pedido>%'`), então o guard e o efeito olham o mesmo
-    // conjunto. Parcialmente pago NÃO bloqueia — esse caminho reconcilia.
-    const titulosDaVenda = await prisma.contaReceberTitulo.findMany({
-      where: vendaComAparelho ? titulosDaVendaAparelhoWhere(storeId, pedidoId, venda.contaReceberTituloId)
-        : { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
-      select: { status: true, valor: true, payload: true },
-    })
+    // convivendo com título PAGO. Parcialmente pago segue para compensação.
+    const titulosDaVenda = vendaComAparelho
+      ? await prisma.contaReceberTitulo.findMany({
+        where: titulosDaVendaAparelhoWhere(storeId, pedidoId, venda.contaReceberTituloId),
+        select: { status: true, valor: true, payload: true },
+      })
+      : await consultarTitulosDaVenda(prisma, venda)
     const veredito = avaliarRecebiveisParaEstorno(
       titulosDaVenda.map((t) => ({
         status: t.status,
@@ -512,12 +512,7 @@ export async function POST(
       }
 
       // A mesma transação preserva a autorização durante a compensação das parcelas.
-      const titulosAprazo = vendaComAparelho ? [] : await tx.contaReceberTitulo.findMany({
-        where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
-        orderBy: { id: "asc" },
-        select: { id: true, localKey: true },
-      })
-      await travarTitulosECarteirasParaEstornoReceber(tx, storeId, titulosAprazo.map((titulo) => titulo.id))
+      const titulosAprazo = vendaComAparelho ? [] : await travarTitulosDaVenda(tx, venda, { compensar: true })
       const carteirasParaRecalcular = new Set<string>()
       for (const titulo of titulosAprazo) {
         // Cancelar verifica e trava o título antes que o estorno ao razão trave a carteira.
@@ -561,6 +556,9 @@ export async function POST(
   } catch (e) {
     if (e instanceof TituloCancelamentoRecusado) {
       return NextResponse.json({ ok: false, error: e.message, code: "titulo_nao_cancelado", titulosAprazoRecusados: [{ localKey: e.localKey, reason: e.reason }] }, { status: 409 })
+    }
+    if (e instanceof VinculoTituloVendaInvalido) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
     }
     if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
       return NextResponse.json({ ok: false, error: e.message, code: "step_up_required" }, { status: 403 })

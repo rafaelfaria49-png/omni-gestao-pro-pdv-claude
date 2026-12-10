@@ -44,7 +44,8 @@ import {
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
 import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
-import { cancelContaReceber, travarTitulosECarteirasParaEstornoReceber, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { cancelContaReceber, TituloReceberAlteradoError, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { consultarTitulosDaVenda, travarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { aPrazoExigeCliente, podeLimparCliente, tituloEditavel, parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
 import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
@@ -259,10 +260,7 @@ export async function POST(
       // 3) Pré-checagens read-only (antes de QUALQUER mutação) ────────────────────
       // 3a) Título à prazo já recebido (pago/parcial) não pode ser convertido aqui.
       if (plan.reconcileTitulos) {
-        const titulosExistentes = await prisma.contaReceberTitulo.findMany({
-          where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
-          select: { id: true, status: true },
-        })
+        const titulosExistentes = await consultarTitulosDaVenda(prisma, venda)
         for (const t of titulosExistentes) {
           const st = normalizeReceberStatus(t.status)
           if (st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL) {
@@ -321,15 +319,8 @@ export async function POST(
         // Reconciliação de títulos na mesma transação da correção de pagamento.
         if (plan.reconcileTitulos) {
           const targetLocalKey = `pdv-aprazo-${pedidoId}`
-          const titulos = await tx.contaReceberTitulo.findMany({
-            orderBy: { id: "asc" },
-            where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
-            select: { id: true, localKey: true, status: true },
-          })
-          const ids = titulos.map((t) => t.id)
-          await travarTitulosECarteirasParaEstornoReceber(tx, storeId, ids)
-          const titulosTravados = await tx.contaReceberTitulo.findMany({ where: { storeId, id: { in: ids } }, orderBy: { id: "asc" } })
-          if (titulosTravados.length !== ids.length || titulosTravados.some((t) => {
+          const titulosTravados = await travarTitulosDaVenda(tx, venda, { compensar: true })
+          if (titulosTravados.some((t) => {
             const st = normalizeReceberStatus(t.status)
             return st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL
           })) throw new Error("Os títulos mudaram. Atualize a venda antes de corrigir o pagamento.")
@@ -352,6 +343,7 @@ export async function POST(
               db: tx,
               storeId,
               localKey: targetLocalKey,
+              idExistenteEsperado: titulosTravados.find((t) => t.localKey === targetLocalKey)?.id ?? null,
               descricao: `Venda PDV ${pedidoId} — À prazo (correção de pagamento)`,
               cliente: clienteNomeEfetivo || venda.clienteNome || "Cliente",
               valor: plan.criarTituloValor,
@@ -559,10 +551,7 @@ export async function POST(
       supervisorCliente = adminCli.ref
       correcao.supervisorNome = adminCli.name || "Supervisor"
       // Títulos à prazo desta venda (para regras de obrigatoriedade/propagação).
-      const titulosVenda = await prisma.contaReceberTitulo.findMany({
-        where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
-        select: { id: true, status: true, payload: true },
-      })
+      const titulosVenda = await consultarTitulosDaVenda(prisma, venda)
       const titulosAbertos = titulosVenda.filter((t) => {
         const st = normalizeReceberStatus(t.status)
         return st !== RECEBER_STATUS.CANCELADO && st !== RECEBER_STATUS.ESTORNADO
@@ -643,8 +632,14 @@ export async function POST(
       if (supervisorCliente) {
         await exigirSupervisorNaCorrecaoVenda(tx, supervisorCliente, { storeId, pedidoId, action: "venda_corrigir" })
         const ids = atualizacaoTitulos?.ids ?? []
-        const atuais = ids.length ? await tx.contaReceberTitulo.findMany({ where: { storeId, id: { in: ids } } }) : []
-        for (const titulo of atuais) {
+        const abertos = (await travarTitulosDaVenda(tx, venda)).filter((t) => {
+          const st = normalizeReceberStatus(t.status)
+          return st !== RECEBER_STATUS.CANCELADO && st !== RECEBER_STATUS.ESTORNADO
+        })
+        if (abertos.some((t) => !ids.includes(t.id) || !tituloEditavel(t.status).ok) || abertos.length !== ids.length) {
+          throw new VinculoTituloVendaInvalido()
+        }
+        for (const titulo of abertos) {
           await tx.contaReceberTitulo.update({
             where: { id: titulo.id },
             data: { ...await dadosFinanceirosEmpresa(tx, storeId, undefined, {
@@ -652,7 +647,7 @@ export async function POST(
             }), cliente: atualizacaoTitulos?.nome },
           })
         }
-        correcao.titulosClienteAtualizados = atuais.length
+        correcao.titulosClienteAtualizados = abertos.length
       }
       await tx.venda.update({
         where: { id: venda.id },
@@ -671,6 +666,9 @@ export async function POST(
       correcao,
     })
   } catch (e) {
+    if (e instanceof VinculoTituloVendaInvalido || e instanceof TituloReceberAlteradoError) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
+    }
     if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
       return respostaSupervisorPinNegado({ ok: false, status: 401, code: "pin_invalid", error: e.message })
     }

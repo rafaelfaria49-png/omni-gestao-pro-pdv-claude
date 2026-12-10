@@ -96,6 +96,8 @@ const h = vi.hoisted(() => {
       findFirst: async ({ where }: { where: Row }) =>
         db.vendas.find((v) => v.pedidoId === where.pedidoId && v.storeId === where.storeId) ?? null,
       findUnique: async ({ where }: { where: { id: string } }) => db.vendas.find((v) => v.id === where.id) ?? null,
+      findMany: async ({ where }: { where: { storeId: string; pedidoId: { in: string[] } } }) =>
+        db.vendas.filter((v) => v.storeId === where.storeId && where.pedidoId.in.includes(String(v.pedidoId))),
       update: async ({ where, data }: { where: { id: string }; data: Row }) => {
         const v = db.vendas.find((x) => x.id === where.id)
         if (v) Object.assign(v, data)
@@ -263,7 +265,9 @@ const h = vi.hoisted(() => {
       },
     },
     contaReceberTitulo: {
-      findMany: async () => db.titulos,
+      findMany: async ({ include }: { include?: unknown }) => include
+        ? db.titulos.map((t) => ({ ...t, vendas: db.vendas.filter((v) => v.contaReceberTituloId === t.id) }))
+        : db.titulos,
     },
     // 007A: o guard resolve o nome do supervisor a partir do token.
     user: {

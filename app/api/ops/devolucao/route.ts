@@ -16,7 +16,8 @@ import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { z } from "zod"
 import { linhasComDisponibilidade, linhasDaVenda } from "@/lib/pdv/trocas/troca-disponibilidade"
-import { ehTituloDaVenda, recebimentoDaVenda, titulosDaVendaWhere } from "@/lib/pdv/trocas/troca-recebimento"
+import { recebimentoDaVenda } from "@/lib/pdv/trocas/troca-recebimento"
+import { consultarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
 
 export const runtime = "nodejs"
@@ -232,12 +233,9 @@ export async function POST(req: Request) {
           }
           // OMNI-PDV-TROCAS-…-P1-002: só devolve dinheiro/crédito do que foi RECEBIDO.
           if (data.tipo !== "somente_estoque") {
-            const titulos = (
-              await tx.contaReceberTitulo.findMany({
-                where: titulosDaVendaWhere(lojaId, data.vendaLocalId, vendaOrigem.contaReceberTituloId),
-                select: { id: true, localKey: true, status: true, valor: true, payload: true },
-              })
-            ).filter((t) => ehTituloDaVenda(t, data.vendaLocalId, vendaOrigem.contaReceberTituloId))
+            const titulos = await consultarTitulosDaVenda(tx, {
+              storeId: lojaId, pedidoId: data.vendaLocalId, contaReceberTituloId: vendaOrigem.contaReceberTituloId,
+            })
             const rec = recebimentoDaVenda(
               vendaOrigem.total,
               (vendaOrigem.payload as { paymentBreakdown?: unknown } | null)?.paymentBreakdown,
@@ -432,7 +430,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ ok: true, devolucaoId: devolucao.id, devolucao })
   } catch (e) {
-    if (e instanceof AparelhoDevolucaoBloqueadaError || e instanceof DevolucaoAcimaDoDisponivelError || e instanceof VendaComSaldoEmAbertoError) {
+    if (e instanceof AparelhoDevolucaoBloqueadaError || e instanceof DevolucaoAcimaDoDisponivelError || e instanceof VendaComSaldoEmAbertoError || e instanceof VinculoTituloVendaInvalido) {
       return NextResponse.json({ error: e.message, code: e.code }, { status: 409 })
     }
     const msg = e instanceof Error ? e.message : String(e)

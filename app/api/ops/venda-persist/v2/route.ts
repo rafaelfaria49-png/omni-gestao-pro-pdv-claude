@@ -1,5 +1,7 @@
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { NextResponse } from "next/server"
+import { TituloReceberAlteradoError } from "@/lib/financeiro/services/contas-receber-service"
+import { VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { ProductCommercialInvalidError, ProductWeightNotOperationalError } from "@/lib/cadastros/product-commercial-contract"
 import { prisma, prismaEnsureConnected } from "@/lib/prisma"
 import { opsLojaIdFromRequestForWrite } from "@/lib/ops-api-gate"
@@ -185,6 +187,9 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ ok: true, replayed: result.replayed, venda: result.venda })
   } catch (e) {
+    if (e instanceof VinculoTituloVendaInvalido || e instanceof TituloReceberAlteradoError) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
+    }
     if (e instanceof InvalidClientSaleIdError) {
       return jsonError(e.message, e.code, 400, { reason: e.reason })
     }

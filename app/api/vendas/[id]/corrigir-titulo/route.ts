@@ -28,6 +28,7 @@ import { mergeFinanceiroPayload, appendFinanceiroHistorico } from "@/lib/finance
 import { tituloEditavel, parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
 import type { Prisma } from "@/generated/prisma"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
+import { consultarTitulosDaVenda, travarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -95,10 +96,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const titulo = await prisma.contaReceberTitulo.findFirst({ where: { id: tituloId, storeId } })
     if (!titulo) return NextResponse.json({ ok: false, error: "Título não encontrado" }, { status: 404 })
 
-    // Título precisa pertencer a esta venda (localKey pdv-aprazo-{pedidoId}* ou FK rápida).
-    const pertence =
-      (titulo.localKey ?? "").startsWith(`pdv-aprazo-${pedidoId}`) || venda.contaReceberTituloId === titulo.id
-    if (!pertence) {
+    if (!(await consultarTitulosDaVenda(prisma, venda, tituloId)).length) {
       return NextResponse.json({ ok: false, error: "Título não pertence a esta venda" }, { status: 409 })
     }
 
@@ -128,36 +126,29 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const operador = session?.user ? getOperatorLabelFromSession(session) : "Operador"
     const now = new Date()
 
-    const vencAnterior = titulo.vencimento
-    const obsAnterior =
-      titulo.payload && typeof titulo.payload === "object"
-        ? ((titulo.payload as Record<string, unknown>).observacao as string | undefined) ?? null
-        : null
-    const novaObs = mudaObservacao ? ((body.novaObservacao ?? "").trim() || null) : obsAnterior
-
-    // Payload do título: merge + histórico próprio.
-    let tituloPayload = mergeFinanceiroPayload(
-      (titulo.payload && typeof titulo.payload === "object" ? (titulo.payload as Record<string, unknown>) : {}),
-      {
+    const vencAnterior = await prisma.$transaction(async (tx) => {
+      await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_titulo" })
+      const [atual] = await travarTitulosDaVenda(tx, venda, { tituloId })
+      if (!atual || !tituloEditavel(atual.status).ok) throw new VinculoTituloVendaInvalido()
+      const vencAnterior = atual.vencimento
+      const base = atual.payload && typeof atual.payload === "object" && !Array.isArray(atual.payload) ? atual.payload : {}
+      const obsAnterior = (base.observacao as string | undefined) ?? null
+      const novaObs = mudaObservacao ? ((body.novaObservacao ?? "").trim() || null) : obsAnterior
+      const tituloPayload = appendFinanceiroHistorico(mergeFinanceiroPayload(base, {
         ...(mudaVencimento ? { vencimento: novoVenc } : {}),
         ...(mudaObservacao ? { observacao: novaObs } : {}),
-      },
-    )
-    tituloPayload = appendFinanceiroHistorico(tituloPayload, {
-      tipo: "correcao_titulo",
-      userLabel: operador,
-      motivo,
-      ...(mudaVencimento ? { vencimentoAnterior: vencAnterior, vencimentoNovo: novoVenc } : {}),
-      ...(mudaObservacao ? { observacaoAlterada: true } : {}),
-    })
-
-    await prisma.$transaction(async (tx) => {
-      await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_titulo" })
+      }), {
+        tipo: "correcao_titulo",
+        userLabel: operador,
+        motivo,
+        ...(mudaVencimento ? { vencimentoAnterior: vencAnterior, vencimentoNovo: novoVenc } : {}),
+        ...(mudaObservacao ? { observacaoAlterada: true } : {}),
+      })
       await tx.contaReceberTitulo.update({
         where: { id: titulo.id },
         data: {
           ...await dadosFinanceirosEmpresa(tx, storeId, undefined, {
-            receberTituloId: titulo.id, carteiraHistoricaId: titulo.carteiraId,
+            receberTituloId: atual.id, carteiraHistoricaId: atual.carteiraId,
           }),
           ...(mudaVencimento && novoVenc ? { vencimento: novoVenc } : {}),
           payload: tituloPayload as unknown as Prisma.InputJsonValue,
@@ -175,7 +166,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         campos: ["titulo"],
         supervisorNome: supervisorName,
         tituloId: titulo.id,
-        tituloLocalKey: titulo.localKey,
+        tituloLocalKey: atual.localKey,
         ...(mudaVencimento ? { vencimentoAnterior: vencAnterior, vencimentoNovo: novoVenc } : {}),
         ...(mudaObservacao ? { observacaoTituloAnterior: obsAnterior, observacaoTituloNova: novaObs } : {}),
       }
@@ -186,6 +177,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         where: { id: venda.id },
         data: { payload: newVendaPayload as unknown as Prisma.InputJsonValue },
       })
+      return vencAnterior
     })
 
     return NextResponse.json({
@@ -197,6 +189,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       observacaoAlterada: mudaObservacao,
     })
   } catch (e) {
+    if (e instanceof VinculoTituloVendaInvalido) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
+    }
     if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
       return respostaSupervisorPinNegado({ ok: false, status: 401, code: "pin_invalid", error: e.message })
     }

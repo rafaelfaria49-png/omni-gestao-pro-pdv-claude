@@ -109,6 +109,22 @@ describe.skipIf(!url)("PR #295 — roundtrip, concorrência e rollback reais", (
     }
     expect(await snapshot()).toEqual(before)
   })
+  it("preserva o título de um pedido existente quando a venda sincronizada tem uma chave de parcela equivalente", async () => {
+    const pedidoId = `VDA-CI-${randomUUID()}`
+    const outroId = `${pedidoId}-1`
+    const outro = await post("v1", { ...sale("UNIT"), id: outroId })
+    expect(outro.status).toBe(200)
+    const antes = await db.contaReceberTitulo.findUniqueOrThrow({
+      where: { storeId_localKey: { storeId, localKey: `pdv-aprazo-${outroId}` } },
+    })
+    const estado = await snapshot()
+
+    const resposta = await post("v1", { ...sale("UNIT"), id: pedidoId, aPrazoConfig: { parcelas: 2 } })
+    expect(resposta).toMatchObject({ status: 409, body: { code: "titulo_alterado" } })
+    expect(await snapshot()).toEqual(estado)
+    expect(await db.contaReceberTitulo.findUniqueOrThrow({ where: { id: antes.id } })).toEqual(antes)
+  })
+
   async function correct(payload: SalePayload, lines: unknown[]) {
     const supervisor = await db.adminUser.create({
       data: {

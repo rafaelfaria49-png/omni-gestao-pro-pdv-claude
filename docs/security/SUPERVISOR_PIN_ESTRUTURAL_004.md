@@ -44,6 +44,12 @@ do PIN (6 dígitos). Agora usam **o mesmo orçamento por usuário** da emissão
 (`pin-supervisor:v3:user:<id>`). Errar nas rotas também consome as tentativas da emissão, e vice-versa. Cada
 falha é auditada (`supervisor-pin-inline`).
 
+### Vínculo das parcelas nas operações de venda
+Cancelamento, correção, sincronização e devoluções monetárias usam títulos da própria venda e loja.
+O vínculo explícito e exclusivo identifica a venda. A chave histórica continua válida quando corresponde a
+um único pedido. Se o título for compartilhado ou a chave for ambígua, a operação retorna 409. A criação
+concorrente de uma parcela também retorna 409 quando a chave já pertence a uma linha diferente da validada.
+
 ### Defeitos pegos pela suíte PG real antes do commit (no código novo)
 - `pg_advisory_xact_lock` via `$queryRaw` (retorno `void`) quebrava toda definição de PIN → `$executeRaw`.
 - O bloqueio persistente gravava `lockedUntil` no fuso da **sessão do banco**: num banco em −03:00, o bloqueio

@@ -374,6 +374,43 @@ describe.skipIf(!RUN)("trocas/devoluções — PostgreSQL descartável real", ()
       expect(estornos.reduce((s: number, m: { valor: number }) => s + m.valor, 0)).toBe(0)
     }, 60_000)
 
+    it("cancela as parcelas legadas da venda autorizada e preserva o título de outro pedido", async () => {
+      const pedidoId = "VDA-PG-PARC-A"
+      const outroPedidoId = "VDA-PG-PARC-A0"
+      for (const id of [pedidoId, outroPedidoId]) {
+        await db.venda.create({ data: { storeId: LOJA, pedidoId: id, total: 100, payload: { paymentBreakdown: { aPrazo: 100 } } } })
+      }
+      const primeira = await db.contaReceberTitulo.create({ data: { storeId: LOJA, localKey: `pdv-aprazo-${pedidoId}-1`, valor: 50 } })
+      const segunda = await db.contaReceberTitulo.create({ data: { storeId: LOJA, localKey: `pdv-aprazo-${pedidoId}-2`, valor: 50 } })
+      const outro = await db.contaReceberTitulo.create({ data: { storeId: LOJA, localKey: `pdv-aprazo-${outroPedidoId}`, valor: 100, status: "pago" } })
+      await db.venda.update({ where: { pedidoId }, data: { contaReceberTituloId: primeira.id } })
+      await db.venda.update({ where: { pedidoId: outroPedidoId }, data: { contaReceberTituloId: outro.id } })
+
+      const res = await cancelar(pedidoId)
+      const corpo = await res.json()
+      expect(res.status, JSON.stringify(corpo)).toBe(200)
+      expect(corpo.titulosAprazoCancelados).toBe(2)
+      expect(await db.contaReceberTitulo.findUniqueOrThrow({ where: { id: segunda.id } })).toMatchObject({ status: "cancelado" })
+      expect(await db.contaReceberTitulo.findUniqueOrThrow({ where: { id: outro.id } })).toMatchObject({ valor: 100, status: "pago" })
+    })
+
+    it("recusa a compensação de uma chave legada ambígua sem alterar a venda nem o título", async () => {
+      const pedidoId = "VDA-PG-PARC-B"
+      const outroPedidoId = "VDA-PG-PARC-B-1"
+      for (const id of [pedidoId, outroPedidoId]) {
+        await db.venda.create({ data: { storeId: LOJA, pedidoId: id, total: 40, payload: { paymentBreakdown: { aPrazo: 40 } } } })
+      }
+      const titulo = await db.contaReceberTitulo.create({ data: {
+        storeId: LOJA, localKey: `pdv-aprazo-${outroPedidoId}`, valor: 40, payload: { vendas: [{ saleId: pedidoId }] },
+      } })
+
+      const res = await cancelar(pedidoId)
+      expect(res.status).toBe(409)
+      expect((await res.json()).code).toBe("vinculo_titulo_invalido")
+      expect(await db.venda.findUniqueOrThrow({ where: { pedidoId } })).toMatchObject({ status: "concluida" })
+      expect(await db.contaReceberTitulo.findUniqueOrThrow({ where: { id: titulo.id } })).toMatchObject({ valor: 40, status: "pendente" })
+    })
+
     it("venda substituta de troca não é cancelada pela rota de cancelamento", async () => {
       const nova = (await contagens("VDA-PG-000760")).novas[0]
       const res = await cancelar(nova.pedidoId)
@@ -707,6 +744,15 @@ describe.skipIf(!RUN)("trocas/devoluções — PostgreSQL descartável real", ()
       const e = await svc.registrarTroca({ ...base(), operationId: op(), pedidoIdOrigem: "VDA-PG-AP1", modo: "somente_estoque", linhas: [{ lineIndex: 0, quantidade: 1 }] })
       expect(e.resultado.valorDevolvido).toBe(0)
     }, 60_000)
+
+    it("recusa reembolso quando a única baixa está em uma chave de parcela ambígua", async () => {
+      const pedidoId = "VDA-PG-AP-SALDO"
+      const outroPedidoId = "VDA-PG-AP-SALDO-1"
+      await vendaPrazo(pedidoId, { aPrazo: 100 })
+      await vendaPrazo(outroPedidoId, { aPrazo: 100 }, { status: "pago", valor: 100 })
+      await expect(reemb(pedidoId)).rejects.toMatchObject({ code: "vinculo_titulo_invalido" })
+      expect((await contagens(pedidoId)).devs).toHaveLength(0)
+    })
 
     it("quitada (a prazo pago e misto pago): reembolso, troca mais cara e mais barata liberados", async () => {
       await vendaPrazo("VDA-PG-AP5", { aPrazo: 100 }, { status: "pago", valor: 100 })

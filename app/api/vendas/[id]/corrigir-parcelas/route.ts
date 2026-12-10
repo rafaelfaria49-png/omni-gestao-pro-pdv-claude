@@ -8,8 +8,8 @@ import { APARELHO_CORRECAO_NAO_INTEGRADA, linhasAparelhoDoPayload } from "@/lib/
  * nem fiscal. Sem schema novo — reusa `ContaReceberTitulo` + o motor de estorno/cancelamento.
  *
  * Reaproveita EXATAMENTE a convenção de localKey de `upsertVendaInTransaction`
- * (`pdv-aprazo-{pedidoId}` / `pdv-aprazo-{pedidoId}-{n}`), então cancelamento/estorno
- * existentes continuam varrendo `startsWith pdv-aprazo-{pedidoId}`.
+ * (`pdv-aprazo-{pedidoId}` / `pdv-aprazo-{pedidoId}-{n}`). Os títulos já existentes
+ * passam pela mesma verificação de vínculo usada no cancelamento.
  *
  * Guardas: motivo + PIN supervisor; venda não cancelada; há saldo à prazo; cliente
  * vinculado (à prazo exige cliente); período fechado bloqueia; títulos já recebidos
@@ -26,7 +26,8 @@ import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
 import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
-import { cancelContaReceber, travarTitulosECarteirasParaEstornoReceber, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { cancelContaReceber, TituloReceberAlteradoError, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { consultarTitulosDaVenda, travarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { computeParcelamentoPlan, round2 } from "@/lib/vendas/correcao-parcelamento-plan"
 import { aPrazoExigeCliente } from "@/lib/vendas/correcao-cliente-titulo-plan"
@@ -136,10 +137,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     // Títulos atuais da venda. Bloqueia se algum já recebido (pago/parcial).
-    const existentes = await prisma.contaReceberTitulo.findMany({
-      where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
-      select: { id: true, localKey: true, status: true },
-    })
+    const existentes = await consultarTitulosDaVenda(prisma, venda)
     for (const t of existentes) {
       const st = normalizeReceberStatus(t.status)
       if (st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL) {
@@ -157,13 +155,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     let titulosCancelados = 0
     await prisma.$transaction(async (tx) => {
       await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_parcelas" })
-      const ids = existentes.map((t) => t.id)
-      await travarTitulosECarteirasParaEstornoReceber(tx, storeId, ids)
-      const titulosTravados = await tx.contaReceberTitulo.findMany({ where: { storeId, id: { in: ids } }, orderBy: { id: "asc" } })
-      if (titulosTravados.length !== ids.length || titulosTravados.some((t) => {
+      const titulosTravados = await travarTitulosDaVenda(tx, venda, { compensar: true })
+      if (titulosTravados.length !== existentes.length || titulosTravados.some((t, i) => {
         const st = normalizeReceberStatus(t.status)
-        return st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL
-      })) throw new Error("As parcelas mudaram. Atualize a venda antes de reparcelar.")
+        return t.id !== existentes[i].id || st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL
+      })) throw new VinculoTituloVendaInvalido()
       // Títulos reaproveitados também ficam travados até o commit.
       const carteirasParaRecalcular = new Set<string>()
       for (const t of titulosTravados) {
@@ -188,6 +184,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           db: tx,
           storeId,
           localKey: it.localKey,
+          idExistenteEsperado: titulosTravados.find((t) => t.localKey === it.localKey)?.id ?? null,
           descricao: desc,
           cliente: venda.clienteNome || "Cliente",
           valor: it.valor,
@@ -257,6 +254,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       itens: plan.itens,
     })
   } catch (e) {
+    if (e instanceof VinculoTituloVendaInvalido || e instanceof TituloReceberAlteradoError) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
+    }
     if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
       return respostaSupervisorPinNegado({ ok: false, status: 401, code: "pin_invalid", error: e.message })
     }
