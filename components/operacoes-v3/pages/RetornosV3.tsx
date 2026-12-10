@@ -11,6 +11,7 @@ import { useMemo } from "react";
 import { RotateCcw } from "lucide-react";
 import type { OrdemServico } from "@/types/os";
 import { SectionShellV3 } from "../components/SectionShellV3";
+import { PosVendaSubNavV3 } from "../components/PosVendaSubNavV3";
 import { MetricCardV3 } from "../components/MetricCardV3";
 import { EmptyStateV3 } from "../components/EmptyStateV3";
 import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
@@ -43,6 +44,7 @@ export function RetornosV3() {
 
   return (
     <SectionShellV3 titulo={SCREEN_COPY.retornos.titulo} subtitulo={SCREEN_COPY.retornos.subtitulo}>
+      <PosVendaSubNavV3 active="retornos" />
       {primeiraCarga && loading ? (
         <LoadingBlockV3 />
       ) : linhas.length === 0 ? (

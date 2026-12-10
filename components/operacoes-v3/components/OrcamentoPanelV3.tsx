@@ -45,6 +45,7 @@ import { useOrcamentoV3 } from "../hooks/use-orcamento-v3";
 import { formatBRL, formatDataHora } from "../lib/format";
 import { ButtonV3 } from "./UiV3";
 import { ProductPickerV3 } from "./ProductPickerV3";
+import { GiftPickerV3, type GiftPickerModeV3, type SelectedGiftProductV3 } from "./GiftPickerV3";
 import { MoneyInputBRL } from "./MoneyInputBRL";
 
 /** Selo de vínculo da peça: "Estoque" (vinculada ao catálogo) × "Manual". */
@@ -140,6 +141,7 @@ export function OrcamentoPanelV3({
   // Product Picker (SPRINT_3D.1B): target = id da peça a vincular, ou null = nova peça.
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerTargetId, setPickerTargetId] = useState<string | null>(null);
+  const [giftMode, setGiftMode] = useState<GiftPickerModeV3 | null>(null);
 
   const abrirPickerNovaPeca = () => {
     setPickerTargetId(null);
@@ -182,6 +184,16 @@ export function OrcamentoPanelV3({
     setServicos((r) => [...r, { id: uid(), descricao: "", valor: 0, desconto: 0, custoV3: 0, kindV3: "cobrado" }]);
     setDirty(true);
   };
+  const onConfirmGifts = (selected: SelectedGiftProductV3[]) => {
+    const novas: PecaV3[] = selected.map((sel) => ({
+      ...pecaFromProdutoV3(sel.produto, { quantidade: sel.quantidade, kindV3: "brinde" }),
+      valorUnitario: 0,
+      movimentaEstoqueV3: sel.movimentaEstoque,
+    }));
+    setPecas((r) => [...r, ...novas]);
+    setDirty(true);
+  };
+
   const addPeca = () => {
     setPecas((r) => [...r, { id: uid(), nome: "", quantidade: 1, valorUnitario: 0, custoUnitario: 0, desconto: 0, kindV3: "cobrado" }]);
     setDirty(true);
@@ -417,9 +429,15 @@ export function OrcamentoPanelV3({
               <Package className="h-3.5 w-3.5" aria-hidden /> Peças
             </p>
             {editavel ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <ButtonV3 variant="outline" className="px-2 py-1 text-xs" onClick={abrirPickerNovaPeca}>
                   <Package className="h-3.5 w-3.5" /> Catálogo
+                </ButtonV3>
+                <ButtonV3 variant="outline" className="px-2 py-1 text-xs" onClick={() => setGiftMode("capinha")}>
+                  <Gift className="h-3.5 w-3.5" /> Brinde
+                </ButtonV3>
+                <ButtonV3 variant="outline" className="px-2 py-1 text-xs" onClick={() => setGiftMode("combo")}>
+                  <Sparkles className="h-3.5 w-3.5" /> Combo
                 </ButtonV3>
                 <ButtonV3 variant="subtle" className="px-2 py-1 text-xs" onClick={addPeca}>
                   <Plus className="h-3.5 w-3.5" /> Peça
@@ -560,6 +578,15 @@ export function OrcamentoPanelV3({
         onSelect={onSelecionarProduto}
         onClose={() => setPickerOpen(false)}
         titulo={pickerTargetId ? "Vincular peça a um produto" : "Adicionar peça do catálogo"}
+      />
+      <GiftPickerV3
+        open={giftMode !== null}
+        mode={giftMode ?? "capinha"}
+        storeId={storeId}
+        deviceLabel={[os.equipamento?.marca, os.equipamento?.modelo].filter(Boolean).join(" ").trim() || undefined}
+        podeVerCustos={podeVerCustos}
+        onConfirm={onConfirmGifts}
+        onClose={() => setGiftMode(null)}
       />
     </section>
   );
