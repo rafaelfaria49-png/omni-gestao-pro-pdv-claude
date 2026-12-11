@@ -312,6 +312,27 @@ export const RETORNO_CLASSIFICACAO_META_V3: Record<
   },
 };
 
+/**
+ * BE-06 (regra funcional): o atendimento de um retorno só é entregue SEM cobrança na categoria
+ * "garantia" quando a OS de origem tem parecer técnico `garantia_procedente` para ESTE retorno.
+ * Aguardando análise, defeito não relacionado, dano posterior ou novo serviço nunca viram
+ * gratuidade de garantia por padrão. Devolve o motivo do bloqueio, ou `null` quando liberado.
+ */
+export function motivoBloqueioGarantiaRetornoV3(origem: OrdemServico | null | undefined, retornoId: string, categoria = "garantia"): string | null {
+  if (!origem) return "OS de origem do retorno não encontrada nesta loja: entrega gratuita em garantia bloqueada.";
+  const retorno = lerRetornosV3(origem).find((r) => r.id === retornoId);
+  if (!retorno) return "Retorno de origem não encontrado: entrega gratuita em garantia bloqueada.";
+  const cls = retorno.classificacao ?? "aguardando_analise";
+  if (cls === "garantia_procedente") return null;
+  if (categoria !== "garantia") {
+    // Cortesia/sem valor num retorno é decisão comercial consciente — só depois do parecer técnico.
+    return cls === "aguardando_analise"
+      ? "Retorno ainda aguardando análise técnica: classifique o retorno antes de entregar sem cobrança."
+      : null;
+  }
+  return `Parecer técnico do retorno: "${RETORNO_CLASSIFICACAO_META_V3[cls].label}". A entrega gratuita em garantia exige parecer "Garantia procedente". Classifique o retorno ou cobre o serviço.`;
+}
+
 export function isRetornoClassificacaoV3(v: unknown): v is RetornoClassificacaoV3 {
   return (
     v === "aguardando_analise" ||

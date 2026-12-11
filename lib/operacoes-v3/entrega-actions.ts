@@ -16,6 +16,8 @@
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
+import { redigirOSDoResultadoV3 } from "./cost-privacy";
+import { podeVerCustosV3 } from "./custo-catalogo-server";
 import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { EventoTimeline, OrdemServico } from "@/types/os";
@@ -29,7 +31,7 @@ import { projetarStatusV2, statusV3FromOS } from "./status-machine";
 import { emitirEventoOperacaoV3 } from "./event-publisher";
 import { consumirEstoqueOSV3 } from "./estoque-sync";
 import { bytesDeDataUrlV3, validarAssinaturaV3, validarFotoEntradaV3 } from "./prova-entrada-model";
-import { lerFotosSaidaV3, type CategoriaFotoSaidaV3, type FotoSaidaV3 } from "./pos-venda-model";
+import { lerFotosSaidaV3, motivoBloqueioGarantiaRetornoV3, type CategoriaFotoSaidaV3, type FotoSaidaV3 } from "./pos-venda-model";
 import {
   autorizadaParaEntregaFinanceiraV3,
   criarAutorizacaoEntregaSemCobrancaV3,
@@ -256,6 +258,32 @@ export async function registrarEntregaV3(storeId: string, osId: string, input: R
     if (!autorizadaParaEntregaFinanceiraV3(projecaoFinanceira.decisao)) {
       throw new Error(mensagemBloqueioEntregaFinanceiraV3(projecaoFinanceira.decisao));
     }
+    // BE-06: atendimento de retorno só sai grátis com parecer técnico na origem — "garantia"
+    // exige "Garantia procedente"; cortesia/sem valor exigem ao menos a análise concluída.
+    // Vale para a autorização EFETIVA (pedida agora OU já presente no payload), mas SÓ quando a
+    // entrega sai de fato sem cobrança — autorização antiga numa OS depois cobrada e paga não
+    // bloqueia (revisão final C6, P2-2).
+    const vinculoRetorno = (payload as { vinculoRetornoV3?: { osOrigemId?: unknown; retornoId?: unknown } }).vinculoRetornoV3;
+    const autorizacaoEfetiva = autorizacaoSolicitada ?? (payload as { entregaSemCobrancaV3?: { categoria?: unknown } }).entregaSemCobrancaV3 ?? null;
+    if (autorizacaoEfetiva && vinculoRetorno && projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_NO_CHARGE") {
+      const osOrigemId = typeof vinculoRetorno.osOrigemId === "string" ? vinculoRetorno.osOrigemId : "";
+      const origem = osOrigemId ? await tx.ordemServico.findFirst({ where: { id: osOrigemId, storeId: sid }, select: { payload: true } }) : null;
+      const retornoId = String(vinculoRetorno.retornoId ?? "");
+      const bloqueio = motivoBloqueioGarantiaRetornoV3((origem?.payload ?? null) as OrdemServico | null, retornoId, String(autorizacaoEfetiva.categoria ?? ""));
+      if (bloqueio) throw new Error(bloqueio);
+      // C6 (P2-5): um parecer de retorno libera UMA entrega sem cobrança. Serializado pela chave do
+      // retorno; não escreve na OS de origem (sem nova ordem de travas).
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`retorno-sem-cobranca:${sid}:${retornoId}`}))`;
+      const irmas = await tx.ordemServico.findMany({
+        where: { storeId: sid, id: { not: id }, payload: { path: ["vinculoRetornoV3", "retornoId"], equals: retornoId } },
+        select: { numero: true, payload: true },
+      });
+      const usada = irmas.find((o) => {
+        const p = (o.payload ?? {}) as { operacaoStatusV3?: unknown; entregaSemCobrancaV3?: { snapshotFinanceiro?: { decisao?: unknown } } };
+        return p.operacaoStatusV3 === "entregue" && p.entregaSemCobrancaV3?.snapshotFinanceiro?.decisao === "ALLOW_AUTHORIZED_NO_CHARGE";
+      });
+      if (usada) throw new Error(`Este retorno já teve um atendimento entregue sem cobrança (${usada.numero || "outra OS"}). Cobre este atendimento ou abra um novo retorno.`);
+    }
 
     const autorizacaoSemCobranca =
       projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_NO_CHARGE"
@@ -369,7 +397,7 @@ export async function registrarEntregaV3(storeId: string, osId: string, input: R
         operador,
       });
     }
-    return resultado.payload as unknown as OrdemServico;
+    return redigirOSDoResultadoV3(resultado.payload as unknown as OrdemServico, await podeVerCustosV3(storeId));
   }
   // Só quem efetivou a entrega (vencedor sob a trava) dispara os efeitos.
   const { next, from, recebidoPor, projecaoFinanceira, autorizacaoSemCobranca } = resultado;
@@ -414,7 +442,7 @@ export async function registrarEntregaV3(storeId: string, osId: string, input: R
     operador,
   });
 
-  return next as unknown as OrdemServico;
+  return redigirOSDoResultadoV3(next as unknown as OrdemServico, await podeVerCustosV3(storeId));
 }
 
 /**
@@ -461,7 +489,7 @@ export async function salvarAssinaturaRetiradaV3(storeId: string, osId: string, 
   });
   revalidatePath("/dashboard/operacoes-v3");
   revalidatePath("/dashboard/operacoes-v4-preview");
-  return next as unknown as OrdemServico;
+  return redigirOSDoResultadoV3(next as unknown as OrdemServico, await podeVerCustosV3(storeId));
 }
 
 function fotoSaidaId(): string {
@@ -527,7 +555,7 @@ export async function adicionarFotoSaidaV3(
   });
   revalidatePath("/dashboard/operacoes-v3");
   revalidatePath("/dashboard/operacoes-v4-preview");
-  return next as unknown as OrdemServico;
+  return redigirOSDoResultadoV3(next as unknown as OrdemServico, await podeVerCustosV3(storeId));
 }
 
 export async function removerFotoSaidaV3(storeId: string, osId: string, fotoId: string): Promise<OrdemServico> {
@@ -564,5 +592,5 @@ export async function removerFotoSaidaV3(storeId: string, osId: string, fotoId: 
   });
   revalidatePath("/dashboard/operacoes-v3");
   revalidatePath("/dashboard/operacoes-v4-preview");
-  return next as unknown as OrdemServico;
+  return redigirOSDoResultadoV3(next as unknown as OrdemServico, await podeVerCustosV3(storeId));
 }
