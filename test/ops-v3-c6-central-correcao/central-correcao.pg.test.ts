@@ -106,6 +106,8 @@ import {
   ACAO_DELTA_ESTOQUE_POS_ENTREGA_V3,
   ACAO_REGULARIZAR_DIFERENCA_V3,
 } from "@/lib/operacoes-v3/correcao-pos-finalizacao-model";
+import { carregarEdicaoCompletaOSV3, salvarEdicaoCompletaOSV3 } from "@/lib/operacoes-v3/edicao-completa-actions";
+import { ACAO_EDICAO_OS_V3, serializarEdicaoV3, validarEdicaoCompletaV3 } from "@/lib/operacoes-v3/edicao-completa-model";
 
 function exigirBancoLocal(): void {
   const urls = [process.env.OPS_V3_C6_TEST_DATABASE_URL, process.env.DATABASE_URL, process.env.DIRECT_URL].map((v) => (v ?? "").trim());
@@ -1124,5 +1126,69 @@ describe("integração A3/004 · Central de Correção no contrato canônico", (
       expect(await fotoFinanceira(sid)).toBe(antes);
     }
     expect(await prisma.caixaOperacao.count({ where: { sessaoId: deOutro } })).toBe(0);
+  });
+
+  // Homologação da Edição completa na árvore integrada (arquivo com conflito no merge da #448):
+  // contrato canônico (#443/#446) + SEC-02 (C1) + reconciliação financeira, num só fluxo.
+  async function edicaoComValor(storeId: string, osId: string, novoValor: number) {
+    const carregada = await carregarEdicaoCompletaOSV3(storeId, osId);
+    const d = validarEdicaoCompletaV3({ ...carregada.dados, problema: carregada.dados.problema || "Tela quebrada", servicos: carregada.dados.servicos.map((s) => ({ ...s, valor: novoValor })) });
+    const r = { versao: carregada.versao, operacaoId: crypto.randomUUID(), motivo: "Ajuste de valor combinado com o cliente — QA release" };
+    const recurso = `${osId}:${createHash("sha256").update(serializarEdicaoV3([storeId, osId, d, r])).digest("hex")}`;
+    return { d, r, recurso };
+  }
+  async function tokenEdicao(storeId: string, recurso: string, sup: Awaited<ReturnType<typeof supervisorIndividual>>) {
+    jar.token = await createPinAuthorizationToken(
+      { userId: sessao.id, storeId, supervisorId: sup.id, action: ACAO_EDICAO_OS_V3, resource: recurso, supervisorKind: "store", credentialId: sup.cred.id, credentialVersion: sup.cred.credentialVersion, grantVersion: sup.grant.grantVersion } as never,
+      process.env.PIN_AUTHORIZATION_SECRET!,
+    );
+  }
+
+  it("Edição completa: supervisor INDIVIDUAL da loja altera o valor (título reconciliado, auditoria com o supervisor); replay não duplica; custo preservado", async () => {
+    const sid = await novaLoja();
+    const sup = await supervisorIndividual(sid);
+    const clienteId = await novoCliente(sid, "529.982.247-25");
+    const osId = await novaOS(sid, 100, { clienteId });
+    const { d, r, recurso } = await edicaoComValor(sid, osId, 120);
+    await tokenEdicao(sid, recurso, sup);
+    await salvarEdicaoCompletaOSV3(sid, osId, d, r);
+    const os = await lerOS(osId);
+    expect(((os.edicoesCompletasV3 as Payload[]) ?? []).length).toBe(1);
+    expect((os.edicoesCompletasV3 as Payload[])[0]!.supervisorId).toBe(sup.id);
+    expect(((os.orcamento as Payload).servicos as Payload[])[0]).toMatchObject({ valor: 120, custoV3: 100 });
+    expect(Number((await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId } })).valorTotal)).toBe(120);
+    // Reenvio da MESMA operação (resposta perdida): sem 2ª edição.
+    await tokenEdicao(sid, recurso, sup);
+    await salvarEdicaoCompletaOSV3(sid, osId, d, r);
+    expect(((await lerOS(osId)).edicoesCompletasV3 as Payload[]).length).toBe(1);
+  });
+
+  it("Edição completa: com recebimento registrado, mudar a cobrança é recusado (vai ao ajuste financeiro) sem escrita", async () => {
+    const sid = await novaLoja();
+    const sup = await supervisorIndividual(sid);
+    const clienteId = await novoCliente(sid, "390.533.447-05");
+    const osId = await novaOS(sid, 100, { clienteId });
+    const caixa = await abrirCaixa(sid);
+    await receber(sid, osId, caixa, 40, "pix");
+    const antes = await fotoFinanceira(sid);
+    const osAntes = JSON.stringify(await lerOS(osId));
+    const { d, r, recurso } = await edicaoComValor(sid, osId, 120);
+    await tokenEdicao(sid, recurso, sup);
+    await expect(salvarEdicaoCompletaOSV3(sid, osId, d, r)).rejects.toThrow(/ajuste\/compensação/);
+    expect(await fotoFinanceira(sid)).toBe(antes);
+    expect(JSON.stringify(await lerOS(osId))).toBe(osAntes);
+  });
+
+  it("Edição completa: supervisor individual da loja A não autoriza edição na loja B (sem escrita)", async () => {
+    const A = await novaLoja();
+    const B = await novaLoja();
+    const sup = await supervisorIndividual(A);
+    const clienteB = await novoCliente(B, "111.444.777-35");
+    const osB = await novaOS(B, 100, { clienteId: clienteB });
+    const antes = JSON.stringify(await lerOS(osB));
+    const { d, r, recurso } = await edicaoComValor(B, osB, 150);
+    await tokenEdicao(B, recurso, sup);
+    await expect(salvarEdicaoCompletaOSV3(B, osB, d, r)).rejects.toThrow(/[Ss]upervisor/);
+    expect(JSON.stringify(await lerOS(osB))).toBe(antes);
   });
 });
