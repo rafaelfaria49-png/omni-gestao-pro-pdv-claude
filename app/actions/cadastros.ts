@@ -1,7 +1,7 @@
 "use server";
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
 import { clientEditorTags, canReadClientRegister, CLIENT_LOOKUP_SELECT, CLIENT_REGISTER_SELECT } from "@/lib/cadastros/client-privacy";
-import { getEnterprisePermissions } from "@/lib/auth/enterprise-permissions";
+import { getEnterprisePermissions, getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 
 
 import { Prisma, StatusOrdemServico } from "@/generated/prisma";
@@ -1214,7 +1214,11 @@ function produtoMetadataRecord(v: unknown): Record<string, unknown> | null {
 export async function listProdutos(storeId: string, opts?: { q?: string }): Promise<ProdutoDTO[]> {
   await requireModuleAction(storeId, "sharedCatalog")
 
-  storeId = (await requireCadastrosActionAccess(storeId, "shared")).storeId;
+  const acesso = await requireCadastrosActionAccess(storeId, "shared");
+  storeId = acesso.storeId;
+  // SEC-02 (C6): catálogo compartilhado (Operações) sem custo/margem para quem não tem `verCustos`.
+  // O custo continua gravado certo: os writers da OS completam o custo da peça pelo cadastro.
+  const verCustos = getPermissionsFromSession(acesso.session, storeId).operacoes.verCustos;
   const q = opts?.q?.trim();
   try {
     const rows = await prisma.produto.findMany({
@@ -1270,9 +1274,9 @@ export async function listProdutos(storeId: string, opts?: { q?: string }): Prom
         marca: p.brand || "—",
         fornecedor: p.supplierName || "—",
         estoque: p.stock ?? 0,
-        custo,
+        custo: verCustos ? custo : 0,
         preco,
-        margem: Number.isFinite(margem) ? Number(margem.toFixed(1)) : 0,
+        margem: verCustos && Number.isFinite(margem) ? Number(margem.toFixed(1)) : 0,
         garantia: p.warrantyDays ?? 0,
         status,
         metadata: produtoMetadataRecord(p.metadata),
@@ -1331,9 +1335,9 @@ export async function listProdutos(storeId: string, opts?: { q?: string }): Prom
         marca: "—",
         fornecedor: "—",
         estoque: p.stock ?? 0,
-        custo,
+        custo: verCustos ? custo : 0,
         preco,
-        margem: Number.isFinite(margem) ? Number(margem.toFixed(1)) : 0,
+        margem: verCustos && Number.isFinite(margem) ? Number(margem.toFixed(1)) : 0,
         garantia: 0,
         status,
         metadata: null,

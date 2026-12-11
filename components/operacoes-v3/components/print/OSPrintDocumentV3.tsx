@@ -30,25 +30,6 @@ function Campo({ rotulo, valor }: { rotulo: string; valor?: string }) {
   );
 }
 
-function PadraoVisual({ sequencia }: { sequencia: number[] }) {
-  return (
-    <div className="inline-grid grid-cols-3 gap-1.5 rounded border border-zinc-300 p-1.5">
-      {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => {
-        const idx = sequencia.indexOf(n);
-        const on = idx >= 0;
-        return (
-          <span
-            key={n}
-            className={`flex h-5 w-5 items-center justify-center rounded-full border text-[9px] font-bold ${on ? "border-black bg-black text-white" : "border-zinc-300 text-transparent"}`}
-          >
-            {on ? idx + 1 : "·"}
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
 function LinhaItem({ item }: { item: PrintItemV3 }) {
   return (
     <tr className="border-b border-zinc-200">
@@ -146,14 +127,11 @@ export function OSPrintDocumentV3({ doc }: { doc: DocumentoOSV3 }) {
           </div>
           <div>
             {senha.temSenha ? (
-              senha.isPadrao ? (
-                <div>
-                  <p className="text-[12px] text-zinc-500">Senha padrão:</p>
-                  <PadraoVisual sequencia={senha.sequencia} />
-                </div>
-              ) : (
-                <Campo rotulo="Senha / código" valor={senha.valor} />
-              )
+              <p className="text-[11px] italic text-zinc-600">
+                {interna
+                  ? "Credenciais de desbloqueio registradas no sistema (omitidas na impressão por política de privacidade — consultar no painel autorizado)."
+                  : "Credenciais de desbloqueio registradas internamente e omitidas desta via por privacidade."}
+              </p>
             ) : null}
           </div>
         </div>
@@ -300,19 +278,27 @@ export function OSPrintDocumentV3({ doc }: { doc: DocumentoOSV3 }) {
         )}
       </Secao>
 
-      {/* Bloco INTERNO (somente via interna) */}
+      {/* Bloco INTERNO (somente via interna; SEC-02: custos apenas para perfis autorizados) */}
       {interna && doc.interno ? (
         <section className="mt-3 break-inside-avoid rounded border border-black p-2">
-          <h2 className="mb-1 text-[11px] font-bold uppercase tracking-wide text-black">Uso interno — confidencial</h2>
-          <div className="grid grid-cols-2 gap-x-4">
-            <p className="text-[12px] text-black"><span className="text-zinc-500">Custo interno: </span>{formatBRL(doc.interno.custo)}</p>
-            <p className="text-[12px] text-black"><span className="text-zinc-500">Lucro estimado: </span>{formatBRL(doc.interno.lucro)}</p>
-          </div>
+          <h2 className="mb-1 text-[11px] font-bold uppercase tracking-wide text-black">
+            Uso interno — confidencial{doc.interno.custosVisiveis ? "" : " (custos ocultos para este perfil)"}
+          </h2>
+          {doc.interno.custosVisiveis ? (
+            <div className="grid grid-cols-2 gap-x-4">
+              <p className="text-[12px] text-black"><span className="text-zinc-500">Custo interno: </span>{formatBRL(doc.interno.custo)}</p>
+              <p className="text-[12px] text-black"><span className="text-zinc-500">Lucro estimado: </span>{formatBRL(doc.interno.lucro)}</p>
+            </div>
+          ) : null}
           {doc.interno.itensInternos.length ? (
             <div className="mt-1">
               <p className="text-[11px] font-medium text-zinc-700">Itens internos:</p>
               <ul className="ml-4 list-disc text-[11px] text-black">
-                {doc.interno.itensInternos.map((it, i) => <li key={i}>{it.qtd}× {it.descricao} — {formatBRL(it.custo)}</li>)}
+                {doc.interno.itensInternos.map((it, i) => (
+                  <li key={i}>
+                    {it.qtd}× {it.descricao}{doc.interno!.custosVisiveis ? ` — ${formatBRL(it.custo)}` : ""}
+                  </li>
+                ))}
               </ul>
             </div>
           ) : null}

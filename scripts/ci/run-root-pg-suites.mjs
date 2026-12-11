@@ -64,6 +64,8 @@ export const MANIFESTO = [
   { db: "ops_v3_a3_ar_qa_ci", envs: ["OPS_V3_A3_AR_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-ar/ar-cliente-entrega.pg.test.ts"] },
   // OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001: saga do Atendimento Rápido, RBAC financeiro, patch genérico.
   { db: "ops_v3_a1_qa_ci", envs: ["OPS_V3_A1_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-critical-integrity-a1-001/integridade.pg.test.ts"] },
+  // C6 · Central de Correção (BE-02..BE-05) sobre os serviços oficiais de Financeiro, Caixa e Estoque.
+  { db: "ops_v3_c6_qa_ci", envs: ["OPS_V3_C6_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-c6-central-correcao/central-correcao.pg.test.ts"] },
   // OPS-V3-FOUNDATION-COMPLETENESS-A2-001: entrega/cancelamento legados pelo contrato oficial, N02 autorizado, DTO de listagem, baixa de estoque.
   { db: "ops_v3_a2_qa_ci", envs: ["OPS_V3_A2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-foundation-a2-001/entrega-cancelamento.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001: corrida recusa do orçamento (HUB) × recebimento em lote do PDV no mesmo título.

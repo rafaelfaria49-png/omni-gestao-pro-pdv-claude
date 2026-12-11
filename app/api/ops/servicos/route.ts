@@ -1,7 +1,7 @@
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { NextResponse } from "next/server"
 import { auth } from "@/auth"
-import { canAccessStore } from "@/lib/auth/enterprise-permissions"
+import { canAccessStore, getPermissionsFromSession } from "@/lib/auth/enterprise-permissions"
 import { storeIdFromAssistecRequestForRead } from "@/lib/store-id-from-request"
 import { getVerifiedSubscriptionFromCookies } from "@/lib/api-auth"
 import { isVencimentoExpired } from "@/lib/subscription-seal"
@@ -52,9 +52,13 @@ export async function GET(req: Request) {
   try {
     const gate = await requireSubscription()
     if (!gate.ok && !bypassSubscriptionCheck()) return gate.res
+    const podeVerCustos = getPermissionsFromSession(session, lojaId).operacoes.verCustos
     // O Cadastros HUB continua exibindo incompletos para correção. O catálogo
     // operacional, porém, só oferece serviços realmente vendáveis.
-    const items = (await listServicos(lojaId)).filter(isServicoDisponivelParaVenda)
+    const rawItems = (await listServicos(lojaId)).filter(isServicoDisponivelParaVenda)
+    const items = podeVerCustos
+      ? rawItems
+      : rawItems.map(({ custo: _c, margem: _m, ...publico }) => publico)
     return NextResponse.json({ items })
   } catch (e) {
     const dev = process.env.NODE_ENV === "development"
