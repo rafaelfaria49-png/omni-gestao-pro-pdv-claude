@@ -72,7 +72,9 @@ describe("A. step-up é exigido NO SERVIDOR (BLOCKER-1)", () => {
 
   it("o autorizador da resposta vem do TOKEN, não do texto do cliente (§5)", () => {
     expect(rota).toContain("autorizadoPor: { supervisorId: stepUp.supervisorId, nome: stepUp.supervisorNome }")
-    expect(consumoCentral).toContain("supervisorId: verification.payload.supervisorId")
+    // SECURITY-004: a referência do supervisor (id + tipo + credencial) sai do payload ASSINADO.
+    expect(consumoCentral).toContain("const ref = refDoPayload(payload)")
+    expect(consumoCentral).toContain("supervisorId: ref.supervisorId")
   })
 })
 
@@ -89,15 +91,14 @@ describe("B. guarda de recebível quitado (BLOCKER-2)", () => {
   })
 
   it("`{ ok:false }` de cancelContaReceber é verificado, não silenciado (§8)", () => {
-    expect(rota).toContain("if (res.ok) {")
-    expect(rota).toContain("titulosRecusados.push(")
-    // a contagem só sobe dentro do ramo de sucesso
-    const bloco = rota.slice(at(rota, "const res = await cancelContaReceber"), at(rota, "} catch (e) {\n          titulosRecusados"))
-    expect(bloco.indexOf("titulosCancelados += 1")).toBeGreaterThan(bloco.indexOf("if (res.ok) {"))
+    const bloco = rota.slice(at(rota, "const res = await cancelContaReceber"))
+    expect(bloco).toMatch(/if \(!res\.ok\) \{[^}]*throw new TituloCancelamentoRecusado/)
+    expect(at(bloco, "throw new TituloCancelamentoRecusado")).toBeLessThan(at(bloco, "await estornarMovimentacaoPorReferencia"))
+    expect(at(bloco, "titulosCancelados += 1")).toBeGreaterThan(at(bloco, "if (!estorno.ok) throw"))
   })
 
   it("as recusas são reportadas na resposta", () => {
-    expect(rota).toContain("titulosAprazoRecusados: titulosRecusados")
+    expect(rota).toContain("titulosAprazoRecusados: [{ localKey: e.localKey, reason: e.reason }]")
   })
 
   it("a UI recebe o flag agregado, sem N+1 (§17)", () => {

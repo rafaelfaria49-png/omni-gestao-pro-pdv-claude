@@ -41,6 +41,7 @@ vi.mock("@/auth", () => ({ auth: h.auth }))
 vi.mock("@/lib/prisma", () => ({ prisma: { adminUser: { findUnique: h.findUnique }, user: { findFirst: h.userFindFirst } } }))
 
 import { getVerifiedSubscriptionFromCookies, isAdminSession } from "@/lib/api-auth"
+import { __setSupervisorIndividualInstaladoForTests } from "@/lib/auth/supervisor-credentials"
 import {
   ADMIN_AUTHORIZATION_COOKIE,
   PIN_AUTHORIZATION_MAX_AGE_SECONDS,
@@ -61,6 +62,7 @@ function sessaoPlataforma(id = "user-1") {
 let secretOriginal: string | undefined
 
 beforeEach(() => {
+  __setSupervisorIndividualInstaladoForTests(false)
   secretOriginal = process.env.ASSISTEC_SUBSCRIPTION_SECRET
   process.env.ASSISTEC_SUBSCRIPTION_SECRET = TEST_SECRET
   h.cookieValue = undefined

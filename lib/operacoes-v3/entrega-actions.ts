@@ -23,8 +23,8 @@ import { prisma } from "@/lib/prisma";
 import { registroFinanceiroDaEmpresa } from "@/lib/gastos/financeiro-scope";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
-import { globalSupervisorPinListedForStore, verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
-import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
+import { verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
+import { camposSupervisorRef, legacyGlobalPinAllowedForStore, revalidarSupervisor } from "@/lib/auth/supervisor-credentials";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { operacaoStatusToPrismaStatus } from "@/components/operacoes/lovable/utils/os-status";
 import { projetarStatusV2, statusV3FromOS } from "./status-machine";
@@ -64,6 +64,7 @@ import {
   dispensaPreAutorizadaPorSupervisorV3,
   ORIGEM_PRE_AUTORIZACAO_SUPERVISOR_V3,
   recursoEntregaSemCobrancaV3,
+  supervisorRefDaDispensaV3,
 } from "./caixa-sessao-autorizacao";
 
 type OSPayloadFull = OrdemServico & Record<string, unknown>;
@@ -206,8 +207,10 @@ export async function autorizarEntregaSemCobrancaV3(
   const solicitante = operadorLabel(session);
 
   const resultado = await comOSTravadaV3(sid, id, async (tx, row) => {
-    const supervisor = await tx.user.findFirst({ where: { id: pin.supervisorId, ...SUPERVISOR_ROLE_FILTER }, select: { id: true, name: true } });
-    if (!supervisor) throw new Error("Supervisor não está mais autorizado.");
+    // SECURITY-004: revalidação central na transação (individual: vínculo/pertença/papel/versão; global: lista+política).
+    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, strict: true, travarVinculo: true });
+    if (!revalidado) throw new Error("Supervisor não está mais autorizado.");
+    const supervisor = { id: pin.ref.supervisorId, name: revalidado.name };
     const payload = row.payload;
     const from = statusV3FromOS(payload);
     if (from !== "pronta" && from !== "recebida") throw new Error("A dispensa só pode ser autorizada para OS Pronta ou Recebida, antes da entrega.");
@@ -218,6 +221,7 @@ export async function autorizarEntregaSemCobrancaV3(
       ...criarAutorizacaoEntregaSemCobrancaV3({ solicitacao, storeId: sid, autorizadoPorId: supervisor.id, autorizadoPorNome: supervisorNome, autorizadoEm: now }),
       origem: ORIGEM_PRE_AUTORIZACAO_SUPERVISOR_V3,
       supervisorId: supervisor.id,
+      ...camposSupervisorRef(pin.ref),
       solicitadoPorId: session.user.id,
       solicitadoPorNome: solicitante,
     };
@@ -491,11 +495,15 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
     // O supervisor da dispensa pré-autorizada é revalidado AGORA (papel canônico): a gravação no
     // payload não é a prova sozinha — quem perdeu o papel não sustenta mais a dispensa no caixa.
     if (perfil === "caixa" && projecaoFinanceira.decisao === "ALLOW_AUTHORIZED_NO_CHARGE") {
-      // SECURITY-CLOSURE-003: a dispensa nasceu do PIN global — fora das lojas dele não vale.
-      if (!globalSupervisorPinListedForStore(sid)) throw new Error("A dispensa de cobrança desta OS não pode ser usada nesta loja. Peça ao gerente para entregar pela Operações.");
-      const supervisorDaDispensa = String((payload.entregaSemCobrancaV3 as { supervisorId?: unknown }).supervisorId ?? "");
-      const ativo = await tx.user.findFirst({ where: { id: supervisorDaDispensa, ...SUPERVISOR_ROLE_FILTER }, select: { id: true } });
-      if (!ativo) throw new Error("A dispensa de cobrança desta OS não tem mais um gerente autorizado. Peça nova autorização.");
+      // SECURITY-004: supervisor da dispensa revalidado AGORA pelo tipo gravado — individual (vínculo,
+      // pertença, papel; rotação de PIN não revoga) ou PIN global (só loja listada + política da loja).
+      const refDispensa = supervisorRefDaDispensaV3(payload.entregaSemCobrancaV3);
+      // Motivo próprio (contrato da 003): dispensa do PIN global em loja que não o aceita.
+      if (refDispensa?.kind === "legacy_global" && !(await legacyGlobalPinAllowedForStore(tx, sid, { strict: true }))) {
+        throw new Error("A dispensa de cobrança desta OS não pode ser usada nesta loja. Peça ao gerente para entregar pela Operações.");
+      }
+      const ativo = refDispensa ? await revalidarSupervisor(tx, refDispensa, { storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, strict: true, travarVinculo: true }) : null;
+      if (!ativo) throw new Error("A dispensa de cobrança desta OS não tem mais um gerente autorizado nesta loja. Peça nova autorização ou entregue pela Operações.");
     }
     // OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004 · AUTHORIZED_CREDIT_DELIVERY=APPROVED (Founder):
     // o Caixa ENTREGA OS cujo saldo JÁ foi formalizado a prazo por quem pode conceder crédito

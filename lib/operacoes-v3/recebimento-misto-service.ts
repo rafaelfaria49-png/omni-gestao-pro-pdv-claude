@@ -73,6 +73,7 @@ import {
   type RecebimentoMistoNormalizadoV3,
 } from "./recebimento-misto-model";
 import { exigirSessaoCaixaAutorizadaV3, SessaoCaixaNaoAutorizadaV3, type AutorizacaoSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
+import type { SupervisorRef } from "@/lib/auth/supervisor-credentials";
 
 export type RecebimentoMistoTxV3 = Prisma.TransactionClient;
 
@@ -90,7 +91,7 @@ export interface ContextoRecebimentoMistoV3 {
    * SECURITY-CLOSURE-003: supervisor que autorizou ESTE operador a usar a sessão informada (token
    * escopado, já verificado pelo consumidor central). Ausente = só a sessão própria serve.
    */
-  supervisorIdSessaoCompartilhada?: string | null;
+  supervisorIdSessaoCompartilhada?: SupervisorRef | null;
 }
 
 export interface ResultadoRecebimentoMistoV3 {
@@ -517,7 +518,7 @@ async function executarSobATrava(
         storeId,
         sessaoId: sessao.id,
         usuarioId: ctx.operadorId,
-        supervisorIdDoToken: ctx.supervisorIdSessaoCompartilhada ?? null,
+        supervisorDoToken: ctx.supervisorIdSessaoCompartilhada ?? null,
       });
     } catch (e) {
       if (e instanceof SessaoCaixaNaoAutorizadaV3) throw new RecebimentoMistoErroV3("sessao_caixa_nao_autorizada", e.message);

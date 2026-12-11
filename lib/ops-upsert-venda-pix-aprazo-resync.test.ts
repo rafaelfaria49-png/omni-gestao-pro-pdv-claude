@@ -136,6 +136,7 @@ function makeStatefulFakeDb(products: FakeProduct[]) {
         },
       },
       contaReceberTitulo: {
+        findMany: async () => [],
         upsert: async ({ where, create }: any) => {
           const key = where.storeId_localKey.localKey
           const existing = titulos.get(key)
