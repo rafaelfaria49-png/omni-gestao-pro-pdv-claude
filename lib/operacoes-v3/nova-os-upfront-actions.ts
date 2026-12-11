@@ -134,7 +134,7 @@ async function criarOSComRecebimentoInicialInternoV3(
     try {
       const rec = await receberOSV3(sid, existingId, {
         sessaoId,
-        splits: splitsValidados,
+        linhas: splitsValidados, // C6: o writer oficial lê `linhas` (antes `splits` era ignorado e a cobrança falhava)
         intencao: modo === "integral_agora" ? "quitacao" : "sinal",
         observacao: recebimento.observacao?.trim() || "Recebimento na abertura da OS",
         operacaoId: recebimento.operacaoId || gerarOperacaoIdV3(),
@@ -170,7 +170,11 @@ async function criarOSComRecebimentoInicialInternoV3(
       }
     : draft;
 
-  const { os } = await criarOSEnterpriseV3(sid, draftLimpo);
+  // C6: a chave da tela (estável entre reenvios) também identifica a ABERTURA — retentativa
+  // após resposta perdida devolve a MESMA OS, e o recebimento abaixo repete a mesma operação
+  // (replay idempotente do writer oficial: sem 2ª OS nem 2ª cobrança).
+  const chaveAbertura = recebimento?.operacaoId?.trim();
+  const { os } = await criarOSEnterpriseV3(sid, draftLimpo, chaveAbertura ? { aberturaOperacaoIdV3: chaveAbertura } : undefined);
   osCriada = os;
 
   if (!exigeRecebimentoAgora) {
@@ -192,7 +196,7 @@ async function criarOSComRecebimentoInicialInternoV3(
 
     const rec = await receberOSV3(sid, osCriada.id, {
       sessaoId,
-      splits: splitsValidados,
+      linhas: splitsValidados,
       intencao,
       observacao: recebimento.observacao?.trim() || "Recebimento inicial na abertura da OS",
       operacaoId: recebimento.operacaoId || gerarOperacaoIdV3(),
