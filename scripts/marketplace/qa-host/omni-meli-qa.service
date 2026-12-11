@@ -1,0 +1,59 @@
+# MARKETPLACE-MELI-AWS-QA-FULL-SETUP-004 — runtime Marketplace QA (M01 + M02) na EC2 de homologação.
+# Node (serve-meli-qa.mjs) é o PRIMEIRO terminador TLS; Next.js só no loopback. Nunca Production.
+# Instalar em /etc/systemd/system/omni-meli-qa.service
+[Unit]
+Description=OmniGestao Marketplace Mercado Livre QA (homologacao)
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=omni-qa
+Group=omni-qa
+WorkingDirectory=/srv/omni-meli-qa/current
+# 0600 root:root — lido pelo systemd antes de trocar de usuário.
+EnvironmentFile=/etc/omni-meli-qa/qa.env
+ExecStart=/usr/bin/node scripts/marketplace/serve-meli-qa.mjs
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=20
+KillMode=control-group
+StateDirectory=omni-meli-qa
+StateDirectoryMode=0750
+UMask=0077
+
+# Porta 443 sem root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+
+# Sistema de arquivos: release somente leitura; escrita só em /var/lib/omni-meli-qa (cache do Next).
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+
+# Limites (t3.small, 2 GB + 2 GB swap).
+MemoryHigh=1100M
+MemoryMax=1400M
+TasksMax=256
+LimitNOFILE=8192
+CPUQuota=180%
+
+[Install]
+WantedBy=multi-user.target

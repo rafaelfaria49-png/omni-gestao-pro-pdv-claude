@@ -27,21 +27,27 @@ jobs:
     name: OAuth, isolamento, consulta e E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    # id-token/attestations: só para a atestação de proveniência do artefato QA (forks não recebem).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     services:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_USER: meli_qa
-          POSTGRES_PASSWORD: isolated_ci_only
+          POSTGRES_USER: meli_qa_bootstrap
+          POSTGRES_PASSWORD: isolated_bootstrap_ci_only
           POSTGRES_DB: omni_meli_e2e
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U meli_qa -d omni_meli_e2e"
+          --health-cmd "pg_isready -U meli_qa_bootstrap -d omni_meli_e2e"
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      MELI_E2E_DATABASE_URL: postgresql://meli_qa:isolated_ci_only@127.0.0.1:5432/omni_meli_e2e
-      DATABASE_URL: postgresql://meli_qa:isolated_ci_only@127.0.0.1:5432/omni_meli_e2e
-      DIRECT_URL: postgresql://meli_qa:isolated_ci_only@127.0.0.1:5432/omni_meli_e2e
+      MELI_E2E_BOOTSTRAP_DATABASE_URL: postgresql://meli_qa_bootstrap:isolated_bootstrap_ci_only@127.0.0.1:5432/omni_meli_e2e
+      MELI_E2E_DATABASE_URL: postgresql://meli_qa:isolated_runtime_ci_only@127.0.0.1:5432/omni_meli_e2e
+      DATABASE_URL: postgresql://meli_qa:isolated_runtime_ci_only@127.0.0.1:5432/omni_meli_e2e
+      DIRECT_URL: postgresql://meli_qa:isolated_runtime_ci_only@127.0.0.1:5432/omni_meli_e2e
       AUTH_SECRET: isolated-marketplace-build-fixture
       AUTH_TRUST_HOST: "true"
       NEXT_TELEMETRY_DISABLED: "1"
@@ -50,7 +56,10 @@ jobs:
       MIGRATION_AUTHORITY_ENABLED: "false"
       MELI_OAUTH_ENABLED: "0"
     steps:
+      # Testa e empacota exatamente o head da PR (o artefato QA é implantado a partir dele).
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -60,17 +69,33 @@ jobs:
         run: npm run typecheck -- --incremental false
       - run: npx eslint app/api/marketplace app/dashboard/marketplace components/marketplace lib/marketplace scripts/marketplace e2e/marketplace-meli e2e/marketplace-meli.playwright.config.ts
       - run: npm test -- lib/marketplace
+      - run: node --test scripts/marketplace/qa-ingress.test.mjs
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=6144
       - run: npx playwright install --with-deps chromium
       - run: node scripts/marketplace/run-meli-e2e.mjs
-      - uses: actions/upload-artifact@v4
-        if: always()
+      # Artefato Linux x86-64 do runtime QA (EC2): só o build já exercitado pelo E2E acima, só em runs do próprio
+      # repositório. Sem segredos: o build usa apenas os fixtures de CI deste job. A chave de Server Actions gerada no
+      # build é substituída no host (NEXT_SERVER_ACTIONS_ENCRYPTION_KEY).
+      - name: Empacotar runtime QA Linux x86-64
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          printf 'head=%s\ntree=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" > .next/QA_SOURCE_COMMIT
+          tar --exclude=.next/cache -czf meli-qa-runtime-linux-x64.tgz .next generated/prisma
+          sha256sum meli-qa-runtime-linux-x64.tgz | tee meli-qa-runtime-linux-x64.tgz.sha256
+      - name: Atestar proveniência do runtime QA
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-build-provenance@v2
         with:
-          name: marketplace-meli-qa
+          subject-path: meli-qa-runtime-linux-x64.tgz
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: meli-qa-runtime-linux-x64
           path: |
-            test-results/marketplace-meli/provider-events.log
-            test-results/marketplace-meli/playwright/**/*.png
-          if-no-files-found: ignore
-          retention-days: 7
+            meli-qa-runtime-linux-x64.tgz
+            meli-qa-runtime-linux-x64.tgz.sha256
+          if-no-files-found: error
+          retention-days: 3
+
