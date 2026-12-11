@@ -39,7 +39,7 @@ import type { EventoTimeline, OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
-import { verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
+import { verifyScopedSupervisorAuthorization, type SupervisorRef } from "@/lib/auth/supervisor-authorization";
 import { ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, exigirSessaoCaixaAutorizadaV3, lerAberturaSessaoCaixaV3, recursoSessaoCaixaV3, SessaoCaixaNaoAutorizadaV3, type AutorizacaoSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { normalizeReceberStatus, RECEBER_STATUS } from "@/lib/financeiro/contracts/status";
@@ -219,7 +219,7 @@ export async function getCaixaSessaoAbertaV3(storeId: string): Promise<CaixaSess
  * global, supervisor revalidado). `null` = sem autorização — a decisão final (própria ×
  * compartilhada × recusa) é de `exigirSessaoCaixaAutorizadaV3`, na transação.
  */
-async function supervisorDaSessaoCompartilhadaV3(session: Session, storeId: string, sessaoId: string | null | undefined): Promise<string | null> {
+async function supervisorDaSessaoCompartilhadaV3(session: Session, storeId: string, sessaoId: string | null | undefined): Promise<SupervisorRef | null> {
   const sessao = (sessaoId ?? "").trim();
   if (!sessao) return null;
   // Sessão PRÓPRIA, FECHADA ou inexistente não precisa de co-assinatura — e o token nem é lido. A
@@ -231,10 +231,10 @@ async function supervisorDaSessaoCompartilhadaV3(session: Session, storeId: stri
     storeId,
     action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3,
     resource: recursoSessaoCaixaV3(storeId, sessao),
-    // Ação nova sob o PIN global: só em loja LISTADA (revisão independente, B-1).
+    // Ação nova: PIN global só em loja LISTADA (B-1); supervisor individual vale pelo vínculo (SECURITY-004).
     exigirLojaListada: true,
   });
-  return pin.ok ? pin.supervisorId : null;
+  return pin.ok ? pin.ref : null;
 }
 
 // ----------------------------------------------------------------------------
@@ -641,7 +641,7 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
     // basta; o servidor nunca escolhe a sessão.
     let autorizacaoSessaoV3: AutorizacaoSessaoCaixaV3;
     try {
-      autorizacaoSessaoV3 = await exigirSessaoCaixaAutorizadaV3(tx, { storeId: sid, sessaoId: sessao.id, usuarioId: operadorId, supervisorIdDoToken });
+      autorizacaoSessaoV3 = await exigirSessaoCaixaAutorizadaV3(tx, { storeId: sid, sessaoId: sessao.id, usuarioId: operadorId, supervisorDoToken: supervisorIdDoToken });
     } catch (e) {
       if (e instanceof SessaoCaixaNaoAutorizadaV3) throw new RecusaRecebimentoImediatoV3(e.message);
       throw e;
@@ -877,7 +877,7 @@ export async function estornarRecebimentoOSV3(storeId: string, osId: string, inp
     await conferirPendenciaFinanceiraV3(tx, sid, id, "", "outro");
     const sessao = sessaoId ? await travarSessaoCaixa(tx, sid, sessaoId) : null;
     if (!sessao || sessao.status !== "ABERTA") throw new Error("Caixa fechado: abra o caixa para estornar o recebimento.");
-    const autorizacaoSessaoV3 = await exigirSessaoCaixaAutorizadaV3(tx, { storeId: sid, sessaoId: sessao.id, usuarioId: session.user.id, supervisorIdDoToken });
+    const autorizacaoSessaoV3 = await exigirSessaoCaixaAutorizadaV3(tx, { storeId: sid, sessaoId: sessao.id, usuarioId: session.user.id, supervisorDoToken: supervisorIdDoToken });
     const { rowId, payload, os } = await lerOSTravadaV3(tx, sid, id);
 
     const localKey = localKeyContaReceberOSV3(sid, id);
@@ -1242,7 +1242,7 @@ export async function registrarRecebimentoMistoOSV3(
 
   // SECURITY-CLOSURE-003: sessão de outro operador só com o supervisor (decidido na transação).
   // Revisão B-4: falha ao conferir a co-assinatura vira recusa do contrato (fail-closed), não erro cru.
-  let supervisorIdSessaoCompartilhada: string | null;
+  let supervisorIdSessaoCompartilhada: SupervisorRef | null;
   try {
     supervisorIdSessaoCompartilhada = await supervisorDaSessaoCompartilhadaV3(session, sid, input?.sessaoId);
   } catch {

@@ -169,10 +169,14 @@ test("Estação persiste o layout canônico e o modo inicial do Clássico", asyn
     if (tile === "pdv-classic") await quickClassic.click()
     await save.click()
     await expect(save).toHaveCount(0)
-    const stored = await settingsOf(ASSIST)
-    expect(stored.pdvMainLayout).toBe(main)
-    expect(stored.pdvParams.pdvClassicLayout).toBe(classic)
-    expect(stored.v3PdvClassicModoInicial).toBe(tile === "pdv-classic" ? "rapido" : "normal")
+    await expect.poll(async () => {
+      const stored = await settingsOf(ASSIST)
+      return {
+        main: stored?.pdvMainLayout,
+        classic: stored?.pdvParams?.pdvClassicLayout,
+        mode: stored?.v3PdvClassicModoInicial,
+      }
+    }).toEqual({ main, classic, mode: tile === "pdv-classic" ? "rapido" : "normal" })
     await page.reload()
     await expect(layout).toBeChecked()
   }
@@ -534,8 +538,9 @@ test("proprietário prepara a loja; cliente troca a própria senha e encontra os
     const forbidden = await setupPage(clientPage, client)
     await clientPage.goto("/dashboard/configuracoes?sec=geral")
     await expect(clientPage.getByRole("heading", { name: "Dados da loja" }).first()).toBeVisible()
-    await expect(clientPage.getByLabel("Telefone", { exact: true })).toHaveValue("(11) 98888-1234")
-    await expect(clientPage.locator("#dados-empresa").getByRole("textbox", { name: "CNPJ", exact: true })).toHaveValue("11.222.333/0001-81")
+    const dadosEmpresaCliente = clientPage.locator("#dados-empresa")
+    await expect(dadosEmpresaCliente.getByRole("textbox", { name: "Telefone", exact: true })).toHaveValue("(11) 98888-1234")
+    await expect(dadosEmpresaCliente.getByRole("textbox", { name: "CNPJ", exact: true })).toHaveValue("11.222.333/0001-81")
     expect(await settingsMenu(clientPage)).not.toContain("Lojas")
     await expect(clientPage.getByText("Preferências regionais")).toHaveCount(0)
     expect(forbidden).toEqual([])
