@@ -357,7 +357,7 @@ test("A — PDV de Serviço V3: rascunho sem pagamento mostra a recusa comercial
   await page.goto("/dashboard/operacoes-v3");
   // UI pronta antes do clique: a árvore remonta quando a loja ativa resolve (E2E da V3).
   await expect(page.getByRole("heading", { name: "Precisa de atenção", exact: true })).toBeVisible();
-  const aba = page.getByRole("navigation", { name: "Operações" }).getByRole("button", { name: "Receber", exact: true });
+  const aba = page.getByRole("navigation", { name: "Operações" }).getByRole("button", { name: "PDV de Serviços", exact: true });
   await expect(aba).toBeVisible();
   await aba.click();
   await expect(aba).toHaveAttribute("aria-current", "page");
