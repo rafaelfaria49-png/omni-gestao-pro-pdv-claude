@@ -45,7 +45,9 @@ import { allocateSaleNumberForWriter } from "@/lib/vendas/sale-writer-v2"
 import { isRetryableSaleNumberingTransactionError } from "@/lib/vendas/server-sale-numbering"
 import { parseClientSaleId } from "@/lib/vendas/sale-identity-contracts"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
-import { ehTituloDaVenda, recebimentoDaVenda, titulosDaVendaWhere } from "@/lib/pdv/trocas/troca-recebimento"
+import { recebimentoDaVenda } from "@/lib/pdv/trocas/troca-recebimento"
+import { consultarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
+import { TituloReceberAlteradoError } from "@/lib/financeiro/services/contas-receber-service"
 import {
   TROCA_PAYLOAD_SCHEMA,
   arredonda2,
@@ -357,12 +359,7 @@ async function registrarNaTransacao(
 
   // Devolução financeira só devolve o que a loja RECEBEU (a prazo/carnê em aberto bloqueia).
   if (input.modo !== "somente_estoque") {
-    const titulos = (
-      await tx.contaReceberTitulo.findMany({
-        where: titulosDaVendaWhere(storeId, pedidoId, venda.contaReceberTituloId),
-        select: { id: true, localKey: true, status: true, valor: true, payload: true },
-      })
-    ).filter((t) => ehTituloDaVenda(t, pedidoId, venda.contaReceberTituloId))
+    const titulos = await consultarTitulosDaVenda(tx, { ...venda, storeId })
     const pbOrigem = (venda.payload as { paymentBreakdown?: unknown } | null)?.paymentBreakdown
     const rec = recebimentoDaVenda(
       venda.total,
@@ -941,6 +938,9 @@ export async function registrarTroca(input: RegistrarTrocaInput): Promise<Regist
       lastError = error
       if (error instanceof SimulacaoDesfeita) return { replayed: false, simulado: true, resultado: error.saida.resultado }
       if (error instanceof TrocaError) throw error
+      if (error instanceof VinculoTituloVendaInvalido || error instanceof TituloReceberAlteradoError) {
+        throw new TrocaError(error.code, error.message, 409)
+      }
       if (isPrismaUniqueConstraintError(error)) {
         // Corrida da MESMA operação (duas abas/clique duplo): a vencedora já gravou.
         const replay = await prisma.$transaction((tx) => replayExistente(tx, input, requestHash))

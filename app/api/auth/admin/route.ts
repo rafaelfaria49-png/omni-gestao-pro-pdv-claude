@@ -25,7 +25,7 @@ import { requireModuleApi } from "@/lib/auth/module-access"
  */
 
 import { NextResponse } from "next/server"
-import { cookies, headers } from "next/headers"
+import { headers } from "next/headers"
 import { auth } from "@/auth"
 import { prisma, prismaEnsureConnected } from "@/lib/prisma"
 import { canAccessStore } from "@/lib/auth/enterprise-permissions"
@@ -33,7 +33,6 @@ import { getSessionEntitlement } from "@/lib/auth/session-entitlement"
 import { storeIdFromAssistecRequestForRead } from "@/lib/store-id-from-request"
 import { extractClientIp } from "@/lib/contador/auth/legacy-session"
 import {
-  ADMIN_AUTHORIZATION_COOKIE,
   buildPinAuthorizationClearCookieOptions,
   buildPinAuthorizationCookieOptions,
   buildPinRateLimitKey,
@@ -42,13 +41,14 @@ import {
   isBlockedLegacySupervisorPin,
   logPinAuthorizationEvent,
   resolvePinAuthorizationSecret,
-  verifyPinAuthorizationToken,
   type PinAuthorizationEvent,
 } from "@/lib/auth/pin-authorization"
+import { verifyGenericSupervisorAuthorization } from "@/lib/auth/supervisor-authorization"
 import {
-  authenticateSupervisorPin,
-  SUPERVISOR_ROLE_FILTER,
-} from "@/lib/auth/verify-supervisor-pin"
+  autenticarSupervisorNaLoja,
+  legacyGlobalPinAllowedForStore,
+  listarSupervisoresDaLoja,
+} from "@/lib/auth/supervisor-credentials"
 // Motor ÚNICO de rate limit do repositório (em memória, por instância). O nome é
 // histórico — nasceu no portal do contador —, mas a chave é namespacada por
 // `buildPinRateLimitKey`, então os orçamentos não se cruzam. Duplicar o motor era
@@ -109,14 +109,6 @@ function deny(
 }
 
 /**
- * Ponto ÚNICO de comparação do PIN nesta rota. Delega ao verificador central
- * (hash bcrypt / legado plaintext com upgrade). O valor nunca é logado.
- */
-async function matchSupervisor(pin: string): Promise<{ id: string; name: string } | null> {
-  return authenticateSupervisorPin(pin)
-}
-
-/**
  * Prova CANÓNICA de que a unidade existe — R1-bis.
  *
  * `canAccessStore` sozinho não serve como validação de loja: para sessões não
@@ -159,24 +151,17 @@ export async function GET(request: Request) {
   const storeId = storeIdFromAssistecRequestForRead(request)
   if (!storeId) return NextResponse.json({ authenticated: false })
 
-  const jar = await cookies()
-  const verification = await verifyPinAuthorizationToken(
-    jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value,
-    resolvePinAuthorizationSecret(),
-    { userId, storeId },
-  )
-  if (!verification.ok) return NextResponse.json({ authenticated: false })
-
+  // OPS-V3-A3-SECURITY-CLOSURE-003: consulta GENÉRICA ("há supervisor autorizado?").
+  // Token escopado (estorno da venda X, sessão de caixa Y…) não responde `true` aqui, a loja
+  // precisa estar entre as do PIN global (`SUPERVISOR_PIN_STORE_IDS`, quando definida) e o
+  // supervisor é revalidado. `accessScope` NÃO é critério (STORE é o padrão de toda conta).
   try {
     await prismaEnsureConnected()
-    const supervisor = await prisma.user.findFirst({
-      where: { id: verification.payload.supervisorId, ...SUPERVISOR_ROLE_FILTER },
-      select: { id: true, name: true },
-    })
-    if (!supervisor) return NextResponse.json({ authenticated: false })
+    const result = await verifyGenericSupervisorAuthorization({ session, storeId })
+    if (!result.ok) return NextResponse.json({ authenticated: false })
     return NextResponse.json({
       authenticated: true,
-      admin: { id: supervisor.id, name: supervisor.name },
+      admin: { id: result.supervisorId, name: result.supervisorNome ?? "" },
     })
   } catch {
     return NextResponse.json({ authenticated: false })
@@ -307,13 +292,44 @@ export async function POST(request: Request) {
     })
   }
 
-  let body: { pin?: unknown; action?: unknown; resource?: unknown } = {}
+  // SECURITY-004: a loja precisa ter QUEM co-assine — supervisor individual com vínculo nela, ou o
+  // PIN GLOBAL ainda aceito ali (env `SUPERVISOR_PIN_STORE_IDS` + política da loja). Sem nenhum dos
+  // dois, recusa ANTES de qualquer consulta de PIN. Mesma resposta da loja negada (não vira
+  // oráculo); a auditoria distingue o motivo.
+  let lojaTemSupervisor: boolean
   try {
-    body = (await request.json()) as { pin?: unknown; action?: unknown; resource?: unknown }
+    lojaTemSupervisor =
+      (await listarSupervisoresDaLoja(storeId)).length > 0 || (await legacyGlobalPinAllowedForStore(prisma, storeId))
+  } catch (e) {
+    console.error("[auth/admin:supervisores]", e instanceof Error ? e.message : String(e))
+    return NextResponse.json({ error: "unavailable" }, { status: 503 })
+  }
+  if (!lojaTemSupervisor) {
+    await audit("PIN_SUPERVISOR_LOJA_NEGADA", {
+      userId,
+      storeId,
+      ipHash,
+      detail: "Unidade sem supervisor individual vinculado e sem PIN global habilitado (SUPERVISOR_PIN_STORE_IDS / política da loja).",
+    })
+    return deny(403, "store_forbidden", "pin_auth_store_denied", {
+      ipHash,
+      userId,
+      storeId,
+      reasonCode: "store_not_eligible",
+    })
+  }
+
+  let body: { pin?: unknown; action?: unknown; resource?: unknown; supervisorId?: unknown } = {}
+  try {
+    body = (await request.json()) as { pin?: unknown; action?: unknown; resource?: unknown; supervisorId?: unknown }
   } catch {
     return NextResponse.json({ error: "invalid_body" }, { status: 400 })
   }
   const pin = typeof body.pin === "string" ? body.pin.trim() : ""
+  // SECURITY-004: supervisor escolhido na tela (`AdminUser.id`). Opcional; quando o PIN não identifica
+  // um único supervisor da loja, a resposta pede a escolha (`supervisor_required`).
+  const supervisorEscolhido =
+    typeof body.supervisorId === "string" && /^[\w-]{1,64}$/.test(body.supervisorId.trim()) ? body.supervisorId.trim() : null
 
   // Escopo opcional (GOAL 007B): quando o chamador declara para QUE ação e sobre QUE
   // alvo está pedindo a co-assinatura, isso entra no payload assinado e a autorização
@@ -355,15 +371,42 @@ export async function POST(request: Request) {
     )
   }
 
-  let supervisor: { id: string; name: string } | null
+  // Ponto ÚNICO de comparação do PIN: supervisores individuais com vínculo NESTA loja; depois, sem
+  // escolha e só se a loja ainda aceita, o PIN global legado. Nunca PIN de outra loja.
+  let autenticacao: Awaited<ReturnType<typeof autenticarSupervisorNaLoja>>
   try {
-    supervisor = await matchSupervisor(pin)
+    autenticacao = await autenticarSupervisorNaLoja({ pin, storeId, supervisorId: supervisorEscolhido, action })
   } catch (e) {
     console.error("[auth/admin:POST]", e instanceof Error ? e.message : String(e))
     return NextResponse.json({ error: "unavailable" }, { status: 503 })
   }
 
-  if (!supervisor) {
+  if (!autenticacao.ok && (autenticacao.reason === "ambiguous" || autenticacao.reason === "selection_required")) {
+    // Não é tentativa errada: o PIN não identifica UM supervisor. Ninguém é autorizado.
+    await audit("PIN_SUPERVISOR_COLISAO", {
+      userId,
+      storeId,
+      ipHash,
+      detail:
+        autenticacao.reason === "ambiguous"
+          ? "PIN coincide com mais de um supervisor desta unidade — escolher o supervisor; recomendar rotação."
+          : "Unidade com supervisores demais para busca sem escolha — escolher o supervisor.",
+    })
+    return deny(409, "supervisor_required", "pin_auth_failed", { ipHash, userId, storeId, reasonCode: autenticacao.reason })
+  }
+
+  if (!autenticacao.ok && autenticacao.reason === "locked") {
+    registerContadorAuthFailure(rateKey)
+    await audit("PIN_SUPERVISOR_BLOQUEADO", {
+      userId,
+      storeId,
+      ipHash,
+      detail: `Supervisor ${supervisorEscolhido} bloqueado por tentativas erradas.`,
+    })
+    return deny(423, "supervisor_locked", "pin_auth_failed", { ipHash, userId, storeId, reasonCode: "supervisor_locked" })
+  }
+
+  if (!autenticacao.ok) {
     registerContadorAuthFailure(rateKey)
     await audit("PIN_SUPERVISOR_INCORRETO", {
       userId,
@@ -383,8 +426,19 @@ export async function POST(request: Request) {
   // nenhum outro utilizador é afetado) e emite a autorização vinculada ao `storeId`
   // canónico devolvido pelo banco, nunca à string que o cliente enviou.
   registerContadorAuthSuccess(rateKey)
+  const ref = autenticacao.ref
+  const supervisor = { id: ref.supervisorId, name: autenticacao.nome }
   const token = await createPinAuthorizationToken(
-    { userId, storeId, supervisorId: supervisor.id, action, resource },
+    {
+      userId,
+      storeId,
+      supervisorId: ref.supervisorId,
+      action,
+      resource,
+      ...(ref.kind === "store"
+        ? { supervisorKind: "store" as const, credentialId: ref.credentialId, credentialVersion: ref.credentialVersion, grantVersion: ref.grantVersion }
+        : {}),
+    },
     secret,
   )
   await audit("PIN_SUPERVISOR_AUTORIZADO", {
@@ -392,7 +446,7 @@ export async function POST(request: Request) {
     storeId,
     ipHash,
     detail:
-      `Autorização de supervisor concedida por ${supervisor.id}` +
+      `Autorização de supervisor concedida por ${supervisor.id} (${ref.kind === "store" ? `individual, credencial ${ref.credentialId}` : "PIN global legado"})` +
       (action ? ` para ${action}${resource ? ` em ${resource}` : ""}.` : " (genérica)."),
   })
   logPinAuthorizationEvent("pin_auth_success", { ipHash, userId, storeId })

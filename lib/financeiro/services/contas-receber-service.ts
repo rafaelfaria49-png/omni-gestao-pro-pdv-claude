@@ -1,7 +1,8 @@
 import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import { prisma } from "@/lib/prisma"
-import { dadosFinanceirosEmpresa, emTransacaoFinanceira, limparOwnershipSnapshot, manterReferenciaSnapshot, referenciaSnapshotEmpresa, registroFinanceiroDaEmpresa, type SnapshotVinculoAviso } from "@/lib/gastos/financeiro-scope"
-import type { Prisma } from "@/generated/prisma"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
+import { dadosFinanceirosEmpresa, emTransacaoFinanceira, FINANCEIRO_CONTA_LOCK_PREFIX, resolverPerfilEmpresa, limparOwnershipSnapshot, manterReferenciaSnapshot, referenciaSnapshotEmpresa, registroFinanceiroDaEmpresa, type SnapshotVinculoAviso } from "@/lib/gastos/financeiro-scope"
+import { Prisma } from "@/generated/prisma"
 import type { ContaReceberTitulo } from "@/generated/prisma"
 import { mergeFinanceiroPayload, appendFinanceiroHistorico } from "@/lib/financeiro/contracts/payload"
 import { RECEBER_STATUS, normalizeReceberStatus, type ReceberStatusCanon } from "@/lib/financeiro/contracts/status"
@@ -141,9 +142,19 @@ function temLedgerDoServidor(payload: unknown): boolean {
 
 export type ContaReceberServiceResult<T> = { ok: true; data: T } | { ok: false; reason: string }
 
+export class TituloReceberAlteradoError extends Error {
+  readonly code = "titulo_alterado"
+
+  constructor() {
+    super("O título mudou durante a operação. Atualize os dados e tente novamente.")
+  }
+}
+
 export type UpsertContaReceberInput = {
   storeId: string
   localKey: string
+  /** Exige a linha já validada pelo chamador. null permite somente criação. */
+  idExistenteEsperado?: string | null
   descricao?: string
   cliente?: string
   valor?: number
@@ -333,6 +344,7 @@ export type DadosTituloContaReceber = {
 export async function gravarTituloContaReceberTravado(p: {
   storeId: string
   localKey: string
+  idExistenteEsperado?: string | null
   db?: ContaReceberDbClient
   montar: (existente: ContaReceberTitulo | null) => DadosTituloContaReceber
   onWarning?: (aviso: SnapshotVinculoAviso) => void
@@ -342,8 +354,11 @@ export async function gravarTituloContaReceberTravado(p: {
       // Só deriva UPDATE de linha que ESTA transação travou. Trava vazia = ausente, mesmo que
       // uma leitura agora já enxergue o título criado no meio (ainda sem trava): vai para o
       // INSERT sem sobrescrita, que não grava nada, e a próxima volta trava e relê a linha.
-      const travado = await travarTituloContaReceber(tx, p.storeId, { localKey: p.localKey })
+      const travado = p.idExistenteEsperado !== null && await travarTituloContaReceber(tx, p.storeId, { localKey: p.localKey })
       const existente = travado ? await getContaReceberByLocalKey(p.storeId, p.localKey, tx) : null
+      if (p.idExistenteEsperado !== undefined && (existente?.id ?? null) !== p.idExistenteEsperado) {
+        throw new TituloReceberAlteradoError()
+      }
       if (existente?.ativo === false) throw new Error("contas-receber-service: título indisponível")
       const data = p.montar(existente)
       const base = asPayloadRecord(existente?.payload)
@@ -367,6 +382,7 @@ export async function gravarTituloContaReceberTravado(p: {
         const row = await getContaReceberByLocalKey(p.storeId, p.localKey, tx)
         if (row) return { row, criado: true }
       }
+      if (p.idExistenteEsperado === null) throw new TituloReceberAlteradoError()
       // Outro writer criou o título no meio: trava e remonta sobre o que ele gravou.
     }
     throw new Error("contas-receber-service: título alterado em paralelo; tente novamente")
@@ -380,6 +396,33 @@ export async function gravarTituloContaReceberTravado(p: {
  * tela/import nunca é comparado com um ledger antigo nem grava por cima de um pagamento ou
  * de um título criado em paralelo.
  */
+/** A compensação em lote segue a ordem título → perfil → carteiras do Financeiro. */
+export async function travarTitulosECarteirasParaEstornoReceber(tx: ContaReceberDbClient, storeId: string, ids: readonly string[]): Promise<void> {
+  if (!ids.length) return
+  const titulos = await tx.$queryRaw<Array<{ carteiraId: string | null }>>`
+    SELECT "carteiraId" FROM "contas_receber_titulos"
+    WHERE "storeId" = ${storeId} AND "id" IN (${Prisma.join(ids)})
+    ORDER BY "id" FOR UPDATE`
+  if (!gestorMoneyAtivoParaLoja(storeId)) return
+
+  const originais = await tx.movimentacaoFinanceira.findMany({
+    where: {
+      storeId, referenciaId: { in: [...ids] }, tipo: "entrada",
+      OR: [{ origem: "receber" }, { origem: "receber_parcial" }, { origem: { startsWith: "receber_parcial_" } }],
+    },
+    select: { carteiraId: true },
+  })
+  const carteiras = [...new Set([...titulos, ...originais]
+    .map((item) => item.carteiraId)
+    .filter((id): id is string => Boolean(id)))].sort()
+  if (!carteiras.length) return
+  await resolverPerfilEmpresa(tx, storeId)
+  for (const carteiraId of carteiras) {
+    const lock = `${FINANCEIRO_CONTA_LOCK_PREFIX}:${storeId}:${carteiraId}`
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))::text AS lock`
+  }
+}
+
 export async function upsertContaReceber(input: UpsertContaReceberInput): Promise<ContaReceberTitulo> {
   const storeId = safeStr(input.storeId).trim()
   const localKey = safeStr(input.localKey).trim()
@@ -392,6 +435,7 @@ export async function upsertContaReceber(input: UpsertContaReceberInput): Promis
     localKey,
     db: input.db,
     onWarning: input.onWarning,
+    idExistenteEsperado: input.idExistenteEsperado,
     montar: (existing) => montarUpsertContaReceber(input, existing),
   })
   return row

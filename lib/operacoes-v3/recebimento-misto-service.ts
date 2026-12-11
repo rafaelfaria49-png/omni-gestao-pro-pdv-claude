@@ -72,6 +72,8 @@ import {
   type RecebimentoMistoErroCodigoV3,
   type RecebimentoMistoNormalizadoV3,
 } from "./recebimento-misto-model";
+import { exigirSessaoCaixaAutorizadaV3, SessaoCaixaNaoAutorizadaV3, type AutorizacaoSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
+import type { SupervisorRef } from "@/lib/auth/supervisor-credentials";
 
 export type RecebimentoMistoTxV3 = Prisma.TransactionClient;
 
@@ -85,6 +87,11 @@ export interface ContextoRecebimentoMistoV3 {
   operadorId: string;
   /** Horário do servidor (ISO) desta confirmação. */
   agora: string;
+  /**
+   * SECURITY-CLOSURE-003: supervisor que autorizou ESTE operador a usar a sessão informada (token
+   * escopado, já verificado pelo consumidor central). Ausente = só a sessão própria serve.
+   */
+  supervisorIdSessaoCompartilhada?: SupervisorRef | null;
 }
 
 export interface ResultadoRecebimentoMistoV3 {
@@ -498,10 +505,24 @@ async function executarSobATrava(
 
   // 3. Caixa aberto da loja — exigido só quando há dinheiro entrando agora.
   let sessaoId: string | null = null;
+  let autorizacaoSessaoV3: AutorizacaoSessaoCaixaV3 | null = null;
   if (n.receberAgoraCentavos > 0) {
     const sessao = n.sessaoId ? await travarSessaoCaixa(tx, storeId, n.sessaoId) : null;
     if (!sessao || sessao.status !== "ABERTA") {
       throw new RecebimentoMistoErroV3("caixa_fechado", "Caixa fechado: abra o caixa no PDV antes de receber o pagamento imediato.");
+    }
+    // SECURITY-CLOSURE-003 (paridade com o recebimento imediato): sessão PRÓPRIA ou autorizada
+    // pelo supervisor para este operador. Pertencer à loja não basta.
+    try {
+      autorizacaoSessaoV3 = await exigirSessaoCaixaAutorizadaV3(tx, {
+        storeId,
+        sessaoId: sessao.id,
+        usuarioId: ctx.operadorId,
+        supervisorDoToken: ctx.supervisorIdSessaoCompartilhada ?? null,
+      });
+    } catch (e) {
+      if (e instanceof SessaoCaixaNaoAutorizadaV3) throw new RecebimentoMistoErroV3("sessao_caixa_nao_autorizada", e.message);
+      throw e;
     }
     sessaoId = sessao.id;
   }
@@ -667,6 +688,7 @@ async function executarSobATrava(
             op: "parcial",
             operacaoId: n.operacaoId,
             localId: `ops-v3-misto:${storeId}:${osId}:${n.operacaoId}:${indice}`,
+            ...(autorizacaoSessaoV3 ? { autorizacaoSessaoV3 } : {}),
           } as Prisma.InputJsonValue,
         },
       });

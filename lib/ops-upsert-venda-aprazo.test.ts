@@ -56,6 +56,7 @@ function makeFakeTx() {
       },
     },
     contaReceberTitulo: {
+      findMany: async () => [],
       upsert: async ({ where, create }: any) => {
         titulos.push({
           storeId: create.storeId,

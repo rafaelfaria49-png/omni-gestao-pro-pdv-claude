@@ -16,6 +16,9 @@ import { ESTORNO_STEP_UP_ACTION } from "@/lib/vendas/estorno-step-up-contract"
 // `vi.mock` abaixo é içado pelo vitest acima deste import, então o guard já carrega
 // com `next/headers` e `@/lib/prisma` substituídos.
 import { requireEstornoStepUp } from "./guard-estorno-venda"
+// SECURITY-004: o mock de Prisma deste arquivo é só `user` — simula banco SEM as tabelas do supervisor
+// individual (caminho legado, contrato anterior). O individual é provado em PG real (test/supervisor-pin-structural-004).
+import { __setSupervisorIndividualInstaladoForTests } from "@/lib/auth/supervisor-credentials"
 
 const SECRET = "segredo-de-teste-nao-usado-em-producao"
 const cookieJar = new Map<string, string>()
@@ -26,6 +29,10 @@ vi.mock("next/headers", () => ({
 
 const findFirst = vi.fn()
 vi.mock("@/lib/prisma", () => ({ prisma: { user: { findFirst: (...a: unknown[]) => findFirst(...a) } } }))
+
+/** Sessão NextAuth corrente — o guard confere que é o MESMO solicitante (SECURITY-CLOSURE-003). */
+const sessaoAtual = { id: "operador-1" as string | null }
+vi.mock("@/auth", () => ({ auth: async () => (sessaoAtual.id ? { user: { id: sessaoAtual.id } } : null) }))
 
 const USER = "operador-1"
 const STORE = "loja-1"
@@ -59,10 +66,13 @@ async function armarToken(
 }
 
 beforeEach(() => {
+  __setSupervisorIndividualInstaladoForTests(false)
   cookieJar.clear()
   findFirst.mockReset()
-  findFirst.mockResolvedValue({ name: "Carla Souza" })
+  findFirst.mockResolvedValue({ id: SUPER, name: "Carla Souza" })
   process.env.AUTH_SECRET = SECRET
+  delete process.env.SUPERVISOR_PIN_STORE_IDS
+  sessaoAtual.id = USER
 })
 
 describe("§6A — sem autorização de step-up", () => {
@@ -122,23 +132,52 @@ describe("§6D — token válido", () => {
   it("ALLOW e devolve o supervisor vindo do TOKEN (não do corpo da requisição)", async () => {
     await armarToken()
     const r = await requireEstornoStepUp(USER, STORE, VENDA_A)
-    expect(r).toEqual({ ok: true, supervisorId: SUPER, supervisorNome: "Carla Souza" })
+    expect(r).toEqual({ ok: true, supervisorId: SUPER, supervisorNome: "Carla Souza", ref: { kind: "legacy_global", supervisorId: SUPER }, expiraEmSegundos: expect.any(Number) })
   })
 
-  it("supervisor removido/desativado: autoriza mesmo assim, com nome null em vez de inventado", async () => {
+  // OPS-V3-A3-SECURITY-CLOSURE-003: contrato MUDOU de propósito — a autorização exige o
+  // supervisor revalidado no consumo (antes: autorizava com nome null).
+  it("supervisor removido/rebaixado depois da emissão: NEGA", async () => {
     await armarToken()
     findFirst.mockResolvedValue(null)
     const r = await requireEstornoStepUp(USER, STORE, VENDA_A)
-    expect(r.ok).toBe(true)
-    expect(r.ok === true && r.supervisorNome).toBeNull()
+    expect(r.ok).toBe(false)
+    expect(r.ok === false && r.code).toBe("step_up_required")
   })
 
-  it("falha ao resolver o nome não derruba a autorização", async () => {
+  it("falha ao revalidar o supervisor: NEGA (fail-closed)", async () => {
     await armarToken()
     findFirst.mockRejectedValue(new Error("db fora"))
     const r = await requireEstornoStepUp(USER, STORE, VENDA_A)
-    expect(r.ok).toBe(true)
-    expect(r.ok === true && r.supervisorNome).toBeNull()
+    expect(r.ok).toBe(false)
+  })
+
+  it("a revalidação usa o supervisor DO TOKEN e o filtro de papel de supervisor", async () => {
+    await armarToken()
+    expect((await requireEstornoStepUp(USER, STORE, VENDA_A)).ok).toBe(true)
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: SUPER, OR: [{ role: "ADMIN" }, { role: "admin" }] }),
+    }))
+  })
+
+  it("sessão corrente de OUTRO utilizador que o informado pela rota: NEGA", async () => {
+    await armarToken()
+    sessaoAtual.id = "outro-operador"
+    expect((await requireEstornoStepUp(USER, STORE, VENDA_A)).ok).toBe(false)
+  })
+
+  it("rota informa um utilizador diferente da sessão corrente (token válido DA sessão): NEGA", async () => {
+    await armarToken()
+    // sessão e token são do operador-1; a rota pede o estorno em nome de outro
+    expect((await requireEstornoStepUp("outro-operador", STORE, VENDA_A)).ok).toBe(false)
+  })
+
+  it("SUPERVISOR_PIN_STORE_IDS sem esta loja: NEGA; com esta loja: permite", async () => {
+    await armarToken()
+    process.env.SUPERVISOR_PIN_STORE_IDS = "loja-propria-1, loja-propria-2"
+    expect((await requireEstornoStepUp(USER, STORE, VENDA_A)).ok).toBe(false)
+    process.env.SUPERVISOR_PIN_STORE_IDS = `loja-propria-1,${STORE}`
+    expect((await requireEstornoStepUp(USER, STORE, VENDA_A)).ok).toBe(true)
   })
 })
 
@@ -155,6 +194,7 @@ describe("§4 — o vínculo do token é conferido", () => {
 
   it("o mesmo token vale para o par (utilizador, loja) para o qual foi emitido", async () => {
     await armarToken({ userId: "op-7", storeId: "loja-9" })
+    sessaoAtual.id = "op-7"
     expect((await requireEstornoStepUp("op-7", "loja-9", VENDA_A)).ok).toBe(true)
   })
 })

@@ -17,7 +17,7 @@ import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { requireCorrecaoVendaAuth } from "@/lib/vendas/guard-correcao-venda"
 import { assertVendaFiscalEditavel } from "@/lib/fiscal/venda-fiscal-state-machine"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
-import { authenticateSupervisorPin } from "@/lib/auth/verify-supervisor-pin"
+import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
 import type { Prisma } from "@/generated/prisma"
 
 export const runtime = "nodejs"
@@ -31,6 +31,8 @@ type Body = {
   itemIndex?: number
   motivo?: string
   supervisorPin?: string
+  /** SECURITY-004: supervisor escolhido na tela (opcional; obrigatório quando o PIN não identifica um só). */
+  supervisorId?: string
   metadata?: Partial<Record<MetaKey, string | null>>
 }
 
@@ -104,8 +106,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!supervisorPin) {
       return NextResponse.json({ ok: false, error: "PIN de supervisor obrigatório", code: "pin_required" }, { status: 403 })
     }
-    const admin = await authenticateSupervisorPin(supervisorPin)
-    if (!admin) return NextResponse.json({ ok: false, error: "PIN de supervisor inválido", code: "pin_invalid" }, { status: 401 })
+    // SECURITY-004: PIN escopado à loja (individual com vínculo; global só onde ainda vale) + rate limit.
+    const admin = await autenticarSupervisorPinInline({ userId: session?.user?.id ?? "", storeId, pin: supervisorPin, supervisorId: body.supervisorId, acao: "venda_corrigir_item_meta" })
+    if (!admin.ok) return respostaSupervisorPinNegado(admin)
     const supervisorName = admin.name || "Supervisor"
 
     const operador = session?.user ? getOperatorLabelFromSession(session) : "Operador"
@@ -155,13 +158,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     correcoes.push(correcao)
     newPayload.correcoes = correcoes
 
-    await prisma.venda.update({
-      where: { id: venda.id },
-      data: { payload: newPayload as unknown as Prisma.InputJsonValue },
+    await prisma.$transaction(async (tx) => {
+      await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_item_meta" })
+      await tx.venda.update({
+        where: { id: venda.id },
+        data: { payload: newPayload as unknown as Prisma.InputJsonValue },
+      })
     })
 
     return NextResponse.json({ ok: true, pedidoId, itemIndex, metadata: novaMeta })
   } catch (e) {
+    if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
+      return respostaSupervisorPinNegado({ ok: false, status: 401, code: "pin_invalid", error: e.message })
+    }
     const msg = e instanceof Error ? e.message : String(e)
     console.error("[vendas/corrigir-item-meta]", msg)
     return NextResponse.json(

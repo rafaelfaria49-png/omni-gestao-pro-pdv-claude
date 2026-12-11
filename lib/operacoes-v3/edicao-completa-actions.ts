@@ -1,7 +1,6 @@
 "use server";
 
 import { createHash } from "node:crypto";
-import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Prisma, ContaReceberTitulo } from "@/generated/prisma";
@@ -9,8 +8,8 @@ import type { OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { getSessionEntitlement } from "@/lib/auth/session-entitlement";
-import { ADMIN_AUTHORIZATION_COOKIE, resolvePinAuthorizationSecret, verifyPinAuthorizationToken } from "@/lib/auth/pin-authorization";
-import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
+import { verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
+import { revalidarSupervisor } from "@/lib/auth/supervisor-credentials";
 import { toStrongDocumentKey } from "@/lib/cadastros/client-identity/document";
 import { getContaReceberByLocalKey, travarTituloContaReceber } from "@/lib/financeiro/services/contas-receber-service";
 import { recebimentoLoteAdvisoryLock } from "@/lib/financeiro/services/recebimento-lote-service";
@@ -162,15 +161,18 @@ export async function salvarEdicaoCompletaOSV3(storeId: string, osId: string, en
   const guard = await autorizarEdicao(storeId, osId);
   const podeVerCustos = guard.permissions.operacoes.verCustos;
   const dValidado = validarEdicaoCompletaV3(entrada), r = revisaoSchema.parse(revisao);
-  const jar = await cookies();
-  const pin = await verifyPinAuthorizationToken(jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value, resolvePinAuthorizationSecret(), { userId: guard.session.user.id, storeId, action: ACAO_EDICAO_OS_V3, resource: recursoEdicao(storeId, osId, dValidado, r) });
+  // OPS-V3-A3-SECURITY-CLOSURE-003: verificação central (escopo estrito, conta elegível ao PIN global, supervisor revalidado); revalidado de novo na transação.
+  const pin = await verifyScopedSupervisorAuthorization({ session: guard.session, storeId, action: ACAO_EDICAO_OS_V3, resource: recursoEdicao(storeId, osId, dValidado, r) });
   if (!pin.ok) throw new Error("Autorização específica de supervisor obrigatória. Revise e solicite o PIN novamente.");
   const resultado = await prisma.$transaction(async (tx) => {
     const c = await carregarTravado(tx, storeId, osId);
+    // SECURITY-004: revalidação central na transação (individual ou PIN global, conforme o token).
+    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId, action: ACAO_EDICAO_OS_V3, travarVinculo: true });
+    if (!revalidado) throw new Error("Supervisor não está mais autorizado.");
+    const supervisor = { id: pin.ref.supervisorId, name: revalidado.name };
+    // SEC-02 (C6): sem verCustos, custo vem do persistido / cadastro — nunca da tela.
     const antesPersistido = semearEdicaoCompletaV3(c.row.payload, c.titulo);
     const d = podeVerCustos ? dValidado : await preservarCustosComCatalogoV3(tx, storeId, dValidado, antesPersistido);
-    const supervisor = await tx.user.findFirst({ where: { id: pin.payload.supervisorId, ...SUPERVISOR_ROLE_FILTER }, select: { id: true, name: true } });
-    if (!supervisor) throw new Error("Supervisor não está mais autorizado.");
     const edicoes = Array.isArray(c.row.payload.edicoesCompletasV3) ? c.row.payload.edicoesCompletasV3 as Array<Record<string, unknown>> : [];
     const requestHash = hash([d, r]);
     const replay = edicoes.find((e) => e.operacaoId === r.operacaoId);

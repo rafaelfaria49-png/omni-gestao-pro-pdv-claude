@@ -50,6 +50,13 @@ export type EnterprisePermissions = {
     fecharCaixa: boolean
     cancelarVenda: boolean
     devolucao: boolean
+    /**
+     * A3 · D-CAIXA-1: receber OS (integral/parcial) no caixa — só na própria loja, com a sessão
+     * de caixa ABERTA, sem acesso ao HUB Operações, a dados técnicos, desconto, estorno ou a prazo.
+     */
+    receberOs: boolean
+    /** A3 · D-CAIXA-2: entregar OS tecnicamente liberada e aprovada pela guarda financeira oficial. */
+    entregarOs: boolean
   }
   /** Financeiro (telas + ações sensíveis) */
   financeiro: { view: boolean; edit: boolean; fecharPeriodo: boolean; conciliacao: boolean }
@@ -86,7 +93,7 @@ const FULL: EnterprisePermissions = {
   },
   admin: { masterConsole: true, unidades: true, configuracoes: true },
   contador: { manageExternalAccess: true },
-  pdv: { abrirCaixa: true, fecharCaixa: true, cancelarVenda: true, devolucao: true },
+  pdv: { abrirCaixa: true, fecharCaixa: true, cancelarVenda: true, devolucao: true, receberOs: true, entregarOs: true },
   financeiro: { view: true, edit: true, fecharPeriodo: true, conciliacao: true },
   operacoes: {
     criarOs: true,
@@ -157,7 +164,7 @@ export function getEnterprisePermissions(role: string | undefined | null): Enter
         },
         admin: { masterConsole: false, unidades: false, configuracoes: false },
         contador: { manageExternalAccess: false },
-        pdv: { abrirCaixa: true, fecharCaixa: true, cancelarVenda: false, devolucao: true },
+        pdv: { abrirCaixa: true, fecharCaixa: true, cancelarVenda: false, devolucao: true, receberOs: true, entregarOs: true },
         financeiro: { view: false, edit: false, fecharPeriodo: false, conciliacao: false },
         operacoes: {
           criarOs: false,
@@ -189,7 +196,7 @@ export function getEnterprisePermissions(role: string | undefined | null): Enter
         },
         admin: { masterConsole: false, unidades: false, configuracoes: false },
         contador: { manageExternalAccess: false },
-        pdv: { abrirCaixa: false, fecharCaixa: false, cancelarVenda: false, devolucao: false },
+        pdv: { abrirCaixa: false, fecharCaixa: false, cancelarVenda: false, devolucao: false, receberOs: false, entregarOs: false },
         financeiro: { view: false, edit: false, fecharPeriodo: false, conciliacao: false },
         operacoes: {
           criarOs: true,
@@ -207,6 +214,7 @@ export function getEnterprisePermissions(role: string | undefined | null): Enter
     case "vendedor":
     default:
       return merge({
+        // A3 · D-CAIXA: receber/entregar OS no caixa é do Caixa, Gerente e Admin; vendedor não.
         workspace: { iaMestre: false, omniAgent: false },
         hubs: {
           marketingIa: false,
@@ -222,7 +230,7 @@ export function getEnterprisePermissions(role: string | undefined | null): Enter
         },
         admin: { masterConsole: false, unidades: false, configuracoes: false },
         contador: { manageExternalAccess: false },
-        pdv: { abrirCaixa: true, fecharCaixa: true, cancelarVenda: false, devolucao: true },
+        pdv: { abrirCaixa: true, fecharCaixa: true, cancelarVenda: false, devolucao: true, receberOs: false, entregarOs: false },
         financeiro: { view: false, edit: false, fecharPeriodo: false, conciliacao: false },
         operacoes: {
           criarOs: false,

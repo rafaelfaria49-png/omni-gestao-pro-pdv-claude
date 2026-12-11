@@ -19,7 +19,7 @@ function operations(storeId: string, q: ReportQuery) {
       SELECT *, CASE WHEN p->>'operacaoStatusV3' IN ('aberta','diagnostico','aguardando_aprovacao','aprovado','em_execucao','aguardando_peca','pronta','recebida','entregue','cancelada') THEN p->>'operacaoStatusV3'
         WHEN p->>'operacaoStatus' IN ('aberta','diagnostico','aguardando_aprovacao','aprovado','em_execucao','aguardando_peca','pronta','entregue','cancelada') THEN p->>'operacaoStatus'
         WHEN p->>'status' IN ('aberta','diagnostico','aguardando_aprovacao','aprovado','em_execucao','aguardando_peca','pronta','entregue','cancelada') THEN p->>'status'
-        WHEN status='Entregue' THEN 'entregue' WHEN status='Pronto' THEN 'pronta' WHEN status='EmAnalise' THEN 'diagnostico' ELSE 'aberta' END AS state,
+        WHEN status='Entregue' THEN 'entregue' WHEN status='Pronto' THEN 'pronta' WHEN status='EmAnalise' THEN 'diagnostico' WHEN status::text='Cancelada' THEN 'cancelada' ELSE 'aberta' END AS state,
         p#>>'{tecnico,id}' AS technician_id, ${entry} AS entered, ${delivered} AS delivered, ${promised} AS promised,
         p#>>'{aberturaV3,recepcao,dataEntradaMeta,precisao}' AS entry_precision,
         coalesce(p#>>'{entregaV3,entregueEmMeta,precisao}',p#>>'{atendimentoRapidoV3,concluidoEmMeta,precisao}') AS delivery_precision,

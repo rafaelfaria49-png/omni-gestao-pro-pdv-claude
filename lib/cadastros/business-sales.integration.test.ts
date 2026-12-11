@@ -1,5 +1,6 @@
 /** PostgreSQL real, exclusivamente no serviço descartável da CI. Sem .env. */
 import { randomUUID } from "node:crypto"
+import { hashSupervisorPin } from "@/lib/auth/pin-hash"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { PrismaClient, type Prisma } from "@/generated/prisma"
 import { assertIsolatedCadastrosDatabase } from "../../scripts/cadastros/isolated-postgres-guard.mjs"
@@ -14,8 +15,6 @@ vi.mock("@/lib/auth/api-enterprise-guard", () => ({ apiGuardEnterpriseOrOps: asy
 vi.mock("@/lib/automation/automation-engine", () => ({ handleEvent: vi.fn() }))
 vi.mock("@/lib/vendas/sale-numbering-runtime-gate", () => ({ resolveSaleNumberingWriter: () => ({ writer: "v2", reason: "flag" }) }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
-vi.mock("@/lib/vendas/guard-correcao-venda", () => ({ requireCorrecaoVendaAuth: async () => ({ ok: true, session: null }) }))
-vi.mock("@/lib/auth/verify-supervisor-pin", () => ({ authenticateSupervisorPin: async () => ({ name: "Supervisor CI" }) }))
 vi.mock("@/lib/cadastros/cadastros-action-access", () => ({ requireCadastrosActionAccess: async (storeId: string) => ({ storeId, session: null }) }))
 vi.mock("@/lib/cadastros/hub-api-gate", () => ({ requireCadastrosHubApi: async (req: Request) => ({ ok: true, storeId: req.headers.get("x-assistec-loja-id"), session: null }) }))
 import { POST as postV1 } from "@/app/api/ops/venda-persist/route"
@@ -40,15 +39,19 @@ const deferred = () => {
 describe.skipIf(!url)("PR #295 — roundtrip, concorrência e rollback reais", () => {
   let db: PrismaClient, second: PrismaClient
   let storeId: string, sessionId: string, unitId: string
+  const supervisorPin = "583962"
+  let supervisorPinHash: string
   const context = () => ({ storeId, principal: { userId: "fixture", role: "ADMIN", email: "fixture@example.test", displayLabel: "CI" } })
   const productDb = () => db as unknown as ProductWriteDb
 
-  beforeAll(() => {
+  beforeAll(async () => {
+    vi.stubEnv("PIN_HASH_PEPPER", "qa-business-sales-local-only-pepper")
+    supervisorPinHash = await hashSupervisorPin(supervisorPin)
     db = new PrismaClient({ datasourceUrl: url })
     second = new PrismaClient({ datasourceUrl: url })
     h.db = db
   })
-  afterAll(async () => { await db?.$disconnect(); await second?.$disconnect() })
+  afterAll(async () => { vi.unstubAllEnvs(); await db?.$disconnect(); await second?.$disconnect() })
   beforeEach(async () => {
     storeId = `ramos-295-${randomUUID()}`
     await db.store.create({ data: { id: storeId, name: "Loja sintética", codigoNumeracaoVenda: randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase() } })
@@ -106,8 +109,41 @@ describe.skipIf(!url)("PR #295 — roundtrip, concorrência e rollback reais", (
     }
     expect(await snapshot()).toEqual(before)
   })
+  it("preserva o título de um pedido existente quando a venda sincronizada tem uma chave de parcela equivalente", async () => {
+    const pedidoId = `VDA-CI-${randomUUID()}`
+    const outroId = `${pedidoId}-1`
+    const outro = await post("v1", { ...sale("UNIT"), id: outroId })
+    expect(outro.status).toBe(200)
+    const antes = await db.contaReceberTitulo.findUniqueOrThrow({
+      where: { storeId_localKey: { storeId, localKey: `pdv-aprazo-${outroId}` } },
+    })
+    const estado = await snapshot()
+
+    const resposta = await post("v1", { ...sale("UNIT"), id: pedidoId, aPrazoConfig: { parcelas: 2 } })
+    expect(resposta).toMatchObject({ status: 409, body: { code: "titulo_alterado" } })
+    expect(await snapshot()).toEqual(estado)
+    expect(await db.contaReceberTitulo.findUniqueOrThrow({ where: { id: antes.id } })).toEqual(antes)
+  })
+
   async function correct(payload: SalePayload, lines: unknown[]) {
-    const req = new Request("http://localhost/api/vendas/fixture/corrigir-itens", { method: "POST", headers: { "Content-Type": "application/json", "x-assistec-loja-id": storeId }, body: JSON.stringify({ motivo: "CI", supervisorPin: "fixture", expectedTotal: payload.total, itens: lines }) })
+    const supervisor = await db.adminUser.create({
+      data: {
+        email: `${storeId}@example.test`,
+        name: "Supervisor CI",
+        password: "fixture-sem-login",
+        role: "GERENTE",
+        accessScope: "STORE",
+        adminUserStores: { create: { storeId } },
+      },
+    })
+    await db.supervisorCredential.create({
+      data: {
+        adminUserId: supervisor.id,
+        pinHash: supervisorPinHash,
+        grants: { create: { storeId, actions: ["venda_corrigir_itens"], grantedById: "fixture" } },
+      },
+    })
+    const req = new Request("http://localhost/api/vendas/fixture/corrigir-itens", { method: "POST", headers: { "Content-Type": "application/json", "x-assistec-loja-id": storeId }, body: JSON.stringify({ motivo: "CI", supervisorPin, supervisorId: supervisor.id, expectedTotal: payload.total, itens: lines }) })
     return correctItems(req, { params: Promise.resolve({ id: payload.id! }) })
   }
   it.each(["WEIGHT", "BAD"])("correção de venda rejeita nova baixa de %s sem efeitos parciais", async (sku) => {

@@ -97,6 +97,15 @@ export type PinAuthorizationPayload = Readonly<{
   /** Epoch-seconds. */
   exp: number
   nonce: string
+  /**
+   * SECURITY-004: tipo do supervisor. Ausente = PIN GLOBAL legado (`supervisorId` = `User.id`).
+   * `"store"` = supervisor INDIVIDUAL (`supervisorId` = `AdminUser.id`), com a credencial e a versão
+   * dela no momento da emissão — rotação/revogação invalida o token no consumo.
+   */
+  supervisorKind?: "store"
+  credentialId?: string
+  credentialVersion?: number
+  grantVersion?: number
 }>
 
 export type PinAuthorizationFailure =
@@ -110,6 +119,8 @@ export type PinAuthorizationFailure =
   | "store_mismatch"
   | "action_mismatch"
   | "resource_mismatch"
+  /** OPS-V3-A3-SECURITY-CLOSURE-003: token escopado apresentado a um consumidor genérico. */
+  | "scope_not_allowed"
 
 export type PinAuthorizationVerification =
   | { ok: true; payload: PinAuthorizationPayload }
@@ -189,10 +200,18 @@ export async function createPinAuthorizationToken(
     /** Escopo opcional — quando presente, vira parte do payload ASSINADO. */
     action?: string
     resource?: string
+    /** SECURITY-004: supervisor individual (ausente = PIN global legado). */
+    supervisorKind?: "store"
+    credentialId?: string
+    credentialVersion?: number
+    grantVersion?: number
   },
   secret: string,
   nowMs: number = Date.now(),
 ): Promise<string> {
+  if (input.supervisorKind === "store" && (!input.credentialId || !Number.isInteger(input.credentialVersion) || !Number.isInteger(input.grantVersion))) {
+    throw new Error("Autorização individual exige credencial e versões")
+  }
   const iat = Math.floor(nowMs / 1000)
   const action = input.action?.trim()
   const resource = input.resource?.trim()
@@ -206,6 +225,9 @@ export async function createPinAuthorizationToken(
     nonce: randomNonce(),
     ...(action ? { action } : {}),
     ...(resource ? { resource } : {}),
+    ...(input.supervisorKind === "store"
+      ? { supervisorKind: "store" as const, credentialId: input.credentialId, credentialVersion: input.credentialVersion, grantVersion: input.grantVersion }
+      : {}),
   }
   const body = base64UrlEncode(encoder.encode(JSON.stringify(payload)))
   const key = await deriveKey(secret)
@@ -224,7 +246,18 @@ function isPayloadShape(value: unknown): value is PinAuthorizationPayload {
     typeof p.exp === "number" &&
     typeof p.nonce === "string" &&
     (p.action === undefined || typeof p.action === "string") &&
-    (p.resource === undefined || typeof p.resource === "string")
+    (p.resource === undefined || typeof p.resource === "string") &&
+    // SECURITY-004: tipo individual exige credencial + versão; qualquer outro valor é malformado.
+    (p.supervisorKind === undefined ||
+      (p.supervisorKind === "store" &&
+        typeof p.credentialId === "string" &&
+        p.credentialId.length > 0 &&
+        typeof p.credentialVersion === "number" &&
+        Number.isInteger(p.credentialVersion) &&
+        p.credentialVersion > 0 &&
+        typeof p.grantVersion === "number" &&
+        Number.isInteger(p.grantVersion) &&
+        p.grantVersion > 0))
   )
 }
 
@@ -248,6 +281,13 @@ export async function verifyPinAuthorizationToken(
      */
     action?: string | null
     resource?: string | null
+    /**
+     * OPS-V3-A3-SECURITY-CLOSURE-003: consumidor GENÉRICO (sem ação própria — "há um
+     * supervisor autorizado agora?", trilha de auditoria). Recusa token escopado: uma
+     * co-assinatura dada para UMA operação (estornar a venda X, usar a sessão Y) não vira
+     * autorização genérica nem administrativa. Token genérico legado segue aceito.
+     */
+    genericOnly?: boolean
   },
   nowMs: number = Date.now(),
 ): Promise<PinAuthorizationVerification> {
@@ -305,6 +345,10 @@ export async function verifyPinAuthorizationToken(
   const wantedResource = (expected.resource ?? "").trim()
   if (wantedResource.length > 0 && payload.resource !== wantedResource) {
     return { ok: false, reason: "resource_mismatch" }
+  }
+
+  if (expected.genericOnly === true && (payload.action !== undefined || payload.resource !== undefined)) {
+    return { ok: false, reason: "scope_not_allowed" }
   }
 
   return { ok: true, payload }

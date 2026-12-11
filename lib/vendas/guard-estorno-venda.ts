@@ -30,15 +30,12 @@
  * (sem escopo) deixa de autorizar estorno — recusa explícita, não silenciosa.
  */
 
-import { cookies } from "next/headers"
-import { prisma } from "@/lib/prisma"
+import { auth } from "@/auth"
 import {
-  ADMIN_AUTHORIZATION_COOKIE,
-  resolvePinAuthorizationSecret,
-  verifyPinAuthorizationToken,
-  type PinAuthorizationFailure,
-} from "@/lib/auth/pin-authorization"
-import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin"
+  verifyScopedSupervisorAuthorization,
+  type SupervisorAuthorizationFailure,
+} from "@/lib/auth/supervisor-authorization"
+import type { SupervisorRef } from "@/lib/auth/supervisor-credentials"
 import { ESTORNO_STEP_UP_ACTION } from "@/lib/vendas/estorno-step-up-contract"
 
 export type EstornoStepUpResult =
@@ -48,6 +45,8 @@ export type EstornoStepUpResult =
       supervisorId: string
       /** Nome do supervisor quando ainda existe e continua com papel de admin. */
       supervisorNome: string | null
+      ref: SupervisorRef
+      expiraEmSegundos: number
     }
   | { ok: false; status: number; error: string; code: string }
 
@@ -64,7 +63,7 @@ const NEGADO = {
  * Motivos que valem log estruturado separado — ajudam a distinguir "nunca autorizou"
  * de "autorização expirou" no suporte, sem contar isso ao cliente.
  */
-const MOTIVO_LOG: Record<PinAuthorizationFailure, string> = {
+const MOTIVO_LOG: Record<SupervisorAuthorizationFailure, string> = {
   missing_server_secret: "servidor sem segredo de autorização configurado",
   missing_cookie: "sem autorização de supervisor",
   malformed_token: "autorização malformada",
@@ -75,6 +74,11 @@ const MOTIVO_LOG: Record<PinAuthorizationFailure, string> = {
   store_mismatch: "autorização de outra unidade",
   action_mismatch: "autorização concedida para outra ação",
   resource_mismatch: "autorização concedida para outra venda",
+  scope_not_allowed: "autorização genérica apresentada a consumidor escopado",
+  store_not_eligible: "PIN global não habilitado para esta unidade",
+  supervisor_revoked: "supervisor do token não é mais supervisor",
+  scope_required: "venda não informada",
+  no_session: "sessão ausente ou divergente do solicitante",
 }
 
 /**
@@ -92,37 +96,30 @@ export async function requireEstornoStepUp(
   const alvo = pedidoId.trim()
   if (!alvo) return NEGADO
 
-  const jar = await cookies()
-  const verification = await verifyPinAuthorizationToken(
-    jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value,
-    resolvePinAuthorizationSecret(),
-    // `action` + `resource` tornam a recusa estrita: token genérico ou emitido para
-    // outra venda não passa. O alvo é o número da venda que ESTA requisição estorna.
-    { userId, storeId, action: ESTORNO_STEP_UP_ACTION, resource: alvo },
-  )
-
-  if (!verification.ok) {
-    console.warn(
-      "[vendas/cancelar:step-up] negado",
-      JSON.stringify({ storeId, reasonCode: verification.reason, motivo: MOTIVO_LOG[verification.reason] }),
-    )
-    return NEGADO
-  }
-
-  const supervisorId = verification.payload.supervisorId
-  // Nome é conveniência de auditoria: se o supervisor foi desativado/removido depois da
-  // emissão, a autorização continua válida (já foi dada) mas o nome sai null em vez de
-  // inventado. A prova de autorização é o token, não a linha em `users`.
-  let supervisorNome: string | null = null
+  // OPS-V3-A3-SECURITY-CLOSURE-003: verificação CENTRAL — mesmo solicitante da sessão
+  // corrente, loja entre as do PIN global (`SUPERVISOR_PIN_STORE_IDS`), `action` + `resource` estritos
+  // (token genérico ou de outra venda não passa) e supervisor REVALIDADO agora: supervisor
+  // rebaixado/removido depois da emissão não autoriza mais (antes autorizava com nome null).
+  let reason: SupervisorAuthorizationFailure | null = null
   try {
-    const row = await prisma.user.findFirst({
-      where: { id: supervisorId, ...SUPERVISOR_ROLE_FILTER },
-      select: { name: true },
-    })
-    supervisorNome = row?.name?.trim() || null
+    const session = await auth()
+    if (session?.user?.id !== userId) {
+      reason = "no_session"
+    } else {
+      // `action` + `resource` tornam a recusa estrita. O alvo é o número da venda que ESTA
+      // requisição estorna.
+      const r = await verifyScopedSupervisorAuthorization({ session, storeId, action: ESTORNO_STEP_UP_ACTION, resource: alvo })
+      if (r.ok) return { ok: true, supervisorId: r.supervisorId, supervisorNome: r.supervisorNome, ref: r.ref, expiraEmSegundos: r.payload.exp }
+      reason = r.reason
+    }
   } catch (e) {
-    console.error("[vendas/cancelar:step-up] falha ao resolver nome do supervisor:", e)
+    // Fail-closed: sem conseguir revalidar o supervisor, não há autorização.
+    console.error("[vendas/cancelar:step-up] falha ao verificar a autorização:", e instanceof Error ? e.message : String(e))
+    reason = "supervisor_revoked"
   }
-
-  return { ok: true, supervisorId, supervisorNome }
+  console.warn(
+    "[vendas/cancelar:step-up] negado",
+    JSON.stringify({ storeId, reasonCode: reason, motivo: MOTIVO_LOG[reason] }),
+  )
+  return NEGADO
 }
