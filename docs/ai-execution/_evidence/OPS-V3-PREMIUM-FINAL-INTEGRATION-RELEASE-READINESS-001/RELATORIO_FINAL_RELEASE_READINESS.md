@@ -56,8 +56,8 @@ retry de P2002 não disparava). 20 execuções do teste original: 20/20 (janela 
 
 ## 6. Pendências classificadas
 - P0: 0 · P1: 0.
-- P2-2 (pré-existente #438/#446): Edição completa usa o contrato não estrito — PIN global vale em qualquer loja se
-  `SUPERVISOR_PIN_STORE_IDS` estiver vazia. Decisão do Founder (gate G8).
+- P2-2 (pré-existente #438/#446): Edição completa no contrato não estrito — **corrigido na CLOSURE-002** (`07808c6`):
+  contrato estrito; transição pela lista `SUPERVISOR_PIN_STORE_IDS` ou supervisor individual (gate G8).
 - P2-3: devolução pelo caixa na Central só no caixa do próprio recebimento ainda aberto (fail-closed; documentado).
 - Teste da calculadora sensível a CRLF; Vitest de componentes quebra em Node ≥25 (ambiente local).
 - UI de co-assinatura de supervisor nas telas legadas (B-2 §3) — pendente; mitigação: cada operador com caixa próprio.
@@ -65,3 +65,14 @@ retry de P2002 não disparava). 20 execuções do teste original: 20/20 (janela 
 ## 7. Entregáveis
 `ORDEM_DE_MERGE_E_GATES.md` · `RUNBOOK_MIGRATIONS_440_446.md` · `CHECKLIST_CAIXAS_LEGADOS.md` ·
 screenshots `central-leitura-1440.png`, `caixa-legado-recusado-1440.png`.
+
+## 8. OPS-V3-PREMIUM-PRE-RELEASE-CLOSURE-002 (2026-12-11)
+- `b0bff67` aplicado na **#438** como `7d65615` (corretivo + teste determinístico). No tree da #438: suíte AR PG 9/9,
+  `lib/cadastros` 1116/1116, typecheck 0. Push `a031993..7d65615` (fast-forward). #445/#446 MERGEABLE/CLEAN.
+- Edição completa no contrato estrito (`07808c6`): +3 casos PG (loja não listada e lista vazia recusam sem escrita;
+  loja listada segue aceitando = transição; política 004 desligada recusa). Suíte C6 42/42; `lib/operacoes-v3` +
+  `lib/auth` sem falha nova (2 arquivos = baseline da main); typecheck 0; build do head final.
+- Branches remotas (sem PR, sem merge): `claude/ops-v3-premium-integration-lab-001` (preservação do lab) e
+  `claude/ops-v3-premium-448-followup-001` (follow-up da #448 ensaiado sobre main+#443…#446 com a #438 nova:
+  5 cherry-picks limpos; árvore idêntica ao lab).
+- Checklist do Founder: `CHECKLIST_PUBLICACAO_FOUNDER.md`.
