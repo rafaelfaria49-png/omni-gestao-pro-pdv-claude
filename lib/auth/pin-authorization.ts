@@ -110,6 +110,8 @@ export type PinAuthorizationFailure =
   | "store_mismatch"
   | "action_mismatch"
   | "resource_mismatch"
+  /** OPS-V3-A3-SECURITY-CLOSURE-003: token escopado apresentado a um consumidor genérico. */
+  | "scope_not_allowed"
 
 export type PinAuthorizationVerification =
   | { ok: true; payload: PinAuthorizationPayload }
@@ -248,6 +250,13 @@ export async function verifyPinAuthorizationToken(
      */
     action?: string | null
     resource?: string | null
+    /**
+     * OPS-V3-A3-SECURITY-CLOSURE-003: consumidor GENÉRICO (sem ação própria — "há um
+     * supervisor autorizado agora?", trilha de auditoria). Recusa token escopado: uma
+     * co-assinatura dada para UMA operação (estornar a venda X, usar a sessão Y) não vira
+     * autorização genérica nem administrativa. Token genérico legado segue aceito.
+     */
+    genericOnly?: boolean
   },
   nowMs: number = Date.now(),
 ): Promise<PinAuthorizationVerification> {
@@ -305,6 +314,10 @@ export async function verifyPinAuthorizationToken(
   const wantedResource = (expected.resource ?? "").trim()
   if (wantedResource.length > 0 && payload.resource !== wantedResource) {
     return { ok: false, reason: "resource_mismatch" }
+  }
+
+  if (expected.genericOnly === true && (payload.action !== undefined || payload.resource !== undefined)) {
+    return { ok: false, reason: "scope_not_allowed" }
   }
 
   return { ok: true, payload }
