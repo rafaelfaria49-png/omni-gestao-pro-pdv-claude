@@ -163,6 +163,9 @@ async function novaLoja(): Promise<string> {
   const id = `qa-c6-${SUFIXO}-${++seq}`;
   await prisma.store.create({ data: { id, name: `Loja QA C6 ${seq}` } });
   sessao.allowedStoreIds.push(id);
+  // Integração A3/004: ação nova que move dinheiro aceita o PIN global só em loja LISTADA.
+  const lista = (process.env.SUPERVISOR_PIN_STORE_IDS ?? "").split(",").filter(Boolean);
+  process.env.SUPERVISOR_PIN_STORE_IDS = [...lista, id].join(",");
   return id;
 }
 async function novoCliente(storeId: string, documento = ""): Promise<string> {
@@ -196,8 +199,13 @@ async function novaOS(storeId: string, total = 300, opts: { clienteId?: string; 
   });
   return id;
 }
-async function abrirCaixa(storeId: string): Promise<string> {
-  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA" } })).id;
+/** Sessão com a autoria que a rota oficial grava (`payload.aberturaV3`). Default: o operador logado. */
+async function abrirCaixa(storeId: string, usuarioId: string | null = sessao.id): Promise<string> {
+  return (
+    await prisma.sessaoCaixa.create({
+      data: { storeId, operador: "QA", status: "ABERTA", ...(usuarioId ? { payload: { aberturaV3: { usuarioId, em: new Date().toISOString() } } } : {}) },
+    })
+  ).id;
 }
 async function fecharCaixa(sessaoId: string): Promise<void> {
   await prisma.sessaoCaixa.update({ where: { id: sessaoId }, data: { status: "FECHADA", fechadaEm: new Date() } });
@@ -304,7 +312,7 @@ describe("BE-02 · reclassificar forma (caixa aberto) pelos serviços oficiais",
     const semPapel = `qa-c6-caixa-${SUFIXO}-${++seq}`;
     await prisma.user.create({ data: { id: semPapel, name: "Caixa QA", pin: `qa-c6-${semPapel}`, role: "CAIXA" } });
     await autorizar(sid, osId, ACAO_CORRECAO_FORMA_V3, [sid, osId, pag!.id, "pix", op], semPapel);
-    await expect(corrigirFormaRecebimentoOSV3(input)).rejects.toThrow(/Supervisor não autorizado/);
+    await expect(corrigirFormaRecebimentoOSV3(input)).rejects.toThrow(/[Ss]upervisor/);
     expect(await fotoFinanceira(sid)).toBe(antes);
   });
 
@@ -1021,5 +1029,100 @@ describe("revisão final C6 · corretivos", () => {
     const caixa = await abrirCaixa(sid);
     await receber(sid, filha, caixa, 80, "pix");
     expect(((await registrarEntregaV3(sid, filha, { recebidoPor: "Cliente" })) as Payload).operacaoStatusV3).toBe("entregue");
+  });
+});
+
+// ─── Integração V3 Premium × A3/004: contrato canônico do supervisor e posse da sessão ──────────
+describe("integração A3/004 · Central de Correção no contrato canônico", () => {
+  async function supervisorIndividual(storeId: string, actions: string[] = []) {
+    const bcrypt = await import("bcryptjs");
+    const id = `qa-c6-gerente-${SUFIXO}-${++seq}`;
+    await prisma.adminUser.create({ data: { id, email: `${id}@qa.test`, name: "Gerente Individual QA", password: `nao-utilizavel-${SUFIXO}`, role: "GERENTE", active: true } });
+    await prisma.adminUserStore.create({ data: { adminUserId: id, storeId } });
+    const cred = await prisma.supervisorCredential.create({ data: { adminUserId: id, pinHash: bcrypt.hashSync(`qa-${seq}`, 4) } });
+    const grant = await prisma.supervisorStoreGrant.create({ data: { credentialId: cred.id, storeId, actions, grantedById: id } });
+    return { id, cred, grant };
+  }
+  async function tokenIndividual(storeId: string, osId: string, action: string, parts: unknown[], sup: Awaited<ReturnType<typeof supervisorIndividual>>) {
+    const hash = createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 40);
+    jar.token = await createPinAuthorizationToken(
+      { userId: sessao.id, storeId, supervisorId: sup.id, action, resource: `${osId}:${hash}`, supervisorKind: "store", credentialId: sup.cred.id, credentialVersion: sup.cred.credentialVersion, grantVersion: sup.grant.grantVersion } as never,
+      process.env.PIN_AUTHORIZATION_SECRET!,
+    );
+  }
+
+  it("supervisor INDIVIDUAL vinculado à loja autoriza; o mesmo supervisor não vale em outra loja; vínculo de outra ação recusa", async () => {
+    const A = await novaLoja();
+    const B = await novaLoja();
+    const sup = await supervisorIndividual(A);
+    const osA = await novaOS(A, 100);
+    const caixaA = await abrirCaixa(A);
+    await receber(A, osA, caixaA, 100, "dinheiro");
+    const [pagA] = await pagamentosAtivos(A, osA);
+    const op = opId();
+    await tokenIndividual(A, osA, ACAO_CORRECAO_FORMA_V3, [A, osA, pagA!.id, "pix", op], sup);
+    const r = await corrigirFormaRecebimentoOSV3({ storeId: A, osId: osA, pagamentoId: pagA!.id, formaNova: "pix", motivo: MOTIVO, operacaoId: op, sessaoId: caixaA, recebidoEsperado: 100 });
+    expect(r).toMatchObject({ valorPreservado: 100 });
+    const correcao = ((await lerOS(osA)).correcoesPosFinalizacaoV3 as Payload[]).at(-1)!;
+    expect(correcao.supervisorId).toBe(sup.id);
+
+    // Loja B: token individual (assinatura válida) com a credencial da A — sem vínculo na B.
+    const osB = await novaOS(B, 80);
+    const caixaB = await abrirCaixa(B);
+    await receber(B, osB, caixaB, 80, "dinheiro");
+    const [pagB] = await pagamentosAtivos(B, osB);
+    const opB = opId();
+    await tokenIndividual(B, osB, ACAO_CORRECAO_FORMA_V3, [B, osB, pagB!.id, "pix", opB], sup);
+    const antesB = await fotoFinanceira(B);
+    await expect(corrigirFormaRecebimentoOSV3({ storeId: B, osId: osB, pagamentoId: pagB!.id, formaNova: "pix", motivo: MOTIVO, operacaoId: opB, sessaoId: caixaB, recebidoEsperado: 80 })).rejects.toThrow(/supervisor/i);
+    expect(await fotoFinanceira(B)).toBe(antesB);
+
+    // Vínculo restrito a OUTRA ação: recusa (grantVersion sobe ao alterar o vínculo).
+    const restrito = await supervisorIndividual(A, ["caixa_os_sessao_compartilhada"]);
+    const osA2 = await novaOS(A, 60);
+    await receber(A, osA2, caixaA, 60, "dinheiro");
+    const [pagA2] = await pagamentosAtivos(A, osA2);
+    const opR = opId();
+    await tokenIndividual(A, osA2, ACAO_CORRECAO_FORMA_V3, [A, osA2, pagA2!.id, "pix", opR], restrito);
+    await expect(corrigirFormaRecebimentoOSV3({ storeId: A, osId: osA2, pagamentoId: pagA2!.id, formaNova: "pix", motivo: MOTIVO, operacaoId: opR, sessaoId: caixaA, recebidoEsperado: 60 })).rejects.toThrow(/supervisor/i);
+  });
+
+  it("PIN global em loja NÃO listada (SUPERVISOR_PIN_STORE_IDS): Central recusa sem escrita", async () => {
+    const sid = await novaLoja();
+    const osId = await novaOS(sid, 90);
+    const caixa = await abrirCaixa(sid);
+    await receber(sid, osId, caixa, 90, "dinheiro");
+    process.env.SUPERVISOR_PIN_STORE_IDS = (process.env.SUPERVISOR_PIN_STORE_IDS ?? "").split(",").filter((s) => s && s !== sid).join(",");
+    const [pag] = await pagamentosAtivos(sid, osId);
+    const op = opId();
+    await autorizar(sid, osId, ACAO_CORRECAO_FORMA_V3, [sid, osId, pag!.id, "pix", op]);
+    const antes = await fotoFinanceira(sid);
+    await expect(corrigirFormaRecebimentoOSV3({ storeId: sid, osId, pagamentoId: pag!.id, formaNova: "pix", motivo: MOTIVO, operacaoId: op, sessaoId: caixa, recebidoEsperado: 90 })).rejects.toThrow(/supervisor/i);
+    expect(await fotoFinanceira(sid)).toBe(antes);
+  });
+
+  it("posse da sessão: gaveta de OUTRO operador ou LEGADA (sem autoria) é recusada; snapshot sugere o caixa PRÓPRIO", async () => {
+    const sid = await novaLoja();
+    const clienteId = await novoCliente(sid, "529.982.247-25");
+    const osId = await novaOS(sid, 120, { clienteId });
+    const proprio = await abrirCaixa(sid);
+    await receber(sid, osId, proprio, 120, "dinheiro");
+    // Caixa de outro operador aberto DEPOIS (o "mais recente da loja"): a Central não o sugere.
+    const deOutro = await abrirCaixa(sid, `outro-operador-${SUFIXO}`);
+    expect((await carregarCentralCorrecaoOSV3(sid, osId)).caixaAtualSessaoId).toBe(proprio);
+
+    const [pag] = await pagamentosAtivos(sid, osId);
+    for (const [rotulo, payload] of [["outro", { aberturaV3: { usuarioId: `outro-operador-${SUFIXO}` } }], ["legado", {}]] as const) {
+      await prisma.sessaoCaixa.update({ where: { id: proprio }, data: { payload: payload as Prisma.InputJsonValue } });
+      const op = opId();
+      await autorizar(sid, osId, ACAO_CORRECAO_FORMA_V3, [sid, osId, pag!.id, "pix", op]);
+      const antes = await fotoFinanceira(sid);
+      await expect(corrigirFormaRecebimentoOSV3({ storeId: sid, osId, pagamentoId: pag!.id, formaNova: "pix", motivo: MOTIVO, operacaoId: op, sessaoId: proprio, recebidoEsperado: 120 }), rotulo).rejects.toThrow(/outro operador|operador registrado/);
+      const opD = opId();
+      await autorizar(sid, osId, ACAO_REGULARIZAR_DIFERENCA_V3, [sid, osId, 10, "estorno_caixa", opD]);
+      await expect(regularizarDiferencaPosPagamentoOSV3({ storeId: sid, osId, descontoAdicional: 10, destino: "estorno_caixa", motivo: MOTIVO, operacaoId: opD, sessaoId: proprio, recebidoEsperado: 120, totalEsperado: 120 }), rotulo).rejects.toThrow(/outro operador|operador registrado/);
+      expect(await fotoFinanceira(sid)).toBe(antes);
+    }
+    expect(await prisma.caixaOperacao.count({ where: { sessaoId: deOutro } })).toBe(0);
   });
 });
