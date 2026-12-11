@@ -401,7 +401,6 @@ async function reclassificarPagamentoV3(modo: ModoReclassificacaoV3, input: Recl
         jaRegistrado: true,
       };
     }
-    const supervisor = await supervisorAutorizado(tx, pin, sid);
     await conferirPendenciaFinanceiraV3(tx, sid, osId, "", "outro");
     if (periodoHoje.fechado) throw new Error("Período financeiro de hoje está fechado. Reabra o fechamento antes de corrigir.");
 
@@ -411,6 +410,8 @@ async function reclassificarPagamentoV3(modo: ModoReclassificacaoV3, input: Recl
 
     const row = await lerOSTravadaV3(tx, sid, osId);
     if (!row?.payloadValido) throw new Error("OS não encontrada nesta loja.");
+    // Mesma ordem de travas dos demais writers da OS (entrega, edição): OS → supervisor.
+    const supervisor = await supervisorAutorizado(tx, pin, sid);
     const { correcoes } = lerCorrecoes(row.payload, operacaoId, fingerprint);
 
     const localKey = localKeyContaReceberOSV3(sid, osId);
@@ -697,7 +698,6 @@ export async function regularizarDiferencaPosPagamentoOSV3(input: RegularizarDif
         jaRegistrado: true,
       };
     }
-    const supervisor = await supervisorAutorizado(tx, pin, sid);
     await conferirPendenciaFinanceiraV3(tx, sid, osId, "", "outro");
     if (periodoHoje.fechado) throw new Error("Período financeiro de hoje está fechado. Reabra o fechamento antes de corrigir.");
 
@@ -709,6 +709,8 @@ export async function regularizarDiferencaPosPagamentoOSV3(input: RegularizarDif
 
     const row = await lerOSTravadaV3(tx, sid, osId);
     if (!row?.payloadValido) throw new Error("OS não encontrada nesta loja.");
+    // Mesma ordem de travas dos demais writers da OS (entrega, edição): OS → supervisor.
+    const supervisor = await supervisorAutorizado(tx, pin, sid);
     const { correcoes } = lerCorrecoes(row.payload, operacaoId, fingerprint);
     if (row.payload.status === "cancelada" || row.payload.operacaoStatusV3 === "cancelada") throw new Error("OS cancelada não recebe desconto.");
 
