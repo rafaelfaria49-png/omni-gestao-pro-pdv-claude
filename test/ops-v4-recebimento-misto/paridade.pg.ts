@@ -16,7 +16,8 @@ it("V4 payload real 350+50 → mesmo título → recebimento posterior 50 → PA
     storeId, numero: "OS-QA-V4-MISTO", equipamento: "Samsung A54", defeito: "Tela QA", valorTotal: 400,
     payload: { codigo: "OS-QA-V4-MISTO", status: "pronta", operacaoStatusV3: "pronta", cliente: { nome: "Cliente QA" }, equipamento: { marca: "Samsung", modelo: "A54" }, valorTotal: 400, orcamento: { id: "orc-qa", status: "aprovado", total: 400, pecas: [], servicos: [{ id: "s1", descricao: "Tela QA", valor: 300 }, { id: "s2", descricao: "Limpeza QA", valor: 100 }], desconto: 0, criadoEm: new Date().toISOString() }, timeline: [] },
   } });
-  const sessao = await prisma.sessaoCaixa.create({ data: { storeId, status: "ABERTA", operador: "QA" } });
+  // SECURITY-CLOSURE-003: sessão aberta pelo PRÓPRIO operador (autoria que a rota oficial /api/ops/caixa/abrir grava).
+  const sessao = await prisma.sessaoCaixa.create({ data: { storeId, status: "ABERTA", payload: { aberturaV3: { usuarioId: "qa-v4-misto" } }, operador: "QA" } });
   const rascunho = avaliarRecebimentoV4({ linhas: [{ forma: "debito", valorStr: "350" }, { forma: "a_prazo", valorStr: "50" }], saldo: 400, intencao: "quitacao", vencimento: "2099-12-31", caixaAberto: true, aPrazoExistente: false });
   expect(rascunho.ok).toBe(true);
   const dados = buildRecebimentoMistoV4({ rascunho, saldo: 400, vencimento: "2099-12-31", sessaoId: sessao.id, intencao: "quitacao" });

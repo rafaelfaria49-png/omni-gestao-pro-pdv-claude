@@ -33,6 +33,16 @@ export interface EntregaSemCobrancaV3 {
   storeId: string;
   status: "ativo" | "revogado";
   snapshotFinanceiro?: EntregaSemCobrancaSnapshotFinanceiroV3;
+  /** A3 · D-CAIXA-2: presente só na dispensa PRÉ-autorizada pelo supervisor (antes da entrega). */
+  origem?: "pre_autorizacao_supervisor";
+  supervisorId?: string;
+  solicitadoPorId?: string;
+  solicitadoPorNome?: string;
+  /** SECURITY-CLOSURE-003: revogação (antes de usada) — quem, quando e por quê. Nunca apagada. */
+  revogadoPorId?: string;
+  revogadoPorNome?: string;
+  revogadoEm?: string;
+  motivoRevogacao?: string;
 }
 
 export type EntregaFinanceiraDecisaoV3 =
