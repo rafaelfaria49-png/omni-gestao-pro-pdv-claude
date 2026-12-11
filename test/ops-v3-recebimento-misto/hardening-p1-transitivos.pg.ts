@@ -29,9 +29,34 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 const sessao = vi.hoisted(() => ({ id: "qa-trans-admin", name: "Operador QA", role: "ADMIN", lojas: [] as string[] }));
+// OPS-V3-A3-SECURITY-CLOSURE-003 · harness: o operador da LOJA é o padrão (acesso explícito às
+// lojas da massa, `canAccessStore` por `allowedStoreIds`). As rotas GLOBAIS do P1-T2
+// (`requireModuleApi("platform")`) são chamadas por quem tem autoridade de PLATAFORMA — e só elas:
+// `comoPlataforma` marca apenas a cadeia assíncrona daquela requisição (AsyncLocalStorage), sem
+// conceder plataforma ao writer concorrente (misto/K) nem ao resto da suíte. Nenhuma guarda é mockada.
+const contextoPlataforma = vi.hoisted(() => {
+  const { AsyncLocalStorage } = process.getBuiltinModule("node:async_hooks") as typeof import("node:async_hooks");
+  return new AsyncLocalStorage<{ plataforma: true }>();
+});
 vi.mock("@/auth", () => ({
-  auth: vi.fn(async () => ({ user: { id: sessao.id, name: sessao.name, role: sessao.role, storeAccess: "all", allowedStoreIds: [...sessao.lojas], storeModules: Object.fromEntries(sessao.lojas.map((id) => [id, ["finance", "pdv", "cash", "catalog", "service", "sales"]])) } })),
+  auth: vi.fn(async () => {
+    const plataforma = contextoPlataforma.getStore()?.plataforma === true;
+    return {
+      user: {
+        id: sessao.id,
+        name: sessao.name,
+        role: sessao.role,
+        accessScope: plataforma ? "PLATFORM" : "STORE",
+        platformAuthority: plataforma,
+        storeAccess: plataforma ? "all" : "restricted",
+        allowedStoreIds: [...sessao.lojas],
+        storeModules: Object.fromEntries(sessao.lojas.map((id) => [id, ["finance", "pdv", "cash", "catalog", "service", "sales"]])),
+      },
+    };
+  }),
 }));
+/** Executa `fn` (e só a cadeia assíncrona dela) como sessão de plataforma. */
+const comoPlataforma = <T,>(fn: () => Promise<T>): Promise<T> => contextoPlataforma.run({ plataforma: true }, fn);
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 type Fase = "antes" | "depois";
@@ -538,8 +563,9 @@ describe("P1-T1 · updateOSPayload → adapter os-faturamento × recebimento mis
 // ─── P1-T2 · serviço compartilhado pelos callers globais ───────────────────────
 
 const ROTAS = [
-  { nome: "contas-receber-persist", post: persistPOST, url: "http://127.0.0.1/api/ops/contas-receber-persist" },
-  { nome: "sync-legacy-financeiro", post: legacyPOST, url: "http://127.0.0.1/api/ops/sync-legacy-financeiro" },
+  // Rotas GLOBAIS (`requireModuleApi("platform")`): chamadas com autoridade de plataforma, só elas.
+  { nome: "contas-receber-persist", post: (r: Request) => comoPlataforma(() => persistPOST(r)), url: "http://127.0.0.1/api/ops/contas-receber-persist" },
+  { nome: "sync-legacy-financeiro", post: (r: Request) => comoPlataforma(() => legacyPOST(r)), url: "http://127.0.0.1/api/ops/sync-legacy-financeiro" },
 ] as const;
 
 async function postarSnapshot(rota: (typeof ROTAS)[number], storeId: string, osId: string) {
@@ -565,6 +591,28 @@ async function postarSnapshot(rota: (typeof ROTAS)[number], storeId: string, osI
 }
 
 describe("P1-T2 · upsertContaReceber via rotas globais × recebimento misto K", () => {
+  // A trava de plataforma das rotas globais segue valendo: o operador da LOJA (sessão padrão da
+  // massa) é recusado antes de qualquer escrita — o harness não a contorna fora de `comoPlataforma`.
+  for (const rota of [
+    { nome: "contas-receber-persist", post: persistPOST, url: ROTAS[0].url },
+    { nome: "sync-legacy-financeiro", post: legacyPOST, url: ROTAS[1].url },
+  ]) {
+    it(`${rota.nome}: operador da loja (sem plataforma) → 403, título intacto`, async () => {
+      const storeId = await novaLoja();
+      const osId = await novaOSFaturavelComTitulo(storeId);
+      const antes = await fotoTitulo(storeId, osId);
+      const res = await rota.post(
+        new Request(rota.url, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-assistec-loja-id": storeId },
+          body: JSON.stringify({ rows: [{ id: localKeyContaReceberOSV3(storeId, osId), descricao: "Operador da loja", cliente: "X", valor: 1, vencimento: "30/11/2026", status: "pago", historico: [] }] }),
+        }),
+      );
+      expect(res.status).toBe(403);
+      expect((await fotoTitulo(storeId, osId))?.hash).toBe(antes?.hash);
+    });
+  }
+
   for (const rota of ROTAS) {
     for (const existe of [true, false]) {
       for (const ordem of ["A_le_antes", "B_trava_antes"] as const) {
@@ -1313,6 +1361,8 @@ const seedEmProcesso = async (storeId: string) =>
 
 async function lojaSeed(): Promise<string> {
   await prisma.store.upsert({ where: { id: SEED_STORE }, update: {}, create: { id: SEED_STORE, name: "Loja 1 QA (sintética)" } });
+  // O operador da massa opera a loja do seed com acesso EXPLÍCITO (como `novaLoja`).
+  if (!sessao.lojas.includes(SEED_STORE)) sessao.lojas.push(SEED_STORE);
   return SEED_STORE;
 }
 
