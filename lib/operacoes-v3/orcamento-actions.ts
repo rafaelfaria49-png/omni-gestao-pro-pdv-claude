@@ -94,6 +94,8 @@ import {
   somarDiasCivisV3,
 } from "./datas-operacionais-model";
 import { exigirEntradaValidaV3, salvarOrcamentoSchemaV3 } from "./limites-entrada-model";
+import { redigirCustosOSV3 } from "./cost-privacy";
+import { completarCustosDoCatalogoV3 } from "./custo-catalogo-server";
 
 /** Conferência + materialização na mesma transação, com os limites dos writers de pagamento. */
 const TX_MATERIALIZAR_ORCAMENTO_V3 = { maxWait: 5_000, timeout: 15_000 } as const;
@@ -161,7 +163,7 @@ function makeEvento(tipo: EventoTipo, autor: string, conteudo: string, metadata?
 
 type OSPayloadFull = OrdemServico & Record<string, unknown>;
 
-async function autorizar(storeId: string, osId: string): Promise<{ sid: string; id: string; session: Session | null }> {
+async function autorizar(storeId: string, osId: string): Promise<{ sid: string; id: string; session: Session | null; podeVerCustos: boolean }> {
   const sid = (storeId ?? "").trim();
   const id = (osId ?? "").trim();
   assertActiveStoreId(sid, "Operações V3");
@@ -171,7 +173,7 @@ async function autorizar(storeId: string, osId: string): Promise<{ sid: string; 
   if (!session?.user?.id) throw new Error("Faça login para editar o orçamento.");
   const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs, "Sem permissão para editar o orçamento desta OS.");
   if (!guard.ok) throw new Error(guard.error);
-  return { sid, id, session };
+  return { sid, id, session, podeVerCustos: Boolean(guard.permissions?.operacoes?.verCustos) };
 }
 
 function orcamentoEditavel(payload: OSPayloadFull): OrcamentoV3 {
@@ -244,10 +246,16 @@ function montarGravacao(
 // ----------------------------------------------------------------------------
 
 export async function salvarOrcamentoV3(storeId: string, osId: string, input: SalvarOrcamentoV3Input): Promise<OrdemServico> {
-  const { sid, id, session } = await autorizar(storeId, osId);
+  const { sid, id, session, podeVerCustos } = await autorizar(storeId, osId);
   exigirEntradaValidaV3(salvarOrcamentoSchemaV3, input, "orçamento");
   const servicosInput = Array.isArray(input.servicos) ? input.servicos : [];
   const pecasInput = Array.isArray(input.pecas) ? input.pecas : [];
+  // SEC-02 (C6): sem `verCustos`, peça NOVA de catálogo grava o custo do cadastro da loja.
+  const custoCatalogoPorId = new Map(
+    (podeVerCustos ? [] : await completarCustosDoCatalogoV3(prisma, sid, pecasInput, () => true))
+      .filter((p) => typeof p.produtoId === "string" && p.produtoId.trim())
+      .map((p) => [p.id, p.custoUnitario] as const),
+  );
 
   const { os } = await gravarSobTrava(sid, id, (payload) => {
     const atual = orcamentoEditavel(payload);
@@ -286,10 +294,27 @@ export async function salvarOrcamentoV3(storeId: string, osId: string, input: Sa
       validoAte = fimDoDiaLojaIsoV3(dia);
     }
 
+    const custosServOrig = new Map((atual.servicos ?? []).map((s) => [s.id, s.custoV3]));
+    const custosPecaOrig = new Map((atual.pecas ?? []).map((p) => [p.id, p.custoUnitario]));
+    const servicosSeguros = podeVerCustos
+      ? servicosInput
+      : servicosInput.map((s) => {
+          const prev = custosServOrig.get(s.id);
+          const { custoV3: _ignored, ...rest } = s;
+          return prev !== undefined ? { ...rest, custoV3: prev } : rest;
+        });
+    const pecasSeguras = podeVerCustos
+      ? pecasInput
+      : pecasInput.map((p) => {
+          const prev = custosPecaOrig.get(p.id) ?? custoCatalogoPorId.get(p.id);
+          const { custoUnitario: _ignored, ...rest } = p;
+          return prev !== undefined ? { ...rest, custoUnitario: prev } : rest;
+        });
+
     const editado = recalcOrcamentoV3({
       ...atual,
-      servicos: servicosInput,
-      pecas: pecasInput,
+      servicos: servicosSeguros,
+      pecas: pecasSeguras,
       desconto: Math.max(0, Number(input.desconto) || 0),
       observacao: input.observacao ?? atual.observacao,
       // GOAL 026: contrato oficial de grupos — ausente preserva os grupos já
@@ -308,7 +333,7 @@ export async function salvarOrcamentoV3(storeId: string, osId: string, input: Sa
     extra: null,
   };
   });
-  return os;
+  return redigirCustosOSV3(os, podeVerCustos);
 }
 
 // Correção avançada usa o mesmo motor transacional, revisão e PIN da edição completa.
@@ -322,7 +347,7 @@ export async function corrigirOrcamentoV3(storeId: string, osId: string, input: 
 // ----------------------------------------------------------------------------
 
 export async function enviarOrcamentoV3(storeId: string, osId: string): Promise<OrdemServico> {
-  const { sid, id, session } = await autorizar(storeId, osId);
+  const { sid, id, session, podeVerCustos } = await autorizar(storeId, osId);
   const { os, extra: { enviado, reenvio } } = await gravarSobTrava(sid, id, (payload) => {
     const atual = orcamentoEditavel(payload);
     assertStatus(atual, ["rascunho", "enviado"], "enviar");
@@ -357,7 +382,7 @@ export async function enviarOrcamentoV3(storeId: string, osId: string): Promise<
     origem: "orcamento",
     metadata: { reenvio, total: computeTotaisV3(enviado).total, validoAte: enviado.validoAte },
   });
-  return os;
+  return redigirCustosOSV3(os, podeVerCustos);
 }
 
 /**
@@ -377,7 +402,7 @@ export async function aprovarOrcamentoV3(
   osId: string,
   opcoes?: { conteudoEsperado?: string },
 ): Promise<OrdemServico> {
-  const { sid, id, session } = await autorizar(storeId, osId);
+  const { sid, id, session, podeVerCustos } = await autorizar(storeId, osId);
   const { os, extra: aprovado } = await gravarSobTrava(sid, id, (payload) => {
     const atual = orcamentoEditavel(payload);
     assertStatus(atual, ["rascunho", "enviado"], "aprovar");
@@ -435,7 +460,7 @@ export async function aprovarOrcamentoV3(
     origem: "orcamento",
     metadata: { total: computeTotaisV3(aprovado).total },
   });
-  return os;
+  return redigirCustosOSV3(os, podeVerCustos);
 }
 
 /** Quem não pode aprovar recebe a orientação de quem pode (GOAL 002, item C). */
@@ -501,7 +526,7 @@ export async function recusarOrcamentoV3(
   osId: string,
   motivo?: string | RecusarOrcamentoV3Input,
 ): Promise<OrdemServico> {
-  const { sid, id, session } = await autorizar(storeId, osId);
+  const { sid, id, session, podeVerCustos } = await autorizar(storeId, osId);
   const { os } = await gravarSobTrava(sid, id, (payload) => {
     const atual = orcamentoEditavel(payload);
     assertStatus(atual, ["rascunho", "enviado"], "recusar");
@@ -521,7 +546,7 @@ export async function recusarOrcamentoV3(
     extra: null,
   };
   });
-  return os;
+  return redigirCustosOSV3(os, podeVerCustos);
 }
 
 // ----------------------------------------------------------------------------
@@ -559,7 +584,7 @@ export async function registrarEnvioOrcamento(
   osId: string,
   canal: CanalEnvioOrcamentoV3,
 ): Promise<OrdemServico> {
-  const { sid, id, session } = await autorizar(storeId, osId);
+  const { sid, id, session, podeVerCustos } = await autorizar(storeId, osId);
   const nextPayload = await mutarPayloadOSV3({
     storeId: sid,
     osId: id,
@@ -574,5 +599,5 @@ export async function registrarEnvioOrcamento(
     },
   });
   revalidatePath("/dashboard/operacoes-v3");
-  return nextPayload as unknown as OrdemServico;
+  return redigirCustosOSV3(nextPayload as unknown as OrdemServico, podeVerCustos);
 }

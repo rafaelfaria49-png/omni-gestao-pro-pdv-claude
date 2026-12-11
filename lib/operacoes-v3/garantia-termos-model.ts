@@ -1,6 +1,7 @@
 /** Versões imutáveis do conteúdo emitido. Não copia a OS nem dados internos. */
 import type { OrdemServico } from "@/types/os";
 import type { EmpresaPrintV3, TermoGarantiaDocV3 } from "./print-model";
+import { urlImagemSeguraPrintV3 } from "./print-model";
 import { gravarCoberturasGarantiaV3, lerCoberturasGarantiaV3, objetoGarantiaV3, termoCoberturaServicoV3, type CoberturaServicoV3 } from "./garantia-servicos-model";
 import { diaNaLojaV3, fimDoDiaLojaIsoV3, lerDatasOSV3 } from "./datas-operacionais-model";
 
@@ -23,10 +24,12 @@ export function lerVersoesTermoGarantiaV3(os: unknown): TermoGarantiaVersaoV3[] 
 }
 export function empresaSnapshotGarantiaV3(loja: unknown, settings?: unknown): EmpresaPrintV3 {
   const l = objetoGarantiaV3(loja), e = objetoGarantiaV3(l.address), c = objetoGarantiaV3(settings);
+  const logoRaw = typeof c.logoUrl === "string" ? c.logoUrl : typeof l.logoUrl === "string" ? l.logoUrl : "";
+  const respRaw = typeof c.responsavel === "string" ? c.responsavel : typeof l.responsavel === "string" ? l.responsavel : "";
   return {
     nome: s(l.name), cnpj: s(l.cnpj), endereco: [e.rua ?? e.street, e.numero ?? e.number, e.bairro ?? e.neighborhood].filter(Boolean).join(", ") || "não informado",
     cidadeUf: [e.cidade ?? e.city, e.estado ?? e.state, e.cep ?? e.zipCode].filter(Boolean).join(" / ") || "não informado",
-    telefone: s(l.phone || c.contactWhatsapp), email: s(c.contactEmail), logoUrl: "", responsavel: "não informado", temDados: !!l.name,
+    telefone: s(l.phone || c.contactWhatsapp), email: s(c.contactEmail), logoUrl: urlImagemSeguraPrintV3(logoRaw), responsavel: s(respRaw), temDados: !!l.name,
   };
 }
 export function datasCoberturaGarantiaV3(os: unknown, c: CoberturaServicoV3): { inicio?: string; vencimento?: string; porDia?: boolean } {

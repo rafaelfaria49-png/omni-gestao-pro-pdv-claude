@@ -59,7 +59,10 @@
 .skin :global(.bg-background),
 .skin :global([class~="bg-card/95"]),
 .skin :global([class~="bg-card/80"]),
-.skin :global([class~="bg-background/40"]) {
+.skin :global([class~="bg-background/40"]),
+.skin :global([class~="bg-background/50"]),
+.skin :global([class~="bg-background/60"]),
+.skin :global(.bg-popover) {
   background-color: var(--ops-v3-surface) !important;
 }
 
@@ -68,7 +71,9 @@
 .skin :global([class~="bg-muted/30"]),
 .skin :global([class~="bg-muted/40"]),
 .skin :global([class~="bg-muted/50"]),
-.skin :global([class~="bg-muted/70"]) {
+.skin :global([class~="bg-muted/70"]),
+.skin :global([class~="bg-muted/15"]),
+.skin :global([class~="bg-muted/25"]) {
   background-color: var(--ops-v3-muted-bg) !important;
 }
 
@@ -76,13 +81,17 @@
 .skin :global([class~="hover:bg-muted/30"]:hover),
 .skin :global([class~="hover:bg-muted/40"]:hover),
 .skin :global([class~="hover:bg-muted/50"]:hover),
-.skin :global([class~="hover:bg-muted/70"]:hover) {
+.skin :global([class~="hover:bg-muted/70"]:hover),
+.skin :global([class~="hover:bg-muted/60"]:hover),
+.skin :global([class~="hover:bg-card/50"]:hover) {
   background-color: var(--ops-v3-muted-bg) !important;
 }
 
 .skin :global(.border-border),
 .skin :global([class~="border-border/50"]),
-.skin :global([class~="border-border/60"]) {
+.skin :global([class~="border-border/60"]),
+.skin :global([class~="border-border/40"]),
+.skin :global([class~="border-border/70"]) {
   border-color: var(--ops-v3-line) !important;
 }
 
@@ -98,7 +107,8 @@
 .skin :global(.text-muted-foreground),
 .skin :global([class~="text-muted-foreground/60"]),
 .skin :global([class~="text-muted-foreground/70"]),
-.skin :global([class~="text-muted-foreground/80"]) {
+.skin :global([class~="text-muted-foreground/80"]),
+.skin :global([class~="text-muted-foreground/50"]) {
   color: var(--ops-v3-muted) !important;
 }
 

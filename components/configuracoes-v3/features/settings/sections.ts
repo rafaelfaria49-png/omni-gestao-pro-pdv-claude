@@ -14,6 +14,7 @@ import {
   CreditCard,
   ClipboardList,
   ReceiptText,
+  Wrench,
 } from "lucide-react";
 
 export type SectionId =
@@ -23,6 +24,7 @@ export type SectionId =
   | "aparencia"
   | "pdv"
   | "vendas"
+  | "ordens-servico"
   | "financeiro"
   | "fiscal"
   | "ia"
@@ -114,6 +116,15 @@ export const SETTINGS_SECTIONS: SectionItem[] = [
     platformGroup: "operacao",
     clientGroup: "operacao-conta",
     clientLabel: "Vendas e pagamentos",
+  },
+  {
+    id: "ordens-servico",
+    label: "Ordens de Serviço",
+    description: "Catálogo de aparelhos, cores, serviços e modelos de garantia",
+    icon: Wrench,
+    platformGroup: "operacao",
+    clientGroup: "operacao-conta",
+    clientLabel: "Ordens de Serviço",
   },
   {
     id: "financeiro",

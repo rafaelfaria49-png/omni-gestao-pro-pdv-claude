@@ -70,6 +70,8 @@ export type EnterprisePermissions = {
     checklist: boolean
     retirada: boolean
     garantia: boolean
+    /** SEC-02: visualizar e editar custos internos, lucro e margem da OS. */
+    verCustos: boolean
   }
   /** Auditoria / logs sensíveis */
   auditoria: boolean
@@ -102,6 +104,7 @@ const FULL: EnterprisePermissions = {
     checklist: true,
     retirada: true,
     garantia: true,
+    verCustos: true,
   },
   auditoria: true,
 }
@@ -172,6 +175,7 @@ export function getEnterprisePermissions(role: string | undefined | null): Enter
           checklist: false,
           retirada: false,
           garantia: false,
+          verCustos: false,
         },
         auditoria: false,
       })
@@ -203,6 +207,7 @@ export function getEnterprisePermissions(role: string | undefined | null): Enter
           checklist: true,
           retirada: true,
           garantia: true,
+          verCustos: false,
         },
         auditoria: false,
       })
@@ -236,6 +241,7 @@ export function getEnterprisePermissions(role: string | undefined | null): Enter
           checklist: false,
           retirada: false,
           garantia: false,
+          verCustos: false,
         },
         auditoria: false,
       })

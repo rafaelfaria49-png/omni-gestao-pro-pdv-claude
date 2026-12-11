@@ -37,6 +37,7 @@ export function canAccessSettingsSection(p: EnterprisePermissions | null, sectio
   if (p.platformAuthority) return true
   if (!p.admin.configuracoes) return false
   if (["geral", "aparencia", "pdv", "vendas", "usuarios"].includes(section)) return true
+  if (section === "ordens-servico") return p.hubs.operacoes
   if (section === "financeiro") return p.hubs.financeiro
   if (section === "fiscal") return p.modules?.fiscal === true
   if (section === "ia") return p.workspace.iaMestre
