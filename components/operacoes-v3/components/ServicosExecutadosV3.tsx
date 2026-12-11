@@ -10,6 +10,7 @@ import { Gift, Lock, Package, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { OrdemServico } from "@/types/os";
 import {
+  computeTotaisV3,
   linhaKind,
   orcamentoRealV3,
   pecaValorCliente,
@@ -57,8 +58,11 @@ export function ServicosExecutadosV3({ os }: { os: OrdemServico }) {
   const pecas: PecaV3[] = orc?.pecas ?? (os.pecas as PecaV3[] | undefined) ?? [];
   const vazio = servicos.length === 0 && pecas.length === 0;
 
-  const totalCliente =
-    servicos.reduce((acc, s) => acc + servicoValorCliente(s), 0) + pecas.reduce((acc, p) => acc + pecaValorCliente(p), 0);
+  // A1-001 (F09): com orçamento, o total ao cliente é o MESMO do servidor (desconto e grupos
+  // de escolha incluídos) — nunca a soma crua das linhas, que divergia do valor cobrado.
+  const totalCliente = orc
+    ? computeTotaisV3(orc).total
+    : servicos.reduce((acc, s) => acc + servicoValorCliente(s), 0) + pecas.reduce((acc, p) => acc + pecaValorCliente(p), 0);
 
   return (
     <section id="servicos" className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">

@@ -3,7 +3,7 @@
  * Cada cenário usa WABA/número próprios: o marcador de desconexão é por WABA e não pode atingir outras suítes do grupo.
  */
 import { cenarioG007, corpoMeta, dinheiro, drenar, encerrarG007, bancoG007, CONFIG, ENV, habilitadoG007, ingress, leitor, operator, owner,
-  parear, receber, SEGREDO, worker } from "./assistente-fixtures"
+  comPessoalTeste, parear, receber, SEGREDO, worker } from "./assistente-fixtures"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createHmac, randomUUID } from "node:crypto"
 import { configurarCanal, registrarCanal } from "@/lib/gastos/channels"
@@ -49,7 +49,7 @@ suite("Coexistence: desconexão (account_update) com PostgreSQL e worker oficial
     // Mensagem processada até a resposta ficar PENDENTE (staging sem ciclo de envio).
     await receber(c, c.T1, "quanto gastei este mês no perfil pessoal?")
     await rodarWorker(worker, { ...CONFIG, modo: "STAGING" }, { once: true, signal: new AbortController().signal,
-      staging: processadorStagingGestao({ env: ENV }) })
+      staging: processadorStagingGestao(comPessoalTeste({ env: ENV })) })
     const pendentes = await owner.gmAssistResposta.count({ where: { canalId: c.canal.canalId, estado: "PENDENTE" } })
     expect(pendentes).toBeGreaterThan(0)
     // Outra mensagem já no inbox antes da desconexão (staging ainda não rodou).

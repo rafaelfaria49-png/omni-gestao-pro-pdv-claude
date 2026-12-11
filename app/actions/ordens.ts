@@ -5,7 +5,8 @@ import type { Prisma } from "@/generated/prisma"
 import type { OrdemServico, OSStatus } from "@/types/os"
 import { prisma, withPrismaSafe } from "@/lib/prisma"
 import { hydrateOSRows, type PrismaOSRow } from "@/lib/operacoes/services/hydration-service"
-import { expirarGarantiasVencidas } from "@/lib/operacoes/services/garantia-operacional-service"
+import { projetarOSListagem } from "@/lib/operacoes/os-listagem-dto"
+import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise"
 
 /** Payload lido do Prisma + hidratação (mesmo shape usado pelo Operações HUB). */
 export type OrdemServicoLeitura = OrdemServico & { operacaoStatus?: OSStatus }
@@ -122,21 +123,23 @@ export async function listOrdens(lojaId: string, filters?: ListOrdensFilters): P
     [] as DbOrdemRow[]
   )
 
-  return hydrateOSRows<OrdemServicoLeitura>(mapRows(rows as DbOrdemRow[]))
+  // A2-001 · F12: a listagem não carrega senha/credenciais do aparelho nem imagens
+  // embarcadas — o detalhe autorizado (`getOrdem`) é a única fonte desses dados.
+  return hydrateOSRows<OrdemServicoLeitura>(mapRows(rows as DbOrdemRow[])).map(projetarOSListagem)
 }
 
 /**
  * Uma OS por id + loja (multi-tenant). Somente leitura.
  *
- * `opts.readOnly` (default `false`): quando `true`, NÃO executa a manutenção de garantias vencidas
- * (`expirarGarantiasVencidas`, que é um `updateMany`). Caminho usado pela Operações V4 Preview, que
- * precisa ser estritamente sem efeito colateral de escrita. O fluxo normal (V3 e demais leitores)
- * mantém a expiração automática inalterada.
+ * OPS-V3-A3 · P-4: a leitura é SEMPRE pura — nenhuma escrita (a antiga manutenção
+ * `expirarGarantiasVencidas` saiu daqui). Garantia vencida é lida como `expirada` pela
+ * hidratação (status efetivo); a expiração persistida continua nos writers de garantia/entrega.
+ * `opts.readOnly` é mantido por compatibilidade de assinatura (sem efeito).
  */
 export async function getOrdem(
   lojaId: string,
   osId: string,
-  opts?: { readOnly?: boolean },
+  _opts?: { readOnly?: boolean },
 ): Promise<OrdemServicoLeitura | null> {
   await requireModuleAction(lojaId, "service")
 
@@ -144,12 +147,13 @@ export async function getOrdem(
   const id = (osId ?? "").trim()
   if (!storeId || !id) return null
 
+  // A2-001 · F12: o detalhe traz senha/credenciais do aparelho e imagens — só para quem
+  // opera OS na loja (`hubs.operacoes`), não para qualquer perfil com o módulo contratado.
+  const guard = await requireEnterpriseWith(storeId, (p) => p.hubs.operacoes, "Sem permissão para abrir esta OS.")
+  if (!guard.ok) throw new Error(guard.error)
+
   const row = await withPrismaSafe(
     async (db) => {
-      // Preview (readOnly) é estritamente leitura: pula a manutenção de garantias (write).
-      if (!opts?.readOnly) {
-        await expirarGarantiasVencidas(db, { storeId, ordemServicoId: id })
-      }
       return db.ordemServico.findFirst({
         where: { id, storeId },
         include: {

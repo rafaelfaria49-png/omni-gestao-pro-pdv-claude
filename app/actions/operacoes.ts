@@ -32,13 +32,21 @@ import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-se
 import { appendTimelineEvent, makeTimelineEvent } from "@/lib/operacoes/services/timeline-service";
 import { toPrismaStatus } from "@/lib/operacoes/services/status-service";
 import { applyApprovedBudgetPolicy } from "@/lib/operacoes/services/orcamento-policy-service";
-import { applyEstoqueDelta, buildEstoqueMovimentosFromOS, consumeEstoqueFromOS, restoreEstoqueFromOS } from "@/lib/operacoes/adapters/os-estoque";
+import { applyEstoqueDelta, buildEstoqueMovimentosFromOS, restoreEstoqueFromOS } from "@/lib/operacoes/adapters/os-estoque";
 import { mutarPayloadOSV3, semCamposFinanceirosDoServidorV3, TX_PAYLOAD_OS_V3, type OSPayloadV3 } from "@/lib/operacoes-v3/os-payload-lock";
 import {
   normalizeOperacaoStatus,
   prismaStatusToOperacaoStatus,
 } from "@/components/operacoes/lovable/utils/os-status";
 import { emitOsFinalizadaOmniEvent } from "@/lib/omni-agent/domain-events";
+import { registrarEntregaV3 } from "@/lib/operacoes-v3/entrega-actions";
+import { localKeyContaReceberOSV3 } from "@/lib/operacoes-v3/payment-model";
+import {
+  cancelContaReceber,
+  sumPagamentosFromHistoricoPayload,
+  travarTituloContaReceber,
+} from "@/lib/financeiro/services/contas-receber-service";
+import { normalizeReceberStatus } from "@/lib/financeiro/contracts/status";
 import {
   assertOperacaoStatusTransition,
   type OperacaoTransitionOptions,
@@ -276,6 +284,13 @@ export async function updateOSStatus(
   else statusPerm = (p) => p.operacoes.editarOs;
   await requireOperacaoAuth(storeId, statusPerm, "Sem permissão para alterar o status desta OS.");
 
+  // A2-001 · N03: "entregue" tem UM caminho — o contrato oficial `registrarEntregaV3` (guarda
+  // financeira sob a trava, garantia, estoque, evento). O Kanban/HUB legado não finaliza mais
+  // a entrega "status-only" (que liberava OS com saldo pendente).
+  if (effective === "entregue") return entregarPeloContratoOficial(storeId, osId);
+
+  const operadorCancelamento = effective === "cancelada" ? getOperatorLabelFromSession(await auth()) : undefined;
+
   // Transição decidida e gravada sobre o payload MAIS RECENTE, sob a trava da linha da OS
   // (nenhum writer de payload — recebimento, recusa terminal, operacional — grava no meio).
   const { current, next } = await mutarPayloadOSV3({
@@ -292,27 +307,39 @@ export async function updateOSStatus(
       const currentEff = normalizeOperacaoStatus((current as OperacoesOSPayload).status);
       assertOperacaoStatusTransition(currentEff, effective, options);
 
+      // A2-001: cancelamento pelo caminho legado segue o contrato da V3 — título lido e
+      // TRAVADO nesta transação (OS → título); com recebimento, recusa (nunca OS cancelada
+      // com dinheiro no caixa); sem recebimento, o título pendente é cancelado junto.
+      if (effective === "cancelada" && currentEff !== "cancelada") {
+        const resCr = await cancelContaReceber({
+          storeId,
+          localKey: localKeyContaReceberOSV3(storeId, osId),
+          motivo: "OS cancelada.",
+          userLabel: operadorCancelamento,
+          exigirSemRecebimento: true,
+          db: tx,
+        });
+        if (!resCr.ok && resCr.reason !== "not_found") {
+          throw new Error(
+            resCr.reason === "titulo_pago_nao_cancela_aqui" || resCr.reason === "titulo_com_recebimento"
+              ? "Esta OS possui pagamento recebido. Estorne o recebimento antes de cancelar."
+              : `Não foi possível cancelar o financeiro desta OS (${resCr.reason}). Cancelamento abortado.`,
+          );
+        }
+      }
+
       const next: OperacoesOSPayload = {
         ...(current as OperacoesOSPayload),
         status: effective,
         operacaoStatus: effective,
         atualizadoEm: nowIso(),
       };
-      if (effective === "entregue") {
-        const entregueEm = next.entregueEm ?? nowIso();
-        next.entregueEm = entregueEm;
-
-        const snap = snapshotGarantiaOperacional(next, entregueEm);
-        if (snap?.prazoDias && snap.prazoDias > 0) {
-          next.garantia = snap;
-        }
-      }
-
       if (options?.appendTimeline?.length) {
         next.timeline = [...(next.timeline ?? []), ...options.appendTimeline];
       }
 
-      if (currentEff === "entregue" && effective !== "entregue") {
+      // (`effective` nunca é "entregue" aqui: a entrega saiu antes, pelo contrato oficial.)
+      if (currentEff === "entregue") {
         await cancelarGarantiasAtivasOrdem(tx, { storeId, ordemServicoId: osId });
       }
 
@@ -336,7 +363,7 @@ export async function updateOSStatus(
 
   // Restauração automática do estoque quando a OS sai de "entregue" ou é cancelada.
   // Importante: falhas NÃO podem quebrar a transição de status.
-  if (normalizeOperacaoStatus((current as OperacoesOSPayload).status) === "entregue" && effective !== "entregue") {
+  if (normalizeOperacaoStatus((current as OperacoesOSPayload).status) === "entregue") {
     const r = await restoreEstoqueFromOS({ storeId, osId, motivo: "automatico", operador: operadorEstoque });
     if (!r.ok) {
       await appendTimelineEvent<OperacoesOSPayload>(prisma, {
@@ -356,26 +383,51 @@ export async function updateOSStatus(
     }
   }
 
-  // Consumo real de estoque (idempotente) apenas quando a OS vira entregue.
-  // Importante: falhas NÃO podem quebrar a transição de status.
-  if (effective === "entregue") {
-    const r = await consumeEstoqueFromOS({ storeId, osId, osPayload: next as unknown as OrdemServico, operador: operadorEstoque });
-    if (!r.ok) {
-      await appendTimelineEvent<OperacoesOSPayload>(prisma, {
-        storeId,
-        osId,
-        ev: makeTimelineEvent("estoque_sync_erro", "Falha ao consumir estoque real ao finalizar a OS.", { error: r.error }),
-      });
-    }
-  }
+  revalidatePath("/dashboard/operacoes-v2");
+  return next as unknown as OperacoesOSPayload;
+}
 
-  if (effective === "entregue" && next.garantia?.ativa && (next.garantia.prazoDias ?? 0) > 0) {
+/**
+ * A2-001 · N03 — entrega do Kanban/HUB legado pelo contrato oficial (`registrarEntregaV3`):
+ * guarda financeira sob a trava (quitada, a prazo autorizado, sem cobrança autorizada),
+ * estoque, termo de garantia e evento `os_entregue`. Os efeitos que só o caminho legado
+ * tinha — linha de garantia operacional (`GarantiaOrdemServico`) e automação do Omni Agent
+ * — rodam UMA vez, para quem efetivou a entrega (marcador gravado sob a trava da OS).
+ */
+async function entregarPeloContratoOficial(storeId: string, osId: string): Promise<OperacoesOSPayload> {
+  const antes = await prisma.ordemServico.findFirst({ where: { id: osId, storeId }, select: { payload: true } });
+  if (!antes?.payload) throw new Error("OS não encontrada");
+  const jaEntregue = normalizeOperacaoStatus((antes.payload as { status?: unknown }).status) === "entregue";
+
+  const entregue = (await registrarEntregaV3(storeId, osId)) as unknown as OperacoesOSPayload;
+  if (jaEntregue) return entregue;
+
+  const efeitos = await mutarPayloadOSV3({
+    storeId,
+    osId,
+    aceitarPayloadVazio: true,
+    mutate: async ({ payload }) => {
+      const atual = asOperacoesPayload<OperacoesOSPayload>(payload as unknown) as (OperacoesOSPayload & { efeitosEntregaLegadoEm?: string }) | null;
+      if (!atual || atual.efeitosEntregaLegadoEm || normalizeOperacaoStatus(atual.status) !== "entregue") {
+        return { payload: null, resultado: null };
+      }
+      const prox: OperacoesOSPayload & { efeitosEntregaLegadoEm?: string } = { ...atual, efeitosEntregaLegadoEm: nowIso() };
+      if (!prox.garantia) {
+        const snap = snapshotGarantiaOperacional(prox, prox.entregueEm ?? nowIso());
+        if (snap?.prazoDias && snap.prazoDias > 0) prox.garantia = snap;
+      }
+      return { payload: prox as unknown as OSPayloadV3, resultado: prox };
+    },
+  });
+  if (!efeitos) return entregue;
+
+  if (efeitos.garantia?.ativa && (efeitos.garantia.prazoDias ?? 0) > 0) {
     try {
       await expirarGarantiasVencidas(prisma, { storeId, ordemServicoId: osId });
       const created = await criarGarantiaOrdemServicoDb(prisma, {
         storeId,
         ordemServicoId: osId,
-        garantia: next.garantia as Garantia,
+        garantia: efeitos.garantia as Garantia,
       });
       if (created) {
         await appendTimelineEvent<OperacoesOSPayload>(prisma, {
@@ -389,25 +441,18 @@ export async function updateOSStatus(
         });
       }
     } catch {
-      // Não quebra transição de status se persistência de garantia falhar.
+      // Não quebra a entrega se a persistência da garantia falhar.
     }
   }
 
   // Automações Omni Agent: OS entregue (API legada PATCH está desativada — fonte única aqui).
-  if (currentEff !== "entregue" && effective === "entregue") {
-    const phoneDigits = String(next.cliente?.telefone ?? next.cliente?.whatsapp ?? "").replace(/\D/g, "")
-    const orcTotal = next.orcamento?.total
-    const valorTotal =
-      typeof orcTotal === "number" && Number.isFinite(orcTotal) ? orcTotal : undefined
-    void emitOsFinalizadaOmniEvent(storeId, osId, {
-      status: effective,
-      phoneDigits,
-      valorTotal,
-    })
-  }
+  const phoneDigits = String(efeitos.cliente?.telefone ?? efeitos.cliente?.whatsapp ?? "").replace(/\D/g, "");
+  const orcTotal = efeitos.orcamento?.total;
+  const valorTotal = typeof orcTotal === "number" && Number.isFinite(orcTotal) ? orcTotal : undefined;
+  void emitOsFinalizadaOmniEvent(storeId, osId, { status: "entregue", phoneDigits, valorTotal });
 
   revalidatePath("/dashboard/operacoes-v2");
-  return next as unknown as OperacoesOSPayload;
+  return efeitos;
 }
 
 /**
@@ -432,6 +477,25 @@ export async function updateOSPayload(
   await requireModuleAction(storeId, "service")
 
   await requireOperacaoAuth(storeId, (p) => p.operacoes.editarOs, "Sem permissão para editar a OS.");
+  // A1-001: status pelo patch genérico exige a MESMA permissão de `updateOSStatus`
+  // (entregar/cancelar não são "editar"; cancelar também cancela a Conta a Receber).
+  const statusPedido = computeEffectiveOperacaoStatus(patch);
+  // A2-001 · N03: entregar tem UM caminho (contrato oficial com guarda financeira). O patch
+  // genérico não entrega — nem para quem tem `entregarOs`.
+  // Cancelar idem: o contrato de cancelamento (título travado, recusa com recebimento) vive
+  // em `updateOSStatus`/V3 — o patch genérico pulava a checagem e cancelava OS com dinheiro.
+  if (statusPedido === "entregue") {
+    throw new Error("Para entregar a OS, use o registro de entrega.");
+  } else if (statusPedido === "cancelada") {
+    throw new Error("Para cancelar a OS, use a ação de cancelamento.");
+  }
+  // A2-001 (N02 com usuário autorizado): `faturamento*` pelo patch criava, reescrevia ou CANCELAVA
+  // a Conta a Receber da OS — inclusive título já recebido, mesmo para quem tem `gerarCobranca`.
+  // Cobrança tem actions dedicadas (aprovar/recusar orçamento, gerar cobrança, edição completa,
+  // PDV de Serviço); o patch genérico não escreve faturamento para ninguém.
+  if (Object.keys(patch ?? {}).some((campo) => campo.startsWith("faturamento"))) {
+    throw new Error("A cobrança da OS não pode ser alterada por esta tela. Use as ações de cobrança da OS.");
+  }
   validatePatchIdentifiers({ storeId, osId, patch });
   return aplicarPatchOSPayloadSobTrava(storeId, osId, () => ({ patch, transitionOpts }));
 }
@@ -525,11 +589,27 @@ async function aplicarPatchOSPayloadSobTrava(
             erroTitulo = e;
             throw e;
           }),
-        cancelContaReceberFromOS: (input) =>
-          cancelContaReceberFromOS({ ...input, db: tx }).catch((e: unknown) => {
+        cancelContaReceberFromOS: async (input) => {
+          try {
+            // A2-001 (N02): faturamento cancelado/recusado (recusa do orçamento) nunca cancela um
+            // título que já recebeu — trava o título sob a OS (OS → título) e relê antes de decidir.
+            const localKey = localKeyContaReceberOSV3(storeId, osId);
+            if (await travarTituloContaReceber(tx, storeId, { localKey })) {
+              const t = await tx.contaReceberTitulo.findUnique({
+                where: { storeId_localKey: { storeId, localKey } },
+                select: { status: true, payload: true },
+              });
+              const st = t ? normalizeReceberStatus(t.status) : null;
+              if (t && st !== "cancelado" && (st === "pago" || st === "estornado" || sumPagamentosFromHistoricoPayload(t.payload) > 0.005)) {
+                throw new Error("Esta OS possui pagamento recebido. Estorne o recebimento antes de recusar ou cancelar a cobrança.");
+              }
+            }
+            return await cancelContaReceberFromOS({ ...input, db: tx });
+          } catch (e: unknown) {
             erroTitulo = e;
             throw e;
-          }),
+          }
+        },
         makeTimelineEvent,
         appendTimelineEvent: async ({ ev }) => {
           eventosFinanceiros.push(ev as EventoTimeline);

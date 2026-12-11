@@ -7,6 +7,7 @@ import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract";
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service";
 import { lerOSTravadaV3 } from "@/lib/operacoes-v3/os-payload-lock";
 import { assertProductCommercialSaleSupported } from "@/lib/cadastros/product-commercial-contract";
+import { pecaPodeMovimentarEstoqueV3 } from "@/lib/operacoes-v3/movimenta-estoque-model";
 
 export type EstoqueMovimentoPayload = {
   id: string;
@@ -23,7 +24,8 @@ export type EstoqueMovimentoPayload = {
 export type EstoqueBuildIgnored = {
   source: "payload.pecas" | "payload.orcamento.pecas";
   ref: string;
-  reason: "no_produto_match" | "invalid_qty";
+  /** `sem_movimento_fisico`: peça com `movimentaEstoqueV3: "nao"` explícito (D-ESTOQUE, A3). */
+  reason: "no_produto_match" | "invalid_qty" | "sem_movimento_fisico";
 };
 
 export type EstoqueBuildItem = {
@@ -68,11 +70,14 @@ function listCandidatePecas(os: Partial<OrdemServico>): { source: EstoqueBuildIt
   return [selectEstoquePecaSource(direct, orcPecas)];
 }
 
-async function resolveProdutoId(params: { storeId: string; peca: PecaUsada }): Promise<{ produtoId: string; nome: string; precoUnitario?: number } | null> {
+/** Cliente de leitura de produtos: a transação do chamador (nunca o pool global dentro dela). */
+type EstoqueProdutoDb = Pick<Prisma.TransactionClient, "produto">;
+
+async function resolveProdutoId(params: { storeId: string; peca: PecaUsada; db: EstoqueProdutoDb }): Promise<{ produtoId: string; nome: string; precoUnitario?: number } | null> {
   // 1) tentativa por produtoId (novo padrão)
   const produtoId = safeStr((params.peca as unknown as { produtoId?: unknown }).produtoId);
   if (produtoId) {
-    const byProdutoId = await prisma.produto.findFirst({
+    const byProdutoId = await params.db.produto.findFirst({
       where: { id: produtoId, storeId: params.storeId },
       select: { id: true, name: true, price: true },
     });
@@ -80,7 +85,7 @@ async function resolveProdutoId(params: { storeId: string; peca: PecaUsada }): P
   }
 
   // 2) tentativa por id direto (legado: algumas peças usam `id` como Produto.id)
-  const byId = await prisma.produto.findFirst({
+  const byId = await params.db.produto.findFirst({
     where: { id: params.peca.id, storeId: params.storeId },
     select: { id: true, name: true, price: true },
   });
@@ -89,7 +94,7 @@ async function resolveProdutoId(params: { storeId: string; peca: PecaUsada }): P
   // 3) tentativa por SKU (fallback obrigatório)
   const sku = safeStr((params.peca as { sku?: unknown }).sku);
   if (sku) {
-    const bySku = await prisma.produto.findFirst({
+    const bySku = await params.db.produto.findFirst({
       where: { sku, storeId: params.storeId },
       select: { id: true, name: true, price: true },
     });
@@ -99,7 +104,9 @@ async function resolveProdutoId(params: { storeId: string; peca: PecaUsada }): P
   return null;
 }
 
-export async function buildEstoqueMovimentosFromOS(os: OrdemServico): Promise<{
+// A1-001 (F11): `db` = transação do chamador quando chamado dentro dela (consumo/delta); o
+// default (pool global) vale só para chamadas fora de transação.
+export async function buildEstoqueMovimentosFromOS(os: OrdemServico, db: EstoqueProdutoDb = prisma): Promise<{
   items: EstoqueBuildItem[];
   ignored: EstoqueBuildIgnored[];
 }> {
@@ -109,12 +116,18 @@ export async function buildEstoqueMovimentosFromOS(os: OrdemServico): Promise<{
 
   for (const group of listCandidatePecas(os)) {
     for (const p of group.rows) {
+      // A3 · D-ESTOQUE: "nao" explícito nunca movimenta. Consumo e delta passam por aqui; a
+      // restauração parte do ledger consumido, então nunca devolve o que não foi baixado.
+      if (!pecaPodeMovimentarEstoqueV3(p)) {
+        ignored.push({ source: group.source, ref: p.id || p.nome, reason: "sem_movimento_fisico" });
+        continue;
+      }
       const quantidade = safeQty(p.quantidade);
       if (quantidade < 1) {
         ignored.push({ source: group.source, ref: p.id, reason: "invalid_qty" });
         continue;
       }
-      const resolved = await resolveProdutoId({ storeId, peca: p });
+      const resolved = await resolveProdutoId({ storeId, peca: p, db });
       if (!resolved) {
         ignored.push({ source: group.source, ref: p.id || p.nome, reason: "no_produto_match" });
         continue;
@@ -198,7 +211,7 @@ export async function consumeEstoqueFromOS(params: { storeId: string; osId: stri
         return { ok: true as const, status: "already_consumed" as const, movimentos: [] as EstoqueMovimentoPayload[], ignored: [] as EstoqueBuildIgnored[] };
       }
 
-      const { items, ignored } = await buildEstoqueMovimentosFromOS(payload);
+      const { items, ignored } = await buildEstoqueMovimentosFromOS(payload, tx);
       if (items.length === 0) {
         // Marca como consumido só se não houver nada para consumir? Nesta fase, não: evita bloquear consumo futuro quando IDs forem normalizados.
         return { ok: true as const, status: "nothing_to_consume" as const, movimentos: [] as EstoqueMovimentoPayload[], ignored };
@@ -455,7 +468,7 @@ export async function applyEstoqueDelta(params: {
       const itens = await tx.ordemServicoItem.findMany({ where: { ordemServicoId: params.osId }, select: { id: true, produtoId: true, quantidade: true } });
       const consumed = sumByProdutoIdFromItens(itens);
 
-      const { items } = await buildEstoqueMovimentosFromOS(payload as unknown as OrdemServico);
+      const { items } = await buildEstoqueMovimentosFromOS(payload as unknown as OrdemServico, tx);
       const desired = new Map<string, number>();
       for (const it of items) {
         const prev = desired.get(it.produtoId) ?? 0;

@@ -46,9 +46,28 @@ export type TxOSPayloadV3 = Prisma.TransactionClient;
  */
 export const CAMPOS_FINANCEIROS_SERVIDOR_V3 = ["pagamentoV3", "aPrazoV3", "recebimentoMistoRecusasV3"] as const;
 
+/**
+ * OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001 (F04): todo estado de domínio V3/V4 do payload
+ * (`*V3`/`*V4`: status V3, entrega, autorização de entrega sem cobrança, recusas/pendências de
+ * recebimento, auditoria de edição, retornos, prova de entrada…) e os marcadores de estoque
+ * (`estoque*`) só são gravados pelas actions dedicadas, sob a trava e com a própria
+ * autorização. O patch genérico (`updateOSPayload`) nunca os troca — mesma regra dos
+ * importadores (`os-payload-import.ts`). `aberturaV3` segue o merge guardado abaixo.
+ */
+const SUFIXO_ESTADO_SERVIDOR_V3 = /V\d+$/;
+const PREFIXO_ESTOQUE_SERVIDOR_V3 = /^estoque[A-Z]/;
+
+export function campoDoServidorNoPatchGenericoV3(campo: string): boolean {
+  if (campo === "aberturaV3") return false;
+  return SUFIXO_ESTADO_SERVIDOR_V3.test(campo) || PREFIXO_ESTOQUE_SERVIDOR_V3.test(campo);
+}
+
 export function semCamposFinanceirosDoServidorV3<T extends object>(patch: T, current?: object): T {
   const limpo = { ...patch } as Record<string, unknown>;
   for (const campo of CAMPOS_FINANCEIROS_SERVIDOR_V3) delete limpo[campo];
+  for (const campo of Object.keys(limpo)) {
+    if (campoDoServidorNoPatchGenericoV3(campo)) delete limpo[campo];
+  }
   // Termos e coberturas só são escritos pelas actions auditadas de garantia.
   delete limpo.termosGarantiaV3;
   if (Object.prototype.hasOwnProperty.call(limpo, "aberturaV3")) {

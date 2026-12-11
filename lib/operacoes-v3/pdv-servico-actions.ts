@@ -284,7 +284,7 @@ export async function lerPagamentoOSV3(
   if (pendencia) {
     const session = await auth();
     if (session?.user?.id) {
-      const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs && (pendencia.tipo !== "misto" || p.operacoes.gerarCobranca), "Sem permissão para verificar a confirmação original.");
+      const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs && p.operacoes.gerarCobranca, "Sem permissão para verificar a confirmação original.");
       autorizada = guard.ok;
     }
     confirmacaoBloqueada = !autorizada;
@@ -297,7 +297,7 @@ export async function lerPagamentoOSV3(
 async function reconhecerConfirmacaoFinanceiraV3(storeId: string, osId: string, prova: ProvaConfirmacaoFinanceiraV3): Promise<void> {
   const session = await auth();
   if (!session?.user?.id) throw new Error("Faça login para verificar a confirmação original.");
-  const guard = await requireEnterpriseWith(storeId, (p) => p.operacoes.editarOs && (prova.tipo !== "misto" || p.operacoes.gerarCobranca), "Sem permissão para verificar a confirmação original.");
+  const guard = await requireEnterpriseWith(storeId, (p) => p.operacoes.editarOs && p.operacoes.gerarCobranca, "Sem permissão para verificar a confirmação original.");
   if (!guard.ok) throw new Error(guard.error);
   await prisma.$transaction(async (tx) => {
     await recebimentoLoteAdvisoryLock(tx, chaveLockRecebimentoMistoV3(storeId, osId));
@@ -471,7 +471,9 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
 
   const session = await auth();
   if (!session?.user?.id) throw new Error("Faça login para receber a OS.");
-  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs, "Sem permissão para receber esta OS.");
+  // A1-001 (F02): movimentar dinheiro exige `gerarCobranca` (mesma regra do recebimento misto);
+  // `editarOs` sozinho (ex.: técnico) não recebe, não estorna nem formaliza a prazo.
+  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs && p.operacoes.gerarCobranca, "Sem permissão para receber esta OS.");
   if (!guard.ok) throw new Error(guard.error);
 
   if (input.confirmacaoClienteV3 && !OPERACAO_ID_PATTERN_V3.test(input.operacaoId ?? "")) throw new Error("Identificador da confirmação original obrigatório.");
@@ -753,7 +755,7 @@ export async function estornarRecebimentoOSV3(storeId: string, osId: string, inp
 
   const session = await auth();
   if (!session?.user?.id) throw new Error("Faça login para estornar.");
-  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs, "Sem permissão para estornar recebimento.");
+  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs && p.operacoes.gerarCobranca, "Sem permissão para estornar recebimento.");
   if (!guard.ok) throw new Error(guard.error);
 
   const lock = await verificarPeriodoFechado(sid, new Date());
@@ -937,13 +939,16 @@ export async function lancarOSAPrazoV3(storeId: string, osId: string, input: Lan
 
   const session = await auth();
   if (!session?.user?.id) throw new Error("Faça login para lançar a prazo.");
-  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs, "Sem permissão para lançar a prazo nesta OS.");
+  const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.editarOs && p.operacoes.gerarCobranca, "Sem permissão para lançar a prazo nesta OS.");
   if (!guard.ok) throw new Error(guard.error);
 
   const operador = operadorLabel(session);
   const obs = (input.observacao ?? "").trim();
   const dataHora = nowIso();
   const operacaoId = typeof input.operacaoId === "string" ? input.operacaoId.trim() : "";
+  // A1-001 (F11): período consultado FORA da transação (o cliente global nunca entra nela,
+  // mesmo padrão do recebimento imediato); só barra uma operação NOVA, depois do replay.
+  const periodo = await verificarPeriodoFechado(sid, new Date());
 
   // UMA transação sob a MESMA trava por OS dos recebimentos: saldo e status saem do título
   // relido DEPOIS de qualquer baixa concorrente — a formalização nunca grava sobre um
@@ -972,8 +977,7 @@ export async function lancarOSAPrazoV3(storeId: string, osId: string, input: Lan
     // atualizar um título em aberto também é uma operação financeira (não precisa de
     // caixa, mas precisa respeitar o fechamento do período). Depois do replay: um lançamento
     // JÁ gravado continua sendo devolvido mesmo com o período fechado depois.
-    const lock = await verificarPeriodoFechado(sid, new Date());
-    if (lock.fechado) throw new Error("Período financeiro fechado. Reabra o fechamento para lançar a prazo.");
+    if (periodo.fechado) throw new Error("Período financeiro fechado. Reabra o fechamento para lançar a prazo.");
     // Formalizar dívida também presume preço: só sobre orçamento comercialmente elegível.
     exigirElegibilidadeComercialV3(sid, id, payload, valorTotalColuna, dataHora);
     const codigo = os.codigo ?? id;

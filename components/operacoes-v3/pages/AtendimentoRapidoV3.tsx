@@ -12,16 +12,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AlertCircle, Check, Clock, Info, Loader2, Lock, Plus, Search, Sparkles, User, Wallet, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { listClientes } from "@/api/clientes";
-import {
-  finalizarAtendimentoRapidoV3,
-  type FinalizarAtendimentoRapidoResultV3,
-} from "@/lib/operacoes-v3/atendimento-rapido-actions";
+import type { FinalizarAtendimentoRapidoResultV3 } from "@/lib/operacoes-v3/atendimento-rapido-actions";
+import { finalizarAtendimentoRapidoV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { getCaixaSessaoAbertaV3 } from "@/lib/operacoes-v3/pdv-servico-actions";
+import { gerarOperacaoIdV3 } from "@/lib/operacoes-v3/recebimento-misto-model";
 import {
   SERVICOS_RAPIDOS_V3,
   camposDatasAtendimentoAgoraV3,
   formatDuracaoV3,
+  operacaoParaEnvioAtendimentoRapidoV3,
   resolverDatasAtendimentoFormV3,
+  type OperacaoAtendimentoPendenteV3,
   type AtendimentoClienteModoV3,
   type AtendimentoRapidoInputV3,
   type CamposDatasAtendimentoV3,
@@ -45,6 +46,11 @@ const inputCls =
   "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
 
 const FORMAS_SUPORTADAS = FORMAS_RECEBIMENTO_V3.filter((f) => f.suportada);
+
+// A1-001: a operação do atendimento em curso sobrevive a sair/voltar da tela: reenviar o MESMO
+// pedido retoma a mesma OS/recebimento, nunca cobra de novo. Pedido diferente = atendimento
+// novo. Limpa no sucesso.
+const operacaoPendentePorLojaV3 = new Map<string, OperacaoAtendimentoPendenteV3>();
 
 function Card({ icon, titulo, children, aside }: { icon: ReactNode; titulo: string; children: ReactNode; aside?: ReactNode }) {
   return (
@@ -274,7 +280,13 @@ export function AtendimentoRapidoV3() {
     setSaving(true);
     setErro(null);
     try {
-      const res = await finalizarAtendimentoRapidoV3(sid, input);
+      const operacao = operacaoParaEnvioAtendimentoRapidoV3(operacaoPendentePorLojaV3.get(sid), input, gerarOperacaoIdV3);
+      operacaoPendentePorLojaV3.set(sid, operacao);
+      // A2-001 · F13: "O pagamento foi registrado na OS X…" precisa chegar ao operador em produção.
+      const r = await finalizarAtendimentoRapidoV3ComResultado(sid, { ...input, operacaoId: operacao.operacaoId });
+      if (!r.ok) throw new Error(r.mensagem);
+      const res = r.valor;
+      operacaoPendentePorLojaV3.delete(sid);
       setSucesso(res);
       notificar(`Serviço registrado: OS ${res.codigo ?? res.osId} · ${formatBRL(res.valorRecebido)}.`);
       resetForm();

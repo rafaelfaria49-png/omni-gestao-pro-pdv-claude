@@ -27,7 +27,6 @@ export function EtiquetaTecnicaV3({ etiqueta }: { etiqueta: EtiquetaV3 }) {
           {etiqueta.entradaTexto ? <p className="text-[10px] text-zinc-600">{etiqueta.entradaRotulo ?? "Entrada"}: {etiqueta.entradaTexto}</p> : etiqueta.entrada ? <p className="text-[10px] text-zinc-600">Entrada: {formatData(etiqueta.entrada)}</p> : null}
         </div>
       </div>
-      <p className="mt-2 w-[320px] text-center text-[9px] text-zinc-400">Etiqueta técnica — impressão térmica em fase futura.</p>
     </div>
   );
 }

@@ -23,6 +23,7 @@ import {
 } from "./dados-basicos-model";
 import { PRIORIDADE_META_V3, isPrioridadeV3, lerPrioridadeV3, tecnicoIdFromNomeV3, type PrioridadeV3 } from "./producao-model";
 import { mutarPayloadOSV3 } from "./os-payload-lock";
+import { checklistTecnicoSchemaV3, exigirEntradaValidaV3, tecnicoSchemaV3 } from "./limites-entrada-model";
 
 export interface ChecklistTecnicoItemV3 {
   id: string;
@@ -93,6 +94,7 @@ export async function atribuirTecnicoV3(
   input: { id?: string; nome: string } | null,
 ): Promise<OrdemServico> {
   const { sid, id, session } = await autorizar(storeId, osId);
+  exigirEntradaValidaV3(tecnicoSchemaV3, input, "técnico");
   const operador = operadorLabel(session);
   const nome = input === null ? "" : (input.nome ?? "").trim();
   if (input !== null && !nome) throw new Error("Informe o nome do técnico.");
@@ -244,6 +246,7 @@ export async function salvarChecklistTecnicoV3(
   itens: ChecklistTecnicoItemV3[],
 ): Promise<OrdemServico> {
   const { sid, id, session } = await autorizar(storeId, osId);
+  exigirEntradaValidaV3(checklistTecnicoSchemaV3, itens ?? [], "checklist técnico");
   const operador = operadorLabel(session);
   const checklistTecnico: ChecklistTecnicoItemV3[] = (Array.isArray(itens) ? itens : []).map((it, i) => ({
     id: String(it?.id || `chk_${i}`).trim() || `chk_${i}`,

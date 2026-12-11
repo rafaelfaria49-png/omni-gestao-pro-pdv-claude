@@ -100,7 +100,9 @@ export function dadosEmpresaPrintV3(input?: EmpresaPrintInputV3): EmpresaPrintV3
   const ruaNum = [s(end.rua), s(end.numero)].filter(Boolean).join(", ");
   const endereco = [ruaNum, s(end.bairro)].filter(Boolean).join(" - ");
   const cidadeUf = [s(end.cidade), s(end.estado)].filter(Boolean).join("/") + (s(end.cep) ? ` · CEP ${s(end.cep)}` : "");
-  const telefone = s(e.contato?.telefone) || s(e.contato?.whatsapp);
+  // A2-001 · F16: o padrão white-label "(00) 00000-0000" (loja sem contato configurado) nunca
+  // sai num documento oficial como se fosse o telefone da loja.
+  const telefone = telefoneRealV3(e.contato?.telefone) || telefoneRealV3(e.contato?.whatsapp);
   const email = s(e.contato?.email);
   const temDados = !!(s(e.nomeFantasia) || s(e.razaoSocial) || cnpj || endereco || telefone || email);
   return {
@@ -161,7 +163,7 @@ export function itensImprimiveisV3(os: OrdemServico): PrintItemV3[] {
     const qtd = Math.max(1, Math.trunc(p.quantidade || 1));
     const subtotal = pecaValorCliente(p); // 0 quando brinde
     out.push({
-      descricao: p.nome || "Peça",
+      descricao: p.nome || s((p as { descricao?: unknown }).descricao) || "Peça",
       categoria: "Peça",
       qtd,
       valorUnitario: kind === "cobrado" ? p.valorUnitario || 0 : 0,
@@ -392,11 +394,19 @@ export interface EquipamentoPrintV3 {
   defeitoRelatado: string;
 }
 
+/** Telefone só se tiver ao menos um dígito diferente de zero (descarta o exemplo "(00) 00000-0000"). */
+function telefoneRealV3(v: unknown): string {
+  const t = typeof v === "string" ? v.trim() : "";
+  return /[1-9]/.test(t.replace(/\D/g, "")) ? t : "";
+}
+
 export interface DocumentoOSV3 {
   variante: VariantePrintV3;
   empresa: EmpresaPrintV3;
   numero: string;
   statusLabel: string;
+  /** A2-001 · F16: OS já entregue — a declaração do cliente é de RETIRADA; antes, de ENTREGA à assistência. */
+  entregue: boolean;
   /** OS de Atendimento Rápido (impressão enxuta — sem checklist, origem destacada). */
   atendimentoRapido: boolean;
   criadoEm?: string;
@@ -473,6 +483,7 @@ export function montarDocumentoOSV3(
     empresa: dadosEmpresaPrintV3(empresa),
     numero: os.codigo || "—",
     statusLabel: statusMetaV3(statusV3FromOS(os)).label,
+    entregue: lerEntregaV3(os).entregue,
     atendimentoRapido,
     criadoEm: os.criadoEm,
     impressoEm: now.toISOString(),

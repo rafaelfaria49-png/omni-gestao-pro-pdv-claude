@@ -18,6 +18,7 @@ import { ArrowLeft, Printer } from "lucide-react";
 import type { ComprovanteReciboV3 } from "@/lib/operacoes-v3/payment-model";
 import { formatarVencimentoV3 } from "@/lib/operacoes-v3/recebimento-misto-model";
 import { ButtonV3 } from "../UiV3";
+import styles from "../../operacoes-v3-skin.module.css";
 import { formatBRL, formatDataHora } from "../../lib/format";
 
 const PRINT_CSS = `
@@ -57,7 +58,8 @@ export function ReciboPreviewV3({ recibo, onClose }: { recibo: ComprovanteRecibo
     <div data-og-recibo-overlay className="fixed inset-0 z-[80] overflow-y-auto bg-zinc-700/60">
       <style dangerouslySetInnerHTML={{ __html: PRINT_CSS }} />
 
-      <div data-no-print className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5 shadow-sm">
+      {/* A2-001 · F05: portal fora do `.skin` da V3 — o escopo devolve a cor do CTA "Imprimir". */}
+      <div data-no-print className={`${styles.skin} sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5 shadow-sm`}>
         <span className="truncate text-sm font-semibold text-foreground">{titulo} · OS {recibo.numeroOS}</span>
         <div className="flex items-center gap-2">
           <ButtonV3 variant="ghost" onClick={onClose}>

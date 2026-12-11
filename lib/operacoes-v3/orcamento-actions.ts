@@ -93,6 +93,7 @@ import {
   lerDatasOSV3,
   somarDiasCivisV3,
 } from "./datas-operacionais-model";
+import { exigirEntradaValidaV3, salvarOrcamentoSchemaV3 } from "./limites-entrada-model";
 
 /** Conferência + materialização na mesma transação, com os limites dos writers de pagamento. */
 const TX_MATERIALIZAR_ORCAMENTO_V3 = { maxWait: 5_000, timeout: 15_000 } as const;
@@ -244,6 +245,7 @@ function montarGravacao(
 
 export async function salvarOrcamentoV3(storeId: string, osId: string, input: SalvarOrcamentoV3Input): Promise<OrdemServico> {
   const { sid, id, session } = await autorizar(storeId, osId);
+  exigirEntradaValidaV3(salvarOrcamentoSchemaV3, input, "orçamento");
   const servicosInput = Array.isArray(input.servicos) ? input.servicos : [];
   const pecasInput = Array.isArray(input.pecas) ? input.pecas : [];
 
@@ -311,6 +313,7 @@ export async function salvarOrcamentoV3(storeId: string, osId: string, input: Sa
 
 // Correção avançada usa o mesmo motor transacional, revisão e PIN da edição completa.
 export async function corrigirOrcamentoV3(storeId: string, osId: string, input: SalvarOrcamentoV3Input, revisao?: import("./edicao-completa-model").RevisaoEdicaoV3): Promise<OrdemServico> {
+  exigirEntradaValidaV3(salvarOrcamentoSchemaV3, input, "orçamento");
   const { corrigirOrcamentoCompletoSeguroV3 } = await import("./edicao-completa-actions");
   return corrigirOrcamentoCompletoSeguroV3(storeId, osId, input, revisao);
 }

@@ -330,7 +330,9 @@ export function OSPrintDocumentV3({ doc }: { doc: DocumentoOSV3 }) {
         <p className="text-[10px] text-zinc-600">
           {interna
             ? "Via interna de controle — documento de uso da assistência."
-            : "Declaro que recebi o equipamento e estou ciente das condições descritas nesta Ordem de Serviço."}
+            : doc.entregue
+              ? "Declaro que recebi o equipamento e estou ciente das condições descritas nesta Ordem de Serviço."
+              : "Declaro que deixei o equipamento na assistência para análise/serviço e estou ciente das condições descritas nesta Ordem de Serviço."}
         </p>
         <div className="mt-8 grid grid-cols-2 gap-10">
           <div className="text-center">

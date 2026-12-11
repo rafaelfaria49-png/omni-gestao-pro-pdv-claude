@@ -28,6 +28,7 @@ import {
 import { documentoMetaV3, type DocumentoTipoV3 } from "@/lib/operacoes-v3/documentos";
 import { montarOrcamentoClienteViewV4 } from "@/lib/operacoes-v4/orcamento-cliente-view";
 import { ButtonV3 } from "../UiV3";
+import styles from "../../operacoes-v3-skin.module.css";
 import { OSPrintDocumentV3 } from "./OSPrintDocumentV3";
 import { TermoGarantiaDocV3 } from "./TermoGarantiaDocV3";
 import { TermoEntregaDocV3 } from "./TermoEntregaDocV3";
@@ -121,7 +122,8 @@ export function PrintPreviewV3({
     <Dialog.Content data-og-print-overlay aria-describedby={undefined} onOpenAutoFocus={() => { retornoFoco.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }} onEscapeKeyDown={(e) => e.stopPropagation()} onCloseAutoFocus={(e) => { e.preventDefault(); retornoFoco.current?.focus(); }} className="fixed inset-0 z-[80] overflow-y-auto bg-zinc-700/60 outline-none">
       <style dangerouslySetInnerHTML={{ __html: PRINT_CSS }} />
 
-      <div data-no-print className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5 shadow-sm">
+      {/* A2-001 · F05: o portal fica fora do `.skin` da V3 — sem o escopo, o CTA "Imprimir" perdia a cor. */}
+      <div data-no-print className={`${styles.skin} sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5 shadow-sm`}>
         <div className="flex min-w-0 items-center gap-2">
           <Dialog.Title className="truncate text-sm font-semibold text-foreground">{meta.label} · {numero}</Dialog.Title>
           {!meta.cliente ? (

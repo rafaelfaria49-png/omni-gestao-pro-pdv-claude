@@ -39,6 +39,10 @@ vi.mock("./orcamento-actions", () => ({
 const aplicarTransicaoMock = vi.fn<AnyFn>(async () => ({}));
 vi.mock("./status-actions", () => ({ aplicarTransicaoStatusV3: (...args: unknown[]) => aplicarTransicaoMock(...args) }));
 
+// A1-001 (F18): compensação do sistema quando o caminho de status recusa (ex.: técnico sem cancelarOs).
+const compensarMock = vi.fn<AnyFn>(async () => "cancelada");
+vi.mock("./compensacao-os", () => ({ compensarOSIncompletaV3: (...args: unknown[]) => compensarMock(...args) }));
+
 import { criarOrcamentoRapidoV3 } from "./orcamento-rapido-actions";
 
 function inputBase(over: Partial<OrcamentoRapidoInputV3> = {}): OrcamentoRapidoInputV3 {
@@ -161,6 +165,27 @@ describe("criarOrcamentoRapidoV3 — compensação (falha pós-criação cancela
     aplicarTransicaoMock.mockRejectedValueOnce(new Error("Compensação também falhou."));
 
     await expect(criarOrcamentoRapidoV3("loja-x", inputBase())).rejects.toThrow(/Falha original/);
+  });
+
+  it("A1-001 (F18): sem `cancelarOs` (técnico) a OS NÃO fica órfã — a compensação do sistema cancela a OS criada", async () => {
+    resolverClienteMock.mockResolvedValue({ id: "c1", nome: "Cliente Teste" });
+    salvarOrcamentoMock.mockRejectedValueOnce(new Error("Falha simulada ao gravar."));
+    aplicarTransicaoMock.mockRejectedValueOnce(new Error("Sem permissão para alterar o status desta OS."));
+
+    await expect(criarOrcamentoRapidoV3("loja-x", inputBase())).rejects.toThrow(/Não foi possível concluir o Orçamento Rápido/);
+
+    expect(compensarMock).toHaveBeenCalledTimes(1);
+    const [params] = compensarMock.mock.calls[0]! as [{ storeId: string; osId: string; motivo: string }];
+    expect(params.storeId).toBe("loja-x");
+    expect(params.osId).toBe(aplicarTransicaoMock.mock.calls.at(-1)![1]);
+    expect(params.motivo).toContain("Falha simulada ao gravar.");
+  });
+
+  it("A1-001 (F18): quando o caminho de status cancela, a compensação do sistema não roda", async () => {
+    resolverClienteMock.mockResolvedValue({ id: "c1", nome: "Cliente Teste" });
+    salvarOrcamentoMock.mockRejectedValueOnce(new Error("Falha simulada ao gravar."));
+    await expect(criarOrcamentoRapidoV3("loja-x", inputBase())).rejects.toThrow(/Não foi possível concluir/);
+    expect(compensarMock).not.toHaveBeenCalled();
   });
 });
 

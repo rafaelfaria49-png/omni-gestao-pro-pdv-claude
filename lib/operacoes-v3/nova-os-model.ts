@@ -18,6 +18,7 @@
 // ============================================================================
 
 import type { OSPrioridade } from "@/types/os";
+import type { MovimentaEstoqueV3 } from "./movimenta-estoque-model";
 import type { OrcamentoLinhaKindV3 } from "./orcamento-model";
 import {
   limitarFatoAoAgoraV3,
@@ -115,8 +116,10 @@ export interface NovaOSItemV3 {
   /** Valor ao cliente por unidade (ignorado quando kind ≠ cobrado). */
   valorUnitario: number;
   kind: OrcamentoLinhaKindV3;
-  /** Marcação para baixa de estoque (NÃO executada nesta fase). */
+  /** Marcação legada do checkbox (NÃO é escolha explícita; o adapter a ignora). */
   baixaEstoque: boolean;
+  /** A3 · D-ESTOQUE: escolha explícita do operador; ausente = comportamento legado. */
+  movimentaEstoque?: MovimentaEstoqueV3;
   /** Garantia em dias (apenas serviços). */
   garantiaDias?: number;
   garantiaModeloId?: string;

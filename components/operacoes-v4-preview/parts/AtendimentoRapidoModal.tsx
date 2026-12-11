@@ -8,16 +8,19 @@ import { useEffect, useRef, useState } from "react";
 import { C, fmt } from "../tokens";
 import type { V4Vals } from "../use-v4-preview";
 import { useLojaAtiva } from "@/lib/loja-ativa";
-import { finalizarAtendimentoRapidoV3 } from "@/lib/operacoes-v3/atendimento-rapido-actions";
+import { finalizarAtendimentoRapidoV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import {
   resolverDatasAtendimentoFormV3,
   validarAtendimentoRapidoV3,
   SERVICOS_RAPIDOS_V3,
   type CamposDatasAtendimentoV3,
+  operacaoParaEnvioAtendimentoRapidoV3,
+  type OperacaoAtendimentoPendenteV3,
 } from "@/lib/operacoes-v3/atendimento-rapido-model";
 import { formatarDataOperacionalV3, hojeNaLojaV3, lerDataOperacionalV3 } from "@/lib/operacoes-v3/datas-operacionais-model";
 import { DataOperacionalCampoV3 } from "@/components/operacoes-v3/components/DataOperacionalCampoV3";
 import { getCaixaSessaoAbertaV3 } from "@/lib/operacoes-v3/pdv-servico-actions";
+import { gerarOperacaoIdV3 } from "@/lib/operacoes-v3/recebimento-misto-model";
 import { FORMAS_RECEBIMENTO_V3, type FormaRecebimentoV3 } from "@/lib/operacoes-v3/payment-model";
 import {
   atendimentoRapidoFormVazioV4,
@@ -31,6 +34,11 @@ import { ServicoCatalogLookup } from "./atendimento/ServicoCatalogLookup";
 import { atendDataCampo, atendGradeDatas, atendInput, atendLabel } from "./atendimento/field-styles";
 
 const FORMAS_SUPORTADAS = FORMAS_RECEBIMENTO_V3.filter((f) => f.suportada);
+
+// A1-001: a operação do atendimento em curso sobrevive a fechar/reabrir o modal (o conteúdo
+// desmonta): reabrir e reenviar o MESMO pedido retoma a mesma OS/recebimento, nunca cobra de
+// novo. Pedido diferente = atendimento novo. Limpa no sucesso.
+const operacaoPendentePorLojaV4 = new Map<string, OperacaoAtendimentoPendenteV3>();
 
 export function AtendimentoRapidoModal({ v }: { v: V4Vals }) {
   if (!v.atendimentoRapidoOpen) return null;
@@ -120,7 +128,12 @@ function AtendimentoRapidoModalContent({ v }: { v: V4Vals }) {
     if (!confirmado) return;
     setBusy(true);
     try {
-      const resultado = await finalizarAtendimentoRapidoV3(sid, inputV3);
+      const operacao = operacaoParaEnvioAtendimentoRapidoV3(operacaoPendentePorLojaV4.get(sid), inputV3, gerarOperacaoIdV3);
+      operacaoPendentePorLojaV4.set(sid, operacao);
+      const r = await finalizarAtendimentoRapidoV3ComResultado(sid, { ...inputV3, operacaoId: operacao.operacaoId });
+      if (!r.ok) throw new Error(r.mensagem);
+      const resultado = r.valor;
+      operacaoPendentePorLojaV4.delete(sid);
       v.onAtendimentoRapidoConcluido(resultado.osId);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Não foi possível finalizar o atendimento.");
