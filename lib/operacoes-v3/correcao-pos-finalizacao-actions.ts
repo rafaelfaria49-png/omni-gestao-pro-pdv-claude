@@ -22,7 +22,6 @@
 // ============================================================================
 
 import { createHash } from "node:crypto";
-import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma";
@@ -30,12 +29,10 @@ import type { EventoTimeline, OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { getSessionEntitlement } from "@/lib/auth/session-entitlement";
-import {
-  ADMIN_AUTHORIZATION_COOKIE,
-  resolvePinAuthorizationSecret,
-  verifyPinAuthorizationToken,
-} from "@/lib/auth/pin-authorization";
-import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
+import { verifyScopedSupervisorAuthorization, type SupervisorRef } from "@/lib/auth/supervisor-authorization";
+import { revalidarSupervisor } from "@/lib/auth/supervisor-credentials";
+import { sessaoCaixaPropriaAberta } from "@/lib/caixa/sessao-caixa-autorizada";
+import { exigirSessaoCaixaAutorizadaV3 } from "./caixa-sessao-autorizacao";
 import {
   estornarContaReceber,
   getContaReceberByLocalKey,
@@ -132,17 +129,20 @@ function indiceDoPagamentoId(id: string): number {
   return Number(pagamentoIdSchema.parse(id).slice(4));
 }
 
-async function exigirSupervisorPin(userId: string, storeId: string, action: string, resource: string) {
-  const jar = await cookies();
-  const pin = await verifyPinAuthorizationToken(
-    jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value,
-    resolvePinAuthorizationSecret(),
-    { userId, storeId, action, resource },
-  );
+type SessaoUsuarioV3 = Parameters<typeof verifyScopedSupervisorAuthorization>[0]["session"];
+type PinCorrecaoV3 = { ref: SupervisorRef; action: string };
+
+/**
+ * Contrato canônico do supervisor (SECURITY-004 · integração V3 Premium): token escopado à ação e
+ * ao recurso, supervisor individual pelo vínculo com a loja ou PIN global só em loja LISTADA
+ * (ação nova que move dinheiro/estoque ⇒ `exigirLojaListada`). Revalidado de novo na transação.
+ */
+async function exigirSupervisorPin(session: SessaoUsuarioV3, storeId: string, action: string, resource: string): Promise<PinCorrecaoV3> {
+  const pin = await verifyScopedSupervisorAuthorization({ session, storeId, action, resource, exigirLojaListada: true });
   if (!pin.ok) {
     throw new Error("Autorização específica de supervisor obrigatória. Solicite o PIN novamente.");
   }
-  return pin.payload;
+  return { ref: pin.ref, action };
 }
 
 /**
@@ -150,26 +150,33 @@ async function exigirSupervisorPin(userId: string, storeId: string, action: stri
  * MESMO operador já gravada é devolvida sem novo PIN — o replay não escreve nada. Operação nova
  * (ou de outro operador) continua exigindo o PIN vinculado ao recurso.
  */
-async function pinOuReplaySemEscrita(userId: string, storeId: string, action: string, osId: string, operacaoId: string, fingerprint: string) {
+async function pinOuReplaySemEscrita(session: SessaoUsuarioV3, storeId: string, action: string, osId: string, operacaoId: string, fingerprint: string): Promise<PinCorrecaoV3 | null> {
   try {
-    return await exigirSupervisorPin(userId, storeId, action, `${osId}:${fingerprint}`);
+    return await exigirSupervisorPin(session, storeId, action, `${osId}:${fingerprint}`);
   } catch (erroPin) {
     const row = await prisma.ordemServico.findFirst({ where: { id: osId, storeId }, select: { payload: true } });
     const { replay } = lerCorrecoes(row?.payload, operacaoId, fingerprint);
-    if (replay && rec(replay).operadorId === userId) return null;
+    if (replay && rec(replay).operadorId === session?.user?.id) return null;
     throw erroPin;
   }
 }
 
-async function supervisorAutorizado(tx: Tx, supervisorId: string | null | undefined) {
+/** Revalidação CENTRAL na transação (vínculo, pertença à loja, papel, versão do PIN; strict). */
+async function supervisorAutorizado(tx: Tx, pin: PinCorrecaoV3 | null, storeId: string) {
   // Sem PIN só chega aqui o replay que sumiu entre a leitura e a trava: recusa.
-  if (!supervisorId) throw new Error("Autorização específica de supervisor obrigatória. Solicite o PIN novamente.");
-  const supervisor = await tx.user.findFirst({
-    where: { id: supervisorId, ...SUPERVISOR_ROLE_FILTER },
-    select: { id: true, name: true },
-  });
-  if (!supervisor) throw new Error("Supervisor não autorizado.");
-  return supervisor;
+  if (!pin) throw new Error("Autorização específica de supervisor obrigatória. Solicite o PIN novamente.");
+  const ok = await revalidarSupervisor(tx, pin.ref, { storeId, action: pin.action, strict: true, travarVinculo: true });
+  if (!ok) throw new Error("Supervisor não autorizado.");
+  return { id: pin.ref.supervisorId, name: ok.name };
+}
+
+/**
+ * Posse da sessão de caixa (A3 · B-2): a Central só lança no caixa PRÓPRIO do operador. O token de
+ * supervisor da correção não é co-assinatura da gaveta (escopo diferente) — sessão de outro
+ * operador ou legada é recusada (fail-closed).
+ */
+async function exigirCaixaProprio(tx: Tx, storeId: string, sessaoId: string, usuarioId: string) {
+  await exigirSessaoCaixaAutorizadaV3(tx, { storeId, sessaoId, usuarioId, supervisorDoToken: null });
 }
 
 type RegistroCorrecaoV3 = Record<string, unknown> & { operacaoId: string; fingerprint: string };
@@ -274,11 +281,8 @@ export async function carregarCentralCorrecaoOSV3(storeId: string, osId: string)
   const os = row.payload as unknown as OrdemServico & Record<string, unknown>;
   const podeVerCustos = guard.permissions.operacoes.verCustos;
 
-  const sessaoAtual = await prisma.sessaoCaixa.findFirst({
-    where: { storeId: sid, status: "ABERTA" },
-    orderBy: { abertaEm: "desc" },
-    select: { id: true },
-  });
+  // A3 · B-2: o caixa sugerido é o PRÓPRIO do operador — nunca "a sessão aberta mais recente da loja".
+  const sessaoAtual = await sessaoCaixaPropriaAberta(sid, guard.session.user.id);
 
   const localKey = localKeyContaReceberOSV3(sid, id);
   const titulo = await getContaReceberByLocalKey(sid, localKey);
@@ -380,7 +384,7 @@ async function reclassificarPagamentoV3(modo: ModoReclassificacaoV3, input: Recl
 
   const acao = modo === "caixa_aberto" ? ACAO_CORRECAO_FORMA_V3 : ACAO_AJUSTE_CAIXA_FECHADO_V3;
   const fingerprint = hashRecurso([sid, osId, input.pagamentoId, formaNova, operacaoId]);
-  const pin = await pinOuReplaySemEscrita(guard.session.user.id, sid, acao, osId, operacaoId, fingerprint);
+  const pin = await pinOuReplaySemEscrita(guard.session, sid, acao, osId, operacaoId, fingerprint);
   // Fora da transação (o cliente global não entra nela). Só barra operação NOVA: replay vale.
   const periodoHoje = await verificarPeriodoFechado(sid, new Date());
   const operador = guard.session.user.name || guard.session.user.email || "Operador";
@@ -397,12 +401,13 @@ async function reclassificarPagamentoV3(modo: ModoReclassificacaoV3, input: Recl
         jaRegistrado: true,
       };
     }
-    const supervisor = await supervisorAutorizado(tx, pin?.supervisorId);
+    const supervisor = await supervisorAutorizado(tx, pin, sid);
     await conferirPendenciaFinanceiraV3(tx, sid, osId, "", "outro");
     if (periodoHoje.fechado) throw new Error("Período financeiro de hoje está fechado. Reabra o fechamento antes de corrigir.");
 
     const sessao = await travarSessaoCaixa(tx, sid, sessaoId);
     if (!sessao || sessao.status !== "ABERTA") throw new Error("Caixa fechado: abra o caixa para lançar a correção.");
+    await exigirCaixaProprio(tx, sid, sessao.id, guard.session.user.id);
 
     const row = await lerOSTravadaV3(tx, sid, osId);
     if (!row?.payloadValido) throw new Error("OS não encontrada nesta loja.");
@@ -675,7 +680,7 @@ export async function regularizarDiferencaPosPagamentoOSV3(input: RegularizarDif
   if (!ent.ok) throw new Error("Sessão inválida. Entre novamente.");
 
   const fingerprint = hashRecurso([sid, osId, desconto, destino, operacaoId]);
-  const pin = await pinOuReplaySemEscrita(guard.session.user.id, sid, ACAO_REGULARIZAR_DIFERENCA_V3, osId, operacaoId, fingerprint);
+  const pin = await pinOuReplaySemEscrita(guard.session, sid, ACAO_REGULARIZAR_DIFERENCA_V3, osId, operacaoId, fingerprint);
   const periodoHoje = await verificarPeriodoFechado(sid, new Date());
   const operador = guard.session.user.name || guard.session.user.email || "Operador";
 
@@ -692,7 +697,7 @@ export async function regularizarDiferencaPosPagamentoOSV3(input: RegularizarDif
         jaRegistrado: true,
       };
     }
-    const supervisor = await supervisorAutorizado(tx, pin?.supervisorId);
+    const supervisor = await supervisorAutorizado(tx, pin, sid);
     await conferirPendenciaFinanceiraV3(tx, sid, osId, "", "outro");
     if (periodoHoje.fechado) throw new Error("Período financeiro de hoje está fechado. Reabra o fechamento antes de corrigir.");
 
@@ -700,6 +705,7 @@ export async function regularizarDiferencaPosPagamentoOSV3(input: RegularizarDif
     if (destino === "estorno_caixa" && (!sessao || sessao.status !== "ABERTA")) {
       throw new Error("Caixa fechado: abra o caixa para devolver a diferença ou converta em Crédito do Cliente.");
     }
+    if (sessao) await exigirCaixaProprio(tx, sid, sessao.id, guard.session.user.id);
 
     const row = await lerOSTravadaV3(tx, sid, osId);
     if (!row?.payloadValido) throw new Error("OS não encontrada nesta loja.");
@@ -965,7 +971,7 @@ export async function registrarDeltaEstoquePosEntregaOSV3(input: DeltaEstoquePos
 
   // C6 (P2-3): o PIN cobre TUDO o que o supervisor viu — tipo, nome e custo informados inclusive.
   const fingerprint = hashRecurso([sid, osId, produtoId, plano.quantidade, movimentaEstoque, kind, (input.nome ?? "").trim(), money(Number(input.custoUnitario) || 0), operacaoId]);
-  const pin = await pinOuReplaySemEscrita(guard.session.user.id, sid, ACAO_DELTA_ESTOQUE_POS_ENTREGA_V3, osId, operacaoId, fingerprint);
+  const pin = await pinOuReplaySemEscrita(guard.session, sid, ACAO_DELTA_ESTOQUE_POS_ENTREGA_V3, osId, operacaoId, fingerprint);
   const operador = guard.session.user.name || guard.session.user.email || "Operador";
   const podeVerCustos = guard.permissions.operacoes.verCustos;
 
@@ -975,7 +981,7 @@ export async function registrarDeltaEstoquePosEntregaOSV3(input: DeltaEstoquePos
     if (!row?.payloadValido) throw new Error("OS não encontrada nesta loja.");
     const { correcoes, replay } = lerCorrecoes(row.payload, operacaoId, fingerprint);
     if (replay) return { os: row.payload as unknown as OrdemServico, baixouEstoque: Boolean(replay.baixouEstoque), jaRegistrado: true };
-    const supervisor = await supervisorAutorizado(tx, pin?.supervisorId);
+    const supervisor = await supervisorAutorizado(tx, pin, sid);
     if (row.payload.status === "cancelada" || row.payload.operacaoStatusV3 === "cancelada" || row.payload.estoqueRestaurado === true) {
       throw new Error("OS cancelada (estoque restaurado): não recebe itens pós-entrega.");
     }
