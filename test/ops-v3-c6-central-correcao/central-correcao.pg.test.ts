@@ -1191,4 +1191,54 @@ describe("integração A3/004 · Central de Correção no contrato canônico", (
     await expect(salvarEdicaoCompletaOSV3(B, osB, d, r)).rejects.toThrow(/[Ss]upervisor/);
     expect(JSON.stringify(await lerOS(osB))).toBe(antes);
   });
+
+  // PRE-RELEASE-CLOSURE-002 · Edição completa no contrato ESTRITO (antes: PIN global valia em qualquer
+  // loja com SUPERVISOR_PIN_STORE_IDS vazia). Transição: loja listada segue com o PIN global.
+  async function tokenGlobalEdicao(storeId: string, recurso: string) {
+    jar.token = await createPinAuthorizationToken(
+      { userId: sessao.id, storeId, supervisorId: SUPERVISOR_ID, action: ACAO_EDICAO_OS_V3, resource: recurso },
+      process.env.PIN_AUTHORIZATION_SECRET!,
+    );
+  }
+
+  it("Edição completa: PIN GLOBAL em loja NÃO listada é recusado com orientação; lista vazia também recusa; nada é gravado", async () => {
+    const sid = await novaLoja();
+    const clienteId = await novoCliente(sid, "153.509.460-56");
+    const osId = await novaOS(sid, 100, { clienteId });
+    const listaOriginal = process.env.SUPERVISOR_PIN_STORE_IDS;
+    try {
+      for (const lista of [(listaOriginal ?? "").split(",").filter((s) => s && s !== sid).join(","), ""]) {
+        process.env.SUPERVISOR_PIN_STORE_IDS = lista;
+        const antes = JSON.stringify(await lerOS(osId));
+        const { d, r, recurso } = await edicaoComValor(sid, osId, 130);
+        await tokenGlobalEdicao(sid, recurso);
+        await expect(salvarEdicaoCompletaOSV3(sid, osId, d, r)).rejects.toThrow(/PIN global não habilitado para esta loja/);
+        expect(JSON.stringify(await lerOS(osId))).toBe(antes);
+      }
+    } finally {
+      process.env.SUPERVISOR_PIN_STORE_IDS = listaOriginal;
+    }
+  });
+
+  it("Edição completa: transição — loja LISTADA continua aceitando o PIN global (operador legítimo não fica bloqueado)", async () => {
+    const sid = await novaLoja();
+    const clienteId = await novoCliente(sid, "714.602.380-01");
+    const osId = await novaOS(sid, 100, { clienteId });
+    const { d, r, recurso } = await edicaoComValor(sid, osId, 110);
+    await tokenGlobalEdicao(sid, recurso);
+    await salvarEdicaoCompletaOSV3(sid, osId, d, r);
+    expect(((await lerOS(osId)).edicoesCompletasV3 as Payload[]).at(-1)!.supervisorId).toBe(SUPERVISOR_ID);
+  });
+
+  it("Edição completa: política da loja com PIN global DESLIGADO (cutover 004) recusa mesmo listada", async () => {
+    const sid = await novaLoja();
+    await prisma.supervisorStorePolicy.create({ data: { storeId: sid, legacyGlobalPinAllowed: false } });
+    const clienteId = await novoCliente(sid, "248.438.034-80");
+    const osId = await novaOS(sid, 100, { clienteId });
+    const antes = JSON.stringify(await lerOS(osId));
+    const { d, r, recurso } = await edicaoComValor(sid, osId, 140);
+    await tokenGlobalEdicao(sid, recurso);
+    await expect(salvarEdicaoCompletaOSV3(sid, osId, d, r)).rejects.toThrow(/PIN global não habilitado para esta loja/);
+    expect(JSON.stringify(await lerOS(osId))).toBe(antes);
+  });
 });
