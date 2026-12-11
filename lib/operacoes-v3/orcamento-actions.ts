@@ -95,6 +95,7 @@ import {
 } from "./datas-operacionais-model";
 import { exigirEntradaValidaV3, salvarOrcamentoSchemaV3 } from "./limites-entrada-model";
 import { redigirCustosOSV3 } from "./cost-privacy";
+import { completarCustosDoCatalogoV3 } from "./custo-catalogo-server";
 
 /** Conferência + materialização na mesma transação, com os limites dos writers de pagamento. */
 const TX_MATERIALIZAR_ORCAMENTO_V3 = { maxWait: 5_000, timeout: 15_000 } as const;
@@ -249,6 +250,12 @@ export async function salvarOrcamentoV3(storeId: string, osId: string, input: Sa
   exigirEntradaValidaV3(salvarOrcamentoSchemaV3, input, "orçamento");
   const servicosInput = Array.isArray(input.servicos) ? input.servicos : [];
   const pecasInput = Array.isArray(input.pecas) ? input.pecas : [];
+  // SEC-02 (C6): sem `verCustos`, peça NOVA de catálogo grava o custo do cadastro da loja.
+  const custoCatalogoPorId = new Map(
+    (podeVerCustos ? [] : await completarCustosDoCatalogoV3(prisma, sid, pecasInput, () => true))
+      .filter((p) => typeof p.produtoId === "string" && p.produtoId.trim())
+      .map((p) => [p.id, p.custoUnitario] as const),
+  );
 
   const { os } = await gravarSobTrava(sid, id, (payload) => {
     const atual = orcamentoEditavel(payload);
@@ -299,7 +306,7 @@ export async function salvarOrcamentoV3(storeId: string, osId: string, input: Sa
     const pecasSeguras = podeVerCustos
       ? pecasInput
       : pecasInput.map((p) => {
-          const prev = custosPecaOrig.get(p.id);
+          const prev = custosPecaOrig.get(p.id) ?? custoCatalogoPorId.get(p.id);
           const { custoUnitario: _ignored, ...rest } = p;
           return prev !== undefined ? { ...rest, custoUnitario: prev } : rest;
         });

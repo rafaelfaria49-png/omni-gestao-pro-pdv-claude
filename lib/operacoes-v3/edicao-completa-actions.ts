@@ -25,6 +25,7 @@ import { adicionarVersaoTermoGarantiaV3, lerVersoesTermoGarantiaV3 } from "./gar
 import { lerEntregaV3 } from "./pos-venda-model";
 import { diaNaLojaV3, hojeNaLojaV3 } from "./datas-operacionais-model";
 import { versionarDocumentosEdicaoOSV3 } from "./edicao-documentos-model";
+import { completarCustosDoCatalogoV3 } from "./custo-catalogo-server";
 import { lerProvaEntradaV3 } from "./prova-entrada-model";
 import {
   preservarCustosPersistidosEdicaoV3,
@@ -125,6 +126,16 @@ export async function carregarEdicaoCompletaOSV3(storeId: string, osId: string) 
   }, { ...TX_PAYLOAD_OS_V3, isolationLevel: "Serializable" });
 }
 
+/**
+ * SEC-02 (C6): sem `verCustos`, custos já persistidos ficam como estão e a peça NOVA de catálogo
+ * grava o custo do cadastro da loja (o catálogo chega à tela sem custo).
+ */
+async function preservarCustosComCatalogoV3(tx: Prisma.TransactionClient, storeId: string, d: EdicaoCompletaV3, persistido: EdicaoCompletaV3): Promise<EdicaoCompletaV3> {
+  const preservado = preservarCustosPersistidosEdicaoV3(d, persistido);
+  const persistidas = new Set(persistido.pecas.map((p) => p.id));
+  return { ...preservado, pecas: await completarCustosDoCatalogoV3(tx, (storeId ?? "").trim(), preservado.pecas, (p) => !persistidas.has(p.id)) };
+}
+
 export async function revisarEdicaoCompletaOSV3(storeId: string, osId: string, entrada: EdicaoCompletaV3, revisao: RevisaoEdicaoV3) {
   const guard = await autorizarEdicao(storeId, osId);
   const podeVerCustos = guard.permissions.operacoes.verCustos;
@@ -133,7 +144,7 @@ export async function revisarEdicaoCompletaOSV3(storeId: string, osId: string, e
     const c = await carregarTravado(tx, storeId, osId);
     if (c.versao !== r.versao) throw new Error("A OS, o cliente ou a cobrança mudou. Reabra o formulário e revise os dados atuais.");
     const antesPersistido = semearEdicaoCompletaV3(c.row.payload, c.titulo);
-    const dEfetivo = podeVerCustos ? dValidado : preservarCustosPersistidosEdicaoV3(dValidado, antesPersistido);
+    const dEfetivo = podeVerCustos ? dValidado : await preservarCustosComCatalogoV3(tx, storeId, dValidado, antesPersistido);
     const p = await conferirAlteracoes(tx, storeId, c.row, c.titulo, dEfetivo, guard.permissions);
     if (!p.alteracoes.length) throw new Error("Nenhuma alteração para salvar.");
     return {
@@ -157,7 +168,7 @@ export async function salvarEdicaoCompletaOSV3(storeId: string, osId: string, en
   const resultado = await prisma.$transaction(async (tx) => {
     const c = await carregarTravado(tx, storeId, osId);
     const antesPersistido = semearEdicaoCompletaV3(c.row.payload, c.titulo);
-    const d = podeVerCustos ? dValidado : preservarCustosPersistidosEdicaoV3(dValidado, antesPersistido);
+    const d = podeVerCustos ? dValidado : await preservarCustosComCatalogoV3(tx, storeId, dValidado, antesPersistido);
     const supervisor = await tx.user.findFirst({ where: { id: pin.payload.supervisorId, ...SUPERVISOR_ROLE_FILTER }, select: { id: true, name: true } });
     if (!supervisor) throw new Error("Supervisor não está mais autorizado.");
     const edicoes = Array.isArray(c.row.payload.edicoesCompletasV3) ? c.row.payload.edicoesCompletasV3 as Array<Record<string, unknown>> : [];

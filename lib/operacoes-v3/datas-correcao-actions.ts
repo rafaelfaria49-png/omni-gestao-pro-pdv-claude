@@ -17,6 +17,7 @@
 // ============================================================================
 
 import { adicionarVersaoTermoGarantiaV3, lerVersoesTermoGarantiaV3 } from "./garantia-termos-model";
+import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy";
 import { revalidatePath } from "next/cache";
 import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
@@ -176,7 +177,7 @@ export async function corrigirDatasOSV3(
     } catch (e) {
       console.error("[corrigirDatasOSV3 revalidatePath]", e);
     }
-    return { ok: true, diff: resultado.diff, garantia: resultado.garantia, os: resultado.next as unknown as OrdemServico };
+    return { ok: true, diff: resultado.diff, garantia: resultado.garantia, os: redigirCustosOSV3(resultado.next as unknown as OrdemServico, guard.permissions?.operacoes?.verCustos === true) };
   } catch (e) {
     if (e instanceof RecusaCorrecaoV3) return e.falha;
     throw e;

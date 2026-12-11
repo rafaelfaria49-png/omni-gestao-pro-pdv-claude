@@ -168,3 +168,20 @@ export function preservarCustosPersistidosEdicaoV3(
     }),
   };
 }
+
+/**
+ * SEC-02 (C6): redige a OS contida no RESULTADO de uma action (`os`, `resultado.os`,
+ * `recebimento.os`) ou a própria OS quando o resultado É a OS. Demais campos intactos.
+ */
+export function redigirOSDoResultadoV3<T>(r: T, podeVerCustos: boolean): T {
+  if (podeVerCustos || !isRecord(r)) return r;
+  const out: Record<string, unknown> = { ...r };
+  let tocou = false;
+  for (const k of ["os", "resultado", "recebimento"] as const) {
+    const v = out[k];
+    if (!isRecord(v)) continue;
+    out[k] = k === "os" ? redigirCustosOSV3(v, false) : redigirOSDoResultadoV3(v, false);
+    tocou = true;
+  }
+  return (tocou ? out : redigirCustosOSV3(r, false)) as T;
+}
