@@ -162,12 +162,18 @@ export async function salvarEdicaoCompletaOSV3(storeId: string, osId: string, en
   const podeVerCustos = guard.permissions.operacoes.verCustos;
   const dValidado = validarEdicaoCompletaV3(entrada), r = revisaoSchema.parse(revisao);
   // OPS-V3-A3-SECURITY-CLOSURE-003: verificação central (escopo estrito, conta elegível ao PIN global, supervisor revalidado); revalidado de novo na transação.
-  const pin = await verifyScopedSupervisorAuthorization({ session: guard.session, storeId, action: ACAO_EDICAO_OS_V3, resource: recursoEdicao(storeId, osId, dValidado, r) });
-  if (!pin.ok) throw new Error("Autorização específica de supervisor obrigatória. Revise e solicite o PIN novamente.");
+  // OPS-V3-PREMIUM-PRE-RELEASE-CLOSURE-002: a edição reescreve a cobrança (move dinheiro) ⇒ contrato ESTRITO:
+  // supervisor individual pelo vínculo com a loja; PIN GLOBAL só em loja LISTADA em `SUPERVISOR_PIN_STORE_IDS`
+  // (sem lista, nenhuma loja — não vale mais "lista vazia = todas").
+  const pin = await verifyScopedSupervisorAuthorization({ session: guard.session, storeId, action: ACAO_EDICAO_OS_V3, resource: recursoEdicao(storeId, osId, dValidado, r), exigirLojaListada: true });
+  if (!pin.ok) {
+    if (pin.reason === "store_not_eligible") throw new Error("PIN global não habilitado para esta loja. Use o PIN do supervisor individual vinculado à loja.");
+    throw new Error("Autorização específica de supervisor obrigatória. Revise e solicite o PIN novamente.");
+  }
   const resultado = await prisma.$transaction(async (tx) => {
     const c = await carregarTravado(tx, storeId, osId);
     // SECURITY-004: revalidação central na transação (individual ou PIN global, conforme o token).
-    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId, action: ACAO_EDICAO_OS_V3, travarVinculo: true });
+    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId, action: ACAO_EDICAO_OS_V3, strict: true, travarVinculo: true });
     if (!revalidado) throw new Error("Supervisor não está mais autorizado.");
     const supervisor = { id: pin.ref.supervisorId, name: revalidado.name };
     // SEC-02 (C6): sem verCustos, custo vem do persistido / cadastro — nunca da tela.
