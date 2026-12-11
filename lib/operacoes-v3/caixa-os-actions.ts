@@ -21,9 +21,8 @@ import type { OrdemServico } from "@/types/os";
 import { localKeyContaReceberOSV3, type ComprovanteReciboV3 } from "./payment-model";
 import { statusV3FromOS } from "./status-machine";
 import { autorizadaParaEntregaFinanceiraV3, projetarEntregaFinanceiraV3 } from "./delivery-financial-guard";
-import { dispensaPreAutorizadaPorSupervisorV3, lerAberturaSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
-import { globalSupervisorPinListedForStore } from "@/lib/auth/supervisor-authorization";
-import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
+import { ACAO_ENTREGA_SEM_COBRANCA_V3, dispensaPreAutorizadaPorSupervisorV3, lerAberturaSessaoCaixaV3, supervisorRefDaDispensaV3 } from "./caixa-sessao-autorizacao";
+import { revalidarSupervisor } from "@/lib/auth/supervisor-credentials";
 
 const SEM_PERMISSAO_CAIXA_OS = "Seu perfil não pode consultar OS no caixa.";
 const LIMITE_BUSCA = 20;
@@ -69,25 +68,26 @@ async function exigirCaixaOS(storeId: string): Promise<string> {
   return sid;
 }
 
-/** Supervisores (das dispensas pré-autorizadas destas OS) que AINDA são supervisores — mesma revalidação do writer. */
-async function supervisoresAtivosDasDispensas(rows: Array<{ payload: unknown }>): Promise<Set<string>> {
-  const ids = [
-    ...new Set(
-      rows
-        .map((r) => ((r.payload as Payload | null)?.entregaSemCobrancaV3 as { supervisorId?: unknown } | undefined)?.supervisorId)
-        .filter((v): v is string => typeof v === "string" && v.trim().length > 0),
-    ),
-  ];
-  if (ids.length === 0) return new Set();
-  const ativos = await prisma.user.findMany({ where: { id: { in: ids }, ...SUPERVISOR_ROLE_FILTER }, select: { id: true } });
-  return new Set(ativos.map((u) => u.id));
+/**
+ * OS (ids) cuja dispensa pré-autorizada AINDA tem supervisor válido nesta loja — a MESMA revalidação
+ * central do writer (SECURITY-004: individual por vínculo/pertença/papel; PIN global só em loja listada
+ * e com a política da loja permitindo).
+ */
+async function supervisoresAtivosDasDispensas(sid: string, rows: Array<{ id: string; payload: unknown }>): Promise<Set<string>> {
+  const validas = new Set<string>();
+  for (const r of rows) {
+    const ref = supervisorRefDaDispensaV3((r.payload as Payload | null)?.entregaSemCobrancaV3);
+    if (!ref) continue;
+    if (await revalidarSupervisor(prisma, ref, { storeId: sid, action: ACAO_ENTREGA_SEM_COBRANCA_V3, strict: true })) validas.add(r.id);
+  }
+  return validas;
 }
 
 function resumir(
   sid: string,
   row: { id: string; numero: string | null; equipamento: string; valorTotal: number; payload: unknown },
   titulo: Parameters<typeof projetarEntregaFinanceiraV3>[0]["titulo"],
-  supervisoresAtivos: Set<string>,
+  dispensasComSupervisorValido: Set<string>,
 ): OSCaixaResumoV3 {
   const payload = (row.payload && typeof row.payload === "object" ? row.payload : {}) as Payload;
   const status = statusV3FromOS(payload);
@@ -96,9 +96,7 @@ function resumir(
   // D-CAIXA-2: no caixa, "sem cobrança" só com a dispensa pré-autorizada pelo gerente.
   const semCobrancaSemGerente =
     projecao.decisao === "ALLOW_AUTHORIZED_NO_CHARGE" &&
-    (!dispensaPreAutorizadaPorSupervisorV3(payload.entregaSemCobrancaV3, sid) ||
-      !globalSupervisorPinListedForStore(sid) ||
-      !supervisoresAtivos.has(String((payload.entregaSemCobrancaV3 as { supervisorId?: unknown } | undefined)?.supervisorId ?? "")));
+    (!dispensaPreAutorizadaPorSupervisorV3(payload.entregaSemCobrancaV3, sid) || !dispensasComSupervisorValido.has(row.id));
   // SECURITY-004 · AUTHORIZED_CREDIT_DELIVERY=APPROVED: saldo JÁ formalizado a prazo (guarda oficial
   // ALLOW_AUTHORIZED_CREDIT) é entregável no caixa; o saldo continua em aberto no título.
   const creditoFormalizado = projecao.decisao === "ALLOW_AUTHORIZED_CREDIT";
@@ -189,7 +187,7 @@ export async function buscarOSNoCaixaV3(storeId: string, termo: string): Promise
     select: { id: true, numero: true, equipamento: true, valorTotal: true, payload: true },
   });
   const titulo = await titulosPorOS(sid, rows.map((r) => r.id));
-  const supervisores = await supervisoresAtivosDasDispensas(rows);
+  const supervisores = await supervisoresAtivosDasDispensas(sid, rows.filter((r) => (r.payload as Payload | null)?.entregaSemCobrancaV3));
   return rows.map((r) => resumir(sid, r, titulo(r.id), supervisores));
 }
 
@@ -203,7 +201,7 @@ export async function resumoOSNoCaixaV3(storeId: string, osId: string): Promise<
   });
   if (!row) throw new Error("OS não encontrada nesta loja.");
   const titulo = await titulosPorOS(sid, [row.id]);
-  return resumir(sid, row, titulo(row.id), await supervisoresAtivosDasDispensas([row]));
+  return resumir(sid, row, titulo(row.id), await supervisoresAtivosDasDispensas(sid, [row]));
 }
 
 /**

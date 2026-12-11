@@ -97,6 +97,15 @@ export type PinAuthorizationPayload = Readonly<{
   /** Epoch-seconds. */
   exp: number
   nonce: string
+  /**
+   * SECURITY-004: tipo do supervisor. Ausente = PIN GLOBAL legado (`supervisorId` = `User.id`).
+   * `"store"` = supervisor INDIVIDUAL (`supervisorId` = `AdminUser.id`), com a credencial e a versão
+   * dela no momento da emissão — rotação/revogação invalida o token no consumo.
+   */
+  supervisorKind?: "store"
+  credentialId?: string
+  credentialVersion?: number
+  grantVersion?: number
 }>
 
 export type PinAuthorizationFailure =
@@ -191,10 +200,18 @@ export async function createPinAuthorizationToken(
     /** Escopo opcional — quando presente, vira parte do payload ASSINADO. */
     action?: string
     resource?: string
+    /** SECURITY-004: supervisor individual (ausente = PIN global legado). */
+    supervisorKind?: "store"
+    credentialId?: string
+    credentialVersion?: number
+    grantVersion?: number
   },
   secret: string,
   nowMs: number = Date.now(),
 ): Promise<string> {
+  if (input.supervisorKind === "store" && (!input.credentialId || !Number.isInteger(input.credentialVersion) || !Number.isInteger(input.grantVersion))) {
+    throw new Error("Autorização individual exige credencial e versões")
+  }
   const iat = Math.floor(nowMs / 1000)
   const action = input.action?.trim()
   const resource = input.resource?.trim()
@@ -208,6 +225,9 @@ export async function createPinAuthorizationToken(
     nonce: randomNonce(),
     ...(action ? { action } : {}),
     ...(resource ? { resource } : {}),
+    ...(input.supervisorKind === "store"
+      ? { supervisorKind: "store" as const, credentialId: input.credentialId, credentialVersion: input.credentialVersion, grantVersion: input.grantVersion }
+      : {}),
   }
   const body = base64UrlEncode(encoder.encode(JSON.stringify(payload)))
   const key = await deriveKey(secret)
@@ -226,7 +246,18 @@ function isPayloadShape(value: unknown): value is PinAuthorizationPayload {
     typeof p.exp === "number" &&
     typeof p.nonce === "string" &&
     (p.action === undefined || typeof p.action === "string") &&
-    (p.resource === undefined || typeof p.resource === "string")
+    (p.resource === undefined || typeof p.resource === "string") &&
+    // SECURITY-004: tipo individual exige credencial + versão; qualquer outro valor é malformado.
+    (p.supervisorKind === undefined ||
+      (p.supervisorKind === "store" &&
+        typeof p.credentialId === "string" &&
+        p.credentialId.length > 0 &&
+        typeof p.credentialVersion === "number" &&
+        Number.isInteger(p.credentialVersion) &&
+        p.credentialVersion > 0 &&
+        typeof p.grantVersion === "number" &&
+        Number.isInteger(p.grantVersion) &&
+        p.grantVersion > 0))
   )
 }
 

@@ -8,8 +8,8 @@ import { APARELHO_CORRECAO_NAO_INTEGRADA, linhasAparelhoDoPayload } from "@/lib/
  * nem fiscal. Sem schema novo — reusa `ContaReceberTitulo` + o motor de estorno/cancelamento.
  *
  * Reaproveita EXATAMENTE a convenção de localKey de `upsertVendaInTransaction`
- * (`pdv-aprazo-{pedidoId}` / `pdv-aprazo-{pedidoId}-{n}`), então cancelamento/estorno
- * existentes continuam varrendo `startsWith pdv-aprazo-{pedidoId}`.
+ * (`pdv-aprazo-{pedidoId}` / `pdv-aprazo-{pedidoId}-{n}`). Os títulos já existentes
+ * passam pela mesma verificação de vínculo usada no cancelamento.
  *
  * Guardas: motivo + PIN supervisor; venda não cancelada; há saldo à prazo; cliente
  * vinculado (à prazo exige cliente); período fechado bloqueia; títulos já recebidos
@@ -21,11 +21,13 @@ import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { requireCorrecaoVendaAuth } from "@/lib/vendas/guard-correcao-venda"
 import { assertVendaFiscalEditavel } from "@/lib/fiscal/venda-fiscal-state-machine"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
-import { authenticateSupervisorPin } from "@/lib/auth/verify-supervisor-pin"
+import { autenticarSupervisorPinInline, exigirSupervisorNaCorrecaoVenda, respostaSupervisorPinNegado, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-pin-inline"
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
-import { cancelContaReceber, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
+import { cancelContaReceber, TituloReceberAlteradoError, upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { consultarTitulosDaVenda, travarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import { computeParcelamentoPlan, round2 } from "@/lib/vendas/correcao-parcelamento-plan"
 import { aPrazoExigeCliente } from "@/lib/vendas/correcao-cliente-titulo-plan"
@@ -38,6 +40,8 @@ export const revalidate = 0
 type Body = {
   motivo?: string
   supervisorPin?: string
+  /** SECURITY-004: supervisor escolhido na tela (opcional; obrigatório quando o PIN não identifica um só). */
+  supervisorId?: string
   parcelas?: number
   primeiroVencimento?: string
   intervaloDias?: number
@@ -118,8 +122,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!supervisorPin) {
       return NextResponse.json({ ok: false, error: "PIN de supervisor obrigatório", code: "pin_required" }, { status: 403 })
     }
-    const admin = await authenticateSupervisorPin(supervisorPin)
-    if (!admin) return NextResponse.json({ ok: false, error: "PIN de supervisor inválido", code: "pin_invalid" }, { status: 401 })
+    // SECURITY-004: PIN escopado à loja (individual com vínculo; global só onde ainda vale) + rate limit.
+    const admin = await autenticarSupervisorPinInline({ userId: session?.user?.id ?? "", storeId, pin: supervisorPin, supervisorId: body.supervisorId, acao: "venda_corrigir_parcelas" })
+    if (!admin.ok) return respostaSupervisorPinNegado(admin)
     const supervisorName = admin.name || "Supervisor"
 
     // Período fechado (consistente com correção de pagamento).
@@ -132,10 +137,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     // Títulos atuais da venda. Bloqueia se algum já recebido (pago/parcial).
-    const existentes = await prisma.contaReceberTitulo.findMany({
-      where: { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
-      select: { id: true, localKey: true, status: true },
-    })
+    const existentes = await consultarTitulosDaVenda(prisma, venda)
     for (const t of existentes) {
       const st = normalizeReceberStatus(t.status)
       if (st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL) {
@@ -150,85 +152,98 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const now = new Date()
     const novosLocalKeys = new Set(plan.itens.map((i) => i.localKey))
 
-    // 1) Cancela/estorna títulos antigos cujo localKey NÃO será reaproveitado.
     let titulosCancelados = 0
-    for (const t of existentes) {
-      const st = normalizeReceberStatus(t.status)
-      if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
-      if (novosLocalKeys.has(t.localKey ?? "")) continue // será atualizado in-place
-      try {
-        await estornarMovimentacaoPorReferencia(storeId, t.id, "receber") // no-op se nunca recebido
-      } catch (e) {
-        console.error("[vendas/corrigir-parcelas] estorno falhou:", t.localKey, e)
+    await prisma.$transaction(async (tx) => {
+      await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_parcelas" })
+      const titulosTravados = await travarTitulosDaVenda(tx, venda, { compensar: true })
+      if (titulosTravados.length !== existentes.length || titulosTravados.some((t, i) => {
+        const st = normalizeReceberStatus(t.status)
+        return t.id !== existentes[i].id || st === RECEBER_STATUS.PAGO || st === RECEBER_STATUS.PARCIAL
+      })) throw new VinculoTituloVendaInvalido()
+      // Títulos reaproveitados também ficam travados até o commit.
+      const carteirasParaRecalcular = new Set<string>()
+      for (const t of titulosTravados) {
+        const st = normalizeReceberStatus(t.status)
+        if (st === RECEBER_STATUS.CANCELADO || st === RECEBER_STATUS.ESTORNADO) continue
+        if (novosLocalKeys.has(t.localKey ?? "")) continue // será atualizado in-place
+        const res = await cancelContaReceber({ db: tx, storeId, id: t.id, motivo, userLabel: operador, exigirSemRecebimento: true })
+        if (!res.ok) throw new Error("Não foi possível cancelar o título durante o reparcelamento.")
+        const estorno = await estornarMovimentacaoPorReferencia(storeId, t.id, "receber", { db: tx, carteirasParaRecalcular })
+        if (!estorno.ok) throw new Error("Não foi possível compensar o título durante o reparcelamento.")
+        titulosCancelados += 1
       }
-      const res = await cancelContaReceber({ storeId, id: t.id, motivo, userLabel: operador })
-      if (res.ok) titulosCancelados += 1
-    }
 
-    // 2) Upsert das novas parcelas (cria ou atualiza in-place pelo localKey).
-    let primeiroTituloId: string | null = null
-    for (const it of plan.itens) {
-      const desc =
-        plan.parcelas === 1
-          ? `Venda PDV ${pedidoId} — À prazo (reparcelado)`
-          : `Venda PDV ${pedidoId} — À prazo ${it.numero}/${plan.parcelas} (reparcelado)`
-      await upsertContaReceber({
-        storeId,
-        localKey: it.localKey,
-        descricao: desc,
-        cliente: venda.clienteNome || "Cliente",
-        valor: it.valor,
-        vencimento: it.vencimento,
-        status: "pendente",
-        payloadPatch: {
-          tipo: "pdv_aprazo",
-          numeroParcela: it.numero,
-          totalParcelas: plan.parcelas,
-          total_value: totalAPrazo,
-          origemReparcelamento: true,
-          vendas: [{ saleId: pedidoId, total: totalAPrazo }],
-        },
-        historicoEntrada: { tipo: "reparcelamento", userLabel: operador, motivo },
-      })
-      if (it.numero === 1) {
-        const t = await prisma.contaReceberTitulo.findUnique({
-          where: { storeId_localKey: { storeId, localKey: it.localKey } },
-          select: { id: true },
+      // 2) Upsert das novas parcelas (cria ou atualiza in-place pelo localKey).
+      let primeiroTituloId: string | null = null
+      for (const it of plan.itens) {
+        const desc =
+          plan.parcelas === 1
+            ? `Venda PDV ${pedidoId} — À prazo (reparcelado)`
+            : `Venda PDV ${pedidoId} — À prazo ${it.numero}/${plan.parcelas} (reparcelado)`
+        await upsertContaReceber({
+          db: tx,
+          storeId,
+          localKey: it.localKey,
+          idExistenteEsperado: titulosTravados.find((t) => t.localKey === it.localKey)?.id ?? null,
+          descricao: desc,
+          cliente: venda.clienteNome || "Cliente",
+          valor: it.valor,
+          vencimento: it.vencimento,
+          status: "pendente",
+          payloadPatch: {
+            tipo: "pdv_aprazo",
+            numeroParcela: it.numero,
+            totalParcelas: plan.parcelas,
+            total_value: totalAPrazo,
+            origemReparcelamento: true,
+            vendas: [{ saleId: pedidoId, total: totalAPrazo }],
+          },
+          historicoEntrada: { tipo: "reparcelamento", userLabel: operador, motivo },
         })
-        primeiroTituloId = t?.id ?? null
+        if (it.numero === 1) {
+          const t = await tx.contaReceberTitulo.findUnique({
+            where: { storeId_localKey: { storeId, localKey: it.localKey } },
+            select: { id: true },
+          })
+          primeiroTituloId = t?.id ?? null
+        }
       }
-    }
 
-    // 3) Atualiza payload (aPrazoConfig) + FK + auditoria.
-    const newPayload: Record<string, unknown> = { ...payload }
-    newPayload.aPrazoConfig = {
-      parcelas: plan.parcelas,
-      primeiroVencimento: plan.itens[0]?.vencimento,
-      intervalDias: plan.intervaloDias,
-    }
-    const correcao = {
-      at: now.toISOString(),
-      operador,
-      storeId,
-      rota: "vendas/corrigir-parcelas",
-      motivo,
-      campos: ["parcelas"],
-      supervisorNome: supervisorName,
-      totalAPrazo,
-      parcelasNovas: plan.parcelas,
-      titulosCancelados,
-      parcelas: plan.itens.map((i) => ({ numero: i.numero, valor: i.valor, vencimento: i.vencimento })),
-    }
-    const correcoes = Array.isArray(newPayload.correcoes) ? [...(newPayload.correcoes as unknown[])] : []
-    correcoes.push(correcao)
-    newPayload.correcoes = correcoes
+      for (const carteiraId of [...carteirasParaRecalcular].sort()) {
+        await recalcularSaldoCarteira(carteiraId, storeId, tx)
+      }
 
-    await prisma.venda.update({
-      where: { id: venda.id },
-      data: {
-        ...(primeiroTituloId ? { contaReceberTituloId: primeiroTituloId } : {}),
-        payload: newPayload as unknown as Prisma.InputJsonValue,
-      },
+      // 3) Atualiza payload (aPrazoConfig) + FK + auditoria.
+      const newPayload: Record<string, unknown> = { ...payload }
+      newPayload.aPrazoConfig = {
+        parcelas: plan.parcelas,
+        primeiroVencimento: plan.itens[0]?.vencimento,
+        intervalDias: plan.intervaloDias,
+      }
+      const correcao = {
+        at: now.toISOString(),
+        operador,
+        storeId,
+        rota: "vendas/corrigir-parcelas",
+        motivo,
+        campos: ["parcelas"],
+        supervisorNome: supervisorName,
+        totalAPrazo,
+        parcelasNovas: plan.parcelas,
+        titulosCancelados,
+        parcelas: plan.itens.map((i) => ({ numero: i.numero, valor: i.valor, vencimento: i.vencimento })),
+      }
+      const correcoes = Array.isArray(newPayload.correcoes) ? [...(newPayload.correcoes as unknown[])] : []
+      correcoes.push(correcao)
+      newPayload.correcoes = correcoes
+
+      await tx.venda.update({
+        where: { id: venda.id },
+        data: {
+          ...(primeiroTituloId ? { contaReceberTituloId: primeiroTituloId } : {}),
+          payload: newPayload as unknown as Prisma.InputJsonValue,
+        },
+      })
     })
 
     return NextResponse.json({
@@ -239,6 +254,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       itens: plan.itens,
     })
   } catch (e) {
+    if (e instanceof VinculoTituloVendaInvalido || e instanceof TituloReceberAlteradoError) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
+    }
+    if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
+      return respostaSupervisorPinNegado({ ok: false, status: 401, code: "pin_invalid", error: e.message })
+    }
     const msg = e instanceof Error ? e.message : String(e)
     console.error("[vendas/corrigir-parcelas]", msg)
     return NextResponse.json(

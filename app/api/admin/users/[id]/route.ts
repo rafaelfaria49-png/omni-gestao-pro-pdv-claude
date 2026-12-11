@@ -54,6 +54,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     const toRemove = [...prevIds].filter((sid) => !nextIds.has(sid))
     const toAdd = ids.filter((sid) => !prevIds.has(sid))
     const user = await prisma.$transaction(async (tx) => {
+      // A revalidação do supervisor segura conta → pertenças na mesma ordem.
+      await tx.$queryRaw`SELECT "id" FROM "admin_users" WHERE "id" = ${id} FOR UPDATE`
       if (toRemove.length) {
         await tx.adminUserStore.deleteMany({ where: { adminUserId: id, storeId: { in: toRemove } } })
       }
