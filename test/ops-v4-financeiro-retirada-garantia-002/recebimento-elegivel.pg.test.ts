@@ -29,6 +29,8 @@ vi.mock("@/auth", () => ({
   })),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// Requisição sem co-assinatura de supervisor (cookie de autorização ausente) — como em produção.
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 // Barreira na escrita (mesmo padrão de `test/ops-v3-recebimento-misto/hardening-p1-transitivos.pg.ts`):
 // a transação real para DEPOIS de gravar, segurando as travas, até o teste liberar.
@@ -204,7 +206,8 @@ async function novaOS(storeId: string, o: OpcoesOS = {}): Promise<string> {
 }
 
 async function abrirCaixa(storeId: string): Promise<string> {
-  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA" } })).id;
+  // SECURITY-CLOSURE-003: sessão aberta pelo PRÓPRIO operador (autoria que a rota oficial /api/ops/caixa/abrir grava).
+  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA", payload: { aberturaV3: { usuarioId: sessao.id } } } })).id;
 }
 
 async function lerPayload(osId: string): Promise<Payload> {

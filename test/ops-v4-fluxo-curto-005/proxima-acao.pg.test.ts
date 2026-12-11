@@ -182,7 +182,8 @@ describe("OPS-V4-FLUXO-CURTO-005 — PostgreSQL descartável (P01–P08)", () =>
   it("P04 pronta com saldo (título canônico + pagamento parcial 350) → 'Receber pagamento' no Financeiro", async () => {
     await (await seedModulo()).seedContasReceberOS(prisma, { storeId, dryRun: false, log: () => {}, logError: () => {} });
     expect(await proximaAcao(osPronta)).toMatchObject({ titulo: "Receber pagamento", stage: "financeiro", efeito: "navigate" });
-    sessaoId = (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA 005", status: "ABERTA" } })).id;
+    // SECURITY-CLOSURE-003: sessão aberta pelo PRÓPRIO operador (autoria que a rota oficial /api/ops/caixa/abrir grava).
+    sessaoId = (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA 005", status: "ABERTA", payload: { aberturaV3: { usuarioId: "qa-005" } } } })).id;
     await receberOSV3(storeId, osPronta, { valor: 350, forma: "dinheiro", sessaoId });
     const parcial = await proximaAcao(osPronta);
     expect(parcial).toMatchObject({ titulo: "Receber pagamento", stage: "financeiro" });
