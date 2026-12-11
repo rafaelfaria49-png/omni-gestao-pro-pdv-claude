@@ -1,0 +1,98 @@
+name: Padaria KG PG + E2E
+
+# Runner PG KG (migrations reais sobre o histórico UN, cliente antigo #315, RLS/menor privilégio, contrato de venda,
+# padaria, F8 KG) + E2E autenticado KG sobre o build real. Tudo num postgres:17 DESCARTÁVEL do próprio job, na
+# identidade que os scripts exigem (127.0.0.1:55479, papel manual_kg, banco manual_kg_sale_isolated); os scripts
+# recusam qualquer outro datasource. Nenhuma credencial, nenhum banco externo; nenhuma flag KG fora do teste.
+
+on:
+  pull_request:
+    paths:
+      - "lib/vendas/**"
+      - "lib/pdv/**"
+      - "lib/financeiro/**"
+      - "lib/gastos/**"
+      - "lib/cadastros/**"
+      - "lib/estoque/**"
+      - "app/api/ops/**"
+      - "app/api/vendas/**"
+      - "components/dashboard/vendas/**"
+      - "e2e/manual-kg/**"
+      - "e2e/manual-kg.playwright.config.ts"
+      - "prisma/**"
+      - "scripts/pdv/run-manual-kg-tests.mjs"
+      - "scripts/pdv/run-manual-kg-e2e.mjs"
+      - "scripts/pdv/verify-manual-kg-migration.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/padaria-kg-pg.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: padaria-kg-pg-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kg:
+    name: Padaria KG (runner PG + E2E)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      AUTH_SECRET: isolated-padaria-kg-fixture-without-production-authority
+      AUTH_TRUST_HOST: "true"
+      VERCEL: "0"
+      VERCEL_ENV: development
+      MIGRATION_AUTHORITY_ENABLED: "false"
+      NODE_OPTIONS: --max-old-space-size=6144
+      TZ: UTC
+      KG_URL: postgresql://manual_kg@127.0.0.1:55479/manual_kg_sale_isolated
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # O verificador gera o cliente Prisma antigo (#315) a partir do histórico (git show).
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: PostgreSQL 17 descartável (identidade exigida pelos scripts)
+        shell: bash
+        run: |
+          docker run -d --name kg-pg --network host -e POSTGRES_USER=pgadmin -e POSTGRES_HOST_AUTH_METHOD=trust \
+            postgres:17 -c port=55479 -c listen_addresses=127.0.0.1 -c max_connections=200 -c createrole_self_grant=set,inherit
+          for i in $(seq 1 60); do docker exec kg-pg pg_isready -h 127.0.0.1 -p 55479 -U pgadmin && break; sleep 1; done
+          psql_admin() { docker exec -i kg-pg psql -X -v ON_ERROR_STOP=1 -q -h 127.0.0.1 -p 55479 -U pgadmin -d postgres "$@"; }
+          # Papel NÃO superusuário; CREATEROLE só para a sonda RLS/menor privilégio do verificador.
+          psql_admin -c "CREATE ROLE manual_kg LOGIN NOSUPERUSER NOBYPASSRLS CREATEROLE"
+          psql_admin -c "CREATE DATABASE manual_kg_sale_isolated OWNER manual_kg"
+      - name: Runner PG KG (migrations, compatibilidade, RLS, venda, padaria, F8)
+        shell: bash
+        run: |
+          DATABASE_URL="$KG_URL" DIRECT_URL="$KG_URL" node scripts/pdv/run-manual-kg-tests.mjs 2>&1 | tee padaria-kg-pg.log
+          exit ${PIPESTATUS[0]}
+      - name: Build real (sem banco)
+        env:
+          DATABASE_URL: postgresql://test:test@127.0.0.1:1/isolated?connect_timeout=1
+          DIRECT_URL: postgresql://test:test@127.0.0.1:1/isolated?connect_timeout=1
+        run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: E2E autenticado KG (build real, banco recém-provado)
+        shell: bash
+        run: |
+          DATABASE_URL="$KG_URL" DIRECT_URL="$KG_URL" node scripts/pdv/run-manual-kg-e2e.mjs --reporter=list 2>&1 | tee padaria-kg-e2e.log
+          exit ${PIPESTATUS[0]}
+      - name: Arquivar evidências
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: padaria-kg-pg-${{ github.sha }}
+          path: |
+            padaria-kg-pg.log
+            padaria-kg-e2e.log
+            test-results/manual-kg/
+          if-no-files-found: warn
+          retention-days: 14

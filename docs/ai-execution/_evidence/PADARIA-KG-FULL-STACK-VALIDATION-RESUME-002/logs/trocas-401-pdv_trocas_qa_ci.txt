@@ -1,0 +1,11 @@
+
+ RUN  v4.1.4 C:/Projetos/omni-gestao/.worktrees/padaria-kg-full-stack-001
+
+(node:20068) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+ Test Files  1 passed (1)
+      Tests  32 passed (32)
+   Start at  21:22:12
+   Duration  3.82s (transform 1.16s, setup 0ms, import 126ms, tests 3.44s, environment 0ms)
+

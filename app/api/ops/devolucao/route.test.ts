@@ -382,6 +382,24 @@ describe("POST /api/ops/devolucao — vale-troca real", () => {
     expect(h.db.devolucoes).toHaveLength(1)
   })
 
+  it("venda com linha por peso (KG) → 409 DEVOLUCAO_POR_PESO_USE_TROCAS, sem crédito nem estoque", async () => {
+    const venda = h.db.vendas.find((v) => v.pedidoId === "VDA-2026-0100")!
+    ;(venda.itens as Row[])[0]!.quantidade = null
+    ;(venda.itens as Row[])[0]!.quantidadeKg = "0.350"
+    const res = await POST(postReq(h.devolucaoBody()))
+    expect(res.status).toBe(409)
+    expect((await res.json()).code).toBe("DEVOLUCAO_POR_PESO_USE_TROCAS")
+    expect(h.db.devolucoes).toHaveLength(0)
+    expect(h.db.creditos).toHaveLength(0)
+  })
+
+  it("venda manual KG só com linhas UN (marcador) também é encaminhada ao F8 de trocas", async () => {
+    h.db.vendas.find((v) => v.pedidoId === "VDA-2026-0100")!.payload = { manualKgSale: "classic-manual-kg-v1" }
+    const res = await POST(postReq(h.devolucaoBody()))
+    expect(res.status).toBe(409)
+    expect((await res.json()).code).toBe("DEVOLUCAO_POR_PESO_USE_TROCAS")
+  })
+
   it("mesmo localId de OUTRO terminal (outra venda) → 409 de colisão, nunca ok silencioso", async () => {
     await POST(postReq(h.devolucaoBody()))
     h.addVenda("VDA-2026-0200")

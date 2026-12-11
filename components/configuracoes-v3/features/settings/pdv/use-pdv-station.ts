@@ -33,6 +33,7 @@ import {
   normalizeImpressao,
   PDV_FLOWS,
   readCaixa,
+  readTrocasPeso,
   safePrinterRecord,
   VISOR_FAILED_MSG,
   type CaixaDraft,
@@ -42,6 +43,7 @@ import {
   type VisorState,
 } from "./pdv-station-model";
 import type { ReceiptStore } from "./ReceiptPreview";
+import { TROCAS_PESO_KEY, type TrocasPesoValue } from "@/lib/pdv/devolucao/trocas-peso-policy";
 
 const STORE_CHANGED_MSG = "A unidade ativa mudou ou ainda está carregando. Nada foi gravado; confira e salve de novo.";
 
@@ -107,6 +109,21 @@ export function usePdvStation() {
     setCaixa(next);
   }, [loaded, printerConfig, lojaAtivaId, storeId]);
 
+  /* ── Bloco “trocas por peso”: bloco próprio (permissão específica não derruba o resto) ── */
+  const [trocasSaved, setTrocasSaved] = useState<TrocasPesoValue>(() => readTrocasPeso(printerConfig));
+  const [trocas, setTrocas] = useState<TrocasPesoValue>(trocasSaved);
+  const trocasDirty = trocas !== trocasSaved;
+  const trocasDirtyRef = useRef(false);
+  useEffect(() => {
+    trocasDirtyRef.current = trocasDirty;
+  }, [trocasDirty]);
+  useEffect(() => {
+    if (!loaded || trocasDirtyRef.current) return;
+    const next = readTrocasPeso(printerConfig);
+    setTrocasSaved(next);
+    setTrocas(next);
+  }, [loaded, printerConfig, storeId]);
+
   /* ── Bloco “impressão” ─────────────────────────────────────────────────── */
   const [impSaved, setImpSaved] = useState<PdvImpressaoConfig>(() => (loaded ? store.impressaoConfig : defaultPdvImpressaoConfig()));
   const [imp, setImp] = useState<PdvImpressaoConfig>(impSaved);
@@ -161,14 +178,15 @@ export function usePdvStation() {
     );
   }, [business.pdvScaleVisorVisible, business.ready, business.storeId, visorDirty, saving]);
 
-  const anyDirty = caixaDirty || impDirty || visorDirty;
+  const anyDirty = caixaDirty || trocasDirty || impDirty || visorDirty;
   const flowPending = caixa.flow !== caixaSaved.flow;
   const modoPending = caixa.flow === "classico" && caixa.modo !== caixaSaved.modo;
   const scanPending = caixa.scan !== caixaSaved.scan;
   const pendingCount =
-    (flowPending ? 1 : 0) + (modoPending ? 1 : 0) + (scanPending ? 1 : 0) + (visorDirty ? 1 : 0) + (impChanges ? Object.keys(impChanges).length : 0);
+    (flowPending ? 1 : 0) + (modoPending ? 1 : 0) + (scanPending ? 1 : 0) + (trocasDirty ? 1 : 0) + (visorDirty ? 1 : 0) + (impChanges ? Object.keys(impChanges).length : 0);
   const dirtyBlocks: PdvBlockId[] = [
     ...(caixaDirty ? (["caixa"] as const) : []),
+    ...(trocasDirty ? (["trocas"] as const) : []),
     ...(visorDirty ? (["balanca"] as const) : []),
     ...(impDirty ? (["impressao"] as const) : []),
   ];
@@ -183,6 +201,8 @@ export function usePdvStation() {
   });
   const printMode: PrintMode = platform ? "platform" : client && permissions?.modules?.pdv ? "browser" : null;
   const showScale = business.canConfigure;
+  /** Permissão específica (proprietário/admin ou gerente); o servidor revalida no PUT. */
+  const canEditTrocasPeso = platform || permissions?.pdv?.configTrocasPeso === true;
   const shortcuts = { whatsapp: permissions?.hubs?.whatsapp === true, operacoes: permissions?.hubs?.operacoes === true };
 
   const busy = !loaded || saving !== null || hasUnconfirmed;
@@ -221,6 +241,18 @@ export function usePdvStation() {
           }
           setCaixaSaved(saved);
           setCaixa(saved);
+        },
+      };
+    }
+    if (block === "trocas") {
+      if (trocas === trocasSaved) return null;
+      const value = trocas;
+      return {
+        patch: { printerConfig: { [TROCAS_PESO_KEY]: value } },
+        apply: (confirmed) => {
+          const saved = readTrocasPeso(safePrinterRecord(confirmed.printerConfig));
+          setTrocasSaved(saved);
+          setTrocas(saved);
         },
       };
     }
@@ -322,7 +354,9 @@ export function usePdvStation() {
     setFailures(failed);
     setPartialSaved(ok.length > 0 && failed.length > 0);
     if (failed.length || !ok.length) return; // A barra explica a falha; sem toast duplicado sobre ela.
-    if (ok.length === 1 && ok[0] === "caixa") {
+    if (ok.length === 1 && ok[0] === "trocas") {
+      toast({ title: "Trocas por peso atualizadas", description: "Vale para as próximas trocas desta unidade." });
+    } else if (ok.length === 1 && ok[0] === "caixa") {
       toast({ title: "PDV atualizado", description: "Recarregue o PDV que estiver aberto para aplicar." });
     } else if (ok.length === 1 && ok[0] === "impressao") {
       toast({ title: "Impressão salva", description: "O PDV desta unidade passará a usar estas preferências." });
@@ -348,6 +382,14 @@ export function usePdvStation() {
     setVisorSavedNote(false);
     clearFailure("balanca");
   };
+  const undoTrocas = () => {
+    setTrocas(trocasSaved);
+    clearFailure("trocas");
+  };
+  const setTrocasDraft = (v: TrocasPesoValue) => {
+    setTrocas(v);
+    clearFailure("trocas");
+  };
   const undoVisor = () => {
     setVisorState((v) => (v ? { ...v, draft: v.savedValue } : v));
     clearFailure("balanca");
@@ -361,11 +403,15 @@ export function usePdvStation() {
       const currentCaixa = readCaixa(printerConfig, lojaAtivaId);
       setCaixaSaved(currentCaixa);
       setCaixa(currentCaixa);
+      const currentTrocas = readTrocasPeso(printerConfig);
+      setTrocasSaved(currentTrocas);
+      setTrocas(currentTrocas);
       setImpSaved(store.impressaoConfig);
       setImp(store.impressaoConfig);
       setVisorState(visorFromServer());
     } else {
       undoCaixa();
+      undoTrocas();
       undoVisor();
       undoImp();
     }
@@ -410,6 +456,13 @@ export function usePdvStation() {
     scanPending,
     undoTela,
     undoLeitor,
+    // bloco trocas por peso
+    trocas,
+    trocasSaved,
+    trocasDirty,
+    canEditTrocasPeso,
+    setTrocasDraft,
+    undoTrocas,
     // bloco balança
     visorState,
     visorDirty,

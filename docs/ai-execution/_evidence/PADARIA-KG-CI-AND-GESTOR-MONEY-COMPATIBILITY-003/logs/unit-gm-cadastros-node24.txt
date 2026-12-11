@@ -1,0 +1,9 @@
+
+ RUN  v4.1.4 C:/Projetos/omni-gestao/.worktrees/padaria-kg-full-stack-001
+
+
+ Test Files  89 passed | 3 skipped (92)
+      Tests  1598 passed | 43 skipped (1641)
+   Start at  00:31:22
+   Duration  46.47s (transform 22.84s, setup 0ms, import 92.63s, tests 26.31s, environment 186.13s)
+

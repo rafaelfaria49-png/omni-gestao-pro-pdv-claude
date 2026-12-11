@@ -15,7 +15,8 @@ export type TrocaRequestBody = {
   operationId: string
   pedidoIdOrigem: string
   modo: "troca" | "vale_credito" | "reembolso" | "somente_estoque"
-  linhas: Array<{ lineIndex: number; quantidade: number; naoRevendavel?: boolean }>
+  /** UN: `quantidade` inteira. KG: `quantidadeKg` ("0.350") + `naoRevendavel` explícito. */
+  linhas: Array<{ lineIndex: number; quantidade?: number; quantidadeKg?: string; naoRevendavel?: boolean }>
   novosItens?: Array<{ produtoId: string; quantidade: number }>
   formaDiferenca?: "dinheiro" | "pix" | "debito" | "credito"
   destinoExcedente?: "vale" | "dinheiro"
