@@ -4,7 +4,7 @@
 // Serviços reais (M01 + M02) com migrations reais; só o provedor Mercado Livre é um adapter em memória.
 // Sem ambiente = BLOQUEIO_EXPLICITO_PG (nunca skip). Prepare com scripts/aparelhos/prepare-pg.mjs.
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { PrismaClient } from "@/generated/prisma"
+import { PrismaClient, type Prisma } from "@/generated/prisma"
 import type { MarketplaceReadOnlyAdapter } from "@/lib/marketplace/read-only-adapter"
 import type { MarketplaceReadListing, MarketplaceReadPage } from "@/lib/marketplace/read-only-types"
 
@@ -22,6 +22,7 @@ const db = new PrismaClient({ datasourceUrl: exigirBancoLocal() })
 
 import { MELI_CALLBACK_PATH, MELI_CONNECTION_PREFIX, mercadoLivreConfig, type MercadoLivreConfig } from "@/lib/marketplace/mercado-livre/config"
 import { opaqueId, sealMeli, sha256 } from "@/lib/marketplace/mercado-livre/crypto"
+import { startMercadoLivre } from "@/lib/marketplace/mercado-livre/connection-service"
 import { MeliFailure } from "@/lib/marketplace/mercado-livre/errors"
 import * as imports from "@/lib/marketplace/mercado-livre/import-service"
 import * as links from "@/lib/marketplace/mercado-livre/link-service"
@@ -87,7 +88,7 @@ async function connect(storeId: string, sellerId: string) {
 }
 
 async function runImport(adapter: FakeAdapter, actor = actorA) {
-  let state = await imports.startMercadoLivreImport(actor)
+  let state = await imports.startMercadoLivreImport(config, actor)
   while (state.status === "running") state = await imports.continueMercadoLivreImport(config, adapter, actor, state.id, state.pages)
   return state
 }
@@ -160,7 +161,7 @@ describe("M02 · importação paginada", () => {
 
   it("repetir a chamada de uma página já gravada devolve o estado sem ler o canal", async () => {
     const adapter = new FakeAdapter(catalog(), SELLER_A)
-    let state = await imports.startMercadoLivreImport(actorA)
+    let state = await imports.startMercadoLivreImport(config, actorA)
     state = await imports.continueMercadoLivreImport(config, adapter, actorA, state.id, 0)
     const replay = await imports.continueMercadoLivreImport(config, adapter, actorA, state.id, 0)
     expect(replay).toEqual(state)
@@ -171,10 +172,10 @@ describe("M02 · importação paginada", () => {
   })
 
   it("bloqueia importação simultânea e encerra a interrompida por lease vencido", async () => {
-    const first = await imports.startMercadoLivreImport(actorA)
-    await rejects(imports.startMercadoLivreImport(actorA), "import_in_progress")
+    const first = await imports.startMercadoLivreImport(config, actorA)
+    await rejects(imports.startMercadoLivreImport(config, actorA), "import_in_progress")
     await db.marketplaceImport.update({ where: { id: first.id }, data: { leaseExpiresAt: new Date(Date.now() - 1_000) } })
-    const second = await imports.startMercadoLivreImport(actorA)
+    const second = await imports.startMercadoLivreImport(config, actorA)
     expect((await db.marketplaceImport.findUniqueOrThrow({ where: { id: first.id } })).errorCode).toBe("import_interrupted")
     await rejects(imports.continueMercadoLivreImport(config, new FakeAdapter(catalog(), SELLER_A), actorA, first.id, 0), "import_not_running")
     const adapter = new FakeAdapter(catalog(), SELLER_A)
@@ -222,7 +223,7 @@ describe("M02 · importação paginada", () => {
 })
 
 async function row(externalItemId: string, externalVariationId = "") {
-  const page = await links.listMercadoLivreListings(A, "all", externalItemId, 0)
+  const page = await links.listMercadoLivreListings(config, A, "all", externalItemId, 0)
   const found = page.rows.find((item) => item.externalVariationId === (externalVariationId || null))
   if (!found) throw new Error(`linha ${externalItemId}/${externalVariationId} ausente`)
   return found
@@ -246,33 +247,33 @@ describe("M02 · sugestões e vínculos", () => {
   it("valida grade, variante e versão antes de confirmar", async () => {
     const target = await row("MLB9001", "901")
     const base = { externalListingId: target.id, expectedVersion: target.version, acknowledgeExistingLinks: false }
-    await rejects(links.confirmMercadoLivreLink(actorA, { ...base, produtoId: gradedProduct, varianteId: null }), "variant_required")
-    await rejects(links.confirmMercadoLivreLink(actorA, { ...base, produtoId: `${A}-simples`, varianteId: variantM }), "variant_invalid")
-    await rejects(links.confirmMercadoLivreLink(actorA, { ...base, produtoId: gradedProduct, varianteId: variantM, expectedVersion: target.version + 1 }), "listing_changed")
-    await rejects(links.confirmMercadoLivreLink(actorA, { ...base, produtoId: `${B}-outro`, varianteId: null }), "product_not_found")
-    const linked = await links.confirmMercadoLivreLink(actorA, { ...base, produtoId: gradedProduct, varianteId: variantM })
+    await rejects(links.confirmMercadoLivreLink(config, actorA, { ...base, produtoId: gradedProduct, varianteId: null }), "variant_required")
+    await rejects(links.confirmMercadoLivreLink(config, actorA, { ...base, produtoId: `${A}-simples`, varianteId: variantM }), "variant_invalid")
+    await rejects(links.confirmMercadoLivreLink(config, actorA, { ...base, produtoId: gradedProduct, varianteId: variantM, expectedVersion: target.version + 1 }), "listing_changed")
+    await rejects(links.confirmMercadoLivreLink(config, actorA, { ...base, produtoId: `${B}-outro`, varianteId: null }), "product_not_found")
+    const linked = await links.confirmMercadoLivreLink(config, actorA, { ...base, produtoId: gradedProduct, varianteId: variantM })
     expect(linked).toMatchObject({ matchedBy: "sku", created: true })
-    expect(await links.confirmMercadoLivreLink(actorA, { ...base, produtoId: gradedProduct, varianteId: variantM })).toMatchObject({ created: false })
-    await rejects(links.confirmMercadoLivreLink(actorA, { ...base, produtoId: `${A}-simples`, varianteId: null }), "listing_already_linked")
+    expect(await links.confirmMercadoLivreLink(config, actorA, { ...base, produtoId: gradedProduct, varianteId: variantM })).toMatchObject({ created: false })
+    await rejects(links.confirmMercadoLivreLink(config, actorA, { ...base, produtoId: `${A}-simples`, varianteId: null }), "listing_already_linked")
     expect((await row("MLB9001", "901")).link).toMatchObject({ produtoNome: "Camiseta interna", varianteLabel: "Azul · M", matchedBy: "sku" })
   })
 
   it("exige confirmação expressa para o mesmo alvo em dois anúncios e registra escolha manual", async () => {
     const first = await row("MLB9002")
-    await links.confirmMercadoLivreLink(actorA, {
+    await links.confirmMercadoLivreLink(config, actorA, {
       externalListingId: first.id, expectedVersion: first.version, produtoId: `${A}-simples`, varianteId: null, acknowledgeExistingLinks: false,
     })
     const second = await row("MLB9003")
     const input = { externalListingId: second.id, expectedVersion: second.version, produtoId: `${A}-simples`, varianteId: null }
-    await rejects(links.confirmMercadoLivreLink(actorA, { ...input, acknowledgeExistingLinks: false }), "target_already_linked")
-    expect(await links.confirmMercadoLivreLink(actorA, { ...input, acknowledgeExistingLinks: true })).toMatchObject({ matchedBy: "manual" })
-    const linked = await links.listMercadoLivreListings(A, "linked", "", 0)
+    await rejects(links.confirmMercadoLivreLink(config, actorA, { ...input, acknowledgeExistingLinks: false }), "target_already_linked")
+    expect(await links.confirmMercadoLivreLink(config, actorA, { ...input, acknowledgeExistingLinks: true })).toMatchObject({ matchedBy: "manual" })
+    const linked = await links.listMercadoLivreListings(config, A, "linked", "", 0)
     expect(linked.total).toBe(3)
   })
 
   it("concorrência no mesmo anúncio grava um único vínculo", async () => {
     const target = await row("MLB9001", "902")
-    const attempt = (produtoId: string) => links.confirmMercadoLivreLink(actorA, {
+    const attempt = (produtoId: string) => links.confirmMercadoLivreLink(config, actorA, {
       externalListingId: target.id, expectedVersion: target.version, produtoId, varianteId: null, acknowledgeExistingLinks: true,
     })
     const results = await Promise.allSettled([attempt(`${A}-ean`), attempt(`${A}-ambig`)])
@@ -283,22 +284,44 @@ describe("M02 · sugestões e vínculos", () => {
 
   it("desfaz só o vínculo exibido, de forma idempotente e auditada", async () => {
     const target = await row("MLB9003")
-    await rejects(links.removeMercadoLivreLink(actorA, target.id, "vinculo-antigo"), "listing_changed")
-    expect(await links.removeMercadoLivreLink(actorA, target.id, target.link!.id)).toEqual({ removed: true })
-    expect(await links.removeMercadoLivreLink(actorA, target.id, target.link!.id)).toEqual({ removed: false })
+    await rejects(links.removeMercadoLivreLink(config, actorA, target.id, "vinculo-antigo"), "listing_changed")
+    expect(await links.removeMercadoLivreLink(config, actorA, target.id, target.link!.id)).toEqual({ removed: true })
+    expect(await links.removeMercadoLivreLink(config, actorA, target.id, target.link!.id)).toEqual({ removed: false })
     const audit = await db.logsAuditoria.findFirstOrThrow({ where: { action: "marketplace.mercado_livre.link_removed", metadata: { contains: '"externalItemId":"MLB9003"' } } })
     expect(JSON.parse(audit.metadata!)).toMatchObject({ storeId: A, sellerId: SELLER_A, produtoId: `${A}-simples`, matchedBy: "manual" })
   })
 })
 
 describe("M02 · isolamento entre lojas e vendedores", () => {
+  it("limita o consentimento, os dados importados e os vínculos ao vendedor e à loja autorizados no QA", async () => {
+    const pinned = { ...config, storeIds: new Set([A]), qaSellerId: SELLER_A }
+    const listingA = await row("MLB9002")
+    const adapter = new FakeAdapter([], SELLER_A)
+    const connection = await db.marketplaceConnection.findUniqueOrThrow({ where: { id: MELI_CONNECTION_PREFIX + sha256(A) } })
+    const metadata = connection.metadata as Prisma.InputJsonObject & { seller: Prisma.InputJsonObject }
+    await db.marketplaceConnection.update({
+      where: { id: connection.id },
+      data: { metadata: { ...metadata, seller: { ...metadata.seller, testAccount: false } } },
+    })
+    try {
+      await rejects(startMercadoLivre(pinned, adapter, actorA, SELLER_B), "account_mismatch")
+      expect((await links.listMercadoLivreListings(pinned, A, "all", "", 0)).total).toBeGreaterThan(0)
+      expect((await links.listMercadoLivreListings(pinned, B, "all", "", 0)).total).toBe(0)
+      expect((await links.listMercadoLivreListings(config, A, "all", "", 0)).total).toBe(0)
+      await rejects(imports.startMercadoLivreImport(config, actorA), "reconnect_required")
+      await rejects(links.removeMercadoLivreLink(config, actorA, listingA.id, listingA.link!.id), "listing_not_found")
+    } finally {
+      await db.marketplaceConnection.update({ where: { id: connection.id }, data: { metadata } })
+    }
+  })
+
   it("outra loja não lista, não vincula nem desfaz anúncios da loja A", async () => {
     const target = await row("MLB9002")
-    expect((await links.listMercadoLivreListings(B, "all", "", 0)).total).toBe(0)
-    await rejects(links.confirmMercadoLivreLink(actorB, {
+    expect((await links.listMercadoLivreListings(config, B, "all", "", 0)).total).toBe(0)
+    await rejects(links.confirmMercadoLivreLink(config, actorB, {
       externalListingId: target.id, expectedVersion: target.version, produtoId: `${B}-outro`, varianteId: null, acknowledgeExistingLinks: true,
     }), "listing_not_found")
-    await rejects(links.removeMercadoLivreLink(actorB, target.id, target.link!.id), "listing_not_found")
+    await rejects(links.removeMercadoLivreLink(config, actorB, target.id, target.link!.id), "listing_not_found")
     expect(await links.searchMercadoLivreLinkTargets(B, "Produto B")).toEqual([])
     expect((await links.searchMercadoLivreLinkTargets(B, "SKU-B")).map((item) => item.produtoId)).toEqual([`${B}-outro`])
   })
@@ -306,7 +329,7 @@ describe("M02 · isolamento entre lojas e vendedores", () => {
   it("a importação da loja B usa só o vendedor reservado a B", async () => {
     const done = await runImport(new FakeAdapter([[listing("MLB9002", { sku: "SKU-B" })]], SELLER_B), actorB)
     expect(done.rowsCreated).toBe(1)
-    const rowB = (await links.listMercadoLivreListings(B, "all", "", 0)).rows[0]
+    const rowB = (await links.listMercadoLivreListings(config, B, "all", "", 0)).rows[0]
     expect(rowB.candidates).toEqual([expect.objectContaining({ produtoId: `${B}-outro` })])
     expect(await db.marketplaceExternalListing.count({ where: { externalItemId: "MLB9002" } })).toBe(2)
   })
@@ -316,8 +339,8 @@ describe("M02 · isolamento entre lojas e vendedores", () => {
       storeId: A, provider: "MERCADO_LIVRE", sellerId: "999999", externalItemId: "MLB9999", title: "Outro vendedor",
       status: "active", firstImportId: "x", lastImportId: "x", lastSeenAt: new Date(),
     } })
-    expect((await links.listMercadoLivreListings(A, "all", "MLB9999", 0)).total).toBe(0)
-    await rejects(links.confirmMercadoLivreLink(actorA, {
+    expect((await links.listMercadoLivreListings(config, A, "all", "MLB9999", 0)).total).toBe(0)
+    await rejects(links.confirmMercadoLivreLink(config, actorA, {
       externalListingId: foreign.id, expectedVersion: 1, produtoId: `${A}-simples`, varianteId: null, acknowledgeExistingLinks: true,
     }), "listing_not_found")
   })

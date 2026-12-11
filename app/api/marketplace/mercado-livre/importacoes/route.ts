@@ -32,8 +32,8 @@ export async function POST(req: Request) {
     const body = bodySchema.safeParse(await req.json().catch(() => null))
     if (!body.success || new URL(req.url).search) throw new MeliFailure("invalid_request")
     const actor = { storeId: gate.storeId, userId: gate.userId }
-    if (body.data.action === "status") return meliJson(await mercadoLivreImportOverview(gate.storeId))
-    if (body.data.action === "start") return meliJson({ import: await startMercadoLivreImport(actor) })
+    if (body.data.action === "status") return meliJson(await mercadoLivreImportOverview(config, gate.storeId))
+    if (body.data.action === "start") return meliJson({ import: await startMercadoLivreImport(config, actor) })
     const progress = await continueMercadoLivreImport(
       config, new MercadoLivreAdapter(config), actor, body.data.importId, body.data.page,
     )

@@ -1,6 +1,6 @@
 # Manifesto · migration `20261203100000_marketplace_meli_m02_importacao_vinculos`
 
-`GOAL=MARKETPLACE-MELI-M01-M02-INTEGRATED-READINESS-003` · Frente B · **não aplicada em banco hospedado**
+`GOAL=MARKETPLACE-MELI-M01-M02-INTEGRATED-READINESS-003` · Frente B · aplicada no PostgreSQL local do QA AWS. Produção depende do [runbook de publicação](MARKETPLACE_MELI_M01_M02_PUBLICACAO.md).
 
 ## O que muda
 

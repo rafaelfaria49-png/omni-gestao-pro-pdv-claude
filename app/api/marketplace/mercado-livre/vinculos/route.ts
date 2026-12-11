@@ -36,23 +36,23 @@ export async function POST(req: Request) {
     if (denied) return denied
     const gate = await requireMarketplaceApi(req)
     if (!gate.ok) return gate.response
-    requireMeliConfig(req, gate.storeId)
+    const config = requireMeliConfig(req, gate.storeId)
     const body = bodySchema.safeParse(await req.json().catch(() => null))
     if (!body.success || new URL(req.url).search) throw new MeliFailure("invalid_request")
     const actor = { storeId: gate.storeId, userId: gate.userId }
     const input = body.data
     switch (input.action) {
       case "list":
-        return meliJson(await listMercadoLivreListings(gate.storeId, input.view, input.q, input.page))
+        return meliJson(await listMercadoLivreListings(config, gate.storeId, input.view, input.q, input.page))
       case "search":
         return meliJson({ targets: await searchMercadoLivreLinkTargets(gate.storeId, input.q) })
       case "confirm":
-        return meliJson(await confirmMercadoLivreLink(actor, {
+        return meliJson(await confirmMercadoLivreLink(config, actor, {
           externalListingId: input.externalListingId, expectedVersion: input.expectedVersion, produtoId: input.produtoId,
           varianteId: input.varianteId, acknowledgeExistingLinks: input.acknowledgeExistingLinks,
         }))
       case "remove":
-        return meliJson(await removeMercadoLivreLink(actor, input.externalListingId, input.linkId))
+        return meliJson(await removeMercadoLivreLink(config, actor, input.externalListingId, input.linkId))
     }
   } catch (error) {
     return meliError(error)

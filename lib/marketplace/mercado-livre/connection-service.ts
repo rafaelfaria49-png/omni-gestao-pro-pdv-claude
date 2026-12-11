@@ -151,11 +151,13 @@ async function checkSellerBeforeConsent(tx: Prisma.TransactionClient, storeId: s
 }
 
 function sellerAllowed(config: MercadoLivreConfig, seller: MarketplaceSeller | undefined) {
-  return !config.testSellersOnly || !seller || seller.testAccount
+  if (!seller) return true
+  if (config.qaSellerId) return seller.id === config.qaSellerId
+  return !config.testSellersOnly || seller.testAccount
 }
 
 function requireAllowedSeller(config: MercadoLivreConfig, seller: MarketplaceSeller | undefined) {
-  if (!sellerAllowed(config, seller)) throw new MeliFailure("test_seller_required")
+  if (!sellerAllowed(config, seller)) throw new MeliFailure(config.qaSellerId ? "account_mismatch" : "test_seller_required")
 }
 
 function vaultContext(kind: string, scope: Scope) {
@@ -182,10 +184,12 @@ function activeRenewal(metadata: Metadata) {
  * as importações e os vínculos da mesma conta. Leitura no canal continua exigindo o grant.
  */
 export async function reservedMercadoLivreSeller(
-  tx: Pick<Prisma.TransactionClient, "marketplaceConnection">, storeId: string,
+  tx: Pick<Prisma.TransactionClient, "marketplaceConnection">, storeId: string, config: MercadoLivreConfig,
 ): Promise<string | null> {
+  if (!config.storeIds.has(storeId)) return null
   const row = await tx.marketplaceConnection.findFirst({ where: whereStore(storeId) })
-  return metadataOf(row).seller?.id ?? null
+  const seller = metadataOf(row).seller
+  return sellerAllowed(config, seller) ? seller?.id ?? null : null
 }
 
 export async function describeMercadoLivre(storeId: string, config: MercadoLivreConfig | null): Promise<MarketplaceReadConnection> {
@@ -225,7 +229,8 @@ export async function startMercadoLivre(
     if (activeRenewal(metadata) || (pendingIsActive(metadata) && metadata.pending?.used)) throw new MeliFailure("operation_in_progress")
     const knownSellerId = metadata.seller?.id
     if (knownSellerId && declaredSellerId && knownSellerId !== declaredSellerId) throw new MeliFailure("account_mismatch")
-    const sellerId = knownSellerId ?? declaredSellerId
+    if (config.qaSellerId && declaredSellerId && config.qaSellerId !== declaredSellerId) throw new MeliFailure("account_mismatch")
+    const sellerId = knownSellerId ?? config.qaSellerId ?? declaredSellerId
     if (sellerId) await checkSellerBeforeConsent(tx, actor.storeId, sellerId)
     const state = opaqueId()
     const expiresAt = Date.now() + MELI_STATE_TTL_MS
@@ -247,6 +252,7 @@ export function parseMercadoLivreIntent(config: MercadoLivreConfig, cookie: stri
   if (!opened) return null
   const intent = intentSchema.safeParse(JSON.parse(opened))
   if (!intent.success || intent.data.state !== state || intent.data.expiresAt <= Date.now() ||
+      (config.qaSellerId && intent.data.sellerId !== config.qaSellerId) ||
       !config.storeIds.has(intent.data.storeId)) return null
   return intent.data
 }

@@ -25,3 +25,24 @@ Fase 2. Cada fase abaixo reaproveita serviços reais do OmniGestão e só começ
 - Isolamento por loja e vendedor reservado (M01), FKs compostas com `storeId` (M02).
 - Nenhuma automação cria produto interno sem confirmação humana.
 - Produção só com aplicação aprovada no DevCenter, ingresso certificado e autorização explícita do proprietário.
+
+## GOAL A · MARKETPLACE-MELI-M03-M07-ORDER-STOCK-LIFECYCLE-001
+
+**Entrada:** aceite oficial M01/M02, runtime de leitura isolado, app com as permissões mínimas, duas lojas QA e diário de eventos por vendedor. Reutilizar a reserva de vendedor M01 e vínculos M02 já confirmados.
+
+1. **M03** Receber notificações e enfileirar com deduplicação, descarte auditado de vendedor desconhecido, retentativa limitada e reprocessamento. Rebuscar o recurso do canal sob o grant da loja. Exercitar entrega repetida e fora de ordem.
+2. **M04** Importar pedidos e packs, resolver itens e variantes pelo vínculo, registrar eventos e estados e conciliar totais. Exercitar item sem vínculo e pedido já importado.
+3. **M05** Modelar reserva e baixa no ledger uma vez por item. Decidir com o Founder quando baixar. Cobrir cancelamento antes e depois da baixa, falha parcial, concorrência e estoque por variante.
+4. **M06** Calcular disponibilidade por loja, variante e anúncio em modo sombra. Comparar com o canal e verificar conflitos entre anúncios do mesmo produto, margem de segurança e limites de tráfego. A primeira escrita externa tem autorização e flag próprias.
+5. **M07** Processar cancelamento, devolução e reclamação com evidência de recebimento. Garantir liberação e estorno únicos, com conciliação de estoque e trilha de auditoria.
+
+**Aceite:** nenhuma baixa duplicada, vazamento entre lojas ou ajuste sem vínculo confirmado. CI inclui testes de reentrega, desordem, concorrência, recuperação e E2E. Entregar runbook de desligamento e reconciliação.
+
+## GOAL B · MARKETPLACE-MELI-M08-M09-FEES-MARGIN-PUBLISHING-001
+
+**Entrada:** aceite oficial M01/M02, vínculos confiáveis e leitura de pedidos M04 para margem realizada. A escrita exige homologação da esteira da M06 e autorização independente por capacidade, loja e conta.
+
+1. **M08** Importar tarifas estimadas por categoria e tipo de anúncio, confrontar tarifas e frete realizados com repasse e custo do produto. Calcular margem auditável por pedido e variante, incluindo cancelamentos e devoluções. Gerar proposta de preço com regra, limites e aprovação do operador. Rodar em sombra antes de habilitar qualquer envio.
+2. **M09** Montar rascunho a partir do catálogo, mapear atributos e variantes, validar categoria, imagens HTTPS e regras oficiais. Exigir aprovação humana por publicação ou edição. Exercitar em conta de teste oficial com chave idempotente, versionamento, falha parcial e reconciliação. Conta real exige autorização própria.
+
+**Aceite:** diferença entre estimativa e valor realizado explicável por rubrica, rastreabilidade de cada proposta ao pedido e catálogo, nenhum anúncio duplicado, nenhuma atualização fora da loja ou da permissão concedida. Entregar evidência de modo sombra e procedimento para pausar o envio.

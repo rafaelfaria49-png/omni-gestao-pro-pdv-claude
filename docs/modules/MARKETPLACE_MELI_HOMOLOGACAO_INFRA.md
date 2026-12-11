@@ -214,7 +214,7 @@ Depois do aceite do ingresso (nunca antes), na aplicação **de QA** do Mercado 
 
 | Campo | Valor |
 |---|---|
-| Formulário de solicitação | Enviar em <https://forms.gle/2Q39SStHLJNQLjuK9> (análise de até 10 dias; limite de 5 aplicações por conta) |
+| DevCenter | Acesso à criação confirmado em 11/12/2026. Formulário de acesso enviado em 06/12/2026. Cadastro e revisão da aplicação seguem o [runbook de publicação](MARKETPLACE_MELI_M01_M02_PUBLICACAO.md). |
 | Conta | Administradora da solução (colaborador recebe `invalid_operator_user_id`) |
 | Redirect URI | `https://<host-qa-certificado>/api/marketplace/mercado-livre/callback`, exatamente igual a `MELI_OAUTH_REDIRECT_URI` |
 | PKCE | Ativado (S256) |

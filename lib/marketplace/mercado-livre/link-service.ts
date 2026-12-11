@@ -2,6 +2,7 @@ import "server-only"
 import type { Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
 import { reservedMercadoLivreSeller } from "./connection-service"
+import type { MercadoLivreConfig } from "./config"
 import { MeliFailure } from "./errors"
 import {
   classifySuggestions, gtinForms, matchedByFor, mergeCandidates, normalizeGtin, normalizeSku,
@@ -59,8 +60,8 @@ function variantLabel(variant: { cor: { nome: string }; tamanho: { rotulo: strin
   return `${variant.cor.nome} · ${variant.tamanho.rotulo}`
 }
 
-async function listingScope(storeId: string) {
-  const sellerId = await reservedMercadoLivreSeller(prisma, storeId)
+async function listingScope(config: MercadoLivreConfig, storeId: string) {
+  const sellerId = await reservedMercadoLivreSeller(prisma, storeId, config)
   return sellerId ? { storeId, provider, sellerId } : null
 }
 
@@ -114,9 +115,9 @@ async function candidatesFor(storeId: string, rows: { sku: string | null; gtin: 
 }
 
 export async function listMercadoLivreListings(
-  storeId: string, view: ListingView, query: string, page: number,
+  config: MercadoLivreConfig, storeId: string, view: ListingView, query: string, page: number,
 ): Promise<{ total: number; page: number; pageSize: number; rows: ExternalListingDTO[] }> {
-  const scope = await listingScope(storeId)
+  const scope = await listingScope(config, storeId)
   if (!scope) return { total: 0, page, pageSize: LISTINGS_PAGE_SIZE, rows: [] }
   const q = query.trim()
   const where: Prisma.MarketplaceExternalListingWhereInput = {
@@ -198,9 +199,9 @@ async function lock(tx: Prisma.TransactionClient, key: string) {
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text AS lock`
 }
 
-async function lockListing(tx: Prisma.TransactionClient, storeId: string, externalListingId: string) {
+async function lockListing(tx: Prisma.TransactionClient, config: MercadoLivreConfig, storeId: string, externalListingId: string) {
   await lock(tx, `marketplace:mercado-livre:listing:${storeId}:${externalListingId}`)
-  const sellerId = await reservedMercadoLivreSeller(tx, storeId)
+  const sellerId = await reservedMercadoLivreSeller(tx, storeId, config)
   if (!sellerId) throw new MeliFailure("listing_not_found")
   // FOR UPDATE serializa com a importação, que só altera a linha depois deste commit.
   const [row] = await tx.$queryRaw<{ id: string }[]>`
@@ -221,10 +222,10 @@ export type ConfirmLinkInput = {
   acknowledgeExistingLinks: boolean
 }
 
-export async function confirmMercadoLivreLink(actor: Actor, input: ConfirmLinkInput) {
+export async function confirmMercadoLivreLink(config: MercadoLivreConfig, actor: Actor, input: ConfirmLinkInput) {
   try {
     return await prisma.$transaction(async (tx) => {
-      const { sellerId, listing } = await lockListing(tx, actor.storeId, input.externalListingId)
+      const { sellerId, listing } = await lockListing(tx, config, actor.storeId, input.externalListingId)
       if (listing.link) {
         if (listing.link.produtoId === input.produtoId && listing.link.varianteId === input.varianteId) {
           return { linkId: listing.link.id, matchedBy: listing.link.matchedBy, created: false }
@@ -281,9 +282,9 @@ export async function confirmMercadoLivreLink(actor: Actor, input: ConfirmLinkIn
   }
 }
 
-export async function removeMercadoLivreLink(actor: Actor, externalListingId: string, linkId: string) {
+export async function removeMercadoLivreLink(config: MercadoLivreConfig, actor: Actor, externalListingId: string, linkId: string) {
   return prisma.$transaction(async (tx) => {
-    const { sellerId, listing } = await lockListing(tx, actor.storeId, externalListingId)
+    const { sellerId, listing } = await lockListing(tx, config, actor.storeId, externalListingId)
     // Repetir a remoção é inofensivo; um vínculo diferente do exibido não é removido.
     if (!listing.link) return { removed: false }
     if (listing.link.id !== linkId) throw new MeliFailure("listing_changed")

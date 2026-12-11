@@ -69,6 +69,21 @@ describe("configuração privada e criptografia", () => {
     expect(mercadoLivreConfig({ ...env, VERCEL_ENV: "production" })?.testSellersOnly).toBe(false)
   })
 
+  it("restringe a exceção de homologação ao host dedicado e a uma loja", () => {
+    const qaOrigin = "https://omni-marketplace-qa.duckdns.org"
+    const qaEnv = {
+      ...env, VERCEL: "0", VERCEL_ENV: "preview", MELI_QA_ORIGIN: qaOrigin,
+      MELI_OAUTH_STORE_ALLOWLIST: "store-a", MELI_OAUTH_REDIRECT_URI: qaOrigin + MELI_CALLBACK_PATH,
+      MELI_QA_REAL_SELLER_ID: sellerId,
+    }
+    expect(mercadoLivreConfig(qaEnv)).toMatchObject({ qaSellerId: sellerId, testSellersOnly: true })
+    for (const invalid of [
+      { VERCEL: "1" }, { VERCEL_ENV: "production" }, { MELI_QA_ORIGIN: origin },
+      { MELI_OAUTH_REDIRECT_URI: origin + MELI_CALLBACK_PATH },
+      { MELI_OAUTH_STORE_ALLOWLIST: "store-a,store-b" }, { MELI_QA_REAL_SELLER_ID: "abc" },
+    ]) expect(mercadoLivreConfig({ ...qaEnv, ...invalid })).toBeNull()
+  })
+
   it("não aceita loja implícita nem mutação de outra origem", () => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value)
     const req = (method: string, headers?: HeadersInit) => new Request(origin + "/api", { method, headers })

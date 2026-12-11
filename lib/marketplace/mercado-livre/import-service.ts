@@ -98,8 +98,8 @@ function interrupted(row: MarketplaceImport, now: number) {
   )
 }
 
-export async function mercadoLivreImportOverview(storeId: string): Promise<MarketplaceImportOverview> {
-  const sellerId = await reservedMercadoLivreSeller(prisma, storeId)
+export async function mercadoLivreImportOverview(config: MercadoLivreConfig, storeId: string): Promise<MarketplaceImportOverview> {
+  const sellerId = await reservedMercadoLivreSeller(prisma, storeId, config)
   if (!sellerId) return { sellerId: null, latest: null, totals: { active: 0, linked: 0, notSeen: 0 } }
   const scope = { storeId, provider, sellerId }
   const [latest, active, notSeen, linked] = await Promise.all([
@@ -111,9 +111,9 @@ export async function mercadoLivreImportOverview(storeId: string): Promise<Marke
   return { sellerId, latest: latest && toDTO(latest), totals: { active, linked, notSeen } }
 }
 
-export async function startMercadoLivreImport(actor: Actor): Promise<MarketplaceImportDTO> {
+export async function startMercadoLivreImport(config: MercadoLivreConfig, actor: Actor): Promise<MarketplaceImportDTO> {
   return withImportLock(actor.storeId, async (tx) => {
-    const sellerId = await reservedMercadoLivreSeller(tx, actor.storeId)
+    const sellerId = await reservedMercadoLivreSeller(tx, actor.storeId, config)
     if (!sellerId) throw new MeliFailure("reconnect_required")
     const now = Date.now()
     const running = await tx.marketplaceImport.findMany({ where: { storeId: actor.storeId, provider, status: "running" } })
@@ -153,7 +153,7 @@ export async function continueMercadoLivreImport(
       return { kind: "failed", code: "import_interrupted" }
     }
     if (row.leaseExpiresAt) throw new MeliFailure("import_in_progress")
-    if (await reservedMercadoLivreSeller(tx, actor.storeId) !== row.sellerId) {
+    if (await reservedMercadoLivreSeller(tx, actor.storeId, config) !== row.sellerId) {
       await failImport(tx, actor, row, "account_mismatch")
       return { kind: "failed", code: "account_mismatch" }
     }
