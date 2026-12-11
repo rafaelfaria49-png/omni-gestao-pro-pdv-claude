@@ -66,6 +66,19 @@ async function sha256Hex40(parts: unknown[]): Promise<string> {
     .slice(0, 40);
 }
 
+/**
+ * Sessão de caixa enviada ao writer. BE-02 só corrige na MESMA gaveta que recebeu: em loja com
+ * vários caixas abertos usa a sessão do pagamento (se aberta), não a última aberta da loja.
+ */
+function sessaoDaCorrecao(
+  tab: string,
+  pag: { sessaoId: string | null; sessaoAberta: boolean } | null | undefined,
+  caixaAtual: string | null | undefined,
+): string {
+  if (tab === "forma" && pag?.sessaoAberta && pag.sessaoId) return pag.sessaoId;
+  return caixaAtual ?? "";
+}
+
 export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onClose, onSaved }: Props) {
   const [snap, setSnap] = useState<CentralCorrecaoSnapshotV3 | null>(null);
   const [loading, setLoading] = useState(false);
@@ -93,10 +106,7 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
     movimentaEstoque: MovimentaEstoqueV3;
   } | null>(null);
 
-  // BE-05: Ajuste compensatório em caixa fechado
-  const [compFormaAnt, setCompFormaAnt] = useState<FormaRecebimentoV3>("dinheiro");
-  const [compFormaNova, setCompFormaNova] = useState<FormaRecebimentoV3>("pix");
-  const [compValor, setCompValor] = useState<number | null>(null);
+  // BE-05 usa o mesmo pagamento identificado + forma nova (valor e forma de origem vêm do servidor).
 
   // Motivo + Gate supervisor
   const [motivo, setMotivo] = useState("");
@@ -120,9 +130,6 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
         const first = s.pagamentosAtivos[0]!;
         setPagamentoId(first.id);
         setFormaNova(first.forma === "pix" ? "dinheiro" : "pix");
-        setCompFormaAnt(first.forma);
-        setCompFormaNova(first.forma === "pix" ? "dinheiro" : "pix");
-        setCompValor(first.valor);
       }
       setDestinoDif(s.caixaAtualAberto ? "estorno_caixa" : "credito_cliente");
     } catch (e) {
@@ -168,19 +175,24 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
     }
     const operacaoId = crypto.randomUUID();
 
-    if (tab === "forma") {
+    if (tab === "forma" || tab === "caixa_fechado") {
       if (!pagSelecionado) {
         setErro("Selecione um recebimento ativo para reclassificar.");
         return;
       }
+      if (!sessaoDaCorrecao(tab, pagSelecionado, snap.caixaAtualSessaoId)) {
+        setErro("Abra o caixa para lançar a correção.");
+        return;
+      }
+      const fechado = tab === "caixa_fechado";
       const resHash = await sha256Hex40([storeId, osId, pagSelecionado.id, formaNova, operacaoId]);
       setGate({
         open: true,
-        action: ACAO_CORRECAO_FORMA_V3,
+        action: fechado ? ACAO_AJUSTE_CAIXA_FECHADO_V3 : ACAO_CORRECAO_FORMA_V3,
         resource: `${osId}:${resHash}`,
         operacaoId,
-        title: "Autorizar reclassificação de pagamento",
-        summary: `Reclassificar ${formatBRL(pagSelecionado.valor)} de ${formaLabelRecebimentoV3(pagSelecionado.forma)} para ${formaLabelRecebimentoV3(formaNova)} (total recebido preservado).`,
+        title: fechado ? "Autorizar ajuste compensatório (caixa fechado)" : "Autorizar reclassificação de pagamento",
+        summary: `${fechado ? "Compensar no caixa aberto atual" : "Reclassificar"} ${formatBRL(pagSelecionado.valor)} de ${pagSelecionado.formaLabel} para ${formaLabelRecebimentoV3(formaNova)} (total recebido preservado).`,
       });
     } else if (tab === "desconto") {
       const desc = descontoAdicional ?? 0;
@@ -197,7 +209,7 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
         title: "Autorizar regularização pós-pagamento",
         summary: `Desconto adicional ${formatBRL(desc)} · Diferença ${formatBRL(previewDesconto?.diferencaARegularizar ?? 0)} via ${destinoDif === "estorno_caixa" ? "estorno no caixa aberto" : "crédito para o cliente"}.`,
       });
-    } else if (tab === "brinde") {
+    } else {
       if (!itemPos) {
         setErro("Selecione um produto do catálogo para registrar pós-entrega.");
         return;
@@ -208,6 +220,9 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
         itemPos.produtoId ?? null,
         itemPos.quantidade,
         itemPos.movimentaEstoque,
+        "brinde",
+        (itemPos.nome ?? "").trim(),
+        Math.round((Number(itemPos.custoUnitario) || 0) * 100) / 100,
         operacaoId,
       ]);
       setGate({
@@ -218,21 +233,6 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
         title: "Autorizar item/brinde pós-entrega",
         summary: `${itemPos.quantidade}× ${itemPos.nome} (${itemPos.movimentaEstoque === "sim" ? "com baixa física de estoque" : "sem baixa física — só custo"}).`,
       });
-    } else {
-      const val = compValor ?? 0;
-      if (val <= 0) {
-        setErro("Informe o valor da compensação.");
-        return;
-      }
-      const resHash = await sha256Hex40([storeId, osId, compFormaAnt, compFormaNova, val, operacaoId]);
-      setGate({
-        open: true,
-        action: ACAO_AJUSTE_CAIXA_FECHADO_V3,
-        resource: `${osId}:${resHash}`,
-        operacaoId,
-        title: "Autorizar ajuste compensatório (caixa fechado)",
-        summary: `Compensar ${formatBRL(val)} (${formaLabelRecebimentoV3(compFormaAnt)} → ${formaLabelRecebimentoV3(compFormaNova)}) no caixa aberto atual sem reabrir caixa anterior.`,
-      });
     }
   };
 
@@ -241,16 +241,19 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
     setBusy(true);
     setErro(null);
     try {
-      if (tab === "forma" && pagSelecionado) {
-        await corrigirFormaRecebimentoOSV3({
+      if ((tab === "forma" || tab === "caixa_fechado") && pagSelecionado) {
+        const writer = tab === "forma" ? corrigirFormaRecebimentoOSV3 : lancarAjusteCompensatorioCaixaFechadoOSV3;
+        await writer({
           storeId,
           osId,
           pagamentoId: pagSelecionado.id,
           formaNova,
           motivo,
           operacaoId: gate.operacaoId,
+          sessaoId: sessaoDaCorrecao(tab, pagSelecionado, snap.caixaAtualSessaoId),
+          recebidoEsperado: snap.totalRecebido,
         });
-        setSucesso("Forma de pagamento reclassificada com auditoria e total preservado.");
+        setSucesso(tab === "forma" ? "Forma de pagamento reclassificada com auditoria e total preservado." : "Ajuste compensatório lançado no caixa aberto atual (caixa fechado preservado).");
       } else if (tab === "desconto") {
         await regularizarDiferencaPosPagamentoOSV3({
           storeId,
@@ -259,6 +262,9 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
           destino: destinoDif,
           motivo,
           operacaoId: gate.operacaoId,
+          sessaoId: snap.caixaAtualSessaoId,
+          recebidoEsperado: snap.totalRecebido,
+          totalEsperado: snap.totalOS,
         });
         setSucesso("Desconto pós-pagamento regularizado com sucesso.");
       } else if (tab === "brinde" && itemPos) {
@@ -276,17 +282,6 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
           operacaoId: gate.operacaoId,
         });
         setSucesso("Brinde pós-entrega registrado com integridade de estoque.");
-      } else if (tab === "caixa_fechado") {
-        await lancarAjusteCompensatorioCaixaFechadoOSV3({
-          storeId,
-          osId,
-          formaAnterior: compFormaAnt,
-          formaNova: compFormaNova,
-          valor: compValor ?? 0,
-          motivo,
-          operacaoId: gate.operacaoId,
-        });
-        setSucesso("Ajuste compensatório lançado no caixa aberto atual (caixa fechado preservado).");
       }
       setGate(null);
       setMotivo("");
@@ -404,8 +399,13 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
               </div>
 
               {/* TAB 1 — BE-02: Reclassificar forma (PIX ↔ Dinheiro ↔ Cartão) */}
-              {tab === "forma" ? (
+              {tab === "forma" || tab === "caixa_fechado" ? (
                 <div className="space-y-3">
+                  {tab === "caixa_fechado" ? (
+                    <div className="rounded-lg border border-info/30 bg-info/5 p-3 text-xs text-foreground">
+                      Caixas e competências já fechados nunca são reabertos. O estorno da entrada original e a entrada na forma correta são lançados na sessão de caixa <strong>ABERTA hoje</strong>, referenciando o recebimento original. Valor e forma de origem vêm do registro real.
+                    </div>
+                  ) : null}
                   {snap.pagamentosAtivos.length === 0 ? (
                     <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
                       Esta OS ainda não possui recebimentos efetivados.
@@ -421,14 +421,14 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
                         >
                           {snap.pagamentosAtivos.map((p) => (
                             <option key={p.id} value={p.id}>
-                              {formatBRL(p.valor)} · {formaLabelRecebimentoV3(p.forma)} · {formatDataHora(p.dataIso)}
+                              {formatBRL(p.valor)} · {p.formaLabel} · {p.dataIso ? formatDataHora(p.dataIso) : "data não registrada"}
                               {!p.sessaoAberta ? " (caixa fechado)" : p.periodoFechado ? " (período fechado)" : ""}
                             </option>
                           ))}
                         </select>
                       </label>
 
-                      {pagSelecionado && (!pagSelecionado.sessaoAberta || pagSelecionado.periodoFechado) ? (
+                      {pagSelecionado && tab === "forma" && (!pagSelecionado.sessaoAberta || pagSelecionado.periodoFechado) ? (
                         <div className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
                           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                           <span>
@@ -451,6 +451,11 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
                           ))}
                         </select>
                       </label>
+                      {pagSelecionado && pagSelecionado.caixa !== "encontrada" ? (
+                        <p className="text-[11px] text-warning">
+                          {pagSelecionado.caixa === "sem_caixa" ? "Este recebimento não passou pelo caixa: corrija pelo Financeiro." : "Entrada de caixa não identificável com segurança: a correção será recusada."}
+                        </p>
+                      ) : null}
                       <p className="text-[11px] text-muted-foreground">
                         O valor recebido ({pagSelecionado ? formatBRL(pagSelecionado.valor) : "R$ 0,00"}) é integralmente preservado — sem duplicidade de entrada no caixa.
                       </p>
@@ -544,49 +549,6 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
                       Escolha o produto real entregue como brinde para registrar o delta pós-entrega sem editar o consumo original.
                     </p>
                   )}
-                </div>
-              ) : null}
-
-              {/* TAB 4 — BE-05: Ajuste compensatório em caixa fechado */}
-              {tab === "caixa_fechado" ? (
-                <div className="space-y-3">
-                  <div className="rounded-lg border border-info/30 bg-info/5 p-3 text-xs text-foreground">
-                    Caixas e competências já fechados nunca são reabertos automaticamente. Este lançamento cria um par compensatório auditado na sessão de caixa <strong>ABERTA hoje</strong> referenciando a OS original.
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-muted-foreground">Forma registrada antes</span>
-                      <select
-                        className={inputCls}
-                        value={compFormaAnt}
-                        onChange={(e) => setCompFormaAnt(e.target.value as FormaRecebimentoV3)}
-                      >
-                        {FORMAS_CORRECAO_V3.map((f) => (
-                          <option key={f} value={f}>
-                            {formaLabelRecebimentoV3(f)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-muted-foreground">Forma real correta</span>
-                      <select
-                        className={inputCls}
-                        value={compFormaNova}
-                        onChange={(e) => setCompFormaNova(e.target.value as FormaRecebimentoV3)}
-                      >
-                        {FORMAS_CORRECAO_V3.map((f) => (
-                          <option key={f} value={f}>
-                            {formaLabelRecebimentoV3(f)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-muted-foreground">Valor compensado</span>
-                      <MoneyInputBRL value={compValor} onChange={setCompValor} />
-                    </label>
-                  </div>
                 </div>
               ) : null}
 

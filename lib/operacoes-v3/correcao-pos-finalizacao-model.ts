@@ -39,15 +39,21 @@ export const ACAO_AJUSTE_CAIXA_FECHADO_V3 = "operacoes_v3:ajuste_compensatorio_c
  *  - BE-03 não baixava título nem `MovimentacaoFinanceira` (2º desconto devolvia em dobro);
  *  - BE-04 baixava estoque fora de `OrdemServicoItem` (dupla baixa na entrega/delta, sem restauração);
  *  - BE-05 aceitava valor/forma sem vínculo com pagamento real.
- * A correção exige compor os serviços canônicos do Financeiro (estorno por identidade do
- * pagamento + novo recebimento) e do estoque (`applyStockMutationTx`), que são core e
- * dependem de autorização explícita. Até lá: leitura permitida, escrita fail-closed no servidor.
+ * C6 (OPS-V3-PREMIUM-FINAL-CLOSURE-C6-001): os writers passaram a compor os serviços
+ * canônicos (estorno por identidade do pagamento + baixa oficial do título + movimentação +
+ * `estorno_recebimento_cr`/`recebimento_cr`; estoque pelo delta oficial `applyEstoqueDeltaTx`).
+ * A escrita segue DESLIGADA por padrão: só liga com `OPS_V3_CENTRAL_CORRECAO_ESCRITA=1`
+ * (decisão humana, depois da aprovação dos testes de segurança e integridade).
  */
+export const ENV_CENTRAL_CORRECAO_ESCRITA_V3 = "OPS_V3_CENTRAL_CORRECAO_ESCRITA" as const;
+
 export const CORRECAO_POS_FINALIZACAO_ESCRITA_V3 = {
-  habilitada: false,
+  get habilitada(): boolean {
+    return typeof process !== "undefined" && process.env?.[ENV_CENTRAL_CORRECAO_ESCRITA_V3] === "1";
+  },
   motivo:
     "Correções pós-finalização estão temporariamente indisponíveis nesta versão. Para trocar forma ou valor recebido, estorne o recebimento no PDV de Serviços (caixa aberto) e receba novamente; para itens, use a Edição completa da OS.",
-} as const;
+};
 
 export function assertEscritaCorrecaoPosFinalizacaoV3(): void {
   if (!CORRECAO_POS_FINALIZACAO_ESCRITA_V3.habilitada) {

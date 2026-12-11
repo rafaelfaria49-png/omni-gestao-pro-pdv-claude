@@ -31,15 +31,24 @@ describe("C5 · Central de Correção pós-finalização é fail-closed no servi
     guard.calls = 0;
   });
 
-  it("a flag de escrita está desligada nesta versão", () => {
+  it("a flag de escrita está desligada por padrão (só liga com OPS_V3_CENTRAL_CORRECAO_ESCRITA=1)", () => {
+    const antes = process.env.OPS_V3_CENTRAL_CORRECAO_ESCRITA;
+    delete process.env.OPS_V3_CENTRAL_CORRECAO_ESCRITA;
     expect(CORRECAO_POS_FINALIZACAO_ESCRITA_V3.habilitada).toBe(false);
+    process.env.OPS_V3_CENTRAL_CORRECAO_ESCRITA = "true";
+    expect(CORRECAO_POS_FINALIZACAO_ESCRITA_V3.habilitada).toBe(false);
+    process.env.OPS_V3_CENTRAL_CORRECAO_ESCRITA = "1";
+    expect(CORRECAO_POS_FINALIZACAO_ESCRITA_V3.habilitada).toBe(true);
+    if (antes === undefined) delete process.env.OPS_V3_CENTRAL_CORRECAO_ESCRITA;
+    else process.env.OPS_V3_CENTRAL_CORRECAO_ESCRITA = antes;
   });
 
   it("os quatro writers recusam antes de qualquer guarda, PIN ou acesso ao banco", async () => {
     const msg = CORRECAO_POS_FINALIZACAO_ESCRITA_V3.motivo;
-    await expect(corrigirFormaRecebimentoOSV3({ ...base, pagamentoId: "p1", formaNova: "pix" })).rejects.toThrow(msg);
+    const pag = { ...base, pagamentoId: "idx:0", formaNova: "pix" as const, sessaoId: "sessao-qa", recebidoEsperado: 300 };
+    await expect(corrigirFormaRecebimentoOSV3(pag)).rejects.toThrow(msg);
     await expect(
-      regularizarDiferencaPosPagamentoOSV3({ ...base, descontoAdicional: 10, destino: "estorno_caixa" }),
+      regularizarDiferencaPosPagamentoOSV3({ ...base, descontoAdicional: 10, destino: "estorno_caixa", sessaoId: "sessao-qa", recebidoEsperado: 300, totalEsperado: 300 }),
     ).rejects.toThrow(msg);
     await expect(
       registrarDeltaEstoquePosEntregaOSV3({
@@ -53,7 +62,7 @@ describe("C5 · Central de Correção pós-finalização é fail-closed no servi
       }),
     ).rejects.toThrow(msg);
     await expect(
-      lancarAjusteCompensatorioCaixaFechadoOSV3({ ...base, formaAnterior: "dinheiro", formaNova: "pix", valor: 5000 }),
+      lancarAjusteCompensatorioCaixaFechadoOSV3(pag),
     ).rejects.toThrow(msg);
     expect(guard.calls).toBe(0);
   });
