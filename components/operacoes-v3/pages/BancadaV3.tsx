@@ -13,6 +13,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Hammer, Loader, Loader2, User,
 import { cn } from "@/lib/utils";
 import type { OrdemServico } from "@/types/os";
 import { statusV3FromOS, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
+import { lerRecepcaoV3 } from "@/lib/operacoes-v3/workspace-model";
 import {
   FILA_COLUNAS_V3,
   bancadaPorTecnicoV3,
@@ -103,12 +104,37 @@ function BancadaRow({
   );
 }
 
+/** Pré-OS sem entrada física não deve ocupar a Bancada técnica até o aparelho chegar. */
+function isPreOSSemEntradaFisica(os: OrdemServico): boolean {
+  const st = statusV3FromOS(os);
+  if (st === "entregue" || st === "cancelada") return false;
+  const rec = lerRecepcaoV3(os);
+  const temEntrada = Boolean(rec.dataEntrada?.trim());
+  const ehPropostaAguardando =
+    st === "aguardando_aprovacao" || (os.orcamento?.status === "rascunho" || os.orcamento?.status === "enviado");
+  return !temEntrada && ehPropostaAguardando;
+}
+
 export function BancadaV3() {
   const { ordens, loading, primeiraCarga, storeId, openOS, mudarStatus, navigate } = useOperacoesV3();
 
+  const { ordensFisicas, preOsCount } = useMemo(() => {
+    let pre = 0;
+    const fisicas: OrdemServico[] = [];
+    for (const os of ordens) {
+      if (isPreOSSemEntradaFisica(os)) pre += 1;
+      else fisicas.push(os);
+    }
+    return { ordensFisicas: fisicas, preOsCount: pre };
+  }, [ordens]);
+
   const { dia, fila, grupos } = useMemo(
-    () => ({ dia: producaoDoDiaV3(ordens), fila: filaProducaoV3(ordens), grupos: bancadaPorTecnicoV3(ordens) }),
-    [ordens],
+    () => ({
+      dia: producaoDoDiaV3(ordensFisicas),
+      fila: filaProducaoV3(ordensFisicas),
+      grupos: bancadaPorTecnicoV3(ordensFisicas),
+    }),
+    [ordensFisicas],
   );
 
   if (!storeId) {
@@ -125,6 +151,16 @@ export function BancadaV3() {
         <LoadingBlockV3 />
       ) : (
         <div className="space-y-4 sm:space-y-5">
+          {preOsCount > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-info/30 bg-info/5 px-3.5 py-2.5 text-xs">
+              <span className="text-foreground">
+                <strong>{preOsCount}</strong> orçamento(s) Pré-OS sem entrada física ficam em <strong>Orçamentos</strong> até o aparelho chegar na bancada.
+              </span>
+              <ButtonV3 variant="outline" onClick={() => navigate("orcamentos")}>
+                Ver em Orçamentos
+              </ButtonV3>
+            </div>
+          ) : null}
           {/* Produção do dia */}
           <div>
             <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.06em] text-muted-foreground">Produção do dia</p>

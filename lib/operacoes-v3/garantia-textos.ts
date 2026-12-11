@@ -98,22 +98,37 @@ export function termoGarantiaTextoV3(termo: TermoGarantiaV3): string {
 // ----------------------------------------------------------------------------
 
 const SUGESTAO_KEYWORDS: { id: GarantiaModeloIdV3; termos: string[] }[] = [
-  { id: "tela", termos: ["tela", "display", "touch", "lcd", "frontal", "oled"] },
+  { id: "tela", termos: ["tela", "display", "touch", "lcd", "frontal", "oled", "amoled"] },
   { id: "bateria", termos: ["bateria", "battery", "pilha"] },
   { id: "conector", termos: ["conector", "carga", "flex de carga", "dock", "v8", "usb"] },
   { id: "camera", termos: ["camera", "câmera", "lente", "traseira"] },
   { id: "alto_falante", termos: ["alto-falante", "alto falante", "falante", "auto-falante", "speaker", "campainha", "auricular"] },
-  { id: "microfone", termos: ["microfone", "mic ", " mic"] },
-  { id: "placa", termos: ["placa", "reball", "reballing", "ci ", "curto", "chip", "solda"] },
+  { id: "microfone", termos: ["microfone", "mic"] },
+  { id: "placa", termos: ["placa", "reball", "reballing", "ci", "curto", "chip", "solda", "microsolda"] },
   { id: "software", termos: ["software", "formatação", "formatacao", "desbloqueio", "atualização", "atualizacao", "sistema", "icloud", "frp", "senha"] },
 ];
 
+function escapeRegExp(v: string): string {
+  return v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Correspondência por fronteira de palavra Unicode (C4): evita falsos positivos
+ * de substring como "ci" batendo em "serviço especial" ou "transferência".
+ */
+function hasKeywordWord(texto: string, termo: string): boolean {
+  const clean = termo.trim().toLowerCase();
+  if (!clean) return false;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(clean)}(?![\\p{L}\\p{N}])`, "iu");
+  return re.test(texto);
+}
+
 /** Sugere o modelo de garantia a partir de uma descrição de serviço; null se nada bate. */
 export function sugerirGarantiaPorDescricaoV3(descricao: string | null | undefined): GarantiaModeloIdV3 | null {
-  const q = (descricao ?? "").toLowerCase();
-  if (!q.trim()) return null;
+  const q = (descricao ?? "").toLowerCase().trim();
+  if (!q) return null;
   for (const { id, termos } of SUGESTAO_KEYWORDS) {
-    if (termos.some((t) => q.includes(t))) return id;
+    if (termos.some((t) => hasKeywordWord(q, t))) return id;
   }
   return null;
 }

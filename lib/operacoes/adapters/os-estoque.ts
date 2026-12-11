@@ -440,15 +440,32 @@ export function computeEstoqueDelta(params: {
   return out;
 }
 
-export async function applyEstoqueDelta(params: {
+type ApplyEstoqueDeltaParams = {
   storeId: string;
   osId: string;
   osPayload?: OrdemServico;
   revisaoKey: string; // idempotência por revisão (ex.: orcamentoRevisaoAtual.revisadoEm)
   operador?: string | null;
-}): Promise<{ ok: boolean; status: "applied" | "no_delta" | "already_applied" | "skipped" | "error"; error?: string; delta?: EstoqueDeltaItem[] }> {
+};
+
+export async function applyEstoqueDelta(params: ApplyEstoqueDeltaParams): Promise<{ ok: boolean; status: "applied" | "no_delta" | "already_applied" | "skipped" | "error"; error?: string; delta?: EstoqueDeltaItem[] }> {
   try {
-    const result = await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction((tx) => applyEstoqueDeltaTx(tx, params));
+  } catch (e) {
+    return { ok: false, status: "error", error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * Mesmo delta oficial, dentro da transação do CHAMADOR (C6 · Central de Correção): a escrita
+ * da OS e o movimento de estoque entram juntos ou não entram. Lança em vez de devolver `error`.
+ */
+export async function applyEstoqueDeltaTx(
+  tx: Prisma.TransactionClient,
+  params: ApplyEstoqueDeltaParams,
+): Promise<{ ok: true; status: "applied" | "no_delta" | "already_applied" | "skipped"; delta?: EstoqueDeltaItem[] }> {
+  {
+    {
       // Trava da OS ANTES de ler (ordem: OS → produtos). Flags/idempotência e o payload
       // gravado vêm do MAIS RECENTE; `osPayload` do chamador só define as peças desejadas.
       const row = await lerOSTravadaV3(tx, params.storeId, params.osId);
@@ -580,11 +597,7 @@ export async function applyEstoqueDelta(params: {
 
       await tx.ordemServico.update({ where: { id: params.osId }, data: { payload: nextPayload as unknown as Prisma.InputJsonValue } });
       return { ok: true as const, status: "applied" as const, delta };
-    });
-
-    return result;
-  } catch (e) {
-    return { ok: false, status: "error", error: e instanceof Error ? e.message : String(e) };
+    }
   }
 }
 

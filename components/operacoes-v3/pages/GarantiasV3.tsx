@@ -10,6 +10,7 @@
 import { useMemo } from "react";
 import { ShieldCheck, ShieldX } from "lucide-react";
 import { SectionShellV3 } from "../components/SectionShellV3";
+import { PosVendaSubNavV3 } from "../components/PosVendaSubNavV3";
 import { MetricCardV3 } from "../components/MetricCardV3";
 import { EmptyStateV3 } from "../components/EmptyStateV3";
 import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
@@ -89,6 +90,7 @@ export function GarantiasV3() {
 
   return (
     <SectionShellV3 kicker="Pós-venda · cobertura por OS" titulo={SCREEN_COPY.garantias.titulo} subtitulo={SCREEN_COPY.garantias.subtitulo}>
+      <PosVendaSubNavV3 active="garantias" />
       {primeiraCarga && loading ? (
         <LoadingBlockV3 />
       ) : total === 0 ? (

@@ -37,6 +37,8 @@ import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { EventoTimeline, OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
+import { redigirOSDoResultadoV3 } from "./cost-privacy";
+import { podeVerCustosV3 } from "./custo-catalogo-server";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { verifyScopedSupervisorAuthorization, type SupervisorRef } from "@/lib/auth/supervisor-authorization";
@@ -483,7 +485,8 @@ class RecusaRecebimentoImediatoV3 extends Error {}
 export async function receberOSV3<I extends ReceberOSInputV3>(storeId: string, osId: string, input: I): Promise<I extends { confirmacaoClienteV3: true } ? ResultadoConfirmacaoImediataV3 : ReceberOSResultV3> {
   type R = I extends { confirmacaoClienteV3: true } ? ResultadoConfirmacaoImediataV3 : ReceberOSResultV3;
   try {
-    const r = await executarRecebimentoImediatoOSV3(storeId, osId, input);
+    // SEC-02 (C6): a OS devolvida ao navegador nunca leva custo sem `verCustos`.
+    const r = redigirOSDoResultadoV3(await executarRecebimentoImediatoOSV3(storeId, osId, input), await podeVerCustosV3(storeId));
     if (!input.confirmacaoClienteV3) return r as R;
     if ("estado" in r) return r as R;
     return { estado: "CONFIRMADO", resultado: r, prova: { operacaoId: r.operacaoId!, requestFingerprint: fingerprintConfirmacaoImediataV3(storeId.trim(), osId.trim(), input), tipo: "imediato" } } as R;
@@ -981,7 +984,7 @@ export async function estornarRecebimentoOSV3(storeId: string, osId: string, inp
   }, TX_PAGAMENTO_OS_V3);
 
   revalidarOperacoesV3("estornarRecebimentoOSV3");
-  return resultado;
+  return redigirOSDoResultadoV3(resultado, await podeVerCustosV3(storeId));
 }
 
 // ----------------------------------------------------------------------------
@@ -1163,7 +1166,7 @@ export async function lancarOSAPrazoV3(storeId: string, osId: string, input: Lan
   }, TX_PAGAMENTO_OS_V3);
 
   revalidarOperacoesV3("lancarOSAPrazoV3");
-  return resultado;
+  return redigirOSDoResultadoV3(resultado, await podeVerCustosV3(storeId));
 }
 
 // ----------------------------------------------------------------------------
@@ -1284,7 +1287,7 @@ export async function registrarRecebimentoMistoOSV3(
       return falhaMistaConferidaV3(decisao.recusa.code, decisao.recusa.mensagem, decisao.recusa.saldoAtual, decisao.recusa.comercial);
     }
     revalidarOperacoesV3("registrarRecebimentoMistoOSV3");
-    return { ok: true, ...decisao.resultado, ...(input.confirmacaoClienteV3 ? { prova: { operacaoId: input.operacaoId, requestFingerprint: fingerprintRecebimentoMistoV3({ storeId: sid, osId: id }, identidade.valor), tipo: "misto" as const } } : {}) };
+    return { ok: true, ...redigirOSDoResultadoV3(decisao.resultado, guard.permissions?.operacoes?.verCustos === true), ...(input.confirmacaoClienteV3 ? { prova: { operacaoId: input.operacaoId, requestFingerprint: fingerprintRecebimentoMistoV3({ storeId: sid, osId: id }, identidade.valor), tipo: "misto" as const } } : {}) };
   } catch (e) {
     // Mesma chave já usada com outro conteúdo: este conteúdo nunca foi gravado com ela.
     if (e instanceof ConfirmacaoFinanceiraPendenteErroV3) return { ...falhaMistaV3("confirmacao_pendente", e.message), ok: false, code: "confirmacao_pendente", mensagem: e.message, pendencia: e.pendencia };
