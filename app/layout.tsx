@@ -79,7 +79,8 @@ export default async function RootLayout({
   const path = (await headers()).get('x-omni-pathname') || '/'
   const isIsolatedGestorPreview = isIsolatedGestorMoneyPreview(path)
   const session = isIsolatedGestorPreview ? null : await auth()
-  const isPublic = path === '/' || path === '/privacy' || path === '/baixar' || path === '/suporte' ||
+  const isPublic = path === '/' || path === '/privacy' || path === '/terms' || path === '/data-deletion' ||
+    path === '/baixar' || path === '/suporte' ||
     path === '/gestao-lojas' || path === '/gestao-lojas/' ||
     isIsolatedGestorPreview ||
     path.startsWith('/login') || path === '/portal' || path.startsWith('/portal/') ||
