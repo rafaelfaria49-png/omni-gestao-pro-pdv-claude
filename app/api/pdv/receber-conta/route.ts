@@ -33,6 +33,12 @@ import { logAuditoriaFinanceira, extractAuditoriaActor } from "@/lib/financeiro/
 import { PAY_EPS } from "@/lib/financeiro/contracts/valores"
 import { momentoDaOperacao, operacaoEstornadaNoLedger } from "@/lib/financeiro/recibo-recebimento"
 import type { Prisma } from "@/generated/prisma"
+import {
+  autorizarSessaoCaixaNaTx,
+  CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA,
+  SessaoCaixaNaoAutorizadaV3,
+  supervisorDoTokenParaSessaoCaixa,
+} from "@/lib/caixa/sessao-caixa-autorizada"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -167,6 +173,8 @@ export async function POST(request: Request) {
 
     const parcial = parsed.data.op === "parcial"
     const sessao = { id: parsed.data.sessaoId }
+    // Token de supervisor só é lido quando a sessão é de outro operador; a decisão é na transação.
+    const supervisorDoToken = await supervisorDoTokenParaSessaoCaixa(session, storeId, sessao.id)
 
     // Título + histórico + movimentação + operação de caixa numa ÚNICA unidade
     // transacional. Qualquer falha aqui desfaz a baixa — nada de título quitado sem
@@ -222,6 +230,17 @@ export async function POST(request: Request) {
       // Operação NOVA só em sessão aberta. (O replay acima vale mesmo depois do fechamento:
       // a resposta perdida devolve o recebimento original, sem escrever nada.)
       if (sessaoStatus !== "ABERTA") return { kind: "erro" as const, code: "caixa_fechado", status: 409 }
+
+      // B-2: dinheiro NOVO só na sessão do próprio usuário ou na de outro com supervisor autorizando ESTA
+      // sessão (contrato canônico da V3), decidido sob a trava acima. O replay não passa por aqui.
+      try {
+        await autorizarSessaoCaixaNaTx(tx, { storeId, sessaoId: sessao.id, usuarioId: session?.user?.id, supervisorDoToken })
+      } catch (e) {
+        if (e instanceof SessaoCaixaNaoAutorizadaV3) {
+          return { kind: "erro" as const, code: CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA, status: 403, mensagem: e.message }
+        }
+        throw e
+      }
 
       // O service é a autoridade sobre a recusa (`ja_pago` / `nada_em_aberto` /
       // `titulo_encerrado`) e não escreve nada quando recusa.
@@ -301,7 +320,9 @@ export async function POST(request: Request) {
 
     if (outcome.kind === "erro") {
       const error =
-        outcome.code === "caixa_fechado" ? "Sessão de caixa não encontrada ou já fechada. Abra o caixa no PDV." : outcome.code
+        "mensagem" in outcome && outcome.mensagem
+          ? outcome.mensagem
+          : outcome.code === "caixa_fechado" ? "Sessão de caixa não encontrada ou já fechada. Abra o caixa no PDV." : outcome.code
       return NextResponse.json(
         { ok: false, error, code: outcome.code },
         { status: outcome.status },
