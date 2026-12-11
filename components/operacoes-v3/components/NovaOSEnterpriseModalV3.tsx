@@ -204,6 +204,9 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   const [itValor, setItValor] = useState(0);
   const [itKind, setItKind] = useState<OrcamentoLinhaKindV3>("cobrado");
   const [itBaixa, setItBaixa] = useState(false);
+  // A3 · D-ESTOQUE: só vira escolha EXPLÍCITA (movimentaEstoque) quando o operador mexe no
+  // controle ou vincula um produto do catálogo (o "Sim" fica visível). Sem isso = legado.
+  const [itBaixaEscolhida, setItBaixaEscolhida] = useState(false);
   const [itGarantia, setItGarantia] = useState(90);
   // Vínculo com o catálogo (SPRINT_3D.1B) — habilita baixa real de estoque.
   const [itProdutoId, setItProdutoId] = useState("");
@@ -232,6 +235,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     setItValor(0);
     setItKind("cobrado");
     setItBaixa(false);
+    setItBaixaEscolhida(false);
     setItGarantia(90);
     setItProdutoId("");
     setItSku("");
@@ -403,6 +407,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     setItCusto(produto.custo);
     setItValor(produto.preco);
     setItBaixa(true);
+    setItBaixaEscolhida(true);
     setItProdutoId(produto.id);
     setItSku(produto.sku);
     setItBarcode(produto.barcode);
@@ -424,6 +429,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       valorUnitario: itKind === "cobrado" ? Math.max(0, itValor) : 0,
       kind: itKind,
       baixaEstoque: itCategoria === "peca" ? itBaixa : false,
+      ...(itCategoria === "peca" && (itBaixaEscolhida || vinculado) ? { movimentaEstoque: itBaixa ? ("sim" as const) : ("nao" as const) } : {}),
       garantiaDias: itCategoria === "servico" ? Math.max(0, Math.trunc(itGarantia)) : undefined,
       ...(vinculado
         ? { produtoId: itProdutoId.trim(), sku: itSku.trim() || undefined, barcode: itBarcode.trim() || undefined }
@@ -437,6 +443,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     setItValor(0);
     setItKind("cobrado");
     setItBaixa(false);
+    setItBaixaEscolhida(false);
     setItProdutoId("");
     setItSku("");
     setItBarcode("");
@@ -886,7 +893,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   ) : (
                     <Campo label="Baixa estoque">
                       <label className="flex h-[38px] items-center gap-2 rounded-lg border border-border bg-background px-3 text-sm text-foreground">
-                        <input type="checkbox" checked={itBaixa} onChange={(e) => setItBaixa(e.target.checked)} className="h-4 w-4 accent-[var(--primary)]" />
+                        <input type="checkbox" checked={itBaixa} onChange={(e) => { setItBaixa(e.target.checked); setItBaixaEscolhida(true); }} className="h-4 w-4 accent-[var(--primary)]" />
                         {itBaixa ? "Sim" : "Não"}
                       </label>
                     </Campo>

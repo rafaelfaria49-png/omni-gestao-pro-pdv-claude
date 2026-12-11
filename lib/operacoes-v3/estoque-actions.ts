@@ -65,6 +65,10 @@ export async function consumirEstoqueOSActionV3(
     throw new Error(r.error || "Não foi possível baixar o estoque desta OS.");
   }
   if (r.status === "nothing_to_consume") {
+    // A3 · D-ESTOQUE: peças marcadas para NÃO movimentar não são "falta de vínculo".
+    if (r.semMovimentoFisico) {
+      throw new Error("As peças desta OS estão marcadas para não movimentar o estoque. Nada a baixar.");
+    }
     throw new Error(
       "Nenhuma peça desta OS está vinculada ao catálogo de produtos. Vincule a peça no orçamento para baixar o estoque.",
     );

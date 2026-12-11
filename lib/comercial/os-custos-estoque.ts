@@ -17,6 +17,8 @@ import type { OrdemServico } from "@/types/os"
 import { buildEstoqueMovimentosFromOS } from "@/lib/operacoes/adapters/os-estoque"
 import { custoEstoqueDesconhecidoEm, temCustoDesconhecidoNoEstoque } from "@/lib/comercial/custos/contracts"
 import type { MaterialDaOS } from "./os-custos-composicao"
+import { selectEstoquePecaSource } from "@/lib/operacoes/services/orcamento-builder"
+import { movimentaEstoqueDaPecaV3 } from "@/lib/operacoes-v3/movimenta-estoque-model"
 
 type Leitor = Pick<Prisma.TransactionClient, "$queryRaw" | "produto">
 
@@ -117,6 +119,28 @@ export async function materiaisDaOS(db: Leitor, storeId: string, osId: string, p
       materiais.push({
         produtoId: it.produtoId, descricao: it.nome, quantidade: it.quantidade, fonte: "previsto_os",
         valorCentavos: desconhecido ? null : unit * it.quantidade, custoStatus: desconhecido ? "desconhecido" : "estimado",
+      })
+    }
+  }
+  // A3 · D-ESTOQUE: custo comercial separado da movimentação física. A peça marcada para NÃO
+  // movimentar o estoque continua custando — pelo custo da própria linha (`custoUnitario`), sem
+  // ledger. Cancelada não custa (mesma regra da baixa prevista).
+  if (!cancelada(os)) {
+    const arr = (v: unknown) => (Array.isArray(v) ? v : [])
+    const orc = (os as { orcamento?: { pecas?: unknown } }).orcamento
+    const fonte = selectEstoquePecaSource(arr((os as { pecas?: unknown }).pecas), arr(orc?.pecas))
+    for (const p of fonte.rows as unknown as Array<Record<string, unknown>>) {
+      if (movimentaEstoqueDaPecaV3(p) !== "nao") continue
+      const quantidade = Math.trunc(Number(p.quantidade) || 0)
+      if (quantidade < 1) continue
+      const unit = Math.round((Number(p.custoUnitario) || 0) * 100)
+      materiais.push({
+        produtoId: typeof p.produtoId === "string" ? p.produtoId : "",
+        descricao: typeof p.nome === "string" && p.nome.trim() ? p.nome : "Peça",
+        quantidade,
+        fonte: "sem_movimento_os",
+        valorCentavos: unit > 0 ? unit * quantidade : null,
+        custoStatus: unit > 0 ? "estimado" : "desconhecido",
       })
     }
   }

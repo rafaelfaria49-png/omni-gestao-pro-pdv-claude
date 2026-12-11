@@ -63,6 +63,8 @@ export interface ConsumoEstoqueV3Result {
   status: "consumed" | "already_consumed" | "nothing_to_consume" | "error";
   /** Quantidade de movimentos (produtos) baixados nesta chamada. */
   itens: number;
+  /** A3 · D-ESTOQUE: peças ignoradas por `movimentaEstoqueV3: "nao"` explícito. */
+  semMovimentoFisico?: number;
   error?: string;
 }
 
@@ -88,7 +90,8 @@ export async function consumirEstoqueOSV3(params: {
     await registrarErroEstoqueV3(sid, id, `Falha ao baixar estoque da OS: ${r.error}`, { fase: "consumo", error: r.error });
     return { status: "error", itens: 0, error: r.error };
   }
-  return { status: r.status, itens: r.movimentos.length };
+  const semMovimentoFisico = r.ignored.filter((i) => i.reason === "sem_movimento_fisico").length;
+  return { status: r.status, itens: r.movimentos.length, ...(semMovimentoFisico ? { semMovimentoFisico } : {}) };
 }
 
 export interface RestauroEstoqueV3Result {

@@ -57,12 +57,17 @@ export async function POST(req: Request) {
     parsed.data.operador?.trim() ||
     (session?.user ? getOperatorLabelFromSession(session) : "")
 
+  // OPS-V3-A3 · D-CAIXA-1: autoria da abertura = id da sessão autenticada (nunca do corpo).
+  // Usada para decidir se o Caixa pode lançar recebimento de OS nesta sessão (própria) ou
+  // se precisa da autorização do supervisor (compartilhada). Sessão sem login fica sem autoria.
+  const usuarioId = typeof session?.user?.id === "string" ? session.user.id.trim() : ""
   const baseData = {
     storeId: lojaId,
     saldoInicial,
     operador,
     observacao,
     status: "ABERTA" as const,
+    ...(usuarioId ? { payload: { aberturaV3: { usuarioId, em: new Date().toISOString() } } } : {}),
   }
   const select = {
     id: true,
