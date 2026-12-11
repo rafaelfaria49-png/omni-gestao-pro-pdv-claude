@@ -815,6 +815,41 @@ describe("SECURITY-004 · crédito autorizado: o Caixa entrega OS com saldo form
     }
   });
 
+  it("aguarda o título travado pelo Financeiro e recusa crédito que ficou abaixo do saldo", async () => {
+    const sid = await novaLoja();
+    sessao.role = "GERENTE";
+    const caixa = await abrirCaixa(sid);
+    const osId = await novaOS(sid);
+    await receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 100 }], sessaoId: caixa, operacaoId: gerarOperacaoIdV3() });
+    await lancarOSAPrazoV3(sid, osId, { vencimento: VENC, operacaoId: gerarOperacaoIdV3() });
+    const t = (await titulo(sid, osId))!;
+    const payload = t.payload as Payload;
+    const historico = payload.historico as Payload[];
+    sessao.role = "CAIXA";
+
+    let entrega: Promise<unknown> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "contas_receber_titulos" WHERE "id" = ${t.id} FOR UPDATE`;
+      entrega = entregarOSNoCaixaV3(sid, osId).catch((error: unknown) => error);
+      await vi.waitFor(async () => {
+        const [row] = await prisma.$queryRaw<{ bloqueada: boolean }[]>`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND query LIKE '%contas_receber_titulos%FOR UPDATE%'
+          ) AS bloqueada`;
+        expect(row?.bloqueada).toBe(true);
+      }, { timeout: 3000 });
+      await tx.contaReceberTitulo.update({
+        where: { id: t.id },
+        data: { status: "pendente", payload: { ...payload, historico: [...historico, { tipo: "estorno_pagamento", valor: 100 }] } as Prisma.InputJsonValue },
+      });
+    });
+    expect(await entrega).toBeInstanceOf(Error);
+    expect(String(await entrega)).toMatch(/saldo pendente/i);
+    expect((await lerOS(osId)).operacaoStatusV3).toBe("pronta");
+  });
+
   it("concorrência: duas entregas simultâneas no caixa — uma entrega só", async () => {
     const sid = await novaLoja();
     const osId = await novaOS(sid);

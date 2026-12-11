@@ -55,7 +55,7 @@ import {
   type DataOperacionalMetaV3,
 } from "./datas-operacionais-model";
 import { recebimentoLoteAdvisoryLock } from "@/lib/financeiro/services/recebimento-lote-service";
-import { chaveLockRecebimentoMistoV3, travarOS } from "./recebimento-misto-service";
+import { chaveLockRecebimentoMistoV3, travarOS, travarTitulo } from "./recebimento-misto-service";
 import { comPadroesGarantiaServicosV3 } from "./garantia-servicos-model";
 import { adicionarVersaoTermoGarantiaV3 } from "./garantia-termos-model";
 import { lerEmpresaTermoGarantiaV3 } from "./garantia-empresa-server";
@@ -457,14 +457,15 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
       ? { ...payload, entregaSemCobrancaV3: autorizacaoSolicitada }
       : payload;
 
-    // Título lido NA transação (sob a trava, os writers de pagamento esperam: ele
-    // não muda até o commit; e nunca disputa uma 2ª conexão do pool). Se a leitura
-    // falhar, a guarda bloqueia e nenhuma outra consulta roda na transação.
+    // O Financeiro também altera títulos sem a trava da OS. No Caixa, trave a linha do título
+    // antes de ler para decidir sobre o saldo vigente, na ordem OS → título.
     let titulo: (NonNullable<Awaited<ReturnType<typeof prisma.contaReceberTitulo.findUnique>>> & { storeId: string }) | null = null;
     let falhaLeituraTitulo = false;
     try {
+      const localKey = localKeyContaReceberOSV3(sid, id);
+      if (perfil === "caixa") await travarTitulo(tx, sid, localKey);
       const tituloLido = await tx.contaReceberTitulo.findUnique({
-        where: { storeId_localKey: { storeId: sid, localKey: localKeyContaReceberOSV3(sid, id) } },
+        where: { storeId_localKey: { storeId: sid, localKey } },
       });
       titulo = tituloLido ? registroFinanceiroDaEmpresa(tituloLido, sid) : null;
     } catch {

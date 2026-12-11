@@ -732,6 +732,9 @@ enum StatusOrdemServico {
   EmAnalise
   Pronto
   Entregue
+  /// OPS-V3-A3 · D-ENUM: OS cancelada na coluna (antes colapsava em `Aberto`). Escrita só com a
+  /// flag `OS_STATUS_CANCELADA_COLUNA=1`; histórico via scripts/ops/backfill-os-status-cancelada.mjs.
+  Cancelada
 }
 
 model OrdemServico {

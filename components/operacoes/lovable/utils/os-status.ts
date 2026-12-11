@@ -8,7 +8,7 @@ import type { OSStatus } from "@/types/os";
  */
 export type OperacaoStatusCanonico = OSStatus;
 
-export type PrismaOSStatus = "Aberto" | "EmAnalise" | "Pronto" | "Entregue";
+export type PrismaOSStatus = "Aberto" | "EmAnalise" | "Pronto" | "Entregue" | "Cancelada";
 
 export const OPERACAO_STATUS_PIPELINE: OperacaoStatusCanonico[] = [
   "aberta",
@@ -150,14 +150,27 @@ export function getOperacaoStatusLabel(s: unknown): string {
   return getOperacaoStatusMeta(s).label;
 }
 
+/**
+ * OPS-V3-A3 · D-ENUM — a coluna só recebe `Cancelada` com a flag de servidor
+ * `OS_STATUS_CANCELADA_COLUNA=1`, ligada DEPOIS que a migration aditiva estiver aplicada e o
+ * código compatível estiver no ar (um cliente Prisma antigo não lê o valor novo). Sem a flag, o
+ * comportamento histórico (`Aberto`) é preservado.
+ */
+export function colunaCanceladaAtiva(): boolean {
+  return typeof process !== "undefined" && process.env?.OS_STATUS_CANCELADA_COLUNA === "1";
+}
+
 export function operacaoStatusToPrismaStatus(s: unknown): PrismaOSStatus {
-  return getOperacaoStatusMeta(s).prisma;
+  const meta = getOperacaoStatusMeta(s);
+  if (meta.id === "cancelada" && colunaCanceladaAtiva()) return "Cancelada";
+  return meta.prisma;
 }
 
 export function prismaStatusToOperacaoStatus(s: unknown): OperacaoStatusCanonico {
   if (s === "Pronto") return "pronta";
   if (s === "Entregue") return "entregue";
   if (s === "EmAnalise") return "diagnostico";
+  if (s === "Cancelada") return "cancelada";
   return "aberta";
 }
 

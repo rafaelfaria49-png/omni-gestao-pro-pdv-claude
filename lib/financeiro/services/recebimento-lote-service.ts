@@ -117,6 +117,8 @@ export type RecebimentoLoteErrorCode =
   | "movimentacao_financeira_falhou"
   /** Financeiro HUB: títulos de clientes distintos (ou homônimos) num comprovante só. */
   | "cliente_divergente"
+  /** B-2: sessão de outro operador (ou sem autoria) sem supervisor autorizando ESTA sessão. */
+  | "sessao_caixa_nao_autorizada"
 
 /**
  * Recusa do lote. É LANÇADA (não devolvida) para abortar a transação inteira; a rota a
@@ -423,6 +425,14 @@ export async function executarRecebimentoLote(
   tx: RecebimentoLoteTx,
   input: RecebimentoLoteInput,
   itens: RecebimentoLoteItemNormalizado[],
+  opts: {
+    /**
+     * B-2: posse da sessão para dinheiro NOVO (própria ou compartilhada autorizada). Roda depois do replay e da
+     * trava da sessão; lança `RecebimentoLoteError` para recusar. Ausente = contrato anterior (chamadores que já
+     * decidiram a sessão por conta própria).
+     */
+    autorizarSessao?: (tx: RecebimentoLoteTx) => Promise<void>
+  } = {},
 ): Promise<RecebimentoLoteResultado> {
   const storeId = input.storeId
   const localId = buildRecebimentoLoteLocalId({
@@ -493,6 +503,7 @@ export async function executarRecebimentoLote(
       "Sessão de caixa não encontrada ou já fechada. Abra o caixa no PDV.",
     )
   }
+  if (opts.autorizarSessao) await opts.autorizarSessao(tx)
 
   // 4. Carga de TODOS os títulos numa leitura, já escopada pela loja.
   const localKeys = itens.map((i) => i.localKey)
