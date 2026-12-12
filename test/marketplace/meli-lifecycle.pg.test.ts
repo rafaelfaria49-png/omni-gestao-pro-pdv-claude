@@ -216,6 +216,23 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     }
   })
 
+  it("bloqueia estoque quando depósitos positivos e negativos mascaram a divergência na soma", async () => {
+    const negative = await db.deposito.create({ data: { storeId: scope.storeId, codigo: "QA-NEGATIVO", nome: "Saldo divergente" } })
+    const mainBalance = { produtoId_depositoId: { produtoId: product, depositoId: deposito } }
+    await db.produtoDeposito.update({ where: mainBalance, data: { quantidade: 10 } })
+    await db.produtoDeposito.create({ data: { storeId: scope.storeId, produtoId: product, depositoId: negative.id, quantidade: -2 } })
+    try {
+      const order = snapshot("104075", { quantity: 9 })
+      await updateOrder(order)
+      const where = { ...scope, externalId: order.order.id }
+      expect(await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).toMatchObject({ condition: "stock_drift_review" })
+      expect(await db.meliLifecycleAllocation.count({ where })).toBe(0)
+    } finally {
+      await db.produtoDeposito.update({ where: mainBalance, data: { quantidade: 8 } })
+      await db.deposito.delete({ where: { id: negative.id } })
+    }
+  })
+
   it("bloqueia saldo agregado quando um vínculo simples passa a apontar para uma grade", async () => {
     const grades = await db.vestuarioGrade.findFirstOrThrow({ where: { storeId: scope.storeId } })
     await db.vestuarioProdutoGrade.create({ data: { storeId: scope.storeId, produtoId: product, gradeId: grades.id } })

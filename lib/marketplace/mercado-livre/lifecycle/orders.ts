@@ -9,6 +9,13 @@ export function fingerprint(data: object) {
   return createHash("sha256").update(JSON.stringify(data)).digest("hex")
 }
 
+function legacyPackMembers(summary: Prisma.JsonValue) {
+  if (!summary || typeof summary !== "object" || Array.isArray(summary)) return null
+  const pack = summary.pack
+  if (!pack || typeof pack !== "object" || Array.isArray(pack)) return null
+  return Array.isArray(pack.orders) && pack.orders.every((id) => typeof id === "string") ? pack.orders : null
+}
+
 const lineFields = { productId: true, variantId: true, bindingId: true, allocations: { select: { reserved: true, shipped: true } } } as const
 
 function orderLines(snapshot: OrderSnapshot) {
@@ -57,7 +64,14 @@ export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadCont
   if (current && digest !== current.digest &&
       +orderVersion === +current.orderVersion &&
       +(packVersion ?? 0) === +(current.packVersion ?? 0) &&
-      +(shipmentVersion ?? 0) === +(current.shipmentVersion ?? 0)) return "equal_version_conflict"
+      +(shipmentVersion ?? 0) === +(current.shipmentVersion ?? 0)) {
+    // Aceita uma projeção de laboratório antiga só se os demais dados ainda corresponderem ao digest original.
+    const orders = legacyPackMembers(current.summary)
+    const legacyDigest = summary.pack && orders && fingerprint({
+      status: order.status, summary: { ...summary, pack: { ...summary.pack, orders } }, lines,
+    })
+    if (legacyDigest !== current.digest) return "equal_version_conflict"
+  }
 
   const data = { digest, status: order.status, orderVersion, packVersion, shipmentVersion, summary, externalDate: new Date(order.date_created) }
   if (!current || digest !== current.digest || orderVersion > current.orderVersion ||

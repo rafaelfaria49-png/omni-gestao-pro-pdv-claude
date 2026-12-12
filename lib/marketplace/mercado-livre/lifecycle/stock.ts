@@ -58,8 +58,10 @@ export async function eligibleStock(tx: Prisma.TransactionClient, storeId: strin
 }
 
 export async function hasStockDrift(tx: Prisma.TransactionClient, storeId: string, productId: string, aggregate: number) {
-  const physical = await tx.produtoDeposito.aggregate({ where: { storeId, produtoId: productId }, _sum: { quantidade: true } })
-  return (physical._sum.quantidade ?? 0) !== aggregate
+  const physical = await tx.produtoDeposito.aggregate({
+    where: { storeId, produtoId: productId }, _sum: { quantidade: true }, _min: { quantidade: true },
+  })
+  return (physical._min.quantidade ?? 0) < 0 || (physical._sum.quantidade ?? 0) !== aggregate
 }
 
 function ledgerKey(scope: LineScope, deposit: string, operation: string) {
