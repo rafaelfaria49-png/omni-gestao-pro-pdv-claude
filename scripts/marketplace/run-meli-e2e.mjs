@@ -7,6 +7,7 @@ import { localFixtureDatasource } from "../../lib/db/datasource-policy.mjs"
 import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { once } from "node:events"
+import { get } from "node:https"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import bcrypt from "bcryptjs"
@@ -169,10 +170,31 @@ function capture(chunk) {
 }
 app.stdout.setEncoding("utf8").on("data", capture)
 app.stderr.setEncoding("utf8").on("data", capture)
+async function waitForQaAuth() {
+  const probe = () => new Promise((resolve) => {
+    const health = get(new URL("/api/auth/csrf", origin), {
+      ca: forge.pki.certificateToPem(cert), timeout: 45_000,
+    }, (response) => {
+      response.resume()
+      resolve(response.statusCode ?? 0)
+    })
+    health.on("timeout", () => health.destroy())
+    health.on("error", () => resolve(0))
+  })
+  let status = 0
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    status = await probe()
+    if (status === 200) return
+    if (app.exitCode !== null || app.signalCode !== null) break
+  }
+  throw new Error(`CSRF do QA indisponível (HTTP ${status || "sem resposta"}, Next ${app.exitCode ?? app.signalCode ?? "ativo"}).`)
+}
+
 try {
   await waitForQaNext(app)
   proxy.listen(httpsPort, "127.0.0.1")
   await once(proxy, "listening")
+  await waitForQaAuth()
   // O proxy HTTPS roda neste processo e precisa manter o event loop livre durante o Playwright.
   const browser = spawn(process.execPath, [
     "node_modules/@playwright/test/cli.js", "test", "--config", "e2e/marketplace-meli.playwright.config.ts", ...process.argv.slice(2),
