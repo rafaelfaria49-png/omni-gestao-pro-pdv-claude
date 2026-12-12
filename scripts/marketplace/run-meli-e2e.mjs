@@ -191,7 +191,7 @@ try {
   }
   if (!ingressEvents.some(({ route, status }) => route.endsWith("/callback") && status === 303) ||
       /qa-(access|refresh|ingress)-|[?&](code|state)=/i.test(JSON.stringify(ingressEvents)) ||
-      (await readFile(events, "utf8")).split("\n").some((line) => !["", "exchange", "refresh", "identity", "search", "multiget"].includes(line))) {
+      (await readFile(events, "utf8")).split("\n").some((line) => !["", "exchange", "refresh", "identity", "search", "multiget", "lifecycle_search", "lifecycle_order"].includes(line))) {
     throw new Error("A evidência de ingresso ou provedor de QA falhou na validação.")
   }
   await writeFile(path.join(evidence, "ingress-events.jsonl"), ingressEvents.map((event) => JSON.stringify(event)).join("\n") + "\n")
