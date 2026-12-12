@@ -26,6 +26,7 @@
 // ============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSession } from "next-auth/react";
 import {
   AlertTriangle,
   Check,
@@ -65,15 +66,15 @@ import {
 } from "@/lib/operacoes-v3/payment-model";
 import { datasOrcamentoRapidoPadraoV3 } from "@/lib/operacoes-v3/orcamento-rapido-model";
 import { VALIDADE_PADRAO_DIAS, type OrcamentoLinhaKindV3 } from "@/lib/operacoes-v3/orcamento-model";
+import { preencherGarantiaPorTemplateV3 } from "@/lib/operacoes-v3/garantia-templates";
+import { GARANTIA_CATALOGO_V3, prazoPadraoGarantiaV3 } from "@/lib/operacoes-v3/garantia-textos";
 import {
-  GARANTIA_TEMPLATES_V3,
-  preencherGarantiaPorTemplateV3,
-} from "@/lib/operacoes-v3/garantia-templates";
-import {
-  GARANTIA_CATALOGO_V3,
-  prazoPadraoGarantiaV3,
-  sugerirGarantiaPorDescricaoV3,
-} from "@/lib/operacoes-v3/garantia-textos";
+  escolherGarantiaGeralV3,
+  normalizarGarantiaItemServicoV3,
+  opcoesGarantiaGeralV3,
+  padraoGarantiaServicoV3,
+  termoGarantiaEditadoManualV3,
+} from "@/lib/operacoes-v3/garantia-padrao-model";
 import {
   ACESSORIOS_PADRAO_V3,
   computeTotaisNovaOSV3,
@@ -206,6 +207,9 @@ function normalizeCmp(s?: string): string {
 
 export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, modo = "os" }: Props) {
   const { podeVerCustos } = useOperacoesV3();
+  // Mesmo rótulo que o servidor grava quando "Recebido por" fica em branco (nova-os-actions · operadorLabel).
+  const { data: sessao } = useSession();
+  const operadorAtual = (sessao?.user?.name || sessao?.user?.email || "").trim();
   const orcamento = modo === "orcamento";
   const rascunhoId = chaveRascunhoV3(storeId, modo);
 
@@ -343,11 +347,15 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
 
   const continuarRascunho = useCallback(() => {
     if (!restoreState) return;
-    setDraft(restoreState.draft);
+    // Rascunho antigo pode trazer modelo de serviço inexistente (ex.: `padrao_90`): normaliza.
+    setDraft({ ...restoreState.draft, itens: restoreState.draft.itens.map(normalizarGarantiaItemServicoV3) });
     const r = restoreState.draft.recepcao;
     setEntradaCampo(campoDeDataLidaV3(lerDataOperacionalV3(r?.dataEntrada, r?.dataEntradaMeta)));
     setPrevisaoCampo(campoDeDataLidaV3(lerDataOperacionalV3(r?.previsaoEntrega, r?.previsaoEntregaMeta)));
-    setGarantiaTermoEditado(!!restoreState.draft.garantia?.termo?.trim());
+    // Termo igual ao texto do modelo não é "edição manual" (senão a troca de modelo deixaria o termo antigo).
+    setGarantiaTermoEditado(
+      termoGarantiaEditadoManualV3(restoreState.draft.garantia?.modelo, restoreState.draft.garantia?.termo),
+    );
     setMostrarEndereco(
       Boolean(restoreState.draft.cliente.endereco || restoreState.draft.cliente.cidade || restoreState.draft.cliente.cep),
     );
@@ -536,8 +544,8 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
 
   // ---- Adição de itens (3 modos + brindes específicos) ----
   const onAddServicoCatalogo = (s: CatalogoServicoItemV3) => {
-    const sugerido = sugerirGarantiaPorDescricaoV3(s.nome);
-    const garantiaDias = s.garantia > 0 ? s.garantia : sugerido ? prazoPadraoGarantiaV3(sugerido) : 90;
+    // Mesmo padrão do servidor (prepararGarantiasAberturaV3): sem divergência = sem motivo exigido.
+    const padrao = padraoGarantiaServicoV3({ descricao: s.nome, prazoCatalogoDias: s.garantia });
     const novo: NovaOSItemV3 = {
       id: `srv_${Date.now()}_${Math.round(Math.random() * 1e4)}`,
       categoria: "servico",
@@ -547,8 +555,8 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       valorUnitario: Math.max(0, s.preco),
       kind: "cobrado",
       baixaEstoque: false,
-      garantiaDias,
-      garantiaModeloId: sugerido ?? "padrao_90",
+      garantiaDias: padrao.prazoDias,
+      garantiaModeloId: padrao.modeloId,
       garantiaTermo: s.termo || undefined,
       prazoTexto: s.tempo && s.tempo !== "—" ? s.tempo : undefined,
       catalogoServicoId: s.id,
@@ -577,7 +585,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   };
 
   const onAddManual = (m: ManualItemDraftV3) => {
-    const sugerido = m.categoria === "servico" ? sugerirGarantiaPorDescricaoV3(m.descricao) : null;
+    const padrao = m.categoria === "servico" ? padraoGarantiaServicoV3({ descricao: m.descricao }) : null;
     const novo: NovaOSItemV3 = {
       id: `man_${Date.now()}_${Math.round(Math.random() * 1e4)}`,
       categoria: m.categoria,
@@ -587,12 +595,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       valorUnitario: m.kind === "cobrado" ? m.valorUnitario : 0,
       kind: m.kind,
       baixaEstoque: false,
-      ...(m.categoria === "servico"
-        ? {
-            garantiaDias: sugerido ? prazoPadraoGarantiaV3(sugerido) : 90,
-            garantiaModeloId: sugerido ?? "padrao_90",
-          }
-        : {}),
+      ...(padrao ? { garantiaDias: padrao.prazoDias, garantiaModeloId: padrao.modeloId } : {}),
     };
     setDraft((d) => ({ ...d, itens: [...d.itens, novo] }));
     setErro(null);
@@ -628,14 +631,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   const limparCliente = () => setCliente({ id: undefined, nome: "", telefone: undefined, documento: undefined });
 
   const escolherGarantia = (id: string) => {
-    setDraft((d) => {
-      const p = preencherGarantiaPorTemplateV3(id, {
-        termoAtual: d.garantia.termo,
-        termoEditadoManual: garantiaTermoEditado,
-      });
-      if (!p) return d;
-      return { ...d, garantia: { modelo: p.modelo, label: p.label, prazoDias: p.prazoDias, termo: p.termo } };
-    });
+    setDraft((d) => ({ ...d, garantia: escolherGarantiaGeralV3(id, d.garantia, garantiaTermoEditado) }));
   };
 
   const restaurarTextoModelo = () => {
@@ -824,23 +820,25 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   bodyScrollRef.current?.scrollTo({ top: 0 });
                 }}
                 aria-current={active ? "step" : undefined}
+                // Protótipo 005: atual = fundo rebaixado + borda forte + número ink; concluída = sucesso
+                // (só quando os obrigatórios da etapa são válidos); pendente = neutra. Nunca vermelho.
                 className={cn(
                   "flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
                   active
-                    ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                    ? "border-[var(--ops-v3-ink)] bg-[var(--ops-v3-muted-bg)] font-semibold text-[var(--ops-v3-ink)]"
                     : complete
-                      ? "border-success/40 bg-success/10 text-success hover:bg-success/15"
-                      : "border-border/70 bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                      ? "border-[var(--ops-v3-success-bd)] bg-[var(--ops-v3-success-bg)] text-[var(--ops-v3-success-fg)] hover:border-[var(--ops-v3-success)]"
+                      : "border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] text-[var(--ops-v3-muted)] hover:bg-[var(--ops-v3-muted-bg)] hover:text-[var(--ops-v3-ink)]",
                 )}
               >
                 <span
                   className={cn(
                     "inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold",
-                    active
-                      ? "bg-primary-foreground/20 text-primary-foreground"
-                      : complete
-                        ? "bg-success text-success-foreground"
-                        : "bg-muted text-muted-foreground",
+                    complete && !active
+                      ? "bg-[var(--ops-v3-success)] text-[var(--ops-v3-surface)]"
+                      : active
+                        ? "bg-[var(--ops-v3-action)] text-[var(--ops-v3-action-fg)]"
+                        : "bg-[var(--ops-v3-muted-bg)] text-[var(--ops-v3-muted)]",
                   )}
                 >
                   {complete ? <Check className="h-2.5 w-2.5" /> : s.numero}
@@ -1245,7 +1243,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
               <div className="grid gap-3 rounded-xl border border-border bg-muted/15 p-3.5 sm:grid-cols-2">
                 <DataOperacionalCampoV3
                   id="nova-os-entrada"
-                  rotulo={orcamento ? "Entrada do aparelho (opcional no orçamento)" : "Data de entrada do aparelho *"}
+                  rotulo={orcamento ? "Entrada do aparelho (opcional no orçamento)" : "Data de entrada do aparelho"}
                   valor={entradaCampo}
                   onChange={(v) => {
                     setEntradaCampo(v);
@@ -1322,12 +1320,19 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                     ))}
                   </select>
                 </Campo>
-                <Campo label="Recebido por">
+                <Campo
+                  label="Recebido por"
+                  hint={
+                    operadorAtual
+                      ? `Em branco, a OS registra o usuário autenticado (${operadorAtual}). Preencha só se outra pessoa recebeu.`
+                      : "Em branco, a OS registra o usuário autenticado."
+                  }
+                >
                   <input
                     className={inputCls}
                     value={draft.recepcao.recebidoPor ?? ""}
                     onChange={(e) => setRecepcao({ recebidoPor: e.target.value })}
-                    placeholder="Nome do atendente"
+                    placeholder={operadorAtual ? `${operadorAtual} (você)` : "Usuário autenticado"}
                   />
                 </Campo>
               </div>
@@ -1772,7 +1777,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                         <Campo label="Modelo de cobertura">
                           <select
                             className={cn(inputCls, "py-1.5 text-xs")}
-                            value={srv.garantiaModeloId ?? "padrao_90"}
+                            value={srv.garantiaModeloId ?? padraoGarantiaServicoV3({ descricao: srv.descricao }).modeloId}
                             onChange={(e) => {
                               const modeloId = e.target.value;
                               const prazo = prazoPadraoGarantiaV3(modeloId);
@@ -1836,7 +1841,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                       value={draft.garantia.modelo}
                       onChange={(e) => escolherGarantia(e.target.value)}
                     >
-                      {GARANTIA_TEMPLATES_V3.map((g) => (
+                      {opcoesGarantiaGeralV3(draft.garantia).map((g) => (
                         <option key={g.id} value={g.id}>
                           {g.nome}
                         </option>
@@ -1905,21 +1910,23 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
         </div>
 
         {/* RODAPÉ FIXO EM LINHA ÚNICA NO DESKTOP (1366×768) */}
-        <footer className="flex flex-none items-center justify-between gap-3 border-t border-border bg-card px-4 py-2.5 sm:px-5">
-          <div className="hidden min-w-0 items-center gap-2 lg:flex">
-            <span className="shrink-0 text-xs font-semibold tabular-nums text-foreground">
+        <footer className="flex flex-none flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border bg-card px-4 py-2.5 sm:px-5 lg:flex-nowrap">
+          {/* Pendências visíveis em qualquer largura (antes só ≥ lg): o operador sempre sabe o que falta. */}
+          <div className="flex w-full min-w-0 items-center gap-2 lg:w-auto" aria-live="polite">
+            <span className="hidden shrink-0 text-xs font-semibold tabular-nums text-foreground sm:inline">
               Total: {formatBRL(totais.total)}
             </span>
             {!stepStatus.prontoCriar ? (
-              <span className="truncate text-[11px] text-warning">
+              <span className="min-w-0 truncate text-[11px] text-warning">
                 Faltam: {stepStatus.pendencias.join(", ")}
               </span>
             ) : (
               <span className="truncate text-[11px] text-success">Pronto para criar</span>
             )}
           </div>
-          <div className="flex w-full items-center justify-end gap-2 lg:w-auto">
-            <ButtonV3 variant="ghost" onClick={requestClose} disabled={salvando}>
+          <div className="flex w-full items-center justify-end gap-2 whitespace-nowrap lg:w-auto">
+            {/* No celular o "X" do cabeçalho e o Esc já fecham: Cancelar sai para os 3 botões caberem. */}
+            <ButtonV3 variant="ghost" onClick={requestClose} disabled={salvando} className="hidden sm:inline-flex">
               Cancelar
             </ButtonV3>
             <ButtonV3
@@ -1948,7 +1955,8 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   ? undefined
                   : `Preencha os campos obrigatórios: ${stepStatus.pendencias.join(", ")}`
               }
-              className={cn(!stepStatus.prontoCriar && "opacity-65")}
+              // Protótipo 005 · .btn-primary-pending: visualmente pendente, mas clicável para levar à pendência.
+              className={cn(!stepStatus.prontoCriar && "opacity-[0.56]")}
             >
               {salvando ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
               {salvando ? (orcamento ? "Registrando…" : "Criando…") : orcamento ? "Registrar orçamento" : "Criar OS"}
