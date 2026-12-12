@@ -14,7 +14,7 @@ import { NovoAtendimentoSeletorV3 } from "./components/NovoAtendimentoSeletorV3"
 import { RetornoOrigemV3Modal } from "./components/RetornoOrigemV3Modal";
 import type { NovoAtendimentoModalidadeV3 } from "@/lib/operacoes-v3/novo-atendimento-seletor";
 import { OSContextRailV3 } from "./components/OSContextRailV3";
-import { OperacoesV3MiniRail, OperacoesV3TopTabs } from "./OperacoesV3Nav";
+import { OperacoesV3TopTabs } from "./OperacoesV3Nav";
 import { OSModeToggleV3, type ModoOperacoesV3 } from "./components/OSModeToggleV3";
 import { OSClienteColV3 } from "./components/OSClienteColV3";
 import { useOrdensV3 } from "./hooks/use-ordens-v3";
@@ -252,7 +252,7 @@ export function OperacoesV3Shell() {
         <header className="flex h-10 flex-none items-center gap-2 border-b border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-2 sm:gap-3 sm:px-3">
           {/* Identidade */}
           <div className="flex flex-none items-center gap-2">
-            <span className="inline-flex h-[23px] w-[23px] shrink-0 items-center justify-center rounded-md bg-[var(--ops-v3-ink)] text-[12px] font-bold text-white">
+            <span className="inline-flex h-[23px] w-[23px] shrink-0 items-center justify-center rounded-md bg-[var(--ops-v3-action)] text-[12px] font-bold text-[var(--ops-v3-action-fg)]">
               O
             </span>
             <span className="hidden text-[13px] font-semibold text-[var(--ops-v3-body)] sm:inline">OmniGestão</span>
@@ -282,7 +282,7 @@ export function OperacoesV3Shell() {
             disabled={!showCols}
             className={cn(
               "h-7 shrink-0 px-3 text-xs",
-              focusActive && "border-[var(--ops-v3-primary)] bg-[var(--ops-v3-primary)] text-white hover:bg-[var(--ops-v3-primary-hover)]",
+              focusActive && "border-[var(--ops-v3-action)] bg-[var(--ops-v3-action)] text-[var(--ops-v3-action-fg)] hover:bg-[var(--ops-v3-action-hover)]",
             )}
           >
             {focusActive ? <Minimize2 className="h-3.5 w-3.5" aria-hidden /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden />}
@@ -312,9 +312,6 @@ export function OperacoesV3Shell() {
         {/* ── Cockpit body ────────────────────────────────────────────────── */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
 
-          {/* Rail mínimo de módulos-chave */}
-          <OperacoesV3MiniRail active={activeScreen} onNavigate={(id) => navigate(id)} />
-
           {/* Coluna de cliente (esquerda) — workspace com OS, ≥ xl */}
           {showCols && (
             <div className="hidden shrink-0 xl:flex">
@@ -322,9 +319,9 @@ export function OperacoesV3Shell() {
             </div>
           )}
 
-          {/* Centro: conteúdo principal (1 coluna; largura útil contida) */}
+          {/* Centro: conteúdo principal — navegação única é a barra horizontal superior (sem rail interno) */}
           <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[var(--ops-v3-app)]">
-            <div className="mx-auto w-full max-w-[1080px] min-w-0 px-3 py-3 sm:px-5 sm:py-4">
+            <div className="mx-auto w-full max-w-[1580px] min-w-0 px-3 py-3 sm:px-5 sm:py-4 xl:px-6">
               <div key={`${activeScreen}-${selectedOsId ?? "none"}`} className={styles.viewEnter}>
                 <ActiveScreen />
               </div>
