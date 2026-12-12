@@ -72,7 +72,16 @@ try {
   }
   await db.$executeRawUnsafe(`GRANT UPDATE ("${marketplaceStoreLockColumn}") ON TABLE public.stores TO meli_qa`)
 
+  // Privilégios do ciclo apenas no banco descartável deste runner.
+  const lifecycle = ["jobs", "orders", "order_items", "order_history", "allocations", "receipts", "after_sale", "policies", "proposals"]
+  for (const table of lifecycle) {
+    const stateful = ["jobs", "orders", "order_items", "allocations", "after_sale", "policies"].includes(table)
+    await db.$executeRawUnsafe(`GRANT SELECT, INSERT${stateful ? ", UPDATE" : ""} ON public.meli_lifecycle_${table} TO meli_qa`)
+  }
+  await db.$executeRawUnsafe("GRANT SELECT ON public.depositos, public.produto_depositos TO meli_qa")
+
   const stores = [
+    { id: "meli-qa-lifecycle", cnpj: "00.000.000/0007-87" },
     { id: "meli-qa-a", cnpj: "00.000.000/0001-91" },
     { id: "meli-qa-b", cnpj: "00.000.000/0002-72" },
     { id: "meli-qa-off", cnpj: "00.000.000/0003-53" },
@@ -84,6 +93,7 @@ try {
     ...store, name: store.id, moduleAccess: store.id === "meli-qa-no-module" ? { version: 1, modules: ["home"] } : Prisma.DbNull,
   })) })
   const users = [
+    ["manager-lifecycle", ["meli-qa-lifecycle"]],
     ["manager-a", ["meli-qa-a", "meli-qa-off", "meli-qa-no-module", "meli-qa-new"]],
     ["manager-b", ["meli-qa-b"]],
     ["second-a", ["meli-qa-a"]],
@@ -127,7 +137,7 @@ const runtimeEnv = {
   ...localEnv, NODE_ENV: "production", AUTH_URL: origin, NEXTAUTH_URL: origin, AUTH_TRUST_HOST: "true",
   AUTH_SECRET: authSecret, AUTH_SESSION_REVOCATION: "on", NEXT_TELEMETRY_DISABLED: "1",
   OTEL_SDK_DISABLED: "true", OTEL_TRACES_EXPORTER: "none", VERCEL_ENV: "preview", MELI_OAUTH_ENABLED: "1",
-  MELI_OAUTH_STORE_ALLOWLIST: "meli-qa-a,meli-qa-b,meli-qa-no-module,meli-qa-new,meli-qa-m02",
+  MELI_OAUTH_STORE_ALLOWLIST: "meli-qa-a,meli-qa-b,meli-qa-no-module,meli-qa-new,meli-qa-m02,meli-qa-lifecycle",
   MELI_OAUTH_CLIENT_ID: "99990001", MELI_OAUTH_CLIENT_SECRET: clientSecret, MELI_OAUTH_ENCRYPTION_KEY: encryptionKey,
   MELI_OAUTH_REDIRECT_URI: origin + "/api/marketplace/mercado-livre/callback", MELI_E2E_PROVIDER_EVENTS: events,
 }

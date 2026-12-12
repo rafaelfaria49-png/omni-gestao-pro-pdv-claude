@@ -174,6 +174,12 @@ model Store {
   etiquetaTentativas       EtiquetaTentativa[]
 
   @@index([profile])
+  meliLifecycleJobs MeliLifecycleJob[]
+  meliLifecycleOrders MeliLifecycleOrder[]
+  meliLifecycleAfterSale MeliLifecycleAfterSale[]
+  meliLifecyclePolicies MeliLifecyclePolicy[]
+  meliLifecycleProposals MeliLifecycleProposal[]
+
   @@map("stores")
   documentosGastos DocumentoGasto[]
   gastosOperacoes FinanceiroOperacao[]
@@ -869,6 +875,8 @@ model Produto {
   chavesIdentificacao    IdentificadorChave[]
 
   /** Vestuário P02: alvo das FKs compostas (produto, loja). `id` já é único; não muda nenhum dado. */
+  meliLifecycleOrderItems MeliLifecycleOrderItem[]
+
   @@unique([id, storeId], name: "id_storeId")
   @@unique([storeId, sku], name: "storeId_sku")
   @@unique([storeId, barcode], name: "storeId_barcode")
@@ -958,6 +966,9 @@ model Deposito {
 
   produtoDepositos ProdutoDeposito[]
 
+  meliLifecycleAllocations MeliLifecycleAllocation[]
+
+  @@unique([id, storeId])
   @@unique([storeId, codigo], name: "storeId_codigo")
   @@index([storeId])
   @@map("depositos")
@@ -4720,6 +4731,8 @@ model VestuarioVariante {
   chavesIdentificacao IdentificadorChave[]
   marketplaceListingLinks MarketplaceListingLink[]
 
+  meliLifecycleOrderItems MeliLifecycleOrderItem[]
+
   @@unique([id, storeId, produtoId], name: "id_storeId_produtoId")
   @@unique([storeId, produtoId, corId, tamanhoId], name: "storeId_produtoId_corId_tamanhoId")
   @@unique([storeId, sku], name: "storeId_sku")
@@ -5550,4 +5563,192 @@ model SupervisorStorePolicy {
   updatedAt              DateTime @updatedAt @map("updatedAt")
 
   @@map("supervisor_store_policies")
+}
+
+model MeliLifecycleJob {
+  id          String    @id @default(cuid())
+  storeId     String
+  store       Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sellerId    String
+  appId       String
+  source      String
+  kind        String
+  identity    String
+  payload     Json
+  status      String    @default("queued")
+  attempts    Int       @default(0)
+  replays     Int       @default(0)
+  readyAt     DateTime  @default(now())
+  leaseId     String?
+  leaseUntil  DateTime?
+  diagnostic  String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([storeId, sellerId, appId, source, kind, identity], name: "meli_job_identity")
+  @@index([storeId, sellerId, appId, source, status, readyAt])
+  @@index([storeId, sellerId, appId, source, createdAt])
+  @@map("meli_lifecycle_jobs")
+}
+
+model MeliLifecycleOrder {
+  storeId        String
+  store          Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sellerId       String
+  appId          String
+  source         String
+  externalId     String
+  status         String
+  externalDate   DateTime
+  orderVersion   DateTime
+  packVersion    DateTime?
+  shipmentVersion DateTime?
+  digest         String
+  summary        Json
+  updatedAt      DateTime  @updatedAt
+  items          MeliLifecycleOrderItem[]
+  history        MeliLifecycleOrderHistory[]
+
+  @@id([storeId, sellerId, appId, source, externalId], name: "meli_order_key")
+  @@index([storeId, sellerId, appId, source, externalDate, externalId])
+  @@map("meli_lifecycle_orders")
+}
+
+model MeliLifecycleOrderItem {
+  storeId       String
+  sellerId      String
+  appId         String
+  source        String
+  externalId    String
+  lineKey       String
+  order         MeliLifecycleOrder @relation(fields: [storeId, sellerId, appId, source, externalId], references: [storeId, sellerId, appId, source, externalId], onDelete: Cascade)
+  listingId     String
+  variationId   String
+  title         String
+  quantity      Int
+  unitPrice     Decimal   @db.Decimal(16, 4)
+  productId     String?
+  product       Produto?  @relation(fields: [productId, storeId], references: [id, storeId], onDelete: Restrict, onUpdate: Restrict)
+  variantId     String?
+  variant       VestuarioVariante? @relation(fields: [variantId, storeId, productId], references: [id, storeId, produtoId], onDelete: Restrict, onUpdate: Restrict)
+  bindingId     String?
+  condition     String
+  allocations   MeliLifecycleAllocation[]
+
+  @@id([storeId, sellerId, appId, source, externalId, lineKey], name: "meli_line_key")
+  @@index([storeId, productId, variantId])
+  @@map("meli_lifecycle_order_items")
+}
+
+model MeliLifecycleOrderHistory {
+  id          String    @id @default(cuid())
+  storeId     String
+  sellerId    String
+  appId       String
+  source      String
+  externalId  String
+  order       MeliLifecycleOrder @relation(fields: [storeId, sellerId, appId, source, externalId], references: [storeId, sellerId, appId, source, externalId], onDelete: Cascade)
+  kind        String
+  detail      Json
+  recordedAt  DateTime  @default(now())
+
+  @@index([storeId, sellerId, appId, source, externalId, recordedAt])
+  @@map("meli_lifecycle_order_history")
+}
+
+model MeliLifecycleAllocation {
+  storeId       String
+  sellerId      String
+  appId         String
+  source        String
+  externalId    String
+  lineKey       String
+  item          MeliLifecycleOrderItem @relation(fields: [storeId, sellerId, appId, source, externalId, lineKey], references: [storeId, sellerId, appId, source, externalId, lineKey], onDelete: Cascade)
+  depositoId    String
+  deposito      Deposito  @relation(fields: [depositoId, storeId], references: [id, storeId], onDelete: Restrict, onUpdate: Restrict)
+  reserved      Int       @default(0)
+  shipped       Int       @default(0)
+  restored      Int       @default(0)
+  dispatchLedgerId String?
+  updatedAt     DateTime  @updatedAt
+  receipts      MeliLifecycleReceipt[]
+
+  @@id([storeId, sellerId, appId, source, externalId, lineKey, depositoId], name: "meli_allocation_key")
+  @@index([storeId, depositoId])
+  @@map("meli_lifecycle_allocations")
+}
+
+model MeliLifecycleReceipt {
+  storeId       String
+  sellerId      String
+  appId         String
+  source        String
+  externalId    String
+  lineKey       String
+  depositoId    String
+  evidenceId    String
+  allocation    MeliLifecycleAllocation @relation(fields: [storeId, sellerId, appId, source, externalId, lineKey, depositoId], references: [storeId, sellerId, appId, source, externalId, lineKey, depositoId], onDelete: Cascade)
+  returnId      String
+  received      Int
+  condition     String
+  actor         String
+  ledgerId      String?
+  recordedAt    DateTime @default(now())
+
+  @@id([storeId, sellerId, appId, source, externalId, evidenceId], name: "meli_receipt_key")
+  @@index([storeId, sellerId, appId, source, externalId, returnId])
+  @@map("meli_lifecycle_receipts")
+}
+
+model MeliLifecycleAfterSale {
+  storeId      String
+  store        Store      @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sellerId     String
+  appId        String
+  source       String
+  kind         String
+  externalId   String
+  status       String
+  versionAt    DateTime
+  summary      Json
+  updatedAt    DateTime   @updatedAt
+
+  @@id([storeId, sellerId, appId, source, kind, externalId], name: "meli_after_sale_key")
+  @@index([storeId, sellerId, appId, source, updatedAt])
+  @@map("meli_lifecycle_after_sale")
+}
+
+model MeliLifecyclePolicy {
+  storeId       String
+  store         Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sellerId      String
+  appId         String
+  source        String
+  depositoIds   String[]
+  safetyMargin  Int       @default(0)
+  paused        Boolean   @default(false)
+  updatedAt     DateTime  @updatedAt
+
+  @@id([storeId, sellerId, appId, source], name: "meli_policy_key")
+  @@map("meli_lifecycle_policies")
+}
+
+model MeliLifecycleProposal {
+  id              String    @id @default(cuid())
+  storeId         String
+  store           Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sellerId        String
+  appId           String
+  source          String
+  targetKey       String
+  inputDigest     String
+  quantity        Int?
+  externalQty     Int?
+  state           String
+  details         Json
+  createdAt       DateTime @default(now())
+
+  @@unique([storeId, sellerId, appId, source, targetKey, inputDigest], name: "meli_proposal_key")
+  @@index([storeId, sellerId, appId, source, targetKey, createdAt])
+  @@map("meli_lifecycle_proposals")
 }

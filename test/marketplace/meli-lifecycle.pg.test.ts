@@ -1,0 +1,190 @@
+// @vitest-environment node
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { PrismaClient } from "@/generated/prisma"
+import { applyStockMutationTx } from "@/lib/estoque/stock-ledger-service"
+import { orderSchema, shipmentSchema, type OrderSnapshot, type ReadContext } from "@/lib/marketplace/mercado-livre/lifecycle/contracts"
+import { persistOrder, saveAfterSale } from "@/lib/marketplace/mercado-livre/lifecycle/orders"
+import { acceptNotification, completeLifecycleJob, failLifecycleJob, leaseLifecycleJob, replayLifecycleJob } from "@/lib/marketplace/mercado-livre/lifecycle/queue"
+import { calculateShadow } from "@/lib/marketplace/mercado-livre/lifecycle/shadow"
+import { receivePhysicalReturn } from "@/lib/marketplace/mercado-livre/lifecycle/stock"
+import { MeliFailure } from "@/lib/marketplace/mercado-livre/errors"
+import { prisma } from "@/lib/prisma"
+
+const url = process.env.MELI_LIFECYCLE_TEST_DATABASE_URL
+if (!url || !/^postgresql:\/\/[^@]+@127\.0\.0\.1:\d+\/omni_meli_lifecycle(?:_[a-z0-9]+)?$/.test(url) ||
+    process.env.DATABASE_URL !== url || process.env.DIRECT_URL !== url) {
+  throw new Error("BLOQUEIO_EXPLICITO_PG: use MELI_LIFECYCLE_TEST_DATABASE_URL no PostgreSQL descartável.")
+}
+const db = new PrismaClient({ datasourceUrl: url })
+const scope: ReadContext = { storeId: "meli-stock-a", sellerId: "745001", appId: "99990001", source: "synthetic" }
+const other: ReadContext = { ...scope, storeId: "meli-stock-b", sellerId: "745002" }
+const product = "meli-camiseta"
+const deposito = "meli-principal"
+const listing = "MLB701100"
+const listing2 = "MLB701101"
+const orderId = "90071992547409931"
+const attemptTime = "2026-12-12T10:00:00Z"
+const afterDispatch = "2026-12-12T11:00:00Z"
+const afterCancel = "2026-12-12T12:00:00Z"
+const actor = "qa-operator"
+
+function snapshot(externalId: string, options: { status?: string; version?: string; quantity?: number; shipment?: string; item?: string } = {}): OrderSnapshot {
+  const version = options.version ?? attemptTime
+  return {
+    pack: null,
+    order: orderSchema.parse({
+      id: externalId, seller: { id: scope.sellerId }, status: options.status ?? "paid",
+      date_created: attemptTime, last_updated: version, currency_id: "BRL", total_amount: 20,
+      order_items: [{ item: { id: options.item ?? listing, title: "Produto QA" }, quantity: options.quantity ?? 2, unit_price: 10 }],
+    }),
+    shipment: options.shipment ? shipmentSchema.parse({ id: "222", status: options.shipment, last_updated: version, logistic_type: "drop_off" }) : null,
+  }
+}
+async function updateOrder(value: OrderSnapshot) {
+  return db.$transaction(async (tx) => {
+    const key = `marketplace:mercado-livre:store:${scope.storeId}`
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text AS lock`
+    return persistOrder(tx, scope, value)
+  })
+}
+
+beforeAll(async () => {
+  for (const storeScope of [scope, other]) {
+    await db.store.create({ data: { id: storeScope.storeId, name: storeScope.storeId, cnpj: "" } })
+  }
+  await db.produto.create({ data: { id: product, storeId: scope.storeId, name: "Camiseta QA", price: 10 } })
+  await db.deposito.create({ data: { id: deposito, storeId: scope.storeId, nome: "Principal", codigo: "PRINCIPAL", principal: true } })
+  const seeded = await db.$transaction((tx) => applyStockMutationTx(tx, { storeId: scope.storeId, principal: null, source: "test" }, {
+    kind: "entrada", quantidade: 10, produtoId: product, depositoId: deposito, origem: "test", idempotencyKey: "meli-fixture",
+  }))
+  expect(seeded.ok).toBe(true)
+  for (const externalItemId of [listing, listing2]) {
+    const row = await db.marketplaceExternalListing.create({
+      data: { storeId: scope.storeId, sellerId: scope.sellerId, provider: "MERCADO_LIVRE", externalItemId,
+        title: "Produto QA", status: "active", firstImportId: "qa", lastImportId: "qa", lastSeenAt: new Date(), availableQuantity: 10 },
+    })
+    await db.marketplaceListingLink.create({ data: { storeId: scope.storeId, externalListingId: row.id,
+      produtoId: product, matchedBy: "manual", confirmedBy: actor } })
+  }
+})
+afterAll(async () => { await Promise.all([db.$disconnect(), prisma.$disconnect()]) })
+
+describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
+  it("deduplica a notificação, distribui lease uma vez e impede conclusão pelo worker anterior", async () => {
+    const event = { id: "evt1", appId: scope.appId, sellerId: scope.sellerId, topic: "orders_v2" as const,
+      resourceId: orderId, occurredAt: attemptTime }
+    const enqueue = () => db.$transaction((tx) => acceptNotification(tx, scope, event))
+    expect(await enqueue()).toBe("accepted")
+    expect(await enqueue()).toBe("duplicate")
+    const leases = await Promise.all(Array.from({ length: 4 }, () => leaseLifecycleJob(scope)))
+    expect(leases.filter(Boolean)).toHaveLength(1)
+    expect(await leaseLifecycleJob(other)).toBeNull()
+    const first = leases.find((item) => item !== null)!
+    await db.meliLifecycleJob.update({ where: { id: first.id }, data: { leaseUntil: new Date(0) } })
+    const second = (await leaseLifecycleJob(scope))!
+    expect(second.attempts).toBe(2)
+    expect(second.leaseId).not.toBe(first.leaseId)
+    expect(await db.$transaction((tx) => completeLifecycleJob(tx, first, async () => { throw new Error("fence perdido") }))).toBe(false)
+    await failLifecycleJob(second, new MeliFailure("rate_limited", 120))
+    const waiting = await db.meliLifecycleJob.findUniqueOrThrow({ where: { id: first.id } })
+    expect(waiting.readyAt.getTime() - Date.now()).toBeGreaterThan(100_000)
+    await db.meliLifecycleJob.update({ where: { id: first.id }, data: { readyAt: new Date(0), attempts: 5 } })
+    const final = (await leaseLifecycleJob(scope))!
+    await db.meliLifecycleJob.update({ where: { id: final.id }, data: { leaseUntil: new Date(0) } })
+    expect(await leaseLifecycleJob(scope)).toBeNull()
+    await expect(replayLifecycleJob(other, final.id, actor)).rejects.toMatchObject({ code: "invalid_request" })
+    await replayLifecycleJob(scope, final.id, actor)
+    const replay = (await leaseLifecycleJob(scope))!
+    expect(replay.replays).toBe(1)
+    expect(await db.$transaction((tx) => completeLifecycleJob(tx, replay, async () => undefined))).toBe(true)
+  })
+
+  it("atualiza a reserva sem duplicar, ignora versão velha e recompõe só com conferência parcial", async () => {
+    await Promise.all([updateOrder(snapshot(orderId, { quantity: 4 })), updateOrder(snapshot(orderId, { quantity: 4 }))])
+    const where = { ...scope, externalId: orderId }
+    const allocation = () => db.meliLifecycleAllocation.findFirstOrThrow({ where })
+    expect((await allocation()).reserved).toBe(4)
+    await updateOrder(snapshot(orderId, { quantity: 3, version: "2026-12-12T10:30:00Z" }))
+    expect((await allocation()).reserved).toBe(3)
+    expect(await updateOrder(snapshot(orderId))).toBe("older_snapshot")
+    await Promise.all([1, 2].map(() => updateOrder(snapshot(orderId, { quantity: 3, version: afterDispatch, shipment: "shipped" }))))
+    expect(await allocation()).toMatchObject({ shipped: 3, reserved: 0 })
+    expect((await db.produto.findUniqueOrThrow({ where: { id: product } })).stock).toBe(7)
+    await updateOrder(snapshot(orderId, { status: "cancelled", quantity: 3, version: afterCancel, shipment: "shipped" }))
+    expect((await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).condition).toBe("return_review")
+    const receipt = { externalId: orderId, lineKey: `${listing}:`, depositoId: deposito, returnId: "711", evidenceId: "conferencia-1",
+      quantity: 1, condition: "resellable" as const }
+    const register = () => db.$transaction((tx) => receivePhysicalReturn(tx, scope, actor, receipt))
+    const claim = { id: "710", resource: "order" as const, resource_id: orderId, status: "closed", stage: "claim", last_updated: afterCancel }
+    await db.$transaction((tx) => saveAfterSale(tx, scope, [{ claim, returns: [] }]))
+    await expect(register()).rejects.toMatchObject({ code: "invalid_request" })
+    await db.$transaction((tx) => saveAfterSale(tx, scope, [{
+      claim, returns: [{ id: receipt.returnId, claim_id: claim.id, status: "delivered", last_updated: afterCancel,
+        orders: [{ order_id: orderId, item_id: listing, variation_id: null, context_type: "partial", return_quantity: 2 }] }],
+    }]))
+    const [first, duplicate] = await Promise.all([register(), register()])
+    expect(first.ledgerId).toEqual(duplicate.ledgerId)
+    await db.$transaction((tx) => receivePhysicalReturn(tx, scope, actor, { ...receipt, evidenceId: "conferencia-2", condition: "damaged" }))
+    await expect(db.$transaction((tx) => receivePhysicalReturn(tx, scope, actor, {
+      ...receipt, evidenceId: "excede-retorno",
+    }))).rejects.toMatchObject({ code: "invalid_request" })
+    expect(await allocation()).toMatchObject({ shipped: 3, reserved: 0, restored: 1 })
+    expect((await db.produto.findUniqueOrThrow({ where: { id: product } })).stock).toBe(8)
+  })
+
+  it("libera cancelamento antes do envio e distribui um único saldo para os dois anúncios", async () => {
+    const externalId = "100009"
+    await updateOrder(snapshot(externalId, { quantity: 3 }))
+    const calc = () => db.$transaction((tx) => calculateShadow(tx, scope))
+    await calc()
+    await calc()
+    const proposals = await db.meliLifecycleProposal.findMany({ where: scope, orderBy: { targetKey: "asc" } })
+    expect(proposals.map((row) => row.quantity)).toEqual([3, 2])
+    await updateOrder(snapshot(externalId, { quantity: 3, version: afterCancel, status: "cancelled" }))
+    expect((await db.meliLifecycleAllocation.findFirstOrThrow({ where: { ...scope, externalId } })).reserved).toBe(0)
+    await calc()
+    const proposed = await db.meliLifecycleProposal.findMany({ where: scope, orderBy: [{ createdAt: "desc" }, { targetKey: "asc" }], take: 2 })
+    expect(proposed.reduce((sum, proposal) => sum + (proposal.quantity ?? 0), 0)).toBe(8)
+    expect(await db.meliLifecycleOrder.count({ where: other })).toBe(0)
+    await expect(db.meliLifecycleAllocation.create({
+      data: { ...other, externalId, lineKey: `${listing}:`, depositoId: deposito, reserved: 1 },
+    })).rejects.toMatchObject({ code: "P2003" })
+  })
+
+  it("preserva a variante confirmada e bloqueia a reserva sem saldo canônico granular", async () => {
+    const variantFixture = "meli-grade-qa"
+    await db.produto.create({ data: { id: variantFixture, storeId: scope.storeId, name: "Camiseta com grade", price: 10 } })
+    const grade = await db.vestuarioGrade.create({ data: { storeId: scope.storeId, nome: "Adulto", nomeKey: "adulto" } })
+    const size = await db.vestuarioTamanho.create({ data: { storeId: scope.storeId, gradeId: grade.id, rotulo: "M", rotuloKey: "m", ordem: 1 } })
+    const color = await db.vestuarioCor.create({ data: { storeId: scope.storeId, nome: "Azul", nomeKey: "azul" } })
+    await db.vestuarioProdutoGrade.create({ data: { storeId: scope.storeId, produtoId: variantFixture, gradeId: grade.id } })
+    const variant = await db.vestuarioVariante.create({ data: {
+      storeId: scope.storeId, produtoId: variantFixture, gradeId: grade.id, corId: color.id, tamanhoId: size.id,
+    } })
+    const alignedListing = await db.marketplaceExternalListing.create({ data: {
+      storeId: scope.storeId, sellerId: scope.sellerId, provider: "MERCADO_LIVRE", externalItemId: listing,
+      externalVariationId: "991", title: "Item M", status: "active", lastSeenAt: new Date(),
+      firstImportId: "qa", lastImportId: "qa",
+    } })
+    await db.marketplaceListingLink.create({ data: {
+      storeId: scope.storeId, externalListingId: alignedListing.id, produtoId: variantFixture, varianteId: variant.id,
+      matchedBy: "manual", confirmedBy: actor,
+    } })
+    const order = snapshot("100095")
+    order.order.order_items[0].item.variation_id = "991"
+    await updateOrder(order)
+    const where = { ...scope, externalId: order.order.id }
+    expect(await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).toMatchObject({
+      variantId: variant.id, productId: variantFixture, condition: "variant_stock_blocked",
+    })
+    expect(await db.meliLifecycleAllocation.count({ where })).toBe(0)
+  })
+
+  it("não usa um vínculo divergente para a variante do pedido", async () => {
+    const changed = snapshot("100099")
+    changed.order.order_items[0].item.variation_id = "992"
+    await updateOrder(changed)
+    const stored = await db.meliLifecycleOrderItem.findFirstOrThrow({ where: { ...scope, externalId: changed.order.id } })
+    expect(stored).toMatchObject({ condition: "unlinked", productId: null, variantId: null })
+  })
+})
