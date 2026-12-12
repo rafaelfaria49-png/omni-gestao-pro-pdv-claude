@@ -20,6 +20,7 @@ import { computeTotaisV3, type OrcamentoV3, type SalvarOrcamentoV3Input } from "
 import { ACAO_EDICAO_OS_V3, serializarEdicaoV3, orcamentoEditadoCompletoV3, previaEdicaoCompletaV3, semearEdicaoCompletaV3, validarEdicaoCompletaV3, type EdicaoCompletaV3, type RevisaoEdicaoV3 } from "./edicao-completa-model";
 import { objetoEdicao, planejarEdicaoFinanceiraV3, reconciliarEdicaoFinanceiraV3, redistribuirParcelasEdicaoV3 } from "./edicao-financeira";
 import { gravarCoberturasGarantiaV3 } from "./garantia-servicos-model";
+import { naturezaEfetivaGarantiaV3, erroGarantiaLegalServicoV3 } from "./garantia-padrao-model";
 import { adicionarVersaoTermoGarantiaV3, lerVersoesTermoGarantiaV3 } from "./garantia-termos-model";
 import { lerEntregaV3 } from "./pos-venda-model";
 import { diaNaLojaV3, hojeNaLojaV3 } from "./datas-operacionais-model";
@@ -88,6 +89,15 @@ async function conferirAlteracoes(tx: Prisma.TransactionClient, storeId: string,
     if (!anterior && !d.servicos.some((s) => s.id === g.linhaId) && !d.pecas.some((p) => p.id === g.linhaId)) throw new Error("Cobertura de garantia sem vínculo com um item da OS.");
   }
   if (mudouGarantia && d.garantias.some((g) => g.modeloId === "nao_definida" && !antes.garantias.some((a) => serializarEdicaoV3(a) === serializarEdicaoV3(g)))) throw new Error("Escolha um modelo de garantia para a cobertura alterada.");
+  // Garantia legal irredutível: nem permissão nem PIN de supervisor reduzem abaixo do piso legal.
+  if (mudouGarantia) {
+    for (const g of d.garantias) {
+      const anterior = antes.garantias.find((a) => a.linhaId === g.linhaId);
+      if (anterior && serializarEdicaoV3(anterior) === serializarEdicaoV3(g)) continue;
+      const erroLegal = erroGarantiaLegalServicoV3({ descricoes: [g.descricao, anterior?.descricao], modeloId: g.modeloId, prazoDias: g.prazoDias, natureza: anterior && naturezaEfetivaGarantiaV3({ descricoes: [anterior.descricao], modeloId: anterior.modeloId, declarada: anterior.natureza }) === "duravel" ? "duravel" : g.natureza ?? anterior?.natureza, ...(anterior ? { anteriorPrazoDias: anterior.prazoDias } : {}) });
+      if (erroLegal) throw new Error(erroLegal);
+    }
+  }
   if (mudouGarantia && !permissions.operacoes.garantia) throw new Error("Sem permissão para alterar garantia.");
   if (mudouGarantia && lerEntregaV3(row.payload).entregue && !lerVersoesTermoGarantiaV3(row.payload).length) throw new Error("Reemita o termo legado pelo fluxo autorizado de garantia antes de gerar o aditivo.");
   // A edição comercial não consome nem devolve estoque. Alterações de quantidade/SKU

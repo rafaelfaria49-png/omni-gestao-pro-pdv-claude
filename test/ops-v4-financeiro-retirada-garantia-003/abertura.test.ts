@@ -24,13 +24,15 @@ describe("padrões e autorização também na abertura",() => {
     h.permitida = true; const r = await prepararGarantiasAberturaV3("loja-qa",draft,ator);
     expect(r.auditoria[0]).toMatchObject({linhaAberturaId:"linha-real",antes:{prazoDias:90},depois:{prazoDias:180},operadorId:"ator-servidor",motivo:"Extensão autorizada"});
   });
-  it("preserva software 30; catálogo com 0 dias NÃO é sem cobertura (POLISH-001); modelo divergente é alteração",async () => {
+  it("software 30 só com natureza não durável declarada; catálogo com 0 dias NÃO é sem cobertura (POLISH-001); modelo divergente é alteração",async () => {
     h.findMany.mockResolvedValue([{id:"soft",name:"Software",warrantyDays:30,terms:""},{id:"dados",name:"Transferência de Dados",warrantyDays:0,terms:""}]);
-    const r = await prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({catalogoServicoId:"soft",garantiaModeloId:"software",garantiaDias:30}),item({id:"dados",catalogoServicoId:"dados",garantiaModeloId:undefined,garantiaDias:undefined})]},ator);
+    const r = await prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({descricao:"Software",catalogoServicoId:"soft",garantiaModeloId:"software",garantiaDias:30,garantiaNatureza:"nao_duravel"}),item({id:"dados",descricao:"Transferência de Dados",catalogoServicoId:"dados",garantiaModeloId:undefined,garantiaDias:undefined})]},ator);
     // Sem classificação confiável: "a definir" (nada presumido), sem bloquear a abertura.
     expect(r.draft.itens.map((c) => [c.garantiaModeloId, c.garantiaDias])).toEqual([["software",30],["nao_definida",0]]); expect(h.guard).not.toHaveBeenCalled();
-    // Escolher "sem garantia" para ele é redução explícita: exige motivo (e permissão).
-    await expect(prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({id:"dados",catalogoServicoId:"dados",garantiaModeloId:"sem_garantia",garantiaDias:0})]},ator)).rejects.toThrow("motivo obrigatório");
+    // "Sem garantia" eliminaria a garantia legal: recusado mesmo com motivo e permissão (FINAL-CI).
+    await expect(prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({id:"dados",descricao:"Transferência de Dados",catalogoServicoId:"dados",garantiaModeloId:"sem_garantia",garantiaDias:0,garantiaMotivo:"Pedido do cliente"})]},ator)).rejects.toThrow(/Permissão, PIN ou justificativa não reduzem/); expect(h.guard).not.toHaveBeenCalled();
+    // Software SEM natureza declarada não é presumido não durável: 30 dias é recusado.
+    await expect(prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({descricao:"Software",catalogoServicoId:"soft",garantiaModeloId:"software",garantiaDias:30})]},ator)).rejects.toThrow(/confirme a natureza/);
     await expect(prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({catalogoServicoId:"soft",garantiaModeloId:"tela"})]},ator)).rejects.toThrow("motivo obrigatório");
   });
   it("recusa catálogo de outra loja antes de criar cliente/OS",async () => {

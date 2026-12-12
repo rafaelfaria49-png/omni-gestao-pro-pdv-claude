@@ -59,6 +59,7 @@ export interface ServicoAutorizadoV4 {
   custo: number;
   garantiaDias: number;
   garantiaModeloId?: string;
+  garantiaNatureza?: "duravel" | "nao_duravel";
   garantiaMotivo?: string;
   /** Snapshot textual do prazo/tempo estimado (ex.: "2 horas"). Nunca vira SLA. */
   prazoTexto?: string;
@@ -177,6 +178,7 @@ export function buildNovaOSDraftFromFormV4(form: NovaOSFormV4, now: Date = new D
           baixaEstoque: false,
           garantiaDias: serv.garantiaDias >= 0 ? serv.garantiaDias : undefined,
           ...(serv.garantiaModeloId ? { garantiaModeloId: serv.garantiaModeloId } : serv.catalogoServicoId ? { garantiaModeloId: padraoGarantiaServicoV3({ descricao: serv.descricao, prazoCatalogoDias: serv.garantiaDias }).modeloId } : {}),
+          ...(serv.garantiaNatureza ? { garantiaNatureza: serv.garantiaNatureza } : {}),
           ...(serv.garantiaMotivo?.trim() ? { garantiaMotivo: serv.garantiaMotivo.trim() } : {}),
           ...(clean(serv.prazoTexto) ? { prazoTexto: clean(serv.prazoTexto) } : {}),
           ...(clean(serv.catalogoServicoId) ? { catalogoServicoId: clean(serv.catalogoServicoId) } : {}),

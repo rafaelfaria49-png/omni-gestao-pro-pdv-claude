@@ -77,7 +77,7 @@ describe("OPS-V4-FLUXO-CURTO-003 — criação comercial autorizada", () => {
   it("A07: dois serviços somam sem perder custo e garantia individuais", async () => {
     await criarOSServicoAutorizadoV3("loja-003", draft([
       servico("tela", "Troca de tela", 300, 92, 90),
-      servico("conector", "Troca de conector", 120, 30, 30),
+      servico("conector", "Troca de conector", 120, 30, 180),
     ]));
     const salvo = mocks.criarOS.mock.calls[0]?.[0];
     expect(salvo.orcamento.total).toBe(420);
@@ -85,8 +85,13 @@ describe("OPS-V4-FLUXO-CURTO-003 — criação comercial autorizada", () => {
     expect(salvo.servicosCatalogo).toHaveLength(2);
     expect(salvo.orcamento.servicos).toEqual([
       expect.objectContaining({ descricao: "Troca de tela", valor: 300, custoV3: 92, prazoGarantiaDias: 90 }),
-      expect.objectContaining({ descricao: "Troca de conector", valor: 120, custoV3: 30, prazoGarantiaDias: 30 }),
+      expect.objectContaining({ descricao: "Troca de conector", valor: 120, custoV3: 30, prazoGarantiaDias: 180 }),
     ]);
+  });
+
+  it("FINAL-CI: caller legado com prazo explícito abaixo do piso num reparo físico é recusado", async () => {
+    await expect(criarOSServicoAutorizadoV3("loja-003", draft([servico("conector", "Troca de conector", 120, 30, 30)]))).rejects.toThrow(/prazo legal de 90 dias/);
+    expect(mocks.criarOS).not.toHaveBeenCalled();
   });
 
   it("A08/A09: diagnóstico e retorno continuam abertos, sem autorização ou orçamento aprovado", async () => {

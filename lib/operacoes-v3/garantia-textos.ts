@@ -98,10 +98,12 @@ export function termoGarantiaTextoV3(termo: TermoGarantiaV3): string {
 // ----------------------------------------------------------------------------
 
 const SUGESTAO_KEYWORDS: { id: GarantiaModeloIdV3; termos: string[] }[] = [
+  // Câmera antes de tela: "câmera frontal" é câmera, não tela ("frontal").
+  // "traseira" sozinho NÃO é câmera (tampa/vidro traseiro): câmera traseira bate por "câmera".
+  { id: "camera", termos: ["camera", "câmera", "lente"] },
   { id: "tela", termos: ["tela", "display", "touch", "lcd", "frontal", "oled", "amoled"] },
   { id: "bateria", termos: ["bateria", "battery", "pilha"] },
   { id: "conector", termos: ["conector", "carga", "flex de carga", "dock", "v8", "usb"] },
-  { id: "camera", termos: ["camera", "câmera", "lente", "traseira"] },
   { id: "alto_falante", termos: ["alto-falante", "alto falante", "falante", "auto-falante", "speaker", "campainha", "auricular"] },
   { id: "microfone", termos: ["microfone", "mic"] },
   { id: "placa", termos: ["placa", "reball", "reballing", "ci", "curto", "chip", "solda", "microsolda"] },
@@ -121,6 +123,18 @@ function hasKeywordWord(texto: string, termo: string): boolean {
   if (!clean) return false;
   const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(clean)}(?![\\p{L}\\p{N}])`, "iu");
   return re.test(texto);
+}
+
+/**
+ * Reparo FÍSICO sem modelo publicado próprio (tampa/vidro traseiro, carcaça, botões, flex…):
+ * troca/reparo de componente do aparelho ⇒ natureza durável. Não escolhe modelo nem texto.
+ */
+const TERMOS_REPARO_FISICO = ["tampa", "traseira", "traseiro", "vidro", "carcaça", "carcaca", "aro", "chassi", "moldura", "botão", "botao", "botões", "botoes", "flex", "gaveta", "bandeja", "vibracall", "biometria", "sensor"];
+
+/** A descrição indica reparo físico de componente (durável), com ou sem modelo publicado? */
+export function reparoFisicoPorDescricaoV3(descricao: string | null | undefined): boolean {
+  const q = (descricao ?? "").toLowerCase().trim();
+  return !!q && TERMOS_REPARO_FISICO.some((t) => hasKeywordWord(q, t));
 }
 
 /** Sugere o modelo de garantia a partir de uma descrição de serviço; null se nada bate. */

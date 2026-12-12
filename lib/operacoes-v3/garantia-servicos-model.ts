@@ -3,6 +3,8 @@ import type { OrdemServico } from "@/types/os";
 import { GARANTIA_CATALOGO_V3, garantiaCatalogoV3, gerarTermoGarantiaV3, type TermoGarantiaV3 } from "./garantia-textos";
 
 type Obj = Record<string, unknown>;
+/** Natureza do reparo para a garantia legal (CDC art. 26): durável 90 dias · não durável 30 dias. */
+export type NaturezaReparoV3 = "duravel" | "nao_duravel";
 export const objetoGarantiaV3 = (v: unknown): Obj => v && typeof v === "object" && !Array.isArray(v) ? v as Obj : {};
 const texto = (v: unknown) => typeof v === "string" ? v.trim() : "";
 const lista = (v: unknown): Obj[] => Array.isArray(v) ? v.map(objetoGarantiaV3) : [];
@@ -12,6 +14,8 @@ export interface CoberturaServicoV3 {
   modeloId: string;
   prazoDias: number;
   termoCustom?: string;
+  /** Natureza declarada/derivada na abertura (ausente em OS antigas). */
+  natureza?: NaturezaReparoV3;
   origem: "servico" | "variante" | "legado" | "edicao";
   /** Marco comprovado de garantia legada, preservado numa reemissão explícita. */
   inicioOriginal?: string;
@@ -60,6 +64,7 @@ export function padroesGarantiaServicosV3(os: unknown): CoberturaServicoV3[] {
       linhaId: texto(l.id), descricao: texto(l.descricao) || texto(l.nome) || "Serviço não informado", modeloId,
       prazoDias: conhecido ? garantiaCatalogoV3(modeloId).semCobertura ? 0 : prazo ?? garantiaCatalogoV3(modeloId).prazoDiasPadrao : prazo ?? 0,
       ...(texto(l.termoGarantia) || (singular && texto(gp.termo)) ? { termoCustom: texto(l.termoGarantia) || texto(gp.termo) } : {}),
+      ...(l.garantiaNaturezaV3 === "duravel" || l.garantiaNaturezaV3 === "nao_duravel" ? { natureza: l.garantiaNaturezaV3 } : {}),
       origem: typeof v.garantiaDias === "number" ? "variante" : "servico",
     };
   });

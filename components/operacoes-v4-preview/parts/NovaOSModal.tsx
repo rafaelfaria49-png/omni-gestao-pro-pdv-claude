@@ -8,7 +8,7 @@ import { useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { C } from "../tokens";
 import { GARANTIA_CATALOGO_V3 } from "@/lib/operacoes-v3/garantia-textos";
-import { prazoModeloGarantiaV3 } from "@/lib/operacoes-v3/garantia-padrao-model";
+import { NATUREZA_REPARO_ROTULO_V3, naturezaEfetivaGarantiaV3, prazoModeloGarantiaV3, semCoberturaModeloGarantiaV3, type NaturezaReparoV3 } from "@/lib/operacoes-v3/garantia-padrao-model";
 import type { V4Vals } from "../use-v4-preview";
 import { useLojaAtiva } from "@/lib/loja-ativa";
 import { criarOSEnterpriseV3, criarOSServicoAutorizadoV3 } from "@/lib/operacoes-v3/nova-os-actions";
@@ -30,6 +30,8 @@ import { DataOperacionalCampoV3 } from "@/components/operacoes-v3/components/Dat
 import {
   atualizarLinhaServicoV4,
   erroLinhaServicoV4,
+  erroGarantiaLegalLinhaV4,
+  linhaValidaServicoV4,
   garantiaLinhaServicoV4,
   linhaServicoDoCatalogoV4,
   novaLinhaServicoV4,
@@ -163,6 +165,12 @@ function NovaOSModalContent({ v }: { v: V4Vals }) {
     }
     if (tipo === "servico_autorizado" && paraServicosAutorizadosV4(servicos).length === 0) {
       setErro("Informe ao menos um serviço com descrição e valor de venda.");
+      return;
+    }
+    // Garantia legal irredutível (mesma trava do servidor): nada é enviado abaixo do piso.
+    const erroLegal = tipo === "servico_autorizado" ? servicos.filter(linhaValidaServicoV4).map(erroGarantiaLegalLinhaV4).find(Boolean) : null;
+    if (erroLegal) {
+      setErro(erroLegal);
       return;
     }
     // T10: previsão no passado exige aceite explícito — nunca entra em silêncio.
@@ -492,6 +500,8 @@ function LinhaServicoEditor({
   onRemover: () => void;
 }) {
   const modelo = garantiaLinhaServicoV4(linha).garantiaModeloId;
+  const naturezaDerivada = naturezaEfetivaGarantiaV3({ descricoes: [linha.catalogoNome, linha.nome], modeloId: modelo });
+  const erroLegal = linha.nome.trim() ? erroGarantiaLegalLinhaV4(linha) : null;
   return (
     <div
       style={{ border: `1px solid ${C.primaryBd}`, background: C.primaryBg, borderRadius: 10, padding: "10px 11px" }}
@@ -567,11 +577,26 @@ function LinhaServicoEditor({
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))", gap: 8, marginTop: 8 }}>
         <label style={atendLabel}>Modelo do termo a confirmar
-          <select aria-label="Modelo do termo a confirmar" value={modelo} style={atendInput} onChange={(e) => onPatch({ garantiaModeloId: e.target.value, garantia: prazoModeloGarantiaV3(e.target.value) })}>
+          <select aria-label="Modelo do termo a confirmar" value={modelo} style={atendInput} onChange={(e) => onPatch({ garantiaModeloId: e.target.value, garantia: prazoModeloGarantiaV3(e.target.value, naturezaEfetivaGarantiaV3({ descricoes: [linha.catalogoNome, linha.nome], modeloId: e.target.value, declarada: linha.garantiaNatureza })) })}>
             {modelo === "nao_definida" ? <option value="nao_definida">A definir — escolha o modelo</option> : null}
-            {GARANTIA_CATALOGO_V3.map((m) => <option key={m.id} value={m.id}>{m.titulo}</option>)}
+            {GARANTIA_CATALOGO_V3.filter((m) => !semCoberturaModeloGarantiaV3(m.id) || m.id === modelo).map((m) => <option key={m.id} value={m.id}>{m.titulo}</option>)}
           </select>
         </label>
+        {!naturezaDerivada ? (
+          <label style={atendLabel}>Natureza do serviço
+            <select aria-label="Natureza do serviço" value={linha.garantiaNatureza ?? ""} style={atendInput} onChange={(e) => {
+              const natureza = (e.target.value || undefined) as NaturezaReparoV3 | undefined;
+              const piso = natureza === "nao_duravel" ? 30 : 90;
+              onPatch(natureza
+                ? { garantiaNatureza: natureza, ...(modelo === "nao_definida" ? { garantiaModeloId: undefined, garantia: 0 } : { garantia: Math.max(linha.garantia, piso) }) }
+                : { garantiaNatureza: undefined });
+            }}>
+              <option value="">Confirme a natureza…</option>
+              <option value="duravel">{NATUREZA_REPARO_ROTULO_V3.duravel}</option>
+              <option value="nao_duravel">{NATUREZA_REPARO_ROTULO_V3.nao_duravel}</option>
+            </select>
+          </label>
+        ) : null}
         <label style={atendLabel}>Motivo se alterar o padrão
           <input aria-label="Motivo se alterar o padrão" autoComplete="off" style={atendInput} value={linha.garantiaMotivo ?? ""} onChange={(e) => onPatch({ garantiaMotivo: e.target.value })} />
         </label>
@@ -579,6 +604,8 @@ function LinhaServicoEditor({
       <p style={{ fontSize: 11, color: C.subtle, marginBottom: 0 }}>Confira o modelo e o prazo antes de confirmar o serviço. A descrição apenas sugere o modelo.</p>
       {linha.erro ? (
         <div role="alert" style={{ fontSize: 11.5, color: C.dangerFg, marginTop: 6 }}>{linha.erro}</div>
+      ) : erroLegal ? (
+        <div role="alert" style={{ fontSize: 11.5, color: C.dangerFg, marginTop: 6 }}>{erroLegal}</div>
       ) : null}
     </div>
   );

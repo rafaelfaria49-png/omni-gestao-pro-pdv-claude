@@ -52,6 +52,7 @@ import {
   type RevisaoEdicaoV3,
 } from "@/lib/operacoes-v3/edicao-completa-model";
 import { GARANTIA_CATALOGO_V3 } from "@/lib/operacoes-v3/garantia-textos";
+import { NATUREZA_REPARO_ROTULO_V3, erroGarantiaLegalServicoV3, naturezaEfetivaGarantiaV3, prazoModeloGarantiaV3, semCoberturaModeloGarantiaV3, type NaturezaReparoV3 } from "@/lib/operacoes-v3/garantia-padrao-model";
 import type { MovimentaEstoqueV3 } from "@/lib/operacoes-v3/movimenta-estoque-model";
 import type { OrcamentoLinhaKindV3 } from "@/lib/operacoes-v3/orcamento-model";
 import type { ProdutoCatalogoV3 } from "@/lib/operacoes-v3/produto-link";
@@ -176,6 +177,7 @@ export function EdicaoCompletaOSDialog({
   onOpenCentralCorrecao?: () => void;
 }) {
   const [dados, setDados] = useState<EdicaoCompletaV3 | null>(null);
+  const [garantiasOriginais, setGarantiasOriginais] = useState<EdicaoCompletaV3["garantias"]>([]);
   const [versao, setVersao] = useState("");
   const [codigo, setCodigo] = useState("");
   const [podeVerCustos, setPodeVerCustos] = useState(false);
@@ -214,6 +216,7 @@ export function EdicaoCompletaOSDialog({
         if (!r.ok) throw new Error(r.error);
         if (ativo) {
           setDados(r.data.dados);
+          setGarantiasOriginais(r.data.dados.garantias);
           setVersao(r.data.versao);
           setCodigo(r.data.codigo);
           setPodeVerCustos(Boolean(r.data.podeVerCustos));
@@ -226,6 +229,14 @@ export function EdicaoCompletaOSDialog({
       ativo = false;
     };
   }, [open, storeId, osId]);
+
+  // Garantia legal irredutível — mesma regra do servidor (só coberturas alteradas; PIN não a contorna).
+  const garantiaLegal = (g: EdicaoCompletaV3["garantias"][number]) => {
+    const anterior = garantiasOriginais.find((a) => a.linhaId === g.linhaId);
+    if (anterior && JSON.stringify(anterior) === JSON.stringify(g)) return null;
+    return erroGarantiaLegalServicoV3({ descricoes: [g.descricao, anterior?.descricao], modeloId: g.modeloId, prazoDias: g.prazoDias, natureza: anterior && naturezaEfetivaGarantiaV3({ descricoes: [anterior.descricao], modeloId: anterior.modeloId, declarada: anterior.natureza }) === "duravel" ? "duravel" : g.natureza ?? anterior?.natureza, ...(anterior ? { anteriorPrazoDias: anterior.prazoDias } : {}) });
+  };
+  const errosGarantiaLegal = (dados?.garantias ?? []).map(garantiaLegal).filter((e): e is string => !!e);
 
   const atualizar = (d: EdicaoCompletaV3) => {
     setDados(d);
@@ -849,16 +860,17 @@ export function EdicaoCompletaOSDialog({
                                 onChange={(e) => {
                                   const m = GARANTIA_CATALOGO_V3.find((x) => x.id === e.target.value);
                                   if (!m) return;
+                                  const nat = naturezaEfetivaGarantiaV3({ descricoes: [g.descricao], modeloId: m.id, declarada: g.natureza });
                                   atualizar({
                                     ...dados,
                                     garantias: dados.garantias.map((l, j) =>
-                                      j === i ? { ...l, modeloId: m.id, prazoDias: m.prazoDiasPadrao, origem: "edicao" } : l,
+                                      j === i ? { ...l, modeloId: m.id, prazoDias: prazoModeloGarantiaV3(m.id, nat), origem: "edicao" } : l,
                                     ),
                                   });
                                 }}
                               >
                                 {g.modeloId === "nao_definida" ? <option value="nao_definida">Não definida</option> : null}
-                                {GARANTIA_CATALOGO_V3.map((m) => (
+                                {GARANTIA_CATALOGO_V3.filter((m) => !semCoberturaModeloGarantiaV3(m.id) || m.id === g.modeloId).map((m) => (
                                   <option key={m.id} value={m.id}>{m.titulo}</option>
                                 ))}
                               </select>
@@ -875,6 +887,25 @@ export function EdicaoCompletaOSDialog({
                               }
                             />
                           </div>
+                          {!naturezaEfetivaGarantiaV3({ descricoes: [g.descricao], modeloId: g.modeloId }) && !garantiasOriginais.some((a) => a.linhaId === g.linhaId && naturezaEfetivaGarantiaV3({ descricoes: [a.descricao], modeloId: a.modeloId, declarada: a.natureza }) === "duravel") ? (
+                            <div className="space-y-1">
+                              <Label htmlFor={`garantia-natureza-${i}`} className="text-xs text-muted-foreground">Natureza do serviço (garantia legal)</Label>
+                              <select
+                                id={`garantia-natureza-${i}`}
+                                className="h-9 w-full rounded-md border border-border bg-background px-2.5 text-xs"
+                                value={g.natureza ?? ""}
+                                onChange={(e) => {
+                                  const natureza = (e.target.value || undefined) as NaturezaReparoV3 | undefined;
+                                  atualizar({ ...dados, garantias: dados.garantias.map((l, j) => (j === i ? { ...l, natureza, origem: "edicao" } : l)) });
+                                }}
+                              >
+                                <option value="">Confirme a natureza…</option>
+                                <option value="duravel">{NATUREZA_REPARO_ROTULO_V3.duravel}</option>
+                                <option value="nao_duravel">{NATUREZA_REPARO_ROTULO_V3.nao_duravel}</option>
+                              </select>
+                            </div>
+                          ) : null}
+                          {garantiaLegal(g) ? <p role="alert" className="text-xs text-destructive">{garantiaLegal(g)}</p> : null}
                           <div className="space-y-1">
                             <Label htmlFor={`garantia-termo-${i}`} className="text-xs text-muted-foreground">Termo complementar</Label>
                             <Textarea
@@ -978,7 +1009,7 @@ export function EdicaoCompletaOSDialog({
                       </Button>
                     </>
                   ) : (
-                    <Button disabled={busy || motivo.trim().length < 10} onClick={() => void revisar()}>
+                    <Button disabled={busy || motivo.trim().length < 10 || errosGarantiaLegal.length > 0} onClick={() => void revisar()}>
                       {busy ? "Conferindo…" : "Revisar alterações"}
                     </Button>
                   )}

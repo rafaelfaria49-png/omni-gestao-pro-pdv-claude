@@ -123,6 +123,8 @@ export interface NovaOSItemV3 {
   /** Garantia em dias (apenas serviços). */
   garantiaDias?: number;
   garantiaModeloId?: string;
+  /** Natureza do reparo declarada (só decide quando descrição/modelo não a definem). */
+  garantiaNatureza?: "duravel" | "nao_duravel";
   garantiaMotivo?: string;
   garantiaTermo?: string;
   /** Prazo cru do cadastro do serviço (`Servico.warrantyDays`, 0 = não configurado). Só para o
@@ -289,6 +291,8 @@ export interface ServicoCatalogoLinhaV3 {
   valorVenda: number;
   prazoGarantiaDias: number;
   garantiaModeloId?: string;
+  /** Natureza efetiva do reparo para a garantia legal (gravada na abertura). */
+  garantiaNaturezaV3?: "duravel" | "nao_duravel";
   termoGarantia: string;
   /** Classificação da linha (cobrado | brinde | interno) — mesmo nome usado no payload histórico. */
   kindV3: OrcamentoLinhaKindV3;
@@ -327,6 +331,7 @@ export function mapItensParaServicosCatalogoV3(
         prazoGarantiaDias: Math.max(0, Math.trunc(it.garantiaDias ?? garantiaFallbackDias ?? 0)),
         termoGarantia: it.garantiaTermo?.trim() || "",
         ...(it.garantiaModeloId ? { garantiaModeloId: it.garantiaModeloId } : {}),
+        ...(it.garantiaNatureza ? { garantiaNaturezaV3: it.garantiaNatureza } : {}),
         kindV3: it.kind,
         ...(prazoTexto ? { prazoTexto } : {}),
         ...(catalogoServicoId ? { catalogoServicoId } : {}),

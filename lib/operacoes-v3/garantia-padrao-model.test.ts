@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   classificarCoberturaGarantiaV3,
+  erroGarantiaLegalServicoV3,
   escolherGarantiaGeralV3,
+  naturezaEfetivaGarantiaV3,
   exigeJustificativaGarantiaV3,
   normalizarGarantiaGeralRascunhoV3,
   normalizarGarantiaItemServicoV3,
@@ -11,6 +13,7 @@ import {
   termoGarantiaEditadoManualV3,
 } from "./garantia-padrao-model";
 import { garantiaTemplateV3 } from "./garantia-templates";
+import { sugerirGarantiaPorDescricaoV3 } from "./garantia-textos";
 import { lerCoberturasGarantiaV3, modeloGarantiaConhecidoV3, termoCoberturaServicoV3, validarPrazoGarantiaServicoV3 } from "./garantia-servicos-model";
 import { novaOSDraftVazioV3 } from "./nova-os-model";
 import { lerGarantiaV3 } from "./pos-venda-model";
@@ -104,16 +107,28 @@ describe("Garantia geral — restauração de rascunho", () => {
 describe("Regra canônica por serviço — legal × contratual × não configurada × a definir", () => {
   it("zero dias no cadastro NÃO é renúncia: reparo durável recebe o piso legal de 90 dias, com aviso", () => {
     const p = padraoGarantiaServicoV3({ descricao: "Troca de tela", prazoCatalogoDias: 0 });
-    expect(p).toMatchObject({ modeloId: "tela", prazoDias: 90, natureza: "legal", prazoLegalDias: 90 });
+    expect(p).toMatchObject({ modeloId: "tela", prazoDias: 90, natureza: "legal", prazoLegalDias: 90, naturezaReparo: "duravel" });
     expect(p.aviso).toMatch(/não configurada no cadastro/);
   });
 
-  it("zero dias no cadastro de serviço NÃO durável ⇒ piso legal de 30 dias", () => {
-    expect(padraoGarantiaServicoV3({ descricao: "Formatação do sistema", prazoCatalogoDias: 0 })).toMatchObject({ modeloId: "software", prazoDias: 30, natureza: "legal", prazoLegalDias: 30 });
+  it("software NÃO é presumido não durável: sem natureza declarada fica 'a definir' com o modelo sugerido", () => {
+    const p = padraoGarantiaServicoV3({ descricao: "Formatação do sistema", prazoCatalogoDias: 0 });
+    expect(p).toMatchObject({ modeloId: "nao_definida", prazoDias: 0, natureza: "a_definir", exigeNatureza: true, sugestaoModeloId: "software" });
+    expect(p.aviso).toMatch(/Confirme a natureza do serviço/);
+  });
+
+  it("natureza declarada decide o piso: não durável 30 · durável 90 (cadastro maior preservado)", () => {
+    expect(padraoGarantiaServicoV3({ descricao: "Formatação do sistema", prazoCatalogoDias: 0, natureza: "nao_duravel" })).toMatchObject({ modeloId: "software", prazoDias: 30, natureza: "legal", prazoLegalDias: 30 });
+    expect(padraoGarantiaServicoV3({ descricao: "Formatação do sistema", prazoCatalogoDias: 0, natureza: "duravel" })).toMatchObject({ modeloId: "software", prazoDias: 90, prazoLegalDias: 90 });
+    expect(padraoGarantiaServicoV3({ descricao: "Formatação do sistema", prazoCatalogoDias: 60, natureza: "nao_duravel" })).toMatchObject({ prazoDias: 60, natureza: "contratual", prazoLegalDias: 30 });
+  });
+
+  it("declarar 'não durável' NÃO rebaixa um reparo físico", () => {
+    expect(padraoGarantiaServicoV3({ descricao: "Troca de tela", natureza: "nao_duravel" })).toMatchObject({ modeloId: "tela", prazoDias: 90, naturezaReparo: "duravel" });
   });
 
   it("prazo configurado igual ao legal: legal, sem aviso", () => {
-    expect(padraoGarantiaServicoV3({ descricao: "Troca de bateria", prazoCatalogoDias: 90 })).toEqual({ modeloId: "bateria", prazoDias: 90, natureza: "legal", prazoLegalDias: 90 });
+    expect(padraoGarantiaServicoV3({ descricao: "Troca de bateria", prazoCatalogoDias: 90 })).toEqual({ modeloId: "bateria", prazoDias: 90, natureza: "legal", prazoLegalDias: 90, naturezaReparo: "duravel" });
   });
 
   it("prazo configurado ABAIXO do legal nunca reduz a garantia: aplica o piso com aviso", () => {
@@ -123,13 +138,14 @@ describe("Regra canônica por serviço — legal × contratual × não configura
   });
 
   it("garantia contratual adicional: prazo cadastrado superior ao legal é preservado", () => {
-    expect(padraoGarantiaServicoV3({ descricao: "Troca de tela", prazoCatalogoDias: 180 })).toEqual({ modeloId: "tela", prazoDias: 180, natureza: "contratual", prazoLegalDias: 90 });
+    expect(padraoGarantiaServicoV3({ descricao: "Troca de tela", prazoCatalogoDias: 180 })).toEqual({ modeloId: "tela", prazoDias: 180, natureza: "contratual", prazoLegalDias: 90, naturezaReparo: "duravel" });
     expect(classificarCoberturaGarantiaV3({ modeloId: "tela", prazoDias: 180 })).toMatchObject({ tipo: "legal_mais_contratual", prazoLegalDias: 90, adicionalContratualDias: 90 });
+    expect(classificarCoberturaGarantiaV3({ modeloId: "software", prazoDias: 60, natureza: "nao_duravel" })).toMatchObject({ tipo: "legal_mais_contratual", prazoLegalDias: 30, adicionalContratualDias: 30 });
   });
 
   it("classificação desconhecida ⇒ 'a definir' com aviso, SEM inventar cobertura", () => {
     for (const p of [padraoGarantiaServicoV3({ descricao: "Serviço avulso" }), padraoGarantiaServicoV3({ descricao: "Serviço especial", prazoCatalogoDias: 0 }), padraoGarantiaServicoV3({ descricao: "Serviço especial", prazoCatalogoDias: 60 })]) {
-      expect(p).toMatchObject({ modeloId: "nao_definida", prazoDias: 0, natureza: "a_definir" });
+      expect(p).toMatchObject({ modeloId: "nao_definida", prazoDias: 0, natureza: "a_definir", exigeNatureza: true });
       expect(p.aviso).toMatch(/Classificação da garantia não identificada/);
     }
   });
@@ -139,17 +155,74 @@ describe("Regra canônica por serviço — legal × contratual × não configura
     expect(padraoGarantiaServicoV3({ descricao: "Serviço especial", prazoCatalogoDias: 90 })).toMatchObject({ modeloId: "personalizado", prazoDias: 90, natureza: "legal" });
   });
 
-  it("itens manuais: classificado ⇒ piso legal do modelo; o padrão é sempre aceito pelo servidor", () => {
-    for (const descricao of ["Troca de tela", "Reparo de placa", "Atualização de software", "Serviço avulso", ""]) {
+  it("itens manuais: o padrão (quando definido) é sempre aceito pelo servidor e respeita o piso", () => {
+    for (const descricao of ["Troca de tela", "Reparo de placa", "Troca de tampa traseira", "Atualização de software", "Serviço avulso", ""]) {
       const p = padraoGarantiaServicoV3({ descricao });
       if (p.modeloId === "nao_definida") continue;
       expect(modeloGarantiaConhecidoV3(p.modeloId)).toBe(true);
       expect(validarPrazoGarantiaServicoV3(p.modeloId, p.prazoDias)).toBe(p.prazoDias);
+      expect(erroGarantiaLegalServicoV3({ descricoes: [descricao], modeloId: p.modeloId, prazoDias: p.prazoDias })).toBeNull();
     }
   });
 });
 
-describe("Justificativa (motivo + permissão) — só para redução ou divergência do cadastro", () => {
+describe("Classificação de reparos traseiros (FINAL-CI) — tampa/vidro não são câmera", () => {
+  it.each([
+    ["Troca de tampa traseira", null, "personalizado"],
+    ["Troca de vidro traseiro", null, "personalizado"],
+    ["Substituição da carcaça", null, "personalizado"],
+    ["Troca da câmera traseira", "camera", "camera"],
+    ["Troca da lente da câmera", "camera", "camera"],
+    ["Lente da câmera traseira", "camera", "camera"],
+    ["Câmera frontal", "camera", "camera"],
+    ["Troca de vidro da tela", "tela", "tela"],
+  ])("%s ⇒ sugestão %s · modelo %s · reparo durável 90 dias", (descricao, sugestao, modelo) => {
+    expect(sugerirGarantiaPorDescricaoV3(descricao)).toBe(sugestao);
+    expect(padraoGarantiaServicoV3({ descricao, prazoCatalogoDias: 0 })).toMatchObject({ modeloId: modelo, prazoDias: 90, naturezaReparo: "duravel" });
+  });
+
+  it("tampa traseira nunca recebe o texto do modelo de câmera", () => {
+    const p = padraoGarantiaServicoV3({ descricao: "Troca de tampa traseira" });
+    expect(p.modeloId).not.toBe("camera");
+  });
+});
+
+describe("Garantia legal IRREDUTÍVEL — permissão, PIN ou justificativa não a reduzem", () => {
+  it("modelo sem cobertura ou prazo abaixo do piso num reparo durável é recusado", () => {
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Troca de tela"], modeloId: "sem_garantia", prazoDias: 0 })).toMatch(/abaixo do prazo legal de 90 dias.*não reduzem/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Troca de tela"], modeloId: "tela", prazoDias: 60 })).toMatch(/90 dias/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Troca de tela"], modeloId: "software", prazoDias: 30, natureza: "nao_duravel" })).toMatch(/90 dias/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Troca de tampa traseira"], modeloId: "personalizado", prazoDias: 30 })).toMatch(/90 dias/);
+  });
+
+  it("reparo com natureza conhecida não pode ficar 'a definir'", () => {
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Troca de bateria"], modeloId: "nao_definida", prazoDias: 0 })).toMatch(/não pode ficar a definir/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Serviço avulso"], modeloId: "nao_definida", prazoDias: 0 })).toBeNull();
+  });
+
+  it("natureza desconhecida ⇒ piso conservador de 90 dias (software 30 sem declaração é recusado)", () => {
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Formatação"], modeloId: "software", prazoDias: 30 })).toMatch(/confirme a natureza/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Formatação"], modeloId: "software", prazoDias: 30, natureza: "nao_duravel" })).toBeNull();
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Formatação"], modeloId: "software", prazoDias: 90 })).toBeNull();
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Formatação"], modeloId: "transferencia_dados", prazoDias: 0, natureza: "nao_duravel" })).toMatch(/30 dias/);
+  });
+
+  it("edição após a abertura: aumentar condição antiga é permitido; reduzir abaixo do piso nunca", () => {
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Formatação"], modeloId: "software", prazoDias: 45, anteriorPrazoDias: 30 })).toBeNull();
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Formatação"], modeloId: "software", prazoDias: 20, anteriorPrazoDias: 30 })).toMatch(/natureza/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Troca de tela"], modeloId: "tela", prazoDias: 60, anteriorPrazoDias: 180 })).toMatch(/90 dias/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Troca de tela"], modeloId: "tela", prazoDias: 120, anteriorPrazoDias: 180 })).toBeNull();
+  });
+
+  it("natureza efetiva: reparo físico prevalece sobre a declaração; descrição editada também conta", () => {
+    expect(naturezaEfetivaGarantiaV3({ descricoes: ["Software"], declarada: "nao_duravel" })).toBe("nao_duravel");
+    expect(naturezaEfetivaGarantiaV3({ descricoes: ["Software"] })).toBeUndefined();
+    expect(naturezaEfetivaGarantiaV3({ descricoes: ["Serviço especial", "Troca de tampa traseira"], declarada: "nao_duravel" })).toBe("duravel");
+    expect(naturezaEfetivaGarantiaV3({ descricoes: ["Serviço"], modeloId: "bateria" })).toBe("duravel");
+  });
+});
+
+describe("Justificativa (motivo + permissão) — só acima do legal, para divergir do cadastro", () => {
   const tela = padraoGarantiaServicoV3({ descricao: "Troca de tela", prazoCatalogoDias: 0 });
   const indef = padraoGarantiaServicoV3({ descricao: "Serviço avulso" });
 
@@ -158,30 +231,24 @@ describe("Justificativa (motivo + permissão) — só para redução ou divergê
     expect(exigeJustificativaGarantiaV3(indef, { modeloId: "nao_definida", prazoDias: 0 }, { doCatalogo: false })).toBe(false);
   });
 
-  it("reduzir abaixo do legal, ou trocar por modelo sem cobertura, exige", () => {
-    expect(exigeJustificativaGarantiaV3(tela, { modeloId: "tela", prazoDias: 60 }, { doCatalogo: false })).toBe(true);
-    expect(exigeJustificativaGarantiaV3(tela, { modeloId: "sem_garantia", prazoDias: 0 }, { doCatalogo: false })).toBe(true);
-    expect(exigeJustificativaGarantiaV3(tela, { modeloId: "software", prazoDias: 30 }, { doCatalogo: false })).toBe(true);
-    expect(exigeJustificativaGarantiaV3(tela, { modeloId: "nao_definida", prazoDias: 0 }, { doCatalogo: false })).toBe(true);
-  });
-
-  it("resolver 'a definir' com modelo publicado no prazo legal dele NÃO exige (sem bloquear a recepção)", () => {
+  it("resolver 'a definir' não exige motivo (a trava legal decide o piso)", () => {
     expect(exigeJustificativaGarantiaV3(indef, { modeloId: "tela", prazoDias: 90 }, { doCatalogo: true })).toBe(false);
-    expect(exigeJustificativaGarantiaV3(indef, { modeloId: "software", prazoDias: 30 }, { doCatalogo: false })).toBe(false);
     expect(exigeJustificativaGarantiaV3(indef, { modeloId: "personalizado", prazoDias: 120 }, { doCatalogo: false })).toBe(false);
-    expect(exigeJustificativaGarantiaV3(indef, { modeloId: "oxidacao", prazoDias: 0 }, { doCatalogo: false })).toBe(true);
-    expect(exigeJustificativaGarantiaV3(indef, { modeloId: "tela", prazoDias: 45 }, { doCatalogo: false })).toBe(true);
   });
 
-  it("contratual maior: livre no item manual, auditado no serviço do catálogo", () => {
+  it("contratual maior: livre no item manual, auditado no serviço do catálogo; reduzir contratual exige", () => {
     expect(exigeJustificativaGarantiaV3(tela, { modeloId: "tela", prazoDias: 180 }, { doCatalogo: false })).toBe(false);
     expect(exigeJustificativaGarantiaV3(tela, { modeloId: "tela", prazoDias: 180 }, { doCatalogo: true })).toBe(true);
+    const contratual = padraoGarantiaServicoV3({ descricao: "Troca de tela", prazoCatalogoDias: 180 });
+    expect(exigeJustificativaGarantiaV3(contratual, { modeloId: "tela", prazoDias: 120 }, { doCatalogo: false })).toBe(true);
   });
 
-  it("prazo do modelo escolhido: a definir e sem cobertura ⇒ 0", () => {
+  it("prazo do modelo escolhido respeita o piso da natureza; a definir e sem cobertura ⇒ 0", () => {
     expect(prazoModeloGarantiaV3("nao_definida")).toBe(0);
     expect(prazoModeloGarantiaV3("oxidacao")).toBe(0);
     expect(prazoModeloGarantiaV3("software")).toBe(30);
+    expect(prazoModeloGarantiaV3("software", "duravel")).toBe(90);
+    expect(prazoModeloGarantiaV3("tela")).toBe(90);
   });
 });
 
@@ -251,5 +318,17 @@ describe("Achados da revisão independente", () => {
     const os = { id: "h", storeId: "l", aberturaV3: { garantiaPrevista: { modelo: "sem_garantia", prazoDias: 0 } }, orcamento: { status: "aprovado", servicos: [{ id: "s1", descricao: "Serviço", prazoGarantiaDias: 0 }] } } as unknown as OrdemServico;
     expect(lerCoberturasGarantiaV3(os)[0].modeloId).toBe("nao_definida");
     expect(lerGarantiaV3(os).situacao).toBe("nenhuma");
+  });
+});
+
+describe("Revisão FINAL-CI — brechas da edição pós-abertura", () => {
+  it("'a definir' (0 dias) não autoriza resolver abaixo do piso", () => {
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Troca de tela"], modeloId: "sem_garantia", prazoDias: 0, anteriorPrazoDias: 0 })).toMatch(/90 dias/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Formatação"], modeloId: "tela", prazoDias: 10, anteriorPrazoDias: 0 })).toMatch(/90 dias/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Formatação"], modeloId: "personalizado", prazoDias: 10, anteriorPrazoDias: 0 })).toMatch(/natureza/);
+  });
+  it("condição antiga com natureza conhecida não é 'aumentada' abaixo do piso", () => {
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Troca de tela"], modeloId: "tela", prazoDias: 70, anteriorPrazoDias: 60 })).toMatch(/90 dias/);
+    expect(erroGarantiaLegalServicoV3({ descricoes: ["Formatação"], modeloId: "software", prazoDias: 45, anteriorPrazoDias: 30 })).toBeNull();
   });
 });
