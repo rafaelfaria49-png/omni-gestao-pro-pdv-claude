@@ -13,11 +13,11 @@ import { construirTimelineOperacionalV3, type TimelineToneV3 } from "@/lib/opera
 import { formatDataHora } from "../lib/format";
 
 const DOT_TONE: Record<TimelineToneV3, string> = {
-  success: "bg-[var(--ops-v3-success)] text-white",
-  primary: "bg-[var(--ops-v3-primary)] text-white",
-  info: "bg-[var(--ops-v3-info)] text-white",
-  warning: "bg-[var(--ops-v3-warning)] text-white",
-  neutral: "bg-[var(--ops-v3-subtle)] text-white",
+  success: "bg-[var(--ops-v3-success)] text-[var(--ops-v3-surface)]",
+  primary: "bg-[var(--ops-v3-primary)] text-[var(--ops-v3-surface)]",
+  info: "bg-[var(--ops-v3-info)] text-[var(--ops-v3-surface)]",
+  warning: "bg-[var(--ops-v3-warning)] text-[var(--ops-v3-surface)]",
+  neutral: "bg-[var(--ops-v3-subtle)] text-[var(--ops-v3-surface)]",
 };
 
 export function OSTimelineV3({ os }: { os: OrdemServico }) {
