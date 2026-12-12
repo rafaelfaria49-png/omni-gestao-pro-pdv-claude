@@ -42,7 +42,7 @@ describe("enquadrarOrigemRetornoV4 — mesma ordem de decisão do servidor", () 
 
   it("B: vencida ou sem cobertura → registra, sem cobertura confirmada", () => {
     expect(enquadrarOrigemRetornoV4(os({ entregaV3: { entregueEm: "2025-01-01T12:00:00.000Z" } }), NOW)).toMatchObject({ id: "fora_cobertura", acao: "abrir_retorno" });
-    expect(enquadrarOrigemRetornoV4(os({ aberturaV3: { garantiaPrevista: { modelo: "sem_garantia", prazoDias: 0 } } }), NOW).id).toBe("fora_cobertura");
+    expect(enquadrarOrigemRetornoV4(os({ aberturaV3: { garantiaPrevista: { modelo: "sem_garantia", prazoDias: 0, termo: "Sem garantia, combinada na abertura." } } }), NOW).id).toBe("fora_cobertura");
   });
 
   it("C: garantia não informada → nunca positiva", () => {

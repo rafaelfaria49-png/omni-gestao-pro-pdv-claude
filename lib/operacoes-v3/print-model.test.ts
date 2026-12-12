@@ -208,7 +208,7 @@ describe("print — garantia", () => {
     const tela = termoGarantiaDaOSV3(os({ aberturaV3: { garantiaPrevista: { modelo: "tela", prazoDias: 90 } } }));
     expect(tela).toMatchObject({ modeloId: "tela", prazoDias: 90, semCobertura: false });
     expect(tela.titulo).not.toContain("Sem garantia");
-    const sem = termoGarantiaDaOSV3(os({ aberturaV3: { garantiaPrevista: { modelo: "sem_garantia", prazoDias: 0 } } }));
+    const sem = termoGarantiaDaOSV3(os({ aberturaV3: { garantiaPrevista: { modelo: "sem_garantia", prazoDias: 0, termo: "Sem garantia, combinada na abertura." } } }));
     expect(sem).toMatchObject({ modeloId: "sem_garantia", semCobertura: true });
     expect(sem.prazoDias).toBeUndefined();
   });

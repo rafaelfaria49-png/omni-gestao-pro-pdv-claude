@@ -61,6 +61,7 @@ export type PecaV3 = PecaUsada & {
 };
 export type ServicoV3 = Servico & {
   garantiaModeloId?: string;
+  garantiaNaturezaV3?: "duravel" | "nao_duravel";
   kindV3?: OrcamentoLinhaKindV3;
   custoV3?: number;
   grupoId?: string;

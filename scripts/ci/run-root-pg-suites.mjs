@@ -88,6 +88,8 @@ export const MANIFESTO = [
   { db: "gastos_venda_titulo_legado_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "GASTOS_LEGADO_PG_URL"], preparo: "aparelhos", arquivos: ["test/gastos/venda-titulo-legado.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001 · P-2: GET das rotas REST legadas de OS sem senha/credenciais/imagens.
   { db: "ops_v3_a3_rest_qa_ci", envs: ["OPS_V3_A3_REST_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-rest/rotas-legadas-dto.pg.test.ts"] },
+  // OPS-V3-PREMIUM-PRODUCTION-POLISH-001: regra canônica da garantia na abertura (servidor × cadastro real).
+  { db: "ops_v3_polish_qa_ci", envs: ["OPS_V3_POLISH_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-production-polish-001/garantia-abertura.pg.test.ts"] },
   { db: "caixa_sessao_b2_qa_ci", envs: ["CAIXA_SESSAO_B2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/caixa-sessao-b2/sessao-posse.pg.test.ts"] },
 ]
 

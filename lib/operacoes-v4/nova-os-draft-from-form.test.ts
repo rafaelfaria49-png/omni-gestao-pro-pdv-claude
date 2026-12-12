@@ -141,7 +141,7 @@ describe("G01–G03 — garantia da Nova OS", () => {
         { descricao: "Inválido", valor: 0, custo: 0, garantiaDias: 90 },
       ],
     }), FIXED);
-    expect(draft.garantia).toMatchObject({ modelo: "sem_garantia", prazoDias: 0 });
+    expect(draft.garantia).toMatchObject({ modelo: "nao_definida", prazoDias: 0 });
     expect(draft.itens[0]?.garantiaDias).toBe(0);
   });
 
@@ -154,7 +154,7 @@ describe("G01–G03 — garantia da Nova OS", () => {
         { descricao: "Troca de bateria", valor: 200, custo: 60, garantiaDias: 60 },
       ],
     }), FIXED);
-    expect(draft.garantia).toMatchObject({ modelo: "sem_garantia", prazoDias: 0 });
+    expect(draft.garantia).toMatchObject({ modelo: "nao_definida", prazoDias: 0 });
     expect(draft.itens.map((item) => item.garantiaDias)).toEqual([0, 90, 60]);
   });
 });
@@ -203,7 +203,7 @@ describe("buildNovaOSDraftFromFormV4 — defaults e limpeza", () => {
     expect(draft.itens).toEqual([]);
     expect(draft.desconto).toBe(0);
     expect(draft.pagamento.forma).toBe("a_combinar");
-    expect(draft.garantia.modelo).toBe("sem_garantia");
+    expect(draft.garantia.modelo).toBe("nao_definida");
   });
 
   it("campos opcionais em branco viram undefined (não inventa valor)", () => {

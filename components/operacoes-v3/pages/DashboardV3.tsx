@@ -71,6 +71,11 @@ const ATT_BAR: Record<"crit" | "warn" | "ok", string> = {
   ok: "border-l-[var(--ops-v3-success)]",
 };
 
+/** Concordância numérica pt-BR ("1 OS parada" × "2 OS paradas"; zero usa o plural). */
+function contagemV3(n: number, singular: string, plural: string): string {
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
 /**
  * "Precisa de atenção" — central única de trabalho pendente.
  * Somente contagens reais derivadas das OS carregadas; cada linha navega
@@ -84,12 +89,17 @@ function PrecisaDeAtencao({
   onIr: (destino: ScreenId) => void;
 }) {
   return (
-    <div className="rounded-[10px] border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] p-3 shadow-sm">
-      <h2 className="text-[14px] font-bold tracking-tight text-[var(--ops-v3-body)]">Precisa de atenção</h2>
-      <p className="mt-0.5 text-xs leading-relaxed text-[var(--ops-v3-muted)]">
-        Central única — cada item leva ao destino real.
-      </p>
-      <div className="mt-2 flex flex-col gap-1.5">
+    <section
+      aria-labelledby="ops-v3-atencao"
+      className="min-w-0 rounded-[10px] border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] shadow-sm"
+    >
+      <div className="flex items-baseline justify-between gap-2 border-b border-[var(--ops-v3-line)] px-3 py-2">
+        <h2 id="ops-v3-atencao" className="text-[14px] font-bold tracking-tight text-[var(--ops-v3-ink)]">
+          Precisa de atenção
+        </h2>
+        <p className="truncate text-[11.5px] text-[var(--ops-v3-muted)]">Cada item leva ao destino real</p>
+      </div>
+      <div className="grid gap-1.5 p-2 sm:grid-cols-2">
         {itens.map((item) => (
           <button
             key={item.titulo}
@@ -97,11 +107,19 @@ function PrecisaDeAtencao({
             onClick={() => onIr(item.destino)}
             aria-label={`${item.titulo}: ${item.detalhe}`}
             className={cn(
-              "v3-mtap flex w-full items-center gap-2.5 rounded-[10px] border border-[var(--ops-v3-line)] border-l-[3px] bg-[var(--ops-v3-surface)] px-3 py-2 text-left shadow-sm transition-colors hover:bg-[var(--ops-v3-muted-bg)] active:scale-[0.99]",
-              ATT_BAR[item.tom],
+              "v3-mtap flex w-full min-w-0 items-center gap-2.5 rounded-[8px] border border-[var(--ops-v3-line)] border-l-[3px] bg-[var(--ops-v3-surface)] px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--ops-v3-muted-bg)] active:scale-[0.99]",
+              // Item zerado fica neutro: a cor semântica só aparece quando há o que tratar.
+              item.total > 0 ? ATT_BAR[item.tom] : "border-l-[var(--ops-v3-line)]",
             )}
           >
-            <span className="inline-flex h-[22px] min-w-[26px] shrink-0 items-center justify-center rounded-full bg-[var(--ops-v3-ink)] px-2 text-[11px] font-extrabold tabular-nums text-white">
+            <span
+              className={cn(
+                "inline-flex h-[22px] min-w-[26px] shrink-0 items-center justify-center rounded-full px-2 text-[11px] font-extrabold tabular-nums",
+                item.total > 0
+                  ? "bg-[var(--ops-v3-action)] text-[var(--ops-v3-action-fg)]"
+                  : "bg-[var(--ops-v3-muted-bg)] text-[var(--ops-v3-muted)]",
+              )}
+            >
               {item.total}
             </span>
             <span className="min-w-0 flex-1">
@@ -112,7 +130,7 @@ function PrecisaDeAtencao({
           </button>
         ))}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -157,42 +175,42 @@ export function DashboardV3() {
     const atencao = [
       {
         titulo: "Atrasadas — tratar primeiro",
-        detalhe: `${dados.atrasadas.length} OS com SLA estourado`,
+        detalhe: `${contagemV3(dados.atrasadas.length, "OS", "OS")} com SLA estourado`,
         total: dados.atrasadas.length,
         tom: "crit" as const,
         destino: "fila" as ScreenId,
       },
       {
         titulo: "Sem técnico",
-        detalhe: `${dados.producao.semTecnico} OS paradas sem responsável`,
+        detalhe: `${contagemV3(dados.producao.semTecnico, "OS parada", "OS paradas")} sem responsável`,
         total: dados.producao.semTecnico,
         tom: "warn" as const,
         destino: "bancada" as ScreenId,
       },
       {
         titulo: "Aguardando aprovação",
-        detalhe: `${dados.aguardando.length} orçamento(s) parado(s)`,
+        detalhe: contagemV3(dados.aguardando.length, "orçamento parado", "orçamentos parados"),
         total: dados.aguardando.length,
         tom: "warn" as const,
         destino: "orcamentos" as ScreenId,
       },
       {
         titulo: "Aguardando peça",
-        detalhe: `${dados.counts.aguardando_peca} OS bloqueada(s) por componente`,
+        detalhe: `${contagemV3(dados.counts.aguardando_peca, "OS bloqueada", "OS bloqueadas")} por componente`,
         total: dados.counts.aguardando_peca,
         tom: "warn" as const,
         destino: "fila" as ScreenId,
       },
       {
         titulo: "Prontas para entrega",
-        detalhe: `${dados.counts.pronta} OS pronta(s) para retirar`,
+        detalhe: `${contagemV3(dados.counts.pronta, "OS pronta", "OS prontas")} para retirar`,
         total: dados.counts.pronta,
         tom: "ok" as const,
         destino: "fila" as ScreenId,
       },
       {
         titulo: "Retornos em aberto",
-        detalhe: `${dados.posVenda.retornosAbertos} retorno(s) em aberto`,
+        detalhe: `${contagemV3(dados.posVenda.retornosAbertos, "retorno", "retornos")} em aberto`,
         total: dados.posVenda.retornosAbertos,
         tom: "crit" as const,
         destino: "retornos" as ScreenId,
@@ -200,17 +218,20 @@ export function DashboardV3() {
     ];
     body = (
       <div className="space-y-3 sm:space-y-4">
-        <PrecisaDeAtencao itens={atencao} onIr={navigate} />
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-3 xl:grid-cols-5">
-          <MetricCardV3 label="OS abertas" value={dados.counts.aberta} tone="info" icon={<Inbox className="h-4 w-4" />} />
-          <MetricCardV3 label="Aguardando aprovação" value={dados.counts.aguardando_aprovacao} tone="warning" icon={<Clock className="h-4 w-4" />} />
-          <MetricCardV3 label="Em execução" value={dados.counts.em_execucao} tone="primary" icon={<Loader className="h-4 w-4" />} />
-          <MetricCardV3 label="Prontas" value={dados.counts.pronta} tone="success" icon={<CheckCircle2 className="h-4 w-4" />} />
-          <MetricCardV3 label="Atrasadas" value={dados.atrasadas.length} tone="danger" icon={<AlertTriangle className="h-4 w-4" />} />
-          <MetricCardV3 label="Receita estimada" value={formatBRL(dados.receita)} hint="Pipeline de orçamentos (não-canceladas)" icon={<TrendingUp className="h-4 w-4" />} />
-          <MetricCardV3 label="Recebido hoje" estado="a-conectar" hint="Vem do Financeiro" icon={<Wallet className="h-4 w-4" />} />
-          <MetricCardV3 label="Saldo em aberto" estado="a-conectar" hint="Vem do Financeiro" icon={<PiggyBank className="h-4 w-4" />} />
-          <MetricCardV3 label="Garantias ativas" value={dados.garantias} tone="neutral" icon={<ShieldCheck className="h-4 w-4" />} />
+        {/* Protótipo 005: atenção (esq.) + indicadores operacionais e financeiros (dir.) no desktop. */}
+        <div className="grid min-w-0 gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.18fr)_minmax(0,1fr)]">
+          <PrecisaDeAtencao itens={atencao} onIr={navigate} />
+          <div className="grid min-w-0 grid-cols-2 content-start gap-2 sm:grid-cols-3 sm:gap-3">
+            <MetricCardV3 label="OS abertas" value={dados.counts.aberta} tone="info" icon={<Inbox className="h-4 w-4" />} />
+            <MetricCardV3 label="Aguardando aprovação" value={dados.counts.aguardando_aprovacao} tone="warning" icon={<Clock className="h-4 w-4" />} />
+            <MetricCardV3 label="Em execução" value={dados.counts.em_execucao} tone="primary" icon={<Loader className="h-4 w-4" />} />
+            <MetricCardV3 label="Prontas" value={dados.counts.pronta} tone="success" icon={<CheckCircle2 className="h-4 w-4" />} />
+            <MetricCardV3 label="Atrasadas" value={dados.atrasadas.length} tone="danger" icon={<AlertTriangle className="h-4 w-4" />} />
+            <MetricCardV3 label="Receita estimada" value={formatBRL(dados.receita)} hint="Pipeline de orçamentos (não-canceladas)" icon={<TrendingUp className="h-4 w-4" />} />
+            <MetricCardV3 label="Recebido hoje" estado="a-conectar" hint="Vem do Financeiro" icon={<Wallet className="h-4 w-4" />} />
+            <MetricCardV3 label="Saldo em aberto" estado="a-conectar" hint="Vem do Financeiro" icon={<PiggyBank className="h-4 w-4" />} />
+            <MetricCardV3 label="Garantias ativas" value={dados.garantias} tone="neutral" icon={<ShieldCheck className="h-4 w-4" />} />
+          </div>
         </div>
 
         <div>

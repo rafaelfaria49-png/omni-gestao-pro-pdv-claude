@@ -345,8 +345,8 @@ export function observacoesClienteV3(os: OrdemServico): string[] {
 export function termoGarantiaDaOSV3(os: OrdemServico): TermoGarantiaV3 {
   const coberturas = lerCoberturasGarantiaV3(os);
   if (coberturas.length > 1) return {
-    modeloId: "por_servico", titulo: "Garantia por serviço", semCobertura: coberturas.every((c) => c.prazoDias === 0),
-    cobertura: coberturas.map((c) => `${c.descricao}: ${c.prazoDias ? `${c.prazoDias} dias` : "sem cobertura"}. ${termoCoberturaServicoV3(c).cobertura.join(" ")}`),
+    modeloId: "por_servico", titulo: "Garantia por serviço", semCobertura: coberturas.every((c) => c.prazoDias === 0 && c.modeloId !== "nao_definida"),
+    cobertura: coberturas.map((c) => `${c.descricao}: ${c.modeloId === "nao_definida" ? "garantia a definir" : c.prazoDias ? `${c.prazoDias} dias` : "sem cobertura"}. ${termoCoberturaServicoV3(c).cobertura.join(" ")}`),
     exclusoes: [], observacao: "Consulte as condições de cada serviço. A avaliação do defeito determina a cobertura do retorno.",
   };
   if (coberturas.length === 1) return termoCoberturaServicoV3(coberturas[0]);
