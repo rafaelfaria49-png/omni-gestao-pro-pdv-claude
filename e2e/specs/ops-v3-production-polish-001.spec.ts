@@ -11,7 +11,8 @@ import { dismissFirstAccessWizardIfPresent } from "../helpers";
  *  P2 "Precisa de atenção" compacto, 2 colunas no desktop, concordância "1 OS parada";
  *  P3 garantia geral: inicialização coerente ("a definir"), troca, volta e restauração de rascunho;
  *  P4 stepper sem vermelho;
- *  P5 regra canônica: catálogo com 0 dias ⇒ prazo LEGAL (não "sem garantia"), contratual maior
+ *  P5 regra canônica: catálogo com 0 dias ⇒ prazo LEGAL (não "sem garantia"), tampa traseira ≠ câmera,
+ *     software com natureza declarada, garantia legal irredutível, contratual maior
  *     preservado, item sem classificação ⇒ "a definir" sem bloquear a recepção; cadastro intocado;
  *  P6 evidência visual por resolução × tema (opcional: POLISH_SHOTS_DIR);
  *  P7 Edição completa, Central de Correção e editor de garantias no skin da V3 (claro/escuro), Central em leitura.
@@ -177,6 +178,8 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     const storeId = await lojaAtiva(page);
     const telaCat = await prisma.servico.create({ data: { storeId, name: "Troca de tela polish", category: "Display", price: 350, cost: 120, warrantyDays: 0 } });
     const batCat = await prisma.servico.create({ data: { storeId, name: "Troca de bateria polish", category: "Bateria", price: 220, cost: 80, warrantyDays: 180 } });
+    const tampaCat = await prisma.servico.create({ data: { storeId, name: "Troca de tampa traseira polish", category: "Carcaça", price: 150, cost: 40, warrantyDays: 0 } });
+    const softCat = await prisma.servico.create({ data: { storeId, name: "Formatação polish", category: "Software", price: 90, cost: 0, warrantyDays: 0 } });
     await painel(page);
     await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("nova-os")).forEach((k) => localStorage.removeItem(k)));
     const dlg = await abrirNovaOS(page);
@@ -197,6 +200,8 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     await busca.fill("polish");
     await dlg.getByRole("button", { name: /Troca de tela polish/ }).click();
     await dlg.getByRole("button", { name: /Troca de bateria polish/ }).click();
+    await dlg.getByRole("button", { name: /Troca de tampa traseira polish/ }).click();
+    await dlg.getByRole("button", { name: /Formatação polish/ }).click();
     await dlg.getByRole("button", { name: /Item manual/ }).click();
     await dlg.getByLabel("Descrição do item manual").fill("Serviço avulso polish");
     await dlg.getByRole("button", { name: /Inserir item/ }).click();
@@ -215,11 +220,23 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     await expect(campo(cartao("Serviço avulso polish"), "Modelo de cobertura")).toHaveValue("nao_definida");
     await expect(campo(cartao("Serviço avulso polish"), "Prazo (dias)")).toHaveValue("0");
     await expect(cartao("Serviço avulso polish").getByText(/Classificação da garantia não identificada/)).toBeVisible();
-    // Reduzir abaixo do legal pede motivo (UI e servidor usam a mesma regra).
+    // Tampa traseira é reparo físico durável (não câmera): legal 90 dias.
+    await expect(campo(cartao("Troca de tampa traseira polish"), "Modelo de cobertura")).toHaveValue("personalizado");
+    await expect(campo(cartao("Troca de tampa traseira polish"), "Prazo (dias)")).toHaveValue("90");
+    // Software NÃO é presumido não durável: a definir até o operador declarar a natureza.
+    await expect(campo(cartao("Formatação polish"), "Modelo de cobertura")).toHaveValue("nao_definida");
+    await expect(cartao("Formatação polish").getByText(/Confirme a natureza do serviço/)).toBeVisible();
+    await campo(cartao("Formatação polish"), "Natureza do serviço (garantia legal)").selectOption("nao_duravel");
+    await expect(campo(cartao("Formatação polish"), "Modelo de cobertura")).toHaveValue("software");
+    await expect(campo(cartao("Formatação polish"), "Prazo (dias)")).toHaveValue("30");
+    // Garantia legal irredutível: abaixo do piso é bloqueado (sem campo de motivo que o contorne).
     await campo(cartao("Troca de tela polish"), "Prazo (dias)").fill("30");
-    await expect(cartao("Troca de tela polish").getByText(/Motivo da alteração da garantia \(obrigatório\)/)).toBeVisible();
-    await campo(cartao("Troca de tela polish"), "Prazo (dias)").fill("90");
+    await expect(cartao("Troca de tela polish").getByRole("alert")).toContainText("prazo legal de 90 dias");
     await expect(cartao("Troca de tela polish").getByText(/Motivo da alteração/)).toHaveCount(0);
+    await expect(dlg.getByText(/Faltam:.*Garantia legal dos serviços/)).toBeVisible();
+    await expect(campo(cartao("Troca de tela polish"), "Modelo de cobertura").locator("option[value='sem_garantia']")).toHaveCount(0);
+    await campo(cartao("Troca de tela polish"), "Prazo (dias)").fill("90");
+    await expect(cartao("Troca de tela polish").getByRole("alert")).toHaveCount(0);
     const shots = (process.env.POLISH_SHOTS_DIR ?? "").trim();
     if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, "nova-os-garantia-regra-canonica-classic-1366x768.png") }); }
 
@@ -228,11 +245,13 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
 
     const os = await prisma.ordemServico.findFirst({ where: { storeId, payload: { path: ["cliente", "nome"], equals: "Cliente Garantia Polish" } } });
     expect(os).not.toBeNull();
-    const p = os!.payload as { servicosCatalogo?: { descricao?: string; garantiaModeloId?: string; prazoGarantiaDias?: number }[]; aberturaV3?: { recepcao?: { recebidoPor?: string }; garantiaPrevista?: unknown; garantiasAuditoriaV3?: unknown[] } };
+    const p = os!.payload as { servicosCatalogo?: { descricao?: string; garantiaModeloId?: string; prazoGarantiaDias?: number; garantiaNaturezaV3?: string }[]; aberturaV3?: { recepcao?: { recebidoPor?: string }; garantiaPrevista?: unknown; garantiasAuditoriaV3?: unknown[] } };
     const linha = (d: string) => p.servicosCatalogo?.find((l) => l.descricao === d);
     expect(linha("Troca de tela polish")).toMatchObject({ garantiaModeloId: "tela", prazoGarantiaDias: 90 });
     expect(linha("Troca de bateria polish")).toMatchObject({ garantiaModeloId: "bateria", prazoGarantiaDias: 180 });
     expect(linha("Serviço avulso polish")).toMatchObject({ garantiaModeloId: "nao_definida", prazoGarantiaDias: 0 });
+    expect(linha("Troca de tampa traseira polish")).toMatchObject({ garantiaModeloId: "personalizado", prazoGarantiaDias: 90, garantiaNaturezaV3: "duravel" });
+    expect(linha("Formatação polish")).toMatchObject({ garantiaModeloId: "software", prazoGarantiaDias: 30, garantiaNaturezaV3: "nao_duravel" });
     // Nenhuma alteração de padrão ⇒ nenhuma auditoria de override; garantia geral "a definir" não vira "sem garantia".
     expect(p.aberturaV3?.garantiasAuditoriaV3 ?? []).toHaveLength(0);
     expect(p.aberturaV3?.garantiaPrevista).toBeUndefined();
@@ -241,6 +260,8 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     // Cadastro da loja NÃO é alterado automaticamente.
     expect((await prisma.servico.findUnique({ where: { id: telaCat.id } }))?.warrantyDays).toBe(0);
     expect((await prisma.servico.findUnique({ where: { id: batCat.id } }))?.warrantyDays).toBe(180);
+    expect((await prisma.servico.findUnique({ where: { id: tampaCat.id } }))?.warrantyDays).toBe(0);
+    expect((await prisma.servico.findUnique({ where: { id: softCat.id } }))?.warrantyDays).toBe(0);
   });
 
   test("P6 — evidência visual por resolução × tema", async ({ page }) => {

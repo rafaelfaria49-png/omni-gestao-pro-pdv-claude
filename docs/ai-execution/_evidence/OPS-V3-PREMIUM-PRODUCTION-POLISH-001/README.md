@@ -189,3 +189,50 @@ contrato `paraServicosAutorizadosV4` agora envia a mesma garantia que o editor e
   (classic/black × 1366×768/375×812) e `nova-os-garantia-regra-canonica-classic-1366x768.png`.
   A OS sintética POL-0001 é aberta sem cliente, por isso a Edição completa exibe a guarda pré-existente
   "Identidade persistida da OS divergente" — preservada.
+
+## 13. FINAL-CI-CLOSURE — garantia legal irredutível, natureza do serviço e CI
+
+**CI PostgreSQL:** a suíte `test/ops-v3-production-polish-001/garantia-abertura.pg.test.ts` foi registrada no
+manifesto `scripts/ci/run-root-pg-suites.mjs` (banco `ops_v3_polish_qa_ci`, env
+`OPS_V3_POLISH_TEST_DATABASE_URL`). `verificarCobertura()` ⇒ `ausentes: []`, `foraDoManifesto: []`.
+Nenhum gate relaxado.
+
+**Garantia legal irredutível** (`erroGarantiaLegalServicoV3`, mesma função no cliente e no servidor):
+- abaixo do piso legal (ou modelo sem cobertura) é **recusado antes** de qualquer motivo/permissão — na
+  abertura (`prepararGarantiasAberturaV3`), no editor de garantia (`salvarGarantiaOSV3`) e na Edição completa
+  (autorizada por PIN de supervisor). Motivo + permissão seguem exigidos só para divergir do cadastro
+  **acima** do legal (ex.: estender 90 → 180).
+- natureza desconhecida ⇒ piso conservador de 90 dias; reparo com natureza conhecida não pode ficar "a definir".
+- edição pós-abertura: aumentar uma condição antiga é permitido; reduzir abaixo do piso, nunca.
+- modelos sem cobertura não são mais oferecidos nos seletores de serviço (V3, V4, editor); o valor atual
+  de OS antigas continua exibido.
+
+**Natureza do serviço** (`duravel` 90 · `nao_duravel` 30): derivada só de reparo físico (modelo de peça —
+tela, bateria, conector, câmera, áudio, microfone, placa — ou descrição física: tampa, vidro, carcaça,
+aro, botões, flex, sensor…); **software não é presumido não durável** — fica "a definir" (com o modelo
+sugerido) até o operador declarar a natureza. A declaração "não durável" nunca rebaixa um reparo físico.
+Gravada na linha (`garantiaNaturezaV3`) e levada à cobertura (`natureza`).
+
+**Classificação:** "traseira" deixou de ser palavra de câmera. Tampa/vidro traseiro e carcaça ⇒ reparo
+durável (modelo `personalizado`, 90 dias, sem texto novo); câmera traseira, lente da câmera e
+**câmera frontal** (antes caía em tela por "frontal") ⇒ câmera.
+
+**Coerência:** V3 (Nova OS, editor), V4 (linha, contrato, rascunho), servidor, cadastro (só lido),
+Edição completa (schema aceita `natureza`), rascunhos antigos (escolha que fere o piso é re-derivada),
+pós-venda/impressão (mesmos prazos; rótulo legal/contratual pela natureza). Sem textos jurídicos novos.
+
+Mudança de comportamento: serviços de software (inclusive do cadastro com 30 dias) exigem declarar a
+natureza na abertura; Atendimento Rápido sem modelo deriva o padrão canônico (software ⇒ "a definir").
+
+**Revisão independente (FINAL-CI) — 1 bloqueador + 4 importantes, todos corrigidos:**
+- *Bloqueador:* "a definir" (0 dias) servia de "condição anterior" e liberava qualquer prazo na edição.
+  Agora a exceção de aumento só vale para condição antiga **com cobertura (> 0)** e natureza desconhecida.
+- Natureza **durável** já gravada nunca é rebaixada por nova declaração (editor, servidor, Edição completa).
+- V4: declarar a natureza mantém os dias contratuais do catálogo (`catalogoGarantia`) — mesmo padrão do
+  servidor, sem pedido de motivo inesperado.
+- Writers fora do fluxo principal: caller legado (prazo explícito, sem modelo) e **aceite do orçamento**
+  (só na transição para aprovado) recusam reparo físico abaixo do piso; natureza desconhecida e
+  "a definir" não bloqueiam o aceite.
+- Edição completa (UI): sem modelos "sem cobertura" no seletor, campo de natureza, alerta legal por
+  cobertura e "Revisar" bloqueado enquanto houver erro — mesma regra do servidor.
+- Nota (sem mudança): termos físicos só elevam para durável (efeito conservador); plurais não casam.
