@@ -56,7 +56,8 @@ import {
   type SalvarOrcamentoV3Input,
 } from "./orcamento-model";
 import { emitirEventoOperacaoV3 } from "./event-publisher";
-import { comPadroesGarantiaServicosV3 } from "./garantia-servicos-model";
+import { comPadroesGarantiaServicosV3, lerCoberturasGarantiaV3 } from "./garantia-servicos-model";
+import { erroGarantiaLegalServicoV3, naturezaEfetivaGarantiaV3 } from "./garantia-padrao-model";
 import { mutarPayloadOSV3 } from "./os-payload-lock";
 import { buildOrcamentoRascunhoFromOS } from "@/lib/operacoes/services/orcamento-builder";
 import { uid as uidLovable } from "@/components/operacoes/lovable/api/_helpers";
@@ -234,7 +235,19 @@ function montarGravacao(
     nextPayload.operacaoStatusV3 = next.statusOS;
     colunas.status = operacaoStatusToPrismaStatus(statusV2);
   }
-  if (next.orcamento.status === "aprovado") nextPayload = comPadroesGarantiaServicosV3(nextPayload) as OSPayloadFull;
+  if (next.orcamento.status === "aprovado") {
+    nextPayload = comPadroesGarantiaServicosV3(nextPayload) as OSPayloadFull;
+    // Garantia legal irredutível no ACEITE (só na transição para aprovado — OS já aprovadas não são
+    // reavaliadas): variante/linha de reparo com natureza conhecida não pode ficar abaixo do piso legal.
+    // "A definir" e natureza desconhecida seguem para a definição posterior, sem bloquear o aceite.
+    if ((payload.orcamento as { status?: string } | undefined)?.status !== "aprovado") {
+      for (const c of lerCoberturasGarantiaV3(nextPayload)) {
+        if (c.modeloId === "nao_definida" || !naturezaEfetivaGarantiaV3({ descricoes: [c.descricao], modeloId: c.modeloId, declarada: c.natureza })) continue;
+        const erro = erroGarantiaLegalServicoV3({ descricoes: [c.descricao], modeloId: c.modeloId, prazoDias: c.prazoDias, natureza: c.natureza });
+        if (erro) throw new Error(erro);
+      }
+    }
+  }
   // total da OS reflete o total ao cliente do orçamento.
   const totalCliente = computeTotaisV3(next.orcamento).total;
   if (Number.isFinite(totalCliente)) colunas.valorTotal = totalCliente;

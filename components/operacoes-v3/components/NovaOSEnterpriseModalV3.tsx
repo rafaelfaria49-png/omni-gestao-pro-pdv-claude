@@ -65,15 +65,26 @@ import {
 } from "@/lib/operacoes-v3/payment-model";
 import { datasOrcamentoRapidoPadraoV3 } from "@/lib/operacoes-v3/orcamento-rapido-model";
 import { VALIDADE_PADRAO_DIAS, type OrcamentoLinhaKindV3 } from "@/lib/operacoes-v3/orcamento-model";
+import { preencherGarantiaPorTemplateV3 } from "@/lib/operacoes-v3/garantia-templates";
+import { GARANTIA_CATALOGO_V3 } from "@/lib/operacoes-v3/garantia-textos";
 import {
-  GARANTIA_TEMPLATES_V3,
-  preencherGarantiaPorTemplateV3,
-} from "@/lib/operacoes-v3/garantia-templates";
-import {
-  GARANTIA_CATALOGO_V3,
-  prazoPadraoGarantiaV3,
-  sugerirGarantiaPorDescricaoV3,
-} from "@/lib/operacoes-v3/garantia-textos";
+  GARANTIA_NAO_DEFINIDA_ID,
+  classificarCoberturaGarantiaV3,
+  escolherGarantiaGeralV3,
+  exigeJustificativaGarantiaV3,
+  normalizarGarantiaGeralRascunhoV3,
+  normalizarGarantiaItemServicoV3,
+  prazoModeloGarantiaV3,
+  erroGarantiaLegalServicoV3,
+  naturezaEfetivaGarantiaV3,
+  NATUREZA_REPARO_ROTULO_V3,
+  semCoberturaModeloGarantiaV3,
+  type NaturezaReparoV3,
+  opcoesGarantiaGeralV3,
+  padraoGarantiaServicoV3,
+  termoGarantiaEditadoManualV3,
+  type PadraoGarantiaServicoV3,
+} from "@/lib/operacoes-v3/garantia-padrao-model";
 import {
   ACESSORIOS_PADRAO_V3,
   computeTotaisNovaOSV3,
@@ -181,6 +192,89 @@ function Campo({ label, children, hint }: { label: string; children: ReactNode; 
   );
 }
 
+/** Padrão canônico do serviço (mesmo do servidor). Rascunho antigo sem o prazo cru do cadastro usa o salvo. */
+function padraoServico(srv: NovaOSItemV3): PadraoGarantiaServicoV3 {
+  return padraoGarantiaServicoV3({
+    descricao: srv.catalogoServicoId ? (srv.garantiaCatalogoNome ?? srv.descricao) : srv.descricao,
+    prazoCatalogoDias: srv.catalogoServicoId ? (srv.garantiaCatalogoDias ?? srv.garantiaDias ?? 0) : undefined,
+    natureza: srv.garantiaNatureza,
+    ...(srv.catalogoServicoId ? { descricoesExtras: [srv.descricao] } : {}),
+  });
+}
+
+/** Descrições que o servidor usa para a natureza (nome do cadastro + descrição da linha). */
+function descricoesServico(srv: NovaOSItemV3): string[] {
+  return srv.catalogoServicoId && srv.garantiaCatalogoNome ? [srv.garantiaCatalogoNome, srv.descricao] : [srv.descricao];
+}
+
+/** Escolha efetiva do serviço (o que vai ao servidor). */
+function escolhaServico(srv: NovaOSItemV3): { modeloId: string; prazoDias: number } {
+  return { modeloId: srv.garantiaModeloId ?? padraoServico(srv).modeloId, prazoDias: srv.garantiaDias ?? 0 };
+}
+
+/** Mesma trava do servidor: a garantia legal não é reduzida por permissão, PIN ou motivo. */
+function erroLegalServico(srv: NovaOSItemV3): string | null {
+  const e = escolhaServico(srv);
+  return erroGarantiaLegalServicoV3({ descricoes: descricoesServico(srv), modeloId: e.modeloId, prazoDias: e.prazoDias, natureza: srv.garantiaNatureza });
+}
+
+/** Natureza da garantia escolhida + aviso do padrão + motivo quando a escolha reduz/diverge. */
+function GarantiaServicoStatusV3({
+  padrao,
+  escolha,
+  doCatalogo,
+  padraoIncerto,
+  natureza,
+  descricoes,
+  erroLegal,
+  motivo,
+  onMotivo,
+}: {
+  padrao: PadraoGarantiaServicoV3;
+  escolha: { modeloId: string; prazoDias: number };
+  natureza?: NaturezaReparoV3;
+  descricoes?: string[];
+  /** Bloqueio da garantia legal (irredutível — nenhum motivo o contorna). */
+  erroLegal?: string | null;
+  doCatalogo: boolean;
+  /** Rascunho antigo sem o snapshot do cadastro: o servidor pode divergir; o motivo fica disponível. */
+  padraoIncerto?: boolean;
+  motivo: string;
+  onMotivo: (v: string) => void;
+}) {
+  const classe = classificarCoberturaGarantiaV3({ ...escolha, natureza, descricao: descricoes?.join(" ") });
+  const noPadrao = escolha.modeloId === padrao.modeloId && escolha.prazoDias === padrao.prazoDias;
+  const exige = exigeJustificativaGarantiaV3(padrao, escolha, { doCatalogo });
+  return (
+    <div className="space-y-1.5" data-garantia-natureza={classe.tipo}>
+      <p className="text-[11px] text-muted-foreground">
+        <span className="font-semibold text-foreground">{classe.rotulo}</span>
+        {classe.tipo === "a_definir" ? " · nenhuma cobertura é presumida; defina o modelo do serviço" : null}
+      </p>
+      {noPadrao && padrao.aviso ? (
+        <p role="status" className="text-[11px] text-warning">
+          {padrao.aviso}
+        </p>
+      ) : null}
+      {erroLegal ? (
+        <p role="alert" className="text-[11px] font-medium text-destructive">
+          {erroLegal}
+        </p>
+      ) : null}
+      {!erroLegal && (exige || (padraoIncerto && !noPadrao)) ? (
+        <Campo label={exige ? "Motivo da alteração da garantia (obrigatório)" : "Motivo, se alterou o padrão do cadastro"}>
+          <input
+            className={cn(inputCls, "py-1.5 text-xs")}
+            value={motivo}
+            onChange={(e) => onMotivo(e.target.value)}
+            placeholder="Altera o padrão cadastrado — exige permissão de garantia"
+          />
+        </Campo>
+      ) : null}
+    </div>
+  );
+}
+
 function comDatasRecepcao(
   d: NovaOSDraftV3,
   entrada: CampoDataOperacionalV3,
@@ -205,7 +299,8 @@ function normalizeCmp(s?: string): string {
 }
 
 export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, modo = "os" }: Props) {
-  const { podeVerCustos } = useOperacoesV3();
+  // operadorAtual: mesmo rótulo que o servidor grava quando "Recebido por" fica em branco.
+  const { podeVerCustos, operadorAtual = "" } = useOperacoesV3();
   const orcamento = modo === "orcamento";
   const rascunhoId = chaveRascunhoV3(storeId, modo);
 
@@ -343,11 +438,20 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
 
   const continuarRascunho = useCallback(() => {
     if (!restoreState) return;
-    setDraft(restoreState.draft);
+    // Rascunho antigo pode trazer modelo de serviço inexistente (ex.: `padrao_90`): normaliza.
+    // Rascunho antigo: estado inicial `sem_garantia` (nunca escolhido) vira "a definir".
+    setDraft({
+      ...restoreState.draft,
+      itens: restoreState.draft.itens.map(normalizarGarantiaItemServicoV3),
+      garantia: normalizarGarantiaGeralRascunhoV3(restoreState.draft.garantia),
+    });
     const r = restoreState.draft.recepcao;
     setEntradaCampo(campoDeDataLidaV3(lerDataOperacionalV3(r?.dataEntrada, r?.dataEntradaMeta)));
     setPrevisaoCampo(campoDeDataLidaV3(lerDataOperacionalV3(r?.previsaoEntrega, r?.previsaoEntregaMeta)));
-    setGarantiaTermoEditado(!!restoreState.draft.garantia?.termo?.trim());
+    // Termo igual ao texto do modelo não é "edição manual" (senão a troca de modelo deixaria o termo antigo).
+    setGarantiaTermoEditado(
+      termoGarantiaEditadoManualV3(restoreState.draft.garantia?.modelo, restoreState.draft.garantia?.termo),
+    );
     setMostrarEndereco(
       Boolean(restoreState.draft.cliente.endereco || restoreState.draft.cliente.cidade || restoreState.draft.cliente.cep),
     );
@@ -496,14 +600,17 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     const dataOk = orcamento || Boolean(montarDataOperacionalOpcionalV3(entradaCampo)?.ok);
     const recepcaoOk = draft.problema.defeitoRelatado.trim().length > 0 && dataOk;
     const itensOk = draft.itens.length > 0;
-    const prontoCriar = clienteOk && equipOk && recepcaoOk;
+    const prontoCriarBase = clienteOk && equipOk && recepcaoOk;
 
     const pendencias: string[] = [];
     if (!clienteOk) pendencias.push("Cliente");
     if (!equipOk) pendencias.push("Marca/Modelo");
     if (!draft.problema.defeitoRelatado.trim()) pendencias.push("Defeito");
     if (!dataOk) pendencias.push("Data de entrada");
+    const garantiaLegalOk = draft.itens.every((it) => it.categoria !== "servico" || !erroLegalServico(it));
+    if (!garantiaLegalOk) pendencias.push("Garantia legal dos serviços");
 
+    const prontoCriar = prontoCriarBase && garantiaLegalOk;
     return {
       byId: {
         cliente: clienteOk,
@@ -536,8 +643,8 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
 
   // ---- Adição de itens (3 modos + brindes específicos) ----
   const onAddServicoCatalogo = (s: CatalogoServicoItemV3) => {
-    const sugerido = sugerirGarantiaPorDescricaoV3(s.nome);
-    const garantiaDias = s.garantia > 0 ? s.garantia : sugerido ? prazoPadraoGarantiaV3(sugerido) : 90;
+    // Mesmo padrão do servidor (prepararGarantiasAberturaV3): sem divergência = sem motivo exigido.
+    const padrao = padraoGarantiaServicoV3({ descricao: s.nome, prazoCatalogoDias: s.garantia });
     const novo: NovaOSItemV3 = {
       id: `srv_${Date.now()}_${Math.round(Math.random() * 1e4)}`,
       categoria: "servico",
@@ -547,8 +654,10 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       valorUnitario: Math.max(0, s.preco),
       kind: "cobrado",
       baixaEstoque: false,
-      garantiaDias,
-      garantiaModeloId: sugerido ?? "padrao_90",
+      garantiaDias: padrao.prazoDias,
+      garantiaModeloId: padrao.modeloId,
+      garantiaCatalogoDias: Math.max(0, Math.trunc(s.garantia) || 0),
+      garantiaCatalogoNome: s.nome,
       garantiaTermo: s.termo || undefined,
       prazoTexto: s.tempo && s.tempo !== "—" ? s.tempo : undefined,
       catalogoServicoId: s.id,
@@ -577,7 +686,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   };
 
   const onAddManual = (m: ManualItemDraftV3) => {
-    const sugerido = m.categoria === "servico" ? sugerirGarantiaPorDescricaoV3(m.descricao) : null;
+    const padrao = m.categoria === "servico" ? padraoGarantiaServicoV3({ descricao: m.descricao }) : null;
     const novo: NovaOSItemV3 = {
       id: `man_${Date.now()}_${Math.round(Math.random() * 1e4)}`,
       categoria: m.categoria,
@@ -587,12 +696,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       valorUnitario: m.kind === "cobrado" ? m.valorUnitario : 0,
       kind: m.kind,
       baixaEstoque: false,
-      ...(m.categoria === "servico"
-        ? {
-            garantiaDias: sugerido ? prazoPadraoGarantiaV3(sugerido) : 90,
-            garantiaModeloId: sugerido ?? "padrao_90",
-          }
-        : {}),
+      ...(padrao ? { garantiaDias: padrao.prazoDias, garantiaModeloId: padrao.modeloId } : {}),
     };
     setDraft((d) => ({ ...d, itens: [...d.itens, novo] }));
     setErro(null);
@@ -628,14 +732,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   const limparCliente = () => setCliente({ id: undefined, nome: "", telefone: undefined, documento: undefined });
 
   const escolherGarantia = (id: string) => {
-    setDraft((d) => {
-      const p = preencherGarantiaPorTemplateV3(id, {
-        termoAtual: d.garantia.termo,
-        termoEditadoManual: garantiaTermoEditado,
-      });
-      if (!p) return d;
-      return { ...d, garantia: { modelo: p.modelo, label: p.label, prazoDias: p.prazoDias, termo: p.termo } };
-    });
+    setDraft((d) => ({ ...d, garantia: escolherGarantiaGeralV3(id, d.garantia, garantiaTermoEditado) }));
   };
 
   const restaurarTextoModelo = () => {
@@ -824,23 +921,25 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   bodyScrollRef.current?.scrollTo({ top: 0 });
                 }}
                 aria-current={active ? "step" : undefined}
+                // Protótipo 005: atual = fundo rebaixado + borda forte + número ink; concluída = sucesso
+                // (só quando os obrigatórios da etapa são válidos); pendente = neutra. Nunca vermelho.
                 className={cn(
                   "flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
                   active
-                    ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                    ? "border-[var(--ops-v3-ink)] bg-[var(--ops-v3-muted-bg)] font-semibold text-[var(--ops-v3-ink)]"
                     : complete
-                      ? "border-success/40 bg-success/10 text-success hover:bg-success/15"
-                      : "border-border/70 bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                      ? "border-[var(--ops-v3-success-bd)] bg-[var(--ops-v3-success-bg)] text-[var(--ops-v3-success-fg)] hover:border-[var(--ops-v3-success)]"
+                      : "border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] text-[var(--ops-v3-muted)] hover:bg-[var(--ops-v3-muted-bg)] hover:text-[var(--ops-v3-ink)]",
                 )}
               >
                 <span
                   className={cn(
                     "inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold",
-                    active
-                      ? "bg-primary-foreground/20 text-primary-foreground"
-                      : complete
-                        ? "bg-success text-success-foreground"
-                        : "bg-muted text-muted-foreground",
+                    complete && !active
+                      ? "bg-[var(--ops-v3-success)] text-[var(--ops-v3-surface)]"
+                      : active
+                        ? "bg-[var(--ops-v3-action)] text-[var(--ops-v3-action-fg)]"
+                        : "bg-[var(--ops-v3-muted-bg)] text-[var(--ops-v3-muted)]",
                   )}
                 >
                   {complete ? <Check className="h-2.5 w-2.5" /> : s.numero}
@@ -1245,7 +1344,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
               <div className="grid gap-3 rounded-xl border border-border bg-muted/15 p-3.5 sm:grid-cols-2">
                 <DataOperacionalCampoV3
                   id="nova-os-entrada"
-                  rotulo={orcamento ? "Entrada do aparelho (opcional no orçamento)" : "Data de entrada do aparelho *"}
+                  rotulo={orcamento ? "Entrada do aparelho (opcional no orçamento)" : "Data de entrada do aparelho"}
                   valor={entradaCampo}
                   onChange={(v) => {
                     setEntradaCampo(v);
@@ -1322,12 +1421,19 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                     ))}
                   </select>
                 </Campo>
-                <Campo label="Recebido por">
+                <Campo
+                  label="Recebido por"
+                  hint={
+                    operadorAtual
+                      ? `Em branco, a OS registra o usuário autenticado (${operadorAtual}). Preencha só se outra pessoa recebeu.`
+                      : "Em branco, a OS registra o usuário autenticado."
+                  }
+                >
                   <input
                     className={inputCls}
                     value={draft.recepcao.recebidoPor ?? ""}
                     onChange={(e) => setRecepcao({ recebidoPor: e.target.value })}
-                    placeholder="Nome do atendente"
+                    placeholder={operadorAtual ? `${operadorAtual} (você)` : "Usuário autenticado"}
                   />
                 </Campo>
               </div>
@@ -1772,10 +1878,10 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                         <Campo label="Modelo de cobertura">
                           <select
                             className={cn(inputCls, "py-1.5 text-xs")}
-                            value={srv.garantiaModeloId ?? "padrao_90"}
+                            value={escolhaServico(srv).modeloId}
                             onChange={(e) => {
                               const modeloId = e.target.value;
-                              const prazo = prazoPadraoGarantiaV3(modeloId);
+                              const prazo = prazoModeloGarantiaV3(modeloId, naturezaEfetivaGarantiaV3({ descricoes: descricoesServico(srv), modeloId, declarada: srv.garantiaNatureza }));
                               updItem(srv.id, {
                                 garantiaModeloId: modeloId,
                                 garantiaDias: prazo,
@@ -1783,25 +1889,62 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                               });
                             }}
                           >
-                            {GARANTIA_CATALOGO_V3.map((g) => (
+                            {(srv.garantiaModeloId ?? padraoServico(srv).modeloId) === GARANTIA_NAO_DEFINIDA_ID ? (
+                              <option value={GARANTIA_NAO_DEFINIDA_ID}>A definir — escolha o modelo</option>
+                            ) : null}
+                            {/* Modelos sem cobertura eliminariam a garantia legal: não são oferecidos (só o valor atual aparece). */}
+                            {GARANTIA_CATALOGO_V3.filter((g) => !semCoberturaModeloGarantiaV3(g.id) || g.id === escolhaServico(srv).modeloId).map((g) => (
                               <option key={g.id} value={g.id}>
                                 {g.titulo} ({g.prazoDiasPadrao}d)
                               </option>
                             ))}
                           </select>
                         </Campo>
+                        {!naturezaEfetivaGarantiaV3({ descricoes: descricoesServico(srv), modeloId: escolhaServico(srv).modeloId }) ? (
+                          <Campo label="Natureza do serviço (garantia legal)">
+                            <select
+                              className={cn(inputCls, "py-1.5 text-xs")}
+                              value={srv.garantiaNatureza ?? ""}
+                              onChange={(e) => {
+                                const natureza = (e.target.value || undefined) as NaturezaReparoV3 | undefined;
+                                const atual = escolhaServico(srv);
+                                if (!natureza) return updItem(srv.id, { garantiaNatureza: undefined });
+                                const p = padraoServico({ ...srv, garantiaNatureza: natureza });
+                                updItem(srv.id, atual.modeloId === GARANTIA_NAO_DEFINIDA_ID
+                                  ? { garantiaNatureza: natureza, garantiaModeloId: p.modeloId, garantiaDias: p.prazoDias }
+                                  : { garantiaNatureza: natureza, garantiaDias: Math.max(atual.prazoDias, p.prazoLegalDias ?? 0) });
+                              }}
+                            >
+                              <option value="">Confirme a natureza…</option>
+                              <option value="duravel">{NATUREZA_REPARO_ROTULO_V3.duravel}</option>
+                              <option value="nao_duravel">{NATUREZA_REPARO_ROTULO_V3.nao_duravel}</option>
+                            </select>
+                          </Campo>
+                        ) : null}
                         <Campo label="Prazo (dias)">
                           <input
                             type="number"
                             min={0}
                             className={cn(inputCls, "py-1.5 text-xs tabular-nums")}
-                            value={srv.garantiaDias ?? 90}
+                            disabled={prazoModeloGarantiaV3(escolhaServico(srv).modeloId) === 0}
+                            value={srv.garantiaDias ?? 0}
                             onChange={(e) =>
                               updItem(srv.id, { garantiaDias: Math.max(0, Math.trunc(Number(e.target.value)) || 0) })
                             }
                           />
                         </Campo>
                       </div>
+                      <GarantiaServicoStatusV3
+                        padrao={padraoServico(srv)}
+                        escolha={escolhaServico(srv)}
+                        natureza={srv.garantiaNatureza}
+                        descricoes={descricoesServico(srv)}
+                        erroLegal={erroLegalServico(srv)}
+                        doCatalogo={!!srv.catalogoServicoId}
+                        padraoIncerto={!!srv.catalogoServicoId && (srv.garantiaCatalogoDias === undefined || srv.garantiaCatalogoNome === undefined)}
+                        motivo={srv.garantiaMotivo ?? ""}
+                        onMotivo={(v) => updItem(srv.id, { garantiaMotivo: v })}
+                      />
                       <Campo label="Termo complementar deste serviço (opcional)">
                         <textarea
                           rows={2}
@@ -1836,7 +1979,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                       value={draft.garantia.modelo}
                       onChange={(e) => escolherGarantia(e.target.value)}
                     >
-                      {GARANTIA_TEMPLATES_V3.map((g) => (
+                      {opcoesGarantiaGeralV3(draft.garantia).map((g) => (
                         <option key={g.id} value={g.id}>
                           {g.nome}
                         </option>
@@ -1848,6 +1991,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                       type="number"
                       min={0}
                       className={inputCls}
+                      disabled={draft.garantia.modelo === GARANTIA_NAO_DEFINIDA_ID}
                       value={draft.garantia.prazoDias ?? 0}
                       onChange={(e) =>
                         setDraft((d) => ({
@@ -1862,12 +2006,14 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   <textarea
                     rows={3}
                     className={inputCls}
+                    // "A definir" não grava garantia geral: termo só depois de escolher o modelo (nada se perde).
+                    disabled={draft.garantia.modelo === GARANTIA_NAO_DEFINIDA_ID}
                     value={draft.garantia.termo ?? ""}
                     onChange={(e) => {
                       setGarantiaTermoEditado(true);
                       setDraft((d) => ({ ...d, garantia: { ...d.garantia, termo: e.target.value } }));
                     }}
-                    placeholder="Condições de garantia impressas no termo…"
+                    placeholder={draft.garantia.modelo === GARANTIA_NAO_DEFINIDA_ID ? "Escolha um modelo para editar o termo geral" : "Condições de garantia impressas no termo…"}
                   />
                 </Campo>
               </div>
@@ -1905,21 +2051,23 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
         </div>
 
         {/* RODAPÉ FIXO EM LINHA ÚNICA NO DESKTOP (1366×768) */}
-        <footer className="flex flex-none items-center justify-between gap-3 border-t border-border bg-card px-4 py-2.5 sm:px-5">
-          <div className="hidden min-w-0 items-center gap-2 lg:flex">
-            <span className="shrink-0 text-xs font-semibold tabular-nums text-foreground">
+        <footer className="flex flex-none flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border bg-card px-4 py-2.5 sm:px-5 lg:flex-nowrap">
+          {/* Pendências visíveis em qualquer largura (antes só ≥ lg): o operador sempre sabe o que falta. */}
+          <div className="flex w-full min-w-0 items-center gap-2 lg:w-auto" aria-live="polite">
+            <span className="hidden shrink-0 text-xs font-semibold tabular-nums text-foreground sm:inline">
               Total: {formatBRL(totais.total)}
             </span>
             {!stepStatus.prontoCriar ? (
-              <span className="truncate text-[11px] text-warning">
+              <span className="min-w-0 truncate text-[11px] text-warning">
                 Faltam: {stepStatus.pendencias.join(", ")}
               </span>
             ) : (
               <span className="truncate text-[11px] text-success">Pronto para criar</span>
             )}
           </div>
-          <div className="flex w-full items-center justify-end gap-2 lg:w-auto">
-            <ButtonV3 variant="ghost" onClick={requestClose} disabled={salvando}>
+          <div className="flex w-full items-center justify-end gap-2 whitespace-nowrap lg:w-auto">
+            {/* No celular o "X" do cabeçalho e o Esc já fecham: Cancelar sai para os 3 botões caberem. */}
+            <ButtonV3 variant="ghost" onClick={requestClose} disabled={salvando} className="hidden sm:inline-flex">
               Cancelar
             </ButtonV3>
             <ButtonV3
@@ -1948,7 +2096,8 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   ? undefined
                   : `Preencha os campos obrigatórios: ${stepStatus.pendencias.join(", ")}`
               }
-              className={cn(!stepStatus.prontoCriar && "opacity-65")}
+              // Protótipo 005 · .btn-primary-pending: visualmente pendente, mas clicável para levar à pendência.
+              className={cn(!stepStatus.prontoCriar && "opacity-[0.56]")}
             >
               {salvando ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
               {salvando ? (orcamento ? "Registrando…" : "Criando…") : orcamento ? "Registrar orçamento" : "Criar OS"}

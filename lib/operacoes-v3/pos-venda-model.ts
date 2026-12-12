@@ -166,7 +166,10 @@ export function lerGarantiaV3(os: OrdemServico | null | undefined, now: Date = n
       ...(unica ? { inicio: primeira.inicio, vencimento: primeira.vencimento, ...(primeira.porDia ? { porDia: true } : {}), ...(primeira.vencimento ? { diasRestantes: Math.ceil((Date.parse(primeira.vencimento) - now.getTime()) / DIA_MS) } : {}) } : {}),
     };
   }
-  const gp = garantiaPrevistaDe(os);
+  const gpBruta = garantiaPrevistaDe(os);
+  // "A definir" e o antigo estado inicial silencioso (`sem_garantia`, 0 dias, sem termo — o seletor
+  // nunca ofereceu essa opção) não são garantia definida: 0 dias não é renúncia.
+  const gp = gpBruta && (gpBruta.modelo === "nao_definida" || (gpBruta.modelo === "sem_garantia" && !(gpBruta.prazoDias ?? 0) && !s(gpBruta.termo))) ? undefined : gpBruta;
   const g2 = os?.garantia;
   const g2Inicio = s((g2 as { inicioEm?: unknown } | undefined)?.inicioEm) || undefined;
   const g2op = os?.garantiasOperacionais?.[0];
