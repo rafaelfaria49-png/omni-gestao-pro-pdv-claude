@@ -196,7 +196,7 @@ export async function receivePhysicalReturn(tx: Prisma.TransactionClient, scope:
   if (input.condition === "resellable") {
     const result = await applyStockMutationTx(tx, { storeId: scope.storeId, source: "marketplace", principal: null, operatorLabel: actor }, {
       kind: "entrada", origem: "marketplace", produtoId: allocation.item.productId, depositoId: input.depositoId,
-      quantidade: input.quantity, documento: scope.externalId, motivo: "Recebimento físico Mercado Livre",
+      quantidade: input.quantity, documento: input.externalId, motivo: "Recebimento físico Mercado Livre",
       idempotencyKey: ledgerKey(lineKey, input.depositoId, `return:${input.evidenceId}`),
     })
     if (!result.ok) throw new MeliFailure("lifecycle_stock_conflict")

@@ -5,7 +5,7 @@ import type { ReadContext } from "./contracts"
 // O aceite M01/M02 e a autorização de capacidades exigem uma futura revisão de código.
 const OFFICIAL_ACCEPTANCE = false
 
-export function isolatedLifecycleDatabase(env: NodeJS.ProcessEnv = process.env) {
+export function isolatedLifecycleDatabase(env: Readonly<Record<string, string | undefined>> = process.env) {
   if (env.VERCEL_ENV === "production" || env.VERCEL === "1") return false
   try {
     const url = new URL(env.DATABASE_URL ?? "")

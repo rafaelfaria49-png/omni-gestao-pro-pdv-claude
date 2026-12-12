@@ -124,6 +124,7 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     }]))
     const [first, duplicate] = await Promise.all([register(), register()])
     expect(first.ledgerId).toEqual(duplicate.ledgerId)
+    expect(await db.movimentacaoEstoque.findUniqueOrThrow({ where: { id: first.ledgerId! } })).toMatchObject({ documento: orderId })
     await db.$transaction((tx) => receivePhysicalReturn(tx, scope, actor, { ...receipt, evidenceId: "conferencia-2", condition: "damaged" }))
     await expect(db.$transaction((tx) => receivePhysicalReturn(tx, scope, actor, {
       ...receipt, evidenceId: "excede-retorno",
