@@ -268,6 +268,81 @@ export function classificarGarantiasV3(
 
 export type RetornoStatusV3 = "aberto" | "finalizado";
 
+/** Classificação pós-avaliação técnica do retorno (BE-06 · GOAL 005 §11). */
+export type RetornoClassificacaoV3 =
+  | "aguardando_analise"
+  | "garantia_procedente"
+  | "defeito_nao_relacionado"
+  | "dano_posterior"
+  | "novo_servico_cobrado";
+
+export const RETORNO_CLASSIFICACAO_META_V3: Record<
+  RetornoClassificacaoV3,
+  { label: string; descricao: string; tone: "neutral" | "success" | "warning" | "danger" | "info"; exigeJustificativa: boolean }
+> = {
+  aguardando_analise: {
+    label: "Aguardando análise",
+    descricao: "Aparelho recebido para avaliação técnica antes de aprovar gratuidade ou novo orçamento.",
+    tone: "neutral",
+    exigeJustificativa: false,
+  },
+  garantia_procedente: {
+    label: "Garantia procedente",
+    descricao: "Defeito vinculado ao serviço anterior; atendimento coberto em garantia (não é brinde).",
+    tone: "success",
+    exigeJustificativa: true,
+  },
+  defeito_nao_relacionado: {
+    label: "Defeito não relacionado ao reparo anterior",
+    descricao: "Falha em componente independente do serviço originalmente executado.",
+    tone: "info",
+    exigeJustificativa: true,
+  },
+  dano_posterior: {
+    label: "Dano posterior tecnicamente comprovado",
+    descricao: "Evidência técnica de queda, impacto, líquido ou intervenção externa com nexo causal.",
+    tone: "danger",
+    exigeJustificativa: true,
+  },
+  novo_servico_cobrado: {
+    label: "Novo serviço cobrado",
+    descricao: "Cliente aprovou novo serviço orçado fora da cobertura de garantia.",
+    tone: "warning",
+    exigeJustificativa: true,
+  },
+};
+
+/**
+ * BE-06 (regra funcional): o atendimento de um retorno só é entregue SEM cobrança na categoria
+ * "garantia" quando a OS de origem tem parecer técnico `garantia_procedente` para ESTE retorno.
+ * Aguardando análise, defeito não relacionado, dano posterior ou novo serviço nunca viram
+ * gratuidade de garantia por padrão. Devolve o motivo do bloqueio, ou `null` quando liberado.
+ */
+export function motivoBloqueioGarantiaRetornoV3(origem: OrdemServico | null | undefined, retornoId: string, categoria = "garantia"): string | null {
+  if (!origem) return "OS de origem do retorno não encontrada nesta loja: entrega gratuita em garantia bloqueada.";
+  const retorno = lerRetornosV3(origem).find((r) => r.id === retornoId);
+  if (!retorno) return "Retorno de origem não encontrado: entrega gratuita em garantia bloqueada.";
+  const cls = retorno.classificacao ?? "aguardando_analise";
+  if (cls === "garantia_procedente") return null;
+  if (categoria !== "garantia") {
+    // Cortesia/sem valor num retorno é decisão comercial consciente — só depois do parecer técnico.
+    return cls === "aguardando_analise"
+      ? "Retorno ainda aguardando análise técnica: classifique o retorno antes de entregar sem cobrança."
+      : null;
+  }
+  return `Parecer técnico do retorno: "${RETORNO_CLASSIFICACAO_META_V3[cls].label}". A entrega gratuita em garantia exige parecer "Garantia procedente". Classifique o retorno ou cobre o serviço.`;
+}
+
+export function isRetornoClassificacaoV3(v: unknown): v is RetornoClassificacaoV3 {
+  return (
+    v === "aguardando_analise" ||
+    v === "garantia_procedente" ||
+    v === "defeito_nao_relacionado" ||
+    v === "dano_posterior" ||
+    v === "novo_servico_cobrado"
+  );
+}
+
 export const RETORNO_STATUS_META_V3: Record<RetornoStatusV3, { label: string; tone: "warning" | "success" }> = {
   aberto: { label: "Em aberto", tone: "warning" },
   finalizado: { label: "Finalizado", tone: "success" },
@@ -311,6 +386,11 @@ export interface RetornoV3 {
   assinatura?: string;
   /** Presente enquanto o atendimento ainda não foi vinculado. */
   reserva?: ReservaRetornoV3;
+  /** Classificação após avaliação técnica (BE-06 · nunca presume gratuidade automática). */
+  classificacao?: RetornoClassificacaoV3;
+  classificacaoJustificativa?: string;
+  classificadoEm?: string;
+  classificadoPor?: string;
 }
 
 /** Vínculo gravado no payload da OS nova (`vinculoRetornoV3`). */
@@ -413,6 +493,10 @@ export function lerRetornosV3(os: OrdemServico | null | undefined): RetornoV3[] 
         operacaoId: s(o.operacaoId) || undefined,
         assinatura: s(o.assinatura) || undefined,
         reserva: s(o.osRetornoId) ? undefined : lerReservaV3(o.reserva),
+        classificacao: isRetornoClassificacaoV3(o.classificacao) ? o.classificacao : "aguardando_analise",
+        classificacaoJustificativa: s(o.classificacaoJustificativa) || undefined,
+        classificadoEm: s(o.classificadoEm) || undefined,
+        classificadoPor: s(o.classificadoPor) || undefined,
       };
     })
     .filter((r): r is RetornoV3 => r !== null);

@@ -123,7 +123,8 @@ async function novaLoja(): Promise<string> {
   return id;
 }
 async function abrirCaixa(storeId: string): Promise<string> {
-  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA" } })).id;
+  // SECURITY-CLOSURE-003: sessão aberta pelo PRÓPRIO operador (autoria que a rota oficial /api/ops/caixa/abrir grava).
+  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA", payload: { aberturaV3: { usuarioId: sessao.id } } } })).id;
 }
 async function lerOS(osId: string) {
   const r = await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { payload: true, status: true } });
@@ -282,6 +283,53 @@ describe("Atendimento Rápido conclui pela entrega OFICIAL", () => {
     expect(eventos(fim.payload, (e) => e.tipo === "entrega_cliente")).toHaveLength(1);
     expect(fim.payload.termosGarantiaV3).toHaveLength(1);
     expect(await prisma.caixaOperacao.count({ where: { storeId: sid } })).toBe(1);
+    expect(await prisma.cliente.count({ where: { storeId: sid } })).toBe(1);
+  });
+});
+
+// Integração V3 Premium: a intermitência do teste de concorrência acima era uma corrida real —
+// T2 checava o replay ANTES do commit de T1 e classificava DEPOIS, vendo o próprio cliente
+// idempotente como duplicata (IDENTITY_REVIEW_REQUIRED). Reprodução determinística da janela.
+describe("D-AR-CLIENTE · corrida determinística (replay antes, classificação depois)", () => {
+  it("a 2ª transação pausada logo após o replay devolve o MESMO cliente, sem pedir revisão", async () => {
+    const sid = await novaLoja();
+    const chave = `atendimento-rapido:${gerarOperacaoIdV3()}`;
+    let liberarT2!: () => void;
+    const t1Commitou = new Promise<void>((r) => (liberarT2 = r));
+    let pausou = false;
+    const dbT2 = {
+      $transaction: (fn: (tx: unknown) => Promise<unknown>) =>
+        prisma.$transaction(async (tx) =>
+          fn(
+            new Proxy(tx, {
+              get(alvo, prop) {
+                const v = Reflect.get(alvo, prop);
+                if (prop !== "cliente") return v;
+                return new Proxy(v as object, {
+                  get(c, p) {
+                    const f = Reflect.get(c, p) as (...a: unknown[]) => Promise<unknown>;
+                    if (p !== "findFirst" || pausou) return f.bind(c);
+                    return async (...a: unknown[]) => {
+                      const r = await f.apply(c, a);
+                      pausou = true;
+                      await t1Commitou;
+                      return r;
+                    };
+                  },
+                });
+              },
+            }),
+          ),
+        ),
+    };
+    const p2 = createClient(contexto(sid), { nome: "Ana Corrida QA", telefone: "11911112222" }, { idempotencyKey: chave }, { db: dbT2 } as never);
+    while (!pausou) await new Promise((r) => setTimeout(r, 10));
+    const r1 = await createClient(contexto(sid), { nome: "Ana Corrida QA", telefone: "11911112222" }, { idempotencyKey: chave });
+    liberarT2();
+    const r2 = await p2;
+    expect(r1).toMatchObject({ ok: true });
+    expect(r2).toMatchObject({ ok: true });
+    expect(r1.ok && r2.ok && r1.id === r2.id).toBe(true);
     expect(await prisma.cliente.count({ where: { storeId: sid } })).toBe(1);
   });
 });

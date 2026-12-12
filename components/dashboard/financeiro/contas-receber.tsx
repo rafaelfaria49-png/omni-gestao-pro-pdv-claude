@@ -1060,7 +1060,7 @@ export function ContasReceber() {
           }),
         })
         if (!r.ok) return
-        const j = (await r.json()) as { vinculadoCaixa?: boolean; jaRegistrado?: boolean }
+        const j = (await r.json()) as { vinculadoCaixa?: boolean; jaRegistrado?: boolean; motivo?: string }
         if (j.vinculadoCaixa) {
           if (!j.jaRegistrado) {
             toast({
@@ -1068,6 +1068,12 @@ export function ContasReceber() {
               description: "O recebimento entra no fechamento do caixa (gaveta conforme a forma de pagamento).",
             })
           }
+        } else if (j.motivo === "caixa_de_outro_operador") {
+          toast({
+            title: "Caixa aberto é de outro operador",
+            description:
+              "A baixa ficou só no financeiro e NÃO entra na gaveta/fechamento. Abra o seu caixa ou receba pelo PDV (F5) no seu caixa.",
+          })
         } else {
           toast({
             title: "Sem caixa aberto",

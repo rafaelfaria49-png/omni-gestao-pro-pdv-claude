@@ -1,27 +1,41 @@
 "use client";
 
 // ============================================================================
-// Operações V3 — Nova OS Enterprise (modal completo de abertura de OS)
+// Operações V3 — Nova OS Enterprise (5 Etapas Homologadas · 005 / C2)
 // ----------------------------------------------------------------------------
-// Fluxo COMPLETO de abertura no balcão (seções A→J), sem depender de F11.
-// Persiste via `criarOSEnterpriseV3` (caminho seguro). NÃO recebe pagamento:
-// o recebimento real acontece depois no PDV de Serviço.
+// Consolida as 8 etapas originais nas 5 etapas homologadas pelo Founder:
+//   1. Cliente
+//   2. Equipamento
+//   3. Recepção e diagnóstico
+//   4. Serviços e valores
+//   5. Garantia e conclusão
 //
-// GOAL OPERACOES-V3-NOVA-OS-SELETOR-003 — `modo="orcamento"`: o MESMO formulário
-// grava um orçamento pré-OS por `criarOSPreOrcamentoV3` (proposta de hoje,
-// validade padrão). Sem passo Pagamento, entrada do aparelho opcional (consulta
-// de preço não fabrica entrada física) e rascunho guardado à parte.
+// Preserva 100% dos recursos produtivos:
+//   • Busca de cliente existente, cadastro rápido PF/PJ, endereço expansível e
+//     alerta de duplicidade.
+//   • Autocomplete canônico de marca/modelo/cor (`DeviceCatalogAutocompleteV3`),
+//     PIN/Senha/PatternPad 3×3 sem pulo de scroll, acessórios padrão e avulsos.
+//   • Datas operacionais no fuso da loja (com entrada retroativa e guarda futura).
+//   • Lançador 3 modos (`ServiceItemLauncherV3`) + seletor real de brindes/combo
+//     (`GiftPickerV3`), `MoneyInputBRL`, triestado PR #437 (`movimentaEstoque`),
+//     e sigilo RBAC (`podeVerCustos` oculta custo/lucro/margem).
+//   • Garantias individuais por serviço (sugestão assistida + termo protegido)
+//     e resumo final completo.
+//   • Auto-save de rascunho SEM credenciais + proteção anti-perda ao fechar.
+//   • Abertura rápida preservada (apenas mínimos obrigatórios) + modo "orcamento".
 // ============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertCircle,
+  AlertTriangle,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  FileCheck2,
+  Gift,
   KeyRound,
+  Layers,
   Loader2,
   Package,
   Plus,
@@ -37,20 +51,33 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { listClientes } from "@/api/clientes";
-import { criarOSEnterpriseV3, criarOSPreOrcamentoV3 } from "@/lib/operacoes-v3/nova-os-actions";
+import { criarOSPreOrcamentoV3 } from "@/lib/operacoes-v3/nova-os-actions";
+import {
+  criarOSComRecebimentoInicialV3,
+  type RecebimentoInicialModoV3,
+} from "@/lib/operacoes-v3/nova-os-upfront-actions";
+import { getCaixaSessaoAbertaV3, type CaixaSessaoV3 } from "@/lib/operacoes-v3/pdv-servico-actions";
+import {
+  formaLabelRecebimentoV3,
+  somaSplitV3,
+  type FormaRecebimentoV3,
+  type SplitLinhaV3,
+} from "@/lib/operacoes-v3/payment-model";
 import { datasOrcamentoRapidoPadraoV3 } from "@/lib/operacoes-v3/orcamento-rapido-model";
-import { VALIDADE_PADRAO_DIAS } from "@/lib/operacoes-v3/orcamento-model";
+import { VALIDADE_PADRAO_DIAS, type OrcamentoLinhaKindV3 } from "@/lib/operacoes-v3/orcamento-model";
 import {
   GARANTIA_TEMPLATES_V3,
-  garantiaTemplateV3,
   preencherGarantiaPorTemplateV3,
 } from "@/lib/operacoes-v3/garantia-templates";
+import {
+  GARANTIA_CATALOGO_V3,
+  prazoPadraoGarantiaV3,
+  sugerirGarantiaPorDescricaoV3,
+} from "@/lib/operacoes-v3/garantia-textos";
 import {
   ACESSORIOS_PADRAO_V3,
   computeTotaisNovaOSV3,
   FORMA_PAGAMENTO_V3,
-  ITEM_CATEGORIA_V3,
-  ITEM_KIND_V3,
   LOCAL_FISICO_V3,
   novaOSDraftVazioV3,
   ORIGEM_V3,
@@ -63,7 +90,6 @@ import {
   type NovaOSDiagnosticoV3,
   type NovaOSDraftV3,
   type NovaOSEquipamentoV3,
-  type NovaOSItemCategoriaV3,
   type NovaOSItemV3,
   type NovaOSPagamentoPrevistoV3,
   type NovaOSProblemaV3,
@@ -76,12 +102,14 @@ import {
   writeNovaOSDraftV3,
   type NovaOSDraftSnapshotV3,
 } from "@/lib/operacoes-v3/nova-os-draft-storage";
-import type { OrcamentoLinhaKindV3 } from "@/lib/operacoes-v3/orcamento-model";
+import type { MovimentaEstoqueV3 } from "@/lib/operacoes-v3/movimenta-estoque-model";
 import type { ProdutoCatalogoV3 } from "@/lib/operacoes-v3/produto-link";
 import {
+  ancoraDiaIsoV3,
   campoAgoraV3,
   campoDeDataLidaV3,
   campoVazioV3,
+  diaNaLojaV3,
   diasAtrasV3,
   formatarDataOperacionalV3,
   hojeNaLojaV3,
@@ -89,13 +117,21 @@ import {
   montarDataOperacionalOpcionalV3,
   previsaoVencidaV3,
   type CampoDataOperacionalV3,
-  ancoraDiaIsoV3,
-  diaNaLojaV3,
 } from "@/lib/operacoes-v3/datas-operacionais-model";
+import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { ButtonV3 } from "./UiV3";
 import { DataOperacionalCampoV3 } from "./DataOperacionalCampoV3";
+import { DeviceCatalogAutocompleteV3 } from "./DeviceCatalogAutocompleteV3";
+import { GiftPickerV3, type GiftPickerModeV3, type SelectedGiftProductV3 } from "./GiftPickerV3";
+import { MoneyInputBRL } from "./MoneyInputBRL";
 import { PatternPadV3 } from "./PatternPadV3";
 import { ProductPickerV3 } from "./ProductPickerV3";
+import {
+  CHARGE_KIND_OPTIONS_V3,
+  ServiceItemLauncherV3,
+  type CatalogoServicoItemV3,
+  type ManualItemDraftV3,
+} from "./ServiceItemLauncherV3";
 import { formatBRL } from "../lib/format";
 import styles from "../operacoes-v3-skin.module.css";
 
@@ -117,7 +153,16 @@ interface Props {
   modo?: NovaOSModoV3;
 }
 
-/** Rascunho do orçamento guardado à parte do da Nova OS (passos diferentes). */
+type StepId = "cliente" | "equipamento" | "recepcao" | "itens" | "garantia";
+
+const STEPS_V3: { id: StepId; numero: number; label: string; curto: string; icon: typeof User }[] = [
+  { id: "cliente", numero: 1, label: "Cliente", curto: "Cliente", icon: User },
+  { id: "equipamento", numero: 2, label: "Equipamento", curto: "Equipamento", icon: Smartphone },
+  { id: "recepcao", numero: 3, label: "Recepção e diagnóstico", curto: "Recepção", icon: ClipboardList },
+  { id: "itens", numero: 4, label: "Serviços e valores", curto: "Serviços", icon: Package },
+  { id: "garantia", numero: 5, label: "Garantia e conclusão", curto: "Garantia", icon: ShieldCheck },
+];
+
 function chaveRascunhoV3(storeId: string | null, modo: NovaOSModoV3): string {
   const sid = (storeId ?? "").trim();
   return sid && modo === "orcamento" ? `${sid}::orcamento` : sid;
@@ -125,11 +170,6 @@ function chaveRascunhoV3(storeId: string | null, modo: NovaOSModoV3): string {
 
 const inputCls =
   "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
-
-function num(v: string): number {
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
-}
 
 function Campo({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
@@ -141,11 +181,11 @@ function Campo({ label, children, hint }: { label: string; children: ReactNode; 
   );
 }
 
-/**
- * Espelha os campos de data no rascunho (ISO + precisão, fuso da loja) para o
- * auto-save e a restauração. Campo vazio/inválido não inventa data.
- */
-function comDatasRecepcao(d: NovaOSDraftV3, entrada: CampoDataOperacionalV3, previsao: CampoDataOperacionalV3): NovaOSDraftV3 {
+function comDatasRecepcao(
+  d: NovaOSDraftV3,
+  entrada: CampoDataOperacionalV3,
+  previsao: CampoDataOperacionalV3,
+): NovaOSDraftV3 {
   const e = montarDataOperacionalOpcionalV3(entrada);
   const p = montarDataOperacionalOpcionalV3(previsao);
   return {
@@ -160,88 +200,80 @@ function comDatasRecepcao(d: NovaOSDraftV3, entrada: CampoDataOperacionalV3, pre
   };
 }
 
-const TODOS_STEPS: { id: string; label: string; icon: typeof User }[] = [
-  { id: "cliente", label: "Cliente", icon: User },
-  { id: "equipamento", label: "Equipamento", icon: Smartphone },
-  { id: "recepcao", label: "Recepção", icon: ClipboardList },
-  { id: "problema", label: "Problema", icon: AlertCircle },
-  { id: "itens", label: "Itens", icon: Package },
-  { id: "pagamento", label: "Pagamento", icon: Wallet },
-  { id: "garantia", label: "Garantia", icon: ShieldCheck },
-  { id: "resumo", label: "Resumo", icon: FileCheck2 },
-];
-
-// ---------------------------------------------------------------------------
+function normalizeCmp(s?: string): string {
+  return (s ?? "").replace(/\D+/g, "").trim();
+}
 
 export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, modo = "os" }: Props) {
+  const { podeVerCustos } = useOperacoesV3();
   const orcamento = modo === "orcamento";
-  // Orçamento não passa por Pagamento: nada de forma/sinal previsto, nada recebido.
-  const STEPS = useMemo(() => (orcamento ? TODOS_STEPS.filter((s) => s.id !== "pagamento") : TODOS_STEPS), [orcamento]);
   const rascunhoId = chaveRascunhoV3(storeId, modo);
+
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<NovaOSDraftV3>(() => novaOSDraftVazioV3());
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
-  // Datas e prazos (passo Recepção): entrada efetiva começa em "hoje, agora";
-  // previsão opcional. Fuso da loja — nunca o do navegador.
-  const [entradaCampo, setEntradaCampo] = useState<CampoDataOperacionalV3>(() => (modo === "orcamento" ? campoVazioV3() : campoAgoraV3()));
+  // Chave canônica do modelo escolhido no autocomplete (usada pelo GiftPickerV3)
+  const [deviceModelKey, setDeviceModelKey] = useState<string | undefined>(undefined);
+  // Acessório personalizado
+  const [acessorioExtra, setAcessorioExtra] = useState("");
+  // Seções expansíveis progressivas
+  const [mostrarEndereco, setMostrarEndereco] = useState(false);
+  const [mostrarDiagnostico, setMostrarDiagnostico] = useState(false);
+  // BE-01: Recebimento real na abertura (4 modos explícitos + sessão de caixa real)
+  const [recebimentoModo, setRecebimentoModo] = useState<RecebimentoInicialModoV3>("posterior");
+  const [caixaSessao, setCaixaSessao] = useState<CaixaSessaoV3 | null>(null);
+  const [splitsIniciais, setSplitsIniciais] = useState<SplitLinhaV3[]>([{ forma: "pix", valor: 0 }]);
+  const [osCriadaPendentePag, setOsCriadaPendentePag] = useState<string | null>(null);
+  const operacaoPagRef = useRef<string>("");
+
+  // Datas e prazos (fuso oficial da loja)
+  const [entradaCampo, setEntradaCampo] = useState<CampoDataOperacionalV3>(() =>
+    modo === "orcamento" ? campoVazioV3() : campoAgoraV3(),
+  );
   const [previsaoCampo, setPrevisaoCampo] = useState<CampoDataOperacionalV3>(() => campoVazioV3());
   const [errosDatas, setErrosDatas] = useState<Record<string, string>>({});
   const entradaRef = useRef<HTMLInputElement>(null);
   const previsaoRef = useRef<HTMLInputElement>(null);
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
 
   // Cliente
   const [clienteBusca, setClienteBusca] = useState("");
   const [clientes, setClientes] = useState<ClienteOpcao[]>([]);
   const [clientesLoading, setClientesLoading] = useState(false);
 
-  // Form de item
-  const [itCategoria, setItCategoria] = useState<NovaOSItemCategoriaV3>("servico");
-  const [itDescricao, setItDescricao] = useState("");
-  const [itQtd, setItQtd] = useState(1);
-  const [itCusto, setItCusto] = useState(0);
-  const [itValor, setItValor] = useState(0);
-  const [itKind, setItKind] = useState<OrcamentoLinhaKindV3>("cobrado");
-  const [itBaixa, setItBaixa] = useState(false);
-  // A3 · D-ESTOQUE: só vira escolha EXPLÍCITA (movimentaEstoque) quando o operador mexe no
-  // controle ou vincula um produto do catálogo (o "Sim" fica visível). Sem isso = legado.
-  const [itBaixaEscolhida, setItBaixaEscolhida] = useState(false);
-  const [itGarantia, setItGarantia] = useState(90);
-  // Vínculo com o catálogo (SPRINT_3D.1B) — habilita baixa real de estoque.
-  const [itProdutoId, setItProdutoId] = useState("");
-  const [itSku, setItSku] = useState("");
-  const [itBarcode, setItBarcode] = useState("");
-  const [itPickerOpen, setItPickerOpen] = useState(false);
+  // Pickers (Estoque & Brindes)
+  const [productPickerOpen, setProductPickerOpen] = useState(false);
+  const [giftPickerMode, setGiftPickerMode] = useState<GiftPickerModeV3 | null>(null);
 
-  // Proteção de rascunho (anti-perda de dados)
+  // Rascunho anti-perda
   const [restoreState, setRestoreState] = useState<NovaOSDraftSnapshotV3 | null>(null);
   const [closeConfirm, setCloseConfirm] = useState(false);
   const [pendingDiscard, setPendingDiscard] = useState<null | "reset" | "close">(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
-  // Garantia: marca quando o operador editou o termo à mão (não sobrescrever ao trocar de modelo).
-  const [garantiaTermoEditado, setGarantiaTermoEditado] = useState(false);
 
-  // Ao abrir: zera o sub-form transitório e oferece restaurar rascunho salvo.
+  // Garantia: protege termo editado manualmente contra sobrescrita
+  const [garantiaTermoEditado, setGarantiaTermoEditado] = useState(false);
+  const [termosServicosEditados, setTermosServicosEditados] = useState<Record<string, boolean>>({});
+
   useEffect(() => {
     if (!open) return;
     setSalvando(false);
     setErro(null);
     setClienteBusca("");
-    setItCategoria("servico");
-    setItDescricao("");
-    setItQtd(1);
-    setItCusto(0);
-    setItValor(0);
-    setItKind("cobrado");
-    setItBaixa(false);
-    setItBaixaEscolhida(false);
-    setItGarantia(90);
-    setItProdutoId("");
-    setItSku("");
-    setItBarcode("");
-    setItPickerOpen(false);
+    setDeviceModelKey(undefined);
+    setAcessorioExtra("");
+    setMostrarEndereco(false);
+    setMostrarDiagnostico(false);
+    setRecebimentoModo("posterior");
+    setSplitsIniciais([{ forma: "pix", valor: 0 }]);
+    setOsCriadaPendentePag(null);
+    operacaoPagRef.current = crypto.randomUUID();
+    setProductPickerOpen(false);
+    setGiftPickerMode(null);
     setGarantiaTermoEditado(false);
+    setTermosServicosEditados({});
     setCloseConfirm(false);
     setPendingDiscard(null);
 
@@ -263,8 +295,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     }
   }, [open, rascunhoId, orcamento]);
 
-  // Auto-save (debounce) enquanto o operador preenche. Não roda enquanto o prompt
-  // de restauração está aberto (evita sobrescrever o rascunho com o form vazio).
+  // Auto-save (sempre sanitizado: senha nunca vai ao localStorage)
   useEffect(() => {
     if (!open || restoreState || salvando) return;
     const sid = rascunhoId;
@@ -276,7 +307,6 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     return () => clearTimeout(t);
   }, [open, restoreState, salvando, rascunhoId, draft, step]);
 
-  // Fechamento guardado: se houver dados, confirma antes de fechar.
   const requestClose = useCallback(() => {
     if (salvando) return;
     if (restoreState) {
@@ -290,12 +320,11 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     onClose();
   }, [salvando, restoreState, draft, onClose]);
 
-  // ESC: confirma se houver dados; respeita sub-modais abertos.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (itPickerOpen) return; // o ProductPicker trata o próprio ESC
+      if (productPickerOpen || giftPickerMode !== null) return;
       e.preventDefault();
       e.stopPropagation();
       if (pendingDiscard) {
@@ -310,21 +339,28 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, itPickerOpen, pendingDiscard, closeConfirm, requestClose]);
+  }, [open, productPickerOpen, giftPickerMode, pendingDiscard, closeConfirm, requestClose]);
 
   const continuarRascunho = useCallback(() => {
     if (!restoreState) return;
     setDraft(restoreState.draft);
-    // Datas restauradas como estavam (horário gravado nunca vira "automático").
     const r = restoreState.draft.recepcao;
     setEntradaCampo(campoDeDataLidaV3(lerDataOperacionalV3(r?.dataEntrada, r?.dataEntradaMeta)));
     setPrevisaoCampo(campoDeDataLidaV3(lerDataOperacionalV3(r?.previsaoEntrega, r?.previsaoEntregaMeta)));
-    // Rascunho com termo de garantia já preenchido = trata como editado à mão
-    // (não sobrescrever ao reabrir e trocar de modelo).
     setGarantiaTermoEditado(!!restoreState.draft.garantia?.termo?.trim());
-    setStep(Math.min(Math.max(0, restoreState.step), STEPS.length - 1));
+    setMostrarEndereco(
+      Boolean(restoreState.draft.cliente.endereco || restoreState.draft.cliente.cidade || restoreState.draft.cliente.cep),
+    );
+    setMostrarDiagnostico(
+      Boolean(
+        restoreState.draft.diagnostico.diagnosticoTecnico ||
+          restoreState.draft.diagnostico.solucaoPrevista ||
+          restoreState.draft.problema.observacoesInternas,
+      ),
+    );
+    setStep(Math.min(Math.max(0, restoreState.step), STEPS_V3.length - 1));
     setRestoreState(null);
-  }, [restoreState, STEPS]);
+  }, [restoreState]);
 
   const confirmarDescarte = useCallback(() => {
     const sid = rascunhoId;
@@ -338,6 +374,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       setPrevisaoCampo(campoVazioV3());
       setErrosDatas({});
       setDraft(comDatasRecepcao(novaOSDraftVazioV3(), entradaInicial, campoVazioV3()));
+      setDeviceModelKey(undefined);
       setStep(0);
     }
     setRestoreState(null);
@@ -345,12 +382,13 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     setPendingDiscard(null);
   }, [rascunhoId, orcamento, pendingDiscard, onClose]);
 
-  // Carrega clientes ao abrir
+  // Carrega clientes reais e sessão de caixa aberta da unidade
   useEffect(() => {
     if (!open) return;
     const sid = (storeId ?? "").trim();
     if (!sid) {
       setClientes([]);
+      setCaixaSessao(null);
       return;
     }
     let vivo = true;
@@ -359,7 +397,12 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       .then((rows) => {
         if (!vivo) return;
         setClientes(
-          rows.map((c) => ({ id: c.id, nome: c.nome, telefone: c.telefone ?? undefined, documento: c.documento ?? undefined })),
+          rows.map((c) => ({
+            id: c.id,
+            nome: c.nome,
+            telefone: c.telefone ?? undefined,
+            documento: c.documento ?? undefined,
+          })),
         );
       })
       .catch(() => {
@@ -368,27 +411,111 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       .finally(() => {
         if (vivo) setClientesLoading(false);
       });
+    if (!orcamento) {
+      void getCaixaSessaoAbertaV3(sid)
+        .then((s) => {
+          if (vivo) setCaixaSessao(s);
+        })
+        .catch(() => {
+          if (vivo) setCaixaSessao({ aberta: false });
+        });
+    }
     return () => {
       vivo = false;
     };
-  }, [open, storeId]);
+  }, [open, storeId, orcamento]);
 
-  const setCliente = useCallback((patch: Partial<NovaOSClienteV3>) => setDraft((d) => ({ ...d, cliente: { ...d.cliente, ...patch } })), []);
-  const setEquip = useCallback((patch: Partial<NovaOSEquipamentoV3>) => setDraft((d) => ({ ...d, equipamento: { ...d.equipamento, ...patch } })), []);
-  const setRecepcao = useCallback((patch: Partial<NovaOSRecepcaoV3>) => setDraft((d) => ({ ...d, recepcao: { ...d.recepcao, ...patch } })), []);
-  const setProblema = useCallback((patch: Partial<NovaOSProblemaV3>) => setDraft((d) => ({ ...d, problema: { ...d.problema, ...patch } })), []);
-  const setDiagnostico = useCallback((patch: Partial<NovaOSDiagnosticoV3>) => setDraft((d) => ({ ...d, diagnostico: { ...d.diagnostico, ...patch } })), []);
-  const setPagamento = useCallback((patch: Partial<NovaOSPagamentoPrevistoV3>) => setDraft((d) => ({ ...d, pagamento: { ...d.pagamento, ...patch } })), []);
+  const setCliente = useCallback(
+    (patch: Partial<NovaOSClienteV3>) => setDraft((d) => ({ ...d, cliente: { ...d.cliente, ...patch } })),
+    [],
+  );
+  const setEquip = useCallback(
+    (patch: Partial<NovaOSEquipamentoV3>) => setDraft((d) => ({ ...d, equipamento: { ...d.equipamento, ...patch } })),
+    [],
+  );
+  const setRecepcao = useCallback(
+    (patch: Partial<NovaOSRecepcaoV3>) => setDraft((d) => ({ ...d, recepcao: { ...d.recepcao, ...patch } })),
+    [],
+  );
+  const setProblema = useCallback(
+    (patch: Partial<NovaOSProblemaV3>) => setDraft((d) => ({ ...d, problema: { ...d.problema, ...patch } })),
+    [],
+  );
+  const setDiagnostico = useCallback(
+    (patch: Partial<NovaOSDiagnosticoV3>) => setDraft((d) => ({ ...d, diagnostico: { ...d.diagnostico, ...patch } })),
+    [],
+  );
+  const setPagamento = useCallback(
+    (patch: Partial<NovaOSPagamentoPrevistoV3>) => setDraft((d) => ({ ...d, pagamento: { ...d.pagamento, ...patch } })),
+    [],
+  );
 
   const clientesFiltrados = useMemo(() => {
     const q = clienteBusca.trim().toLowerCase();
     const base = q
-      ? clientes.filter((c) => c.nome.toLowerCase().includes(q) || (c.telefone ?? "").toLowerCase().includes(q) || (c.documento ?? "").toLowerCase().includes(q))
+      ? clientes.filter(
+          (c) =>
+            c.nome.toLowerCase().includes(q) ||
+            (c.telefone ?? "").toLowerCase().includes(q) ||
+            (c.documento ?? "").toLowerCase().includes(q),
+        )
       : clientes;
-    return base.slice(0, 30);
+    return base.slice(0, 25);
   }, [clientes, clienteBusca]);
 
+  // Proteção contra duplicidade ao digitar novo cliente
+  const possivelDuplicado = useMemo(() => {
+    if (draft.cliente.id) return null;
+    const docNum = normalizeCmp(draft.cliente.documento);
+    const telNum = normalizeCmp(draft.cliente.telefone);
+    const nomeLow = draft.cliente.nome.trim().toLowerCase();
+    if (!docNum && !telNum && nomeLow.length < 4) return null;
+    return (
+      clientes.find((c) => {
+        if (docNum.length >= 11 && normalizeCmp(c.documento) === docNum) return true;
+        if (telNum.length >= 10 && normalizeCmp(c.telefone) === telNum) return true;
+        if (nomeLow.length >= 4 && c.nome.trim().toLowerCase() === nomeLow) return true;
+        return false;
+      }) ?? null
+    );
+  }, [clientes, draft.cliente.id, draft.cliente.documento, draft.cliente.telefone, draft.cliente.nome]);
+
   const totais = useMemo(() => computeTotaisNovaOSV3(draft.itens, draft.desconto), [draft.itens, draft.desconto]);
+  const brindesCusto = useMemo(
+    () =>
+      draft.itens
+        .filter((i) => i.kind === "brinde")
+        .reduce((acc, i) => acc + Math.max(0, i.quantidade || 0) * Math.max(0, i.custoUnitario || 0), 0),
+    [draft.itens],
+  );
+
+  // Validação real por etapa (NUNCA mostra check verde em etapa incompleta!)
+  const stepStatus = useMemo(() => {
+    const clienteOk = draft.cliente.nome.trim().length > 0;
+    const equipOk = draft.equipamento.marca.trim().length > 0 && draft.equipamento.modelo.trim().length > 0;
+    const dataOk = orcamento || Boolean(montarDataOperacionalOpcionalV3(entradaCampo)?.ok);
+    const recepcaoOk = draft.problema.defeitoRelatado.trim().length > 0 && dataOk;
+    const itensOk = draft.itens.length > 0;
+    const prontoCriar = clienteOk && equipOk && recepcaoOk;
+
+    const pendencias: string[] = [];
+    if (!clienteOk) pendencias.push("Cliente");
+    if (!equipOk) pendencias.push("Marca/Modelo");
+    if (!draft.problema.defeitoRelatado.trim()) pendencias.push("Defeito");
+    if (!dataOk) pendencias.push("Data de entrada");
+
+    return {
+      byId: {
+        cliente: clienteOk,
+        equipamento: equipOk,
+        recepcao: recepcaoOk,
+        itens: itensOk,
+        garantia: prontoCriar,
+      } as Record<StepId, boolean>,
+      prontoCriar,
+      pendencias,
+    };
+  }, [draft, entradaCampo, orcamento]);
 
   const toggleAcessorio = (a: string) => {
     setEquip({
@@ -398,55 +525,96 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     });
   };
 
-  // SPRINT_3D.1B — escolher um produto do catálogo preenche o item e o vincula
-  // (categoria = peça, baixa de estoque ligada), guardando produtoId/sku/barcode.
-  const onSelecionarProdutoItem = (produto: ProdutoCatalogoV3) => {
-    setItCategoria("peca");
-    setItKind("cobrado");
-    setItDescricao(produto.nome);
-    setItCusto(produto.custo);
-    setItValor(produto.preco);
-    setItBaixa(true);
-    setItBaixaEscolhida(true);
-    setItProdutoId(produto.id);
-    setItSku(produto.sku);
-    setItBarcode(produto.barcode);
+  const adicionarAcessorioExtra = () => {
+    const v = acessorioExtra.trim();
+    if (!v) return;
+    if (!draft.equipamento.acessorios.includes(v)) {
+      setEquip({ acessorios: [...draft.equipamento.acessorios, v] });
+    }
+    setAcessorioExtra("");
   };
 
-  const addItem = () => {
-    const descricao = itDescricao.trim();
-    if (!descricao) {
-      setErro("Informe a descrição do item.");
-      return;
-    }
-    const vinculado = itCategoria === "peca" && itProdutoId.trim();
+  // ---- Adição de itens (3 modos + brindes específicos) ----
+  const onAddServicoCatalogo = (s: CatalogoServicoItemV3) => {
+    const sugerido = sugerirGarantiaPorDescricaoV3(s.nome);
+    const garantiaDias = s.garantia > 0 ? s.garantia : sugerido ? prazoPadraoGarantiaV3(sugerido) : 90;
     const novo: NovaOSItemV3 = {
-      id: `${Date.now()}-${Math.round(Math.random() * 1e4)}`,
-      categoria: itCategoria,
-      descricao,
-      quantidade: Math.max(1, Math.trunc(itQtd) || 1),
-      custoUnitario: Math.max(0, itCusto),
-      valorUnitario: itKind === "cobrado" ? Math.max(0, itValor) : 0,
-      kind: itKind,
-      baixaEstoque: itCategoria === "peca" ? itBaixa : false,
-      ...(itCategoria === "peca" && (itBaixaEscolhida || vinculado) ? { movimentaEstoque: itBaixa ? ("sim" as const) : ("nao" as const) } : {}),
-      garantiaDias: itCategoria === "servico" ? Math.max(0, Math.trunc(itGarantia)) : undefined,
-      ...(vinculado
-        ? { produtoId: itProdutoId.trim(), sku: itSku.trim() || undefined, barcode: itBarcode.trim() || undefined }
+      id: `srv_${Date.now()}_${Math.round(Math.random() * 1e4)}`,
+      categoria: "servico",
+      descricao: s.nome,
+      quantidade: 1,
+      custoUnitario: podeVerCustos && typeof s.custo === "number" ? Math.max(0, s.custo) : 0,
+      valorUnitario: Math.max(0, s.preco),
+      kind: "cobrado",
+      baixaEstoque: false,
+      garantiaDias,
+      garantiaModeloId: sugerido ?? "padrao_90",
+      garantiaTermo: s.termo || undefined,
+      prazoTexto: s.tempo && s.tempo !== "—" ? s.tempo : undefined,
+      catalogoServicoId: s.id,
+    };
+    setDraft((d) => ({ ...d, itens: [...d.itens, novo] }));
+    setErro(null);
+  };
+
+  const onAddProdutoEstoque = (p: ProdutoCatalogoV3) => {
+    const novo: NovaOSItemV3 = {
+      id: `pec_${Date.now()}_${Math.round(Math.random() * 1e4)}`,
+      categoria: "peca",
+      descricao: p.nome,
+      quantidade: 1,
+      custoUnitario: podeVerCustos ? Math.max(0, p.custo) : 0,
+      valorUnitario: Math.max(0, p.preco),
+      kind: "cobrado",
+      baixaEstoque: true,
+      movimentaEstoque: "sim",
+      produtoId: p.id,
+      sku: p.sku || undefined,
+      barcode: p.barcode || undefined,
+    };
+    setDraft((d) => ({ ...d, itens: [...d.itens, novo] }));
+    setErro(null);
+  };
+
+  const onAddManual = (m: ManualItemDraftV3) => {
+    const sugerido = m.categoria === "servico" ? sugerirGarantiaPorDescricaoV3(m.descricao) : null;
+    const novo: NovaOSItemV3 = {
+      id: `man_${Date.now()}_${Math.round(Math.random() * 1e4)}`,
+      categoria: m.categoria,
+      descricao: m.descricao,
+      quantidade: m.quantidade,
+      custoUnitario: m.custoUnitario,
+      valorUnitario: m.kind === "cobrado" ? m.valorUnitario : 0,
+      kind: m.kind,
+      baixaEstoque: false,
+      ...(m.categoria === "servico"
+        ? {
+            garantiaDias: sugerido ? prazoPadraoGarantiaV3(sugerido) : 90,
+            garantiaModeloId: sugerido ?? "padrao_90",
+          }
         : {}),
     };
     setDraft((d) => ({ ...d, itens: [...d.itens, novo] }));
     setErro(null);
-    setItDescricao("");
-    setItQtd(1);
-    setItCusto(0);
-    setItValor(0);
-    setItKind("cobrado");
-    setItBaixa(false);
-    setItBaixaEscolhida(false);
-    setItProdutoId("");
-    setItSku("");
-    setItBarcode("");
+  };
+
+  const onConfirmGifts = (selected: SelectedGiftProductV3[]) => {
+    const novos: NovaOSItemV3[] = selected.map((sel) => ({
+      id: `gft_${Date.now()}_${Math.round(Math.random() * 1e5)}`,
+      categoria: "peca",
+      descricao: sel.produto.nome,
+      quantidade: sel.quantidade,
+      custoUnitario: podeVerCustos ? Math.max(0, sel.produto.custo) : 0,
+      valorUnitario: 0,
+      kind: "brinde",
+      baixaEstoque: sel.movimentaEstoque === "sim",
+      movimentaEstoque: sel.movimentaEstoque,
+      produtoId: sel.produto.id,
+      sku: sel.produto.sku || undefined,
+      barcode: sel.produto.barcode || undefined,
+    }));
+    setDraft((d) => ({ ...d, itens: [...d.itens, ...novos] }));
+    setErro(null);
   };
 
   const removeItem = (id: string) => setDraft((d) => ({ ...d, itens: d.itens.filter((i) => i.id !== id) }));
@@ -459,8 +627,6 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   };
   const limparCliente = () => setCliente({ id: undefined, nome: "", telefone: undefined, documento: undefined });
 
-  // Seleciona um modelo de garantia: preenche prazo + texto automaticamente.
-  // O texto NÃO é sobrescrito se o operador já editou o termo à mão.
   const escolherGarantia = (id: string) => {
     setDraft((d) => {
       const p = preencherGarantiaPorTemplateV3(id, {
@@ -472,7 +638,6 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     });
   };
 
-  // Restaura o texto oficial do modelo atualmente selecionado (desfaz a edição manual).
   const restaurarTextoModelo = () => {
     setDraft((d) => {
       const p = preencherGarantiaPorTemplateV3(d.garantia.modelo, { termoEditadoManual: false });
@@ -483,22 +648,21 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   };
 
   const stepDoErro = (msg: string): number => {
-    const idx = (id: string) => Math.max(0, STEPS.findIndex((s) => s.id === id));
+    const idx = (id: StepId) => Math.max(0, STEPS_V3.findIndex((s) => s.id === id));
     if (/cliente/i.test(msg)) return idx("cliente");
     if (/marca e modelo/i.test(msg)) return idx("equipamento");
-    if (/defeito/i.test(msg)) return idx("problema");
+    if (/defeito|entrada|previs/i.test(msg)) return idx("recepcao");
     if (/item|quantidade/i.test(msg)) return idx("itens");
     return step;
   };
 
-  /** Erros de data junto aos campos do passo Recepção, com foco no primeiro. */
   const marcarErrosDatas = (erros: { campo: string; mensagem: string }[]): boolean => {
     if (erros.length === 0) {
       setErrosDatas({});
       return false;
     }
     setErrosDatas(Object.fromEntries(erros.map((e) => [e.campo, e.mensagem])));
-    setStep(STEPS.findIndex((s) => s.id === "recepcao"));
+    setStep(STEPS_V3.findIndex((s) => s.id === "recepcao"));
     const alvo = erros[0]!.campo === "previsaoEntrega" ? previsaoRef : entradaRef;
     requestAnimationFrame(() => alvo.current?.focus());
     return true;
@@ -511,8 +675,10 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       setErro("Selecione uma unidade ativa para abrir a OS.");
       return;
     }
-    // Datas antes de tudo: nada é enviado com data inválida, futura ou fora de ordem.
-    const datas = resolverDatasRecepcaoFormV3({ entrada: entradaCampo, previsao: previsaoCampo }, { entradaObrigatoria: !orcamento });
+    const datas = resolverDatasRecepcaoFormV3(
+      { entrada: entradaCampo, previsao: previsaoCampo },
+      { entradaObrigatoria: !orcamento },
+    );
     if (marcarErrosDatas(datas.erros)) {
       setErro("Revise as datas da recepção.");
       return;
@@ -526,19 +692,61 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     }
     setSalvando(true);
     try {
-      const { os } = orcamento
-        ? await criarOSPreOrcamentoV3(sid, comDatas, {
-            dataProposta: datasOrcamentoRapidoPadraoV3().dataProposta,
-            validadeDias: VALIDADE_PADRAO_DIAS,
-          })
-        : await criarOSEnterpriseV3(sid, comDatas);
+      if (orcamento) {
+        const { os } = await criarOSPreOrcamentoV3(sid, comDatas, {
+          dataProposta: datasOrcamentoRapidoPadraoV3().dataProposta,
+          validadeDias: VALIDADE_PADRAO_DIAS,
+        });
+        clearNovaOSDraftV3(rascunhoId);
+        setSavedAt(null);
+        onCreated(os.id);
+        return;
+      }
+
+      const splitsEfetivos: SplitLinhaV3[] =
+        recebimentoModo === "integral_agora" && splitsIniciais.length === 1 && splitsIniciais[0]!.valor <= 0
+          ? [{ forma: splitsIniciais[0]!.forma, valor: totais.total }]
+          : splitsIniciais.filter((l) => l.valor > 0);
+
+      const res = await criarOSComRecebimentoInicialV3(
+        sid,
+        comDatas,
+        {
+          modo: recebimentoModo,
+          splits: splitsEfetivos,
+          operacaoId: operacaoPagRef.current || crypto.randomUUID(),
+          observacao: draft.pagamento.observacao,
+        },
+        osCriadaPendentePag ? { osIdExistente: osCriadaPendentePag } : undefined,
+      );
+
+      if (!res.recebimentoOk && res.osJaCriada) {
+        // OS foi criada com sucesso; apenas o pagamento falhou — NÃO duplica OS!
+        setOsCriadaPendentePag(res.os.id);
+        setErro(
+          `${res.recebimentoErro ?? "Falha ao registrar o recebimento."} A OS ${res.os.codigo} já foi criada — clique novamente para tentar só o recebimento ou abra a OS no PDV.`,
+        );
+        return;
+      }
+
       clearNovaOSDraftV3(rascunhoId);
       setSavedAt(null);
-      onCreated(os.id);
+      setOsCriadaPendentePag(null);
+      onCreated(res.os.id);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : orcamento ? "Não foi possível registrar o orçamento." : "Não foi possível abrir a OS.");
-      // O servidor confere de novo com o relógio dele: aponta o campo se for data.
-      marcarErrosDatas(resolverDatasRecepcaoFormV3({ entrada: entradaCampo, previsao: previsaoCampo }, { entradaObrigatoria: !orcamento }).erros);
+      setErro(
+        e instanceof Error
+          ? e.message
+          : orcamento
+            ? "Não foi possível registrar o orçamento."
+            : "Não foi possível abrir a OS.",
+      );
+      marcarErrosDatas(
+        resolverDatasRecepcaoFormV3(
+          { entrada: entradaCampo, previsao: previsaoCampo },
+          { entradaObrigatoria: !orcamento },
+        ).erros,
+      );
     } finally {
       setSalvando(false);
     }
@@ -548,600 +756,1202 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   const previsaoLida = lerDataOperacionalV3(draft.recepcao.previsaoEntrega, draft.recepcao.previsaoEntregaMeta);
   const diasRetroativo = diasAtrasV3(entradaLida);
 
+  const servicosDoDraft = useMemo(() => draft.itens.filter((i) => i.categoria === "servico"), [draft.itens]);
+  const deviceLabel = [draft.equipamento.marca, draft.equipamento.modelo].filter(Boolean).join(" ").trim();
+  const currentStepId = STEPS_V3[step]?.id ?? "cliente";
+
   if (!open) return null;
 
-  // A2-001 · F08: ao alternar Nova OS (8 passos) → Orçamento (7), o render roda antes do efeito
-  // que zera `step` — clampa para nunca ler um passo inexistente (tela branca).
-  const stepId = (STEPS[Math.min(step, STEPS.length - 1)] ?? STEPS[0]).id;
-
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={orcamento ? "Novo orçamento" : "Nova OS"}>
-      <button type="button" aria-label="Fechar" className="absolute inset-0 bg-foreground/40 backdrop-blur-sm" onClick={requestClose} />
-      <div className={`${styles.popIn} relative flex max-h-[94vh] w-full min-w-0 flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-2xl sm:max-h-[92vh] sm:max-w-4xl sm:rounded-2xl`}>
-        {/* Header */}
-        <header className="flex flex-none items-center gap-2.5 border-b border-border px-4 py-3 sm:gap-3 sm:px-5 sm:py-3.5">
-          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <FileCheck2 className="h-4 w-4" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <h2 className="truncate text-base font-semibold text-foreground">{orcamento ? "Novo orçamento" : "Nova OS Enterprise"}</h2>
-            <p className="truncate text-xs text-muted-foreground">
+    <div
+      className={cn(styles.skin, "fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-2 sm:p-4")}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) requestClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={orcamento ? "Novo orçamento pré-OS" : "Nova Ordem de Serviço"}
+        className="relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+      >
+        {/* CABEÇALHO COMPACTO */}
+        <header className="flex flex-none items-center gap-3 border-b border-border bg-card px-4 py-3 sm:px-5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate text-base font-semibold text-foreground">
+                {orcamento ? "Novo orçamento (Pré-OS)" : "Nova Ordem de Serviço"}
+              </h2>
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                Etapa {step + 1} de {STEPS_V3.length}
+              </span>
+              {savedAt ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <Save className="h-3 w-3" aria-hidden /> Rascunho {horaCurta(savedAt)}
+                </span>
+              ) : null}
+            </div>
+            <p className="text-xs text-muted-foreground">
               {orcamento
-                ? `Só proposta — sem recebimento e sem concluir serviço. Validade padrão de ${VALIDADE_PADRAO_DIAS} dias.`
-                : "Abertura completa da ordem de serviço — pagamento aqui é só previsão."}
+                ? "Proposta comercial sem entrada física obrigatória — converte para OS na aprovação."
+                : "Preencha apenas Cliente, Aparelho e Defeito para abertura rápida, ou complete as 5 etapas."}
             </p>
           </div>
-          <div className="ml-auto flex items-center gap-2">
-            {savedAt && !restoreState ? (
-              <span className="hidden items-center gap-1 text-[11px] text-muted-foreground sm:inline-flex" title="Rascunho salvo automaticamente nesta unidade">
-                <Save className="h-3 w-3 text-success" aria-hidden /> Rascunho salvo · {horaCurta(savedAt)}
-              </span>
-            ) : null}
-            <button type="button" onClick={requestClose} aria-label="Fechar" className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-              <X className="h-4 w-4" aria-hidden />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={requestClose}
+            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label="Fechar"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </header>
 
-        {/* Step nav */}
-        <nav className="flex flex-none gap-1 overflow-x-auto border-b border-border bg-muted/30 px-3 py-2">
-          {STEPS.map((s, i) => {
-            const Icon = s.icon;
-            const active = i === step;
+        {/* STEPPER 5 ETAPAS (1 LINHA LIMPA NO DESKTOP) */}
+        <nav
+          aria-label="Etapas da abertura"
+          className="flex flex-none items-center gap-1.5 overflow-x-auto border-b border-border bg-muted/25 px-4 py-2 sm:px-5"
+        >
+          {STEPS_V3.map((s, idx) => {
+            const active = idx === step;
+            const complete = stepStatus.byId[s.id];
             return (
               <button
                 key={s.id}
                 type="button"
-                onClick={() => setStep(i)}
+                onClick={() => {
+                  setStep(idx);
+                  bodyScrollRef.current?.scrollTo({ top: 0 });
+                }}
+                aria-current={active ? "step" : undefined}
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
-                  active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  "flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+                  active
+                    ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                    : complete
+                      ? "border-success/40 bg-success/10 text-success hover:bg-success/15"
+                      : "border-border/70 bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <span className={cn("inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px]", active ? "bg-primary-foreground/20" : "bg-muted-foreground/15")}>
-                  {i + 1}
+                <span
+                  className={cn(
+                    "inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold",
+                    active
+                      ? "bg-primary-foreground/20 text-primary-foreground"
+                      : complete
+                        ? "bg-success text-success-foreground"
+                        : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {complete ? <Check className="h-2.5 w-2.5" /> : s.numero}
                 </span>
-                <Icon className="h-3.5 w-3.5" aria-hidden />
-                <span className="hidden sm:inline">{s.label}</span>
+                <span className="hidden md:inline">{s.label}</span>
+                <span className="md:hidden">{s.curto}</span>
               </button>
             );
           })}
         </nav>
 
-        {/* Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-5 sm:py-4">
-          {stepId === "cliente" && (
+        {/* ALERTA DE ERRO */}
+        {erro ? (
+          <div
+            role="alert"
+            className="flex flex-none items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-5 py-2 text-xs font-medium text-destructive"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span className="min-w-0 flex-1">{erro}</span>
+          </div>
+        ) : null}
+
+        {/* CORPO COM SCROLL INTERNO */}
+        <div ref={bodyScrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+          {/* ================================================================
+              ETAPA 1 — CLIENTE
+              ================================================================ */}
+          {currentStepId === "cliente" ? (
             <div className="space-y-4">
               {draft.cliente.id ? (
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-success/40 bg-success/5 p-3">
                   <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-primary/70">Cliente selecionado</p>
+                    <p className="text-xs font-semibold text-success">Cliente vinculado ao cadastro oficial</p>
                     <p className="truncate text-sm font-semibold text-foreground">{draft.cliente.nome}</p>
-                    <p className="truncate text-xs text-muted-foreground">{[draft.cliente.telefone, draft.cliente.documento].filter(Boolean).join(" · ") || "Sem telefone/documento"}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {[draft.cliente.telefone, draft.cliente.documento].filter(Boolean).join(" · ") || "Sem telefone/documento"}
+                    </p>
                   </div>
-                  <ButtonV3 variant="outline" onClick={limparCliente}>Trocar</ButtonV3>
+                  <ButtonV3 variant="outline" onClick={limparCliente}>
+                    Trocar cliente
+                  </ButtonV3>
                 </div>
               ) : (
-                <>
-                  <Campo label="Buscar cliente existente">
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-                      <input className={cn(inputCls, "pl-9")} value={clienteBusca} onChange={(e) => setClienteBusca(e.target.value)} placeholder="Nome, telefone ou CPF/CNPJ…" />
-                    </div>
-                  </Campo>
+                <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-foreground">Buscar cliente já cadastrado</p>
+                    {clientesLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" /> : null}
+                  </div>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      className={cn(inputCls, "pl-9")}
+                      value={clienteBusca}
+                      onChange={(e) => setClienteBusca(e.target.value)}
+                      placeholder="Nome, telefone ou CPF/CNPJ…"
+                    />
+                  </div>
                   {clienteBusca.trim() ? (
-                    <div className="max-h-48 overflow-y-auto rounded-lg border border-border">
-                      {clientesLoading ? (
-                        <p className="p-3 text-xs text-muted-foreground">Carregando clientes…</p>
-                      ) : clientesFiltrados.length === 0 ? (
-                        <p className="p-3 text-xs text-muted-foreground">Nenhum cliente encontrado. Cadastre um novo abaixo.</p>
+                    <div className="max-h-44 overflow-y-auto rounded-lg border border-border bg-background p-1">
+                      {clientesFiltrados.length === 0 ? (
+                        <p className="px-3 py-2 text-xs text-muted-foreground">
+                          Nenhum cliente encontrado — preencha os campos abaixo para cadastrar automaticamente.
+                        </p>
                       ) : (
                         clientesFiltrados.map((c) => (
-                          <button key={c.id} type="button" onClick={() => escolherCliente(c)} className="flex w-full items-center justify-between gap-2 border-b border-border/50 px-3 py-2 text-left last:border-0 hover:bg-muted/50">
-                            <span className="min-w-0 truncate text-sm text-foreground">{c.nome}</span>
-                            <span className="shrink-0 text-xs text-muted-foreground">{c.telefone || "—"}</span>
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => escolherCliente(c)}
+                            className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-muted"
+                          >
+                            <span className="truncate font-medium text-foreground">{c.nome}</span>
+                            <span className="shrink-0 text-muted-foreground">
+                              {[c.telefone, c.documento].filter(Boolean).join(" · ") || "Sem contato"}
+                            </span>
                           </button>
                         ))
                       )}
                     </div>
                   ) : null}
+                </div>
+              )}
 
-                  <div className="space-y-3 border-t border-border pt-4">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                      <UserPlus className="h-4 w-4 text-primary" aria-hidden /> Cadastrar novo cliente
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <Campo label="Nome / razão social *">
-                        <input className={inputCls} value={draft.cliente.nome} onChange={(e) => setCliente({ nome: e.target.value })} placeholder="Nome do cliente" maxLength={120} />
-                      </Campo>
-                      <Campo label="Tipo">
-                        <select className={inputCls} value={draft.cliente.tipo} onChange={(e) => setCliente({ tipo: e.target.value as NovaOSClienteV3["tipo"] })}>
-                          <option value="PF">Pessoa Física</option>
-                          <option value="PJ">Pessoa Jurídica</option>
-                        </select>
-                      </Campo>
-                      <Campo label="Telefone / WhatsApp">
-                        <input className={inputCls} value={draft.cliente.telefone ?? ""} onChange={(e) => setCliente({ telefone: e.target.value })} placeholder="(00) 00000-0000" maxLength={20} />
-                      </Campo>
-                      <Campo label="CPF / CNPJ">
-                        <input className={inputCls} value={draft.cliente.documento ?? ""} onChange={(e) => setCliente({ documento: e.target.value })} placeholder="000.000.000-00" maxLength={20} />
-                      </Campo>
-                      <Campo label="E-mail">
-                        <input className={inputCls} value={draft.cliente.email ?? ""} onChange={(e) => setCliente({ email: e.target.value })} placeholder="cliente@email.com" maxLength={120} />
-                      </Campo>
+              {/* Proteção contra duplicidade */}
+              {possivelDuplicado ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-warning">Possível cliente duplicado encontrado</p>
+                    <p className="text-foreground">
+                      {possivelDuplicado.nome}
+                      {possivelDuplicado.telefone ? ` · ${possivelDuplicado.telefone}` : ""}
+                      {possivelDuplicado.documento ? ` · ${possivelDuplicado.documento}` : ""}
+                    </p>
+                  </div>
+                  <ButtonV3 variant="outline" onClick={() => escolherCliente(possivelDuplicado)}>
+                    <UserPlus className="h-3.5 w-3.5" />
+                    Vincular existente
+                  </ButtonV3>
+                </div>
+              ) : null}
+
+              {/* Dados do cliente (PF / PJ) */}
+              <div className="space-y-3 rounded-xl border border-border bg-background/50 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-foreground">
+                    {draft.cliente.id ? "Dados do cliente" : "Novo cliente rápido"}
+                  </p>
+                  <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                    {(["PF", "PJ"] as const).map((tipo) => (
+                      <button
+                        key={tipo}
+                        type="button"
+                        onClick={() => setCliente({ tipo })}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 font-medium transition-colors",
+                          draft.cliente.tipo === tipo
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {tipo === "PF" ? "Pessoa Física" : "Pessoa Jurídica"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Campo label={draft.cliente.tipo === "PJ" ? "Razão social / Nome *" : "Nome completo *"}>
+                    <input
+                      className={inputCls}
+                      value={draft.cliente.nome}
+                      onChange={(e) => setCliente({ nome: e.target.value })}
+                      placeholder={draft.cliente.tipo === "PJ" ? "Ex.: Empresa XYZ Ltda" : "Ex.: Maria da Silva"}
+                    />
+                  </Campo>
+                  <Campo label="Telefone / WhatsApp">
+                    <input
+                      className={inputCls}
+                      value={draft.cliente.telefone ?? ""}
+                      onChange={(e) => setCliente({ telefone: e.target.value })}
+                      placeholder="(11) 99999-9999"
+                    />
+                  </Campo>
+                  <Campo label={draft.cliente.tipo === "PJ" ? "CNPJ" : "CPF"}>
+                    <input
+                      className={inputCls}
+                      value={draft.cliente.documento ?? ""}
+                      onChange={(e) => setCliente({ documento: e.target.value })}
+                      placeholder={draft.cliente.tipo === "PJ" ? "00.000.000/0001-00" : "000.000.000-00"}
+                    />
+                  </Campo>
+                  <Campo label="E-mail (opcional)">
+                    <input
+                      type="email"
+                      className={inputCls}
+                      value={draft.cliente.email ?? ""}
+                      onChange={(e) => setCliente({ email: e.target.value })}
+                      placeholder="cliente@email.com"
+                    />
+                  </Campo>
+                </div>
+
+                {/* Endereço e complemento expansível */}
+                <div className="border-t border-border/60 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setMostrarEndereco((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", mostrarEndereco && "rotate-180")} />
+                    {mostrarEndereco ? "Ocultar endereço e complemento" : "Adicionar endereço e complemento (opcional)"}
+                  </button>
+                  {mostrarEndereco ? (
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
                       <Campo label="CEP">
-                        <input className={inputCls} value={draft.cliente.cep ?? ""} onChange={(e) => setCliente({ cep: e.target.value })} placeholder="00000-000" maxLength={12} />
+                        <input
+                          className={inputCls}
+                          value={draft.cliente.cep ?? ""}
+                          onChange={(e) => setCliente({ cep: e.target.value })}
+                          placeholder="00000-000"
+                        />
                       </Campo>
-                      <Campo label="Endereço">
-                        <input className={inputCls} value={draft.cliente.endereco ?? ""} onChange={(e) => setCliente({ endereco: e.target.value })} placeholder="Rua, número, bairro" maxLength={160} />
+                      <Campo label="Cidade">
+                        <input
+                          className={inputCls}
+                          value={draft.cliente.cidade ?? ""}
+                          onChange={(e) => setCliente({ cidade: e.target.value })}
+                          placeholder="São Paulo"
+                        />
                       </Campo>
-                      <div className="grid grid-cols-[1fr_88px] gap-2">
-                        <Campo label="Cidade">
-                          <input className={inputCls} value={draft.cliente.cidade ?? ""} onChange={(e) => setCliente({ cidade: e.target.value })} placeholder="Cidade" maxLength={80} />
-                        </Campo>
-                        <Campo label="UF">
-                          <input className={inputCls} value={draft.cliente.uf ?? ""} onChange={(e) => setCliente({ uf: e.target.value.toUpperCase().slice(0, 2) })} placeholder="UF" maxLength={2} />
+                      <Campo label="UF">
+                        <input
+                          className={inputCls}
+                          maxLength={2}
+                          value={draft.cliente.uf ?? ""}
+                          onChange={(e) => setCliente({ uf: e.target.value.toUpperCase() })}
+                          placeholder="SP"
+                        />
+                      </Campo>
+                      <div className="sm:col-span-3">
+                        <Campo label="Endereço completo">
+                          <input
+                            className={inputCls}
+                            value={draft.cliente.endereco ?? ""}
+                            onChange={(e) => setCliente({ endereco: e.target.value })}
+                            placeholder="Rua, número, bairro, complemento"
+                          />
                         </Campo>
                       </div>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">O cliente é cadastrado de verdade ao criar a OS. Demais campos podem ser completados depois em Cadastros.</p>
-                  </div>
-                </>
-              )}
+                  ) : null}
+                </div>
+              </div>
             </div>
-          )}
+          ) : null}
 
-          {stepId === "equipamento" && (
+          {/* ================================================================
+              ETAPA 2 — EQUIPAMENTO
+              ================================================================ */}
+          {currentStepId === "equipamento" ? (
             <div className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-3">
-                <Campo label="Tipo">
-                  <select className={inputCls} value={draft.equipamento.tipo} onChange={(e) => setEquip({ tipo: e.target.value })}>
-                    {TIPO_EQUIPAMENTO_V3.map((t) => <option key={t} value={t}>{t}</option>)}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Campo label="Tipo de equipamento">
+                  <select
+                    className={inputCls}
+                    value={draft.equipamento.tipo}
+                    onChange={(e) => setEquip({ tipo: e.target.value })}
+                  >
+                    {TIPO_EQUIPAMENTO_V3.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
                   </select>
                 </Campo>
-                <Campo label="Marca *">
-                  <input className={inputCls} value={draft.equipamento.marca} onChange={(e) => setEquip({ marca: e.target.value })} placeholder="Ex.: Apple, Samsung" maxLength={40} />
+                <Campo label="IMEI / Número de série (opcional)">
+                  <input
+                    className={inputCls}
+                    value={draft.equipamento.imei ?? ""}
+                    onChange={(e) => setEquip({ imei: e.target.value })}
+                    placeholder="Ex.: 358912093847123"
+                  />
                 </Campo>
-                <Campo label="Modelo *">
-                  <input className={inputCls} value={draft.equipamento.modelo} onChange={(e) => setEquip({ modelo: e.target.value })} placeholder="Ex.: iPhone 13 Pro" maxLength={60} />
-                </Campo>
-                <Campo label="IMEI / Nº de série">
-                  <input className={inputCls} value={draft.equipamento.imei ?? ""} onChange={(e) => setEquip({ imei: e.target.value })} placeholder="IMEI ou série" maxLength={40} />
-                </Campo>
-                <Campo label="Tipo de senha">
-                  <select className={inputCls} value={draft.equipamento.senhaTipo} onChange={(e) => setEquip({ senhaTipo: e.target.value as NovaOSEquipamentoV3["senhaTipo"], senha: "" })}>
-                    <option value="numerica">Numérica / PIN</option>
-                    <option value="texto">Texto (alfanumérica)</option>
-                    <option value="padrao">Padrão (desenho 3×3)</option>
-                  </select>
-                </Campo>
-                {draft.equipamento.senhaTipo !== "padrao" ? (
-                  <Campo label="Senha do aparelho">
-                    <div className="relative">
-                      <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-                      <input
-                        className={cn(inputCls, "pl-9")}
-                        value={draft.equipamento.senha ?? ""}
-                        onChange={(e) => setEquip({ senha: e.target.value })}
-                        inputMode={draft.equipamento.senhaTipo === "numerica" ? "numeric" : "text"}
-                        placeholder={draft.equipamento.senhaTipo === "numerica" ? "Ex.: 1234" : "Senha"}
-                        maxLength={40}
-                        autoComplete="off"
-                      />
-                    </div>
-                  </Campo>
-                ) : null}
               </div>
 
-              {draft.equipamento.senhaTipo === "padrao" ? (
-                <div>
-                  <span className="mb-1 block text-xs font-medium text-muted-foreground">Senha padrão (desenho 3×3)</span>
-                  <PatternPadV3 value={draft.equipamento.senha ?? ""} onChange={(v) => setEquip({ senha: v })} />
-                </div>
-              ) : null}
+              {/* Autocomplete canônico de Marca, Modelo e Cor */}
+              <DeviceCatalogAutocompleteV3
+                storeId={storeId}
+                marca={draft.equipamento.marca}
+                modelo={draft.equipamento.modelo}
+                cor={draft.equipamento.cor ?? ""}
+                onChange={(patch) => {
+                  const equipPatch: Partial<NovaOSEquipamentoV3> = {};
+                  if (patch.marca !== undefined) equipPatch.marca = patch.marca;
+                  if (patch.modelo !== undefined) equipPatch.modelo = patch.modelo;
+                  if (patch.cor !== undefined) equipPatch.cor = patch.cor;
+                  setEquip(equipPatch);
+                  if ("modelKey" in patch) setDeviceModelKey(patch.modelKey);
+                }}
+              />
 
-              <div>
-                <span className="mb-1.5 block text-xs font-medium text-muted-foreground">Acessórios entregues</span>
-                <div className="flex flex-wrap gap-2">
-                  {ACESSORIOS_PADRAO_V3.map((a) => {
-                    const on = draft.equipamento.acessorios.includes(a);
+              {/* Senha de desbloqueio (PIN / Alfanumérica / Padrão 3×3) */}
+              <div className="space-y-3 rounded-xl border border-border bg-muted/15 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <KeyRound className="h-3.5 w-3.5 text-primary" /> Senha de desbloqueio (opcional)
+                  </span>
+                  <div className="inline-flex rounded-lg border border-border bg-background p-0.5 text-xs">
+                    {(
+                      [
+                        ["numerica", "PIN numérico"],
+                        ["texto", "Alfanumérica"],
+                        ["padrao", "Padrão 3×3"],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setEquip({ senhaTipo: k, senha: "" })}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 font-medium transition-colors",
+                          draft.equipamento.senhaTipo === k
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {draft.equipamento.senhaTipo === "padrao" ? (
+                  <PatternPadV3
+                    value={draft.equipamento.senha ?? ""}
+                    onChange={(v) => setEquip({ senha: v })}
+                  />
+                ) : (
+                  <input
+                    className={inputCls}
+                    type="text"
+                    inputMode={draft.equipamento.senhaTipo === "numerica" ? "numeric" : "text"}
+                    value={draft.equipamento.senha ?? ""}
+                    onChange={(e) => setEquip({ senha: e.target.value })}
+                    placeholder={
+                      draft.equipamento.senhaTipo === "numerica" ? "Ex.: 2580" : "Digite a senha de tela"
+                    }
+                    autoComplete="off"
+                  />
+                )}
+                <p className="text-[11px] text-muted-foreground">
+                  Privacidade garantida: a senha nunca é gravada no rascunho local e nunca é impressa em documentos comerciais.
+                </p>
+              </div>
+
+              {/* Acessórios recebidos do cliente (não confundir com brindes!) */}
+              <div className="space-y-2.5 rounded-xl border border-border bg-background/50 p-3.5">
+                <p className="text-xs font-semibold text-foreground">
+                  Acessórios recebidos do cliente na entrada
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {ACESSORIOS_PADRAO_V3.map((ac) => {
+                    const checked = draft.equipamento.acessorios.includes(ac);
                     return (
                       <button
-                        key={a}
+                        key={ac}
                         type="button"
-                        onClick={() => toggleAcessorio(a)}
-                        className={cn("inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors", on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground")}
+                        onClick={() => toggleAcessorio(ac)}
+                        className={cn(
+                          "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                          checked
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border bg-background text-muted-foreground hover:bg-muted",
+                        )}
                       >
-                        {on ? <Check className="h-3 w-3" aria-hidden /> : null}
-                        {a}
+                        {checked ? "✓ " : "+ "}
+                        {ac}
                       </button>
                     );
                   })}
+                  {draft.equipamento.acessorios
+                    .filter((a) => !ACESSORIOS_PADRAO_V3.includes(a))
+                    .map((custom) => (
+                      <button
+                        key={custom}
+                        type="button"
+                        onClick={() => toggleAcessorio(custom)}
+                        className="rounded-full border border-primary bg-primary/10 px-3 py-1 text-xs font-medium text-primary"
+                      >
+                        ✓ {custom} ×
+                      </button>
+                    ))}
                 </div>
-                <Campo label="Outros acessórios">
+                <div className="flex gap-2">
                   <input
-                    className={cn(inputCls, "mt-2")}
-                    placeholder="Separe por vírgula (ex.: brinde, manual)"
-                    defaultValue={draft.equipamento.acessorios.filter((a) => !ACESSORIOS_PADRAO_V3.includes(a)).join(", ")}
-                    onBlur={(e) => {
-                      const extras = e.target.value.split(",").map((x) => x.trim()).filter(Boolean);
-                      const base = draft.equipamento.acessorios.filter((a) => ACESSORIOS_PADRAO_V3.includes(a));
-                      setEquip({ acessorios: [...base, ...extras] });
+                    className={cn(inputCls, "py-1.5 text-xs")}
+                    value={acessorioExtra}
+                    onChange={(e) => setAcessorioExtra(e.target.value)}
+                    placeholder="Outro acessório recebido (ex.: Caneta S-Pen, Case original)…"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        adicionarAcessorioExtra();
+                      }
                     }}
                   />
-                </Campo>
-              </div>
-            </div>
-          )}
-
-          {stepId === "recepcao" && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <section aria-labelledby="novaos-v3-datas" className="min-w-0 rounded-xl border border-border bg-background/40 p-3 sm:col-span-2">
-                <h3 id="novaos-v3-datas" className="mb-2 text-sm font-semibold text-foreground">Datas e prazos</h3>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <DataOperacionalCampoV3
-                    ref={entradaRef}
-                    id="novaos-v3-entrada"
-                    rotulo="Data de entrada do aparelho"
-                    ajuda={orcamento ? "Só se o aparelho já está na loja. Deixe vazio numa consulta de preço." : "Quando o aparelho realmente entrou na loja."}
-                    obrigatorio={!orcamento}
-                    maxDia={hojeNaLojaV3()}
-                    valor={entradaCampo}
-                    onChange={(c) => {
-                      setEntradaCampo(c);
-                      setDraft((d) => comDatasRecepcao(d, c, previsaoCampo));
-                      setErrosDatas((e) => ({ ...e, dataEntrada: "" }));
-                    }}
-                    erro={errosDatas.dataEntrada || null}
-                    aviso={
-                      diasRetroativo > 0
-                        ? `Entrada há ${diasRetroativo} ${diasRetroativo === 1 ? "dia" : "dias"}. O cadastro da OS continua com a data de hoje.`
-                        : null
-                    }
-                  />
-                  <DataOperacionalCampoV3
-                    ref={previsaoRef}
-                    id="novaos-v3-previsao"
-                    rotulo="Previsão de entrega"
-                    ajuda="Quando você prevê entregar o aparelho ao cliente. Opcional."
-                    minDia={entradaLida?.dia}
-                    valor={previsaoCampo}
-                    onChange={(c) => {
-                      setPrevisaoCampo(c);
-                      setDraft((d) => comDatasRecepcao(d, entradaCampo, c));
-                      setErrosDatas((e) => ({ ...e, previsaoEntrega: "" }));
-                    }}
-                    erro={errosDatas.previsaoEntrega || null}
-                    aviso={previsaoVencidaV3(previsaoLida) ? "Essa previsão já passou. Ela fica registrada como informada." : null}
-                  />
-                </div>
-              </section>
-              <Campo label="Origem">
-                <select className={inputCls} value={draft.recepcao.origem} onChange={(e) => setRecepcao({ origem: e.target.value as NovaOSRecepcaoV3["origem"] })}>
-                  {ORIGEM_V3.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
-              </Campo>
-              <Campo label="Recebido por">
-                <input className={inputCls} value={draft.recepcao.recebidoPor ?? ""} onChange={(e) => setRecepcao({ recebidoPor: e.target.value })} placeholder="Operador (padrão: você)" maxLength={80} />
-              </Campo>
-              <Campo label="Prioridade">
-                <select className={inputCls} value={draft.recepcao.prioridade} onChange={(e) => setRecepcao({ prioridade: e.target.value as NovaOSRecepcaoV3["prioridade"] })}>
-                  {PRIORIDADE_V3.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-                </select>
-              </Campo>
-              <Campo label="Local físico inicial">
-                <select className={inputCls} value={draft.recepcao.localFisico} onChange={(e) => setRecepcao({ localFisico: e.target.value as NovaOSRecepcaoV3["localFisico"] })}>
-                  {LOCAL_FISICO_V3.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
-                </select>
-              </Campo>
-            </div>
-          )}
-
-          {stepId === "problema" && (
-            <div className="space-y-3">
-              <Campo label="Defeito relatado pelo cliente *">
-                <textarea className={inputCls} rows={3} value={draft.problema.defeitoRelatado} onChange={(e) => setProblema({ defeitoRelatado: e.target.value })} placeholder="O que o cliente relatou?" maxLength={1000} />
-              </Campo>
-              <Campo label="Condição do aparelho">
-                <textarea className={inputCls} rows={2} value={draft.problema.condicaoAparelho ?? ""} onChange={(e) => setProblema({ condicaoAparelho: e.target.value })} placeholder="Riscos, trincas, estado geral…" maxLength={600} />
-              </Campo>
-              <Campo label="Observações internas">
-                <textarea className={inputCls} rows={2} value={draft.problema.observacoesInternas ?? ""} onChange={(e) => setProblema({ observacoesInternas: e.target.value })} placeholder="Visível apenas para a equipe técnica" maxLength={600} />
-              </Campo>
-              <div className="border-t border-border pt-3">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Diagnóstico inicial / solução prevista (opcional)</p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Campo label="Diagnóstico técnico">
-                    <textarea className={inputCls} rows={2} value={draft.diagnostico.diagnosticoTecnico ?? ""} onChange={(e) => setDiagnostico({ diagnosticoTecnico: e.target.value })} placeholder="Hipótese técnica" maxLength={600} />
-                  </Campo>
-                  <Campo label="Solução prevista">
-                    <textarea className={inputCls} rows={2} value={draft.diagnostico.solucaoPrevista ?? ""} onChange={(e) => setDiagnostico({ solucaoPrevista: e.target.value })} placeholder="O que se pretende fazer" maxLength={600} />
-                  </Campo>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {stepId === "itens" && (
-            <div className="space-y-4">
-              {/* Form de adição */}
-              <div className="rounded-xl border border-border bg-background/40 p-3">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-medium text-muted-foreground">Adicionar item</p>
-                  <ButtonV3 variant="outline" className="px-2 py-1 text-xs" onClick={() => setItPickerOpen(true)}>
-                    <Package className="h-3.5 w-3.5" aria-hidden /> Buscar no catálogo
+                  <ButtonV3 variant="outline" onClick={adicionarAcessorioExtra} disabled={!acessorioExtra.trim()}>
+                    <Plus className="h-3.5 w-3.5" /> Incluir
                   </ButtonV3>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                  <Campo label="Categoria">
-                    <select className={inputCls} value={itCategoria} onChange={(e) => setItCategoria(e.target.value as NovaOSItemCategoriaV3)}>
-                      {ITEM_CATEGORIA_V3.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                    </select>
-                  </Campo>
-                  <Campo label="Tipo do item">
-                    <select className={inputCls} value={itKind} onChange={(e) => setItKind(e.target.value as OrcamentoLinhaKindV3)}>
-                      {ITEM_KIND_V3.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-                    </select>
-                  </Campo>
-                  <Campo label="Quantidade">
-                    <input className={inputCls} type="number" min={1} value={itQtd || ""} onChange={(e) => setItQtd(Math.max(1, num(e.target.value)))} />
-                  </Campo>
-                  {itCategoria === "servico" ? (
-                    <Campo label="Garantia (dias)">
-                      <input className={inputCls} type="number" min={0} value={itGarantia || ""} onChange={(e) => setItGarantia(num(e.target.value))} placeholder="90" />
-                    </Campo>
-                  ) : (
-                    <Campo label="Baixa estoque">
-                      <label className="flex h-[38px] items-center gap-2 rounded-lg border border-border bg-background px-3 text-sm text-foreground">
-                        <input type="checkbox" checked={itBaixa} onChange={(e) => { setItBaixa(e.target.checked); setItBaixaEscolhida(true); }} className="h-4 w-4 accent-[var(--primary)]" />
-                        {itBaixa ? "Sim" : "Não"}
-                      </label>
-                    </Campo>
-                  )}
-                  <Campo label="Descrição">
-                    <input className={inputCls} value={itDescricao} onChange={(e) => setItDescricao(e.target.value)} placeholder="Ex.: Troca de tela" maxLength={120} />
-                  </Campo>
-                  <Campo label="Custo interno (R$)" hint="Oculto do cliente">
-                    <input className={inputCls} type="number" min={0} step="0.01" value={itCusto || ""} onChange={(e) => setItCusto(num(e.target.value))} placeholder="0,00" />
-                  </Campo>
-                  <Campo label="Valor ao cliente (R$)">
-                    <input className={inputCls} type="number" min={0} step="0.01" value={itKind === "cobrado" ? itValor || "" : 0} disabled={itKind !== "cobrado"} onChange={(e) => setItValor(num(e.target.value))} placeholder={itKind === "cobrado" ? "0,00" : "R$ 0,00"} />
-                  </Campo>
-                  <div className="flex items-end">
-                    <ButtonV3 variant="primary" className="w-full" onClick={addItem}>
-                      <Plus className="h-4 w-4" aria-hidden /> Adicionar
-                    </ButtonV3>
-                  </div>
-                </div>
-                {itProdutoId ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
-                      <Package className="h-3 w-3" aria-hidden /> Vinculado ao estoque{itSku ? ` · SKU ${itSku}` : ""}
-                    </span>
-                    <button type="button" className="text-[11px] text-muted-foreground hover:text-foreground" onClick={() => { setItProdutoId(""); setItSku(""); setItBarcode(""); }}>
-                      Tornar manual
-                    </button>
-                  </div>
-                ) : null}
-                <p className="mt-2 text-[11px] text-muted-foreground">Brinde e item interno têm valor ao cliente R$ 0,00 (mantêm o custo interno). Peças <strong>vinculadas ao catálogo</strong> baixam estoque na entrega; itens manuais, não.</p>
-              </div>
-
-              {/* Lista de itens */}
-              {draft.itens.length > 0 ? (
-                <div className="overflow-x-auto rounded-xl border border-border">
-                  <table className="w-full min-w-[640px] border-collapse text-sm">
-                    <thead>
-                      <tr className="border-b border-border bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-                        <th className="px-3 py-2 font-medium">Item</th>
-                        <th className="px-3 py-2 font-medium">Tipo</th>
-                        <th className="px-2 py-2 text-center font-medium">Qtd</th>
-                        <th className="px-2 py-2 text-right font-medium">Custo</th>
-                        <th className="px-2 py-2 text-right font-medium">Cliente</th>
-                        <th className="px-2 py-2 text-right font-medium">Subtotal</th>
-                        <th className="px-2 py-2" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {draft.itens.map((it) => {
-                        const subtotal = it.kind === "cobrado" ? it.quantidade * it.valorUnitario : 0;
-                        return (
-                          <tr key={it.id} className="border-b border-border/60 last:border-0">
-                            <td className="px-3 py-2">
-                              <p className="truncate font-medium text-foreground">{it.descricao}</p>
-                              <p className="text-[11px] text-muted-foreground">{it.categoria === "servico" ? "Serviço" : "Peça"}{it.categoria === "peca" && it.baixaEstoque ? " · baixa estoque" : ""}{it.produtoId ? " · vinculado ao estoque" : ""}</p>
-                            </td>
-                            <td className="px-3 py-2">
-                              <select className={cn(inputCls, "h-8 px-2 py-1 text-xs")} value={it.kind} onChange={(e) => { const k = e.target.value as OrcamentoLinhaKindV3; updItem(it.id, { kind: k, valorUnitario: k === "cobrado" ? it.valorUnitario : 0 }); }}>
-                                {ITEM_KIND_V3.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-                              </select>
-                            </td>
-                            <td className="px-2 py-2 text-center">
-                              <input className={cn(inputCls, "h-8 w-14 px-1 py-1 text-center text-xs")} type="number" min={1} value={it.quantidade} onChange={(e) => updItem(it.id, { quantidade: Math.max(1, num(e.target.value)) })} />
-                            </td>
-                            <td className="px-2 py-2 text-right">
-                              <input className={cn(inputCls, "h-8 w-20 px-1 py-1 text-right text-xs")} type="number" min={0} step="0.01" value={it.custoUnitario || ""} onChange={(e) => updItem(it.id, { custoUnitario: num(e.target.value) })} />
-                            </td>
-                            <td className="px-2 py-2 text-right">
-                              <input className={cn(inputCls, "h-8 w-20 px-1 py-1 text-right text-xs")} type="number" min={0} step="0.01" value={it.kind === "cobrado" ? it.valorUnitario || "" : 0} disabled={it.kind !== "cobrado"} onChange={(e) => updItem(it.id, { valorUnitario: num(e.target.value) })} />
-                            </td>
-                            <td className="px-2 py-2 text-right font-medium tabular-nums text-foreground">{formatBRL(subtotal)}</td>
-                            <td className="px-2 py-2 text-right">
-                              <button type="button" onClick={() => removeItem(it.id)} className="rounded-md p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive">
-                                <Trash2 className="h-4 w-4" aria-hidden />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-6 text-center text-sm text-muted-foreground">Nenhum item ainda. Adicione serviços, peças ou brindes acima.</p>
-              )}
-
-              {/* Orçamento inicial (G) */}
-              <div className="grid gap-2 rounded-xl border border-border bg-card p-3 sm:grid-cols-3">
-                <ResumoValor label="Subtotal" value={formatBRL(totais.subtotal)} />
-                <Campo label="Desconto (R$)">
-                  <input className={inputCls} type="number" min={0} step="0.01" value={draft.desconto || ""} onChange={(e) => setDraft((d) => ({ ...d, desconto: num(e.target.value) }))} placeholder="0,00" />
-                </Campo>
-                <ResumoValor label="Total ao cliente" value={formatBRL(totais.total)} destaque />
-                <ResumoValor label="Custo interno" value={formatBRL(totais.custo)} hint="Oculto do cliente" />
-                <ResumoValor label="Lucro estimado" value={formatBRL(totais.lucro)} tone={totais.lucro >= 0 ? "ok" : "bad"} />
               </div>
             </div>
-          )}
+          ) : null}
 
-          {stepId === "pagamento" && (
+          {/* ================================================================
+              ETAPA 3 — RECEPÇÃO E DIAGNÓSTICO
+              ================================================================ */}
+          {currentStepId === "recepcao" ? (
             <div className="space-y-4">
-              <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-                Pagamento previsto salvo. <strong>Recebimento real será feito no PDV de Serviço.</strong> Nada é lançado no caixa ou no Financeiro nesta etapa.
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Campo label="Forma de pagamento prevista">
-                  <select className={inputCls} value={draft.pagamento.forma} onChange={(e) => setPagamento({ forma: e.target.value as NovaOSPagamentoPrevistoV3["forma"] })}>
-                    {FORMA_PAGAMENTO_V3.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
-                  </select>
-                </Campo>
-                <Campo label="Vencimento previsto">
-                  <input className={inputCls} type="date" value={toDateInput(draft.pagamento.vencimentoPrevisto)} onChange={(e) => setPagamento({ vencimentoPrevisto: e.target.value ? ancoraDiaIsoV3(e.target.value) : undefined })} />
-                </Campo>
-                <Campo label="Sinal informado (R$)" hint="Apenas registrado — não recebido">
-                  <input className={inputCls} type="number" min={0} step="0.01" value={draft.pagamento.sinal || ""} onChange={(e) => setPagamento({ sinal: num(e.target.value) })} placeholder="0,00" />
-                </Campo>
-                <Campo label="Observação de pagamento">
-                  <input className={inputCls} value={draft.pagamento.observacao ?? ""} onChange={(e) => setPagamento({ observacao: e.target.value })} placeholder="Ex.: 50% na aprovação" maxLength={200} />
-                </Campo>
-              </div>
-            </div>
-          )}
-
-          {stepId === "garantia" && (
-            <div className="space-y-3">
-              <span className="block text-xs font-medium text-muted-foreground">Modelo de garantia — selecione para preencher prazo e termo</span>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {GARANTIA_TEMPLATES_V3.map((g) => {
-                  const on = draft.garantia.modelo === g.id;
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => escolherGarantia(g.id)}
-                      className={cn("flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors", on ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground")}
-                    >
-                      <span className="min-w-0 truncate">{g.nome}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">{g.dias > 0 ? `${g.dias}d` : "s/ gar."}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <Campo label="Prazo de garantia (dias)">
-                <input className={inputCls} type="number" min={0} value={draft.garantia.prazoDias ?? ""} onChange={(e) => setDraft((d) => ({ ...d, garantia: { ...d.garantia, prazoDias: num(e.target.value) } }))} placeholder="Ex.: 90" />
-              </Campo>
-              <Campo label="Termo / condições da garantia">
+              {/* Defeito relatado (principal campo obrigatório) */}
+              <Campo label="Defeito relatado pelo cliente *">
                 <textarea
+                  rows={3}
                   className={inputCls}
-                  rows={10}
-                  value={draft.garantia.termo ?? ""}
-                  onChange={(e) => {
-                    setGarantiaTermoEditado(true);
-                    setDraft((d) => ({ ...d, garantia: { ...d.garantia, termo: e.target.value } }));
-                  }}
-                  placeholder="Selecione um modelo acima para preencher automaticamente — ou escreva as condições da garantia."
-                  maxLength={2000}
+                  value={draft.problema.defeitoRelatado}
+                  onChange={(e) => setProblema({ defeitoRelatado: e.target.value })}
+                  placeholder="Descreva o problema informado pelo cliente no balcão…"
                 />
               </Campo>
-              {garantiaTermoEditado && garantiaTemplateV3(draft.garantia.modelo) ? (
-                <button type="button" onClick={restaurarTextoModelo} className="text-[11px] font-medium text-primary hover:underline">
-                  Restaurar texto do modelo
-                </button>
-              ) : null}
-              <p className="text-[11px] text-muted-foreground">O termo é preenchido pelo modelo e pode ser editado livremente. A garantia é apenas <strong>prevista</strong> agora; passa a valer na entrega do aparelho.</p>
-            </div>
-          )}
 
-          {stepId === "resumo" && (
-            <div className="space-y-3">
-              <ResumoBloco titulo="Cliente">
-                <p className="text-sm font-medium text-foreground">{draft.cliente.nome || (draft.cliente.id ? "Cliente selecionado" : "—")}</p>
-                <p className="text-xs text-muted-foreground">{[draft.cliente.telefone, draft.cliente.documento, draft.cliente.email].filter(Boolean).join(" · ") || "Sem contato"}</p>
-              </ResumoBloco>
-              <ResumoBloco titulo="Equipamento">
-                <p className="text-sm text-foreground">{[draft.equipamento.marca, draft.equipamento.modelo].filter(Boolean).join(" ") || "—"} <span className="text-muted-foreground">({draft.equipamento.tipo})</span></p>
-                <p className="text-xs text-muted-foreground">{draft.equipamento.imei ? `Série ${draft.equipamento.imei} · ` : ""}{draft.equipamento.acessorios.length ? draft.equipamento.acessorios.join(", ") : "Sem acessórios"}</p>
-              </ResumoBloco>
-              <ResumoBloco titulo="Defeito relatado">
-                <p className="text-sm text-foreground">{draft.problema.defeitoRelatado || "—"}</p>
-              </ResumoBloco>
-              <ResumoBloco titulo="Datas e prazos">
-                <p className="text-sm text-foreground">Entrada do aparelho: {formatarDataOperacionalV3(entradaLida) || "—"}</p>
-                <p className="text-xs text-muted-foreground">Previsão de entrega: {formatarDataOperacionalV3(previsaoLida) || "não informada"}</p>
-              </ResumoBloco>
-              <ResumoBloco titulo={`Itens (${draft.itens.length})`}>
-                {draft.itens.length ? (
-                  <ul className="space-y-1">
-                    {draft.itens.map((it) => (
-                      <li key={it.id} className="flex items-center justify-between gap-2 text-sm">
-                        <span className="min-w-0 truncate text-foreground">{it.quantidade}× {it.descricao} <span className="text-xs text-muted-foreground">({ITEM_KIND_V3.find((k) => k.value === it.kind)?.label})</span></span>
-                        <span className="shrink-0 tabular-nums text-foreground">{formatBRL(it.kind === "cobrado" ? it.quantidade * it.valorUnitario : 0)}</span>
-                      </li>
+              {/* Condição física */}
+              <Campo label="Condição física do aparelho na entrada (opcional)">
+                <input
+                  className={inputCls}
+                  value={draft.problema.condicaoAparelho ?? ""}
+                  onChange={(e) => setProblema({ condicaoAparelho: e.target.value })}
+                  placeholder="Ex.: Riscos leves na lateral, tampa traseira intacta, película trincada…"
+                />
+              </Campo>
+
+              {/* Datas operacionais (fuso da loja) */}
+              <div className="grid gap-3 rounded-xl border border-border bg-muted/15 p-3.5 sm:grid-cols-2">
+                <DataOperacionalCampoV3
+                  id="nova-os-entrada"
+                  rotulo={orcamento ? "Entrada do aparelho (opcional no orçamento)" : "Data de entrada do aparelho *"}
+                  valor={entradaCampo}
+                  onChange={(v) => {
+                    setEntradaCampo(v);
+                    setDraft((d) => comDatasRecepcao(d, v, previsaoCampo));
+                    setErrosDatas((prev) => ({ ...prev, dataEntrada: "" }));
+                  }}
+                  obrigatorio={!orcamento}
+                  maxDia={hojeNaLojaV3()}
+                  erro={errosDatas.dataEntrada || undefined}
+                  ref={entradaRef}
+                />
+                <DataOperacionalCampoV3
+                  id="nova-os-previsao"
+                  rotulo="Previsão de entrega (opcional)"
+                  valor={previsaoCampo}
+                  onChange={(v) => {
+                    setPrevisaoCampo(v);
+                    setDraft((d) => comDatasRecepcao(d, entradaCampo, v));
+                    setErrosDatas((prev) => ({ ...prev, previsaoEntrega: "" }));
+                  }}
+                  erro={errosDatas.previsaoEntrega || undefined}
+                  ref={previsaoRef}
+                />
+                {diasRetroativo > 0 ? (
+                  <p className="text-xs text-warning sm:col-span-2">
+                    Entrada retroativa detectada ({diasRetroativo} dia(s) atrás) — será registrada com auditoria de data efetiva.
+                  </p>
+                ) : null}
+                {previsaoVencidaV3(previsaoLida) ? (
+                  <p className="text-xs text-warning sm:col-span-2">
+                    Atenção: a previsão de entrega informada já está no passado.
+                  </p>
+                ) : null}
+              </div>
+
+              {/* Origem, Prioridade, Responsável, Local */}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Campo label="Origem">
+                  <select
+                    className={inputCls}
+                    value={draft.recepcao.origem}
+                    onChange={(e) => setRecepcao({ origem: e.target.value as NovaOSRecepcaoV3["origem"] })}
+                  >
+                    {ORIGEM_V3.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
                     ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-muted-foreground">Nenhum item (OS sem orçamento inicial).</p>
-                )}
-                <div className="mt-2 flex items-center justify-between border-t border-border pt-2 text-sm">
-                  <span className="text-muted-foreground">Total ao cliente</span>
-                  <span className="font-semibold tabular-nums text-foreground">{formatBRL(totais.total)}</span>
+                  </select>
+                </Campo>
+                <Campo label="Prioridade">
+                  <select
+                    className={inputCls}
+                    value={draft.recepcao.prioridade}
+                    onChange={(e) => setRecepcao({ prioridade: e.target.value as NovaOSRecepcaoV3["prioridade"] })}
+                  >
+                    {PRIORIDADE_V3.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </Campo>
+                <Campo label="Localização física">
+                  <select
+                    className={inputCls}
+                    value={draft.recepcao.localFisico}
+                    onChange={(e) => setRecepcao({ localFisico: e.target.value as NovaOSRecepcaoV3["localFisico"] })}
+                  >
+                    {LOCAL_FISICO_V3.map((l) => (
+                      <option key={l.value} value={l.value}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </Campo>
+                <Campo label="Recebido por">
+                  <input
+                    className={inputCls}
+                    value={draft.recepcao.recebidoPor ?? ""}
+                    onChange={(e) => setRecepcao({ recebidoPor: e.target.value })}
+                    placeholder="Nome do atendente"
+                  />
+                </Campo>
+              </div>
+
+              {/* Diagnóstico preliminar e observações internas (expansível) */}
+              <div className="rounded-xl border border-border bg-background/50 p-3.5">
+                <button
+                  type="button"
+                  onClick={() => setMostrarDiagnostico((v) => !v)}
+                  className="flex w-full items-center justify-between text-xs font-semibold text-foreground"
+                >
+                  <span>Diagnóstico preliminar e observações internas (opcional)</span>
+                  <ChevronDown className={cn("h-4 w-4 transition-transform", mostrarDiagnostico && "rotate-180")} />
+                </button>
+                {mostrarDiagnostico ? (
+                  <div className="mt-3 space-y-3">
+                    <Campo label="Observações internas (nunca exibidas ao cliente)">
+                      <textarea
+                        rows={2}
+                        className={inputCls}
+                        value={draft.problema.observacoesInternas ?? ""}
+                        onChange={(e) => setProblema({ observacoesInternas: e.target.value })}
+                        placeholder="Notas técnicas restritas à equipe…"
+                      />
+                    </Campo>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Campo label="Diagnóstico inicial">
+                        <textarea
+                          rows={2}
+                          className={inputCls}
+                          value={draft.diagnostico.diagnosticoTecnico ?? ""}
+                          onChange={(e) => setDiagnostico({ diagnosticoTecnico: e.target.value })}
+                          placeholder="Achado inicial de bancada…"
+                        />
+                      </Campo>
+                      <Campo label="Solução prevista">
+                        <textarea
+                          rows={2}
+                          className={inputCls}
+                          value={draft.diagnostico.solucaoPrevista ?? ""}
+                          onChange={(e) => setDiagnostico({ solucaoPrevista: e.target.value })}
+                          placeholder="Procedimento técnico previsto…"
+                        />
+                      </Campo>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {/* ================================================================
+              ETAPA 4 — SERVIÇOS, PEÇAS, BRINDES E VALORES
+              ================================================================ */}
+          {currentStepId === "itens" ? (
+            <div className="space-y-4">
+              {/* Lançador 3 modos */}
+              <ServiceItemLauncherV3
+                storeId={storeId}
+                podeVerCustos={podeVerCustos}
+                onAddServicoCatalogo={onAddServicoCatalogo}
+                onOpenProductPicker={() => setProductPickerOpen(true)}
+                onAddManual={onAddManual}
+              />
+
+              {/* Atalhos comerciais de Brindes (abrem catálogo real — NUNCA genéricos) */}
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2.5">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Gift className="h-3.5 w-3.5 text-primary" /> Brindes do catálogo:
+                </span>
+                <ButtonV3 variant="outline" onClick={() => setGiftPickerMode("capinha")}>
+                  + Capinha de brinde
+                </ButtonV3>
+                <ButtonV3 variant="outline" onClick={() => setGiftPickerMode("pelicula")}>
+                  + Película de brinde
+                </ButtonV3>
+                <ButtonV3 variant="outline" onClick={() => setGiftPickerMode("combo")}>
+                  <Layers className="h-3.5 w-3.5" /> Combo Capinha + Película
+                </ButtonV3>
+                <ButtonV3 variant="ghost" onClick={() => setGiftPickerMode("outro")}>
+                  + Outro brinde
+                </ButtonV3>
+              </div>
+
+              {/* Lista de itens adicionados */}
+              {draft.itens.length > 0 ? (
+                <div className="space-y-2">
+                  {draft.itens.map((item) => {
+                    const isPeca = item.categoria === "peca";
+                    const isCobrado = item.kind === "cobrado";
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-border bg-background p-3 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
+                            {isPeca ? "Peça" : "Serviço"}
+                          </span>
+                          {item.produtoId ? (
+                            <span className="rounded-md bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+                              Estoque{item.sku ? ` · ${item.sku}` : ""}
+                            </span>
+                          ) : null}
+                          <input
+                            aria-label="Descrição do item"
+                            className="min-w-[180px] flex-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                            value={item.descricao}
+                            onChange={(e) => updItem(item.id, { descricao: e.target.value })}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeItem(item.id)}
+                            className="rounded-md p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            aria-label={`Remover ${item.descricao}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                          <label className="block">
+                            <span className="mb-0.5 block text-[10px] font-medium text-muted-foreground">Classificação</span>
+                            <select
+                              className={cn(inputCls, "py-1.5 text-xs")}
+                              value={item.kind}
+                              onChange={(e) => {
+                                const k = e.target.value as OrcamentoLinhaKindV3;
+                                updItem(item.id, {
+                                  kind: k,
+                                  valorUnitario: k === "cobrado" ? item.valorUnitario : 0,
+                                });
+                              }}
+                            >
+                              {CHARGE_KIND_OPTIONS_V3.map((o) => (
+                                <option key={o.value} value={o.value}>
+                                  {o.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="block">
+                            <span className="mb-0.5 block text-[10px] font-medium text-muted-foreground">Qtd</span>
+                            <input
+                              type="number"
+                              min={1}
+                              className={cn(inputCls, "py-1.5 text-right text-xs tabular-nums")}
+                              value={item.quantidade}
+                              onChange={(e) =>
+                                updItem(item.id, { quantidade: Math.max(1, Math.trunc(Number(e.target.value)) || 1) })
+                              }
+                            />
+                          </label>
+
+                          <label className="block">
+                            <span className="mb-0.5 block text-[10px] font-medium text-muted-foreground">
+                              {isCobrado ? "Valor unit." : "Valor cliente"}
+                            </span>
+                            <MoneyInputBRL
+                              value={isCobrado ? item.valorUnitario : 0}
+                              onChange={(v) => updItem(item.id, { valorUnitario: v ?? 0 })}
+                              disabled={!isCobrado}
+                              className="py-1.5 text-xs"
+                            />
+                          </label>
+
+                          {podeVerCustos ? (
+                            <label className="block">
+                              <span className="mb-0.5 block text-[10px] font-medium text-muted-foreground">Custo unit.</span>
+                              <MoneyInputBRL
+                                value={item.custoUnitario}
+                                onChange={(v) => updItem(item.id, { custoUnitario: v ?? 0 })}
+                                className="py-1.5 text-xs"
+                              />
+                            </label>
+                          ) : null}
+
+                          {isPeca ? (
+                            <label className="block">
+                              <span className="mb-0.5 block text-[10px] font-medium text-muted-foreground">
+                                Estoque (PR #437)
+                              </span>
+                              <select
+                                className={cn(inputCls, "py-1.5 text-xs")}
+                                value={item.movimentaEstoque ?? ""}
+                                onChange={(e) => {
+                                  const v = e.target.value as "" | MovimentaEstoqueV3;
+                                  updItem(item.id, {
+                                    movimentaEstoque: v === "" ? undefined : v,
+                                    baixaEstoque: v === "sim",
+                                  });
+                                }}
+                              >
+                                <option value="sim">Sim — baixa estoque</option>
+                                <option value="nao">Não — só custo</option>
+                                <option value="">Padrão legado</option>
+                              </select>
+                            </label>
+                          ) : (
+                            <div className="flex items-end pb-1 text-right text-xs font-semibold tabular-nums text-foreground">
+                              Subtotal: {isCobrado ? formatBRL(item.valorUnitario * item.quantidade) : "R$ 0,00"}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              </ResumoBloco>
+              ) : (
+                <p className="rounded-xl border border-dashed border-border bg-muted/15 px-4 py-5 text-center text-xs text-muted-foreground">
+                  Nenhum item lançado ainda — você pode abrir a OS sem orçamento fechado e preencher após o diagnóstico.
+                </p>
+              )}
+
+              {/* Desconto + Totais comerciais (Custo/Lucro/Margem protegidos por podeVerCustos!) */}
+              <div className="grid gap-3 rounded-xl border border-border bg-muted/15 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                <Campo label="Desconto comercial (R$)">
+                  <MoneyInputBRL
+                    value={draft.desconto}
+                    onChange={(v) => setDraft((d) => ({ ...d, desconto: v ?? 0 }))}
+                  />
+                </Campo>
+                <ResumoValor label="Total ao cliente" value={formatBRL(totais.total)} destaque />
+                {podeVerCustos ? (
+                  <>
+                    <ResumoValor
+                      label="Custo interno total"
+                      value={formatBRL(totais.custo)}
+                      hint={
+                        brindesCusto > 0 ? `Inclui ${formatBRL(brindesCusto)} em brindes` : undefined
+                      }
+                    />
+                    <ResumoValor
+                      label="Lucro bruto estimado"
+                      value={formatBRL(totais.lucro)}
+                      hint={
+                        totais.total > 0
+                          ? `Margem ${((totais.lucro / totais.total) * 100).toFixed(1)}%`
+                          : undefined
+                      }
+                      tone={totais.lucro >= 0 ? "ok" : "bad"}
+                    />
+                  </>
+                ) : null}
+              </div>
+
+              {/* BE-01: Recebimento real na abertura da OS (4 opções explícitas) */}
+              {!orcamento ? (
+                <div className="space-y-3 rounded-xl border border-border bg-background/60 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <Wallet className="h-3.5 w-3.5 text-primary" />
+                      Recebimento na abertura da OS
+                    </span>
+                    <span
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                        caixaSessao?.aberta
+                          ? "bg-success/10 text-success"
+                          : "bg-warning/10 text-warning",
+                      )}
+                    >
+                      {caixaSessao?.aberta ? "Caixa aberto na unidade" : "Sem caixa aberto (somente previsão)"}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+                    {(
+                      [
+                        ["posterior", "Receber posteriormente", "Sem lançamento financeiro agora"],
+                        ["previsao", "Registrar previsão", "Apenas forma/sinal informado"],
+                        ["sinal_agora", "Receber sinal agora", "Entrada real no caixa aberto"],
+                        ["integral_agora", "Receber integral agora", "Quita mantendo OS aberta"],
+                      ] as const
+                    ).map(([m, titulo, sub]) => {
+                      const exigeCaixa = m === "sinal_agora" || m === "integral_agora";
+                      const bloqueado = exigeCaixa && !caixaSessao?.aberta;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          disabled={bloqueado}
+                          onClick={() => {
+                            setRecebimentoModo(m);
+                            if (m === "integral_agora") {
+                              setSplitsIniciais([{ forma: splitsIniciais[0]?.forma ?? "pix", valor: totais.total }]);
+                            } else if (m === "sinal_agora" && somaSplitV3(splitsIniciais) <= 0) {
+                              setSplitsIniciais([{ forma: "pix", valor: Math.round(totais.total * 50) / 100 }]);
+                            }
+                          }}
+                          className={cn(
+                            "rounded-lg border p-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+                            recebimentoModo === m
+                              ? "border-primary bg-primary/10 text-foreground"
+                              : "border-border bg-card text-muted-foreground hover:bg-muted/40",
+                          )}
+                        >
+                          <p className="text-xs font-semibold text-foreground">{titulo}</p>
+                          <p className="mt-0.5 text-[10px] text-muted-foreground">{sub}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {recebimentoModo === "previsao" ? (
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <Campo label="Forma prevista">
+                        <select
+                          className={inputCls}
+                          value={draft.pagamento.forma}
+                          onChange={(e) =>
+                            setPagamento({ forma: e.target.value as NovaOSPagamentoPrevistoV3["forma"] })
+                          }
+                        >
+                          {FORMA_PAGAMENTO_V3.map((f) => (
+                            <option key={f.value} value={f.value}>
+                              {f.label}
+                            </option>
+                          ))}
+                        </select>
+                      </Campo>
+                      <Campo label="Sinal informado (não recebido)">
+                        <MoneyInputBRL
+                          value={draft.pagamento.sinal ?? null}
+                          onChange={(v) => setPagamento({ sinal: v ?? undefined })}
+                        />
+                      </Campo>
+                      <Campo label="Vencimento previsto">
+                        <input
+                          type="date"
+                          className={inputCls}
+                          value={toDateInput(draft.pagamento.vencimentoPrevisto)}
+                          onChange={(e) =>
+                            setPagamento({
+                              vencimentoPrevisto: e.target.value ? ancoraDiaIsoV3(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </Campo>
+                    </div>
+                  ) : null}
+
+                  {recebimentoModo === "sinal_agora" || recebimentoModo === "integral_agora" ? (
+                    <div className="space-y-2.5 rounded-lg border border-primary/30 bg-primary/5 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-medium text-foreground">
+                          Formas de recebimento imediato (lança oficialmente no Caixa + Conta a Receber, mantendo status técnico <strong>Aberta</strong>)
+                        </p>
+                        <ButtonV3
+                          variant="outline"
+                          onClick={() =>
+                            setSplitsIniciais((prev) => [
+                              ...prev,
+                              { forma: "dinheiro", valor: Math.max(0, Math.round((totais.total - somaSplitV3(prev)) * 100) / 100) },
+                            ])
+                          }
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Dividir forma
+                        </ButtonV3>
+                      </div>
+
+                      {splitsIniciais.map((sp, idx) => (
+                        <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_160px_auto]">
+                          <select
+                            aria-label={`Forma de pagamento ${idx + 1}`}
+                            className={cn(inputCls, "py-1.5 text-xs")}
+                            value={sp.forma}
+                            onChange={(e) =>
+                              setSplitsIniciais((prev) =>
+                                prev.map((l, i) => (i === idx ? { ...l, forma: e.target.value as FormaRecebimentoV3 } : l)),
+                              )
+                            }
+                          >
+                            {(["pix", "dinheiro", "debito", "credito"] as FormaRecebimentoV3[]).map((f) => (
+                              <option key={f} value={f}>
+                                {formaLabelRecebimentoV3(f)}
+                              </option>
+                            ))}
+                          </select>
+                          <MoneyInputBRL
+                            value={sp.valor}
+                            onChange={(v) =>
+                              setSplitsIniciais((prev) =>
+                                prev.map((l, i) => (i === idx ? { ...l, valor: v ?? 0 } : l)),
+                              )
+                            }
+                            className="py-1.5 text-xs"
+                          />
+                          {splitsIniciais.length > 1 ? (
+                            <ButtonV3
+                              variant="ghost"
+                              onClick={() => setSplitsIniciais((prev) => prev.filter((_, i) => i !== idx))}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </ButtonV3>
+                          ) : null}
+                        </div>
+                      ))}
+
+                      <div className="grid grid-cols-3 gap-2 border-t border-border/60 pt-2 text-xs">
+                        <div>
+                          <span className="block text-[10px] text-muted-foreground">Total da OS</span>
+                          <strong className="tabular-nums text-foreground">{formatBRL(totais.total)}</strong>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-muted-foreground">Recebido agora</span>
+                          <strong className="tabular-nums text-success">{formatBRL(somaSplitV3(splitsIniciais))}</strong>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-muted-foreground">Saldo restante</span>
+                          <strong className="tabular-nums text-foreground">
+                            {formatBRL(Math.max(0, totais.total - somaSplitV3(splitsIniciais)))}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* ================================================================
+              ETAPA 5 — GARANTIA E CONCLUSÃO
+              ================================================================ */}
+          {currentStepId === "garantia" ? (
+            <div className="space-y-4">
+              {/* Garantias individuais por serviço lançado */}
+              {servicosDoDraft.length > 0 ? (
+                <div className="space-y-2.5 rounded-xl border border-border bg-background/60 p-3.5">
+                  <p className="text-xs font-semibold text-foreground">
+                    Coberturas individuais por serviço ({servicosDoDraft.length})
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Cada serviço preserva seu próprio prazo e termo — nunca reduzidos a um único prazo geral incorreto.
+                  </p>
+                  {servicosDoDraft.map((srv) => (
+                    <div key={srv.id} className="space-y-2 rounded-lg border border-border bg-card p-3">
+                      <p className="text-xs font-semibold text-foreground">{srv.descricao}</p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <Campo label="Modelo de cobertura">
+                          <select
+                            className={cn(inputCls, "py-1.5 text-xs")}
+                            value={srv.garantiaModeloId ?? "padrao_90"}
+                            onChange={(e) => {
+                              const modeloId = e.target.value;
+                              const prazo = prazoPadraoGarantiaV3(modeloId);
+                              updItem(srv.id, {
+                                garantiaModeloId: modeloId,
+                                garantiaDias: prazo,
+                                ...(termosServicosEditados[srv.id] ? {} : { garantiaTermo: undefined }),
+                              });
+                            }}
+                          >
+                            {GARANTIA_CATALOGO_V3.map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.titulo} ({g.prazoDiasPadrao}d)
+                              </option>
+                            ))}
+                          </select>
+                        </Campo>
+                        <Campo label="Prazo (dias)">
+                          <input
+                            type="number"
+                            min={0}
+                            className={cn(inputCls, "py-1.5 text-xs tabular-nums")}
+                            value={srv.garantiaDias ?? 90}
+                            onChange={(e) =>
+                              updItem(srv.id, { garantiaDias: Math.max(0, Math.trunc(Number(e.target.value)) || 0) })
+                            }
+                          />
+                        </Campo>
+                      </div>
+                      <Campo label="Termo complementar deste serviço (opcional)">
+                        <textarea
+                          rows={2}
+                          className={cn(inputCls, "py-1.5 text-xs")}
+                          value={srv.garantiaTermo ?? ""}
+                          onChange={(e) => {
+                            setTermosServicosEditados((prev) => ({ ...prev, [srv.id]: true }));
+                            updItem(srv.id, { garantiaTermo: e.target.value });
+                          }}
+                          placeholder="Personalize condições específicas deste serviço sem sobrescrever ao trocar de modelo…"
+                        />
+                      </Campo>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {/* Garantia geral / padrão da OS */}
+              <div className="space-y-3 rounded-xl border border-border bg-muted/15 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-foreground">Modelo de garantia geral da OS</p>
+                  {garantiaTermoEditado ? (
+                    <ButtonV3 variant="ghost" onClick={restaurarTextoModelo}>
+                      Restaurar texto do modelo
+                    </ButtonV3>
+                  ) : null}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Campo label="Modelo">
+                    <select
+                      className={inputCls}
+                      value={draft.garantia.modelo}
+                      onChange={(e) => escolherGarantia(e.target.value)}
+                    >
+                      {GARANTIA_TEMPLATES_V3.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.nome}
+                        </option>
+                      ))}
+                    </select>
+                  </Campo>
+                  <Campo label="Prazo geral (dias)">
+                    <input
+                      type="number"
+                      min={0}
+                      className={inputCls}
+                      value={draft.garantia.prazoDias ?? 0}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          garantia: { ...d.garantia, prazoDias: Math.max(0, Math.trunc(Number(e.target.value)) || 0) },
+                        }))
+                      }
+                    />
+                  </Campo>
+                </div>
+                <Campo label="Termo de garantia">
+                  <textarea
+                    rows={3}
+                    className={inputCls}
+                    value={draft.garantia.termo ?? ""}
+                    onChange={(e) => {
+                      setGarantiaTermoEditado(true);
+                      setDraft((d) => ({ ...d, garantia: { ...d.garantia, termo: e.target.value } }));
+                    }}
+                    placeholder="Condições de garantia impressas no termo…"
+                  />
+                </Campo>
+              </div>
+
+              {/* Resumo de conferência antes de criar */}
               <div className="grid gap-3 sm:grid-cols-2">
-                {orcamento ? (
-                  <ResumoBloco titulo="Orçamento">
-                    <p className="text-sm text-foreground">Proposta de hoje · validade de {VALIDADE_PADRAO_DIAS} dias</p>
-                    <p className="text-xs text-muted-foreground">Nada é recebido. Aprovação e envio seguem no painel de orçamento da OS.</p>
-                  </ResumoBloco>
-                ) : (
-                  <ResumoBloco titulo="Pagamento previsto">
-                    <p className="text-sm text-foreground">{pagamentoFormaLabelV3(draft.pagamento.forma)}{draft.pagamento.sinal ? ` · sinal ${formatBRL(draft.pagamento.sinal)}` : ""}</p>
-                    <p className="text-xs text-muted-foreground">Recebimento real no PDV de Serviço.</p>
-                  </ResumoBloco>
-                )}
-                <ResumoBloco titulo="Garantia prevista">
-                  <p className="text-sm text-foreground">{draft.garantia.label}{draft.garantia.prazoDias ? ` · ${draft.garantia.prazoDias} dias` : ""}</p>
+                <ResumoBloco titulo="Cliente e aparelho">
+                  <p className="text-sm font-semibold text-foreground">{draft.cliente.nome || "Não informado"}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {deviceLabel || "Equipamento não informado"}
+                    {draft.equipamento.cor ? ` · ${draft.equipamento.cor}` : ""}
+                  </p>
+                  {draft.equipamento.acessorios.length > 0 ? (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Acessórios recebidos: {draft.equipamento.acessorios.join(", ")}
+                    </p>
+                  ) : null}
+                </ResumoBloco>
+                <ResumoBloco titulo="Recepção e valores">
+                  <p className="text-xs text-foreground">
+                    <strong>Defeito:</strong> {draft.problema.defeitoRelatado || "Não informado"}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Entrada: {entradaLida ? formatarDataOperacionalV3(entradaLida) : "Sem entrada física"}
+                    {previsaoLida ? ` · Previsão: ${formatarDataOperacionalV3(previsaoLida)}` : ""}
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-primary">
+                    Total cliente: {formatBRL(totais.total)}
+                    {!orcamento ? ` · ${pagamentoFormaLabelV3(draft.pagamento.forma)}` : ""}
+                  </p>
                 </ResumoBloco>
               </div>
             </div>
-          )}
+          ) : null}
         </div>
 
-        {/* Footer */}
-        <footer className="flex flex-none flex-col gap-2 border-t border-border bg-card px-5 py-3 sm:flex-row sm:items-center">
-          {erro ? (
-            <p className="flex items-center gap-1.5 text-xs text-destructive sm:flex-1 sm:min-w-0">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span className="min-w-0">{erro}</span>
-            </p>
-          ) : (
-            <div className="hidden items-center gap-4 text-xs sm:flex sm:flex-1 sm:min-w-0">
-              <span className="text-muted-foreground">Total ao cliente <strong className="text-foreground">{formatBRL(totais.total)}</strong></span>
-              <span className="text-muted-foreground">Lucro <strong className={totais.lucro >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}>{formatBRL(totais.lucro)}</strong></span>
-            </div>
-          )}
-          <div className="flex items-center justify-end gap-2">
-            <ButtonV3 variant="ghost" onClick={requestClose} disabled={salvando}>Cancelar</ButtonV3>
-            <ButtonV3 variant="outline" onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0 || salvando}>
+        {/* RODAPÉ FIXO EM LINHA ÚNICA NO DESKTOP (1366×768) */}
+        <footer className="flex flex-none items-center justify-between gap-3 border-t border-border bg-card px-4 py-2.5 sm:px-5">
+          <div className="hidden min-w-0 items-center gap-2 lg:flex">
+            <span className="shrink-0 text-xs font-semibold tabular-nums text-foreground">
+              Total: {formatBRL(totais.total)}
+            </span>
+            {!stepStatus.prontoCriar ? (
+              <span className="truncate text-[11px] text-warning">
+                Faltam: {stepStatus.pendencias.join(", ")}
+              </span>
+            ) : (
+              <span className="truncate text-[11px] text-success">Pronto para criar</span>
+            )}
+          </div>
+          <div className="flex w-full items-center justify-end gap-2 lg:w-auto">
+            <ButtonV3 variant="ghost" onClick={requestClose} disabled={salvando}>
+              Cancelar
+            </ButtonV3>
+            <ButtonV3
+              variant="outline"
+              onClick={() => setStep((s) => Math.max(0, s - 1))}
+              disabled={step === 0 || salvando}
+            >
               <ChevronLeft className="h-4 w-4" aria-hidden /> Voltar
             </ButtonV3>
-            {step < STEPS.length - 1 ? (
-              <ButtonV3 variant="outline" onClick={() => setStep((s) => Math.min(STEPS.length - 1, s + 1))} disabled={salvando}>
+            {step < STEPS_V3.length - 1 ? (
+              <ButtonV3
+                variant="outline"
+                onClick={() => setStep((s) => Math.min(STEPS_V3.length - 1, s + 1))}
+                disabled={salvando}
+              >
                 Próximo <ChevronRight className="h-4 w-4" aria-hidden />
               </ButtonV3>
             ) : null}
-            <ButtonV3 variant="primary" onClick={handleCriar} disabled={salvando}>
+            <ButtonV3
+              variant="primary"
+              onClick={handleCriar}
+              disabled={salvando}
+              aria-disabled={!stepStatus.prontoCriar || salvando}
+              title={
+                stepStatus.prontoCriar
+                  ? undefined
+                  : `Preencha os campos obrigatórios: ${stepStatus.pendencias.join(", ")}`
+              }
+              className={cn(!stepStatus.prontoCriar && "opacity-65")}
+            >
               {salvando ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
-              {salvando ? (orcamento ? "Registrando…" : "Criando…") : orcamento ? "Registrar orçamento" : "Criar Ordem de Serviço"}
+              {salvando ? (orcamento ? "Registrando…" : "Criando…") : orcamento ? "Registrar orçamento" : "Criar OS"}
             </ButtonV3>
           </div>
         </footer>
@@ -1153,12 +1963,20 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
             <p className="mt-1.5 text-xs text-muted-foreground">
               Rascunho salvo às {horaCurta(restoreState.savedAt)}. Deseja continuar de onde parou ou começar uma nova?
             </p>
-            <p className="mt-1 text-[11px] text-muted-foreground">A senha do aparelho não é salva no rascunho — reinforme se necessário.</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              A senha do aparelho não é salva no rascunho — reinforme se necessário.
+            </p>
             <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <ButtonV3 variant="outline" className="text-destructive hover:text-destructive" onClick={() => setPendingDiscard("reset")}>
+              <ButtonV3
+                variant="outline"
+                className="text-destructive hover:text-destructive"
+                onClick={() => setPendingDiscard("reset")}
+              >
                 Descartar e começar nova
               </ButtonV3>
-              <ButtonV3 variant="primary" onClick={continuarRascunho}>Continuar rascunho</ButtonV3>
+              <ButtonV3 variant="primary" onClick={continuarRascunho}>
+                Continuar rascunho
+              </ButtonV3>
             </div>
           </DraftOverlayV3>
         ) : null}
@@ -1171,35 +1989,70 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
               Deseja descartar o rascunho ou manter para continuar depois? Os dados ficam salvos automaticamente nesta unidade.
             </p>
             <div className="mt-4 flex flex-col gap-2">
-              <ButtonV3 variant="primary" onClick={() => setCloseConfirm(false)}>Continuar editando</ButtonV3>
-              <ButtonV3 variant="outline" onClick={() => { setCloseConfirm(false); onClose(); }}>Manter rascunho e sair</ButtonV3>
-              <ButtonV3 variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => setPendingDiscard("close")}>
+              <ButtonV3 variant="primary" onClick={() => setCloseConfirm(false)}>
+                Continuar editando
+              </ButtonV3>
+              <ButtonV3
+                variant="outline"
+                onClick={() => {
+                  setCloseConfirm(false);
+                  onClose();
+                }}
+              >
+                Manter rascunho e sair
+              </ButtonV3>
+              <ButtonV3
+                variant="ghost"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => setPendingDiscard("close")}
+              >
                 Descartar rascunho
               </ButtonV3>
             </div>
           </DraftOverlayV3>
         ) : null}
 
-        {/* Confirmar descarte definitivo do rascunho */}
+        {/* Confirmar descarte definitivo */}
         {pendingDiscard ? (
           <DraftOverlayV3>
             <h3 className="text-sm font-semibold text-foreground">Descartar o rascunho?</h3>
-            <p className="mt-1.5 text-xs text-muted-foreground">Esta ação não pode ser desfeita. Os dados preenchidos serão apagados desta unidade.</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              Esta ação não pode ser desfeita. Os dados preenchidos serão apagados desta unidade.
+            </p>
             <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <ButtonV3 variant="outline" onClick={() => setPendingDiscard(null)}>Cancelar</ButtonV3>
-              <ButtonV3 variant="primary" className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={confirmarDescarte}>
+              <ButtonV3 variant="outline" onClick={() => setPendingDiscard(null)}>
+                Cancelar
+              </ButtonV3>
+              <ButtonV3
+                variant="primary"
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={confirmarDescarte}
+              >
                 Sim, descartar
               </ButtonV3>
             </div>
           </DraftOverlayV3>
         ) : null}
 
+        {/* Picker oficial de Peças / Estoque */}
         <ProductPickerV3
-          open={itPickerOpen}
+          open={productPickerOpen}
           storeId={storeId}
-          onSelect={onSelecionarProdutoItem}
-          onClose={() => setItPickerOpen(false)}
-          titulo="Adicionar peça do catálogo"
+          onSelect={onAddProdutoEstoque}
+          onClose={() => setProductPickerOpen(false)}
+          titulo="Adicionar peça do estoque oficial"
+        />
+
+        {/* Picker específico de Brindes & Combo (Capinha / Película / Outro / Combo) */}
+        <GiftPickerV3
+          open={giftPickerMode !== null}
+          mode={giftPickerMode ?? "capinha"}
+          storeId={storeId}
+          deviceLabel={deviceLabel || undefined}
+          modelKey={deviceModelKey}
+          podeVerCustos={podeVerCustos}
+          onConfirm={onConfirmGifts}
+          onClose={() => setGiftPickerMode(null)}
         />
       </div>
     </div>
@@ -1207,14 +2060,39 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
 }
 
 // ---------------------------------------------------------------------------
-// Subcomponentes pequenos
+// Subcomponentes auxiliares
 // ---------------------------------------------------------------------------
 
-function ResumoValor({ label, value, destaque, hint, tone }: { label: string; value: string; destaque?: boolean; hint?: string; tone?: "ok" | "bad" }) {
+function ResumoValor({
+  label,
+  value,
+  destaque,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: string;
+  destaque?: boolean;
+  hint?: string;
+  tone?: "ok" | "bad";
+}) {
   return (
-    <div className="rounded-lg border border-border bg-background/40 p-2.5">
+    <div className="rounded-lg border border-border bg-background/60 p-2.5">
       <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">{label}</p>
-      <p className={cn("text-base font-semibold tabular-nums", destaque ? "text-primary" : tone === "ok" ? "text-emerald-600 dark:text-emerald-400" : tone === "bad" ? "text-destructive" : "text-foreground")}>{value}</p>
+      <p
+        className={cn(
+          "text-base font-semibold tabular-nums",
+          destaque
+            ? "text-primary"
+            : tone === "ok"
+              ? "text-success"
+              : tone === "bad"
+                ? "text-destructive"
+                : "text-foreground",
+        )}
+      >
+        {value}
+      </p>
       {hint ? <p className="text-[10px] text-muted-foreground">{hint}</p> : null}
     </div>
   );
@@ -1222,14 +2100,13 @@ function ResumoValor({ label, value, destaque, hint, tone }: { label: string; va
 
 function ResumoBloco({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
-    <div className="rounded-xl border border-border bg-background/40 p-3">
+    <div className="rounded-xl border border-border bg-background/50 p-3">
       <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">{titulo}</p>
       {children}
     </div>
   );
 }
 
-/** Overlay centralizado para os diálogos de rascunho (restaurar / descartar / fechar). */
 function DraftOverlayV3({ children }: { children: ReactNode }) {
   return (
     <div className="absolute inset-0 z-[70] flex items-center justify-center bg-foreground/50 p-4 backdrop-blur-sm">
@@ -1244,12 +2121,6 @@ function horaCurta(iso: string): string {
   return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 }
 
-// ---------------------------------------------------------------------------
-// Helpers de data (datetime-local / date) ↔ ISO
-// ---------------------------------------------------------------------------
-
-// A2-001 · F15b: dia CIVIL da loja nos dois sentidos — gravar `new Date("aaaa-mm-dd")` era
-// meia-noite UTC (= véspera às 21h em UTC-3) e o vencimento voltava 1 dia na tela/impressão.
 function toDateInput(iso?: string): string {
   if (!iso) return "";
   return diaNaLojaV3(iso);

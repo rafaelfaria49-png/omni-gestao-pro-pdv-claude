@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/auth", () => ({ auth: vi.fn(async () => ({ user: { id: "u1", name: "Operador Teste" } })) }));
-vi.mock("@/lib/auth/guard-enterprise", () => ({ requireEnterpriseWith: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/auth/guard-enterprise", () => ({ requireEnterpriseWith: vi.fn(async () => ({ ok: true, permissions: { operacoes: { editarOs: true, verCustos: true } } })) }));
 vi.mock("@/components/operacoes/lovable/api/os", () => ({ gerarOrcamentoDaOS: vi.fn(async () => ({})) }));
 
 type AnyFn = (...args: any[]) => any;

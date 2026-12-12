@@ -9,7 +9,7 @@
 // ============================================================================
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, ClipboardCheck, KeyRound, Loader2, PenLine, Plus, Save, ShieldAlert, Smartphone, Trash2, Upload } from "lucide-react";
+import { Camera, ClipboardCheck, Eye, EyeOff, KeyRound, Loader2, PenLine, Plus, Save, ShieldAlert, Smartphone, Trash2, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { OrdemServico } from "@/types/os";
 import {
@@ -103,6 +103,28 @@ export function ProvaEntradaV3({
   const [estado, setEstado] = useState<EstadoFisicoItemV3[]>(prova.estadoFisico);
   const [avarias, setAvarias] = useState<AvariaV3[]>(prova.avarias);
   const [cred, setCred] = useState<CredenciaisEntradaV3>(prova.credenciais);
+  // SEC-03: credenciais editáveis iniciam sempre mascaradas; revelação expira em 15s.
+  const [credenciaisVisiveis, setCredenciaisVisiveis] = useState(false);
+  const remaskTimerRef = useRef<number | null>(null);
+  const toggleCredenciais = () => {
+    if (remaskTimerRef.current) {
+      window.clearTimeout(remaskTimerRef.current);
+      remaskTimerRef.current = null;
+    }
+    setCredenciaisVisiveis((prev) => {
+      const next = !prev;
+      if (next) {
+        remaskTimerRef.current = window.setTimeout(() => {
+          setCredenciaisVisiveis(false);
+          remaskTimerRef.current = null;
+        }, 15_000);
+      }
+      return next;
+    });
+  };
+  useEffect(() => () => {
+    if (remaskTimerRef.current) window.clearTimeout(remaskTimerRef.current);
+  }, []);
   const [acessorios, setAcessorios] = useState<AcessorioEntradaV3[]>(prova.acessorios);
   const [dirty, setDirty] = useState(false);
   const [acDirty, setAcDirty] = useState(false);
@@ -334,15 +356,21 @@ export function ProvaEntradaV3({
           <input className={cn(inputCls, "mt-2")} value={avDesc} onChange={(e) => setAvDesc(e.target.value)} placeholder="Descrição (opcional)" maxLength={160} />
         </div>
 
-        {/* 4. Credenciais */}
+        {/* 4. Credenciais (SEC-03: mascaradas por padrão, revelação temporária 15s) */}
         <div>
-          <p className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            <KeyRound className="h-3.5 w-3.5" aria-hidden /> Credenciais
-          </p>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <KeyRound className="h-3.5 w-3.5" aria-hidden /> Credenciais (protegidas)
+            </p>
+            <ButtonV3 variant="ghost" className="h-7 px-2 text-xs" onClick={toggleCredenciais}>
+              {credenciaisVisiveis ? <EyeOff className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
+              {credenciaisVisiveis ? "Ocultar (auto 15s)" : "Mostrar credenciais"}
+            </ButtonV3>
+          </div>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-[11px] text-muted-foreground">PIN</span>
-              <input className={inputCls} value={cred.pin ?? ""} onChange={(e) => mutCred({ pin: e.target.value })} placeholder="Ex.: 0000" maxLength={20} />
+              <input className={inputCls} type={credenciaisVisiveis ? "text" : "password"} autoComplete="off" value={cred.pin ?? ""} onChange={(e) => mutCred({ pin: e.target.value })} placeholder="Ex.: 0000" maxLength={20} />
             </label>
             <label className="block">
               <span className="mb-1 block text-[11px] text-muted-foreground">Tipo de senha</span>
@@ -354,22 +382,22 @@ export function ProvaEntradaV3({
             </label>
             <label className="block">
               <span className="mb-1 block text-[11px] text-muted-foreground">Conta Google</span>
-              <input className={inputCls} value={cred.contaGoogle ?? ""} onChange={(e) => mutCred({ contaGoogle: e.target.value })} placeholder="email@gmail.com" maxLength={120} />
+              <input className={inputCls} type={credenciaisVisiveis ? "text" : "password"} autoComplete="off" value={cred.contaGoogle ?? ""} onChange={(e) => mutCred({ contaGoogle: e.target.value })} placeholder="email@gmail.com" maxLength={120} />
             </label>
             <label className="block">
               <span className="mb-1 block text-[11px] text-muted-foreground">Conta Apple / iCloud</span>
-              <input className={inputCls} value={cred.contaApple ?? ""} onChange={(e) => mutCred({ contaApple: e.target.value })} placeholder="email@icloud.com" maxLength={120} />
+              <input className={inputCls} type={credenciaisVisiveis ? "text" : "password"} autoComplete="off" value={cred.contaApple ?? ""} onChange={(e) => mutCred({ contaApple: e.target.value })} placeholder="email@icloud.com" maxLength={120} />
             </label>
           </div>
           {cred.senhaTipo === "padrao" ? (
             <div className="mt-2">
               <span className="mb-1 block text-[11px] text-muted-foreground">Senha padrão (desenho)</span>
-              <PatternPadV3 value={cred.senha ?? ""} onChange={(v) => mutCred({ senha: v })} />
+              <PatternPadV3 value={cred.senha ?? ""} onChange={(v) => mutCred({ senha: v })} masked={!credenciaisVisiveis} onToggleMask={toggleCredenciais} />
             </div>
           ) : (
             <label className="mt-2 block">
               <span className="mb-1 block text-[11px] text-muted-foreground">Senha de desbloqueio</span>
-              <input className={inputCls} value={cred.senha ?? ""} onChange={(e) => mutCred({ senha: e.target.value })} placeholder="Senha" maxLength={60} />
+              <input className={inputCls} type={credenciaisVisiveis ? "text" : "password"} autoComplete="off" value={cred.senha ?? ""} onChange={(e) => mutCred({ senha: e.target.value })} placeholder="Senha" maxLength={60} />
             </label>
           )}
           <div className="mt-2 flex flex-wrap gap-4">
@@ -382,7 +410,7 @@ export function ProvaEntradaV3({
               Biometria (digital)
             </label>
           </div>
-          <p className="mt-1 text-[11px] text-muted-foreground">As credenciais são <strong>mascaradas</strong> na OS impressa entregue ao cliente.</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">Por privacidade (SEC-01/03), credenciais nunca são impressas na Via do Cliente, Via Interna, etiquetas, recibos ou mensagens.</p>
         </div>
 
         {/* Salvar (estado físico + avarias + credenciais) */}

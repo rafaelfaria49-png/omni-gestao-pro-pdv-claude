@@ -27,6 +27,7 @@ import {
   verifyGenericSupervisorAuthorization,
   verifyScopedSupervisorAuthorization,
 } from "./supervisor-authorization"
+import { __setSupervisorIndividualInstaladoForTests } from "./supervisor-credentials"
 
 const SECRET = "segredo-de-teste-security-closure-003"
 const USER = "op-1"
@@ -54,6 +55,8 @@ const escopada = (session = sessao()) =>
   verifyScopedSupervisorAuthorization({ session, storeId: LOJA, action: ACAO, resource: RECURSO })
 
 beforeEach(() => {
+  // Esquema individual ausente: contrato legado puro (o comportamento individual é coberto no PG).
+  __setSupervisorIndividualInstaladoForTests(false)
   h.jar.clear()
   h.findFirst.mockReset()
   h.findFirst.mockResolvedValue({ id: "sup-1", name: "Supervisora" })
@@ -104,7 +107,7 @@ describe("consumidor ESCOPADO", () => {
   it("transação informada: a revalidação usa o cliente da transação", async () => {
     await armar()
     const tx = { user: { findFirst: vi.fn(async () => ({ id: "sup-1", name: "S" })) } }
-    const r = await verifyScopedSupervisorAuthorization({ session: sessao(), storeId: LOJA, action: ACAO, resource: RECURSO, db: tx })
+    const r = await verifyScopedSupervisorAuthorization({ session: sessao(), storeId: LOJA, action: ACAO, resource: RECURSO, db: tx as never })
     expect(r.ok).toBe(true)
     expect(tx.user.findFirst).toHaveBeenCalledTimes(1)
     expect(h.findFirst).not.toHaveBeenCalled()

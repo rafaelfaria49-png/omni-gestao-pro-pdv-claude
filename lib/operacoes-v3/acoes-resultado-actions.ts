@@ -10,7 +10,19 @@ import type { OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { comResultadoV3, type ResultadoAcaoV3 } from "./resultado-acao";
 import { aplicarTransicaoStatusV3, type AplicarTransicaoStatusOptsV3 } from "./status-actions";
-import { registrarEntregaV3, type RegistrarEntregaInputV3 } from "./entrega-actions";
+import {
+  autorizarEntregaSemCobrancaV3,
+  entregarOSNoCaixaV3,
+  registrarEntregaV3,
+  revogarEntregaSemCobrancaV3,
+  type AutorizarEntregaSemCobrancaResultV3,
+  type RevogarEntregaSemCobrancaResultV3,
+  type EntregarOSNoCaixaInputV3,
+  type EntregarOSNoCaixaResultV3,
+  type RegistrarEntregaInputV3,
+} from "./entrega-actions";
+import { receberOSNoCaixaV3, type ReceberOSNoCaixaResultV3 } from "./pdv-servico-actions";
+import type { EntregaSemCobrancaSolicitacaoV3 } from "./delivery-financial-guard";
 import {
   finalizarAtendimentoRapidoV3,
   type FinalizarAtendimentoRapidoResultV3,
@@ -85,5 +97,60 @@ export async function finalizarAtendimentoRapidoV3ComResultado(
     () => finalizarAtendimentoRapidoV3(storeId, input),
     "Não foi possível confirmar o atendimento agora. Finalize novamente: o mesmo atendimento não é cobrado duas vezes.",
     "atendimento-rapido",
+  );
+}
+
+// ── A3 · D-CAIXA (OPS-V3-A3-FINAL-RECONCILIATION-002): telas do Caixa usam ESTAS versões. ──
+
+export async function receberOSNoCaixaV3ComResultado(
+  storeId: string,
+  osId: string,
+  input: Parameters<typeof receberOSNoCaixaV3>[2],
+): Promise<ResultadoAcaoV3<ReceberOSNoCaixaResultV3>> {
+  return comResultadoV3(
+    () => receberOSNoCaixaV3(storeId, osId, input),
+    "Não foi possível registrar o recebimento agora. Confira o saldo da OS antes de tentar de novo: o mesmo recebimento não é cobrado duas vezes.",
+    "caixa-receber",
+  );
+}
+
+export async function entregarOSNoCaixaV3ComResultado(
+  storeId: string,
+  osId: string,
+  input: EntregarOSNoCaixaInputV3 = {},
+): Promise<ResultadoAcaoV3<EntregarOSNoCaixaResultV3>> {
+  const r = await comResultadoV3(
+    () => entregarOSNoCaixaV3(storeId, osId, input),
+    "Não foi possível registrar a entrega agora. Atualize a OS e confira o status antes de tentar de novo.",
+    "caixa-entrega",
+  );
+  if (!r.ok) return r;
+  const aviso = await avisoBaixaEstoquePendenteV3((storeId ?? "").trim(), (osId ?? "").trim()).catch(() => undefined);
+  return aviso ? { ...r, aviso } : r;
+}
+
+/** Gerente pré-autoriza a entrega sem cobrança (PIN de supervisor escopado à OS). */
+export async function autorizarEntregaSemCobrancaV3ComResultado(
+  storeId: string,
+  osId: string,
+  solicitacao: EntregaSemCobrancaSolicitacaoV3,
+): Promise<ResultadoAcaoV3<AutorizarEntregaSemCobrancaResultV3>> {
+  return comResultadoV3(
+    () => autorizarEntregaSemCobrancaV3(storeId, osId, solicitacao),
+    "Não foi possível registrar a autorização agora. Atualize a OS e tente de novo.",
+    "dispensa-cobranca",
+  );
+}
+
+/** SECURITY-CLOSURE-003: revoga a dispensa ainda não usada (motivo obrigatório; trilha preservada). */
+export async function revogarEntregaSemCobrancaV3ComResultado(
+  storeId: string,
+  osId: string,
+  input: { motivo: string },
+): Promise<ResultadoAcaoV3<RevogarEntregaSemCobrancaResultV3>> {
+  return comResultadoV3(
+    () => revogarEntregaSemCobrancaV3(storeId, osId, input),
+    "Não foi possível revogar a dispensa agora. Atualize a OS e tente de novo.",
+    "dispensa-cobranca-revogacao",
   );
 }

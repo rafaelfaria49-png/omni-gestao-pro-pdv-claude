@@ -12,6 +12,8 @@
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
+import { redigirOSDoResultadoV3 } from "./cost-privacy";
+import { podeVerCustosV3 } from "./custo-catalogo-server";
 import type { Session } from "next-auth";
 import type { EventoTimeline, EventoTipo, OrdemServico } from "@/types/os";
 import { auth } from "@/auth";
@@ -116,7 +118,7 @@ export async function salvarGarantiaOSV3(storeId: string, osId: string, input: S
     return { next, extra: mudou };
   });
   emitirEventoOperacaoV3({ tipo: "os_garantia_criada", os: salva, storeId: sid, origem: "garantia", metadata: { modelo: modelo.id, prazoDias, alterada } });
-  return salva;
+  return redigirOSDoResultadoV3(salva, await podeVerCustosV3(storeId));
 }
 
 /** Reemissão explícita; preserva o legado e nunca fabrica uma emissão original. */
@@ -125,7 +127,7 @@ export async function reemitirTermoGarantiaLegadoV3(storeId: string, osId: strin
   const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.garantia, "Sem permissão para reemitir o termo de garantia.");
   if (!guard.ok) throw new Error(guard.error);
   if (!input.motivo?.trim()) throw new Error("Informe o motivo obrigatório da reemissão.");
-  return (await mutar(sid, id, async (payload, tx) => {
+  return redigirOSDoResultadoV3((await mutar(sid, id, async (payload, tx) => {
     if (lerVersoesTermoGarantiaV3(payload).length) throw new Error("Já existe versão emitida. Reabra o documento.");
     if (!lerEntregaV3(payload).entregue) throw new Error("Confirme a entrega antes de emitir o termo.");
     if (input.esperado !== assinaturaGarantiasServicosV3(payload)) throw new Error("A garantia mudou. Reabra a reemissão.");
@@ -143,7 +145,7 @@ export async function reemitirTermoGarantiaLegadoV3(storeId: string, osId: strin
     if (!Object.prototype.hasOwnProperty.call(payload, "garantiasOperacionais")) delete next.garantiasOperacionais;
     else next.garantiasOperacionais = payload.garantiasOperacionais;
     return { next: { ...next, timeline: appendTimeline(next, makeEvento("garantia_gerada", operadorLabel(session), "Termo legado reemitido; original indisponível.", { evento: "termo_garantia_reemissao", motivo: input.motivo.trim(), operadorId: session!.user!.id!, versao: 1 })), atualizadoEm: agora }, extra: null };
-  })).os;
+  })).os, guard.permissions?.operacoes?.verCustos === true);
 }
 
 /** Registra na timeline que um documento foi impresso (auditoria). Best-effort. */
@@ -169,5 +171,5 @@ export async function registrarImpressaoDocumentoV3(
     if (tipo === "termo_garantia" && !emitida) throw new Error("Termo sem versão emitida. Confirme a entrega ou solicite reemissão do legado.");
     return { next: { ...payload, timeline: appendTimeline(payload, { ...evento, metadata: { ...evento.metadata, ...(tipo === "termo_garantia" ? { versao: emitida!.versao } : {}) } }) } as OSPayloadFull, extra: null };
   });
-  return os;
+  return redigirOSDoResultadoV3(os, await podeVerCustosV3(storeId));
 }

@@ -45,6 +45,8 @@ import { useOrcamentoV3 } from "../hooks/use-orcamento-v3";
 import { formatBRL, formatDataHora } from "../lib/format";
 import { ButtonV3 } from "./UiV3";
 import { ProductPickerV3 } from "./ProductPickerV3";
+import { GiftPickerV3, type GiftPickerModeV3, type SelectedGiftProductV3 } from "./GiftPickerV3";
+import { MoneyInputBRL } from "./MoneyInputBRL";
 
 /** Selo de vínculo da peça: "Estoque" (vinculada ao catálogo) × "Manual". */
 function PecaVinculoBadgeV3({ peca }: { peca: PecaV3 }) {
@@ -106,12 +108,15 @@ export function OrcamentoPanelV3({
   onChanged,
   onIniciarServico,
   notificar,
+  podeVerCustos = true,
 }: {
   os: OrdemServico;
   storeId: string | null;
   onChanged: () => void;
   onIniciarServico: () => void;
   notificar: (msg: string) => void;
+  /** SEC-02: oculta campos de custo e lucro para perfis sem `operacoes.verCustos`. */
+  podeVerCustos?: boolean;
 }) {
   const orc = orcamentoRealV3(os);
   const sintetizado = !!os.orcamento && (os.orcamento as { sintetizado?: boolean }).sintetizado === true;
@@ -136,6 +141,7 @@ export function OrcamentoPanelV3({
   // Product Picker (SPRINT_3D.1B): target = id da peça a vincular, ou null = nova peça.
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerTargetId, setPickerTargetId] = useState<string | null>(null);
+  const [giftMode, setGiftMode] = useState<GiftPickerModeV3 | null>(null);
 
   const abrirPickerNovaPeca = () => {
     setPickerTargetId(null);
@@ -178,6 +184,16 @@ export function OrcamentoPanelV3({
     setServicos((r) => [...r, { id: uid(), descricao: "", valor: 0, desconto: 0, custoV3: 0, kindV3: "cobrado" }]);
     setDirty(true);
   };
+  const onConfirmGifts = (selected: SelectedGiftProductV3[]) => {
+    const novas: PecaV3[] = selected.map((sel) => ({
+      ...pecaFromProdutoV3(sel.produto, { quantidade: sel.quantidade, kindV3: "brinde" }),
+      valorUnitario: 0,
+      movimentaEstoqueV3: sel.movimentaEstoque,
+    }));
+    setPecas((r) => [...r, ...novas]);
+    setDirty(true);
+  };
+
   const addPeca = () => {
     setPecas((r) => [...r, { id: uid(), nome: "", quantidade: 1, valorUnitario: 0, custoUnitario: 0, desconto: 0, kindV3: "cobrado" }]);
     setDirty(true);
@@ -285,10 +301,27 @@ export function OrcamentoPanelV3({
     }
     return (
       <div key={s.id} className="grid grid-cols-12 items-center gap-1.5 py-1">
-        <input className={cn(inputCls, "col-span-12 sm:col-span-5")} value={s.descricao} placeholder="Descrição do serviço" onChange={(e) => mutS(s.id, { descricao: e.target.value })} />
+        <input className={cn(inputCls, podeVerCustos ? "col-span-12 sm:col-span-5" : "col-span-12 sm:col-span-7")} value={s.descricao} placeholder="Descrição do serviço" onChange={(e) => mutS(s.id, { descricao: e.target.value })} />
         <div className="col-span-4 sm:col-span-2"><KindSelect value={kind} onChange={(k) => mutS(s.id, { kindV3: k })} /></div>
-        <input className={cn(inputCls, "col-span-4 sm:col-span-2 text-right tabular-nums disabled:opacity-50")} type="number" min={0} step="0.01" disabled={kind !== "cobrado"} value={kind === "cobrado" ? s.valor : 0} placeholder="Valor" onChange={(e) => mutS(s.id, { valor: num(e.target.value) })} />
-        <input className={cn(inputCls, "col-span-3 sm:col-span-2 text-right tabular-nums")} type="number" min={0} step="0.01" value={s.custoV3 ?? 0} placeholder="Custo" onChange={(e) => mutS(s.id, { custoV3: num(e.target.value) })} />
+        <div className="col-span-4 sm:col-span-2">
+          <MoneyInputBRL
+            aria-label="Valor ao cliente do serviço"
+            disabled={kind !== "cobrado"}
+            value={kind === "cobrado" ? s.valor : 0}
+            emptyWhenZero={kind === "cobrado"}
+            onChange={(v) => mutS(s.id, { valor: v ?? 0 })}
+          />
+        </div>
+        {podeVerCustos ? (
+          <div className="col-span-3 sm:col-span-2">
+            <MoneyInputBRL
+              aria-label="Custo interno do serviço"
+              allowNull
+              value={s.custoV3 ?? null}
+              onChange={(v) => mutS(s.id, { custoV3: v ?? undefined })}
+            />
+          </div>
+        ) : null}
         <button type="button" className="col-span-1 inline-flex justify-center text-muted-foreground hover:text-destructive" onClick={() => { setServicos((r) => r.filter((x) => x.id !== s.id)); setDirty(true); }} aria-label="Remover serviço">
           <Trash2 className="h-4 w-4" />
         </button>
@@ -316,11 +349,28 @@ export function OrcamentoPanelV3({
     return (
       <div key={p.id} className="border-b border-border/40 py-1 last:border-0">
         <div className="grid grid-cols-12 items-center gap-1.5">
-          <input className={cn(inputCls, "col-span-12 sm:col-span-4")} value={p.nome} placeholder="Peça" onChange={(e) => mutP(p.id, { nome: e.target.value })} />
+          <input className={cn(inputCls, podeVerCustos ? "col-span-12 sm:col-span-4" : "col-span-12 sm:col-span-6")} value={p.nome} placeholder="Peça" onChange={(e) => mutP(p.id, { nome: e.target.value })} />
           <input className={cn(inputCls, "col-span-3 sm:col-span-1 text-right tabular-nums")} type="number" min={0} step="1" value={p.quantidade} placeholder="Qtd" onChange={(e) => mutP(p.id, { quantidade: Math.max(0, Math.floor(num(e.target.value))) })} />
           <div className="col-span-4 sm:col-span-2"><KindSelect value={kind} onChange={(k) => mutP(p.id, { kindV3: k })} /></div>
-          <input className={cn(inputCls, "col-span-4 sm:col-span-2 text-right tabular-nums disabled:opacity-50")} type="number" min={0} step="0.01" disabled={kind !== "cobrado"} value={kind === "cobrado" ? p.valorUnitario : 0} placeholder="Unit." onChange={(e) => mutP(p.id, { valorUnitario: num(e.target.value) })} />
-          <input className={cn(inputCls, "col-span-3 sm:col-span-2 text-right tabular-nums")} type="number" min={0} step="0.01" value={p.custoUnitario ?? 0} placeholder="Custo" onChange={(e) => mutP(p.id, { custoUnitario: num(e.target.value) })} />
+          <div className="col-span-4 sm:col-span-2">
+            <MoneyInputBRL
+              aria-label="Valor unitário ao cliente da peça"
+              disabled={kind !== "cobrado"}
+              value={kind === "cobrado" ? p.valorUnitario : 0}
+              emptyWhenZero={kind === "cobrado"}
+              onChange={(v) => mutP(p.id, { valorUnitario: v ?? 0 })}
+            />
+          </div>
+          {podeVerCustos ? (
+            <div className="col-span-3 sm:col-span-2">
+              <MoneyInputBRL
+                aria-label="Custo unitário da peça"
+                allowNull
+                value={p.custoUnitario ?? null}
+                onChange={(v) => mutP(p.id, { custoUnitario: v ?? undefined })}
+              />
+            </div>
+          ) : null}
           <button type="button" className="col-span-1 inline-flex justify-center text-muted-foreground hover:text-destructive" onClick={() => { setPecas((r) => r.filter((x) => x.id !== p.id)); setDirty(true); }} aria-label="Remover peça">
             <Trash2 className="h-4 w-4" />
           </button>
@@ -379,9 +429,15 @@ export function OrcamentoPanelV3({
               <Package className="h-3.5 w-3.5" aria-hidden /> Peças
             </p>
             {editavel ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <ButtonV3 variant="outline" className="px-2 py-1 text-xs" onClick={abrirPickerNovaPeca}>
                   <Package className="h-3.5 w-3.5" /> Catálogo
+                </ButtonV3>
+                <ButtonV3 variant="outline" className="px-2 py-1 text-xs" onClick={() => setGiftMode("capinha")}>
+                  <Gift className="h-3.5 w-3.5" /> Brinde
+                </ButtonV3>
+                <ButtonV3 variant="outline" className="px-2 py-1 text-xs" onClick={() => setGiftMode("combo")}>
+                  <Sparkles className="h-3.5 w-3.5" /> Combo
                 </ButtonV3>
                 <ButtonV3 variant="subtle" className="px-2 py-1 text-xs" onClick={addPeca}>
                   <Plus className="h-3.5 w-3.5" /> Peça
@@ -401,14 +457,14 @@ export function OrcamentoPanelV3({
           <div className="flex items-center justify-between py-0.5 text-sm">
             <span className="text-muted-foreground">Desconto</span>
             {editavel ? (
-              <input
-                className={cn(inputCls, "w-28 text-right tabular-nums")}
-                type="number"
-                min={0}
-                step="0.01"
-                value={desconto}
-                onChange={(e) => { setDesconto(num(e.target.value)); setDirty(true); }}
-              />
+              <div className="w-28">
+                <MoneyInputBRL
+                  aria-label="Desconto do orçamento"
+                  value={desconto}
+                  emptyWhenZero
+                  onChange={(v) => { setDesconto(v ?? 0); setDirty(true); }}
+                />
+              </div>
             ) : (
               <span className="tabular-nums text-foreground">{formatBRL(totais.desconto)}</span>
             )}
@@ -417,21 +473,25 @@ export function OrcamentoPanelV3({
             <span className="text-sm font-medium text-foreground">Total ao cliente</span>
             <span className="text-lg font-semibold tabular-nums text-foreground">{formatBRL(totais.total)}</span>
           </div>
-          <div className="mt-2 grid grid-cols-3 gap-2 border-t border-dashed border-border pt-2 text-xs">
-            <div>
-              <p className="text-muted-foreground">Custo interno</p>
-              <p className="tabular-nums font-medium text-foreground">{formatBRL(totais.custo)}</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Valor ao cliente</p>
-              <p className="tabular-nums font-medium text-foreground">{formatBRL(totais.total)}</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Lucro estimado</p>
-              <p className={cn("tabular-nums font-semibold", totais.lucro >= 0 ? "text-success" : "text-destructive")}>{formatBRL(totais.lucro)}</p>
-            </div>
-          </div>
-          <p className="mt-2 text-[11px] text-muted-foreground">Lucro é somente leitura — sem integração financeira nesta fase.</p>
+          {podeVerCustos ? (
+            <>
+              <div className="mt-2 grid grid-cols-3 gap-2 border-t border-dashed border-border pt-2 text-xs">
+                <div>
+                  <p className="text-muted-foreground">Custo interno</p>
+                  <p className="tabular-nums font-medium text-foreground">{formatBRL(totais.custo)}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Valor ao cliente</p>
+                  <p className="tabular-nums font-medium text-foreground">{formatBRL(totais.total)}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Lucro estimado</p>
+                  <p className={cn("tabular-nums font-semibold", totais.lucro >= 0 ? "text-success" : "text-destructive")}>{formatBRL(totais.lucro)}</p>
+                </div>
+              </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">Lucro bruto estimado (acesso restrito ao perfil gerencial).</p>
+            </>
+          ) : null}
         </div>
 
         {/* Ações de edição */}
@@ -518,6 +578,15 @@ export function OrcamentoPanelV3({
         onSelect={onSelecionarProduto}
         onClose={() => setPickerOpen(false)}
         titulo={pickerTargetId ? "Vincular peça a um produto" : "Adicionar peça do catálogo"}
+      />
+      <GiftPickerV3
+        open={giftMode !== null}
+        mode={giftMode ?? "capinha"}
+        storeId={storeId}
+        deviceLabel={[os.equipamento?.marca, os.equipamento?.modelo].filter(Boolean).join(" ").trim() || undefined}
+        podeVerCustos={podeVerCustos}
+        onConfirm={onConfirmGifts}
+        onClose={() => setGiftMode(null)}
       />
     </section>
   );

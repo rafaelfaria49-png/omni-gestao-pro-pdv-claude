@@ -94,6 +94,7 @@ function makeFakeTx(opts?: { creditos?: Array<{ id: string; saldo: number }>; mo
       },
     },
     contaReceberTitulo: {
+      findMany: async () => [],
       upsert: async ({ where, create }: any) => {
         titulos.push(create)
         return { id: where.storeId_localKey.localKey }

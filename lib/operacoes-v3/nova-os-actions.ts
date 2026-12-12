@@ -17,8 +17,11 @@
 
 import { comPadroesGarantiaServicosV3 } from "./garantia-servicos-model";
 import { prepararGarantiasAberturaV3 } from "./garantia-abertura-server";
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import type { Session } from "next-auth";
+import { prisma } from "@/lib/prisma";
+import { redigirCustosOSV3 } from "./cost-privacy";
 import type { OrdemServico } from "@/types/os";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
@@ -64,6 +67,8 @@ function origemV2(origem: NovaOSDraftV3["recepcao"]["origem"]): "whatsapp" | "ba
 
 export interface CriarOSEnterpriseV3Result {
   os: OrdemServico;
+  /** C6: a mesma chave de abertura já tinha criado esta OS (nada novo foi gravado). */
+  aberturaReplay?: true;
 }
 
 /**
@@ -130,6 +135,7 @@ export async function criarOSPreOrcamentoV3(
  * derivados aqui. Hoje: o vínculo do atendimento de retorno.
  */
 const EXTRAS_PERMITIDOS_V3: readonly string[] = ["tags", "vinculoRetornoV3"];
+// `aberturaOperacaoIdV3` (extra de controle, NÃO vai ao payload): vira `aberturaIdempotenciaV3`.
 
 async function criarOSCore(
   storeId: string,
@@ -148,6 +154,24 @@ async function criarOSCore(
 
   const erro = validarNovaOSDraftV3(draft);
   if (erro) throw new Error(erro);
+  // C6 · idempotência da abertura: a chave vem do chamador (estável na tela entre reenvios) e a
+  // impressão digital é do rascunho RECEBIDO. Retentativa sequencial volta aqui, antes de criar
+  // cliente/garantia; a concorrente é resolvida sob advisory lock dentro de `createOS`.
+  const chaveAbertura = typeof extras?.aberturaOperacaoIdV3 === "string" ? extras.aberturaOperacaoIdV3.trim().slice(0, 120) : "";
+  const aberturaIdempotenciaV3 = chaveAbertura
+    ? { operacaoId: chaveAbertura, fingerprint: createHash("sha256").update(JSON.stringify([sid, draft, !!autorizado, opcoes ?? null])).digest("hex") }
+    : null;
+  if (aberturaIdempotenciaV3) {
+    const ja = await prisma.ordemServico.findFirst({
+      where: { storeId: sid, payload: { path: ["aberturaIdempotenciaV3", "operacaoId"], equals: chaveAbertura } },
+      select: { payload: true },
+    });
+    if (ja) {
+      const fp = (ja.payload as { aberturaIdempotenciaV3?: { fingerprint?: unknown } } | null)?.aberturaIdempotenciaV3?.fingerprint;
+      if (fp !== aberturaIdempotenciaV3.fingerprint) throw new Error("Esta abertura de OS já foi registrada com outros dados. Reabra a Nova OS.");
+      return { os: redigirCustosOSV3(ja.payload as unknown as OrdemServico, guard.permissions?.operacoes?.verCustos === true), aberturaReplay: true };
+    }
+  }
   // Datas validadas ANTES de qualquer efeito (cliente, OS, orçamento).
   const datas = normalizarDatasRecepcaoV3(draft.recepcao, { entradaObrigatoria: !opcoes?.entradaOpcional });
   if (!datas.ok) throw new Error(datas.erros[0]!.mensagem);
@@ -365,6 +389,7 @@ async function criarOSCore(
       },
     } : {}),
     ...Object.fromEntries(Object.entries(extras ?? {}).filter(([k]) => EXTRAS_PERMITIDOS_V3.includes(k))),
+    ...(aberturaIdempotenciaV3 ? { aberturaIdempotenciaV3 } : {}),
     ...(opcoes?.comercialV4 ? { comercialV4: opcoes.comercialV4 } : {}),
   };
 

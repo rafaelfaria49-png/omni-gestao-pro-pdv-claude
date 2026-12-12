@@ -37,11 +37,15 @@ describe("nenhuma autenticação por where: { pin }", () => {
     })
   }
 
-  it("rotas corrigir* importam authenticateSupervisorPin", () => {
+  // SECURITY-004: as rotas corrigir* passam pelo verificador ESCOPADO À LOJA, com rate limit — nunca
+  // mais o PIN global cru (`authenticateSupervisorPin`), que ignorava loja e não tinha limite.
+  it("rotas corrigir* usam o verificador por loja com rate limit (não o PIN global cru)", () => {
     for (const f of AUTH_AND_CORRIGIR.filter((p) => p.includes("corrigir"))) {
       const src = read(f)
-      expect(src).toContain("authenticateSupervisorPin")
-      expect(src).toContain("@/lib/auth/verify-supervisor-pin")
+      expect(src).toContain("autenticarSupervisorPinInline")
+      expect(src).toContain("@/lib/auth/supervisor-pin-inline")
+      expect(src).not.toContain("authenticateSupervisorPin(")
+      expect(src).toMatch(/autenticarSupervisorPinInline\(\{[^}]*storeId/)
     }
   })
 })

@@ -610,7 +610,16 @@ export async function createClientTx(
     source: identitySourceFor(tx, deps),
   })
   const review = applyReviewDecision(verdict, "create", opts?.reviewDecision, ctx.principal)
-  if (!review.ok) return review.error
+  if (!review.ok) {
+    // D-AR-CLIENTE (integração V3 Premium): corrida da MESMA operação — a outra transação commitou
+    // entre o replay acima e a classificação, e o "duplicado" é o próprio cliente idempotente.
+    // Relê (Read Committed já enxerga o commit) e devolve o replay em vez de pedir revisão.
+    if (idempotentId) {
+      const replayTardio = await replayIdempotentCreate(tx, ctx, idempotentId, patch)
+      if (replayTardio) return replayTardio
+    }
+    return review.error
+  }
 
   const incomingDocument = patch.documentTouched ? (patch.document ?? "") : ""
   const data: Prisma.ClienteUncheckedCreateInput = {
