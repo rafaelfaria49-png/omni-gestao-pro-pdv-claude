@@ -112,4 +112,9 @@ describe("Garantia por serviço — padrão alinhado ao servidor", () => {
     const peca = { id: "c", categoria: "peca", descricao: "Tela", garantiaModeloId: "padrao_90" };
     expect(normalizarGarantiaItemServicoV3(peca)).toBe(peca);
   });
+
+  it("serviço do catálogo em rascunho antigo reaproveita os dias do catálogo (mesmo padrão do servidor)", () => {
+    const cat = { id: "d", categoria: "servico", descricao: "Serviço especial", garantiaModeloId: "padrao_90", garantiaDias: 180, catalogoServicoId: "srv-1" };
+    expect(normalizarGarantiaItemServicoV3(cat)).toMatchObject({ garantiaModeloId: "personalizado", garantiaDias: 180 });
+  });
 });

@@ -47,13 +47,23 @@ export function padraoGarantiaServicoV3(input: {
 /**
  * Normaliza a garantia de um item de serviço vindo de rascunho antigo (ex.: `padrao_90`):
  * id desconhecido do catálogo ⇒ padrão coerente do serviço. Itens válidos ficam intactos.
+ * Serviço do catálogo: os dias salvos (> 0) eram os do catálogo da loja e são reaproveitados,
+ * mantendo o mesmo padrão que o servidor calcula a partir de `Servico.warrantyDays`.
  */
 export function normalizarGarantiaItemServicoV3<
-  T extends { categoria: string; descricao: string; garantiaModeloId?: string; garantiaDias?: number },
+  T extends {
+    categoria: string;
+    descricao: string;
+    garantiaModeloId?: string;
+    garantiaDias?: number;
+    catalogoServicoId?: string;
+  },
 >(item: T): T {
   if (item.categoria !== "servico") return item;
   if (item.garantiaModeloId && modeloGarantiaConhecidoV3(item.garantiaModeloId)) return item;
-  const p = padraoGarantiaServicoV3({ descricao: item.descricao });
+  const diasCatalogo =
+    item.catalogoServicoId && typeof item.garantiaDias === "number" && item.garantiaDias > 0 ? item.garantiaDias : undefined;
+  const p = padraoGarantiaServicoV3({ descricao: item.descricao, prazoCatalogoDias: diasCatalogo });
   return { ...item, garantiaModeloId: p.modeloId, garantiaDias: p.prazoDias };
 }
 

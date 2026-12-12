@@ -42,6 +42,9 @@ export interface OperacoesV3ContextValue {
   /** SEC-02: true apenas para perfis autorizados (`admin` / `gerente`) via permissões da sessão. */
   podeVerCustos: boolean;
 
+  /** Rótulo do usuário autenticado (mesma regra do servidor: nome → e-mail). Só exibição. */
+  operadorAtual?: string;
+
   /** Toast honesto para ações ainda não disponíveis nesta fase (sem write-path). */
   acaoEmConstrucao: (label?: string) => void;
 }

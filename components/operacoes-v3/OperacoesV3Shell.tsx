@@ -80,6 +80,8 @@ export function OperacoesV3Shell() {
   const { data: session } = useSession();
   const { lojaAtivaId, empresaDocumentos } = useLojaAtiva();
   const storeId = (lojaAtivaId ?? "").trim() || null;
+  // Exibição em "Recebido por" (Nova OS); o servidor grava o mesmo rótulo quando o campo fica em branco.
+  const operadorAtual = (session?.user?.name || session?.user?.email || "").trim();
   const podeVerCustos = useMemo(
     () => getPermissionsFromSession(session ?? null, storeId).operacoes.verCustos,
     [session, storeId],
@@ -218,9 +220,10 @@ export function OperacoesV3Shell() {
       abrirNovaOS,
       notificar,
       podeVerCustos,
+      operadorAtual,
       acaoEmConstrucao,
     }),
-    [storeId, activeScreen, selectedOsId, navigate, openOS, ordens, loading, primeiraCarga, error, reload, mudarStatus, abrirNovaOS, notificar, podeVerCustos, acaoEmConstrucao],
+    [storeId, activeScreen, selectedOsId, navigate, openOS, ordens, loading, primeiraCarga, error, reload, mudarStatus, abrirNovaOS, notificar, podeVerCustos, operadorAtual, acaoEmConstrucao],
   );
 
   const ActiveScreen = SCREENS[activeScreen];

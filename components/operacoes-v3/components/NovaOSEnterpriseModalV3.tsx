@@ -26,7 +26,6 @@
 // ============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useSession } from "next-auth/react";
 import {
   AlertTriangle,
   Check,
@@ -206,10 +205,8 @@ function normalizeCmp(s?: string): string {
 }
 
 export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, modo = "os" }: Props) {
-  const { podeVerCustos } = useOperacoesV3();
-  // Mesmo rótulo que o servidor grava quando "Recebido por" fica em branco (nova-os-actions · operadorLabel).
-  const { data: sessao } = useSession();
-  const operadorAtual = (sessao?.user?.name || sessao?.user?.email || "").trim();
+  // operadorAtual: mesmo rótulo que o servidor grava quando "Recebido por" fica em branco.
+  const { podeVerCustos, operadorAtual = "" } = useOperacoesV3();
   const orcamento = modo === "orcamento";
   const rascunhoId = chaveRascunhoV3(storeId, modo);
 

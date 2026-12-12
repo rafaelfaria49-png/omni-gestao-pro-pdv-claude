@@ -97,7 +97,22 @@ Specs E2E dependem de seed limpo (R2 fecha caixas e cria OS): rodar cada spec em
 etapa 5 em 1920×1080, 1536×864, 1366×768, 1280×720, tablet 768×1024 (dashboard) e celular 375×812,
 temas claro (`classic`) e escuro (`black`, padrão do sistema).
 
-## 9. Fora do escopo / pendências documentadas
+## 9. Revisão independente (agente separado, diff 70f2f11..HEAD)
+- `useSession` no modal lançaria fora de `<SessionProvider>` em testes de componente →
+  **corrigido**: o rótulo do operador vem do contexto da V3 (`operadorAtual`, Shell já usa a sessão).
+- Rascunho antigo com serviço do catálogo em `padrao_90` normalizava sem os dias do catálogo →
+  **corrigido**: reaproveita os dias salvos (> 0, que eram os do catálogo) + teste.
+- Mudança de comportamento a confirmar com o Founder: serviço do catálogo com `warrantyDays = 0`
+  (padrão do cadastro) entra na OS como **Sem garantia / 0 dias** — é o padrão que o servidor já
+  calculava (antes o cliente mostrava 90 dias e a abertura era recusada/exigia motivo).
+  Lojas que não preencheram a garantia em Cadastros › Serviços precisam preenchê-la.
+- Nit pré-existente: diálogos Radix fora do `.skin` (Edição completa, Central de Correção,
+  Editor de garantia) ainda usam a primária global.
+- Suítes `.tsx` (`test/ops-datas-retroativas-001`, `test/ops-v3-nova-os-seletor-003`) falham
+  **igualmente no main 70f2f11** neste ambiente local (`localStorage.clear` indefinido; resolução
+  ESM `next/server` no next-auth) — pré-existente, não relacionado.
+
+## 10. Fora do escopo / pendências documentadas
 - Termos jurídicos pendentes (19): não ativados — dependem de aprovação jurídica.
 - Fluxos de cliente, catálogo, brindes/estoque, pagamento na abertura, PIN e Edição completa:
   homologados por regressão (sem alteração de código).
