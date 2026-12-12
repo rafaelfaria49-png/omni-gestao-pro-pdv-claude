@@ -36,6 +36,13 @@ const body = z.discriminatedUnion("action", [
 type Scope = { storeId: string; sellerId: string; appId: string; source: "synthetic" | "official" }
 const pageSize = 20
 
+function safePackProjection(value: Prisma.JsonValue): Prisma.JsonValue {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value
+  const pack = value.pack
+  if (!pack || typeof pack !== "object" || Array.isArray(pack)) return value
+  return { ...value, pack: { id: pack.id ?? null, status: pack.status ?? null } }
+}
+
 async function overview(scope: Scope, input: Extract<z.output<typeof body>, { action: "overview" }>) {
   const ranges = { ...(input.from && { gte: new Date(input.from) }), ...(input.to && { lte: new Date(input.to) }) }
   const filter: Prisma.MeliLifecycleOrderWhereInput = {
@@ -71,8 +78,24 @@ async function overview(scope: Scope, input: Extract<z.output<typeof body>, { ac
       where: { storeId: scope.storeId, ativo: true }, select: { id: true, nome: true, principal: true }, orderBy: { nome: "asc" },
     }),
   ])
+  const caseOrders = cases.flatMap((entry) => {
+    const summary = entry.summary
+    return summary && typeof summary === "object" && !Array.isArray(summary) && Array.isArray(summary.orders)
+      ? summary.orders.flatMap((line) => line && typeof line === "object" && !Array.isArray(line) && typeof line.order_id === "string" ? [line.order_id] : [])
+      : []
+  })
+  const ownedOrders = caseOrders.length > 0 ? await prisma.meliLifecycleOrder.findMany({
+    where: { ...scope, externalId: { in: [...new Set(caseOrders)] } }, select: { externalId: true },
+  }) : []
+  const ownedIds = new Set(ownedOrders.map(({ externalId }) => externalId))
+  const safeCases = cases.map((entry) => {
+    const summary = entry.summary
+    if (!summary || typeof summary !== "object" || Array.isArray(summary) || !Array.isArray(summary.orders)) return entry
+    return { ...entry, summary: { ...summary, orders: summary.orders.filter((line) =>
+      line && typeof line === "object" && !Array.isArray(line) && typeof line.order_id === "string" && ownedIds.has(line.order_id)) } }
+  })
   return {
-    orders, count, pageSize, jobs, jobTotals, proposals, cases, deposits,
+    orders: orders.map((order) => ({ ...order, summary: safePackProjection(order.summary) })), count, pageSize, jobs, jobTotals, proposals, cases: safeCases, deposits,
     policy: policy ?? { paused: false, safetyMargin: 0, depositoIds: deposits.filter(({ principal }) => principal).map(({ id }) => id) },
   }
 }
@@ -110,7 +133,10 @@ export async function POST(req: Request) {
         },
       })
       if (!order) return meliJson({ code: "order_not_found" }, 404)
-      return meliJson({ order })
+      return meliJson({ order: {
+        ...order, summary: safePackProjection(order.summary),
+        history: order.history.map((event) => ({ ...event, detail: safePackProjection(event.detail) })),
+      } })
     }
     if (input.action === "process") return meliJson(await workLifecycleJob(config, scope))
     if (input.action === "replay") {

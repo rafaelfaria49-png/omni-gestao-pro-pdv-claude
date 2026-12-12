@@ -1,6 +1,7 @@
 import "server-only"
 import type { MeliLifecycleOrderItem, Prisma } from "@/generated/prisma"
 import { isSerializedDeviceProduct } from "@/lib/aparelhos/serialized-product"
+import { productVariantIssue } from "@/lib/vestuario/guard-contract"
 import { applyStockMutationTx } from "@/lib/estoque/stock-ledger-service"
 import { MeliFailure } from "../errors"
 import { returnsSchema, type OrderSnapshot, type ReadContext } from "./contracts"
@@ -56,6 +57,11 @@ export async function eligibleStock(tx: Prisma.TransactionClient, storeId: strin
   return deposits.map((id) => ({ id, physical: Math.max(0, quantities.get(id) ?? 0), reserved: committed.get(id) ?? 0 }))
 }
 
+export async function hasStockDrift(tx: Prisma.TransactionClient, storeId: string, productId: string, aggregate: number) {
+  const physical = await tx.produtoDeposito.aggregate({ where: { storeId, produtoId: productId }, _sum: { quantidade: true } })
+  return (physical._sum.quantidade ?? 0) !== aggregate
+}
+
 function ledgerKey(scope: LineScope, deposit: string, operation: string) {
   return ["meli-order", scope.storeId, scope.sellerId, scope.externalId, scope.lineKey, deposit, operation].join(":")
 }
@@ -77,10 +83,12 @@ export async function applyOrderStock(
   if (line.variantId) return "variant_stock_blocked"
   if (shipped) return shipped === line.quantity ? "dispatched" : "quantity_review"
   const product = await tx.produto.findFirst({
-    where: { id: line.productId, storeId: scope.storeId }, select: { active: true, metadata: true },
+    where: { id: line.productId, storeId: scope.storeId }, select: { active: true, metadata: true, stock: true, vestuarioGrade: { select: { id: true } } },
   })
   if (!product?.active) return "inactive_product"
+  if (product.vestuarioGrade || productVariantIssue(product.metadata)) return "variant_stock_blocked"
   if (isSerializedDeviceProduct(product.metadata)) return "serialized_stock_blocked"
+  if (await hasStockDrift(tx, scope.storeId, line.productId, product.stock)) return "stock_drift_review"
   const [binding] = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM marketplace_listing_links
     WHERE id = ${line.bindingId} AND "storeId" = ${scope.storeId} AND "produtoId" = ${line.productId}

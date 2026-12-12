@@ -199,6 +199,58 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     expect((await db.produto.findUniqueOrThrow({ where: { id: product } })).stock).toBe(8)
   })
 
+  it("não reserva nem propõe uma quantidade quando os depósitos divergem do saldo canônico", async () => {
+    const order = snapshot("104070", { quantity: 1 })
+    await db.produto.update({ where: { id: product }, data: { stock: 7 } })
+    try {
+      await updateOrder(order)
+      const where = { ...scope, externalId: order.order.id }
+      expect(await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).toMatchObject({ condition: "stock_drift_review" })
+      expect(await db.meliLifecycleAllocation.count({ where })).toBe(0)
+      await db.$transaction((tx) => calculateShadow(tx, scope))
+      expect(await db.meliLifecycleProposal.findFirstOrThrow({
+        where: { ...scope, targetKey: `${listing}:` }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      })).toMatchObject({ state: "stock_drift_review", quantity: null })
+    } finally {
+      await db.produto.update({ where: { id: product }, data: { stock: 8 } })
+    }
+  })
+
+  it("bloqueia saldo agregado quando um vínculo simples passa a apontar para uma grade", async () => {
+    const grades = await db.vestuarioGrade.findFirstOrThrow({ where: { storeId: scope.storeId } })
+    await db.vestuarioProdutoGrade.create({ data: { storeId: scope.storeId, produtoId: product, gradeId: grades.id } })
+    const order = snapshot("104071", { quantity: 1 })
+    try {
+      await updateOrder(order)
+      const where = { ...scope, externalId: order.order.id }
+      expect(await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).toMatchObject({ condition: "variant_stock_blocked" })
+      expect(await db.meliLifecycleAllocation.count({ where })).toBe(0)
+      await db.$transaction((tx) => calculateShadow(tx, scope))
+      expect(await db.meliLifecycleProposal.findFirstOrThrow({
+        where: { ...scope, targetKey: `${listing}:` }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      })).toMatchObject({ state: "variant_stock_blocked", quantity: null })
+    } finally {
+      await db.vestuarioProdutoGrade.deleteMany({ where: { storeId: scope.storeId, produtoId: product } })
+    }
+  })
+
+  it("projeta só id e status do pack e prova que o SQL bloqueia alocação comercial", async () => {
+    const order = snapshot("104072")
+    order.pack = { id: "1751", status: "released", last_updated: attemptTime, orders: [{ id: order.order.id }, { id: "104073" }] }
+    const official = { ...scope, source: "official" as const }
+    await db.$transaction((tx) => persistOrder(tx, official, order))
+    const where = { ...official, externalId: order.order.id }
+    const stored = await db.meliLifecycleOrder.findFirstOrThrow({ where })
+    expect(stored.summary).toMatchObject({ pack: { id: "1751", status: "released" } })
+    expect(JSON.stringify(stored.summary)).not.toContain("104073")
+    await expect(db.$executeRaw`
+      INSERT INTO meli_lifecycle_allocations
+        ("storeId", "sellerId", "appId", source, "externalId", "lineKey", "depositoId", reserved, "updatedAt")
+      VALUES (${official.storeId}, ${official.sellerId}, ${official.appId}, ${official.source}, ${order.order.id},
+        ${listing + ":"}, ${deposito}, 1, CURRENT_TIMESTAMP)
+    `).rejects.toMatchObject({ code: "P2010", meta: { code: "23514" } })
+  })
+
   it("não usa um vínculo divergente para a variante do pedido", async () => {
     const changed = snapshot("100099")
     changed.order.order_items[0].item.variation_id = "992"

@@ -49,7 +49,7 @@ export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadCont
     total: order.total_amount, paid: order.paid_amount ?? null, currency: order.currency_id,
     payments: order.payments.map(({ id, status, transaction_amount }) => ({ id, status, amount: transaction_amount ?? null }))
       .sort((a, b) => a.id.localeCompare(b.id)),
-    pack: pack && { id: pack.id, status: pack.status, orders: pack.orders.map(({ id }) => id).sort() },
+    pack: pack && { id: pack.id, status: pack.status },
     shipment: shipment && { id: shipment.id, status: shipment.status, phase },
     cancelCode: order.cancel_detail?.code ?? null,
   }

@@ -503,7 +503,22 @@ export async function withMercadoLivreLifecycleRead<T, R>(
   await forStore(storeId, async (_tx, _row, metadata) => assertGrant(metadata))
   const authorization = await authorizeRead(config, adapter, storeId, undefined)
   if (authorization.sellerId !== sellerId) throw new MeliFailure("account_mismatch")
-  const result = await read(authorization.accessToken)
+  let result: T
+  try {
+    result = await read(authorization.accessToken)
+  } catch (error) {
+    const failure = meliFailure(error)
+    // Um 403 de capacidade M03–M07 não revoga o grant de leitura M01/M02.
+    if (failure.code === "reconnect_required" || failure.code === "rate_limited") {
+      await forStore(storeId, async (tx, row, metadata) => {
+        if (metadata.grant?.id === authorization.grantId && row?.accessToken === authorization.accessCiphertext &&
+            !metadata.renewal && !pendingIsActive(metadata)) {
+          await recordFailure(tx, storeId, metadata, failure, false)
+        }
+      })
+    }
+    throw failure
+  }
   return forStore(storeId, async (tx, _row, metadata) => {
     assertGrant(metadata, authorization.grantId)
     return apply(tx, result)

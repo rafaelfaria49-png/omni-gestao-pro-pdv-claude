@@ -150,6 +150,7 @@ export class LifecycleProvider {
       "players.role": "respondent", "players.user_id": seller, limit: "20",
     })
     const page = await this.get(`/post-purchase/v1/claims/search?${query}`, searchClaims)
+    if (page.paging.total > 20) throw new MeliFailure("lifecycle_claims_limit")
     if (page.paging.total !== page.data.length || new Set(page.data.map(({ id }) => id)).size !== page.data.length) {
       throw new MeliFailure("communication_error")
     }

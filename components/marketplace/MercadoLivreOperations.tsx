@@ -26,7 +26,8 @@ const labels: Record<string, string> = {
   user_product_contract_pending: "Contrato de depósito pendente", conflicting_user_product: "Vínculos de User Product conflitantes",
   resource_verified: "Recurso verificado", resource_unavailable: "Recurso indisponível", shadow_paused: "Modo sombra pausado",
   window_limit_review: "Divida o período da busca", equal_version_conflict: "Versão do canal divergente", older_snapshot: "Versão anterior ignorada",
-  lifecycle_stock_conflict: "Conciliação de estoque necessária", lifecycle_shadow_limit: "Limite de anúncios do laboratório",
+  lifecycle_stock_conflict: "Conciliação de estoque necessária", stock_drift_review: "Saldos divergentes, conciliação necessária", lifecycle_shadow_limit: "Limite de anúncios do laboratório",
+  lifecycle_claims_limit: "Volume de reclamações acima do limite de leitura",
   external_quantity_missing: "Quantidade ausente no canal", shared_user_product: "Disponibilidade compartilhada",
   serialized_stock_blocked: "Estoque por unidade serializada bloqueado",
   inactive_product: "Produto inativo", no_deposits: "Sem depósitos autorizados", lease_expired: "Processamento interrompido",
@@ -40,7 +41,7 @@ const boundary = (value: string, end = false) => new Date(`${value}T${end ? "23:
 
 type OrderSummary = {
   currency: string; total: number; paid: number | null; payments: { id: string; status: string; amount: number | null }[]
-  pack: { id: string; status: string; orders: string[] } | null
+  pack: { id: string; status: string } | null
   shipment: { id: string; status: string } | null
   cancelCode: string | null
 }
@@ -60,7 +61,7 @@ type Overview = {
   jobs?: { id: string; kind: string; status: string; attempts: number; replays: number; diagnostic: string | null; updatedAt: string; readyAt: string }[]
   jobTotals?: { status: string; _count: { _all: number } }[]
   proposals?: { id: string; targetKey: string; quantity: number | null; externalQty: number | null; state: string; createdAt: string;
-    details: { physical?: number; reserved?: number; safetyMargin?: number; sharedTarget?: string } }[]
+    details: { physical?: number; reserved?: number; safetyMargin?: number; sharedTarget?: string; externalSnapshotAt?: string } }[]
   cases?: { kind: string; externalId: string; status: string; versionAt: string;
     summary: { resource?: string; resource_id?: string; orders?: { order_id: string; return_quantity: number }[] } }[]
   policy?: Policy; deposits?: { id: string; nome: string }[]
@@ -240,7 +241,7 @@ export function MercadoLivreOperations({ storeId }: { storeId: string }) {
           </div>
           <div className="grid gap-1 text-sm text-muted-foreground">
             <p>Envio {order.summary.shipment ? `#${order.summary.shipment.id} · ${label(order.summary.shipment.status)}` : "pendente"}</p>
-            {order.summary.pack && <p>Pack #{order.summary.pack.id} · {label(order.summary.pack.status)} · {order.summary.pack.orders.length} pedidos</p>}
+            {order.summary.pack && <p>Pack #{order.summary.pack.id} · {label(order.summary.pack.status)}</p>}
             {order.summary.cancelCode && <p>Motivo do cancelamento {order.summary.cancelCode}</p>}
             {order.summary.payments.map((payment) => <p key={payment.id}>Pagamento #{payment.id} · {label(payment.status)}
               {payment.amount !== null && ` · ${money(payment.amount, order.summary.currency)}`}</p>)}
@@ -289,7 +290,7 @@ export function MercadoLivreOperations({ storeId }: { storeId: string }) {
             </form>}
             <ul className="mt-3 divide-y">{data.proposals?.map((row) => <li key={row.id} className="py-2 text-sm">
               <p className="font-medium">{row.targetKey} · {label(row.state)}</p>
-              <p className="text-xs text-muted-foreground">Proposta {row.quantity ?? "indisponível"} · Canal {row.externalQty ?? "indisponível"} · {date(row.createdAt)}</p>
+              <p className="text-xs text-muted-foreground">Proposta {row.quantity ?? "indisponível"} · Catálogo importado {row.externalQty ?? "indisponível"}{row.details.externalSnapshotAt && ` (${date(row.details.externalSnapshotAt)})`} · Calculado {date(row.createdAt)}</p>
               {row.details.physical !== undefined && <p className="text-xs text-muted-foreground">
                 Físico {row.details.physical} · Reservado {row.details.reserved} · Margem {row.details.safetyMargin}</p>}
             </li>)}</ul>

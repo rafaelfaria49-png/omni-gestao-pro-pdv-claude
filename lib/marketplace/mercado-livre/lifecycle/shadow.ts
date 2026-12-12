@@ -1,10 +1,11 @@
 import "server-only"
 import type { Prisma } from "@/generated/prisma"
 import { isSerializedDeviceProduct } from "@/lib/aparelhos/serialized-product"
+import { productVariantIssue } from "@/lib/vestuario/guard-contract"
 import { MeliFailure } from "../errors"
 import type { ReadContext } from "./contracts"
 import { fingerprint } from "./orders"
-import { authorizedDeposits, eligibleStock, lockStockProducts } from "./stock"
+import { authorizedDeposits, eligibleStock, hasStockDrift, lockStockProducts } from "./stock"
 
 export function shareQuantity(available: number, targets: string[]) {
   const keys = [...new Set(targets)].sort()
@@ -34,7 +35,7 @@ export async function calculateShadow(tx: Prisma.TransactionClient, scope: ReadC
     select: {
       id: true, produtoId: true, varianteId: true,
       externalListing: {
-        select: { id: true, externalItemId: true, externalVariationId: true, status: true, userProductId: true, availableQuantity: true, version: true },
+        select: { id: true, externalItemId: true, externalVariationId: true, status: true, userProductId: true, availableQuantity: true, version: true, lastSeenAt: true },
       },
     },
     take: 1001,
@@ -67,8 +68,10 @@ export async function calculateShadow(tx: Prisma.TransactionClient, scope: ReadC
     const physical = rows.reduce((total, row) => total + row.physical, 0)
     const reserved = rows.reduce((total, row) => total + row.reserved, 0)
     const product = await tx.produto.findFirst({
-      where: { id: produtoId, storeId: scope.storeId }, select: { stock: true, active: true, metadata: true },
+      where: { id: produtoId, storeId: scope.storeId }, select: { stock: true, active: true, metadata: true, vestuarioGrade: { select: { id: true } } },
     })
+    const variantBlocked = Boolean(varianteId || product?.vestuarioGrade || productVariantIssue(product?.metadata))
+    const drift = product?.active && !variantBlocked && await hasStockDrift(tx, scope.storeId, produtoId, product.stock)
     const available = Math.max(0, Math.min(physical, product?.stock ?? 0) - reserved - safetyMargin)
     const candidates = group.filter(({ externalListing: listing }) =>
       listing.status === "active" && (!listing.userProductId || byUserProduct.get(listing.userProductId)?.size === 1))
@@ -81,9 +84,9 @@ export async function calculateShadow(tx: Prisma.TransactionClient, scope: ReadC
       // O orçamento de um User Product é mostrado uma única vez. Seus anúncios compartilham a mesma disponibilidade.
       const primary = candidates.find(({ externalListing }) => channelKey(externalListing) === key)?.id === link.id
       const conflict = Boolean(listing.userProductId && byUserProduct.get(listing.userProductId)?.size !== 1)
-      const blocked = varianteId ? "variant_stock_blocked" : conflict ? "conflicting_user_product" :
+      const blocked = variantBlocked ? "variant_stock_blocked" : conflict ? "conflicting_user_product" :
         !product?.active ? "inactive_product" : isSerializedDeviceProduct(product.metadata) ? "serialized_stock_blocked" :
-        !deposits.length ? "no_deposits" : null
+        drift ? "stock_drift_review" : !deposits.length ? "no_deposits" : null
       const quantity = blocked || !primary ? null : shares.get(key) ?? null
       const externalQty = listing.availableQuantity
       const state = blocked ?? (listing.status !== "active" ? "listing_paused" :
@@ -92,7 +95,8 @@ export async function calculateShadow(tx: Prisma.TransactionClient, scope: ReadC
         externalQty === null ? "external_quantity_missing" : quantity === externalQty ? "matched" : "different")
       const details = {
         productId: produtoId, variantId: varianteId, version: listing.version, deposits: rows,
-        physical, reserved, safetyMargin, sharedTarget: key, contract: futureQuantityContract(listing, quantity),
+                physical, reserved, safetyMargin, sharedTarget: key, contract: futureQuantityContract(listing, quantity),
+        externalSnapshotAt: listing.lastSeenAt.toISOString(),
       }
       data.push({ ...scope, targetKey, quantity, externalQty, state, details, inputDigest: fingerprint({ quantity, externalQty, state, details }) })
     }
