@@ -49,6 +49,7 @@ describe("POLISH-001 — garantia na abertura (servidor × cadastro real)", () =
     ids.bat180 = await cad("Troca de bateria", 180);
     ids.con30 = await cad("Conector de carga", 30);
     ids.avulso0 = await cad("Serviço especial", 0);
+    ids.tampa0 = await cad("Troca de tampa traseira", 0);
   });
   afterAll(async () => {
     await prisma.servico.deleteMany({ where: { storeId: LOJA } });
@@ -60,12 +61,16 @@ describe("POLISH-001 — garantia na abertura (servidor × cadastro real)", () =
     guard.calls = 0;
   });
 
-  it("0 dias no cadastro NÃO é renúncia: durável 90 legal, não durável 30 legal, sem exigir permissão", async () => {
+  it("0 dias no cadastro NÃO é renúncia: durável 90 legal; software só vira 30 com natureza não durável declarada", async () => {
     const r = await prepararGarantiasAberturaV3(LOJA, draft([
       servico("a", { catalogoServicoId: ids.tela0 }),
-      servico("b", { catalogoServicoId: ids.soft0 }),
+      servico("b", { catalogoServicoId: ids.soft0, descricao: "Formatação de software", garantiaNatureza: "nao_duravel" }),
+      servico("c", { catalogoServicoId: ids.soft0, descricao: "Formatação de software" }),
+      servico("d", { catalogoServicoId: ids.tampa0, descricao: "Troca de tampa traseira" }),
     ]), ATOR);
-    expect(r.draft.itens.map((i) => [i.garantiaModeloId, i.garantiaDias])).toEqual([["tela", 90], ["software", 30]]);
+    expect(r.draft.itens.map((i) => [i.garantiaModeloId, i.garantiaDias, i.garantiaNatureza])).toEqual([
+      ["tela", 90, "duravel"], ["software", 30, "nao_duravel"], ["nao_definida", 0, undefined], ["personalizado", 90, "duravel"],
+    ]);
     expect(r.auditoria).toHaveLength(0);
     expect(guard.calls).toBe(0);
   });
@@ -88,21 +93,33 @@ describe("POLISH-001 — garantia na abertura (servidor × cadastro real)", () =
     expect(guard.calls).toBe(0);
   });
 
-  it("resolver 'a definir' com modelo publicado no prazo legal não exige permissão", async () => {
-    const r = await prepararGarantiasAberturaV3(LOJA, draft([servico("a", { catalogoServicoId: ids.avulso0, garantiaModeloId: "software", garantiaDias: 30 })]), ATOR);
+  it("resolver 'a definir' declarando a natureza não exige permissão", async () => {
+    const r = await prepararGarantiasAberturaV3(LOJA, draft([servico("a", { catalogoServicoId: ids.avulso0, garantiaModeloId: "software", garantiaDias: 30, garantiaNatureza: "nao_duravel" })]), ATOR);
     expect(r.draft.itens[0]).toMatchObject({ garantiaModeloId: "software", garantiaDias: 30 });
     expect(guard.calls).toBe(0);
   });
 
-  it("reduzir abaixo do legal exige motivo; com motivo exige permissão e é auditado", async () => {
-    const reduzida = servico("a", { catalogoServicoId: ids.tela0, garantiaModeloId: "sem_garantia", garantiaDias: 0 });
-    await expect(prepararGarantiasAberturaV3(LOJA, draft([reduzida]), ATOR)).rejects.toThrow(/Informe o motivo/);
+  it("garantia legal IRREDUTÍVEL: nem motivo nem permissão reduzem ou eliminam (sem consultar a permissão)", async () => {
+    for (const reduzida of [
+      servico("a", { catalogoServicoId: ids.tela0, garantiaModeloId: "sem_garantia", garantiaDias: 0, garantiaMotivo: "Tentativa de reparo" }),
+      servico("b", { catalogoServicoId: ids.tela0, garantiaModeloId: "tela", garantiaDias: 30, garantiaMotivo: "Cliente aceitou" }),
+      servico("c", { catalogoServicoId: ids.tampa0, descricao: "Troca de tampa traseira", garantiaModeloId: "software", garantiaDias: 30, garantiaNatureza: "nao_duravel", garantiaMotivo: "x" }),
+      servico("d", { catalogoServicoId: ids.soft0, descricao: "Formatação de software", garantiaModeloId: "software", garantiaDias: 30, garantiaMotivo: "x" }),
+    ]) {
+      await expect(prepararGarantiasAberturaV3(LOJA, draft([reduzida]), ATOR)).rejects.toThrow(/Permissão, PIN ou justificativa não reduzem/);
+    }
+    expect(guard.calls).toBe(0);
+  });
+
+  it("estender acima do cadastro exige motivo; com motivo exige permissão e é auditado", async () => {
+    const estendida = servico("a", { catalogoServicoId: ids.tela0, garantiaModeloId: "tela", garantiaDias: 180 });
+    await expect(prepararGarantiasAberturaV3(LOJA, draft([estendida]), ATOR)).rejects.toThrow(/Informe o motivo/);
     guard.ok = false;
-    await expect(prepararGarantiasAberturaV3(LOJA, draft([{ ...reduzida, garantiaMotivo: "Tentativa de reparo" }]), ATOR)).rejects.toThrow(/Sem permissão/);
+    await expect(prepararGarantiasAberturaV3(LOJA, draft([{ ...estendida, garantiaMotivo: "Extensão comercial" }]), ATOR)).rejects.toThrow(/Sem permissão/);
     guard.ok = true;
-    const r = await prepararGarantiasAberturaV3(LOJA, draft([{ ...reduzida, garantiaMotivo: "Tentativa de reparo" }]), ATOR);
-    expect(r.draft.itens[0]).toMatchObject({ garantiaModeloId: "sem_garantia", garantiaDias: 0 });
-    expect(r.auditoria[0]).toMatchObject({ antes: { modeloId: "tela", prazoDias: 90 }, depois: { modeloId: "sem_garantia", prazoDias: 0 }, motivo: "Tentativa de reparo" });
+    const r = await prepararGarantiasAberturaV3(LOJA, draft([{ ...estendida, garantiaMotivo: "Extensão comercial" }]), ATOR);
+    expect(r.draft.itens[0]).toMatchObject({ garantiaModeloId: "tela", garantiaDias: 180 });
+    expect(r.auditoria[0]).toMatchObject({ antes: { modeloId: "tela", prazoDias: 90 }, depois: { modeloId: "tela", prazoDias: 180 }, motivo: "Extensão comercial" });
   });
 
   it("item manual com contratual maior não exige permissão; caller legado com prazo explícito é preservado", async () => {
@@ -123,6 +140,7 @@ describe("POLISH-001 — garantia na abertura (servidor × cadastro real)", () =
       { name: "Formatação de software", warrantyDays: 0 },
       { name: "Serviço especial", warrantyDays: 0 },
       { name: "Troca de bateria", warrantyDays: 180 },
+      { name: "Troca de tampa traseira", warrantyDays: 0 },
       { name: "Troca de tela", warrantyDays: 0 },
     ]);
   });
