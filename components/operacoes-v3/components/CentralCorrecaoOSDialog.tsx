@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowRightLeft, Gift, Lock, PackagePlus, Percent, RefreshCw, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
+import styles from "../operacoes-v3-skin.module.css";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SupervisorGateDialog } from "@/components/dashboard/caixa/supervisor-gate-dialog";
 import {
@@ -313,7 +314,8 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
   return (
     <>
       <Dialog open={open} onOpenChange={(v) => !v && !busy && onClose()}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
+        {/* Portal fora do Shell: o skin da V3 (paleta 005, claro/escuro) vai no próprio conteúdo. */}
+        <DialogContent className={cn(styles.skin, "max-h-[90dvh] overflow-y-auto sm:max-w-3xl bg-[var(--ops-v3-surface)] text-[var(--ops-v3-ink)] border-[var(--ops-v3-line)]")}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ShieldAlert className="h-5 w-5 text-primary" />

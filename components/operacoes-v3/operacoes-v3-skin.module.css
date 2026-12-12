@@ -357,6 +357,12 @@
   }
 }
 
+/* Anel de foco dos primitivos shadcn (ex.: X do Dialog) usa o acento da V3, não a cor do tema global.
+   Escopado ao .skin: o --ring global não muda. */
+.skin {
+  --ring: var(--ops-v3-primary);
+}
+
 /* Foco visível consistente dentro da V3 (teclado). */
 .skin :global(:focus-visible) {
   outline: none;

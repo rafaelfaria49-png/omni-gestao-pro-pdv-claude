@@ -33,6 +33,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import styles from "../operacoes-v3-skin.module.css";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -346,7 +347,8 @@ export function EdicaoCompletaOSDialog({
         }}
       >
         <DialogContent
-          className="flex max-h-[92dvh] flex-col overflow-hidden p-0 sm:max-w-5xl"
+          // Portal fora do Shell: o skin da V3 (paleta 005, claro/escuro) vai no próprio conteúdo.
+          className={cn(styles.skin, "flex max-h-[92dvh] flex-col overflow-hidden p-0 sm:max-w-5xl bg-[var(--ops-v3-surface)] text-[var(--ops-v3-ink)] border-[var(--ops-v3-line)]")}
           onInteractOutside={(e) => {
             if (busy || productPickerOpen || giftMode !== null) e.preventDefault();
           }}
