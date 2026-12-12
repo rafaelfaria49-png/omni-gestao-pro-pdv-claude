@@ -180,6 +180,24 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     expect(await db.meliLifecycleAllocation.count({ where })).toBe(0)
   })
 
+  it("serializa a disputa por saldo entre pedidos e preserva um cancelamento concorrente", async () => {
+    const ids = ["100210", "100211"]
+    await Promise.all(ids.map((id) => updateOrder(snapshot(id, { quantity: 7 }))))
+    const rows = await db.meliLifecycleOrderItem.findMany({ where: { ...scope, externalId: { in: ids } } })
+    expect(rows.map(({ condition }) => condition).sort()).toEqual(["insufficient_stock", "reserved"])
+    const winner = rows.find(({ condition }) => condition === "reserved")!
+    const active = () => db.meliLifecycleAllocation.aggregate({
+      where: { ...scope, externalId: { in: ids } }, _sum: { reserved: true },
+    })
+    expect((await active())._sum.reserved).toBe(7)
+    await Promise.all([
+      updateOrder(snapshot(winner.externalId, { quantity: 7, status: "cancelled", version: afterCancel })),
+      updateOrder(snapshot(winner.externalId, { quantity: 7 })),
+    ])
+    expect((await active())._sum.reserved).toBe(0)
+    expect((await db.produto.findUniqueOrThrow({ where: { id: product } })).stock).toBe(8)
+  })
+
   it("não usa um vínculo divergente para a variante do pedido", async () => {
     const changed = snapshot("100099")
     changed.order.order_items[0].item.variation_id = "992"
