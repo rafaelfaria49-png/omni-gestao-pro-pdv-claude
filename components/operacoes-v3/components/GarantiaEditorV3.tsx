@@ -14,7 +14,7 @@ export function GarantiaEditorV3({ os, salvar, pending = false, origem = "v3" }:
   const linhas = lerCoberturasGarantiaV3(os), geral = lerGarantiaV3(os);
   const [linhaId, setLinhaId] = useState(linhas[0]?.linhaId ?? "");
   const selecionada = linhas.find((c) => c.linhaId === linhaId) ?? linhas[0];
-  const modeloSeed = selecionada?.modeloId ?? (geral.temGarantia ? geral.modeloId : "sem_garantia");
+  const modeloSeed = selecionada?.modeloId ?? (geral.temGarantia ? geral.modeloId : "nao_definida");
   const prazoSeed = selecionada?.prazoDias ?? (geral.temGarantia ? geral.prazoDias : 0);
   const [modelo, setModelo] = useState(modeloSeed), [prazo, setPrazo] = useState(String(prazoSeed));
   const [motivo, setMotivo] = useState(""), [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false), [erro, setErro] = useState("");
@@ -34,6 +34,7 @@ export function GarantiaEditorV3({ os, salvar, pending = false, origem = "v3" }:
   const escolherModelo = (id: string) => { setModelo(id); setPrazo(String(prazoPadraoGarantiaV3(id))); setDirty(true); setErro(""); };
   const salvarAgora = async () => {
     if (busy || pending || !os) return;
+    if (modelo === "nao_definida") { setErro("Escolha o modelo de garantia do serviço antes de salvar."); return; }
     const dias = Number(prazo);
     if (!semCobertura && (!Number.isSafeInteger(dias) || dias <= 0)) { setErro("Informe um prazo inteiro positivo."); return; }
     if (mudou && !motivo.trim()) { setErro("Informe o motivo obrigatório da alteração."); return; }
@@ -56,7 +57,7 @@ export function GarantiaEditorV3({ os, salvar, pending = false, origem = "v3" }:
     {sugestao && sugestao !== modelo ? <div className="text-xs text-muted-foreground">Sugestão pela descrição: {garantiaCatalogoV3(sugestao).titulo}. <button type="button" className="underline" disabled={busy || pending} onClick={() => escolherModelo(sugestao)}>Aplicar sugestão</button></div> : null}
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <label className="block text-xs">Modelo de garantia<select className={campo} value={modelo} disabled={busy || pending} onChange={(e) => escolherModelo(e.target.value)}>
-        {!GARANTIA_CATALOGO_V3.some((m) => m.id === modelo) ? <option value={modelo}>Modelo legado não identificado</option> : null}
+        {!GARANTIA_CATALOGO_V3.some((m) => m.id === modelo) ? <option value={modelo}>{modelo === "nao_definida" ? "Garantia a definir — escolha o modelo" : "Modelo legado não identificado"}</option> : null}
         {GARANTIA_CATALOGO_V3.map((m) => <option key={m.id} value={m.id}>{m.titulo}</option>)}
       </select></label>
       <label className="block text-xs">{semCobertura ? "Sem cobertura — prazo 0" : "Prazo em dias"}<input className={campo} type="number" min={semCobertura ? 0 : 1} step={1} value={semCobertura ? "0" : prazo} disabled={semCobertura || busy || pending} onChange={(e) => { setPrazo(e.target.value); setDirty(true); setErro(""); }} /></label>

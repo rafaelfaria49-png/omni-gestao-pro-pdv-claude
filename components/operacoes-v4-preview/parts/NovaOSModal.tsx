@@ -7,7 +7,8 @@
 import { useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { C } from "../tokens";
-import { GARANTIA_CATALOGO_V3, garantiaCatalogoV3, sugerirGarantiaPorDescricaoV3 } from "@/lib/operacoes-v3/garantia-textos";
+import { GARANTIA_CATALOGO_V3 } from "@/lib/operacoes-v3/garantia-textos";
+import { prazoModeloGarantiaV3 } from "@/lib/operacoes-v3/garantia-padrao-model";
 import type { V4Vals } from "../use-v4-preview";
 import { useLojaAtiva } from "@/lib/loja-ativa";
 import { criarOSEnterpriseV3, criarOSServicoAutorizadoV3 } from "@/lib/operacoes-v3/nova-os-actions";
@@ -29,6 +30,7 @@ import { DataOperacionalCampoV3 } from "@/components/operacoes-v3/components/Dat
 import {
   atualizarLinhaServicoV4,
   erroLinhaServicoV4,
+  garantiaLinhaServicoV4,
   linhaServicoDoCatalogoV4,
   novaLinhaServicoV4,
   paraServicosAutorizadosV4,
@@ -139,7 +141,7 @@ function NovaOSModalContent({ v }: { v: V4Vals }) {
       ...prev.map((l) => {
         if (l.confirmada) return l;
         const erro = erroLinhaServicoV4(l);
-        return erro ? { ...l, erro } : { ...l, garantiaModeloId: l.garantiaModeloId || (l.garantia === 0 ? "sem_garantia" : sugerirGarantiaPorDescricaoV3(l.nome) ?? "personalizado"), confirmada: true, erro: null };
+        return erro ? { ...l, erro } : { ...l, ...garantiaLinhaServicoV4(l), confirmada: true, erro: null };
       }),
       novaLinhaServicoV4(chave),
     ]);
@@ -353,7 +355,7 @@ function NovaOSModalContent({ v }: { v: V4Vals }) {
                       prev.map((l) => {
                         if (l.key !== linha.key) return l;
                         const erro = erroLinhaServicoV4(l);
-                        return erro ? { ...l, erro } : { ...l, garantiaModeloId: l.garantiaModeloId || (l.garantia === 0 ? "sem_garantia" : sugerirGarantiaPorDescricaoV3(l.nome) ?? "personalizado"), confirmada: true, erro: null };
+                        return erro ? { ...l, erro } : { ...l, ...garantiaLinhaServicoV4(l), confirmada: true, erro: null };
                       }),
                     )
                   }
@@ -489,7 +491,7 @@ function LinhaServicoEditor({
   onConfirmar: () => void;
   onRemover: () => void;
 }) {
-  const modelo = linha.garantiaModeloId || (linha.garantia === 0 ? "sem_garantia" : sugerirGarantiaPorDescricaoV3(linha.nome) ?? "personalizado");
+  const modelo = garantiaLinhaServicoV4(linha).garantiaModeloId;
   return (
     <div
       style={{ border: `1px solid ${C.primaryBd}`, background: C.primaryBg, borderRadius: 10, padding: "10px 11px" }}
@@ -565,7 +567,8 @@ function LinhaServicoEditor({
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))", gap: 8, marginTop: 8 }}>
         <label style={atendLabel}>Modelo do termo a confirmar
-          <select aria-label="Modelo do termo a confirmar" value={modelo} style={atendInput} onChange={(e) => onPatch({ garantiaModeloId: e.target.value, garantia: garantiaCatalogoV3(e.target.value).prazoDiasPadrao })}>
+          <select aria-label="Modelo do termo a confirmar" value={modelo} style={atendInput} onChange={(e) => onPatch({ garantiaModeloId: e.target.value, garantia: prazoModeloGarantiaV3(e.target.value) })}>
+            {modelo === "nao_definida" ? <option value="nao_definida">A definir — escolha o modelo</option> : null}
             {GARANTIA_CATALOGO_V3.map((m) => <option key={m.id} value={m.id}>{m.titulo}</option>)}
           </select>
         </label>

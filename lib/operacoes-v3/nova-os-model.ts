@@ -125,6 +125,11 @@ export interface NovaOSItemV3 {
   garantiaModeloId?: string;
   garantiaMotivo?: string;
   garantiaTermo?: string;
+  /** Prazo cru do cadastro do serviço (`Servico.warrantyDays`, 0 = não configurado). Só para o
+   *  cliente calcular o MESMO padrão do servidor; o servidor relê o cadastro e ignora este campo. */
+  garantiaCatalogoDias?: number;
+  /** Nome do serviço no cadastro (o servidor classifica por ele, mesmo se a descrição da linha for editada). */
+  garantiaCatalogoNome?: string;
   /** Snapshot textual do prazo/tempo estimado do serviço (ex.: "2 horas").
    *  Apenas informativo — NUNCA vira SLA (o SLA vem de `recepcao.previsaoEntrega`).
    *  Ausente em drafts/payloads legados. */
@@ -456,6 +461,7 @@ export function novaOSDraftVazioV3(now = new Date()): NovaOSDraftV3 {
     itens: [],
     desconto: 0,
     pagamento: { forma: "a_combinar" },
-    garantia: { modelo: "sem_garantia", label: "Sem garantia", prazoDias: 0 },
+    // Sem reparo executado ainda: garantia a definir pelos serviços (nada presumido).
+    garantia: { modelo: "nao_definida", label: "Garantia a definir", prazoDias: 0 },
   };
 }

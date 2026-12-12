@@ -51,7 +51,10 @@ export function padroesGarantiaServicosV3(os: unknown): CoberturaServicoV3[] {
     const v = objetoGarantiaV3(l.varianteV3);
     const singular = linhas.length === 1;
     const prazo = typeof v.garantiaDias === "number" ? v.garantiaDias : typeof l.prazoGarantiaDias === "number" ? l.prazoGarantiaDias : singular && typeof gp.prazoDias === "number" ? gp.prazoDias : undefined;
-    const modeloId = texto(l.garantiaModeloId) || (singular ? texto(gp.modelo) : "") || (prazo === 0 ? "sem_garantia" : prazo === undefined ? "nao_definida" : "personalizado");
+    // 0 dias sem modelo explícito NÃO é renúncia: só a variante escolhida com 0 dias é "sem cobertura".
+    // Estado inicial silencioso antigo (`sem_garantia`, 0 dias, sem termo) não é escolha: não herda.
+    const gpEscolhida = texto(gp.modelo) && !(texto(gp.modelo) === "sem_garantia" && !gp.prazoDias && !texto(gp.termo)) && texto(gp.modelo) !== "nao_definida";
+    const modeloId = texto(l.garantiaModeloId) || (singular && gpEscolhida ? texto(gp.modelo) : "") || (prazo === 0 && typeof v.garantiaDias === "number" ? "sem_garantia" : !prazo ? "nao_definida" : "personalizado");
     const conhecido = modeloGarantiaConhecidoV3(modeloId);
     return {
       linhaId: texto(l.id), descricao: texto(l.descricao) || texto(l.nome) || "Serviço não informado", modeloId,
@@ -88,6 +91,7 @@ export function assinaturaGarantiasServicosV3(os: unknown): string {
     coberturas.length ? null : objetoGarantiaV3(p.aberturaV3).garantiaPrevista ?? p.garantia ?? null]);
 }
 export function termoCoberturaServicoV3(c: CoberturaServicoV3): TermoGarantiaV3 {
+  if (c.modeloId === "nao_definida") return { modeloId: c.modeloId, titulo: "Garantia a definir", semCobertura: false, cobertura: [], exclusoes: [], observacao: "Modelo de garantia ainda não definido para este serviço; defina-o na garantia da OS." };
   if (!modeloGarantiaConhecidoV3(c.modeloId)) return { modeloId: c.modeloId, titulo: "Condição legada — modelo não identificado", prazoDias: c.prazoDias || undefined, semCobertura: c.modeloId !== "nao_definida" && c.prazoDias === 0, cobertura: c.termoCustom ? [c.termoCustom] : [], exclusoes: [], observacao: "Condições legadas preservadas; confirme antes de emitir." };
   return gerarTermoGarantiaV3({ modeloId: c.modeloId, prazoDias: c.prazoDias, termoCustom: c.termoCustom });
 }

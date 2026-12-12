@@ -24,10 +24,13 @@ describe("padrões e autorização também na abertura",() => {
     h.permitida = true; const r = await prepararGarantiasAberturaV3("loja-qa",draft,ator);
     expect(r.auditoria[0]).toMatchObject({linhaAberturaId:"linha-real",antes:{prazoDias:90},depois:{prazoDias:180},operadorId:"ator-servidor",motivo:"Extensão autorizada"});
   });
-  it("preserva software 30 e catálogo sem cobertura 0; modelo divergente é alteração",async () => {
+  it("preserva software 30; catálogo com 0 dias NÃO é sem cobertura (POLISH-001); modelo divergente é alteração",async () => {
     h.findMany.mockResolvedValue([{id:"soft",name:"Software",warrantyDays:30,terms:""},{id:"dados",name:"Transferência de Dados",warrantyDays:0,terms:""}]);
-    const r = await prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({catalogoServicoId:"soft",garantiaModeloId:"software",garantiaDias:30}),item({id:"dados",catalogoServicoId:"dados",garantiaModeloId:"sem_garantia",garantiaDias:0})]},ator);
-    expect(r.draft.itens.map((c) => c.garantiaDias)).toEqual([30,0]); expect(h.guard).not.toHaveBeenCalled();
+    const r = await prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({catalogoServicoId:"soft",garantiaModeloId:"software",garantiaDias:30}),item({id:"dados",catalogoServicoId:"dados",garantiaModeloId:undefined,garantiaDias:undefined})]},ator);
+    // Sem classificação confiável: "a definir" (nada presumido), sem bloquear a abertura.
+    expect(r.draft.itens.map((c) => [c.garantiaModeloId, c.garantiaDias])).toEqual([["software",30],["nao_definida",0]]); expect(h.guard).not.toHaveBeenCalled();
+    // Escolher "sem garantia" para ele é redução explícita: exige motivo (e permissão).
+    await expect(prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({id:"dados",catalogoServicoId:"dados",garantiaModeloId:"sem_garantia",garantiaDias:0})]},ator)).rejects.toThrow("motivo obrigatório");
     await expect(prepararGarantiasAberturaV3("loja-qa",{...novaOSDraftVazioV3(),itens:[item({catalogoServicoId:"soft",garantiaModeloId:"tela"})]},ator)).rejects.toThrow("motivo obrigatório");
   });
   it("recusa catálogo de outra loja antes de criar cliente/OS",async () => {

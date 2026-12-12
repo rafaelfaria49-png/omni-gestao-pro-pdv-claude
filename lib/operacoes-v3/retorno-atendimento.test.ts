@@ -62,7 +62,7 @@ describe("buildRetornoAtendimentoDraftV3", () => {
 
   it("GOAL 007: atendimento novo nasce sem garantia própria iniciada, sem itens e sem pagamento previsto", () => {
     const draft = buildRetornoAtendimentoDraftV3(os(), { motivo: "Falha", garantiaAtiva: true }, NOW);
-    expect(draft.garantia).toMatchObject({ modelo: "sem_garantia", prazoDias: 0 });
+    expect(draft.garantia).toMatchObject({ modelo: "nao_definida", prazoDias: 0 });
     expect(draft.itens).toEqual([]);
     expect(draft.pagamento).toEqual({ forma: "a_combinar" });
   });

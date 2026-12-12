@@ -4,12 +4,14 @@
 import { describe, expect, it } from "vitest";
 import { filtrarServicosCatalogoV4, type ServicoCatalogoV4 } from "@/components/operacoes-v4-preview/use-servicos-v4";
 import {
+  garantiaLinhaServicoV4,
   atualizarLinhaServicoV4,
   erroLinhaServicoV4,
   linhaServicoDoCatalogoV4,
   linhaValidaServicoV4,
   novaLinhaServicoV4,
   paraServicosAutorizadosV4,
+  type ServicoLinhaFormV4,
   removerLinhaServicoV4,
   totaisServicosV4,
 } from "./servicos-autorizados-form";
@@ -149,7 +151,8 @@ describe("J/K. prazo e garantias individuais sobrevivem", () => {
     );
     expect(draft.itens).toHaveLength(2);
     expect(draft.itens[0]).toMatchObject({ prazoTexto: "2 horas", garantiaDias: 90 });
-    expect(draft.itens[1]).toMatchObject({ prazoTexto: "1 hora", garantiaDias: 30 });
+    // Reparo durável cadastrado com 30 dias: o prazo legal de 90 prevalece (POLISH-001).
+    expect(draft.itens[1]).toMatchObject({ prazoTexto: "1 hora", garantiaDias: 90 });
   });
 });
 
@@ -194,5 +197,25 @@ describe("L/M. diagnóstico e retorno não regridem", () => {
     expect(linhaValidaServicoV4(vazia)).toBe(false);
     expect(erroLinhaServicoV4(vazia)).toMatch(/descri/);
     expect(paraServicosAutorizadosV4([vazia])).toEqual([]);
+  });
+});
+
+describe("POLISH-001 — garantia da linha V4 segue a regra canônica", () => {
+  it("0 dias no cadastro ⇒ prazo legal; sem classificação ⇒ a definir; prazo digitado num 'a definir' vira personalizado", () => {
+    expect(linhaServicoDoCatalogoV4("k1", { id: "c", nome: "Troca de tela", preco: 1, custo: 0, garantia: 0, tempo: "—" })).toMatchObject({ garantiaModeloId: "tela", garantia: 90 });
+    expect(garantiaLinhaServicoV4({ nome: "Serviço avulso", garantia: 0 })).toEqual({ garantiaModeloId: "nao_definida", garantia: 0 });
+    expect(garantiaLinhaServicoV4({ nome: "Serviço avulso", garantia: 120 })).toEqual({ garantiaModeloId: "personalizado", garantia: 120 });
+    expect(garantiaLinhaServicoV4({ nome: "Troca de bateria", garantia: 0 })).toEqual({ garantiaModeloId: "bateria", garantia: 90 });
+  });
+});
+
+describe("POLISH-001 — contrato enviado ao servidor = garantia exibida (sem precisar Confirmar)", () => {
+  it("linha 'a definir' com prazo digitado vai como personalizado; linha classificada vai com o modelo canônico", () => {
+    const base = { valor: 100, custo: 0, prazo: "", confirmado: false } as const;
+    const out = paraServicosAutorizadosV4([
+      { ...base, key: "a", nome: "Serviço especial", garantia: 120, garantiaModeloId: "nao_definida" },
+      { ...base, key: "b", nome: "Troca de tela", garantia: 0 },
+    ] as unknown as ServicoLinhaFormV4[]);
+    expect(out.map((s) => [s.garantiaModeloId, s.garantiaDias])).toEqual([["personalizado", 120], ["tela", 90]]);
   });
 });

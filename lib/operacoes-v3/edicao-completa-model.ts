@@ -62,7 +62,8 @@ export function validarEdicaoCompletaV3(entrada: unknown): EdicaoCompletaV3 {
   if (d.cliente.documento.trim() && !toStrongDocumentKey(d.cliente.documento)) throw new Error("CPF/CNPJ inválido. Corrija o documento antes de salvar.");
   for (const g of d.garantias) {
     // Leitor canônico sinaliza cobertura ainda não definida com este marcador.
-    if (g.modeloId === "nao_definida" && g.prazoDias === 0 && !g.termoCustom) continue;
+    // "A definir" pode trazer o termo do cadastro; a ALTERAÇÃO dela continua exigindo modelo (actions).
+    if (g.modeloId === "nao_definida" && g.prazoDias === 0) continue;
     validarPrazoGarantiaServicoV3(g.modeloId, g.prazoDias);
   }
   for (const lista of [d.servicos, d.pecas, d.garantias.map((g) => ({ id: g.linhaId }))]) {

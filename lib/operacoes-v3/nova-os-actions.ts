@@ -245,6 +245,8 @@ async function criarOSCore(
   const servicosCatalogo = mapItensParaServicosCatalogoV3(draft.itens, draft.garantia.prazoDias);
 
   // 3. Garantia prevista (snapshot para impressão/termo futuro).
+  // "A definir" (sem reparo executado/sem classificação) não vira garantia prevista nem "sem garantia".
+  const garantiaGeralDefinida = draft.garantia.modelo !== "nao_definida";
   const modeloGarantia = garantiaModeloV3(draft.garantia.modelo);
   const prazoGarantia = draft.garantia.prazoDias ?? modeloGarantia.prazoDias;
   const garantia =
@@ -301,15 +303,20 @@ async function criarOSCore(
       observacao: draft.pagamento.observacao?.trim() || undefined,
       sinal: draft.pagamento.sinal && draft.pagamento.sinal > 0 ? draft.pagamento.sinal : undefined,
     },
-    garantiaPrevista: {
-      modelo: modeloGarantia.id,
-      label: modeloGarantia.label,
-      prazoDias: prazoGarantia,
-      termo: draft.garantia.termo?.trim() || undefined,
-    },
+    ...(garantiaGeralDefinida
+      ? {
+          garantiaPrevista: {
+            modelo: modeloGarantia.id,
+            label: modeloGarantia.label,
+            prazoDias: prazoGarantia,
+            termo: draft.garantia.termo?.trim() || undefined,
+          },
+        }
+      : {}),
     totaisPrevistos: totais,
     desconto: totais.desconto,
-    itensV3: draft.itens,
+    // Snapshot do cadastro é só da tela (o servidor relê o cadastro): não vai ao payload.
+    itensV3: draft.itens.map(({ garantiaCatalogoNome: _n, garantiaCatalogoDias: _d, ...item }) => item),
     ...(garantiasAbertura.auditoria.length ? { garantiasAuditoriaV3: garantiasAbertura.auditoria } : {}),
   };
 

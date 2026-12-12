@@ -266,7 +266,8 @@ describe("OPS-V4-FLUXO-CURTO-007 — PostgreSQL real", () => {
     expect(lerVinculoRetornoV3(fp as OrdemServico)).toMatchObject({ osOrigemId: original, retornoId: ret!.id, operacaoId: `op-t53-${SUFIXO}` });
     expect(fp.equipamento).toMatchObject({ marca: "Samsung", modelo: o.equipamento.modelo, numeroSerie: o.equipamento.numeroSerie, acessorios: ["Carregador"] });
     expect(fp.senhaEquipamento).toBe("2580");
-    expect(lerGarantiaV3(fp as OrdemServico).situacao).toBe("sem_garantia");
+    // Atendimento de retorno nasce sem reparo executado: garantia própria "a definir" (POLISH-001), não "sem cobertura".
+    expect(lerGarantiaV3(fp as OrdemServico).situacao).toBe("nenhuma");
     expect(fp.aberturaV3.recepcao.origem).toBe("garantia");
     expect((fp.timeline as Payload[]).filter((e) => e.metadata?.evento === "retorno_atendimento_aberto")).toHaveLength(1);
     expect((o.timeline as Payload[]).filter((e) => e.metadata?.evento === "retorno_aberto")).toHaveLength(1);
@@ -528,7 +529,7 @@ describe("OPS-V4-FLUXO-CURTO-007 — PostgreSQL real", () => {
     for (const r of abertos) {
       const f = await prisma.ordemServico.findUniqueOrThrow({ where: { id: r.atendimento!.id } });
       expect(f.valorTotal).toBe(0);
-      expect(lerGarantiaV3(f.payload as unknown as OrdemServico).situacao).toBe("sem_garantia");
+      expect(lerGarantiaV3(f.payload as unknown as OrdemServico).situacao).toBe("nenhuma");
     }
   });
 
