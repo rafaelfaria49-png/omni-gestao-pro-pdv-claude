@@ -28,16 +28,43 @@ Causa raiz (duas falhas do mesmo tipo + uma de restauração):
 3. **Restauração de rascunho** marcava qualquer termo não vazio como "editado manualmente"; após
    restaurar, trocar de modelo mudava o prazo mas mantinha o termo do modelo anterior.
 
-Correção (fonte única `lib/operacoes-v3/garantia-padrao-model.ts`):
-- `opcoesGarantiaGeralV3` — o seletor sempre contém o valor atual (`Sem garantia` explícito; modelo
-  legado fora do catálogo aparece com seu rótulo). Nenhum modelo novo é exposto.
-- `escolherGarantiaGeralV3` — troca coerente (prazo/rótulo do modelo; termo do modelo salvo edição
-  manual; `sem_garantia` ⇒ 0 dias e termo vazio).
-- `padraoGarantiaServicoV3` — mesmo padrão de `prepararGarantiasAberturaV3` (servidor):
-  catálogo 0 dias ⇒ `sem_garantia`; senão modelo sugerido ou `personalizado`; prazo do catálogo.
-- `normalizarGarantiaItemServicoV3` — rascunhos antigos com `padrao_90` são normalizados ao restaurar.
-- `termoGarantiaEditadoManualV3` — termo idêntico ao texto do modelo não conta como edição manual.
-- Gate jurídico preservado: **os 19 termos pendentes não foram ativados; nenhum texto novo.**
+Correção inicial (seletor sempre contém o valor atual; troca coerente de modelo/termo; rascunho
+antigo normalizado; termo idêntico ao modelo não conta como edição manual) — **mantida**. A
+interpretação "cadastro com 0 dias ⇒ Sem garantia" foi **reprovada** pelo Founder e substituída pela
+regra canônica da seção 1A.
+
+## 1A. Regra canônica da garantia (FINAL-CLOSURE) — cliente **e** servidor
+
+Fonte única: `lib/operacoes-v3/garantia-padrao-model.ts` (pura), usada pela Nova OS V3, pela Nova OS
+V4 (`garantiaLinhaServicoV4`) e pelo servidor (`prepararGarantiasAberturaV3`, que classifica pelo
+**nome do cadastro** — o cliente usa o mesmo snapshot `garantiaCatalogoNome/Dias`).
+
+| Situação | Como é tratada |
+|---|---|
+| **Garantia legal** | Serviço classificado: reparo durável (tela, bateria, conector, câmera, alto-falante, microfone, placa) **90 dias**; não durável (software, atualização/configuração) **30 dias**. |
+| **Legal + contratual adicional** | Prazo do cadastro acima do legal é preservado (ex.: bateria 180 ⇒ "Legal 90 dias + contratual 90 dias"). |
+| **Garantia não configurada** | Cadastro com 0 dias (ou abaixo do legal) **não é renúncia**: aplica o prazo legal + aviso "Garantia não configurada no cadastro…". |
+| **Sem classificação confiável** | `nao_definida` — "Garantia a definir": 0 dias, **nenhuma cobertura presumida**, aviso, abertura **não bloqueada**; o operador escolhe o modelo. Termo impresso: "Garantia a definir" (texto operacional, não cláusula). |
+| **Ainda sem reparo executado** | A garantia geral da OS nasce "A definir pelos serviços" e não é gravada como `garantiaPrevista`; as coberturas nascem dos serviços aprovados. |
+
+Reduções abaixo do legal (inclusive "Sem garantia" para serviço classificado) e divergência do
+padrão do cadastro exigem **motivo + permissão `operacoes.garantia`** e são auditadas
+(`garantiasAuditoriaV3`) — guarda do servidor inalterada. Resolver "a definir" com modelo publicado
+no prazo do modelo é livre.
+
+Leitura de dados antigos (sem alteração de dados): o antigo padrão silencioso
+`{ modelo: "sem_garantia", prazo 0, sem termo }` passa a ser lido como "não definida" (antes:
+"Sem cobertura"). "Sem garantia" escolhido explicitamente (com termo) continua "Sem cobertura".
+**Nenhum serviço cadastrado nem OS histórica foi alterado; sem backfill.**
+
+Pendências jurídicas documentadas (não alteradas): os modelos publicados de 0 dias
+("Serviço sem garantia": transferência de dados, recuperação de conta, instalação de app, limpeza
+técnica, oxidação) continuam selecionáveis, com motivo+permissão quando reduzem um serviço
+classificado; os 19 termos propostos seguem **inativos**; nenhum texto contratual novo.
+
+Achado pré-existente (não corrigido, fora do escopo): o classificador por palavra-chave associa
+"traseira" a câmera ("Troca de tampa traseira" ⇒ modelo câmera). O piso de 90 dias está correto
+para reparo durável; o texto do modelo não.
 
 ## 2. Navegação duplicada
 `OperacoesV3MiniRail` removido (componente e uso) — sem coluna/espaço reservado. Navegação única =
@@ -76,21 +103,16 @@ Rodapé no celular: "Cancelar" oculto < `sm` (X do cabeçalho e Esc já fecham) 
 estouravam a largura em 375 px.
 
 ## 7. Validação (PG local descartável 127.0.0.1:55467; zero escrita em produção)
-| Gate | Resultado |
-|---|---|
-| `npm run typecheck` | EXIT 0 |
-| ESLint (`components/operacoes-v3` + arquivos novos) | EXIT 0 |
-| Vitest Operações V3 (unit) | 61 arquivos · 970 passed · 15 skipped (inclui `garantia-padrao-model.test.ts`) |
-| Suítes PG V3 (banco limpo por suíte) | A1 17 · A2 19 · A3 2 · AR 9 · Caixa 37 · Enum 6 · Estoque 4 · Garantia 2 · REST 3 · C6 42 · Misto 111 · Workspace 3 = **255/255** |
-| `npm run build` | EXIT 0 (`MIGRATION_SKIPPED`) |
-| Playwright app real (`next start` + NextAuth + PG descartável) | `ops-v3-production-polish-001` **6/6** · release R1–R3 (caixa/recebimento/Central OFF) **3/3** · recebimento misto **1/1** |
+Ver tabela final em **## 11** (FINAL-CLOSURE). A tabela da 1ª entrega (spec 6/6, 255/255 PG V3)
+foi superada.
 
 Mesma spec rodada no `main` 70f2f11 (worktree temporária, já removida) — **falha** em P1 (mini-rail
 presente), P2 (sem a concordância), P3/P4 (stepper `rgb(235, 20, 20)`), P5 (seletor por serviço
 exibe "tela" para `padrao_90`). Captura `before/nova-os-garantia-classic-1366x768.png` reproduz o
 sintoma do Founder: "Troca de Tela" com **0 dias e termo vazio**.
 
-Specs E2E dependem de seed limpo (R2 fecha caixas e cria OS): rodar cada spec em passada própria.
+Specs E2E dependem de seed limpo (R2 fecha caixas e cria OS): cada spec roda em passada própria,
+com banco sintético recriado.
 
 ## 8. Evidência visual
 `screenshots/before/` (main) e `screenshots/after/` (esta branch): dashboard, Nova OS etapa 1 e
@@ -102,12 +124,8 @@ temas claro (`classic`) e escuro (`black`, padrão do sistema).
   **corrigido**: o rótulo do operador vem do contexto da V3 (`operadorAtual`, Shell já usa a sessão).
 - Rascunho antigo com serviço do catálogo em `padrao_90` normalizava sem os dias do catálogo →
   **corrigido**: reaproveita os dias salvos (> 0, que eram os do catálogo) + teste.
-- Mudança de comportamento a confirmar com o Founder: serviço do catálogo com `warrantyDays = 0`
-  (padrão do cadastro) entra na OS como **Sem garantia / 0 dias** — é o padrão que o servidor já
-  calculava (antes o cliente mostrava 90 dias e a abertura era recusada/exigia motivo).
-  Lojas que não preencheram a garantia em Cadastros › Serviços precisam preenchê-la.
-- Nit pré-existente: diálogos Radix fora do `.skin` (Edição completa, Central de Correção,
-  Editor de garantia) ainda usam a primária global.
+- ~~Cadastro com `warrantyDays = 0` ⇒ Sem garantia~~ — **reprovado e substituído** pela regra 1A.
+- Diálogos Radix fora do `.skin` — **resolvido** na seção 12.
 - Suítes `.tsx` (`test/ops-datas-retroativas-001`, `test/ops-v3-nova-os-seletor-003`) falham
   **igualmente no main 70f2f11** neste ambiente local (`localStorage.clear` indefinido; resolução
   ESM `next/server` no next-auth) — pré-existente, não relacionado.
@@ -117,3 +135,57 @@ temas claro (`classic`) e escuro (`black`, padrão do sistema).
 - Fluxos de cliente, catálogo, brindes/estoque, pagamento na abertura, PIN e Edição completa:
   homologados por regressão (sem alteração de código).
 - Validação no app Windows (Electron) depende de publicação; o app usa a mesma UI web.
+
+## 11. FINAL-CLOSURE — validação (PG local descartável 127.0.0.1:55467; zero escrita em produção)
+| Gate | Resultado |
+|---|---|
+| `npm run typecheck` | EXIT 0 |
+| ESLint (arquivos alterados V3/V4 + spec + testes) | EXIT 0 |
+| Vitest unit (`lib/operacoes-v3`, `components/operacoes-v3`, `lib/operacoes-v4`, `components/operacoes-v4-preview`) | 2117+ passed; únicos vermelhos = `entrada-readback.integration` (exige PG; **10/10 no PG**) |
+| `garantia-padrao-model.test.ts` (regra canônica: 0 dias, prazo configurado, sem classificação, contratual adicional, item manual, rascunhos antigos, leitura histórica) | 36/36 |
+| **Servidor × cadastro real** `test/ops-v3-production-polish-001/garantia-abertura.pg.test.ts` | **7/7** (0 dias ⇒ legal 90/30 sem permissão; 180 preservado; 30 < legal ⇒ 90; sem classificação ⇒ a definir sem bloquear; redução exige motivo → permissão → auditoria; isolamento de loja; cadastro intocado) |
+| Suítes PG V3 | A1 17 · A2 19 · A3 2 · AR 9 · Caixa 37 · Enum 6 · Estoque 4 · Garantia 2 · REST 3 · C6 42 · Misto 111 · Workspace 3 |
+| Suítes PG V4 | readback 10 · 002 1 · 004 17 · 005 10 · 006 18 · 007 13 · FRG-001 6 · FRG-002 71 |
+| `npm run build` | EXIT 0 (`MIGRATION_SKIPPED`) |
+| Playwright (`next start` + NextAuth + PG descartável; **uma spec por passada, banco sintético recriado**) | polish **P1–P7 7/7** · release R1–R3 (fecha caixa; passada isolada) **3/3** · recebimento misto **1/1** |
+
+Observações honestas:
+- `workspace-actions.pg` (corrida com duas conexões) falhou 1× quando rodou junto com build+E2E e passou 3/3
+  isolada (2×); arquivo fora do diff — intermitência de tempo sob carga, não regressão.
+- Suítes jsdom `.tsx` de `test/ops-v4-*` falham por ambiente local (`localStorage.clear` indefinido,
+  ESM `next/server`, PG ausente) — mesma assinatura do `main`. A única asserção relacionada à garantia
+  nelas (`ops-v4-financeiro-retirada-garantia-003/abertura.test.ts`) codificava a regra reprovada e foi
+  atualizada (4/4).
+- Testes que dependiam do antigo padrão silencioso (`sem_garantia` sem termo ⇒ "Sem cobertura") foram
+  atualizados para a regra nova; nenhum teste desabilitado.
+
+Revisão independente (FINAL-CLOSURE) — achados e tratamento:
+1. Cliente classificava pela descrição editável; servidor pelo nome do cadastro ⇒ motivo exigido sem campo
+   na tela → **corrigido** (snapshot `garantiaCatalogoNome/Dias` no item; rascunho antigo sem snapshot
+   mostra o campo de motivo opcional).
+2. Edição completa travava com cobertura "a definir" + termo do cadastro → **corrigido** (+ teste);
+   alterar uma cobertura para "a definir" continua bloqueado no servidor.
+3. V4 descartava prazo digitado em serviço "a definir" → **corrigido** (vira `personalizado`, + teste).
+4. OS histórica de linha única herdava o antigo `sem_garantia` silencioso ⇒ "Sem cobertura" → **corrigido**
+   na leitura (sem alterar dados, + teste).
+5. Editor de garantia: salvar com "a definir" agora orienta a escolher o modelo; termo geral só editável
+   após escolher um modelo (não se perde texto).
+
+Segunda revisão independente (sobre as correções acima): itens 1, 2, 4, 5 e skin **limpos**; mais 2 achados
+**corrigidos**: (6) V4 sem "Confirmar" enviava `nao_definida` + dias digitados e o servidor zerava — o
+contrato `paraServicosAutorizadosV4` agora envia a mesma garantia que o editor exibe (+ teste);
+(7) snapshot do cadastro (`garantiaCatalogoNome/Dias`) não é mais gravado em `payload.itensV3`.
+
+## 12. FINAL-CLOSURE — fidelidade visual dos três modais
+- **Edição completa** e **Central de Correção** (portais Radix fora do Shell) recebem o skin da V3
+  (`styles.skin` + superfície/tinta/linha da V3) — claro e escuro, sem alterar o tema global.
+  O anel de foco dos primitivos shadcn (X do diálogo) passa a usar o acento da V3 via `--ring`
+  **escopado ao `.skin`**.
+- **Editor de garantias** é inline no workspace (já dentro do skin): ação "Salvar garantia" no padrão V3.
+- Central de Correção continua **bloqueada** (aviso "temporariamente indisponíveis", escrita desligada sem
+  `OPS_V3_CENTRAL_CORRECAO_ESCRITA`); permissões, PIN e `SupervisorGateDialog` intocados.
+- Mini-rail: ausente nas 7 abas (P1) e nas telas da OS/diálogos (P7).
+- Capturas: `screenshots/after/edicao-completa-*`, `central-correcao-*`, `editor-garantia-*`
+  (classic/black × 1366×768/375×812) e `nova-os-garantia-regra-canonica-classic-1366x768.png`.
+  A OS sintética POL-0001 é aberta sem cliente, por isso a Edição completa exibe a guarda pré-existente
+  "Identidade persistida da OS divergente" — preservada.

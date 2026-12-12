@@ -9,9 +9,12 @@ import { dismissFirstAccessWizardIfPresent } from "../helpers";
  * DESCARTÁVEL). Prova pelo DOM e pelo BANCO:
  *  P1 navegação interna única (sem mini-rail; largura recuperada);
  *  P2 "Precisa de atenção" compacto, 2 colunas no desktop, concordância "1 OS parada";
- *  P3 garantia geral: inicialização coerente, troca, volta a "Sem garantia" e restauração de rascunho;
- *  P4 stepper sem vermelho; P5 OS com serviço manual é aceita (antes: `padrao_90` recusado no servidor);
- *  P6 evidência visual por resolução × tema (opcional: POLISH_SHOTS_DIR).
+ *  P3 garantia geral: inicialização coerente ("a definir"), troca, volta e restauração de rascunho;
+ *  P4 stepper sem vermelho;
+ *  P5 regra canônica: catálogo com 0 dias ⇒ prazo LEGAL (não "sem garantia"), contratual maior
+ *     preservado, item sem classificação ⇒ "a definir" sem bloquear a recepção; cadastro intocado;
+ *  P6 evidência visual por resolução × tema (opcional: POLISH_SHOTS_DIR);
+ *  P7 Edição completa, Central de Correção e editor de garantias no skin da V3 (claro/escuro), Central em leitura.
  */
 
 function bancoDescartavel(): string {
@@ -86,9 +89,12 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
       return Math.round(main.getBoundingClientRect().left - nav.getBoundingClientRect().left);
     });
     expect(offset).toBe(0);
-    // Atalho de navegação continua funcionando.
-    await nav.getByRole("button", { name: "Fila de OS", exact: true }).click();
-    await expect(nav.getByRole("button", { name: "Fila de OS", exact: true })).toHaveAttribute("aria-current", "page");
+    // Atalho de navegação continua funcionando e o mini-rail não existe em NENHUMA superfície.
+    for (const nome of abas) {
+      await nav.getByRole("button", { name: nome, exact: true }).click();
+      await expect(nav.getByRole("button", { name: nome, exact: true })).toHaveAttribute("aria-current", "page");
+      await expect(page.getByRole("navigation", { name: "Módulos principais" })).toHaveCount(0);
+    }
   });
 
   test("P2 — atenção compacta em 2 colunas e concordância '1 OS parada sem responsável'", async ({ page }) => {
@@ -113,7 +119,7 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     expect(colunas).toBe(2);
   });
 
-  test("P3/P4 — garantia geral coerente (inicial, troca, sem garantia, rascunho) e stepper sem vermelho", async ({ page }) => {
+  test("P3/P4 — garantia geral coerente (inicial a definir, troca, volta, rascunho) e stepper sem vermelho", async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await painel(page);
     await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("nova-os")).forEach((k) => localStorage.removeItem(k)));
@@ -129,16 +135,19 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     const prazo = campo(dlg, "Prazo geral (dias)");
     const termo = campo(dlg, "Termo de garantia");
     // Inicial: o que está SELECIONADO é o que está no estado (antes exibia "Troca de Tela" com 0 dias).
-    await expect(modelo).toHaveValue("sem_garantia");
-    expect(await modelo.evaluate((s: HTMLSelectElement) => s.selectedOptions[0]?.textContent)).toBe("Sem garantia");
+    // Sem reparo executado: "a definir" — nada presumido, e 0 dias NÃO é apresentado como "sem garantia".
+    await expect(modelo).toHaveValue("nao_definida");
+    expect(await modelo.evaluate((s: HTMLSelectElement) => s.selectedOptions[0]?.textContent)).toBe("A definir pelos serviços");
+    await expect(modelo.locator('option[value="sem_garantia"]')).toHaveCount(0);
     await expect(prazo).toHaveValue("0");
+    await expect(prazo).toBeDisabled();
     await expect(termo).toHaveValue("");
 
     await modelo.selectOption("tela");
     await expect(prazo).toHaveValue("90");
     await expect(termo).toHaveValue(/GARANTIA LEGAL DE 90 DIAS/);
 
-    await modelo.selectOption("sem_garantia");
+    await modelo.selectOption("nao_definida");
     await expect(prazo).toHaveValue("0");
     await expect(termo).toHaveValue("");
 
@@ -162,13 +171,16 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     expect(termoBateria.trim().length).toBeGreaterThan(0);
   });
 
-  test("P5 — OS com serviço manual é criada com modelo de garantia válido do catálogo", async ({ page }) => {
+  test("P5 — regra canônica: 0 dias no cadastro ⇒ legal; contratual preservado; sem classificação ⇒ a definir", async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
-    await painel(page);
+    await page.goto("/dashboard");
     const storeId = await lojaAtiva(page);
+    const telaCat = await prisma.servico.create({ data: { storeId, name: "Troca de tela polish", category: "Display", price: 350, cost: 120, warrantyDays: 0 } });
+    const batCat = await prisma.servico.create({ data: { storeId, name: "Troca de bateria polish", category: "Bateria", price: 220, cost: 80, warrantyDays: 180 } });
+    await painel(page);
     await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("nova-os")).forEach((k) => localStorage.removeItem(k)));
     const dlg = await abrirNovaOS(page);
-    await campo(dlg, "Nome completo *").fill("Cliente Manual Polish");
+    await campo(dlg, "Nome completo *").fill("Cliente Garantia Polish");
     await irEtapa(page, /Aparelho|Equipamento/);
     const marca = dlg.getByPlaceholder("Apple, Samsung, Motorola…");
     await marca.fill("Samsung");
@@ -181,24 +193,54 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     await expect(dlg.getByText("Data de entrada do aparelho *", { exact: false })).toHaveCount(1); // um asterisco só
     await expect(dlg.getByText("**")).toHaveCount(0);
     await irEtapa(page, /Itens|Serviços/);
+    const busca = dlg.getByPlaceholder(/Buscar serviço no catálogo da loja/);
+    await busca.fill("polish");
+    await dlg.getByRole("button", { name: /Troca de tela polish/ }).click();
+    await dlg.getByRole("button", { name: /Troca de bateria polish/ }).click();
     await dlg.getByRole("button", { name: /Item manual/ }).click();
     await dlg.getByLabel("Descrição do item manual").fill("Serviço avulso polish");
     await dlg.getByRole("button", { name: /Inserir item/ }).click();
+
     await irEtapa(page, /Garantia/);
-    const porServico = campo(dlg, "Modelo de cobertura");
-    await expect(porServico).toHaveValue("personalizado");
-    await expect(campo(dlg, "Prazo (dias)")).toHaveValue("90");
+    const cartao = (nome: string) => dlg.locator("div.space-y-2.rounded-lg").filter({ has: page.getByText(nome, { exact: true }) });
+    // Catálogo com 0 dias: piso legal de 90 dias (não "sem garantia"), com aviso, sem motivo exigido.
+    await expect(campo(cartao("Troca de tela polish"), "Modelo de cobertura")).toHaveValue("tela");
+    await expect(campo(cartao("Troca de tela polish"), "Prazo (dias)")).toHaveValue("90");
+    await expect(cartao("Troca de tela polish").getByText(/não configurada no cadastro do serviço: aplicado o prazo legal de 90 dias/)).toBeVisible();
+    await expect(cartao("Troca de tela polish").getByText(/Motivo da alteração/)).toHaveCount(0);
+    // Contratual maior que o legal: preservado e identificado.
+    await expect(campo(cartao("Troca de bateria polish"), "Prazo (dias)")).toHaveValue("180");
+    await expect(cartao("Troca de bateria polish").getByText("Legal 90 dias + contratual 90 dias")).toBeVisible();
+    // Sem classificação confiável: a definir, aviso, nada presumido — e a recepção NÃO é bloqueada.
+    await expect(campo(cartao("Serviço avulso polish"), "Modelo de cobertura")).toHaveValue("nao_definida");
+    await expect(campo(cartao("Serviço avulso polish"), "Prazo (dias)")).toHaveValue("0");
+    await expect(cartao("Serviço avulso polish").getByText(/Classificação da garantia não identificada/)).toBeVisible();
+    // Reduzir abaixo do legal pede motivo (UI e servidor usam a mesma regra).
+    await campo(cartao("Troca de tela polish"), "Prazo (dias)").fill("30");
+    await expect(cartao("Troca de tela polish").getByText(/Motivo da alteração da garantia \(obrigatório\)/)).toBeVisible();
+    await campo(cartao("Troca de tela polish"), "Prazo (dias)").fill("90");
+    await expect(cartao("Troca de tela polish").getByText(/Motivo da alteração/)).toHaveCount(0);
+    const shots = (process.env.POLISH_SHOTS_DIR ?? "").trim();
+    if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, "nova-os-garantia-regra-canonica-classic-1366x768.png") }); }
+
     await dlg.getByRole("button", { name: /^Criar OS$/ }).click();
     await expect(dlg).toBeHidden({ timeout: 30_000 });
 
-    const os = await prisma.ordemServico.findFirst({ where: { storeId, payload: { path: ["cliente", "nome"], equals: "Cliente Manual Polish" } } });
+    const os = await prisma.ordemServico.findFirst({ where: { storeId, payload: { path: ["cliente", "nome"], equals: "Cliente Garantia Polish" } } });
     expect(os).not.toBeNull();
-    const p = os!.payload as { servicosCatalogo?: { descricao?: string; garantiaModeloId?: string; prazoGarantiaDias?: number }[]; aberturaV3?: { recepcao?: { recebidoPor?: string } } };
-    const srv = p.servicosCatalogo?.find((l) => l.descricao === "Serviço avulso polish");
-    expect(srv?.garantiaModeloId).toBe("personalizado");
-    expect(srv?.prazoGarantiaDias).toBe(90);
+    const p = os!.payload as { servicosCatalogo?: { descricao?: string; garantiaModeloId?: string; prazoGarantiaDias?: number }[]; aberturaV3?: { recepcao?: { recebidoPor?: string }; garantiaPrevista?: unknown; garantiasAuditoriaV3?: unknown[] } };
+    const linha = (d: string) => p.servicosCatalogo?.find((l) => l.descricao === d);
+    expect(linha("Troca de tela polish")).toMatchObject({ garantiaModeloId: "tela", prazoGarantiaDias: 90 });
+    expect(linha("Troca de bateria polish")).toMatchObject({ garantiaModeloId: "bateria", prazoGarantiaDias: 180 });
+    expect(linha("Serviço avulso polish")).toMatchObject({ garantiaModeloId: "nao_definida", prazoGarantiaDias: 0 });
+    // Nenhuma alteração de padrão ⇒ nenhuma auditoria de override; garantia geral "a definir" não vira "sem garantia".
+    expect(p.aberturaV3?.garantiasAuditoriaV3 ?? []).toHaveLength(0);
+    expect(p.aberturaV3?.garantiaPrevista).toBeUndefined();
     // "Recebido por" em branco ⇒ servidor grava o usuário autenticado (autoria preservada).
     expect((p.aberturaV3?.recepcao?.recebidoPor ?? "").trim().length).toBeGreaterThan(0);
+    // Cadastro da loja NÃO é alterado automaticamente.
+    expect((await prisma.servico.findUnique({ where: { id: telaCat.id } }))?.warrantyDays).toBe(0);
+    expect((await prisma.servico.findUnique({ where: { id: batCat.id } }))?.warrantyDays).toBe(180);
   });
 
   test("P6 — evidência visual por resolução × tema", async ({ page }) => {
@@ -222,6 +264,40 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
           await page.screenshot({ path: path.join(dir, `nova-os-garantia-${tema}-${nome}.png`) });
           await dlg.getByRole("button", { name: "Fechar" }).click();
         }
+      }
+    }
+  });
+
+  test("P7 — Edição completa e Central de Correção no skin da V3 (claro/escuro); Central em leitura", async ({ page }) => {
+    const dir = (process.env.POLISH_SHOTS_DIR ?? "").trim();
+    for (const tema of ["classic", "black"] as const) {
+      for (const [nome, w, h] of [["1366x768", 1366, 768], ["mobile-375x812", 375, 812]] as [string, number, number][]) {
+        await page.setViewportSize({ width: w, height: h });
+        await painel(page, tema);
+        const nav = page.getByRole("navigation", { name: "Operações" });
+        await nav.getByRole("button", { name: "Fila de OS", exact: true }).click();
+        await page.getByText("POL-0001").first().click();
+        await expect(page.getByRole("navigation", { name: "Módulos principais" })).toHaveCount(0);
+        for (const [botao, dialogo, arquivo] of [["Editar OS", /Editar OS/, "edicao-completa"], ["Central de Correção", /Central de Correção/, "central-correcao"]] as const) {
+          await page.getByRole("button", { name: botao, exact: false }).first().click();
+          const dlg = page.getByRole("dialog", { name: dialogo });
+          await expect(dlg).toBeVisible();
+          await expect(dlg.getByText(/^Carregando/)).toHaveCount(0, { timeout: 15_000 });
+          // Portal fora do Shell recebe os tokens da V3 (antes herdava a primária vermelha global).
+          const tokens = await dlg.evaluate((el) => ({ ink: getComputedStyle(el).getPropertyValue("--ops-v3-action").trim(), bg: getComputedStyle(el).backgroundColor, surface: getComputedStyle(el).getPropertyValue("--ops-v3-surface").trim() }));
+          expect(tokens.ink.length).toBeGreaterThan(0);
+          expect(tokens.surface.length).toBeGreaterThan(0);
+          if (tema === "black") expect(tokens.bg).not.toBe("rgb(255, 255, 255)");
+          if (dir) { mkdirSync(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, `${arquivo}-${tema}-${nome}.png`) }); }
+          await page.keyboard.press("Escape");
+          await expect(dlg).toBeHidden();
+        }
+        // Editor de garantias (inline no workspace): ação no padrão V3, nunca a primária vermelha global.
+        const salvarGarantia = page.getByRole("button", { name: "Salvar garantia" }).first();
+        await salvarGarantia.scrollIntoViewIfNeeded();
+        await expect(salvarGarantia).toBeVisible();
+        expect(await salvarGarantia.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgb(235, 20, 20)");
+        if (dir) await salvarGarantia.locator("xpath=..").screenshot({ path: path.join(dir, `editor-garantia-${tema}-${nome}.png`) });
       }
     }
   });
