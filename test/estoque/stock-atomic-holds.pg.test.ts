@@ -306,6 +306,16 @@ describe("Posição operacional protegida no PostgreSQL descartável", () => {
       itens: { create: [{ inventoryId: p.productId, quantidade: 4, lineTotal: 40 }] },
     } })).rejects.toThrow(/stock_atomic_sale_proof_fence/)
     expect(await db.venda.count({ where: { pedidoId: "atomic-venda-raw-bypass" } })).toBe(0)
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`CREATE FUNCTION public.atomic_fixture_aux() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;'`
+      await tx.$executeRaw`CREATE TRIGGER atomic_fixture_aux BEFORE INSERT ON vendas FOR EACH ROW EXECUTE FUNCTION public.atomic_fixture_aux()`
+      await tx.$executeRaw`ALTER TABLE vendas DISABLE TRIGGER atomic_fixture_aux`
+      await tx.venda.create({ data: { storeId: otherStore, pedidoId: "atomic-without-cohort", total: 0, at: new Date() } })
+      await tx.$executeRaw`ALTER TABLE vendas ENABLE TRIGGER atomic_fixture_aux`
+      await tx.$executeRaw`DROP TRIGGER atomic_fixture_aux ON vendas`
+      await tx.$executeRaw`DROP FUNCTION public.atomic_fixture_aux()`
+    })
+    expect(await db.venda.count({ where: { pedidoId: "atomic-without-cohort" } })).toBe(1)
   })
 
   it.skipIf(process.env.STOCK_ATOMIC_PLAYWRIGHT !== "1")("executa 5/2/4 no writer real a partir dos cinco PDVs", async () => {

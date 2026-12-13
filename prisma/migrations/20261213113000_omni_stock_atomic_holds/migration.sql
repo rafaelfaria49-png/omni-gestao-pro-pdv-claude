@@ -94,7 +94,7 @@ CREATE FUNCTION stock_atomic_authorized() RETURNS boolean LANGUAGE sql STABLE AS
     = current_setting('omni.stock_position_fixture', true)
 $$;
 
-CREATE FUNCTION stock_atomic_has_cohort(sid text, pid text) RETURNS boolean LANGUAGE sql STABLE AS $$
+CREATE FUNCTION stock_atomic_has_cohort(sid text, pid text) RETURNS boolean LANGUAGE sql VOLATILE AS $$
   SELECT EXISTS (SELECT 1 FROM stock_atomic_cohorts WHERE "storeId" = sid AND "productId" = pid)
 $$;
 
@@ -444,7 +444,24 @@ BEGIN
   RETURN NULL;
 END $$;
 
+-- A trava no INSERT também serializa a venda que começou antes da matrícula.
+CREATE FUNCTION stock_atomic_sale_admission() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF stock_atomic_lab() AND NEW."storeId" IS NOT NULL
+    AND NOT pg_try_advisory_xact_lock(hashtextextended('stock-position:' || NEW."storeId", 0)) THEN
+    RAISE EXCEPTION 'stock_atomic_legacy_concurrent' USING ERRCODE = '40001';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE FUNCTION stock_atomic_enrolled_store(sid text) RETURNS boolean LANGUAGE sql VOLATILE AS $$
+  SELECT EXISTS (SELECT 1 FROM stock_atomic_cohorts WHERE "storeId" = sid)
+$$;
+
+CREATE TRIGGER stock_atomic_sale_admission_guard BEFORE INSERT ON vendas
+  FOR EACH ROW EXECUTE FUNCTION stock_atomic_sale_admission();
 CREATE CONSTRAINT TRIGGER stock_atomic_sale_fence AFTER INSERT ON vendas
-  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION stock_atomic_guard_sale();
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (stock_atomic_enrolled_store(NEW."storeId"))
+  EXECUTE FUNCTION stock_atomic_guard_sale();
 
 COMMIT;
