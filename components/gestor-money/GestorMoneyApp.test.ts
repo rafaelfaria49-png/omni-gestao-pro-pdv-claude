@@ -63,6 +63,8 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     fireEvent.click(screen.getAllByTestId("profile-switch-empresa")[0])
     await waitFor(() => {
       expect(screen.getByTestId("gestor-money-root").getAttribute("data-profile-scope")).toBe("EMPRESA")
+      // O escopo troca antes do snapshot da EMPRESA chegar: o painel some durante a recarga.
+      expect(screen.getByTestId("kpi-saldo")).toBeTruthy()
     })
 
     const saldoEmpresa = screen.getByTestId("kpi-saldo").textContent
