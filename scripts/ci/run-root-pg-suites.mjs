@@ -91,6 +91,9 @@ export const MANIFESTO = [
   // OPS-V3-PREMIUM-PRODUCTION-POLISH-001: regra canônica da garantia na abertura (servidor × cadastro real).
   { db: "ops_v3_polish_qa_ci", envs: ["OPS_V3_POLISH_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-production-polish-001/garantia-abertura.pg.test.ts"] },
   { db: "caixa_sessao_b2_qa_ci", envs: ["CAIXA_SESSAO_B2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/caixa-sessao-b2/sessao-posse.pg.test.ts"] },
+  // OMNI-LOYALTY GOAL 003 · C2/C3: carteira, ledger append-only, campanhas, fila de acúmulo e reconciliação.
+  // Preparo "aparelhos" = migrations REAIS (CHECKs e gatilhos do Clube não estão no datamodel). Banco loyalty_* exigido pela fixture.
+  { db: "loyalty_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "LOYALTY_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/loyalty/c2-carteira.pg.test.ts", "test/loyalty/c3-fila.pg.test.ts"] },
 ]
 
 const npx = process.platform === "win32" ? "npx.cmd" : "npx"
