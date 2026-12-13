@@ -1,6 +1,12 @@
 import "server-only"
 
 const failures = {
+  commercial_catalog_limit: { status: 409, message: "O produto excede o limite de vínculos do laboratório. Revise os vínculos antes de continuar." },
+  commercial_cost_missing: { status: 422, message: "Cadastre um custo de referência para este produto ou variante." },
+  commercial_target_unsupported: { status: 422, message: "Este vínculo exige um contrato de precificação próprio." },
+  commercial_conflict: { status: 409, message: "A revisão mudou ou a operação já foi concluída. Atualize a fila." },
+  commercial_missing: { status: 404, message: "Proposta não encontrada nesta unidade." },
+  commercial_validation: { status: 422, message: "Corrija as pendências desta revisão antes da aprovação." },
   lifecycle_claims_limit: { status: 409, message: "Volume de reclamações acima do limite de leitura. Confira o pós-venda no canal." },
   lifecycle_stock_conflict: { status: 409, message: "Não foi possível aplicar o movimento. Concilie o estoque e reprocese." },
   lifecycle_shadow_limit: { status: 409, message: "O conjunto de vínculos excede o limite de reconciliação do laboratório." },
