@@ -34,6 +34,7 @@ import {
 } from "@/lib/financeiro/services/estorno-recebimento-service"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { registrarRecebimentoCrSeCaixaAberto } from "@/lib/caixa/recebimento-cr-caixa"
+import { supervisorDoTokenParaSessaoCaixa } from "@/lib/caixa/sessao-caixa-autorizada"
 import { mapearNomesAmbiguos } from "@/lib/contas-receber-cliente-match"
 
 export const runtime = "nodejs"
@@ -354,6 +355,11 @@ export async function PATCH(req: Request) {
         idempotencyKey: parsed.data.movimentoId,
         sessaoId: parsed.data.sessaoId,
         terminalId: parsed.data.terminalId,
+        // B-2: só no caixa PRÓPRIO — ou no `sessaoId` de outro operador com supervisor autorizando ESTA sessão.
+        usuarioId: session?.user?.id ?? null,
+        supervisorDoToken: parsed.data.sessaoId
+          ? await supervisorDoTokenParaSessaoCaixa(session, storeId, parsed.data.sessaoId)
+          : null,
       })
       if (r.vinculado) {
         return NextResponse.json({

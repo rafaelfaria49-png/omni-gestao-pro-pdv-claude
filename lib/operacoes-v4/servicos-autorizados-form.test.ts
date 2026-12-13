@@ -4,12 +4,15 @@
 import { describe, expect, it } from "vitest";
 import { filtrarServicosCatalogoV4, type ServicoCatalogoV4 } from "@/components/operacoes-v4-preview/use-servicos-v4";
 import {
+  garantiaLinhaServicoV4,
+  erroGarantiaLegalLinhaV4,
   atualizarLinhaServicoV4,
   erroLinhaServicoV4,
   linhaServicoDoCatalogoV4,
   linhaValidaServicoV4,
   novaLinhaServicoV4,
   paraServicosAutorizadosV4,
+  type ServicoLinhaFormV4,
   removerLinhaServicoV4,
   totaisServicosV4,
 } from "./servicos-autorizados-form";
@@ -149,7 +152,8 @@ describe("J/K. prazo e garantias individuais sobrevivem", () => {
     );
     expect(draft.itens).toHaveLength(2);
     expect(draft.itens[0]).toMatchObject({ prazoTexto: "2 horas", garantiaDias: 90 });
-    expect(draft.itens[1]).toMatchObject({ prazoTexto: "1 hora", garantiaDias: 30 });
+    // Reparo durável cadastrado com 30 dias: o prazo legal de 90 prevalece (POLISH-001).
+    expect(draft.itens[1]).toMatchObject({ prazoTexto: "1 hora", garantiaDias: 90 });
   });
 });
 
@@ -194,5 +198,51 @@ describe("L/M. diagnóstico e retorno não regridem", () => {
     expect(linhaValidaServicoV4(vazia)).toBe(false);
     expect(erroLinhaServicoV4(vazia)).toMatch(/descri/);
     expect(paraServicosAutorizadosV4([vazia])).toEqual([]);
+  });
+});
+
+describe("POLISH-001 — garantia da linha V4 segue a regra canônica", () => {
+  it("0 dias no cadastro ⇒ prazo legal; sem classificação ⇒ a definir; prazo digitado num 'a definir' vira personalizado", () => {
+    expect(linhaServicoDoCatalogoV4("k1", { id: "c", nome: "Troca de tela", preco: 1, custo: 0, garantia: 0, tempo: "—" })).toMatchObject({ garantiaModeloId: "tela", garantia: 90 });
+    expect(garantiaLinhaServicoV4({ nome: "Serviço avulso", garantia: 0 })).toEqual({ garantiaModeloId: "nao_definida", garantia: 0 });
+    expect(garantiaLinhaServicoV4({ nome: "Serviço avulso", garantia: 120 })).toEqual({ garantiaModeloId: "personalizado", garantia: 120 });
+    expect(garantiaLinhaServicoV4({ nome: "Troca de bateria", garantia: 0 })).toEqual({ garantiaModeloId: "bateria", garantia: 90 });
+  });
+});
+
+describe("POLISH-001 — contrato enviado ao servidor = garantia exibida (sem precisar Confirmar)", () => {
+  it("linha 'a definir' com prazo digitado vai como personalizado; linha classificada vai com o modelo canônico", () => {
+    const base = { valor: 100, custo: 0, prazo: "", confirmado: false } as const;
+    const out = paraServicosAutorizadosV4([
+      { ...base, key: "a", nome: "Serviço especial", garantia: 120, garantiaModeloId: "nao_definida" },
+      { ...base, key: "b", nome: "Troca de tela", garantia: 0 },
+    ] as unknown as ServicoLinhaFormV4[]);
+    expect(out.map((s) => [s.garantiaModeloId, s.garantiaDias])).toEqual([["personalizado", 120], ["tela", 90]]);
+  });
+});
+
+describe("FINAL-CI — V4 aplica a garantia legal irredutível e a natureza declarada (mesma regra do servidor)", () => {
+  const linha = (over: Partial<ServicoLinhaFormV4>): ServicoLinhaFormV4 => ({ key: "k", nome: "", valor: 100, custo: 0, garantia: 0, prazo: "", catalogoServicoId: null, confirmada: false, erro: null, ...over });
+  it("software sem natureza fica a definir; declarada não durável ⇒ software 30; durável ⇒ 90", () => {
+    expect(garantiaLinhaServicoV4(linha({ nome: "Formatação" }))).toEqual({ garantiaModeloId: "nao_definida", garantia: 0 });
+    expect(garantiaLinhaServicoV4(linha({ nome: "Formatação", garantiaNatureza: "nao_duravel" }))).toEqual({ garantiaModeloId: "software", garantia: 30 });
+    expect(garantiaLinhaServicoV4(linha({ nome: "Formatação", garantiaNatureza: "duravel" }))).toEqual({ garantiaModeloId: "software", garantia: 90 });
+  });
+  it("abaixo do legal é erro da linha (Confirmar e Criar OS bloqueados); motivo não contorna", () => {
+    expect(erroLinhaServicoV4(linha({ nome: "Troca de tela", garantiaModeloId: "tela", garantia: 30, garantiaMotivo: "cliente pediu" }))).toMatch(/prazo legal de 90 dias/);
+    expect(erroLinhaServicoV4(linha({ nome: "Troca de tampa traseira", garantiaModeloId: "sem_garantia", garantia: 0 }))).toMatch(/não reduzem/);
+    expect(erroLinhaServicoV4(linha({ nome: "Formatação", garantiaModeloId: "software", garantia: 30 }))).toMatch(/confirme a natureza/);
+    expect(erroLinhaServicoV4(linha({ nome: "Formatação", garantiaModeloId: "software", garantia: 30, garantiaNatureza: "nao_duravel" }))).toBeNull();
+    expect(erroGarantiaLegalLinhaV4(linha({ nome: "Serviço avulso" }))).toBeNull();
+  });
+  it("natureza declarada mantém os dias contratuais do catálogo (mesmo padrão do servidor, sem motivo inesperado)", () => {
+    const l = linhaServicoDoCatalogoV4("f", { id: "c", nome: "Formatação", preco: 90, custo: 0, garantia: 60, tempo: "—" });
+    expect(garantiaLinhaServicoV4({ ...l, garantiaModeloId: undefined, garantia: 0, garantiaNatureza: "nao_duravel" })).toEqual({ garantiaModeloId: "software", garantia: 60 });
+  });
+  it("tampa traseira do catálogo com 0 dias ⇒ reparo durável 90 (não câmera); contrato envia a natureza", () => {
+    const l = linhaServicoDoCatalogoV4("t", { id: "c", nome: "Troca de tampa traseira", preco: 100, custo: 0, garantia: 0, tempo: "—" });
+    expect(l).toMatchObject({ garantiaModeloId: "personalizado", garantia: 90, catalogoNome: "Troca de tampa traseira" });
+    const [s] = paraServicosAutorizadosV4([{ ...linha({ nome: "Formatação", garantiaNatureza: "nao_duravel" }) }]);
+    expect(s).toMatchObject({ garantiaModeloId: "software", garantiaDias: 30, garantiaNatureza: "nao_duravel" });
   });
 });

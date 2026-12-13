@@ -117,3 +117,184 @@ Contratos que a Fase B **não pode** quebrar:
 - (A3) Leitura de OS é pura: status efetivo da garantia vem da hidratação; não reintroduzir escrita em leitura.
 - (A3) `movimentaEstoqueV3`: ausente = legado; só gravar quando o operador escolher.
 - (A3) Atendimento Rápido conclui pela entrega oficial; não criar caminho paralelo de entrega.
+
+### 5.1 Atualização OPS-V3-A3-FINAL-RECONCILIATION-002 (2026-12-08) — contratos definitivos para a Fase B
+
+Estado funcional real (backend pronto, **sem UI**; nada disto está na `main` até o merge de #437/#438):
+
+| Frente | PR | Estado |
+|---|---|---|
+| Caixa recebe/entrega OS | #438 | servidor + testes PG reais; UI a fazer |
+| "Movimenta estoque" sim/não | #437 | servidor + Nova OS; painéis de orçamento a fazer |
+| `Cancelada` na coluna | #440 | DRAFT, **bloqueada** (migration); runbook em `docs/deploy/RUNBOOK_OS_STATUS_CANCELADA_D_ENUM.md` |
+
+**Ações que a UI do Caixa usa** (sempre as versões `…ComResultado`, que devolvem `{ ok, valor | mensagem, aviso? }`
+e preservam o texto da recusa em produção — `lib/operacoes-v3/acoes-resultado-actions.ts`):
+
+| Ação | Uso |
+|---|---|
+| `buscarOSNoCaixaV3(storeId, termo)` / `resumoOSNoCaixaV3(storeId, osId)` | localizar OS e mostrar total, recebido, saldo, `entregavel` e `motivoBloqueioEntrega` (sem dados sensíveis) |
+| `sessoesCaixaParaReceberOSV3(storeId)` | sessões ABERTAS da loja: `sessaoId`, `terminalId`, `operador`, `abertaEm`, `propria` (sem valores) |
+| `receberOSNoCaixaV3ComResultado(storeId, osId, { linhas, sessaoId, operacaoId, saldoEsperado, intencao?, observacao? })` | recebimento integral ou parcial |
+| `entregarOSNoCaixaV3ComResultado(storeId, osId, { recebidoPor?, observacao?, assinaturaRetirada? })` | entrega; pode vir `aviso` (baixa de estoque pendente) |
+| `comprovanteOSNoCaixaV3(storeId, osId)` | reimpressão do comprovante vigente |
+| `autorizarEntregaSemCobrancaV3ComResultado(storeId, osId, { categoria, motivo })` | **tela do gerente/bancada, não do Caixa** |
+
+**Seleção de sessão autorizada (D-CAIXA-1):**
+- A UI **sempre** envia o `sessaoId` escolhido; o servidor nunca escolhe. Com uma única sessão `propria`, pré-selecionar;
+  com várias, o operador escolhe explicitamente (mostrar terminal + operador + horário de abertura).
+- Sessão `propria: true` → recebe direto.
+- Sessão de outro operador (ou sessão antiga sem autoria) → pedir o PIN do supervisor pelo fluxo canônico
+  `/api/auth/admin` com `action = "caixa_os_sessao_compartilhada"` e `resource = "sessao:<storeId>:<sessaoId>"`
+  (constantes em `lib/operacoes-v3/caixa-sessao-autorizacao.ts`); a autorização vale ~15 min (TTL do token) e
+  só para aquela sessão. Pertencer à loja **não** basta.
+- Sem sessão aberta → estado "Caixa fechado: abra o caixa no PDV" (não oferecer receber).
+- Abrir caixa: a UI **sempre** envia `terminalId` para `/api/ops/caixa/abrir`; sem ele, a rota devolve qualquer
+  sessão ABERTA da loja (`alreadyOpen`), possivelmente de outro operador — e o recebimento então pede supervisor.
+- Sessões abertas pela rota oficial a partir desta versão gravam a autoria; sessões abertas antes ficam "sem
+  operador registrado" e exigem supervisor (comunicar isso na UI).
+
+**Recebimento integral e parcial:** valor ≤ saldo; enviar `saldoEsperado` (o saldo que a tela mostrou) — se mudou,
+a recusa "O saldo desta OS mudou…" pede para atualizar. `operacaoId` gerado UMA vez por confirmação e reenviado em
+retry (replay não cobra de novo; resposta traz `jaRegistrado`). Split de formas permitido. Sem desconto, estorno,
+a prazo ou data retroativa no Caixa (essas ações recusam o perfil).
+
+**Entrega com dispensa autorizada (D-CAIXA-2):**
+- Só OS Pronta/Recebida e aprovada pela guarda financeira oficial (`entregavel` do resumo é a fonte; não recalcular no cliente).
+- OS sem valor a cobrar só sai pelo Caixa com dispensa **pré-autorizada pelo gerente** (PIN de supervisor,
+  `action = "os_entrega_sem_cobranca"`, `resource = "os:<storeId>:<osId>"`), feita antes, fora do Caixa.
+  O resumo mostra "Entrega sem cobrança no caixa só com a dispensa autorizada pelo gerente" quando falta.
+- O gerente da dispensa é revalidado na entrega: se perdeu o papel, o Caixa recebe "não tem mais um gerente
+  autorizado" e é preciso nova autorização. Não há (ainda) revogação nem validade da dispensa.
+- A dispensa **não perdoa saldo**: OS com valor a cobrar recusa a pré-autorização.
+- O Caixa nunca envia `semCobranca` nem `dataEntrega` (o tipo de entrada nem tem esses campos).
+
+**Controle de estoque por peça (#437):** `movimentaEstoqueV3` por peça — `true` movimenta, `false` nunca movimenta
+(custo comercial fica separado, fonte `sem_movimento_os`), ausente = legado. Só gravar quando o operador escolher;
+validado no servidor (Edição completa recusa valor inválido).
+
+**Dados sensíveis:** respostas do Caixa não trazem payload da OS, senha, credenciais, fotos, checklist, diagnóstico,
+custos ou peças; não buscar a OS completa por outras actions na tela do Caixa (`getOrdem` recusa o perfil).
+
+**Estados de erro e bloqueios operacionais a desenhar:** caixa fechado · sessão de outro operador (pedir supervisor)
+· sessão sem operador registrado · saldo mudou · período financeiro fechado · OS não liberada pela bancada · saldo
+pendente · dispensa ausente · OS de outra loja (não encontrada) · perfil sem permissão · falha genérica com retry
+seguro (mesmo `operacaoId`) · aviso pós-entrega de baixa de estoque pendente.
+
+**Dependência da ativação futura de `Cancelada` (#440):** enquanto a migration não for autorizada, OS cancelada
+continua com coluna `Aberto`; status exibido vem sempre do payload/hidratação (`statusV3FromOS`). KPIs de abertas e
+filtros não devem duplicar regra no cliente — passam a excluir canceladas sozinhos quando a flag for ligada.
+
+Fora do escopo desta atualização: protótipos B1/B2 (não modificados), C1–C5 (não iniciados).
+
+### 5.2 Atualização OPS-V3-A3-SECURITY-CLOSURE-003 (2026-12-08) — muda contratos da Fase B
+
+O estado mudou desde a 5.1:
+- **#437 já está na `main`** (6c45d14).
+- **#438 agora depende da #443** (consumo central do PIN de supervisor) — merge na ordem **#443 → #438**.
+- Backend pronto, **sem UI**.
+
+**Sessão de caixa — a MESMA regra vale no Caixa E no HUB de Operações** (imediato, misto/a prazo com entrada, estorno):
+- sessão **própria** (aberta pelo usuário, autoria gravada por `/api/ops/caixa/abrir`) → direto;
+- sessão de **outro operador** ou **legada** (sem autoria) → só com o PIN do supervisor escopado àquela sessão
+  (`caixa_os_sessao_compartilhada` / `sessao:<storeId>:<sessaoId>`), consumido pelo helper central;
+- `getCaixaSessaoAbertaV3` (HUB, Atendimento Rápido) devolve **só a sessão própria**; sem ela, `{ aberta: false }`
+  ("abra o caixa"). A HUB **não** oferece mais a sessão de outro operador. Para usar uma sessão compartilhada, a
+  Fase B precisa do pedido de PIN na HUB (hoje só existe o contrato no servidor);
+- recusa no misto: `code: "sessao_caixa_nao_autorizada"` (nova); no imediato/estorno, mensagem "outro operador" /
+  "não tem operador registrado".
+
+**Impacto no deploy, para comunicar à loja:** sessões abertas **antes** do deploy ficam sem autoria. Receber em
+qualquer uma delas, pela HUB ou pelo Caixa, passa a pedir supervisor.
+
+Procedimento recomendado no dia:
+1. Fechar o caixa e reabrir pelo PDV **com terminal**.
+2. Sem `terminalId`, o `/abrir` devolve a sessão já aberta da loja (`alreadyOpen`) — mesmo a de outro operador — e
+   ela **não** vira própria.
+
+**Crédito no Caixa — `AUTHORIZED_CREDIT_DELIVERY=APPROVED` (Founder, GOAL OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004):**
+- OS com saldo **já formalizado a prazo** por quem concede crédito (`lancarOSAPrazoV3` / recebimento misto —
+  `operacoes.editarOs && gerarCobranca`; o perfil Caixa não tem) **sai pelo Caixa**: o resumo mostra
+  `entregavel: true` e o novo campo `saldoAPrazo: { valor, vencimento }` — a UI precisa deixar claro que esse
+  saldo **continua em aberto** (a entrega não quita, não cria movimento de caixa e não altera `aPrazoV3`).
+- A decisão é a da guarda oficial recalculada sob a trava da OS: estorno/baixa que deixe o saldo acima do crédito
+  autorizado, espelho `aPrazoV3` sem o marcador do servidor no título, ou título ausente ⇒ bloqueado.
+- O Caixa continua sem formalizar crédito, ampliar limite, dispensar saldo ou mudar condições.
+- Trilha: o evento `entrega_cliente` grava `canalEntrega` e, com crédito, `entregaAPrazo` (saldo, valor autorizado,
+  vencimento, quem autorizou e quando).
+
+**Revogação da dispensa** — `revogarEntregaSemCobrancaV3ComResultado(storeId, osId, { motivo })`. É tela do
+gerente/bancada, com o gate `operacoes.entregarOs`, sem PIN (revogar só restringe).
+- Só vale para dispensa **ativa e ainda não usada**. Dispensa usada (OS entregue / snapshot gravado) é recusada:
+  nada retroativo.
+- A dispensa fica `status: "revogado"` com `revogadoPorId/Nome`, `revogadoEm` e `motivoRevogacao`.
+- A revogação gera uma cópia em `entregaSemCobrancaHistoricoV3` e o evento `entrega_sem_cobranca_revogada` na timeline.
+- Corre sob a MESMA trava da entrega: ou entrega, ou revoga — nunca os dois.
+- Uma nova autorização posterior substitui a dispensa revogada sem apagar o histórico.
+
+**Lojas do PIN global (`SUPERVISOR_PIN_STORE_IDS`):**
+- Com a lista definida, fora dela o PIN não emite e não é aceito. Isso vale para sessão compartilhada,
+  pré-autorização e entrega pela dispensa (o resumo mostra `entregavel: false`).
+- **Sem a lista, as duas ações NOVAS ficam DESLIGADAS em todas as lojas** (revisão independente, B-1):
+  sessão de caixa de outro operador (HUB e Caixa) e dispensa de cobrança (pré-autorizar e entregar no
+  caixa). O caixa PRÓPRIO e a entrega pela Operações não dependem da lista. Os consumidores ANTIGOS do PIN
+  (estorno, descontos etc.) mantêm o contrato anterior sem a lista (F-3, decisão do Founder pendente).
+- O resumo do caixa (`buscarOSNoCaixaV3`/`resumoOSNoCaixaV3`) revalida o supervisor da dispensa: supervisor
+  rebaixado/removido → `entregavel: false` (B-3).
+- Entrega pela Operações com nova dispensa por cima de uma pré-autorização ATIVA: a anterior vai para
+  `entregaSemCobrancaHistoricoV3` com `substituidaEm`/`substituidaPorId` (B-5).
+- Definir a variável em Production é decisão do Founder — ver `docs/security/SUPERVISOR_PIN_AUDITORIA_E_PROPOSTA_003.md` (#443).
+
+**Novos estados a desenhar:** sessão de outro operador **na HUB** · entrega com saldo a prazo no Caixa (`saldoAPrazo`, saldo segue em aberto) · dispensa
+revogada · loja sem PIN de supervisor habilitado.
+
+### 5.3 Riscos residuais e decisões pendentes (SECURITY-CLOSURE-003)
+
+| Item | Estado | Próximo passo |
+|---|---|---|
+| F-3 · PIN global sem vínculo supervisor↔loja | **P1 estrutural, contido** — ações novas exigem loja listada; consumidores antigos seguem abertos sem a lista | Founder: definir `SUPERVISOR_PIN_STORE_IDS` em Production e/ou autorizar a migration de vínculo (proposta em `docs/security/SUPERVISOR_PIN_AUDITORIA_E_PROPOSTA_003.md` §5, #443) |
+| B-2 · posse da sessão fora da V3 | P2 pré-existente | PR própria: levar a regra própria/compartilhada/recusa (de `caixa-sessao-autorizacao.ts`) para `/api/pdv/receber-conta`, `/api/ops/caixa/operacao`, `recebimento-lote-service` e `lib/caixa/recebimento-cr-caixa.ts`, decidida dentro da transação |
+| Crédito no caixa (`ALLOW_AUTHORIZED_CREDIT`) | **APPROVED** (Founder, SECURITY-004) — #438 entrega OS com saldo já formalizado a prazo | UI: mostrar `saldoAPrazo` (saldo segue em aberto) |
+| Token escopado reutilizável por 15 min (mesmo usuário, loja, ação e recurso) | por desenho | — |
+| Sessões abertas antes da rota oficial (sem `aberturaV3`) | deixam de ser "próprias" no deploy | Fechar e reabrir o caixa depois do deploy |
+
+Nenhuma migration, flag ou backfill em Production neste GOAL.
+
+### 5.4 Atualização OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004 (2026-12-08) — supervisor individual
+
+Backend pronto em PR **DRAFT** (`claude/supervisor-pin-structural-004`). A migration aditiva **não** foi aplicada em
+Production. Desenho: `docs/security/SUPERVISOR_PIN_ESTRUTURAL_004.md`; operação: `docs/security/RUNBOOK_SUPERVISOR_PIN_INDIVIDUAL_004.md`.
+Protótipo 004 do Antigravity **não modificado**.
+
+**O que muda para a UI:**
+- O pedido de PIN (`POST /api/auth/admin`) aceita `supervisorId` opcional. A tela pode listar quem co-assina na loja
+  com `GET /api/admin/supervisores` → `supervisores: [{ id, nome }]` (sem dados sensíveis).
+  - Fluxo recomendado: escolher a pessoa e depois digitar o PIN.
+  - Sem escolha também funciona quando o PIN casa com um único supervisor.
+- **Novos estados a desenhar** no pedido de PIN:
+  - `409 supervisor_required`: o PIN casa com mais de um supervisor, ou a loja tem muitos. A tela pede a escolha
+    de quem está assinando e reenvia com `supervisorId`.
+  - `423 supervisor_locked`: supervisor bloqueado por 15 min após erros seguidos.
+  - `429`: muitas tentativas deste usuário; mostrar `retryAfterSeconds`.
+  - `403 store_forbidden`: a loja não tem quem co-assine. Indicar ao ADMIN o cadastro de supervisor.
+- As cinco rotas `app/api/vendas/[id]/corrigir*` aceitam `supervisorId` no corpo e devolvem os mesmos 401/409/423/429.
+- **Tela nova de gestão** (Configurações → Segurança / Supervisores; layout a definir), sobre `GET/POST /api/admin/supervisores`
+  com o header da loja:
+  - "Meu PIN de supervisor": definir ou trocar com a **senha da conta**; 6–12 dígitos; validade e status em
+    `minhaCredencial`.
+  - "Supervisores da loja" (ADMIN): conceder vínculo, opcionalmente por ação, e revogar com motivo.
+  - "PIN global nesta loja": `pinGlobalAceitoNaLoja`; ADMIN pode desligar com ao menos um supervisor válido (`loja_sem_supervisor`). Só a plataforma pode religar em loja própria explicitamente listada.
+  - A própria pessoa pode revogar a credencial. A plataforma autoriza a redefinição. Mostrar a credencial como inativa até a pessoa confirmar a senha da conta e salvar outro PIN. Autorizações emitidas antes da revogação continuam inválidas.
+- Crédito no Caixa (#438): o resumo traz `saldoAPrazo: { valor, vencimento }` com `entregavel: true`. Mostrar que o
+  saldo **segue em aberto** (a entrega não quita).
+
+**Contratos que a UI não pode quebrar:**
+- O PIN nunca é guardado nem logado no cliente.
+- `supervisorId` só escolhe **quem** assina; o servidor continua validando PIN, vínculo, pertença e papel.
+- Não exibir se um PIN "já existe".
+- Sessão compartilhada e dispensa no Caixa passam a funcionar **sem** `SUPERVISOR_PIN_STORE_IDS` quando a loja tem
+  supervisor individual. Com o PIN global, continuam exigindo a loja listada.
+- A mesma regra cobre F5, recebimento em lote, sangria, suprimento e o vínculo no Financeiro com sessão explícita (#445). Quando o servidor devolver `sessao_caixa_nao_autorizada` ou `sessao_nao_autorizada`, oferecer seleção de supervisor para aquela sessão. Reenviar a mesma chave de idempotência ao retomar. Ações com sessão fechada exigem que o operador selecione uma sessão aberta.
+
+**Achados novos corrigidos (backend):** as rotas `corrigir*` ignoravam a lista de lojas (N-1) e não tinham limite de
+tentativas de PIN (N-2).

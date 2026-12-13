@@ -12,12 +12,15 @@
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
+import { redigirOSDoResultadoV3 } from "./cost-privacy";
+import { podeVerCustosV3 } from "./custo-catalogo-server";
 import type { Session } from "next-auth";
 import type { EventoTimeline, EventoTipo, OrdemServico } from "@/types/os";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { garantiaCatalogoV3 } from "./garantia-textos";
+import { erroGarantiaLegalServicoV3, naturezaEfetivaGarantiaV3, naturezaReparoValidaV3 } from "./garantia-padrao-model";
 import { assinaturaGarantiasServicosV3, gravarCoberturasGarantiaV3, lerCoberturasGarantiaV3, validarPrazoGarantiaServicoV3, type CoberturaServicoV3 } from "./garantia-servicos-model";
 import { adicionarVersaoTermoGarantiaV3, lerVersoesTermoGarantiaV3 } from "./garantia-termos-model";
 import { lerEmpresaTermoGarantiaV3 } from "./garantia-empresa-server";
@@ -77,6 +80,8 @@ function appendTimeline(payload: OSPayloadFull, evento: EventoTimeline): EventoT
 
 export interface SalvarGarantiaInputV3 {
   modeloId: string; prazoDias?: number; termoCustom?: string;
+  /** Natureza do reparo declarada (só decide quando descrição/modelo não a definem). */
+  natureza?: "duravel" | "nao_duravel";
   linhaId?: string; motivo?: string; esperado?: string; origem?: "v3" | "v4";
 }
 
@@ -96,6 +101,14 @@ export async function salvarGarantiaOSV3(storeId: string, osId: string, input: S
     const antes: CoberturaServicoV3 | undefined = anterior ?? (gp?.modelo ? { linhaId, descricao: "Serviço registrado na OS", modeloId: gp.modelo, prazoDias: gp.prazoDias ?? garantiaCatalogoV3(gp.modelo).prazoDiasPadrao, ...(gp.termo ? { termoCustom: gp.termo } : {}), origem: "legado" as const } : undefined);
     const termoCustom = input.termoCustom === undefined ? antes?.termoCustom : input.termoCustom.trim();
     const depois: CoberturaServicoV3 = { linhaId, descricao: antes?.descricao || "Serviço registrado na OS", modeloId: modelo.id, prazoDias, ...(termoCustom ? { termoCustom } : {}), ...(antes && "inicioOriginal" in antes && antes.inicioOriginal ? { inicioOriginal: antes.inicioOriginal } : {}), ...(antes && "vencimentoOriginal" in antes && antes.vencimentoOriginal && antes.prazoDias === prazoDias ? { vencimentoOriginal: antes.vencimentoOriginal } : {}), origem: "edicao" };
+    // Garantia legal irredutível: nenhum motivo, permissão ou PIN autoriza reduzir abaixo do piso.
+    // Natureza já gravada como durável nunca é rebaixada por nova declaração.
+    const duravelAntes = !!antes && naturezaEfetivaGarantiaV3({ descricoes: [antes.descricao], modeloId: antes.modeloId, declarada: antes.natureza }) === "duravel";
+    const declarada = duravelAntes ? "duravel" : naturezaReparoValidaV3(input.natureza) ?? antes?.natureza;
+    const erroLegal = erroGarantiaLegalServicoV3({ descricoes: [depois.descricao], modeloId: depois.modeloId, prazoDias, natureza: declarada, ...(antes ? { anteriorPrazoDias: antes.prazoDias } : {}) });
+    if (erroLegal) throw new Error(erroLegal);
+    const naturezaEfetiva = naturezaEfetivaGarantiaV3({ descricoes: [depois.descricao], modeloId: depois.modeloId, declarada });
+    if (naturezaEfetiva) depois.natureza = naturezaEfetiva;
     const emitidas = lerVersoesTermoGarantiaV3(payload);
     const mudou = antes ? (antes.modeloId !== depois.modeloId || antes.prazoDias !== depois.prazoDias || (antes.termoCustom ?? "") !== (depois.termoCustom ?? "")) : emitidas.length > 0;
     const foraPadrao = !antes && (prazoDias !== modelo.prazoDiasPadrao || !!termoCustom);
@@ -116,7 +129,7 @@ export async function salvarGarantiaOSV3(storeId: string, osId: string, input: S
     return { next, extra: mudou };
   });
   emitirEventoOperacaoV3({ tipo: "os_garantia_criada", os: salva, storeId: sid, origem: "garantia", metadata: { modelo: modelo.id, prazoDias, alterada } });
-  return salva;
+  return redigirOSDoResultadoV3(salva, await podeVerCustosV3(storeId));
 }
 
 /** Reemissão explícita; preserva o legado e nunca fabrica uma emissão original. */
@@ -125,7 +138,7 @@ export async function reemitirTermoGarantiaLegadoV3(storeId: string, osId: strin
   const guard = await requireEnterpriseWith(sid, (p) => p.operacoes.garantia, "Sem permissão para reemitir o termo de garantia.");
   if (!guard.ok) throw new Error(guard.error);
   if (!input.motivo?.trim()) throw new Error("Informe o motivo obrigatório da reemissão.");
-  return (await mutar(sid, id, async (payload, tx) => {
+  return redigirOSDoResultadoV3((await mutar(sid, id, async (payload, tx) => {
     if (lerVersoesTermoGarantiaV3(payload).length) throw new Error("Já existe versão emitida. Reabra o documento.");
     if (!lerEntregaV3(payload).entregue) throw new Error("Confirme a entrega antes de emitir o termo.");
     if (input.esperado !== assinaturaGarantiasServicosV3(payload)) throw new Error("A garantia mudou. Reabra a reemissão.");
@@ -143,7 +156,7 @@ export async function reemitirTermoGarantiaLegadoV3(storeId: string, osId: strin
     if (!Object.prototype.hasOwnProperty.call(payload, "garantiasOperacionais")) delete next.garantiasOperacionais;
     else next.garantiasOperacionais = payload.garantiasOperacionais;
     return { next: { ...next, timeline: appendTimeline(next, makeEvento("garantia_gerada", operadorLabel(session), "Termo legado reemitido; original indisponível.", { evento: "termo_garantia_reemissao", motivo: input.motivo.trim(), operadorId: session!.user!.id!, versao: 1 })), atualizadoEm: agora }, extra: null };
-  })).os;
+  })).os, guard.permissions?.operacoes?.verCustos === true);
 }
 
 /** Registra na timeline que um documento foi impresso (auditoria). Best-effort. */
@@ -169,5 +182,5 @@ export async function registrarImpressaoDocumentoV3(
     if (tipo === "termo_garantia" && !emitida) throw new Error("Termo sem versão emitida. Confirme a entrega ou solicite reemissão do legado.");
     return { next: { ...payload, timeline: appendTimeline(payload, { ...evento, metadata: { ...evento.metadata, ...(tipo === "termo_garantia" ? { versao: emitida!.versao } : {}) } }) } as OSPayloadFull, extra: null };
   });
-  return os;
+  return redigirOSDoResultadoV3(os, await podeVerCustosV3(storeId));
 }

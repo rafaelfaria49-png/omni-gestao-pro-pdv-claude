@@ -21,7 +21,7 @@ import { ButtonV3 } from "../UiV3";
 import styles from "../../operacoes-v3-skin.module.css";
 import { formatBRL, formatDataHora } from "../../lib/format";
 
-const PRINT_CSS = `
+const PRINT_CSS_A4 = `
 @media print {
   @page { size: A4; margin: 14mm; }
   html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
@@ -33,8 +33,32 @@ const PRINT_CSS = `
 }
 `;
 
+const PRINT_CSS_80MM = `
+@media print {
+  @page { size: 80mm auto; margin: 3mm; }
+  html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
+  body * { visibility: hidden !important; }
+  [data-og-recibo-overlay] { position: static !important; inset: auto !important; overflow: visible !important; background: transparent !important; }
+  [data-no-print] { display: none !important; }
+  #og-recibo-root, #og-recibo-root * { visibility: visible !important; }
+  #og-recibo-root { position: absolute; left: 0; top: 0; width: 74mm !important; max-width: 74mm !important; padding: 4mm !important; font-size: 11px !important; margin: 0 !important; box-shadow: none !important; }
+}
+`;
+
+/** Elimina rótulos técnicos sem acento como "quitacao" na impressão oficial. */
+function humanizarRotuloRecibo(v?: string): string {
+  if (!v) return "Recebimento";
+  const low = v.trim().toLowerCase();
+  if (low === "quitacao") return "Quitação";
+  if (low === "parcial") return "Recebimento parcial";
+  if (low === "sinal") return "Sinal / Entrada";
+  return v;
+}
+
 export function ReciboPreviewV3({ recibo, onClose }: { recibo: ComprovanteReciboV3 | null; onClose: () => void }) {
   const [mounted, setMounted] = useState(false);
+  const [formato, setFormato] = useState<"a4" | "80mm">("a4");
+  const [emitidoEm] = useState(() => new Date().toISOString());
   useEffect(() => setMounted(true), []);
 
   const open = recibo !== null;
@@ -56,12 +80,28 @@ export function ReciboPreviewV3({ recibo, onClose }: { recibo: ComprovanteRecibo
 
   return createPortal(
     <div data-og-recibo-overlay className="fixed inset-0 z-[80] overflow-y-auto bg-zinc-700/60">
-      <style dangerouslySetInnerHTML={{ __html: PRINT_CSS }} />
+      <style>{formato === "80mm" ? PRINT_CSS_80MM : PRINT_CSS_A4}</style>
 
       {/* A2-001 · F05: portal fora do `.skin` da V3 — o escopo devolve a cor do CTA "Imprimir". */}
-      <div data-no-print className={`${styles.skin} sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5 shadow-sm`}>
+      <div data-no-print className={`${styles.skin} sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5 shadow-sm`}>
         <span className="truncate text-sm font-semibold text-foreground">{titulo} · OS {recibo.numeroOS}</span>
         <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setFormato("a4")}
+              className={`rounded-md px-2 py-1 font-medium ${formato === "a4" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"}`}
+            >
+              A4
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormato("80mm")}
+              className={`rounded-md px-2 py-1 font-medium ${formato === "80mm" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"}`}
+            >
+              Térmica 80 mm
+            </button>
+          </div>
           <ButtonV3 variant="ghost" onClick={onClose}>
             <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar
           </ButtonV3>
@@ -72,10 +112,17 @@ export function ReciboPreviewV3({ recibo, onClose }: { recibo: ComprovanteRecibo
       </div>
 
       <div className="flex justify-center px-3 py-6">
-        <div id="og-recibo-root" className="w-full max-w-[520px] rounded-md bg-white p-6 text-black shadow-lg">
+        <div
+          id="og-recibo-root"
+          className={`w-full rounded-md bg-white text-black shadow-lg ${formato === "80mm" ? "max-w-[310px] p-4 text-xs" : "max-w-[520px] p-6"}`}
+        >
           <div className="border-b border-zinc-300 pb-3 text-center">
             <h1 className="text-base font-bold uppercase tracking-wide">{titulo}</h1>
-            <p className="mt-0.5 text-xs text-zinc-500">{recibo.intencaoLabel} · {formatDataHora(recibo.dataHora)}</p>
+            <p className="mt-0.5 text-xs text-zinc-600">{humanizarRotuloRecibo(recibo.intencaoLabel)}</p>
+            <p className="mt-0.5 text-[11px] text-zinc-500">
+              Data efetiva da operação: <strong className="text-zinc-800">{formatDataHora(recibo.dataHora)}</strong>
+            </p>
+            <p className="text-[10px] text-zinc-500">Emissão / reimpressão: {formatDataHora(emitidoEm)}</p>
           </div>
 
           <dl className="mt-3 space-y-1.5 text-sm">

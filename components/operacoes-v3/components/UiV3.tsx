@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 type Variant = "primary" | "outline" | "ghost" | "subtle" | "danger";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "border border-transparent bg-[var(--ops-v3-primary)] text-white shadow-[var(--ops-v3-shadow-primary-btn)] hover:bg-[var(--ops-v3-primary-hover)]",
+  primary: "border border-transparent bg-[var(--ops-v3-action)] text-[var(--ops-v3-action-fg)] shadow-[var(--ops-v3-shadow-primary-btn)] hover:bg-[var(--ops-v3-action-hover)]",
   outline: "border border-[var(--ops-v3-input)] bg-[var(--ops-v3-surface)] text-[var(--ops-v3-body)] hover:bg-[var(--ops-v3-muted-bg)]",
   ghost: "border border-transparent bg-transparent text-[var(--ops-v3-muted)] hover:bg-[var(--ops-v3-muted-bg)] hover:text-[var(--ops-v3-ink)]",
   subtle: "border border-transparent bg-[var(--ops-v3-muted-bg-2)] text-[var(--ops-v3-body)] hover:bg-[var(--ops-v3-line)]",

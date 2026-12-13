@@ -16,6 +16,9 @@ import { ESTORNO_STEP_UP_ACTION } from "@/lib/vendas/estorno-step-up-contract"
 // `vi.mock` abaixo é içado pelo vitest acima deste import, então o guard já carrega
 // com `next/headers` e `@/lib/prisma` substituídos.
 import { requireEstornoStepUp } from "./guard-estorno-venda"
+// SECURITY-004: o mock de Prisma deste arquivo é só `user` — simula banco SEM as tabelas do supervisor
+// individual (caminho legado, contrato anterior). O individual é provado em PG real (test/supervisor-pin-structural-004).
+import { __setSupervisorIndividualInstaladoForTests } from "@/lib/auth/supervisor-credentials"
 
 const SECRET = "segredo-de-teste-nao-usado-em-producao"
 const cookieJar = new Map<string, string>()
@@ -63,6 +66,7 @@ async function armarToken(
 }
 
 beforeEach(() => {
+  __setSupervisorIndividualInstaladoForTests(false)
   cookieJar.clear()
   findFirst.mockReset()
   findFirst.mockResolvedValue({ id: SUPER, name: "Carla Souza" })
@@ -128,7 +132,7 @@ describe("§6D — token válido", () => {
   it("ALLOW e devolve o supervisor vindo do TOKEN (não do corpo da requisição)", async () => {
     await armarToken()
     const r = await requireEstornoStepUp(USER, STORE, VENDA_A)
-    expect(r).toEqual({ ok: true, supervisorId: SUPER, supervisorNome: "Carla Souza" })
+    expect(r).toEqual({ ok: true, supervisorId: SUPER, supervisorNome: "Carla Souza", ref: { kind: "legacy_global", supervisorId: SUPER }, expiraEmSegundos: expect.any(Number) })
   })
 
   // OPS-V3-A3-SECURITY-CLOSURE-003: contrato MUDOU de propósito — a autorização exige o

@@ -20,7 +20,7 @@ export const edicaoCompletaSchemaV3 = z.object({
   pecas: z.array(z.object({ id: z.string().min(1), nome: texto.trim().min(1), quantidade: z.number().int().positive(), valorUnitario: dinheiro, custoUnitario: dinheiro.optional(), desconto: dinheiro.optional(), kindV3: z.enum(["cobrado", "brinde", "interno"]).optional(), produtoId: z.string().optional(), movimentaEstoqueV3: z.enum(["sim", "nao"]).optional() }).passthrough()).max(100),
   desconto: dinheiro,
   pagamento: z.object({ vencimento: z.string().regex(/^$|^\d{4}-\d{2}-\d{2}$/), formaPreferida: texto }),
-  garantias: z.array(z.object({ linhaId: z.string().min(1), descricao: texto, modeloId: texto, prazoDias: z.number().int().min(0).max(36500), termoCustom: texto.optional(), origem: z.enum(["servico", "variante", "legado", "edicao"]), inicioOriginal: texto.optional(), vencimentoOriginal: texto.optional() })).max(100),
+  garantias: z.array(z.object({ linhaId: z.string().min(1), descricao: texto, modeloId: texto, prazoDias: z.number().int().min(0).max(36500), termoCustom: texto.optional(), natureza: z.enum(["duravel", "nao_duravel"]).optional(), origem: z.enum(["servico", "variante", "legado", "edicao"]), inicioOriginal: texto.optional(), vencimentoOriginal: texto.optional() })).max(100),
 });
 export type EdicaoCompletaV3 = Omit<z.infer<typeof edicaoCompletaSchemaV3>, "servicos" | "pecas"> & { servicos: ServicoV3[]; pecas: PecaV3[] };
 export type RevisaoEdicaoV3 = { versao: string; operacaoId: string; motivo: string };
@@ -62,7 +62,8 @@ export function validarEdicaoCompletaV3(entrada: unknown): EdicaoCompletaV3 {
   if (d.cliente.documento.trim() && !toStrongDocumentKey(d.cliente.documento)) throw new Error("CPF/CNPJ inválido. Corrija o documento antes de salvar.");
   for (const g of d.garantias) {
     // Leitor canônico sinaliza cobertura ainda não definida com este marcador.
-    if (g.modeloId === "nao_definida" && g.prazoDias === 0 && !g.termoCustom) continue;
+    // "A definir" pode trazer o termo do cadastro; a ALTERAÇÃO dela continua exigindo modelo (actions).
+    if (g.modeloId === "nao_definida" && g.prazoDias === 0) continue;
     validarPrazoGarantiaServicoV3(g.modeloId, g.prazoDias);
   }
   for (const lista of [d.servicos, d.pecas, d.garantias.map((g) => ({ id: g.linhaId }))]) {

@@ -1,6 +1,7 @@
 import type { Prisma } from "@/generated/prisma"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 import { upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { travarTitulosDaVenda } from "@/lib/vendas/titulos-da-venda"
 import { RegularizacaoCaixaError, registrarRegularizacaoSessaoTx, vincularPagamentoExistenteTx, type RetroativaParaCaixa } from "@/lib/comercial/venda/regularizacao-caixa"
 import { isVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
 import { assertNoUnsupportedVariantLines, assertProductCommercialSaleSupported } from "@/lib/cadastros/product-commercial-contract"
@@ -1491,9 +1492,8 @@ export async function upsertVendaInTransaction(
     }
 
     const valorBase = arredonda2(aPrazoVal / parcelas)
-    // Captura o id do primeiro título (n=1) para vincular em Venda.contaReceberTituloId.
-    // O cancelamento da venda varre TODOS os títulos via `localKey startsWith pdv-aprazo-${pedidoId}`,
-    // então o vínculo singular aqui é apenas indicação rápida para UI/relatórios.
+    const titulosTravados = await travarTitulosDaVenda(tx, { storeId: lojaId, pedidoId })
+    // A primeira parcela ainda é o vínculo rápido para a UI e os relatórios.
     let firstTituloId: string | null = null
     for (let n = 1; n <= parcelas; n++) {
       // Última parcela absorve arredondamento
@@ -1526,6 +1526,7 @@ export async function upsertVendaInTransaction(
       // Mesmo writer canônico com trava/ledger: re-sync não perde baixa já feita.
       const upserted = await upsertContaReceber({
         storeId: lojaId, localKey: aprazoLocalKey, descricao: aprazoDesc,
+        idExistenteEsperado: titulosTravados.find((t) => t.localKey === aprazoLocalKey)?.id ?? null,
         cliente: aprazoCliente, valor: valorParcela, vencimento: vencStr,
         status: "pendente", payloadPatch: aprazoPayload as Record<string, unknown>,
         replacePayload: true, db: tx,

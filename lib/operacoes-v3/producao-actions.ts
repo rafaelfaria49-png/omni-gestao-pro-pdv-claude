@@ -11,6 +11,8 @@
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
+import { podeVerCustosV3 } from "@/lib/operacoes-v3/custo-catalogo-server";
+import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy";
 import type { Session } from "next-auth";
 import type { EventoTimeline, ObservacaoTecnica, OrdemServico, Tecnico } from "@/types/os";
 import { auth } from "@/auth";
@@ -76,7 +78,8 @@ async function mutar(sid: string, id: string, montar: (payload: OSPayloadFull) =
     revalidatePath("/dashboard/operacoes-v3");
     revalidatePath("/dashboard/operacoes-v4-preview");
   }
-  return os;
+  // SEC-02 (C6): resposta sem custo para quem não tem `operacoes.verCustos`.
+  return redigirCustosOSV3(os, await podeVerCustosV3(sid));
 }
 
 function appendTimeline(payload: OSPayloadFull, evento: EventoTimeline): EventoTimeline[] {

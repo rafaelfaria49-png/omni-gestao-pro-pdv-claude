@@ -12,6 +12,7 @@ import { PlanoSection } from "./features/settings/sections/PlanoSection";
 import { AparenciaSection } from "./features/settings/sections/AparenciaSection";
 import { PdvSection } from "./features/settings/sections/PdvSection";
 import { VendasSection } from "./features/settings/sections/VendasSection";
+import { OrdensServicoSection } from "./features/settings/sections/OrdensServicoSection";
 import { FinanceiroSection } from "./features/settings/sections/FinanceiroSection";
 import { FiscalSection } from "./features/settings/sections/FiscalSection";
 import { IaSection } from "./features/settings/sections/IaSection";
@@ -50,6 +51,7 @@ const SECTION_COMPONENTS: Record<SectionId, () => JSX.Element> = {
   aparencia: AparenciaSection,
   pdv: PdvSection,
   vendas: VendasSection,
+  "ordens-servico": OrdensServicoSection,
   financeiro: FinanceiroSection,
   fiscal: FiscalSection,
   ia: IaSection,

@@ -98,7 +98,8 @@ beforeEach(() => {
   mocks.travarOS.mockReset().mockResolvedValue(true);
   mocks.tituloFindUnique.mockReset().mockResolvedValue(titulo());
   mocks.auth.mockReset().mockResolvedValue({ user: { id: "server-user", name: "Operadora Server", email: "server@example.com" } });
-  mocks.requireEnterpriseWith.mockReset().mockResolvedValue({ ok: true });
+  // Admin com `verCustos` (C6 · SEC-02 redige a OS devolvida para quem não vê custos).
+  mocks.requireEnterpriseWith.mockReset().mockResolvedValue({ ok: true, permissions: { operacoes: { verCustos: true } } });
   mocks.consumirEstoque.mockReset().mockResolvedValue({ status: "consumed", itens: 1 });
   mocks.emitirEvento.mockReset();
   mocks.revalidatePath.mockReset();

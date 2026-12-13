@@ -33,7 +33,9 @@ import { appendTimelineEvent, makeTimelineEvent } from "@/lib/operacoes/services
 import { toPrismaStatus } from "@/lib/operacoes/services/status-service";
 import { applyApprovedBudgetPolicy } from "@/lib/operacoes/services/orcamento-policy-service";
 import { applyEstoqueDelta, buildEstoqueMovimentosFromOS, restoreEstoqueFromOS } from "@/lib/operacoes/adapters/os-estoque";
-import { mutarPayloadOSV3, semCamposFinanceirosDoServidorV3, TX_PAYLOAD_OS_V3, type OSPayloadV3 } from "@/lib/operacoes-v3/os-payload-lock";
+import { CAMPOS_FINANCEIROS_SERVIDOR_V3, mutarPayloadOSV3, semCamposFinanceirosDoServidorV3, TX_PAYLOAD_OS_V3, type OSPayloadV3 } from "@/lib/operacoes-v3/os-payload-lock";
+import { completarCustosDoCatalogoV3, pecaSemCustoV3, podeVerCustosV3 } from "@/lib/operacoes-v3/custo-catalogo-server";
+import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy";
 import {
   normalizeOperacaoStatus,
   prismaStatusToOperacaoStatus,
@@ -131,6 +133,32 @@ export type OperacoesOSPayload = OrdemServico & {
   operacaoStatus?: OSStatus;
 };
 
+const CAMPOS_POS_ABERTURA_V3 = new Set<string>([
+  ...CAMPOS_FINANCEIROS_SERVIDOR_V3,
+  "entregaSemCobrancaV3",
+  "entregaV3",
+  "correcoesPosFinalizacaoV3",
+  "retornosV3",
+  "termosGarantiaV3",
+  "edicoesCompletasV3",
+  "aditivosEdicaoOSV3",
+]);
+
+function semEstadoPosAberturaV3<T extends object>(input: T): T {
+  const limpo = { ...input } as Record<string, unknown>;
+  for (const campo of Object.keys(limpo)) {
+    if (CAMPOS_POS_ABERTURA_V3.has(campo) || /^estoque[A-Z]/.test(campo)) delete limpo[campo];
+  }
+  return limpo as T;
+}
+
+/** Chave de idempotência da abertura (V3) gravada no payload pelo writer da Nova OS. */
+function chaveAberturaOSV3(payload: unknown): { operacaoId: string; fingerprint: string } | null {
+  const a = (payload as { aberturaIdempotenciaV3?: { operacaoId?: unknown; fingerprint?: unknown } } | null)?.aberturaIdempotenciaV3;
+  if (!a || typeof a.operacaoId !== "string" || !a.operacaoId.trim() || typeof a.fingerprint !== "string") return null;
+  return { operacaoId: a.operacaoId.trim(), fingerprint: a.fingerprint };
+}
+
 async function nextCodigo(storeId: string): Promise<string> {
   const year = new Date().getFullYear();
   const count = await withPrismaSafe(
@@ -145,7 +173,7 @@ async function requireOperacaoAuth(
   storeId: string,
   check: (p: EnterprisePermissions) => boolean,
   message: string,
-): Promise<void> {
+): Promise<EnterprisePermissions> {
   assertActiveStoreId(storeId, "Operações");
   const session = await auth();
   if (!session?.user?.id) {
@@ -153,6 +181,53 @@ async function requireOperacaoAuth(
   }
   const g = await requireEnterpriseWith(storeId, check, message);
   if (!g.ok) throw new Error(g.error);
+  return g.permissions;
+}
+
+/** SEC-02 (C6): custos do patch de quem não vê custos — persistido por id, senão cadastro; nunca da tela. */
+async function custosDoServidorNoPatchV3<T extends { pecas?: unknown; orcamento?: unknown }>(
+  tx: Prisma.TransactionClient,
+  storeId: string,
+  patch: T,
+  current: { pecas?: unknown; orcamento?: unknown },
+): Promise<T> {
+  type Linha = { id?: unknown; produtoId?: unknown; custoUnitario?: unknown; custoV3?: unknown };
+  const lista = (v: unknown): Linha[] => (Array.isArray(v) ? (v as Linha[]) : []);
+  const orcAtual = (current.orcamento ?? {}) as { pecas?: unknown; servicos?: unknown };
+  const custoPeca = new Map<unknown, unknown>([...lista(current.pecas), ...lista(orcAtual.pecas)].filter((p) => p.custoUnitario !== undefined).map((p) => [p.id, p.custoUnitario]));
+  const custoServ = new Map<unknown, unknown>(lista(orcAtual.servicos).filter((s) => s.custoV3 !== undefined).map((s) => [s.id, s.custoV3]));
+  const pecas = async (v: unknown) => {
+    if (!Array.isArray(v)) return v;
+    const base = lista(v).map(({ custoUnitario: _c, ...rest }) => (custoPeca.has(rest.id) ? { ...rest, custoUnitario: custoPeca.get(rest.id) } : rest));
+    return completarCustosDoCatalogoV3(tx, storeId, base, (p) => !custoPeca.has(p.id));
+  };
+  const servicos = (v: unknown) =>
+    Array.isArray(v) ? lista(v).map(({ custoV3: _c, ...rest }) => (custoServ.has(rest.id) ? { ...rest, custoV3: custoServ.get(rest.id) } : rest)) : v;
+  const out: Record<string, unknown> = { ...patch };
+  if ("pecas" in out) out.pecas = await pecas(out.pecas);
+  const orc = out.orcamento as { pecas?: unknown; servicos?: unknown } | null | undefined;
+  if (orc && typeof orc === "object") out.orcamento = { ...orc, ...("pecas" in orc ? { pecas: await pecas(orc.pecas) } : {}), ...("servicos" in orc ? { servicos: servicos(orc.servicos) } : {}) };
+  return out as T;
+}
+
+/**
+ * SEC-02 (C6): sem `verCustos` o catálogo chega à tela sem custo; a peça de catálogo grava o
+ * custo do CADASTRO da loja. `sempre` = abertura (nada do cliente sobre custo vale); senão só
+ * completa a peça que chegou sem custo (as já persistidas mantêm o custo pelo merge do payload).
+ */
+async function custosDoCatalogoSemVerCustos<T extends { pecas?: unknown; orcamento?: unknown }>(
+  storeId: string,
+  alvo: T,
+  sempre: boolean,
+): Promise<T> {
+  const precisa = sempre ? () => true : pecaSemCustoV3;
+  const completar = async (lista: unknown) =>
+    Array.isArray(lista) ? completarCustosDoCatalogoV3(prisma, storeId, lista as Array<{ produtoId?: unknown; custoUnitario?: unknown }>, precisa) : lista;
+  const out: Record<string, unknown> = { ...alvo };
+  if (Array.isArray(alvo.pecas)) out.pecas = await completar(alvo.pecas);
+  const orc = alvo.orcamento as { pecas?: unknown } | null | undefined;
+  if (orc && typeof orc === "object" && Array.isArray(orc.pecas)) out.orcamento = { ...orc, pecas: await completar(orc.pecas) };
+  return out as T;
 }
 
 async function resolveOperador(autor?: string): Promise<string> {
@@ -185,7 +260,7 @@ async function auditOS(params: {
   });
 }
 
-export async function listOS(storeId: string): Promise<OperacoesOSPayload[]> {
+async function listOSSemRedacaoV3(storeId: string): Promise<OperacoesOSPayload[]> {
   await requireModuleAction(storeId, "service")
 
   await requireOperacaoAuth(
@@ -203,7 +278,12 @@ export async function createOS(
 ): Promise<OperacoesOSPayload> {
   await requireModuleAction(storeId, "service")
 
-  await requireOperacaoAuth(storeId, (p) => p.operacoes.criarOs, "Sem permissão para criar OS.");
+  const permissoes = await requireOperacaoAuth(storeId, (p) => p.operacoes.criarOs, "Sem permissão para criar OS.");
+  // C6 (revisão P1-3b): estado posterior à abertura nunca vem de fora na criação — entrega,
+  // autorização sem cobrança, financeiro do servidor, retornos, correções, termos e marcadores
+  // de estoque só nascem nas actions dedicadas.
+  input = semEstadoPosAberturaV3(input);
+  if (!permissoes.operacoes.verCustos) input = await custosDoCatalogoSemVerCustos(storeId, input, true);
   if (input.clienteId && !await prisma.cliente.findFirst({ where: { id: input.clienteId, storeId }, select: { id: true } })) {
     throw new Error("Cliente não encontrado nesta unidade.");
   }
@@ -219,9 +299,27 @@ export async function createOS(
     atualizadoEm: createdAtIso,
   };
 
+  // C6 · idempotência da abertura: a mesma chave de abertura (retentativa após resposta perdida
+  // ou duplo envio) devolve a OS já criada — sob advisory lock da chave, na MESMA transação.
+  const abertura = chaveAberturaOSV3(payload);
+  let existente = null as OperacoesOSPayload | null;
+
   // Criação + payload definitivo na MESMA transação: nenhum outro writer vê (nem grava em)
   // a OS com o payload provisório `{}` antes desta gravação.
   const created = await prisma.$transaction(async (tx) => {
+    if (abertura) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`os-abertura:${storeId}:${abertura.operacaoId}`}))`;
+      const ja = await tx.ordemServico.findFirst({
+        where: { storeId, payload: { path: ["aberturaIdempotenciaV3", "operacaoId"], equals: abertura.operacaoId } },
+        select: { id: true, createdAt: true, updatedAt: true, payload: true },
+      });
+      if (ja) {
+        const anterior = chaveAberturaOSV3(ja.payload);
+        if (anterior?.fingerprint !== abertura.fingerprint) throw new Error("Esta abertura de OS já foi registrada com outros dados. Reabra a Nova OS.");
+        existente = ja.payload as unknown as OperacoesOSPayload;
+        return { id: ja.id, createdAt: ja.createdAt, updatedAt: ja.updatedAt };
+      }
+    }
     if (input.clienteId && !await tx.cliente.findFirst({ where: { id: input.clienteId, storeId }, select: { id: true } })) {
       throw new Error("Cliente não encontrado nesta unidade.");
     }
@@ -252,6 +350,7 @@ export async function createOS(
     });
     return row;
   }, TX_PAYLOAD_OS_V3);
+  if (existente) return redigirCustosOSV3(existente, permissoes.operacoes.verCustos);
 
   void auditOS({
     storeId,
@@ -266,10 +365,10 @@ export async function createOS(
   });
 
   revalidatePath("/dashboard/operacoes-v2");
-  return payload;
+  return redigirCustosOSV3(payload, permissoes.operacoes.verCustos);
 }
 
-export async function updateOSStatus(
+async function updateOSStatusSemRedacaoV3(
   storeId: string,
   osId: string,
   status: OSStatus,
@@ -476,7 +575,7 @@ export async function updateOSPayload(
 ): Promise<OperacoesOSPayload> {
   await requireModuleAction(storeId, "service")
 
-  await requireOperacaoAuth(storeId, (p) => p.operacoes.editarOs, "Sem permissão para editar a OS.");
+  const permissoes = await requireOperacaoAuth(storeId, (p) => p.operacoes.editarOs, "Sem permissão para editar a OS.");
   // A1-001: status pelo patch genérico exige a MESMA permissão de `updateOSStatus`
   // (entregar/cancelar não são "editar"; cancelar também cancela a Conta a Receber).
   const statusPedido = computeEffectiveOperacaoStatus(patch);
@@ -497,7 +596,14 @@ export async function updateOSPayload(
     throw new Error("A cobrança da OS não pode ser alterada por esta tela. Use as ações de cobrança da OS.");
   }
   validatePatchIdentifiers({ storeId, osId, patch });
-  return aplicarPatchOSPayloadSobTrava(storeId, osId, () => ({ patch, transitionOpts }));
+  // SEC-02 (C6): sem `verCustos`, custos vêm do servidor (persistido por id, senão cadastro) —
+  // o valor enviado pela tela é ignorado; e a OS devolvida sai sem custo.
+  const verCustos = permissoes.operacoes.verCustos;
+  const salvo = await aplicarPatchOSPayloadSobTrava(storeId, osId, async (current, tx) => ({
+    patch: verCustos ? patch : await custosDoServidorNoPatchV3(tx, storeId, patch ?? {}, current),
+    transitionOpts,
+  }));
+  return redigirCustosOSV3(salvo, verCustos);
 }
 
 /** Patch decidido sobre o payload MAIS RECENTE (sob a trava). `null` = nada a gravar. */
@@ -699,7 +805,7 @@ export type OperacaoHubAcaoInput =
 /**
  * Ações operacionais seguras do Operações HUB (Fase 2): valida fluxo, atualiza payload/timeline e sincroniza status Prisma.
  */
-export async function applyOperacaoHubAcao(
+async function applyOperacaoHubAcaoSemRedacaoV3(
   storeId: string,
   osId: string,
   acao: OperacaoHubAcaoInput,
@@ -742,7 +848,7 @@ export async function applyOperacaoHubAcao(
           conteudo: "Equipamento entregue ao cliente.",
           criadoEm: nowIso(),
         };
-        return updateOSStatus(storeId, osId, "entregue", { appendTimeline: [ev] });
+        return updateOSStatusSemRedacaoV3(storeId, osId, "entregue", { appendTimeline: [ev] });
       }
       case "cancelar": {
         assertOperacaoStatusTransition(st, "cancelada");
@@ -755,7 +861,7 @@ export async function applyOperacaoHubAcao(
           conteudo: acao.motivo?.trim() ? `OS cancelada. Motivo: ${acao.motivo.trim()}` : "OS cancelada.",
           criadoEm: nowIso(),
         };
-        return updateOSStatus(storeId, osId, "cancelada", { appendTimeline: [ev] });
+        return updateOSStatusSemRedacaoV3(storeId, osId, "cancelada", { appendTimeline: [ev] });
       }
     }
   }
@@ -1012,7 +1118,7 @@ export type IntencaoOrcamentoOS =
   | { kind: "aprovar_pelo_cliente" }
   | { kind: "recusar_pelo_cliente"; motivo?: string };
 
-export async function aplicarIntencaoOrcamentoOS(
+async function aplicarIntencaoOrcamentoOSSemRedacaoV3(
   storeId: string,
   osId: string,
   intencao: IntencaoOrcamentoOS,
@@ -1199,7 +1305,7 @@ function montarParcelasCobranca(total: number, modo: GerarCobrancaModo, numParce
   return [{ numero: 1, valor: t, vencimentoIso: d.toISOString() }];
 }
 
-export async function gerarCobrancaOSAction(
+async function gerarCobrancaOSActionSemRedacaoV3(
   storeId: string,
   osId: string,
   input: { modo: GerarCobrancaModo; numParcelas?: number },
@@ -1316,7 +1422,7 @@ export async function gerarCobrancaOSAction(
   return out;
 }
 
-export async function salvarChecklistTecnicoOperacaoAction(
+async function salvarChecklistTecnicoOperacaoActionSemRedacaoV3(
   storeId: string,
   osId: string,
   checklistTecnico: ChecklistTecnicoItem[],
@@ -1345,7 +1451,7 @@ export async function salvarChecklistTecnicoOperacaoAction(
   return updateOSPayload(storeId, osId, { checklistTecnico, timeline } as Partial<OperacoesOSPayload>);
 }
 
-export async function confirmarRetiradaOperacaoAction(
+async function confirmarRetiradaOperacaoActionSemRedacaoV3(
   storeId: string,
   osId: string,
   input: RetiradaCliente,
@@ -1401,7 +1507,7 @@ export async function registrarDocumentoImpressoAction(
   revalidatePath("/dashboard/operacoes-v2");
 }
 
-export async function salvarPreferenciaGarantiaOperacionalAction(
+async function salvarPreferenciaGarantiaOperacionalActionSemRedacaoV3(
   storeId: string,
   osId: string,
   input: { modo: GarantiaOperacionalModo; prazoCustom?: number },
@@ -1419,7 +1525,7 @@ export async function salvarPreferenciaGarantiaOperacionalAction(
   } as Partial<OperacoesOSPayload>);
 }
 
-export async function criarGarantiaOperacionalManualAction(
+async function criarGarantiaOperacionalManualActionSemRedacaoV3(
   storeId: string,
   osId: string,
   input: { prazoDias: number; observacoes?: string },
@@ -1625,3 +1731,52 @@ export async function criarVendaDeOSAction(os: OrdemServico): Promise<Venda> {
   }
 }
 
+
+// ─── SEC-02 (C6): respostas sem custo para quem não tem `operacoes.verCustos` ─────────────
+// A gravação já ignora custo vindo do cliente (persistido por id / cadastro), então o payload
+// redigido devolvido à tela não apaga custo ao ser reenviado.
+export async function listOS(...args: Parameters<typeof listOSSemRedacaoV3>): ReturnType<typeof listOSSemRedacaoV3> {
+  const r = await listOSSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return r.map((os) => redigirCustosOSV3(os, pode));
+}
+export async function updateOSStatus(...args: Parameters<typeof updateOSStatusSemRedacaoV3>): ReturnType<typeof updateOSStatusSemRedacaoV3> {
+  const r = await updateOSStatusSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function applyOperacaoHubAcao(...args: Parameters<typeof applyOperacaoHubAcaoSemRedacaoV3>): ReturnType<typeof applyOperacaoHubAcaoSemRedacaoV3> {
+  const r = await applyOperacaoHubAcaoSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function aplicarIntencaoOrcamentoOS(...args: Parameters<typeof aplicarIntencaoOrcamentoOSSemRedacaoV3>): ReturnType<typeof aplicarIntencaoOrcamentoOSSemRedacaoV3> {
+  const r = await aplicarIntencaoOrcamentoOSSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function gerarCobrancaOSAction(...args: Parameters<typeof gerarCobrancaOSActionSemRedacaoV3>): ReturnType<typeof gerarCobrancaOSActionSemRedacaoV3> {
+  const r = await gerarCobrancaOSActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function salvarChecklistTecnicoOperacaoAction(...args: Parameters<typeof salvarChecklistTecnicoOperacaoActionSemRedacaoV3>): ReturnType<typeof salvarChecklistTecnicoOperacaoActionSemRedacaoV3> {
+  const r = await salvarChecklistTecnicoOperacaoActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function confirmarRetiradaOperacaoAction(...args: Parameters<typeof confirmarRetiradaOperacaoActionSemRedacaoV3>): ReturnType<typeof confirmarRetiradaOperacaoActionSemRedacaoV3> {
+  const r = await confirmarRetiradaOperacaoActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function salvarPreferenciaGarantiaOperacionalAction(...args: Parameters<typeof salvarPreferenciaGarantiaOperacionalActionSemRedacaoV3>): ReturnType<typeof salvarPreferenciaGarantiaOperacionalActionSemRedacaoV3> {
+  const r = await salvarPreferenciaGarantiaOperacionalActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function criarGarantiaOperacionalManualAction(...args: Parameters<typeof criarGarantiaOperacionalManualActionSemRedacaoV3>): ReturnType<typeof criarGarantiaOperacionalManualActionSemRedacaoV3> {
+  const r = await criarGarantiaOperacionalManualActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}

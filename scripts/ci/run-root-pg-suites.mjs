@@ -43,6 +43,10 @@ export const MANIFESTO = [
       "lib/operacoes-v3/workspace-actions.pg.test.ts",
     ],
   },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · D-CAIXA-1/2: Caixa recebe e entrega OS pelos writers oficiais (sem HUB Operações).
+  { db: "ops_v3_a3_caixa_qa_ci", envs: ["OPS_V3_A3_CAIXA_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-caixa/caixa-os.pg.test.ts"] },
+  // OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004: supervisor individual (PIN próprio + vínculo por loja + transição do PIN global).
+  { db: "supervisor_pin_004_qa_ci", envs: ["SUPERVISOR_PIN_004_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/supervisor-pin-structural-004/supervisor-pin.pg.test.ts"] },
   { db: "ops_v4_fluxo_006_qa_ci", envs: [FLUXO], preparo: "datamodel", arquivos: ["test/ops-v4-fluxo-curto-006/retirada.pg.test.ts"] },
   { db: "ops_v4_fluxo_007_qa_ci", envs: [FLUXO], preparo: "datamodel", arquivos: ["test/ops-v4-fluxo-curto-007/retorno.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001 · D-ESTOQUE: movimentaEstoqueV3 explícito (sim/nao/ausente) pelos caminhos oficiais.
@@ -60,6 +64,8 @@ export const MANIFESTO = [
   { db: "ops_v3_a3_ar_qa_ci", envs: ["OPS_V3_A3_AR_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-ar/ar-cliente-entrega.pg.test.ts"] },
   // OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001: saga do Atendimento Rápido, RBAC financeiro, patch genérico.
   { db: "ops_v3_a1_qa_ci", envs: ["OPS_V3_A1_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-critical-integrity-a1-001/integridade.pg.test.ts"] },
+  // C6 · Central de Correção (BE-02..BE-05) sobre os serviços oficiais de Financeiro, Caixa e Estoque.
+  { db: "ops_v3_c6_qa_ci", envs: ["OPS_V3_C6_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-c6-central-correcao/central-correcao.pg.test.ts"] },
   // OPS-V3-FOUNDATION-COMPLETENESS-A2-001: entrega/cancelamento legados pelo contrato oficial, N02 autorizado, DTO de listagem, baixa de estoque.
   { db: "ops_v3_a2_qa_ci", envs: ["OPS_V3_A2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-foundation-a2-001/entrega-cancelamento.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001: corrida recusa do orçamento (HUB) × recebimento em lote do PDV no mesmo título.
@@ -75,6 +81,8 @@ export const MANIFESTO = [
   { db: "comercial_pre_migration_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "COMERCIAL_PRE_MIGRATION_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/pre-migration.pg.test.ts"] },
   // OMNI-PDV-TROCAS-…-P1-002: troca atômica, regularização, a prazo/carnê, fechamento × devolução.
   { db: "pdv_trocas_qa_ci", envs: ["TROCAS_PG_URL"], preparo: "datamodel", arquivos: ["lib/pdv/trocas/troca-service.pg.test.ts"] },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · D-ENUM: `Cancelada` na coluna (migration aditiva, flag, leitores, backfill/rollback).
+  { db: "ops_v3_a3_enum_qa_ci", envs: ["OPS_V3_A3_ENUM_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-enum/cancelada.pg.test.ts"] },
   // OMNI-GESTOR-MONEY-LEGACY-COMPATIBILITY-FINAL-004: gatilho G002 venda × título com legado cruzado.
   // Preparo "aparelhos" = migrations REAIS (os gatilhos não estão no datamodel).
   // MARKETPLACE-MELI-M01-CLOSURE-M02-FOUNDATION-002: importação paginada, sugestões, vínculos e isolamento.
@@ -83,6 +91,9 @@ export const MANIFESTO = [
   { db: "gastos_venda_titulo_legado_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "GASTOS_LEGADO_PG_URL"], preparo: "aparelhos", arquivos: ["test/gastos/venda-titulo-legado.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001 · P-2: GET das rotas REST legadas de OS sem senha/credenciais/imagens.
   { db: "ops_v3_a3_rest_qa_ci", envs: ["OPS_V3_A3_REST_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-rest/rotas-legadas-dto.pg.test.ts"] },
+  // OPS-V3-PREMIUM-PRODUCTION-POLISH-001: regra canônica da garantia na abertura (servidor × cadastro real).
+  { db: "ops_v3_polish_qa_ci", envs: ["OPS_V3_POLISH_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-production-polish-001/garantia-abertura.pg.test.ts"] },
+  { db: "caixa_sessao_b2_qa_ci", envs: ["CAIXA_SESSAO_B2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/caixa-sessao-b2/sessao-posse.pg.test.ts"] },
 ]
 
 const npx = process.platform === "win32" ? "npx.cmd" : "npx"

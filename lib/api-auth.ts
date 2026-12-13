@@ -52,5 +52,8 @@ export async function isAdminSession(): Promise<boolean> {
   const session = await auth()
   if (!session?.user?.id || !isPlatformSession(session)) return false
   const result = await verifyGenericSupervisorAuthorization({ session })
-  return result.ok
+  // SECURITY-004: PIN OPERACIONAL de supervisor individual (vínculo com loja) nunca abre a trilha
+  // GLOBAL da plataforma — só o contrato legado chega aqui; a aposentadoria dele exige substituir
+  // este gate por reautenticação da conta de plataforma (registrado no runbook).
+  return result.ok && result.ref.kind === "legacy_global"
 }

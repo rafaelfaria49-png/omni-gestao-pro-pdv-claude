@@ -7,9 +7,16 @@ import { storeAdminCashApprovalDenied } from "@/lib/auth/store-admin-cash-guard"
 import { auth } from "@/auth"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
+import { lerSessaoCaixaParaAtualizacao } from "@/lib/financeiro/services/recebimento-lote-service"
 import { createEntrada, createSaida } from "@/lib/financeiro/services/movimentacoes-service"
 import type { EnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import type { Prisma } from "@/generated/prisma"
+import {
+  autorizarSessaoCaixaNaTx,
+  CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA,
+  SessaoCaixaNaoAutorizadaV3,
+  supervisorDoTokenParaSessaoCaixa,
+} from "@/lib/caixa/sessao-caixa-autorizada"
 import { z } from "zod"
 
 export const runtime = "nodejs"
@@ -83,84 +90,60 @@ export async function POST(req: Request) {
       )
     }
 
-    const sessao = await prisma.sessaoCaixa.findFirst({
-      where: { id: sessaoId, storeId: lojaId, status: "ABERTA" },
-      select: { id: true },
-    })
+    const supervisorDoToken = await supervisorDoTokenParaSessaoCaixa(session, lojaId, sessaoId)
+    return await prisma.$transaction(async (tx) => {
+      const sessao = await lerSessaoCaixaParaAtualizacao(tx, lojaId, sessaoId)
+      if (sessao?.status !== "ABERTA") {
+        return NextResponse.json(
+          { error: "Sessão de caixa não encontrada ou já fechada." },
+          { status: 404 },
+        )
+      }
 
-    if (!sessao) {
-      return NextResponse.json(
-        { error: "Sessão de caixa não encontrada ou já fechada." },
-        { status: 404 }
-      )
-    }
+      // A trava da sessão também serializa o replay por localId nesta sessão.
+      if (localId) {
+        const jaRegistrada = await tx.caixaOperacao.findFirst({
+          where: { storeId: lojaId, sessaoId, payload: { path: ["localId"], equals: localId } },
+          select: { id: true, tipo: true, valor: true, at: true },
+        })
+        if (jaRegistrada) return NextResponse.json({ ok: true, operacao: jaRegistrada, deduped: true })
+      }
 
-    // Idempotência: retry com o mesmo `localId` não cria operação duplicada.
-    // (sem coluna nova — guarda o id no `payload` JSONB existente.)
-    if (localId) {
-      const jaRegistrada = await prisma.caixaOperacao.findFirst({
-        where: { storeId: lojaId, sessaoId, payload: { path: ["localId"], equals: localId } },
+      await autorizarSessaoCaixaNaTx(tx, { storeId: lojaId, sessaoId, usuarioId: session?.user?.id, supervisorDoToken })
+      const payloadFinal = { ...payload, ...(localId ? { localId } : {}) }
+      const op = await tx.caixaOperacao.create({
+        data: {
+          sessaoId,
+          storeId: lojaId,
+          tipo,
+          valor,
+          motivo,
+          operador: operadorLabel,
+          payload: Object.keys(payloadFinal).length ? (payloadFinal as Prisma.InputJsonValue) : undefined,
+        },
         select: { id: true, tipo: true, valor: true, at: true },
       })
-      if (jaRegistrada) {
-        return NextResponse.json({ ok: true, operacao: jaRegistrada, deduped: true })
-      }
-    }
 
-    const payloadFinal: Record<string, unknown> = {
-      ...(payload ?? {}),
-      ...(localId ? { localId } : {}),
-    }
-
-    const op = await prisma.caixaOperacao.create({
-      data: {
-        sessaoId,
-        storeId: lojaId,
-        tipo,
-        valor,
-        motivo,
-        operador: operadorLabel,
-        payload: Object.keys(payloadFinal).length ? (payloadFinal as Prisma.InputJsonValue) : undefined,
-      },
-      select: { id: true, tipo: true, valor: true, at: true },
-    })
-
-    // Sangria/suprimento: integra ao financeiro (devolução financeira continua em /api/ops/devolucao)
-    if (tipo === "sangria" || tipo === "suprimento") {
-      const origem = tipo === "sangria" ? "sangria_pdv" : "suprimento_pdv"
-      const dup = await prisma.movimentacaoFinanceira.findFirst({
-        where: { storeId: lojaId, referenciaId: op.id, origem },
-        select: { id: true },
-      })
-      if (!dup) {
+      if (tipo === "sangria" || tipo === "suprimento") {
+        const lancar = tipo === "sangria" ? createSaida : createEntrada
+        const origem = tipo === "sangria" ? "sangria_pdv" : "suprimento_pdv"
         const descBase = tipo === "sangria" ? "Sangria de caixa PDV" : "Suprimento de caixa PDV"
-        const descricao = `${descBase} — ${motivo.slice(0, 120)}`
-        try {
-          if (tipo === "sangria") {
-            await createSaida({
-              storeId: lojaId,
-              valor,
-              descricao,
-              origem,
-              referenciaId: op.id,
-            })
-          } else {
-            await createEntrada({
-              storeId: lojaId,
-              valor,
-              descricao,
-              origem,
-              referenciaId: op.id,
-            })
-          }
-        } catch (finErr) {
-          console.warn("[ops/caixa/operacao] Falha ao espelhar em MovimentacaoFinanceira:", finErr)
-        }
+        await lancar({
+          db: tx,
+          storeId: lojaId,
+          valor,
+          descricao: `${descBase} — ${motivo.slice(0, 120)}`,
+          origem,
+          referenciaId: op.id,
+        })
       }
-    }
 
-    return NextResponse.json({ ok: true, operacao: op })
+      return NextResponse.json({ ok: true, operacao: op })
+    })
   } catch (e) {
+    if (e instanceof SessaoCaixaNaoAutorizadaV3) {
+      return NextResponse.json({ error: e.message, code: CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA }, { status: 403 })
+    }
     const msg = e instanceof Error ? e.message : String(e)
     console.error("[ops/caixa/operacao]", msg)
     return NextResponse.json({ error: "Falha ao registrar operação de caixa" }, { status: 500 })

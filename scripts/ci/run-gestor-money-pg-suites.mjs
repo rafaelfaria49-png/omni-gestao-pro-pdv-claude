@@ -24,6 +24,15 @@ import { pathToFileURL } from "node:url"
 const IMAGEM = process.env.GM_PG_IMAGE || "postgres:17"
 const ADMIN = "pgadmin"
 
+/**
+ * Suítes PG do Gestor Money que rodam FORA deste runner (baselines históricos montados à mão — ver cabeçalho).
+ * Junto com GRUPOS, formam o conjunto que a suíte da raiz sem banco (`run-root-suite-sem-pg.mjs`) exclui:
+ * as fixtures G006/G007 recusam (fail-closed) qualquer destino não identificado já no `vi.mock`, então
+ * essas suítes nunca rodam sem o PostgreSQL descartável exato.
+ */
+export const FORA_DO_RUNNER = ["test/gastos/migration.postgres.test.ts", "test/gastos/migration-g003.postgres.test.ts",
+  "test/gastos/migration-g004.postgres.test.ts", "test/gastos/mensageria-migration.postgres.test.ts"]
+
 /** @typedef {{ nome: string, porta: number, pgdata: string, banco: string, dono: string, envs: string[], arquivos: string[], preparo?: (g: Grupo) => void, extraEnv?: Record<string,string>, urlApp?: string }} Grupo */
 // Suítes do comportamento LIGADO (evidências G002–G006): a flag é declarada aqui, explícita, nunca herdada.
 const LIGADO = { GESTOR_MONEY_ENABLED: "true" }

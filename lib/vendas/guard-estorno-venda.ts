@@ -35,6 +35,7 @@ import {
   verifyScopedSupervisorAuthorization,
   type SupervisorAuthorizationFailure,
 } from "@/lib/auth/supervisor-authorization"
+import type { SupervisorRef } from "@/lib/auth/supervisor-credentials"
 import { ESTORNO_STEP_UP_ACTION } from "@/lib/vendas/estorno-step-up-contract"
 
 export type EstornoStepUpResult =
@@ -44,6 +45,8 @@ export type EstornoStepUpResult =
       supervisorId: string
       /** Nome do supervisor quando ainda existe e continua com papel de admin. */
       supervisorNome: string | null
+      ref: SupervisorRef
+      expiraEmSegundos: number
     }
   | { ok: false; status: number; error: string; code: string }
 
@@ -106,7 +109,7 @@ export async function requireEstornoStepUp(
       // `action` + `resource` tornam a recusa estrita. O alvo é o número da venda que ESTA
       // requisição estorna.
       const r = await verifyScopedSupervisorAuthorization({ session, storeId, action: ESTORNO_STEP_UP_ACTION, resource: alvo })
-      if (r.ok) return { ok: true, supervisorId: r.supervisorId, supervisorNome: r.supervisorNome }
+      if (r.ok) return { ok: true, supervisorId: r.supervisorId, supervisorNome: r.supervisorNome, ref: r.ref, expiraEmSegundos: r.payload.exp }
       reason = r.reason
     }
   } catch (e) {

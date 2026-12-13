@@ -155,10 +155,12 @@ describe.each(SURFACES)("$id — bipe → resposta → limpeza → foco", (s) =>
     expect(esc, "remoção guardada por campo vazio").toBeGreaterThan(0)
     const remocao = src.indexOf(s.rapidoItemRemoval!, esc)
     expect(remocao).toBeGreaterThan(esc)
-    expect(remocao - esc, "a remoção é o corpo da guarda").toBeLessThan(200)
+    // Estrutural (não por distância em caracteres): entre a guarda e a remoção nenhum bloco é
+    // aberto/fechado — a remoção está no corpo direto da guarda (pré-checagens de uma linha permitidas).
+    expect(src.slice(esc, remocao).match(/[{}]/g), "a remoção é o corpo da guarda").toEqual(["{"])
     const senao = src.indexOf("} else {", remocao)
     expect(senao, "ramo de texto (else) logo após a remoção").toBeGreaterThan(remocao)
-    expect(senao - remocao).toBeLessThan(120)
+    expect(src.slice(remocao, senao), "o else fecha a própria guarda").not.toMatch(/[{}]/)
     const ramoTexto = src.slice(senao, senao + 160)
     expect(ramoTexto, "ramo de texto limpa o campo").toContain(s.clear)
     expect(ramoTexto).toContain("scanFeedback.dismiss()")
@@ -205,7 +207,8 @@ describe("peças compartilhadas", () => {
     // Ícone além da cor (acessibilidade): TriangleAlert do lucide.
     expect(overlay).toContain("TriangleAlert")
     // Tokens do tema — nada de paleta paralela hardcoded.
-    expect(overlay).toContain("text-destructive")
+    // Tinta destrutiva do tema (classe direta ou reforçada via color-mix do token --destructive).
+    expect(overlay).toMatch(/text-destructive|text-\[color:color-mix\(in_oklab,var\(--destructive\)/)
     expect(overlay).toContain("bg-background")
   })
 

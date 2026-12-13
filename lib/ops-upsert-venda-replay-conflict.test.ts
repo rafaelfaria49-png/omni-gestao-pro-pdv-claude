@@ -200,6 +200,7 @@ function makeDb(options?: { createP2002?: boolean; sessionStatus?: "ABERTA" | "F
       },
     },
     contaReceberTitulo: {
+      findMany: async () => [],
       upsert: async ({ create }: any) => {
         titulos.push(create)
         return { id: `titulo-${titulos.length}` }

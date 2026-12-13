@@ -30,7 +30,7 @@ function exigirBancoDescartavel(): string {
 }
 
 describe("OPS-V4-FLUXO-CURTO-002 — PostgreSQL real", () => {
-  it("persiste a abertura 90 dias e substitui apenas a garantia atual por sem cobertura", async () => {
+  it("persiste a abertura 90 dias; sem cobertura é recusado (garantia legal) e a extensão substitui apenas a garantia atual", async () => {
     const prisma = new PrismaClient({ datasourceUrl: exigirBancoDescartavel() });
     const storeId = `loja-002-${Date.now().toString(36)}`;
     let osId: string | null = null;
@@ -77,16 +77,19 @@ describe("OPS-V4-FLUXO-CURTO-002 — PostgreSQL real", () => {
       expect(payloadInicial.aberturaV3.garantiaPrevista).toMatchObject({ modelo: "tela", prazoDias: 90 });
       expect(payloadInicial.aberturaV3.itensV3[0]).toMatchObject({ garantiaDias: 90 });
 
-      // Desde 7919e87 alterar a garantia fora do padrão exige motivo; sem ele, nada é gravado.
-      await expect(salvarGarantiaOSV3(storeId, osId, { modeloId: "sem_garantia", prazoDias: 90 })).rejects.toThrow(
-        "Informe o motivo obrigatório da alteração da garantia.",
-      );
+      // FINAL-CI: a garantia legal é irredutível — "sem cobertura" num reparo de tela é recusado
+      // mesmo com motivo (permissão/PIN/justificativa não reduzem); nada é gravado.
+      for (const motivo of [undefined, "Cliente recusou a cobertura"]) {
+        await expect(salvarGarantiaOSV3(storeId, osId, { modeloId: "sem_garantia", prazoDias: 90, ...(motivo ? { motivo } : {}) })).rejects.toThrow(/prazo legal de 90 dias/);
+      }
       const intacta = await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { payload: true } });
       expect((intacta.payload as unknown as { aberturaV3: typeof aberturaV3 }).aberturaV3.garantiaPrevista).toMatchObject({ modelo: "tela", prazoDias: 90 });
-      await salvarGarantiaOSV3(storeId, osId, { modeloId: "sem_garantia", prazoDias: 90, motivo: "Cliente recusou a cobertura" });
+      // Alteração acima do padrão segue exigindo motivo; com ele, substitui só a garantia atual.
+      await expect(salvarGarantiaOSV3(storeId, osId, { modeloId: "tela", prazoDias: 180 })).rejects.toThrow("Informe o motivo obrigatório da alteração da garantia.");
+      await salvarGarantiaOSV3(storeId, osId, { modeloId: "tela", prazoDias: 180, motivo: "Extensão comercial" });
       const salva = await prisma.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { payload: true } });
       const payloadFinal = salva.payload as unknown as { aberturaV3: typeof aberturaV3; timeline: Array<{ tipo: string }> };
-      expect(payloadFinal.aberturaV3.garantiaPrevista).toMatchObject({ modelo: "sem_garantia", prazoDias: 0 });
+      expect(payloadFinal.aberturaV3.garantiaPrevista).toMatchObject({ modelo: "tela", prazoDias: 180 });
       expect(payloadFinal.aberturaV3.itensV3[0]).toMatchObject({ garantiaDias: 90 });
       expect(payloadFinal.timeline.at(-1)?.tipo).toBe("garantia_gerada");
     } finally {

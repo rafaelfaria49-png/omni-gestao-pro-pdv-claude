@@ -20,6 +20,7 @@ import {
   type NovaOSOrigemV3,
 } from "@/lib/operacoes-v3/nova-os-model";
 import { normalizarGarantiaPrevistaV3, sugerirGarantiaPorDescricaoV3 } from "@/lib/operacoes-v3/garantia-textos";
+import { padraoGarantiaServicoV3 } from "@/lib/operacoes-v3/garantia-padrao-model";
 import type { DataOperacionalMetaV3, DataOperacionalV3 } from "@/lib/operacoes-v3/datas-operacionais-model";
 
 /** Chave de tipo de equipamento usada pelos botões do modal V4. */
@@ -58,6 +59,7 @@ export interface ServicoAutorizadoV4 {
   custo: number;
   garantiaDias: number;
   garantiaModeloId?: string;
+  garantiaNatureza?: "duravel" | "nao_duravel";
   garantiaMotivo?: string;
   /** Snapshot textual do prazo/tempo estimado (ex.: "2 horas"). Nunca vira SLA. */
   prazoTexto?: string;
@@ -175,7 +177,8 @@ export function buildNovaOSDraftFromFormV4(form: NovaOSFormV4, now: Date = new D
           kind: "cobrado" as const,
           baixaEstoque: false,
           garantiaDias: serv.garantiaDias >= 0 ? serv.garantiaDias : undefined,
-          ...(serv.garantiaModeloId ? { garantiaModeloId: serv.garantiaModeloId } : serv.catalogoServicoId ? { garantiaModeloId: sugerirGarantiaPorDescricaoV3(serv.descricao) ?? "personalizado" } : {}),
+          ...(serv.garantiaModeloId ? { garantiaModeloId: serv.garantiaModeloId } : serv.catalogoServicoId ? { garantiaModeloId: padraoGarantiaServicoV3({ descricao: serv.descricao, prazoCatalogoDias: serv.garantiaDias }).modeloId } : {}),
+          ...(serv.garantiaNatureza ? { garantiaNatureza: serv.garantiaNatureza } : {}),
           ...(serv.garantiaMotivo?.trim() ? { garantiaMotivo: serv.garantiaMotivo.trim() } : {}),
           ...(clean(serv.prazoTexto) ? { prazoTexto: clean(serv.prazoTexto) } : {}),
           ...(clean(serv.catalogoServicoId) ? { catalogoServicoId: clean(serv.catalogoServicoId) } : {}),

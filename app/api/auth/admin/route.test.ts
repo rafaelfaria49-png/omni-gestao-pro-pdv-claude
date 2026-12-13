@@ -93,6 +93,7 @@ vi.mock("next/headers", () => ({
 }))
 
 import { DELETE, GET, POST } from "./route"
+import { __setSupervisorIndividualInstaladoForTests } from "@/lib/auth/supervisor-credentials"
 
 // ---------------------------------------------------------------------------
 
@@ -162,6 +163,8 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
+  // SECURITY-004: esquema individual ausente ⇒ contrato legado puro (individual é coberto nos testes PG).
+  __setSupervisorIndividualInstaladoForTests(false)
   vi.clearAllMocks()
   __resetContadorRateLimitForTests()
   h.cookieJar.clear()
