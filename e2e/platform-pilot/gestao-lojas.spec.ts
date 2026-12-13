@@ -127,7 +127,13 @@ test("/baixar oferece Windows 10 e 11 e, sem release homologada, nenhum instalad
   }
   expect(await page.locator('a[href$=".exe"], a[download]').count()).toBe(0)
   await expect(page.getByText("O download público do instalador ainda não está liberado.")).toBeVisible()
-  await expect(page.getByRole("link", { name: "Acessar pelo navegador" })).toHaveAttribute("href", "/login")
+  // Três caminhos distintos: Windows (recomendado p/ caixa), PWA e acesso web. Sem Store configurada, nenhum link da Store.
+  const formas = page.getByRole("list", { name: "Formas de usar" })
+  await expect(formas.getByText("Recomendado para o caixa")).toBeVisible()
+  await expect(formas.getByText("Aplicativo pelo navegador")).toBeVisible()
+  await expect(formas.getByText("Acesso web")).toBeVisible()
+  expect(await page.locator('a[href*="apps.microsoft.com"], a[href*="github"]').count()).toBe(0)
+  await expect(page.getByLabel("Acesso web").getByRole("link", { name: "Acessar pelo navegador" })).toHaveAttribute("href", "/login")
   // O pipeline exige assinatura: a página continua mandando conferir Authenticode.
   await expect(page.getByRole("heading", { name: "Assinatura digital" })).toBeVisible()
   await page.setViewportSize({ width: 375, height: 812 })
