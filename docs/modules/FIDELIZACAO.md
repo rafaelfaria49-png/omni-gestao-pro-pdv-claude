@@ -1,8 +1,9 @@
 # Fidelização — Omni Loyalty (Clube) · especificação técnica
 
-> **Estado (13/12/2026):** C0 concluído na branch `claude/omni-loyalty-c0-contracts` (worktree
-> `.worktrees/omni-loyalty-goal-003`). Só contratos, motor puro, testes, atalho de menu oculto e
-> documentação. **Nada ligado, nada persistido, nenhuma loja ativa.** Próximo gate: **C1 (schema)**.
+> **Estado (13/12/2026):** C0, C1, C2 e a parte isolada do C3 concluídos na branch
+> `claude/omni-loyalty-c0-contracts` (worktree `.worktrees/omni-loyalty-goal-003`, PR #456 rascunho).
+> Migration aplicada **só** em PostgreSQL descartável local. **Nada ligado, nenhuma rota, nenhuma tela,
+> nenhuma loja ativa, nada em produção.** Próximo gate: **C4 (core do PDV, autorização específica)**.
 >
 > Decisões: Gate 0 / GOAL 002 · design aprovado no HUMAN GATE 1 (PDV Variante A, portal Variante B,
 > HUB em 6 áreas, Configurações Essencial/Completo) · [ADR-0027](../decisions/ADR-0027-loyalty-resgate-desconto-tipado.md).
@@ -106,45 +107,107 @@ taxa (nível ou produto → campanha maior substitui → Margin Guard) → cashb
 > rascunho **v4** sobe para 7% (a matriz mostra "ALTERADO"), que daria R$ 8,47. Os padrões do piloto
 > (`PILOT_DEFAULT_RULES`) já usam 7%. Não há correção a fazer no canvas.
 
-## 5. C1 — rascunho do schema (SÓ DOCUMENTO; gate de autorização)
+## 5. C1–C3 — persistência, fila e reconciliação (entregue em 13/12/2026)
 
-Aditivo, nenhuma tabela existente muda. Toda tabela com `storeId` e índice por loja. Centavos `Int`,
-`CHECK` de não negativo, `GRANT` para o papel de runtime (padrão das migrations recentes).
+### 5.1 C1 — schema e migration aditiva
 
-| Tabela | Campos essenciais | Restrições |
+Migration `prisma/migrations/20261214090000_omni_loyalty_foundation/` (+ `down.sql`), ordenada depois
+de todas as migrations abertas (#398, #450, #452, #453, #454, #455 — aplicada em cada uma, rc=0).
+**Só aditiva:** 17 tabelas novas, nenhuma tabela existente muda, nenhuma linha é criada para lojas
+existentes (programa só nasce por `createProgram`, desligado). Dinheiro em centavos `Int`.
+
+| Tabela | Papel | Integridade no banco |
 |---|---|---|
-| `loyalty_programs` | id, storeId, status, timezone, currentVersionId | único por `storeId` (V1) |
-| `loyalty_rules_versions` | programId, number, status, effectiveFrom, rules JSONB, checksum, publishedAt/By | único (programId, number); versão publicada imutável |
-| `loyalty_members` | storeId, programId, clienteId, status, tierCode, tierSince, tierExpiresAt, staffUserId, enrolledVia, referralCode | único (programId, clienteId); único (storeId, referralCode) |
-| `loyalty_consents` | memberId, kind, granted, textVersion, channel, at, actorUserId | só inserção |
-| `loyalty_lots` | memberId, kind, origin, sourceKey, amount, remaining, releaseAt, expiresAt, rulesVersionId, reversedAt | `0 ≤ remaining ≤ amount`; índice (memberId, expiresAt) |
-| `loyalty_ledger_entries` | storeId, programId, memberId, kind, centavos, points, dayKey, idempotencyKey, sourceKey, rulesVersionId, lotAllocations JSONB, actor/approver, reason, at | **único (storeId, programId, idempotencyKey)**; só inserção |
-| `loyalty_accrual_outbox` | storeId, sourceKey, request JSONB (`AccrualRequest`), status, attempts, processedAt | único (storeId, sourceKey) |
-| `loyalty_events` | storeId, event, payload JSONB, occurredAt, consumedAt | sem consumidor na V1 |
-| `loyalty_campaigns` / `loyalty_campaign_usage` | def JSONB (zod), status, contadores | orçamento esgotado → `ESGOTADA` |
-| `loyalty_referrals` | referrer, referee, code, status, blockedReason | |
-| `loyalty_perk_uses` | memberId, perkCode, usedAt, sourceKey, actorUserId | idempotente por `beneficio:*` |
-| `loyalty_portal_activations` | memberId, codeHash, expiresAt, usedAt | C9 |
+| `loyalty_programs` | um por loja | `enabled=false` ao nascer |
+| `loyalty_rules_versions` | regras versionadas | publicada exige `effectiveFrom`, `publishedAt` e `simulatedChecksum = checksum` (NOT NULL); gatilho: só rascunho muda; publicada → cancelada só se ainda não começou |
+| `loyalty_members` | membro sobre `Cliente` da mesma loja | gatilhos: sem DELETE, loja/programa/cliente imutáveis, cliente da mesma loja |
+| `loyalty_consents` | consentimentos versionados | append-only |
+| `loyalty_lots` | lotes de cashback/campanha | `0 ≤ remaining ≤ amount`; gatilho: só `remainingCentavos`/`reversedAt` mudam; sem DELETE |
+| `loyalty_ledger_entries` | ledger | append-only (inclui TRUNCATE); sinal por tipo; `AJUSTE` exige motivo e aprovador ≠ ator; único `(storeId, programId, idempotencyKey)` |
+| `loyalty_tier_history` | promoções, renovações, rebaixamentos | append-only, idempotente |
+| `loyalty_campaigns` | 5 tipos, motor único | `granted ≤ budget`, `uses ≤ maxUses`, formato do cupom |
+| `loyalty_benefit_uses` | cupom, troca, benefício do nível | `PERK` ⇔ `perkCode`; mesmo escopo (gatilho) |
+| `loyalty_referrals` | indicações | não indica a si mesmo; mesmo escopo (gatilho) |
+| `loyalty_portal_codes` / `loyalty_portal_sessions` | portal (C9) | só estrutura; sem rota |
+| `loyalty_accrual_requests` | fila de acúmulo/estorno | único `(storeId, sourceKey)` |
+| `loyalty_events` | eventos de domínio | único `(storeId, eventKey)`; sem consumidor na V1 |
+| `loyalty_audit_logs` | auditoria | append-only |
+| `loyalty_alerts` / `loyalty_reconciliation_runs` | observabilidade | alerta único por `(programId, fingerprint)` |
 
-- **Ordem das migrations:** abertas hoje (#450, #452, #453, #454, #455, #398) vão até
-  `20261213120000_saas_cadastro_self_service`. A do Clube nasce **depois** de todas
-  (ex.: `20261214…_omni_loyalty_foundation`) e é reconferida no dia do C1.
-- **Ordem de locks** na transação da venda: estoque → `ClienteCredito` → carteira do membro.
+FKs compostas `(memberId, programId, storeId)` e `(programId, storeId)` impedem misturar lojas.
+`scripts/loyalty/prepare-pg.mjs` (só loopback, banco `loyalty_*`) monta a base da `origin/main`, aplica,
+confere drift zero, tabelas existentes intactas, 17 tabelas vazias, 11 gatilhos, CHECKs e `--down-up`.
+
+### 5.2 C2 — serviços (`lib/loyalty/server/**`, sem rota nem tela)
+
+| Arquivo | Conteúdo |
+|---|---|
+| `db.ts` | transação READ COMMITTED; `lockMember` (`FOR UPDATE`, escopo da loja); `utc()` para SQL cru |
+| `program.ts` | programa, rascunho → simulação → publicação (checksum), agendada cancelável, `versionInEffect`, `loadActiveContext` fail-closed |
+| `wallet.ts` | crédito em lote, resgate FEFO, estorno total/proporcional + `PERDA_ABSORVIDA`, restauração do resgate, ajuste com 2º supervisor, extrato por data |
+| `tiers.ts` | promoção, revisão no vencimento (renova, promove ou cai ≤ 1 nível) |
+| `members.ts` | adesão idempotente (trava consultiva), consentimentos, bloqueio auditado |
+| `campaigns.ts` | 5 campanhas, orçamento por `UPDATE` condicional (esgota sozinho), cupom/troca/benefício, indicação com antifraude |
+| `quote.ts` | quote do servidor; `commitSaleRedeem` recalcula com o membro travado (`QUOTE_STALE`) |
+| `events.ts` | eventos idempotentes, auditoria, alertas, log sem PII |
+
+### 5.3 C3 — fila, recuperação e reconciliação
+
+- `accrual-snapshot.ts` (puro): no commit congela taxa/pontos por linha com a versão vigente; o
+  processador aplica as mesmas fórmulas (teste: snapshot = motor do PDV).
+- `accrual.ts`: `enqueueSaleAccrual` / `enqueueOsAccrual` / `enqueueReversal` são chamados **dentro da
+  transação do commit** (hook para o C4). OS deduplicada entre PDV, misto e F9 por `os:{osId}`; data
+  efetiva = maior entre quitação e entrega. `processAccrualQueue`: claim `FOR UPDATE SKIP LOCKED`,
+  recupera `PROCESSANDO` parado, erro com backoff (30 s → 6 h, 8 tentativas), loja desligada adia sem
+  gastar tentativa, `requeueAccrual` auditado. Cancelamento antes do acúmulo marca o original como
+  `IGNORADO`; devolução antes do acúmulo espera.
+- `reconcile.ts`: lote × lançamentos, pedidos travados/com erro/atrasados, evento ausente, nível vencido,
+  orçamento mensal; alertas deduplicados que se resolvem sozinhos; `runTierReviews` por data.
+- **Sem cron obrigatório:** saldo, vencimento e liberação são calculados por data na leitura. A fila e a
+  reconciliação são funções chamáveis por rota, ação ou job quando existirem (C4+).
+
+### 5.4 Testes de persistência (PostgreSQL 17 descartável, migrations reais)
+
+| Suíte | Casos |
+|---|---|
+| `test/loyalty/c2-carteira.pg.test.ts` | 22: resgate concorrente (8 caixas, 1 vence), mesma chave em paralelo, orçamento concorrente (10 → 3), cupom `maxUses`, rollback, vencimento/pendente, tetos 25/50%, `QUOTE_STALE`, estorno total e proporcional, restauração, ajuste, bloqueio, ledger/lote imutáveis, isolamento por loja, versões |
+| `test/loyalty/c3-fila.pg.test.ts` | 11: dedupe, OS por 3 caminhos, teto diário 23:50/00:10, 4 workers em paralelo, cancelamento antes/depois, devolução parcial, recuperação/reprocesso, kill switch, campanha sem orçamento, indicação, reconciliação |
+| `lib/loyalty/server/accrual-snapshot.test.ts` | 7 (unitário, sem banco) |
+
+Rodar local: `LOYALTY_TEST_DATABASE_URL=postgresql://user@127.0.0.1:PORTA/loyalty_x node scripts/loyalty/prepare-pg.mjs`
+e depois vitest com `LOYALTY_TEST_DATABASE_URL`, `DATABASE_URL` e `DIRECT_URL` no mesmo banco. Na CI o
+grupo `loyalty_pg_ci` está no manifesto de `scripts/ci/run-root-pg-suites.mjs` (preparo "aparelhos").
+
+- **Ordem de locks** na transação da venda (C4): estoque → `ClienteCredito` → carteira do membro.
 - **Merge de clientes:** V1 bloqueia quando os dois são membros.
 
 ## 6. Pontos de integração e gates
 
 | Checkpoint | Arquivos | Gate | Conflito conhecido |
 |---|---|---|---|
-| C1 schema | `prisma/schema.prisma`, `prisma/migrations/*` | **autorização específica** | ordem com #450/#452/#453/#454/#455/#398 |
-| C2 regras/ledger/campanhas | `lib/loyalty/server/**`, `app/api/loyalty/**` | — (após C1) | — |
-| C3 outbox + OS + conciliação | adaptadores nos 3 caminhos da OS | — | — |
+| C1 schema ✅ | `prisma/schema.prisma`, `prisma/migrations/*` | autorizado só para banco descartável; **produção: autorização própria** | ordem com #450/#452/#453/#454/#455/#398 (aplicada sobre cada uma; conflito só textual no `schema.prisma`) |
+| C2 regras/ledger/campanhas ✅ | `lib/loyalty/server/**` (rotas `app/api/loyalty/**` ainda não) | — | — |
+| C3 fila + OS + conciliação ✅ (parte isolada) | `lib/loyalty/server/accrual.ts`, `reconcile.ts`; **chamada nos 3 caminhos da OS e na venda = C4** | — | — |
 | C4 resgate no PDV | `lib/ops-upsert-venda.ts`, `app/api/ops/venda-persist/**`, sync offline | **autorização específica (core PDV)** + D1 para ativar | **#455 também altera `lib/ops-upsert-venda.ts`; #431 altera `venda-persist`** → C4 só depois deles |
 | C5 estornos e merge | cancelamento, devolução, merge | — | — |
 | C7 painel PDV e recibo | PDV piloto | após C4 | PDV piloto **não confirmado** (desenho no PDV Assistência) |
 | C9 portal auth | `app/(public)/clube/**` (auth), sessão | D7 + homologação | — |
 | Ativação em loja | env da loja | **autorização de produção** | — |
 | WhatsApp automático | consumidor de `loyalty_events` | **homologação** | — |
+
+### 6.1 Pendências do C4 em diante (nada disto foi feito)
+
+- **Venda (C4, core do PDV):** chamar `commitSaleRedeem` e `enqueueSaleAccrual` dentro da transação de
+  `lib/ops-upsert-venda.ts` / `app/api/ops/venda-persist/**`, depois de #455 e #431; sincronização
+  offline (resgate offline continua bloqueado pelo motor; acúmulo entra pelo enfileiramento ao sincronizar).
+- **OS (C4/C5, Operações/Financeiro):** chamar `enqueueOsAccrual` nos 3 caminhos (PDV, recebimento misto,
+  F9) e `enqueueReversal` em cancelamento e devolução. A deduplicação já está pronta.
+- **Rotas e acesso:** `app/api/loyalty/**`, regra de acesso de `/dashboard/fidelizacao` (arquivo de auth)
+  e o chamador de `processAccrualQueue` / `reconcileProgram` / `runTierReviews`.
+- **PDV (C7):** recibo e desconto do indicado no PDV.
+- **Orçamento mensal do programa:** a reconciliação só alerta (`ORCAMENTO_MENSAL`); pausa automática não existe.
+- **Implantação:** papel de runtime e GRANTs das 17 tabelas (gate separado, como nas migrations
+  anteriores); migration em produção só com autorização; D1 contábil/fiscal antes de ligar o resgate.
 
 PR aberta que toca arquivo deste C0: **#273** (rascunho de 23/10, `dashboard-nav-items.ts`). O C0 só
 acrescenta um bloco antes de "Relatórios"; conflito, se houver, é textual e trivial.

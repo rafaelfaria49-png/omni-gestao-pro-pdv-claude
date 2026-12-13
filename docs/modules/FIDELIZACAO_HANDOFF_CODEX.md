@@ -6,19 +6,43 @@
 ## Contexto
 
 O Clube de fidelização (cashback em lotes, pontos, níveis, campanhas, benefícios por nível) foi
-desenhado e aprovado no HUMAN GATE 1. O Claude Code entregou o **C0**: contratos compartilhados
-estáveis, motor puro com 30 testes, fixtures de demonstração e flag fail-closed. O Codex constrói as
-**telas** sobre esses contratos enquanto o Claude Code segue com schema, ledger e PDV.
+desenhado e aprovado no HUMAN GATE 1. O Claude Code entregou o **C0** (contratos, motor puro, fixtures,
+flag fail-closed), o **C1** (schema e migration aditiva), o **C2** (serviços de carteira, ledger,
+níveis, regras e campanhas) e a parte isolada do **C3** (fila de acúmulo e reconciliação), com
+suítes em PostgreSQL real. O Codex constrói as **telas** sobre os contratos.
 
 ## Estado atual
 
-- Branch base: `claude/omni-loyalty-c0-contracts` (local, worktree `.worktrees/omni-loyalty-goal-003`,
-  a partir de `origin/main` 2f15e48). Crie a sua a partir dela (ex.: `codex/omni-loyalty-c6-hub`).
-- Contratos: `lib/loyalty/contracts/index.ts` (**único import permitido**).
-- Dados: ainda **não há API**. Use `lib/loyalty/fixtures/demo.ts` (`origin: "DEMO"`) atrás de uma
-  função de leitura sua (ex.: `loadHubDashboard()`), para trocar pela API do C2 sem mexer nas telas.
+- Branch publicada: `origin/claude/omni-loyalty-c0-contracts` (PR #456, **rascunho, sem merge**), a
+  partir de `origin/main` 2f15e48. Base mínima para o C6: commit `aa2e402` (C3). Use sempre o HEAD
+  remoto da branch; o SHA exato de cada entrega está no relatório do GOAL e na PR.
+- Contratos: `lib/loyalty/contracts/index.ts` (**único import permitido** nas telas).
+- Fixtures: `lib/loyalty/fixtures/demo.ts` (`origin: "DEMO"`).
+- Dados: **ainda não há rota de API** (`app/api/loyalty/**` é do Claude Code, depois do C4). Os serviços
+  de `lib/loyalty/server/**` existem, mas são **só servidor** e **não** são importados por telas.
+  Use as fixtures atrás de uma função de leitura sua (ex.: `loadHubDashboard()`), para trocar pela
+  API sem mexer nas telas.
 - Rota `/dashboard/fidelizacao` **não existe ainda** e fica fechada por `canAccessPage` (só autoridade
   de plataforma). O atalho de menu só aparece com `NEXT_PUBLIC_LOYALTY_HUB_NAV=1`.
+- Programa: nenhuma loja tem Clube; nada em produção; migration aplicada só em banco descartável.
+
+## Comando para iniciar o C6 (autocontido)
+
+Na raiz do repositório `omni-gestao`:
+
+```bash
+git fetch origin
+git worktree add .worktrees/omni-loyalty-c6-hub -b codex/omni-loyalty-c6-hub origin/claude/omni-loyalty-c0-contracts
+cd .worktrees/omni-loyalty-c6-hub
+npm ci
+node node_modules/vitest/vitest.mjs run lib/loyalty/engine lib/loyalty/server/accrual-snapshot.test.ts   # motor e snapshot verdes
+```
+
+Prompt para o Codex: *"Leia `docs/modules/FIDELIZACAO_HANDOFF_CODEX.md` e `docs/modules/FIDELIZACAO.md`.
+Execute o C6 (HUB 6 áreas + Configurações Essencial/Completo) na branch `codex/omni-loyalty-c6-hub`,
+só nos arquivos da seção 'Arquivos críticos (Codex escreve)', com dados das fixtures e faixa 'Dados de
+demonstração'. Não altere `lib/loyalty/**`, schema, migrations, auth ou core do PDV. Feche com o
+critério de pronto do C6 e commits por caminho explícito."*
 
 ## Próxima ação (ordem)
 
@@ -30,11 +54,11 @@ estáveis, motor puro com 30 testes, fixtures de demonstração e flag fail-clos
      versões e publicação.
    - **Simulador**: chama `computeQuote` direto (motor puro, roda no cliente) com regras do rascunho.
    - Diff do rascunho: `rulesDiff(vigente, rascunho)` → selo "ALTERADO" na célula.
-2. **C8 — painel da OS** (recepção/Nova OS e entrega/Pós-venda) com `OsLoyaltyPanelDTO`; espera C3
-   para dado real; até lá, fixture.
+2. **C8 — painel da OS** (recepção/Nova OS e entrega/Pós-venda) com `OsLoyaltyPanelDTO`. A fila e a
+   deduplicação da OS (C3) existem no servidor; o dado real chega com a rota (após o C4). Até lá, fixture.
 3. **C9 — telas do portal** (Início Variante B, extrato, indicações, preferências, página pública e
    ativação presencial, cadastro por QR). A **autenticação** do portal é do Claude Code (arquivos separados).
-4. **E2E** das telas quando houver API (C2/C3).
+4. **E2E** das telas quando houver rota de API (`app/api/loyalty/**`, após o C4).
 
 ## Referência de design (aprovada)
 
@@ -61,10 +85,21 @@ estáveis, motor puro com 30 testes, fixtures de demonstração e flag fail-clos
   Claude Code (não editar a OS diretamente sem combinar)
 - `e2e/fidelizacao/**`
 
+## Arquivos do Claude Code (dono único)
+
+| Caminho | Conteúdo |
+|---|---|
+| `lib/loyalty/contracts/**`, `engine/**`, `fixtures/**`, `flags.ts` | contratos compartilhados, motor, fixtures (C0) |
+| `lib/loyalty/server/**` | serviços de persistência, fila e reconciliação (C2/C3) |
+| `prisma/schema.prisma` (bloco Loyalty), `prisma/migrations/20261214090000_omni_loyalty_foundation/**` | C1 |
+| `scripts/loyalty/**`, `test/loyalty/**`, grupo `loyalty_pg_ci` em `scripts/ci/run-root-pg-suites.mjs` | preparo e suítes PG |
+| `app/api/loyalty/**`, auth do portal, PDV (C4/C7) | ainda não existem |
+
 ## Não tocar
 
-- `lib/loyalty/**` (contratos, motor, flags, fixtures) — precisa de campo novo? Peça; o Claude Code altera.
-- `prisma/schema.prisma`, `prisma/migrations/**` (C1 tem gate).
+- `lib/loyalty/**` (contratos, motor, flags, fixtures, servidor) — precisa de campo novo? Peça; o Claude
+  Code altera. Contrato compartilhado só muda com combinação entre as duas pistas.
+- `prisma/schema.prisma`, `prisma/migrations/**`, `test/loyalty/**`, `scripts/loyalty/**`.
 - `lib/auth/**`, `proxy.ts`, `auth*.ts` — a regra de acesso da rota é passo próprio com autorização.
 - Core do PDV, `lib/ops-upsert-venda.ts`, `app/api/ops/venda-persist/**`, caixa, Financeiro, vale-troca.
 - `app/globals.css` e temas globais (a lacuna do `.midnight` tem autorização própria).
