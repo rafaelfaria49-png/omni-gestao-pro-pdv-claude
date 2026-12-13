@@ -7,7 +7,7 @@
 
 import type { ServicoAutorizadoV4 } from "./nova-os-draft-from-form";
 import { lucroEstimadoV4, margemEstimadaV4 } from "./atendimento-comercial";
-import { sugerirGarantiaPorDescricaoV3 } from "@/lib/operacoes-v3/garantia-textos";
+import { erroGarantiaLegalServicoV3, padraoGarantiaServicoV3, type NaturezaReparoV3 } from "@/lib/operacoes-v3/garantia-padrao-model";
 
 /** Mínimo de caracteres para a busca do catálogo exibir resultados. */
 export const MIN_QUERY_CATALOGO_V4 = 2;
@@ -21,7 +21,13 @@ export interface ServicoLinhaFormV4 {
   custo: number;
   garantia: number;
   garantiaModeloId?: string;
+  /** Natureza do reparo declarada (só decide quando descrição/modelo não a definem). */
+  garantiaNatureza?: NaturezaReparoV3;
   garantiaMotivo?: string;
+  /** Nome do serviço no cadastro (o servidor também o usa para a natureza). */
+  catalogoNome?: string;
+  /** Dias cadastrados no catálogo (snapshot; mesma base do servidor para o padrão). */
+  catalogoGarantia?: number;
   prazo: string;
   /** Origem no catálogo (metadata); null = serviço manual. */
   catalogoServicoId: string | null;
@@ -41,18 +47,37 @@ export function linhaServicoDoCatalogoV4(
   key: string,
   s: { id: string; nome: string; preco: number; custo: number; garantia: number; tempo: string },
 ): ServicoLinhaFormV4 {
+  // Regra canônica (mesma do servidor): 0 dias no cadastro não é renúncia à garantia legal.
+  const padrao = padraoGarantiaServicoV3({ descricao: s.nome, prazoCatalogoDias: Math.max(0, Math.trunc(s.garantia) || 0) });
   return {
     key,
     nome: s.nome,
     valor: Math.max(0, s.preco),
     custo: Math.max(0, s.custo),
-    garantia: Math.max(0, Math.trunc(s.garantia) || 0),
-    garantiaModeloId: s.garantia === 0 ? "sem_garantia" : sugerirGarantiaPorDescricaoV3(s.nome) ?? "personalizado",
+    garantia: padrao.prazoDias,
+    garantiaModeloId: padrao.modeloId,
+    catalogoNome: s.nome,
+    catalogoGarantia: Math.max(0, Math.trunc(s.garantia) || 0),
     prazo: s.tempo === "—" ? "" : s.tempo,
     catalogoServicoId: s.id?.trim() ? s.id : null,
     confirmada: false,
     erro: null,
   };
+}
+
+/**
+ * Garantia de uma linha ao confirmar/exibir: modelo escolhido, senão o padrão canônico
+ * (item manual: prazo digitado > 0 é mantido; 0 = padrão legal, nunca "sem garantia").
+ */
+export function garantiaLinhaServicoV4(l: Pick<ServicoLinhaFormV4, "nome" | "garantia" | "garantiaModeloId" | "garantiaNatureza" | "catalogoNome" | "catalogoGarantia">): { garantiaModeloId: string; garantia: number } {
+  const padrao = l.catalogoNome
+    ? padraoGarantiaServicoV3({ descricao: l.catalogoNome, prazoCatalogoDias: l.catalogoGarantia, natureza: l.garantiaNatureza, descricoesExtras: [l.nome] })
+    : padraoGarantiaServicoV3({ descricao: l.nome, natureza: l.garantiaNatureza });
+  const modelo = l.garantiaModeloId || padrao.modeloId;
+  // Prazo digitado num serviço "a definir" é uma escolha explícita: vira personalizado (nunca é descartado).
+  if (modelo === "nao_definida") return l.garantia > 0 ? { garantiaModeloId: "personalizado", garantia: l.garantia } : { garantiaModeloId: modelo, garantia: 0 };
+  if (l.garantiaModeloId) return { garantiaModeloId: l.garantiaModeloId, garantia: l.garantia };
+  return { garantiaModeloId: padrao.modeloId, garantia: l.garantia > 0 ? l.garantia : padrao.prazoDias };
 }
 
 /** Regra de validade da linha (mesma do intake singular): descrição + venda > 0. */
@@ -63,7 +88,13 @@ export function linhaValidaServicoV4(l: ServicoLinhaFormV4): boolean {
 /** Mensagem de erro da linha, ou null quando válida. */
 export function erroLinhaServicoV4(l: ServicoLinhaFormV4): string | null {
   if (!l.nome.trim() || !(l.valor > 0)) return "Informe a descrição e o valor de venda do serviço.";
-  return null;
+  return erroGarantiaLegalLinhaV4(l);
+}
+
+/** Mesma trava do servidor: a garantia legal não é reduzida por permissão, PIN ou motivo. */
+export function erroGarantiaLegalLinhaV4(l: ServicoLinhaFormV4): string | null {
+  const g = garantiaLinhaServicoV4(l);
+  return erroGarantiaLegalServicoV3({ descricoes: [l.catalogoNome, l.nome], modeloId: g.garantiaModeloId, prazoDias: g.garantia, natureza: l.garantiaNatureza });
 }
 
 /** Atualiza uma linha por key (imutável). */
@@ -88,17 +119,23 @@ export function paraServicosAutorizadosV4(linhas: ServicoLinhaFormV4[]): Servico
   };
   return linhas
     .filter(linhaValidaServicoV4)
-    .map((l) => ({
+    .map((l) => {
+      // Mesma garantia que o editor exibe (linha confirmada ou não): prazo digitado num "a definir"
+      // nunca é descartado no servidor.
+      const g = garantiaLinhaServicoV4(l);
+      return {
       id: l.key,
       descricao: l.nome.trim(),
       valor: Math.max(0, l.valor),
       custo: Math.max(0, l.custo),
-      garantiaDias: Math.max(0, Math.trunc(l.garantia) || 0),
-      ...(l.garantiaModeloId ? { garantiaModeloId: l.garantiaModeloId } : {}),
+      garantiaDias: Math.max(0, Math.trunc(g.garantia) || 0),
+      garantiaModeloId: g.garantiaModeloId,
+      ...(l.garantiaNatureza ? { garantiaNatureza: l.garantiaNatureza } : {}),
       ...(l.garantiaMotivo?.trim() ? { garantiaMotivo: l.garantiaMotivo.trim() } : {}),
       ...(clean(l.prazo) ? { prazoTexto: clean(l.prazo) } : {}),
       ...(clean(l.catalogoServicoId) ? { catalogoServicoId: clean(l.catalogoServicoId) } : {}),
-    }));
+      };
+    });
 }
 
 export interface TotaisServicosV4 {

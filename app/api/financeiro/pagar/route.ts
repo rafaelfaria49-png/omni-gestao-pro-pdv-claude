@@ -1,4 +1,9 @@
 import { requireModuleApi } from "@/lib/auth/module-access"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
+import { consultarFinanceiroEmpresa, diaNoFusoConsulta, erroConsultaFinanceira, reaisConsulta, resumoTitulosConsulta } from "@/lib/gastos/query"
+import { estornarPagamentoHub, pagarTituloHub } from "@/lib/gastos/apply"
+import { contextoEmpresaOperacao } from "@/lib/gastos/operacoes"
+import { OperacaoGastoError } from "@/lib/gastos/operacao-schema"
 /**
  * /api/financeiro/pagar
  *
@@ -8,6 +13,8 @@ import { requireModuleApi } from "@/lib/auth/module-access"
  * PATCH  → op: liquidar | parcial | estornar | cancelar
  * DELETE → cancelamento seguro (não destrói dados)
  */
+import { apiGuardLeituraFinanceira, respostaFinanceiraPrivada } from "@/lib/gastos/read-scope"
+import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import { NextResponse } from "next/server"
 import { z } from "zod"
 import { prismaEnsureConnected, prisma } from "@/lib/prisma"
@@ -16,12 +23,11 @@ import { storeIdFromAssistecRequestForWrite } from "@/lib/store-id-from-request"
 import { auth } from "@/auth"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { extractAuditoriaActor, logAuditoriaFinanceira } from "@/lib/financeiro/services/auditoria-actor"
-import { apiGuardFinanceiroEditEnterpriseOrLegacy, apiGuardFinanceiroViewOrOps } from "@/lib/auth/api-enterprise-guard"
+import { apiGuardFinanceiroEditEnterpriseOrLegacy } from "@/lib/auth/api-enterprise-guard"
 import {
   buildContaPagarAuditTrail,
   buildContaPagarSummary,
   cancelContaPagar,
-  getContaPagarByLocalKey,
   liquidarContaPagar,
   registrarPagamentoParcialContaPagar,
   estornarContaPagar,
@@ -29,8 +35,14 @@ import {
 } from "@/lib/financeiro/services"
 import {
   createMovimentacaoSaidaFromPagar,
-  estornarMovimentacaoPorReferencia,
+  estornarMovimentacaoDePagamentoPagar,
 } from "@/lib/financeiro/services/movimentacoes-service"
+import {
+  sumPagamentosFromHistoricoPayloadContaPagar,
+  travarTituloContaPagar,
+} from "@/lib/financeiro/services/contas-pagar-service"
+import type { Prisma } from "@/generated/prisma"
+import { PAGAR_STATUS, normalizePagarStatus } from "@/lib/financeiro/contracts/status"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 
 export const runtime = "nodejs"
@@ -88,17 +100,36 @@ function parcelaLabelFromPayload(payload: unknown): string | null {
  * Resolve `carteiraId` do payload do título, validando que existe na loja e
  * está ativa. Retorna `null` quando ausente, inválido ou desativado.
  */
-async function resolveCarteiraIdFromPayload(payload: unknown, storeId: string): Promise<string | null> {
+async function resolveCarteiraIdFromPayload(
+  payload: unknown,
+  storeId: string,
+  db: Pick<Prisma.TransactionClient, "carteiraFinanceira"> = prisma,
+): Promise<string | null> {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null
   const raw = (payload as Record<string, unknown>).carteiraId
   if (typeof raw !== "string") return null
   const id = raw.trim()
   if (!id) return null
-  const c = await prisma.carteiraFinanceira.findFirst({
+  const c = await db.carteiraFinanceira.findFirst({
     where: { id, storeId, ativo: true },
     select: { id: true },
   })
   return c?.id ?? null
+}
+
+/** Recusa dentro da transação do PATCH: desfaz tudo e vira a resposta `${op}_${reason}`. */
+class FalhaPagar extends Error {
+  constructor(readonly reason: string, readonly status: number) {
+    super(reason)
+  }
+}
+
+/** Recusas de concorrência/identidade = 409 (nada gravado; atualizar e tentar de novo). */
+const STATUS_RECUSA_PAGAR: Record<string, number> = {
+  titulo_alterado: 409,
+  historico_ambiguo: 409,
+  pagamento_ja_estornado: 409,
+  pagamento_nao_encontrado: 404,
 }
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
@@ -125,6 +156,8 @@ const patchSchema = z.discriminatedUnion("op", [
     lojaId: z.string().max(120).optional(),
     localKey: z.string().min(1).max(260),
     observacao: z.string().max(2000).optional(),
+    /** Saldo em aberto que o operador viu. Diferente do atual = 409 sem escrita (retry/clique duplo). */
+    restanteEsperado: z.number().finite().nonnegative().max(1e12).optional(),
   }),
   z.object({
     op: z.literal("parcial"),
@@ -132,12 +165,17 @@ const patchSchema = z.discriminatedUnion("op", [
     localKey: z.string().min(1).max(260),
     valor: z.number().finite().positive("Valor deve ser positivo"),
     observacao: z.string().max(2000).optional(),
+    restanteEsperado: z.number().finite().nonnegative().max(1e12).optional(),
   }),
   z.object({
     op: z.literal("estornar"),
     lojaId: z.string().max(120).optional(),
     localKey: z.string().min(1).max(260),
     motivo: z.string().max(2000).optional(),
+    /** Identidade do pagamento (índice no `historico`). Já estornado = 409 sem escrita. */
+    pagamentoIndex: z.number().int().nonnegative().max(100_000).optional(),
+    /** Pago que o operador viu. Diferente do atual = 409 sem escrita (2º clique/retry seguro). */
+    pagoEsperado: z.number().finite().nonnegative().max(1e12).optional(),
   }),
   z.object({
     op: z.literal("cancelar"),
@@ -154,17 +192,113 @@ const deleteQuerySchema = z.object({
 
 // ─── GET ──────────────────────────────────────────────────────────────────────
 
+// ─── PATCH com o Gestor Money LIGADO (motor G004) ─────────────────────────────
+
+const centavosDeReais = (v: number | undefined) => v === undefined ? undefined : String(Math.round(v * 100))
+const chaveIdempotencia = z.string().trim().min(1).max(160).regex(/^[^\u0000-\u001f\u007f]+$/)
+/** Mesmo corpo da #397 + a chave do navegador (obrigatória com o motor) e a forma opcional. */
+const patchGestorMoneySchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("liquidar"), lojaId: z.string().max(120).optional(), localKey: z.string().min(1).max(260),
+    observacao: z.string().max(2000).optional(), restanteEsperado: z.number().finite().nonnegative().max(1e12).optional(),
+    formaPagamento: z.string().max(80).optional(), idempotencyKey: chaveIdempotencia }),
+  z.object({ op: z.literal("parcial"), lojaId: z.string().max(120).optional(), localKey: z.string().min(1).max(260),
+    valor: z.number().finite().positive("Valor deve ser positivo"), observacao: z.string().max(2000).optional(),
+    restanteEsperado: z.number().finite().nonnegative().max(1e12).optional(),
+    formaPagamento: z.string().max(80).optional(), idempotencyKey: chaveIdempotencia }),
+  z.object({ op: z.literal("estornar"), lojaId: z.string().max(120).optional(), localKey: z.string().min(1).max(260),
+    motivo: z.string().max(2000).optional(), pagamentoIndex: z.number().int().nonnegative().max(100_000).optional(),
+    pagoEsperado: z.number().finite().nonnegative().max(1e12).optional(), idempotencyKey: chaveIdempotencia }),
+])
+
+/** Recusa definitiva = 4xx sem efeito que nunca vai passar com a MESMA chave; o navegador descarta a intenção.
+ * Acesso negado (pode voltar) e conteúdo divergente (a chave pertence a outro pedido) conservam a intenção. */
+function recusaDefinitiva(status: number, code: string) {
+  return status >= 400 && status < 500 && code !== "acesso_negado" && code !== "operacao_conteudo_divergente"
+}
+
+async function patchPagarGestorMoney(storeId: string, json: unknown, actor: ReturnType<typeof extractAuditoriaActor>): Promise<NextResponse> {
+  const parsed = patchGestorMoneySchema.safeParse(json)
+  if (!parsed.success) {
+    const semChave = typeof json === "object" && json !== null && !("idempotencyKey" in json)
+    return NextResponse.json({ ok: false, code: semChave ? "idempotency_obrigatoria" : "validation_error",
+      error: semChave ? "Atualize a página: esta operação exige a confirmação segura do navegador." : "Dados inválidos" }, { status: 400 })
+  }
+  const d = parsed.data, operacaoId = d.idempotencyKey
+  try {
+    const ctx = await contextoEmpresaOperacao(storeId)
+    if (d.op === "estornar") {
+      const resultado = await estornarPagamentoHub(ctx, { localKey: d.localKey, chave: operacaoId, motivo: d.motivo,
+        pagamentoIndex: d.pagamentoIndex, pagoEsperadoCentavos: centavosDeReais(d.pagoEsperado) })
+      void logAuditoriaFinanceira({ storeId, entidade: "pagar", entidadeId: d.localKey, acao: "estornar", actor,
+        depois: { localKey: d.localKey, motivo: d.motivo, operacaoId, operacaoFinanceiraId: resultado.operacaoId, valorCentavos: resultado.valorCentavos } })
+      return NextResponse.json({ ok: true, op: "estornar", operacaoId, valorEstornado: Number(resultado.valorCentavos) / 100, resultado })
+    }
+    const forma = d.formaPagamento?.trim().toLowerCase()
+    const resultado = await pagarTituloHub(ctx, { localKey: d.localKey, chave: operacaoId, quitar: d.op === "liquidar",
+      ...(d.op === "parcial" ? { valorCentavos: centavosDeReais(d.valor) } : {}),
+      ...(forma ? { formaPagamento: forma } : {}), restanteEsperadoCentavos: centavosDeReais(d.restanteEsperado) })
+    void logAuditoriaFinanceira({ storeId, entidade: "pagar", entidadeId: d.localKey, acao: "liquidar", actor,
+      depois: { localKey: d.localKey, operacaoId, operacaoFinanceiraId: resultado.operacaoId, valorCentavos: resultado.valorCentavos, parcial: d.op === "parcial" } })
+    return NextResponse.json({ ok: true, op: d.op, operacaoId, valorPago: Number(resultado.valorCentavos) / 100, resultado })
+  } catch (e) {
+    if (e instanceof OperacaoGastoError) {
+      // Contrato da #397 para recusas de estado: `<op>_titulo_alterado`; período fechado com a mensagem da main.
+      const code = e.code === "titulo_alterado" ? `${d.op}_titulo_alterado` : e.code
+      const error = e.code === "periodo_fechado" ? "Período financeiro fechado. Reabra o fechamento para alterar lançamentos." : e.message
+      return NextResponse.json({ ok: false, error, code, operacaoId, operacaoRejeitada: recusaDefinitiva(e.status, e.code) }, { status: e.status })
+    }
+    // Falha recuperável (banco, rede, gatilho): a intenção fica no navegador e a MESMA chave é reenviada.
+    console.error("[financeiro/pagar PATCH G004]", e instanceof Error ? e.name : "erro")
+    return NextResponse.json({ ok: false, error: "Não foi possível confirmar a operação financeira. Reenvie a mesma operação.",
+      code: "db_error", operacaoId, operacaoRejeitada: false }, { status: 503 })
+  }
+}
+
+/** GET com o Gestor Money LIGADO — mesma forma de resposta da main, valores da consulta G005. */
+async function getPagarGestorMoney(storeId: string, localKey: string | undefined): Promise<NextResponse> {
+  try {
+    const q = await consultarFinanceiroEmpresa(storeId, { dataInicio: "1900-01-01", dataFim: diaNoFusoConsulta(new Date()) })
+    const linha = (t: (typeof q.pagar)[number]) => ({
+      id: t.localKey?.trim() || t.id, localKey: t.localKey, descricao: t.descricao, valor: reaisConsulta(t.valorCentavos),
+      vencimento: t.vencimento, status: t.status, ...t.apresentacao,
+      pago: reaisConsulta(t.pagoCentavos), restante: reaisConsulta(t.restanteCentavos), categoriaId: t.categoriaId,
+    })
+    if (localKey) {
+      const t = q.pagar.find((x) => x.localKey === localKey)
+      if (!t) return err("Título não encontrado", "not_found", 404)
+      return NextResponse.json({ ok: true, titulo: { ...linha(t), id: t.id } })
+    }
+    const audit = q.pagar.map((t) => ({
+      id: t.id, storeId, localKey: t.localKey ?? t.id, status: t.status, valor: reaisConsulta(t.valorCentavos),
+      pago: reaisConsulta(t.pagoCentavos), restante: reaisConsulta(t.restanteCentavos), saldoAberto: reaisConsulta(t.restanteCentavos),
+      vencimento: t.vencimento, cliente: t.apresentacao.cliente, fornecedorNome: t.apresentacao.fornecedor,
+    }))
+    return NextResponse.json({
+      ok: true, rows: q.pagar.map(linha), summary: resumoTitulosConsulta(q, "PAGAR"), audit,
+      // `motor: "G004"`: o navegador passa a enviar liquidar/parcial/estornar com a chave de idempotência.
+      metadata: { source: "server", storeId, generatedAt: q.asOf, base: q.base, versaoCalculo: q.versaoCalculo, criterios: q.criterios, motor: "G004" },
+    })
+  } catch (e) {
+    const erro = erroConsultaFinanceira(e)
+    return NextResponse.json(erro.body, { status: erro.status })
+  }
+}
+
 export async function GET(req: Request) {
   const moduleDenied = await requireModuleApi(req, "finance")
   if (moduleDenied) return moduleDenied
 
   const storeId = readSid(req)
-  if (!storeId) return err("Unidade obrigatória", "store_missing", 400)
-  const denied = await apiGuardFinanceiroViewOrOps(storeId, { skipOpsInDev: true })
-  if (denied) return denied
+  if (!storeId) return respostaFinanceiraPrivada(err("Unidade obrigatória", "store_missing", 400))
+  const denied = await apiGuardLeituraFinanceira(storeId, undefined, req)
+  if (denied) return respostaFinanceiraPrivada(denied)
 
   const url = new URL(req.url)
   const localKeyParam = url.searchParams.get("localKey")?.trim()
+
+  // Ligado: a lista vem da consulta canônica G005 (pago/restante por alocação estruturada, anomalia
+  // legada recusada com 409). Desligado: corpo da main abaixo, sem nenhuma alteração.
+  if (gestorMoneyAtivoParaLoja(storeId)) return respostaFinanceiraPrivada(await getPagarGestorMoney(storeId, localKeyParam))
 
   try {
     await prismaEnsureConnected()
@@ -172,10 +306,10 @@ export async function GET(req: Request) {
     // Detalhe de um título específico
     if (localKeyParam) {
       const titulo = await prisma.contaPagarTitulo.findUnique({
-        where: { storeId_localKey: { storeId, localKey: localKeyParam } },
+        where: { ...leituraEmpresaWhere(storeId, {}), storeId_localKey: { storeId, localKey: localKeyParam } },
       })
-      if (!titulo) return err("Título não encontrado", "not_found", 404)
-      return NextResponse.json({
+      if (!titulo) return respostaFinanceiraPrivada(err("Título não encontrado", "not_found", 404))
+      return respostaFinanceiraPrivada(NextResponse.json({
         ok: true,
         titulo: {
           id: titulo.id,
@@ -193,12 +327,12 @@ export async function GET(req: Request) {
           parcela: parcelaLabelFromPayload(titulo.payload),
           historico: parseHistorico(titulo.payload),
         },
-      })
+      }))
     }
 
     // Lista paginada
     const titulos = await prisma.contaPagarTitulo.findMany({
-      where: { storeId },
+      where: leituraEmpresaWhere(storeId, { storeId }),
       orderBy: { updatedAt: "desc" },
     })
 
@@ -216,17 +350,15 @@ export async function GET(req: Request) {
       parcela: parcelaLabelFromPayload(t.payload),
     }))
 
-    return NextResponse.json({
+    return respostaFinanceiraPrivada(NextResponse.json({
       ok: true,
       rows,
       summary: buildContaPagarSummary(titulos),
       audit: buildContaPagarAuditTrail(titulos),
       metadata: { source: "server", storeId, generatedAt: new Date().toISOString() },
-    })
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : "Falha interna"
-    console.error("[financeiro/pagar GET]", msg)
-    return err(msg, "db_error", 503)
+    }))
+  } catch {
+    return respostaFinanceiraPrivada(NextResponse.json({ ok: false, error: "Não foi possível consultar os dados financeiros." }, { status: 503 }))
   }
 }
 
@@ -330,6 +462,12 @@ export async function PATCH(req: Request) {
   const userLabel = getOperatorLabelFromSession(session)
   const actor = extractAuditoriaActor(session, req)
 
+  // Gestor Money LIGADO: liquidar/parcial/estornar pelo motor G004, com a chave de idempotência do navegador.
+  // Desligado (padrão), nada abaixo muda: o caminho da main/#397 segue intacto. `cancelar` é sempre da main.
+  if (gestorMoneyAtivoParaLoja(storeId) && parsed.data.op !== "cancelar") {
+    return respostaFinanceiraPrivada(await patchPagarGestorMoney(storeId, json, actor))
+  }
+
   try {
     await prismaEnsureConnected()
 
@@ -345,58 +483,83 @@ export async function PATCH(req: Request) {
       }
     }
 
-    if (parsed.data.op === "liquidar") {
-      // Saldo REAL em aberto ANTES de quitar (valor − pagamentos já no histórico).
-      // `res.data.valor` é a coluna BRUTA e NÃO diminui em baixas parciais via backend —
-      // usá-lo lançaria mais que o devido na saída de caixa/auditoria de títulos já parciais.
-      const atual = await getContaPagarByLocalKey(storeId, parsed.data.localKey)
-      const abertoAntes = atual ? buildContaPagarAuditTrail([atual])[0]?.restante ?? 0 : 0
+    if (parsed.data.op === "liquidar" || parsed.data.op === "parcial" || parsed.data.op === "estornar") {
+      // Título TRAVADO (FOR UPDATE) + ledger (CAS) + movimentação + carteira numa ÚNICA
+      // transação. Antes a movimentação era gravada depois, fora da transação, com
+      // heurísticas de soma (a 2ª parcial menor e o novo pagamento após um estorno ficavam
+      // sem saída) e o estorno revertia o líquido inteiro do título, não o pagamento.
+      const d = parsed.data
+      try {
+        const out = await prisma.$transaction(async (tx) => {
+          const tituloId = await travarTituloContaPagar(tx, storeId, { localKey: d.localKey })
+          if (!tituloId) throw new FalhaPagar("not_found", 422)
+          const atual = await tx.contaPagarTitulo.findFirst({ where: { id: tituloId, storeId } })
+          if (!atual) throw new FalhaPagar("not_found", 422)
 
-      const res = await liquidarContaPagar({ storeId, localKey: parsed.data.localKey, observacao: parsed.data.observacao, userLabel })
-      if (!res.ok) return err(res.reason, `liquidar_${res.reason}`, 422)
-      const valorMov = abertoAntes > 0 ? abertoAntes : res.data.valor
-      const carteiraId = await resolveCarteiraIdFromPayload(res.data.payload, storeId)
-      // Gerar movimentação de saída (idempotente) — vincula à carteira do título se houver
-      await createMovimentacaoSaidaFromPagar(
-        { id: res.data.id, storeId: res.data.storeId, descricao: res.data.descricao },
-        valorMov,
-        { carteiraId },
-      ).catch((e) => console.error("[pagar/liquidar mov]", e))
-      void logAuditoriaFinanceira({
-        storeId, entidade: "pagar", entidadeId: res.data.id, acao: "liquidar", actor,
-        depois: { localKey: parsed.data.localKey, valor: valorMov, carteiraId },
-      })
-      return NextResponse.json({ ok: true, op: "liquidar" })
-    }
+          if (d.op === "estornar") {
+            const pagoAntes = sumPagamentosFromHistoricoPayloadContaPagar(atual.payload)
+            if (d.pagoEsperado !== undefined && Math.abs(pagoAntes - d.pagoEsperado) > 0.009) {
+              throw new FalhaPagar("titulo_alterado", 409)
+            }
+            const res = await estornarContaPagar({
+              storeId, id: tituloId, modo: "ultimo_pagamento", pagamentoIndex: d.pagamentoIndex,
+              motivo: d.motivo, userLabel, db: tx,
+            })
+            if (!res.ok) throw new FalhaPagar(res.reason, STATUS_RECUSA_PAGAR[res.reason] ?? 422)
+            const pagoDepois = sumPagamentosFromHistoricoPayloadContaPagar(res.data.payload)
+            const valorEstornado = Math.round(Math.max(0, pagoAntes - pagoDepois) * 100) / 100
+            const mov =
+              valorEstornado > 0.009
+                ? await estornarMovimentacaoDePagamentoPagar(tx, { storeId, tituloId, valor: valorEstornado, pagoRestante: pagoDepois, historico: (res.data.payload as { historico?: unknown } | null)?.historico })
+                : { valor: 0, divergente: false, movimentacaoId: null }
+            return { titulo: res.data, valor: valorEstornado, movimentacao: mov, carteiraId: null as string | null }
+          }
 
-    if (parsed.data.op === "parcial") {
-      const res = await registrarPagamentoParcialContaPagar({ storeId, localKey: parsed.data.localKey, valorPago: parsed.data.valor, observacao: parsed.data.observacao, userLabel })
-      if (!res.ok) return err(res.reason, `parcial_${res.reason}`, 422)
-      const carteiraId = await resolveCarteiraIdFromPayload(res.data.payload, storeId)
-      // Gerar movimentação de saída parcial (idempotente por soma total)
-      await createMovimentacaoSaidaFromPagar(
-        { id: res.data.id, storeId: res.data.storeId, descricao: res.data.descricao },
-        parsed.data.valor,
-        { parcial: true, carteiraId },
-      ).catch((e) => console.error("[pagar/parcial mov]", e))
-      void logAuditoriaFinanceira({
-        storeId, entidade: "pagar", entidadeId: res.data.id, acao: "liquidar", actor,
-        depois: { localKey: parsed.data.localKey, valorPago: parsed.data.valor, parcial: true, carteiraId },
-      })
-      return NextResponse.json({ ok: true, op: "parcial" })
-    }
+          if (d.op === "liquidar" && normalizePagarStatus(atual.status) === PAGAR_STATUS.PAGO) {
+            // Contrato anterior: liquidar um título já pago responde ok sem gravar nada.
+            return { titulo: atual, valor: 0, movimentacao: null, carteiraId: null as string | null }
+          }
+          // Saldo REAL em aberto ANTES de quitar (valor − pagamentos já no histórico): a
+          // coluna `valor` é BRUTA e não diminui em baixas parciais.
+          const abertoAntes = buildContaPagarAuditTrail([atual])[0]?.restante ?? 0
+          // Pré-condição do chamador: um retry depois de um pagamento já gravado (resposta
+          // perdida, clique duplo) encontra outro saldo e é recusado em vez de pagar de novo.
+          if (d.restanteEsperado !== undefined && Math.abs(abertoAntes - d.restanteEsperado) > 0.009) {
+            throw new FalhaPagar("titulo_alterado", 409)
+          }
+          const res =
+            d.op === "liquidar"
+              ? await liquidarContaPagar({ storeId, id: tituloId, observacao: d.observacao, userLabel, db: tx })
+              : await registrarPagamentoParcialContaPagar({ storeId, id: tituloId, valorPago: d.valor, observacao: d.observacao, userLabel, db: tx })
+          if (!res.ok) throw new FalhaPagar(res.reason, STATUS_RECUSA_PAGAR[res.reason] ?? 422)
+          const valor = d.op === "liquidar" ? abertoAntes : d.valor
+          const carteiraId = await resolveCarteiraIdFromPayload(res.data.payload, storeId, tx)
+          const mov = await createMovimentacaoSaidaFromPagar(
+            { id: res.data.id, storeId: res.data.storeId, descricao: res.data.descricao },
+            valor,
+            { parcial: d.op === "parcial", carteiraId, db: tx, idempotenciaDoChamador: true },
+          )
+          // Escrita financeira NÃO é best-effort: sem saída, o pagamento não vale.
+          if (!mov.ok) throw new FalhaPagar("movimentacao_financeira_falhou", 503)
+          return { titulo: res.data, valor, movimentacao: mov, carteiraId }
+        }, { maxWait: 5_000, timeout: 15_000 })
 
-    if (parsed.data.op === "estornar") {
-      const res = await estornarContaPagar({ storeId, localKey: parsed.data.localKey, modo: "ultimo_pagamento", motivo: parsed.data.motivo, userLabel })
-      if (!res.ok) return err(res.reason, `estornar_${res.reason}`, 422)
-      // Estornar movimentação correspondente (idempotente)
-      await estornarMovimentacaoPorReferencia(storeId, res.data.id, "pagar")
-        .catch((e) => console.error("[pagar/estornar mov]", e))
-      void logAuditoriaFinanceira({
-        storeId, entidade: "pagar", entidadeId: res.data.id, acao: "estornar", actor,
-        depois: { localKey: parsed.data.localKey, motivo: parsed.data.motivo },
-      })
-      return NextResponse.json({ ok: true, op: "estornar" })
+        if (out.valor > 0) {
+          void logAuditoriaFinanceira({
+            storeId, entidade: "pagar", entidadeId: out.titulo.id, acao: d.op === "estornar" ? "estornar" : "liquidar", actor,
+            depois:
+              d.op === "estornar"
+                ? { localKey: d.localKey, motivo: d.motivo, valorEstornado: out.valor, movimentacao: out.movimentacao }
+                : { localKey: d.localKey, valor: out.valor, ...(d.op === "parcial" ? { parcial: true } : {}), carteiraId: out.carteiraId },
+          })
+        }
+        return NextResponse.json(
+          d.op === "estornar" ? { ok: true, op: d.op, valorEstornado: out.valor } : { ok: true, op: d.op, valorPago: out.valor },
+        )
+      } catch (e) {
+        if (e instanceof FalhaPagar) return err(e.reason, `${d.op}_${e.reason}`, e.status)
+        throw e
+      }
     }
 
     // cancelar — não gera movimentação nova

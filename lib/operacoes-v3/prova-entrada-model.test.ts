@@ -163,3 +163,25 @@ describe("prova-entrada-model · resumo + máscara (impressão)", () => {
     expect(lista.find((l) => l.rotulo === "Face ID")?.valor).toBe("Sim");
   });
 });
+
+// OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001 (F12/F15) — só imagem raster em base64 entra
+// como foto/assinatura. Antes: `startsWith("data:image/")` aceitava SVG (pode carregar
+// script se um dia for aberto fora de <img>) e qualquer data URL não-base64.
+describe("A1-001 · data URL de foto/assinatura: só raster base64", () => {
+  const svg = "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+";
+  const svgTexto = "data:image/svg+xml,<svg onload=alert(1)></svg>";
+  it("rejeita SVG (base64 e texto) na foto e na assinatura", () => {
+    for (const url of [svg, svgTexto]) {
+      expect(validarFotoEntradaV3(url, 0).ok).toBe(false);
+      expect(validarAssinaturaV3(url).ok).toBe(false);
+    }
+  });
+  it("rejeita raster sem base64 e tipos fora da lista", () => {
+    expect(validarAssinaturaV3("data:image/png,xx").ok).toBe(false);
+    expect(validarFotoEntradaV3("data:image/bmp;base64,Qk0=", 0).ok).toBe(false);
+  });
+  it("aceita png/jpeg/webp/gif base64", () => {
+    expect(validarAssinaturaV3("data:image/png;base64,iVBORw0KGgo=").ok).toBe(true);
+    for (const t of ["jpeg", "jpg", "webp", "gif"]) expect(validarFotoEntradaV3(`data:image/${t};base64,AAAA`, 0).ok, t).toBe(true);
+  });
+});

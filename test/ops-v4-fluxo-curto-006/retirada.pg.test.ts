@@ -153,7 +153,8 @@ async function novaOS(storeId: string, opts: { status?: string; total?: number; 
 }
 
 async function abrirCaixa(storeId: string): Promise<string> {
-  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA" } })).id;
+  // SECURITY-CLOSURE-003: sessão aberta pelo PRÓPRIO operador (autoria que a rota oficial /api/ops/caixa/abrir grava).
+  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA", payload: { aberturaV3: { usuarioId: "qa-006" } } } })).id;
 }
 
 async function lerOS(id: string): Promise<Payload> {

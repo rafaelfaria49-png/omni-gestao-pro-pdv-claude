@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useSession } from "next-auth/react";
 import { ChevronRight, Maximize2, Minimize2, Plus, RefreshCw, Search } from "lucide-react";
 import { useLojaAtiva } from "@/lib/loja-ativa";
+import { getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 import { cn } from "@/lib/utils";
-import { aplicarTransicaoStatusV3 } from "@/lib/operacoes-v3/status-actions";
+import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { statusMetaV3, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
 import { OperacoesV3Context, type OperacoesV3ContextValue } from "./context/OperacoesV3Context";
 import { NovaOSEnterpriseModalV3, type NovaOSModoV3 } from "./components/NovaOSEnterpriseModalV3";
@@ -12,7 +14,7 @@ import { NovoAtendimentoSeletorV3 } from "./components/NovoAtendimentoSeletorV3"
 import { RetornoOrigemV3Modal } from "./components/RetornoOrigemV3Modal";
 import type { NovoAtendimentoModalidadeV3 } from "@/lib/operacoes-v3/novo-atendimento-seletor";
 import { OSContextRailV3 } from "./components/OSContextRailV3";
-import { OperacoesV3MiniRail, OperacoesV3TopTabs } from "./OperacoesV3Nav";
+import { OperacoesV3TopTabs } from "./OperacoesV3Nav";
 import { OSModeToggleV3, type ModoOperacoesV3 } from "./components/OSModeToggleV3";
 import { OSClienteColV3 } from "./components/OSClienteColV3";
 import { useOrdensV3 } from "./hooks/use-ordens-v3";
@@ -75,8 +77,15 @@ interface ToastItem {
 }
 
 export function OperacoesV3Shell() {
+  const { data: session } = useSession();
   const { lojaAtivaId, empresaDocumentos } = useLojaAtiva();
   const storeId = (lojaAtivaId ?? "").trim() || null;
+  // Exibição em "Recebido por" (Nova OS); o servidor grava o mesmo rótulo quando o campo fica em branco.
+  const operadorAtual = (session?.user?.name || session?.user?.email || "").trim();
+  const podeVerCustos = useMemo(
+    () => getPermissionsFromSession(session ?? null, storeId).operacoes.verCustos,
+    [session, storeId],
+  );
   const { ordens, loading, primeiraCarga, error, reload } = useOrdensV3(storeId);
 
   const [activeScreen, setActiveScreen] = useState<ScreenId>("dashboard");
@@ -113,7 +122,7 @@ export function OperacoesV3Shell() {
 
   const notificar = useCallback((msg: string) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, msg }]);
+    setToasts((t) => [...t, { id, msg }].slice(-2));
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2800);
   }, []);
 
@@ -177,7 +186,9 @@ export function OperacoesV3Shell() {
         return false;
       }
       try {
-        await aplicarTransicaoStatusV3(storeId, osId, to);
+        // A2-001 · F13: recusa devolvida (legível em produção), não lançada.
+        const r = await mudarStatusOSV3ComResultado(storeId, osId, to);
+        if (!r.ok) throw new Error(r.mensagem);
         reload();
         notificar(`Status atualizado para "${statusMetaV3(to).label}".`);
         return true;
@@ -208,9 +219,11 @@ export function OperacoesV3Shell() {
       mudarStatus,
       abrirNovaOS,
       notificar,
+      podeVerCustos,
+      operadorAtual,
       acaoEmConstrucao,
     }),
-    [storeId, activeScreen, selectedOsId, navigate, openOS, ordens, loading, primeiraCarga, error, reload, mudarStatus, abrirNovaOS, notificar, acaoEmConstrucao],
+    [storeId, activeScreen, selectedOsId, navigate, openOS, ordens, loading, primeiraCarga, error, reload, mudarStatus, abrirNovaOS, notificar, podeVerCustos, operadorAtual, acaoEmConstrucao],
   );
 
   const ActiveScreen = SCREENS[activeScreen];
@@ -242,7 +255,7 @@ export function OperacoesV3Shell() {
         <header className="flex h-10 flex-none items-center gap-2 border-b border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-2 sm:gap-3 sm:px-3">
           {/* Identidade */}
           <div className="flex flex-none items-center gap-2">
-            <span className="inline-flex h-[23px] w-[23px] shrink-0 items-center justify-center rounded-md bg-[var(--ops-v3-ink)] text-[12px] font-bold text-white">
+            <span className="inline-flex h-[23px] w-[23px] shrink-0 items-center justify-center rounded-md bg-[var(--ops-v3-action)] text-[12px] font-bold text-[var(--ops-v3-action-fg)]">
               O
             </span>
             <span className="hidden text-[13px] font-semibold text-[var(--ops-v3-body)] sm:inline">OmniGestão</span>
@@ -272,7 +285,7 @@ export function OperacoesV3Shell() {
             disabled={!showCols}
             className={cn(
               "h-7 shrink-0 px-3 text-xs",
-              focusActive && "border-[var(--ops-v3-primary)] bg-[var(--ops-v3-primary)] text-white hover:bg-[var(--ops-v3-primary-hover)]",
+              focusActive && "border-[var(--ops-v3-action)] bg-[var(--ops-v3-action)] text-[var(--ops-v3-action-fg)] hover:bg-[var(--ops-v3-action-hover)]",
             )}
           >
             {focusActive ? <Minimize2 className="h-3.5 w-3.5" aria-hidden /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden />}
@@ -282,7 +295,7 @@ export function OperacoesV3Shell() {
           {/* Grupo direito */}
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             {unidade ? (
-              <span className="hidden truncate text-[11.5px] text-[var(--ops-v3-muted)] lg:inline" title={unidade}>
+              <span className="hidden max-w-[7rem] truncate text-[11.5px] text-[var(--ops-v3-muted)] xl:inline-block 2xl:max-w-[22rem]" title={unidade}>
                 {unidade}
               </span>
             ) : null}
@@ -302,9 +315,6 @@ export function OperacoesV3Shell() {
         {/* ── Cockpit body ────────────────────────────────────────────────── */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
 
-          {/* Rail mínimo de módulos-chave */}
-          <OperacoesV3MiniRail active={activeScreen} onNavigate={(id) => navigate(id)} />
-
           {/* Coluna de cliente (esquerda) — workspace com OS, ≥ xl */}
           {showCols && (
             <div className="hidden shrink-0 xl:flex">
@@ -312,9 +322,9 @@ export function OperacoesV3Shell() {
             </div>
           )}
 
-          {/* Centro: conteúdo principal (1 coluna; largura útil contida) */}
+          {/* Centro: conteúdo principal — navegação única é a barra horizontal superior (sem rail interno) */}
           <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[var(--ops-v3-app)]">
-            <div className="mx-auto w-full max-w-[1080px] min-w-0 px-3 py-3 sm:px-5 sm:py-4">
+            <div className="mx-auto w-full max-w-[1580px] min-w-0 px-3 py-3 sm:px-5 sm:py-4 xl:px-6">
               <div key={`${activeScreen}-${selectedOsId ?? "none"}`} className={styles.viewEnter}>
                 <ActiveScreen />
               </div>
@@ -370,13 +380,13 @@ export function OperacoesV3Shell() {
           )}
         </div>
 
-        {/* ── Toasts (feedback único, role=status) ────────────────────────── */}
+        {/* ── Toasts (topo-centro compacto, máximo 2, nunca obstruem rodapés) ── */}
         {toasts.length > 0 ? (
-          <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4" role="status" aria-live="polite">
-            {toasts.map((t) => (
+          <div className="pointer-events-none fixed inset-x-0 top-3 z-[70] flex flex-col items-center gap-1.5 px-4" role="status" aria-live="polite">
+            {toasts.slice(novaOSOpen || seletorOpen || retornoOpen ? -1 : -2).map((t) => (
               <div
                 key={t.id}
-                className={`${styles.toastIn} pointer-events-auto max-w-md rounded-full border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-4 py-2 text-center text-[12.5px] font-medium text-[var(--ops-v3-body)] shadow-[var(--ops-v3-shadow-toast)]`}
+                className={`${styles.toastIn} pointer-events-auto max-w-md rounded-full border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-4 py-1.5 text-center text-[12.5px] font-medium text-[var(--ops-v3-body)] shadow-[var(--ops-v3-shadow-toast)]`}
               >
                 {t.msg}
               </div>

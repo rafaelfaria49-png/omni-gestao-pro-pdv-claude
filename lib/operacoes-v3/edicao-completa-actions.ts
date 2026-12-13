@@ -1,7 +1,6 @@
 "use server";
 
 import { createHash } from "node:crypto";
-import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Prisma, ContaReceberTitulo } from "@/generated/prisma";
@@ -9,8 +8,8 @@ import type { OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { getSessionEntitlement } from "@/lib/auth/session-entitlement";
-import { ADMIN_AUTHORIZATION_COOKIE, resolvePinAuthorizationSecret, verifyPinAuthorizationToken } from "@/lib/auth/pin-authorization";
-import { SUPERVISOR_ROLE_FILTER } from "@/lib/auth/verify-supervisor-pin";
+import { verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
+import { revalidarSupervisor } from "@/lib/auth/supervisor-credentials";
 import { toStrongDocumentKey } from "@/lib/cadastros/client-identity/document";
 import { getContaReceberByLocalKey, travarTituloContaReceber } from "@/lib/financeiro/services/contas-receber-service";
 import { recebimentoLoteAdvisoryLock } from "@/lib/financeiro/services/recebimento-lote-service";
@@ -21,11 +20,19 @@ import { computeTotaisV3, type OrcamentoV3, type SalvarOrcamentoV3Input } from "
 import { ACAO_EDICAO_OS_V3, serializarEdicaoV3, orcamentoEditadoCompletoV3, previaEdicaoCompletaV3, semearEdicaoCompletaV3, validarEdicaoCompletaV3, type EdicaoCompletaV3, type RevisaoEdicaoV3 } from "./edicao-completa-model";
 import { objetoEdicao, planejarEdicaoFinanceiraV3, reconciliarEdicaoFinanceiraV3, redistribuirParcelasEdicaoV3 } from "./edicao-financeira";
 import { gravarCoberturasGarantiaV3 } from "./garantia-servicos-model";
+import { naturezaEfetivaGarantiaV3, erroGarantiaLegalServicoV3 } from "./garantia-padrao-model";
 import { adicionarVersaoTermoGarantiaV3, lerVersoesTermoGarantiaV3 } from "./garantia-termos-model";
 import { lerEntregaV3 } from "./pos-venda-model";
 import { diaNaLojaV3, hojeNaLojaV3 } from "./datas-operacionais-model";
 import { versionarDocumentosEdicaoOSV3 } from "./edicao-documentos-model";
+import { completarCustosDoCatalogoV3 } from "./custo-catalogo-server";
 import { lerProvaEntradaV3 } from "./prova-entrada-model";
+import {
+  preservarCustosPersistidosEdicaoV3,
+  redigirCustosEdicaoCompletaV3,
+  redigirCustosOSV3,
+  redigirPreviaEdicaoV3,
+} from "./cost-privacy";
 
 const revisaoSchema = z.object({ versao: z.string().length(64), operacaoId: z.string().uuid(), motivo: z.string().trim().min(10).max(500) });
 const hash = (v: unknown) => createHash("sha256").update(serializarEdicaoV3(v)).digest("hex");
@@ -82,6 +89,15 @@ async function conferirAlteracoes(tx: Prisma.TransactionClient, storeId: string,
     if (!anterior && !d.servicos.some((s) => s.id === g.linhaId) && !d.pecas.some((p) => p.id === g.linhaId)) throw new Error("Cobertura de garantia sem vínculo com um item da OS.");
   }
   if (mudouGarantia && d.garantias.some((g) => g.modeloId === "nao_definida" && !antes.garantias.some((a) => serializarEdicaoV3(a) === serializarEdicaoV3(g)))) throw new Error("Escolha um modelo de garantia para a cobertura alterada.");
+  // Garantia legal irredutível: nem permissão nem PIN de supervisor reduzem abaixo do piso legal.
+  if (mudouGarantia) {
+    for (const g of d.garantias) {
+      const anterior = antes.garantias.find((a) => a.linhaId === g.linhaId);
+      if (anterior && serializarEdicaoV3(anterior) === serializarEdicaoV3(g)) continue;
+      const erroLegal = erroGarantiaLegalServicoV3({ descricoes: [g.descricao, anterior?.descricao], modeloId: g.modeloId, prazoDias: g.prazoDias, natureza: anterior && naturezaEfetivaGarantiaV3({ descricoes: [anterior.descricao], modeloId: anterior.modeloId, declarada: anterior.natureza }) === "duravel" ? "duravel" : g.natureza ?? anterior?.natureza, ...(anterior ? { anteriorPrazoDias: anterior.prazoDias } : {}) });
+      if (erroLegal) throw new Error(erroLegal);
+    }
+  }
   if (mudouGarantia && !permissions.operacoes.garantia) throw new Error("Sem permissão para alterar garantia.");
   if (mudouGarantia && lerEntregaV3(row.payload).entregue && !lerVersoesTermoGarantiaV3(row.payload).length) throw new Error("Reemita o termo legado pelo fluxo autorizado de garantia antes de gerar o aditivo.");
   // A edição comercial não consome nem devolve estoque. Alterações de quantidade/SKU
@@ -110,35 +126,69 @@ async function conferirAlteracoes(tx: Prisma.TransactionClient, storeId: string,
 }
 
 export async function carregarEdicaoCompletaOSV3(storeId: string, osId: string) {
-  await autorizarEdicao(storeId, osId);
+  const guard = await autorizarEdicao(storeId, osId);
+  const podeVerCustos = guard.permissions.operacoes.verCustos;
   return prisma.$transaction(async (tx) => {
     const c = await carregarTravado(tx, storeId, osId);
-    return { dados: semearEdicaoCompletaV3(c.row.payload, c.titulo), versao: c.versao, codigo: c.row.numero || c.row.payload.codigo, status: c.row.payload.status };
+    const dados = redigirCustosEdicaoCompletaV3(semearEdicaoCompletaV3(c.row.payload, c.titulo), podeVerCustos);
+    return { dados, versao: c.versao, codigo: c.row.numero || c.row.payload.codigo, status: c.row.payload.status, podeVerCustos };
   }, { ...TX_PAYLOAD_OS_V3, isolationLevel: "Serializable" });
+}
+
+/**
+ * SEC-02 (C6): sem `verCustos`, custos já persistidos ficam como estão e a peça NOVA de catálogo
+ * grava o custo do cadastro da loja (o catálogo chega à tela sem custo).
+ */
+async function preservarCustosComCatalogoV3(tx: Prisma.TransactionClient, storeId: string, d: EdicaoCompletaV3, persistido: EdicaoCompletaV3): Promise<EdicaoCompletaV3> {
+  const preservado = preservarCustosPersistidosEdicaoV3(d, persistido);
+  const persistidas = new Set(persistido.pecas.map((p) => p.id));
+  return { ...preservado, pecas: await completarCustosDoCatalogoV3(tx, (storeId ?? "").trim(), preservado.pecas, (p) => !persistidas.has(p.id)) };
 }
 
 export async function revisarEdicaoCompletaOSV3(storeId: string, osId: string, entrada: EdicaoCompletaV3, revisao: RevisaoEdicaoV3) {
   const guard = await autorizarEdicao(storeId, osId);
-  const d = validarEdicaoCompletaV3(entrada), r = revisaoSchema.parse(revisao);
+  const podeVerCustos = guard.permissions.operacoes.verCustos;
+  const dValidado = validarEdicaoCompletaV3(entrada), r = revisaoSchema.parse(revisao);
   return prisma.$transaction(async (tx) => {
     const c = await carregarTravado(tx, storeId, osId);
     if (c.versao !== r.versao) throw new Error("A OS, o cliente ou a cobrança mudou. Reabra o formulário e revise os dados atuais.");
-    const p = await conferirAlteracoes(tx, storeId, c.row, c.titulo, d, guard.permissions);
+    const antesPersistido = semearEdicaoCompletaV3(c.row.payload, c.titulo);
+    const dEfetivo = podeVerCustos ? dValidado : await preservarCustosComCatalogoV3(tx, storeId, dValidado, antesPersistido);
+    const p = await conferirAlteracoes(tx, storeId, c.row, c.titulo, dEfetivo, guard.permissions);
     if (!p.alteracoes.length) throw new Error("Nenhuma alteração para salvar.");
-    return { alteracoes: p.alteracoes, totalAnterior: c.row.valorTotal, totalNovo: p.total, scope: { action: ACAO_EDICAO_OS_V3, resource: recursoEdicao(storeId, osId, d, r) }, aditivo: lerEntregaV3(c.row.payload).entregue };
+    return {
+      alteracoes: redigirPreviaEdicaoV3(p.alteracoes, podeVerCustos),
+      totalAnterior: c.row.valorTotal,
+      totalNovo: p.total,
+      scope: { action: ACAO_EDICAO_OS_V3, resource: recursoEdicao(storeId, osId, dValidado, r) },
+      aditivo: lerEntregaV3(c.row.payload).entregue,
+      podeVerCustos,
+    };
   }, { ...TX_PAYLOAD_OS_V3, isolationLevel: "Serializable" });
 }
 
 export async function salvarEdicaoCompletaOSV3(storeId: string, osId: string, entrada: EdicaoCompletaV3, revisao: RevisaoEdicaoV3): Promise<OrdemServico> {
   const guard = await autorizarEdicao(storeId, osId);
-  const d = validarEdicaoCompletaV3(entrada), r = revisaoSchema.parse(revisao);
-  const jar = await cookies();
-  const pin = await verifyPinAuthorizationToken(jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value, resolvePinAuthorizationSecret(), { userId: guard.session.user.id, storeId, action: ACAO_EDICAO_OS_V3, resource: recursoEdicao(storeId, osId, d, r) });
-  if (!pin.ok) throw new Error("Autorização específica de supervisor obrigatória. Revise e solicite o PIN novamente.");
+  const podeVerCustos = guard.permissions.operacoes.verCustos;
+  const dValidado = validarEdicaoCompletaV3(entrada), r = revisaoSchema.parse(revisao);
+  // OPS-V3-A3-SECURITY-CLOSURE-003: verificação central (escopo estrito, conta elegível ao PIN global, supervisor revalidado); revalidado de novo na transação.
+  // OPS-V3-PREMIUM-PRE-RELEASE-CLOSURE-002: a edição reescreve a cobrança (move dinheiro) ⇒ contrato ESTRITO:
+  // supervisor individual pelo vínculo com a loja; PIN GLOBAL só em loja LISTADA em `SUPERVISOR_PIN_STORE_IDS`
+  // (sem lista, nenhuma loja — não vale mais "lista vazia = todas").
+  const pin = await verifyScopedSupervisorAuthorization({ session: guard.session, storeId, action: ACAO_EDICAO_OS_V3, resource: recursoEdicao(storeId, osId, dValidado, r), exigirLojaListada: true });
+  if (!pin.ok) {
+    if (pin.reason === "store_not_eligible") throw new Error("PIN global não habilitado para esta loja. Use o PIN do supervisor individual vinculado à loja.");
+    throw new Error("Autorização específica de supervisor obrigatória. Revise e solicite o PIN novamente.");
+  }
   const resultado = await prisma.$transaction(async (tx) => {
     const c = await carregarTravado(tx, storeId, osId);
-    const supervisor = await tx.user.findFirst({ where: { id: pin.payload.supervisorId, ...SUPERVISOR_ROLE_FILTER }, select: { id: true, name: true } });
-    if (!supervisor) throw new Error("Supervisor não está mais autorizado.");
+    // SECURITY-004: revalidação central na transação (individual ou PIN global, conforme o token).
+    const revalidado = await revalidarSupervisor(tx, pin.ref, { storeId, action: ACAO_EDICAO_OS_V3, strict: true, travarVinculo: true });
+    if (!revalidado) throw new Error("Supervisor não está mais autorizado.");
+    const supervisor = { id: pin.ref.supervisorId, name: revalidado.name };
+    // SEC-02 (C6): sem verCustos, custo vem do persistido / cadastro — nunca da tela.
+    const antesPersistido = semearEdicaoCompletaV3(c.row.payload, c.titulo);
+    const d = podeVerCustos ? dValidado : await preservarCustosComCatalogoV3(tx, storeId, dValidado, antesPersistido);
     const edicoes = Array.isArray(c.row.payload.edicoesCompletasV3) ? c.row.payload.edicoesCompletasV3 as Array<Record<string, unknown>> : [];
     const requestHash = hash([d, r]);
     const replay = edicoes.find((e) => e.operacaoId === r.operacaoId);
@@ -214,7 +264,7 @@ export async function salvarEdicaoCompletaOSV3(storeId: string, osId: string, en
   revalidatePath("/dashboard/operacoes-v3");
   revalidatePath("/dashboard/operacoes-v4-preview");
   revalidatePath("/dashboard/financeiro");
-  return resultado;
+  return redigirCustosOSV3(resultado, podeVerCustos);
 }
 
 /** Compatibilidade: o antigo motor só escreve mediante a mesma revisão e PIN. */

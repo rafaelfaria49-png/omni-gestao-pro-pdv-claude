@@ -7,6 +7,7 @@ import { LoadingState } from "@/components/ui/states"
 import { useStoreSettings } from "@/lib/store-settings-provider"
 import { resolveSwitcherSurface } from "@/lib/pdv/pdv-registry"
 import { useEnterprisePermissions } from "@/lib/auth/use-enterprise-permissions"
+import { experimentalPdvEnabled } from "@/lib/feature-flags"
 
 /**
  * Runtime do PDV: resolução de layout server-first integrada via StoreSettingsProvider.
@@ -26,7 +27,8 @@ export function VendasPDV(props: VendasPDVProps) {
     return <LoadingState message="Carregando configurações da unidade…" />
   }
 
-  const authorizedLayout = permissions?.platformAuthority || permissions?.modules?.experiments
+  const authorizedLayout = (permissions?.platformAuthority || permissions?.modules?.experiments)
+    && (pdvMainLayout !== "next" || experimentalPdvEnabled)
     ? pdvMainLayout : "classic"
   const entry = resolveSwitcherSurface(authorizedLayout, permissions?.hubs.operacoes ? pdvClassicLayout : "lovable")
 

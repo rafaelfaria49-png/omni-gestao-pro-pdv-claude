@@ -1,6 +1,32 @@
 # Changelog
 
+## 2026-11-26
+
+### Configurações — PDV e impressão vira a “Estação de caixa” (draft, fase 1)
+
+- A aba reúne numa tela o PDV que abre no caixa, o modo inicial do Clássico, o leitor de código de barras, a balança e a impressão. Ao lado, o que está em vigor e o que vai mudar, com a prévia do cupom em tamanho real (mesma estrutura do cupom impresso, inclusive endereço e rodapé).
+- Uma barra única salva ou descarta tudo. Cada parte é gravada separadamente: se uma falhar, a barra diz qual e as outras ficam salvas.
+- A impressora do app Windows continua gravada só no computador; a bobina do teste agora também pode ser salva sozinha.
+- Nada pode ser editado antes de as configurações da unidade carregarem, e trocar de unidade descarta o que não foi salvo daquela unidade.
+- Mesmas chaves e os mesmos salvamentos parciais de antes. A publicação depende da PR #406 (guardas de alterações pendentes) — ver `docs/design/CONFIGURACOES_PDV_ESTACAO_HANDOFF_FASE2.md`.
+
+## 2026-11-24
+
+### Marketplace · Mercado Livre (draft)
+
+- Conexão por OAuth e consulta de anúncios e variações na unidade autorizada. A ativação por loja fica desligada até a configuração do proprietário.
+- O HUB identifica conexões, publicações e sincronizações de demonstração como simuladas. O histórico local é preservado.
+
 ## 2026-11-23
+
+### Cadastros — padrão global de nomes, busca e duplicidade (todos os ramos)
+
+- Nomes gravados com espaços limpos em todos os cadastros. Cliente, técnico e contato de fornecedor digitados todo em maiúsculas ou minúsculas viram "João da Silva"; categoria, serviço e tipo de equipamento todo em minúsculas ganham a primeira letra maiúscula. Grafia mista ("iPhone", "McDonald"), siglas (PJ, LTDA, ME), marcas, modelos, produtos, SKU, EAN e IMEI nunca são recapitalizados.
+- Editar um cadastro sem mudar o nome (inativar, trocar telefone) mantém a grafia já gravada.
+- Duplicidade sem diferença de caixa, acento ou espaço: categorias e marcas (por tipo), fornecedores (mesmo CNPJ, ou mesmo nome sem CNPJs diferentes), técnicos, modelos de equipamento (marca + modelo) e serviços (nome dentro da categoria). O formulário avisa qual cadastro já existe antes de enviar; cadastros duplicados antigos continuam editáveis. Sempre por loja.
+- Busca das abas Clientes, Serviços, Fornecedores, Técnicos e Equipamentos e do campo Categoria/Marca do produto sem acento e por vários termos; telefone e CNPJ também pelos dígitos. Listas e chips em ordem alfabética pt-BR.
+- Mensagens de sucesso e erro por aviso na tela (fim do `alert` do navegador), em português mesmo quando o servidor recusa em produção. Formulários em uma coluna no celular, rótulos ligados aos campos e campos obrigatórios marcados. Inativar categoria/marca visível no celular.
+- Busca de produtos no servidor continua sensível a acento (exige migration) — ver `docs/modules/CADASTROS_PADRAO_GLOBAL.md`.
 
 ### Operações V3 — "Nova OS" abre o seletor Novo atendimento
 

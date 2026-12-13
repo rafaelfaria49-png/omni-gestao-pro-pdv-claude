@@ -96,3 +96,9 @@ export function resolveCupomRodape(impressao: PdvImpressaoConfig, receiptFooter?
   if (extra) return extra
   return String(receiptFooter ?? "").trim()
 }
+
+/** O formato legado pode devolver só os separadores quando faltam todos os campos. */
+export function resolveCupomEndereco(enderecoLinha?: string): string {
+  const linha = enderecoLinha?.trim() ?? ""
+  return /^[\s,./-]*(?:CEP:\s*)?$/i.test(linha) ? "" : linha
+}

@@ -21,41 +21,42 @@ function vals(realOS: OrdemServico, salvarGarantia = vi.fn(async () => true)): V
 }
 
 describe("editor V4 de garantia montado", () => {
-  it("Sem garantia força prazo zero visual e envia par coerente", async () => {
+  // FINAL-CI: a garantia legal é irredutível — "Sem garantia" não é oferecido e reduzir abaixo do piso não chega ao servidor.
+  it("Sem garantia não é oferecido e prazo abaixo do legal é bloqueado sem chamar o servidor", async () => {
     const salvar = vi.fn(async () => true);
     render(<GarantiaFormCard v={vals(os("tela", 90), salvar)} />);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "sem_garantia" } });
-    expect(screen.getByRole("spinbutton")).toHaveProperty("value", "0");
-    expect(screen.getByRole("spinbutton")).toHaveProperty("disabled", true);
-    expect(screen.getByText("Sem cobertura — prazo 0")).toBeTruthy();
+    const modelo = screen.getByLabelText(/Modelo de garantia/) as HTMLSelectElement;
+    expect([...modelo.options].map((o) => o.value)).not.toContain("sem_garantia");
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "45" } });
+    expect(screen.getByRole("alert").textContent).toMatch(/prazo legal de 90 dias/);
     fireEvent.change(screen.getByLabelText(/Motivo da alteração/), { target: { value: "Motivo sintético" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar garantia" }));
-    await waitFor(() => expect(salvar).toHaveBeenCalledWith({ modeloId: "sem_garantia", prazoDias: 0, motivo: "Motivo sintético", origem: "v4", esperado: assinaturaGarantiasServicosV3(os("tela",90)) }));
+    expect(salvar).not.toHaveBeenCalled();
   });
 
-  it("Tela carrega o prazo padrão e permite prazo coberto positivo", async () => {
+  it("Tela carrega o prazo padrão e permite estender a condição legada", async () => {
     const salvar = vi.fn(async () => true);
     render(<GarantiaFormCard v={vals(os("sem_garantia", 0), salvar)} />);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "tela" } });
+    fireEvent.change(screen.getByLabelText(/Modelo de garantia/), { target: { value: "tela" } });
     const prazo = screen.getByRole("spinbutton");
     expect(prazo).toHaveProperty("value", "90");
     expect(prazo).toHaveProperty("disabled", false);
-    fireEvent.change(prazo, { target: { value: "45" } });
+    fireEvent.change(prazo, { target: { value: "120" } });
     fireEvent.change(screen.getByLabelText(/Motivo da alteração/), { target: { value: "Motivo sintético" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar garantia" }));
-    await waitFor(() => expect(salvar).toHaveBeenCalledWith({ modeloId: "tela", prazoDias: 45, motivo: "Motivo sintético", origem: "v4", esperado: assinaturaGarantiasServicosV3(os("sem_garantia",0)) }));
+    await waitFor(() => expect(salvar).toHaveBeenCalledWith({ modeloId: "tela", prazoDias: 120, motivo: "Motivo sintético", origem: "v4", esperado: assinaturaGarantiasServicosV3(os("sem_garantia",0)) }));
   });
 
   it("falha e refresh da mesma OS preservam a edição e mostram erro recuperável", async () => {
     const salvar = vi.fn(async () => false);
     const v = vals(os("tela", 90), salvar);
     const view = render(<GarantiaFormCard v={v} />);
-    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "45" } });
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "120" } });
     fireEvent.change(screen.getByLabelText(/Motivo da alteração/), { target: { value: "Motivo sintético" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar garantia" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Não foi possível salvar/));
     view.rerender(<GarantiaFormCard v={{ ...v, realOS: os("tela", 90, "t2") }} />);
-    expect(screen.getByRole("spinbutton")).toHaveProperty("value", "45");
+    expect(screen.getByRole("spinbutton")).toHaveProperty("value", "120");
     expect(screen.getByRole("button", { name: "Salvar garantia" })).toHaveProperty("disabled", false);
   });
 });

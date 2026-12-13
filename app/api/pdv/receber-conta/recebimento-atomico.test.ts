@@ -1,5 +1,22 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
 
+// B-2 (SECURITY-004): a POSSE da sessão de caixa (própria × compartilhada com supervisor) é provada com
+// PostgreSQL real em `test/caixa-sessao-b2/`. Este arquivo prova atomicidade/idempotência com um banco
+// fake que não modela autoria — aqui a posse é liberada explicitamente; nada mais muda.
+vi.mock("@/lib/caixa/sessao-caixa-autorizada", () => {
+  class SessaoCaixaNaoAutorizadaV3 extends Error {}
+  return {
+    SessaoCaixaNaoAutorizadaV3,
+    CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA: "sessao_caixa_nao_autorizada",
+    supervisorDoTokenParaSessaoCaixa: async () => null,
+    autorizarSessaoCaixaNaTx: async (_tx: unknown, p: { sessaoId: string }) => ({ tipo: "propria", sessaoId: p.sessaoId }),
+    // Sem autoria no banco fake: "própria" = a sessão aberta da loja (contrato anterior deste teste).
+    sessaoCaixaPropriaAberta: async (storeId: string, _usuarioId: unknown, terminalId?: string | null) =>
+      (await import("@/lib/caixa/recebimento-cr-caixa")).resolveSessaoCaixaAberta(storeId, { terminalId: terminalId ?? undefined }),
+  }
+})
+
+
 // ============================================================================
 // GOAL PDV-RECEBIMENTO-CANONICALIDADE-HARDENING-002 (G1) — §4/§5/§6/§7/§8.
 // ----------------------------------------------------------------------------
@@ -76,9 +93,17 @@ const h = vi.hoisted(() => {
           return [{ lock: "" }]
         }
         const sql = strings.join("?")
-        if (sql.includes("contas_receber_titulos") && sql.includes("FOR UPDATE")) {
+        // Sessão relida e travada DENTRO da transação (OMNI-FINANCEIRO-F9-ESTORNOS-FINAL-
+        // HARDENING-002): em memória, devolve o status atual da sessão da loja.
+        if (sql.includes("sessoes_caixa") && sql.includes("FOR SHARE")) {
+          ordem.push(`sessao:${String(values[0])}`)
+          const s = db.sessoes.find((x) => x.id === values[0] && x.storeId === values[1])
+          return s ? [{ status: s.status }] : []
+        }
+        // G002: a ponte de escopo trava o título com FOR NO KEY UPDATE (WHERE id = ? AND "storeId" = ?).
+        if (sql.includes("contas_receber_titulos") && /FOR (?:NO KEY )?UPDATE/.test(sql)) {
           // Trava do título (upsert/cancelamento travados): em memória, só confirma a existência.
-          const porId = sql.includes('"id" = ?')
+          const porId = /id"? = ?/.test(sql)
           const r = db.titulos.find((t) =>
             porId ? t.id === values[0] && t.storeId === values[1] : t.storeId === values[0] && t.localKey === values[1],
           )
@@ -290,6 +315,10 @@ const h = vi.hoisted(() => {
           return c
         },
       },
+      // G002: perfil EMPRESA já provisionado neste harness; criação/RLS são provas PG.
+      financeiroPerfil: { findUnique: async ({ where }: { where: { storeId: string } }) => {
+        guard(); return { id: `unit-empresa:${where.storeId}`, storeId: where.storeId, tipo: "EMPRESA", ativo: true }
+      } },
       sessaoCaixa: {
         findFirst: async ({ where }: { where: Record<string, unknown> }) => {
           guard()
@@ -360,7 +389,12 @@ const SESSAO = "sess-1"
 const SESSAO_OUTRA = "sess-2"
 const LK = "cr-crediario-77"
 
-vi.mock("@/lib/prisma", () => ({ prisma: h.prisma, prismaEnsureConnected: vi.fn(async () => undefined) }))
+// G002: infraestrutura do fake (perfil EMPRESA); asserções de negócio preservadas.
+vi.mock("@/lib/prisma", async () => {
+  const { attachG002EmpresaFake } = await import("@/test/gastos/g002-fixtures")
+  attachG002EmpresaFake(h.prisma)
+  return { prisma: h.prisma, prismaEnsureConnected: vi.fn(async () => undefined) }
+})
 vi.mock("@/lib/store-id-from-request", () => ({
   storeIdFromAssistecRequestForWrite: vi.fn((req: Request) => req.headers.get("x-assistec-loja-id") ?? ""),
   // `requireModuleApi` (module-access) resolve a loja pela leitura canônica do mesmo header.

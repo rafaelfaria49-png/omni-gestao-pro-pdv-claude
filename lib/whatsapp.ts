@@ -49,7 +49,42 @@ type GraphSendResponse = {
   error?: { message?: string; code?: number; error_subcode?: number }
 }
 
-async function postMessages(creds: WhatsAppCloudCredentials, body: unknown): Promise<GraphSendResponse> {
+export class WhatsAppCloudApiError extends Error {
+  readonly status: number
+  readonly metaCode?: number
+  readonly metaSubcode?: number
+  readonly retryAfterMs?: number
+
+  constructor(
+    message: string,
+    opts: { status: number; metaCode?: number; metaSubcode?: number; retryAfterMs?: number }
+  ) {
+    super(message)
+    this.name = "WhatsAppCloudApiError"
+    this.status = opts.status
+    this.metaCode = opts.metaCode
+    this.metaSubcode = opts.metaSubcode
+    this.retryAfterMs = opts.retryAfterMs
+  }
+}
+
+function parseRetryAfterMs(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined
+  const trimmed = headerValue.trim()
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number(trimmed)
+    return Number.isFinite(secs) && secs >= 0 ? secs * 1000 : undefined
+  }
+  const ts = Date.parse(trimmed)
+  if (!Number.isFinite(ts)) return undefined
+  return Math.max(0, ts - Date.now())
+}
+
+async function postMessages(
+  creds: WhatsAppCloudCredentials,
+  body: unknown,
+  signal?: AbortSignal
+): Promise<GraphSendResponse> {
   const pnid = (creds?.phoneNumberId ?? "").trim()
   const token = (creds?.accessToken ?? "").trim()
   if (!pnid) throw new Error("WhatsApp Cloud API: phoneNumberId da loja ausente")
@@ -62,12 +97,21 @@ async function postMessages(creds: WhatsAppCloudCredentials, body: unknown): Pro
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   })
 
   const json = (await res.json().catch(() => ({}))) as GraphSendResponse
   if (!res.ok) {
     const hint = json.error?.message ?? res.statusText
-    throw new Error(`WhatsApp Cloud API: falha ao enviar (${res.status}) — ${hint}`)
+    throw new WhatsAppCloudApiError(
+      `WhatsApp Cloud API: falha ao enviar (${res.status}) — ${hint}`,
+      {
+        status: res.status,
+        metaCode: typeof json.error?.code === "number" ? json.error.code : undefined,
+        metaSubcode: typeof json.error?.error_subcode === "number" ? json.error.error_subcode : undefined,
+        retryAfterMs: parseRetryAfterMs(res.headers.get("retry-after")),
+      }
+    )
   }
   return json
 }
@@ -75,17 +119,22 @@ async function postMessages(creds: WhatsAppCloudCredentials, body: unknown): Pro
 export async function sendTextMessage(
   creds: WhatsAppCloudCredentials,
   toDigits: string,
-  text: string
+  text: string,
+  signal?: AbortSignal
 ): Promise<GraphSendResponse> {
   const to = assertValidWhatsAppRecipientDigits(toDigits)
   const body = (text ?? "").trim()
   if (!body) throw new Error("Texto vazio")
-  return postMessages(creds, {
-    messaging_product: "whatsapp",
-    to,
-    type: "text",
-    text: { preview_url: false, body },
-  })
+  return postMessages(
+    creds,
+    {
+      messaging_product: "whatsapp",
+      to,
+      type: "text",
+      text: { preview_url: false, body },
+    },
+    signal
+  )
 }
 
 export type TemplateComponent = {
@@ -102,22 +151,27 @@ export async function sendTemplateMessage(
     templateName: string
     languageCode: string
     components?: TemplateComponent[]
-  }
+  },
+  signal?: AbortSignal
 ): Promise<GraphSendResponse> {
   const to = assertValidWhatsAppRecipientDigits(input.toDigits)
   const name = (input.templateName ?? "").trim()
   if (!name) throw new Error("templateName obrigatório")
   const languageCode = (input.languageCode ?? "").trim() || "pt_BR"
-  return postMessages(creds, {
-    messaging_product: "whatsapp",
-    to,
-    type: "template",
-    template: {
-      name,
-      language: { code: languageCode },
-      ...(input.components && input.components.length > 0 ? { components: input.components } : {}),
+  return postMessages(
+    creds,
+    {
+      messaging_product: "whatsapp",
+      to,
+      type: "template",
+      template: {
+        name,
+        language: { code: languageCode },
+        ...(input.components && input.components.length > 0 ? { components: input.components } : {}),
+      },
     },
-  })
+    signal
+  )
 }
 
 export async function sendMediaMessage(

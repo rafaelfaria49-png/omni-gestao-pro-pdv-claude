@@ -51,6 +51,18 @@ libera — o merge na `main` aplicaria esta migration. O merge é decisão human
 - Venda comum sem cliente continua igual (o gancho nem carrega sem linha de aparelho).
 - Venda de aparelho exige conexão (reserva no servidor); offline o diálogo bloqueia.
 
+### Cadastro rápido na venda
+
+O aparelho cadastrado no atendimento fica pendente e pode ser encontrado por IMEI, série ou código
+em **Cadastros HUB → Aparelhos**. A reserva privada permite concluir a venda em até 30 minutos.
+Concluir a venda registra a entrada e a baixa da unidade na mesma transação. Abandonar a venda
+permite salvar no estoque, salvar como pendente ou cancelar o cadastro.
+
+Se o terminal fechar ou a reserva expirar, o aparelho continua disponível para consulta na ficha,
+sem saldo vendável. Gerente ou proprietário pode usar **Liberar para venda** após conferir a unidade.
+O cancelamento registra a baixa cadastral e conserva a identificação e a linha do tempo. Consulte o
+contrato de venda no [ADR-0026](../decisions/ADR-0026-venda-comercial-retroativa-brindes.md).
+
 ## Garantia — decisões que REQUEREM VALIDAÇÃO JURÍDICA
 
 1. Legal de **90 dias** (CDC art. 26, II) para todo aparelho, novo ou usado, vendido pela loja.

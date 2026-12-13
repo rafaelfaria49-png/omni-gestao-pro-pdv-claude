@@ -18,6 +18,7 @@ const h = vi.hoisted(() => {
   const caixaOps: any[] = [];
   let seq = 0;
   let caixaAberta = true;
+  let donoSessao = "u1";
   let relogio = Date.parse("2026-09-04T12:00:00.000Z");
 
   const tick = () => new Date(++relogio);
@@ -70,6 +71,13 @@ const h = vi.hoisted(() => {
       if (sql.includes("pg_advisory_xact_lock")) {
         for (const gancho of aoTravarOS.splice(0)) gancho();
         return [{ lock: "" }];
+      }
+      // Entradas/compensações de caixa do título (`lerOperacoesCaixaDoTitulo`): faz JOIN em
+      // `sessoes_caixa`, por isso vem antes da trava de sessão. Valores: storeId, tituloId, …, localKey.
+      if (sql.includes("caixa_operacoes")) {
+        return caixaOps
+          .filter((o) => o.storeId === values[0] && (o.payload?.tituloId === values[1] || o.payload?.localKey === values[3]))
+          .map((o) => ({ ...o, sessaoStatus: "ABERTA" }));
       }
       if (sql.includes("sessoes_caixa")) return caixaAberta ? [{ id: values[0], status: "ABERTA" }] : [];
       if (sql.includes("ordens_servico")) {
@@ -154,7 +162,12 @@ const h = vi.hoisted(() => {
       },
     },
     sessaoCaixa: {
-      findFirst: async () => (caixaAberta ? { id: "sess-1", operador: "Tester", abertaEm: new Date() } : null),
+      // SECURITY-CLOSURE-003: a sessão do teste é a do PRÓPRIO operador (autoria gravada pela
+      // abertura oficial). Sessão de outro operador exige supervisor — coberto no PG da A3.
+      findFirst: async () =>
+        caixaAberta
+          ? { id: "sess-1", operador: "Tester", abertaEm: new Date(), status: "ABERTA", payload: { aberturaV3: { usuarioId: donoSessao } } }
+          : null,
     },
     caixaOperacao: {
       create: async ({ data }: any) => {
@@ -186,6 +199,9 @@ const h = vi.hoisted(() => {
     setCaixa: (v: boolean) => {
       caixaAberta = v;
     },
+    setDonoSessao: (v: string) => {
+      donoSessao = v;
+    },
     reset: () => {
       titulos.clear();
       byId.clear();
@@ -194,14 +210,22 @@ const h = vi.hoisted(() => {
       aoTravarOS.length = 0;
       seq = 0;
       caixaAberta = true;
+      donoSessao = "u1";
       relogio = Date.parse("2026-09-04T12:00:00.000Z");
     },
   };
 });
 
 // Único I/O mockado: Prisma em memória. Demais mocks só evitam acoplar auth/caixa.
-vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
+// G002: infraestrutura do fake (perfil EMPRESA); asserções de negócio preservadas.
+vi.mock("@/lib/prisma", async () => {
+  const { attachG002EmpresaFake } = await import("@/test/gastos/g002-fixtures")
+  attachG002EmpresaFake(h.prisma)
+  return { prisma: h.prisma }
+})
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// Sem co-assinatura de supervisor (cookie ausente): sessão de outro operador é recusada.
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 // Usuário da loja-2 com módulo service (requireModuleAction(storeId, "service") nas actions V3).
 vi.mock("@/auth", async () => {
   const { storeSession } = await import("@/test/fixtures/store-session");
@@ -213,6 +237,7 @@ vi.mock("@/lib/financeiro/services/fechamento-service", () => ({
 }));
 vi.mock("@/lib/financeiro/services/movimentacoes-service", () => ({
   createMovimentacaoEntradaFromReceber: vi.fn(async () => ({ ok: true, action: "created" })),
+  estornarMovimentacaoDePagamentoReceber: vi.fn(async (_db: unknown, i: { valor: number }) => ({ valor: i.valor, divergente: false, movimentacaoId: "mov-estorno" })),
 }));
 // GOAL OPS-V3-CANCELAR-OS-CONTRATO-SEGURO-019: cancelamento restaura estoque via
 // adapter oficial — mockado aqui porque este arquivo testa a chave única de CR
@@ -595,6 +620,17 @@ describe("receberOSV3 — identidade da operação (replay sem duplicar)", () =>
     ).rejects.toThrow(/outros valores/);
     expect((await lerPagamentoOSV3(STORE, OS)).recebido).toBe(200);
     expect(h.caixaOps.filter((o) => o.tipo === "recebimento_cr")).toHaveLength(1);
+  });
+
+  it("SECURITY-CLOSURE-003: sessão de OUTRO operador sem supervisor → recusa (receber e estornar), sem efeito", async () => {
+    seedOS(480);
+    await receberOSV3(STORE, OS, { valor: 200, forma: dinheiro, sessaoId: "sess-1" });
+    h.setDonoSessao("outro-operador");
+    await expect(receberOSV3(STORE, OS, { valor: 100, forma: dinheiro, sessaoId: "sess-1" })).rejects.toThrow(/outro operador/);
+    await expect(estornarRecebimentoOSV3(STORE, OS, { sessaoId: "sess-1", motivo: "x" })).rejects.toThrow(/outro operador/);
+    expect(h.caixaOps.filter((o) => o.tipo === "recebimento_cr")).toHaveLength(1);
+    expect(h.caixaOps.filter((o) => o.tipo === "estorno_recebimento_cr")).toHaveLength(0);
+    expect((await lerPagamentoOSV3(STORE, OS)).recebido).toBe(200);
   });
 
   it("caixa fechado → recusa antes de criar título ou lançar qualquer coisa", async () => {

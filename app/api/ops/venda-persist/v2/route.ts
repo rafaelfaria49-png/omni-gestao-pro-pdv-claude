@@ -1,5 +1,7 @@
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { NextResponse } from "next/server"
+import { TituloReceberAlteradoError } from "@/lib/financeiro/services/contas-receber-service"
+import { VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { ProductCommercialInvalidError, ProductWeightNotOperationalError } from "@/lib/cadastros/product-commercial-contract"
 import { prisma, prismaEnsureConnected } from "@/lib/prisma"
 import { opsLojaIdFromRequestForWrite } from "@/lib/ops-api-gate"
@@ -23,6 +25,7 @@ import {
   type SalePayload,
 } from "@/lib/ops-upsert-venda"
 import { persistSaleV2 } from "@/lib/vendas/sale-writer-v2"
+import { prepararComercialDaVenda } from "@/lib/comercial/venda/servidor"
 import { handleEvent } from "@/lib/automation/automation-engine"
 import { dispatchSaleAutomationIfCreated } from "@/lib/vendas/sale-automation-dispatch"
 import {
@@ -126,6 +129,14 @@ export async function POST(req: Request) {
   const session = await auth()
   const operadorLabel = session?.user ? getOperatorLabelFromSession(session) : undefined
 
+  // ADR-0026: `comercial` (retroativa/brindes) é validado aqui; o cru do cliente nunca é gravado.
+  const comercial = await prepararComercialDaVenda({
+    storeId: lojaId, sale, operadorLabel, identidade: { clientSaleId: parsedClientSaleId.clientSaleId },
+  })
+  if (!comercial.ok) {
+    return jsonError(comercial.error, comercial.code, comercial.status, comercial.field ? { field: comercial.field } : undefined)
+  }
+
   try {
     await prismaEnsureConnected()
     const result = await persistSaleV2({
@@ -136,8 +147,9 @@ export async function POST(req: Request) {
       options: {
         enforceStock: true,
         requireCaixaSession: true,
-        allowClosedOriginalSession,
+        allowClosedOriginalSession: allowClosedOriginalSession || comercial.allowClosedOriginalSession,
         finalizacaoAoVivo,
+        comercial: comercial.comercial,
       },
     })
     // Automação definitiva nasce SOMENTE do create durável (CORREÇÃO-01):
@@ -175,6 +187,9 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ ok: true, replayed: result.replayed, venda: result.venda })
   } catch (e) {
+    if (e instanceof VinculoTituloVendaInvalido || e instanceof TituloReceberAlteradoError) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
+    }
     if (e instanceof InvalidClientSaleIdError) {
       return jsonError(e.message, e.code, 400, { reason: e.reason })
     }

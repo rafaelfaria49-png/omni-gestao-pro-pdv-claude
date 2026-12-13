@@ -2,7 +2,7 @@ import { requireModuleApi } from "@/lib/auth/module-access"
 import { NextResponse } from "next/server"
 import { prismaEnsureConnected } from "@/lib/prisma"
 import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
-import { apiGuardFinanceiroViewOrOps } from "@/lib/auth/api-enterprise-guard"
+import { apiGuardLeituraFinanceira, respostaFinanceiraPrivada } from "@/lib/gastos/read-scope"
 import {
   listContasPagarByStore,
   buildContaPagarSummary,
@@ -90,12 +90,12 @@ function buildContaPagarRowFallback(t: {
 }
 
 export async function GET(req: Request) {
-  const moduleDenied = await requireModuleApi(req, "platform")
-  if (moduleDenied) return moduleDenied
+  const moduleDenied = await requireModuleApi(req, "finance")
+  if (moduleDenied) return respostaFinanceiraPrivada(moduleDenied)
 
   const storeId = opsLojaIdFromRequest(req)
-  if (!storeId) return NextResponse.json({ error: "storeId obrigatório" }, { status: 400 })
-  const denied = await apiGuardFinanceiroViewOrOps(storeId, { skipOpsInDev: true })
+  if (!storeId) return respostaFinanceiraPrivada(NextResponse.json({ error: "storeId obrigatório" }, { status: 400 }))
+  const denied = await apiGuardLeituraFinanceira(storeId, undefined, req)
   if (denied) return denied
 
   try {
@@ -129,7 +129,7 @@ export async function GET(req: Request) {
     const audit = buildContaPagarAuditTrail(titulos)
     const generatedAt = new Date().toISOString()
 
-    return NextResponse.json({
+    return respostaFinanceiraPrivada(NextResponse.json({
       ok: true,
       rows,
       summary,
@@ -139,15 +139,15 @@ export async function GET(req: Request) {
         storeId,
         generatedAt,
       },
-    })
+    }))
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     console.error("[ops/contas-pagar-list]", msg)
     const dev = process.env.NODE_ENV === "development"
-    return NextResponse.json(
+    return respostaFinanceiraPrivada(NextResponse.json(
       { error: "Falha ao listar contas a pagar", rows: [], ...(dev ? { detail: msg } : {}) },
       { status: 503 },
-    )
+    ))
   }
 }
 

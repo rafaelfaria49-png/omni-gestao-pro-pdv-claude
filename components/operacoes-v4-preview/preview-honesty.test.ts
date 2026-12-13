@@ -40,6 +40,13 @@ vi.mock("@/lib/operacoes-v3/orcamento-actions", () => ({
 vi.mock("@/lib/operacoes-v3/status-actions", () => ({
   aplicarTransicaoStatusV3: vi.fn(async () => ({})),
 }))
+// A2-001 · F13: versões com resultado devolvido — "use server" (→ @/auth), mesma razão.
+vi.mock("@/lib/operacoes-v3/acoes-resultado-actions", () => ({
+  mudarStatusOSV3ComResultado: vi.fn(async () => ({ ok: true, valor: undefined })),
+  registrarEntregaV3ComResultado: vi.fn(async () => ({ ok: true, valor: {} })),
+  consumirEstoqueOSV3ComResultado: vi.fn(async () => ({ ok: true, valor: { status: "consumed", itens: 0 } })),
+  finalizarAtendimentoRapidoV3ComResultado: vi.fn(async () => ({ ok: true, valor: {} })),
+}))
 vi.mock("@/lib/operacoes-v3/prova-entrada-actions", () => ({
   salvarIdentificacaoV3: vi.fn(async () => ({})),
   salvarProvaEntradaV3: vi.fn(async () => ({})),
@@ -579,7 +586,8 @@ describe("Operações V4 — Diagnóstico/Orçamento reais reaproveitam só acti
   })
 
   it("só dispara transições de status SEGURAS (diagnostico / em_execucao / aguardando_peca / pronta / entregue)", () => {
-    const args = [...orquestrador.matchAll(/aplicarTransicaoStatusV3\([^,]+,[^,]+,\s*"([a-z_]+)"\)/g)].map((m) => m[1])
+    // A2-001 · F13: a V4 chama a máquina V3 pela versão com resultado devolvido (mesma action).
+    const args = [...orquestrador.matchAll(/(?:aplicarTransicaoStatusV3|mudarStatusOSV3ComResultado)\([^,]+,[^,]+,\s*"([a-z_]+)"\)/g)].map((m) => m[1])
     expect(args.length).toBeGreaterThan(0)
     // OPS-V4-EXECUCAO-REAL-007 estendeu o conjunto seguro do slice 002 com as duas
     // transições da Execução (aguardando_peca / pronta). OPS-V4-ENTREGA-REAL-E-CTA-
@@ -1170,7 +1178,7 @@ describe("OPS-V4-DELIVERY-FINANCIAL-GUARD-SERVER-001 — confirmarEntrega usa a 
   const entregaStage = readFileSync(join(DIR, "parts", "stages", "EntregaStage.tsx"), "utf8")
 
   it("chama registrarEntregaV3 com a solicitação opcional de não cobrança", () => {
-    expect(orquestrador).toMatch(/registrarEntregaV3\(sid, osId, \{\s*\.\.\.\(semCobranca \? \{ semCobranca \} : \{\}\),/)
+    expect(orquestrador).toMatch(/registrarEntregaV3ComResultado\(sid, osId, \{\s*\.\.\.\(semCobranca \? \{ semCobranca \} : \{\}\),/)
     // Data efetiva opcional (OPS-DATAS-ENTRADA-ENTREGA-RETROATIVAS-001) — mesma action canônica.
     expect(orquestrador).toContain("...(dataEntrega ? { dataEntrega } : {}),")
   })
@@ -1726,8 +1734,8 @@ describe("OPS-V4-EXECUCAO-REAL-007 — handlers reais (runWrite) e wiring do Exe
   const execStage = readFileSync(join(DIR, "parts", "stages", "ExecucaoStage.tsx"), "utf8")
 
   it("marcarAguardandoPeca/marcarPronta chamam aplicarTransicaoStatusV3 (novas transições seguras)", () => {
-    expect(orquestrador).toContain('aplicarTransicaoStatusV3(sid, osId, "aguardando_peca")')
-    expect(orquestrador).toContain('aplicarTransicaoStatusV3(sid, osId, "pronta")')
+    expect(orquestrador).toContain('mudarStatusOSV3ComResultado(sid, osId, "aguardando_peca").then(valorOuErroV3)')
+    expect(orquestrador).toContain('mudarStatusOSV3ComResultado(sid, osId, "pronta").then(valorOuErroV3)')
   })
 
   it("os dois novos handlers passam pelo wrapper runWrite — reload/patch de status só ocorrem em sucesso, nunca direto na falha", () => {
@@ -2426,8 +2434,13 @@ describe("GOAL OPS-V4-ATENDIMENTO-RAPIDO-CONNECT-014 — conecta ao contrato rea
   const allSources = collectSourceFiles(DIR).map((f) => readFileSync(f, "utf8")).join("\n")
 
   it("reutiliza finalizarAtendimentoRapidoV3 (V3, sem motor novo)", () => {
-    expect(modal).toContain('from "@/lib/operacoes-v3/atendimento-rapido-actions"')
-    expect(modal).toContain("finalizarAtendimentoRapidoV3")
+    // A2-001 · F13: o modal chama a versão com resultado devolvido (recusa legível em
+    // produção), que só DELEGA ao mesmo `finalizarAtendimentoRapidoV3` da V3.
+    expect(modal).toContain('from "@/lib/operacoes-v3/acoes-resultado-actions"')
+    expect(modal).toContain("finalizarAtendimentoRapidoV3ComResultado")
+    const wrapper = readFileSync(join(process.cwd(), "lib/operacoes-v3/acoes-resultado-actions.ts"), "utf8")
+    expect(wrapper).toContain('from "./atendimento-rapido-actions"')
+    expect(wrapper).toContain("() => finalizarAtendimentoRapidoV3(storeId, input)")
   })
 
   it("reutiliza validarAtendimentoRapidoV3 (V3) em vez de duplicar a validação (uma única fonte de verdade para as mensagens de erro)", () => {
@@ -3047,7 +3060,7 @@ describe("GOAL OPS-V4-CANCELAR-OS-CONNECT-021 — cancelamento de OS conecta ao 
   })
 
   it("a ação chama aplicarTransicaoStatusV3 com storeId, osId, cancelada e motivo — mesmo wrapper runWrite dos demais handlers", () => {
-    expect(orquestrador).toContain('aplicarTransicaoStatusV3(sid, osId, "cancelada", { motivo })')
+    expect(orquestrador).toContain('mudarStatusOSV3ComResultado(sid, osId, "cancelada", { motivo }).then(valorOuErroV3)')
     expect(orquestrador).toMatch(/const cancelarOS = useCallback\(/)
     expect(orquestrador).toMatch(/\(motivo: string\) =>\s*runWrite\(/)
     // runWrite só existe uma vez (fonte única de reload/toast/after-em-sucesso).
@@ -3362,7 +3375,10 @@ describe("OPS-V4-FILA-KANBAN-WRITE-004 — Fila operacional reusa a máquina V3"
   it("write path: adapter V4 → máquina V3 → aplicarTransicaoStatusV3 — sem action V4 paralela", () => {
     expect(orquestrador).toContain("podeMoverStatusFilaV4")
     expect(orquestrador).toContain("moverStatusFila")
-    expect(orquestrador).toMatch(/moverStatusFila = useCallback\([\s\S]*aplicarTransicaoStatusV3\(sid, idOs, to\)/)
+    expect(orquestrador).toMatch(/moverStatusFila = useCallback\([\s\S]*mudarStatusOSV3ComResultado\(sid, idOs, to\)\.then\(valorOuErroV3\)/)
+    // O wrapper é só a forma do erro: delega à MESMA máquina V3.
+    const wrapperResultado = readFileSync(join(DIR, "..", "..", "lib", "operacoes-v3", "acoes-resultado-actions.ts"), "utf8")
+    expect(wrapperResultado).toContain("await aplicarTransicaoStatusV3(storeId, osId, to, opts)")
     expect(orquestrador).toMatch(/moverStatusFila = useCallback\([\s\S]*runWriteOnOs\(/)
     expect(orquestrador).not.toContain("moverStatusFilaV4Action")
     expect(adapter).toContain("vereditoTransicaoRapidaProducaoV4")
@@ -3500,7 +3516,7 @@ describe("OPS-V4-BANCADA-COMMERCIAL-TRANSITION-GUARD-003B — Fila e Bancada com
 
   it("gate da Bancada continua na frente de aplicarTransicaoStatusV3", () => {
     expect(orquestrador).toMatch(/avancarStatusBancada = useCallback\([\s\S]*podeAvancarStatusBancadaV4/)
-    expect(orquestrador).toMatch(/avancarStatusBancada = useCallback\([\s\S]*aplicarTransicaoStatusV3/)
+    expect(orquestrador).toMatch(/avancarStatusBancada = useCallback\([\s\S]*mudarStatusOSV3ComResultado/)
     expect(policy).not.toContain("aplicarTransicaoStatusV3(")
     expect(producao).not.toContain("aplicarTransicaoStatusV3(")
   })
@@ -3793,7 +3809,7 @@ describe("OPS-V4-BLOCKERS-FINAL-CLOSEOUT-018 — estoque, recebimento, técnicos
   const mockData = readFileSync(join(DIR, "mock-data.ts"), "utf8")
 
   it("baixa de estoque reusa o adapter oficial, sem motor paralelo", () => {
-    expect(orquestrador).toContain("consumirEstoqueOSActionV3")
+    expect(orquestrador).toContain("valorOuErroV3(await consumirEstoqueOSV3ComResultado(sid, osId))")
     expect(orquestrador).toContain("baixarEstoqueOS")
     expect(orquestrador).not.toContain("consumeEstoqueFromOS(")
     expect(execStage).toContain("v.baixarEstoqueOS")

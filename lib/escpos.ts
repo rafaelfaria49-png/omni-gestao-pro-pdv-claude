@@ -4,6 +4,7 @@
  */
 
 import { PDV_NON_FISCAL_NOTICE, PDV_NON_FISCAL_EXPLANATION } from "./pdv-non-fiscal-notice"
+import { resolveCupomEndereco } from "./pdv-impressao-config"
 
 export const ESC = 0x1b
 export const GS = 0x1d
@@ -164,8 +165,9 @@ export function buildPdvReceiptEscPos(
   parts.push(line(truncateField(input.nomeFantasia, maxChars)))
   parts.push(escposBold(false))
   parts.push(line(truncateField(`CNPJ: ${input.cnpj}`, maxChars)))
-  if (input.enderecoLinha?.trim()) {
-    parts.push(line(truncateField(input.enderecoLinha.trim(), maxChars)))
+  const enderecoCupom = resolveCupomEndereco(input.enderecoLinha)
+  if (enderecoCupom) {
+    parts.push(line(truncateField(enderecoCupom, maxChars)))
   }
   parts.push(line(sep))
   // Ambas as linhas cabem em 32 colunas (58 mm), sem truncamento ou configuração.

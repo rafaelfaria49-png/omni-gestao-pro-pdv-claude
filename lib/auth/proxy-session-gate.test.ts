@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   isOpenPath,
+  isIsolatedGestorMoneyPreview,
   isPlanOrSupport,
   isPublicPath,
   resolveProxyEntry,
@@ -20,6 +21,20 @@ function entrar(pathname: string, hasSession: boolean, pageParam: string | null 
 }
 
 describe("rotas públicas (sem sessão)", () => {
+  it("isola o preview do Gestor Money e sua API com opt-in fora de produção", () => {
+    vi.stubEnv("NODE_ENV", "development")
+    vi.stubEnv("GESTOR_MONEY_ISOLATED_PREVIEW", "1")
+    try {
+      expect(isIsolatedGestorMoneyPreview("/gestor-money/preview")).toBe(true)
+      expect(isIsolatedGestorMoneyPreview("/api/gestor-money/assistente/conversa/preview")).toBe(true)
+      expect(isIsolatedGestorMoneyPreview("/api/gestor-money/assistente/conversa")).toBe(false)
+      vi.stubEnv("NODE_ENV", "production")
+      expect(isIsolatedGestorMoneyPreview("/api/gestor-money/assistente/conversa/preview")).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it.each([
     "/login",
     "/login/",

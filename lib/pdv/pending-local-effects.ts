@@ -55,6 +55,8 @@ function physicalQtyByItem(lines: readonly SaleLineRecord[]): Map<string, number
   const qty = new Map<string, number>()
   for (const line of lines) {
     if (resolveSaleLineItemType(line) !== "produto" || isVirtualSaleLine(line.inventoryId)) continue
+    // O cadastro rápido tem entrada e saída atômicas, sem delta no saldo comercial local.
+    if (line.deviceSale?.cadastroRapido === true) continue
     const id = String(line.inventoryId ?? "").trim()
     const q = typeof line.quantity === "number" && Number.isFinite(line.quantity) ? line.quantity : 0
     if (!id || q <= 0) continue

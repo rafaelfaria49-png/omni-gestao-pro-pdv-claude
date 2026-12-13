@@ -37,7 +37,8 @@ describe("montarMensagemDocumentoV4", () => {
 
   it("sem garantia não anuncia prazo antigo na mensagem", () => {
     const txt = montarMensagemDocumentoV4("termo_garantia", os({
-      aberturaV3: { garantiaPrevista: { modelo: "sem_garantia", prazoDias: 0 } },
+      // Escolha explícita (com termo): 0 dias sozinho não é renúncia (POLISH-001).
+      aberturaV3: { garantiaPrevista: { modelo: "sem_garantia", prazoDias: 0, termo: "Sem garantia, combinada na abertura." } },
       itensV3: [{ descricao: "Troca de tela", garantiaDias: 90 }],
     }));
     expect(txt).toMatch(/sem garantia/i);

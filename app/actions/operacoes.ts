@@ -32,13 +32,23 @@ import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-se
 import { appendTimelineEvent, makeTimelineEvent } from "@/lib/operacoes/services/timeline-service";
 import { toPrismaStatus } from "@/lib/operacoes/services/status-service";
 import { applyApprovedBudgetPolicy } from "@/lib/operacoes/services/orcamento-policy-service";
-import { applyEstoqueDelta, buildEstoqueMovimentosFromOS, consumeEstoqueFromOS, restoreEstoqueFromOS } from "@/lib/operacoes/adapters/os-estoque";
-import { mutarPayloadOSV3, semCamposFinanceirosDoServidorV3, TX_PAYLOAD_OS_V3, type OSPayloadV3 } from "@/lib/operacoes-v3/os-payload-lock";
+import { applyEstoqueDelta, buildEstoqueMovimentosFromOS, restoreEstoqueFromOS } from "@/lib/operacoes/adapters/os-estoque";
+import { CAMPOS_FINANCEIROS_SERVIDOR_V3, mutarPayloadOSV3, semCamposFinanceirosDoServidorV3, TX_PAYLOAD_OS_V3, type OSPayloadV3 } from "@/lib/operacoes-v3/os-payload-lock";
+import { completarCustosDoCatalogoV3, pecaSemCustoV3, podeVerCustosV3 } from "@/lib/operacoes-v3/custo-catalogo-server";
+import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy";
 import {
   normalizeOperacaoStatus,
   prismaStatusToOperacaoStatus,
 } from "@/components/operacoes/lovable/utils/os-status";
 import { emitOsFinalizadaOmniEvent } from "@/lib/omni-agent/domain-events";
+import { registrarEntregaV3 } from "@/lib/operacoes-v3/entrega-actions";
+import { localKeyContaReceberOSV3 } from "@/lib/operacoes-v3/payment-model";
+import {
+  cancelContaReceber,
+  sumPagamentosFromHistoricoPayload,
+  travarTituloContaReceber,
+} from "@/lib/financeiro/services/contas-receber-service";
+import { normalizeReceberStatus } from "@/lib/financeiro/contracts/status";
 import {
   assertOperacaoStatusTransition,
   type OperacaoTransitionOptions,
@@ -123,6 +133,32 @@ export type OperacoesOSPayload = OrdemServico & {
   operacaoStatus?: OSStatus;
 };
 
+const CAMPOS_POS_ABERTURA_V3 = new Set<string>([
+  ...CAMPOS_FINANCEIROS_SERVIDOR_V3,
+  "entregaSemCobrancaV3",
+  "entregaV3",
+  "correcoesPosFinalizacaoV3",
+  "retornosV3",
+  "termosGarantiaV3",
+  "edicoesCompletasV3",
+  "aditivosEdicaoOSV3",
+]);
+
+function semEstadoPosAberturaV3<T extends object>(input: T): T {
+  const limpo = { ...input } as Record<string, unknown>;
+  for (const campo of Object.keys(limpo)) {
+    if (CAMPOS_POS_ABERTURA_V3.has(campo) || /^estoque[A-Z]/.test(campo)) delete limpo[campo];
+  }
+  return limpo as T;
+}
+
+/** Chave de idempotência da abertura (V3) gravada no payload pelo writer da Nova OS. */
+function chaveAberturaOSV3(payload: unknown): { operacaoId: string; fingerprint: string } | null {
+  const a = (payload as { aberturaIdempotenciaV3?: { operacaoId?: unknown; fingerprint?: unknown } } | null)?.aberturaIdempotenciaV3;
+  if (!a || typeof a.operacaoId !== "string" || !a.operacaoId.trim() || typeof a.fingerprint !== "string") return null;
+  return { operacaoId: a.operacaoId.trim(), fingerprint: a.fingerprint };
+}
+
 async function nextCodigo(storeId: string): Promise<string> {
   const year = new Date().getFullYear();
   const count = await withPrismaSafe(
@@ -137,7 +173,7 @@ async function requireOperacaoAuth(
   storeId: string,
   check: (p: EnterprisePermissions) => boolean,
   message: string,
-): Promise<void> {
+): Promise<EnterprisePermissions> {
   assertActiveStoreId(storeId, "Operações");
   const session = await auth();
   if (!session?.user?.id) {
@@ -145,6 +181,53 @@ async function requireOperacaoAuth(
   }
   const g = await requireEnterpriseWith(storeId, check, message);
   if (!g.ok) throw new Error(g.error);
+  return g.permissions;
+}
+
+/** SEC-02 (C6): custos do patch de quem não vê custos — persistido por id, senão cadastro; nunca da tela. */
+async function custosDoServidorNoPatchV3<T extends { pecas?: unknown; orcamento?: unknown }>(
+  tx: Prisma.TransactionClient,
+  storeId: string,
+  patch: T,
+  current: { pecas?: unknown; orcamento?: unknown },
+): Promise<T> {
+  type Linha = { id?: unknown; produtoId?: unknown; custoUnitario?: unknown; custoV3?: unknown };
+  const lista = (v: unknown): Linha[] => (Array.isArray(v) ? (v as Linha[]) : []);
+  const orcAtual = (current.orcamento ?? {}) as { pecas?: unknown; servicos?: unknown };
+  const custoPeca = new Map<unknown, unknown>([...lista(current.pecas), ...lista(orcAtual.pecas)].filter((p) => p.custoUnitario !== undefined).map((p) => [p.id, p.custoUnitario]));
+  const custoServ = new Map<unknown, unknown>(lista(orcAtual.servicos).filter((s) => s.custoV3 !== undefined).map((s) => [s.id, s.custoV3]));
+  const pecas = async (v: unknown) => {
+    if (!Array.isArray(v)) return v;
+    const base = lista(v).map(({ custoUnitario: _c, ...rest }) => (custoPeca.has(rest.id) ? { ...rest, custoUnitario: custoPeca.get(rest.id) } : rest));
+    return completarCustosDoCatalogoV3(tx, storeId, base, (p) => !custoPeca.has(p.id));
+  };
+  const servicos = (v: unknown) =>
+    Array.isArray(v) ? lista(v).map(({ custoV3: _c, ...rest }) => (custoServ.has(rest.id) ? { ...rest, custoV3: custoServ.get(rest.id) } : rest)) : v;
+  const out: Record<string, unknown> = { ...patch };
+  if ("pecas" in out) out.pecas = await pecas(out.pecas);
+  const orc = out.orcamento as { pecas?: unknown; servicos?: unknown } | null | undefined;
+  if (orc && typeof orc === "object") out.orcamento = { ...orc, ...("pecas" in orc ? { pecas: await pecas(orc.pecas) } : {}), ...("servicos" in orc ? { servicos: servicos(orc.servicos) } : {}) };
+  return out as T;
+}
+
+/**
+ * SEC-02 (C6): sem `verCustos` o catálogo chega à tela sem custo; a peça de catálogo grava o
+ * custo do CADASTRO da loja. `sempre` = abertura (nada do cliente sobre custo vale); senão só
+ * completa a peça que chegou sem custo (as já persistidas mantêm o custo pelo merge do payload).
+ */
+async function custosDoCatalogoSemVerCustos<T extends { pecas?: unknown; orcamento?: unknown }>(
+  storeId: string,
+  alvo: T,
+  sempre: boolean,
+): Promise<T> {
+  const precisa = sempre ? () => true : pecaSemCustoV3;
+  const completar = async (lista: unknown) =>
+    Array.isArray(lista) ? completarCustosDoCatalogoV3(prisma, storeId, lista as Array<{ produtoId?: unknown; custoUnitario?: unknown }>, precisa) : lista;
+  const out: Record<string, unknown> = { ...alvo };
+  if (Array.isArray(alvo.pecas)) out.pecas = await completar(alvo.pecas);
+  const orc = alvo.orcamento as { pecas?: unknown } | null | undefined;
+  if (orc && typeof orc === "object" && Array.isArray(orc.pecas)) out.orcamento = { ...orc, pecas: await completar(orc.pecas) };
+  return out as T;
 }
 
 async function resolveOperador(autor?: string): Promise<string> {
@@ -177,7 +260,7 @@ async function auditOS(params: {
   });
 }
 
-export async function listOS(storeId: string): Promise<OperacoesOSPayload[]> {
+async function listOSSemRedacaoV3(storeId: string): Promise<OperacoesOSPayload[]> {
   await requireModuleAction(storeId, "service")
 
   await requireOperacaoAuth(
@@ -195,7 +278,12 @@ export async function createOS(
 ): Promise<OperacoesOSPayload> {
   await requireModuleAction(storeId, "service")
 
-  await requireOperacaoAuth(storeId, (p) => p.operacoes.criarOs, "Sem permissão para criar OS.");
+  const permissoes = await requireOperacaoAuth(storeId, (p) => p.operacoes.criarOs, "Sem permissão para criar OS.");
+  // C6 (revisão P1-3b): estado posterior à abertura nunca vem de fora na criação — entrega,
+  // autorização sem cobrança, financeiro do servidor, retornos, correções, termos e marcadores
+  // de estoque só nascem nas actions dedicadas.
+  input = semEstadoPosAberturaV3(input);
+  if (!permissoes.operacoes.verCustos) input = await custosDoCatalogoSemVerCustos(storeId, input, true);
   if (input.clienteId && !await prisma.cliente.findFirst({ where: { id: input.clienteId, storeId }, select: { id: true } })) {
     throw new Error("Cliente não encontrado nesta unidade.");
   }
@@ -211,9 +299,27 @@ export async function createOS(
     atualizadoEm: createdAtIso,
   };
 
+  // C6 · idempotência da abertura: a mesma chave de abertura (retentativa após resposta perdida
+  // ou duplo envio) devolve a OS já criada — sob advisory lock da chave, na MESMA transação.
+  const abertura = chaveAberturaOSV3(payload);
+  let existente = null as OperacoesOSPayload | null;
+
   // Criação + payload definitivo na MESMA transação: nenhum outro writer vê (nem grava em)
   // a OS com o payload provisório `{}` antes desta gravação.
   const created = await prisma.$transaction(async (tx) => {
+    if (abertura) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`os-abertura:${storeId}:${abertura.operacaoId}`}))`;
+      const ja = await tx.ordemServico.findFirst({
+        where: { storeId, payload: { path: ["aberturaIdempotenciaV3", "operacaoId"], equals: abertura.operacaoId } },
+        select: { id: true, createdAt: true, updatedAt: true, payload: true },
+      });
+      if (ja) {
+        const anterior = chaveAberturaOSV3(ja.payload);
+        if (anterior?.fingerprint !== abertura.fingerprint) throw new Error("Esta abertura de OS já foi registrada com outros dados. Reabra a Nova OS.");
+        existente = ja.payload as unknown as OperacoesOSPayload;
+        return { id: ja.id, createdAt: ja.createdAt, updatedAt: ja.updatedAt };
+      }
+    }
     if (input.clienteId && !await tx.cliente.findFirst({ where: { id: input.clienteId, storeId }, select: { id: true } })) {
       throw new Error("Cliente não encontrado nesta unidade.");
     }
@@ -244,6 +350,7 @@ export async function createOS(
     });
     return row;
   }, TX_PAYLOAD_OS_V3);
+  if (existente) return redigirCustosOSV3(existente, permissoes.operacoes.verCustos);
 
   void auditOS({
     storeId,
@@ -258,10 +365,10 @@ export async function createOS(
   });
 
   revalidatePath("/dashboard/operacoes-v2");
-  return payload;
+  return redigirCustosOSV3(payload, permissoes.operacoes.verCustos);
 }
 
-export async function updateOSStatus(
+async function updateOSStatusSemRedacaoV3(
   storeId: string,
   osId: string,
   status: OSStatus,
@@ -275,6 +382,13 @@ export async function updateOSStatus(
   else if (effective === "cancelada") statusPerm = (p) => p.operacoes.cancelarOs;
   else statusPerm = (p) => p.operacoes.editarOs;
   await requireOperacaoAuth(storeId, statusPerm, "Sem permissão para alterar o status desta OS.");
+
+  // A2-001 · N03: "entregue" tem UM caminho — o contrato oficial `registrarEntregaV3` (guarda
+  // financeira sob a trava, garantia, estoque, evento). O Kanban/HUB legado não finaliza mais
+  // a entrega "status-only" (que liberava OS com saldo pendente).
+  if (effective === "entregue") return entregarPeloContratoOficial(storeId, osId);
+
+  const operadorCancelamento = effective === "cancelada" ? getOperatorLabelFromSession(await auth()) : undefined;
 
   // Transição decidida e gravada sobre o payload MAIS RECENTE, sob a trava da linha da OS
   // (nenhum writer de payload — recebimento, recusa terminal, operacional — grava no meio).
@@ -292,27 +406,39 @@ export async function updateOSStatus(
       const currentEff = normalizeOperacaoStatus((current as OperacoesOSPayload).status);
       assertOperacaoStatusTransition(currentEff, effective, options);
 
+      // A2-001: cancelamento pelo caminho legado segue o contrato da V3 — título lido e
+      // TRAVADO nesta transação (OS → título); com recebimento, recusa (nunca OS cancelada
+      // com dinheiro no caixa); sem recebimento, o título pendente é cancelado junto.
+      if (effective === "cancelada" && currentEff !== "cancelada") {
+        const resCr = await cancelContaReceber({
+          storeId,
+          localKey: localKeyContaReceberOSV3(storeId, osId),
+          motivo: "OS cancelada.",
+          userLabel: operadorCancelamento,
+          exigirSemRecebimento: true,
+          db: tx,
+        });
+        if (!resCr.ok && resCr.reason !== "not_found") {
+          throw new Error(
+            resCr.reason === "titulo_pago_nao_cancela_aqui" || resCr.reason === "titulo_com_recebimento"
+              ? "Esta OS possui pagamento recebido. Estorne o recebimento antes de cancelar."
+              : `Não foi possível cancelar o financeiro desta OS (${resCr.reason}). Cancelamento abortado.`,
+          );
+        }
+      }
+
       const next: OperacoesOSPayload = {
         ...(current as OperacoesOSPayload),
         status: effective,
         operacaoStatus: effective,
         atualizadoEm: nowIso(),
       };
-      if (effective === "entregue") {
-        const entregueEm = next.entregueEm ?? nowIso();
-        next.entregueEm = entregueEm;
-
-        const snap = snapshotGarantiaOperacional(next, entregueEm);
-        if (snap?.prazoDias && snap.prazoDias > 0) {
-          next.garantia = snap;
-        }
-      }
-
       if (options?.appendTimeline?.length) {
         next.timeline = [...(next.timeline ?? []), ...options.appendTimeline];
       }
 
-      if (currentEff === "entregue" && effective !== "entregue") {
+      // (`effective` nunca é "entregue" aqui: a entrega saiu antes, pelo contrato oficial.)
+      if (currentEff === "entregue") {
         await cancelarGarantiasAtivasOrdem(tx, { storeId, ordemServicoId: osId });
       }
 
@@ -336,7 +462,7 @@ export async function updateOSStatus(
 
   // Restauração automática do estoque quando a OS sai de "entregue" ou é cancelada.
   // Importante: falhas NÃO podem quebrar a transição de status.
-  if (normalizeOperacaoStatus((current as OperacoesOSPayload).status) === "entregue" && effective !== "entregue") {
+  if (normalizeOperacaoStatus((current as OperacoesOSPayload).status) === "entregue") {
     const r = await restoreEstoqueFromOS({ storeId, osId, motivo: "automatico", operador: operadorEstoque });
     if (!r.ok) {
       await appendTimelineEvent<OperacoesOSPayload>(prisma, {
@@ -356,26 +482,51 @@ export async function updateOSStatus(
     }
   }
 
-  // Consumo real de estoque (idempotente) apenas quando a OS vira entregue.
-  // Importante: falhas NÃO podem quebrar a transição de status.
-  if (effective === "entregue") {
-    const r = await consumeEstoqueFromOS({ storeId, osId, osPayload: next as unknown as OrdemServico, operador: operadorEstoque });
-    if (!r.ok) {
-      await appendTimelineEvent<OperacoesOSPayload>(prisma, {
-        storeId,
-        osId,
-        ev: makeTimelineEvent("estoque_sync_erro", "Falha ao consumir estoque real ao finalizar a OS.", { error: r.error }),
-      });
-    }
-  }
+  revalidatePath("/dashboard/operacoes-v2");
+  return next as unknown as OperacoesOSPayload;
+}
 
-  if (effective === "entregue" && next.garantia?.ativa && (next.garantia.prazoDias ?? 0) > 0) {
+/**
+ * A2-001 · N03 — entrega do Kanban/HUB legado pelo contrato oficial (`registrarEntregaV3`):
+ * guarda financeira sob a trava (quitada, a prazo autorizado, sem cobrança autorizada),
+ * estoque, termo de garantia e evento `os_entregue`. Os efeitos que só o caminho legado
+ * tinha — linha de garantia operacional (`GarantiaOrdemServico`) e automação do Omni Agent
+ * — rodam UMA vez, para quem efetivou a entrega (marcador gravado sob a trava da OS).
+ */
+async function entregarPeloContratoOficial(storeId: string, osId: string): Promise<OperacoesOSPayload> {
+  const antes = await prisma.ordemServico.findFirst({ where: { id: osId, storeId }, select: { payload: true } });
+  if (!antes?.payload) throw new Error("OS não encontrada");
+  const jaEntregue = normalizeOperacaoStatus((antes.payload as { status?: unknown }).status) === "entregue";
+
+  const entregue = (await registrarEntregaV3(storeId, osId)) as unknown as OperacoesOSPayload;
+  if (jaEntregue) return entregue;
+
+  const efeitos = await mutarPayloadOSV3({
+    storeId,
+    osId,
+    aceitarPayloadVazio: true,
+    mutate: async ({ payload }) => {
+      const atual = asOperacoesPayload<OperacoesOSPayload>(payload as unknown) as (OperacoesOSPayload & { efeitosEntregaLegadoEm?: string }) | null;
+      if (!atual || atual.efeitosEntregaLegadoEm || normalizeOperacaoStatus(atual.status) !== "entregue") {
+        return { payload: null, resultado: null };
+      }
+      const prox: OperacoesOSPayload & { efeitosEntregaLegadoEm?: string } = { ...atual, efeitosEntregaLegadoEm: nowIso() };
+      if (!prox.garantia) {
+        const snap = snapshotGarantiaOperacional(prox, prox.entregueEm ?? nowIso());
+        if (snap?.prazoDias && snap.prazoDias > 0) prox.garantia = snap;
+      }
+      return { payload: prox as unknown as OSPayloadV3, resultado: prox };
+    },
+  });
+  if (!efeitos) return entregue;
+
+  if (efeitos.garantia?.ativa && (efeitos.garantia.prazoDias ?? 0) > 0) {
     try {
       await expirarGarantiasVencidas(prisma, { storeId, ordemServicoId: osId });
       const created = await criarGarantiaOrdemServicoDb(prisma, {
         storeId,
         ordemServicoId: osId,
-        garantia: next.garantia as Garantia,
+        garantia: efeitos.garantia as Garantia,
       });
       if (created) {
         await appendTimelineEvent<OperacoesOSPayload>(prisma, {
@@ -389,25 +540,18 @@ export async function updateOSStatus(
         });
       }
     } catch {
-      // Não quebra transição de status se persistência de garantia falhar.
+      // Não quebra a entrega se a persistência da garantia falhar.
     }
   }
 
   // Automações Omni Agent: OS entregue (API legada PATCH está desativada — fonte única aqui).
-  if (currentEff !== "entregue" && effective === "entregue") {
-    const phoneDigits = String(next.cliente?.telefone ?? next.cliente?.whatsapp ?? "").replace(/\D/g, "")
-    const orcTotal = next.orcamento?.total
-    const valorTotal =
-      typeof orcTotal === "number" && Number.isFinite(orcTotal) ? orcTotal : undefined
-    void emitOsFinalizadaOmniEvent(storeId, osId, {
-      status: effective,
-      phoneDigits,
-      valorTotal,
-    })
-  }
+  const phoneDigits = String(efeitos.cliente?.telefone ?? efeitos.cliente?.whatsapp ?? "").replace(/\D/g, "");
+  const orcTotal = efeitos.orcamento?.total;
+  const valorTotal = typeof orcTotal === "number" && Number.isFinite(orcTotal) ? orcTotal : undefined;
+  void emitOsFinalizadaOmniEvent(storeId, osId, { status: "entregue", phoneDigits, valorTotal });
 
   revalidatePath("/dashboard/operacoes-v2");
-  return next as unknown as OperacoesOSPayload;
+  return efeitos;
 }
 
 /**
@@ -431,9 +575,35 @@ export async function updateOSPayload(
 ): Promise<OperacoesOSPayload> {
   await requireModuleAction(storeId, "service")
 
-  await requireOperacaoAuth(storeId, (p) => p.operacoes.editarOs, "Sem permissão para editar a OS.");
+  const permissoes = await requireOperacaoAuth(storeId, (p) => p.operacoes.editarOs, "Sem permissão para editar a OS.");
+  // A1-001: status pelo patch genérico exige a MESMA permissão de `updateOSStatus`
+  // (entregar/cancelar não são "editar"; cancelar também cancela a Conta a Receber).
+  const statusPedido = computeEffectiveOperacaoStatus(patch);
+  // A2-001 · N03: entregar tem UM caminho (contrato oficial com guarda financeira). O patch
+  // genérico não entrega — nem para quem tem `entregarOs`.
+  // Cancelar idem: o contrato de cancelamento (título travado, recusa com recebimento) vive
+  // em `updateOSStatus`/V3 — o patch genérico pulava a checagem e cancelava OS com dinheiro.
+  if (statusPedido === "entregue") {
+    throw new Error("Para entregar a OS, use o registro de entrega.");
+  } else if (statusPedido === "cancelada") {
+    throw new Error("Para cancelar a OS, use a ação de cancelamento.");
+  }
+  // A2-001 (N02 com usuário autorizado): `faturamento*` pelo patch criava, reescrevia ou CANCELAVA
+  // a Conta a Receber da OS — inclusive título já recebido, mesmo para quem tem `gerarCobranca`.
+  // Cobrança tem actions dedicadas (aprovar/recusar orçamento, gerar cobrança, edição completa,
+  // PDV de Serviço); o patch genérico não escreve faturamento para ninguém.
+  if (Object.keys(patch ?? {}).some((campo) => campo.startsWith("faturamento"))) {
+    throw new Error("A cobrança da OS não pode ser alterada por esta tela. Use as ações de cobrança da OS.");
+  }
   validatePatchIdentifiers({ storeId, osId, patch });
-  return aplicarPatchOSPayloadSobTrava(storeId, osId, () => ({ patch, transitionOpts }));
+  // SEC-02 (C6): sem `verCustos`, custos vêm do servidor (persistido por id, senão cadastro) —
+  // o valor enviado pela tela é ignorado; e a OS devolvida sai sem custo.
+  const verCustos = permissoes.operacoes.verCustos;
+  const salvo = await aplicarPatchOSPayloadSobTrava(storeId, osId, async (current, tx) => ({
+    patch: verCustos ? patch : await custosDoServidorNoPatchV3(tx, storeId, patch ?? {}, current),
+    transitionOpts,
+  }));
+  return redigirCustosOSV3(salvo, verCustos);
 }
 
 /** Patch decidido sobre o payload MAIS RECENTE (sob a trava). `null` = nada a gravar. */
@@ -525,11 +695,27 @@ async function aplicarPatchOSPayloadSobTrava(
             erroTitulo = e;
             throw e;
           }),
-        cancelContaReceberFromOS: (input) =>
-          cancelContaReceberFromOS({ ...input, db: tx }).catch((e: unknown) => {
+        cancelContaReceberFromOS: async (input) => {
+          try {
+            // A2-001 (N02): faturamento cancelado/recusado (recusa do orçamento) nunca cancela um
+            // título que já recebeu — trava o título sob a OS (OS → título) e relê antes de decidir.
+            const localKey = localKeyContaReceberOSV3(storeId, osId);
+            if (await travarTituloContaReceber(tx, storeId, { localKey })) {
+              const t = await tx.contaReceberTitulo.findUnique({
+                where: { storeId_localKey: { storeId, localKey } },
+                select: { status: true, payload: true },
+              });
+              const st = t ? normalizeReceberStatus(t.status) : null;
+              if (t && st !== "cancelado" && (st === "pago" || st === "estornado" || sumPagamentosFromHistoricoPayload(t.payload) > 0.005)) {
+                throw new Error("Esta OS possui pagamento recebido. Estorne o recebimento antes de recusar ou cancelar a cobrança.");
+              }
+            }
+            return await cancelContaReceberFromOS({ ...input, db: tx });
+          } catch (e: unknown) {
             erroTitulo = e;
             throw e;
-          }),
+          }
+        },
         makeTimelineEvent,
         appendTimelineEvent: async ({ ev }) => {
           eventosFinanceiros.push(ev as EventoTimeline);
@@ -619,7 +805,7 @@ export type OperacaoHubAcaoInput =
 /**
  * Ações operacionais seguras do Operações HUB (Fase 2): valida fluxo, atualiza payload/timeline e sincroniza status Prisma.
  */
-export async function applyOperacaoHubAcao(
+async function applyOperacaoHubAcaoSemRedacaoV3(
   storeId: string,
   osId: string,
   acao: OperacaoHubAcaoInput,
@@ -662,7 +848,7 @@ export async function applyOperacaoHubAcao(
           conteudo: "Equipamento entregue ao cliente.",
           criadoEm: nowIso(),
         };
-        return updateOSStatus(storeId, osId, "entregue", { appendTimeline: [ev] });
+        return updateOSStatusSemRedacaoV3(storeId, osId, "entregue", { appendTimeline: [ev] });
       }
       case "cancelar": {
         assertOperacaoStatusTransition(st, "cancelada");
@@ -675,7 +861,7 @@ export async function applyOperacaoHubAcao(
           conteudo: acao.motivo?.trim() ? `OS cancelada. Motivo: ${acao.motivo.trim()}` : "OS cancelada.",
           criadoEm: nowIso(),
         };
-        return updateOSStatus(storeId, osId, "cancelada", { appendTimeline: [ev] });
+        return updateOSStatusSemRedacaoV3(storeId, osId, "cancelada", { appendTimeline: [ev] });
       }
     }
   }
@@ -932,7 +1118,7 @@ export type IntencaoOrcamentoOS =
   | { kind: "aprovar_pelo_cliente" }
   | { kind: "recusar_pelo_cliente"; motivo?: string };
 
-export async function aplicarIntencaoOrcamentoOS(
+async function aplicarIntencaoOrcamentoOSSemRedacaoV3(
   storeId: string,
   osId: string,
   intencao: IntencaoOrcamentoOS,
@@ -1119,7 +1305,7 @@ function montarParcelasCobranca(total: number, modo: GerarCobrancaModo, numParce
   return [{ numero: 1, valor: t, vencimentoIso: d.toISOString() }];
 }
 
-export async function gerarCobrancaOSAction(
+async function gerarCobrancaOSActionSemRedacaoV3(
   storeId: string,
   osId: string,
   input: { modo: GerarCobrancaModo; numParcelas?: number },
@@ -1236,7 +1422,7 @@ export async function gerarCobrancaOSAction(
   return out;
 }
 
-export async function salvarChecklistTecnicoOperacaoAction(
+async function salvarChecklistTecnicoOperacaoActionSemRedacaoV3(
   storeId: string,
   osId: string,
   checklistTecnico: ChecklistTecnicoItem[],
@@ -1265,7 +1451,7 @@ export async function salvarChecklistTecnicoOperacaoAction(
   return updateOSPayload(storeId, osId, { checklistTecnico, timeline } as Partial<OperacoesOSPayload>);
 }
 
-export async function confirmarRetiradaOperacaoAction(
+async function confirmarRetiradaOperacaoActionSemRedacaoV3(
   storeId: string,
   osId: string,
   input: RetiradaCliente,
@@ -1321,7 +1507,7 @@ export async function registrarDocumentoImpressoAction(
   revalidatePath("/dashboard/operacoes-v2");
 }
 
-export async function salvarPreferenciaGarantiaOperacionalAction(
+async function salvarPreferenciaGarantiaOperacionalActionSemRedacaoV3(
   storeId: string,
   osId: string,
   input: { modo: GarantiaOperacionalModo; prazoCustom?: number },
@@ -1339,7 +1525,7 @@ export async function salvarPreferenciaGarantiaOperacionalAction(
   } as Partial<OperacoesOSPayload>);
 }
 
-export async function criarGarantiaOperacionalManualAction(
+async function criarGarantiaOperacionalManualActionSemRedacaoV3(
   storeId: string,
   osId: string,
   input: { prazoDias: number; observacoes?: string },
@@ -1545,3 +1731,52 @@ export async function criarVendaDeOSAction(os: OrdemServico): Promise<Venda> {
   }
 }
 
+
+// ─── SEC-02 (C6): respostas sem custo para quem não tem `operacoes.verCustos` ─────────────
+// A gravação já ignora custo vindo do cliente (persistido por id / cadastro), então o payload
+// redigido devolvido à tela não apaga custo ao ser reenviado.
+export async function listOS(...args: Parameters<typeof listOSSemRedacaoV3>): ReturnType<typeof listOSSemRedacaoV3> {
+  const r = await listOSSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return r.map((os) => redigirCustosOSV3(os, pode));
+}
+export async function updateOSStatus(...args: Parameters<typeof updateOSStatusSemRedacaoV3>): ReturnType<typeof updateOSStatusSemRedacaoV3> {
+  const r = await updateOSStatusSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function applyOperacaoHubAcao(...args: Parameters<typeof applyOperacaoHubAcaoSemRedacaoV3>): ReturnType<typeof applyOperacaoHubAcaoSemRedacaoV3> {
+  const r = await applyOperacaoHubAcaoSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function aplicarIntencaoOrcamentoOS(...args: Parameters<typeof aplicarIntencaoOrcamentoOSSemRedacaoV3>): ReturnType<typeof aplicarIntencaoOrcamentoOSSemRedacaoV3> {
+  const r = await aplicarIntencaoOrcamentoOSSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function gerarCobrancaOSAction(...args: Parameters<typeof gerarCobrancaOSActionSemRedacaoV3>): ReturnType<typeof gerarCobrancaOSActionSemRedacaoV3> {
+  const r = await gerarCobrancaOSActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function salvarChecklistTecnicoOperacaoAction(...args: Parameters<typeof salvarChecklistTecnicoOperacaoActionSemRedacaoV3>): ReturnType<typeof salvarChecklistTecnicoOperacaoActionSemRedacaoV3> {
+  const r = await salvarChecklistTecnicoOperacaoActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function confirmarRetiradaOperacaoAction(...args: Parameters<typeof confirmarRetiradaOperacaoActionSemRedacaoV3>): ReturnType<typeof confirmarRetiradaOperacaoActionSemRedacaoV3> {
+  const r = await confirmarRetiradaOperacaoActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function salvarPreferenciaGarantiaOperacionalAction(...args: Parameters<typeof salvarPreferenciaGarantiaOperacionalActionSemRedacaoV3>): ReturnType<typeof salvarPreferenciaGarantiaOperacionalActionSemRedacaoV3> {
+  const r = await salvarPreferenciaGarantiaOperacionalActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}
+export async function criarGarantiaOperacionalManualAction(...args: Parameters<typeof criarGarantiaOperacionalManualActionSemRedacaoV3>): ReturnType<typeof criarGarantiaOperacionalManualActionSemRedacaoV3> {
+  const r = await criarGarantiaOperacionalManualActionSemRedacaoV3(...args);
+  const pode = await podeVerCustosV3(args[0]);
+  return redigirCustosOSV3(r, pode);
+}

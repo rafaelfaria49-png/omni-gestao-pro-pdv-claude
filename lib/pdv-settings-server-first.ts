@@ -34,7 +34,7 @@ export function resolvePdvMainLayoutServerFirst(
   }
 
   // Se o servidor tiver o espelho v3PdvSectionCard
-  if (serverValue === "classico" || serverValue === "assistencia") {
+  if (serverValue === "classico" || serverValue === "assistencia" || serverValue === "ia" || serverValue === "rapido") {
     return { value: "classic", source: "server", isEligibleForBackfill: false }
   }
 
@@ -56,12 +56,19 @@ export function resolvePdvMainLayoutServerFirst(
 export function resolvePdvClassicLayoutServerFirst(
   serverValue: string | null | undefined,
   storeId: string | null | undefined,
+  serverCard?: string | null,
 ): ResolvedSetting<PdvClassicLayoutKind> {
   const sid = (storeId || "").trim()
 
   // 1. Servidor explícito
   if (serverValue === "lovable" || serverValue === "services") {
     return { value: serverValue, source: "server", isEligibleForBackfill: false }
+  }
+  if (serverCard === "assistencia" || serverCard === "ia") {
+    return { value: "services", source: "server", isEligibleForBackfill: false }
+  }
+  if (serverCard === "classico" || serverCard === "rapido") {
+    return { value: "lovable", source: "server", isEligibleForBackfill: false }
   }
 
   // 2. Fallback legado scoped por loja

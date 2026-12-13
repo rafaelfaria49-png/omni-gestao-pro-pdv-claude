@@ -5,6 +5,7 @@ import { ArrowLeft, CalendarClock, Camera, CreditCard, FileText, Globe, History,
 import type { OrdemServico } from "@/types/os";
 import { SectionShellV3 } from "../components/SectionShellV3";
 import { OSHeaderV3 } from "../components/OSHeaderV3";
+import { CentralCorrecaoOSDialog } from "../components/CentralCorrecaoOSDialog";
 import { EdicaoCompletaOSDialog } from "../components/EdicaoCompletaOSDialog";
 import { OSCommandBarV3 } from "../components/OSCommandBarV3";
 import { OSSectionV3 } from "../components/OSSectionV3";
@@ -26,7 +27,7 @@ import { EmptyStateV3 } from "../components/EmptyStateV3";
 import { ButtonV3 } from "../components/UiV3";
 import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
 import { statusMetaV3, statusV3FromOS, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
-import { aplicarTransicaoStatusV3 } from "@/lib/operacoes-v3/status-actions";
+import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { lerRecepcaoV3 } from "@/lib/operacoes-v3/workspace-model";
 import { lerPagamentoV3, PAGAMENTO_STATUS_META_V3 } from "@/lib/operacoes-v3/payment-model";
 import type { EmpresaPrintInputV3 } from "@/lib/operacoes-v3/print-model";
@@ -116,7 +117,8 @@ function Picker() {
 
 function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => void }) {
   const [edicaoAberta, setEdicaoAberta] = useState(false);
-  const { acaoEmConstrucao, navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar } = useOperacoesV3();
+  const [correcaoAberta, setCorrecaoAberta] = useState(false);
+  const { acaoEmConstrucao, navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar, podeVerCustos } = useOperacoesV3();
   const { empresaDocumentos } = useLojaAtiva();
   const pagV3 = lerPagamentoV3(os);
   const osStatus = statusV3FromOS(os);
@@ -168,7 +170,8 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
         return false;
       }
       try {
-        await aplicarTransicaoStatusV3(storeId, os.id, "cancelada", { motivo });
+        const r = await mudarStatusOSV3ComResultado(storeId, os.id, "cancelada", { motivo });
+        if (!r.ok) throw new Error(r.mensagem);
         reloadOrdem();
         reloadLista();
         notificar(`Status atualizado para "${statusMetaV3("cancelada").label}".`);
@@ -196,11 +199,15 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
       <ButtonV3 variant="outline" onClick={() => setEdicaoAberta(true)}>
         <Pencil className="h-4 w-4" aria-hidden /> Editar OS
       </ButtonV3>
+      <ButtonV3 variant="outline" onClick={() => setCorrecaoAberta(true)}>
+        <CreditCard className="h-4 w-4" aria-hidden /> Central de Correção
+      </ButtonV3>
       <ButtonV3 variant="outline" onClick={() => setPrintTipo("os_cliente")}>
         <Printer className="h-4 w-4" aria-hidden /> Imprimir
       </ButtonV3>
-      <ButtonV3 variant="outline" onClick={() => irPara("anexos")}>
-        <Camera className="h-4 w-4" aria-hidden /> Anexos
+      {/* A2-001 · F10: as fotos vivem na Prova de Entrada (a seção #anexos não existe mais — botão morto). */}
+      <ButtonV3 variant="outline" onClick={() => irPara("prova-entrada")}>
+        <Camera className="h-4 w-4" aria-hidden /> Fotos
       </ButtonV3>
       <ButtonV3 variant="outline" onClick={() => irPara("garantia")}>
         <ShieldCheck className="h-4 w-4" aria-hidden /> Garantia
@@ -227,7 +234,37 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
       </div>
 
       <OSHeaderV3 os={os} actions={quickActions} />
-      {edicaoAberta && storeId && <EdicaoCompletaOSDialog key={`${storeId}:${os.id}`} open storeId={storeId} osId={os.id} onClose={() => setEdicaoAberta(false)} onSaved={refresh} />}
+      {edicaoAberta && storeId && (
+        <EdicaoCompletaOSDialog
+          key={`${storeId}:${os.id}`}
+          open
+          storeId={storeId}
+          osId={os.id}
+          onClose={() => setEdicaoAberta(false)}
+          onSaved={refresh}
+          onOpenCorrigirDatas={() => {
+            setEdicaoAberta(false);
+            setCorrigirDatasAberto(true);
+          }}
+          onOpenCentralCorrecao={() => {
+            setEdicaoAberta(false);
+            setCorrecaoAberta(true);
+          }}
+        />
+      )}
+      {correcaoAberta && storeId && (
+        <CentralCorrecaoOSDialog
+          open
+          storeId={storeId}
+          osId={os.id}
+          deviceLabel={[os.equipamento?.marca, os.equipamento?.modelo].filter(Boolean).join(" ").trim() || undefined}
+          onClose={() => setCorrecaoAberta(false)}
+          onSaved={() => {
+            refresh();
+            notificar("Correção aplicada com auditoria.");
+          }}
+        />
+      )}
       <OSCommandBarV3 os={os} onMudarStatus={onMudarStatus} onCancelar={onCancelarOS} onAcao={acaoEmConstrucao} />
       <OSTimelineV3 os={os} />
 
@@ -302,6 +339,7 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
               onChanged={refresh}
               onIniciarServico={() => onMudarStatus("em_execucao")}
               notificar={notificar}
+              podeVerCustos={podeVerCustos}
             />
           </div>
 
@@ -437,6 +475,7 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
         empresa={empresaPrint}
         onClose={() => setPrintTipo(null)}
         onPrinted={(t) => garantiaActions.registrarImpressao(t)}
+        podeVerCustos={podeVerCustos}
       />
       <CorrigirDatasModalV3
         open={corrigirDatasAberto}

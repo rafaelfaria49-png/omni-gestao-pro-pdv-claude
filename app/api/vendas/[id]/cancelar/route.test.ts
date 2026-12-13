@@ -90,9 +90,14 @@ const h = vi.hoisted(() => {
   }
 
   const tx = {
+    // Lock por venda (OMNI-PDV-TROCAS-…-P1-001) — serialização trivial no fake.
+    $executeRaw: async () => 0,
     venda: {
       findFirst: async ({ where }: { where: Row }) =>
         db.vendas.find((v) => v.pedidoId === where.pedidoId && v.storeId === where.storeId) ?? null,
+      findUnique: async ({ where }: { where: { id: string } }) => db.vendas.find((v) => v.id === where.id) ?? null,
+      findMany: async ({ where }: { where: { storeId: string; pedidoId: { in: string[] } } }) =>
+        db.vendas.filter((v) => v.storeId === where.storeId && where.pedidoId.in.includes(String(v.pedidoId))),
       update: async ({ where, data }: { where: { id: string }; data: Row }) => {
         const v = db.vendas.find((x) => x.id === where.id)
         if (v) Object.assign(v, data)
@@ -102,6 +107,8 @@ const h = vi.hoisted(() => {
     devolucaoVenda: {
       findMany: async ({ where }: { where: Row }) =>
         db.devolucoes.filter((d) => d.storeId === where.storeId && d.vendaLocalId === where.vendaLocalId),
+      count: async ({ where }: { where: Row }) =>
+        db.devolucoes.filter((d) => d.storeId === where.storeId && d.vendaLocalId === where.vendaLocalId).length,
     },
     usoCreditoCliente: {
       findMany: async ({ where }: { where: Row }) =>
@@ -258,7 +265,9 @@ const h = vi.hoisted(() => {
       },
     },
     contaReceberTitulo: {
-      findMany: async () => db.titulos,
+      findMany: async ({ include }: { include?: unknown }) => include
+        ? db.titulos.map((t) => ({ ...t, vendas: db.vendas.filter((v) => v.contaReceberTituloId === t.id) }))
+        : db.titulos,
     },
     // 007A: o guard resolve o nome do supervisor a partir do token.
     user: {
@@ -276,10 +285,14 @@ const h = vi.hoisted(() => {
     $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
   }
 
-  return { STORE, db, estornosReceber, reset, addVenda, addCredito, addUso, prisma }
+  return { STORE, db, estornosReceber, reset, addVenda, addCredito, addUso, prisma, tx }
 })
 
-vi.mock("@/lib/prisma", () => ({ prisma: h.prisma, prismaEnsureConnected: async () => {} }))
+vi.mock("@/lib/prisma", async () => {
+  const { attachG002EmpresaFake } = await import("@/test/gastos/g002-fixtures")
+  attachG002EmpresaFake(h.tx)
+  return { prisma: h.prisma, prismaEnsureConnected: async () => {} }
+})
 vi.mock("@/lib/ops-api-gate", () => ({
   opsLojaIdFromRequest: vi.fn(() => h.STORE),
   requireOpsSubscription: vi.fn(async () => ({ ok: true })),
@@ -306,6 +319,7 @@ vi.mock("@/lib/financeiro/services/movimentacoes-service", () => ({
   }),
 }))
 vi.mock("@/lib/financeiro/services/contas-receber-service", () => ({
+  travarTitulosECarteirasParaEstornoReceber: async () => undefined,
   cancelContaReceber: vi.fn(async () => ({ ok: true })),
 }))
 vi.mock("@/lib/financeiro/services/fechamento-service", () => ({

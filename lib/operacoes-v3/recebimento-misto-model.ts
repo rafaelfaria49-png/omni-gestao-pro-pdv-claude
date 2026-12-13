@@ -79,6 +79,8 @@ export type RecebimentoMistoErroCodigoV3 =
   | "sem_permissao"
   | "periodo_fechado"
   | "caixa_fechado"
+  /** SECURITY-CLOSURE-003: sessão de outro operador/legada sem autorização do supervisor. */
+  | "sessao_caixa_nao_autorizada"
   | "os_nao_encontrada"
   | "os_cancelada"
   | "sem_valor"

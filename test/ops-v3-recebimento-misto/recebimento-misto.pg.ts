@@ -7,14 +7,15 @@
  */
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-const sessao = vi.hoisted(() => ({ id: "qa-misto-admin", name: "Operador QA", role: "ADMIN" }));
+const sessao = vi.hoisted(() => ({ id: "qa-misto-admin", name: "Operador QA", role: "ADMIN", lojas: [] as string[] }));
 vi.mock("@/auth", () => ({
-  auth: vi.fn(async () => ({ user: { id: sessao.id, name: sessao.name, role: sessao.role, storeAccess: "all" } })),
+  auth: vi.fn(async () => ({ user: { id: sessao.id, name: sessao.name, role: sessao.role, storeAccess: "all", allowedStoreIds: [...sessao.lojas], storeModules: Object.fromEntries(sessao.lojas.map((id) => [id, ["finance", "pdv", "cash", "catalog", "service", "sales"]])) } })),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import type { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
+import { registroFinanceiroDaEmpresa } from "@/lib/gastos/financeiro-scope";
 import {
   estornarRecebimentoOSV3,
   lancarOSAPrazoV3,
@@ -76,6 +77,7 @@ type Payload = Record<string, any>;
 async function novaLoja(): Promise<string> {
   const id = `qa-misto-${SUFIXO}-${++seq}`;
   await prisma.store.create({ data: { id, name: `Loja QA misto ${seq}` } });
+  sessao.lojas.push(id);
   lojasCriadas.push(id);
   return id;
 }
@@ -114,7 +116,8 @@ async function novaOS(storeId: string, opts: { status?: string } = {}): Promise<
 }
 
 async function abrirCaixa(storeId: string): Promise<string> {
-  const s = await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA" } });
+  // SECURITY-CLOSURE-003: sessão aberta pelo PRÓPRIO operador (autoria que a rota oficial /api/ops/caixa/abrir grava).
+  const s = await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA", payload: { aberturaV3: { usuarioId: sessao.id } } } });
   return s.id;
 }
 
@@ -157,7 +160,7 @@ function guard(storeId: string, osId: string, s: Awaited<ReturnType<typeof estad
     payload: s.payload as never,
     prismaValorTotal: s.os.valorTotal,
     titulo: s.titulo
-      ? { id: s.titulo.id, storeId: s.titulo.storeId, localKey: s.titulo.localKey, valor: s.titulo.valor, status: s.titulo.status, payload: s.titulo.payload }
+      ? registroFinanceiroDaEmpresa({ id: s.titulo.id, storeId: s.titulo.storeId, localKey: s.titulo.localKey, valor: s.titulo.valor, status: s.titulo.status, payload: s.titulo.payload }, storeId)
       : null,
   });
 }

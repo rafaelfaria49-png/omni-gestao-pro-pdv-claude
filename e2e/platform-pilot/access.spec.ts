@@ -244,8 +244,19 @@ test("senha temporária exige troca própria e revoga sessões; desativação in
 
 test("Financeiro concedido mantém analytics e mutações dentro da loja validada", async () => {
   const owner = await login("owner"), actor = await login("adminA")
+  const contasPagar = "/api/ops/contas-pagar-list"
+  expect((await actor.get(contasPagar, { headers: headers() })).status()).toBe(403)
   try {
     await policy(owner, "pilot-a", [...BASIC_MODULE_ACCESS.modules, "finance"])
+    const payable = await actor.get(contasPagar, { headers: headers() })
+    expect(payable.status()).toBe(200)
+    const payload = await payable.json()
+    expect(payload.rows).toContainEqual(expect.objectContaining({ id: "pilot-pagar-a", valor: 80 }))
+    expect(JSON.stringify(payload)).not.toContain("Obrigação Privada B")
+    expect((await actor.get(contasPagar, { headers: headers("pilot-b") })).status()).toBe(403)
+    expect((await actor.get(`${contasPagar}?lojaId=pilot-b`, { headers: headers() })).status()).toBe(403)
+    const cashier = await login("cashier")
+    expect((await cashier.get(contasPagar, { headers: headers() })).status()).toBe(403)
     const analytics = await actor.get("/api/financeiro/analytics", { headers: headers() })
     expect(analytics.status()).toBe(200)
     const data = await analytics.json()

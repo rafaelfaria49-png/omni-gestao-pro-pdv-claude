@@ -98,22 +98,51 @@ export function termoGarantiaTextoV3(termo: TermoGarantiaV3): string {
 // ----------------------------------------------------------------------------
 
 const SUGESTAO_KEYWORDS: { id: GarantiaModeloIdV3; termos: string[] }[] = [
-  { id: "tela", termos: ["tela", "display", "touch", "lcd", "frontal", "oled"] },
+  // Câmera antes de tela: "câmera frontal" é câmera, não tela ("frontal").
+  // "traseira" sozinho NÃO é câmera (tampa/vidro traseiro): câmera traseira bate por "câmera".
+  { id: "camera", termos: ["camera", "câmera", "lente"] },
+  { id: "tela", termos: ["tela", "display", "touch", "lcd", "frontal", "oled", "amoled"] },
   { id: "bateria", termos: ["bateria", "battery", "pilha"] },
   { id: "conector", termos: ["conector", "carga", "flex de carga", "dock", "v8", "usb"] },
-  { id: "camera", termos: ["camera", "câmera", "lente", "traseira"] },
   { id: "alto_falante", termos: ["alto-falante", "alto falante", "falante", "auto-falante", "speaker", "campainha", "auricular"] },
-  { id: "microfone", termos: ["microfone", "mic ", " mic"] },
-  { id: "placa", termos: ["placa", "reball", "reballing", "ci ", "curto", "chip", "solda"] },
+  { id: "microfone", termos: ["microfone", "mic"] },
+  { id: "placa", termos: ["placa", "reball", "reballing", "ci", "curto", "chip", "solda", "microsolda"] },
   { id: "software", termos: ["software", "formatação", "formatacao", "desbloqueio", "atualização", "atualizacao", "sistema", "icloud", "frp", "senha"] },
 ];
 
+function escapeRegExp(v: string): string {
+  return v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Correspondência por fronteira de palavra Unicode (C4): evita falsos positivos
+ * de substring como "ci" batendo em "serviço especial" ou "transferência".
+ */
+function hasKeywordWord(texto: string, termo: string): boolean {
+  const clean = termo.trim().toLowerCase();
+  if (!clean) return false;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(clean)}(?![\\p{L}\\p{N}])`, "iu");
+  return re.test(texto);
+}
+
+/**
+ * Reparo FÍSICO sem modelo publicado próprio (tampa/vidro traseiro, carcaça, botões, flex…):
+ * troca/reparo de componente do aparelho ⇒ natureza durável. Não escolhe modelo nem texto.
+ */
+const TERMOS_REPARO_FISICO = ["tampa", "traseira", "traseiro", "vidro", "carcaça", "carcaca", "aro", "chassi", "moldura", "botão", "botao", "botões", "botoes", "flex", "gaveta", "bandeja", "vibracall", "biometria", "sensor"];
+
+/** A descrição indica reparo físico de componente (durável), com ou sem modelo publicado? */
+export function reparoFisicoPorDescricaoV3(descricao: string | null | undefined): boolean {
+  const q = (descricao ?? "").toLowerCase().trim();
+  return !!q && TERMOS_REPARO_FISICO.some((t) => hasKeywordWord(q, t));
+}
+
 /** Sugere o modelo de garantia a partir de uma descrição de serviço; null se nada bate. */
 export function sugerirGarantiaPorDescricaoV3(descricao: string | null | undefined): GarantiaModeloIdV3 | null {
-  const q = (descricao ?? "").toLowerCase();
-  if (!q.trim()) return null;
+  const q = (descricao ?? "").toLowerCase().trim();
+  if (!q) return null;
   for (const { id, termos } of SUGESTAO_KEYWORDS) {
-    if (termos.some((t) => q.includes(t))) return id;
+    if (termos.some((t) => hasKeywordWord(q, t))) return id;
   }
   return null;
 }

@@ -62,7 +62,7 @@ export function isNovaOSDraftMeaningfulV3(draft: NovaOSDraftV3 | null | undefine
   if (pg && (pg.forma !== "a_combinar" || hasText(pg.observacao) || hasText(pg.vencimentoPrevisto) || (pg.sinal ?? 0) > 0)) return true;
 
   const g = draft.garantia;
-  if (g && (g.modelo !== "sem_garantia" || hasText(g.termo))) return true;
+  if (g && ((g.modelo !== "nao_definida" && g.modelo !== "sem_garantia") || hasText(g.termo))) return true;
 
   const r = draft.recepcao;
   if (r && (hasText(r.recebidoPor) || hasText(r.previsaoEntrega) || r.origem !== "balcao" || r.prioridade !== "media" || r.localFisico !== "balcao")) {
