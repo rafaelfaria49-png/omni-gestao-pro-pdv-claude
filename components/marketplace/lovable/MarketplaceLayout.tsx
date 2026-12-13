@@ -47,6 +47,7 @@ import { MarketplaceConnectionsReal } from "@/components/marketplace/Marketplace
 import { MarketplaceCatalogReal } from "@/components/marketplace/MarketplaceCatalogReal";
 import { MarketplaceAnnouncementsPanel } from "@/components/marketplace/MarketplaceAnnouncementsPanel";
 
+import { MercadoLivreCommercial } from "@/components/marketplace/MercadoLivreCommercial";
 import { MercadoLivreOperations } from "@/components/marketplace/MercadoLivreOperations";
 
 const PENDING_TOAST_DESCRIPTION =
@@ -430,7 +431,10 @@ export default function MarketplaceLayout() {
 
           {/* ============ Ações rápidas ============ */}
           <section>
-            <SectionHeader icon={Zap} title="Ações rápidas" subtitle="Em preparação" />
+            <SectionHeader icon={Zap} title="Ações rápidas" subtitle="Em preparação" action={lojaAtivaId &&
+              <a href="#comercial-mercado-livre" className="rounded-lg border border-border px-3 py-2 text-sm font-medium text-primary hover:bg-muted">
+                Precificação e rascunhos do Mercado Livre
+              </a>} />
             <div className="surface-card rounded-2xl border border-border bg-card p-3 flex flex-wrap gap-2">
               {quickActions.map((q) => {
                 const Icon = q.icon;
@@ -486,6 +490,7 @@ export default function MarketplaceLayout() {
             />
           </section>
 
+          {lojaAtivaId && <MercadoLivreCommercial key={lojaAtivaId} storeId={lojaAtivaId} />}
           {lojaAtivaId && <MercadoLivreOperations key={lojaAtivaId} storeId={lojaAtivaId} />}
           {/* ============ SAC Unificado ============ */}
           <section>

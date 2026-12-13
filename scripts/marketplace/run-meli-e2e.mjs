@@ -80,8 +80,12 @@ try {
     await db.$executeRawUnsafe(`GRANT SELECT, INSERT${stateful ? ", UPDATE" : ""} ON public.meli_lifecycle_${table} TO meli_qa`)
   }
   await db.$executeRawUnsafe("GRANT SELECT ON public.depositos, public.produto_depositos TO meli_qa")
+  await db.$executeRawUnsafe("GRANT SELECT ON public.identificadores_produto, public.product_media TO meli_qa")
+  await db.$executeRawUnsafe("GRANT SELECT, INSERT ON public.meli_commercial_entries, public.meli_commercial_events TO meli_qa")
+  await db.$executeRawUnsafe('GRANT UPDATE ("state", "updatedAt") ON public.meli_commercial_entries TO meli_qa')
 
   const stores = [
+    { id: "meli-qa-commercial", cnpj: "00.000.000/0008-68" },
     { id: "meli-qa-lifecycle", cnpj: "00.000.000/0007-87" },
     { id: "meli-qa-a", cnpj: "00.000.000/0001-91" },
     { id: "meli-qa-b", cnpj: "00.000.000/0002-72" },
@@ -94,6 +98,7 @@ try {
     ...store, name: store.id, moduleAccess: store.id === "meli-qa-no-module" ? { version: 1, modules: ["home"] } : Prisma.DbNull,
   })) })
   const users = [
+    ["manager-commercial", ["meli-qa-commercial"]],
     ["manager-lifecycle", ["meli-qa-lifecycle"]],
     ["manager-a", ["meli-qa-a", "meli-qa-off", "meli-qa-no-module", "meli-qa-new"]],
     ["manager-b", ["meli-qa-b"]],
@@ -119,6 +124,26 @@ try {
     { id: "m02-pelicula", storeId: "meli-qa-m02", name: "Película interna", sku: "PEL-QA", price: 15, stock: 40 },
     { id: "m02-outra-loja", storeId: "meli-qa-off", name: "Película de outra loja", sku: "PEL-QA", price: 15, stock: 7 },
   ] })
+  const commercialStore = "meli-qa-commercial"
+  const commercialProduct = "m89-e2e-product"
+  const commercialItem = "MLB900812"
+  const commercialSeller = "745008"
+  await db.produto.create({ data: { id: commercialProduct, storeId: commercialStore, name: "Bolsa sintética QA", sku: "BOL-QA",
+    brand: "Marca QA", barcode: "7891234567895", price: 149.9, precoCusto: 37, stock: 20 } })
+  await db.productMedia.create({ data: { id: "m89-e2e-media", storeId: commercialStore, productId: commercialProduct,
+    url: "https://catalogo.example.invalid/bolsa.jpg" } })
+  const externalListing = await db.marketplaceExternalListing.create({ data: {
+    externalItemId: commercialItem, sellerId: commercialSeller, storeId: commercialStore, provider: "MERCADO_LIVRE",
+    title: "Bolsa vinculada QA", status: "active", currency: "BRL", price: 139.9, firstImportId: "qa-m89", lastImportId: "qa-m89", lastSeenAt: new Date(),
+  } })
+  await db.marketplaceListingLink.create({ data: { id: "m89-e2e-link", storeId: commercialStore,
+    externalListingId: externalListing.id, produtoId: commercialProduct, matchedBy: "manual", confirmedBy: "qa" } })
+  const order = { storeId: commercialStore, sellerId: commercialSeller, appId: "99990001", source: "synthetic", externalId: "820009" }
+  const observedAt = new Date("2026-12-12T13:00:00Z")
+  await db.meliLifecycleOrder.create({ data: { ...order, status: "paid", externalDate: observedAt, orderVersion: observedAt,
+    digest: "qa-m89", summary: { currency: "BRL", shipment: { id: "81235", phase: "dispatch" } } } })
+  await db.meliLifecycleOrderItem.create({ data: { ...order, lineKey: commercialItem + ":", listingId: commercialItem,
+    variationId: "", title: "Bolsa sintética QA", quantity: 1, unitPrice: 149.9, productId: commercialProduct, bindingId: "m89-e2e-link", condition: "dispatched" } })
 } finally {
   await db.$disconnect()
 }
@@ -138,7 +163,7 @@ const runtimeEnv = {
   ...localEnv, NODE_ENV: "production", AUTH_URL: origin, NEXTAUTH_URL: origin, AUTH_TRUST_HOST: "true",
   AUTH_SECRET: authSecret, AUTH_SESSION_REVOCATION: "on", NEXT_TELEMETRY_DISABLED: "1",
   OTEL_SDK_DISABLED: "true", OTEL_TRACES_EXPORTER: "none", VERCEL_ENV: "preview", MELI_OAUTH_ENABLED: "1",
-  MELI_OAUTH_STORE_ALLOWLIST: "meli-qa-a,meli-qa-b,meli-qa-no-module,meli-qa-new,meli-qa-m02,meli-qa-lifecycle",
+  MELI_OAUTH_STORE_ALLOWLIST: "meli-qa-a,meli-qa-b,meli-qa-no-module,meli-qa-new,meli-qa-m02,meli-qa-lifecycle,meli-qa-commercial",
   MELI_OAUTH_CLIENT_ID: "99990001", MELI_OAUTH_CLIENT_SECRET: clientSecret, MELI_OAUTH_ENCRYPTION_KEY: encryptionKey,
   MELI_OAUTH_REDIRECT_URI: origin + "/api/marketplace/mercado-livre/callback", MELI_E2E_PROVIDER_EVENTS: events,
 }

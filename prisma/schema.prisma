@@ -179,6 +179,7 @@ model Store {
   meliLifecycleAfterSale MeliLifecycleAfterSale[]
   meliLifecyclePolicies MeliLifecyclePolicy[]
   meliLifecycleProposals MeliLifecycleProposal[]
+  meliCommercialEntries MeliCommercialEntry[]
 
   @@map("stores")
   documentosGastos DocumentoGasto[]
@@ -5751,4 +5752,44 @@ model MeliLifecycleProposal {
   @@unique([storeId, sellerId, appId, source, targetKey, inputDigest], name: "meli_proposal_key")
   @@index([storeId, sellerId, appId, source, targetKey, createdAt])
   @@map("meli_lifecycle_proposals")
+}
+
+model MeliCommercialEntry {
+  storeId     String
+  store       Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sellerId    String
+  appId       String
+  id          String
+  revision    Int
+  kind        String
+  state       String
+  payload     Json
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  events      MeliCommercialEvent[]
+
+  @@id([storeId, sellerId, appId, id, revision], name: "meli_commercial_revision")
+  @@index([storeId, sellerId, appId, state, updatedAt], map: "meli_commercial_queue_idx")
+  @@map("meli_commercial_entries")
+}
+
+model MeliCommercialEvent {
+  storeId     String
+  sellerId    String
+  appId       String
+  mutationId  String
+  entryId     String
+  revision    Int
+  entry       MeliCommercialEntry @relation(fields: [storeId, sellerId, appId, entryId, revision], references: [storeId, sellerId, appId, id, revision], onDelete: Cascade, onUpdate: Restrict)
+  actor       String
+  action      String
+  digest      String
+  state       String
+  diagnostic  String?
+  createdAt   DateTime @default(now())
+
+  @@id([storeId, sellerId, appId, mutationId], name: "meli_commercial_mutation")
+  @@index([storeId, sellerId, appId, entryId, createdAt], map: "meli_commercial_audit_idx")
+  @@map("meli_commercial_events")
 }
