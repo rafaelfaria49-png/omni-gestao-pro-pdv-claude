@@ -525,7 +525,7 @@ ALTER TABLE "loyalty_rules_versions"
   ADD CONSTRAINT "loyalty_rules_versions_state_chk" CHECK ("state" IN ('RASCUNHO','PUBLICADA','CANCELADA')),
   ADD CONSTRAINT "loyalty_rules_versions_number_chk" CHECK ("number" >= 1),
   ADD CONSTRAINT "loyalty_rules_versions_published_chk" CHECK (
-    "state" = 'RASCUNHO' OR ("effectiveFrom" IS NOT NULL AND "publishedAt" IS NOT NULL AND "simulatedChecksum" = "checksum")
+    "state" = 'RASCUNHO' OR ("effectiveFrom" IS NOT NULL AND "publishedAt" IS NOT NULL AND "simulatedChecksum" IS NOT NULL AND "simulatedChecksum" = "checksum")
   ),
   ADD CONSTRAINT "loyalty_rules_versions_rules_chk" CHECK (jsonb_typeof("rules") = 'object');
 
