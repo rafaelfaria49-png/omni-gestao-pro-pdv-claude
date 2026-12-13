@@ -20,6 +20,7 @@
  * Recusa host que não seja loopback. Nunca toca banco real.
  * Uso: PG_ADMIN_URL=postgresql://user:senha@127.0.0.1:5432/postgres node scripts/ci/run-root-pg-suites.mjs
  */
+import { randomBytes } from "node:crypto"
 import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -85,6 +86,7 @@ export const MANIFESTO = [
   { db: "ops_v3_a3_enum_qa_ci", envs: ["OPS_V3_A3_ENUM_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-enum/cancelada.pg.test.ts"] },
   // OMNI-GESTOR-MONEY-LEGACY-COMPATIBILITY-FINAL-004: gatilho G002 venda × título com legado cruzado.
   // Preparo "aparelhos" = migrations REAIS (os gatilhos não estão no datamodel).
+  { db: "omni_stock_position_ci", envs: ["STOCK_POSITION_TEST_DATABASE_URL"], preparo: "stock-position", arquivos: ["test/estoque/stock-position.pg.test.ts"] },
   { db: "gastos_venda_titulo_legado_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "GASTOS_LEGADO_PG_URL"], preparo: "aparelhos", arquivos: ["test/gastos/venda-titulo-legado.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001 · P-2: GET das rotas REST legadas de OS sem senha/credenciais/imagens.
   { db: "ops_v3_a3_rest_qa_ci", envs: ["OPS_V3_A3_REST_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-rest/rotas-legadas-dto.pg.test.ts"] },
@@ -170,6 +172,17 @@ function main() {
         execFileSync(process.execPath, ["scripts/aparelhos/prepare-pg.mjs"], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] })
       } else {
         prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", datamodel], env)
+        if (grupo.preparo === "stock-position") {
+          const token = randomBytes(16).toString("hex")
+          sql(admin, `ALTER DATABASE ${grupo.db} SET "omni.stock_position_fixture" TO '${token}'`)
+          env.STOCK_POSITION_FIXTURE_TOKEN = token
+          const folder = "prisma/migrations/20261213103000_omni_stock_position_foundation"
+          for (const file of ["down.sql", "migration.sql", "down.sql", "migration.sql"]) {
+            prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", join(folder, file)], env)
+          }
+          prisma(["migrate", "diff", "--from-url", url, "--to-schema-datamodel", "prisma/schema.prisma", "--exit-code"], env)
+          console.log("STOCK_POSITION_MIGRATION_DRIFT_ZERO")
+        }
       }
       const r = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...grupo.arquivos, "--maxWorkers=1", "--testTimeout=120000", "--hookTimeout=120000"], {
         env: { ...process.env, ...env },

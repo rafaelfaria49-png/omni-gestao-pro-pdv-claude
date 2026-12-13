@@ -136,6 +136,7 @@ const withPWA = withPWAInit({
 })
 
 const isVercel = process.env.VERCEL === "1"
+const isHostedPreview = isVercel && process.env.VERCEL_ENV === "preview"
 
 /**
  * Carimbo de versão do build (PWA stale guard).
@@ -207,7 +208,18 @@ const nextConfig = {
     // dos workers. Isole as compilações sequenciais para liberar memória entre elas.
     webpackBuildWorker: true,
     webpackMemoryOptimizations: true,
+    ...(isHostedPreview && { cpus: 2 }),
   },
+  ...(isHostedPreview && {
+    webpack(config, { dev }) {
+      // O Preview usa a máquina padrão. Limita o pico de memória do build Webpack.
+      if (!dev) {
+        config.cache = false
+        config.parallelism = 8
+      }
+      return config
+    },
+  }),
   env,
   /**
    * CATALOGO-APARELHOS-SEEDS-TRACING-002 — o loader server-only (`lib/catalogo-aparelhos/

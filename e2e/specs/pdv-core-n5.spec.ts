@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
-import { CUSTOMER, ORIGIN, OPS_KEY, STORE, SURFACES, SyntheticBackend, seedStorage, type Surface } from "../fixtures/pdv-core"
+import { CUSTOMER, INVENTORY, ORIGIN, OPS_KEY, STORE, SURFACES, SyntheticBackend, seedStorage, type Surface } from "../fixtures/pdv-core"
 import type { SaleRecord } from "../../lib/operations-sale-types"
 import type { useOperationsStore } from "../../lib/operations-store"
 
@@ -31,12 +31,16 @@ async function state(page: Page) {
     events: window.__n5.events.filter((event) => event.event === "venda_finalizada"),
   }), CUSTOMER.document)
 }
-async function mount(page: Page, surface: Surface) {
+async function boot(page: Page, surface: Surface | "next") {
   const storage: Record<string, string> = {}
   seedStorage({ setItem: (key, value) => { storage[key] = value } }, surface)
   await page.addInitScript((entries) => { for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value) }, storage)
   await page.goto(`/?surface=${surface}`)
   await expect.poll(async () => page.evaluate(() => window.__n5?.ops.caixa.isOpen)).toBe(true)
+}
+
+async function mount(page: Page, surface: Surface) {
+  await boot(page, surface)
   await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
   await page.keyboard.press("Insert")
   const avulso = page.getByRole("dialog", { name: /Item Avulso/i })
@@ -193,4 +197,19 @@ for (const surface of SURFACES) test.describe(surface, () => {
     expect(audits()[0].detail).toContain("100,00")
     expect(sale.paymentBreakdown?.pix).toBe(100)
   })
+})
+
+test("Next — SKU do estoque passa pela finalização do PDV", async ({ page }) => {
+  await boot(page, "next")
+  const sku = INVENTORY[0]
+  const scan = page.getByPlaceholder("Bipe o código de barras ou digite o produto")
+  await scan.fill(sku.sku)
+  await scan.press("Enter")
+  await page.getByRole("button", { name: "Finalizar Venda (F12)" }).click()
+  await pix(page)
+  await finish(page)
+  const sale = await confirmed(page)
+  expect(backend.posts).toHaveLength(1)
+  expect(sale.lines).toMatchObject([{ inventoryId: sku.id, quantity: 1 }])
+  expect(backend.posts[0].sale.lines).toEqual(sale.lines)
 })

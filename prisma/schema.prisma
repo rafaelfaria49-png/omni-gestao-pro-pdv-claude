@@ -866,6 +866,7 @@ model Produto {
   chavesIdentificacao    IdentificadorChave[]
 
   /** Vestuário P02: alvo das FKs compostas (produto, loja). `id` já é único; não muda nenhum dado. */
+  stockPositionProfile StockPositionProduct?
   @@unique([id, storeId], name: "id_storeId")
   @@unique([storeId, sku], name: "storeId_sku")
   @@unique([storeId, barcode], name: "storeId_barcode")
@@ -925,6 +926,8 @@ model MovimentacaoEstoque {
 
   createdAt DateTime @default(now()) @map("createdAt")
 
+  stockPhysicalLines StockPhysicalLedgerLine[]
+  @@unique([id, storeId, produtoId], map: "stock_ledger_movement_scope_key")
   @@index([storeId])
   @@index([storeId, produtoId])
   @@index([storeId, createdAt])
@@ -955,6 +958,8 @@ model Deposito {
 
   produtoDepositos ProdutoDeposito[]
 
+  stockPositions StockPosition[]
+  @@unique([storeId, id], map: "stock_warehouse_scope_key")
   @@unique([storeId, codigo], name: "storeId_codigo")
   @@index([storeId])
   @@map("depositos")
@@ -4098,6 +4103,8 @@ model AparelhoFisico {
   perfilComercial ComercialPerfilUnidade?
   custosAplicados ComercialCustoLancamento[]
 
+  stockPositions StockPosition[]
+  @@unique([id, storeId, produtoId], map: "stock_apparatus_product_scope_key")
   @@unique([storeId, codigoInterno])
   @@unique([id, storeId])
   @@index([storeId, status])
@@ -4616,6 +4623,7 @@ model VestuarioVariante {
   identificadores IdentificadorProduto[]
   chavesIdentificacao IdentificadorChave[]
 
+  stockPositions StockPosition[]
   @@unique([id, storeId, produtoId], name: "id_storeId_produtoId")
   @@unique([storeId, produtoId, corId, tamanhoId], name: "storeId_produtoId_corId_tamanhoId")
   @@unique([storeId, sku], name: "storeId_sku")
@@ -5446,4 +5454,145 @@ model SupervisorStorePolicy {
   updatedAt              DateTime @updatedAt @map("updatedAt")
 
   @@map("supervisor_store_policies")
+}
+
+enum StockPositionKind {
+  SIMPLE
+  VARIANT
+  SERIALIZED
+}
+
+enum StockQuantityUnit {
+  UNIT
+  GRAM
+}
+
+enum StockHoldState {
+  PROPOSED
+  ACTIVE
+  CONSUMED
+  RELEASED
+}
+
+/// Modo e unidade de medida da projeção por produto. Sem autoridade sobre o PDV.
+model StockPositionProduct {
+  storeId    String
+  productId  String
+  product    Produto            @relation(fields: [productId, storeId], references: [id, storeId], onDelete: Restrict, onUpdate: Restrict)
+  kind       StockPositionKind
+  unit       StockQuantityUnit
+  positions  StockPosition[]
+
+  @@id([productId, storeId], name: "stock_product_key")
+  @@unique([storeId, productId, kind, unit], name: "stock_product_profile", map: "stock_position_product_profile_key")
+  @@map("stock_position_products")
+}
+
+/// Posição física auditada, cuja quantidade é a última observação aprovada.
+model StockPosition {
+  id           String               @id @default(cuid())
+  storeId      String
+  productId    String
+  kind         StockPositionKind
+  unit         StockQuantityUnit
+  profile      StockPositionProduct @relation(fields: [storeId, productId, kind, unit], references: [storeId, productId, kind, unit], onDelete: Restrict, onUpdate: Restrict)
+  stockUnitKey String
+  variantId    String?
+  variant      VestuarioVariante?   @relation(fields: [variantId, storeId, productId], references: [id, storeId, produtoId], onDelete: Restrict, onUpdate: Restrict)
+  apparatusId  String?
+  apparatus    AparelhoFisico?      @relation(fields: [apparatusId, storeId, productId], references: [id, storeId, produtoId], onDelete: Restrict, onUpdate: Restrict)
+  warehouseId  String
+  warehouse    Deposito             @relation(fields: [storeId, warehouseId], references: [storeId, id], onDelete: Restrict, onUpdate: Restrict)
+  quantityBase BigInt               @default(0)
+  revision     Int                  @default(0)
+  observedAt   DateTime?
+  observations StockPositionObservation[]
+  ledgerLines  StockPhysicalLedgerLine[]
+  holds        StockPositionHold[]
+
+  @@unique([storeId, productId, stockUnitKey, warehouseId], name: "stock_position_key", map: "stock_position_identity_key")
+  @@unique([storeId, productId, id], name: "stock_position_scope", map: "stock_position_scope_key")
+  @@unique([storeId, productId, id, unit], map: "stock_position_measure_key")
+  @@index([storeId, warehouseId], map: "stock_position_warehouse_idx")
+  @@map("stock_positions")
+}
+
+model StockPositionObservation {
+  storeId        String
+  productId      String
+  positionId     String
+  position       StockPosition @relation(fields: [storeId, productId, positionId, unit], references: [storeId, productId, id, unit], onDelete: Restrict, onUpdate: Restrict)
+  revision       Int
+  quantityBase   BigInt
+  unit           StockQuantityUnit
+  sourceMeasure  String
+  observedAt     DateTime
+  evidenceRef    String
+  evidenceDigest String
+  observedBy     String
+  reviewedBy     String
+  idempotencyKey String
+  inputDigest    String
+  createdAt      DateTime @default(now())
+
+  @@id([storeId, idempotencyKey], name: "stock_observation_command")
+  @@unique([positionId, revision], map: "stock_position_observation_revision_key")
+  @@unique([positionId, evidenceDigest], map: "stock_position_observation_evidence_key")
+  @@map("stock_position_observations")
+}
+
+/// Atribuição física para uma parcela do delta de uma movimentação legada que já existe.
+model StockPhysicalLedgerLine {
+  id             String                @id @default(cuid())
+  storeId        String
+  productId      String
+  positionId     String
+  position       StockPosition         @relation(fields: [storeId, productId, positionId], references: [storeId, productId, id], onDelete: Restrict, onUpdate: Restrict)
+  movementId     String
+  movement       MovimentacaoEstoque   @relation(fields: [movementId, storeId, productId], references: [id, storeId, produtoId], onDelete: Restrict, onUpdate: Restrict)
+  originalId     String?
+  original       StockPhysicalLedgerLine? @relation("StockPhysicalReversal", fields: [storeId, productId, positionId, originalId], references: [storeId, productId, positionId, id], onDelete: Restrict, onUpdate: Restrict)
+  reversals      StockPhysicalLedgerLine[] @relation("StockPhysicalReversal")
+  deltaBase      BigInt
+  sourceMeasure  String
+  attributedBy   String
+  origin         String
+  evidenceDigest String
+  evidenceRef    String
+  idempotencyKey String
+  inputDigest    String
+  createdAt      DateTime              @default(now())
+
+  @@unique([storeId, idempotencyKey], name: "stock_ledger_command", map: "stock_ledger_scope_command_key")
+  @@unique([storeId, productId, positionId, id], map: "stock_ledger_physical_scope_key")
+  @@unique([storeId, movementId, positionId], map: "stock_ledger_movement_position_key")
+  @@index([storeId, productId, positionId, originalId], map: "stock_ledger_original_idx")
+  @@map("stock_physical_ledger_lines")
+}
+
+/// Contrato para fase futura. O SQL impede reservas ativas ou consumo nesta revisão.
+model StockPositionHold {
+  id            String         @id @default(cuid())
+  storeId       String
+  productId     String
+  positionId    String
+  position      StockPosition  @relation(fields: [storeId, productId, positionId], references: [storeId, productId, id], onDelete: Restrict, onUpdate: Restrict)
+  channel       String
+  accountRef    String
+  requestRef    String
+  lineRef       String
+  quantityBase  BigInt
+  consumedBase  BigInt         @default(0)
+  releasedBase  BigInt         @default(0)
+  state         StockHoldState @default(PROPOSED)
+  revision      Int            @default(1)
+  expiresAt     DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@unique([storeId, channel, accountRef, requestRef, lineRef, positionId], map: "stock_hold_source_line_position_key")
+  @@index([storeId, productId, positionId, state, expiresAt], map: "stock_hold_position_state_idx")
+  @@index([storeId, state, expiresAt], map: "stock_hold_store_expiry_idx")
+  @@index([state, expiresAt, id], map: "stock_hold_expiry_idx")
+  @@map("stock_position_holds")
 }
