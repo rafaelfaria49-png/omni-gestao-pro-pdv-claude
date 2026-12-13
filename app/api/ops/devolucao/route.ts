@@ -252,6 +252,7 @@ export async function POST(req: Request) {
           })
           const disp = linhasComDisponibilidade(linhasDaVenda(vendaOrigem.payload, vendaOrigem.itens), anteriores).linhas
           const livrePorChave = new Map<string, number>()
+          const physicalItems = new Set(vendaOrigem.itens.filter((item) => item.quantidade > 0).map((item) => item.inventoryId))
           const aliases = new Map<string, string>()
           for (const l of disp) {
             const canonical = l.produtoId || l.inventoryId
@@ -268,7 +269,8 @@ export async function POST(req: Request) {
             if (!k) continue
             const canonical = aliases.get(k) ?? k
             const livre = livrePorChave.get(canonical)
-            if ((atomicScope && livre === undefined && !isVirtualSaleLine(k)) || (livre !== undefined && it.quantidade > livre)) {
+            if ((atomicScope && !isVirtualSaleLine(k) && (livre === undefined || !physicalItems.has(canonical))) ||
+              (livre !== undefined && it.quantidade > livre)) {
               throw new DevolucaoAcimaDoDisponivelError(it.nome || k, livre ?? 0)
             }
             if (livre !== undefined) {
@@ -413,7 +415,7 @@ export async function POST(req: Request) {
           },
         )
         if (!dev.ok) {
-          if (dev.code === "NOT_FOUND") continue
+          if (dev.code === "NOT_FOUND" && !atomicScope) continue
           throw new Error(`[ops/devolucao] devolução ao estoque falhou: ${dev.code} ${dev.message}`)
         }
       }
