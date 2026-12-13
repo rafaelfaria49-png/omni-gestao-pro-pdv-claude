@@ -12,6 +12,10 @@ on:
       - "e2e/marketplace-meli.playwright.config.ts"
       - "scripts/marketplace/**"
       - "prisma/schema.prisma"
+      - "prisma/migrations/*_marketplace_meli_*/**"
+      - "scripts/ci/typecheck-serial.mjs"
+      - "scripts/ci/run-root-suite-sem-pg.mjs"
+      - "scripts/ci/run-root-pg-suites.mjs"
       - "package-lock.json"
       - ".github/workflows/marketplace-meli.yml"
   workflow_dispatch:
