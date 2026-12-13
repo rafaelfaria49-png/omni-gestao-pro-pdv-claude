@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { createServer } from "node:http"
 import { once } from "node:events"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { PrismaClient } from "@/generated/prisma"
+import { Prisma, PrismaClient } from "@/generated/prisma"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { observeStockPosition } from "@/lib/estoque/position/service"
 import { changeAtomicHold, enrollAtomicStock, openAtomicStockTx, reconcileAtomicPayment } from "@/lib/estoque/position/atomic-stock"
@@ -33,7 +33,7 @@ beforeAll(async () => {
     SELECT current_database() AS name, current_setting('omni.stock_position_fixture',true) AS marker
   `
   if (actual?.name !== url.pathname.slice(1) || actual.marker !== token) throw new Error("Fixture PostgreSQL não atestada.")
-  await db.store.createMany({ data: [storeId, otherStore].map((id, index) => ({ id, name: id, cnpj: "", codigoNumeracaoVenda: index ? "ATMB" : "ATMA" })) })
+  await db.store.createMany({ data: [storeId, otherStore].map((id, index) => ({ id, name: id, cnpj: "", codigoNumeracaoVenda: index ? "ATMB" : "ATMA", moduleAccess: Prisma.DbNull })) })
   await db.deposito.createMany({ data: [
     { id: warehouseId, storeId, nome: "A", codigo: "A", principal: true },
     { id: secondary, storeId, nome: "A2", codigo: "A2" },
