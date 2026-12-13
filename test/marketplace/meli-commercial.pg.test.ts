@@ -93,9 +93,12 @@ describe("M08 e M09 · PostgreSQL descartável", () => {
     expect(await db.marketplaceListing.count({ where: { storeId: scope.storeId } })).toBe(0)
     expect(await db.movimentacaoEstoque.count({ where: { storeId: scope.storeId } })).toBe(0)
     // Libpq permite substituir o endereço da URI via PGHOSTADDR. Fixe a conexão no loopback.
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^PG/i.test(name)))
-    env.PGHOSTADDR = "127.0.0.1"
-    env.PGCLIENTENCODING = "UTF8"
+    const env: NodeJS.ProcessEnv = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^PG/i.test(name))),
+      NODE_ENV: "test",
+      PGHOSTADDR: "127.0.0.1",
+      PGCLIENTENCODING: "UTF8",
+    }
     const rollback = spawnSync("psql", [
       "-X", "-w", "--set=ON_ERROR_STOP=1", "--dbname", url!,
       "--file", "prisma/migrations/20261212170000_marketplace_meli_commercial/down.sql",
