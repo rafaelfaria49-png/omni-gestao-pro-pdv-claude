@@ -2379,6 +2379,8 @@ model AdminUser {
   dpAuditorias DpAuditoria[]
   /** Vínculos com organizações comerciais (SaaS). A assinatura NÃO depende deste vínculo. */
   organizationMemberships OrganizationMember[]
+  /** Pedidos de redefinição de senha (SAAS-001B). Só o hash do token é guardado. */
+  passwordResetTokens     PasswordResetToken[]
 
   // ─── Stripe / Billing ───────────────────────────────────────────────────────
   stripeCustomerId     String?   @unique
@@ -4684,6 +4686,9 @@ model Organization {
   contatoWhatsapp String
   /** self_service | assistido | legado_migrado */
   origem          String
+  /** SAAS-001B: cadastro self-service que originou a organização — idempotência do provisionamento. */
+  origemCadastroId String?        @unique
+  origemCadastro   SignupRequest? @relation(fields: [origemCadastroId], references: [id], onDelete: Restrict)
   createdAt       DateTime @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
@@ -4851,6 +4856,88 @@ model PlatformAuditLog {
   @@index([atorId, createdAt])
   @@index([acao, createdAt])
   @@map("platform_audit_logs")
+}
+
+// =================================================================================
+// SAAS COMERCIAL — OMNI-SAAS-001B (cadastro self-service, verificação, senha; aditivo)
+// Tokens: só sha256 no banco; o token bruto existe apenas no email (fragmento #t=).
+// CHECKs vivem na migration 20261213120000_saas_cadastro_self_service.
+// =================================================================================
+
+/**
+ * Cadastro público aguardando verificação de email. Senha já em bcrypt; ao provisionar,
+ * `senhaHash` é zerado na mesma transação. `emailAberto` = email enquanto pendente (UNIQUE),
+ * NULL depois: no máximo um cadastro aberto por email, sem corrida.
+ */
+model SignupRequest {
+  id                String        @id @default(cuid())
+  /** Email de login (minúsculas, trim). */
+  emailNormalizado  String
+  emailAberto       String?       @unique
+  /** Chave anti-abuso do teste (Gmail sem pontos/+sufixo). */
+  chaveTesteEmail   String
+  nome              String
+  nomeLoja          String
+  /** Só dígitos. */
+  whatsapp          String
+  /** CPF/CNPJ só dígitos; opcional. */
+  documento         String?
+  senhaHash         String
+  tokenHash         String        @unique
+  expiraEm          DateTime      @db.Timestamptz(3)
+  usadoEm           DateTime?     @db.Timestamptz(3)
+  /** Emails de verificação emitidos (1 + reenvios; máx. 4). */
+  envios            Int           @default(1)
+  ultimoEnvioEm     DateTime      @default(now()) @db.Timestamptz(3)
+  termosVersao      String
+  privacidadeVersao String
+  avisoFiscalVersao String
+  consentimentoEm   DateTime      @db.Timestamptz(3)
+  ipHash            String
+  /** pendente | provisionado | expirado | falhou */
+  status            String        @default("pendente")
+  motivoFalha       String?
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
+
+  organization Organization?
+
+  @@index([emailNormalizado])
+  @@index([status, expiraEm])
+  @@map("signup_requests")
+}
+
+/** Redefinição de senha: 1 h, uso único, só hash. Usar incrementa `sessionVersion` (revoga sessões). */
+model PasswordResetToken {
+  id           String    @id @default(cuid())
+  adminUserId  String
+  adminUser    AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  tokenHash    String    @unique
+  expiraEm     DateTime  @db.Timestamptz(3)
+  usadoEm      DateTime? @db.Timestamptz(3)
+  invalidadoEm DateTime? @db.Timestamptz(3)
+  ipHash       String
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([adminUserId, createdAt])
+  @@map("password_reset_tokens")
+}
+
+/**
+ * Limite de taxa persistente (janela fixa) para rotas públicas do SaaS: contagem atômica por
+ * `INSERT … ON CONFLICT DO UPDATE … RETURNING`, válida entre instâncias serverless.
+ * `chave` é HMAC (nunca IP/email cru).
+ */
+model SaasRateLimit {
+  escopo       String
+  chave        String
+  janelaInicio DateTime @db.Timestamptz(3)
+  contagem     Int      @default(0)
+  atualizadoEm DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([escopo, chave, janelaInicio])
+  @@index([janelaInicio])
+  @@map("saas_rate_limits")
 }
 
 // P03 QA — identificadores permanentes e impressão, sem estoque/venda.

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { Prisma, type PrismaClient } from "@/generated/prisma"
-import { renderizarModelo } from "@/lib/saas/email/modelos"
+import { modeloExiste, renderizarModelo } from "@/lib/saas/email/modelos"
 import type { AdaptadorEmail, ResultadoEnvio } from "@/lib/saas/email/tipos"
 
 /**
@@ -227,7 +227,8 @@ export type ResumoOutbox = {
 async function entregar(item: ItemReivindicado, email: AdaptadorEmail): Promise<ResultadoEnvio> {
   if (item.canal !== "email") return { ok: false, tipo: "permanente", codigo: "canal_nao_suportado" }
   const conteudo = renderizarModelo(item.modelo, item.dados)
-  if (!conteudo) return { ok: false, tipo: "permanente", codigo: "modelo_desconhecido" }
+  // Modelo inexistente, ou modelo com link cujo segredo/URL base não está configurado (SAAS-001B).
+  if (!conteudo) return { ok: false, tipo: "permanente", codigo: modeloExiste(item.modelo) ? "modelo_sem_link" : "modelo_desconhecido" }
   try {
     return await email.enviar({ para: item.destino, assunto: conteudo.assunto, texto: conteudo.texto, idempotencyKey: `outbox:${item.id}` })
   } catch {

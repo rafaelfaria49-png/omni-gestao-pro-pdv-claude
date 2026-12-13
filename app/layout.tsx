@@ -12,7 +12,7 @@ import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { canAccessPage } from '@/lib/auth/page-access'
 import { getPermissionsFromSession } from '@/lib/auth/enterprise-permissions'
-import { isIsolatedGestorMoneyPreview } from '@/lib/auth/proxy-session-gate'
+import { isIsolatedGestorMoneyPreview, isSaasPaginaPublica } from '@/lib/auth/proxy-session-gate'
 import { ASSISTEC_ACTIVE_STORE_COOKIE } from '@/lib/store-defaults'
 
 const inter = localFont({
@@ -81,6 +81,7 @@ export default async function RootLayout({
   const session = isIsolatedGestorPreview ? null : await auth()
   const isPublic = path === '/' || path === '/privacy' || path === '/baixar' || path === '/suporte' ||
     path === '/gestao-lojas' || path === '/gestao-lojas/' ||
+    isSaasPaginaPublica(path) ||
     isIsolatedGestorPreview ||
     path.startsWith('/login') || path === '/portal' || path.startsWith('/portal/') ||
     path === '/contador' || path.startsWith('/contador/') || path.startsWith('/contador-externo')

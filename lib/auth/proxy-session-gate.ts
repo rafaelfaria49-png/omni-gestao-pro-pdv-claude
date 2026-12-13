@@ -20,6 +20,15 @@ export function isIsolatedGestorMoneyPreview(pathname: string): boolean {
       pathname === "/api/gestor-money/assistente/conversa/preview")
 }
 
+const SAAS_PAGINAS_PUBLICAS: ReadonlySet<string> = new Set(
+  ["/cadastro", "/cadastro/verificar", "/cadastro/termos", "/recuperar-senha", "/redefinir-senha"].flatMap((p) => [p, `${p}/`]),
+)
+
+/** SAAS-001B: páginas públicas do cadastro/recuperação (lista exata, usada também pelo layout raiz). */
+export function isSaasPaginaPublica(pathname: string): boolean {
+  return SAAS_PAGINAS_PUBLICAS.has(pathname)
+}
+
 /** Estáticos, assets, APIs (que se autoprotegem) e rotas de autenticação. */
 export function isPublicPath(pathname: string): boolean {
   if (pathname.startsWith("/_next")) return true
@@ -38,6 +47,9 @@ export function isPublicPath(pathname: string): boolean {
   // Só estas rotas exatas: nada abaixo de `/gestao-lojas/` fica público por herança.
   if (pathname === "/gestao-lojas" || pathname === "/gestao-lojas/") return true
   if (pathname === "/gestao-lojas/opengraph-image" || pathname.startsWith("/gestao-lojas/opengraph-image-")) return true
+  // SAAS-001B: cadastro self-service e recuperação de senha. Só estas rotas exatas; as páginas
+  // mostram "indisponível" quando o cadastro está desligado e as APIs se autoprotegem.
+  if (SAAS_PAGINAS_PUBLICAS.has(pathname)) return true
   if (pathname.startsWith("/workbox-") || pathname.startsWith("/worker-")) return true
   if (/\.(png|svg|ico|webp|jpg|jpeg|gif|webmanifest)$/i.test(pathname)) return true
   if (pathname === "/login" || pathname.startsWith("/login/")) return true

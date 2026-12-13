@@ -26,7 +26,11 @@ const host = new URL(url).hostname.toLowerCase()
 if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(host)) throw new Error("BLOQUEIO_EXPLICITO_PG: somente loopback.")
 
 export const SAAS_MIGRATION = "20261124120000_saas_fundacao_comercial"
-export const TABELAS_NOVAS = ["organizations", "organization_members", "subscriptions", "subscription_history", "trial_grants", "notification_outbox", "platform_audit_logs"]
+export const SAAS_001B_MIGRATION = "20261213120000_saas_cadastro_self_service"
+export const TABELAS_001B = ["signup_requests", "password_reset_tokens", "saas_rate_limits"]
+export const TABELAS_NOVAS = ["organizations", "organization_members", "subscriptions", "subscription_history", "trial_grants", "notification_outbox", "platform_audit_logs", ...TABELAS_001B]
+/** 16 CHECKs do 001A + 9 do 001B (signup_requests 6, password_reset_tokens 1, saas_rate_limits 1, organizations 1). */
+const CHECKS_ESPERADOS = 25
 const TABELAS_LEGADAS = ["stores", "store_settings", "admin_users", "admin_user_stores", "estoque_produtos"]
 
 const baseRef = process.env.SAAS_BASE_REF || process.env.APARELHOS_BASE_REF || "origin/main"
@@ -107,12 +111,30 @@ try {
     SELECT (SELECT count(*)::int FROM pg_constraint WHERE contype = 'c' AND conrelid::regclass::text = ANY($1)) AS checks,
            (SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text = ANY($1)) AS gatilhos`,
     TABELAS_NOVAS)
-  if (checks !== 16 || gatilhos !== 4) throw new Error(`INTEGRIDADE_AUSENTE checks=${checks} gatilhos=${gatilhos}`)
+  if (checks !== CHECKS_ESPERADOS || gatilhos !== 4) throw new Error(`INTEGRIDADE_AUSENTE checks=${checks} gatilhos=${gatilhos}`)
 
-  const drift = prisma(["migrate", "diff", "--from-url", url, "--to-schema-datamodel", "prisma/schema.prisma", "--script"])
-  if (drift.split("\n").some((l) => l.trim() && !l.trim().startsWith("--"))) {
-    console.error(drift)
-    throw new Error("DRIFT: banco migrado difere do schema da branch.")
+  const semDrift = (etapa) => {
+    const drift = prisma(["migrate", "diff", "--from-url", url, "--to-schema-datamodel", "prisma/schema.prisma", "--script"])
+    if (drift.split("\n").some((l) => l.trim() && !l.trim().startsWith("--"))) {
+      console.error(drift)
+      throw new Error(`DRIFT (${etapa}): banco migrado difere do schema da branch.`)
+    }
+  }
+  semDrift("migrations")
+
+  // OMNI-SAAS-001B: rollback REAL (down.sql) com as tabelas novas vazias → re-aplica → drift zero.
+  if (aplicar.includes(SAAS_001B_MIGRATION)) {
+    prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, SAAS_001B_MIGRATION, "down.sql")])
+    const [{ restantes, coluna }] = await db.$queryRawUnsafe(
+      `SELECT (SELECT count(*)::int FROM unnest($1::text[]) t WHERE to_regclass('public.' || t) IS NOT NULL) AS restantes,
+              (SELECT count(*)::int FROM information_schema.columns WHERE table_name = 'organizations' AND column_name = 'origemCadastroId') AS coluna`,
+      TABELAS_001B)
+    if (restantes !== 0 || coluna !== 0) throw new Error(`ROLLBACK_001B_INCOMPLETO tabelas=${restantes} coluna=${coluna}`)
+    if (JSON.stringify(await retrato()) !== JSON.stringify(antes)) throw new Error("ROLLBACK_001B_ALTEROU_LEGADO")
+    console.log("ROLLBACK_001B_OK")
+    prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, SAAS_001B_MIGRATION, "migration.sql")])
+    semDrift("reaplicacao 001B")
+    console.log("REAPLICACAO_001B_OK")
   }
   console.log(`LEGADO_PRESERVADO ${JSON.stringify(depois)}`)
   console.log(`INTEGRIDADE_OK checks=${checks} gatilhos=${gatilhos}`)
