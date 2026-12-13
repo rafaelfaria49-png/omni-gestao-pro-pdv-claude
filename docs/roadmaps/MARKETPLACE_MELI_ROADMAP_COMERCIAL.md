@@ -65,3 +65,5 @@ Procedimentos e matriz de permissões em [Operação e publicação M03–M07](.
 | M09 | Rascunho do catálogo, validação de categoria QA, imagens e variantes, prévia e revisões aprovadas individualmente. Publicação e edição ensaiadas em fila local com checkpoints. A disponibilidade efetiva na proposta é zero. |
 
 A homologação e a ativação comerciais seguem condicionadas aos gates M01/M02, à integração transacional com o PDV e ao saldo canônico por variante e depósito. Consulte [Precificação e publicação em modo sombra](../modules/MARKETPLACE_MELI_M08_M09_OPERACAO.md).
+
+A consolidação M01–M09 registra as condições separadas de [aceite oficial](../modules/MARKETPLACE_MELI_ACEITE_OFICIAL_M01_M09.md) e de [integração do estoque omnicanal](../modules/MARKETPLACE_MELI_ESTOQUE_OMNICANAL.md). A proposta transacional aguarda um GOAL próprio.

@@ -157,7 +157,7 @@ export async function mutate(scope: SyntheticScope, actor: string, command: Muta
       if ((current?.revision ?? 0) !== command.version || (current && activeStates.includes(current.state))) throw new MeliFailure("commercial_conflict")
       const payload = isPrice ? await draftPrice(tx, scope, command.linkId, command.quote) :
         { input: command.draft, ...await draft(tx, scope, command.draft) }
-      if (await tx.meliCommercialEntry.count({ where, take: 2_000 }) >= 2_000) throw new MeliFailure("rate_limited", 60)
+      if (await tx.meliCommercialEntry.count({ where, take: 2_000 }) >= 2_000) throw new MeliFailure("commercial_revision_limit")
       revision = command.version + 1
       state = "draft"
       await tx.meliCommercialEntry.create({ data: { ...where, id: entryId, revision, kind, state, payload, createdBy: actor } })

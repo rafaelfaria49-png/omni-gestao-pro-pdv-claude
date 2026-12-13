@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { PrismaClient } from "@/generated/prisma"
@@ -89,6 +90,15 @@ describe("M08 e M09 · PostgreSQL descartável", () => {
     expect(await db.marketplaceExternalListing.findFirstOrThrow({ where: { externalItemId: externalId } })).toMatchObject({ price: 39 })
     expect(await db.marketplaceListing.count({ where: { storeId: scope.storeId } })).toBe(0)
     expect(await db.movimentacaoEstoque.count({ where: { storeId: scope.storeId } })).toBe(0)
+    const rollback = spawnSync("psql", [
+      "-X", "--set=ON_ERROR_STOP=1", "--dbname", url!,
+      "--file", "prisma/migrations/20261212170000_marketplace_meli_commercial/down.sql",
+    ], { encoding: "utf8" })
+    expect(rollback.error).toBeUndefined()
+    expect(rollback.status).not.toBe(0)
+    expect(rollback.stderr).toContain("meli_commercial_rollback_requires_archive")
+    expect((await history(db, scope, saved.id)).versions[0]).toMatchObject({ state: "simulated" })
+    expect((await history(db, scope, saved.id)).events).toHaveLength(4)
   })
 
   it("marca edição desatualizada após checkpoint e isola lojas, vendedor, app e chave estrangeira", async () => {

@@ -1,6 +1,7 @@
 import "server-only"
 
 const failures = {
+  commercial_revision_limit: { status: 409, message: "O histórico atingiu o limite de revisões do laboratório. Preserve a auditoria antes de preparar outro banco descartável." },
   commercial_catalog_limit: { status: 409, message: "O produto excede o limite de vínculos do laboratório. Revise os vínculos antes de continuar." },
   commercial_cost_missing: { status: 422, message: "Cadastre um custo de referência para este produto ou variante." },
   commercial_target_unsupported: { status: 422, message: "Este vínculo exige um contrato de precificação próprio." },

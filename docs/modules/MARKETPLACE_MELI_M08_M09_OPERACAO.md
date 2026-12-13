@@ -27,7 +27,7 @@ A disponibilidade efetiva na prévia é zero. A quantidade solicitada é apenas 
 
 Pare o avanço da fila e preserve os checkpoints para investigação. Se catálogo, regra ou vínculo mudar, consulte o histórico, gere nova revisão e peça nova aprovação. Uma conclusão simulada não produz identificador de anúncio publicado.
 
-A migration adiciona as duas tabelas comerciais e seus índices, FKs de escopo e checks. Em QA, o papel de runtime tem leitura e inserção nas tabelas de proposta e auditoria. Apenas o estado e o timestamp de atualização podem ser atualizados na proposta. Aplicação, rollback e reaplicação usam exclusivamente o banco descartável do CI. O rollback remove as tabelas comerciais e perde as propostas desse ambiente.
+A migration adiciona as duas tabelas comerciais e seus índices, FKs de escopo e checks. Em QA, o papel de runtime tem leitura e inserção nas tabelas de proposta e auditoria. Apenas o estado e o timestamp de atualização podem ser atualizados na proposta. Aplicação, rollback e reaplicação usam exclusivamente o banco descartável do CI. O rollback remove as tabelas comerciais vazias e recusa a operação se houver propostas ou eventos. Reverta o runtime e preserve a trilha até arquivamento autorizado.
 
 O Preview hospedado valida o build e o bloqueio da rota comercial. A navegação autenticada com dados sintéticos é validada no Playwright do CI, com base descartável. A rota requer o fixture de transporte registrado no processo, vendedor reservado e banco PostgreSQL local, com bloqueio na Vercel.
 
