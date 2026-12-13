@@ -24,7 +24,8 @@
  *    existe "mais antigos primeiro" aqui — esse cálculo é da UI (G3).
  */
 import { createHash } from "node:crypto"
-import type { Prisma } from "@/generated/prisma"
+import { Prisma } from "@/generated/prisma"
+import { FINANCEIRO_CONTA_LOCK_PREFIX, resolverPerfilEmpresa } from "@/lib/gastos/financeiro-scope"
 import { PAY_EPS, safeMoney } from "@/lib/financeiro/contracts/valores"
 import { RECEBER_STATUS, normalizeReceberStatus } from "@/lib/financeiro/contracts/status"
 import {
@@ -34,6 +35,8 @@ import {
 } from "@/lib/financeiro/services/contas-receber-service"
 import { createMovimentacaoEntradaFromReceber } from "@/lib/financeiro/services/movimentacoes-service"
 import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
+import { operacaoEstornadaNoLedger } from "@/lib/financeiro/recibo-recebimento"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 
 /** O lote SEMPRE roda dentro da transação do chamador — nunca no singleton global. */
 export type RecebimentoLoteTx = Prisma.TransactionClient
@@ -112,6 +115,10 @@ export type RecebimentoLoteErrorCode =
   | "saldo_divergente"
   | "titulo_alterado"
   | "movimentacao_financeira_falhou"
+  /** Financeiro HUB: títulos de clientes distintos (ou homônimos) num comprovante só. */
+  | "cliente_divergente"
+  /** B-2: sessão de outro operador (ou sem autoria) sem supervisor autorizando ESTA sessão. */
+  | "sessao_caixa_nao_autorizada"
 
 /**
  * Recusa do lote. É LANÇADA (não devolvida) para abortar a transação inteira; a rota a
@@ -418,6 +425,14 @@ export async function executarRecebimentoLote(
   tx: RecebimentoLoteTx,
   input: RecebimentoLoteInput,
   itens: RecebimentoLoteItemNormalizado[],
+  opts: {
+    /**
+     * B-2: posse da sessão para dinheiro NOVO (própria ou compartilhada autorizada). Roda depois do replay e da
+     * trava da sessão; lança `RecebimentoLoteError` para recusar. Ausente = contrato anterior (chamadores que já
+     * decidiram a sessão por conta própria).
+     */
+    autorizarSessao?: (tx: RecebimentoLoteTx) => Promise<void>
+  } = {},
 ): Promise<RecebimentoLoteResultado> {
   const storeId = input.storeId
   const localId = buildRecebimentoLoteLocalId({
@@ -454,6 +469,21 @@ export async function executarRecebimentoLote(
         "A idempotencyKey já foi usada com outro conteúdo econômico.",
       )
     }
+    // Estornada depois de gravada (mesma regra do Financeiro HUB): o retry não pode
+    // devolver "recebido" nem gerar comprovante de dinheiro que voltou ao cliente.
+    const titulosLote = await tx.contaReceberTitulo.findMany({
+      where: { storeId, localKey: { in: itens.map((i) => i.localKey) } },
+      select: { localKey: true, payload: true },
+    })
+    const estornados = titulosLote.filter((t) => operacaoEstornadaNoLedger(t.payload, input.idempotencyKey))
+    if (estornados.length > 0) {
+      throw new RecebimentoLoteError(
+        "titulo_alterado",
+        409,
+        "Esta operação foi estornada depois de registrada. Atualize a lista antes de receber de novo.",
+        estornados.map((t) => ({ localKey: t.localKey ?? "", motivo: "operacao_estornada" })),
+      )
+    }
     return {
       jaRegistrado: true,
       localId,
@@ -473,11 +503,20 @@ export async function executarRecebimentoLote(
       "Sessão de caixa não encontrada ou já fechada. Abra o caixa no PDV.",
     )
   }
+  if (opts.autorizarSessao) await opts.autorizarSessao(tx)
 
   // 4. Carga de TODOS os títulos numa leitura, já escopada pela loja.
   const localKeys = itens.map((i) => i.localKey)
+  // Todos os títulos antes das carteiras. Releitura limitada aos IDs travados:
+  // uma chave criada em paralelo exige revalidação em novo retry.
+  const travados = localKeys.length ? await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "contas_receber_titulos"
+    WHERE "storeId" = ${storeId} AND "localKey" IN (${Prisma.join(localKeys)})
+    ORDER BY "id" COLLATE "C"
+    FOR NO KEY UPDATE
+  ` : []
   const titulos = await tx.contaReceberTitulo.findMany({
-    where: { storeId, localKey: { in: localKeys } },
+    where: { storeId, id: { in: travados.map(t => t.id) }, localKey: { in: localKeys } },
   })
   const porLocalKey = new Map(titulos.map((t) => [t.localKey ?? "", t]))
 
@@ -558,6 +597,11 @@ export async function executarRecebimentoLote(
     )
   }
 
+  // Operação nova validada: títulos -> perfil -> todas as contas.
+  // Replay/recusas acima não provisionam; falha posterior reverte a criação.
+  // Ativação controlada: desligado, o lote não provisiona perfil (os writers seguem o legado).
+  if (gestorMoneyAtivoParaLoja(storeId)) await resolverPerfilEmpresa(tx, storeId)
+
   // 6. Preparação da escrita. O total NÃO é somado aqui: sai do que for de fato
   // aplicado (passo 9), para que o valor da CaixaOperacao seja igual à soma dos
   // lançamentos por construção, e não por argumento de arredondamento.
@@ -572,6 +616,15 @@ export async function executarRecebimentoLote(
   const carteirasValidadas = new Map<string, string | null>()
   const carteirasAfetadas = new Set<string>()
   const resultados: RecebimentoLoteItemResultado[] = []
+  // Preservar a ordem global de carteiras também entre sessões distintas.
+  // A ponte pode usar a conta original e a conta escolhida no payload.
+  const contasDoLote = [...new Set(plano.flatMap(({ titulo }) => [
+    titulo.carteiraId, carteiraIdDoPayload(titulo.payload),
+  ]).filter((id): id is string => typeof id === "string" && id.length > 0))].sort()
+  for (const carteiraId of contasDoLote) {
+    const lock = `${FINANCEIRO_CONTA_LOCK_PREFIX}:${storeId}:${carteiraId}`
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))::text AS lock`
+  }
 
   for (const passo of plano) {
     const { titulo, item, saldoReal, quitaTitulo } = passo

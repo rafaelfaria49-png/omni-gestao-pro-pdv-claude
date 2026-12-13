@@ -46,6 +46,7 @@ function accessFor(route, method) {
   if (route === "ops/ordens" || route === "ops/ordens/import" || route === "ops/servicos" || route.startsWith("ordens-servico")) return "service"
   if (route === "ops/inventory" || route === "ops/inventory/lookup" || route === "ops/categorias-produto") return "sharedCatalog"
   if (route === "ops/inventory/import") return "catalog"
+  if (route === "ops/contas-pagar-list" && method === "GET") return "finance"
   if (route === "ops/contas-receber-list" || route === "ops/credito-cliente" || route.startsWith("ops/terminal/") || route.startsWith("ops/devolu")) return "sharedPayment"
   if (route.startsWith("ops/caixa/")) return "cash"
   if (route === "ops/vendas-list" || route.startsWith("ops/venda-persist") || route === "ops/vendas/by-client-sale-id") return "sales"

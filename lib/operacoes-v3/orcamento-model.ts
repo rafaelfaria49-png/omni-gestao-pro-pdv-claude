@@ -15,6 +15,7 @@
 // ============================================================================
 
 import type { Orcamento, OrcamentoStatus, PecaUsada, Servico } from "@/types/os";
+import type { MovimentaEstoqueV3 } from "./movimenta-estoque-model";
 
 export type OrcamentoLinhaKindV3 = "cobrado" | "brinde" | "interno";
 
@@ -55,9 +56,12 @@ export type PecaV3 = PecaUsada & {
   varianteV3?: VarianteV3;
   /** true quando esta é a linha escolhida do grupo (no máx. uma por grupo). */
   selecionadaV3?: boolean;
+  /** PR #437 D-ESTOQUE: escolha explícita ("sim" | "nao"); ausente = legado. */
+  movimentaEstoqueV3?: MovimentaEstoqueV3;
 };
 export type ServicoV3 = Servico & {
   garantiaModeloId?: string;
+  garantiaNaturezaV3?: "duravel" | "nao_duravel";
   kindV3?: OrcamentoLinhaKindV3;
   custoV3?: number;
   grupoId?: string;

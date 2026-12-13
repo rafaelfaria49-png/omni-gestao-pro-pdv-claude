@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/auth", () => ({ auth: vi.fn(async () => ({ user: { id: "u1", name: "Operador Teste" } })) }));
-vi.mock("@/lib/auth/guard-enterprise", () => ({ requireEnterpriseWith: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/auth/guard-enterprise", () => ({ requireEnterpriseWith: vi.fn(async () => ({ ok: true, permissions: { operacoes: { editarOs: true, verCustos: true } } })) }));
 vi.mock("@/components/operacoes/lovable/api/os", () => ({ gerarOrcamentoDaOS: vi.fn(async () => ({})) }));
 
 type AnyFn = (...args: any[]) => any;
@@ -136,7 +136,8 @@ describe("gerarOrcamentoDaOS — GOAL OPS-V4-FINANCEIRO-RETIRADA-GARANTIA-002 (i
   it("o título conferido é o da chave canônica DESTA loja e OS", async () => {
     findFirstMock.mockResolvedValue(semOrcamento());
     await gerarOrcamentoDaOS(" loja-1 ", " os-1 ");
-    expect(tituloMock).toHaveBeenCalledWith(expect.objectContaining({ where: { storeId_localKey: { storeId: "loja-1", localKey: localKeyContaReceberOSV3("loja-1", "os-1") } } }));
+    // G003: a leitura acrescenta o filtro de escopo EMPRESA; a chave canônica continua a mesma.
+    expect(tituloMock).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ storeId: "loja-1", storeId_localKey: { storeId: "loja-1", localKey: localKeyContaReceberOSV3("loja-1", "os-1") } }) }));
   });
 
   it("loja ou OS vazias seguem o caminho (e a mensagem) de sempre", async () => {
@@ -263,7 +264,7 @@ describe("aprovarOrcamentoV3 — GOAL OPS-V4-ORC-APROVACAO-SELECAO-026", () => {
       baseRow({
         servicos: [
           { id: "a", descricao: "Tela", valor: 100, grupoId: "g1", selecionadaV3: true, varianteV3: { rotulo: "Tela", garantiaDias: 90 } },
-          { id: "b", descricao: "Bateria", valor: 50, grupoId: "g2", selecionadaV3: true, varianteV3: { rotulo: "Bateria", garantiaDias: 30 } },
+          { id: "b", descricao: "Bateria", valor: 50, grupoId: "g2", selecionadaV3: true, varianteV3: { rotulo: "Bateria", garantiaDias: 180 } },
         ],
         gruposV3: [
           { id: "g1", rotulo: "G1", regra: "escolha_1" },
@@ -272,7 +273,7 @@ describe("aprovarOrcamentoV3 — GOAL OPS-V4-ORC-APROVACAO-SELECAO-026", () => {
       }),
     );
     await aprovarOrcamentoV3("loja-x", "os-1");
-    expect(updateMock.mock.calls[0]![0].data.payload.aberturaV3.garantiasServicosV3.map((c: { linhaId: string; prazoDias: number }) => [c.linhaId, c.prazoDias])).toEqual([["a", 90], ["b", 30]]);
+    expect(updateMock.mock.calls[0]![0].data.payload.aberturaV3.garantiasServicosV3.map((c: { linhaId: string; prazoDias: number }) => [c.linhaId, c.prazoDias])).toEqual([["a", 90], ["b", 180]]);
     expect(updateMock.mock.calls[0]![0].data.payload.aberturaV3.garantiaPrevista).toBeUndefined();
   });
 
@@ -498,5 +499,22 @@ describe("conferirEscopoAprovacaoV3 — GOAL OPS-V4-FINANCEIRO-RETIRADA-GARANTIA
     await expect(conferirEscopoAprovacaoV3("loja-1", "os-1")).resolves.toEqual({ ok: false, mensagem: "Este orçamento não está aguardando aprovação." });
     findFirstMock.mockResolvedValueOnce(null);
     await expect(conferirEscopoAprovacaoV3("loja-1", "os-1")).resolves.toEqual({ ok: false, mensagem: "OS não encontrada nesta loja." });
+  });
+});
+
+describe("FINAL-CI — aceite não grava garantia abaixo do piso legal", () => {
+  it("variante de reparo físico com prazo abaixo do legal (ou 0 = sem cobertura) recusa a aprovação", async () => {
+    for (const garantiaDias of [30, 0]) {
+      updateMock.mockClear();
+      findFirstMock.mockResolvedValue(baseRow({ servicos: [{ id: "b", descricao: "Troca de bateria", valor: 50, grupoId: "g", selecionadaV3: true, varianteV3: { rotulo: "Econômica", garantiaDias } }], gruposV3: [{ id: "g", rotulo: "G", regra: "escolha_1" }] }));
+      await expect(aprovarOrcamentoV3("loja-x", "os-1")).rejects.toThrow(/prazo legal de 90 dias/);
+      expect(updateMock).not.toHaveBeenCalled();
+    }
+  });
+  it("serviço de natureza desconhecida não bloqueia o aceite", async () => {
+    updateMock.mockClear();
+    findFirstMock.mockResolvedValue(baseRow({ servicos: [{ id: "s", descricao: "Serviço especial", valor: 50, grupoId: "g", selecionadaV3: true, varianteV3: { rotulo: "S", garantiaDias: 30 } }], gruposV3: [{ id: "g", rotulo: "G", regra: "escolha_1" }] }));
+    await aprovarOrcamentoV3("loja-x", "os-1");
+    expect(updateMock).toHaveBeenCalled();
   });
 });

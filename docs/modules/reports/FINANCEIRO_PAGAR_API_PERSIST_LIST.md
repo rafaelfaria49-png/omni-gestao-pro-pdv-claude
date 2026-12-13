@@ -44,6 +44,7 @@ Criar rotas oficiais server-side para **persistir** e **listar** Contas a Pagar 
 ### 2) `GET /api/ops/contas-pagar-list`
 
 - Arquivo: `app/api/ops/contas-pagar-list/route.ts`
+- A consulta exige sessão autenticada, unidade autorizada, módulo `finance` e permissão `financeiro.view`.
 - Fonte: `listContasPagarByStore(storeId)` (Prisma via service).
 - Retorno:
 

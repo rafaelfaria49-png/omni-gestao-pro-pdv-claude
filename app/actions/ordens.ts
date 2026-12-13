@@ -5,7 +5,11 @@ import type { Prisma } from "@/generated/prisma"
 import type { OrdemServico, OSStatus } from "@/types/os"
 import { prisma, withPrismaSafe } from "@/lib/prisma"
 import { hydrateOSRows, type PrismaOSRow } from "@/lib/operacoes/services/hydration-service"
-import { expirarGarantiasVencidas } from "@/lib/operacoes/services/garantia-operacional-service"
+import { projetarOSListagem } from "@/lib/operacoes/os-listagem-dto"
+import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise"
+import { getPermissionsFromSession } from "@/lib/auth/enterprise-permissions"
+import { auth } from "@/auth"
+import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy"
 
 /** Payload lido do Prisma + hidratação (mesmo shape usado pelo Operações HUB). */
 export type OrdemServicoLeitura = OrdemServico & { operacaoStatus?: OSStatus }
@@ -28,7 +32,7 @@ type DbOrdemRow = {
   numero: string | null
   clienteId: string | null
   defeito: string
-  status: "Aberto" | "EmAnalise" | "Pronto" | "Entregue"
+  status: "Aberto" | "EmAnalise" | "Pronto" | "Entregue" | "Cancelada"
   payload: unknown
   createdAt: Date
   updatedAt: Date
@@ -122,21 +126,28 @@ export async function listOrdens(lojaId: string, filters?: ListOrdensFilters): P
     [] as DbOrdemRow[]
   )
 
+  const session = await auth()
+  const podeVerCustos = getPermissionsFromSession(session, storeId).operacoes.verCustos
+
+  // A2-001 · F12 + SEC-02: a listagem não carrega senha/credenciais do aparelho, imagens
+  // embarcadas nem custos internos para perfis sem `operacoes.verCustos`.
   return hydrateOSRows<OrdemServicoLeitura>(mapRows(rows as DbOrdemRow[]))
+    .map(projetarOSListagem)
+    .map((o) => redigirCustosOSV3(o, podeVerCustos))
 }
 
 /**
  * Uma OS por id + loja (multi-tenant). Somente leitura.
  *
- * `opts.readOnly` (default `false`): quando `true`, NÃO executa a manutenção de garantias vencidas
- * (`expirarGarantiasVencidas`, que é um `updateMany`). Caminho usado pela Operações V4 Preview, que
- * precisa ser estritamente sem efeito colateral de escrita. O fluxo normal (V3 e demais leitores)
- * mantém a expiração automática inalterada.
+ * OPS-V3-A3 · P-4: a leitura é SEMPRE pura — nenhuma escrita (a antiga manutenção
+ * `expirarGarantiasVencidas` saiu daqui). Garantia vencida é lida como `expirada` pela
+ * hidratação (status efetivo); a expiração persistida continua nos writers de garantia/entrega.
+ * `opts.readOnly` é mantido por compatibilidade de assinatura (sem efeito).
  */
 export async function getOrdem(
   lojaId: string,
   osId: string,
-  opts?: { readOnly?: boolean },
+  _opts?: { readOnly?: boolean },
 ): Promise<OrdemServicoLeitura | null> {
   await requireModuleAction(lojaId, "service")
 
@@ -144,12 +155,13 @@ export async function getOrdem(
   const id = (osId ?? "").trim()
   if (!storeId || !id) return null
 
+  // A2-001 · F12: o detalhe traz senha/credenciais do aparelho e imagens — só para quem
+  // opera OS na loja (`hubs.operacoes`), não para qualquer perfil com o módulo contratado.
+  const guard = await requireEnterpriseWith(storeId, (p) => p.hubs.operacoes, "Sem permissão para abrir esta OS.")
+  if (!guard.ok) throw new Error(guard.error)
+
   const row = await withPrismaSafe(
     async (db) => {
-      // Preview (readOnly) é estritamente leitura: pula a manutenção de garantias (write).
-      if (!opts?.readOnly) {
-        await expirarGarantiasVencidas(db, { storeId, ordemServicoId: id })
-      }
       return db.ordemServico.findFirst({
         where: { id, storeId },
         include: {
@@ -163,5 +175,5 @@ export async function getOrdem(
 
   if (!row) return null
   const [out] = hydrateOSRows<OrdemServicoLeitura>(mapRows([row as DbOrdemRow]))
-  return out ?? null
+  return out ? redigirCustosOSV3(out, guard.permissions.operacoes.verCustos) : null
 }

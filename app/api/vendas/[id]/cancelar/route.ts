@@ -1,4 +1,5 @@
 import { AparelhoCancelamentoBloqueadoError, cancelarAparelhosDaVendaTx, linhasAparelhoDoPayload } from "@/lib/aparelhos/sale-reversal"
+import { bloqueioReversaoCenarioDTx } from "@/lib/comercial/venda/regularizacao-aparelho"
 import { cancelarTitulosAparelhosTx, titulosDaVendaAparelhoWhere } from "@/lib/aparelhos/sale-reversal-finance"
 import { requireModuleApi } from "@/lib/auth/module-access"
 /**
@@ -21,9 +22,13 @@ import { NextResponse } from "next/server"
 import { prisma, prismaEnsureConnected } from "@/lib/prisma"
 import { opsLojaIdFromRequest, requireOpsSubscription } from "@/lib/ops-api-gate"
 import { estornarMovimentacaoPorReferencia } from "@/lib/financeiro/services/movimentacoes-service"
+import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
 import { cancelContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { consultarTitulosDaVenda, travarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise"
+import { exigirSupervisorNaEscrita, SupervisorNaoAutorizadoParaEscrita } from "@/lib/auth/supervisor-credentials"
+import { ESTORNO_STEP_UP_ACTION } from "@/lib/vendas/estorno-step-up-contract"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { isVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
 import { assertVendaFiscalCancelavel } from "@/lib/fiscal/venda-fiscal-state-machine"
@@ -37,13 +42,28 @@ import { avaliarRecebiveisParaEstorno } from "@/lib/vendas/estorno-recebivel-gua
 import { avaliarSessaoParaEstorno } from "@/lib/vendas/estorno-sessao-guard"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
 import { auth } from "@/auth"
+import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 export const revalidate = 0
 
+class VendaMudouDuranteCancelamentoError extends Error {
+  readonly code = "VENDA_ALTERADA_DURANTE_CANCELAMENTO"
+  constructor() {
+    super("A venda recebeu uma troca ou devolução enquanto era cancelada. Recarregue e tente de novo.")
+    this.name = "VendaMudouDuranteCancelamentoError"
+  }
+}
+
 function arredonda2(n: number): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100
+}
+
+class TituloCancelamentoRecusado extends Error {
+  constructor(readonly localKey: string, readonly reason: string) {
+    super("A situação de uma parcela impede o cancelamento da venda. Revise a cobrança e tente novamente.")
+  }
 }
 
 export async function POST(
@@ -179,14 +199,13 @@ export async function POST(
     // ── Guard de recebíveis (GOAL 007A · BLOCKER-2) ─────────────────────────────
     // Corre ANTES de qualquer mutação. Venda com título já quitado não passa por aqui:
     // `cancelContaReceber` recusa título pago, e deixar seguir produzia venda cancelada
-    // convivendo com título PAGO. Os títulos são os mesmos que o passo 4 cancelaria
-    // (`localKey LIKE 'pdv-aprazo-<pedido>%'`), então o guard e o efeito olham o mesmo
-    // conjunto. Parcialmente pago NÃO bloqueia — esse caminho reconcilia.
-    const titulosDaVenda = await prisma.contaReceberTitulo.findMany({
-      where: vendaComAparelho ? titulosDaVendaAparelhoWhere(storeId, pedidoId, venda.contaReceberTituloId)
-        : { storeId, localKey: { startsWith: `pdv-aprazo-${pedidoId}` } },
-      select: { status: true, valor: true, payload: true },
-    })
+    // convivendo com título PAGO. Parcialmente pago segue para compensação.
+    const titulosDaVenda = vendaComAparelho
+      ? await prisma.contaReceberTitulo.findMany({
+        where: titulosDaVendaAparelhoWhere(storeId, pedidoId, venda.contaReceberTituloId),
+        select: { status: true, valor: true, payload: true },
+      })
+      : await consultarTitulosDaVenda(prisma, venda)
     const veredito = avaliarRecebiveisParaEstorno(
       titulosDaVenda.map((t) => ({
         status: t.status,
@@ -216,6 +235,17 @@ export async function POST(
         itens: { select: { inventoryId: true, quantidade: true } },
       },
     })
+
+    // OMNI-PDV-TROCAS-…-P1-001: a venda nascida de uma troca imediata consome o crédito da
+    // própria troca; cancelá-la devolveria esse crédito a um titular que pode nem existir
+    // (troca sem CPF). A reversão dela é pela tela de Troca/Devolução, não pelo cancelamento.
+    const payloadVenda = venda.payload && typeof venda.payload === "object" && !Array.isArray(venda.payload) ? (venda.payload as Record<string, unknown>) : {}
+    if (payloadVenda.trocaOrigem && typeof payloadVenda.trocaOrigem === "object") {
+      return NextResponse.json(
+        { ok: false, error: "Esta venda foi gerada por uma troca. Para desfazer, registre a devolução dela em Troca/Devolução.", code: "VENDA_DE_TROCA" },
+        { status: 409 },
+      )
+    }
 
     const hasPartialReturn = devolucoes.length > 0 && venda.status !== "devolvida"
 
@@ -262,7 +292,18 @@ export async function POST(
       saldoDepois: number
     }> = []
 
+    let estornoReceber = false
+
     await prisma.$transaction(async (tx) => {
+      // Mesmo lock das devoluções/trocas (`/api/ops/trocas`, `/api/ops/devolucao`): uma troca
+      // que comitasse entre a leitura acima e este ponto não entraria no netting.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pdv-devolucao:${storeId}:${pedidoId}`}))`
+      const devolucoesAgora = await tx.devolucaoVenda.count({ where: { storeId, vendaLocalId: pedidoId } })
+      const statusAgora = await tx.venda.findUnique({ where: { id: venda.id }, select: { status: true } })
+      if (devolucoesAgora !== devolucoes.length || statusAgora?.status !== venda.status) {
+        throw new VendaMudouDuranteCancelamentoError()
+      }
+      await exigirSupervisorNaEscrita(tx, stepUp.ref, { storeId, action: ESTORNO_STEP_UP_ACTION, expiraEmSegundos: stepUp.expiraEmSegundos })
       if (vendaComAparelho) {
         titulosCancelados = await cancelarTitulosAparelhosTx(tx, { storeId, pedidoId, tituloId: venda.contaReceberTituloId,
           motivo: motivo.trim(), operador: operadorLedger })
@@ -336,6 +377,10 @@ export async function POST(
       // 1b. Aparelho por IMEI (OMNI-APARELHOS-ENDTOEND-001): garantia cancelada e a unidade
       // volta a revisão, sem reposição comercial automática. Vendas sem
       // aparelho não consultam as tabelas de aparelhos.
+      // Cenário D (aparelho regularizado depois da venda): sem linha de aparelho no payload o
+      // cancelamento genérico deixaria a garantia ativa — recusa explícita (fail-closed).
+      const bloqueioD = await bloqueioReversaoCenarioDTx(tx, { storeId, vendaId: venda.id, aparelhoIdsNoPayload: linhasAparelhoDoPayload(venda.payload).map((l) => l.aparelhoId) }, "cancelamento")
+      if (bloqueioD) throw new AparelhoCancelamentoBloqueadoError(bloqueioD)
       await cancelarAparelhosDaVendaTx(tx, { storeId, vendaId: venda.id, pedidoId, operador: operadorLedger, payload: venda.payload })
       const produtosEmRevisao = new Set(linhasAparelhoDoPayload(venda.payload).map((l) => l.produtoId))
 
@@ -436,11 +481,24 @@ export async function POST(
             select: { valor: true },
           })
           valorJaRefund = arredonda2(refunds.reduce((s, m) => s + (m.valor ?? 0), 0))
+          // Vale-troca e troca devolvem o valor ao cliente como CRÉDITO (sem saída de caixa
+          // desde OMNI-PDV-TROCAS-…-P1-001). Esse valor já saiu da venda: sem descontá-lo, o
+          // cancelamento estornaria em dinheiro o que o cliente já levou em produto ou vale.
+          // Devolução legada que tenha saída própria já foi contada acima (não soma duas vezes).
+          const comSaida = new Set((await tx.movimentacaoFinanceira.findMany({
+            where: { storeId, referenciaId: { in: devIds }, tipo: "saida", origem: "devolucao_pdv" },
+            select: { referenciaId: true },
+          })).map((m) => m.referenciaId))
+          const emCredito = devolucoes
+            .filter((d) => (d.tipo === "troca" || d.tipo === "vale_credito") && !comSaida.has(d.id))
+            .reduce((s, d) => s + (d.valorTotal ?? 0), 0)
+          valorJaRefund = arredonda2(valorJaRefund + emCredito)
         }
         const valorEstorno = arredonda2(Math.max(0, valorEntrada - valorJaRefund))
         if (valorEstorno > 0) {
           await tx.movimentacaoFinanceira.create({
             data: {
+              ...await dadosFinanceirosEmpresa(tx, storeId, valorEstorno),
               storeId,
               tipo: "saida",
               valor: valorEstorno,
@@ -452,60 +510,26 @@ export async function POST(
           estornoVendaRealizado = true
         }
       }
-    })
 
-    // 4. Estorno do(s) título(s) à prazo (Contas a Receber) — N parcelas suportadas.
-    // Varre TODOS os títulos via `localKey LIKE 'pdv-aprazo-${pedidoId}%'` em vez de
-    // depender só da FK singular `Venda.contaReceberTituloId` (que aponta para o
-    // primeiro título). Cobre venda 1 parcela e N parcelas com o mesmo código.
-    // Mantido fora da transação por reaproveitar o recálculo de saldo de carteira.
-    let estornoReceber = false
-    /** Títulos que o serviço financeiro recusou cancelar — reportados, nunca silenciados. */
-    const titulosRecusados: Array<{ localKey: string; reason: string }> = []
-    try {
-      // Aparelhos já cancelaram os títulos sem recebimento dentro do mesmo commit.
-      const titulosAprazo = vendaComAparelho ? [] : await prisma.contaReceberTitulo.findMany({
-        where: {
-          storeId,
-          localKey: { startsWith: `pdv-aprazo-${pedidoId}` },
-        },
-        select: { id: true, localKey: true },
-      })
+      // A mesma transação preserva a autorização durante a compensação das parcelas.
+      const titulosAprazo = vendaComAparelho ? [] : await travarTitulosDaVenda(tx, venda, { compensar: true })
+      const carteirasParaRecalcular = new Set<string>()
       for (const titulo of titulosAprazo) {
-        try {
-          const res = await estornarMovimentacaoPorReferencia(storeId, titulo.id, "receber")
-          if (res.ok && res.action === "created") estornoReceber = true
-        } catch (e) {
-          console.error("[vendas/cancelar] estorno financeiro (a prazo) falhou:", titulo.localKey, e)
+        // Cancelar verifica e trava o título antes que o estorno ao razão trave a carteira.
+        const res = await cancelContaReceber({ db: tx, storeId, id: titulo.id, motivo: motivo.trim(), userLabel: operadorCancelamento })
+        if (!res.ok) {
+          if (res.reason === "titulo_estornado") continue
+          throw new TituloCancelamentoRecusado(titulo.localKey ?? titulo.id, res.reason)
         }
-        // Marca o título como cancelado. `cancelContaReceber` devolve `{ ok:false }` em
-        // vez de lançar, então try/catch sozinho NÃO detecta recusa — era assim que uma
-        // recusa virava "cancelado" na resposta. O retorno agora é verificado, e a
-        // contagem só sobe quando o título realmente ficou cancelado.
-        try {
-          const res = await cancelContaReceber({
-            storeId,
-            id: titulo.id,
-            motivo: motivo.trim(),
-            userLabel: operadorCancelamento,
-          })
-          if (res.ok) {
-            titulosCancelados += 1
-          } else {
-            titulosRecusados.push({ localKey: titulo.localKey ?? titulo.id, reason: res.reason })
-            console.error(
-              "[vendas/cancelar] cancelContaReceber recusou",
-              JSON.stringify({ localKey: titulo.localKey, reason: res.reason }),
-            )
-          }
-        } catch (e) {
-          titulosRecusados.push({ localKey: titulo.localKey ?? titulo.id, reason: "excecao" })
-          console.error("[vendas/cancelar] cancelContaReceber falhou:", titulo.localKey, e)
-        }
+        const estorno = await estornarMovimentacaoPorReferencia(storeId, titulo.id, "receber", { db: tx, carteirasParaRecalcular })
+        if (!estorno.ok) throw new TituloCancelamentoRecusado(titulo.localKey ?? titulo.id, estorno.reason)
+        if (estorno.action === "created") estornoReceber = true
+        titulosCancelados += 1
       }
-    } catch (e) {
-      console.error("[vendas/cancelar] busca de títulos à prazo falhou:", e)
-    }
+      for (const carteiraId of [...carteirasParaRecalcular].sort()) {
+        await recalcularSaldoCarteira(carteiraId, storeId, tx)
+      }
+    })
 
     return NextResponse.json({
       ok: true,
@@ -518,7 +542,7 @@ export async function POST(
       estornoVenda: estornoVendaRealizado,
       estornoFinanceiro: estornoReceber || estornoVendaRealizado,
       titulosAprazoCancelados: titulosCancelados,
-      titulosAprazoRecusados: titulosRecusados,
+      titulosAprazoRecusados: [],
       // Autorizador vem do TOKEN assinado, não de texto enviado pelo cliente (007A §5).
       autorizadoPor: { supervisorId: stepUp.supervisorId, nome: stepUp.supervisorNome },
       devolucoesMantidas: devolucoes.length,
@@ -530,7 +554,16 @@ export async function POST(
       },
     })
   } catch (e) {
-    if (e instanceof AparelhoCancelamentoBloqueadoError) {
+    if (e instanceof TituloCancelamentoRecusado) {
+      return NextResponse.json({ ok: false, error: e.message, code: "titulo_nao_cancelado", titulosAprazoRecusados: [{ localKey: e.localKey, reason: e.reason }] }, { status: 409 })
+    }
+    if (e instanceof VinculoTituloVendaInvalido) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
+    }
+    if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
+      return NextResponse.json({ ok: false, error: e.message, code: "step_up_required" }, { status: 403 })
+    }
+    if (e instanceof AparelhoCancelamentoBloqueadoError || e instanceof VendaMudouDuranteCancelamentoError) {
       return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
     }
     const msg = e instanceof Error ? e.message : String(e)

@@ -11,9 +11,11 @@ import { acessoriosTexto, resumoChecklist, sanitizeAcessorios, sanitizeChecklist
 import { dbToDateKey, formatDateKeyBr } from "@/lib/aparelhos/warranty"
 import { abrirDocumento, apiAparelhos, type AparelhoPermissions, type Detalhe, type PoliticaAparelhos } from "./api"
 import { ChecklistEditor, CondicaoPill, FieldLabel, ImeiStrip, StatusPill, brl, dataBr, dataHoraBr, inputCls, origemLabel } from "./parts"
+import { ProntuarioComercialBotao } from "./comercial/ProntuarioComercialDialog"
 
 const EVENTO_LABEL: Record<string, string> = {
-  cadastro: "Cadastro", liberacao: "Liberado para venda", status: "Situação alterada", bloqueio: "Bloqueado",
+  cadastro: "Cadastro", cadastro_rapido: "Cadastro rápido", cadastro_rapido_destino: "Destino do cadastro rápido",
+  liberacao: "Liberado para venda", status: "Situação alterada", bloqueio: "Bloqueado",
   conferencia_restricao: "Conferência de restrição", edicao: "Dados editados", alteracao_preco: "Preço alterado",
   fotos: "Fotos adicionadas", reserva: "Reservado", reserva_cancelada: "Reserva cancelada", venda: "Vendido",
   aquisicao_confirmada: "Aquisição confirmada", aquisicao_recusada: "Aquisição recusada", reaquisicao: "Recomprado",
@@ -22,6 +24,9 @@ const EVENTO_LABEL: Record<string, string> = {
 
 function resumoEvento(tipo: string, dados: unknown): string {
   const d = (dados ?? {}) as Record<string, unknown>
+  if (tipo === "cadastro_rapido_destino") {
+    return d.destino === "estoque" ? "Salvo no estoque" : d.destino === "cancelar" ? "Cadastro cancelado" : "Salvo como pendente"
+  }
   if (tipo === "venda") return `Venda ${d.pedidoId ?? ""} · garantia ${d.numeroGarantia ?? ""} até ${formatDateKeyBr(String(d.coberturaFim ?? ""))}`
   if (tipo === "conferencia_restricao") return `${d.resultado === "sem_restricao" ? "Sem restrição conhecida" : "Restrição registrada"} · ${d.fonte ?? ""}`
   if (tipo === "alteracao_preco") { const p = d.preco as { de?: number; para?: number } | undefined; return p ? `${brl(p.de)} → ${brl(p.para)}` : "" }
@@ -64,6 +69,7 @@ export function AparelhoFichaDialog({ open, onOpenChange, aparelhoId, storeId, p
   const checklist = a ? sanitizeChecklist(a.checklist) : {}
   const resumo = resumoChecklist(checklist)
   const vendavel = a?.status === "disponivel" || a?.status === "reservado"
+  const cadastroRapidoPendente = a?.status === "aguardando_conferencia" && det?.eventos.some((e) => e.tipo === "cadastro_rapido")
   const podeLiberar = a && perms.alterarStatus && ["aguardando_conferencia", "em_avaliacao", "em_revisao", "devolvido"].includes(a.status) && a.propriedade === "loja"
   const transicoes = a ? transicoesManuais(a.status).filter((s) => s !== "disponivel") : []
 
@@ -77,6 +83,9 @@ export function AparelhoFichaDialog({ open, onOpenChange, aparelhoId, storeId, p
           <DialogDescription>{a ? [a.armazenamento, a.memoriaRam && `${a.memoriaRam} RAM`, a.cor].filter(Boolean).join(" · ") || "—" : "Carregando ficha…"}</DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+          {cadastroRapidoPendente && <p className="mb-4 rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
+            Cadastro rápido pendente, fora do saldo comercial. {podeLiberar && "Use Liberar para venda para oferecer esta unidade em outro atendimento."}
+          </p>}
           {loading && !det && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Carregando…</div>}
           {a && det && (
             <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">
@@ -142,6 +151,7 @@ export function AparelhoFichaDialog({ open, onOpenChange, aparelhoId, storeId, p
 
                 <section className="min-w-0 space-y-2">
                   {perms.editar && !["vendido", "baixado"].includes(a.status) && <Button variant="outline" className="w-full justify-start" onClick={() => onEdit(det)}><Pencil className="mr-2 h-4 w-4" />Editar dados</Button>}
+                  <ProntuarioComercialBotao aparelhoId={a.id} storeId={storeId} perms={perms} onChanged={() => { void load(); onChanged() }} />
                   {(perms.cadastrar || perms.alterarStatus) && !["vendido", "baixado"].includes(a.status) && !conf && (
                     <Button variant="outline" className="w-full justify-start" onClick={() => setConf({ resultado: "sem_restricao", fonte: "", observacao: "" })}><ShieldCheck className="mr-2 h-4 w-4" />Registrar conferência de IMEI</Button>
                   )}

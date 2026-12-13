@@ -40,6 +40,12 @@ describe("correção financeira da OS", () => {
     expect(orc.total).toBe(400);
     expect(original.status).toBe(status);
   });
+  it("POLISH-001: cobertura 'a definir' com termo do cadastro não impede salvar a edição", () => {
+    const original = os("entregue"); (original.orcamento!.servicos[0] as unknown as Record<string, unknown>).garantiaModeloId = "nao_definida";
+    const d = semearEdicaoCompletaV3(original);
+    d.garantias = [{ ...d.garantias[0]!, modeloId: "nao_definida", prazoDias: 0, termoCustom: "Condições do cadastro" }];
+    expect(() => validarEdicaoCompletaV3(d)).not.toThrow();
+  });
   it("rejeita CPF incorreto e aceita sua correção pelo validador canônico", () => {
     const d = semearEdicaoCompletaV3(os()); d.cliente.documento = "11111111111";
     expect(() => validarEdicaoCompletaV3(d)).toThrow(/CPF/);

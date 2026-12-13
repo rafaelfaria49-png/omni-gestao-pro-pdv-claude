@@ -10,10 +10,14 @@
  */
 import type { Prisma, AparelhoFisico } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
+import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { buildIdempotencyKey } from "@/lib/estoque/stock-ledger-contract"
 import type { AparelhoPermissions } from "./permissions"
 import { podeAprovarAquisicao } from "./permissions"
+import { comercialInstalado } from "@/lib/comercial/instalacao"
+import { bloqueiaLiberacao } from "@/lib/comercial/custos/contracts"
+import { temReservaCadastroRapido } from "@/lib/comercial/cadastro-rapido-contract"
 import { validateImei, normalizeSerial, maskImei, maskSerial, looksLikeImeiQuery, normalizeImei } from "./imei"
 import {
   APARELHO_CONDICOES, APARELHO_ORIGENS, canTransition, contaNoEstoque, isAparelhoStatus, isNovo,
@@ -28,6 +32,7 @@ import {
 } from "./financeiro"
 
 export type AparelhoCtx = { storeId: string; actorId: string; actorLabel: string; perms: AparelhoPermissions }
+type AparelhoMutationCtx = Pick<AparelhoCtx, "storeId" | "actorLabel">
 export type Fail = { ok: false; status: number; code: string; message: string; field?: string }
 export type Ok<T> = { ok: true } & T
 
@@ -135,7 +140,9 @@ export function parseAparelhoInput(raw: unknown, opts: { exigeIdentificador: boo
   if (serial && (!/^[A-Z0-9/-]+$/.test(serial) || String(r.serial).replace(/\s/g, "").length > 64)) {
     return fail(400, "SERIAL_INVALIDO", "Número de série deve ter até 64 caracteres: letras, dígitos, hífen ou barra.", "serial")
   }
-  if (opts.exigeIdentificador && !imei1 && !serial) {
+  // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: aquisição/cadastro de unidade cujo IMEI/série não pôde
+  // ser conferido fica PENDENTE de identificação — nunca vai para o estoque vendável (liberarTx recusa).
+  if (opts.exigeIdentificador && !imei1 && !serial && r.identificacaoPendente !== true) {
     return fail(400, "IDENTIFICADOR_OBRIGATORIO", "Informe o IMEI ou o número de série para individualizar o aparelho.", "imei1")
   }
   const custoAquisicao = num(r.custoAquisicao) ?? 0
@@ -260,7 +267,7 @@ async function syncIdentificadoresTx(tx: Prisma.TransactionClient, storeId: stri
 
 // ─── Estoque ─────────────────────────────────────────────────────────────────
 
-async function moverEstoqueTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: Pick<AparelhoFisico, "id" | "produtoId" | "version" | "custoTotal" | "codigoInterno">, kind: "entrada" | "saida", motivo: string) {
+async function moverEstoqueTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: Pick<AparelhoFisico, "id" | "produtoId" | "version" | "custoTotal" | "codigoInterno">, kind: "entrada" | "saida", motivo: string) {
   const res = await applyStockMutationTx(
     tx as unknown as StockLedgerTx,
     { storeId: ctx.storeId, principal: null, source: "aparelhos", operatorLabel: ctx.actorLabel },
@@ -271,20 +278,24 @@ async function moverEstoqueTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, un
   if (!res.ok) stop(409, `ESTOQUE_${res.code}`, `Estoque: ${res.message}`)
 }
 
-async function eventoTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, aparelhoId: string, tipo: string, de: string | null, para: string | null, dados: Record<string, unknown> = {}) {
+/** Acrescenta um evento (append-only: eventos existentes nunca são alterados). `idempotencyKey` opcional, única por loja. */
+export async function eventoTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, aparelhoId: string, tipo: string, de: string | null, para: string | null, dados: Record<string, unknown> = {}, opts: { idempotencyKey?: string } = {}) {
   await tx.aparelhoEvento.create({
-    data: { storeId: ctx.storeId, aparelhoId, tipo, deStatus: de, paraStatus: para, operador: ctx.actorLabel, dados: dados as Prisma.InputJsonValue },
+    data: {
+      storeId: ctx.storeId, aparelhoId, tipo, deStatus: de, paraStatus: para, operador: ctx.actorLabel, dados: dados as Prisma.InputJsonValue,
+      ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
+    },
   })
 }
 
-async function lockUnitTx(tx: Prisma.TransactionClient, storeId: string, id: string): Promise<AparelhoFisico> {
+export async function lockUnitTx(tx: Prisma.TransactionClient, storeId: string, id: string): Promise<AparelhoFisico> {
   const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "aparelhos_fisicos" WHERE "id" = ${id} AND "storeId" = ${storeId} FOR UPDATE`
   if (!rows[0]) stop(404, "NAO_ENCONTRADO", "Aparelho não encontrado nesta loja.")
   return tx.aparelhoFisico.findUniqueOrThrow({ where: { id } })
 }
 
 /** Transição genérica com coerência de estoque (entra/sai do saldo ao cruzar a fronteira). */
-async function transicionarTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: AparelhoFisico, para: AparelhoStatus, tipoEvento: string, dados: Record<string, unknown> = {}, extra: Prisma.AparelhoFisicoUpdateInput = {}) {
+export async function transicionarTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: AparelhoFisico, para: AparelhoStatus, tipoEvento: string, dados: Record<string, unknown> = {}, extra: Prisma.AparelhoFisicoUpdateInput = {}) {
   if (!canTransition(unit.status, para)) {
     stop(409, "TRANSICAO_INVALIDA", `Não é possível passar de "${unit.status}" para "${para}".`)
   }
@@ -311,7 +322,7 @@ async function transicionarTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, un
 
 const ORIGENS_DIRETAS: readonly AparelhoOrigem[] = ["cadastro_manual", "fornecedor", "lote"]
 
-async function criarUnidadeTx(
+export async function criarUnidadeTx(
   tx: Prisma.TransactionClient,
   ctx: AparelhoCtx,
   input: AparelhoInput,
@@ -394,8 +405,11 @@ export async function cadastrarAparelho(ctx: AparelhoCtx, raw: unknown, db: Db =
   }, db)
 }
 
-async function liberarTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: AparelhoFisico): Promise<AparelhoFisico> {
+export async function validarLiberacaoTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: AparelhoFisico) {
   const politica = await getPoliticaTx(tx, ctx.storeId)
+  if (!unit.imei1 && !unit.serial) {
+    stop(409, "IDENTIFICACAO_PENDENTE", "Informe e confira o IMEI ou o número de série antes de liberar a unidade para venda.", "imei1")
+  }
   if (unit.propriedade !== "loja") stop(409, "ORIGEM_PENDENTE", "Confirme a aquisição antes de liberar o aparelho para venda.")
   if (unit.restricaoStatus === "restricao_conhecida") stop(409, "RESTRICAO_CONHECIDA", "Aparelho com restrição registrada não pode ser liberado para revenda.")
   if (politica.liberacaoExigeConferencia && unit.condicao !== "novo_lacrado" && unit.restricaoStatus !== "conferido_sem_restricao") {
@@ -406,7 +420,22 @@ async function liberarTx(tx: Prisma.TransactionClient, ctx: AparelhoCtx, unit: A
   if (checklist.falhas > 0 && unit.observacoes.trim().length === 0) {
     stop(409, "CHECKLIST_COM_FALHA", "Há itens com falha no checklist: descreva-os nas observações antes de liberar.", "observacoes")
   }
-  return transicionarTx(tx, ctx, unit, "disponivel", "liberacao", { checklist })
+  // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: unidade em preparação (ou com finalidade que não é
+  // revenda) fica fora do estoque vendável. Sem a migration comercial, nada muda.
+  if (await comercialInstalado(tx)) {
+    const perfil = await tx.comercialPerfilUnidade.findUnique({
+      where: { aparelhoId_storeId: { aparelhoId: unit.id, storeId: ctx.storeId } },
+      select: { etapaPreparacao: true, finalidade: true },
+    })
+    const bloqueio = bloqueiaLiberacao(perfil)
+    if (bloqueio) stop(409, "PREPARACAO_PENDENTE", bloqueio)
+  }
+  return checklist
+}
+
+export async function liberarTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: AparelhoFisico, dados: Record<string, unknown> = {}): Promise<AparelhoFisico> {
+  const checklist = await validarLiberacaoTx(tx, ctx, unit)
+  return transicionarTx(tx, ctx, unit, "disponivel", "liberacao", { ...dados, checklist })
 }
 
 export async function liberarParaVenda(ctx: AparelhoCtx, id: string, db: Db = prisma) {
@@ -476,7 +505,11 @@ export async function atualizarAparelho(ctx: AparelhoCtx, id: string, raw: unkno
       stop(409, "VERSAO_DESATUALIZADA", "Este aparelho foi alterado por outra pessoa. Recarregue antes de salvar.")
     }
     if (unit.status === "vendido" || unit.status === "baixado") stop(409, "SOMENTE_LEITURA", "Aparelho vendido ou baixado não pode ser editado.")
-    const merged = { ...unit, ...r, imei1: r.imei1 ?? unit.imei1 ?? "", imei2: r.imei2 ?? unit.imei2 ?? "", serial: r.serial ?? unit.serial ?? "", fotos: [] }
+    // Unidade ainda PENDENTE de identificação (sem IMEI/série desde a aquisição) pode ter outros campos
+    // editados (testes, checklist) sem inventar identificador; liberarTx continua recusando a venda.
+    const pendente = !unit.imei1 && !unit.serial
+    const merged = { ...unit, ...r, imei1: r.imei1 ?? unit.imei1 ?? "", imei2: r.imei2 ?? unit.imei2 ?? "", serial: r.serial ?? unit.serial ?? "", fotos: [],
+      ...(pendente ? { identificacaoPendente: true } : {}) }
     const parsed = parseAparelhoInput(merged, { exigeIdentificador: true })
     if (!parsed.ok) throw new AparelhoFailError(parsed)
     const i = parsed.input
@@ -490,6 +523,9 @@ export async function atualizarAparelho(ctx: AparelhoCtx, id: string, raw: unkno
     const idsMudam = i.imei1 !== unit.imei1 || i.imei2 !== unit.imei2 || i.serial !== unit.serial
     if (idsMudam && contaNoEstoque(unit.status)) stop(409, "IDENTIFICADOR_BLOQUEADO", "Retire o aparelho da venda antes de corrigir o IMEI ou série.")
     const modeloMuda = i.marca !== unit.marca || i.modelo !== unit.modelo || i.armazenamento !== unit.armazenamento || isNovo(i.condicao) !== isNovo(unit.condicao)
+    if ((idsMudam || modeloMuda) && temReservaCadastroRapido(unit) && unit.reservadoAte && unit.reservadoAte.getTime() > Date.now()) {
+      stop(409, "CADASTRO_RAPIDO_EM_ATENDIMENTO", "Resolva o cadastro rápido deste atendimento antes de corrigir os identificadores ou o modelo.")
+    }
     if (modeloMuda && contaNoEstoque(unit.status)) stop(409, "MODELO_BLOQUEADO", "Retire o aparelho da venda antes de trocar modelo, armazenamento ou condição.")
     const produtoId = modeloMuda ? await resolveProdutoModeloTx(tx, ctx.storeId, { ...i, produtoId: undefined }) : unit.produtoId
     const updated = await tx.aparelhoFisico.update({
@@ -745,6 +781,9 @@ export async function decidirAquisicao(ctx: AparelhoCtx, id: string, raw: unknow
         storeId: ctx.storeId, operador: ctx.actorLabel,
         aquisicao: { id: aq.id, protocolo: aq.protocolo, tipo: aq.tipo, valorTotal: aq.valorTotal, formaPagamento: aq.formaPagamento, vendedorNome: aq.vendedorNome, fornecedorId: aq.fornecedorId },
       })
+      // Reconciliação G002: título NOVO entra no perfil EMPRESA na mesma transação (inerte com
+      // o Gestor Money desligado). Título preexistente (skipDuplicates) não é tocado.
+      if (obrigacao?.criado) await dadosFinanceirosEmpresa(tx, ctx.storeId, undefined, { pagarTituloId: obrigacao.tituloId })
       for (const u of aq.aparelhos) {
         if (u.status === "baixado") continue
         await tx.aparelhoFisico.update({ where: { id: u.id }, data: { propriedade: "loja", version: { increment: 1 } } })
@@ -977,7 +1016,7 @@ export async function detalheAparelho(ctx: AparelhoCtx, id: string, db: Db = pri
     ok: true as const,
     aparelho: aparelhoDto(u, ctx.perms),
     produto: u.produto,
-    eventos: u.eventos.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, dados: ctx.perms.verCusto ? e.dados : redactDados(e.dados), operador: e.operador, createdAt: e.createdAt })),
+    eventos: u.eventos.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, dados: dadosEventoVisiveis(e.dados, ctx.perms.verCusto), operador: e.operador, createdAt: e.createdAt })),
     fotos: u.fotos,
     vendas: u.vendas.map((v) => ({ ...v, cliente: v.cliente?.name ?? "" })),
     aquisicao: u.aquisicao ? {
@@ -998,9 +1037,16 @@ export async function titulosDasAquisicoes(db: Db, storeId: string, ids: string[
   return out
 }
 
-function redactDados(d: unknown): unknown {
+export function dadosEventoVisiveis(d: unknown, verCusto: boolean): unknown {
   if (!d || typeof d !== "object" || Array.isArray(d)) return d
-  const { valor: _v, custo: _c, anterior: _a, ...rest } = d as Record<string, unknown>
+  const dados = { ...d } as Record<string, unknown>
+  const cadastro = dados.cadastroRapido
+  if (cadastro && typeof cadastro === "object" && !Array.isArray(cadastro)) {
+    const { payloadHash: _payload, reservaHash: _reserva, ...visiveis } = cadastro as Record<string, unknown>
+    dados.cadastroRapido = visiveis
+  }
+  if (verCusto) return dados
+  const { valor: _v, custo: _c, anterior: _a, reduzidoCentavos: _r, ...rest } = dados
   return rest
 }
 
@@ -1078,7 +1124,7 @@ export async function historicoLoja(ctx: AparelhoCtx, f: { q?: string; page?: nu
     db.aparelhoEvento.count({ where }),
     db.aparelhoEvento.findMany({ where, orderBy: { createdAt: "desc" }, skip: (page - 1) * 30, take: 30, include: { aparelho: { select: { id: true, codigoInterno: true, marca: true, modelo: true, armazenamento: true } } } }),
   ])
-  return { ok: true as const, total, itens: rows.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, operador: e.operador, createdAt: e.createdAt, dados: ctx.perms.verCusto ? e.dados : redactDados(e.dados), aparelho: e.aparelho })) }
+  return { ok: true as const, total, itens: rows.map((e) => ({ id: e.id, tipo: e.tipo, deStatus: e.deStatus, paraStatus: e.paraStatus, operador: e.operador, createdAt: e.createdAt, dados: dadosEventoVisiveis(e.dados, ctx.perms.verCusto), aparelho: e.aparelho })) }
 }
 
 /** Busca para venda (PDV / Venda Completa): somente unidades vendáveis; nunca expõe custo sem permissão. */

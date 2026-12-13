@@ -51,8 +51,30 @@ const h = vi.hoisted(() => {
     return row
   }
 
-  const prisma = {
+  const prisma: Record<string, any> = {
+    // PATCH liquidar/parcial/estornar roda numa transação (OMNI-FINANCEIRO-F9-ESTORNOS-FINAL-
+    // HARDENING-002): o próprio cliente em memória faz o papel do `tx`.
+    $transaction: async (fn: (tx: unknown) => unknown): Promise<unknown> => fn(prisma),
+    // `SELECT … FOR UPDATE` do título: em memória, só confirma a existência.
+    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join("?")
+      // G002: travas consultivas da ponte de escopo (sem efeito no fake) e FOR NO KEY UPDATE.
+      if (sql.includes("pg_advisory_xact_lock")) return [{ lock: "" }]
+      if (!sql.includes("contas_pagar_titulos") || !/FOR (?:NO KEY )?UPDATE/.test(sql)) throw new Error(`query raw não simulada: ${sql}`)
+      const porId = /id"? = ?/.test(sql)
+      const r = porId ? byId.get(String(values[0])) : titulos.get(ck(String(values[0]), String(values[1])))
+      if (!r || (porId && r.storeId !== values[1])) return []
+      return [{ id: r.id }]
+    },
     contaPagarTitulo: {
+      // Escrita com token otimista (CAS por `updatedAt`).
+      updateMany: async ({ where, data }: { where: { id?: string; storeId?: string; updatedAt?: Date }; data: Row }) => {
+        const row = where.id ? byId.get(where.id) : undefined
+        if (!row || (where.storeId && row.storeId !== where.storeId)) return { count: 0 }
+        if (!where.updatedAt || (row.updatedAt as Date).getTime() !== where.updatedAt.getTime()) return { count: 0 }
+        applyScalars(row, data)
+        return { count: 1 }
+      },
       findUnique: async ({ where }: { where: { storeId_localKey: { storeId: string; localKey: string } } }) => {
         const { storeId, localKey } = where.storeId_localKey
         return titulos.get(ck(storeId, localKey)) ?? null
@@ -106,7 +128,9 @@ const h = vi.hoisted(() => {
       async (_titulo: unknown, _valor: number, _opts?: Record<string, unknown>) =>
         ({ ok: true, action: "created" as const }),
     ),
-    estornoSpy: vi.fn(async (_storeId: string, _ref: string, _origem: string) => ({ ok: true, action: "created" as const })),
+    estornoSpy: vi.fn(async (_db: unknown, i: { storeId: string; tituloId: string; valor: number; pagoRestante: number }) => ({
+      valor: i.valor, divergente: false, movimentacaoId: "mov-estorno",
+    })),
     auditSpy: vi.fn(async (_arg: { acao?: string; depois?: { valor?: number } }) => undefined),
     reset: () => {
       titulos.clear()
@@ -118,7 +142,12 @@ const h = vi.hoisted(() => {
 
 const STORE = "loja-2"
 
-vi.mock("@/lib/prisma", () => ({ prisma: h.prisma, prismaEnsureConnected: vi.fn(async () => undefined) }))
+// G002: infraestrutura do fake (perfil EMPRESA); asserções de negócio preservadas.
+vi.mock("@/lib/prisma", async () => {
+  const { attachG002EmpresaFake } = await import("@/test/gastos/g002-fixtures")
+  attachG002EmpresaFake(h.prisma)
+  return { prisma: h.prisma, prismaEnsureConnected: vi.fn(async () => undefined) }
+})
 // `requireModuleApi` (guard real, desde 2026-10-22) lê a loja por estas funções e exige sessão
 // com a loja liberada e o módulo `finance` (RELATORIOS-FASE-A-001 · A9).
 vi.mock("@/lib/store-id-from-request", () => ({
@@ -146,7 +175,7 @@ vi.mock("@/lib/financeiro/services/auditoria-actor", () => ({
 }))
 vi.mock("@/lib/financeiro/services/movimentacoes-service", () => ({
   createMovimentacaoSaidaFromPagar: h.saidaSpy,
-  estornarMovimentacaoPorReferencia: h.estornoSpy,
+  estornarMovimentacaoDePagamentoPagar: h.estornoSpy,
 }))
 vi.mock("@/lib/financeiro/services/fechamento-service", () => ({
   verificarPeriodoFechado: vi.fn(async () => ({ fechado: false })),
@@ -265,18 +294,21 @@ describe("PATCH /api/financeiro/pagar — liquidação usa saldo restante real",
     expect(lastSaidaValor()).toBe(200.01)
   })
 
-  it("estorno após liquidação reverte a movimentação por referência e reabre o título", async () => {
+  it("estorno após liquidação reverte EXATAMENTE o pagamento estornado e reabre o título", async () => {
     await seedTitulo(365.01)
     await PATCH(patchReq({ op: "liquidar", localKey: LOCAL_KEY }))
 
     const res = await PATCH(patchReq({ op: "estornar", localKey: LOCAL_KEY, motivo: "Correção" }))
-    const json = (await res.json()) as { ok?: boolean; op?: string }
+    const json = (await res.json()) as { ok?: boolean; op?: string; valorEstornado?: number }
     expect(res.status).toBe(200)
     expect(json.op).toBe("estornar")
+    expect(json.valorEstornado).toBe(365.01)
 
-    // a reversão da saída é delegada à movimentação por referência (soma os movimentos originais)
+    // a entrada de estorno tem o valor do pagamento (identidade = índice no histórico),
+    // na mesma transação, e nunca deixa o líquido abaixo do que o ledger ainda diz pago
     expect(h.estornoSpy).toHaveBeenCalledTimes(1)
-    expect(h.estornoSpy.mock.calls.at(-1)).toEqual([STORE, expect.any(String), "pagar"])
+    // + o ledger pós-estorno, para escolher a conta do PAGAMENTO estornado (não a mais recente)
+    expect(h.estornoSpy.mock.calls.at(-1)?.[1]).toEqual({ storeId: STORE, tituloId: expect.any(String), valor: 365.01, pagoRestante: 0, historico: expect.any(Array) })
 
     // título reaberto, saldo de volta ao total
     const t = await getContaPagarByLocalKey(STORE, LOCAL_KEY)
@@ -321,7 +353,8 @@ describe("idempotência da saída de caixa (não duplica em retry)", () => {
     const { createMovimentacaoSaidaFromPagar } = await vi.importActual<
       typeof import("@/lib/financeiro/services/movimentacoes-service")
     >("@/lib/financeiro/services/movimentacoes-service")
-    const titulo = { id: "cp-x", storeId: STORE, descricao: "Duplicata" }
+    // G002: o vínculo agora é validado — a fixture deve existir no modelo canônico fake.
+    const titulo = await upsertContaPagar({ storeId: STORE, localKey: "mov-retry", valor: 365.01, descricao: "Duplicata" })
 
     const r1 = await createMovimentacaoSaidaFromPagar(titulo, 200, { parcial: true, carteiraId: null })
     expect(r1.ok && r1.action).toBe("created")

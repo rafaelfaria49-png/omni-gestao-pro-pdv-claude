@@ -60,6 +60,16 @@ const h = vi.hoisted(() => {
     // `SELECT … FOR UPDATE` do título (em memória não há concorrência): devolve a linha, se existir.
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join("?")
+      // O PATCH parcial/liquidar usa o motor do `receber-lote` (OMNI-FINANCEIRO-F9-ESTORNOS-
+      // CONSOLIDACAO-FINAL-001): trava consultiva da chave + busca de títulos já com a operação.
+      if (sql.includes("pg_advisory_xact_lock")) return [{ lock: "" }]
+      if (sql.includes("'historico' @>")) {
+        const [{ loteId }] = JSON.parse(String(values[1])) as Array<{ loteId: string }>
+        return [...titulos.values()]
+          .filter((r) => r.storeId === values[0])
+          .filter((r) => ((r.payload as { historico?: Array<{ loteId?: string }> })?.historico ?? []).some((e) => e.loteId === loteId))
+          .map((r) => ({ localKey: r.localKey }))
+      }
       if (!sql.includes("contas_receber_titulos")) throw new Error(`query raw não simulada: ${sql}`)
       const porId = sql.includes('"id" = ?')
       const row = porId ? byId.get(String(values[0])) : titulos.get(ck(String(values[0]), String(values[1])))
@@ -157,7 +167,12 @@ const h = vi.hoisted(() => {
 
 const STORE = "loja-2"
 
-vi.mock("@/lib/prisma", () => ({ prisma: h.prisma, prismaEnsureConnected: vi.fn(async () => undefined) }))
+// G002: infraestrutura do fake (perfil EMPRESA); asserções de negócio preservadas.
+vi.mock("@/lib/prisma", async () => {
+  const { attachG002EmpresaFake } = await import("@/test/gastos/g002-fixtures")
+  attachG002EmpresaFake(h.prisma)
+  return { prisma: h.prisma, prismaEnsureConnected: vi.fn(async () => undefined) }
+})
 // `requireModuleApi` (guard real, desde 2026-10-22) lê a loja por estas funções e exige sessão
 // com a loja liberada e o módulo `finance` (RELATORIOS-FASE-A-001 · A9).
 vi.mock("@/lib/store-id-from-request", () => ({

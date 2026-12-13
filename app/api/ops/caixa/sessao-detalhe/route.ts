@@ -1,8 +1,8 @@
 import { requireModuleApi } from "@/lib/auth/module-access"
+import { leituraEmpresaWhere, apiGuardLeituraOperacional, respostaFinanceiraPrivada } from "@/lib/gastos/read-scope"
 import { NextResponse } from "next/server"
 import { prisma, withPrismaSafe } from "@/lib/prisma"
 import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
-import { apiGuardEnterpriseOrOps } from "@/lib/auth/api-enterprise-guard"
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
 import { classifyLineOrigem, type OrigemVendaKey } from "@/lib/caixa-fechamento-resumo"
 import {
@@ -12,6 +12,8 @@ import {
 } from "@/lib/caixa/sessao-vendas-escopo"
 import { avaliarRecebiveisParaEstorno } from "@/lib/vendas/estorno-recebivel-guard"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
+import { regularizacoesDaSessao, resumoDevolucoesCaixa } from "@/lib/pdv/trocas/troca-caixa"
+import { ajustesRetroativosDaSessao } from "@/lib/comercial/venda/regularizacao-caixa-consulta"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -104,23 +106,23 @@ export async function GET(req: Request) {
 
   const lojaId = opsLojaIdFromRequest(req)
   if (!lojaId) {
-    return NextResponse.json(
+    return respostaFinanceiraPrivada(NextResponse.json(
       { error: "Unidade obrigatória: envie o header x-assistec-loja-id." },
       { status: 400 }
-    )
+    ))
   }
 
-  const denied = await apiGuardEnterpriseOrOps(
+  const denied = await apiGuardLeituraOperacional(
     lojaId,
     (p) => p.hubs.caixaHistorico,
-    "Sem permissão para consultar o histórico de caixa.",
+    req,
   )
-  if (denied) return denied
+  if (denied) return respostaFinanceiraPrivada(denied)
 
   const url = new URL(req.url)
   const sessaoId = url.searchParams.get("sessaoId")
   if (!sessaoId) {
-    return NextResponse.json({ error: "sessaoId obrigatório." }, { status: 400 })
+    return respostaFinanceiraPrivada(NextResponse.json({ error: "sessaoId obrigatório." }, { status: 400 }))
   }
 
   try {
@@ -140,6 +142,8 @@ export async function GET(req: Request) {
             clienteNome: true,
             operador: true,
             at: true,
+            // Só para o resumo de caixa (forma do reembolso); removido da resposta (contém CPF).
+            payload: true,
             _count: { select: { itens: true } },
           },
           orderBy: { at: "asc" },
@@ -148,7 +152,7 @@ export async function GET(req: Request) {
     })
 
     if (!sessao) {
-      return NextResponse.json({ error: "Sessão não encontrada." }, { status: 404 })
+      return respostaFinanceiraPrivada(NextResponse.json({ error: "Sessão não encontrada." }, { status: 404 }))
     }
 
     // Totais de sangria/suprimento/devoluções existentes
@@ -163,6 +167,8 @@ export async function GET(req: Request) {
       .reduce((s, o) => s + o.valor, 0)
     const qtdRecebimentosContas = sessao.operacoes.filter((o) => o.tipo === "recebimento_cr").length
     const totalDevolucoes = sessao.devolucoes.reduce((s, d) => s + d.valorTotal, 0)
+    // OMNI-PDV-TROCAS-…-P1-002: dinheiro que SAIU da gaveta por devolução nesta sessão.
+    const devolucoesCaixa = resumoDevolucoesCaixa(sessao.devolucoes)
 
     const fimPeriodo = sessao.fechadaEm ?? new Date()
 
@@ -193,6 +199,8 @@ export async function GET(req: Request) {
       select: vendaSelect,
       orderBy: { at: "asc" },
     })
+    // P1-003: operações regularizadas DEPOIS do fechamento (exibidas à parte do original).
+    const regularizacoes = regularizacoesDaSessao(vendasPorSessaoId, sessao.devolucoes)
     const { vendas: vendaRows, modo: escopoVendasModo } = escolherEscopoVendas(
       vendasPorSessaoId,
       vendasPorSessaoId.length > 0
@@ -215,7 +223,7 @@ export async function GET(req: Request) {
     const financeiroWhere = financeiroDasVendasWhere(lojaId, vendasAtivas.pedidoIds)
     const movFinAgg = financeiroWhere
       ? await prisma.movimentacaoFinanceira.aggregate({
-          where: financeiroWhere,
+          where: leituraEmpresaWhere(lojaId, financeiroWhere),
           _sum: { valor: true },
           _count: true,
         })
@@ -250,10 +258,10 @@ export async function GET(req: Request) {
     const quitadoPorPedido = new Map<string, boolean>()
     if (pedidosComTitulo.length > 0) {
       const titulos = await prisma.contaReceberTitulo.findMany({
-        where: {
+        where: leituraEmpresaWhere(lojaId, {
           storeId: lojaId,
           OR: pedidosComTitulo.map((pid) => ({ localKey: { startsWith: `pdv-aprazo-${pid}` } })),
-        },
+        }),
         select: { localKey: true, status: true, valor: true, payload: true },
       })
       for (const pid of pedidosComTitulo) {
@@ -286,9 +294,12 @@ export async function GET(req: Request) {
       recebivelQuitado: quitadoPorPedido.get(v.pedidoId) === true,
     }))
 
-    return NextResponse.json({
+    return respostaFinanceiraPrivada(NextResponse.json({
       ok: true,
-      sessao,
+      sessao: { ...sessao, devolucoes: sessao.devolucoes.map(({ payload: _payload, ...d }) => d) },
+      regularizacoes,
+      // ADR-0026 / P2-4: ajustes retroativos auditados (fechamento original preservado).
+      ajustesRetroativos: await ajustesRetroativosDaSessao(lojaId, { id: sessao.id, saldoFinal: sessao.saldoFinal ?? null }),
       terminal,
       vendas,
       totais: {
@@ -297,6 +308,7 @@ export async function GET(req: Request) {
         recebimentosContas: Math.round(recebimentosContas * 100) / 100,
         qtdRecebimentosContas,
         totalDevolucoes,
+        devolucoesCaixa,
         totalVendas,
         totalVendasCount,
         totalVendasTerminal,
@@ -304,10 +316,8 @@ export async function GET(req: Request) {
         /** Como o conjunto foi resolvido: `vinculo` (payload.sessaoId) ou `janela` (legado). */
         escopoVendasModo,
       },
-    })
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
-    console.error("[ops/caixa/sessao-detalhe]", msg)
-    return NextResponse.json({ error: "Falha ao carregar detalhes da sessão" }, { status: 500 })
+    }))
+  } catch {
+    return respostaFinanceiraPrivada(NextResponse.json({ ok: false, error: "Não foi possível consultar os dados." }, { status: 503 }))
   }
 }

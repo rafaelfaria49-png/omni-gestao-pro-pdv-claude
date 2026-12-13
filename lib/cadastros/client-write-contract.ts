@@ -108,6 +108,13 @@ export type ClientWriteOptions = {
   /** Server adapter only: preserve metadata not exposed by the HUB editor. */
   tagsMode?: "editor"
   reviewDecision?: ClientIdentityReviewDecision
+  /**
+   * OPS-V3-A3 · D-AR-CLIENTE — chave de idempotência do fluxo chamador (ex.:
+   * `atendimento-rapido:<operacaoId>`). O id do cliente passa a ser derivado de
+   * (loja, chave): o reenvio da MESMA operação devolve o MESMO cliente, desde que
+   * nome e telefone confiram; dado divergente é conflito (nunca funde clientes).
+   */
+  idempotencyKey?: string
 }
 
 export type ClientWriteSuccess = {
@@ -138,6 +145,9 @@ export const CLIENT_WRITE_MESSAGES = {
   exactDocument:
     "Já existe um cliente com o mesmo documento nesta loja. Não é permitido criar outro silenciosamente.",
   conflict: "Conflito de identidade nesta loja. Operação bloqueada.",
+  idempotencyInvalid: "Identificador da operação inválido para o cadastro do cliente.",
+  idempotencyMismatch:
+    "Esta operação já cadastrou um cliente com outro nome ou telefone. Confira os dados ou inicie um novo atendimento.",
   ambiguous: "Identidade ambígua nesta loja. Operação bloqueada.",
   persist: "Não foi possível salvar o cliente. Tente novamente.",
   reviewStale: "A decisão de revisão não corresponde ao veredito atual.",
@@ -168,7 +178,9 @@ export function clientWriteImportMessage(result: ClientWriteFailure): string {
         ? CLIENT_WRITE_MESSAGES.exactDocument
         : CLIENT_WRITE_MESSAGES.review
     case "IDENTITY_CONFLICT":
-      return CLIENT_WRITE_MESSAGES.conflict
+      return result.message === CLIENT_WRITE_MESSAGES.idempotencyMismatch
+        ? CLIENT_WRITE_MESSAGES.idempotencyMismatch
+        : CLIENT_WRITE_MESSAGES.conflict
     case "AMBIGUOUS":
       return CLIENT_WRITE_MESSAGES.ambiguous
     case "UNTRUSTED_SCOPE":

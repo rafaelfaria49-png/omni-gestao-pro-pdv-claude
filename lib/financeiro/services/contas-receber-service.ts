@@ -1,5 +1,8 @@
+import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import { prisma } from "@/lib/prisma"
-import type { Prisma } from "@/generated/prisma"
+import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
+import { dadosFinanceirosEmpresa, emTransacaoFinanceira, FINANCEIRO_CONTA_LOCK_PREFIX, resolverPerfilEmpresa, limparOwnershipSnapshot, manterReferenciaSnapshot, referenciaSnapshotEmpresa, registroFinanceiroDaEmpresa, type SnapshotVinculoAviso } from "@/lib/gastos/financeiro-scope"
+import { Prisma } from "@/generated/prisma"
 import type { ContaReceberTitulo } from "@/generated/prisma"
 import { mergeFinanceiroPayload, appendFinanceiroHistorico } from "@/lib/financeiro/contracts/payload"
 import { RECEBER_STATUS, normalizeReceberStatus, type ReceberStatusCanon } from "@/lib/financeiro/contracts/status"
@@ -76,6 +79,48 @@ export function sumPagamentosFromHistoricoPayload(payload: unknown): number {
   return safeMoney(s)
 }
 
+export type PagamentoAtivoHistorico = { index: number; valor: number; loteId: string | null }
+
+/**
+ * Pagamentos (`pagamento`/`liquidacao`) ainda NÃO estornados, por índice no `historico`.
+ *
+ * Um `estorno_pagamento` identifica o pagamento por `refHistoricoIndex` (mesmo contrato da
+ * 2ª via do comprovante). Fail-closed (`ambiguo`): estorno sem referência, referência que
+ * não aponta para um pagamento, dois estornos no mesmo índice, ou valor estornado diferente
+ * do pagamento referenciado — não dá para saber QUAL pagamento voltou ao cliente.
+ */
+export function pagamentosAtivosDoHistorico(historico: unknown): {
+  ativos: PagamentoAtivoHistorico[]
+  estornados: Set<number>
+  ambiguo: boolean
+} {
+  const arr = Array.isArray(historico) ? historico : []
+  const estornados = new Set<number>()
+  let ambiguo = false
+  arr.forEach((e) => {
+    if (!isRecord(e) || String(e.tipo ?? "").toLowerCase() !== "estorno_pagamento") return
+    const ref = e.refHistoricoIndex
+    const alvo = typeof ref === "number" ? arr[ref] : undefined
+    const t = isRecord(alvo) ? String(alvo.tipo ?? "").toLowerCase() : ""
+    if (typeof ref !== "number" || (t !== "pagamento" && t !== "liquidacao") || estornados.has(ref)) {
+      ambiguo = true
+      return
+    }
+    if (Math.abs(safeNum(e.valor) - safeNum((alvo as Record<string, unknown>).valor)) > PAY_EPS) ambiguo = true
+    estornados.add(ref)
+  })
+  const ativos: PagamentoAtivoHistorico[] = []
+  arr.forEach((e, index) => {
+    if (!isRecord(e) || estornados.has(index)) return
+    const t = String(e.tipo ?? "").toLowerCase()
+    if (t !== "pagamento" && t !== "liquidacao") return
+    const valor = safeMoney(safeNum(e.valor))
+    if (!(valor > PAY_EPS)) return
+    ativos.push({ index, valor, loteId: safeStr(e.loteId) || null })
+  })
+  return { ativos, estornados, ambiguo }
+}
+
 /**
  * O servidor já gravou algum lançamento no ledger deste título?
  *
@@ -97,9 +142,19 @@ function temLedgerDoServidor(payload: unknown): boolean {
 
 export type ContaReceberServiceResult<T> = { ok: true; data: T } | { ok: false; reason: string }
 
+export class TituloReceberAlteradoError extends Error {
+  readonly code = "titulo_alterado"
+
+  constructor() {
+    super("O título mudou durante a operação. Atualize os dados e tente novamente.")
+  }
+}
+
 export type UpsertContaReceberInput = {
   storeId: string
   localKey: string
+  /** Exige a linha já validada pelo chamador. null permite somente criação. */
+  idExistenteEsperado?: string | null
   descricao?: string
   cliente?: string
   valor?: number
@@ -111,6 +166,7 @@ export type UpsertContaReceberInput = {
   /** Quando true, substitui o `payload` em vez de fazer merge profundo. Útil para caminhos legados (PDV/import). */
   replacePayload?: boolean
   db?: ContaReceberDbClient
+  onWarning?: (aviso: SnapshotVinculoAviso) => void
 }
 
 export type ContaReceberSummary = {
@@ -126,7 +182,7 @@ export async function listContasReceberByStore(storeId: string): Promise<ContaRe
   const sid = safeStr(storeId).trim()
   if (!sid) return []
   return prisma.contaReceberTitulo.findMany({
-    where: { storeId: sid },
+    where: leituraEmpresaWhere(sid, { storeId: sid }),
     orderBy: { updatedAt: "desc" },
   })
 }
@@ -135,26 +191,28 @@ export async function getContaReceberById(
   storeId: string,
   id: string,
   db?: ContaReceberDbClient,
-): Promise<ContaReceberTitulo | null> {
+): Promise<(ContaReceberTitulo & { storeId: string }) | null> {
   const sid = safeStr(storeId).trim()
   const tid = safeStr(id).trim()
   if (!sid || !tid) return null
-  return dbOf(db).contaReceberTitulo.findFirst({
-    where: { id: tid, storeId: sid },
+  const row = await dbOf(db).contaReceberTitulo.findFirst({
+    where: leituraEmpresaWhere(sid, { id: tid, storeId: sid }),
   })
+  return row ? registroFinanceiroDaEmpresa(row, sid) : null
 }
 
 export async function getContaReceberByLocalKey(
   storeId: string,
   localKey: string,
   db?: ContaReceberDbClient,
-): Promise<ContaReceberTitulo | null> {
+): Promise<(ContaReceberTitulo & { storeId: string }) | null> {
   const sid = safeStr(storeId).trim()
   const lk = safeStr(localKey).trim()
   if (!sid || !lk) return null
-  return dbOf(db).contaReceberTitulo.findUnique({
-    where: { storeId_localKey: { storeId: sid, localKey: lk } },
+  const row = await dbOf(db).contaReceberTitulo.findUnique({
+    where: { ...leituraEmpresaWhere(sid, {}), storeId_localKey: { storeId: sid, localKey: lk } },
   })
+  return row ? registroFinanceiroDaEmpresa(row, sid) : null
 }
 
 async function findTitulo(
@@ -250,7 +308,7 @@ export function naTransacaoDoTituloContaReceber<T>(
   db: ContaReceberDbClient | undefined,
   fn: (tx: ContaReceberDbClient) => Promise<T>,
 ): Promise<T> {
-  return db ? fn(db) : prisma.$transaction(fn, TX_TITULO_CONTA_RECEBER)
+  return db && db !== prisma ? fn(db) : prisma.$transaction(fn, TX_TITULO_CONTA_RECEBER)
 }
 
 /** `SELECT … FOR UPDATE` do título desta loja (por id OU localKey). `false` = não existe. */
@@ -286,29 +344,45 @@ export type DadosTituloContaReceber = {
 export async function gravarTituloContaReceberTravado(p: {
   storeId: string
   localKey: string
+  idExistenteEsperado?: string | null
   db?: ContaReceberDbClient
   montar: (existente: ContaReceberTitulo | null) => DadosTituloContaReceber
+  onWarning?: (aviso: SnapshotVinculoAviso) => void
 }): Promise<{ row: ContaReceberTitulo; criado: boolean }> {
   return naTransacaoDoTituloContaReceber(p.db, async (tx) => {
     for (let tentativa = 0; tentativa < MAX_TENTATIVAS_TITULO; tentativa++) {
       // Só deriva UPDATE de linha que ESTA transação travou. Trava vazia = ausente, mesmo que
       // uma leitura agora já enxergue o título criado no meio (ainda sem trava): vai para o
       // INSERT sem sobrescrita, que não grava nada, e a próxima volta trava e relê a linha.
-      const travado = await travarTituloContaReceber(tx, p.storeId, { localKey: p.localKey })
+      const travado = p.idExistenteEsperado !== null && await travarTituloContaReceber(tx, p.storeId, { localKey: p.localKey })
       const existente = travado ? await getContaReceberByLocalKey(p.storeId, p.localKey, tx) : null
+      if (p.idExistenteEsperado !== undefined && (existente?.id ?? null) !== p.idExistenteEsperado) {
+        throw new TituloReceberAlteradoError()
+      }
+      if (existente?.ativo === false) throw new Error("contas-receber-service: título indisponível")
       const data = p.montar(existente)
+      const base = asPayloadRecord(existente?.payload)
+      const payload = limparOwnershipSnapshot(data.payload as Record<string, unknown>, base)
+      const preservar = temLedgerDoServidor(base)
+      const carteiraId = await referenciaSnapshotEmpresa(tx, p.storeId, "carteiraId", payload.carteiraId,
+        existente?.carteiraId ?? null, preservar, p.onWarning)
+      manterReferenciaSnapshot(payload, "carteiraId", carteiraId, base, preservar)
+      const scopedData = { ...data, payload: payload as Prisma.InputJsonValue, carteiraId,
+        ...await dadosFinanceirosEmpresa(tx, p.storeId, data.valor,
+          carteiraId === existente?.carteiraId ? { carteiraHistoricaId: carteiraId } : { carteiraId }) }
       if (existente) {
-        const row = await tx.contaReceberTitulo.update({ where: { id: existente.id }, data })
+        const row = await tx.contaReceberTitulo.update({ where: { id: existente.id }, data: scopedData })
         return { row, criado: false }
       }
       const r = await tx.contaReceberTitulo.createMany({
-        data: [{ storeId: p.storeId, localKey: p.localKey, ...data }],
+        data: [{ ...scopedData, storeId: p.storeId, localKey: p.localKey }],
         skipDuplicates: true,
       })
       if (r.count === 1) {
         const row = await getContaReceberByLocalKey(p.storeId, p.localKey, tx)
         if (row) return { row, criado: true }
       }
+      if (p.idExistenteEsperado === null) throw new TituloReceberAlteradoError()
       // Outro writer criou o título no meio: trava e remonta sobre o que ele gravou.
     }
     throw new Error("contas-receber-service: título alterado em paralelo; tente novamente")
@@ -322,6 +396,33 @@ export async function gravarTituloContaReceberTravado(p: {
  * tela/import nunca é comparado com um ledger antigo nem grava por cima de um pagamento ou
  * de um título criado em paralelo.
  */
+/** A compensação em lote segue a ordem título → perfil → carteiras do Financeiro. */
+export async function travarTitulosECarteirasParaEstornoReceber(tx: ContaReceberDbClient, storeId: string, ids: readonly string[]): Promise<void> {
+  if (!ids.length) return
+  const titulos = await tx.$queryRaw<Array<{ carteiraId: string | null }>>`
+    SELECT "carteiraId" FROM "contas_receber_titulos"
+    WHERE "storeId" = ${storeId} AND "id" IN (${Prisma.join(ids)})
+    ORDER BY "id" FOR UPDATE`
+  if (!gestorMoneyAtivoParaLoja(storeId)) return
+
+  const originais = await tx.movimentacaoFinanceira.findMany({
+    where: {
+      storeId, referenciaId: { in: [...ids] }, tipo: "entrada",
+      OR: [{ origem: "receber" }, { origem: "receber_parcial" }, { origem: { startsWith: "receber_parcial_" } }],
+    },
+    select: { carteiraId: true },
+  })
+  const carteiras = [...new Set([...titulos, ...originais]
+    .map((item) => item.carteiraId)
+    .filter((id): id is string => Boolean(id)))].sort()
+  if (!carteiras.length) return
+  await resolverPerfilEmpresa(tx, storeId)
+  for (const carteiraId of carteiras) {
+    const lock = `${FINANCEIRO_CONTA_LOCK_PREFIX}:${storeId}:${carteiraId}`
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))::text AS lock`
+  }
+}
+
 export async function upsertContaReceber(input: UpsertContaReceberInput): Promise<ContaReceberTitulo> {
   const storeId = safeStr(input.storeId).trim()
   const localKey = safeStr(input.localKey).trim()
@@ -333,6 +434,8 @@ export async function upsertContaReceber(input: UpsertContaReceberInput): Promis
     storeId,
     localKey,
     db: input.db,
+    onWarning: input.onWarning,
+    idExistenteEsperado: input.idExistenteEsperado,
     montar: (existing) => montarUpsertContaReceber(input, existing),
   })
   return row
@@ -341,6 +444,7 @@ export async function upsertContaReceber(input: UpsertContaReceberInput): Promis
 function montarUpsertContaReceber(input: UpsertContaReceberInput, existing: ContaReceberTitulo | null): DadosTituloContaReceber {
   let nextPayload: Record<string, unknown>
   const basePayload = existing?.payload as Record<string, unknown> | undefined
+  const patch = limparOwnershipSnapshot(input.payloadPatch)
   // O chamador só é autoridade sobre o livro-razão se (a) enviar `historico` e (b) o
   // servidor ainda não tiver gravado lançamento nenhum nesse título. Re-importação de
   // planilha continua reescrevendo o histórico que ela mesma criou — mas nunca apaga um
@@ -350,7 +454,7 @@ function montarUpsertContaReceber(input: UpsertContaReceberInput, existing: Cont
     !temLedgerDoServidor(basePayload)
   if (input.replacePayload && isRecord(input.payloadPatch)) {
     // Compatibilidade com APIs legadas que sempre enviam snapshot completo.
-    nextPayload = { ...input.payloadPatch }
+    nextPayload = { ...patch }
     // Canonicalidade: o snapshot do cliente não apaga o que o servidor gravou.
     for (const k of CONTA_RECEBER_SERVER_OWNED_PAYLOAD_KEYS) {
       const cedeAoChamador = k === "historico" ? ledgerDoChamador : k in input.payloadPatch
@@ -359,8 +463,15 @@ function montarUpsertContaReceber(input: UpsertContaReceberInput, existing: Cont
       if (prev !== undefined) nextPayload[k] = prev
     }
   } else {
-    nextPayload = mergeFinanceiroPayload(basePayload, input.payloadPatch)
+    nextPayload = mergeFinanceiroPayload(basePayload, patch)
   }
+  if (temLedgerDoServidor(basePayload)) {
+    for (const key of CONTA_RECEBER_SERVER_OWNED_PAYLOAD_KEYS) {
+      const prev = basePayload?.[key]
+      if (prev !== undefined) nextPayload[key] = prev
+    }
+  }
+  nextPayload = limparOwnershipSnapshot(nextPayload, basePayload)
   if (input.historicoEntrada && Object.keys(input.historicoEntrada).length > 0) {
     nextPayload = appendFinanceiroHistorico(nextPayload, input.historicoEntrada)
   }
@@ -368,9 +479,9 @@ function montarUpsertContaReceber(input: UpsertContaReceberInput, existing: Cont
   // Título da OS (`os-faturamento:*`): o valor é derivado da OS — só o adapter o regrava, sob
   // a trava OS → título. Um snapshot legado inteiro (tela/sync) pode trazer a linha de antes
   // do faturamento vigente; ele não troca esse valor. Títulos manuais/legados seguem o snapshot.
-  const valorDaOS = !!(input.replacePayload && existing && ehTituloDaOS(existing.localKey))
+  const valorDaOS = !!(input.replacePayload && existing && (ehTituloDaOS(existing.localKey) || temLedgerDoServidor(basePayload)))
   const valor =
-    input.valor !== undefined && !valorDaOS ? safeMoney(input.valor) : safeMoney(existing?.valor ?? 0)
+    input.valor !== undefined && !valorDaOS ? input.valor : (existing?.valor ?? 0)
   const descricao = input.descricao !== undefined ? safeStr(input.descricao) : (existing?.descricao ?? "")
   const cliente = input.cliente !== undefined ? safeStr(input.cliente) : (existing?.cliente ?? "")
   const vencimento = input.vencimento !== undefined ? safeStr(input.vencimento) : (existing?.vencimento ?? "")
@@ -429,7 +540,7 @@ export async function cancelContaReceber(params: {
 async function cancelarTituloTravado(
   tx: ContaReceberDbClient,
   row: ContaReceberTitulo,
-  params: { motivo?: string; userLabel?: string; exigirSemRecebimento?: boolean },
+  params: { storeId: string; motivo?: string; userLabel?: string; exigirSemRecebimento?: boolean },
 ): Promise<ContaReceberServiceResult<ContaReceberTitulo>> {
   const cur = normalizeReceberStatus(row.status)
   // Já cancelado (ex.: pelo Financeiro, que cancela sem a flag e conserva o ledger): o
@@ -461,6 +572,7 @@ async function cancelarTituloTravado(
   const updated = await tx.contaReceberTitulo.update({
     where: { id: row.id },
     data: {
+      ...await dadosFinanceirosEmpresa(tx, params.storeId, row.valor, { carteiraHistoricaId: row.carteiraId }),
       status: RECEBER_STATUS.CANCELADO,
       payload: withHist as unknown as Prisma.InputJsonValue,
     },
@@ -489,22 +601,29 @@ async function gravarBaixaNoTitulo(
   row: ContaReceberTitulo,
   next: { status: ReceberStatusCanon; payload: Record<string, unknown> },
 ): Promise<ContaReceberServiceResult<ContaReceberTitulo>> {
+  if (!row.storeId || row.ativo === false) return { ok: false, reason: "not_found" }
+  const storeId = row.storeId
+  return emTransacaoFinanceira<ContaReceberServiceResult<ContaReceberTitulo>>(db === prisma ? undefined : db, async (tx) => {
   const data = {
     status: next.status,
     payload: next.payload as unknown as Prisma.InputJsonValue,
   }
 
-  const res = await db.contaReceberTitulo.updateMany({
+  const res = await tx.contaReceberTitulo.updateMany({
     where: { id: row.id, storeId: row.storeId, updatedAt: row.updatedAt },
     data,
   })
   if (res.count !== 1) return { ok: false, reason: "titulo_alterado" }
 
-  const updated = await db.contaReceberTitulo.findFirst({
+  // Provisionar somente após o CAS bem-sucedido, na mesma transação.
+  await tx.contaReceberTitulo.update({ where: { id: row.id }, data: await dadosFinanceirosEmpresa(tx, storeId, row.valor, { carteiraHistoricaId: row.carteiraId }) })
+
+  const updated = await tx.contaReceberTitulo.findFirst({
     where: { id: row.id, storeId: row.storeId },
   })
   if (!updated) return { ok: false, reason: "titulo_alterado" }
   return { ok: true, data: updated }
+  })
 }
 
 function saldoAberto(row: ContaReceberTitulo): number {
@@ -629,6 +748,11 @@ export async function estornarContaReceber(params: {
   modo: EstornoContaReceberModo
   motivo?: string
   userLabel?: string
+  /**
+   * `ultimo_pagamento`: estorna EXATAMENTE este pagamento (índice no `historico`) em vez do
+   * último ativo. Já estornado ⇒ `pagamento_ja_estornado`, sem escrita (retry seguro).
+   */
+  pagamentoIndex?: number
   /** Quando informado, o estorno participa da transação (e das travas) do chamador. */
   db?: ContaReceberDbClient
 }): Promise<ContaReceberServiceResult<ContaReceberTitulo>> {
@@ -658,16 +782,26 @@ export async function estornarContaReceber(params: {
     return gravarBaixaNoTitulo(dbOf(params.db), row, { status: RECEBER_STATUS.ESTORNADO, payload: withHist })
   }
 
+  // Identidade do pagamento = índice da entrada no `historico` (append-only). Pagamento já
+  // estornado nunca é escolhido de novo — antes, o 2º "estornar último" revertia o MESMO
+  // pagamento outra vez (dinheiro devolvido duas vezes).
+  const ledger = pagamentosAtivosDoHistorico(arr)
+  if (ledger.ambiguo) return { ok: false, reason: "historico_ambiguo" }
+
   let lastIdx = -1
   let lastValor = 0
-  for (let i = arr.length - 1; i >= 0; i--) {
-    const e = arr[i]
-    if (!isRecord(e)) continue
-    const t = String(e.tipo ?? "").toLowerCase()
-    if (t === "pagamento" || t === "liquidacao") {
-      lastIdx = i
-      lastValor = safeNum(e.valor)
-      break
+  if (params.pagamentoIndex !== undefined) {
+    const alvo = arr[params.pagamentoIndex]
+    const t = isRecord(alvo) ? String(alvo.tipo ?? "").toLowerCase() : ""
+    if (t !== "pagamento" && t !== "liquidacao") return { ok: false, reason: "pagamento_nao_encontrado" }
+    if (ledger.estornados.has(params.pagamentoIndex)) return { ok: false, reason: "pagamento_ja_estornado" }
+    lastIdx = params.pagamentoIndex
+    lastValor = safeNum((alvo as Record<string, unknown>).valor)
+  } else {
+    const ultimo = ledger.ativos[ledger.ativos.length - 1]
+    if (ultimo) {
+      lastIdx = ultimo.index
+      lastValor = ultimo.valor
     }
   }
   if (lastIdx < 0 || !(lastValor > PAY_EPS)) {
@@ -708,6 +842,7 @@ export type ContaReceberAuditItem = {
 export function buildContaReceberAuditTrail(titulos: ContaReceberTitulo[]): ContaReceberAuditItem[] {
   const out: ContaReceberAuditItem[] = []
   for (const row of titulos) {
+    if (!row.storeId) throw new Error("Contrato empresarial de auditoria exige loja.")
     const statusCanon = normalizeReceberStatus(row.status)
     const aberto = saldoAberto(row)
     const vencido =

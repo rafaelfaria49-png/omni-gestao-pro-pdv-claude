@@ -2,16 +2,18 @@
 
 import { signIn, signOut, auth } from "@/auth"
 import { AuthError } from "next-auth"
+import { destinoAposLogin } from "@/lib/gestor-money/entrada-web"
 
 export async function signInAction(
   _prevState: { error: string | null },
   formData: FormData
 ): Promise<{ error: string | null }> {
+  const destinos = formData.getAll("callbackUrl")
   try {
     await signIn("credentials", {
       email: formData.get("email") as string,
       password: formData.get("password") as string,
-      redirectTo: "/dashboard",
+      redirectTo: destinoAposLogin(destinos.length === 1 ? destinos[0] : undefined),
     })
     return { error: null }
   } catch (error) {

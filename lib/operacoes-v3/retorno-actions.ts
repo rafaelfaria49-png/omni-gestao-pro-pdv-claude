@@ -41,11 +41,14 @@ import {
   type OrigemRetornoResumoV4,
 } from "@/lib/operacoes-v4/retorno-origem-v4";
 import {
+  isRetornoClassificacaoV3,
   lerEntregaV3,
   lerGarantiaV3,
   lerRetornosV3,
+  RETORNO_CLASSIFICACAO_META_V3,
   retornoEmAberturaV3,
   type GarantiaSituacaoV3,
+  type RetornoClassificacaoV3,
   type RetornoV3,
 } from "./pos-venda-model";
 import { emitirEventoOperacaoV3 } from "./event-publisher";
@@ -54,6 +57,7 @@ import { validarNovaOSDraftV3, type NovaOSSenhaTipoV3 } from "./nova-os-model";
 import { buildRetornoAtendimentoDraftV3, type RetornoRecepcaoInputV3 } from "./retorno-atendimento";
 import { mutarPayloadOSV3, type MutacaoPayloadOSV3, type OSTravadaV3, type TxOSPayloadV3 } from "./os-payload-lock";
 import { statusV3FromOS } from "./status-machine";
+import { redigirCustosOSV3 } from "./cost-privacy";
 
 type OSPayloadFull = OrdemServico & Record<string, unknown>;
 type RetornoBruto = Record<string, unknown> & { id: string };
@@ -111,7 +115,7 @@ function revalidar(): void {
 }
 
 /** Auth + leitura para DECIDIR (ex.: o atendimento a criar). Gravações relêem sob a trava (`mutar`). */
-async function carregar(storeId: string, osId: string): Promise<{ id: string; session: Session | null; payload: OSPayloadFull }> {
+async function carregar(storeId: string, osId: string): Promise<{ id: string; session: Session | null; payload: OSPayloadFull; podeVerCustos: boolean }> {
   const sid = (storeId ?? "").trim();
   const id = (osId ?? "").trim();
   assertActiveStoreId(sid, "Operações V3");
@@ -124,7 +128,7 @@ async function carregar(storeId: string, osId: string): Promise<{ id: string; se
   if (!row) throw new Error("OS não encontrada.");
   const payload = row.payload as unknown as OSPayloadFull | null;
   if (!payload || typeof payload !== "object") throw new Error("OS sem payload compatível.");
-  return { id, session, payload };
+  return { id, session, payload, podeVerCustos: Boolean(guard.permissions?.operacoes?.verCustos) };
 }
 
 /**
@@ -730,4 +734,61 @@ export async function lerOrigemRetornoV3(storeId: string, osId: string): Promise
   if (!id) return null;
   const os = await lerPayloadOS(sid, id);
   return os && text(os.id) ? resumirOrigemRetornoV4(os, new Date()) : null;
+}
+
+/**
+ * BE-06: Classifica tecnicamente um retorno já aberto na OS original
+ * (`aguardando_analise` | `garantia_procedente` | `defeito_nao_relacionado` |
+ * `dano_posterior` | `novo_servico_cobrado`), exigindo justificativa mínima
+ * de 10 caracteres para decisões técnicas finais.
+ */
+export async function classificarRetornoV3(
+  storeId: string,
+  osId: string,
+  retornoId: string,
+  input: { classificacao: RetornoClassificacaoV3; justificativa?: string },
+): Promise<OrdemServico> {
+  const { id, session, podeVerCustos } = await carregar(storeId, osId);
+  const rid = (retornoId ?? "").trim();
+  if (!rid) throw new Error("Retorno não informado.");
+  if (!isRetornoClassificacaoV3(input?.classificacao)) {
+    throw new Error("Classificação técnica inválida.");
+  }
+  const metaCls = RETORNO_CLASSIFICACAO_META_V3[input.classificacao];
+  const justificativa = (input.justificativa ?? "").trim().slice(0, LIMITE_TEXTO_RETORNO_V4);
+  if (metaCls.exigeJustificativa && justificativa.length < 10) {
+    throw new Error("Informe uma justificativa técnica com pelo menos 10 caracteres para esta classificação.");
+  }
+
+  const operador = operadorLabel(session);
+  const salva = await travar(storeId, id, ({ payload }) => {
+    const lista = lerRetornosV3(payload as unknown as OrdemServico);
+    const alvo = lista.find((r) => r.id === rid);
+    if (!alvo) throw new Error("Retorno não encontrado nesta OS.");
+
+    const now = nowIso();
+    const retornos = retornosBrutos(payload).map((r) =>
+      r.id === rid
+        ? {
+            ...r,
+            classificacao: input.classificacao,
+            classificacaoJustificativa: justificativa || undefined,
+            classificadoEm: now,
+            classificadoPor: operador,
+          }
+        : r,
+    );
+
+    const evento = makeEvento(
+      "observacao",
+      operador,
+      `Retorno classificado como "${metaCls.label}".${justificativa ? ` Justificativa: ${justificativa}` : ""}`,
+      { retornoId: rid, evento: "retorno_classificado", classificacao: input.classificacao },
+    );
+    const timeline = timelineDe(payload);
+    const proximo = { ...payload, retornosV3: retornos, timeline: [...timeline, evento], atualizadoEm: now } as OSPayloadFull;
+    return { payload: proximo, resultado: proximo as unknown as OrdemServico };
+  });
+
+  return redigirCustosOSV3(salva, podeVerCustos);
 }

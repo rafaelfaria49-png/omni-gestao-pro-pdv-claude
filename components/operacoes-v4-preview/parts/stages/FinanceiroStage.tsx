@@ -2,6 +2,7 @@
 import { C, fmt } from "../../tokens";
 import type { V4Vals } from "../../use-v4-preview";
 import { ReceberPagamentoV4 } from "../ReceberPagamentoV4";
+import { CustosMargemOSV4 } from "../CustosMargemOSV4";
 import styles from "../financeiro-stage.module.css";
 import {
   explicacaoConferenciaV4,
@@ -166,6 +167,9 @@ export function FinanceiroStage({ v }: { v: V4Vals }) {
           <ReceberPagamentoV4 v={v} />
         </div>
       </section>
+
+      {/* VC-08: custos e margem gerenciais da OS — some quando o recurso/migration não está disponível. */}
+      <CustosMargemOSV4 storeId={v.realOS?.storeId ?? null} osId={v.realOS?.id ?? null} />
 
       <section className={styles.history}>
         <div className={styles.historyTitle}>Histórico de recebimentos</div>

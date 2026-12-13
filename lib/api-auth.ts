@@ -1,11 +1,7 @@
-import { cookies } from "next/headers"
 import { auth } from "@/auth"
 import { getSessionEntitlement } from "@/lib/auth/session-entitlement"
-import {
-  ADMIN_AUTHORIZATION_COOKIE,
-  resolvePinAuthorizationSecret,
-  verifyPinAuthorizationToken,
-} from "@/lib/auth/pin-authorization"
+import { isPlatformSession } from "@/lib/auth/access-policy"
+import { verifyGenericSupervisorAuthorization } from "@/lib/auth/supervisor-authorization"
 
 /**
  * @deprecated Gate legado (GOAL 003D-lite). O nome é histórico: **já não lê o
@@ -42,18 +38,22 @@ export async function getVerifiedSubscriptionFromCookies(): Promise<
  *
  * `storeId` NÃO é conferido aqui de propósito: o único consumidor
  * (`GET /api/audit/logs`) lê a trilha global, que não é escopada por unidade. Quem é
- * escopado por unidade deve chamar `verifyPinAuthorizationToken` passando `storeId`.
+ * escopado por unidade deve usar `verifyScopedSupervisorAuthorization`.
+ *
+ * OPS-V3-A3-SECURITY-CLOSURE-003 — separação entre autorização operacional e
+ * administrativa. A trilha é GLOBAL (todas as lojas), então exige, além do token:
+ *  - sessão de PLATAFORMA (a rota já filtra por `requireModuleApi("platform")`; aqui é a
+ *    defesa do próprio helper, independente da ordem dos guards do chamador);
+ *  - token GENÉRICO: co-assinatura dada para uma operação (estorno da venda X, sessão de
+ *    caixa Y, entrega sem cobrança da OS Z) não abre a auditoria;
+ *  - supervisor ainda supervisor no banco.
  */
 export async function isAdminSession(): Promise<boolean> {
   const session = await auth()
-  const userId = session?.user?.id
-  if (!userId) return false
-
-  const jar = await cookies()
-  const result = await verifyPinAuthorizationToken(
-    jar.get(ADMIN_AUTHORIZATION_COOKIE)?.value,
-    resolvePinAuthorizationSecret(),
-    { userId },
-  )
-  return result.ok
+  if (!session?.user?.id || !isPlatformSession(session)) return false
+  const result = await verifyGenericSupervisorAuthorization({ session })
+  // SECURITY-004: PIN OPERACIONAL de supervisor individual (vínculo com loja) nunca abre a trilha
+  // GLOBAL da plataforma — só o contrato legado chega aqui; a aposentadoria dele exige substituir
+  // este gate por reautenticação da conta de plataforma (registrado no runbook).
+  return result.ok && result.ref.kind === "legacy_global"
 }

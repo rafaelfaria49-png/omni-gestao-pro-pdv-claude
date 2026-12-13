@@ -24,6 +24,7 @@
 
 import { isVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
 import { resolveSaleLineItemType } from "@/lib/sale-line-classification"
+import type { DeviceSaleLineV1 } from "@/lib/aparelhos/device-sale-line"
 
 export const FINALIZE_CONFIRMED = "CONFIRMED" as const
 export const FINALIZE_PENDING = "PENDING" as const
@@ -57,6 +58,8 @@ export const PENDING_SALE_DESCRIPTION =
 
 export type GuardSaleLineInput = {
   inventoryId?: string | null
+  produtoId?: string
+  deviceSale?: DeviceSaleLineV1
   /** Nome exibido ao operador na mensagem de bloqueio. */
   name?: string | null
   itemType?: "produto" | "servico" | "avulso" | "ordem_servico" | null
@@ -72,7 +75,8 @@ export type UnresolvedSaleLine = {
  * Devolve as linhas de PRODUTO físico cujo `inventoryId` não resolve no
  * catálogo real da loja. Linhas legítimas sem Produto — avulso, serviço
  * real, linha de O.S. (qualquer `isVirtualSaleLine`) ou `itemType` não-produto
- * — nunca bloqueiam e nunca são convertidas em outro tipo.
+ * — nunca bloqueiam e nunca são convertidas em outro tipo. Cadastro rápido
+ * traz o `Produto.id` do servidor, mesmo antes de o catálogo local recarregar.
  */
 export function findUnresolvedSaleLines(
   lines: readonly GuardSaleLineInput[],
@@ -86,6 +90,7 @@ export function findUnresolvedSaleLines(
     if (isVirtualSaleLine(rawId)) continue
     if (resolveSaleLineItemType(line) !== "produto") continue
     if (known.has(rawId)) continue
+    if (line.deviceSale?.cadastroRapido === true && line.deviceSale.aparelhoId && line.produtoId) continue
     const name = typeof line?.name === "string" && line.name.trim() ? line.name.trim() : rawId
     out.push({ inventoryId: rawId, name })
   }

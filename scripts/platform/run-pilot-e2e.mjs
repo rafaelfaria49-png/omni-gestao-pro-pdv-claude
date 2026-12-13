@@ -85,6 +85,10 @@ try {
     { storeId: "pilot-a", cliente: "Financeiro Privado A", valor: 71, status: "pago", vencimento: "2026-10-22" },
     { storeId: "pilot-b", cliente: "Financeiro Privado B", valor: 999123, status: "pago", vencimento: "2026-10-22" },
   ] })
+  await db.contaPagarTitulo.createMany({ data: [
+    { storeId: "pilot-a", localKey: "pilot-pagar-a", descricao: "Obrigação Piloto A", valor: 80, vencimento: "2026-11-22" },
+    { storeId: "pilot-b", localKey: "pilot-pagar-b", descricao: "Obrigação Privada B", valor: 91, vencimento: "2026-11-22" },
+  ] })
   await db.carteiraFinanceira.create({ data: { id: "pilot-wallet-b", storeId: "pilot-b", nome: "Carteira Privada B" } })
   await db.conciliacaoFinanceira.create({ data: { id: "pilot-reconciliation-b", storeId: "pilot-b", carteiraId: "pilot-wallet-b", dataReferencia: "2026-10-22", status: "conciliado", observacao: "Observação Privada B" } })
   await db.user.create({ data: { name: "Supervisor Sintético", role: "ADMIN", pin: "x:" + randomBytes(16).toString("hex"), pinHash: await bcrypt.hash(createHmac("sha256", appSecret).update(passwords.supervisor, "utf8").digest("hex"), 10) } })

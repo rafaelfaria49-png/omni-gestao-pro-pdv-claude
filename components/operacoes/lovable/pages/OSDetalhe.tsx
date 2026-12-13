@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { comDadosSensiveisDoDetalhe } from "@/lib/operacoes/os-listagem-dto";
 import {
   ArrowLeft, Bot, ExternalLink, MessageCircle, Pencil, Phone, Printer,
   ShieldCheck, Tag, User, UserPlus, Wrench,
@@ -51,6 +52,26 @@ export default function OSDetalhe() {
   const [openCliente, setOpenCliente] = useState(false);
   const [openTecnico, setOpenTecnico] = useState(false);
 
+  // A2-001 · F12: a lista não traz senha/credenciais nem imagens — o detalhe autorizado é
+  // lido SEMPRE ao abrir a OS e só os campos sensíveis dele cobrem a linha da lista.
+  const [sensiveis, setSensiveis] = useState<OrdemServico | null>(null);
+  useEffect(() => {
+    setSensiveis(null);
+    if (!id.trim() || !storeId) return;
+    let cancelled = false;
+    void osApi
+      .fetchOrdem(storeId, id)
+      .then((o) => {
+        if (!cancelled) setSensiveis(o ?? null);
+      })
+      .catch(() => {
+        /* sem permissão/falha: a tela segue sem os dados sensíveis (fail-closed) */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, storeId]);
+
   useEffect(() => {
     if (!id.trim() || !storeId) {
       setDetailRead({ phase: "idle" });
@@ -79,8 +100,11 @@ export default function OSDetalhe() {
     };
   }, [id, storeId, fromList, hubLoading]);
 
-  const os =
-    fromList ?? (detailRead.phase === "done" ? detailRead.os ?? undefined : undefined);
+  const os = fromList
+    ? comDadosSensiveisDoDetalhe(fromList, sensiveis)
+    : detailRead.phase === "done"
+      ? detailRead.os ?? undefined
+      : undefined;
 
   const awaitingDetail =
     Boolean(id.trim() && storeId) &&

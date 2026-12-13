@@ -42,6 +42,12 @@ export interface ResolverClienteOpcoesV3 {
   permitirBalcao: boolean;
   /** Permite documento/email/tipo PJ na criação e no retorno. */
   permitirCamposEstendidos: boolean;
+  /**
+   * OPS-V3-A3 · D-AR-CLIENTE — só no modo "novo": chave de idempotência da operação
+   * (Atendimento Rápido: `atendimento-rapido:<operacaoId>`). O reenvio da MESMA operação
+   * devolve o MESMO cliente; dados divergentes são recusados (nunca funde clientes).
+   */
+  chaveIdempotencia?: string;
 }
 
 export interface ClienteResolvidoOperacoesV3 {
@@ -105,7 +111,10 @@ export async function resolverClienteOperacoesV3(
   const documento = opts.permitirCamposEstendidos ? input.documento?.trim() || undefined : undefined;
   const tipo = opts.permitirCamposEstendidos ? (input.tipo ?? "PF") : "PF";
 
-  const novo = await criarCliente(sid, { nome, telefone, documento, tipo });
+  const dados = { nome, telefone, documento, tipo };
+  const novo = opts.chaveIdempotencia
+    ? await criarCliente(sid, dados, { idempotencyKey: opts.chaveIdempotencia })
+    : await criarCliente(sid, dados);
   return {
     id: novo.id,
     nome: novo.nome || nome,

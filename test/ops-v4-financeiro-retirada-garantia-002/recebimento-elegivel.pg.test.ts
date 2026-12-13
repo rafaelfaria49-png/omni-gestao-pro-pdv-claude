@@ -29,6 +29,8 @@ vi.mock("@/auth", () => ({
   })),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// Requisição sem co-assinatura de supervisor (cookie de autorização ausente) — como em produção.
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 // Barreira na escrita (mesmo padrão de `test/ops-v3-recebimento-misto/hardening-p1-transitivos.pg.ts`):
 // a transação real para DEPOIS de gravar, segurando as travas, até o teste liberar.
@@ -204,7 +206,8 @@ async function novaOS(storeId: string, o: OpcoesOS = {}): Promise<string> {
 }
 
 async function abrirCaixa(storeId: string): Promise<string> {
-  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA" } })).id;
+  // SECURITY-CLOSURE-003: sessão aberta pelo PRÓPRIO operador (autoria que a rota oficial /api/ops/caixa/abrir grava).
+  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA", payload: { aberturaV3: { usuarioId: sessao.id } } } })).id;
 }
 
 async function lerPayload(osId: string): Promise<Payload> {
@@ -387,16 +390,21 @@ describe("B2 · aprovação e recebimento independentes; replay sem segunda cobr
   it("aprovação ok + recebimento falho (caixa fechado): aprovada fica, nada cobrado; retry com a MESMA chave grava uma vez", async () => {
     const sid = await novaLoja();
     const osId = await novaOS(sid, { orcamento: "enviado" });
-    sessao.role = "TECNICO"; // aprova e recebe (editarOs), mas não formaliza crédito (gerarCobranca)
+    sessao.role = "TECNICO"; // aprova (editarOs), mas não movimenta dinheiro (sem gerarCobranca)
     await aprovarOrcamentoV3(sid, osId);
     expect((await lerPayload(osId)).orcamento).toMatchObject({ status: "aprovado" });
     const fechado = (await prisma.sessaoCaixa.create({ data: { storeId: sid, operador: "QA", status: "FECHADA" } })).id;
     const chave = gerarOperacaoIdV3();
-    await expect(receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 420 }], sessaoId: fechado, operacaoId: chave, saldoEsperado: 420 })).rejects.toThrow(/Caixa fechado/);
-    expect(await titulo(sid, osId)).toBeNull();
+    // OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001 (F02): receber é movimentar dinheiro — exige
+    // `gerarCobranca` além de `editarOs`. O técnico é negado ANTES de qualquer leitura de caixa.
+    await expect(receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 420 }], sessaoId: fechado, operacaoId: chave, saldoEsperado: 420 })).rejects.toThrow(/Sem permissão/);
     // Permissões verificadas separadamente: sem gerarCobranca, o misto (crédito) é negado.
     const misto = await registrarRecebimentoMistoOSV3(sid, osId, { operacaoId: gerarOperacaoIdV3(), pagamentosAgora: [], saldoAPrazo: { valor: 420, vencimento: VENC }, saldoEsperado: 420 });
     expect(misto).toMatchObject({ ok: false, code: "sem_permissao" });
+    expect(await titulo(sid, osId)).toBeNull();
+    sessao.role = "GERENTE"; // quem recebe: editarOs + gerarCobranca
+    await expect(receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 420 }], sessaoId: fechado, operacaoId: chave, saldoEsperado: 420 })).rejects.toThrow(/Caixa fechado/);
+    expect(await titulo(sid, osId)).toBeNull();
     const aberto = await abrirCaixa(sid);
     const r1 = await receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 420 }], sessaoId: aberto, operacaoId: chave, saldoEsperado: 420 });
     const r2 = await receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 420 }], sessaoId: aberto, operacaoId: chave, saldoEsperado: 420 });

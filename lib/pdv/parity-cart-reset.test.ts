@@ -78,14 +78,16 @@ describe("F-05 — venda-completa: GAP-P1-01 CORRIGIDO no N5-B1 R2 (reset total)
     expect(source.indexOf(BUTTON), "botão 'Limpar tudo' ligado ao reset total").toBeGreaterThan(-1)
     const fnIdx = source.indexOf("function handleClearAllSale()")
     expect(fnIdx, "handler do reset total existe").toBeGreaterThan(-1)
-    const fnBlock = source.slice(fnIdx, source.indexOf("handleConfirmPayment"))
+    // Bloco do handler até a PRÓXIMA função do componente (a referência a handleConfirmPayment pode
+    // aparecer antes no arquivo desde a regularização retroativa).
+    const fnBlock = source.slice(fnIdx, source.indexOf("\n  function ", fnIdx + 1))
     // Reset TOTAL do estado operacional da venda (contrato R2).
     for (const marker of [
       "setCart([])",
       "setSelectedCliente(null)",
       "setClienteQuery(\"\")",
       "setDiscountReais(0)",
-      'setTipoVenda("comum")',
+      'setOrigemOrcamento(false)', 'setRetroativa(RETROATIVA_FORM_VAZIA)',
       'setObservacaoGeral("")',
       "setEnderecoEntrega(EMPTY_ENDERECO)",
       "setShowEnderecoForm(false)",
@@ -105,7 +107,7 @@ describe("F-05 — venda-completa: GAP-P1-01 CORRIGIDO no N5-B1 R2 (reset total)
     const holdIdx = source.indexOf("function handleHoldSale()")
     const resumeIdx = source.indexOf("function handleResumeSale(")
     const holdBlock = source.slice(holdIdx, resumeIdx)
-    for (const marker of ["setCart([])", "setSelectedCliente(null)", "setDiscountReais(0)", 'setTipoVenda("comum")', "setObservacaoGeral(\"\")", "setEnderecoEntrega(EMPTY_ENDERECO)"]) {
+    for (const marker of ["setCart([])", "setSelectedCliente(null)", "setDiscountReais(0)", 'setOrigemOrcamento(false)', 'setRetroativa(RETROATIVA_FORM_VAZIA)', "setObservacaoGeral(\"\")", "setEnderecoEntrega(EMPTY_ENDERECO)"]) {
       expect(holdBlock, `hold reseta ${marker}`).toContain(marker)
     }
   })
@@ -114,7 +116,7 @@ describe("F-05 — venda-completa: GAP-P1-01 CORRIGIDO no N5-B1 R2 (reset total)
     const source = read(fixtureFor("venda-completa").componentPath)
     const confirmedIdx = source.indexOf("// CONFIRMED: cupom definitivo")
     const confirmedBlock = source.slice(confirmedIdx, source.indexOf("const canFinalize ="))
-    for (const marker of ["setCart([])", "setSelectedCliente(null)", "setDiscountReais(0)", 'setTipoVenda("comum")', "setEnderecoEntrega(EMPTY_ENDERECO)"]) {
+    for (const marker of ["setCart([])", "setSelectedCliente(null)", "setDiscountReais(0)", 'setOrigemOrcamento(false)', 'setRetroativa(RETROATIVA_FORM_VAZIA)', "setEnderecoEntrega(EMPTY_ENDERECO)"]) {
       expect(confirmedBlock, `CONFIRMED reseta ${marker}`).toContain(marker)
     }
   })

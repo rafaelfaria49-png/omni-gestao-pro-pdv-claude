@@ -7,6 +7,7 @@ import {
   LEGACY_ORDENS_SERVICO_WRITE_DISABLED,
   storeIdFromOperacoesLegacyApiRead,
 } from "@/lib/operacoes/legacy-api-guard"
+import { projetarOSListagem } from "@/lib/operacoes/os-listagem-dto"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -65,7 +66,13 @@ export async function GET(req: Request) {
       include: ordemInclude,
     })
 
-    return json({ ordens, deprecated: true, hint: "Preferir Operações HUB V2 (/dashboard/operacoes-v2)." })
+    // OPS-V3-A3 · P-2: o `payload` da lista sai pela projeção de listagem (sem senha/credenciais do
+    // aparelho nem imagens embarcadas). Colunas e relações seguem iguais; escrita segue desativada.
+    return json({
+      ordens: ordens.map((o) => ({ ...o, payload: projetarOSListagem(o.payload) })),
+      deprecated: true,
+      hint: "Preferir Operações HUB V2 (/dashboard/operacoes-v2).",
+    })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     console.error("[api/ordens-servico GET]", msg)

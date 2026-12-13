@@ -1,4 +1,8 @@
 import type { Prisma } from "@/generated/prisma"
+import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
+import { upsertContaReceber } from "@/lib/financeiro/services/contas-receber-service"
+import { travarTitulosDaVenda } from "@/lib/vendas/titulos-da-venda"
+import { RegularizacaoCaixaError, registrarRegularizacaoSessaoTx, vincularPagamentoExistenteTx, type RetroativaParaCaixa } from "@/lib/comercial/venda/regularizacao-caixa"
 import { isVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
 import { assertNoUnsupportedVariantLines, assertProductCommercialSaleSupported } from "@/lib/cadastros/product-commercial-contract"
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
@@ -322,12 +326,36 @@ export function isPrismaUniqueConstraintError(error: unknown): boolean {
   )
 }
 
+/** Recusa de regularização (cenários B/C) vira falha de negócio da venda (409), nunca 500. */
+async function comoLinhaInvalida<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn()
+  } catch (e) {
+    if (e instanceof RegularizacaoCaixaError) throw new InvalidSaleLinesError(e.message)
+    throw e
+  }
+}
+
+/** ADR-0026: retroativa VALIDADA pelo servidor (nunca o pedido cru do cliente). */
+function retroativaComercial(options: UpsertVendaOptions | undefined): RetroativaParaCaixa | null {
+  const r = (options?.comercial as { retroativa?: RetroativaParaCaixa } | null | undefined)?.retroativa
+  return r && typeof r.modo === "string" ? r : null
+}
+
 export type UpsertVendaOptions = {
   /**
    * COMPAT-PROFISSIONAL-001 — a requisição é a FINALIZAÇÃO ao vivo no PDV (não reenvio da fila).
    * Só então cor padrão desativada pela loja é recusada. Ausente = reenvio/legado: aceita.
    */
   finalizacaoAoVivo?: boolean
+  /**
+   * OMNI-PDV-TROCAS-DEVOLUCOES-INTEGRIDADE-HISTORICO-P1-001 — troca imediata atômica.
+   * Quando presente, o `creditoVale` da venda é debitado SOMENTE deste `ClienteCredito`
+   * (o crédito que a própria troca acabou de gerar, na mesma transação), em vez do FIFO
+   * pelos vales do titular. Dispensa o CPF do titular (troca sem vale residual não precisa
+   * de conta de crédito do cliente) e mantém o débito atômico e fail-closed.
+   */
+  creditoValeCreditoId?: string
   /**
    * Quando `true`, a baixa de estoque bloqueia qualquer decremento que deixaria o saldo
    * negativo, falhando com `InsufficientStockError`. Usado no fluxo PDV ao vivo
@@ -363,6 +391,18 @@ export type UpsertVendaOptions = {
    * fica registrado em `payload.recovery.stockAbsorbedByLaterAdjustment`.
    */
   historicalRecovery?: boolean
+  /**
+   * Com `historicalRecovery`: só uma CONTAGEM FÍSICA de inventário (`idempotencyKey`
+   * `inventario:…`) posterior absorve a baixa — não ajustes administrativos/estruturais.
+   * Usado pela regularização de troca (P1-003). Ausente = regra histórica (qualquer ajuste).
+   */
+  historicalAbsorcaoSomenteInventario?: boolean
+  /**
+   * OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001 (ADR-0026) — `payload.comercial` VALIDADO pelo servidor
+   * (`lib/comercial/venda/servidor.ts`). O `comercial` cru enviado pelo cliente é sempre descartado;
+   * só este objeto é gravado. Ausente = venda sem dados comerciais (comportamento anterior).
+   */
+  comercial?: Record<string, unknown> | null
   /**
    * Fluxo V2: o caller traz `clientSaleId` e um callback que aloca o número
    * comercial DENTRO desta transação. Este módulo NÃO importa o allocator.
@@ -413,6 +453,11 @@ export type SalePayload = {
    * Cliente que enviar este campo é ignorado — o motor reconstrói a partir do breakdown.
    */
   fiscalPaymentHandoff?: FiscalPaymentHandoff
+  /**
+   * ADR-0026: pedido comercial do cliente (retroativa, brindes). É ENTRADA para o validador do
+   * servidor; o motor grava somente `UpsertVendaOptions.comercial`, nunca este valor cru.
+   */
+  comercial?: unknown
   /**
    * Metadados de auditoria gravados pelo SERVIDOR (nunca enviados pelo cliente) quando
    * `allowClosedOriginalSession` é usado para sincronizar uma venda pendente cuja sessão
@@ -858,7 +903,10 @@ export async function upsertVendaInTransaction(
   // original EXISTENTE-porém-FECHADA — usado abaixo para carimbar o payload (§1) com
   // metadados de auditoria. Nunca fica `true` no caminho "sem sessaoId" (sessão atual).
   let isRetroactiveSync = false
-  if (options?.requireCaixaSession === true && valorImediato > 0) {
+  // ADR-0026 cenário C: pagamento JÁ registrado (validado e travado no passo 4) — a venda não gera
+  // nova entrada de caixa, então não exige o caixa aberto de hoje.
+  const pagamentoExistente = retroativaComercial(options)?.modo === "pagamento_existente"
+  if (options?.requireCaixaSession === true && valorImediato > 0 && !pagamentoExistente) {
     const sessaoIdSale =
       typeof sale.sessaoId === "string" && sale.sessaoId.trim() ? sale.sessaoId.trim() : null
     if (sessaoIdSale) {
@@ -950,9 +998,14 @@ export async function upsertVendaInTransaction(
           retroactiveSync: true,
           originalSessionClosed: true,
           syncedAt: new Date().toISOString(),
-          reason: "pending_sale_closed_original_session",
+          // ADR-0026: regularização retroativa validada tem motivo PRÓPRIO (não é reenvio de venda pendente).
+          reason: (options?.comercial as { retroativa?: { modo?: string } } | null | undefined)?.retroativa?.modo === "regularizacao"
+            ? "regularizacao_retroativa"
+            : "pending_sale_closed_original_session",
         }
       : {}),
+    // ADR-0026: o cliente nunca é autoridade de `comercial` — só o objeto validado no servidor.
+    comercial: options?.comercial ?? undefined,
     // Sempre por último: o cliente nunca é autoridade deste contrato.
     fiscalPaymentHandoff: buildFiscalPaymentHandoff(
       saleSemTPagCliente.paymentBreakdown,
@@ -1132,6 +1185,18 @@ export async function upsertVendaInTransaction(
   const historicalRecovery = options?.historicalRecovery === true
   const stockAbsorbedByLaterAdjustment: Array<{ produtoId: string; nome: string; quantidade: number }> = []
 
+  // Entrada de cadastro rápido e vínculo da unidade são feitos antes da baixa canônica.
+  // Qualquer falha no estoque, caixa ou financeiro desfaz os dois efeitos da unidade.
+  if (hasDeviceLines) {
+    await deviceSaleModule!.applyDeviceSaleLinesTx(
+      tx,
+      { storeId: lojaId, vendaId: v.id, pedidoId, at, clienteId, operador: (operadorLabel ?? "").trim() || operador,
+        permitirCadastroRapido: enforceStock && !historicalRecovery },
+      lines,
+      [...qtyByProdutoId.keys()],
+    )
+  }
+
   for (const [produtoId, qty] of qtyByProdutoId) {
     const resolved = resolvedByDbId.get(produtoId)
     if (!resolved) continue
@@ -1150,8 +1215,19 @@ export async function upsertVendaInTransaction(
     // Venda histórica: um AJUSTE absoluto de saldo (contagem/inventário) DEPOIS da venda
     // já refletiu esta saída física — baixar agora seria a segunda baixa da mesma venda.
     if (historicalRecovery) {
+      if (options?.historicalAbsorcaoSomenteInventario === true) {
+        // Trava o produto antes de procurar a contagem: uma contagem de inventário que comite
+        // entre a busca e a baixa seria ignorada e a baixa somaria por cima dela (P1-003).
+        await tx.$queryRaw`SELECT "id" FROM "estoque_produtos" WHERE "id" = ${produtoId} AND "storeId" = ${lojaId} FOR UPDATE`
+      }
       const ajustePosterior = await tx.movimentacaoEstoque.findFirst({
-        where: { storeId: lojaId, produtoId, tipo: "ajuste", createdAt: { gt: at } },
+        where: {
+          storeId: lojaId,
+          produtoId,
+          tipo: "ajuste",
+          createdAt: { gt: at },
+          ...(options?.historicalAbsorcaoSomenteInventario === true ? { idempotencyKey: { startsWith: "inventario:" } } : {}),
+        },
         select: { id: true },
       })
       if (ajustePosterior) {
@@ -1212,22 +1288,16 @@ export async function upsertVendaInTransaction(
     })
   }
 
-  // ── 3b. Unidade física do aparelho (mesma transação; lock + snapshot de garantia) ──
-  if (hasDeviceLines) {
-    await deviceSaleModule!.applyDeviceSaleLinesTx(
-      tx,
-      { storeId: lojaId, vendaId: v.id, pedidoId, at, clienteId, operador: (operadorLabel ?? "").trim() || operador },
-      lines,
-    )
-  }
-
   // ── 4. MovimentacaoFinanceira (receita à vista PDV) ─────────────────────────
   // `pb` e `valorImediato` já calculados no topo (regra única `valorAVistaVenda`):
   // aPrazo vira ContaReceberTitulo (passo 6); creditoVale abate ClienteCredito
   // (passo 5) — nenhum dos dois é dinheiro novo no caixa.
   const aPrazoVal = typeof pb?.aPrazo === "number" && pb.aPrazo > 0 ? pb.aPrazo : 0
 
-  if (valorImediato > 0) {
+  if (valorImediato > 0 && pagamentoExistente) {
+    // Cenário C: liga a entrada existente (FOR UPDATE + vínculo único); NUNCA cria outra.
+    await comoLinhaInvalida(() => vincularPagamentoExistenteTx(tx, { storeId: lojaId, vendaId: v.id, pedidoId, valorImediato, retroativa: retroativaComercial(options)! }))
+  } else if (valorImediato > 0) {
     const dupFinanceiro = await tx.movimentacaoFinanceira.findFirst({
       where: { storeId: lojaId, referenciaId: pedidoId, origem: "venda", tipo: "entrada" },
       select: { id: true },
@@ -1244,6 +1314,7 @@ export async function upsertVendaInTransaction(
       await tx.movimentacaoFinanceira.create({
         data: {
           storeId: lojaId,
+          ...await dadosFinanceirosEmpresa(tx, lojaId, valorImediato),
           tipo: "entrada",
           valor: valorImediato,
           descricao: `Venda PDV ${pedidoId}${sufixoCliente}`,
@@ -1253,6 +1324,14 @@ export async function upsertVendaInTransaction(
         },
       })
     }
+  }
+
+  // Cenário B: evento auditado de ajuste na sessão ORIGINAL fechada (fechamento intacto).
+  if (isRetroactiveSync && retroativaComercial(options)?.modo === "regularizacao" && typeof sale.sessaoId === "string") {
+    await comoLinhaInvalida(() => registrarRegularizacaoSessaoTx(tx, {
+      storeId: lojaId, vendaId: v.id, pedidoId, sessaoId: (sale.sessaoId as string).trim(),
+      paymentBreakdown: pb as Record<string, unknown> | null, retroativa: retroativaComercial(options)!,
+    }))
   }
 
   // ── 5. Debitar ClienteCredito (quando creditoVale foi usado na venda) ─────────
@@ -1268,7 +1347,44 @@ export async function upsertVendaInTransaction(
   // crédito não debitado nem saldo negativo.
   const creditoValeUsado = arredonda2(pb?.creditoVale ?? 0)
   const cpfNorm = typeof sale.customerCpf === "string" ? sale.customerCpf.replace(/\D/g, "") : ""
-  if (creditoValeUsado > 0) {
+  const creditoAlvoId = options?.creditoValeCreditoId?.trim() || ""
+  if (creditoValeUsado > 0 && creditoAlvoId) {
+    // Troca imediata: débito exclusivo do crédito gerado pela própria troca (mesma tx).
+    const alvo = await tx.clienteCredito.findFirst({
+      where: { id: creditoAlvoId, storeId: lojaId, status: "ativo" },
+      select: { id: true, clienteDoc: true },
+    })
+    const upd = alvo
+      ? await tx.clienteCredito.updateMany({
+          where: { id: alvo.id, storeId: lojaId, status: "ativo", saldoAtual: { gte: creditoValeUsado } },
+          data: { saldoAtual: { decrement: creditoValeUsado } },
+        })
+      : { count: 0 }
+    if (!alvo || upd.count === 0) {
+      throw new CreditoValeInsuficienteError({
+        pedidoId,
+        clienteDoc: alvo?.clienteDoc ?? cpfNorm,
+        solicitado: creditoValeUsado,
+        faltante: creditoValeUsado,
+      })
+    }
+    const atual = await tx.clienteCredito.findUnique({ where: { id: alvo.id }, select: { saldoAtual: true } })
+    const saldoDepois = arredonda2(atual?.saldoAtual ?? 0)
+    if (saldoDepois <= 0.001) {
+      await tx.clienteCredito.update({ where: { id: alvo.id }, data: { status: "zerado" } })
+    }
+    await tx.usoCreditoCliente.create({
+      data: {
+        creditoId: alvo.id,
+        storeId: lojaId,
+        vendaId: pedidoId,
+        valor: creditoValeUsado,
+        saldoAntes: arredonda2(saldoDepois + creditoValeUsado),
+        saldoDepois,
+        operador: operadorLabel ?? "",
+      },
+    })
+  } else if (creditoValeUsado > 0) {
     if (!cpfNorm) {
       // Sem titular não há a quem debitar — concluir seria contabilizar crédito inexistente.
       throw new CreditoValeInsuficienteError({
@@ -1376,9 +1492,8 @@ export async function upsertVendaInTransaction(
     }
 
     const valorBase = arredonda2(aPrazoVal / parcelas)
-    // Captura o id do primeiro título (n=1) para vincular em Venda.contaReceberTituloId.
-    // O cancelamento da venda varre TODOS os títulos via `localKey startsWith pdv-aprazo-${pedidoId}`,
-    // então o vínculo singular aqui é apenas indicação rápida para UI/relatórios.
+    const titulosTravados = await travarTitulosDaVenda(tx, { storeId: lojaId, pedidoId })
+    // A primeira parcela ainda é o vínculo rápido para a UI e os relatórios.
     let firstTituloId: string | null = null
     for (let n = 1; n <= parcelas; n++) {
       // Última parcela absorve arredondamento
@@ -1408,27 +1523,13 @@ export async function upsertVendaInTransaction(
         vendas: [{ saleId: pedidoId, total: aPrazoVal }],
       } as unknown as Prisma.InputJsonValue
 
-      const upserted = await tx.contaReceberTitulo.upsert({
-        where: { storeId_localKey: { storeId: lojaId, localKey: aprazoLocalKey } },
-        create: {
-          storeId: lojaId,
-          localKey: aprazoLocalKey,
-          descricao: aprazoDesc,
-          cliente: aprazoCliente,
-          valor: valorParcela,
-          vencimento: vencStr,
-          status: "pendente",
-          payload: aprazoPayload,
-        },
-        // `status` fora do update para preservar baixas/pagamentos já feitos em re-sync.
-        update: {
-          descricao: aprazoDesc,
-          cliente: aprazoCliente,
-          valor: valorParcela,
-          vencimento: vencStr,
-          payload: aprazoPayload,
-        },
-        select: { id: true },
+      // Mesmo writer canônico com trava/ledger: re-sync não perde baixa já feita.
+      const upserted = await upsertContaReceber({
+        storeId: lojaId, localKey: aprazoLocalKey, descricao: aprazoDesc,
+        idExistenteEsperado: titulosTravados.find((t) => t.localKey === aprazoLocalKey)?.id ?? null,
+        cliente: aprazoCliente, valor: valorParcela, vencimento: vencStr,
+        status: "pendente", payloadPatch: aprazoPayload as Record<string, unknown>,
+        replacePayload: true, db: tx,
       })
       if (n === 1) firstTituloId = upserted.id
     }

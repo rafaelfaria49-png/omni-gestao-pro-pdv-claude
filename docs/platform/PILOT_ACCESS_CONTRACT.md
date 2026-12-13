@@ -24,6 +24,10 @@ Papel ADMIN de loja não implica plataforma. O gestor pode administrar somente s
 
 A mesma decisão alimenta sidebar, menu móvel, busca, atalhos, cards, configurações, layouts server-side, APIs e Server Actions. Endpoints compartilhados têm autorização de loja/papel própria; não se bloqueia o prefixo financeiro/pagamento/estoque em bloco. Inventário acompanha a implementação e testes negativos reais.
 
+A consulta `GET /api/ops/contas-pagar-list` exige o módulo `finance` da unidade e a permissão `financeiro.view`. A rota confere os identificadores de unidade enviados na requisição antes de consultar os títulos. O piloto básico só acessa a consulta após a concessão do módulo e com um papel que permita visualizar o Financeiro.
+
+Com Gestor Money ativo, a leitura de Contas a Pagar e o acesso financeiro do prontuário e da OS também passam pelo guard do perfil EMPRESA, que verifica o vínculo ativo com a unidade e a concessão vigente quando já existe perfil. A consulta de títulos considera somente o escopo empresarial da unidade.
+
 A seleção salva por outra identidade é descartada quando não pertence à sessão atual. Sondagens de troca de loja não podem restaurar cookie/storage após outra troca, mudança de membership ou saída da página. A revalidação de uma sessão existente preserva rascunhos até receber a nova decisão; revogação confirmada desmonta o conteúdo. A aba de equipamentos exige assistência operacional e liberação de catálogo de aparelhos; compatibilidade de acessórios não abre cadastros de assistência.
 
 O inventário cobre 371 handlers (incluindo NextAuth e aliases) e 112 actions de `app/actions`. Actions das bibliotecas V3/V4 continuam nos seus guards/delegações antes de efeitos; os leitores de caixa/pagamento de assistência ganharam guard próprio e o auto-close interno usa `server-only`. A importação de clientes fora de `app/actions` usa o mesmo guard de Cadastros. Os testes exercitam uma action publicada pelo próprio build, em página de PDV permitida, com loja do argumento adulterada.

@@ -107,7 +107,7 @@ export interface StorageDocumentosPort {
 export class StorageError extends Error {
   readonly code = "STORAGE_ERRO" as const
   readonly operacao: string
-  constructor(operacao: string, message: string) {
+  constructor(operacao: string, message: string, readonly httpStatus?: number) {
     super(message)
     this.name = "StorageError"
     this.operacao = operacao
