@@ -8,7 +8,9 @@ import type { ListingInput, Mutation, QuoteInput, SyntheticScope } from "@/lib/m
 import { prisma } from "@/lib/prisma"
 
 const url = process.env.MELI_LIFECYCLE_TEST_DATABASE_URL
-if (!url || !/^postgresql:\/\/[^@]+@127\.0\.0\.1:\d+\/omni_meli_lifecycle(?:_[a-z0-9]+)?$/.test(url) ||
+const dsn = url && URL.canParse(url) ? new URL(url) : null
+if (!url || !dsn || dsn.protocol !== "postgresql:" || dsn.hostname !== "127.0.0.1" || !dsn.port ||
+    !/^\/omni_meli_lifecycle(?:_[a-z0-9]{1,20})?$/.test(dsn.pathname) || dsn.search || dsn.hash ||
     process.env.DATABASE_URL !== url || process.env.DIRECT_URL !== url) {
   throw new Error("BLOQUEIO_EXPLICITO_PG: use MELI_LIFECYCLE_TEST_DATABASE_URL no PostgreSQL descartável.")
 }
