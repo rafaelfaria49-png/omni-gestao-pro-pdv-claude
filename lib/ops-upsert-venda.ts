@@ -25,6 +25,7 @@ import {
   type ClientSaleIdRejectionReason,
 } from "@/lib/vendas/sale-identity-contracts"
 import { StockIdempotency, type StockDriftFailureDetails } from "@/lib/estoque/stock-ledger-contract"
+import { AtomicStockError, commandDigest, hasAtomicCohort, openOptionalAtomicStockTx, readAtomicCommand } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { corPadraoDesativadaNaVenda } from "@/lib/compat/venda-cores-guard"
 
@@ -485,6 +486,8 @@ export type SalePayload = {
      * presa em `PRODUTO_NAO_RESOLVIDO`. Presente ⇒ resolução SOMENTE por id + loja.
      */
     produtoId?: string
+    varianteId?: string
+    depositoId?: string
     name?: string
     quantity?: number
     unitPrice?: number
@@ -711,8 +714,8 @@ export async function upsertVendaInTransaction(
   operadorLabel?: string,
   options?: UpsertVendaOptions
 ): Promise<UpsertVendaResult> {
-  // Nenhum writer V1/V2/histórico pode tratar uma identidade futura como produto simples.
-  assertNoUnsupportedVariantLines(sale.lines)
+  const atomicScope = await openOptionalAtomicStockTx(tx, lojaId)
+  if (!atomicScope) assertNoUnsupportedVariantLines(sale.lines)
   // ── GUARD FAIL-CLOSED: quantidade fracionada (FRACTIONAL-SALE-HARD-BLOCK-005) ──
   // PRIMEIRA coisa na função, ANTES de qualquer lookup (replay incluso), gate de
   // caixa, `Venda.create`, itens, estoque, financeiro ou títulos. `ItemVenda.quantidade`
@@ -737,11 +740,34 @@ export async function upsertVendaInTransaction(
   let pedidoId = ""
   let clientSaleId: string | null = null
   let numbering: VendaNumberingAssignment | null = null
+  let atomicSaleKey = ""
+  const atomicSaleDigest = atomicScope ? commandDigest({
+    sale: buildLegacySaleFingerprint(sale),
+    lines: (Array.isArray(sale.lines) ? sale.lines : []).map((line) => ({
+      inventoryId: line.inventoryId ?? null, productId: line.produtoId ?? null, variantId: line.varianteId ?? null,
+      warehouseId: line.depositoId ?? null, quantity: line.quantity ?? null,
+      apparatusId: asRecord(line.deviceSale).aparelhoId ?? null,
+    })),
+  }) : ""
+  const replayAtomicSale = async (key: string) => {
+    if (!atomicScope) return null
+    try {
+      const stored = await readAtomicCommand(atomicScope, key, atomicSaleDigest)
+      return stored ? { ...(stored.result as unknown as UpsertVendaResult), replayed: true } : null
+    } catch (error) {
+      if (!(error instanceof AtomicStockError)) throw error
+      if (clientSaleId) throw new ClientSaleIdReusedError(clientSaleId)
+      throw new PedidoIdConflitoMesmaLojaError(pedidoId, atomicSaleDigest, "coorte")
+    }
+  }
 
   if (v2) {
     const parsed = parseClientSaleId(v2.clientSaleId)
     if (!parsed.ok) throw new InvalidClientSaleIdError(parsed.reason)
     clientSaleId = parsed.clientSaleId
+    atomicSaleKey = "atomic-sale-v2:" + clientSaleId
+    const durable = await replayAtomicSale(atomicSaleKey)
+    if (durable) return durable
 
     const existingByClientSaleId = await tx.venda.findFirst({
       where: { storeId: lojaId, clientSaleId },
@@ -762,6 +788,9 @@ export async function upsertVendaInTransaction(
   } else {
     pedidoId = typeof sale.id === "string" && sale.id.trim() ? sale.id.trim() : ""
     if (!pedidoId) throw new Error("sale.id inválido")
+    atomicSaleKey = "atomic-sale-v1:" + pedidoId
+    const durable = await replayAtomicSale(atomicSaleKey)
+    if (durable) return durable
 
     // ── GUARD FAIL-CLOSED: `pedidoId` já pertence a OUTRA loja ──────────────────
     // PRIMEIRA coisa depois de validar o id, ANTES de qualquer leitura de negócio,
@@ -1102,7 +1131,7 @@ export async function upsertVendaInTransaction(
       if (produto) {
         // Metadado do servidor, independente do ramo atual ou do carrinho stale.
         // Lançar aborta a transação; não muda o contrato inteiro de quantidade/estoque.
-        assertProductCommercialSaleSupported(produto.metadata)
+        if (!atomicScope || !(await hasAtomicCohort(atomicScope, produto.id))) assertProductCommercialSaleSupported(produto.metadata)
         resolvedProductMap.set(resolution.key, {
           dbId: produto.id,
           stock: produto.stock,
@@ -1161,7 +1190,8 @@ export async function upsertVendaInTransaction(
     qtyByProdutoId.set(resolved.dbId, (qtyByProdutoId.get(resolved.dbId) ?? 0) + qty)
   }
   if (unresolvedInventoryIds.length > 0) {
-    if (enforceStock) {
+    const protectedStore = atomicScope && await tx.stockAtomicCohort.count({ where: { storeId: lojaId } }) > 0
+    if (enforceStock || protectedStore) {
       // P1 (OPS-SALE-SAFETY-P1-001): no fluxo PDV ao vivo, item de produto FÍSICO que
       // não casa com nenhum `Produto` (id/sku/barcode) da loja NÃO pode gerar
       // venda/financeiro sem baixa. Aborta a transação inteira — nada é gravado.
@@ -1181,13 +1211,26 @@ export async function upsertVendaInTransaction(
     resolvedByDbId.set(resolved.dbId, resolved)
   }
 
+  const protectedProducts = new Set<string>()
+  if (atomicScope) {
+    for (const productId of qtyByProdutoId.keys()) {
+      if (await hasAtomicCohort(atomicScope, productId)) protectedProducts.add(productId)
+    }
+    for (const line of lines) {
+      const resolved = resolvedProductMap.get(productResolutionKey(line).key)
+      if (!resolved || !protectedProducts.has(resolved.dbId)) assertNoUnsupportedVariantLines([line])
+    }
+  }
+  const saleContainsProtectedDevice = [...protectedProducts].some((id) => resolvedByDbId.get(id)?.serialized)
+
   // Recuperação histórica: produtos cuja saída um ajuste de saldo posterior já refletiu.
   const historicalRecovery = options?.historicalRecovery === true
   const stockAbsorbedByLaterAdjustment: Array<{ produtoId: string; nome: string; quantidade: number }> = []
 
   // Entrada de cadastro rápido e vínculo da unidade são feitos antes da baixa canônica.
   // Qualquer falha no estoque, caixa ou financeiro desfaz os dois efeitos da unidade.
-  if (hasDeviceLines) {
+  const applyDeviceEffects = async () => {
+    if (!hasDeviceLines) return
     await deviceSaleModule!.applyDeviceSaleLinesTx(
       tx,
       { storeId: lojaId, vendaId: v.id, pedidoId, at, clienteId, operador: (operadorLabel ?? "").trim() || operador,
@@ -1197,7 +1240,12 @@ export async function upsertVendaInTransaction(
     )
   }
 
-  for (const [produtoId, qty] of qtyByProdutoId) {
+  if (!saleContainsProtectedDevice) await applyDeviceEffects()
+
+  const productQuantities = atomicScope
+    ? [...qtyByProdutoId].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    : qtyByProdutoId
+  for (const [produtoId, qty] of productQuantities) {
     const resolved = resolvedByDbId.get(produtoId)
     if (!resolved) continue
 
@@ -1210,11 +1258,12 @@ export async function upsertVendaInTransaction(
       where: { storeId: lojaId, documento: pedidoId, produtoId, origem: "pdv" },
       select: { id: true },
     })
-    if (jaExiste) continue
+    const protectedProduct = protectedProducts.has(produtoId)
+    if (jaExiste && !protectedProduct) continue
 
     // Venda histórica: um AJUSTE absoluto de saldo (contagem/inventário) DEPOIS da venda
     // já refletiu esta saída física — baixar agora seria a segunda baixa da mesma venda.
-    if (historicalRecovery) {
+    if (historicalRecovery && !protectedProduct) {
       if (options?.historicalAbsorcaoSomenteInventario === true) {
         // Trava o produto antes de procurar a contagem: uma contagem de inventário que comite
         // entre a busca e a baixa seria ignorada e a baixa somaria por cima dela (P1-003).
@@ -1245,12 +1294,31 @@ export async function upsertVendaInTransaction(
     //   é input do client e NÃO entra no contexto confiável (anti-spoof §5) —
     //   permanece apenas no payload da venda, fora da autoridade de estoque.
     const ledgerOperator = (operadorLabel ?? "").trim() || null
+    let physical: Parameters<typeof applyStockMutationTx>[1]["atomicStock"]
+    let depositoId: string | undefined
+    if (protectedProduct) {
+      const targets = new Map<string, { variantId?: string; apparatusId?: string; quantity: number }>()
+      const explicitWarehouses = new Set<string>()
+      for (const line of lines) {
+        if (resolvedProductMap.get(productResolutionKey(line).key)?.dbId !== produtoId || !line.quantity) continue
+        const variantId = typeof line.varianteId === "string" ? line.varianteId.trim() : undefined
+        const apparatusId = deviceSaleModule?.parseDeviceSaleLine(line.deviceSale)?.aparelhoId
+        if (typeof line.depositoId === "string" && line.depositoId.trim()) explicitWarehouses.add(line.depositoId.trim())
+        const unitKey = JSON.stringify([variantId ?? null, apparatusId ?? null])
+        const quantity = (targets.get(unitKey)?.quantity ?? 0) + line.quantity
+        targets.set(unitKey, { variantId, apparatusId, quantity })
+      }
+      if (explicitWarehouses.size > 1) throw new StockLedgerBusinessError("ATOMIC_STOCK_CONFLICT", "A venda exige uma alocação explícita por depósito.", produtoId)
+      depositoId = [...explicitWarehouses][0]
+      physical = { allocations: [...targets.values()] }
+    }
     const baixa009 = await applyStockMutationTx(
       tx as unknown as StockLedgerTx,
-      { storeId: lojaId, principal: null, source: "pdv", operatorLabel: ledgerOperator },
+      { storeId: lojaId, principal: null, source: "pdv", operatorLabel: ledgerOperator, ...(physical && { atomicStock: physical }) },
       {
         kind: "saida",
         produtoId,
+        depositoId,
         quantidade: qty,
         origem: "pdv",
         documento: pedidoId,
@@ -1274,6 +1342,8 @@ export async function upsertVendaInTransaction(
       throw new StockLedgerBusinessError(baixa009.code, baixa009.message, produtoId, baixa009.drift)
     }
   }
+
+  if (saleContainsProtectedDevice) await applyDeviceEffects()
 
   if (stockAbsorbedByLaterAdjustment.length > 0) {
     const recovery = asRecord((salePayloadForStorage as { recovery?: unknown }).recovery)
@@ -1543,9 +1613,14 @@ export async function upsertVendaInTransaction(
     }
   }
 
-  return {
-    replayed: false,
-    fingerprint,
-    venda: vendaPersistView(v),
+  const result = { replayed: false, fingerprint, venda: vendaPersistView(v) }
+  const receiptProductId = [...protectedProducts].sort()[0]
+  if (atomicScope && receiptProductId) {
+    const receipt = await tx.stockAtomicCommand.create({ data: {
+      storeId: lojaId, productId: receiptProductId, key: atomicSaleKey, intentDigest: atomicSaleDigest, kind: "SALE_RECEIPT",
+      txTag: atomicScope.txTag,
+    } })
+    await tx.stockAtomicCommand.update({ where: { id: receipt.id }, data: { result } })
   }
+  return result
 }

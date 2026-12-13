@@ -1,6 +1,7 @@
 "use server";
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
 
+import { openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma";
 import { revalidatePath } from "next/cache";
@@ -211,6 +212,7 @@ export async function registrarEntradaEstoque(
 
   try {
     const out = await prisma.$transaction(async (tx) => {
+      await openOptionalAtomicStockTx(tx, sid)
       const product = await tx.produto.findFirst({ where: { id: input.produtoId, storeId: sid }, select: { metadata: true } });
       if (product) assertProductCommercialSaleSupported(product.metadata);
       const r = await applyStockMutationTx(
@@ -287,6 +289,7 @@ export async function registrarAjusteEstoque(
 
   try {
     const out = await prisma.$transaction(async (tx) => {
+      await openOptionalAtomicStockTx(tx, sid)
       const product = await tx.produto.findFirst({ where: { id: input.produtoId, storeId: sid }, select: { metadata: true } });
       if (product) assertProductCommercialSaleSupported(product.metadata);
       const r = await applyStockMutationTx(

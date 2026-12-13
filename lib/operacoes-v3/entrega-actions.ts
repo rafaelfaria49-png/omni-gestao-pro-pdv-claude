@@ -32,6 +32,8 @@ import { operacaoStatusToPrismaStatus } from "@/components/operacoes/lovable/uti
 import { projetarStatusV2, statusV3FromOS } from "./status-machine";
 import { emitirEventoOperacaoV3 } from "./event-publisher";
 import { consumirEstoqueOSV3 } from "./estoque-sync";
+import { consumeEstoqueFromOSTx } from "@/lib/operacoes/adapters/os-estoque";
+import { atomicFixtureConfigured, openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock";
 import { bytesDeDataUrlV3, validarAssinaturaV3, validarFotoEntradaV3 } from "./prova-entrada-model";
 import { lerFotosSaidaV3, motivoBloqueioGarantiaRetornoV3, type CategoriaFotoSaidaV3, type FotoSaidaV3 } from "./pos-venda-model";
 import {
@@ -103,6 +105,7 @@ const JANELA_EFEITOS_ENTREGA_MS = 2 * 60_000;
 async function comOSTravadaV3<T>(sid: string, id: string, fn: (tx: Prisma.TransactionClient, row: LinhaOSTravadaV3) => Promise<T>): Promise<T> {
   return prisma.$transaction(
     async (tx) => {
+      await openOptionalAtomicStockTx(tx, sid);
       await recebimentoLoteAdvisoryLock(tx, chaveLockRecebimentoMistoV3(sid, id));
       if (!(await travarOS(tx, sid, id))) throw new Error("OS não encontrada.");
       const row = await tx.ordemServico.findFirst({ where: { id, storeId: sid }, select: { id: true, payload: true, valorTotal: true } });
@@ -666,7 +669,15 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
         payload: next as unknown as Prisma.InputJsonValue,
       },
     });
-    return { entregou: true as const, next, from, recebidoPor, projecaoFinanceira, autorizacaoSemCobranca };
+    let protectedStock: { status: string; itens: number } | undefined;
+    if (atomicFixtureConfigured()) {
+      const result = await consumeEstoqueFromOSTx(tx, { storeId: sid, osId: id, operador });
+      if (!result.ok) throw new Error(result.error);
+      const current = await tx.ordemServico.findUniqueOrThrow({ where: { id }, select: { payload: true } });
+      next = current.payload as unknown as OSPayloadFull;
+      protectedStock = { status: result.status, itens: result.movimentos.length };
+    }
+    return { entregou: true as const, next, from, recebidoPor, projecaoFinanceira, autorizacaoSemCobranca, protectedStock };
   });
 
   if (!resultado.entregou) {
@@ -693,7 +704,7 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
   // best-effort: uma falha NÃO desfaz a entrega — vira `estoque_sync_erro` na
   // timeline. Passa o payload pós-entrega (com id/storeId garantidos) para o
   // adapter resolver as peças do orçamento/`payload.pecas`.
-  const estoque = await consumirEstoqueOSV3({
+  const estoque = resultado.protectedStock ?? await consumirEstoqueOSV3({
     storeId: sid,
     osId: id,
     osPayload: { ...(next as unknown as OrdemServico), id, storeId: sid },

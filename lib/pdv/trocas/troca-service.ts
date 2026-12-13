@@ -38,6 +38,7 @@ import {
   operacaoTocaAparelho,
 } from "@/lib/aparelhos/sale-reversal"
 import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract"
+import { openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { upsertVendaInTransaction, isPrismaUniqueConstraintError, type SalePayload, type UpsertVendaResult } from "@/lib/ops-upsert-venda"
@@ -929,6 +930,7 @@ export async function registrarTroca(input: RegistrarTrocaInput): Promise<Regist
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       return await prisma.$transaction(async (tx) => {
+        await openOptionalAtomicStockTx(tx, input.storeId)
         const out = await registrarNaTransacao(tx, input, requestHash)
         // Simulação: tudo foi executado de verdade (mesmas regras/travas); o throw desfaz a transação.
         if (input.simular && !out.replayed) throw new SimulacaoDesfeita(out)

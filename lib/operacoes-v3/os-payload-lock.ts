@@ -33,6 +33,7 @@
 // Módulo comum (sem "use server"): não é exposto como Server Action.
 // ============================================================================
 
+import { openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock";
 import type { Prisma } from "@/generated/prisma";
 import type { OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
@@ -108,6 +109,7 @@ export async function travarLinhaOSV3(tx: TxOSPayloadV3, storeId: string, osId: 
 
 /** Trava a OS e relê a linha: o payload devolvido é o mais recente e ninguém o troca até o commit. */
 export async function lerOSTravadaV3(tx: TxOSPayloadV3, storeId: string, osId: string): Promise<OSTravadaV3 | null> {
+  await openOptionalAtomicStockTx(tx as unknown as Prisma.TransactionClient, storeId);
   if (!(await travarLinhaOSV3(tx, storeId, osId))) return null;
   const row = await tx.ordemServico.findFirst({
     where: { id: osId, storeId },
