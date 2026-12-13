@@ -75,6 +75,10 @@ jobs:
       - run: npx eslint app/api/marketplace app/dashboard/marketplace components/marketplace lib/marketplace scripts/marketplace test/marketplace/meli-commercial.pg.test.ts e2e/marketplace-meli e2e/marketplace-meli.playwright.config.ts
       - run: npm test -- lib/marketplace
       - run: node --test scripts/marketplace/qa-ingress.test.mjs
+      - name: Instalar validador XSD da suíte geral
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxml2-utils
       - name: Suíte geral sem PostgreSQL
         run: npm run test:root:sem-pg
       - run: npm run build
