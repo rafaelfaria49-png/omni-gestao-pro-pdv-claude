@@ -16,6 +16,8 @@
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
+import { podeVerCustosV3 } from "@/lib/operacoes-v3/custo-catalogo-server";
+import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy";
 import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { OrdemServico } from "@/types/os";
@@ -99,5 +101,6 @@ export async function salvarDadosBasicosOSV3(
     return row.payload as unknown as OrdemServico;
   });
   revalidatePath("/dashboard/operacoes-v3");
-  return saida;
+  // SEC-02 (C6): resposta sem custo para quem não tem `operacoes.verCustos`.
+  return redigirCustosOSV3(saida, await podeVerCustosV3((storeId ?? "").trim()));
 }

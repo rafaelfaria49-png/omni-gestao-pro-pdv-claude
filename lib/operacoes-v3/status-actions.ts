@@ -26,6 +26,8 @@
 // ============================================================================
 
 import { revalidatePath } from "next/cache";
+import { redigirOSDoResultadoV3 } from "./cost-privacy";
+import { podeVerCustosV3 } from "./custo-catalogo-server";
 import type { Session } from "next-auth";
 import type { EventoTimeline, OrdemServico } from "@/types/os";
 import { auth } from "@/auth";
@@ -204,5 +206,5 @@ export async function aplicarTransicaoStatusV3(
   }
 
   revalidatePath("/dashboard/operacoes-v3");
-  return nextPayload as unknown as OrdemServico;
+  return redigirOSDoResultadoV3(nextPayload as unknown as OrdemServico, await podeVerCustosV3(storeId));
 }

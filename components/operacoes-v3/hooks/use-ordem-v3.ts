@@ -21,9 +21,20 @@ export interface OrdemV3State {
 }
 
 export function useOrdemV3(storeId: string | null, osId: string | null): OrdemV3State {
-  const [ordem, setOrdem] = useState<OrdemServico | null>(null);
+  // A2-001 · F14: a OS carregada fica presa à CHAVE (loja+id) que a pediu. Ao trocar de
+  // seleção, a OS anterior deixa de ser exposta (nunca fica interativa enquanto a nova
+  // carrega); um `reload` da MESMA OS mantém a atual na tela (sem piscar).
+  const [carregada, setCarregada] = useState<{ chave: string; ordem: OrdemServico | null } | null>(null);
+  const chaveAtual = `${(storeId ?? "").trim()}:${(osId ?? "").trim()}`;
+  const ordem = carregada && carregada.chave === chaveAtual ? carregada.ordem : null;
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // O erro também fica preso à chave: o erro da OS anterior não aparece na nova seleção.
+  const [erro, setErro] = useState<{ chave: string; mensagem: string } | null>(null);
+  const error = erro && erro.chave === chaveAtual ? erro.mensagem : null;
+  // Entre a troca de seleção e o efeito que dispara a busca, a nova OS ainda não tem resposta:
+  // é "carregando" (nunca "OS não encontrada" por um render).
+  const temSelecao = Boolean((storeId ?? "").trim() && (osId ?? "").trim());
+  const aguardandoChave = temSelecao && carregada?.chave !== chaveAtual && erro?.chave !== chaveAtual;
   const [nonce, setNonce] = useState(0);
   const reqRef = useRef(0);
 
@@ -31,28 +42,28 @@ export function useOrdemV3(storeId: string | null, osId: string | null): OrdemV3
     const sid = (storeId ?? "").trim();
     const id = (osId ?? "").trim();
     if (!sid || !id) {
-      setOrdem(null);
+      setCarregada(null);
       setLoading(false);
-      setError(null);
+      setErro(null);
       return;
     }
     const reqId = ++reqRef.current;
     setLoading(true);
-    setError(null);
+    setErro(null);
     getOrdem(sid, id)
       .then((row) => {
         if (reqRef.current !== reqId) return;
-        setOrdem((row ?? null) as OrdemServico | null);
+        setCarregada({ chave: `${sid}:${id}`, ordem: (row ?? null) as OrdemServico | null });
         setLoading(false);
       })
       .catch((e) => {
         if (reqRef.current !== reqId) return;
-        setError(e instanceof Error ? e.message : "Falha ao carregar a OS.");
+        setErro({ chave: `${sid}:${id}`, mensagem: e instanceof Error ? e.message : "Falha ao carregar a OS." });
         setLoading(false);
       });
   }, [storeId, osId, nonce]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
 
-  return { ordem, loading, error, reload };
+  return { ordem, loading: loading || aguardandoChave, error, reload };
 }

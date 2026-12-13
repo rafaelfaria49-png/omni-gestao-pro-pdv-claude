@@ -24,6 +24,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { localFixtureDatasource } from "../../lib/db/datasource-policy.mjs"
 
 const FLUXO = "OPS_V4_FLUXO_CURTO_TEST_DATABASE_URL"
 const FRG = "OPS_V4_FRG_TEST_DATABASE_URL"
@@ -42,8 +43,14 @@ export const MANIFESTO = [
       "lib/operacoes-v3/workspace-actions.pg.test.ts",
     ],
   },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · D-CAIXA-1/2: Caixa recebe e entrega OS pelos writers oficiais (sem HUB Operações).
+  { db: "ops_v3_a3_caixa_qa_ci", envs: ["OPS_V3_A3_CAIXA_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-caixa/caixa-os.pg.test.ts"] },
+  // OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004: supervisor individual (PIN próprio + vínculo por loja + transição do PIN global).
+  { db: "supervisor_pin_004_qa_ci", envs: ["SUPERVISOR_PIN_004_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/supervisor-pin-structural-004/supervisor-pin.pg.test.ts"] },
   { db: "ops_v4_fluxo_006_qa_ci", envs: [FLUXO], preparo: "datamodel", arquivos: ["test/ops-v4-fluxo-curto-006/retirada.pg.test.ts"] },
   { db: "ops_v4_fluxo_007_qa_ci", envs: [FLUXO], preparo: "datamodel", arquivos: ["test/ops-v4-fluxo-curto-007/retorno.pg.test.ts"] },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · D-ESTOQUE: movimentaEstoqueV3 explícito (sim/nao/ausente) pelos caminhos oficiais.
+  { db: "ops_v3_a3_estoque_qa_ci", envs: ["OPS_V3_A3_ESTOQUE_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-estoque/movimenta-estoque.pg.test.ts"] },
   {
     db: "ops_v4_frg_qa_ci",
     envs: [FRG],
@@ -53,19 +60,48 @@ export const MANIFESTO = [
       "test/ops-v4-financeiro-retirada-garantia-002/recebimento-elegivel.pg.test.ts",
     ],
   },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · D-AR-CLIENTE: cliente idempotente por loja + operação; AR conclui pela entrega oficial.
+  { db: "ops_v3_a3_ar_qa_ci", envs: ["OPS_V3_A3_AR_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-ar/ar-cliente-entrega.pg.test.ts"] },
+  // OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001: saga do Atendimento Rápido, RBAC financeiro, patch genérico.
+  { db: "ops_v3_a1_qa_ci", envs: ["OPS_V3_A1_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-critical-integrity-a1-001/integridade.pg.test.ts"] },
+  // C6 · Central de Correção (BE-02..BE-05) sobre os serviços oficiais de Financeiro, Caixa e Estoque.
+  { db: "ops_v3_c6_qa_ci", envs: ["OPS_V3_C6_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-c6-central-correcao/central-correcao.pg.test.ts"] },
+  // OPS-V3-FOUNDATION-COMPLETENESS-A2-001: entrega/cancelamento legados pelo contrato oficial, N02 autorizado, DTO de listagem, baixa de estoque.
+  { db: "ops_v3_a2_qa_ci", envs: ["OPS_V3_A2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-foundation-a2-001/entrega-cancelamento.pg.test.ts"] },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001: corrida recusa do orçamento (HUB) × recebimento em lote do PDV no mesmo título.
+  { db: "ops_v3_a3_qa_ci", envs: ["OPS_V3_A3_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-product-closure-a3-001/recusa-x-recebimento-lote.pg.test.ts"] },
   { db: "aparelhos_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/aparelhos/aparelhos.pg.test.ts"] },
   // OMNI-SAAS-001A: baseline da base + dados legados + migration real + drift zero (scripts/saas/prepare-pg.mjs).
   { db: "saas_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/saas.pg.test.ts"] },
+  // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: custos comerciais, preparação, implantação, brindes e retroativa.
+  { db: "comercial_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/comercial.pg.test.ts", "test/comercial/negociacao.pg.test.ts", "test/comercial/cadastro-rapido.pg.test.ts", "test/comercial/os-aquisicao.pg.test.ts", "test/comercial/os-custos.pg.test.ts"] },
+  // Compatibilidade com o banco ANTERIOR à migration comercial (o teste aplica o down.sql no banco próprio).
+  // Upgrade de banco legado (schema da base + dados) → migrations da branch, recursos desligados; o teste recria o schema.
+  { db: "comercial_legacy_upgrade_ci", envs: ["COMERCIAL_LEGACY_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/comercial/legacy-upgrade.pg.test.ts"] },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · P-4: leitura da OS (getOrdem) não grava garantia; status efetivo calculado.
+  { db: "ops_v3_a3_garantia_qa_ci", envs: ["OPS_V3_A3_GARANTIA_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-garantia/leitura-pura.pg.test.ts"] },
+  { db: "comercial_pre_migration_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "COMERCIAL_PRE_MIGRATION_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/pre-migration.pg.test.ts"] },
+  // OMNI-PDV-TROCAS-…-P1-002: troca atômica, regularização, a prazo/carnê, fechamento × devolução.
+  { db: "pdv_trocas_qa_ci", envs: ["TROCAS_PG_URL"], preparo: "datamodel", arquivos: ["lib/pdv/trocas/troca-service.pg.test.ts"] },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · D-ENUM: `Cancelada` na coluna (migration aditiva, flag, leitores, backfill/rollback).
+  { db: "ops_v3_a3_enum_qa_ci", envs: ["OPS_V3_A3_ENUM_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-enum/cancelada.pg.test.ts"] },
+  // OMNI-GESTOR-MONEY-LEGACY-COMPATIBILITY-FINAL-004: gatilho G002 venda × título com legado cruzado.
+  // Preparo "aparelhos" = migrations REAIS (os gatilhos não estão no datamodel).
+  { db: "gastos_venda_titulo_legado_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "GASTOS_LEGADO_PG_URL"], preparo: "aparelhos", arquivos: ["test/gastos/venda-titulo-legado.pg.test.ts"] },
+  // OPS-V3-PRODUCT-CLOSURE-A3-001 · P-2: GET das rotas REST legadas de OS sem senha/credenciais/imagens.
+  { db: "ops_v3_a3_rest_qa_ci", envs: ["OPS_V3_A3_REST_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-rest/rotas-legadas-dto.pg.test.ts"] },
+  // OPS-V3-PREMIUM-PRODUCTION-POLISH-001: regra canônica da garantia na abertura (servidor × cadastro real).
+  { db: "ops_v3_polish_qa_ci", envs: ["OPS_V3_POLISH_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-production-polish-001/garantia-abertura.pg.test.ts"] },
+  { db: "caixa_sessao_b2_qa_ci", envs: ["CAIXA_SESSAO_B2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/caixa-sessao-b2/sessao-posse.pg.test.ts"] },
 ]
 
-const LOOPBACK = ["127.0.0.1", "localhost", "::1", "[::1]"]
 const npx = process.platform === "win32" ? "npx.cmd" : "npx"
 
 function exigirAdminLocal() {
   const raw = (process.env.PG_ADMIN_URL ?? "").trim()
   if (!raw) throw new Error("BLOQUEIO_EXPLICITO_PG: defina PG_ADMIN_URL (PostgreSQL descartável, banco de manutenção).")
-  const url = new URL(raw)
-  if (!LOOPBACK.includes(url.hostname.toLowerCase())) throw new Error(`BLOQUEIO_EXPLICITO_PG: somente loopback (recebido: ${url.hostname}).`)
+  const url = new URL(localFixtureDatasource(raw))
+  if (url.hostname === "localhost") url.hostname = "127.0.0.1"
   return url
 }
 
@@ -85,9 +121,26 @@ function urlDoBanco(admin, db) {
   return u.href
 }
 
-function sql(adminHref, comando) {
+function sql(admin, comando) {
+  // libpq environment defaults and psql startup files can otherwise replace
+  // the validated destination or execute an additional connection command.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)))
+  const host = admin.hostname.replace(/^\[|\]$/g, "")
+  Object.assign(env, {
+    PGHOST: host,
+    PGHOSTADDR: host,
+    PGPORT: admin.port || "5432",
+    PGUSER: decodeURIComponent(admin.username),
+    PGPASSWORD: decodeURIComponent(admin.password),
+    PGDATABASE: decodeURIComponent(admin.pathname.slice(1)),
+    PGSSLMODE: admin.searchParams.get("sslmode") ?? "prefer",
+    PGCONNECT_TIMEOUT: admin.searchParams.get("connect_timeout") ?? "10",
+  })
   // CREATE/DROP DATABASE não rodam em transação: um comando por execução.
-  const r = spawnSync(process.env.PSQL || "psql", [adminHref, "-v", "ON_ERROR_STOP=1", "-qAtc", comando], { stdio: ["ignore", "inherit", "inherit"] })
+  const r = spawnSync(process.env.PSQL || "psql", ["-X", "-w", "-v", "ON_ERROR_STOP=1", "-qAtc", comando], {
+    env,
+    stdio: ["ignore", "inherit", "inherit"],
+  })
   if (r.status !== 0) throw new Error(`psql falhou: ${comando}`)
 }
 
@@ -112,15 +165,15 @@ function main() {
     for (const grupo of MANIFESTO) {
       const url = urlDoBanco(admin, grupo.db)
       console.log(`\n=== ${grupo.db} (${grupo.arquivos.length} arquivo(s))`)
-      sql(admin.href, `DROP DATABASE IF EXISTS ${grupo.db} WITH (FORCE)`)
-      sql(admin.href, `CREATE DATABASE ${grupo.db}`)
+      sql(admin, `DROP DATABASE IF EXISTS ${grupo.db} WITH (FORCE)`)
+      sql(admin, `CREATE DATABASE ${grupo.db}`)
       const env = { DATABASE_URL: url, DIRECT_URL: url, ...Object.fromEntries(grupo.envs.map((k) => [k, url])) }
       if (grupo.preparo === "aparelhos") {
         execFileSync(process.execPath, ["scripts/aparelhos/prepare-pg.mjs"], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] })
       } else if (grupo.preparo === "saas") {
         execFileSync(process.execPath, ["scripts/saas/prepare-pg.mjs"], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] })
       } else {
-        prisma(["db", "execute", "--url", url, "--file", datamodel], env)
+        prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", datamodel], env)
       }
       const r = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...grupo.arquivos, "--maxWorkers=1", "--testTimeout=120000", "--hookTimeout=120000"], {
         env: { ...process.env, ...env },

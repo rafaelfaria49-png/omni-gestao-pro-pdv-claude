@@ -15,6 +15,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import type { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
+import { registroFinanceiroDaEmpresa } from "@/lib/gastos/financeiro-scope";
 import {
   estornarRecebimentoOSV3,
   lancarOSAPrazoV3,
@@ -115,7 +116,8 @@ async function novaOS(storeId: string, opts: { status?: string } = {}): Promise<
 }
 
 async function abrirCaixa(storeId: string): Promise<string> {
-  const s = await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA" } });
+  // SECURITY-CLOSURE-003: sessão aberta pelo PRÓPRIO operador (autoria que a rota oficial /api/ops/caixa/abrir grava).
+  const s = await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", status: "ABERTA", payload: { aberturaV3: { usuarioId: sessao.id } } } });
   return s.id;
 }
 
@@ -158,7 +160,7 @@ function guard(storeId: string, osId: string, s: Awaited<ReturnType<typeof estad
     payload: s.payload as never,
     prismaValorTotal: s.os.valorTotal,
     titulo: s.titulo
-      ? { id: s.titulo.id, storeId: s.titulo.storeId, localKey: s.titulo.localKey, valor: s.titulo.valor, status: s.titulo.status, payload: s.titulo.payload }
+      ? registroFinanceiroDaEmpresa({ id: s.titulo.id, storeId: s.titulo.storeId, localKey: s.titulo.localKey, valor: s.titulo.valor, status: s.titulo.status, payload: s.titulo.payload }, storeId)
       : null,
   });
 }

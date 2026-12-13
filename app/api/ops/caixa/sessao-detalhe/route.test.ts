@@ -28,6 +28,9 @@ const h = vi.hoisted(() => {
   }
 
   const prisma = {
+    adminUser: { findUnique: async () => ({ active: true, role: "ADMIN" }) },
+    adminUserStore: { findUnique: async ({ where }: { where: { adminUserId_storeId: { storeId: string } } }) =>
+      where.adminUserId_storeId.storeId === STORE ? { storeId: STORE } : null },
     sessaoCaixa: {
       findFirst: async ({ where }: { where: { id?: string; storeId?: string } }) => {
         const s = sessoes.find((r) => {
@@ -194,8 +197,19 @@ vi.mock("@/lib/prisma", () => ({
   },
 }))
 vi.mock("@/lib/ops-api-gate", () => ({ opsLojaIdFromRequest: vi.fn(() => STORE) }))
+// ADR-0026 / P2-4: ajustes retroativos auditados (tabela nova; o fake do prisma não a modela).
+vi.mock("@/lib/comercial/venda/regularizacao-caixa-consulta", () => ({
+  ajustesRetroativosDaSessao: vi.fn(async (_storeId: string, sessao: { saldoFinal: number | null }) => ({
+    instalado: false, itens: [], totalOriginalCentavos: sessao.saldoFinal == null ? null : Math.round(sessao.saldoFinal * 100), ajustesCentavos: 0,
+    totalRegularizadoCentavos: sessao.saldoFinal == null ? null : Math.round(sessao.saldoFinal * 100),
+  })),
+}))
 vi.mock("@/lib/auth/api-enterprise-guard", () => ({
   apiGuardEnterpriseOrOps: vi.fn(async () => null),
+}))
+vi.mock("@/lib/auth/guard-enterprise", () => ({
+  requireEnterpriseSession: async () => ({ ok: true, session: { user: { id: "unit-operator", role: "ADMIN",
+    storeAccess: "restricted", allowedStoreIds: [STORE], storeModules: { [STORE]: ["cash"] } } } }),
 }))
 
 import { GET } from "./route"
@@ -220,6 +234,8 @@ describe("GET /api/ops/caixa/sessao-detalhe — inclui vendas (GOAL CAIXA-SESSAO
     expect(j.sessao.id).toBe(sessaoId)
     expect(Array.isArray(j.sessao.operacoes)).toBe(true)
     expect(j.totais).toBeDefined()
+    // Ajustes retroativos vêm separados — nunca alteram os campos existentes da sessão.
+    expect((j as unknown as { ajustesRetroativos: { itens: unknown[]; ajustesCentavos: number } }).ajustesRetroativos).toMatchObject({ itens: [], ajustesCentavos: 0 })
   })
 
   it("retorna vendas: [] quando não há venda na sessão", async () => {

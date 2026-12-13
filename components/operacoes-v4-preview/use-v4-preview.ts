@@ -49,7 +49,14 @@ import {
 } from "@/lib/operacoes-v3/orcamento-actions";
 import type { ConferenciaFormalizacaoResultV3, FormalizacaoAprovacaoResultV3 } from "@/lib/operacoes-v3/formalizacao-aprovacao-actions";
 import type { ConferenciaEscopoAprovacaoResultV3, EntradaFormalizacaoV3 } from "@/lib/operacoes-v3/formalizacao-aprovacao-model";
-import { aplicarTransicaoStatusV3 } from "@/lib/operacoes-v3/status-actions";
+// A2-001 · F13: status, entrega e baixa de estoque pelas versões com resultado devolvido —
+// a recusa da regra ("Estorne o recebimento…", saldo, vínculo de peça) chega legível em produção.
+import {
+  consumirEstoqueOSV3ComResultado,
+  mudarStatusOSV3ComResultado,
+  registrarEntregaV3ComResultado,
+} from "@/lib/operacoes-v3/acoes-resultado-actions";
+import { valorOuErroV3 } from "@/lib/operacoes-v3/resultado-acao-cliente";
 import {
   adicionarObservacaoInternaV3,
   atribuirTecnicoV3,
@@ -59,7 +66,6 @@ import {
   type ChecklistTecnicoItemV3,
 } from "@/lib/operacoes-v3/producao-actions";
 import { PRIORIDADE_META_V3, type PrioridadeV3, type TecnicoRefV3 } from "@/lib/operacoes-v3/producao-model";
-import { consumirEstoqueOSActionV3 } from "@/lib/operacoes-v3/estoque-actions";
 import { mergeTecnicosSeletorV4 } from "@/lib/operacoes-v4/tecnicos-cadastro-v4";
 import { useTecnicosCadastroV4 } from "./use-tecnicos-v4";
 import {
@@ -127,7 +133,6 @@ import type { SalvarDadosBasicosInputV3 } from "@/lib/operacoes-v3/dados-basicos
 // Assinatura de retirada real (SPRINT_3E.2) e auditoria de impressão (Fase 1E) —
 // reuso direto das actions V3 (GOAL OPS-V4-DOCS-ASSINATURA-TERMOS-ANEXOS-012).
 import {
-  registrarEntregaV3,
   salvarAssinaturaRetiradaV3,
   adicionarFotoSaidaV3,
   removerFotoSaidaV3,
@@ -2248,7 +2253,7 @@ export function useV4Preview(): V4Vals {
         writeGenRef.current.get(chave) === geracao &&
         alvoAindaSelecionado({ lojaId: lojaRef.current ?? "", osId: selectedRef.current ?? "" }, alvo);
       try {
-        await fn(sid, osId);
+        const retorno = await fn(sid, osId);
         // R03: pós-await só toca o contexto correspondente (loja+OS+geração).
         // Com a seleção mudada ou escrita mais nova, só a lista recarrega —
         // sem reload de detalhe, sem after() e sem toast sobre outra seleção.
@@ -2257,7 +2262,8 @@ export function useV4Preview(): V4Vals {
         reloadDetail();
         reloadFinancial();
         if (after) after();
-        notify(okMsg);
+        const aviso = (retorno as { avisoAposSucessoV4?: unknown } | null | undefined)?.avisoAposSucessoV4;
+        notify(typeof aviso === "string" && aviso ? aviso : okMsg);
         return true;
       } catch (e) {
         // A action pode falhar porque outra sessão alterou a OS/retorno. Nesse
@@ -2579,7 +2585,7 @@ export function useV4Preview(): V4Vals {
   const iniciarDiagnostico = useCallback(
     () =>
       runWrite(
-        (sid, osId) => aplicarTransicaoStatusV3(sid, osId, "diagnostico"),
+        (sid, osId) => mudarStatusOSV3ComResultado(sid, osId, "diagnostico").then(valorOuErroV3),
         "OS movida para diagnóstico.",
         () => update({ status: "diagnostico", stage: "diagnostico" }),
       ),
@@ -2588,7 +2594,7 @@ export function useV4Preview(): V4Vals {
   const iniciarServico = useCallback(
     () =>
       runWrite(
-        (sid, osId) => aplicarTransicaoStatusV3(sid, osId, "em_execucao"),
+        (sid, osId) => mudarStatusOSV3ComResultado(sid, osId, "em_execucao").then(valorOuErroV3),
         "Serviço iniciado.",
         () => update({ status: "em_execucao", stage: "execucao" }),
       ),
@@ -2601,7 +2607,7 @@ export function useV4Preview(): V4Vals {
   const marcarAguardandoPeca = useCallback(
     () =>
       runWrite(
-        (sid, osId) => aplicarTransicaoStatusV3(sid, osId, "aguardando_peca"),
+        (sid, osId) => mudarStatusOSV3ComResultado(sid, osId, "aguardando_peca").then(valorOuErroV3),
         "OS marcada como aguardando peça.",
         () => update({ status: "aguardando_peca" }),
       ),
@@ -2616,7 +2622,7 @@ export function useV4Preview(): V4Vals {
         return false;
       }
       try {
-        const r = await consumirEstoqueOSActionV3(sid, osId);
+        const r = valorOuErroV3(await consumirEstoqueOSV3ComResultado(sid, osId));
         reloadOrdens();
         reloadDetail();
         notify(
@@ -2639,7 +2645,7 @@ export function useV4Preview(): V4Vals {
   const marcarPronta = useCallback(
     () =>
       runWrite(
-        (sid, osId) => aplicarTransicaoStatusV3(sid, osId, "pronta"),
+        (sid, osId) => mudarStatusOSV3ComResultado(sid, osId, "pronta").then(valorOuErroV3),
         "OS marcada como pronta.",
         () => update({ status: "pronta" }),
       ),
@@ -2653,14 +2659,18 @@ export function useV4Preview(): V4Vals {
   const confirmarEntrega = useCallback(
     (semCobranca?: EntregaSemCobrancaSolicitacaoV3, dataEntrega?: RegistrarEntregaInputV3["dataEntrega"], recebidoPor?: string) =>
       runWrite(
-        (sid, osId) =>
-          registrarEntregaV3(sid, osId, {
+        async (sid, osId) => {
+          const r = await registrarEntregaV3ComResultado(sid, osId, {
             ...(semCobranca ? { semCobranca } : {}),
             // Data efetiva da entrega; o servidor valida e refaz toda a decisão.
             ...(dataEntrega ? { dataEntrega } : {}),
             // GOAL OPS-V4-FLUXO-CURTO-006: quem retirou (ausente = cliente da OS).
             ...(recebidoPor ? { recebidoPor } : {}),
-          }),
+          });
+          valorOuErroV3(r);
+          // F11c: entrega valeu, mas a baixa de estoque falhou — o toast diz isso.
+          return r.ok && r.aviso ? { avisoAposSucessoV4: r.aviso } : undefined;
+        },
         "Entrega confirmada.",
         () => update({ status: "entregue", stage: "entrega" }),
       ),
@@ -2909,7 +2919,7 @@ export function useV4Preview(): V4Vals {
   const cancelarOS = useCallback(
     (motivo: string) =>
       runWrite(
-        (sid, osId) => aplicarTransicaoStatusV3(sid, osId, "cancelada", { motivo }),
+        (sid, osId) => mudarStatusOSV3ComResultado(sid, osId, "cancelada", { motivo }).then(valorOuErroV3),
         "OS cancelada.",
         () => update({ status: "cancelada", cancelamentoOS: false }),
       ),
@@ -3142,7 +3152,7 @@ export function useV4Preview(): V4Vals {
         return Promise.resolve(false);
       }
       const from = statusV3FromOS(alvo);
-      return runWriteOnOs(osId, (sid, idOs) => aplicarTransicaoStatusV3(sid, idOs, to), `${labelAcaoBancadaV4(from, to)}.`);
+      return runWriteOnOs(osId, (sid, idOs) => mudarStatusOSV3ComResultado(sid, idOs, to).then(valorOuErroV3), `${labelAcaoBancadaV4(from, to)}.`);
     },
     [runWriteOnOs, osDaLista, notify],
   );
@@ -3158,7 +3168,7 @@ export function useV4Preview(): V4Vals {
       const semTecnico = !(`${alvo?.tecnico?.id ?? ""}`.trim() || `${alvo?.tecnico?.nome ?? ""}`.trim());
       const ok = await runWriteOnOs(
         osId,
-        (sid, idOs) => aplicarTransicaoStatusV3(sid, idOs, to),
+        (sid, idOs) => mudarStatusOSV3ComResultado(sid, idOs, to).then(valorOuErroV3),
         `${labelAcaoFilaV4(from, to)}.`,
       );
       if (!ok) {

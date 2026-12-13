@@ -27,7 +27,7 @@ export function canAccessPage(p: EnterprisePermissions | null, pathname: string)
   if (at("/dashboard/estoque")) return p.hubs.cadastros && p.modules?.stock === true
   if (at("/dashboard/relatorios")) return p.hubs.relatorios
   if (at("/dashboard/configuracoes")) return p.admin.configuracoes
-  if (at("/dashboard/financeiro") || at("/dashboard/financeiro-v2")) return p.hubs.financeiro
+  if (at("/dashboard/financeiro") || at("/dashboard/financeiro-v2") || at("/dashboard/gestor-money")) return p.hubs.financeiro
   return false
 }
 
@@ -37,6 +37,7 @@ export function canAccessSettingsSection(p: EnterprisePermissions | null, sectio
   if (p.platformAuthority) return true
   if (!p.admin.configuracoes) return false
   if (["geral", "aparencia", "pdv", "vendas", "usuarios"].includes(section)) return true
+  if (section === "ordens-servico") return p.hubs.operacoes
   if (section === "financeiro") return p.hubs.financeiro
   if (section === "fiscal") return p.modules?.fiscal === true
   if (section === "ia") return p.workspace.iaMestre

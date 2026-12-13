@@ -1,0 +1,107 @@
+import { expect, test, type Page } from "@playwright/test"
+
+test.use({
+  permissions: ["camera", "microphone"],
+  launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
+})
+
+async function abrirAssistente(page: Page, mobile: boolean, multimodal = true) {
+  await page.goto(`/gestor-money/preview?multimodal=${multimodal ? "ativo" : "indisponivel"}`)
+  await expect(page.getByTestId("gestor-money-dashboard")).toBeVisible({ timeout: 45_000 })
+  if (mobile) {
+    await page.getByTestId("mobile-nav-mais").click()
+    await page.getByTestId("mobile-more-assistente").click()
+  } else {
+    await page.getByTestId("nav-assistente").click()
+  }
+  const conversa = page.getByTestId("assistant-conversation")
+  await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled({ timeout: 45_000 })
+  return conversa
+}
+
+test("corrige e confirma a proposta, e recupera o histórico do perfil", async ({ page, isMobile }, testInfo) => {
+  const erros: string[] = []
+  page.on("pageerror", erro => erros.push(erro.message))
+  page.on("console", msg => {
+    if (msg.type() === "error" && /hydrat|auth.*session|ClientFetchError/i.test(msg.text())) erros.push(msg.text())
+  })
+  let conversa = await abrirAssistente(page, isMobile)
+  const campo = conversa.getByLabel("Mensagem ao assistente")
+  const enviar = conversa.getByRole("button", { name: "Enviar", exact: true })
+  await campo.fill("Gastei 42 reais no mercado no Pix no Nubank")
+  await enviar.click()
+  const confirmar = conversa.getByRole("button", { name: "Confirmar lançamento", exact: true })
+  await expect(confirmar).toBeVisible()
+  await campo.fill("sim")
+  await enviar.click()
+  await expect(conversa.getByRole("log")).toContainText("Use o botão Confirmar lançamento")
+  await conversa.getByRole("button", { name: "Editar valor" }).click()
+  await conversa.getByLabel("Valor em reais").fill("45,00")
+  await conversa.getByRole("button", { name: "Aplicar correção" }).click()
+  await expect(conversa.getByRole("log")).toContainText(/R\$\s*45,00/)
+  await expect(confirmar).toBeEnabled()
+  await confirmar.click()
+  await expect(conversa.getByRole("log")).toContainText(/Registrado ✅.*45,00/)
+  await expect(confirmar).toHaveCount(0)
+
+  conversa = await abrirAssistente(page, isMobile)
+  await expect(conversa.getByRole("log")).toContainText("Gastei 42 reais no mercado no Pix no Nubank")
+  await page.getByTestId("profile-switch-empresa").filter({ visible: true }).click()
+  await expect(page.getByTestId("gestor-money-root")).toHaveAttribute("data-profile-scope", "EMPRESA")
+  await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled()
+  await expect(conversa.getByRole("log")).not.toContainText("Gastei 42 reais no mercado no Pix no Nubank")
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
+  expect(erros).toEqual([])
+  await testInfo.attach("conversa-empresa", { body: await page.screenshot(), contentType: "image/png" })
+})
+
+test.describe("dispositivos virtuais do Chromium", () => {
+  test("envia áudio gravado e fotografa um comprovante para leitura", async ({ page, isMobile }) => {
+    const conversa = await abrirAssistente(page, isMobile)
+    await conversa.getByRole("button", { name: "Gravar áudio" }).click()
+    await expect(conversa.getByText("Gravando áudio…")).toBeVisible()
+    // O gravador gera seu primeiro trecho em 300 ms.
+    await page.waitForTimeout(700)
+    await conversa.getByRole("button", { name: "Concluir gravação" }).click()
+    await expect(conversa.locator("audio[controls]")).toBeVisible()
+    await conversa.getByRole("button", { name: "Enviar", exact: true }).click()
+    await expect(conversa.getByRole("log")).toContainText("Áudio enviado")
+    await expect(conversa.getByRole("log")).toContainText(/185,00/)
+    await conversa.getByRole("button", { name: "Cancelar proposta" }).click()
+    await expect(conversa.getByRole("log")).toContainText("Operação cancelada")
+
+    await conversa.getByRole("button", { name: "Abrir câmera" }).click()
+    const video = conversa.locator("video")
+    await expect(video).toBeVisible()
+    await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).videoWidth)).toBeGreaterThan(0)
+    await conversa.getByRole("button", { name: "Tirar foto" }).click()
+    await expect(video).toHaveCount(0)
+    await expect(conversa.getByAltText("Prévia do comprovante")).toBeVisible()
+    await conversa.getByRole("button", { name: "Enviar", exact: true }).click()
+    await expect(conversa.getByRole("log")).toContainText("Documento enviado")
+    await conversa.getByLabel("Mensagem ao assistente").fill("Nubank")
+    await conversa.getByRole("button", { name: "Enviar", exact: true }).click()
+    await expect(conversa.getByRole("log")).toContainText(/249,90/)
+    await expect(conversa.getByRole("log")).not.toContainText("Registrado ✅")
+  })
+})
+
+test("permite upload após negar captura e mostra leitura indisponível", async ({ page, isMobile }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: () => Promise.reject(new DOMException("Permissão negada", "NotAllowedError")),
+    })
+  })
+  const conversa = await abrirAssistente(page, isMobile, false)
+  await expect(conversa.getByRole("alert")).toHaveCount(0)
+  await conversa.getByRole("button", { name: "Abrir câmera" }).click()
+  await expect(conversa.getByRole("alert")).toContainText("Permissão de captura negada")
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+wWjgAAAAASUVORK5CYII=", "base64")
+  await conversa.locator('input[type="file"]').nth(1).setInputFiles({ name: "sintetico.png", mimeType: "image/png", buffer: png })
+  await expect(conversa.getByAltText("Prévia do comprovante")).toBeVisible()
+  await conversa.getByRole("button", { name: "Enviar", exact: true }).click()
+  await expect(conversa.getByRole("alert")).toContainText(/indisponível/i)
+  await conversa.getByRole("button", { name: "Remover anexo" }).click()
+  await expect(conversa.getByAltText("Prévia do comprovante")).toHaveCount(0)
+  await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled()
+})

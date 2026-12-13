@@ -61,9 +61,12 @@ describe("getOrdem — caminho read-only da V4 Preview", () => {
     expect(h.findFirst).toHaveBeenCalledTimes(1)
   })
 
-  it("default (V3 e demais leitores) mantém a expiração automática de garantias (updateMany é chamado)", async () => {
+  // OPS-V3-A3 · P-4: a leitura deixou de escrever em TODOS os caminhos (a garantia vencida é lida
+  // como `expirada` pela hidratação; a expiração persistida ficou nos writers).
+  it("default (V3 e demais leitores) também é pura: nenhuma escrita de garantia na leitura", async () => {
     await getOrdem("loja-x", "os1")
-    expect(h.updateMany).toHaveBeenCalledTimes(1)
+    expect(h.updateMany).not.toHaveBeenCalled()
+    expect(h.findFirst).toHaveBeenCalledTimes(1)
   })
 
   it("storeId vazio → recusado pelo guard; osId vazio → null; nenhum dos dois toca o banco", async () => {

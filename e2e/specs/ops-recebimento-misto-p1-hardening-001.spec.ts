@@ -43,7 +43,7 @@ async function abrirReceber(page: Page) {
   // remontagem devolve o shell à aba inicial — um clique anterior se perde. "Precisa de
   // atenção" só renderiza com a loja já resolvida (storeId); daí em diante a chave é final.
   await expect(page.getByRole("heading", { name: "Precisa de atenção", exact: true })).toBeVisible();
-  const aba = page.getByRole("navigation", { name: "Operações" }).getByRole("button", { name: "Receber", exact: true });
+  const aba = page.getByRole("navigation", { name: "Operações" }).getByRole("button", { name: "PDV de Serviços", exact: true });
   await expect(aba).toBeVisible();
   await aba.click();
   await expect(aba).toHaveAttribute("aria-current", "page");

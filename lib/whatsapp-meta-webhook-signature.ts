@@ -10,9 +10,9 @@ export function isMetaCloudIngressBody(body: unknown): boolean {
   return false
 }
 
-export function verifyMetaXHubSignature256(rawBody: string, sigHeader: string | null, secret: string): boolean {
+export function verifyMetaXHubSignature256(rawBody: string | Buffer, sigHeader: string | null, secret: string): boolean {
   if (!sigHeader?.startsWith("sha256=")) return false
-  const expected = `sha256=${createHmac("sha256", secret).update(rawBody, "utf8").digest("hex")}`
+  const expected = `sha256=${createHmac("sha256", secret).update(rawBody).digest("hex")}`
   try {
     const a = Buffer.from(sigHeader, "utf8")
     const b = Buffer.from(expected, "utf8")

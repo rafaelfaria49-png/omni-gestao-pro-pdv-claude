@@ -70,7 +70,8 @@ function maskId(id: string): string {
  * Processa payload JSON do webhook Cloud API (após validação opcional de assinatura).
  * Idempotente por `externalMessageId` (wamid).
  */
-export async function processMetaWhatsAppWebhookPayload(raw: unknown): Promise<void> {
+export async function processMetaWhatsAppWebhookPayload(raw: unknown,
+  opcoes: { /** A rota já tratou `account_update` de forma síncrona (antes do 200). */ accountUpdateTratado?: boolean } = {}): Promise<void> {
   if (!raw || typeof raw !== "object") return
 
   const entries = (raw as { entry?: unknown[] }).entry
@@ -86,6 +87,15 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown): Promise<v
       if (!ch || typeof ch !== "object") continue
       const value = (ch as { value?: Record<string, unknown> }).value
       if (!value || typeof value !== "object") continue
+
+      // Coexistence do Gestor Money: `account_update` sempre chega ao callback do app (sem override). Repassa só a
+      // desconexão ao canal financeiro; o fluxo comercial abaixo segue idêntico. A ponte nunca lança.
+      if ((ch as { field?: unknown }).field === "account_update" && !opcoes.accountUpdateTratado) {
+        const { encaminharAccountUpdateGestao } = await import("@/lib/gestor-money-assistente/whatsapp/coexistencia/ponte-comercial")
+        const { clienteIngressGestorMoney } = await import("@/lib/gestor-money-assistente/whatsapp/ingress-db")
+        await encaminharAccountUpdateGestao({ entry: [{ ...(entry as object), changes: [ch] }] },
+          { auditoria: prisma, ingress: clienteIngressGestorMoney }).catch(() => undefined)
+      }
 
       const phoneNumberId = String((value as { metadata?: { phone_number_id?: string } }).metadata?.phone_number_id ?? "").trim()
 
@@ -110,9 +120,13 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown): Promise<v
         continue
       }
 
-      // Ingress log sob a loja resolvida (best-effort).
+      // O lote pode conter números de outras lojas ou do canal financeiro.
+      // Persiste no log da loja somente a mudança que foi roteada para ela.
       try {
-        await logWebhookPayload(storeId, raw)
+        await logWebhookPayload(storeId, {
+          object: (raw as { object?: unknown }).object ?? "whatsapp_business_account",
+          entry: [{ id: wabaId, changes: [ch] }],
+        })
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
         await prisma.logsAuditoria.create({

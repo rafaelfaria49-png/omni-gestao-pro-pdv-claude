@@ -82,7 +82,8 @@ async function novaLoja(): Promise<string> {
 }
 
 async function abrirCaixa(storeId: string): Promise<string> {
-  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", saldoInicial: 0, status: "ABERTA" } })).id
+  // SECURITY-CLOSURE-003: sessão aberta pelo PRÓPRIO operador (autoria que a rota oficial /api/ops/caixa/abrir grava).
+  return (await prisma.sessaoCaixa.create({ data: { storeId, operador: "QA", saldoInicial: 0, status: "ABERTA", payload: { aberturaV3: { usuarioId: sessao.id } } } })).id
 }
 
 async function novoTitulo(storeId: string, valor: number): Promise<string> {

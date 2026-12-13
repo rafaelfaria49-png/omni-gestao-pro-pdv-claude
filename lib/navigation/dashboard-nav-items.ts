@@ -18,6 +18,7 @@ import {
   Calculator,
   ScanSearch,
   Package,
+  WalletCards,
   type LucideIcon,
 } from "lucide-react"
 import { usesClientExperience } from "@/lib/navigation/client-experience"
@@ -30,6 +31,8 @@ export type DashboardNavItem = {
   label: string
   icon: LucideIcon
   badge?: string
+  /** Subtítulo curto opcional exibido abaixo do título sem truncar o rótulo principal. */
+  subtitle?: string
   visible?: (p: EnterprisePermissions) => boolean
   experimental?: boolean
 }
@@ -69,9 +72,9 @@ export const hubsNavItems: DashboardNavItem[] = [
   },
   {
     to: "/dashboard/operacoes-v4-preview",
-    label: "Operações V4 · Beta",
+    label: "Operações V4",
     icon: Activity,
-    badge: "V4",
+    badge: "Beta",
     visible: (p) => p.hubs.operacoes,
   },
   {
@@ -108,8 +111,8 @@ export const hubsNavItems: DashboardNavItem[] = [
     to: "/dashboard/catalogo-aparelhos",
     // COMPAT-PROFISSIONAL-001 — HUB Compat (películas + capinhas). Rota mantida.
     label: "Compat",
+    subtitle: "Películas · Capinhas",
     icon: ScanSearch,
-    badge: "Películas · Capinhas",
     visible: (p) => p.hubs.cadastros,
   },
   { to: "/dashboard/vendas-hub", label: "Vendas HUB", icon: ShoppingCart, visible: (p) => p.hubs.vendas },
@@ -143,6 +146,16 @@ export const hubsNavItems: DashboardNavItem[] = [
           visible: (p: EnterprisePermissions) => p.hubs.financeiro,
         } satisfies DashboardNavItem,
       ]),
+  {
+    to: "/dashboard/gestor-money",
+    label: "Gestor Money",
+    icon: WalletCards,
+    subtitle: "Finanças pessoais e empresariais",
+    // Atalho apenas: mesma permissão que `canAccessPage` já exige da rota. A autorização real
+    // (dono do perfil PESSOAL; membro/loja/módulo/piloto do perfil EMPRESA) é server-side em
+    // `lib/gastos/access.ts`; com GESTOR_MONEY_ENABLED desligado as APIs respondem 404.
+    visible: (p) => p.hubs.financeiro,
+  },
   {
     to: "/dashboard/contador",
     label: "Contador HUB",

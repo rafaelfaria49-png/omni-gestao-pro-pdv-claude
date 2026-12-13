@@ -38,6 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { PaymentModal, type PaymentMethodType } from "./payment-modal"
 import { PdvClientePicker, type PdvClienteResult } from "./pdv-cliente-picker"
 import { VendaAparelhoDialog, DocumentosAparelhoDialog, liberarReservaAparelho, type LinhaAparelho } from "@/components/aparelhos/VendaAparelhoDialog"
+import { useDestinoCadastroRapido } from "@/components/aparelhos/DestinoCadastroRapidoDialog"
 import { useAparelhosVendaHabilitado } from "@/components/aparelhos/use-aparelhos-venda"
 import { validateImei } from "@/lib/aparelhos/imei"
 import { PdvRecebimentoModal } from "./pdv-recebimento-modal"
@@ -407,6 +408,7 @@ export function PdvClassic({
   const [customerSearch, setCustomerSearch] = useState("")
   const { clientes: filteredCustomers, isLoading: buscandoCliente } = useClienteSearch(customerSearch, lojaKey)
   const [cart, setCart] = useState<CartItem[]>([])
+  const { pedirDestino, dialogo: dialogoDestinoCadastro } = useDestinoCadastroRapido(lojaKey)
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   // OMNI-APARELHOS-ENDTOEND-001: venda de aparelho individualizado no PDV Clássico.
@@ -681,6 +683,7 @@ export function PdvClassic({
     (item: CartItem) => {
       if (
         item.isAvulso ||
+        item.device?.cadastroRapido ||
         item.inventoryId.startsWith("comp-") ||
         isAvulsoSaleLine(item.inventoryId) ||
         isOsVirtualSaleLine(item.inventoryId)
@@ -710,7 +713,7 @@ export function PdvClassic({
       if (!hasControlledPdvStock(product.stock, product.category)) return true
 
       const alreadyInCart = cart.reduce((sum, item) => {
-        if (item.inventoryId !== product.id || item.lineId === excludeLineId) return sum
+        if (item.inventoryId !== product.id || item.lineId === excludeLineId || item.device?.cadastroRapido) return sum
         return sum + item.quantity
       }, 0)
       const requestedQty = alreadyInCart + quantityForLine
@@ -1236,7 +1239,17 @@ export function PdvClassic({
     )
   }
 
+  const decidirSaidaCadastro = useCallback((lineId: string) => {
+    const device = cart.find((item) => item.lineId === lineId)?.device
+    if (!device?.cadastroRapido) return false
+    return pedirDestino([device], () => {
+      setCart((prev) => prev.filter((item) => item.lineId !== lineId))
+      setSelectedCartLineId((selected) => selected === lineId ? null : selected)
+    })
+  }, [cart, pedirDestino])
+
   const removeFromCart = (lineId: string) => {
+    if (decidirSaidaCadastro(lineId)) return
     const removida = cart.find((item) => item.lineId === lineId)
     if (removida?.device && lojaKey) liberarReservaAparelho(lojaKey, removida.device)
     setCart(cart.filter((item) => item.lineId !== lineId))
@@ -1251,14 +1264,14 @@ export function PdvClassic({
     []
   )
   const catalogReconcile = useMemo(
-    () => reconcileCartWithCatalog(cart, inventory, { isStockControlled: isPdvStockControlled }),
+    () => reconcileCartWithCatalog(cart, inventory, { isStockControlled: isPdvStockControlled, entradaNaVenda: (line) => !!line.device?.cadastroRapido }),
     [cart, inventory, isPdvStockControlled]
   )
   const catalogDivergences = catalogReconcile.divergences
   useEffect(() => {
     if (!catalogReconcile.changed) return
     // Recalcula sobre o estado mais novo: uma linha incluída no meio não se perde.
-    setCart((prev) => reconcileCartWithCatalog(prev, inventory, { isStockControlled: isPdvStockControlled }).lines)
+    setCart((prev) => reconcileCartWithCatalog(prev, inventory, { isStockControlled: isPdvStockControlled, entradaNaVenda: (line) => !!line.device?.cadastroRapido }).lines)
   }, [catalogReconcile, inventory, isPdvStockControlled])
   useEffect(() => {
     // PDV montado liga os checks automáticos; abrir confere a versão já (navegação vinda do
@@ -1277,6 +1290,7 @@ export function PdvClassic({
     setCart((prev) => prev.map((i) => (i.lineId === lineId ? { ...i, quantity } : i)))
   }
   const removeCartLineById = (lineId: string) => {
+    if (decidirSaidaCadastro(lineId)) return
     setCart((prev) => prev.filter((i) => i.lineId !== lineId))
   }
 
@@ -1709,16 +1723,23 @@ export function PdvClassic({
     [cart, blockWeightSale, getCartStockProduct, focusShellBipe, garantirSessao, selectedCartLineId, toast, caixa.isOpen, sessaoId, openPaymentFlow, customerSearchEnabled, heldSalesEnabled]
   )
 
+  /**
+   * CTRL sozinho abre as funções avançadas no keyup. O estado "Control pressionado" vive num ref:
+   * como variável local do efeito, ele zerava sempre que o efeito re-registrava os listeners
+   * (qualquer render entre keydown e keyup) e o atalho falhava em silêncio (E2E P1-003).
+   */
+  const ctrlDownRef = useRef(false)
   useEffect(() => {
     const fnKeys = new Set(["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F12", "End"])
-    let ctrlDown = false
     const down = (e: globalThis.KeyboardEvent) => {
       if (isPdvRepeatedOrHandled(e) || hasPdvShortcutOverlay(shellModalBlocking || showCustomerDropdown || bipeSuggestions.length > 0)) return
-      if (e.key === "Control") { ctrlDown = true; return }
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) { ctrlDown = false; return }
+      if (e.key === "Control") { ctrlDownRef.current = true; return }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) { ctrlDownRef.current = false; return }
       if (e.key === "Delete" && cart.length > 0) {
         if (!isPdvTyping(e)) {
           consumePdvShortcut(e)
+          const removida = selectedCartLineId ?? cart[cart.length - 1]?.lineId
+          if (removida && decidirSaidaCadastro(removida)) return
           if (selectedCartLineId) {
             setCart((prev) => prev.filter((i) => i.lineId !== selectedCartLineId))
             setSelectedCartLineId(null)
@@ -1741,6 +1762,8 @@ export function PdvClassic({
         if (isPdvTyping(e)) return
         consumePdvShortcut(e)
         if (isModoRapido && !shellBipeRef.current?.value.trim() && cart.length > 0) {
+          const ultima = cart[cart.length - 1]?.lineId
+          if (ultima && decidirSaidaCadastro(ultima)) return
           setCart((prev) => prev.slice(0, -1))
           setSelectedCartLineId(null)
         } else {
@@ -1750,7 +1773,7 @@ export function PdvClassic({
         focusShellBipe()
         return
       }
-      ctrlDown = false
+      ctrlDownRef.current = false
       // INSERT — Item Avulso (venda de balcão sem cadastro). Antes só existia no
       // handler `default` (desativado no shell omni-smart) → era "feature fantasma".
       // Agora vive no keymap operacional do Clássico, igual a Assistência/Supermercado.
@@ -1771,12 +1794,12 @@ export function PdvClassic({
       openShellShortcut(e.key)
     }
     const up = (e: globalThis.KeyboardEvent) => {
-      if (hasPdvShortcutOverlay(shellModalBlocking) || isPdvRepeatedOrHandled(e)) { ctrlDown = false; return }
-      if (e.key === "Control" && ctrlDown) {
+      if (hasPdvShortcutOverlay(shellModalBlocking) || isPdvRepeatedOrHandled(e)) { ctrlDownRef.current = false; return }
+      if (e.key === "Control" && ctrlDownRef.current) {
         e.preventDefault()
         openShellShortcut("CTRL")
       }
-      ctrlDown = false
+      ctrlDownRef.current = false
     }
     window.addEventListener("keydown", down)
     window.addEventListener("keyup", up)
@@ -1784,7 +1807,7 @@ export function PdvClassic({
       window.removeEventListener("keydown", down)
       window.removeEventListener("keyup", up)
     }
-  }, [openShellShortcut, shellModalBlocking, showCustomerDropdown, bipeSuggestions.length, isModoRapido, cart, selectedCartLineId, focusShellBipe, scanFeedback, scanUnregisteredPolicy, openItemAvulso])
+  }, [openShellShortcut, shellModalBlocking, showCustomerDropdown, bipeSuggestions.length, isModoRapido, cart, selectedCartLineId, focusShellBipe, scanFeedback, scanUnregisteredPolicy, openItemAvulso, decidirSaidaCadastro])
 
   // Autofocus operacional (GOAL 006): ao entrar/retornar ao PDV o Código/Bipe já está focado —
   // o leitor bipa sem clique no mouse. Uma leitura do guard por efeito (nada de interval/loop
@@ -1877,6 +1900,7 @@ export function PdvClassic({
         cartLineKey: i.cartLineKey,
         produtoId: i.produtoId,
         catalogUnitPrice: i.catalogUnitPrice,
+        ...(i.device?.cadastroRapido ? { device: i.device } : {}),
       })),
       customer: selectedCustomer
         ? { id: selectedCustomer.id, name: selectedCustomer.name, cpf: selectedCustomer.cpf, phone: selectedCustomer.phone }
@@ -1931,6 +1955,7 @@ export function PdvClassic({
         cartLineKey: i.cartLineKey,
         produtoId: i.produtoId,
         catalogUnitPrice: i.catalogUnitPrice,
+        ...(i.device?.cadastroRapido ? { device: i.device } : {}),
       })),
     )
     if (sale.customer) {
@@ -1953,7 +1978,14 @@ export function PdvClassic({
   }
 
   function handleDiscardHeldSale(id: string) {
-    removeHeldSale(lojaKey, terminalIdForHold, id)
+    const held = heldSales.find((sale) => sale.id === id)
+    const descartar = () => removeHeldSale(lojaKey, terminalIdForHold, id)
+    function remover(aparelhoId: string) {
+      if (!held) return
+      held.items = held.items.filter((i) => i.device?.aparelho.id !== aparelhoId)
+      saveHeldSale(lojaKey, terminalIdForHold, held)
+    }
+    if (!held || !pedirDestino(held.items.flatMap((i) => i.device ? [i.device] : []), remover, descartar)) descartar()
   }
 
   if (lojaAtivaId && !storePdvGate.ready) {
@@ -2146,6 +2178,10 @@ export function PdvClassic({
                 if (!id) return false
                 const item = cart.find((i) => i.lineId === id)
                 if (!item) return false
+                if (item.device?.cadastroRapido && v !== 1) {
+                  toast({ title: "Aparelho individualizado", description: "A quantidade desta unidade é sempre 1.", variant: "destructive" })
+                  return false
+                }
                 const product = getCartStockProduct(item)
                 if (blockWeightSale(item, product)) return false
                 if (product && !validateAggregatedStockForProduct(product, v, id)) return false
@@ -2161,6 +2197,7 @@ export function PdvClassic({
                 if (!open) focusShellBipe()
               }}
               onConfirmCancelSale={() => {
+                const concluir = () => {
                 setCart([])
                 setSelectedCartLineId(null)
                 setShellHighlightLineId(null)
@@ -2190,6 +2227,13 @@ export function PdvClassic({
                   })
                 }
                 focusShellBipe()
+                }
+                const remover = (aparelhoId: string) => setCart((prev) => prev.filter((item) => item.device?.aparelho.id !== aparelhoId))
+                if (pedirDestino(cart.flatMap((item) => item.device ? [item.device] : []), remover, concluir)) {
+                  setShellCancelSaleOpen(false)
+                } else {
+                  concluir()
+                }
               }}
               advancedOpen={shellAdvancedOpen}
               onAdvancedOpenChange={(open) => {
@@ -2268,6 +2312,7 @@ export function PdvClassic({
 
       {/* Avisos dos diálogos de aparelhos (sonner): a tela usa o toast shadcn, sem Toaster sonner próprio. */}
       {aparelhosHabilitado && <SonnerToaster position="top-center" richColors closeButton />}
+      {dialogoDestinoCadastro}
 
       {aparelhosHabilitado && lojaKey && (
         <VendaAparelhoDialog
@@ -2378,6 +2423,8 @@ export function PdvClassic({
               inventoryId: item.inventoryId,
               name: item.name,
               isAvulso: item.isAvulso,
+              produtoId: item.device?.produtoId,
+              deviceSale: item.device?.deviceSale,
             })),
             inventory.map((i) => i.id),
           )

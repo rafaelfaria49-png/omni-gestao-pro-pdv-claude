@@ -142,6 +142,7 @@ import {
   sanitizeSaleRecords,
 } from "@/lib/pdv-mount-guards"
 import { markPdvMountStep } from "@/lib/pdv-mount-diagnostics"
+import type { GarantiaItemPedido } from "@/lib/comercial/garantias/contrato"
 import {
   CATALOG_SYNC_INTERVAL_MS,
   createCatalogSyncController,
@@ -166,6 +167,41 @@ export const LOJA_NAO_RESOLVIDA_MOTIVO =
   "A loja desta sessão ainda não foi carregada. Aguarde alguns segundos ou conecte-se à internet e recarregue a página. Nada foi gravado."
 
 export type { APrazoConfig, CaixaOperacaoRecord, DevolucaoRecord, PaymentBreakdownFull, SaleLineRecord, SaleRecord } from "@/lib/operations-sale-types"
+
+/**
+ * Pedido comercial da venda (OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001 · ADR-0026), enviado em
+ * `body.sale.comercial` aos writers V1/V2. O servidor valida e grava só o objeto canônico
+ * (`lib/comercial/venda/contrato.ts`); ausente = venda comum, corpo idêntico ao de antes.
+ */
+export type SaleComercialRequest = {
+  retroativa?: {
+    modo: "pagamento_hoje" | "regularizacao" | "pagamento_existente"
+    dataEfetivaVenda: string
+    dataEfetivaEntrega?: string
+    justificativa: string
+    /** Só em `pagamento_existente` (cenário C): entrada financeira já registrada a vincular. */
+    pagamentoExistente?: { tipo: "movimentacao_financeira"; id: string }
+  }
+  brindes?: Array<{ lineIndex: number; motivo: string }>
+  /** Garantias detalhadas por item (recurso `sales.detailedWarranty`); datas calculadas pelo servidor. */
+  garantias?: GarantiaItemPedido[]
+}
+
+/**
+ * Overrides de registro da regularização retroativa (cenário B · ADR-0026): instante ORIGINAL da
+ * venda e a sessão de caixa FECHADA que a recebeu. Só com `comercial.retroativa.modo = "regularizacao"`;
+ * ausente = `at` agora e a sessão aberta atual (comportamento de sempre).
+ */
+export type SaleRegularizacaoOverrides = { at: string; sessaoId: string }
+
+/**
+ * Venda retroativa cujo dinheiro NÃO entra no caixa aberto de hoje: B (lançada na sessão original
+ * fechada) e C (vinculada a entrada financeira já registrada). Estoque segue normal.
+ */
+function saleForaDoCaixaDeHoje(sale: SaleRecord): boolean {
+  const modo = (sale as SaleRecord & { comercial?: SaleComercialRequest }).comercial?.retroativa?.modo
+  return modo === "regularizacao" || modo === "pagamento_existente"
+}
 
 /** Variação de produto (tamanho, cor, sabor, etc.) */
 export type ProdutoAtributoDef = {
@@ -399,9 +435,13 @@ function applyLocalConfirmationToState(
       { applyStock: true },
     )
     inventory = applied.state.inventory
-    caixa = { ...caixa, totalEntradas: applied.state.caixa.totalEntradas }
-    dailyLedger = applied.state.dailyLedger
-    customerCredits = applied.state.customerCredits
+    // ADR-0026 B/C: o recebimento pertence à sessão original fechada (B) ou já existe no Financeiro
+    // (C) — não soma nos totais do caixa aberto de hoje. Só a baixa de estoque é aplicada.
+    if (!saleForaDoCaixaDeHoje(current)) {
+      caixa = { ...caixa, totalEntradas: applied.state.caixa.totalEntradas }
+      dailyLedger = applied.state.dailyLedger
+      customerCredits = applied.state.customerCredits
+    }
     if (current.linkedOsId) {
       const now = new Date()
       const linkedOsId = current.linkedOsId
@@ -439,7 +479,8 @@ function discardPendingSaleFromState(prev: OpsState, sale: SaleRecord): OpsState
     sale,
     {
       applyStock: shouldReverseStockOnPendingDiscard(sale),
-      reverseFinance: shouldReverseFinanceOnPendingDiscard(sale),
+      // B/C nunca somaram no caixa de hoje (ver `applyLocalConfirmationToState`): nada a subtrair.
+      reverseFinance: shouldReverseFinanceOnPendingDiscard(sale) && !saleForaDoCaixaDeHoje(sale),
     },
   )
   return {
@@ -526,10 +567,14 @@ function nextDevolucaoId(list: DevolucaoRecord[]): string {
   const year = new Date().getFullYear()
   let max = 0
   for (const d of list) {
-    const m = d.id.match(/^DEV-(\d{4})-(\d+)$/)
+    const m = d.id.match(/^DEV-(\d{4})-(\d+)(?:-[a-z0-9]+)?$/)
     if (m && parseInt(m[1], 10) === year) max = Math.max(max, parseInt(m[2], 10))
   }
-  return `DEV-${year}-${String(max + 1).padStart(4, "0")}`
+  // O contador é POR NAVEGADOR: o sufixo aleatório impede que dois terminais gerem a
+  // mesma chave de idempotência (`DevolucaoVenda.localId`) e uma devolução seja
+  // descartada no servidor como "replay" de outra (OMNI-PDV-TROCAS-…-P1-001).
+  const sufixo = Math.random().toString(36).slice(2, 8)
+  return `DEV-${year}-${String(max + 1).padStart(4, "0")}-${sufixo}`
 }
 
 type OpsState = {
@@ -667,6 +712,13 @@ interface OperationsContextType {
       discountPercent?: number
     }
     aPrazoConfig?: APrazoConfig
+    /** Retroativa/brindes — opcional; viaja no SaleRecord (inclusive na fila de reenvio). */
+    comercial?: SaleComercialRequest
+    /**
+     * Cenário B (regularização): `at`/`sessaoId` ORIGINAIS gravados no SaleRecord — sobrevivem ao
+     * reenvio como o resto do registro. Ignorado sem `comercial.retroativa.modo = "regularizacao"`.
+     */
+    regularizacao?: SaleRegularizacaoOverrides
   }) => Promise<
     | { ok: true; saleId: string; pending?: boolean; clientSaleId?: string; serverId?: string }
     /** \`code: UNKNOWN_TWIN_CODE\` = aguardando a decisão explícita do operador (\`resolveUnknownTwin\`). */
@@ -698,6 +750,14 @@ interface OperationsContextType {
    * caixa/fechamento. Best-effort: erro de rede não altera o estado.
    */
   refreshSalesFromServer: () => Promise<void>
+  /** Recarrega o catálogo/estoque do servidor (ex.: após troca confirmada no servidor). */
+  refreshCatalogFromServer: () => Promise<void>
+  /** Reenvio MANUAL de uma devolução da fila antiga (P1-002) — nunca automático. */
+  reenviarDevolucaoLocal: (
+    devolucaoId: string,
+  ) => Promise<{ ok: true; idempotente?: boolean } | { ok: false; code: string; message: string }>
+  /** Arquiva uma devolução local ausente no servidor, desfazendo só os efeitos locais dela. */
+  arquivarDevolucaoLocal: (devolucaoId: string, motivo: string) => { ok: true } | { ok: false; message: string }
   /** Versão do catálogo carregado (PDV-CADASTROS-SYNC-AUTOMATICO-001); `null` antes da 1ª carga. */
   catalogVersion: string | null
   /** Pergunta a versão do catálogo da loja e baixa o snapshot se mudou; `force` baixa direto. */
@@ -2976,64 +3036,126 @@ export function OperationsProvider({
     }
   }, [storageKey])
 
-  const flushPendingDevolucoes = useCallback(() => {
-    if (!lojaResolvida) return
-    const pending = stateRef.current.devolucoes.filter((d) => d.syncPending === true)
-    if (pending.length === 0) return
-    const lj = opsLojaIdFromStorageKey(storageKey)
-    for (const dev of pending) {
+  /**
+   * OMNI-PDV-TROCAS-DEVOLUCOES-FINAL-RECOVERY-P1-002 — devoluções da fila ANTIGA (gravadas
+   * só neste navegador pelo fluxo local-first, antes do `POST /api/ops/trocas`).
+   *
+   * Não há mais reenvio AUTOMÁTICO: uma devolução antiga reenviada sozinha dias depois pode
+   * duplicar efeitos (estoque/crédito) de uma troca já regularizada por outro caminho, ou
+   * colidir com o número `DEV-AAAA-NNNN` de outro terminal. O reenvio é uma ação explícita,
+   * por devolução, e o servidor recusa colisão, quantidade acima do disponível e venda com
+   * saldo a receber.
+   */
+  const reenviarDevolucaoLocal = useCallback<OperationsContextType["reenviarDevolucaoLocal"]>(
+    async (devolucaoId) => {
+      if (!lojaResolvida) return { ok: false, code: "LOJA_NAO_RESOLVIDA", message: LOJA_NAO_RESOLVIDA_MOTIVO }
+      const dev = stateRef.current.devolucoes.find((d) => d.id === devolucaoId)
+      if (!dev) return { ok: false, code: "NAO_ENCONTRADA", message: "Devolução local não encontrada neste terminal." }
+      if (dev.arquivada) return { ok: false, code: "ARQUIVADA", message: "Esta devolução local já foi arquivada." }
+      const lj = opsLojaIdFromStorageKey(storageKey)
+      const sale = stateRef.current.sales.find((s) => s.id === dev.saleId)
       const itensServidor = dev.lines.map((it) => {
-        const sale = stateRef.current.sales.find((s) => s.id === dev.saleId)
         const saleLine = sale?.lines.find((l) => l.inventoryId === it.inventoryId)
-        const valorUnitario = saleLine ? (saleLine.lineTotal / saleLine.quantity) : 0
         return {
           inventoryId: it.inventoryId,
           nome: it.name,
           quantidade: it.quantity,
-          valorUnitario,
+          valorUnitario: saleLine && saleLine.quantity > 0 ? saleLine.lineTotal / saleLine.quantity : 0,
           valorTotal: it.valor,
         }
       })
+      try {
+        const res = await fetch("/api/ops/devolucao", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json", "x-assistec-loja-id": lj },
+          body: JSON.stringify({
+            localId: dev.id,
+            vendaLocalId: dev.saleId,
+            sessaoId: dev.sessaoId || undefined,
+            tipo: dev.tipo || dev.mode,
+            valorTotal: dev.lines.reduce((sum, l) => sum + l.valor, 0),
+            creditoEmitido: dev.creditIssued,
+            clienteNome: dev.customerName,
+            clienteDoc: dev.customerCpf,
+            operador: "",
+            motivo: dev.motivo || "",
+            observacao: dev.observacao || "",
+            itens: itensServidor,
+            payload: dev.payload || { saleId: dev.saleId, modo: dev.tipo || dev.mode, motivo: dev.motivo || "" },
+          }),
+        })
+        const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string; idempotente?: boolean }
+        if (res.ok) {
+          setState((prev) => ({
+            ...prev,
+            devolucoes: prev.devolucoes.map((d) => (d.id === dev.id ? { ...d, syncPending: false } : d)),
+          }))
+          return { ok: true, idempotente: body.idempotente === true }
+        }
+        return { ok: false, code: body.code ?? `HTTP_${res.status}`, message: body.error ?? `Servidor recusou (HTTP ${res.status}).` }
+      } catch {
+        return { ok: false, code: "REDE", message: "Sem resposta do servidor. Nada foi alterado neste terminal." }
+      }
+    },
+    [storageKey, lojaResolvida],
+  )
 
-      fetch("/api/ops/devolucao", {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          "x-assistec-loja-id": lj,
-        },
-        body: JSON.stringify({
-          localId: dev.id,
-          vendaLocalId: dev.saleId,
-          sessaoId: dev.sessaoId || undefined,
-          tipo: dev.tipo || dev.mode,
-          valorTotal: dev.lines.reduce((sum, l) => sum + l.valor, 0),
-          creditoEmitido: dev.creditIssued,
-          clienteNome: dev.customerName,
-          clienteDoc: dev.customerCpf,
-          operador: "",
-          motivo: dev.motivo || "",
-          observacao: dev.observacao || "",
-          itens: itensServidor,
-          payload: dev.payload || { saleId: dev.saleId, linhas: dev.lines.map(l => ({ inventoryId: l.inventoryId, quantity: l.quantity })), modo: dev.tipo || dev.mode, motivo: dev.motivo || "" },
-        }),
+  /**
+   * Arquiva UMA devolução local que o servidor confirmou não ter (registro mantido, marcado
+   * `arquivada`). Desfaz só os efeitos LOCAIS dela neste navegador: vale local, quantidade
+   * devolvida local e estoque local otimista. Nunca toca o servidor nem outras devoluções.
+   * O chamador registra antes a trilha de auditoria no servidor.
+   */
+  const arquivarDevolucaoLocal = useCallback<OperationsContextType["arquivarDevolucaoLocal"]>(
+    (devolucaoId, motivo) => {
+      const atual = stateRef.current.devolucoes.find((d) => d.id === devolucaoId)
+      if (!atual) return { ok: false, message: "Devolução local não encontrada neste terminal." }
+      if (atual.arquivada) return { ok: true }
+      // Atualização FUNCIONAL: não sobrescreve mudanças de estado ainda não renderizadas
+      // (ex.: um reenvio de venda em segundo plano que terminou neste meio-tempo).
+      setState((prev) => {
+      const dev = prev.devolucoes.find((d) => d.id === devolucaoId)
+      if (!dev || dev.arquivada) return prev
+      const k = normalizeDocDigits(dev.customerCpf || "")
+      const customerCredits = { ...prev.customerCredits }
+      if (k && dev.creditIssued > 0 && customerCredits[k]) {
+        const saldo = Math.max(0, Math.round((customerCredits[k]!.saldo - dev.creditIssued) * 100) / 100)
+        customerCredits[k] = { ...customerCredits[k]!, saldo }
+      }
+      const sales = prev.sales.map((s) =>
+        s.id !== dev.saleId
+          ? s
+          : {
+              ...s,
+              lines: s.lines.map((l) => {
+                const q = dev.lines.filter((x) => x.inventoryId === l.inventoryId).reduce((a, x) => a + x.quantity, 0)
+                return q > 0 ? { ...l, qtyReturned: Math.max(0, (l.qtyReturned ?? 0) - q) } : l
+              }),
+            },
+      )
+      const inventory = dev.syncPending
+        ? prev.inventory.map((i) => {
+            const q = dev.lines.filter((x) => x.inventoryId === i.id).reduce((a, x) => a + x.quantity, 0)
+            return q > 0 ? { ...i, stock: Math.max(0, i.stock - q) } : i
+          })
+        : prev.inventory
+      return {
+        ...prev,
+        customerCredits,
+        sales,
+        inventory,
+        devolucoes: prev.devolucoes.map((d) =>
+          d.id === devolucaoId
+            ? { ...d, syncPending: false, arquivada: { at: new Date().toISOString(), motivo: motivo.trim().slice(0, 300) } }
+            : d,
+        ),
+      }
       })
-        .then(async (res) => {
-          if (res.ok) {
-            setState((prev) => ({
-              ...prev,
-              devolucoes: prev.devolucoes.map((d) => (d.id === dev.id ? { ...d, syncPending: false } : d)),
-            }))
-          } else {
-            const body = await res.text().catch(() => "")
-            console.warn("[devolucao-persist] re-sync HTTP", res.status, dev.id, "lojaId:", lj, "body:", body)
-          }
-        })
-        .catch((err: unknown) => {
-          console.warn("[devolucao-persist] re-sync rede", dev.id, "lojaId:", lj, err)
-        })
-    }
-  }, [storageKey, lojaResolvida])
+      return { ok: true }
+    },
+    [],
+  )
 
   const flushPendingCaixaOperations = useCallback(() => {
     if (!lojaResolvida) return
@@ -3093,10 +3215,9 @@ export function OperationsProvider({
   useEffect(() => {
     if (!opsDbReady) return
     flushPendingSales()
-    flushPendingDevolucoes()
     flushPendingCaixaOperations()
     void autoReconcileQuarantinedSales()
-  }, [opsDbReady, flushPendingSales, flushPendingDevolucoes, flushPendingCaixaOperations, autoReconcileQuarantinedSales])
+  }, [opsDbReady, flushPendingSales, flushPendingCaixaOperations, autoReconcileQuarantinedSales])
 
   // Rede de segurança em sessão: re-tenta pendências quando a conexão volta,
   // quando a aba reganha foco e periodicamente.
@@ -3106,7 +3227,6 @@ export function OperationsProvider({
       if (typeof navigator !== "undefined" && navigator.onLine === false) return
       // Rede de volta: tenta já, sem esperar o backoff das falhas de quando estava fora.
       flushPendingSales({ resetBackoff: event?.type === "online" })
-      flushPendingDevolucoes()
       flushPendingCaixaOperations()
       void autoReconcileQuarantinedSales()
       // Reconcilia status autoritativo das vendas (ex.: cancelamento feito na tela
@@ -3127,7 +3247,6 @@ export function OperationsProvider({
   }, [
     opsDbReady,
     flushPendingSales,
-    flushPendingDevolucoes,
     flushPendingCaixaOperations,
     refreshSalesFromServer,
     autoReconcileQuarantinedSales,
@@ -3259,6 +3378,8 @@ export function OperationsProvider({
       aPrazoConfig,
       pixQrKind,
       cashTendered,
+      comercial,
+      regularizacao,
     }) => {
       // Sem loja resolvida: recusa antes de qualquer mutação local (carrinho preservado na tela).
       if (!lojaResolvida) return { ok: false, reason: LOJA_NAO_RESOLVIDA_MOTIVO, code: LOJA_NAO_RESOLVIDA_CODE }
@@ -3289,6 +3410,7 @@ export function OperationsProvider({
           inventoryId: line.inventoryId,
           quantity: line.quantity,
           unitPrice: line.unitPrice,
+          deviceSale: line.deviceSale,
         })),
         total,
         paymentBreakdown: pb,
@@ -3346,7 +3468,10 @@ export function OperationsProvider({
         customerCredits: { ...current.customerCredits },
       }
 
-      if (!next.caixa.isOpen) {
+      // ADR-0026 cenário C: pagamento JÁ registrado no Financeiro — nada entra na gaveta de hoje e o
+      // servidor não exige caixa aberto; o PDV também não (A/B seguem exigindo).
+      const pagamentoExistenteC = comercial?.retroativa?.modo === "pagamento_existente"
+      if (!next.caixa.isOpen && !pagamentoExistenteC) {
         if (openCaixaIfClosed) {
           next.caixa = {
             isOpen: true,
@@ -3366,6 +3491,9 @@ export function OperationsProvider({
           if (line.quantity <= 0) return { ok: false, reason: "Quantidade inválida." }
           continue
         }
+        // Cadastro rápido difere de um item disponível: a reserva privada e a
+        // entrada antes da baixa são verificadas na transação do servidor.
+        if (line.deviceSale?.cadastroRapido === true && line.produtoId && line.quantity === 1) continue
         const item = next.inventory.find((i) => i.id === line.inventoryId)
         if (!item) return { ok: false, reason: `Item de estoque não encontrado: ${line.inventoryId}` }
         if (line.quantity <= 0) return { ok: false, reason: "Quantidade inválida." }
@@ -3396,6 +3524,9 @@ export function OperationsProvider({
       // das checagens de saldo local (que seriam um motivo enganoso). Nada é gravado na recusa.
       const offlineNow = isEffectivelyOffline(recomputeConnectivity())
       if (offlineNow) {
+        if (lines.some((line) => line.deviceSale?.cadastroRapido === true)) {
+          return { ok: false, reason: "Conecte-se para finalizar a venda com aparelho de cadastro rápido." }
+        }
         const blockedPayment = offlinePaymentBlockReason(pb)
         if (blockedPayment) return { ok: false, reason: blockedPayment }
         if (!localQueueHealthyRef.current) {
@@ -3488,10 +3619,22 @@ export function OperationsProvider({
       )
       if (already) return reusePending(already)
 
-      const saleRow: SaleRecord = {
+      // `comercial` não faz parte de SaleRecord compartilhado: o objeto viaja inteiro (estado, snapshot
+      // local e reenvio da fila serializam o mesmo registro).
+      // Cenário B: instante e sessão ORIGINAIS (validados de novo pelo servidor). Fora dele: agora + sessão atual.
+      const overrideB =
+        comercial?.retroativa?.modo === "regularizacao" &&
+        regularizacao &&
+        typeof regularizacao.at === "string" &&
+        !Number.isNaN(Date.parse(regularizacao.at)) &&
+        typeof regularizacao.sessaoId === "string" &&
+        regularizacao.sessaoId.trim() !== ""
+          ? { at: new Date(regularizacao.at).toISOString(), sessaoId: regularizacao.sessaoId.trim() }
+          : null
+      const saleRow: SaleRecord & { comercial?: SaleComercialRequest } = {
         id: saleId,
         ...(clientSaleId ? { clientSaleId } : {}),
-        at: new Date().toISOString(),
+        at: overrideB?.at ?? new Date().toISOString(),
         lines: saleLines,
         total,
         customerCpf: cpfNorm || undefined,
@@ -3507,13 +3650,18 @@ export function OperationsProvider({
           ? { cashTendered: Math.round(cashTendered * 100) / 100 }
           : {}),
         cashierId: auditMeta?.cashierId,
-        sessaoId: next.caixaSessaoId ?? current.caixaSessaoId ?? undefined,
+        // C: sem vínculo à sessão de hoje — a venda não entra nos totais nem no fechamento desta gaveta,
+        // e um cancelamento dela também não mexe nesses totais (ela nunca esteve lá).
+        sessaoId: pagamentoExistenteC
+          ? undefined
+          : overrideB?.sessaoId ?? next.caixaSessaoId ?? current.caixaSessaoId ?? undefined,
         terminalId: readSelectedTerminal(lj)?.id || undefined,
         linkedOsId: linkedOsId?.trim() || undefined,
         discountAuthorizedByAdminId: auditMeta?.discountAuthorizedByAdminId,
         discountReais: auditMeta?.discountReais,
         discountPercent: auditMeta?.discountPercent,
         ...(aPrazoConfig ? { aPrazoConfig } : {}),
+        ...(comercial ? { comercial } : {}),
         ...(offlineNow ? { registeredOffline: true } : {}),
         syncPending: true,
         localEffectsApplied: false,
@@ -3524,7 +3672,8 @@ export function OperationsProvider({
           fingerprint,
           clientSaleId,
           saleId,
-          at: saleRow.at,
+          // Cenário B: `saleRow.at` é o instante ORIGINAL (passado); o mapa de tentativas ordena pela hora do registro.
+          at: overrideB ? new Date().toISOString() : saleRow.at,
         })
       }
       openSaleAttemptsRef.current.add(saleLocalKey(saleRow))
@@ -3572,6 +3721,7 @@ export function OperationsProvider({
       // identidade. Só para identidade criada NESTA chamada: uma `clientSaleId` reaproveitada
       // do mapa compartilhado pode estar viva como PENDING em outra aba — o 409 só prova que
       // ela não estava gravada AGORA; fechá-la abriria caminho para 2 identidades.
+      // Recusas da validação comercial (ADR-0026) estão em DEFINITIVE_REJECTION_CODES: mesma regra.
       const disposition = finalizeFailureDisposition({
         code,
         httpStatus: persistResult.httpStatus,
@@ -3899,6 +4049,9 @@ export function OperationsProvider({
       registrarDevolucao,
       registrarOperacaoCaixa,
       refreshSalesFromServer,
+      refreshCatalogFromServer: refreshInventoryFromServer,
+      reenviarDevolucaoLocal,
+      arquivarDevolucaoLocal,
       retrySyncSale,
       retrySyncSaleRetroactive,
       recoverQuarantinedSale,
@@ -3948,6 +4101,9 @@ export function OperationsProvider({
       quarantineReviewKeys,
       catalogVersion,
       checkCatalog,
+      refreshInventoryFromServer,
+      reenviarDevolucaoLocal,
+      arquivarDevolucaoLocal,
       watchCatalogSync,
       syncConnectivity,
       saleSyncPhases,

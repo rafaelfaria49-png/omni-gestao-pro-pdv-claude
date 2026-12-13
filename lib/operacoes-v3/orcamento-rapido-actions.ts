@@ -36,6 +36,7 @@ import { resolverClienteOperacoesV3 } from "./cliente-resolver";
 import { criarOSPreOrcamentoV3 } from "./nova-os-actions";
 import { gerarOrcamentoDaOS, salvarOrcamentoV3 } from "./orcamento-actions";
 import { aplicarTransicaoStatusV3 } from "./status-actions";
+import { compensarOSIncompletaV3 } from "./compensacao-os";
 import { novaOSDraftVazioV3, type NovaOSDraftV3 } from "./nova-os-model";
 import {
   montarGrupoMetaOrcamentoRapidoV3,
@@ -126,9 +127,15 @@ export async function criarOrcamentoRapidoV3(storeId: string, input: OrcamentoRa
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    await aplicarTransicaoStatusV3(sid, osId, "cancelada", {
-      motivo: `Orçamento Rápido: falha ao materializar o orçamento (${msg}).`,
-    }).catch((err) => console.error("[orcamento-rapido] compensação falhou", err));
+    const motivo = `Orçamento Rápido: falha ao materializar o orçamento (${msg}).`;
+    await aplicarTransicaoStatusV3(sid, osId, "cancelada", { motivo }).catch(async (err) => {
+      // A1-001 (F18): quem só pode ABRIR OS (ex.: técnico, sem `cancelarOs`) não deixa OS
+      // órfã — a compensação do SISTEMA cancela a OS que este fluxo acabou de criar.
+      console.error("[orcamento-rapido] compensação pelo status falhou; usando compensação do sistema", err);
+      await compensarOSIncompletaV3({ storeId: sid, osId, operador: session.user.name || session.user.email || "Sistema", motivo }).catch((err2) =>
+        console.error("[orcamento-rapido] compensação falhou", err2),
+      );
+    });
     throw new Error(`Não foi possível concluir o Orçamento Rápido: ${msg}`);
   }
 

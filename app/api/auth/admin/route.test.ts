@@ -93,6 +93,7 @@ vi.mock("next/headers", () => ({
 }))
 
 import { DELETE, GET, POST } from "./route"
+import { __setSupervisorIndividualInstaladoForTests } from "@/lib/auth/supervisor-credentials"
 
 // ---------------------------------------------------------------------------
 
@@ -162,6 +163,8 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
+  // SECURITY-004: esquema individual ausente ⇒ contrato legado puro (individual é coberto nos testes PG).
+  __setSupervisorIndividualInstaladoForTests(false)
   vi.clearAllMocks()
   __resetContadorRateLimitForTests()
   h.cookieJar.clear()
@@ -822,6 +825,62 @@ describe("GET /api/auth/admin — consumo da autorização", () => {
   it("sem loja resolvível → authenticated:false (falha fechado)", async () => {
     await autorizar()
     await expect((await GET(getReq(null))).json()).resolves.toEqual({ authenticated: false })
+  })
+})
+
+// ─── OPS-V3-A3-SECURITY-CLOSURE-003 ───────────────────────────────────────────
+describe("SECURITY-CLOSURE-003 — escopo da co-assinatura e lojas do PIN global", () => {
+  function postEscopado(store: string, action: string, resource: string): Request {
+    return new Request("http://local/api/auth/admin", {
+      method: "POST",
+      headers: { "content-type": "application/json", [ASSISTEC_LOJA_HEADER]: store },
+      body: JSON.stringify({ pin: PIN_CORRETO, action, resource }),
+    })
+  }
+
+  afterEach(() => {
+    delete process.env.SUPERVISOR_PIN_STORE_IDS
+  })
+
+  it("GET (consulta genérica) NÃO trata token escopado como supervisor autorizado", async () => {
+    h.auth.mockResolvedValue(sessionOf(storeOperator(USER_A)))
+    const res = await POST(postEscopado(LOJA_A, "caixa_os_sessao_compartilhada", "sessao:loja-A:s1"))
+    expect(res.status).toBe(200)
+    adoptIssuedCookie(res)
+    await expect((await GET(getReq(LOJA_A))).json()).resolves.toEqual({ authenticated: false })
+  })
+
+  it("GET com supervisor rebaixado depois da emissão: authenticated:false", async () => {
+    h.auth.mockResolvedValue(sessionOf(storeOperator(USER_A)))
+    adoptIssuedCookie(await POST(postReq(PIN_CORRETO, LOJA_A)))
+    h.userFindFirst.mockImplementation(async () => null)
+    await expect((await GET(getReq(LOJA_A))).json()).resolves.toEqual({ authenticated: false })
+  })
+
+  it("SUPERVISOR_PIN_STORE_IDS sem a loja: 403 ANTES de consultar o PIN, sem emitir token, com auditoria do motivo", async () => {
+    process.env.SUPERVISOR_PIN_STORE_IDS = `${LOJA_B},${LOJA_C}`
+    h.auth.mockResolvedValue(sessionOf(storeOperator(USER_A)))
+    const res = await POST(postReq(PIN_CORRETO, LOJA_A))
+    expect(res.status).toBe(403)
+    await expect(res.json()).resolves.toEqual({ error: "store_forbidden" })
+    expect(res.headers.get("set-cookie")).toBeNull()
+    expectPinCandidatesNotLoaded()
+    const detalhes = h.auditCreate.mock.calls.map((c) => JSON.stringify(c[0]))
+    expect(detalhes.some((d) => d.includes("SUPERVISOR_PIN_STORE_IDS"))).toBe(true)
+  })
+
+  it("SUPERVISOR_PIN_STORE_IDS com a loja: emite normalmente", async () => {
+    process.env.SUPERVISOR_PIN_STORE_IDS = `${LOJA_B}, ${LOJA_A}`
+    h.auth.mockResolvedValue(sessionOf(storeOperator(USER_A)))
+    const res = await POST(postReq(PIN_CORRETO, LOJA_A))
+    expect(res.status).toBe(200)
+  })
+
+  it("token emitido antes de a loja sair da lista deixa de valer no GET", async () => {
+    h.auth.mockResolvedValue(sessionOf(storeOperator(USER_A)))
+    adoptIssuedCookie(await POST(postReq(PIN_CORRETO, LOJA_A)))
+    process.env.SUPERVISOR_PIN_STORE_IDS = LOJA_B
+    await expect((await GET(getReq(LOJA_A))).json()).resolves.toEqual({ authenticated: false })
   })
 })
 

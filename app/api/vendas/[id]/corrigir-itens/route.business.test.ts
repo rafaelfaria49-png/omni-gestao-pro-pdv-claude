@@ -10,7 +10,12 @@ const h = vi.hoisted(() => ({
 }))
 vi.mock("@/auth", () => ({ auth: async () => null }))
 vi.mock("@/lib/vendas/guard-correcao-venda", () => ({ requireCorrecaoVendaAuth: async () => ({ ok: true, session: null }) }))
-vi.mock("@/lib/auth/verify-supervisor-pin", () => ({ authenticateSupervisorPin: async () => ({ name: "Supervisor" }) }))
+vi.mock("@/lib/auth/supervisor-pin-inline", () => ({
+  autenticarSupervisorPinInline: async () => ({ ok: true, id: "sup", name: "Supervisor", ref: { kind: "legacy_global", supervisorId: "sup" } }),
+  exigirSupervisorNaCorrecaoVenda: vi.fn(async () => undefined),
+  SupervisorNaoAutorizadoParaEscrita: class extends Error {},
+  respostaSupervisorPinNegado: () => Response.json({ ok: false }, { status: 401 }),
+}))
 vi.mock("@/lib/financeiro/services/fechamento-service", () => ({ verificarPeriodoFechado: async () => ({ fechado: false }) }))
 vi.mock("@/lib/estoque/stock-ledger-service", () => ({ applyStockMutationTx: h.stockMutation }))
 vi.mock("@/lib/prisma", () => {

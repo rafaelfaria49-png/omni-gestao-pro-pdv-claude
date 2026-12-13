@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   adminCookie: undefined as string | undefined,
   auth: vi.fn(async (): Promise<unknown> => null),
   findUnique: vi.fn(async (): Promise<unknown> => null),
+  /** Revalidação do supervisor (`users`) — OPS-V3-A3-SECURITY-CLOSURE-003. */
+  userFindFirst: vi.fn(async (_args?: unknown): Promise<unknown> => ({ id: "supervisor-1", name: "Supervisora" })),
 }))
 
 vi.mock("next/headers", () => ({
@@ -36,9 +38,10 @@ vi.mock("next/headers", () => ({
   }),
 }))
 vi.mock("@/auth", () => ({ auth: h.auth }))
-vi.mock("@/lib/prisma", () => ({ prisma: { adminUser: { findUnique: h.findUnique } } }))
+vi.mock("@/lib/prisma", () => ({ prisma: { adminUser: { findUnique: h.findUnique }, user: { findFirst: h.userFindFirst } } }))
 
 import { getVerifiedSubscriptionFromCookies, isAdminSession } from "@/lib/api-auth"
+import { __setSupervisorIndividualInstaladoForTests } from "@/lib/auth/supervisor-credentials"
 import {
   ADMIN_AUTHORIZATION_COOKIE,
   PIN_AUTHORIZATION_MAX_AGE_SECONDS,
@@ -47,13 +50,19 @@ import {
 
 const USER_ATIVO = { active: true, planName: "PRATA", role: "CAIXA" }
 
-function sessao(role = "CAIXA", id = "user-1") {
-  return { user: { id, role } }
+function sessao(role = "CAIXA", id = "user-1", platformAuthority = false) {
+  return { user: { id, role, ...(platformAuthority ? { platformAuthority: true } : {}) } }
+}
+
+/** A trilha de auditoria é global: só sessão de PLATAFORMA (OPS-V3-A3-SECURITY-CLOSURE-003). */
+function sessaoPlataforma(id = "user-1") {
+  return sessao("ADMIN", id, true)
 }
 
 let secretOriginal: string | undefined
 
 beforeEach(() => {
+  __setSupervisorIndividualInstaladoForTests(false)
   secretOriginal = process.env.ASSISTEC_SUBSCRIPTION_SECRET
   process.env.ASSISTEC_SUBSCRIPTION_SECRET = TEST_SECRET
   h.cookieValue = undefined
@@ -170,9 +179,9 @@ describe("isAdminSession — autorização assinada e vinculada", () => {
     vi.restoreAllMocks()
   })
 
-  async function tokenDe(userId: string): Promise<string> {
+  async function tokenDe(userId: string, escopo: { action?: string; resource?: string } = {}): Promise<string> {
     return createPinAuthorizationToken(
-      { userId, storeId: "loja-A", supervisorId: "supervisor-1" },
+      { userId, storeId: "loja-A", supervisorId: "supervisor-1", ...escopo },
       PIN_SECRET,
       T0,
     )
@@ -185,41 +194,76 @@ describe("isAdminSession — autorização assinada e vinculada", () => {
   })
 
   it("cookie ausente: recusado", async () => {
-    h.auth.mockResolvedValue(sessao("ADMIN", "user-1"))
+    h.auth.mockResolvedValue(sessaoPlataforma("user-1"))
     expect(await isAdminSession()).toBe(false)
   })
 
   it("valor arbitrário no cookie (comportamento legado) já não autentica", async () => {
-    h.auth.mockResolvedValue(sessao("ADMIN", "user-1"))
+    h.auth.mockResolvedValue(sessaoPlataforma("user-1"))
     h.adminCookie = "user-1"
     expect(await isAdminSession()).toBe(false)
   })
 
   it("autorização do próprio utilizador: aceite", async () => {
-    h.auth.mockResolvedValue(sessao("ADMIN", "user-1"))
+    h.auth.mockResolvedValue(sessaoPlataforma("user-1"))
     h.adminCookie = await tokenDe("user-1")
     expect(await isAdminSession()).toBe(true)
   })
 
   it("autorização de OUTRO utilizador: recusada", async () => {
-    h.auth.mockResolvedValue(sessao("ADMIN", "user-2"))
+    h.auth.mockResolvedValue(sessaoPlataforma("user-2"))
     h.adminCookie = await tokenDe("user-1")
     expect(await isAdminSession()).toBe(false)
   })
 
   it("autorização expirada: recusada", async () => {
-    h.auth.mockResolvedValue(sessao("ADMIN", "user-1"))
+    h.auth.mockResolvedValue(sessaoPlataforma("user-1"))
     h.adminCookie = await tokenDe("user-1")
     vi.spyOn(Date, "now").mockReturnValue(T0 + PIN_AUTHORIZATION_MAX_AGE_SECONDS * 1000)
     expect(await isAdminSession()).toBe(false)
   })
 
   it("sem segredo no ambiente: falha fechado", async () => {
-    h.auth.mockResolvedValue(sessao("ADMIN", "user-1"))
+    h.auth.mockResolvedValue(sessaoPlataforma("user-1"))
     h.adminCookie = await tokenDe("user-1")
     delete process.env.AUTH_SECRET
     delete process.env.NEXTAUTH_SECRET
     delete process.env.PIN_AUTHORIZATION_SECRET
     expect(await isAdminSession()).toBe(false)
+  })
+
+  // ─── OPS-V3-A3-SECURITY-CLOSURE-003 ──────────────────────────────────────────
+  it("sessão SEM autoridade de plataforma: recusada mesmo com token válido do próprio utilizador", async () => {
+    h.auth.mockResolvedValue(sessao("ADMIN", "user-1"))
+    h.adminCookie = await tokenDe("user-1")
+    expect(await isAdminSession()).toBe(false)
+  })
+
+  it("token ESCOPADO (operação específica) não abre a trilha administrativa", async () => {
+    h.auth.mockResolvedValue(sessaoPlataforma("user-1"))
+    for (const escopo of [
+      { action: "caixa_os_sessao_compartilhada", resource: "sessao:loja-A:s1" },
+      { action: "estornar_venda", resource: "VDA-1" },
+      { action: "os_entrega_sem_cobranca" },
+    ]) {
+      h.adminCookie = await tokenDe("user-1", escopo)
+      expect(await isAdminSession()).toBe(false)
+    }
+  })
+
+  it("supervisor rebaixado/removido depois da emissão: recusado", async () => {
+    h.auth.mockResolvedValue(sessaoPlataforma("user-1"))
+    h.adminCookie = await tokenDe("user-1")
+    h.userFindFirst.mockResolvedValueOnce(null)
+    expect(await isAdminSession()).toBe(false)
+  })
+
+  it("a revalidação consulta o supervisor DO TOKEN com o filtro de papel de supervisor", async () => {
+    h.auth.mockResolvedValue(sessaoPlataforma("user-1"))
+    h.adminCookie = await tokenDe("user-1")
+    expect(await isAdminSession()).toBe(true)
+    expect(h.userFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "supervisor-1", OR: [{ role: "ADMIN" }, { role: "admin" }] }),
+    }))
   })
 })

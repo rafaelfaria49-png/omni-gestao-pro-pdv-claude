@@ -11,7 +11,7 @@ import {
   writeOmnigestaoPdvModoPreferencia,
 } from "@/lib/omnigestao-pdv-modo"
 import { experimentalPdvEnabled } from "@/lib/feature-flags"
-import { readPdvMainLayout, writePdvMainLayout } from "@/lib/pdv-layout-storage"
+import { useEnterprisePermissions } from "@/lib/auth/use-enterprise-permissions"
 import { useLojaAtiva } from "@/lib/loja-ativa"
 import { useStoreSettings } from "@/lib/store-settings-provider"
 import { usePdvCapabilities } from "@/lib/pdv/use-pdv-capabilities"
@@ -33,18 +33,21 @@ export function VendasPageClient() {
   const isModoRapido = modo === "rapido"
 
   const [mounted, setMounted] = useState(false)
-  const [isNextLayout, setIsNextLayout] = useState(false)
   const [terminalBypass, setTerminalBypass] = useState(false)
   const { mode } = useStudioTheme()
   const { lojaAtivaId } = useLojaAtiva()
-  const { pdvParams, hydrated: settingsHydrated, pdvMainLayout, pdvClassicLayout } = useStoreSettings()
+  const { blob, pdvParams, hydrated: settingsHydrated, pdvMainLayout, pdvClassicLayout } = useStoreSettings()
+  const permissions = useEnterprisePermissions()
+  const canUseExperimental = permissions?.platformAuthority || permissions?.modules?.experiments
+  const redirectToNext = settingsHydrated && pdvMainLayout === "next" && experimentalPdvEnabled && canUseExperimental
+  const configuredMode = blob?.v3PdvClassicModoInicial ?? (blob?.v3PdvSectionCard === "rapido" ? "rapido" : undefined)
   const switcherSurfaceId = surfaceIdFromSwitcherLayouts(pdvMainLayout, pdvClassicLayout)
   const pdvCapabilities = usePdvCapabilities(switcherSurfaceId)
   const { terminal, select, clear } = useTerminalAtivo(lojaAtivaId)
   const lock = useTerminalHeartbeat({
     storeId: lojaAtivaId,
     terminalId: terminal?.id ?? null,
-    enabled: mounted && !isNextLayout && !!lojaAtivaId && !!terminal && !terminalBypass,
+    enabled: mounted && !redirectToNext && !!lojaAtivaId && !!terminal && !terminalBypass,
   })
 
   useLayoutEffect(() => {
@@ -52,21 +55,12 @@ export function VendasPageClient() {
   }, [mode])
 
   useEffect(() => {
-    if (typeof window === "undefined" || !lojaAtivaId?.trim()) return
+    if (!settingsHydrated || !lojaAtivaId?.trim()) return
     const storeId = lojaAtivaId.trim()
 
-    try {
-      const layout = readPdvMainLayout(storeId)
-      if (layout === "next") {
-        if (experimentalPdvEnabled) {
-          setIsNextLayout(true)
-          router.replace("/dashboard/pdv-next")
-          return
-        }
-        writePdvMainLayout(storeId, "classic")
-      }
-    } catch {
-      /* ignore */
+    if (redirectToNext) {
+      router.replace("/dashboard/pdv-next")
+      return
     }
 
     if (modo === "rapido") {
@@ -77,17 +71,17 @@ export function VendasPageClient() {
       writeOmnigestaoPdvModoPreferencia("normal", storeId)
       return
     }
-    if (readOmnigestaoPdvModoPreferencia(storeId) === "rapido") {
+    if ((configuredMode ?? readOmnigestaoPdvModoPreferencia(storeId)) === "rapido") {
       router.replace("/dashboard/vendas?modo=rapido")
     }
-  }, [lojaAtivaId, modo, router])
+  }, [configuredMode, lojaAtivaId, modo, redirectToNext, router, settingsHydrated])
 
   useEffect(() => {
     setMounted(true)
   }, [])
 
   if (!mounted) return <LoadingState message="Carregando PDV…" />
-  if (isNextLayout) return <LoadingState message="Redirecionando para o PDV Next…" />
+  if (redirectToNext) return <LoadingState message="Redirecionando para o PDV Next…" />
   // Aguarda a loja ativa resolver antes de decidir pelo gate de terminal.
   if (!lojaAtivaId) return <LoadingState message="Carregando PDV…" />
 

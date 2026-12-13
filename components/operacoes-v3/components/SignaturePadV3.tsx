@@ -49,7 +49,17 @@ export function SignaturePadV3({
 
   useEffect(() => {
     setup();
-    const onResize = () => setup();
+    // A1-001 (F15): redimensionar o canvas APAGA o traçado. Só reconfigura quando a largura
+    // muda de fato (barra de endereço do celular muda só a altura da janela) e, nesse caso,
+    // zera `temTraco` — nunca salvar um PNG em branco como se fosse a assinatura.
+    const onResize = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (Math.round((canvas.clientWidth || 300) * dpr) === canvas.width) return;
+      setup();
+      setTemTraco(false);
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [setup]);

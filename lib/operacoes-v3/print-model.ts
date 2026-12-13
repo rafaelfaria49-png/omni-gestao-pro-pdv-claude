@@ -92,6 +92,15 @@ function s(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
 }
 
+/** SEC-01: bloqueia SVG/JS em URLs de imagem renderizadas nos documentos impressos. */
+export function urlImagemSeguraPrintV3(raw: unknown): string {
+  const val = s(raw);
+  if (!val) return "";
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(val)) return val;
+  if (/^https?:\/\//i.test(val) || val.startsWith("/")) return val;
+  return "";
+}
+
 export function dadosEmpresaPrintV3(input?: EmpresaPrintInputV3): EmpresaPrintV3 {
   const e = input ?? {};
   const nome = s(e.nomeFantasia) || s(e.razaoSocial) || (e.semFallback ? "" : EMPRESA_FALLBACK_NOME);
@@ -100,7 +109,9 @@ export function dadosEmpresaPrintV3(input?: EmpresaPrintInputV3): EmpresaPrintV3
   const ruaNum = [s(end.rua), s(end.numero)].filter(Boolean).join(", ");
   const endereco = [ruaNum, s(end.bairro)].filter(Boolean).join(" - ");
   const cidadeUf = [s(end.cidade), s(end.estado)].filter(Boolean).join("/") + (s(end.cep) ? ` · CEP ${s(end.cep)}` : "");
-  const telefone = s(e.contato?.telefone) || s(e.contato?.whatsapp);
+  // A2-001 · F16: o padrão white-label "(00) 00000-0000" (loja sem contato configurado) nunca
+  // sai num documento oficial como se fosse o telefone da loja.
+  const telefone = telefoneRealV3(e.contato?.telefone) || telefoneRealV3(e.contato?.whatsapp);
   const email = s(e.contato?.email);
   const temDados = !!(s(e.nomeFantasia) || s(e.razaoSocial) || cnpj || endereco || telefone || email);
   return {
@@ -110,7 +121,7 @@ export function dadosEmpresaPrintV3(input?: EmpresaPrintInputV3): EmpresaPrintV3
     cidadeUf: cidadeUf.trim().replace(/^[/·\s]+|[/·\s]+$/g, ""),
     telefone,
     email,
-    logoUrl: s(e.logoUrl),
+    logoUrl: urlImagemSeguraPrintV3(e.logoUrl),
     responsavel: s(e.responsavel),
     temDados,
   };
@@ -136,7 +147,42 @@ function fontePecas(os: OrdemServico): PecaV3[] {
 }
 function fonteServicos(os: OrdemServico): ServicoV3[] {
   const orc = orcamentoRealV3(os);
-  return orc?.servicos ?? [];
+  if (orc) return orc.servicos ?? [];
+  return servicosDaAberturaV3(os);
+}
+
+/**
+ * OS aberta pela Nova OS sem orçamento guarda os serviços em `servicosCatalogo`
+ * (é deles que `createOS` soma o `valorTotal`). Sem este fallback a via do cliente
+ * saía "Nenhum serviço/peça lançado" e Total R$ 0,00 numa OS de R$ 350,00.
+ */
+function servicosDaAberturaV3(os: OrdemServico): ServicoV3[] {
+  const linhas = (os as { servicosCatalogo?: unknown }).servicosCatalogo;
+  if (!Array.isArray(linhas)) return [];
+  const out: ServicoV3[] = [];
+  linhas.forEach((raw, i) => {
+    if (!raw || typeof raw !== "object") return;
+    const l = raw as {
+      servicoId?: unknown;
+      descricao?: unknown;
+      valorVenda?: unknown;
+      custoInterno?: unknown;
+      kindV3?: unknown;
+      prazoGarantiaDias?: unknown;
+      garantiaModeloId?: unknown;
+    };
+    const kind = l.kindV3 === "brinde" || l.kindV3 === "interno" ? l.kindV3 : "cobrado";
+    out.push({
+      id: typeof l.servicoId === "string" && l.servicoId ? l.servicoId : `abertura-${i}`,
+      descricao: typeof l.descricao === "string" ? l.descricao : "",
+      valor: typeof l.valorVenda === "number" && Number.isFinite(l.valorVenda) ? Math.max(0, l.valorVenda) : 0,
+      custoV3: typeof l.custoInterno === "number" && Number.isFinite(l.custoInterno) ? Math.max(0, l.custoInterno) : 0,
+      kindV3: kind,
+      prazoGarantiaDias: typeof l.prazoGarantiaDias === "number" ? l.prazoGarantiaDias : undefined,
+      garantiaModeloId: typeof l.garantiaModeloId === "string" ? l.garantiaModeloId : undefined,
+    });
+  });
+  return out;
 }
 
 /** Itens que aparecem ao cliente. Exclui kind="interno". Nunca inclui custo. */
@@ -161,7 +207,7 @@ export function itensImprimiveisV3(os: OrdemServico): PrintItemV3[] {
     const qtd = Math.max(1, Math.trunc(p.quantidade || 1));
     const subtotal = pecaValorCliente(p); // 0 quando brinde
     out.push({
-      descricao: p.nome || "Peça",
+      descricao: p.nome || s((p as { descricao?: unknown }).descricao) || "Peça",
       categoria: "Peça",
       qtd,
       valorUnitario: kind === "cobrado" ? p.valorUnitario || 0 : 0,
@@ -271,6 +317,12 @@ export interface SenhaPrintV3 {
   temSenha: boolean;
 }
 
+/**
+ * SEC-01 (C1): Nenhuma senha textual, PIN ou sequência de padrão 3×3 é exposta
+ * em documentos impressos (Via do Cliente, Via Interna, Orçamento, Garantia,
+ * Entrega, Recibo ou Etiqueta). Informa apenas se há credencial registrada no
+ * sistema para exibição de aviso de privacidade.
+ */
 export function senhaImprimivelV3(os: OrdemServico): SenhaPrintV3 {
   const sa = lerSenhaAcessoriosV3(os);
   if (sa.senhaTipo === "padrao") {
@@ -278,9 +330,9 @@ export function senhaImprimivelV3(os: OrdemServico): SenhaPrintV3 {
       .split("-")
       .map((n) => Number(n))
       .filter((n) => Number.isInteger(n) && n >= 1 && n <= 9);
-    return { tipo: "padrao", isPadrao: true, valor: "", sequencia, temSenha: sequencia.length > 0 };
+    return { tipo: "padrao", isPadrao: true, valor: "", sequencia: [], temSenha: sequencia.length > 0 };
   }
-  return { tipo: sa.senhaTipo, isPadrao: false, valor: sa.senha, sequencia: [], temSenha: !!sa.senha };
+  return { tipo: sa.senhaTipo, isPadrao: false, valor: "", sequencia: [], temSenha: !!sa.senha };
 }
 
 /** Observações visíveis ao cliente (exclui internas). */
@@ -293,8 +345,8 @@ export function observacoesClienteV3(os: OrdemServico): string[] {
 export function termoGarantiaDaOSV3(os: OrdemServico): TermoGarantiaV3 {
   const coberturas = lerCoberturasGarantiaV3(os);
   if (coberturas.length > 1) return {
-    modeloId: "por_servico", titulo: "Garantia por serviço", semCobertura: coberturas.every((c) => c.prazoDias === 0),
-    cobertura: coberturas.map((c) => `${c.descricao}: ${c.prazoDias ? `${c.prazoDias} dias` : "sem cobertura"}. ${termoCoberturaServicoV3(c).cobertura.join(" ")}`),
+    modeloId: "por_servico", titulo: "Garantia por serviço", semCobertura: coberturas.every((c) => c.prazoDias === 0 && c.modeloId !== "nao_definida"),
+    cobertura: coberturas.map((c) => `${c.descricao}: ${c.modeloId === "nao_definida" ? "garantia a definir" : c.prazoDias ? `${c.prazoDias} dias` : "sem cobertura"}. ${termoCoberturaServicoV3(c).cobertura.join(" ")}`),
     exclusoes: [], observacao: "Consulte as condições de cada serviço. A avaliação do defeito determina a cobertura do retorno.",
   };
   if (coberturas.length === 1) return termoCoberturaServicoV3(coberturas[0]);
@@ -335,7 +387,7 @@ export function provaEntradaImprimivelV3(os: OrdemServico): ProvaEntradaPrintV3 
   const p = lerProvaEntradaV3(os);
   const resumo = resumoEstadoFisicoV3(p.estadoFisico);
   const acessoriosLabel = new Map(ACESSORIOS_ENTRADA_V3.map((a) => [a.id, a.label]));
-  const assinaturaClienteDataUrl = s(p.assinaturaCliente?.dataUrl).startsWith("data:image/") ? s(p.assinaturaCliente?.dataUrl) : undefined;
+  const assinaturaClienteDataUrl = urlImagemSeguraPrintV3(p.assinaturaCliente?.dataUrl) || undefined;
   const temDados =
     provaEntradaCriadaV3(os) ||
     resumo.avariado > 0 ||
@@ -369,6 +421,8 @@ export type VariantePrintV3 = "cliente" | "interna";
 
 /** Bloco exclusivo da VIA INTERNA (nunca entregue ao cliente). */
 export interface InternoPrintV3 {
+  /** SEC-02: indica se custos/lucro estão autorizados para o perfil solicitante. */
+  custosVisiveis: boolean;
   custo: number;
   lucro: number;
   itensInternos: { descricao: string; categoria: "Serviço" | "Peça"; qtd: number; custo: number }[];
@@ -392,11 +446,19 @@ export interface EquipamentoPrintV3 {
   defeitoRelatado: string;
 }
 
+/** Telefone só se tiver ao menos um dígito diferente de zero (descarta o exemplo "(00) 00000-0000"). */
+function telefoneRealV3(v: unknown): string {
+  const t = typeof v === "string" ? v.trim() : "";
+  return /[1-9]/.test(t.replace(/\D/g, "")) ? t : "";
+}
+
 export interface DocumentoOSV3 {
   variante: VariantePrintV3;
   empresa: EmpresaPrintV3;
   numero: string;
   statusLabel: string;
+  /** A2-001 · F16: OS já entregue — a declaração do cliente é de RETIRADA; antes, de ENTREGA à assistência. */
+  entregue: boolean;
   /** OS de Atendimento Rápido (impressão enxuta — sem checklist, origem destacada). */
   atendimentoRapido: boolean;
   criadoEm?: string;
@@ -418,22 +480,21 @@ export interface DocumentoOSV3 {
 }
 
 /** Bloco interno (custo/lucro/itens internos/observações internas) — apenas via interna. */
-export function blocoInternoV3(os: OrdemServico): InternoPrintV3 {
+export function blocoInternoV3(os: OrdemServico, opts?: { podeVerCustos?: boolean }): InternoPrintV3 {
+  const custosVisiveis = opts?.podeVerCustos !== false;
   const orc = orcamentoRealV3(os);
-  const servicos = orc?.servicos ?? [];
+  const servicos = fonteServicos(os);
   const pecas = orc?.pecas ?? (os.pecas as PecaV3[] | undefined) ?? [];
-  const totais = orc
-    ? computeTotaisV3({ servicos, pecas, desconto: orc.desconto })
-    : { subtotal: 0, desconto: 0, total: 0, custo: 0, lucro: 0 };
+  const totais = computeTotaisV3({ servicos, pecas, desconto: orc ? orc.desconto : 0 });
 
   const itensInternos: InternoPrintV3["itensInternos"] = [];
   for (const sv of servicos) {
     if (linhaKind(sv) !== "interno") continue;
-    itensInternos.push({ descricao: sv.descricao || "Serviço", categoria: "Serviço", qtd: 1, custo: servicoCusto(sv) });
+    itensInternos.push({ descricao: sv.descricao || "Serviço", categoria: "Serviço", qtd: 1, custo: custosVisiveis ? servicoCusto(sv) : 0 });
   }
   for (const p of pecas) {
     if (linhaKind(p) !== "interno") continue;
-    itensInternos.push({ descricao: p.nome || "Peça", categoria: "Peça", qtd: Math.max(1, Math.trunc(p.quantidade || 1)), custo: pecaCusto(p) });
+    itensInternos.push({ descricao: p.nome || "Peça", categoria: "Peça", qtd: Math.max(1, Math.trunc(p.quantidade || 1)), custo: custosVisiveis ? pecaCusto(p) : 0 });
   }
 
   const observacoesInternas = (Array.isArray(os.observacoes) ? (os.observacoes as ObservacaoTecnica[]) : [])
@@ -441,7 +502,13 @@ export function blocoInternoV3(os: OrdemServico): InternoPrintV3 {
     .map((o) => s(o.conteudo))
     .filter(Boolean);
 
-  return { custo: totais.custo, lucro: totais.lucro, itensInternos, observacoesInternas };
+  return {
+    custosVisiveis,
+    custo: custosVisiveis ? totais.custo : 0,
+    lucro: custosVisiveis ? totais.lucro : 0,
+    itensInternos,
+    observacoesInternas,
+  };
 }
 
 /** A OS é um Atendimento Rápido (tag gravada na conclusão)? */
@@ -453,7 +520,7 @@ export function isAtendimentoRapidoV3(os: OrdemServico): boolean {
 export function montarDocumentoOSV3(
   os: OrdemServico,
   empresa?: EmpresaPrintInputV3,
-  opts?: { variante?: VariantePrintV3; now?: Date },
+  opts?: { variante?: VariantePrintV3; now?: Date; podeVerCustos?: boolean },
 ): DocumentoOSV3 {
   const now = opts?.now ?? new Date();
   const variante: VariantePrintV3 = opts?.variante ?? "cliente";
@@ -469,10 +536,11 @@ export function montarDocumentoOSV3(
 
   return {
     variante,
-    interno: variante === "interna" ? blocoInternoV3(os) : undefined,
+    interno: variante === "interna" ? blocoInternoV3(os, { podeVerCustos: opts?.podeVerCustos }) : undefined,
     empresa: dadosEmpresaPrintV3(empresa),
     numero: os.codigo || "—",
     statusLabel: statusMetaV3(statusV3FromOS(os)).label,
+    entregue: lerEntregaV3(os).entregue,
     atendimentoRapido,
     criadoEm: os.criadoEm,
     impressoEm: now.toISOString(),

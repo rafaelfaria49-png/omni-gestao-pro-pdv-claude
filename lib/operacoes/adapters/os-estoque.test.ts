@@ -11,7 +11,7 @@
  *
  * Fake em memória do `@/lib/prisma` (vitest `node`, sem banco).
  */
-import { describe, expect, it, vi, beforeEach } from "vitest"
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 
 type Row = Record<string, unknown>
 
@@ -320,5 +320,117 @@ describe("os-estoque via boundary (CAD-R2-009)", () => {
     expect(r.ok).toBe(false)
     expect(h.produtos[0]!.stock).toBe(5)
     expect(h.movs).toHaveLength(0)
+  })
+})
+
+// OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001 (F11): dentro da transação da OS, a resolução
+// das peças em produtos usa o `tx` — nunca o pool global (que, no Postgres real, abre OUTRA
+// conexão: não enxerga o que a transação já gravou e disputa o pool sob trava).
+describe("A1-001 · F11 · resolução de produto usa a transação do chamador", () => {
+  const globalProduto = h.prisma.produto
+  const pool = {
+    findFirst: async () => {
+      throw new Error("pool global usado dentro da transação da OS")
+    },
+  }
+  beforeEach(() => {
+    ;(h.prisma as { produto: unknown }).produto = pool
+  })
+  afterEach(() => {
+    ;(h.prisma as { produto: unknown }).produto = globalProduto
+  })
+
+  it("consumo: baixa pela transação, sem tocar o pool global", async () => {
+    h.addProduto({ stock: 5 })
+    h.addOS("os-1", osPayload([{ id: "peca-1", produtoId: "p1", nome: "Tela", quantidade: 2 }]))
+    const r = await consumeEstoqueFromOS({ storeId: h.STORE, osId: "os-1" })
+    expect(r).toMatchObject({ ok: true, status: "consumed" })
+    expect(h.produtos[0]!.stock).toBe(3)
+  })
+
+  it("delta de revisão: também pela transação", async () => {
+    h.addProduto({ stock: 5 })
+    h.addOS("os-1", { ...osPayload([{ id: "peca-1", produtoId: "p1", nome: "Tela", quantidade: 2 }]) })
+    ;(h.prisma as { produto: unknown }).produto = globalProduto
+    expect(await consumeEstoqueFromOS({ storeId: h.STORE, osId: "os-1" })).toMatchObject({ ok: true })
+    ;(h.prisma as { produto: unknown }).produto = pool
+    const d = await applyEstoqueDelta({
+      storeId: h.STORE,
+      osId: "os-1",
+      osPayload: { ...osPayload([{ id: "peca-1", produtoId: "p1", nome: "Tela", quantidade: 3 }]), estoqueConsumido: true } as never,
+      revisaoKey: "REV-A1",
+    })
+    expect(d).toMatchObject({ ok: true, status: "applied" })
+    expect(h.produtos[0]!.stock).toBe(2)
+  })
+})
+
+/**
+ * A3 · D-ESTOQUE (aprovada pelo Founder) — substitui a caracterização da A2 (que documentava a
+ * política antiga, "flag ignorada", e avisava que mudaria junto com a decisão).
+ * Matriz: `movimentaEstoqueV3` "sim" / "nao" / ausente × consumo, delta e restauração.
+ * O `baixaEstoqueV3` antigo NÃO é escolha explícita: `false` e `true` seguem o legado (baixa).
+ */
+describe("A3 · D-ESTOQUE · movimentaEstoqueV3 explícito (sim/nao/ausente)", () => {
+  it.each([
+    { flag: { movimentaEstoqueV3: "sim" }, baixa: true },
+    { flag: {}, baixa: true },
+    { flag: { baixaEstoqueV3: false }, baixa: true },
+    { flag: { baixaEstoqueV3: true }, baixa: true },
+    { flag: { baixaEstoqueV3: true, movimentaEstoqueV3: "nao" }, baixa: false },
+    { flag: { movimentaEstoqueV3: "nao" }, baixa: false },
+    { flag: { movimentaEstoqueV3: "talvez" }, baixa: true },
+  ])("consumo · peça vinculada %j", async ({ flag, baixa }) => {
+    h.addProduto({ stock: 5 })
+    h.addOS("os-1", osPayload([{ id: "peca-1", produtoId: "p1", nome: "Tela", quantidade: 1, custoUnitario: 80, ...flag }]))
+    const r = await consumeEstoqueFromOS({ storeId: h.STORE, osId: "os-1" })
+    if (baixa) {
+      expect(r).toMatchObject({ ok: true, status: "consumed" })
+      expect(h.produtos[0]!.stock).toBe(4)
+      expect(h.movs).toHaveLength(1)
+    } else {
+      expect(r).toMatchObject({ ok: true, status: "nothing_to_consume", ignored: [{ ref: "peca-1", reason: "sem_movimento_fisico" }] })
+      expect(h.produtos[0]!.stock).toBe(5)
+      expect(h.movs).toHaveLength(0)
+    }
+  })
+
+  it("mistura: só as peças \"sim\"/ausentes baixam; a \"nao\" não toca o saldo nem o ledger", async () => {
+    h.addProduto({ id: "p1", sku: "S1", stock: 5 })
+    h.addProduto({ id: "p2", sku: "S2", stock: 7 })
+    h.addOS("os-1", osPayload([
+      { id: "a", produtoId: "p1", nome: "Tela", quantidade: 2, movimentaEstoqueV3: "sim" },
+      { id: "b", produtoId: "p2", nome: "Bateria", quantidade: 1, movimentaEstoqueV3: "nao" },
+    ]))
+    expect(await consumeEstoqueFromOS({ storeId: h.STORE, osId: "os-1" })).toMatchObject({ ok: true, status: "consumed" })
+    expect(h.produtos.find((p) => p.id === "p1")!.stock).toBe(3)
+    expect(h.produtos.find((p) => p.id === "p2")!.stock).toBe(7)
+    expect(h.movs).toHaveLength(1)
+    // Restauração devolve SÓ o que foi baixado (ledger), nunca a peça "nao".
+    expect(await restoreEstoqueFromOS({ storeId: h.STORE, osId: "os-1", motivo: "automatico" })).toMatchObject({ ok: true })
+    expect(h.produtos.find((p) => p.id === "p1")!.stock).toBe(5)
+    expect(h.produtos.find((p) => p.id === "p2")!.stock).toBe(7)
+  })
+
+  it("delta: peça consumida que passa a \"nao\" volta ao estoque; \"nao\" que passa a \"sim\" baixa", async () => {
+    h.addProduto({ id: "p1", sku: "S1", stock: 5 })
+    h.addProduto({ id: "p2", sku: "S2", stock: 7 })
+    h.addOS("os-1", osPayload([
+      { id: "a", produtoId: "p1", nome: "Tela", quantidade: 1, movimentaEstoqueV3: "sim" },
+      { id: "b", produtoId: "p2", nome: "Bateria", quantidade: 1, movimentaEstoqueV3: "nao" },
+    ]))
+    await consumeEstoqueFromOS({ storeId: h.STORE, osId: "os-1" })
+    expect([h.produtos[0]!.stock, h.produtos[1]!.stock]).toEqual([4, 7])
+    const d = await applyEstoqueDelta({
+      storeId: h.STORE,
+      osId: "os-1",
+      osPayload: { ...osPayload([
+        { id: "a", produtoId: "p1", nome: "Tela", quantidade: 1, movimentaEstoqueV3: "nao" },
+        { id: "b", produtoId: "p2", nome: "Bateria", quantidade: 1, movimentaEstoqueV3: "sim" },
+      ]), estoqueConsumido: true } as never,
+      revisaoKey: "REV-A3",
+    })
+    expect(d).toMatchObject({ ok: true, status: "applied" })
+    expect([h.produtos[0]!.stock, h.produtos[1]!.stock]).toEqual([5, 6])
   })
 })
