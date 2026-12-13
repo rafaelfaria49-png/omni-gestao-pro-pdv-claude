@@ -73,9 +73,10 @@ export async function prepareLegacyAtomic(scope: AtomicScope, context: StockLedg
     }, include: { reversals: { select: { deltaBase: true } } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })
     const remainingOf = (row: typeof originals[number]) => -row.deltaBase - row.reversals.reduce((sum, line) => sum + line.deltaBase, zero)
     const eligible = originals.filter((row) => remainingOf(row) > zero)
-    const openPositions = new Set(eligible.map((row) => row.positionId))
+    const originalPositions = new Set(originals.map((row) => row.positionId))
     const totalAvailable = eligible.reduce((sum, row) => sum + remainingOf(row), zero)
-    if (!allocations?.length && openPositions.size > 1 && BigInt(delta) !== totalAvailable) {
+    if (!allocations?.length && originalPositions.size > 1 &&
+      (command.origem !== "cancelamento_pdv" || BigInt(delta) !== totalAvailable)) {
       throw new AtomicStockError("ATOMIC_REVERSAL_CONFLICT")
     }
     let remaining = BigInt(delta)

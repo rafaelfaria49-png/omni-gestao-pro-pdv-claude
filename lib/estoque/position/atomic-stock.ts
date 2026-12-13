@@ -2,7 +2,7 @@ import "server-only"
 import { createHash } from "node:crypto"
 import type { Prisma, PrismaClient } from "@/generated/prisma"
 import { validateImei } from "@/lib/aparelhos/imei"
-import { abs, quantityLimit, StockPositionError, unitFor, type Measure } from "./contracts"
+import { abs, quantityLimit, unitFor, type Measure } from "./contracts"
 import { classifyPositionProduct } from "./profile"
 import { attestFoundationFixture, foundationFixtureUrl, lockFoundation } from "./service"
 

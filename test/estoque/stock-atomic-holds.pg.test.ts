@@ -9,6 +9,7 @@ import { observeStockPosition } from "@/lib/estoque/position/service"
 import { changeAtomicHold, enrollAtomicStock, openAtomicStockTx, reconcileAtomicPayment } from "@/lib/estoque/position/atomic-stock"
 import { moveAtomicFixture } from "@/lib/estoque/position/atomic-lab"
 import { cancelarAparelhosDaVendaTx } from "@/lib/aparelhos/sale-reversal"
+import { isRetryableSaleNumberingTransactionError } from "@/lib/vendas/server-sale-numbering"
 import { allocateSaleNumberForWriter } from "@/lib/vendas/sale-writer-v2"
 import { upsertVendaInTransaction, type SalePayload } from "@/lib/ops-upsert-venda"
 
@@ -371,6 +372,50 @@ describe("Posição operacional protegida no PostgreSQL descartável", () => {
       server.closeAllConnections()
     }
   }, 150_000)
+  it("recusa writer concorrente com 40001 e recupera em uma transação nova", async () => {
+    const p = await productAt("atomic-lock-retry", 3)
+    let proceed!: () => void
+    let started!: () => void
+    const locked = new Promise<void>((resolve) => { started = resolve })
+    const gate = new Promise<void>((resolve) => { proceed = resolve })
+    const blocker = db.$transaction(async (tx) => {
+      await openAtomicStockTx(tx, storeId)
+      started()
+      await gate
+    }, { timeout: 15_000 })
+    await locked
+    try {
+      const error: unknown = await db.produto.update({ where: { id: p.productId }, data: { stock: 2 } })
+        .then(() => null, (failure: unknown) => failure)
+      expect(error).toBeInstanceOf(Error)
+      expect(isRetryableSaleNumberingTransactionError(error)).toBe(true)
+    } finally {
+      proceed()
+      await blocker
+    }
+    expect((await writeSale("atomic-lock-retry-accepted", p.productId, 1, { v2: true })).replayed).toBe(false)
+    expect((await db.stockAtomicBalance.findUniqueOrThrow({ where: { positionId: p.positionId } })).physicalBase).toBe(BigInt(2))
+  })
+
+  it("serializa transferências cruzadas e rejeita matrícula sem posição", async () => {
+    const p = await productAt("atomic-cross-depot", 3, 3)
+    const a = p.positionId
+    const b = p.other!
+    const move = (key: string, from: string, to: string, expectedRevision: number) => moveAtomicFixture(db, storeId, {
+      key, productId: p.productId, measure: "UN", actor: "QA",
+      legs: [{ positionId: from, deltaBase: "-1", expectedRevision }, { positionId: to, deltaBase: "1", expectedRevision }],
+    })
+    const attempts = await Promise.allSettled([move("atomic-a-b", a, b, 1), move("atomic-b-a", b, a, 1)])
+    const first = attempts[0].status === "fulfilled"
+    expect(attempts.filter((value) => value.status === "fulfilled")).toHaveLength(1)
+    await move("atomic-opposite-retry", first ? b : a, first ? a : b, 2)
+    const depotStocks = await db.produtoDeposito.findMany({ where: { storeId, produtoId: p.productId }, select: { quantidade: true } })
+    expect(depotStocks.map((row) => row.quantidade)).toEqual([3, 3])
+    const unproven = "atomic-unproven"
+    await db.produto.create({ data: { id: unproven, storeId, name: unproven, stock: 5 } })
+    await expect(enrollAtomicStock(db, storeId, unproven)).rejects.toMatchObject({ reason: "ATOMIC_POSITION_UNPROVEN" })
+  })
+
   it("rollback protege a coorte e desfaz todos os efeitos após falha na venda", async () => {
     const p = await productAt("atomic-rollback", 4)
     await expect(db.$transaction(async (tx) => {

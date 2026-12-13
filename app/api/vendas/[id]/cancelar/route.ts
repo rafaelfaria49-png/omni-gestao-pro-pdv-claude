@@ -35,7 +35,7 @@ import { assertVendaFiscalCancelavel } from "@/lib/fiscal/venda-fiscal-state-mac
 // Boundary canônico de estoque (CAD-R2-009, da main): reposição compensatória com
 // lock + ownership + ledger na mesma transação, e idempotência por chave estável.
 import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract"
-import { openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
+import { atomicFixtureConfigured, commandDigest, openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 // Guards de autorização e elegibilidade do estorno (pacote 007A/007B).
 import { requireEstornoStepUp } from "@/lib/vendas/guard-estorno-venda"
@@ -157,7 +157,15 @@ export async function POST(
     }
     const vendaComAparelho = linhasAparelhoDoPayload(venda.payload).length > 0
 
+    const cancellationIntent = commandDigest({ pedidoId, motivo: motivo.trim(), forcar: forcar === true })
+    const lerRecibo = (stored: unknown) => {
+      const data = stored && typeof stored === "object" && !Array.isArray(stored) ? stored as Record<string, unknown> : {}
+      const receipt = data.atomicCancellation as { intent?: string; result?: Record<string, unknown> } | undefined
+      return receipt?.intent === cancellationIntent ? receipt.result : undefined
+    }
     if (venda.status === "cancelada") {
+      const replay = atomicFixtureConfigured() ? lerRecibo(venda.payload) : undefined
+      if (replay) return NextResponse.json({ ...replay, idempotente: true })
       return NextResponse.json(
         { ok: false, error: "Esta venda já foi cancelada anteriormente" },
         { status: 409 }
@@ -294,14 +302,40 @@ export async function POST(
     }> = []
 
     let estornoReceber = false
+    const respostaCancelamento = () => ({
+      ok: true,
+      cancelada: true,
+      pedidoId,
+      canceladaEm: now.toISOString(),
+      canceladaPor: operadorCancelamento,
+      motivoCancelamento: motivo.trim(),
+      estoqueReposto: estoqueRepostoCount,
+      estornoVenda: estornoVendaRealizado,
+      estornoFinanceiro: estornoReceber || estornoVendaRealizado,
+      titulosAprazoCancelados: titulosCancelados,
+      titulosAprazoRecusados: [],
+      // Autorizador vem do TOKEN assinado, não de texto enviado pelo cliente (007A §5).
+      autorizadoPor: { supervisorId: stepUp.supervisorId, nome: stepUp.supervisorNome },
+      devolucoesMantidas: devolucoes.length,
+      // Estorno do crédito/vale consumido (parcela de Crédito/Vale do pagamento).
+      estornoCreditoVale: {
+        usos: estornoCreditoTrail.length,
+        valor:
+          Math.round(estornoCreditoTrail.reduce((s, e) => s + e.valor, 0) * 100) / 100,
+      },
+    })
 
-    await prisma.$transaction(async (tx) => {
-      await openOptionalAtomicStockTx(tx, storeId)
+    const replay = await prisma.$transaction(async (tx) => {
+      const atomicScope = await openOptionalAtomicStockTx(tx, storeId)
       // Mesmo lock das devoluções/trocas (`/api/ops/trocas`, `/api/ops/devolucao`): uma troca
       // que comitasse entre a leitura acima e este ponto não entraria no netting.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pdv-devolucao:${storeId}:${pedidoId}`}))`
       const devolucoesAgora = await tx.devolucaoVenda.count({ where: { storeId, vendaLocalId: pedidoId } })
       const statusAgora = await tx.venda.findUnique({ where: { id: venda.id }, select: { status: true, payload: true } })
+      if (atomicScope && statusAgora?.status === "cancelada") {
+        const prior = lerRecibo(statusAgora.payload)
+        if (prior) return prior
+      }
       if (devolucoesAgora !== devolucoes.length || statusAgora?.status !== venda.status ||
         JSON.stringify(statusAgora.payload) !== JSON.stringify(venda.payload)) {
         throw new VendaMudouDuranteCancelamentoError()
@@ -532,30 +566,17 @@ export async function POST(
       for (const carteiraId of [...carteirasParaRecalcular].sort()) {
         await recalcularSaldoCarteira(carteiraId, storeId, tx)
       }
+      if (atomicScope) {
+        const current = await tx.venda.findUniqueOrThrow({ where: { id: venda.id }, select: { payload: true } })
+        const payload = current.payload && typeof current.payload === "object" && !Array.isArray(current.payload) ? current.payload : {}
+        await tx.venda.update({ where: { id: venda.id }, data: {
+          payload: { ...payload, atomicCancellation: { intent: cancellationIntent, result: respostaCancelamento() } },
+        } })
+      }
+      return null
     })
 
-    return NextResponse.json({
-      ok: true,
-      cancelada: true,
-      pedidoId,
-      canceladaEm: now.toISOString(),
-      canceladaPor: operadorCancelamento,
-      motivoCancelamento: motivo.trim(),
-      estoqueReposto: estoqueRepostoCount,
-      estornoVenda: estornoVendaRealizado,
-      estornoFinanceiro: estornoReceber || estornoVendaRealizado,
-      titulosAprazoCancelados: titulosCancelados,
-      titulosAprazoRecusados: [],
-      // Autorizador vem do TOKEN assinado, não de texto enviado pelo cliente (007A §5).
-      autorizadoPor: { supervisorId: stepUp.supervisorId, nome: stepUp.supervisorNome },
-      devolucoesMantidas: devolucoes.length,
-      // Estorno do crédito/vale consumido (parcela de Crédito/Vale do pagamento).
-      estornoCreditoVale: {
-        usos: estornoCreditoTrail.length,
-        valor:
-          Math.round(estornoCreditoTrail.reduce((s, e) => s + e.valor, 0) * 100) / 100,
-      },
-    })
+    return NextResponse.json(replay ? { ...replay, idempotente: true } : respostaCancelamento())
   } catch (e) {
     if (e instanceof TituloCancelamentoRecusado) {
       return NextResponse.json({ ok: false, error: e.message, code: "titulo_nao_cancelado", titulosAprazoRecusados: [{ localKey: e.localKey, reason: e.reason }] }, { status: 409 })
