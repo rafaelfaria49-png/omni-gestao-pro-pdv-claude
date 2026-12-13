@@ -35,6 +35,7 @@ import { assertVendaFiscalCancelavel } from "@/lib/fiscal/venda-fiscal-state-mac
 // Boundary canônico de estoque (CAD-R2-009, da main): reposição compensatória com
 // lock + ownership + ledger na mesma transação, e idempotência por chave estável.
 import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract"
+import { openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 // Guards de autorização e elegibilidade do estorno (pacote 007A/007B).
 import { requireEstornoStepUp } from "@/lib/vendas/guard-estorno-venda"
@@ -295,12 +296,14 @@ export async function POST(
     let estornoReceber = false
 
     await prisma.$transaction(async (tx) => {
+      await openOptionalAtomicStockTx(tx, storeId)
       // Mesmo lock das devoluções/trocas (`/api/ops/trocas`, `/api/ops/devolucao`): uma troca
       // que comitasse entre a leitura acima e este ponto não entraria no netting.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pdv-devolucao:${storeId}:${pedidoId}`}))`
       const devolucoesAgora = await tx.devolucaoVenda.count({ where: { storeId, vendaLocalId: pedidoId } })
-      const statusAgora = await tx.venda.findUnique({ where: { id: venda.id }, select: { status: true } })
-      if (devolucoesAgora !== devolucoes.length || statusAgora?.status !== venda.status) {
+      const statusAgora = await tx.venda.findUnique({ where: { id: venda.id }, select: { status: true, payload: true } })
+      if (devolucoesAgora !== devolucoes.length || statusAgora?.status !== venda.status ||
+        JSON.stringify(statusAgora.payload) !== JSON.stringify(venda.payload)) {
         throw new VendaMudouDuranteCancelamentoError()
       }
       await exigirSupervisorNaEscrita(tx, stepUp.ref, { storeId, action: ESTORNO_STEP_UP_ACTION, expiraEmSegundos: stepUp.expiraEmSegundos })

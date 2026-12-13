@@ -24,7 +24,7 @@ function digest(value: object) {
 }
 
 /** Em 001, a estrutura só recebe observações em um PostgreSQL local reservado para o laboratório. */
-function foundationFixtureUrl() {
+export function foundationFixtureUrl() {
   const raw = process.env.STOCK_POSITION_TEST_DATABASE_URL
   const token = process.env.STOCK_POSITION_FIXTURE_TOKEN
   const url = raw && URL.canParse(raw) ? new URL(raw) : null
@@ -35,7 +35,7 @@ function foundationFixtureUrl() {
   return { url, token }
 }
 
-async function attestFoundationFixture(tx: Tx, { url, token }: ReturnType<typeof foundationFixtureUrl>) {
+export async function attestFoundationFixture(tx: Tx, { url, token }: ReturnType<typeof foundationFixtureUrl>) {
   const [actual] = await tx.$queryRaw<{ database: string; token: string | null }[]>`
     SELECT current_database() AS database, current_setting('omni.stock_position_fixture', true) AS token
   `
@@ -44,7 +44,7 @@ async function attestFoundationFixture(tx: Tx, { url, token }: ReturnType<typeof
   }
 }
 
-async function lockFoundation(tx: Tx, storeId: string) {
+export async function lockFoundation(tx: Tx, storeId: string) {
   const key = "stock-position:" + storeId
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`
 }
@@ -205,8 +205,8 @@ export async function attributePhysicalLedger(db: Db, actor: StockPositionActor,
             select: { vendaLocalId: true },
           }))?.vendaLocalId
           : movement.documento
-        if (deltaBase < zero || !saleRef?.trim() || original.movement.documento !== saleRef ||
-          !["pdv", "correcao_pdv"].includes(original.movement.origem)) throw new StockPositionError("REVERSAL_CONFLICT")
+        if (deltaBase < zero || !saleRef?.trim() || original.movement?.documento !== saleRef ||
+          !["pdv", "correcao_pdv"].includes(original.movement?.origem ?? "")) throw new StockPositionError("REVERSAL_CONFLICT")
       }
       const earlier = await tx.stockPhysicalLedgerLine.aggregate({ where: { ...scope, originalId: original.id }, _sum: { deltaBase: true } })
       if (abs(earlier._sum.deltaBase ?? zero) + abs(deltaBase) > abs(original.deltaBase)) throw new StockPositionError("REVERSAL_CONFLICT")

@@ -4,6 +4,12 @@ on:
   pull_request:
     paths:
       - 'lib/estoque/position/**'
+      - 'lib/estoque/stock-ledger-*.ts'
+      - 'lib/ops-upsert-venda.ts'
+      - 'lib/operacoes-v3/*actions.ts'
+      - 'lib/operacoes/adapters/os-estoque.ts'
+      - 'test/estoque/stock-atomic-holds.pg.test.ts'
+      - 'prisma/migrations/**_omni_stock_atomic_holds/**'
       - 'test/estoque/stock-position.pg.test.ts'
       - 'prisma/schema.prisma'
       - 'prisma/migrations/**_omni_stock_position_foundation/**'
@@ -42,7 +48,7 @@ jobs:
       - name: TypeScript integral
         run: npm run typecheck
       - name: ESLint
-        run: npx eslint lib/estoque/position test/estoque/stock-position.pg.test.ts e2e/fixtures/pdv-core.ts e2e/specs/pdv-core-n5.spec.ts scripts/ci/run-root-pg-suites.mjs
+        run: npx eslint lib/estoque/position lib/estoque/stock-ledger-service.ts test/estoque/stock-position.pg.test.ts test/estoque/stock-atomic-holds.pg.test.ts e2e/fixtures/pdv-core.ts e2e/specs/pdv-core-n5.spec.ts scripts/ci/run-root-pg-suites.mjs
       - name: Vitest sem PostgreSQL
         run: npm run test:root:sem-pg -- lib/estoque lib/vestuario lib/aparelhos lib/vendas lib/pdv lib/ops-upsert-venda --maxWorkers=2
       - run: npx playwright install --with-deps chromium
