@@ -1,5 +1,5 @@
 /** Synthetic I/O only. No Next server, .env, database client or production auth.
- * The browser bundle keeps the four surfaces, PaymentModal, OperationsProvider,
+ * The browser bundle keeps the PDV surfaces, PaymentModal, OperationsProvider,
  * retrySyncSale, audit-log and local financial effects unchanged. */
 import { createServer } from "node:http"
 import { resolve } from "node:path"
@@ -13,7 +13,7 @@ export const INVENTORY = [{ id: "n5-c-product", name: "Produto sintético", pric
 export const SURFACES = ["classic", "assistencia", "supermercado", "venda-completa"] as const
 export type Surface = typeof SURFACES[number]
 
-export function seedStorage(storage: Pick<Storage, "setItem">, surface: Surface, withCart = false) {
+export function seedStorage(storage: Pick<Storage, "setItem">, surface: Surface | "next", withCart = false) {
   storage.setItem(OPS_KEY, JSON.stringify({ inventory: INVENTORY, ordens: [], sales: [], devolucoes: [],
     caixa: { isOpen: true, saldoInicial: 100, dataAbertura: new Date().toISOString(), totalEntradas: 0, totalSaidas: 0 },
     caixaSessaoId: "n5-c-caixa", customerCredits: { [CUSTOMER.document]: { nome: CUSTOMER.name, saldo: 150 } },
@@ -99,7 +99,7 @@ async function serve() {
     "lib/store-settings-provider.tsx": `import {defaultFormasPagamento} from '@/lib/pdv-formas-pagamento'; const params={formasPagamento:defaultFormasPagamento(),atalhosRapidos:[],incluirImpostoEstimadoNoPdv:false,aliquotaImpostoEstimadoPdv:0}; export function useStoreSettings(){return {pdvParams:params,blob:{pdvParams:params},settings:{},hydrated:true,loaded:true,pdvScaleVisorVisible:${scaleVisor},storeId:'${STORE}',impressaoConfig:{imprimirAutomatico:false,rodapeCupom:''},save:()=>{}}}`,
     "lib/config-empresa.tsx": `import {configPadrao} from '${resolve(root, "lib/config-empresa.tsx").replaceAll("\\", "/")}?actual';export function useConfigEmpresa(){return {config:configPadrao}};export {configPadrao}`,
     "components/theme/ThemeProvider.tsx": `export const useStudioTheme=()=>({mode:'classic'})`,
-    "lib/pdv-operador-nome.ts": `export const usePdvOperadorNome=()=> 'Operador sintético'`,
+    "lib/pdv-operador-nome.ts": `export const usePdvOperadorNome=()=> 'Operador sintético'; export const setPdvOperadorNome=()=>{}`,
     "lib/pdv-operator-id.ts": `export const getOrCreatePdvOperatorId=()=> 'n5-c-operator'`,
     "components/dashboard/caixa/caixa-provider.tsx": `import {useOperationsStore} from '@/lib/operations-store';export function useCaixa(){const s=useOperationsStore();return {caixa:s.caixa,sessaoId:'n5-c-caixa'}}`,
     "components/dashboard/caixa/use-atualizar-caixa.ts": `export const useGarantirSessaoCaixa=()=>({garantirSessao:async()=>true})`,
@@ -123,13 +123,14 @@ async function serve() {
     import {PdvClassic} from '@/components/dashboard/vendas/pdv-classic';
     import {PdvAssistenciaEnterprise} from '@/components/dashboard/vendas/pdv-assistencia-enterprise';
     import {PdvSupermercado} from '@/components/dashboard/vendas/pdv-supermercado';
+    import {PdvBlackEdition} from '@/components/pdv-next/PdvBlackEdition';
     import {VendaCompletaEnterprise} from '@/components/dashboard/vendas/venda-completa-enterprise';
     import {subscribeAllEvents} from '@/lib/events/event-bus';
     window.__n5={events:[]};subscribeAllEvents((event,payload)=>window.__n5.events.push({event,payload}));
     function App(){const ops=useOperationsStore();window.__n5.ops=ops;
       const surface=new URLSearchParams(location.search).get('surface');
       return <>{!${scaleVisor}&&<aside aria-label="Driver sintético" style={{position:'fixed',right:0,top:0,zIndex:2147483647,pointerEvents:'auto'}}><button onClick={()=>ops.retrySyncSale(ops.sales[0]?.clientSaleId||ops.sales[0]?.id)}>Reenviar mesma venda</button></aside>}
-      {surface==='classic'?<PdvClassic isModoRapido={new URLSearchParams(location.search).get('modo')==='rapido'}/>:surface==='assistencia'?<PdvAssistenciaEnterprise/>:surface==='supermercado'?<PdvSupermercado/>:<VendaCompletaEnterprise onBack={()=>{}}/>}</>}
+      {surface==='classic'?<PdvClassic isModoRapido={new URLSearchParams(location.search).get('modo')==='rapido'}/>:surface==='assistencia'?<PdvAssistenciaEnterprise/>:surface==='supermercado'?<PdvSupermercado/>:surface==='next'?<PdvBlackEdition/>:<VendaCompletaEnterprise onBack={()=>{}}/>}</>}
     createRoot(document.getElementById('root')).render(<OperationsProvider storageKey='${OPS_KEY}'><App/></OperationsProvider>);
   `
   const bundle = await build({ absWorkingDir: root, stdin: { contents: entry, resolveDir: root, loader: "tsx" }, bundle: true, write: false,
@@ -152,7 +153,7 @@ async function serve() {
   })
   const script = bundle.outputFiles[0].contents
   // O smoke do visor usa CSS real, com fontes de classes restritas a esta UI.
-  // O harness N5-C original mantém seu HTML/CSS e suas quatro superfícies.
+  // O harness N5-C original mantém seu HTML/CSS sintético.
   let scaleCss = ""
   if (scaleVisor) {
     const { readFile } = await import("node:fs/promises")
