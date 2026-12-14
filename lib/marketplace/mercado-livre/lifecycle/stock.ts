@@ -93,10 +93,15 @@ export async function applyOrderStock(
   if (phase === "reserve" && !active.length && await stockReconciliationPending(tx, scope.storeId, line.productId)) {
     return "stock_reconciliation_pending"
   }
+  const packUnits = new Map(allocations.map((allocation) => [allocation.coreHoldId, allocation.coreUnitsPerPack]))
+  if (holds.some((hold) => {
+    const size = packUnits.get(hold.id)
+    return !size || [hold.quantityBase, hold.consumedBase, hold.releasedBase].some((quantity) => quantity % size !== zero)
+  })) return "pack_measure_conflict"
   const packTotals = (kind: "shipped" | "active") => holds.reduce((sum, hold) => {
-    const allocation = allocations.find((row) => row.coreHoldId === hold.id)
+    const size = packUnits.get(hold.id)
     const amount = kind === "shipped" ? hold.consumedBase : heldRemaining(hold)
-    return sum + (allocation?.coreUnitsPerPack ? amount / allocation.coreUnitsPerPack : zero)
+    return size ? sum + amount / size : sum
   }, zero)
   const shipped = packTotals("shipped")
   const demand = BigInt(line.quantity)

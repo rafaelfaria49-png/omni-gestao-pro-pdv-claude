@@ -305,8 +305,9 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     expect(await db.stockAvailabilityEvent.count({ where: { positionId: opened.positionId } })).toBe(1)
     await updateOrder(online)
     const session = await db.sessaoCaixa.create({ data: { storeId: scope.storeId, operador: actor } })
+    const saleAt = new Date().toISOString()
     const sell = (qty: number) => db.$transaction((tx) => upsertVendaInTransaction(tx, scope.storeId, {
-      id: "paridade-pdv-" + qty, at: new Date().toISOString(), sessaoId: session.id, total: qty * 10,
+      id: "paridade-pdv-" + qty, at: saleAt, sessaoId: session.id, total: qty * 10,
       paymentBreakdown: { dinheiro: qty * 10 },
       lines: [{ inventoryId: productId, produtoId: productId, depositoId: deposito, quantity: qty, unitPrice: 10, lineTotal: qty * 10 }],
     }, actor, { enforceStock: true }))

@@ -91,7 +91,7 @@ export const MANIFESTO = [
   // MARKETPLACE-MELI-M01-CLOSURE-M02-FOUNDATION-002: importação paginada, sugestões, vínculos e isolamento.
   // Preparo "aparelhos" = migrations REAIS (prova a migration M02 com drift zero).
   { db: "omni_meli_lifecycle_ci", envs: ["MELI_LIFECYCLE_TEST_DATABASE_URL"], preparo: "meli-lifecycle", arquivos: ["test/marketplace/meli-commercial.pg.test.ts"] },
-  { db: "omni_stock_position_meliparityci", envs: ["STOCK_POSITION_TEST_DATABASE_URL", "MELI_LIFECYCLE_TEST_DATABASE_URL"], preparo: "meli-parity", arquivos: ["test/marketplace/meli-lifecycle.pg.test.ts"] },
+  { db: "omni_stock_position_meliparityci", envs: ["STOCK_POSITION_TEST_DATABASE_URL", "MELI_LIFECYCLE_TEST_DATABASE_URL"], preparo: "meli-parity", arquivos: ["test/marketplace/meli-lifecycle.pg.test.ts", "test/marketplace/meli-commercial.pg.test.ts"] },
   { db: "marketplace_meli_m02_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/marketplace/meli-m02.pg.test.ts"] },
   { db: "gastos_venda_titulo_legado_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "GASTOS_LEGADO_PG_URL"], preparo: "aparelhos", arquivos: ["test/gastos/venda-titulo-legado.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001 · P-2: GET das rotas REST legadas de OS sem senha/credenciais/imagens.
@@ -211,7 +211,20 @@ function main() {
         env: { ...process.env, ...env },
         stdio: "inherit",
       })
-      if (r.status !== 0) falhas.push(grupo.db)
+      if (r.status !== 0) {
+        falhas.push(grupo.db)
+      } else if (grupo.preparo === "meli-parity") {
+        const populatedRollback = "prisma/migrations/20261213123000_omni_meli_stock_shadow_parity/down.sql"
+        const rollback = spawnSync(npx, ["prisma", "db", "execute", "--schema", "prisma/schema.prisma", "--file", populatedRollback], {
+          env: { ...process.env, ...env }, encoding: "utf8", shell: process.platform === "win32",
+        })
+        if (rollback.status === 0 || !rollback.stderr?.includes("stock_meli_parity_rollback_has_evidence")) {
+          console.error("STOCK_MARKETPLACE_POPULATED_ROLLBACK_INVALID")
+          falhas.push(grupo.db)
+        } else {
+          console.log("STOCK_MARKETPLACE_POPULATED_ROLLBACK_REFUSED")
+        }
+      }
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true })

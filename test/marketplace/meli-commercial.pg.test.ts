@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { PrismaClient } from "@/generated/prisma"
+import { attestFoundationFixture, foundationFixtureUrl } from "@/lib/estoque/position/service"
 import { draft, history, mutate, overview } from "@/lib/marketplace/mercado-livre/commercial/service"
 import { realized } from "@/lib/marketplace/mercado-livre/commercial/realized"
 import type { ListingInput, Mutation, QuoteInput, SyntheticScope } from "@/lib/marketplace/mercado-livre/commercial/contracts"
@@ -9,8 +10,9 @@ import { prisma } from "@/lib/prisma"
 
 const url = process.env.MELI_LIFECYCLE_TEST_DATABASE_URL
 const dsn = url && URL.canParse(url) ? new URL(url) : null
+const parity = /^\/omni_stock_position_meliparity[a-z0-9]{0,12}$/.test(dsn?.pathname ?? "")
 if (!url || !dsn || dsn.protocol !== "postgresql:" || dsn.hostname !== "127.0.0.1" || !dsn.port ||
-    !/^\/omni_meli_lifecycle(?:_[a-z0-9]{1,20})?$/.test(dsn.pathname) || dsn.search || dsn.hash ||
+    (!parity && !/^\/omni_meli_lifecycle(?:_[a-z0-9]{1,20})?$/.test(dsn.pathname)) || dsn.search || dsn.hash ||
     process.env.DATABASE_URL !== url || process.env.DIRECT_URL !== url) {
   throw new Error("BLOQUEIO_EXPLICITO_PG: use MELI_LIFECYCLE_TEST_DATABASE_URL no PostgreSQL descartável.")
 }
@@ -32,6 +34,7 @@ const ad: ListingInput = {
 }
 
 beforeAll(async () => {
+  if (parity) await attestFoundationFixture(db, foundationFixtureUrl())
   for (const storeId of [scope.storeId, other.storeId]) await db.store.create({ data: { id: storeId, name: storeId, cnpj: "" } })
   await db.produto.create({ data: { id: productId, storeId: scope.storeId, name: ad.title, sku: "AC-QA",
     barcode: "7891234567895", precoCusto: 22, price: 37.5, stock: 17 } })
