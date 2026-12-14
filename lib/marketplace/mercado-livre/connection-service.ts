@@ -151,11 +151,13 @@ async function checkSellerBeforeConsent(tx: Prisma.TransactionClient, storeId: s
 }
 
 function sellerAllowed(config: MercadoLivreConfig, seller: MarketplaceSeller | undefined) {
-  return !config.testSellersOnly || !seller || seller.testAccount
+  if (!seller) return true
+  if (config.qaSellerId) return seller.id === config.qaSellerId
+  return !config.testSellersOnly || seller.testAccount
 }
 
 function requireAllowedSeller(config: MercadoLivreConfig, seller: MarketplaceSeller | undefined) {
-  if (!sellerAllowed(config, seller)) throw new MeliFailure("test_seller_required")
+  if (!sellerAllowed(config, seller)) throw new MeliFailure(config.qaSellerId ? "account_mismatch" : "test_seller_required")
 }
 
 function vaultContext(kind: string, scope: Scope) {
@@ -175,6 +177,19 @@ function pendingIsActive(metadata: Metadata) {
 
 function activeRenewal(metadata: Metadata) {
   return metadata.renewal && metadata.renewal.expiresAt > Date.now()
+}
+
+/**
+ * Vendedor reservado a esta unidade (M01). Permanece após desconectar, para manter visíveis
+ * as importações e os vínculos da mesma conta. Leitura no canal continua exigindo o grant.
+ */
+export async function reservedMercadoLivreSeller(
+  tx: Pick<Prisma.TransactionClient, "marketplaceConnection">, storeId: string, config: MercadoLivreConfig,
+): Promise<string | null> {
+  if (!config.storeIds.has(storeId)) return null
+  const row = await tx.marketplaceConnection.findFirst({ where: whereStore(storeId) })
+  const seller = metadataOf(row).seller
+  return sellerAllowed(config, seller) ? seller?.id ?? null : null
 }
 
 export async function describeMercadoLivre(storeId: string, config: MercadoLivreConfig | null): Promise<MarketplaceReadConnection> {
@@ -214,7 +229,8 @@ export async function startMercadoLivre(
     if (activeRenewal(metadata) || (pendingIsActive(metadata) && metadata.pending?.used)) throw new MeliFailure("operation_in_progress")
     const knownSellerId = metadata.seller?.id
     if (knownSellerId && declaredSellerId && knownSellerId !== declaredSellerId) throw new MeliFailure("account_mismatch")
-    const sellerId = knownSellerId ?? declaredSellerId
+    if (config.qaSellerId && declaredSellerId && config.qaSellerId !== declaredSellerId) throw new MeliFailure("account_mismatch")
+    const sellerId = knownSellerId ?? config.qaSellerId ?? declaredSellerId
     if (sellerId) await checkSellerBeforeConsent(tx, actor.storeId, sellerId)
     const state = opaqueId()
     const expiresAt = Date.now() + MELI_STATE_TTL_MS
@@ -236,6 +252,7 @@ export function parseMercadoLivreIntent(config: MercadoLivreConfig, cookie: stri
   if (!opened) return null
   const intent = intentSchema.safeParse(JSON.parse(opened))
   if (!intent.success || intent.data.state !== state || intent.data.expiresAt <= Date.now() ||
+      (config.qaSellerId && intent.data.sellerId !== config.qaSellerId) ||
       !config.storeIds.has(intent.data.storeId)) return null
   return intent.data
 }
@@ -406,6 +423,13 @@ async function authorizeRead(
 export async function readMercadoLivreAds(
   config: MercadoLivreConfig, adapter: MarketplaceReadOnlyAdapter, storeId: string, cursor?: string,
 ): Promise<MarketplaceReadPage> {
+  return (await readMercadoLivreAdsScoped(config, adapter, storeId, cursor)).page
+}
+
+/** Mesma leitura, informando o vendedor cujo grant foi usado (a importação confere com o seu escopo). */
+export async function readMercadoLivreAdsScoped(
+  config: MercadoLivreConfig, adapter: MarketplaceReadOnlyAdapter, storeId: string, cursor?: string,
+): Promise<{ page: MarketplaceReadPage; sellerId: string }> {
   const authorization = await authorizeRead(config, adapter, storeId, cursor)
   const startedAt = Date.now()
   let page: MarketplaceReadPage
@@ -427,10 +451,76 @@ export async function readMercadoLivreAds(
       await writeState(tx, storeId, { ...metadata, state: "validated" })
     }
   })
-  return {
+  return { sellerId: authorization.sellerId, page: {
     ...page,
     nextCursor: page.nextCursor && sealMeli(config, vaultContext("listings-page", authorization), JSON.stringify({
       scrollId: page.nextCursor, expiresAt: startedAt + CURSOR_TTL_MS,
     })),
+  } }
+}
+
+function isReadOnlyGrant(grant: Metadata["grant"], config: MercadoLivreConfig) {
+  return grant?.appId === config.clientId && grant.scopes.length === 2 &&
+    grant.scopes.includes("read") && grant.scopes.includes("offline_access")
+}
+
+/** Resolve somente a identidade M01 ativa e inequívoca. A gravação usa a mesma trava da conexão. */
+export async function routeMercadoLivreNotification<T>(
+  config: MercadoLivreConfig, sellerId: string,
+  accept: (tx: Prisma.TransactionClient, storeId: string) => Promise<T>,
+): Promise<T | null> {
+  const matches = await prisma.marketplaceConnection.findMany({
+    where: {
+      id: { startsWith: MELI_CONNECTION_PREFIX }, provider,
+      storeId: { in: [...config.storeIds] }, metadata: { path: ["seller", "id"], equals: sellerId },
+    },
+    select: { storeId: true },
+    take: 2,
+  })
+  if (matches.length !== 1) return null
+  const { storeId } = matches[0]
+  return forStore(storeId, async (tx, _row, metadata) => {
+    if (metadata.seller?.id !== sellerId || !sellerAllowed(config, metadata.seller) ||
+        !isReadOnlyGrant(metadata.grant, config) || pendingIsActive(metadata) ||
+        !["validated", "communication_error"].includes(metadata.state) ||
+        !(await checkSellerOwner(tx, storeId, sellerId))) return null
+    return accept(tx, storeId)
+  })
+}
+
+/** Reusa o cofre e a renovação M01. A projeção só pode ser gravada sob o mesmo grant. */
+export async function withMercadoLivreLifecycleRead<T, R>(
+  config: MercadoLivreConfig, adapter: MarketplaceReadOnlyAdapter, storeId: string, sellerId: string,
+  read: (token: string) => Promise<T>, apply: (tx: Prisma.TransactionClient, result: T) => Promise<R>,
+): Promise<R> {
+  if (!config.storeIds.has(storeId)) throw new MeliFailure("not_configured")
+  const assertGrant = (metadata: Metadata, grantId?: string) => {
+    if (metadata.seller?.id !== sellerId || !sellerAllowed(config, metadata.seller)) throw new MeliFailure("account_mismatch")
+    if (!isReadOnlyGrant(metadata.grant, config)) throw new MeliFailure("insufficient_permissions")
+    if (pendingIsActive(metadata) || (grantId && metadata.grant?.id !== grantId) ||
+        !["validated", "communication_error"].includes(metadata.state)) throw new MeliFailure("reconnect_required")
   }
+  await forStore(storeId, async (_tx, _row, metadata) => assertGrant(metadata))
+  const authorization = await authorizeRead(config, adapter, storeId, undefined)
+  if (authorization.sellerId !== sellerId) throw new MeliFailure("account_mismatch")
+  let result: T
+  try {
+    result = await read(authorization.accessToken)
+  } catch (error) {
+    const failure = meliFailure(error)
+    // Um 403 de capacidade M03–M07 não revoga o grant de leitura M01/M02.
+    if (failure.code === "reconnect_required" || failure.code === "rate_limited") {
+      await forStore(storeId, async (tx, row, metadata) => {
+        if (metadata.grant?.id === authorization.grantId && row?.accessToken === authorization.accessCiphertext &&
+            !metadata.renewal && !pendingIsActive(metadata)) {
+          await recordFailure(tx, storeId, metadata, failure, false)
+        }
+      })
+    }
+    throw failure
+  }
+  return forStore(storeId, async (tx, _row, metadata) => {
+    assertGrant(metadata, authorization.grantId)
+    return apply(tx, result)
+  })
 }

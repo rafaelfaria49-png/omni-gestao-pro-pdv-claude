@@ -13,6 +13,7 @@ import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-se
 import { isVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
 import type { Prisma } from "@/generated/prisma"
 import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract"
+import { atomicFixtureConfigured, commandDigest, openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { z } from "zod"
 import { linhasComDisponibilidade, linhasDaVenda } from "@/lib/pdv/trocas/troca-disponibilidade"
@@ -44,12 +45,26 @@ class DevolucaoAcimaDoDisponivelError extends Error {
   }
 }
 
-/** Replay legítimo = mesma venda e mesmos itens/quantidades. */
+class DevolucaoEfeitoAmbiguo extends Error {
+  readonly code = "DEVOLUCAO_EFEITO_AMBIGUO"
+  constructor() { super("Selecione reembolso ou emissão de crédito para esta devolução.") }
+}
+
+class DevolucaoIdempotenciaConflito extends Error {
+  readonly code = "DEVOLUCAO_LOCAL_ID_COLISAO"
+  constructor() { super("Este número de devolução já pertence a outro pedido ou conteúdo.") }
+}
+
+/** Replay legítimo = mesma venda, efeito e itens. Documentos anteriores conservam a leitura compatível. */
 function isMesmaDevolucaoLegada(
-  existing: { vendaLocalId: string; itens: Array<{ inventoryId: string | null; quantidade: number }> },
-  data: { vendaLocalId: string; itens: Array<{ inventoryId?: string; quantidade: number }> },
+  existing: { vendaLocalId: string; tipo: string; payload: Prisma.JsonValue; itens: Array<{ inventoryId: string | null; quantidade: number }> },
+  data: { vendaLocalId: string; tipo: string; itens: Array<{ inventoryId?: string; quantidade: number }> },
+  intent: string,
 ): boolean {
-  if ((existing.vendaLocalId || "") !== (data.vendaLocalId || "")) return false
+  if ((existing.vendaLocalId || "") !== (data.vendaLocalId || "") || existing.tipo !== data.tipo) return false
+  const stored = existing.payload && typeof existing.payload === "object" && !Array.isArray(existing.payload)
+    ? existing.payload.atomicReturnDigest : null
+  if (atomicFixtureConfigured() && typeof stored === "string") return stored === intent
   const assinatura = (rows: Array<{ inventoryId?: string | null; quantidade: number }>) =>
     rows
       .map((r) => `${(r.inventoryId ?? "").trim()}×${r.quantidade}`)
@@ -115,21 +130,27 @@ export async function POST(req: Request) {
   if (denied) return denied
 
   const data = parsed.data
+  const intent = commandDigest({
+    vendaLocalId: data.vendaLocalId, tipo: data.tipo, sessaoId: data.sessaoId ?? null,
+    valorTotal: data.valorTotal, creditoEmitido: data.creditoEmitido, clienteDoc: data.clienteDoc.replace(/\D/g, ""),
+    motivo: data.motivo.trim(), itens: data.itens.map((item) => [item.inventoryId?.trim() ?? "", item.quantidade,
+      item.valorUnitario, item.valorTotal]).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right), "en")),
+  })
   const session = await auth()
   const operadorFinal =
     data.operador?.trim() || (session?.user ? getOperatorLabelFromSession(session) : "")
 
   // ── Idempotência: se já existir, retornar como sucesso ──────────────────────
-  const existing = await prisma.devolucaoVenda.findUnique({
-    where: { storeId_localId: { storeId: lojaId, localId: data.localId } },
-    select: { id: true, localId: true, vendaLocalId: true, itens: { select: { inventoryId: true, quantidade: true } } },
-  })
+  const returnIdentity = { storeId_localId: { storeId: lojaId, localId: data.localId } }
+  const returnSelect = { id: true, localId: true, vendaLocalId: true, tipo: true, payload: true,
+    itens: { select: { inventoryId: true, quantidade: true } } } as const
+  const existing = await prisma.devolucaoVenda.findUnique({ where: returnIdentity, select: returnSelect })
   if (existing) {
     // OMNI-PDV-TROCAS-…-P1-001: o `localId` legado (DEV-AAAA-NNNN) é um contador POR
     // NAVEGADOR — dois terminais geram o mesmo número. Só é replay se for a MESMA
     // devolução (mesma venda e mesmos itens); senão é colisão e nada pode ser dado como
     // sincronizado (antes, o servidor respondia ok e a devolução sumia em silêncio).
-    if (!isMesmaDevolucaoLegada(existing, data)) {
+    if (!isMesmaDevolucaoLegada(existing, data, intent)) {
       console.warn(
         "[ops/devolucao] local-id-colisao",
         JSON.stringify({ lojaId, localId: data.localId, vendaExistente: existing.vendaLocalId, vendaRecebida: data.vendaLocalId }),
@@ -187,7 +208,17 @@ export async function POST(req: Request) {
       if (bloqueioD) return NextResponse.json({ error: bloqueioD, code: "APARELHO_REGULARIZADO_FORA_DA_VENDA" }, { status: 409 })
     }
 
-    const devolucao = await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
+      const atomicScope = await openOptionalAtomicStockTx(tx, lojaId)
+      if (atomicScope) {
+        const replay = await tx.devolucaoVenda.findUnique({ where: returnIdentity, select: returnSelect })
+        if (replay) {
+          if (!isMesmaDevolucaoLegada(replay, data, intent)) throw new DevolucaoIdempotenciaConflito()
+          return { devolucaoId: replay.id, idempotente: true as const }
+        }
+        if (!data.vendaLocalId) throw new DevolucaoAcimaDoDisponivelError(data.localId, 0)
+        if (data.tipo === "devolucao" && data.creditoEmitido > 0) throw new DevolucaoEfeitoAmbiguo()
+      }
       // 0. Valor autoritativo — quando a venda de origem existe no banco, o valor
       // devolvido e o crédito emitido são RECALCULADOS dos itens persistidos
       // (unitário = lineTotal/quantidade da venda original × qtd devolvida) e o
@@ -195,6 +226,7 @@ export async function POST(req: Request) {
       // autoridade financeira. Só substitui quando TODAS as linhas resolvem na
       // venda original; caso contrário (venda legada fora do banco), mantém os
       // valores do client com warning.
+      const physicalReferences = new Map<string, string>()
       let creditoEfetivo = data.tipo === "somente_estoque" ? 0 : data.creditoEmitido
       if (data.vendaLocalId) {
         // Mesmo lock do fluxo novo (`/api/ops/trocas`): devoluções da mesma venda em série.
@@ -203,12 +235,15 @@ export async function POST(req: Request) {
           where: { pedidoId: data.vendaLocalId, storeId: lojaId },
           select: {
             total: true,
+            status: true,
             payload: true,
             contaReceberTituloId: true,
             itens: { select: { inventoryId: true, nome: true, quantidade: true, precoUnitario: true, lineTotal: true }, orderBy: { id: "asc" } },
           },
         })
+        if (atomicScope && !vendaOrigem) throw new DevolucaoAcimaDoDisponivelError(data.vendaLocalId, 0)
         if (vendaOrigem) {
+          if (vendaOrigem.status === "cancelada") throw new DevolucaoAcimaDoDisponivelError(data.vendaLocalId, 0)
           // Quantidade é autoridade do SERVIDOR: devoluções já persistidas desta venda
           // (inclusive as do fluxo novo) — nunca o `qtyReturned` do navegador.
           const anteriores = await tx.devolucaoVenda.findMany({
@@ -217,19 +252,31 @@ export async function POST(req: Request) {
           })
           const disp = linhasComDisponibilidade(linhasDaVenda(vendaOrigem.payload, vendaOrigem.itens), anteriores).linhas
           const livrePorChave = new Map<string, number>()
+          const physicalItems = new Set(vendaOrigem.itens.filter((item) => item.quantidade > 0).map((item) => item.inventoryId))
+          const aliases = new Map<string, string>()
           for (const l of disp) {
-            for (const k of new Set([l.inventoryId, l.produtoId].filter(Boolean))) {
-              livrePorChave.set(k, (livrePorChave.get(k) ?? 0) + l.disponivel)
+            const canonical = l.produtoId || l.inventoryId
+            if (!canonical) continue
+            for (const alias of [l.inventoryId, l.produtoId]) {
+              if (!alias) continue
+              if (aliases.has(alias) && aliases.get(alias) !== canonical) throw new DevolucaoAcimaDoDisponivelError(alias, 0)
+              aliases.set(alias, canonical)
             }
+            livrePorChave.set(canonical, (livrePorChave.get(canonical) ?? 0) + l.disponivel)
           }
           for (const it of data.itens) {
             const k = (it.inventoryId ?? "").trim()
             if (!k) continue
-            const livre = livrePorChave.get(k)
-            if (livre !== undefined && it.quantidade > livre) {
-              throw new DevolucaoAcimaDoDisponivelError(it.nome || k, livre)
+            const canonical = aliases.get(k) ?? k
+            const livre = livrePorChave.get(canonical)
+            if ((atomicScope && !isVirtualSaleLine(k) && (livre === undefined || !physicalItems.has(canonical))) ||
+              (livre !== undefined && it.quantidade > livre)) {
+              throw new DevolucaoAcimaDoDisponivelError(it.nome || k, livre ?? 0)
             }
-            if (livre !== undefined) livrePorChave.set(k, livre - it.quantidade)
+            if (livre !== undefined) {
+              livrePorChave.set(canonical, livre - it.quantidade)
+              if (atomicScope && !isVirtualSaleLine(k)) physicalReferences.set(k, canonical)
+            }
           }
           // OMNI-PDV-TROCAS-…-P1-002: só devolve dinheiro/crédito do que foi RECEBIDO.
           if (data.tipo !== "somente_estoque") {
@@ -246,12 +293,21 @@ export async function POST(req: Request) {
           let totalCalc = 0
           let todasResolvidas = true
           for (const it of data.itens) {
-            const orig = vendaOrigem.itens.find((iv) => iv.inventoryId === it.inventoryId)
-            if (!orig || orig.quantidade <= 0) {
+            const sourceId = (it.inventoryId ?? "").trim()
+            const canonical = aliases.get(sourceId) ?? sourceId
+            const originals = vendaOrigem.itens.filter((iv) => iv.inventoryId === canonical && iv.quantidade > 0)
+            const orig = originals[0]
+            if (originals.length > 1 && new Set(originals.map((line) => line.lineTotal / line.quantidade)).size > 1) {
+              throw new DevolucaoAcimaDoDisponivelError(it.nome || "", 0)
+            }
+            if (!orig) {
               todasResolvidas = false
               break
             }
             totalCalc += (orig.lineTotal / orig.quantidade) * it.quantidade
+          }
+          if (atomicScope && !todasResolvidas && data.tipo !== "somente_estoque") {
+            throw new DevolucaoAcimaDoDisponivelError(data.vendaLocalId, 0)
           }
           if (todasResolvidas) {
             valorTotalEfetivo = arredonda2(totalCalc)
@@ -287,10 +343,12 @@ export async function POST(req: Request) {
           operador: operadorFinal,
           motivo: data.motivo,
           observacao: data.observacao,
-          payload: data.payload ? (data.payload as Prisma.InputJsonValue) : undefined,
+          payload: atomicScope
+            ? ({ ...data.payload, atomicReturnDigest: intent } as Prisma.InputJsonValue)
+            : data.payload ? (data.payload as Prisma.InputJsonValue) : undefined,
           itens: {
             create: data.itens.map((it) => ({
-              inventoryId: it.inventoryId ?? null,
+              inventoryId: physicalReferences.get(it.inventoryId?.trim() ?? "") ?? it.inventoryId ?? null,
               nome: it.nome,
               quantidade: it.quantidade,
               valorUnitario: it.valorUnitario,
@@ -311,22 +369,34 @@ export async function POST(req: Request) {
       // `data.operador` (input do client) permanece no documento, fora da
       // autoridade de estoque.
       const ledgerOperator = (session?.user ? getOperatorLabelFromSession(session) : "").trim() || null
+      const physicalQuantities = new Map<string, number>()
       for (const it of data.itens) {
         const rawInvId = (it.inventoryId ?? "").trim()
         if (!rawInvId || isVirtualSaleLine(rawInvId)) continue
-        const qty = Math.max(0, Math.round(it.quantidade))
+        const qty = it.quantidade
+        if (!Number.isInteger(qty)) throw new DevolucaoAcimaDoDisponivelError(it.nome || rawInvId, 0)
         if (qty <= 0) continue
 
+        const canonicalProductId = physicalReferences.get(rawInvId)
+        if (atomicScope && !canonicalProductId) throw new DevolucaoAcimaDoDisponivelError(it.nome || rawInvId, 0)
         const produto = await tx.produto.findFirst({
-          where: { storeId: lojaId, OR: [{ id: rawInvId }, { sku: rawInvId }, { barcode: rawInvId }] },
+          where: canonicalProductId
+            ? { storeId: lojaId, id: canonicalProductId }
+            : { storeId: lojaId, OR: [{ id: rawInvId }, { sku: rawInvId }, { barcode: rawInvId }] },
           select: { id: true, metadata: true },
         })
-        if (!produto) continue
+        if (!produto) {
+          if (atomicScope) throw new DevolucaoAcimaDoDisponivelError(it.nome || rawInvId, 0)
+          continue
+        }
         // Modelo de aparelho por IMEI: saldo só volta pela unidade (devolução não integrada) — fail-closed.
         if (isSerializedDeviceProduct(produto.metadata)) throw new AparelhoDevolucaoBloqueadaError()
 
+        physicalQuantities.set(produto.id, (physicalQuantities.get(produto.id) ?? 0) + qty)
+      }
+      for (const [produtoId, qty] of [...physicalQuantities].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
         const jaExiste = await tx.movimentacaoEstoque.findFirst({
-          where: { storeId: lojaId, documento: data.localId, produtoId: produto.id, origem: "devolucao" },
+          where: { storeId: lojaId, documento: data.localId, produtoId, origem: "devolucao" },
           select: { id: true },
         })
         if (jaExiste) continue
@@ -336,16 +406,16 @@ export async function POST(req: Request) {
           { storeId: lojaId, principal: null, source: "ops-devolucao", operatorLabel: ledgerOperator },
           {
             kind: "entrada",
-            produtoId: produto.id,
+            produtoId,
             quantidade: qty,
             origem: "devolucao",
             documento: data.localId,
             motivo: data.motivo?.trim() || `Devolução ${data.localId}`,
-            idempotencyKey: StockIdempotency.devolucao(data.localId, produto.id),
+            idempotencyKey: StockIdempotency.devolucao(data.localId, produtoId),
           },
         )
         if (!dev.ok) {
-          if (dev.code === "NOT_FOUND") continue
+          if (dev.code === "NOT_FOUND" && !atomicScope) continue
           throw new Error(`[ops/devolucao] devolução ao estoque falhou: ${dev.code} ${dev.message}`)
         }
       }
@@ -402,34 +472,22 @@ export async function POST(req: Request) {
         }
       }
 
-      return dev
+      if (valorTotalEfetivo > 0 && data.tipo === "devolucao") {
+        await createSaida({
+          storeId: lojaId, valor: valorTotalEfetivo,
+          descricao: "Devolução PDV — " + data.localId + (data.clienteNome ? " | " + data.clienteNome : ""),
+          origem: "devolucao_pdv", referenciaId: dev.id, db: tx,
+        })
+      }
+
+      return { devolucaoId: dev.id, devolucao: dev }
     })
 
-    // 4. Integração financeira — saída por devolução (fora da tx para não bloquear)
-    // Só cria movimentação se há valor devolvido real (não apenas troca de estoque).
-    // Vale-Troca NÃO é dinheiro novo: a saída financeira representa o valor que
-    // sai do caixa/financeiro pela devolução (reembolso real), nunca entrada
-    // simulada do vale; devolução parcial movimenta somente o valor devolvido.
-    // OMNI-PDV-TROCAS-…-P1-001: só reembolso (`devolucao`) tira dinheiro. Vale-troca e
-    // troca criam crédito (passivo), não saída — antes a saída era lançada também para
-    // eles e o financeiro registrava dinheiro saindo que nunca saiu.
-    if (valorTotalEfetivo > 0 && data.tipo === "devolucao") {
-      try {
-        await createSaida({
-          storeId: lojaId,
-          valor: valorTotalEfetivo,
-          descricao: `Devolução PDV — ${data.localId}${data.clienteNome ? ` | ${data.clienteNome}` : ""}`,
-          origem: "devolucao_pdv",
-          referenciaId: devolucao.id,
-        })
-      } catch (finErr) {
-        // Financeiro não deve bloquear a devolução
-        console.warn("[ops/devolucao] Falha ao criar movimentação financeira:", finErr)
-      }
-    }
-
-    return NextResponse.json({ ok: true, devolucaoId: devolucao.id, devolucao })
+    return NextResponse.json({ ok: true, ...result })
   } catch (e) {
+    if (e instanceof DevolucaoIdempotenciaConflito || e instanceof DevolucaoEfeitoAmbiguo) {
+      return NextResponse.json({ error: e.message, code: e.code }, { status: 409 })
+    }
     if (e instanceof AparelhoDevolucaoBloqueadaError || e instanceof DevolucaoAcimaDoDisponivelError || e instanceof VendaComSaldoEmAbertoError || e instanceof VinculoTituloVendaInvalido) {
       return NextResponse.json({ error: e.message, code: e.code }, { status: 409 })
     }

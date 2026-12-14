@@ -7,10 +7,27 @@ const evidence = process.env.MELI_E2E_PROVIDER_EVENTS
 const clientId = "99990001"
 if (!evidence || process.env.MELI_OAUTH_CLIENT_ID !== clientId) throw new Error("Fixture Mercado Livre fora de QA.")
 
+Reflect.set(globalThis, Symbol.for("omni.meli.fixture-transport"), true)
 const liveFetch = globalThis.fetch
 const codes = new Set()
 const activeRefresh = new Map()
-const sellers = { classic: 745001, different: 745002, slow: 745002, expiring: 745003, revoked: 745003, limited: 745003, lost: 745003, commercial: 745004, fault: 745005 }
+const sellers = { classic: 745001, different: 745002, slow: 745002, expiring: 745003, revoked: 745003, limited: 745003, lost: 745003, commercial: 745004, fault: 745005, catalog: 745006, lifecycle: 745007, publishing: 745008 }
+// M02: catálogo próprio do vendedor 745006 (importação, sugestões por SKU/GTIN e variações).
+const catalogPages = { "": ["MLB8101", "MLB8102"], "cat-1": ["MLB8103"], "cat-2": [] }
+const catalogNext = { "": "cat-1", "cat-1": "cat-2", "cat-2": null }
+const catalogItems = {
+  MLB8101: {
+    title: "Tênis QA", price: 199.9, available_quantity: 5,
+    variations: [
+      { id: 811, available_quantity: 2, attributes: [{ id: "SELLER_SKU", value_name: "TEN-38-QA" }],
+        attribute_combinations: [{ id: "COLOR", value_name: "Preto" }, { id: "SIZE", value_name: "38" }] },
+      { id: 812, available_quantity: 3, attributes: [{ id: "SELLER_SKU", value_name: "AMB-QA" }, { id: "GTIN", value_name: "7891234567895" }],
+        attribute_combinations: [{ id: "COLOR", value_name: "Preto" }, { id: "SIZE", value_name: "40" }] },
+    ],
+  },
+  MLB8102: { title: "Capinha QA", price: 29.9, available_quantity: 11, attributes: [] },
+  MLB8103: { title: "Película QA", price: 19.9, available_quantity: 30, attributes: [{ id: "SELLER_SKU", value_name: "PEL-QA" }] },
+}
 const shortGrants = new Set(["expiring", "revoked", "lost"])
 const grantKey = (kind) => `${clientId}:${sellers[kind]}`
 let sequence = 0
@@ -32,7 +49,10 @@ function token(kind, expires = 21_600) {
 
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input))
-  if (url.origin !== "https://api.mercadolibre.com") return liveFetch(input, init)
+  if (url.origin !== "https://api.mercadolibre.com") {
+    if (["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return liveFetch(input, init)
+    throw new Error("Destino de rede bloqueado no fixture Marketplace.")
+  }
   const req = new Request(input, init)
   const emit = (event) => appendFileSync(evidence, event + "\n")
   if (url.pathname === "/oauth/token" && req.method === "POST") {
@@ -86,11 +106,57 @@ globalThis.fetch = async (input, init) => {
       status: { site_status: "active" }, tags: kind === "commercial" ? [] : ["test_user"], email: "never-expose@example.invalid",
     })
   }
+if (req.method !== "GET") {
+    emit("blocked_write")
+    return Response.json({ error: "write_blocked" }, { status: 405 })
+  }
+  if (kind === "lifecycle") {
+    const time = "2026-12-12T11:15:00Z"
+    const orderId = "90071992547409931"
+    if (url.pathname === "/orders/search" && url.searchParams.get("seller") === String(id)) {
+      emit("lifecycle_search")
+      return Response.json({ paging: { total: 1, offset: 0 }, results: [{ id: orderId, seller: { id } }] })
+    }
+    if (url.pathname === `/orders/${orderId}`) {
+      emit("lifecycle_order")
+      return Response.json({
+        id: orderId, seller: { id }, status: "paid", date_created: time, last_updated: time,
+        pack_id: 71000, currency_id: "BRL", total_amount: 49.90, paid_amount: 49.90,
+        order_items: [{ item: { id: "MLB900710", title: "Camiseta sintética" }, quantity: 2, unit_price: 24.95 }],
+        payments: [{ id: 73300, status: "approved", transaction_amount: 49.90 }],
+      })
+    }
+    if (url.pathname === `/orders/${orderId}/shipments`) return Response.json({ id: 74000 })
+    if (url.pathname === "/packs/71000") {
+      return Response.json({ id: 71000, orders: [{ id: orderId }], status: "released", last_updated: time })
+    }
+    if (url.pathname === "/shipments/74000") {
+      return Response.json({ id: 74000, status: "ready_to_ship", last_updated: time, logistic_type: "drop_off" })
+    }
+    if (url.pathname === "/post-purchase/v1/claims/search") {
+      const claim = url.searchParams.get("resource") === "order"
+      return Response.json({ paging: { total: Number(claim) }, data: claim ? [{ id: 75500 }] : [] })
+    }
+    if (url.pathname === "/post-purchase/v1/claims/75500") {
+      return Response.json({
+        id: 75500, resource_id: orderId, resource: "order", status: "open", stage: "claim", last_updated: time,
+        players: [{ user_id: id, role: "respondent", type: "seller" }],
+      })
+    }
+    if (url.pathname === "/post-purchase/v2/claims/75500/returns") return Response.json({}, { status: 404 })
+  }
+
+
   if (req.method === "GET" && url.pathname === `/users/${id}/items/search`) {
     emit("search")
     const scroll = url.searchParams.get("scroll_id")
     if (url.searchParams.get("search_type") !== "scan" || url.searchParams.get("limit") !== "20") {
       return Response.json({ error: "parametros_invalidos" }, { status: 400 })
+    }
+    if (kind === "catalog") {
+      const key = scroll ?? ""
+      if (!Object.hasOwn(catalogPages, key)) return Response.json({ error: "scroll_invalido" }, { status: 400 })
+      return Response.json({ results: catalogPages[key], scroll_id: catalogNext[key], paging: { total: 3, limit: 20 } })
     }
     if (kind === "limited" && scroll) return Response.json({}, { status: 429, headers: { "Retry-After": "12" } })
     return Response.json({
@@ -101,6 +167,11 @@ globalThis.fetch = async (input, init) => {
   if (req.method === "GET" && url.pathname === "/items") {
     emit("multiget")
     const item = url.searchParams.get("ids")
+    if (kind === "catalog") {
+      return Response.json((item ?? "").split(",").map((itemId) => Object.hasOwn(catalogItems, itemId) ? { code: 200, body: {
+        id: itemId, seller_id: id, status: "active", currency_id: "BRL", category_id: "MLB43", ...catalogItems[itemId],
+      } } : { code: 404, body: null }))
+    }
     return Response.json([{ code: 200, body: {
       id: item, seller_id: id, status: "active", currency_id: "BRL", price: 69.9, available_quantity: 7, category_id: "MLB42",
       attributes: [{ id: "COLOR", value_name: "Azul" }, { id: "SELLER_SKU", value_name: "SKU-QA" }],
