@@ -156,9 +156,9 @@ export async function POST(req: Request) {
         },
       })
       if (!order) return meliJson({ code: "order_not_found" }, 404)
-      const holds = await prisma.stockPositionHold.findMany({
+      const holds = scope.source === "synthetic" && parityFixtureConfigured() ? await prisma.stockPositionHold.findMany({
         where: { storeId: scope.storeId, channel: "mercado_livre", accountRef: holdAccount(scope), requestRef: input.externalId },
-      })
+      }) : []
       const byId = new Map(holds.map((hold) => [hold.id, hold]))
       const items = order.items.map((item) => ({
         ...item,

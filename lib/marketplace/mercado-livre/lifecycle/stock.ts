@@ -68,7 +68,7 @@ export async function stockReconciliationPending(tx: Tx, storeId: string, produc
 export async function applyOrderStock(
   core: AtomicScope | null, scope: LineScope, line: MeliLifecycleOrderItem, phase: StockPhase, evidence: string,
 ) {
-  if (!core) return "activation_blocked"
+  if (!core) return scope.source === "synthetic" && !line.productId ? "unlinked" : "activation_blocked"
   const { tx } = core
   const { holds, allocations } = await readOrderStock(tx, scope)
   if (allocations.some((row) => !row.coreHoldId && (row.reserved || row.shipped))) return "legacy_stock_reconciliation"
