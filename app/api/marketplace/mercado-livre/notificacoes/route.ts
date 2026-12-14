@@ -8,7 +8,7 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 export async function POST(request: Request) {
-  const lifecycle = lifecycleRuntime()
+  const lifecycle = await lifecycleRuntime()
   if (!lifecycle) return meliJson({ code: "not_configured" }, 404)
   const event = await readNotification(request)
   if (!event || event.appId !== lifecycle.config.clientId) return meliJson({ code: "invalid_request" }, 400)

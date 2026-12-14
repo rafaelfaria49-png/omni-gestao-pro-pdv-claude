@@ -2,18 +2,24 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { PrismaClient } from "@/generated/prisma"
 import { applyStockMutationTx } from "@/lib/estoque/stock-ledger-service"
+import { moveAtomicFixture } from "@/lib/estoque/position/atomic-lab"
+import { enrollAtomicStock } from "@/lib/estoque/position/atomic-stock"
+import { attestFoundationFixture, foundationFixtureUrl, observeStockPosition } from "@/lib/estoque/position/service"
+import { upsertVendaInTransaction } from "@/lib/ops-upsert-venda"
+import { bindPhysicalListing } from "@/lib/marketplace/mercado-livre/lifecycle/physical-binding"
+import { processAvailabilityEvent } from "@/lib/marketplace/mercado-livre/lifecycle/availability-outbox"
 import { orderSchema, shipmentSchema, type OrderSnapshot, type ReadContext } from "@/lib/marketplace/mercado-livre/lifecycle/contracts"
 import { persistOrder, saveAfterSale } from "@/lib/marketplace/mercado-livre/lifecycle/orders"
 import { acceptNotification, completeLifecycleJob, failLifecycleJob, leaseLifecycleJob, replayLifecycleJob } from "@/lib/marketplace/mercado-livre/lifecycle/queue"
 import { calculateShadow } from "@/lib/marketplace/mercado-livre/lifecycle/shadow"
-import { receivePhysicalReturn } from "@/lib/marketplace/mercado-livre/lifecycle/stock"
+import { holdAccount, receivePhysicalReturn } from "@/lib/marketplace/mercado-livre/lifecycle/stock"
 import { MeliFailure } from "@/lib/marketplace/mercado-livre/errors"
 import { prisma } from "@/lib/prisma"
 
 const url = process.env.MELI_LIFECYCLE_TEST_DATABASE_URL
 const dsn = url && URL.canParse(url) ? new URL(url) : null
 if (!url || !dsn || dsn.protocol !== "postgresql:" || dsn.hostname !== "127.0.0.1" || !dsn.port ||
-    !/^\/omni_meli_lifecycle(?:_[a-z0-9]{1,20})?$/.test(dsn.pathname) || dsn.search || dsn.hash ||
+    !/^\/omni_stock_position_meliparity[a-z0-9]{0,12}$/.test(dsn.pathname) || dsn.search || dsn.hash ||
     process.env.DATABASE_URL !== url || process.env.DIRECT_URL !== url) {
   throw new Error("BLOQUEIO_EXPLICITO_PG: use MELI_LIFECYCLE_TEST_DATABASE_URL no PostgreSQL descartável.")
 }
@@ -51,6 +57,7 @@ async function updateOrder(value: OrderSnapshot) {
 }
 
 beforeAll(async () => {
+  await attestFoundationFixture(db, foundationFixtureUrl())
   for (const storeScope of [scope, other]) {
     await db.store.create({ data: { id: storeScope.storeId, name: storeScope.storeId, cnpj: "" } })
   }
@@ -60,6 +67,12 @@ beforeAll(async () => {
     kind: "entrada", quantidade: 10, produtoId: product, depositoId: deposito, origem: "test", idempotencyKey: "meli-fixture",
   }))
   expect(seeded.ok).toBe(true)
+  const opened = await observeStockPosition(db, { storeId: scope.storeId, userId: "qa-reviewed" }, {
+    identity: { productId: product, warehouseId: deposito, variantId: null, apparatusId: null },
+    evidence: { observedBy: actor, ref: "opening-qa", digest: "a".repeat(64) },
+    quantity: "10", measure: "UN", observedAt: attemptTime, expectedRevision: 0, idempotencyKey: "opening-qa",
+  })
+  await enrollAtomicStock(db, scope.storeId, product)
   for (const externalItemId of [listing, listing2]) {
     const row = await db.marketplaceExternalListing.create({
       data: { storeId: scope.storeId, sellerId: scope.sellerId, provider: "MERCADO_LIVRE", externalItemId,
@@ -67,7 +80,11 @@ beforeAll(async () => {
     })
     await db.marketplaceListingLink.create({ data: { storeId: scope.storeId, externalListingId: row.id,
       produtoId: product, matchedBy: "manual", confirmedBy: actor } })
+    await db.$transaction((tx) => bindPhysicalListing(tx, scope, { listingId: row.id, positionId: opened.positionId,
+      unitsPerPack: BigInt(1), evidenceRef: "fixture-confirmed-position" }))
   }
+
+
 })
 afterAll(async () => { await Promise.all([db.$disconnect(), prisma.$disconnect()]) })
 
@@ -105,12 +122,16 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     await Promise.all([updateOrder(snapshot(orderId, { quantity: 4 })), updateOrder(snapshot(orderId, { quantity: 4 }))])
     const where = { ...scope, externalId: orderId }
     const allocation = () => db.meliLifecycleAllocation.findFirstOrThrow({ where })
-    expect((await allocation()).reserved).toBe(4)
+    const hold = () => db.stockPositionHold.findFirstOrThrow({
+      where: { storeId: scope.storeId, requestRef: orderId, accountRef: holdAccount(scope) },
+    })
+    expect(await hold()).toMatchObject({ quantityBase: BigInt(4), state: "ACTIVE", expiresAt: null })
     await updateOrder(snapshot(orderId, { quantity: 3, version: "2026-12-12T10:30:00Z" }))
-    expect((await allocation()).reserved).toBe(3)
+    expect(await hold()).toMatchObject({ releasedBase: BigInt(1), state: "ACTIVE" })
     expect(await updateOrder(snapshot(orderId))).toBe("older_snapshot")
     await Promise.all([1, 2].map(() => updateOrder(snapshot(orderId, { quantity: 3, version: afterDispatch, shipment: "shipped" }))))
-    expect(await allocation()).toMatchObject({ shipped: 3, reserved: 0 })
+    expect(await allocation()).toMatchObject({ shipped: 0, reserved: 0, coreLineId: expect.any(String) })
+    expect(await hold()).toMatchObject({ consumedBase: BigInt(3) })
     expect((await db.produto.findUniqueOrThrow({ where: { id: product } })).stock).toBe(7)
     await updateOrder(snapshot(orderId, { status: "cancelled", quantity: 3, version: afterCancel, shipment: "shipped" }))
     expect((await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).condition).toBe("return_review")
@@ -131,7 +152,9 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     await expect(db.$transaction((tx) => receivePhysicalReturn(tx, scope, actor, {
       ...receipt, evidenceId: "excede-retorno",
     }))).rejects.toMatchObject({ code: "invalid_request" })
-    expect(await allocation()).toMatchObject({ shipped: 3, reserved: 0, restored: 1 })
+    expect(await allocation()).toMatchObject({ shipped: 0, reserved: 0, restored: 0 })
+    const reversal = await db.stockPhysicalLedgerLine.findUniqueOrThrow({ where: { id: first.physicalLineId! } })
+    expect(reversal.originalId).toBe((await allocation()).coreLineId)
     expect((await db.produto.findUniqueOrThrow({ where: { id: product } })).stock).toBe(8)
   })
 
@@ -144,14 +167,14 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     const proposals = await db.meliLifecycleProposal.findMany({ where: scope, orderBy: { targetKey: "asc" } })
     expect(proposals.map((row) => row.quantity)).toEqual([3, 2])
     await updateOrder(snapshot(externalId, { quantity: 3, version: afterCancel, status: "cancelled" }))
-    expect((await db.meliLifecycleAllocation.findFirstOrThrow({ where: { ...scope, externalId } })).reserved).toBe(0)
+    expect(await db.stockPositionHold.findFirstOrThrow({ where: { storeId: scope.storeId, requestRef: externalId } })).toMatchObject({ state: "RELEASED" })
     await calc()
     const proposed = await db.meliLifecycleProposal.findMany({ where: scope, orderBy: [{ createdAt: "desc" }, { targetKey: "asc" }], take: 2 })
     expect(proposed.reduce((sum, proposal) => sum + (proposal.quantity ?? 0), 0)).toBe(8)
     expect(await db.meliLifecycleOrder.count({ where: other })).toBe(0)
     await expect(db.meliLifecycleAllocation.create({
       data: { ...other, externalId, lineKey: `${listing}:`, depositoId: deposito, reserved: 1 },
-    })).rejects.toMatchObject({ code: "P2003" })
+    })).rejects.toThrow(/meli_stock_reference_fence/)
   })
 
   it("preserva a variante confirmada e bloqueia a reserva sem saldo canônico granular", async () => {
@@ -178,7 +201,7 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     await updateOrder(order)
     const where = { ...scope, externalId: order.order.id }
     expect(await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).toMatchObject({
-      variantId: variant.id, productId: variantFixture, condition: "variant_stock_blocked",
+      variantId: variant.id, productId: variantFixture, condition: "physical_binding_review",
     })
     expect(await db.meliLifecycleAllocation.count({ where })).toBe(0)
   })
@@ -189,50 +212,24 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     const rows = await db.meliLifecycleOrderItem.findMany({ where: { ...scope, externalId: { in: ids } } })
     expect(rows.map(({ condition }) => condition).sort()).toEqual(["insufficient_stock", "reserved"])
     const winner = rows.find(({ condition }) => condition === "reserved")!
-    const active = () => db.meliLifecycleAllocation.aggregate({
-      where: { ...scope, externalId: { in: ids } }, _sum: { reserved: true },
+    const active = () => db.stockPositionHold.aggregate({
+      where: { storeId: scope.storeId, accountRef: holdAccount(scope), requestRef: { in: ids }, state: "ACTIVE" }, _sum: { quantityBase: true },
     })
-    expect((await active())._sum.reserved).toBe(7)
+    expect((await active())._sum.quantityBase).toBe(BigInt(7))
     await Promise.all([
       updateOrder(snapshot(winner.externalId, { quantity: 7, status: "cancelled", version: afterCancel })),
       updateOrder(snapshot(winner.externalId, { quantity: 7 })),
     ])
-    expect((await active())._sum.reserved).toBe(0)
+    expect((await active())._sum.quantityBase).toBeNull()
     expect((await db.produto.findUniqueOrThrow({ where: { id: product } })).stock).toBe(8)
   })
 
-  it("não reserva nem propõe uma quantidade quando os depósitos divergem do saldo canônico", async () => {
-    const order = snapshot("104070", { quantity: 1 })
-    await db.produto.update({ where: { id: product }, data: { stock: 7 } })
-    try {
-      await updateOrder(order)
-      const where = { ...scope, externalId: order.order.id }
-      expect(await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).toMatchObject({ condition: "stock_drift_review" })
-      expect(await db.meliLifecycleAllocation.count({ where })).toBe(0)
-      await db.$transaction((tx) => calculateShadow(tx, scope))
-      expect(await db.meliLifecycleProposal.findFirstOrThrow({
-        where: { ...scope, targetKey: `${listing}:` }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      })).toMatchObject({ state: "stock_drift_review", quantity: null })
-    } finally {
-      await db.produto.update({ where: { id: product }, data: { stock: 8 } })
-    }
-  })
-
-  it("bloqueia estoque quando depósitos positivos e negativos mascaram a divergência na soma", async () => {
+  it("recusa downgrade que alteraria o espelho ou escreveria saldo negativo em outro depósito", async () => {
+    await expect(db.produto.update({ where: { id: product }, data: { stock: 7 } })).rejects.toThrow(/stock_atomic_legacy_fence/)
     const negative = await db.deposito.create({ data: { storeId: scope.storeId, codigo: "QA-NEGATIVO", nome: "Saldo divergente" } })
-    const mainBalance = { produtoId_depositoId: { produtoId: product, depositoId: deposito } }
-    await db.produtoDeposito.update({ where: mainBalance, data: { quantidade: 10 } })
-    await db.produtoDeposito.create({ data: { storeId: scope.storeId, produtoId: product, depositoId: negative.id, quantidade: -2 } })
-    try {
-      const order = snapshot("104075", { quantity: 9 })
-      await updateOrder(order)
-      const where = { ...scope, externalId: order.order.id }
-      expect(await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).toMatchObject({ condition: "stock_drift_review" })
-      expect(await db.meliLifecycleAllocation.count({ where })).toBe(0)
-    } finally {
-      await db.produtoDeposito.update({ where: mainBalance, data: { quantidade: 8 } })
-      await db.deposito.delete({ where: { id: negative.id } })
-    }
+    await expect(db.produtoDeposito.create({ data: { storeId: scope.storeId, produtoId: product,
+      depositoId: negative.id, quantidade: -2 } })).rejects.toThrow(/stock_atomic_legacy_fence/)
+    expect((await db.produto.findUniqueOrThrow({ where: { id: product } })).stock).toBe(8)
   })
 
   it("bloqueia saldo agregado quando um vínculo simples passa a apontar para uma grade", async () => {
@@ -242,12 +239,12 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     try {
       await updateOrder(order)
       const where = { ...scope, externalId: order.order.id }
-      expect(await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).toMatchObject({ condition: "variant_stock_blocked" })
+      expect(await db.meliLifecycleOrderItem.findFirstOrThrow({ where })).toMatchObject({ condition: "physical_position_unproven" })
       expect(await db.meliLifecycleAllocation.count({ where })).toBe(0)
       await db.$transaction((tx) => calculateShadow(tx, scope))
       expect(await db.meliLifecycleProposal.findFirstOrThrow({
         where: { ...scope, targetKey: `${listing}:` }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      })).toMatchObject({ state: "variant_stock_blocked", quantity: null })
+      })).toMatchObject({ state: "physical_position_unproven", quantity: null })
     } finally {
       await db.vestuarioProdutoGrade.deleteMany({ where: { storeId: scope.storeId, produtoId: product } })
     }
@@ -276,5 +273,172 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     await updateOrder(changed)
     const stored = await db.meliLifecycleOrderItem.findFirstOrThrow({ where: { ...scope, externalId: changed.order.id } })
     expect(stored).toMatchObject({ condition: "unlinked", productId: null, variantId: null })
+  })
+  it("admite pedido sintético antes do PDV e mantém uma única baixa física", async () => {
+    const productId = "parity-five"
+    const onlineListing = "MLB701199"
+    const externalId = "100301"
+    await db.produto.create({ data: { id: productId, storeId: scope.storeId, name: productId, price: 10, stock: 5 } })
+    await db.produtoDeposito.create({ data: { storeId: scope.storeId, produtoId: productId, depositoId: deposito, quantidade: 5 } })
+    const opened = await observeStockPosition(db, { storeId: scope.storeId, userId: "qa-reviewed" }, {
+      identity: { productId, warehouseId: deposito, variantId: null, apparatusId: null },
+      evidence: { observedBy: actor, ref: productId, digest: "b".repeat(64) },
+      quantity: "5", measure: "UN", observedAt: attemptTime, expectedRevision: 0, idempotencyKey: productId,
+    })
+    await enrollAtomicStock(db, scope.storeId, productId)
+    const external = await db.marketplaceExternalListing.create({ data: {
+      storeId: scope.storeId, sellerId: scope.sellerId, provider: "MERCADO_LIVRE", externalItemId: onlineListing,
+      title: productId, status: "active", firstImportId: "qa", lastImportId: "qa", lastSeenAt: new Date(),
+    } })
+    await db.marketplaceListingLink.create({ data: { storeId: scope.storeId, externalListingId: external.id,
+      produtoId: productId, matchedBy: "manual", confirmedBy: actor } })
+    const binding = { listingId: external.id, positionId: opened.positionId, unitsPerPack: BigInt(1), evidenceRef: "laboratorio" }
+    await expect(db.$transaction((tx) => bindPhysicalListing(tx, { ...scope, appId: "99990002" }, binding))).rejects.toThrow()
+    await expect(db.$transaction((tx) => bindPhysicalListing(tx, { ...scope, sellerId: other.sellerId }, binding))).rejects.toThrow()
+    await db.$transaction((tx) => bindPhysicalListing(tx, scope, binding))
+    const online = snapshot(externalId, { item: onlineListing })
+    await expect(db.$transaction(async (tx) => {
+      await persistOrder(tx, scope, online)
+      throw new Error("rollback de reserva")
+    })).rejects.toThrow("rollback de reserva")
+    expect(await db.stockPositionHold.count({ where: { requestRef: externalId } })).toBe(0)
+    expect(await db.stockAvailabilityEvent.count({ where: { positionId: opened.positionId } })).toBe(1)
+    await updateOrder(online)
+    const session = await db.sessaoCaixa.create({ data: { storeId: scope.storeId, operador: actor } })
+    const sell = (qty: number) => db.$transaction((tx) => upsertVendaInTransaction(tx, scope.storeId, {
+      id: "paridade-pdv-" + qty, at: new Date().toISOString(), sessaoId: session.id, total: qty * 10,
+      paymentBreakdown: { dinheiro: qty * 10 },
+      lines: [{ inventoryId: productId, produtoId: productId, depositoId: deposito, quantity: qty, unitPrice: 10, lineTotal: qty * 10 }],
+    }, actor, { enforceStock: true }))
+    await expect(sell(4)).rejects.toThrow(/estoque|saldo/i)
+    expect(await db.venda.count({ where: { storeId: scope.storeId, pedidoId: "paridade-pdv-4" } })).toBe(0)
+    const sold = await sell(3)
+    expect((await sell(3)).venda.id).toBe(sold.venda.id)
+    const dispatch = snapshot(externalId, { item: onlineListing, version: afterDispatch, shipment: "shipped" })
+    await expect(db.$transaction(async (tx) => {
+      await persistOrder(tx, scope, dispatch)
+      throw new Error("rollback de baixa")
+    })).rejects.toThrow("rollback de baixa")
+    expect((await db.stockAtomicBalance.findUniqueOrThrow({ where: { positionId: opened.positionId } })).physicalBase).toBe(BigInt(2))
+    await updateOrder(dispatch)
+    await updateOrder(dispatch)
+    expect((await db.stockAtomicBalance.findUniqueOrThrow({ where: { positionId: opened.positionId } })).physicalBase).toBe(BigInt(0))
+    expect(await db.stockPhysicalLedgerLine.count({ where: { positionId: opened.positionId, origin: "marketplace" } })).toBe(1)
+  })
+
+  it("reconcilia confirmação perdida por checkpoint e cerca o worker com lease vencido", async () => {
+    const pending = () => db.stockAvailabilityEvent.count({ where: { storeId: scope.storeId, completedAt: null } })
+    for (let left = await pending(); left > 0; left = await pending()) {
+      expect(await processAvailabilityEvent(db, scope)).toEqual({ processed: true })
+    }
+    const adjust = async (key: string) => {
+      const balance = await db.stockAtomicBalance.findFirstOrThrow({ where: { storeId: scope.storeId, productId: "parity-five" } })
+      await moveAtomicFixture(db, scope.storeId, {
+        productId: balance.productId, key, measure: "UN", actor,
+        legs: [{ positionId: balance.positionId, deltaBase: "1", expectedRevision: balance.revision }],
+      })
+    }
+    await adjust("paridade-outbox-ack")
+    const result = await processAvailabilityEvent(db, scope, { afterAccept: () => { throw new Error("resposta perdida") } })
+    expect(result).toMatchObject({ processed: true, reconciliationPending: true })
+    const checkpoints = await db.meliShadowCheckpoint.findMany({ where: { storeId: scope.storeId }, orderBy: { targetKey: "asc" } })
+    expect(checkpoints.length).toBeGreaterThan(0)
+    await db.stockAvailabilityEvent.updateMany({ where: { storeId: scope.storeId, completedAt: null }, data: { leaseUntil: new Date(0) } })
+    expect(await processAvailabilityEvent(db, scope)).toMatchObject({ processed: true })
+    expect(await db.meliShadowCheckpoint.findMany({ where: { storeId: scope.storeId }, orderBy: { targetKey: "asc" } })).toEqual(checkpoints)
+    await adjust("paridade-outbox-fence")
+    let takeover: unknown
+    const stale = await processAvailabilityEvent(db, scope, { beforeAccept: async () => {
+      await db.stockAvailabilityEvent.updateMany({ where: { storeId: scope.storeId, completedAt: null }, data: { leaseUntil: new Date(0) } })
+      takeover = await processAvailabilityEvent(db, scope)
+    } })
+    expect(stale).toMatchObject({ staleLease: true })
+    expect(takeover).toMatchObject({ processed: true })
+    expect(await pending()).toBe(0)
+    const refreshed = await db.meliShadowCheckpoint.findFirstOrThrow({ where: { storeId: scope.storeId, targetKey: "MLB701199:" } })
+    expect(refreshed.quantity).toBe(2)
+  })
+
+
+  it("preserva as duas unidades quando cancelamento é a primeira notícia de expedição", async () => {
+    const externalId = "100399"
+    await updateOrder(snapshot(externalId))
+    await updateOrder(snapshot(externalId, { version: afterDispatch, shipment: "cancelled" }))
+    expect(await db.stockPositionHold.findFirstOrThrow({ where: { storeId: scope.storeId, requestRef: externalId } }))
+      .toMatchObject({ state: "ACTIVE", releasedBase: BigInt(0) })
+    await updateOrder(snapshot(externalId, { status: "cancelled", version: afterCancel, shipment: "shipped" }))
+    const line = await db.meliLifecycleOrderItem.findFirstOrThrow({ where: { ...scope, externalId } })
+    const hold = await db.stockPositionHold.findFirstOrThrow({ where: { storeId: scope.storeId, requestRef: externalId } })
+    expect(line.condition).toBe("dispatch_reconciliation_required")
+    expect(hold).toMatchObject({ state: "ACTIVE", releasedBase: BigInt(0), consumedBase: BigInt(0) })
+    await updateOrder(snapshot(externalId, { status: "cancelled", version: "2026-12-12T13:00:00Z", shipment: "cancelled" }))
+    expect(await db.stockPositionHold.findUniqueOrThrow({ where: { id: hold.id } }))
+      .toMatchObject({ state: "ACTIVE", releasedBase: BigInt(0), consumedBase: BigInt(0) })
+    expect(await updateOrder(snapshot(externalId, { version: "2026-12-12T14:00:00Z" }))).toBe("missing_shipping_review")
+  })
+
+  it("reserva pacote de 275 gramas e deixa a fração no núcleo sem alterar espelhos inteiros", async () => {
+    const productId = "parity-mass"
+    const onlineListing = "MLB701200"
+    const externalId = "100400"
+    await db.produto.create({ data: { id: productId, storeId: scope.storeId, name: productId, price: 10, stock: 0,
+      metadata: { comercial: { version: 1, modoVenda: "peso", unidade: "KG", basePreco: "KG" } } } })
+    const opened = await observeStockPosition(db, { storeId: scope.storeId, userId: "qa-reviewed" }, {
+      identity: { productId, warehouseId: deposito, variantId: null, apparatusId: null },
+      evidence: { observedBy: actor, ref: productId, digest: "c".repeat(64) },
+      quantity: "1.275", measure: "KG", observedAt: attemptTime, expectedRevision: 0, idempotencyKey: productId,
+    })
+    await enrollAtomicStock(db, scope.storeId, productId)
+    const external = await db.marketplaceExternalListing.create({ data: {
+      storeId: scope.storeId, sellerId: scope.sellerId, provider: "MERCADO_LIVRE", externalItemId: onlineListing,
+      title: productId, status: "active", firstImportId: "qa", lastImportId: "qa", lastSeenAt: new Date(),
+    } })
+    await db.marketplaceListingLink.create({ data: { storeId: scope.storeId, externalListingId: external.id,
+      produtoId: productId, matchedBy: "manual", confirmedBy: actor } })
+    await db.$transaction((tx) => bindPhysicalListing(tx, scope, { listingId: external.id, positionId: opened.positionId,
+      unitsPerPack: BigInt(275), evidenceRef: "peso-fixo-declarado" }))
+    await updateOrder(snapshot(externalId, { item: onlineListing, quantity: 1 }))
+    const hold = await db.stockPositionHold.findFirstOrThrow({ where: { storeId: scope.storeId, requestRef: externalId } })
+    expect(hold.quantityBase).toBe(BigInt(275))
+    await updateOrder(snapshot(externalId, { item: onlineListing, quantity: 1, version: afterDispatch, shipment: "shipped" }))
+    expect((await db.stockAtomicBalance.findUniqueOrThrow({ where: { positionId: opened.positionId } })).physicalBase).toBe(BigInt(1000))
+    expect((await db.produto.findUniqueOrThrow({ where: { id: productId } })).stock).toBe(0)
+    await db.$transaction((tx) => calculateShadow(tx, scope))
+    const proposal = await db.meliLifecycleProposal.findFirstOrThrow({
+      where: { ...scope, targetKey: onlineListing + ":" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    })
+    expect(proposal.quantity).toBe(3)
+    expect(proposal.details).toMatchObject({ effectiveCommercialQuantity: 0, positions: [{ availableBase: "1000", unit: "GRAM" }] })
+  })
+
+  it("recalcula os checkpoints de todos os vendedores quando uma conta pausa sem mover estoque", async () => {
+    const productId = "parity-five"
+    const balance = await db.stockAtomicBalance.findFirstOrThrow({ where: { storeId: scope.storeId, productId } })
+    await moveAtomicFixture(db, scope.storeId, {
+      productId, key: "paridade-reparticao", measure: "UN", actor,
+      legs: [{ positionId: balance.positionId, deltaBase: "8", expectedRevision: balance.revision }],
+    })
+    const seller = { ...scope, sellerId: "745099" }
+    const externalId = "MLB701299"
+    const listing = await db.marketplaceExternalListing.create({ data: {
+      storeId: scope.storeId, sellerId: seller.sellerId, provider: "MERCADO_LIVRE", externalItemId: externalId,
+      title: productId, status: "active", firstImportId: "qa", lastImportId: "qa", lastSeenAt: new Date(),
+    } })
+    await db.marketplaceListingLink.create({ data: { storeId: scope.storeId, externalListingId: listing.id,
+      produtoId: productId, matchedBy: "manual", confirmedBy: actor } })
+    await db.$transaction((tx) => bindPhysicalListing(tx, seller, { listingId: listing.id,
+      positionId: balance.positionId, unitsPerPack: BigInt(1), evidenceRef: "paridade-alias" }))
+    const setPaused = (paused: boolean) => db.meliLifecyclePolicy.upsert({
+      where: { meli_policy_key: scope }, create: { ...scope, depositoIds: [deposito], paused }, update: { paused },
+    })
+    const check = (targetKey: string) => db.meliShadowCheckpoint.findFirstOrThrow({ where: { storeId: scope.storeId, targetKey } })
+    await setPaused(true)
+    await db.$transaction((tx) => calculateShadow(tx, scope))
+    expect((await check("MLB701199:")).quantity).toBeNull()
+    expect((await check(externalId + ":")).quantity).toBe(10)
+    await setPaused(false)
+    await db.$transaction((tx) => calculateShadow(tx, scope))
+    expect((await check("MLB701199:")).quantity).toBe(5)
+    expect((await check(externalId + ":")).quantity).toBe(5)
   })
 })

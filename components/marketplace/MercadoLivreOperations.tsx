@@ -61,7 +61,11 @@ type Overview = {
   jobs?: { id: string; kind: string; status: string; attempts: number; replays: number; diagnostic: string | null; updatedAt: string; readyAt: string }[]
   jobTotals?: { status: string; _count: { _all: number } }[]
   proposals?: { id: string; targetKey: string; quantity: number | null; externalQty: number | null; state: string; createdAt: string;
-    details: { physical?: number; reserved?: number; safetyMargin?: number; sharedTarget?: string; externalSnapshotAt?: string } }[]
+    details: { externalSnapshotAt?: string; positions?: { positionId: string; productId: string; warehouseId: string | null;
+      variantId: string | null; unit: "UNIT" | "GRAM" | null; revision: number | null; physicalBase: string | null;
+      reservedBase: string | null; marginBase: string | null; availableBase: string | null; proposedBase: string }[] } }[]
+  parity?: { pending: number; failed: number; oldestPendingAt: string | null; orphanHolds: number;
+    conflicts: number; lastReconciledAt: string | null } | null
   cases?: { kind: string; externalId: string; status: string; versionAt: string;
     summary: { resource?: string; resource_id?: string; orders?: { order_id: string; return_quantity: number }[] } }[]
   policy?: Policy; deposits?: { id: string; nome: string }[]
@@ -288,11 +292,18 @@ export function MercadoLivreOperations({ storeId }: { storeId: string }) {
                   onClick={() => void run({ action: "shadow" }, "Reconciliação adicionada à fila.")}>Enfileirar reconciliação</Button>
               </div>
             </form>}
+            {data.parity && <p className="mt-3 text-sm text-muted-foreground">
+              Eventos pendentes {data.parity.pending} · Falhas {data.parity.failed} · Holds órfãos {data.parity.orphanHolds} · Conflitos {data.parity.conflicts}
+              {data.parity.oldestPendingAt && ` · Pendente desde ${date(data.parity.oldestPendingAt)}`}
+              {data.parity.lastReconciledAt && ` · Última conciliação simulada ${date(data.parity.lastReconciledAt)}`}
+            </p>}
             <ul className="mt-3 divide-y">{data.proposals?.map((row) => <li key={row.id} className="py-2 text-sm">
               <p className="font-medium">{row.targetKey} · {label(row.state)}</p>
               <p className="text-xs text-muted-foreground">Proposta {row.quantity ?? "indisponível"} · Catálogo importado {row.externalQty ?? "indisponível"}{row.details.externalSnapshotAt && ` (${date(row.details.externalSnapshotAt)})`} · Calculado {date(row.createdAt)}</p>
-              {row.details.physical !== undefined && <p className="text-xs text-muted-foreground">
-                Físico {row.details.physical} · Reservado {row.details.reserved} · Margem {row.details.safetyMargin}</p>}
+              {row.details.positions?.map((position) => <div key={position.positionId} className="text-xs text-muted-foreground">
+                <p>Produto {position.productId} · Depósito {position.warehouseId ?? "sem prova"}{position.variantId && ` · Variante ${position.variantId}`} · Posição {position.positionId} · Revisão {position.revision ?? "—"}</p>
+                <p>Físico {position.physicalBase ?? "—"} · Reservado {position.reservedBase ?? "—"} · Margem {position.marginBase ?? "—"} · Disponível {position.availableBase ?? "—"} · Proposto {position.proposedBase} {position.unit === "GRAM" ? "g" : "un"}</p>
+              </div>)}
             </li>)}</ul>
             {!data.proposals?.length && <p className="text-sm text-muted-foreground">Nenhuma proposta calculada.</p>}
           </Section>

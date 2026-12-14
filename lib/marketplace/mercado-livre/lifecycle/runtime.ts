@@ -1,4 +1,8 @@
 import "server-only"
+import type { Prisma } from "@/generated/prisma"
+import { atomicFixtureConfigured, openAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
+import { attestFoundationFixture, foundationFixtureUrl } from "@/lib/estoque/position/service"
+import { prisma } from "@/lib/prisma"
 import { mercadoLivreConfig } from "../config"
 import type { ReadContext } from "./contracts"
 
@@ -17,18 +21,35 @@ export function isolatedLifecycleDatabase(env: Readonly<Record<string, string | 
   }
 }
 
-export function lifecycleRuntime() {
+export function parityFixtureConfigured() {
+  if (!atomicFixtureConfigured() || ["preview", "production"].includes(process.env.VERCEL_ENV ?? "")) return false
+  try {
+    return /^\/omni_stock_position_meliparity[a-z0-9]{0,12}$/.test(foundationFixtureUrl().url.pathname)
+  } catch {
+    return false
+  }
+}
+
+export async function parityStockScope(tx: Prisma.TransactionClient, scope: ReadContext) {
+  if (scope.source !== "synthetic" || scope.appId !== "99990001" || !parityFixtureConfigured()) return null
+  return openAtomicStockTx(tx, scope.storeId)
+}
+
+export async function lifecycleRuntime() {
   const config = mercadoLivreConfig()
   if (!config || process.env.VERCEL_ENV === "production") return null
-  if (isolatedLifecycleDatabase() && config.testSellersOnly && !config.qaSellerId &&
+  if ((isolatedLifecycleDatabase() || parityFixtureConfigured()) && config.testSellersOnly && !config.qaSellerId &&
       config.clientId === "99990001" && config.origin.startsWith("https://127.0.0.1:") &&
       process.env.MELI_E2E_PROVIDER_EVENTS && Reflect.get(globalThis, Symbol.for("omni.meli.fixture-transport")) === true) {
+    if (parityFixtureConfigured()) {
+      try {
+        await attestFoundationFixture(prisma, foundationFixtureUrl())
+      } catch {
+        return null
+      }
+    }
     return { config, source: "synthetic" as const }
   }
   if (OFFICIAL_ACCEPTANCE) return { config, source: "official" as const }
   return null
-}
-
-export function requireSyntheticStock(scope: ReadContext) {
-  if (scope.source !== "synthetic" || !isolatedLifecycleDatabase()) throw new Error("marketplace_stock_blocked")
 }

@@ -51,7 +51,7 @@ const positionSelect = {
   id: true, productId: true, warehouseId: true, variantId: true, apparatusId: true, stockUnitKey: true,
   kind: true, unit: true, quantityBase: true, revision: true, observedAt: true,
   observations: { orderBy: { revision: "desc" }, take: 1, select: { quantityBase: true, revision: true, observedAt: true } },
-  warehouse: { select: { ativo: true } },
+  warehouse: { select: { ativo: true, principal: true } },
   variant: { select: { ativo: true, cor: { select: { ativo: true } }, tamanho: { select: { ativo: true } } } },
   apparatus: { select: { status: true, propriedade: true, identificadores: { select: { tipo: true, valor: true, storeId: true } } } },
 } satisfies Prisma.StockPositionSelect
@@ -139,7 +139,7 @@ export async function readAtomicCommand(scope: AtomicScope, key: string, intentD
 
 type Balance = Awaited<ReturnType<typeof getAtomicPositions>>[number]
 type HoldAmounts = { quantityBase: bigint; consumedBase: bigint; releasedBase: bigint }
-function heldRemaining(hold: HoldAmounts) { return hold.quantityBase - hold.consumedBase - hold.releasedBase }
+export function heldRemaining(hold: HoldAmounts) { return hold.quantityBase - hold.consumedBase - hold.releasedBase }
 
 async function activeReserves(scope: AtomicScope, balance: Balance) {
   const rows = await scope.tx.stockPositionHold.findMany({
@@ -152,6 +152,16 @@ async function activeReserves(scope: AtomicScope, balance: Balance) {
 function assertPosition(balance: Balance | undefined, scope: AtomicScope, revision?: number, requireEligible = true): asserts balance is Balance {
   if (!balance || (requireEligible && !identityEligible(balance.position, scope.storeId))) throw new AtomicStockError("ATOMIC_POSITION_UNPROVEN")
   if (revision !== undefined && revision !== balance.revision) throw new AtomicStockError("ATOMIC_STALE_REVISION")
+}
+
+export async function atomicAvailability(scope: AtomicScope, productId: string) {
+  const rows = await getAtomicPositions(scope, productId)
+  return Promise.all(rows.map(async (balance) => {
+    const reservedBase = await activeReserves(scope, balance)
+    const free = balance.physicalBase - reservedBase - balance.marginBase
+    const eligible = identityEligible(balance.position, scope.storeId)
+    return { ...balance, reservedBase, eligible, availableBase: eligible && free > zero ? free : zero }
+  }))
 }
 
 export type MoveLeg = { positionId: string; deltaBase: bigint; expectedRevision?: number; originalId?: string }
@@ -256,71 +266,74 @@ export async function finishAtomicMovement(scope: AtomicScope, prepared: Awaited
 
 type HoldInput = { productId: string; positionId: string; key: string; quantityBase: bigint; expectedRevision: number } & (
   | { kind: "RESERVE"; channel: string; accountRef: string; requestRef: string; lineRef: string; expiresAt: Date | null; paymentCleared: boolean }
-  | { kind: "RELEASE" | "EXPIRE"; holdId: string; holdRevision: number; proof: { kind: "canceled" | "unpaid"; ref: string; reconciliationKey?: string } }
+  | { kind: "RELEASE" | "EXPIRE"; holdId: string; holdRevision: number; proof: { kind: "canceled" | "unpaid" | "quantity_reduced"; ref: string; reconciliationKey?: string } }
 )
 
 export async function changeAtomicHold(db: Pick<PrismaClient, "$transaction">, storeId: string, input: HoldInput) {
+  return db.$transaction(async (tx) => changeAtomicHoldTx(await openAtomicStockTx(tx, storeId), input))
+}
+
+export async function changeAtomicHoldTx(scope: AtomicScope, input: HoldInput) {
+  const { tx, storeId } = scope
   const { productId, positionId, quantityBase, key, kind } = input
   if (quantityBase <= zero || quantityBase > quantityLimit || !key.trim()) throw new AtomicStockError("ATOMIC_INVALID_COMMAND")
   const intentDigest = commandDigest({ ...input, quantityBase: String(quantityBase) })
-  return db.$transaction(async (tx) => {
-    const scope = await openAtomicStockTx(tx, storeId)
-    const replay = await readAtomicCommand(scope, key, intentDigest)
-    if (replay) return replay.result
-    const admitting = kind === "RESERVE"
-    const rows = await getAtomicPositions(scope, productId, admitting)
-    const balance = rows.find((row) => row.positionId === positionId)
-    assertPosition(balance, scope, input.expectedRevision, admitting)
-    let reservedBase = await activeReserves(scope, balance)
-    const command = await tx.stockAtomicCommand.create({ data: { storeId, productId, key, intentDigest, kind, txTag: scope.txTag } })
-    let holdId: string
-    if (input.kind === "RESERVE") {
-      const { accountRef, requestRef, channel, lineRef, expiresAt, paymentCleared } = input
-      if (![accountRef, requestRef, channel, lineRef].every((value) => value.trim()) ||
-        (expiresAt && (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()))) {
-        throw new AtomicStockError("ATOMIC_INVALID_COMMAND")
-      }
-      if (balance.position.kind === "SERIALIZED" && (quantityBase !== one || balance.position.apparatus?.propriedade !== "loja" ||
-        balance.position.apparatus.status !== "disponivel")) throw new AtomicStockError("ATOMIC_POSITION_UNPROVEN")
-      if (balance.physicalBase - reservedBase - balance.marginBase < quantityBase) throw new AtomicStockError("ATOMIC_INSUFFICIENT")
-      const existing = await tx.stockPositionHold.findFirst({ where: { storeId, accountRef, channel, requestRef, lineRef, positionId } })
-      if (existing) throw new AtomicStockError("ATOMIC_HOLD_CONFLICT")
-      const hold = await tx.stockPositionHold.create({ data: {
-        storeId, productId, positionId, quantityBase, accountRef, channel, requestRef, lineRef, expiresAt, paymentCleared, state: "ACTIVE",
-      } })
-      holdId = hold.id
-      reservedBase += quantityBase
-    } else {
-      const hold = await tx.stockPositionHold.findFirst({ where: { id: input.holdId, storeId, productId, positionId, state: "ACTIVE" } })
-      const reconciliation = input.kind === "EXPIRE" && input.proof.reconciliationKey
-        ? await tx.stockAtomicCommand.findUnique({ where: { stock_atomic_command_key: { storeId, key: input.proof.reconciliationKey } } })
-        : null
-      const payment = reconciliation?.kind === "RECONCILE_PAYMENT" && reconciliation.productId === productId
-        ? reconciliation.result as { state?: string; holdId?: string; holdRevision?: number; observedAt?: string; reference?: string } : null
-      const freshUnpaid = Boolean(payment?.state === "unpaid" && payment.holdId === hold?.id &&
-        payment.holdRevision === hold?.revision && payment.reference === input.proof.ref && isFreshPaymentObservation(payment.observedAt ?? ""))
-      if (!hold || input.holdRevision !== hold.revision || !input.proof.ref.trim() || heldRemaining(hold) < quantityBase ||
-        (input.kind === "RELEASE" && input.proof.kind !== "canceled") ||
-        (input.kind === "EXPIRE" && (input.proof.kind !== "unpaid" || !hold.paymentCleared || !freshUnpaid ||
-          !hold.expiresAt || hold.expiresAt.getTime() > Date.now() || heldRemaining(hold) !== quantityBase))) {
-        throw new AtomicStockError("ATOMIC_HOLD_CONFLICT")
-      }
-      await tx.stockPositionHold.update({ where: { id: hold.id }, data: {
-        releasedBase: hold.releasedBase + quantityBase, revision: { increment: 1 },
-        state: heldRemaining(hold) === quantityBase ? "RELEASED" : "ACTIVE",
-      } })
-      holdId = hold.id
-      reservedBase -= quantityBase
+  const replay = await readAtomicCommand(scope, key, intentDigest)
+  if (replay) return replay.result
+  const admitting = kind === "RESERVE"
+  const rows = await getAtomicPositions(scope, productId, admitting)
+  const balance = rows.find((row) => row.positionId === positionId)
+  assertPosition(balance, scope, input.expectedRevision, admitting)
+  let reservedBase = await activeReserves(scope, balance)
+  const command = await tx.stockAtomicCommand.create({ data: { storeId, productId, key, intentDigest, kind, txTag: scope.txTag } })
+  let holdId: string
+  if (input.kind === "RESERVE") {
+    const { accountRef, requestRef, channel, lineRef, expiresAt, paymentCleared } = input
+    if (![accountRef, requestRef, channel, lineRef].every((value) => value.trim()) ||
+      (expiresAt && (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()))) {
+      throw new AtomicStockError("ATOMIC_INVALID_COMMAND")
     }
-    await tx.stockAtomicBalance.update({ where: { positionId }, data: { revision: { increment: 1 } } })
-    const result = {
-      holdId, positionId, reservedBase: String(reservedBase), physicalBase: String(balance.physicalBase),
-      availableBase: String(balance.physicalBase - reservedBase - balance.marginBase), revision: balance.revision + 1,
-      reconciliationRef: input.kind === "RESERVE" ? null : input.proof.ref,
+    if (balance.position.kind === "SERIALIZED" && (quantityBase !== one || balance.position.apparatus?.propriedade !== "loja" ||
+      balance.position.apparatus.status !== "disponivel")) throw new AtomicStockError("ATOMIC_POSITION_UNPROVEN")
+    if (balance.physicalBase - reservedBase - balance.marginBase < quantityBase) throw new AtomicStockError("ATOMIC_INSUFFICIENT")
+    const existing = await tx.stockPositionHold.findFirst({ where: { storeId, accountRef, channel, requestRef, lineRef, positionId } })
+    if (existing) throw new AtomicStockError("ATOMIC_HOLD_CONFLICT")
+    const hold = await tx.stockPositionHold.create({ data: {
+      storeId, productId, positionId, quantityBase, accountRef, channel, requestRef, lineRef, expiresAt, paymentCleared, state: "ACTIVE",
+    } })
+    holdId = hold.id
+    reservedBase += quantityBase
+  } else {
+    const hold = await tx.stockPositionHold.findFirst({ where: { id: input.holdId, storeId, productId, positionId, state: "ACTIVE" } })
+    const reconciliation = input.kind === "EXPIRE" && input.proof.reconciliationKey
+      ? await tx.stockAtomicCommand.findUnique({ where: { stock_atomic_command_key: { storeId, key: input.proof.reconciliationKey } } })
+      : null
+    const payment = reconciliation?.kind === "RECONCILE_PAYMENT" && reconciliation.productId === productId
+      ? reconciliation.result as { state?: string; holdId?: string; holdRevision?: number; observedAt?: string; reference?: string } : null
+    const freshUnpaid = Boolean(payment?.state === "unpaid" && payment.holdId === hold?.id &&
+      payment.holdRevision === hold?.revision && payment.reference === input.proof.ref && isFreshPaymentObservation(payment.observedAt ?? ""))
+    if (!hold || input.holdRevision !== hold.revision || !input.proof.ref.trim() || heldRemaining(hold) < quantityBase ||
+      (input.kind === "RELEASE" && input.proof.kind !== "canceled" &&
+      !(input.proof.kind === "quantity_reduced" && hold.channel === "mercado_livre" && /^[a-f0-9]{64}$/.test(input.proof.ref))) ||
+      (input.kind === "EXPIRE" && (input.proof.kind !== "unpaid" || !hold.paymentCleared || !freshUnpaid ||
+        !hold.expiresAt || hold.expiresAt.getTime() > Date.now() || heldRemaining(hold) !== quantityBase))) {
+      throw new AtomicStockError("ATOMIC_HOLD_CONFLICT")
     }
-    await tx.stockAtomicCommand.update({ where: { id: command.id }, data: { result } })
-    return result
-  })
+    await tx.stockPositionHold.update({ where: { id: hold.id }, data: {
+      releasedBase: hold.releasedBase + quantityBase, revision: { increment: 1 },
+      state: heldRemaining(hold) === quantityBase ? "RELEASED" : "ACTIVE",
+    } })
+    holdId = hold.id
+    reservedBase -= quantityBase
+  }
+  await tx.stockAtomicBalance.update({ where: { positionId }, data: { revision: { increment: 1 } } })
+  const result = {
+    holdId, positionId, reservedBase: String(reservedBase), physicalBase: String(balance.physicalBase),
+    availableBase: String(balance.physicalBase - reservedBase - balance.marginBase), revision: balance.revision + 1,
+    reconciliationRef: input.kind === "RESERVE" ? null : input.proof.ref,
+  }
+  await tx.stockAtomicCommand.update({ where: { id: command.id }, data: { result } })
+  return result
 }
 
 type PaymentConfirmation = {
@@ -335,29 +348,31 @@ function isFreshPaymentObservation(at: string) {
 
 /** Registro de uma leitura autoritativa do provedor simulado. TTL do hold não é confirmação de pagamento. */
 export async function reconcileAtomicPayment(db: Pick<PrismaClient, "$transaction">, storeId: string, input: PaymentConfirmation) {
-  return db.$transaction(async (tx) => {
-    const scope = await openAtomicStockTx(tx, storeId)
-    const { productId, positionId, holdId, key, expectedHoldRevision, observation } = input
-    const intentDigest = commandDigest(input)
-    const historical = await readAtomicCommand(scope, key, intentDigest)
-    if (historical) return historical.result
-    const hold = await tx.stockPositionHold.findFirst({ where: { id: holdId, storeId, productId, positionId, state: "ACTIVE" } })
-    const [latest] = await tx.$queryRaw<{ revision: bigint }[]>`
-      SELECT coalesce(max(("result"->>'providerRevision')::bigint), 0) AS revision
-      FROM stock_atomic_commands WHERE "storeId" = ${storeId} AND "productId" = ${productId}
-        AND "kind" = 'RECONCILE_PAYMENT' AND "result"->>'holdId' = ${holdId}
-    `
-    if (!hold || !key.trim() || hold.revision !== expectedHoldRevision || !observation.reference.trim() ||
-      !isFreshPaymentObservation(observation.observedAt) || !Number.isSafeInteger(observation.providerRevision) ||
-      BigInt(observation.providerRevision) <= (latest?.revision ?? zero)) throw new AtomicStockError("ATOMIC_HOLD_CONFLICT")
-    const command = await tx.stockAtomicCommand.create({ data: {
-      storeId, productId, key, intentDigest, kind: "RECONCILE_PAYMENT", txTag: scope.txTag,
-    } })
-    await tx.stockPositionHold.update({ where: { id: holdId }, data: {
-      paymentCleared: observation.state === "unpaid", revision: { increment: 1 },
-    } })
-    const result = { holdId, positionId, holdRevision: hold.revision + 1, ...observation }
-    await tx.stockAtomicCommand.update({ where: { id: command.id }, data: { result } })
-    return result
-  })
+  return db.$transaction(async (tx) => reconcileAtomicPaymentTx(await openAtomicStockTx(tx, storeId), input))
+}
+
+export async function reconcileAtomicPaymentTx(scope: AtomicScope, input: PaymentConfirmation) {
+  const { tx, storeId } = scope
+  const { productId, positionId, holdId, key, expectedHoldRevision, observation } = input
+  const intentDigest = commandDigest(input)
+  const historical = await readAtomicCommand(scope, key, intentDigest)
+  if (historical) return historical.result
+  const hold = await tx.stockPositionHold.findFirst({ where: { id: holdId, storeId, productId, positionId, state: "ACTIVE" } })
+  const [latest] = await tx.$queryRaw<{ revision: bigint }[]>`
+    SELECT coalesce(max(("result"->>'providerRevision')::bigint), 0) AS revision
+    FROM stock_atomic_commands WHERE "storeId" = ${storeId} AND "productId" = ${productId}
+      AND "kind" = 'RECONCILE_PAYMENT' AND "result"->>'holdId' = ${holdId}
+  `
+  if (!hold || !key.trim() || hold.revision !== expectedHoldRevision || !observation.reference.trim() ||
+    !isFreshPaymentObservation(observation.observedAt) || !Number.isSafeInteger(observation.providerRevision) ||
+    BigInt(observation.providerRevision) <= (latest?.revision ?? zero)) throw new AtomicStockError("ATOMIC_HOLD_CONFLICT")
+  const command = await tx.stockAtomicCommand.create({ data: {
+    storeId, productId, key, intentDigest, kind: "RECONCILE_PAYMENT", txTag: scope.txTag,
+  } })
+  await tx.stockPositionHold.update({ where: { id: holdId }, data: {
+    paymentCleared: observation.state === "unpaid", revision: { increment: 1 },
+  } })
+  const result = { holdId, positionId, holdRevision: hold.revision + 1, ...observation }
+  await tx.stockAtomicCommand.update({ where: { id: command.id }, data: { result } })
+  return result
 }

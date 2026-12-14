@@ -1,4 +1,6 @@
 import "server-only"
+import { enqueue as enqueueLifecycle } from "./lifecycle/queue"
+import { parityStockScope } from "./lifecycle/runtime"
 import type { Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
 import { reservedMercadoLivreSeller } from "./connection-service"
@@ -200,9 +202,11 @@ async function lock(tx: Prisma.TransactionClient, key: string) {
 }
 
 async function lockListing(tx: Prisma.TransactionClient, config: MercadoLivreConfig, storeId: string, externalListingId: string) {
-  await lock(tx, `marketplace:mercado-livre:listing:${storeId}:${externalListingId}`)
   const sellerId = await reservedMercadoLivreSeller(tx, storeId, config)
   if (!sellerId) throw new MeliFailure("listing_not_found")
+  const shadowScope = { storeId, sellerId, appId: config.clientId, source: "synthetic" as const }
+  const parity = await parityStockScope(tx, shadowScope)
+  await lock(tx, `marketplace:mercado-livre:listing:${storeId}:${externalListingId}`)
   // FOR UPDATE serializa com a importação, que só altera a linha depois deste commit.
   const [row] = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM marketplace_external_listings
@@ -211,7 +215,7 @@ async function lockListing(tx: Prisma.TransactionClient, config: MercadoLivreCon
     FOR UPDATE`
   if (!row) throw new MeliFailure("listing_not_found")
   const listing = await tx.marketplaceExternalListing.findUniqueOrThrow({ where: { id: row.id }, include: { link: true } })
-  return { sellerId, listing }
+  return { sellerId, listing, shadowScope, parity }
 }
 
 export type ConfirmLinkInput = {
@@ -225,7 +229,7 @@ export type ConfirmLinkInput = {
 export async function confirmMercadoLivreLink(config: MercadoLivreConfig, actor: Actor, input: ConfirmLinkInput) {
   try {
     return await prisma.$transaction(async (tx) => {
-      const { sellerId, listing } = await lockListing(tx, config, actor.storeId, input.externalListingId)
+      const { sellerId, listing, shadowScope, parity } = await lockListing(tx, config, actor.storeId, input.externalListingId)
       if (listing.link) {
         if (listing.link.produtoId === input.produtoId && listing.link.varianteId === input.varianteId) {
           return { linkId: listing.link.id, matchedBy: listing.link.matchedBy, created: false }
@@ -271,6 +275,7 @@ export async function confirmMercadoLivreLink(config: MercadoLivreConfig, actor:
         sellerId, externalItemId: listing.externalItemId, externalVariationId: listing.externalVariationId || null,
         listingVersion: listing.version, produtoId: produto.id, varianteId: input.varianteId, matchedBy, otherLinks,
       })
+      if (parity) await enqueueLifecycle(tx, shadowScope, "shadow", "link:" + link.id, {})
       return { linkId: link.id, matchedBy, created: true }
     }, { isolationLevel: "ReadCommitted", timeout: 20_000 })
   } catch (error) {
@@ -284,7 +289,7 @@ export async function confirmMercadoLivreLink(config: MercadoLivreConfig, actor:
 
 export async function removeMercadoLivreLink(config: MercadoLivreConfig, actor: Actor, externalListingId: string, linkId: string) {
   return prisma.$transaction(async (tx) => {
-    const { sellerId, listing } = await lockListing(tx, config, actor.storeId, externalListingId)
+    const { sellerId, listing, shadowScope, parity } = await lockListing(tx, config, actor.storeId, externalListingId)
     // Repetir a remoção é inofensivo; um vínculo diferente do exibido não é removido.
     if (!listing.link) return { removed: false }
     if (listing.link.id !== linkId) throw new MeliFailure("listing_changed")
@@ -293,6 +298,7 @@ export async function removeMercadoLivreLink(config: MercadoLivreConfig, actor: 
       sellerId, externalItemId: listing.externalItemId, externalVariationId: listing.externalVariationId || null,
       produtoId: listing.link.produtoId, varianteId: listing.link.varianteId, matchedBy: listing.link.matchedBy,
     })
+    if (parity) await enqueueLifecycle(tx, shadowScope, "shadow", "unlink:" + linkId, {})
     return { removed: true }
   }, { isolationLevel: "ReadCommitted", timeout: 20_000 })
 }

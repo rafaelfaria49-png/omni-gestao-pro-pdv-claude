@@ -1,4 +1,6 @@
 import "server-only"
+import { enqueue as enqueueLifecycle } from "./lifecycle/queue"
+import { parityStockScope } from "./lifecycle/runtime"
 import type { MarketplaceImport, Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
 import type { MarketplaceReadOnlyAdapter } from "../read-only-adapter"
@@ -179,13 +181,13 @@ export async function continueMercadoLivreImport(
     })
     throw failure
   }
-  const stored = await storePage(actor, importId, claim.lease, read.page, read.sellerId)
+  const stored = await storePage(actor, importId, claim.lease, read.page, read.sellerId, config.clientId)
   if ("failed" in stored) throw new MeliFailure(stored.failed)
   return stored.import
 }
 
 async function storePage(
-  actor: Actor, importId: string, lease: Date, page: MarketplaceReadPage, readSellerId: string,
+  actor: Actor, importId: string, lease: Date, page: MarketplaceReadPage, readSellerId: string, appId: string,
 ): Promise<{ import: MarketplaceImportDTO } | { failed: MeliFailureCode }> {
   return withImportLock(actor.storeId, async (tx) => {
     const row = await tx.marketplaceImport.findFirst({ where: { id: importId, storeId: actor.storeId } })
@@ -198,6 +200,8 @@ async function storePage(
       return { failed: "account_mismatch" as const }
     }
     const scope = { storeId: actor.storeId, provider, sellerId: row.sellerId }
+    const shadowScope = { storeId: actor.storeId, sellerId: row.sellerId, appId, source: "synthetic" as const }
+    const parity = await parityStockScope(tx, shadowScope)
     const rows = new Map<string, ExternalListingRow>()
     for (const listing of page.listings) {
       for (const item of flattenListing(listing)) rows.set(`${item.externalItemId}:${item.externalVariationId}`, item)
@@ -247,6 +251,9 @@ async function storePage(
         where: { ...scope, syncState: "active", lastImportId: { not: importId } },
         data: { syncState: "not_seen", version: { increment: 1 } },
       })).count
+    }
+    if (parity && (created || changed || rowsUnseen)) {
+      await enqueueLifecycle(tx, shadowScope, "shadow", `catalog:${importId}:${row.pages}`, {})
     }
     const updated = await tx.marketplaceImport.update({
       where: { id: importId },

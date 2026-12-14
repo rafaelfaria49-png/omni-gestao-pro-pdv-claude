@@ -14,6 +14,7 @@ import { fingerprint, persistOrder, saveAfterSale } from "./orders"
 import { LifecycleProvider } from "./provider"
 import { completeLifecycleJob, enqueue, failLifecycleJob, leaseLifecycleJob } from "./queue"
 import { calculateShadow } from "./shadow"
+import { processAvailabilityEvent } from "./availability-outbox"
 
 const orderJob = z.object({ externalId: numericId })
 const afterSaleJob = z.object({ kind: z.enum(["order", "pack", "shipment"]), resourceId: numericId })
@@ -82,7 +83,7 @@ async function loadProjection(provider: LifecycleProvider, scope: ReadContext, j
 
 export async function workLifecycleJob(config: MercadoLivreConfig, scope: ReadContext) {
   const job = await leaseLifecycleJob(scope)
-  if (!job) return { processed: false }
+  if (!job) return processAvailabilityEvent(prisma, scope)
   try {
     if (job.kind === "shadow") {
       // Serializa todas as propostas da mesma loja, inclusive quando dois anúncios compartilham saldo.

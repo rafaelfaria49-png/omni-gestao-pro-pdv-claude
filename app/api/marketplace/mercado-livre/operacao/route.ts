@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import type { Prisma } from "@/generated/prisma"
 import { requireModuleApi } from "@/lib/auth/module-access"
@@ -8,8 +9,9 @@ import { meliError, meliJson, requireMeliConfig } from "@/lib/marketplace/mercad
 import { identifier, numericId, orderSearch, state, timestamp, unsigned } from "@/lib/marketplace/mercado-livre/lifecycle/contracts"
 import { fingerprint } from "@/lib/marketplace/mercado-livre/lifecycle/orders"
 import { enqueue, replayLifecycleJob } from "@/lib/marketplace/mercado-livre/lifecycle/queue"
-import { lifecycleRuntime } from "@/lib/marketplace/mercado-livre/lifecycle/runtime"
-import { receivePhysicalReturn } from "@/lib/marketplace/mercado-livre/lifecycle/stock"
+import { bindPhysicalListing } from "@/lib/marketplace/mercado-livre/lifecycle/physical-binding"
+import { lifecycleRuntime, parityFixtureConfigured, parityStockScope } from "@/lib/marketplace/mercado-livre/lifecycle/runtime"
+import { receivePhysicalReturn, holdAccount } from "@/lib/marketplace/mercado-livre/lifecycle/stock"
 import { workLifecycleJob } from "@/lib/marketplace/mercado-livre/lifecycle/worker"
 import { prisma } from "@/lib/prisma"
 
@@ -25,6 +27,8 @@ const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("process") }).strict(),
   z.object({ action: z.literal("replay"), id: identifier }).strict(),
   z.object({ action: z.literal("shadow") }).strict(),
+  z.object({ action: z.literal("physicalBinding"), listingId: identifier, positionId: identifier,
+    unitsPerPack: z.string().regex(/^[1-9]\d{0,11}$/), evidenceRef: identifier }).strict(),
   z.object({ action: z.literal("policy"), paused: z.boolean(), depositoIds: z.array(identifier).max(40), safetyMargin: unsigned }).strict(),
   z.object({
     action: z.literal("receipt"), externalId: numericId, lineKey: z.string().regex(/^MLB[1-9]\d{0,18}:(?:[1-9]\d{0,18})?$/),
@@ -94,10 +98,29 @@ async function overview(scope: Scope, input: Extract<z.output<typeof body>, { ac
     return { ...entry, summary: { ...summary, orders: summary.orders.filter((line) =>
       line && typeof line === "object" && !Array.isArray(line) && typeof line.order_id === "string" && ownedIds.has(line.order_id)) } }
   })
+  const parity = await parityDiagnostics(scope)
   return {
-    orders: orders.map((order) => ({ ...order, summary: safePackProjection(order.summary) })), count, pageSize, jobs, jobTotals, proposals, cases: safeCases, deposits,
+    parity, orders: orders.map((order) => ({ ...order, summary: safePackProjection(order.summary) })), count, pageSize, jobs, jobTotals, proposals, cases: safeCases, deposits,
     policy: policy ?? { paused: false, safetyMargin: 0, depositoIds: deposits.filter(({ principal }) => principal).map(({ id }) => id) },
   }
+}
+
+async function parityDiagnostics(scope: Scope) {
+  if (scope.source !== "synthetic" || !parityFixtureConfigured()) return null
+  const where: Prisma.StockAvailabilityEventWhereInput = { storeId: scope.storeId,
+    completedAt: null, balance: { physicalBindings: { some: { sellerId: scope.sellerId, appId: scope.appId } } } }
+  const [pending, failed, oldest, orphanHolds, drift, reconciled] = await Promise.all([
+    prisma.stockAvailabilityEvent.count({ where }),
+    prisma.stockAvailabilityEvent.count({ where: { ...where, lastError: { not: null } } }),
+    prisma.stockAvailabilityEvent.findFirst({ where, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
+    prisma.stockPositionHold.count({ where: { storeId: scope.storeId, channel: "mercado_livre",
+      accountRef: holdAccount(scope), meliAllocation: null, state: "ACTIVE" } }),
+    prisma.meliLifecycleOrderItem.count({ where: { ...scope, condition: { in: ["insufficient_stock", "legacy_stock_reconciliation", "orphan_hold_review", "dispatch_reconciliation_required"] } } }),
+    prisma.meliShadowCheckpoint.findFirst({ where: { storeId: scope.storeId, sellerId: scope.sellerId, appId: scope.appId },
+      orderBy: { acceptedAt: "desc" }, select: { acceptedAt: true } }),
+  ])
+  return { pending, failed, oldestPendingAt: oldest?.createdAt ?? null, orphanHolds, conflicts: drift,
+    lastReconciledAt: reconciled?.acceptedAt ?? null, effectiveCommercialQuantity: 0 }
 }
 
 export async function POST(req: Request) {
@@ -109,7 +132,7 @@ export async function POST(req: Request) {
     const parsed = body.safeParse(await req.json().catch(() => null))
     if (!parsed.success || new URL(req.url).search) throw new MeliFailure("invalid_request")
     const input = parsed.data
-    const runtime = lifecycleRuntime()
+    const runtime = await lifecycleRuntime()
     if (!runtime && input.action === "overview") return meliJson({ enabled: false })
     if (!runtime) throw new MeliFailure("not_configured")
     const config = requireMeliConfig(req, gate.storeId)
@@ -133,8 +156,25 @@ export async function POST(req: Request) {
         },
       })
       if (!order) return meliJson({ code: "order_not_found" }, 404)
+      const holds = await prisma.stockPositionHold.findMany({
+        where: { storeId: scope.storeId, channel: "mercado_livre", accountRef: holdAccount(scope), requestRef: input.externalId },
+      })
+      const byId = new Map(holds.map((hold) => [hold.id, hold]))
+      const items = order.items.map((item) => ({
+        ...item,
+        allocations: item.allocations.map(({ coreUnitsPerPack, ...allocation }) => {
+          const hold = allocation.coreHoldId && byId.get(allocation.coreHoldId)
+          if (!hold || !coreUnitsPerPack) return allocation
+          return {
+            ...allocation,
+            reserved: hold.state === "ACTIVE" ? Number((hold.quantityBase - hold.consumedBase - hold.releasedBase) / coreUnitsPerPack) : 0,
+            shipped: Number(hold.consumedBase / coreUnitsPerPack),
+            restored: allocation.receipts.filter((receipt) => receipt.physicalLineId).reduce((total, receipt) => total + receipt.received, 0),
+          }
+        }),
+      }))
       return meliJson({ order: {
-        ...order, summary: safePackProjection(order.summary),
+        ...order, items, summary: safePackProjection(order.summary),
         history: order.history.map((event) => ({ ...event, detail: safePackProjection(event.detail) })),
       } })
     }
@@ -146,7 +186,13 @@ export async function POST(req: Request) {
     return await prisma.$transaction(async (tx) => {
       const lock = `marketplace:mercado-livre:store:${scope.storeId}`
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))::text AS lock`
+      if (input.action === "physicalBinding") {
+        await bindPhysicalListing(tx, scope, { ...input, unitsPerPack: BigInt(input.unitsPerPack) })
+        await enqueue(tx, scope, "shadow", "binding:" + randomUUID(), {})
+        return meliJson({ ok: true })
+      }
       if (input.action === "policy") {
+        const parity = await parityStockScope(tx, scope)
         const ids = [...new Set(input.depositoIds)].sort()
         const matched = await tx.deposito.count({ where: { id: { in: ids }, storeId: scope.storeId, ativo: true } })
         if (matched !== ids.length) throw new MeliFailure("invalid_request")
@@ -156,6 +202,7 @@ export async function POST(req: Request) {
           data: { action: "marketplace.mercado_livre.shadow_policy", source: "marketplace", userLabel: gate.userId,
             detail: "Política de disponibilidade em modo sombra alterada.", metadata: JSON.stringify({ storeId: scope.storeId, ...value }) },
         })
+        if (parity) await enqueue(tx, scope, "shadow", "policy:" + randomUUID(), {})
         return meliJson({ ok: true })
       }
       if (input.action === "receipt") {

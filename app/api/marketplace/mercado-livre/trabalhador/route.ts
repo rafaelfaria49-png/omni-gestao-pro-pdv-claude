@@ -17,7 +17,7 @@ function authorized(authorization: string | null) {
 }
 
 export async function POST(request: Request) {
-  const runtime = lifecycleRuntime()
+  const runtime = await lifecycleRuntime()
   if (!runtime || !authorized(request.headers.get("authorization"))) return meliJson({ code: "not_configured" }, 404)
   const storeId = request.headers.get("x-assistec-loja-id")
   if (!storeId || !runtime.config.storeIds.has(storeId) || new URL(request.url).search) {

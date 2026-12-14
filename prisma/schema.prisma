@@ -1209,6 +1209,7 @@ model MarketplaceExternalListing {
   updatedAt           DateTime            @updatedAt @map("updatedAt")
 
   link MarketplaceListingLink?
+  physicalBindings MeliStockPositionBinding[]
 
   @@unique([storeId, provider, sellerId, externalItemId, externalVariationId], name: "marketplace_external_listing_key")
   @@unique([id, storeId], name: "id_storeId")
@@ -5688,6 +5689,9 @@ model StockPhysicalLedgerLine {
   @@unique([storeId, idempotencyKey], name: "stock_ledger_command", map: "stock_ledger_scope_command_key")
   @@unique([storeId, productId, positionId, id], map: "stock_ledger_physical_scope_key")
   @@index([storeId, productId, positionId, originalId], map: "stock_ledger_original_idx")
+  meliDispatch MeliLifecycleAllocation? @relation("MeliDispatch")
+  meliReceipt MeliLifecycleReceipt? @relation("MeliReturn")
+
   @@unique([atomicCommandId, positionId, originalId], map: "stock_atomic_line_original_key")
   @@map("stock_physical_ledger_lines")
 }
@@ -5712,6 +5716,8 @@ model StockPositionHold {
   paymentCleared Boolean @default(false)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
+
+  meliAllocation MeliLifecycleAllocation?
 
   @@unique([storeId, channel, accountRef, requestRef, lineRef, positionId], map: "stock_hold_source_line_position_key")
   @@index([storeId, productId, positionId, state, expiresAt], map: "stock_hold_position_state_idx")
@@ -5739,6 +5745,8 @@ model StockAtomicBalance {
   productId    String
   position     StockPosition @relation(fields: [storeId, productId, positionId], references: [storeId, productId, id], onDelete: Restrict, onUpdate: Restrict)
   cohort       StockAtomicCohort @relation(fields: [storeId, productId], references: [storeId, productId], onDelete: Restrict, onUpdate: Restrict)
+  physicalBindings MeliStockPositionBinding[]
+  availabilityEvents StockAvailabilityEvent[]
   openingBase  BigInt
   physicalBase BigInt
   marginBase   BigInt
@@ -5876,6 +5884,11 @@ model MeliLifecycleAllocation {
   shipped       Int       @default(0)
   restored      Int       @default(0)
   dispatchLedgerId String?
+  coreHoldId    String? @unique(map: "meli_allocation_hold_key")
+  coreHold      StockPositionHold? @relation(fields: [coreHoldId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "meli_stock_allocation_hold_fkey")
+  coreLineId    String? @unique(map: "meli_allocation_physical_line_key")
+  coreLine      StockPhysicalLedgerLine? @relation("MeliDispatch", fields: [coreLineId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "meli_stock_allocation_line_fkey")
+  coreUnitsPerPack BigInt?
   updatedAt     DateTime  @updatedAt
   receipts      MeliLifecycleReceipt[]
 
@@ -5899,6 +5912,8 @@ model MeliLifecycleReceipt {
   condition     String
   actor         String
   ledgerId      String?
+  physicalLineId String? @unique(map: "meli_stock_receipt_physical_key")
+  physicalLine StockPhysicalLedgerLine? @relation("MeliReturn", fields: [physicalLineId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "meli_stock_receipt_physical_fkey")
   recordedAt    DateTime @default(now())
 
   @@id([storeId, sellerId, appId, source, externalId, evidenceId], name: "meli_receipt_key")
@@ -5997,4 +6012,57 @@ model MeliCommercialEvent {
   @@id([storeId, sellerId, appId, mutationId], name: "meli_commercial_mutation")
   @@index([storeId, sellerId, appId, entryId, createdAt], map: "meli_commercial_audit_idx")
   @@map("meli_commercial_events")
+}
+
+model MeliStockPositionBinding {
+  storeId       String
+  sellerId      String
+  appId         String
+  listingId     String
+  listing       MarketplaceExternalListing @relation(fields: [listingId, storeId], references: [id, storeId], onDelete: Restrict, onUpdate: Restrict, map: "meli_stock_binding_listing_fkey")
+  productId     String
+  positionId    String
+  balance       StockAtomicBalance @relation(fields: [storeId, productId, positionId], references: [storeId, productId, positionId], onDelete: Restrict, onUpdate: Restrict, map: "meli_stock_binding_position_fkey")
+  linkId        String
+  userProductId String?
+  sku           String?
+  gtin          String?
+  unitsPerPack  BigInt
+  evidenceRef   String
+
+  @@id([storeId, sellerId, appId, listingId, positionId], name: "meli_stock_position_binding_key")
+  @@index([storeId, positionId], map: "meli_stock_binding_position_idx")
+  @@map("meli_stock_position_bindings")
+}
+
+model StockAvailabilityEvent {
+  storeId      String
+  productId    String
+  positionId   String
+  revision     Int
+  balance      StockAtomicBalance @relation(fields: [storeId, productId, positionId], references: [storeId, productId, positionId], onDelete: Restrict, onUpdate: Restrict, map: "stock_availability_event_position_fkey")
+  createdAt    DateTime @default(now())
+  completedAt  DateTime?
+  acceptedAt   DateTime?
+  leaseUntil   DateTime?
+  attempts     Int      @default(0)
+  lastError    String?
+
+  @@id([positionId, revision], name: "stock_availability_event_key")
+  @@index([storeId, completedAt, leaseUntil, createdAt], map: "stock_availability_pending_idx")
+  @@map("stock_availability_events")
+}
+
+model MeliShadowCheckpoint {
+  storeId      String
+  sellerId     String
+  appId        String
+  targetKey    String
+  sequence     Int
+  acceptedAt   DateTime @default(now())
+  quantity     Int?
+  revisions    Json
+
+  @@id([storeId, sellerId, appId, targetKey], name: "meli_shadow_checkpoint_key")
+  @@map("meli_shadow_checkpoints")
 }

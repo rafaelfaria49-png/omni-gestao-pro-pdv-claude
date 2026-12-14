@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
 import { MeliFailure } from "../errors"
 import { fingerprint } from "../lifecycle/orders"
-import { isolatedLifecycleDatabase } from "../lifecycle/runtime"
+import { isolatedLifecycleDatabase, parityStockScope } from "../lifecycle/runtime"
 import { catalog, link, linkFields, scopedLinkWhere } from "./catalog"
 import { listingInput, quoteInput, type EntryKind, type EntryState, type ListingInput, type Mutation, type QuoteInput, type SyntheticScope } from "./contracts"
 import { categories, validateListing } from "./listing"
@@ -131,11 +131,12 @@ function result(event: { entryId: string; revision: number; state: string; diagn
 }
 
 export async function mutate(scope: SyntheticScope, actor: string, command: Mutation, db: PrismaClient = prisma) {
-  if (scope.source !== "synthetic" || scope.appId !== "99990001" || !isolatedLifecycleDatabase()) throw new MeliFailure("not_configured")
+  if (scope.source !== "synthetic" || scope.appId !== "99990001") throw new MeliFailure("not_configured")
   const where = keys(scope)
   const mutationKey = { ...where, mutationId: command.mutationId }
   const digest = fingerprint({ actor, command })
   return db.$transaction(async (tx) => {
+    if (!isolatedLifecycleDatabase() && !await parityStockScope(tx, scope)) throw new MeliFailure("not_configured")
     const lock = "marketplace:mercado-livre:commercial:" + scope.storeId
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))::text AS lock`
     const previous = await tx.meliCommercialEvent.findUnique({ where: { meli_commercial_mutation: mutationKey } })

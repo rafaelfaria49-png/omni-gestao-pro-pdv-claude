@@ -3,7 +3,8 @@ import { createHash } from "node:crypto"
 import type { Prisma } from "@/generated/prisma"
 import { MeliFailure } from "../errors"
 import type { Claim, OrderSnapshot, ReadContext, ReturnCase } from "./contracts"
-import { applyOrderStock, authorizedDeposits, lockStockProducts, orderStockPhase } from "./stock"
+import { applyOrderStock, hasDeparted, hasShipmentEvidence, orderStockPhase } from "./stock"
+import { parityStockScope } from "./runtime"
 
 export function fingerprint(data: object) {
   return createHash("sha256").update(JSON.stringify(data)).digest("hex")
@@ -16,7 +17,7 @@ function legacyPackMembers(summary: Prisma.JsonValue) {
   return Array.isArray(pack.orders) && pack.orders.every((id) => typeof id === "string") ? pack.orders : null
 }
 
-const lineFields = { productId: true, variantId: true, bindingId: true, allocations: { select: { reserved: true, shipped: true } } } as const
+const lineFields = { productId: true, variantId: true, bindingId: true, allocations: { select: { reserved: true, shipped: true, coreHoldId: true, coreLineId: true } } } as const
 
 function orderLines(snapshot: OrderSnapshot) {
   const lines = new Map<string, {
@@ -37,6 +38,7 @@ function orderLines(snapshot: OrderSnapshot) {
 
 export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadContext, snapshot: OrderSnapshot) {
   if (snapshot.order.seller.id !== scope.sellerId) throw new MeliFailure("account_mismatch")
+  const core = await parityStockScope(tx, scope)
   const { order, pack, shipment } = snapshot
   const key = { ...scope, externalId: order.id }
   const current = await tx.meliLifecycleOrder.findUnique({ where: { meli_order_key: key } })
@@ -51,13 +53,24 @@ export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadCont
   if (current?.packVersion && !packVersion) return "missing_pack_review"
 
   const lines = orderLines(snapshot)
-  const phase = orderStockPhase(snapshot)
+  const reportedPhase = orderStockPhase(snapshot)
+  const previousShipment = current?.summary && typeof current.summary === "object" && !Array.isArray(current.summary) ? current.summary.shipment : null
+  const previousShipping = previousShipment && typeof previousShipment === "object" && !Array.isArray(previousShipment) ? previousShipment : null
+  const previousPhase = previousShipping?.phase
+  const priorDispatch = previousPhase === "dispatch" || previousPhase === "cancel_after_dispatch" ||
+    hasDeparted(previousShipping?.status) || previousShipping?.dispatchedEvidence === true
+  const phase = reportedPhase === "cancel" && priorDispatch ? "cancel_after_dispatch" : reportedPhase
+  const cancelling = phase === "cancel" || phase === "cancel_after_dispatch"
+  if (!cancelling && (current?.status === "cancelled" || previousPhase === "cancel" || previousPhase === "cancel_after_dispatch")) return "terminal_order_review"
+  if (previousPhase === "dispatch" && (phase === "hold" || phase === "reserve")) return "shipment_regression_review"
   const summary = {
     total: order.total_amount, paid: order.paid_amount ?? null, currency: order.currency_id,
     payments: order.payments.map(({ id, status, transaction_amount }) => ({ id, status, amount: transaction_amount ?? null }))
       .sort((a, b) => a.id.localeCompare(b.id)),
     pack: pack && { id: pack.id, status: pack.status },
-    shipment: shipment && { id: shipment.id, status: shipment.status, phase },
+    shipment: shipment && { id: shipment.id, status: shipment.status, phase,
+      ...(phase === "hold" && !hasDeparted(shipment.status) && (priorDispatch || hasShipmentEvidence(shipment)) &&
+        { dispatchedEvidence: true }) },
     cancelCode: order.cancel_detail?.code ?? null,
   }
   const digest = fingerprint({ status: order.status, summary, lines })
@@ -95,10 +108,6 @@ export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadCont
   const links = new Map(listings.map((listing) => [`${listing.externalItemId}:${listing.externalVariationId}`, listing.link]))
   const currentLines = await tx.meliLifecycleOrderItem.findMany({ where: key, select: { ...lineFields, lineKey: true, condition: true, quantity: true } })
   const previous = new Map(currentLines.map((line) => [line.lineKey, line]))
-  const { deposits } = await authorizedDeposits(tx, scope)
-  if (scope.source === "synthetic") await lockStockProducts(
-    tx, scope.storeId, [...listings.flatMap(({ link }) => link ? [link.produtoId] : []), ...currentLines.flatMap((line) => line.productId ? [line.productId] : [])],
-  )
   const detail: Prisma.InputJsonObject[] = []
   for (const line of lines) {
     const lineKey = { ...key, lineKey: line.lineKey }
@@ -107,15 +116,14 @@ export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadCont
     const valid = link?.produto.active && (!link.varianteId || link.variante?.ativo)
     const target = valid ? { productId: link.produtoId, variantId: link.varianteId, bindingId: link.id }
       : { productId: null, variantId: null, bindingId: null }
-    const committed = prior?.allocations.some((entry) => entry.reserved > 0 || entry.shipped > 0)
+    const committed = prior?.allocations.some((entry) => entry.reserved > 0 || entry.shipped > 0 || Boolean(entry.coreHoldId))
     const changed = committed && (prior?.productId !== target.productId || prior?.variantId !== target.variantId || prior?.bindingId !== target.bindingId)
     const pinned = changed && prior ? { productId: prior.productId, variantId: prior.variantId, bindingId: prior.bindingId } : target
     const stored = await tx.meliLifecycleOrderItem.upsert({
       where: { meli_line_key: lineKey }, create: { ...key, ...line, ...pinned, condition: "pending" },
       update: { ...line, ...pinned },
     })
-    const cancelling = phase === "cancel" || phase === "cancel_after_dispatch"
-    const condition = changed && !cancelling ? "binding_review" : await applyOrderStock(tx, lineKey, stored, phase, deposits)
+    const condition = changed && !cancelling ? "binding_review" : await applyOrderStock(core, lineKey, stored, phase, digest)
     if (condition !== prior?.condition || changed || prior?.quantity !== line.quantity) {
       detail.push({ lineKey: line.lineKey, condition, quantity: line.quantity, productId: stored.productId, variantId: stored.variantId })
       await tx.meliLifecycleOrderItem.update({ where: { meli_line_key: lineKey }, data: { condition } })
@@ -124,10 +132,14 @@ export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadCont
   }
   for (const removed of previous.values()) {
     const lineKey = { ...key, lineKey: removed.lineKey }
-    const condition = removed.allocations.some((entry) => entry.shipped > 0) ? "removed_after_dispatch_review" : "removed"
+    const recorded = await tx.meliLifecycleOrderItem.findUniqueOrThrow({ where: { meli_line_key: lineKey } })
+    const hasReference = removed.allocations.some((entry) => entry.coreHoldId || entry.reserved || entry.shipped)
+    const condition = cancelling ? await applyOrderStock(core, lineKey, recorded, phase, digest)
+      : hasReference ? "removed_line_reconciliation" : "removed"
     if (removed.condition === condition) continue
-    await tx.meliLifecycleAllocation.updateMany({ where: { ...lineKey, reserved: { gt: 0 } }, data: { reserved: 0 } })
-    await tx.meliLifecycleOrderItem.update({ where: { meli_line_key: lineKey }, data: { condition, quantity: 0 } })
+    await tx.meliLifecycleOrderItem.update({ where: { meli_line_key: lineKey }, data: {
+      condition, quantity: hasReference ? removed.quantity : 0,
+    } })
     detail.push({ lineKey: removed.lineKey, condition })
   }
   if (detail.length) await tx.meliLifecycleOrderHistory.create({ data: { ...key, kind: "processing", detail } })

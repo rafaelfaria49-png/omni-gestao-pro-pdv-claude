@@ -43,7 +43,7 @@ async function parse(req: Request) {
 export async function POST(req: Request) {
   try {
     // Falha fechada também no Preview. Nenhum banco, conta de venda ou provedor externo é acessado.
-    const lab = lifecycleRuntime()
+    const lab = await lifecycleRuntime()
     if (lab?.source !== "synthetic") return meliJson({ enabled: false, code: "commercial_lab_only" }, 404)
     const denied = await requireModuleApi(req, "marketplace")
     if (denied) return denied

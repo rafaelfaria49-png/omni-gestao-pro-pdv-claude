@@ -90,7 +90,8 @@ export const MANIFESTO = [
   { db: "omni_stock_position_atomicci", envs: ["STOCK_POSITION_TEST_DATABASE_URL"], preparo: "stock-atomic", arquivos: ["test/estoque/stock-atomic-holds.pg.test.ts"] },
   // MARKETPLACE-MELI-M01-CLOSURE-M02-FOUNDATION-002: importação paginada, sugestões, vínculos e isolamento.
   // Preparo "aparelhos" = migrations REAIS (prova a migration M02 com drift zero).
-  { db: "omni_meli_lifecycle_ci", envs: ["MELI_LIFECYCLE_TEST_DATABASE_URL"], preparo: "meli-lifecycle", arquivos: ["test/marketplace/meli-lifecycle.pg.test.ts", "test/marketplace/meli-commercial.pg.test.ts"] },
+  { db: "omni_meli_lifecycle_ci", envs: ["MELI_LIFECYCLE_TEST_DATABASE_URL"], preparo: "meli-lifecycle", arquivos: ["test/marketplace/meli-commercial.pg.test.ts"] },
+  { db: "omni_stock_position_meliparityci", envs: ["STOCK_POSITION_TEST_DATABASE_URL", "MELI_LIFECYCLE_TEST_DATABASE_URL"], preparo: "meli-parity", arquivos: ["test/marketplace/meli-lifecycle.pg.test.ts"] },
   { db: "marketplace_meli_m02_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/marketplace/meli-m02.pg.test.ts"] },
   { db: "gastos_venda_titulo_legado_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "GASTOS_LEGADO_PG_URL"], preparo: "aparelhos", arquivos: ["test/gastos/venda-titulo-legado.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001 · P-2: GET das rotas REST legadas de OS sem senha/credenciais/imagens.
@@ -177,34 +178,32 @@ function main() {
         execFileSync(process.execPath, ["scripts/aparelhos/prepare-pg.mjs"], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] })
       } else {
         prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", datamodel], env)
-        if (grupo.preparo === "stock-position" || grupo.preparo === "stock-atomic") {
-          const token = randomBytes(16).toString("hex")
-          sql(admin, `ALTER DATABASE ${grupo.db} SET "omni.stock_position_fixture" TO '${token}'`)
-          env.STOCK_POSITION_FIXTURE_TOKEN = token
+        if (["stock-position", "stock-atomic", "meli-lifecycle", "meli-parity"].includes(grupo.preparo)) {
+          if (grupo.preparo !== "meli-lifecycle") {
+            const token = randomBytes(16).toString("hex")
+            sql(admin, `ALTER DATABASE ${grupo.db} SET "omni.stock_position_fixture" TO '${token}'`)
+            env.STOCK_POSITION_FIXTURE_TOKEN = token
+            env.STOCK_ATOMIC_HOLDS_LAB = grupo.preparo === "stock-position" ? "0" : "1"
+          }
+          const lifecycle = "prisma/migrations/20261212100000_marketplace_meli_lifecycle"
+          const commercial = "prisma/migrations/20261212170000_marketplace_meli_commercial"
           const foundation = "prisma/migrations/20261213103000_omni_stock_position_foundation"
           const atomic = "prisma/migrations/20261213113000_omni_stock_atomic_holds"
+          const parity = "prisma/migrations/20261213123000_omni_meli_stock_shadow_parity"
+          const migrations = [lifecycle, commercial, foundation, atomic, parity]
           const execute = (folder, file) => prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", join(folder, file)], env)
-          // O datamodel instala tabelas e FKs, mas as proteções SQL são reaplicadas aqui.
-          execute(atomic, "down.sql")
-          execute(foundation, "down.sql")
-          execute(foundation, "migration.sql")
-          execute(atomic, "migration.sql")
-          if (grupo.preparo === "stock-atomic") {
-            execute(atomic, "down.sql")
-            execute(atomic, "migration.sql")
-            env.STOCK_ATOMIC_HOLDS_LAB = "1"
-          } else {
-            env.STOCK_ATOMIC_HOLDS_LAB = "0"
+          // Em um datamodel vazio, a FK do Marketplace pode escolher o índice de depósito da fundação.
+          const teardown = [parity, commercial, lifecycle, atomic, foundation]
+          for (const migration of teardown) execute(migration, "down.sql")
+          for (const migration of migrations) execute(migration, "migration.sql")
+          for (const migration of grupo.preparo === "stock-atomic" ? migrations.slice(-2).reverse() : migrations.slice(-1)) {
+            execute(migration, "down.sql")
+          }
+          for (const migration of grupo.preparo === "stock-atomic" ? migrations.slice(-2) : migrations.slice(-1)) {
+            execute(migration, "migration.sql")
           }
           prisma(["migrate", "diff", "--from-url", url, "--to-schema-datamodel", "prisma/schema.prisma", "--exit-code"], env)
-          console.log("STOCK_POSITION_MIGRATION_DRIFT_ZERO")
-        }
-        if (grupo.preparo === "meli-lifecycle") {
-          // Banco acabou de ser criado no loopback. Reaplica o SQL real e seus CHECKs ausentes do datamodel.
-          const migrations = ["20261212100000_marketplace_meli_lifecycle", "20261212170000_marketplace_meli_commercial"]
-          for (const migration of migrations) for (const file of ["down.sql", "migration.sql"]) {
-            prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", join("prisma", "migrations", migration, file)], env)
-          }
+          console.log("STOCK_MARKETPLACE_MIGRATION_DRIFT_ZERO")
         }
       }
       const r = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...grupo.arquivos, "--maxWorkers=1",
