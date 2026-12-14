@@ -20,15 +20,20 @@ type FetchLike = (url: string, init: { method: string; body: URLSearchParams; si
 
 export type ModoTurnstile = "real" | "teste_local" | "indisponivel"
 
+/** Segredos de TESTE oficiais da Cloudflare (sempre aprovam/recusam). Só valem no laboratório. */
+export const SEGREDO_TESTE_CLOUDFLARE = /^[123]x0{31}AA$/
+
 export function modoTurnstile(env: Env, laboratorio: boolean): ModoTurnstile {
-  if ((env.TURNSTILE_SECRET_KEY ?? "").trim()) return "real"
+  const segredo = (env.TURNSTILE_SECRET_KEY ?? "").trim()
+  // F-06: segredo de teste fora do laboratório desligaria o captcha em silêncio → indisponível.
+  if (segredo) return laboratorio || !SEGREDO_TESTE_CLOUDFLARE.test(segredo) ? "real" : "indisponivel"
   return laboratorio ? "teste_local" : "indisponivel"
 }
 
 export async function verificarTurnstile(
   token: unknown,
-  ctx: { env?: Env; laboratorio: boolean; ip?: string; fetchImpl?: FetchLike; timeoutMs?: number },
-): Promise<{ ok: boolean; modo: ModoTurnstile }> {
+  ctx: { env?: Env; laboratorio: boolean; ip?: string; fetchImpl?: FetchLike; timeoutMs?: number; hostnameEsperado?: string },
+): Promise<{ ok: boolean; modo: ModoTurnstile; falhaProvedor?: true }> {
   const env = ctx.env ?? process.env
   const modo = modoTurnstile(env, ctx.laboratorio)
   if (typeof token !== "string" || !token || token.length > 2048) return { ok: false, modo }
@@ -41,11 +46,19 @@ export async function verificarTurnstile(
   try {
     const f = ctx.fetchImpl ?? (fetch as unknown as FetchLike)
     const r = await f(TURNSTILE_SITEVERIFY, { method: "POST", body, signal: controle.signal })
-    if (!r.ok) return { ok: false, modo }
-    const j = (await r.json()) as { success?: unknown }
-    return { ok: j?.success === true, modo }
+    // HTTP != 2xx, corpo ilegível, rede/timeout ou erro interno declarado = falha do PROVEDOR
+    // (não do usuário). Continua fechado (ok: false); a rota responde 503 em vez de "robô".
+    if (!r.ok) return { ok: false, modo, falhaProvedor: true }
+    const j = (await r.json()) as { success?: unknown; "error-codes"?: unknown; hostname?: unknown }
+    if (j?.success === true) {
+      // F-06: token resolvido em OUTRO site com a mesma chave pública não vale aqui.
+      if (ctx.hostnameEsperado && j.hostname !== ctx.hostnameEsperado) return { ok: false, modo }
+      return { ok: true, modo }
+    }
+    const codigos = Array.isArray(j?.["error-codes"]) ? j["error-codes"] : []
+    return codigos.includes("internal-error") ? { ok: false, modo, falhaProvedor: true } : { ok: false, modo }
   } catch {
-    return { ok: false, modo }
+    return { ok: false, modo, falhaProvedor: true }
   } finally {
     clearTimeout(timer)
   }

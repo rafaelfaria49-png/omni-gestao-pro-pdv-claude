@@ -27,7 +27,8 @@ import {
   dominioDescartavel,
   normalizarWhatsapp,
 } from "./contrato"
-import { bancoEhLoopback, resolverDisponibilidadeCadastro } from "./disponibilidade"
+import { analisarUrlLaboratorio, bancoEhLoopback, bancoLaboratorio, resolverDisponibilidadeCadastro } from "./disponibilidade"
+import { MARCA_LABORATORIO, _reiniciarAtestacaoParaTeste, atestarBancoLaboratorio } from "./laboratorio"
 import { mascararEmail } from "./servico"
 
 const SEGREDO = "segredo-de-teste-unitario-0123456789"
@@ -135,8 +136,10 @@ describe("contrato do cadastro", () => {
 })
 
 describe("disponibilidade do cadastro (R-P0-02)", () => {
-  const LOCAL = "postgresql://u@127.0.0.1:5432/x"
+  const LOCAL = "postgresql://u@127.0.0.1:5432/saas_lab_e2e"
   const REMOTO = "postgresql://u@ep-x.sa-east-1.aws.neon.tech/neondb"
+  const ID = "lab-0123456789abcdef"
+  const LAB = { SAAS_CADASTRO_LABORATORIO: "on", SAAS_LABORATORIO_ID: ID, DATABASE_URL: LOCAL, DIRECT_URL: LOCAL }
   it("padrão: desligado", () => {
     expect(resolverDisponibilidadeCadastro({})).toEqual({ habilitado: false, modo: "desligado", motivo: "flag_desligada" })
   })
@@ -144,12 +147,33 @@ describe("disponibilidade do cadastro (R-P0-02)", () => {
     expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_PUBLICO: "on", SAAS_ENTITLEMENT_ENFORCE: "on", DATABASE_URL: REMOTO }))
       .toEqual({ habilitado: false, modo: "desligado", motivo: "enforcement_inativo" })
   })
-  it("laboratório só com banco loopback e fora de Production", () => {
-    expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_LABORATORIO: "on", DATABASE_URL: LOCAL })).toEqual({ habilitado: true, modo: "laboratorio" })
-    expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_LABORATORIO: "on", DATABASE_URL: REMOTO })).toMatchObject({ habilitado: false, motivo: "laboratorio_fora_de_ambiente_isolado" })
-    expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_LABORATORIO: "on", DATABASE_URL: LOCAL, VERCEL_ENV: "production" })).toMatchObject({ habilitado: false })
-    expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_LABORATORIO: "true", DATABASE_URL: LOCAL })).toMatchObject({ habilitado: false })
-    expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_PUBLICO: "on", SAAS_CADASTRO_LABORATORIO: "on", DATABASE_URL: LOCAL })).toEqual({ habilitado: true, modo: "laboratorio" })
+  it("laboratório: identidade explícita + DATABASE_URL e DIRECT_URL loopback coerentes + fora da Vercel", () => {
+    expect(resolverDisponibilidadeCadastro(LAB)).toEqual({ habilitado: true, modo: "laboratorio" })
+    expect(resolverDisponibilidadeCadastro({ ...LAB, SAAS_CADASTRO_PUBLICO: "on" })).toEqual({ habilitado: true, modo: "laboratorio" })
+    const recusa = { habilitado: false, motivo: "laboratorio_fora_de_ambiente_isolado" }
+    // "loopback + não-Production" sozinho NÃO basta mais:
+    expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_LABORATORIO: "on", DATABASE_URL: LOCAL })).toMatchObject(recusa)
+    expect(resolverDisponibilidadeCadastro({ ...LAB, SAAS_LABORATORIO_ID: "" })).toMatchObject(recusa)
+    expect(resolverDisponibilidadeCadastro({ ...LAB, SAAS_LABORATORIO_ID: "curto" })).toMatchObject(recusa)
+    expect(resolverDisponibilidadeCadastro({ ...LAB, DIRECT_URL: undefined })).toMatchObject(recusa)
+    expect(resolverDisponibilidadeCadastro({ ...LAB, DIRECT_URL: REMOTO })).toMatchObject(recusa)
+    expect(resolverDisponibilidadeCadastro({ ...LAB, DIRECT_URL: "postgresql://u@127.0.0.1:5432/saas_outro" })).toMatchObject(recusa)
+    expect(resolverDisponibilidadeCadastro({ ...LAB, DIRECT_URL: "postgresql://outro@127.0.0.1:5432/saas_lab_e2e" })).toMatchObject(recusa)
+    expect(resolverDisponibilidadeCadastro({ ...LAB, DATABASE_URL: REMOTO })).toMatchObject(recusa)
+    // Nome de banco fora do padrão de laboratório, sem porta, ou parâmetros que redirecionam a conexão:
+    for (const u of ["postgresql://u@127.0.0.1:5432/omnigestao_prod", "postgresql://u@127.0.0.1/saas_lab_e2e",
+      "postgresql://u@127.0.0.1:5432/saas_lab_e2e?host=db.real.example", "postgresql://u@127.0.0.1:5432/saas_lab_e2e?options=-c%20x",
+      "postgresql://u@127.0.0.1.nip.io:5432/saas_lab_e2e", "mysql://u@127.0.0.1:5432/saas_lab_e2e"]) {
+      expect(resolverDisponibilidadeCadastro({ ...LAB, DATABASE_URL: u, DIRECT_URL: u })).toMatchObject(recusa)
+    }
+    // Qualquer ambiente hospedado da Vercel:
+    for (const extra of [{ VERCEL: "1" }, { VERCEL_ENV: "production" }, { VERCEL_ENV: "preview" }, { VERCEL_URL: "x.vercel.app" }]) {
+      expect(resolverDisponibilidadeCadastro({ ...LAB, ...extra })).toMatchObject(recusa)
+    }
+    expect(resolverDisponibilidadeCadastro({ ...LAB, VERCEL: "0", VERCEL_ENV: "development" })).toEqual({ habilitado: true, modo: "laboratorio" })
+    expect(resolverDisponibilidadeCadastro({ ...LAB, SAAS_CADASTRO_LABORATORIO: "true" })).toMatchObject({ habilitado: false })
+    expect(bancoLaboratorio(LAB)).toEqual({ host: "127.0.0.1", porta: "5432", banco: "saas_lab_e2e", usuario: "u" })
+    expect(analisarUrlLaboratorio("postgresql://u@localhost:55491/saas_e2e?schema=public&sslmode=disable")).toMatchObject({ banco: "saas_e2e" })
   })
   it("loopback reconhecido com precisão", () => {
     expect(bancoEhLoopback("postgresql://u@localhost/x")).toBe(true)
@@ -166,14 +190,30 @@ describe("Turnstile", () => {
     expect(await verificarTurnstile("outro", { env: {}, laboratorio: true })).toMatchObject({ ok: false })
     expect(await verificarTurnstile(TURNSTILE_TOKEN_TESTE, { env: {}, laboratorio: false })).toEqual({ ok: false, modo: "indisponivel" })
   })
+  it("F-06: segredo de TESTE da Cloudflare só vale no laboratório", async () => {
+    for (const s of ["1x0000000000000000000000000000000AA", "2x0000000000000000000000000000000AA", "3x0000000000000000000000000000000AA"]) {
+      expect(modoTurnstile({ TURNSTILE_SECRET_KEY: s }, false)).toBe("indisponivel")
+      expect(modoTurnstile({ TURNSTILE_SECRET_KEY: s }, true)).toBe("real")
+    }
+  })
+  it("F-06: token aprovado para OUTRO hostname é recusado", async () => {
+    const env = { TURNSTILE_SECRET_KEY: "0x4AAAAAAAsegredoficticiodeprodutivo" }
+    const resp = (hostname: string) => async () => ({ ok: true, json: async () => ({ success: true, hostname }) })
+    expect(await verificarTurnstile("tok", { env, laboratorio: false, fetchImpl: resp("app.x.invalid"), hostnameEsperado: "app.x.invalid" })).toEqual({ ok: true, modo: "real" })
+    expect(await verificarTurnstile("tok", { env, laboratorio: false, fetchImpl: resp("outro.invalid"), hostnameEsperado: "app.x.invalid" })).toEqual({ ok: false, modo: "real" })
+  })
   it("com segredo: consulta siteverify e falha fechado em erro/timeout", async () => {
-    const env = { TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA" }
+    const env = { TURNSTILE_SECRET_KEY: "0x4AAAAAAAsegredoficticiodeprodutivo" }
     const ok = vi.fn(async () => ({ ok: true, json: async () => ({ success: true }) }))
     expect(await verificarTurnstile("tok", { env, laboratorio: false, fetchImpl: ok, ip: "203.0.113.9" })).toEqual({ ok: true, modo: "real" })
     const corpo = (ok.mock.calls[0] as unknown as [string, { body: URLSearchParams }])[1].body
     expect(corpo.get("remoteip")).toBe("203.0.113.9")
     expect(await verificarTurnstile("tok", { env, laboratorio: false, fetchImpl: async () => ({ ok: true, json: async () => ({ success: false }) }) })).toMatchObject({ ok: false })
-    expect(await verificarTurnstile("tok", { env, laboratorio: false, fetchImpl: async () => { throw new Error("rede") } })).toMatchObject({ ok: false })
+    expect(await verificarTurnstile("tok", { env, laboratorio: false, fetchImpl: async () => { throw new Error("rede") } })).toEqual({ ok: false, modo: "real", falhaProvedor: true })
+    expect(await verificarTurnstile("tok", { env, laboratorio: false, fetchImpl: async () => ({ ok: false, json: async () => ({}) }) })).toEqual({ ok: false, modo: "real", falhaProvedor: true })
+    expect(await verificarTurnstile("tok", { env, laboratorio: false, fetchImpl: async () => ({ ok: true, json: async () => ({ success: false, "error-codes": ["internal-error"] }) }) })).toEqual({ ok: false, modo: "real", falhaProvedor: true })
+    // Token recusado pelo provedor é do USUÁRIO (sem falhaProvedor):
+    expect(await verificarTurnstile("tok", { env, laboratorio: false, fetchImpl: async () => ({ ok: true, json: async () => ({ success: false, "error-codes": ["invalid-input-response"] }) }) })).toEqual({ ok: false, modo: "real" })
     expect(await verificarTurnstile(undefined, { env, laboratorio: false, fetchImpl: ok })).toMatchObject({ ok: false })
   })
 })
@@ -209,5 +249,46 @@ describe("proxy: só as rotas públicas exatas do SAAS-001B", () => {
   })
   it.each(["/cadastro/qualquer", "/cadastro/verificar/x", "/cadastrox", "/dashboard/cadastro", "/redefinir-senha-admin"])("%s NÃO é pública", (p) => {
     expect(isPublicPath(p)).toBe(false)
+  })
+})
+
+describe("F-08: nome e nome da loja sem links", () => {
+  it.each(["Loja https://golpe.example", "Visite www.golpe", "loja-golpe.com", "Mercado x.xyz", "javascript://x"])("%s é recusado", (v) => {
+    expect(cadastroSchema.safeParse({ ...valido, nomeLoja: v }).success).toBe(false)
+    expect(cadastroSchema.safeParse({ ...valido, nome: v }).success).toBe(false)
+  })
+  it.each(["Mercadinho São João", "Padaria Pão & Cia.", "Loja 2.0 Celulares", "Maria J. Silva"])("%s é aceito", (v) => {
+    expect(cadastroSchema.safeParse({ ...valido, nomeLoja: v }).success).toBe(true)
+  })
+})
+
+describe("atestação do banco de laboratório dentro da conexão", () => {
+  const URL_LAB = "postgresql://lab_user@127.0.0.1:55491/saas_lab_e2e"
+  const ID = "lab-0123456789abcdef"
+  const ENV = { SAAS_CADASTRO_LABORATORIO: "on", SAAS_LABORATORIO_ID: ID, DATABASE_URL: URL_LAB, DIRECT_URL: URL_LAB }
+  const banco = (linha: unknown) => ({ $queryRaw: vi.fn(async () => (linha === "lanca" ? Promise.reject(new Error("x")) : [linha])) })
+  it("só atesta com banco, usuário e marca exatos lidos da conexão", async () => {
+    _reiniciarAtestacaoParaTeste()
+    const certo = { banco: "saas_lab_e2e", usuario: "lab_user", marca: MARCA_LABORATORIO + ID }
+    for (const errado of [
+      { ...certo, marca: null }, // banco real alcançado por túnel: sem marca
+      { ...certo, marca: MARCA_LABORATORIO + "lab-outro-identificador" },
+      { ...certo, banco: "omnigestao_prod" },
+      { ...certo, usuario: "postgres" },
+      "lanca",
+    ]) {
+      expect(await atestarBancoLaboratorio(banco(errado) as never, ENV)).toBe(false)
+    }
+    // Ambiente inválido: nem consulta o banco.
+    const naoConsulta = banco(certo)
+    expect(await atestarBancoLaboratorio(naoConsulta as never, { ...ENV, VERCEL: "1" })).toBe(false)
+    expect(naoConsulta.$queryRaw).not.toHaveBeenCalled()
+    const ok = banco(certo)
+    expect(await atestarBancoLaboratorio(ok as never, ENV)).toBe(true)
+    // Sucesso fica em cache por identidade; outra identidade volta a consultar.
+    expect(await atestarBancoLaboratorio(ok as never, ENV)).toBe(true)
+    expect(ok.$queryRaw).toHaveBeenCalledTimes(1)
+    expect(await atestarBancoLaboratorio(banco(certo) as never, { ...ENV, SAAS_LABORATORIO_ID: "lab-outro-identificador" })).toBe(false)
+    _reiniciarAtestacaoParaTeste()
   })
 })

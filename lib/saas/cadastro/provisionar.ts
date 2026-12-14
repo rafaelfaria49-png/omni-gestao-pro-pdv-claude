@@ -59,6 +59,12 @@ export async function testeJaUsado(tx: Prisma.TransactionClient, c: Pick<Cadastr
     { whatsappNormalizado: normalizarWhatsapp(c.whatsapp) },
   ]
   if (c.documento) ou.push({ documento: c.documento })
+  // F-04 (revisão independente): WhatsApp não é UNIQUE em trial_grants — duas confirmações
+  // simultâneas com o mesmo número passariam juntas pela contagem. Trava consultiva por chave
+  // (ordem fixa, sem deadlock), liberada no fim da transação: a 2ª espera, e a contagem seguinte
+  // (READ COMMITTED, snapshot novo) já vê o teste da 1ª.
+  const chaves = [`email:${c.chaveTesteEmail}`, `zap:${normalizarWhatsapp(c.whatsapp)}`, ...(c.documento ? [`doc:${c.documento}`] : [])].sort()
+  for (const k of chaves) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"saas-trial|" + k}, 0))`
   return (await tx.trialGrant.count({ where: { OR: ou } })) > 0
 }
 

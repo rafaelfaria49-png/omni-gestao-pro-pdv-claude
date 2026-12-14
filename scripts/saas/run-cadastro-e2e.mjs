@@ -32,11 +32,13 @@ const run = (args, env = process.env) => {
 // 1. Banco precisa estar VAZIO (nada de reaproveitar banco com dados).
 const { PrismaClient } = await import("../../generated/prisma/index.js")
 const db = new PrismaClient({ datasourceUrl: url })
+// Identidade explícita do laboratório: gravada no banco pelo preparador e exigida pelo app.
+const laboratorioId = "lab-e2e-" + randomBytes(12).toString("hex")
 const segredoLegado = "aA1!" + randomBytes(18).toString("hex")
 try {
   const [{ n }] = await db.$queryRawUnsafe(`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'`)
   if (n !== 0) throw new Error("SAAS_E2E_BANCO_NAO_VAZIO")
-  run(["scripts/saas/prepare-pg.mjs"], { ...process.env, SAAS_TEST_DATABASE_URL: url })
+  run(["scripts/saas/prepare-pg.mjs"], { ...process.env, SAAS_TEST_DATABASE_URL: url, SAAS_LABORATORIO_ID: laboratorioId })
   // 2. Dados sintéticos extras: cliente de OUTRA loja e usuário legado (accessScope null) com senha conhecida.
   await db.cliente.create({ data: { id: "e2e-cliente-loja-2", storeId: "loja-2", name: "Cliente Sintético Loja 2", phone: "11999990002" } })
   await db.adminUser.create({ data: {
@@ -50,6 +52,7 @@ const appSecret = randomBytes(32).toString("base64url")
 const baseEnv = {
   ...process.env, NODE_ENV: "production", DATABASE_URL: url, DIRECT_URL: url, AUTH_SECRET: appSecret, AUTH_TRUST_HOST: "true",
   NEXTAUTH_URL: origin, SAAS_APP_URL: origin, NEXT_TELEMETRY_DISABLED: "1", AUTH_SESSION_REVOCATION: "on",
+  SAAS_LABORATORIO_ID: laboratorioId, VERCEL: "", VERCEL_ENV: "", VERCEL_URL: "",
   RESEND_API_KEY: "", SAAS_EMAIL_ENVIO: "", TURNSTILE_SECRET_KEY: "", NEXT_PUBLIC_TURNSTILE_SITE_KEY: "",
 }
 
@@ -79,7 +82,10 @@ try {
   await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "on", SAAS_CADASTRO_PUBLICO: "" }, async () => pw("@laboratorio"))
   // Fase B: sem laboratório e com a flag pública ligada — enforcement inativo ⇒ continua indisponível.
   await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "", SAAS_CADASTRO_PUBLICO: "on" }, async () => pw("@indisponivel"))
+  // Fase C: laboratório ligado com TODAS as variáveis certas, mas identidade que NÃO bate com a marca
+  // gravada no banco (simula um banco real alcançado em loopback) ⇒ indisponível, nada gravado.
+  await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "on", SAAS_CADASTRO_PUBLICO: "", SAAS_LABORATORIO_ID: "lab-identidade-divergente-000" }, async () => pw("@atestacao"))
   status = "PASS"
 } finally {
-  await writeFile(`${out}/isolation.json`, JSON.stringify({ status, database: "PostgreSQL descartável em loopback, criado vazio", emailsReais: 0, productionWrites: 0, publicSignup: "OFF" }, null, 2))
+  await writeFile(`${out}/isolation.json`, JSON.stringify({ status, database: "PostgreSQL descartável em loopback, criado vazio, com marca de laboratório atestada na conexão", emailsReais: 0, productionWrites: 0, publicSignup: "OFF" }, null, 2))
 }

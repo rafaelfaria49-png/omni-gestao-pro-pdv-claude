@@ -206,3 +206,30 @@ test.describe("@indisponivel flag pública sem enforcement efetivo", () => {
     await expect(page.getByText("Esqueci minha senha")).toHaveCount(0)
   })
 })
+
+test.describe("@atestacao laboratório com identidade que não bate com a marca do banco", () => {
+  test("todas as rotas que gravam respondem 503 e nada é gravado", async ({ page }) => {
+    const antes = await contagens()
+    for (const [rota, corpo] of [
+      ["/api/saas/cadastro", { email: "atestacao@saas-e2e.invalid" }],
+      ["/api/saas/cadastro/reenviar", { email: "atestacao@saas-e2e.invalid" }],
+      ["/api/saas/cadastro/verificar", { token: "x".repeat(43), acao: "consultar" }],
+      ["/api/auth/senha/esqueci", { email: "atestacao@saas-e2e.invalid" }],
+      ["/api/auth/senha/redefinir", { token: "x".repeat(43), senha: "x", confirmacaoSenha: "x" }],
+    ] as const) {
+      const r = await page.request.post(rota, { data: corpo })
+      expect({ rota, status: r.status() }).toEqual({ rota, status: 503 })
+    }
+    expect(await contagens()).toEqual(antes)
+  })
+})
+
+async function contagens() {
+  const db = new PrismaClient({ datasourceUrl: url })
+  try {
+    const [r] = await db.$queryRawUnsafe<{ cadastros: number; limites: number; outbox: number; tokens: number }[]>(
+      `SELECT (SELECT count(*)::int FROM signup_requests) AS cadastros, (SELECT count(*)::int FROM saas_rate_limits) AS limites,
+              (SELECT count(*)::int FROM notification_outbox) AS outbox, (SELECT count(*)::int FROM password_reset_tokens) AS tokens`)
+    return r
+  } finally { await db.$disconnect() }
+}

@@ -7,6 +7,8 @@ import bcrypt from "bcryptjs"
 import { PrismaClient } from "@/generated/prisma"
 import { PLANO_VENDAS_E_ESTOQUE } from "@/lib/saas/planos"
 import { consumirLimite } from "@/lib/saas/rate-limit"
+import { concluirTentativa, enfileirarNotificacao, limparLinksEncerrados, RETENCAO_LINK_REGISTRADO_HORAS, type ItemReivindicado } from "@/lib/saas/outbox"
+import { MARCA_LABORATORIO, _reiniciarAtestacaoParaTeste, atestarBancoLaboratorio } from "./laboratorio"
 import { decifrarToken, hashToken } from "@/lib/saas/tokens"
 import { renderizarModelo } from "@/lib/saas/email/modelos"
 import { AVISO_FISCAL_VERSAO, PRIVACIDADE_VERSAO, TERMOS_VERSAO } from "./contrato"
@@ -18,6 +20,7 @@ import {
   redefinirSenha,
   registrarCadastro,
   solicitarRedefinicao,
+  ErroProvedorCaptcha,
   type Contexto,
 } from "./servico"
 
@@ -475,5 +478,130 @@ describe("email renderizado (sem token no banco, link no fragmento)", () => {
     const r = renderizarModelo(n.modelo, n.dados, { AUTH_SECRET: SEGREDO, SAAS_APP_URL: "https://app.exemplo.invalid" })
     expect(r?.texto).toContain(`https://app.exemplo.invalid/cadastro/verificar#t=${c.token}`)
     expect(renderizarModelo(n.modelo, n.dados, { AUTH_SECRET: "outro-segredo-qualquer-123456", SAAS_APP_URL: "https://app.exemplo.invalid" })).toBeNull()
+  })
+})
+
+// ─────────── SAAS-001B-FINAL-CI-SECURITY-CLOSURE-002 ───────────
+
+const somaGlobal = async (escopo: string) =>
+  Number((await db.$queryRaw<{ n: number }[]>`SELECT coalesce(sum(contagem), 0)::int AS n FROM saas_rate_limits WHERE escopo = ${escopo} AND chave = 'global'`)[0].n)
+
+describe("R-03: o teto GLOBAL só é consumido por quem passou no limite por IP e no captcha", () => {
+  it("IP já bloqueado não gasta o teto global, nem chama o captcha", async () => {
+    const ip = `198.51.100.${(Date.now() % 200) + 1}`
+    let captchas = 0
+    const c = ctx({ ip, verificarCaptcha: async (t) => { captchas++; return t === "captcha-ok" } })
+    for (let i = 0; i < 25; i++) await registrarCadastro(db, corpo(), c)
+    expect(captchas).toBe(5)
+    expect(await somaGlobal("cadastro:global")).toBe(5)
+  })
+
+  it("captcha recusado (origens novas) não gasta o teto global", async () => {
+    for (let i = 0; i < 40; i++) expect(await registrarCadastro(db, corpo({ turnstileToken: "robo" }), ctx())).toMatchObject({ codigo: "CAPTCHA" })
+    expect(await somaGlobal("cadastro:global")).toBe(0)
+    // E o cadastro legítimo segue aberto.
+    expect(await registrarCadastro(db, corpo(), ctx())).toMatchObject({ ok: true })
+  })
+
+  it("recuperação e reenvio seguem a mesma ordem", async () => {
+    for (let i = 0; i < 10; i++) await solicitarRedefinicao(db, { email: novoEmail(), turnstileToken: "robo" }, ctx())
+    for (let i = 0; i < 10; i++) await reenviarVerificacao(db, { email: novoEmail(), turnstileToken: "robo" }, ctx())
+    expect(await somaGlobal("senha:global")).toBe(0)
+    expect(await somaGlobal("reenvio:global")).toBe(0)
+  })
+
+  it("redefinição com token que não existe: TOKEN_INVALIDO sem gastar o teto global", async () => {
+    await db.$executeRaw`DELETE FROM saas_rate_limits WHERE escopo = 'redefinir:global'`
+    for (let i = 0; i < 30; i++) {
+      const r = await redefinirSenha(db, { token: "A".repeat(42) + String(i % 10), senha: "NovaSenhaForte123", confirmacaoSenha: "NovaSenhaForte123" }, ctx())
+      expect(r).toMatchObject({ ok: false, codigo: "TOKEN_INVALIDO" })
+    }
+    expect(await somaGlobal("redefinir:global")).toBe(0)
+  })
+})
+
+describe("captcha: falha do PROVEDOR", () => {
+  it("vira INDISPONIVEL (503) e nada é gravado", async () => {
+    const c = corpo()
+    const r = await registrarCadastro(db, c, ctx({ verificarCaptcha: async () => { throw new ErroProvedorCaptcha() } }))
+    expect(r).toMatchObject({ ok: false, codigo: "INDISPONIVEL" })
+    expect(await db.signupRequest.count({ where: { emailNormalizado: String(c.email).toLowerCase() } })).toBe(0)
+  })
+})
+
+describe("R-04: ciclo de vida do token CIFRADO na outbox", () => {
+  async function linha(modelo = "saas.cadastro.verificacao") {
+    const dedupeKey = `r04:${Date.now()}:${Math.random().toString(36).slice(2)}`
+    const { id } = await enfileirarNotificacao(db, { dedupeKey, canal: "email", modelo, destino: novoEmail("r04"), dados: { nome: "N", nomeLoja: "L", linkCifrado: "v1.a.b.c" } })
+    // Reivindicação controlada só desta linha (não mexe nas outras da suíte).
+    await db.$executeRaw`UPDATE notification_outbox SET status = 'enviando', "lockedBy" = 'w-r04', "lockedUntil" = now() + interval '2 minutes', tentativas = 1, "primeiraTentativaEm" = now() WHERE id = ${id}`
+    const item: ItemReivindicado = { id, canal: "email", modelo, destino: "x", dados: {}, dedupeKey, tentativas: 1, maxTentativas: 5, organizationId: null }
+    return item
+  }
+  const dados = async (id: string) => (await db.notificationOutbox.findUniqueOrThrow({ where: { id } })).dados as Record<string, unknown>
+
+  it("enviado de verdade: o link some na MESMA gravação do desfecho; os outros dados ficam", async () => {
+    const it1 = await linha()
+    expect(await concluirTentativa(db, it1, "w-r04", { ok: true, provedor: "teste", mensagemId: "m", enviadoDeVerdade: true })).toBe("enviado")
+    expect(await dados(it1.id)).toEqual({ nome: "N", nomeLoja: "L" })
+  })
+
+  it("falha permanente: o link some", async () => {
+    const it1 = await linha()
+    expect(await concluirTentativa(db, it1, "w-r04", { ok: false, tipo: "permanente", codigo: "destino_invalido" })).toBe("falhou")
+    expect(await dados(it1.id)).not.toHaveProperty("linkCifrado")
+  })
+
+  it("resultado DESCONHECIDO reagendado: o link FICA (repetição idempotente com a mesma chave)", async () => {
+    const it1 = await linha()
+    expect(await concluirTentativa(db, it1, "w-r04", { ok: false, tipo: "desconhecido", codigo: "timeout" })).toBe("reagendado")
+    expect(await dados(it1.id)).toHaveProperty("linkCifrado", "v1.a.b.c")
+    // Fora da janela de idempotência o cron encerra como desconhecido — e aí o link some.
+    await db.$executeRaw`UPDATE notification_outbox SET "primeiraTentativaEm" = now() - interval '24 hours' WHERE id = ${it1.id}`
+    await db.$executeRaw`UPDATE notification_outbox SET status = 'pendente' WHERE id = ${it1.id}`
+    const { encerrarResultadosDesconhecidos } = await import("@/lib/saas/outbox")
+    expect(await encerrarResultadosDesconhecidos(db)).toBeGreaterThanOrEqual(1)
+    expect(await db.notificationOutbox.findUniqueOrThrow({ where: { id: it1.id } })).toMatchObject({ status: "falhou" })
+    expect(await dados(it1.id)).not.toHaveProperty("linkCifrado")
+  })
+
+  it("modo registro: o link fica até o fim da validade máxima e então o cron apaga", async () => {
+    const it1 = await linha()
+    expect(await concluirTentativa(db, it1, "w-r04", { ok: true, provedor: "registro", mensagemId: "m", enviadoDeVerdade: false })).toBe("registrado")
+    await limparLinksEncerrados(db)
+    expect(await dados(it1.id)).toHaveProperty("linkCifrado")
+    await db.$executeRaw`UPDATE notification_outbox SET "updatedAt" = now() - make_interval(hours => ${RETENCAO_LINK_REGISTRADO_HORAS + 1}::int) WHERE id = ${it1.id}`
+    expect(await limparLinksEncerrados(db)).toBeGreaterThanOrEqual(1)
+    expect(await dados(it1.id)).toEqual({ nome: "N", nomeLoja: "L" })
+  })
+
+  it("pendente nunca perde o link na limpeza", async () => {
+    const { id } = await enfileirarNotificacao(db, { dedupeKey: `r04p:${Date.now()}`, canal: "email", modelo: "saas.senha.redefinir", destino: novoEmail("r04"), dados: { linkCifrado: "v1.x.y.z" } })
+    await limparLinksEncerrados(db)
+    expect(await dados(id)).toEqual({ linkCifrado: "v1.x.y.z" })
+  })
+})
+
+describe("laboratório: marca lida DENTRO da conexão real", () => {
+  it("só atesta com a marca exata do banco; sem marca ou outra identidade → recusa", async () => {
+    const [{ banco }] = await db.$queryRaw<{ banco: string }[]>`SELECT current_database()::text AS banco`
+    expect(banco).toMatch(/^saas_[a-z0-9_]+$/)
+    const id = "lab-pg-" + Date.now().toString(36).padStart(12, "0")
+    const env = { SAAS_CADASTRO_LABORATORIO: "on", SAAS_LABORATORIO_ID: id, DATABASE_URL: url, DIRECT_URL: url }
+    const anterior = (await db.$queryRaw<{ m: string | null }[]>`SELECT shobj_description(oid, 'pg_database') AS m FROM pg_database WHERE datname = current_database()`)[0].m
+    try {
+      _reiniciarAtestacaoParaTeste()
+      await db.$executeRawUnsafe(`COMMENT ON DATABASE "${banco}" IS NULL`)
+      expect(await atestarBancoLaboratorio(db, env)).toBe(false)
+      await db.$executeRawUnsafe(`COMMENT ON DATABASE "${banco}" IS '${MARCA_LABORATORIO}lab-outro-identificador-x'`)
+      expect(await atestarBancoLaboratorio(db, env)).toBe(false)
+      await db.$executeRawUnsafe(`COMMENT ON DATABASE "${banco}" IS '${MARCA_LABORATORIO}${id}'`)
+      expect(await atestarBancoLaboratorio(db, env)).toBe(true)
+      _reiniciarAtestacaoParaTeste()
+      expect(await atestarBancoLaboratorio(db, { ...env, VERCEL: "1" })).toBe(false)
+    } finally {
+      _reiniciarAtestacaoParaTeste()
+      await db.$executeRawUnsafe(anterior ? `COMMENT ON DATABASE "${banco}" IS '${anterior.replace(/'/g, "''")}'` : `COMMENT ON DATABASE "${banco}" IS NULL`)
+    }
   })
 })

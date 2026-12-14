@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic"
  * Sem login automático: a resposta leva o email para preencher /login.
  */
 export async function POST(req: Request) {
-  const prep = prepararRota(req)
+  const prep = await prepararRota(req)
   if (!prep.ok) return prep.resposta
   const { corpo, grande } = await lerCorpo(req)
   if (grande || !corpo || typeof corpo !== "object") return json({ ok: false, codigo: "INVALIDO" }, 400)

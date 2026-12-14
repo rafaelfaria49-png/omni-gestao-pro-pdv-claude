@@ -36,6 +36,17 @@ export const CANAIS_OUTBOX = ["email", "interno", "whatsapp"] as const
 export type CanalOutbox = (typeof CANAIS_OUTBOX)[number]
 
 export const LEASE_PADRAO_MS = 120_000
+/**
+ * Chave do link cifrado (token de uso único) em `dados`. Só é necessária enquanto a linha ainda
+ * pode ser (re)enviada — inclusive na repetição de resultado DESCONHECIDO dentro da janela de
+ * idempotência (por isso `pendente`/`enviando` nunca perdem o link). Em desfecho DEFINITIVO de
+ * entrega (`enviado`, `falhou`) ela é apagada na MESMA UPDATE que grava o desfecho (SAAS-001B, R-04).
+ * `registrado` (modo registro: nada saiu, o link não chegou a ninguém) mantém o link até o fim da
+ * validade máxima de um token (24 h + folga) — é por ele que o laboratório conclui a jornada — e
+ * então `limparLinksEncerrados` (cron) o apaga.
+ */
+export const CHAVE_LINK_CIFRADO = "linkCifrado"
+export const RETENCAO_LINK_REGISTRADO_HORAS = 25
 export const JANELA_IDEMPOTENCIA_HORAS = 23
 const BACKOFF_BASE_MS = 60_000
 const BACKOFF_TETO_MS = 60 * 60_000
@@ -154,7 +165,7 @@ export async function reivindicarLote(db: OutboxDb, opts: { workerId: string; li
 export async function encerrarResultadosDesconhecidos(db: OutboxDb): Promise<number> {
   return db.$executeRaw(Prisma.sql`
     UPDATE notification_outbox SET
-      status = 'falhou', "ultimoErroTipo" = 'desconhecido', "ultimoErro" = 'resultado_desconhecido',
+      status = 'falhou', "ultimoErroTipo" = 'desconhecido', "ultimoErro" = 'resultado_desconhecido', dados = dados - ${CHAVE_LINK_CIFRADO}::text,
       historico = historico || jsonb_build_array(jsonb_build_object('em', now(), 'evento', 'resultado_desconhecido', 'worker', "lockedBy", 'tentativa', tentativas)),
       "lockedBy" = NULL, "lockedUntil" = NULL, "updatedAt" = now()
     WHERE (status = 'enviando' AND "lockedUntil" < now()
@@ -162,6 +173,16 @@ export async function encerrarResultadosDesconhecidos(db: OutboxDb): Promise<num
        OR (status = 'pendente' AND "ultimoErroTipo" = 'desconhecido'
            AND "primeiraTentativaEm" <= now() - make_interval(hours => ${JANELA_IDEMPOTENCIA_HORAS}::int))
   `)
+}
+
+/** Apaga o link cifrado de linhas já encerradas (desfecho definitivo); nunca toca em pendente/enviando. */
+export async function limparLinksEncerrados(db: OutboxDb): Promise<number> {
+  return db.$executeRaw(Prisma.sql`
+    UPDATE notification_outbox SET dados = dados - ${CHAVE_LINK_CIFRADO}::text, "updatedAt" = now()
+    WHERE (dados -> ${CHAVE_LINK_CIFRADO}::text) IS NOT NULL AND (
+      status IN ('enviado', 'falhou')
+      OR (status = 'registrado' AND "updatedAt" < now() - make_interval(hours => ${RETENCAO_LINK_REGISTRADO_HORAS}::int))
+    )`)
 }
 
 /**
@@ -190,13 +211,14 @@ export async function concluirTentativa(db: OutboxDb, item: ItemReivindicado, wo
       UPDATE notification_outbox SET status = ${desfecho}, provedor = ${r.provedor}, "provedorMensagemId" = ${r.mensagemId},
         "enviadoEm" = ${r.enviadoDeVerdade ? Prisma.sql`now()` : Prisma.sql`NULL`},
         "ultimoErro" = NULL, "ultimoErroTipo" = NULL, "lockedBy" = NULL, "lockedUntil" = NULL,
+        dados = ${r.enviadoDeVerdade ? Prisma.sql`dados - ${CHAVE_LINK_CIFRADO}::text` : Prisma.sql`dados`},
         historico = historico || ${evento({ evento: desfecho, provedor: r.provedor })}::jsonb, "updatedAt" = now()
       WHERE id = ${item.id} AND status = 'enviando' AND "lockedBy" = ${workerId}`)
   } else if (r.tipo === "permanente" || item.tentativas >= item.maxTentativas) {
     desfecho = "falhou"
     afetadas = await db.$executeRaw(Prisma.sql`
       UPDATE notification_outbox SET status = 'falhou', "ultimoErro" = ${r.codigo}, "ultimoErroTipo" = ${r.tipo},
-        "lockedBy" = NULL, "lockedUntil" = NULL,
+        "lockedBy" = NULL, "lockedUntil" = NULL, dados = dados - ${CHAVE_LINK_CIFRADO}::text,
         historico = historico || ${evento({ evento: "falhou", tipo: r.tipo, codigo: r.codigo })}::jsonb, "updatedAt" = now()
       WHERE id = ${item.id} AND status = 'enviando' AND "lockedBy" = ${workerId}`)
   } else {
@@ -250,6 +272,7 @@ export async function processarOutbox(
   const resumo: ResumoOutbox = { reivindicadas: 0, enviadas: 0, registradas: 0, reagendadas: 0, falhas: 0, leasesPerdidos: 0, resultadosDesconhecidosEncerrados: 0, devolvidosSemTentativa: 0, interrompidoPorPrazo: false }
 
   resumo.resultadosDesconhecidosEncerrados = await encerrarResultadosDesconhecidos(db)
+  await limparLinksEncerrados(db)
   while (resumo.reivindicadas < limiteTotal) {
     if (relogio() >= prazo) { resumo.interrompidoPorPrazo = true; break }
     const itens = await reivindicarLote(db, { workerId, limite: Math.min(lote, limiteTotal - resumo.reivindicadas), leaseMs: opts.leaseMs })

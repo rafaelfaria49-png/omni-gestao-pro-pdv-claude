@@ -3,7 +3,7 @@ import { z } from "zod"
 import type { Prisma, PrismaClient } from "@/generated/prisma"
 import { newPasswordSchema } from "@/lib/auth/password-policy"
 import { enfileirarNotificacao, type OutboxDb } from "@/lib/saas/outbox"
-import { consumirLimites, type RegraLimite } from "@/lib/saas/rate-limit"
+import { consumirLimite, consumirLimites, type RegraLimite } from "@/lib/saas/rate-limit"
 import { cifrarToken, formatoTokenValido, gerarTokenBruto, hashToken, hmacIdentificador } from "@/lib/saas/tokens"
 import {
   AVISO_FISCAL_VERSAO,
@@ -74,11 +74,37 @@ export function mascararEmail(email: string): string {
   return `${local.slice(0, Math.min(2, local.length))}***${email.slice(at)}`
 }
 
-function regrasOrigem(ctx: Contexto, prefixo: string, porHora: number, global10min: number): RegraLimite[] {
-  return [
-    { escopo: `${prefixo}:ip`, chave: hmacIdentificador(ctx.segredo, "ip", ctx.ip), limite: porHora, janelaSegundos: 3600 },
-    { escopo: `${prefixo}:global`, chave: "global", limite: global10min, janelaSegundos: 600 },
-  ]
+/** Provedor do captcha fora do ar/timeout: a rota responde INDISPONIVEL (nada foi gravado). */
+export class ErroProvedorCaptcha extends Error {
+  constructor() { super("CAPTCHA_PROVEDOR_INDISPONIVEL") }
+}
+
+function regraIp(ctx: Pick<Contexto, "segredo" | "ip">, prefixo: string, porHora: number): RegraLimite {
+  return { escopo: `${prefixo}:ip`, chave: hmacIdentificador(ctx.segredo, "ip", ctx.ip), limite: porHora, janelaSegundos: 3600 }
+}
+
+function regraGlobal(prefixo: string, global10min: number): RegraLimite {
+  return { escopo: `${prefixo}:global`, chave: "global", limite: global10min, janelaSegundos: 600 }
+}
+
+/**
+ * Freio por origem em ORDEM (R-03): (1) limite por IP — recusou, para aqui sem tocar no teto global;
+ * (2) captcha (quando a rota tem); (3) teto global. Assim só pedidos que passaram pelo próprio limite
+ * por origem E por um captcha resolvido (token de uso único) consomem o teto global: um robô sem
+ * captcha, ou preso no limite do próprio IP, não consegue esgotar o cadastro dos outros.
+ */
+async function freioOrigem(
+  db: Db, ctx: Pick<Contexto, "segredo" | "ip">, prefixo: string, porHora: number, global10min: number,
+  captcha?: () => Promise<boolean>,
+): Promise<"ok" | "LIMITE" | "CAPTCHA"> {
+  if (!(await consumirLimite(db, regraIp(ctx, prefixo, porHora))).permitido) return "LIMITE"
+  if (captcha && !(await captcha())) return "CAPTCHA"
+  if (!(await consumirLimite(db, regraGlobal(prefixo, global10min))).permitido) return "LIMITE"
+  return "ok"
+}
+
+function respostaFreio(f: "LIMITE" | "CAPTCHA"): RespostaPublica {
+  return f === "LIMITE" ? { ok: false, codigo: "LIMITE", mensagem: MSG_LIMITE } : { ok: false, codigo: "CAPTCHA", mensagem: MSG_CAPTCHA }
 }
 
 function regraEmail(ctx: Contexto, prefixo: string, email: string, limite: number, janelaSegundos: number): RegraLimite {
@@ -110,9 +136,8 @@ export async function registrarCadastro(db: Db, bruto: unknown, ctx: Contexto): 
   if (dominioDescartavel(email)) return { ok: false, codigo: "INVALIDO", campos: { email: "Use um email permanente (endereços temporários não são aceitos)." } }
 
   try {
-    const origem = await consumirLimites(db, regrasOrigem(ctx, "cadastro", LIMITES_CADASTRO.porIpHora, LIMITES_CADASTRO.global10min))
-    if (!origem.permitido) return { ok: false, codigo: "LIMITE", mensagem: MSG_LIMITE }
-    if (!(await ctx.verificarCaptcha(d.turnstileToken))) return { ok: false, codigo: "CAPTCHA", mensagem: MSG_CAPTCHA }
+    const freio = await freioOrigem(db, ctx, "cadastro", LIMITES_CADASTRO.porIpHora, LIMITES_CADASTRO.global10min, () => ctx.verificarCaptcha(d.turnstileToken))
+    if (freio !== "ok") return respostaFreio(freio)
     // Limite por email é SILENCIOSO: excedeu → mesma resposta, nenhum email (anti email-bombing).
     const porEmail = await consumirLimites(db, [regraEmail(ctx, "cadastro", email, LIMITES_CADASTRO.porEmailDia, 86_400)])
     // bcrypt sempre (antes de ramificar): tempo de resposta não revela se o email existe.
@@ -195,9 +220,8 @@ export async function reenviarVerificacao(db: Db, bruto: unknown, ctx: Contexto)
   if (!parsed.success) return { ok: false, codigo: "INVALIDO", campos: errosPorCampo(parsed.error.issues) }
   const email = normalizarEmail(parsed.data.email)
   try {
-    const origem = await consumirLimites(db, regrasOrigem(ctx, "reenvio", 10, 60))
-    if (!origem.permitido) return { ok: false, codigo: "LIMITE", mensagem: MSG_LIMITE }
-    if (!(await ctx.verificarCaptcha(parsed.data.turnstileToken))) return { ok: false, codigo: "CAPTCHA", mensagem: MSG_CAPTCHA }
+    const freio = await freioOrigem(db, ctx, "reenvio", 10, 60, () => ctx.verificarCaptcha(parsed.data.turnstileToken))
+    if (freio !== "ok") return respostaFreio(freio)
     const porEmail = await consumirLimites(db, [regraEmail(ctx, "reenvio", email, 6, 86_400)])
     if (!porEmail.permitido) return { ok: true, mensagem: MENSAGEM_REENVIO }
 
@@ -350,10 +374,15 @@ export async function solicitarRedefinicao(db: Db, bruto: unknown, ctx: Contexto
   if (!parsed.success) return { ok: false, codigo: "INVALIDO", campos: errosPorCampo(parsed.error.issues) }
   const email = normalizarEmail(parsed.data.email)
   try {
-    const origem = await consumirLimites(db, regrasOrigem(ctx, "senha", 5, 60))
-    if (!origem.permitido) return { ok: false, codigo: "LIMITE", mensagem: MSG_LIMITE }
-    if (!(await ctx.verificarCaptcha(parsed.data.turnstileToken))) return { ok: false, codigo: "CAPTCHA", mensagem: MSG_CAPTCHA }
-    const porEmail = await consumirLimites(db, [regraEmail(ctx, "senha", email, 3, 3600)])
+    const freio = await freioOrigem(db, ctx, "senha", 5, 60, () => ctx.verificarCaptcha(parsed.data.turnstileToken))
+    if (freio !== "ok") return respostaFreio(freio)
+    // F-02: a cota silenciosa por email é também por ORIGEM (3/h por email+IP) e só um teto maior
+    // (10/h) é por email puro — um atacante de outro IP não esgota a recuperação da própria vítima
+    // com 3 pedidos; precisaria de 10 captchas resolvidos por hora.
+    const porEmail = await consumirLimites(db, [
+      regraEmail(ctx, "senha-origem", `${email}|${hmacIdentificador(ctx.segredo, "ip", ctx.ip)}`, 3, 3600),
+      regraEmail(ctx, "senha", email, 10, 3600),
+    ])
     if (!porEmail.permitido) return { ok: true, mensagem: MENSAGEM_RECUPERACAO }
 
     const usuario = await usuarioElegivelRecuperacao(db, email)
@@ -404,10 +433,15 @@ export async function redefinirSenha(db: Db, bruto: unknown, ctx: Pick<Contexto,
   if (!parsed.success) return { ok: false, codigo: "INVALIDO", campos: errosPorCampo(parsed.error.issues) }
   if (!formatoTokenValido(parsed.data.token)) return { ok: false, codigo: "TOKEN_INVALIDO", mensagem: MSG_TOKEN }
   try {
-    const limite = await consumirLimites(db, regrasOrigem(ctx as Contexto, "redefinir", 20, 120))
-    if (!limite.permitido) return { ok: false, codigo: "LIMITE", mensagem: MSG_LIMITE }
-    const hash = await bcrypt.hash(parsed.data.senha, ctx.custoBcrypt ?? 12)
     const tokenHash = hashToken(parsed.data.token)
+    if (!(await consumirLimite(db, regraIp(ctx, "redefinir", 20))).permitido) return { ok: false, codigo: "LIMITE", mensagem: MSG_LIMITE }
+    // Sem captcha nesta rota: o teto global (que protege o custo do bcrypt) só é consumido por quem
+    // apresenta um token VIVO. Token inexistente/usado/vencido sai aqui, sem bcrypt e sem gastar o teto.
+    const agoraPrevio = await lerRelogioBanco(db as unknown as Prisma.TransactionClient)
+    const vivo = await db.passwordResetToken.findFirst({ where: { tokenHash, usadoEm: null, invalidadoEm: null, expiraEm: { gt: agoraPrevio } }, select: { id: true } })
+    if (!vivo) return { ok: false, codigo: "TOKEN_INVALIDO", mensagem: MSG_TOKEN }
+    if (!(await consumirLimite(db, regraGlobal("redefinir", 120))).permitido) return { ok: false, codigo: "LIMITE", mensagem: MSG_LIMITE }
+    const hash = await bcrypt.hash(parsed.data.senha, ctx.custoBcrypt ?? 12)
     return await db.$transaction(async (tx) => {
       const agora = await lerRelogioBanco(tx)
       const t = await tx.passwordResetToken.findUnique({ where: { tokenHash }, select: { id: true, adminUserId: true } })
@@ -418,7 +452,9 @@ export async function redefinirSenha(db: Db, bruto: unknown, ctx: Pick<Contexto,
       })
       if (uso.count !== 1) return { ok: false, codigo: "TOKEN_INVALIDO", mensagem: MSG_TOKEN } as const
       const u = await tx.adminUser.updateMany({
-        where: { id: t.adminUserId, active: true },
+        // F-09: elegibilidade conferida de novo no USO (não só no pedido): quem virou plataforma ou
+        // saiu da organização dentro da validade do link não redefine por email.
+        where: { id: t.adminUserId, active: true, accessScope: "STORE", organizationMemberships: { some: {} } },
         data: { password: hash, mustChangePassword: false, sessionVersion: { increment: 1 } },
       })
       if (u.count !== 1) throw new Error("REDEFINICAO_USUARIO_INATIVO")

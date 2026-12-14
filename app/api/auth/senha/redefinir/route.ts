@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic"
  * as sessões (sessionVersion++ e admin_sessions). Sem login automático.
  */
 export async function POST(req: Request) {
-  const prep = prepararRota(req)
+  const prep = await prepararRota(req)
   if (!prep.ok) return prep.resposta
   const { corpo, grande } = await lerCorpo(req)
   if (grande) return json({ ok: false, codigo: "INVALIDO", campos: { form: "Pedido grande demais." } }, 413)

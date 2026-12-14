@@ -79,6 +79,14 @@ export function cnpjValido(cnpj: string): boolean {
 
 const aceite = (mensagem: string) => z.unknown().refine((v) => v === true, mensagem)
 // `z.literal(x, { message })` ignora a mensagem nesta versão do zod: refine garante o texto.
+/**
+ * F-08 (revisão independente): nome e nome da loja vão no email de verificação, que pode ser pedido
+ * para QUALQUER endereço. Sem links nem domínios ali — o email da plataforma não vira vetor de
+ * phishing/spam.
+ */
+const LINK_OU_DOMINIO = /(?:[a-z][a-z0-9+.-]*:\/\/|www\.|\b[a-z0-9-]+\.(?:com|net|org|br|io|xyz|info|top|site|online|shop|app|dev|me|co|ru|cn|ly|link|click)\b)/i
+const semLink = (v: string) => !LINK_OU_DOMINIO.test(v)
+
 const versao = (esperada: string, mensagem: string) => z.string().max(100).refine((v) => v === esperada, mensagem)
 
 /**
@@ -86,8 +94,8 @@ const versao = (esperada: string, mensagem: string) => z.string().max(100).refin
  * de um teste por pessoa/empresa). Se informado, precisa ser válido.
  */
 export const cadastroSchema = z.object({
-  nome: z.string().trim().min(3, "Informe seu nome completo.").max(120),
-  nomeLoja: z.string().trim().min(2, "Informe o nome da empresa ou loja.").max(160),
+  nome: z.string().trim().min(3, "Informe seu nome completo.").max(120).refine(semLink, "Use só o nome, sem endereço de site."),
+  nomeLoja: z.string().trim().min(2, "Informe o nome da empresa ou loja.").max(160).refine(semLink, "Use só o nome, sem endereço de site."),
   email: z.string().trim().max(254).email("Informe um email válido."),
   whatsapp: z.string().trim().max(30).transform((v) => v.replace(/\D/g, ""))
     .refine((v) => v.length >= 10 && v.length <= 13, "Informe o WhatsApp com DDD."),

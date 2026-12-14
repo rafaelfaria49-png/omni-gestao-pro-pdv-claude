@@ -12,7 +12,12 @@
  * 4. Prova: retrato idêntico (colunas antigas), toda loja com organizationId NULL, tabelas novas
  *    vazias, CHECKs/gatilhos presentes e drift ZERO contra prisma/schema.prisma.
  *
- * Recusa qualquer host que não seja loopback (nunca toca Production).
+ * Recusa qualquer host que não seja loopback (nunca toca Production), banco fora do padrão
+ * `saas_*`, e banco que já tenha QUALQUER tabela de usuário antes do reset (nunca apaga um banco
+ * populado — ex.: um banco real exposto em loopback por túnel).
+ * Com `SAAS_LABORATORIO_ID`, grava ao final a marca do laboratório no próprio banco
+ * (`COMMENT ON DATABASE … IS 'omni-saas-laboratorio:<ID>'`), conferida pelo app em
+ * lib/saas/cadastro/laboratorio.ts antes de aceitar cadastro em modo laboratório.
  * Uso: SAAS_TEST_DATABASE_URL=postgresql://user@127.0.0.1:55473/saas_pg node scripts/saas/prepare-pg.mjs
  */
 import { execFileSync } from "node:child_process"
@@ -24,6 +29,10 @@ const url = (process.env.SAAS_TEST_DATABASE_URL ?? "").trim()
 if (!url) throw new Error("BLOQUEIO_EXPLICITO_PG: defina SAAS_TEST_DATABASE_URL (PostgreSQL descartável).")
 const host = new URL(url).hostname.toLowerCase()
 if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(host)) throw new Error("BLOQUEIO_EXPLICITO_PG: somente loopback.")
+const nomeBanco = decodeURIComponent(new URL(url).pathname.slice(1))
+if (!/^saas_[a-z0-9_]{1,50}$/.test(nomeBanco)) throw new Error("BLOQUEIO_EXPLICITO_PG: somente banco saas_* descartável.")
+const laboratorioId = (process.env.SAAS_LABORATORIO_ID ?? "").trim()
+if (laboratorioId && !/^[a-z0-9][a-z0-9-]{15,63}$/.test(laboratorioId)) throw new Error("BLOQUEIO_EXPLICITO_PG: SAAS_LABORATORIO_ID inválido.")
 
 export const SAAS_MIGRATION = "20261124120000_saas_fundacao_comercial"
 export const SAAS_001B_MIGRATION = "20261213120000_saas_cadastro_self_service"
@@ -62,6 +71,11 @@ async function retrato() {
 
 try {
   if (!isMigration(SAAS_MIGRATION)) throw new Error(`MIGRATION_AUSENTE: ${SAAS_MIGRATION} não está na branch.`)
+  // Identidade lida DO SERVIDOR e banco vazio ANTES de qualquer DDL.
+  const [ident] = await db.$queryRawUnsafe(
+    `SELECT current_database() AS banco, (SELECT count(*)::int FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')) AS tabelas`)
+  if (ident?.banco !== nomeBanco) throw new Error("BLOQUEIO_EXPLICITO_PG: identidade do banco diverge da URL.")
+  if (ident.tabelas !== 0) throw new Error("BLOQUEIO_EXPLICITO_PG: o banco precisa estar VAZIO (nunca reseta banco populado).")
   const introducao = execFileSync("git", ["log", baseRef, "--diff-filter=A", "--format=%H", "-1", "--", `${MIG_DIR}/${SAAS_MIGRATION}/migration.sql`]).toString().trim()
   const baselineRef = introducao ? `${introducao}^` : baseRef
   writeFileSync(join(dir, "base.prisma"), execFileSync("git", ["show", `${baselineRef}:prisma/schema.prisma`]).toString())
@@ -135,6 +149,11 @@ try {
     prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, SAAS_001B_MIGRATION, "migration.sql")])
     semDrift("reaplicacao 001B")
     console.log("REAPLICACAO_001B_OK")
+  }
+  if (laboratorioId) {
+    // Nome e ID já validados por regex (sem aspas possíveis).
+    execSql("marca-laboratorio.sql", `COMMENT ON DATABASE "${nomeBanco}" IS 'omni-saas-laboratorio:${laboratorioId}';`)
+    console.log("MARCA_LABORATORIO_OK")
   }
   console.log(`LEGADO_PRESERVADO ${JSON.stringify(depois)}`)
   console.log(`INTEGRIDADE_OK checks=${checks} gatilhos=${gatilhos}`)

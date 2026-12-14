@@ -1,0 +1,18 @@
+=== prepare saas_pg_local
+BASELINE_OK (origin/main)
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"1345ad5424f295a934e86e7b86ab7cf4"},"store_settings":{"n":3,"h":"3faecc53cbf686c37e7e679db68079c9"},"admin_users":{"n":3,"h":"14293a46218dda75e7cc02370d800c77"},"admin_user_stores":{"n":3,"h":"38556ecb14fbf643b9253823ab03b4d8"},"estoque_produtos":{"n":3,"h":"72ec365429ed191e1c363687a85ddde7"}}
+INTEGRIDADE_OK checks=25 gatilhos=4
+DRIFT_ZERO
+=== prepare saas_cadastro_pg_local
+BASELINE_OK (origin/main)
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"5c0258589782a22d9f27521dd74bd4a1"},"store_settings":{"n":3,"h":"0e93686c7c633ceb056d12f19f2686c5"},"admin_users":{"n":3,"h":"1ed5b0105a22945ff424184b4e57955a"},"admin_user_stores":{"n":3,"h":"5a0b0b7ffb2179b73867e1c3f21dc808"},"estoque_produtos":{"n":3,"h":"161529e9dd07800659a1ff8b7160e2c3"}}
+INTEGRIDADE_OK checks=25 gatilhos=4
+DRIFT_ZERO
