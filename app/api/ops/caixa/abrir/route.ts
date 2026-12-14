@@ -105,19 +105,20 @@ export async function POST(req: Request) {
     // Com enforcement efetivo e loja comercial, `abertaEm` é o relógio do BANCO lido na mesma transação da checagem
     // (o default do Prisma é o relógio do servidor da aplicação — P2-07): a comparação com
     // `limitedSince` fica num relógio só. Flag desligada: caminho idêntico ao anterior.
+    // Flag desligada: nenhuma transação nem consulta a mais (N-05).
     let abertaEm: Date | undefined
-    try {
-      await prisma.$transaction(async (tx) => {
-        await assertEscritaPermitida(tx, lojaId, { tipo: "abrir_caixa" })
-        if (lerSaasFlags().entitlementEnforceEfetivo) {
+    if (lerSaasFlags().entitlementEnforceEfetivo) {
+      try {
+        await prisma.$transaction(async (tx) => {
+          await assertEscritaPermitida(tx, lojaId, { tipo: "abrir_caixa" })
           // Só loja COMERCIAL (com organização): loja legada segue o caminho de sempre (R-07).
           const [r] = await tx.$queryRaw<{ agora: Date }[]>`SELECT now() AS "agora" FROM "stores" WHERE "id" = ${lojaId} AND "organizationId" IS NOT NULL`
           abertaEm = r?.agora
-        }
-      })
-    } catch (e) {
-      if (ehRecusaPorAssinatura(e)) return NextResponse.json({ ok: false, error: e.message, code: e.codigo }, { status: 403, headers: { "Cache-Control": "no-store" } })
-      throw e
+        })
+      } catch (e) {
+        if (ehRecusaPorAssinatura(e)) return NextResponse.json({ ok: false, error: e.message, code: e.codigo }, { status: 403, headers: { "Cache-Control": "no-store" } })
+        throw e
+      }
     }
     if (abertaEm) Object.assign(baseData, { abertaEm })
 

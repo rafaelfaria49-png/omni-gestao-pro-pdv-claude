@@ -210,6 +210,14 @@ aplica a P03 como pendente; as travas SQL da P02 (já no baseline) não existiam
 corrigido no preparo (recria só essas duas funções, copiadas da P02): 20/20 nas bases 001B e `origin/main`.
 Os dois `validate` falharam na instalação de pacote do sistema (código 100, infraestrutura).
 
+### Revisão independente nº 3 (HEAD `074e41e`) — APPROVE_WITH_NITS
+
+R-01 fechado; nenhum P0/P1/P2; `prisma/` sem mudança. Nits: N-01 auditoria passa a usar a linha relida
+como "antes"; N-02 JSDoc no lugar certo; N-03 texto da reimpressão (cria lote-cópia + auditoria);
+N-05 com a flag desligada a abertura de caixa não abre transação extra — todos corrigidos. N-04
+(guarda não enxerga escrita indireta via service) fica documentado: as 3 entradas de impressão
+dependem da revisão humana do manifesto.
+
 ## 14. Handoff para o SAAS-003
 
 - Cobrança/contratação real (Asaas): a transição `trial_expired → active` deve passar por

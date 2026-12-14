@@ -102,3 +102,9 @@ Revalidação completa após as correções (sequencial):
 | Runner PG da raiz **com a base do CI** (`SAAS_BASE_REF`/`APARELHOS_BASE_REF` = branch da 001B) | `SUITES_PG_OK` 26/26 grupos, 595 testes, 0 falhas |
 | Unitários dos arquivos afetados + `lib/saas` | 1444 passaram (única falha: integração que exige PG, coberta pelo runner) |
 | ESLint (alterados) | 0 problemas |
+
+## Revisão independente nº 3 (HEAD `074e41e`) — FINAL
+
+Veredito: **APPROVE_WITH_NITS** (R-01 fechado; nenhum P0/P1/P2; `git diff 5ec5147..074e41e -- prisma/` vazio;
+deadlock PATCH × POST × provisionamento analisado: sem ciclo). Nits N-01/N-02/N-03/N-05 corrigidos no
+commit seguinte (unitários afetados 366/366, ESLint 0, typecheck integral refeito); N-04 documentado.

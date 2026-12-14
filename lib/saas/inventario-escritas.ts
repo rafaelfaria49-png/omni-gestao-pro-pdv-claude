@@ -90,7 +90,7 @@ export const INVENTARIO_ESCRITAS: Readonly<Record<string, string>> = {
   "app/actions/identificacao-etiquetas.ts#lookupIdentificacao": "leitura | gate:identificacao",
   "app/actions/identificacao-etiquetas.ts#registrarEventoImpressao": "leitura | gate:identificacao | impressão de etiqueta de item já cadastrado: só grava a tentativa/auditoria técnica (R-03)",
   "app/actions/identificacao-etiquetas.ts#registrarIdentificador": "escrita_operacional | gate:identificacao",
-  "app/actions/identificacao-etiquetas.ts#reimprimirLoteEtiquetas": "leitura | gate:identificacao | impressão de etiqueta de item já cadastrado: só grava a tentativa/auditoria técnica (R-03)",
+  "app/actions/identificacao-etiquetas.ts#reimprimirLoteEtiquetas": "leitura | gate:identificacao | reimpressão de etiqueta de item já cadastrado: cria lote de reimpressão (cópia do snapshot) + auditoria técnica (R-03/N-03)",
   "app/actions/inventario.ts#aplicarAjusteInventario": "escrita_operacional | requireModuleAction",
   "app/actions/inventario.ts#aplicarConciliacaoInventario": "escrita_operacional | requireModuleAction",
   "app/actions/inventario.ts#aplicarZeragemNaoBipado": "escrita_operacional | requireModuleAction",

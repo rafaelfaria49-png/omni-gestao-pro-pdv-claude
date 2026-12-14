@@ -51,7 +51,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (lojaId && !ids.includes(lojaId)) return error("A loja principal deve pertencer às unidades permitidas.", 400)
     if (await prisma.store.count({ where: { id: { in: ids } } }) !== ids.length) return error("Unidade inválida.", 400)
     const password = b.password ? await bcrypt.hash(b.password, 12) : undefined
-    const { user, ids: idsGravados } = await prisma.$transaction(async (tx) => {
+    const { user, ids: idsGravados, antes } = await prisma.$transaction(async (tx) => {
       // A revalidação do supervisor segura conta → pertenças na mesma ordem.
       await tx.$queryRaw`SELECT "id" FROM "admin_users" WHERE "id" = ${id} FOR UPDATE`
       // SAAS-002: só o que passa a OCUPAR vaga é conferido (reativar, voltar de plataforma, nova loja).
@@ -90,13 +90,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         ...(password ? { password, mustChangePassword: true } : {}), sessionVersion: { increment: 1 },
         ...(toAdd.length ? { adminUserStores: { create: toAdd.map((storeId) => ({ storeId })) } } : {}),
       }, select: userSelect })
-      return { user: gravado, ids: idsTx }
+      return { user: gravado, ids: idsTx, antes: atual }
     })
     try {
       await recordConfigAuditFromSession(req, session, {
         storeId: resolveAuditStoreIdForUser(user.lojaId, idsGravados), section: "usuarios",
         changes: buildAdminUserPatchChanges(
-          { ...existing, storeIds: existing.adminUserStores.map((s) => s.storeId) },
+          // "Antes" da auditoria = linha relida na transação (N-01), não a leitura de fora.
+          { ...existing, ...antes, storeIds: antes.adminUserStores.map((s) => s.storeId) },
           { ...user, storeIds: idsGravados }, b,
         ),
       })
@@ -111,11 +112,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 }
 
 type OcupacaoUsuario = { active: boolean; plataforma: boolean; lojas: string[]; lojaId: string | null }
-/** Lojas em que o usuário passa a ocupar vaga (vínculos explícitos; sem vínculo, a loja principal). */
 /** Recusa decidida DENTRO da transação (estado relido): nada foi gravado. */
 class RecusaPatch extends Error {
   constructor(message: string, readonly status: number) { super(message); this.name = "RecusaPatch" }
 }
+
+/** Lojas em que o usuário passa a ocupar vaga (vínculos explícitos; sem vínculo, a loja principal). */
 
 function lojasQuePassamAOcupar(antes: OcupacaoUsuario, depois: OcupacaoUsuario): string[] {
   const efetivas = (u: OcupacaoUsuario) => (u.lojas.length ? u.lojas : u.lojaId ? [u.lojaId] : [])
