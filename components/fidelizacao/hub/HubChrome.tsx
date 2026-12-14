@@ -74,7 +74,7 @@ export function HubTabs() {
   )
 }
 
-export function programStatusPill(status: LoyaltyProgramStatus) {
+export function ProgramStatusPill({ status }: { status: LoyaltyProgramStatus }) {
   switch (status) {
     case "ATIVO":
       return <StatusPill tone="success">Ativo · acúmulo e resgate ligados</StatusPill>

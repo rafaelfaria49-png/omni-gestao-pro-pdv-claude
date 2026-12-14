@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import { HubPageHeader, HubTabs, programStatusPill } from "@/components/fidelizacao/hub/HubChrome"
+import { HubPageHeader, HubTabs, ProgramStatusPill } from "@/components/fidelizacao/hub/HubChrome"
 import { HubState, type HubStateKind } from "@/components/fidelizacao/hub/HubStates"
 import { Overview } from "@/components/fidelizacao/hub/Overview"
 import { DemoActionButton } from "@/components/fidelizacao/shared/DemoActionButton"
@@ -24,7 +24,7 @@ export default async function FidelizacaoOverviewPage({ searchParams }: { search
         title="Fidelização"
         subtitle={
           <>
-            {programStatusPill(read.data.dashboard.programStatus)}
+            <ProgramStatusPill status={read.data.dashboard.programStatus} />
             <span className="min-w-0">
               {header.data.clubName} · regras v{v.number} vigentes desde {v.effectiveFrom ? dateBR(v.effectiveFrom) : "—"} · {header.data.storeName} · {read.data.dashboard.periodLabel}
             </span>
