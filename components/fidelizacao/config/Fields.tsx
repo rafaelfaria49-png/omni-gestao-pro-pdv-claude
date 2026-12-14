@@ -35,9 +35,9 @@ export function formatChange(kind: FieldKind, v: unknown): string {
   return String(v)
 }
 
-/** Selo "ALTERADO" (texto + borda; nunca só cor). */
+/** Selo "ALTERADO" (texto, nunca só cor). Tom `info`: alteração pendente não é erro — `primary` é vermelho no tema claro. */
 export function ChangedTag({ className }: { className?: string }) {
-  return <span className={cn("rounded bg-primary px-1 py-px text-[9px] font-bold tracking-wide text-primary-foreground", className)}>ALTERADO</span>
+  return <span className={cn("rounded bg-info px-1 py-px text-[9px] font-bold tracking-wide text-background", className)}>ALTERADO</span>
 }
 
 /**
@@ -103,7 +103,7 @@ export function NumberField({
         aria-label={label && !compact ? undefined : a11y}
         aria-invalid={invalid || undefined}
         aria-describedby={message || hint ? `${id}-h` : undefined}
-        className={cn("h-8 text-right tabular-nums", compact ? "w-16 px-2" : "min-w-0 flex-1", change && "border-primary ring-1 ring-primary/40")}
+        className={cn("h-8 text-right tabular-nums", compact ? "w-16 px-2" : "min-w-0 flex-1", change && "border-info ring-1 ring-info/40")}
       />
       {unit ? <span className="shrink-0 text-xs text-muted-foreground">{unit}</span> : null}
       {change && compact ? <ChangedTag className="absolute -top-2.5 left-1" /> : null}

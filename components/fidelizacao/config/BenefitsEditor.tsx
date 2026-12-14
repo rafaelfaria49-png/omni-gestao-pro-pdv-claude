@@ -286,7 +286,7 @@ function PerkCell({ perk, tierCode, tierLabel, readOnly }: { perk: PerkDef; tier
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className={cn("h-8 min-w-16 tabular-nums", changed && "border border-primary")} aria-label={`${perk.label} no ${tierLabel}: ${text}${changed ? ", alterado" : ""}. Editar`}>
+        <Button type="button" variant="ghost" size="sm" className={cn("h-8 min-w-16 tabular-nums", changed && "border border-info")} aria-label={`${perk.label} no ${tierLabel}: ${text}${changed ? ", alterado" : ""}. Editar`}>
           {text}
         </Button>
       </PopoverTrigger>

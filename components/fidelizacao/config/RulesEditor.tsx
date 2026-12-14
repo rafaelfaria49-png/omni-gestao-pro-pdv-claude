@@ -1,6 +1,7 @@
 "use client"
 
-import { Plus, Trash2 } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { ArrowRight, Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -21,6 +22,32 @@ const SECTIONS = [
   { id: "uso", label: "Uso, validade e carência" },
   { id: "margem", label: "Margin Guard", advanced: true },
 ]
+
+/* ---------- rolagem horizontal perceptível (matriz larga em telas menores) ---------- */
+
+/** Observa o contêiner da tabela: transborda? já chegou ao fim? Também o torna rolável pelo teclado. */
+function useHorizontalOverflow(label: string) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [state, setState] = useState({ overflow: false, atEnd: true })
+  useEffect(() => {
+    const el = ref.current?.querySelector<HTMLElement>('[data-slot="table-container"]')
+    if (!el) return
+    el.tabIndex = 0
+    el.setAttribute("role", "region")
+    el.setAttribute("aria-label", label)
+    const update = () =>
+      setState({ overflow: el.scrollWidth > el.clientWidth + 1, atEnd: el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 })
+    update()
+    const obs = new ResizeObserver(update)
+    obs.observe(el)
+    el.addEventListener("scroll", update, { passive: true })
+    return () => {
+      obs.disconnect()
+      el.removeEventListener("scroll", update)
+    }
+  }, [label])
+  return { ref, ...state }
+}
 
 /* ---------- atualizações imutáveis do rascunho (só estrutura; validação é do zod do contrato) ---------- */
 
@@ -61,6 +88,7 @@ export function RulesEditor() {
   const full = mode === "COMPLETO"
   const referral = campaigns.find((c) => c.params.kind === "INDICACAO")
   const tierIssues = issuesAt("tiers")
+  const matrixScroll = useHorizontalOverflow("Matriz de cashback por categoria e nível")
 
   return (
     <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[14rem_minmax(0,1fr)]">
@@ -74,6 +102,7 @@ export function RulesEditor() {
           description="Percentual sobre o valor pago no item, depois de descontos e do cashback usado. Celulares, assistência e liquidação ganham benefícios fixos ou campanhas."
           actions={!ro ? <Button type="button" variant="outline" size="lg" onClick={() => update(addTier)}><Plus aria-hidden="true" />Nível</Button> : null}
         >
+          <div ref={matrixScroll.ref} className="relative min-w-0">
           <Table>
             <TableHeader>
               <TableRow>
@@ -130,6 +159,15 @@ export function RulesEditor() {
               })}
             </TableBody>
           </Table>
+          {matrixScroll.overflow && !matrixScroll.atEnd ? (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-card to-transparent" />
+          ) : null}
+          </div>
+          {matrixScroll.overflow ? (
+            <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-foreground">
+              Role a tabela para o lado para ver todas as colunas <ArrowRight aria-hidden="true" className="size-3.5" />
+            </p>
+          ) : null}
           <p className="mt-2 text-xs text-muted-foreground">
             Na venda, o Margin Guard reduz a taxa do item até a margem mínima ({pctFromBp(d.marginGuard.minMarginBp)}). Produtos sem custo nunca geram cashback. Resgate só em mercadoria (V1).
           </p>
