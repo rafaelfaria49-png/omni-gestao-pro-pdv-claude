@@ -301,6 +301,7 @@ async function registrarNaTransacao(
     acao: "troca",
     sessaoId: (input.regularizacao?.sessaoId ?? input.sessaoId)?.trim() || null,
     terminalId: input.terminalId?.trim() || null,
+    aceitaSessaoFechada: Boolean(input.regularizacao),
   })
 
   const venda = await tx.venda.findFirst({

@@ -7,6 +7,7 @@ import { auth } from "@/auth"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { z } from "zod"
 import { assertEscritaPermitida, ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
+import { lerSaasFlags } from "@/lib/saas/flags"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -101,12 +102,23 @@ export async function POST(req: Request) {
     // SAAS-002 (§6.3): caixa NOVO só em modo pleno — decidido no banco (assinatura + relógio do
     // banco), não no claim. Corrida com o vencimento é inofensiva: sessão aberta depois de
     // `limitedSince` nunca recebe venda/movimento (ASSINATURA_CAIXA_ABERTO_APOS_LIMITE).
+    // Com enforcement efetivo, `abertaEm` é o relógio do BANCO lido na mesma transação da checagem
+    // (o default do Prisma é o relógio do servidor da aplicação — P2-07): a comparação com
+    // `limitedSince` fica num relógio só. Flag desligada: caminho idêntico ao anterior.
+    let abertaEm: Date | undefined
     try {
-      await prisma.$transaction((tx) => assertEscritaPermitida(tx, lojaId, { tipo: "abrir_caixa" }))
+      await prisma.$transaction(async (tx) => {
+        await assertEscritaPermitida(tx, lojaId, { tipo: "abrir_caixa" })
+        if (lerSaasFlags().entitlementEnforceEfetivo) {
+          const [r] = await tx.$queryRaw<{ agora: Date }[]>`SELECT now() AS "agora"`
+          abertaEm = r?.agora
+        }
+      })
     } catch (e) {
       if (ehRecusaPorAssinatura(e)) return NextResponse.json({ ok: false, error: e.message, code: e.codigo }, { status: 403, headers: { "Cache-Control": "no-store" } })
       throw e
     }
+    if (abertaEm) Object.assign(baseData, { abertaEm })
 
     let sessao
     if (terminalId) {

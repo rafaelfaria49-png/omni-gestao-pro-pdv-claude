@@ -33,7 +33,10 @@ export async function POST(req: Request) {
   if (modalidade === "comercial") {
     // Distinção explícita: o provisionamento assistido comum (abaixo) continua criando loja SEM
     // organização (legado/pleno). O comercial cria Organization + Subscription + TrialGrant.
-    if (!lerSaasFlags().provisionamentoComercial) return NextResponse.json({ ok: false, error: "Provisionamento comercial desligado neste ambiente. Nada foi criado.", code: "PROVISIONAMENTO_COMERCIAL_DESLIGADO" }, { status: 403 })
+    const flags = lerSaasFlags()
+    if (!flags.provisionamentoComercial) return NextResponse.json({ ok: false, error: "Provisionamento comercial desligado neste ambiente. Nada foi criado.", code: "PROVISIONAMENTO_COMERCIAL_DESLIGADO" }, { status: 403 })
+    // Loja comercial sem enforcement nasceria sem limite de vagas e sem modo limitado (P2-09).
+    if (!flags.entitlementEnforceEfetivo) return NextResponse.json({ ok: false, error: "Provisionamento comercial exige o controle de assinatura ligado (SAAS_ENTITLEMENT_ENFORCE). Nada foi criado.", code: "ENFORCEMENT_DESLIGADO" }, { status: 403 })
     if (solicitacaoId !== undefined) return NextResponse.json({ ok: false, error: "Provisionamento comercial não liga pedido da landing nesta versão." }, { status: 400 })
     const base = provisionClientSchema.safeParse(resto)
     const extra = comercialSchema.safeParse(comercial ?? null)

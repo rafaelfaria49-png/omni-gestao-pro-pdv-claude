@@ -175,6 +175,22 @@ Loja legada ou plataforma: nada aparece.
    `saas_entitlement_shadow`/recusas.
 4. Cadastro público: só no SAAS-006 (literal + proxy + F-01).
 
+## 13.1 Revisão independente — achados e tratamento
+
+| Achado | Tratamento |
+| --- | --- |
+| P1-01 corrida no PATCH de usuário (estado "antes" lido fora da transação) | **Corrigido**: relido com `tx` depois do `FOR UPDATE`; teste com prova de mutação |
+| P2-01 suspender/reativar empurravam `limitedSince` (reabriam as 24 h do caixa) | **Corrigido**: `limitedSince` nunca anda para frente; teste PG com prova de mutação. SAAS-003: restaurar o status anterior à suspensão quando existirem status pagos |
+| P2-02 recorte de módulos falhava aberto se o claim não fosse calculado | **Corrigido**: loja com organização fica sem módulos naquele token (falha fechada); coluna ausente (P2022) cai na consulta de sempre |
+| P2-03 `sessaoId` de caixa FECHADO abria a janela | **Corrigido**: sessão precisa estar ABERTA, salvo regularização explícita (`allowClosedOriginalSession` / `regularizacao`) |
+| P2-04 `enrichVendaEnterprise` classificada como leitura, mas grava | **Corrigido**: `operacao_caixa` + checagem na transação; guarda nova reprova leitura que grava (1 exceção justificada: semente de terminais) |
+| P2-05 guarda não exigia o gate da plataforma | **Corrigido**: `plataforma | requireModuleApi` exige `requireModuleApi(req, "platform")`; isenção por import de `api-auth` removida |
+| P2-06 modo comercial avaliado em todas as lojas candidatas (inclusive cookie) | **Corrigido** em `requireModuleApi` (vale a loja alvo). No gate de Pessoas a loja do modo já é a loja onde os dados são gravados (loja ativa); o módulo segue atrás da própria flag de ambiente, desligada |
+| P2-07 `abertaEm` no relógio da aplicação, checagem no relógio do banco | **Corrigido** com enforcement ligado: `abertaEm` = `now()` do banco lido na transação da checagem. A corrida de milissegundos entre checagem e INSERT é inofensiva (equivale a abrir logo antes do limite) |
+| P2-08 leituras do caixa recusadas no bloqueado impediam fechar | **Corrigido**: leituras com acesso `cash` contam como `regularizacao` |
+| P2-09 provisionamento comercial com enforcement desligado | **Corrigido**: exige `entitlementEnforceEfetivo` (`ENFORCEMENT_DESLIGADO`) |
+| P2-10 chaves de teste antigas sem normalização de alias | Documentado: só existem em laboratório; o SAAS-006 deve recalcular antes de abrir o público |
+
 ## 14. Handoff para o SAAS-003
 
 - Cobrança/contratação real (Asaas): a transição `trial_expired → active` deve passar por

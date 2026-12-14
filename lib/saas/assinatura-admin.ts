@@ -81,12 +81,25 @@ async function gravar(
   })
 }
 
+/**
+ * Instante em que o acesso pleno JÁ tinha acabado (teste vencido, cortesia encerrada) ou `now()`.
+ * Suspender/reativar nunca empurra `limitedSince` para frente: isso reabriria a janela de 24 h do
+ * caixa aberto antes do limite (P2-01 da revisão). Status pagos (active/past_due/canceled) não são
+ * gravados por nenhum caminho no SAAS-002 — o SAAS-003 deve estender esta derivação a eles.
+ */
+const LIMITE_JA_ATINGIDO = Prisma.sql`LEAST(
+  now(),
+  COALESCE("limitedSince", now()),
+  CASE WHEN "status" IN ('trialing', 'trial_expired') AND "trialEndsAt" IS NOT NULL AND "trialEndsAt" <= now()
+       THEN GREATEST("trialEndsAt", LEAST(COALESCE("cortesiaAte", "trialEndsAt"), now()))
+       ELSE now() END)`
+
 export async function suspenderAssinatura(tx: Prisma.TransactionClient, organizationId: string, modo: "limitado" | "bloqueado", ator: Ator) {
   exigirMotivo(ator)
   const l = await travar(tx, organizationId)
   if (l.status === "suspended") throw new OperacaoAssinaturaRecusada("JA_SUSPENSA", "A assinatura já está suspensa.")
   await gravar(tx, l, ator, "assinatura.suspender",
-    Prisma.sql`"status" = 'suspended', "suspendedAt" = now(), "suspendedMode" = ${modo}, "suspendedReason" = ${ator.motivo.trim().slice(0, 500)}, "limitedSince" = now()`,
+    Prisma.sql`"status" = 'suspended', "suspendedAt" = now(), "suspendedMode" = ${modo}, "suspendedReason" = ${ator.motivo.trim().slice(0, 500)}, "limitedSince" = ${LIMITE_JA_ATINGIDO}`,
     "suspended", { modo })
 }
 
@@ -100,8 +113,8 @@ export async function reativarAssinatura(tx: Prisma.TransactionClient, organizat
   await gravar(tx, l, ator, "assinatura.reativar",
     testeValido
       ? Prisma.sql`"status" = ${para}, "suspendedAt" = NULL, "suspendedMode" = NULL, "suspendedReason" = NULL, "limitedSince" = NULL`
-      // Sem teste válido o limite recomeça agora (a janela do caixa conta da reativação).
-      : Prisma.sql`"status" = ${para}, "suspendedAt" = NULL, "suspendedMode" = NULL, "suspendedReason" = NULL, "limitedSince" = now()`,
+      // Sem teste válido: o limite NÃO recomeça (a janela do caixa não reabre com a reativação).
+      : Prisma.sql`"status" = ${para}, "suspendedAt" = NULL, "suspendedMode" = NULL, "suspendedReason" = NULL, "limitedSince" = LEAST(COALESCE("limitedSince", now()), COALESCE("trialEndsAt", now()))`,
     para, {})
 }
 

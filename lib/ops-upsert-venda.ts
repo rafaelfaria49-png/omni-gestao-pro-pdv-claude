@@ -729,6 +729,7 @@ async function exigirAssinaturaParaVenda(
     acao: "venda",
     sessaoId: typeof sale.sessaoId === "string" && sale.sessaoId.trim() ? sale.sessaoId.trim() : null,
     terminalId: typeof sale.terminalId === "string" && sale.terminalId.trim() ? sale.terminalId.trim() : null,
+    aceitaSessaoFechada: options?.allowClosedOriginalSession === true,
   })
 }
 

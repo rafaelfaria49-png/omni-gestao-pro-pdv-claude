@@ -74,5 +74,15 @@ export async function requireModuleApi(req: Request, access: ApiAccess): Promise
   // A classe vem do inventário (`lib/saas/inventario-escritas.ts`) pela rota e método — não pelo
   // método HTTP: consultas via POST são `leitura`; escrita não inventariada é `escrita_operacional`.
   const entrada = entradaDaRequisicao(url.pathname, req.method)
-  return respostaEntitlement(session, allStores, entrada.classe, entrada.chave)
+  // O modo vale para a loja ALVO (header/query/corpo/caminho); o cookie da loja ativa só conta sem
+  // alvo explícito — sem isso, uma loja comercial limitada no cookie recusaria escrita numa loja
+  // legada do mesmo usuário (P2-06). O RBAC acima continua conferindo todas as candidatas.
+  const alvos = [storeIdFromAssistecRequestForRead(req), url.searchParams.get("storeId"), url.searchParams.get("lojaId"), body?.storeId, body?.lojaId,
+    pathStore && !["import-catalog", "numeracao-venda"].includes(pathStore) ? decodeURIComponent(pathStore) : null]
+    .filter((v): v is string => typeof v === "string" && !!v.trim())
+  const lojasDoModo = alvos.length ? [...new Set(alvos)] : [storeId!]
+  // Leituras do caixa (sessão, totais, conferência) são o que o FECHAMENTO precisa: contam como
+  // regularização — fechar caixa é sempre permitido, inclusive no modo bloqueado (P2-08).
+  const classe = access === "cash" && entrada.classe === "leitura" ? "regularizacao" : entrada.classe
+  return respostaEntitlement(session, lojasDoModo, classe, entrada.chave)
 }

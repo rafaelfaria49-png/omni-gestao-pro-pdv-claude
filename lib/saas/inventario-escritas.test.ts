@@ -127,9 +127,31 @@ describe("inventário de escritas × código (SAAS-002)", () => {
   it("`requireModuleApi`: a rota chama o gate central (direto ou por gate de domínio que o chama)", () => {
     const faltando = escritas
       .filter((e) => e.tipo === "rota" && lerEntrada(INVENTARIO_ESCRITAS[e.chave] ?? "").aplicacao === "requireModuleApi")
-      .filter((e) => !/requireModuleApi\(|from "@\/lib\/api-auth"/.test(ler(e.arquivo)))
+      .filter((e) => !/requireModuleApi\(/.test(corpoDaFuncao(ler(e.arquivo), e.chave.split(" ")[1]) || ler(e.arquivo)))
       .map((e) => e.chave)
     expect(faltando).toEqual([])
+  })
+
+  it("`plataforma | requireModuleApi`: o gate é o da plataforma", () => {
+    const erradas = inventario
+      .filter((e) => e.tipo === "rota")
+      .filter((e) => { const v = lerEntrada(INVENTARIO_ESCRITAS[e.chave] ?? ""); return v.classe === "plataforma" && v.aplicacao === "requireModuleApi" })
+      .filter((e) => !/requireModuleApi\(\s*\w+\s*,\s*"platform"/.test(ler(e.arquivo)))
+      .map((e) => e.chave)
+    expect(erradas).toEqual([])
+  })
+
+  it("`leitura` não grava: corpo da action/método sem create/update/upsert/delete/\$executeRaw", () => {
+    const ESCRITA = /\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw/
+    // Exceções JUSTIFICADAS (sem dado de cliente, idempotentes) — acrescentar aqui exige revisão.
+    const GRAVA_NA_LEITURA = new Set([
+      "app/actions/terminais.ts#listTerminais", // semeia os terminais padrão da loja (createMany skipDuplicates) na 1ª leitura
+    ])
+    const gravam = inventario
+      .filter((e) => lerEntrada(INVENTARIO_ESCRITAS[e.chave] ?? "").classe === "leitura" && !GRAVA_NA_LEITURA.has(e.chave))
+      .filter((e) => ESCRITA.test(corpoDaFuncao(ler(e.arquivo), e.tipo === "acao" ? e.chave.split("#")[1] : e.chave.split(" ")[1])))
+      .map((e) => e.chave)
+    expect(gravam).toEqual([])
   })
 
   it("`requireModuleAction`: a Server Action passa a MESMA classe do inventário", () => {

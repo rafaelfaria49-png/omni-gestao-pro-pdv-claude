@@ -61,7 +61,7 @@ async function codigo(p: Promise<void>): Promise<string | null> {
   }
 }
 
-const venda = (sessaoId?: string): ContextoEscrita => ({ tipo: "movimento_caixa", acao: "venda", sessaoId })
+const venda = (sessaoId?: string, aceitaSessaoFechada?: boolean): ContextoEscrita => ({ tipo: "movimento_caixa", acao: "venda", sessaoId, aceitaSessaoFechada })
 
 describe("gate: decisão por modo e classe", () => {
   it("pleno libera tudo; limitado só leitura/regularização/conta/assinatura/caixa (caixa decidido na transação)", () => {
@@ -159,9 +159,12 @@ describe("transação: assertEscritaPermitida (§6.3, relógio do banco)", () =>
     const { tx } = txFalso({ assinatura: sub(), agora: new Date(LIMITE.getTime() + H), sessoes: [] })
     expect(await codigo(assertEscritaPermitida(tx, "loja", venda(), ON))).toBe(CODIGO_SEM_CAIXA_ANTERIOR)
   })
-  it("venda pendente da sessão antiga JÁ FECHADA dentro da janela é aceita (sessão é a prova, não a hora do navegador)", async () => {
+  it("venda pendente da sessão antiga JÁ FECHADA: só pelo caminho explícito de regularização (sessão é a prova, não a hora do navegador)", async () => {
     const { tx } = txFalso({ assinatura: sub(), agora: new Date(LIMITE.getTime() + 2 * H), sessoes: [{ id: "s-antes", status: "FECHADA", abertaEm: antes }] })
-    expect(await codigo(assertEscritaPermitida(tx, "loja", venda("s-antes"), ON))).toBeNull()
+    expect(await codigo(assertEscritaPermitida(tx, "loja", venda("s-antes", true), ON))).toBeNull()
+    // P2-03: sessaoId de caixa fechado sem regularização explícita não abre a janela.
+    expect(await codigo(assertEscritaPermitida(tx, "loja", venda("s-antes"), ON))).toBe(CODIGO_SEM_CAIXA_ANTERIOR)
+    expect(await codigo(assertEscritaPermitida(tx, "loja", { tipo: "movimento_caixa", acao: "devolucao", sessaoId: "s-antes" }, ON))).toBe(CODIGO_SEM_CAIXA_ANTERIOR)
   })
   it("bloqueado: até venda na sessão antiga é recusada; fechar continua", async () => {
     const { tx } = txFalso({ assinatura: sub({ status: "suspended", suspendedMode: "bloqueado", limitedSince: LIMITE }), agora: new Date(LIMITE.getTime() + H), sessoes })

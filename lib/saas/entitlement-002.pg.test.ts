@@ -257,6 +257,27 @@ describe("operações da plataforma", () => {
     expect((await gravarVenda(l.storeId, venda(l.storeId, l.produtoId, s.id))).replayed).toBe(false)
   })
 
+  it("P2-01: suspender e reativar com a janela já encerrada NÃO reabrem o caixa antigo (limitedSince nunca anda para frente)", async () => {
+    const l = await criarLojaComercial("naoreabre", (a) => ({ status: "trial_expired", trialStartedAt: new Date(a.getTime() - 9 * 24 * H), trialEndsAt: new Date(a.getTime() - 30 * H), limitedSince: new Date(a.getTime() - 30 * H) }))
+    const s = await sessao(l.storeId, new Date(l.agora.getTime() - 31 * H))
+    const limiteAntes = (await db.subscription.findUniqueOrThrow({ where: { organizationId: l.org } })).limitedSince!.toISOString()
+    expect(await codigoDe(gravarVenda(l.storeId, venda(l.storeId, l.produtoId, s.id)))).toBe(CODIGO_JANELA_ENCERRADA)
+    await db.$transaction((tx) => suspenderAssinatura(tx, l.org, "limitado", ADMIN_PLATAFORMA))
+    expect((await db.subscription.findUniqueOrThrow({ where: { organizationId: l.org } })).limitedSince!.toISOString()).toBe(limiteAntes)
+    expect(await codigoDe(gravarVenda(l.storeId, venda(l.storeId, l.produtoId, s.id)))).toBe(CODIGO_JANELA_ENCERRADA)
+    await db.$transaction((tx) => reativarAssinatura(tx, l.org, ADMIN_PLATAFORMA))
+    const depois = await db.subscription.findUniqueOrThrow({ where: { organizationId: l.org } })
+    expect(depois.status).toBe("trial_expired")
+    expect(depois.limitedSince!.toISOString()).toBe(limiteAntes)
+    expect(await codigoDe(gravarVenda(l.storeId, venda(l.storeId, l.produtoId, s.id)))).toBe(CODIGO_JANELA_ENCERRADA)
+  })
+
+  it("P2-03: sessaoId de caixa FECHADO sem regularização explícita não abre a janela", async () => {
+    const l = await criarLojaComercial("fechada", (a) => ({ trialEndsAt: new Date(a.getTime() - 2 * H) }))
+    const s = await sessao(l.storeId, new Date(l.agora.getTime() - 3 * H), "FECHADA")
+    expect(await codigoDe(gravarVenda(l.storeId, venda(l.storeId, l.produtoId, s.id), { requireCaixaSession: false }))).toBe("ASSINATURA_SEM_CAIXA_ANTERIOR")
+  })
+
   it("isolamento entre organizações: suspender A não afeta B", async () => {
     const a = await criarLojaComercial("isoA", (x) => ({ trialEndsAt: new Date(x.getTime() + 24 * H) }))
     const b = await criarLojaComercial("isoB", (x) => ({ trialEndsAt: new Date(x.getTime() + 24 * H) }))

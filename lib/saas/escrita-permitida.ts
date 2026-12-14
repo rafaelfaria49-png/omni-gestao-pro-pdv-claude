@@ -30,7 +30,18 @@ import { lerSaasFlags } from "@/lib/saas/flags"
 export type ContextoEscrita =
   | { tipo: "operacional"; acao: string }
   | { tipo: "abrir_caixa" }
-  | { tipo: "movimento_caixa"; acao: "venda" | "recebimento" | "sangria" | "suprimento" | "devolucao" | "troca"; sessaoId?: string | null; terminalId?: string | null }
+  | {
+      tipo: "movimento_caixa"
+      acao: "venda" | "recebimento" | "sangria" | "suprimento" | "devolucao" | "troca"
+      sessaoId?: string | null
+      terminalId?: string | null
+      /**
+       * Só o caminho EXPLÍCITO de regularização (venda pendente com `allowClosedOriginalSession`,
+       * troca com `regularizacao`) aceita sessão já FECHADA. Nos demais, a sessão referenciada
+       * precisa estar ABERTA — sem isso, um `sessaoId` de caixa fechado abriria a janela sem caixa.
+       */
+      aceitaSessaoFechada?: boolean
+    }
   | { tipo: "fechar_caixa" }
 
 export const CODIGO_CAIXA_NOVO_BLOQUEADO = "ASSINATURA_CAIXA_NOVO_BLOQUEADO"
@@ -129,7 +140,7 @@ export async function assertEscritaPermitida(
         orderBy: { abertaEm: "desc" },
         select: { id: true, status: true, abertaEm: true },
       })
-  if (!sessao) {
+  if (!sessao || (sessao.status !== "ABERTA" && !contexto.aceitaSessaoFechada)) {
     throw new EscritaRecusadaPorAssinatura(
       CODIGO_SEM_CAIXA_ANTERIOR,
       `Esta operação precisa de um caixa aberto antes do fim do acesso pleno. ${mensagemRestricao(e.modo, e.motivo)}`,

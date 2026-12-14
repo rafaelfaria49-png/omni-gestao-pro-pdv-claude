@@ -60,8 +60,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       await tx.$queryRaw`SELECT "id" FROM "admin_users" WHERE "id" = ${id} FOR UPDATE`
       // SAAS-002: só o que passa a OCUPAR vaga é conferido (reativar, voltar de plataforma, nova loja).
       // Renomear, trocar senha, desativar ou remover loja nunca é barrado pelo limite.
+      // O "antes" é RELIDO aqui, depois do FOR UPDATE: a leitura de fora da transação pode estar velha
+      // (ex.: desativado por outra requisição durante o bcrypt, vaga ocupada por terceiro) — P1-01.
+      const atual = await tx.adminUser.findUnique({ where: { id }, select: { active: true, role: true, accessScope: true, lojaId: true, adminUserStores: { select: { storeId: true } } } })
+      if (!atual) throw new Error("Usuário indisponível.")
       const novas = lojasQuePassamAOcupar(
-        { active: existing.active, plataforma: isPlatformAuthority(existing), lojas: existing.adminUserStores.map((s) => s.storeId), lojaId: existing.lojaId },
+        { active: atual.active, plataforma: isPlatformAuthority(atual), lojas: atual.adminUserStores.map((s) => s.storeId), lojaId: atual.lojaId },
         { active: b.active ?? existing.active, plataforma: isPlatformAuthority({ role, accessScope }), lojas: ids, lojaId },
       )
       if (novas.length) await assertVagaUsuario(tx, novas, { adminUserId: id })

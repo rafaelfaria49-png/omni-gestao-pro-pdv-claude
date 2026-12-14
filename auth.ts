@@ -17,6 +17,22 @@ const loginSchema = z.object({
 
 const sessionStore = prismaAdminSessionStore(prisma)
 
+/**
+ * Lojas do token. Com enforcement efetivo traz também `organizationId` (recorte de módulos falha
+ * fechado). Coluna ausente (migration do SaaS não aplicada, Prisma P2022) ⇒ não existe loja comercial:
+ * cai na consulta de sempre. Flag desligada ⇒ consulta idêntica à anterior.
+ */
+async function lerLojasDoToken(ids: string[], enforceEfetivo: boolean): Promise<{ id: string; moduleAccess: unknown; organizationId?: string | null }[]> {
+  if (enforceEfetivo) {
+    try {
+      return await prisma.store.findMany({ where: { id: { in: ids } }, select: { id: true, moduleAccess: true, organizationId: true } })
+    } catch (e) {
+      if ((e as { code?: string })?.code !== "P2022") throw e
+    }
+  }
+  return prisma.store.findMany({ where: { id: { in: ids } }, select: { id: true, moduleAccess: true } })
+}
+
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
   events: {
@@ -72,9 +88,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       const platform = isPlatformAuthority(current)
       const memberships = current.adminUserStores.map((s) => s.storeId)
       const ids = memberships.length ? memberships : current.lojaId ? [current.lojaId] : []
-      const stores = platform ? [] : await prisma.store.findMany({
-        where: { id: { in: ids } }, select: { id: true, moduleAccess: true },
-      })
+      const enforceEfetivo = lerSaasFlags().entitlementEnforceEfetivo
+      const stores: { id: string; moduleAccess: unknown; organizationId?: string | null }[] = platform ? [] : await lerLojasDoToken(ids, enforceEfetivo)
       token.name = current.name
       token.email = current.email
       token.role = current.role
@@ -95,9 +110,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       const storeEntitlements = platform ? undefined : await calcularEntitlementsSombra(prisma, stores.map((s) => s.id), { planos })
       if (storeEntitlements) token.storeEntitlements = storeEntitlements
       else delete token.storeEntitlements
-      if (storeEntitlements && lerSaasFlags().entitlementEnforceEfetivo && token.storeModules) {
-        for (const [storeId, planoId] of Object.entries(planos)) {
-          if (token.storeModules[storeId]) token.storeModules[storeId] = modulosDoPlano(planoId, token.storeModules[storeId])
+      if (enforceEfetivo && token.storeModules) {
+        for (const s of stores) {
+          const comercial = Boolean(s.organizationId) || s.id in planos
+          if (!comercial || !token.storeModules[s.id]) continue
+          // Falha fechada (P2-02): sem o claim calculado, loja comercial fica sem módulos neste token
+          // (o próximo `auth()` recalcula); nunca herda `Store.moduleAccess` sem o recorte do plano.
+          token.storeModules[s.id] = storeEntitlements && s.id in planos ? modulosDoPlano(planos[s.id], token.storeModules[s.id]) : []
         }
       }
       return token
