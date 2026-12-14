@@ -442,4 +442,26 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     expect((await check("MLB701199:")).quantity).toBe(5)
     expect((await check(externalId + ":")).quantity).toBe(5)
   })
+  it("retém a prova de expedição com logística desconhecida quando um snapshot retrocede", async () => {
+    const externalId = "100498"
+    const target = "MLB701199"
+    await updateOrder(snapshot(externalId, { item: target, quantity: 1 }))
+    const unproven = snapshot(externalId, { item: target, quantity: 1, version: afterDispatch, shipment: "shipped" })
+    unproven.shipment = shipmentSchema.parse({ id: "222", status: "shipped", last_updated: afterDispatch })
+    const queuedBefore = await db.meliLifecycleJob.count({ where: { ...scope, kind: "shadow" } })
+    const eventsBefore = await db.stockAvailabilityEvent.count({ where: { storeId: scope.storeId } })
+    await updateOrder(unproven)
+    expect(await db.meliLifecycleJob.count({ where: { ...scope, kind: "shadow" } })).toBe(queuedBefore + 1)
+    expect(await db.stockAvailabilityEvent.count({ where: { storeId: scope.storeId } })).toBe(eventsBefore)
+    await db.$transaction((tx) => calculateShadow(tx, scope))
+    const checkpoint = await db.meliShadowCheckpoint.findFirstOrThrow({ where: { storeId: scope.storeId, targetKey: target + ":" } })
+    expect(checkpoint.quantity).toBeNull()
+    expect(await updateOrder(snapshot(externalId, { item: target, quantity: 1, version: afterCancel, shipment: "ready_to_ship" })))
+      .toBe("shipment_regression_review")
+    await updateOrder(snapshot(externalId, { item: target, quantity: 1, status: "cancelled",
+      version: "2026-12-12T13:00:00Z", shipment: "cancelled" }))
+    const hold = await db.stockPositionHold.findFirstOrThrow({ where: { storeId: scope.storeId, requestRef: externalId } })
+    expect(hold).toMatchObject({ state: "ACTIVE", releasedBase: BigInt(0) })
+  })
+
 })

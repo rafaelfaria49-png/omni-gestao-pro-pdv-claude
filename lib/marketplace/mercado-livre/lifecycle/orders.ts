@@ -5,6 +5,7 @@ import { MeliFailure } from "../errors"
 import type { Claim, OrderSnapshot, ReadContext, ReturnCase } from "./contracts"
 import { applyOrderStock, hasDeparted, hasShipmentEvidence, orderStockPhase } from "./stock"
 import { parityStockScope } from "./runtime"
+import { enqueue } from "./queue"
 
 export function fingerprint(data: object) {
   return createHash("sha256").update(JSON.stringify(data)).digest("hex")
@@ -57,12 +58,12 @@ export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadCont
   const previousShipment = current?.summary && typeof current.summary === "object" && !Array.isArray(current.summary) ? current.summary.shipment : null
   const previousShipping = previousShipment && typeof previousShipment === "object" && !Array.isArray(previousShipment) ? previousShipment : null
   const previousPhase = previousShipping?.phase
-  const priorDispatch = previousPhase === "dispatch" || previousPhase === "cancel_after_dispatch" ||
+  const priorDispatch = previousPhase === "dispatch" || previousPhase === "dispatch_review" || previousPhase === "cancel_after_dispatch" ||
     hasDeparted(previousShipping?.status) || previousShipping?.dispatchedEvidence === true
   const phase = reportedPhase === "cancel" && priorDispatch ? "cancel_after_dispatch" : reportedPhase
   const cancelling = phase === "cancel" || phase === "cancel_after_dispatch"
   if (!cancelling && (current?.status === "cancelled" || previousPhase === "cancel" || previousPhase === "cancel_after_dispatch")) return "terminal_order_review"
-  if (previousPhase === "dispatch" && (phase === "hold" || phase === "reserve")) return "shipment_regression_review"
+  if (priorDispatch && (phase === "hold" || phase === "reserve")) return "shipment_regression_review"
   const summary = {
     total: order.total_amount, paid: order.paid_amount ?? null, currency: order.currency_id,
     payments: order.payments.map(({ id, status, transaction_amount }) => ({ id, status, amount: transaction_amount ?? null }))
@@ -142,7 +143,12 @@ export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadCont
     } })
     detail.push({ lineKey: removed.lineKey, condition })
   }
-  if (detail.length) await tx.meliLifecycleOrderHistory.create({ data: { ...key, kind: "processing", detail } })
+  if (detail.length) {
+    await tx.meliLifecycleOrderHistory.create({ data: { ...key, kind: "processing", detail } })
+    if (core) await enqueue(tx, scope, "shadow", "order-state:" + fingerprint({
+      key, orderVersion, packVersion, shipmentVersion, digest, detail,
+    }), {})
+  }
   return undefined
 }
 

@@ -8,7 +8,7 @@ import { bindingEligibility, readCanonicalAvailability, type PhysicalBinding } f
 import { parityStockScope } from "./runtime"
 
 export type LineScope = ReadContext & { externalId: string; lineKey: string }
-export type StockPhase = "hold" | "reserve" | "dispatch" | "cancel" | "cancel_after_dispatch"
+export type StockPhase = "hold" | "reserve" | "dispatch" | "dispatch_review" | "cancel" | "cancel_after_dispatch"
 
 export function hasDeparted(status: unknown) {
   return typeof status === "string" && ["shipped", "delivered", "not_delivered"].includes(status)
@@ -22,9 +22,11 @@ export function hasShipmentEvidence(shipment: OrderSnapshot["shipment"]) {
 export function orderStockPhase({ order, shipment }: OrderSnapshot): StockPhase {
   const sent = hasShipmentEvidence(shipment)
   if (order.status === "cancelled") return sent ? "cancel_after_dispatch" : "cancel"
-  if (shipment?.status === "cancelled") return "hold"
-  if (shipment && !["drop_off", "xd_drop_off", "cross_docking", "self_service"].includes(shipment.logistic_type ?? "")) return "hold"
-  if (sent && order.status === "paid") return "dispatch"
+  if (shipment?.status === "cancelled") return sent ? "dispatch_review" : "hold"
+  if (shipment && !["drop_off", "xd_drop_off", "cross_docking", "self_service"].includes(shipment.logistic_type ?? "")) {
+    return sent ? "dispatch_review" : "hold"
+  }
+  if (sent) return order.status === "paid" ? "dispatch" : "dispatch_review"
   return order.status === "paid" ? "reserve" : "hold"
 }
 
@@ -87,6 +89,7 @@ export async function applyOrderStock(
     }
     return phase === "cancel_after_dispatch" || holds.some((hold) => hold.consumedBase > zero) ? "return_review" : "released"
   }
+  if (phase === "dispatch_review") return "dispatch_reconciliation_required"
   if (phase === "hold") return "shipment_or_payment_review"
   if (!line.productId || !line.bindingId) return "unlinked"
   if (await legacyStockDebt(tx, scope.storeId, line.productId)) return "legacy_stock_reconciliation"
