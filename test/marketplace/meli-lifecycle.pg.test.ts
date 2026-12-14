@@ -462,6 +462,12 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
       version: "2026-12-12T13:00:00Z", shipment: "cancelled" }))
     const hold = await db.stockPositionHold.findFirstOrThrow({ where: { storeId: scope.storeId, requestRef: externalId } })
     expect(hold).toMatchObject({ state: "ACTIVE", releasedBase: BigInt(0) })
+    const externalWithoutHold = "100499"
+    await updateOrder(snapshot(externalWithoutHold, { item: target, quantity: 1, status: "cancelled",
+      version: afterCancel, shipment: "shipped" }))
+    const unseenDispatch = await db.meliLifecycleOrderItem.findFirstOrThrow({ where: { ...scope, externalId: externalWithoutHold } })
+    expect(unseenDispatch.condition).toBe("dispatch_reconciliation_required")
+    expect(await db.stockPositionHold.count({ where: { storeId: scope.storeId, requestRef: externalWithoutHold } })).toBe(0)
   })
 
 })

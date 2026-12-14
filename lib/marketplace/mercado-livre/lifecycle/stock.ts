@@ -75,7 +75,11 @@ export async function applyOrderStock(
   if (holds.length !== allocations.filter((row) => row.coreHoldId).length ||
     holds.some((hold) => !allocations.some((row) => row.coreHoldId === hold.id))) return "orphan_hold_review"
   const active = holds.filter((hold) => hold.state === "ACTIVE")
-  if (phase === "cancel_after_dispatch" && active.length) return "dispatch_reconciliation_required"
+  if (phase === "cancel_after_dispatch") {
+    const recordedDispatch = holds.some((hold) => hold.consumedBase > zero &&
+      allocations.some((allocation) => allocation.coreHoldId === hold.id && allocation.coreLineId))
+    if (active.length || !recordedDispatch) return "dispatch_reconciliation_required"
+  }
   if (phase === "cancel" || phase === "cancel_after_dispatch") {
     for (const hold of active) {
       const balance = await tx.stockAtomicBalance.findFirstOrThrow({
