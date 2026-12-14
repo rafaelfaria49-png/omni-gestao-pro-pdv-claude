@@ -1,0 +1,28 @@
+HEAD 8dd27bd557279381fd41ee1889118c8d18fdaff6 — 2026-12-14T01:17:26Z
+Container, offline integration and supply chain	pass	8m26s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904202/job/151315669035	
+Gestor Money PG (G001–G006 + RLS)	pass	6m35s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904234/job/151319535057	
+Gestor Money Real Integration (PG 17 + RLS + UI)	pass	3m13s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904128/job/151312618801	
+Java JSR 105, offline and independent	pass	1m41s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904406/job/151312619009	
+OAuth, isolamento, consulta e E2E	pass	7m53s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904208/job/151312619133	
+Suítes PG (bancos descartáveis)	pass	5m8s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904165/job/151312618659	
+Unit and contract (ubuntu-24.04)	pass	7m33s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904202/job/151312619924	
+Unit and contract (windows-2022)	pass	8m32s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904202/job/151312619712	
+Vercel	pass	0	https://vercel.com/rafaelfaria49-4373s-projects/omni-gestao-pro/4LvC4VJZaJsonYRuFs1J8HotzLtj	Deployment has completed
+Vercel Preview Comments	pass	0	https://vercel.com/github	
+authenticated	pass	8m21s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904852/job/151312621342	
+catalog-pg-e2e	pass	4m35s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904219/job/151312619480	
+e2e-authenticated	pass	13m9s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904273/job/151319541913	
+e2e-comercial	pass	7m42s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904223/job/151312619063	
+guard	pass	57s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904279/job/151312618652	
+identification-pg-pdf-e2e	pass	9m14s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904263/job/151312619180	
+postgres-integration	pass	1m2s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904238/job/151312618643	
+postgres-integration	pass	59s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904273/job/151319544027	
+reports	pass	8m40s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904127/job/151312618900	
+validate	pass	14m44s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904137/job/151312618844	
+validate	pass	6m51s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904216/job/151312618887	
+validate	pass	9m1s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904273/job/151319600047	
+validate	pass	5m48s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904852/job/151312620887	
+reports-synthetic	skipping	0	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904852/job/151312622342	
+validate	pass	12m27s	https://github.com/rafaelfaria49-png/omni-gestao-pro-pdv-claude/actions/runs/49186904238/job/151312619192	
+
+Reruns: 49186904234 (Gestor Money PG, g006 ERRO_PREPARO) e 49186904273 (e2e-authenticated, apt 403 packages.microsoft.com) — infra; ambos PASS no rerun sem mudança de código.

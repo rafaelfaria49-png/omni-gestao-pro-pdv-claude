@@ -52,9 +52,12 @@ const appSecret = randomBytes(32).toString("base64url")
 const baseEnv = {
   ...process.env, NODE_ENV: "production", DATABASE_URL: url, DIRECT_URL: url, AUTH_SECRET: appSecret, AUTH_TRUST_HOST: "true",
   NEXTAUTH_URL: origin, SAAS_APP_URL: origin, NEXT_TELEMETRY_DISABLED: "1", AUTH_SESSION_REVOCATION: "on",
-  SAAS_LABORATORIO_ID: laboratorioId, VERCEL: "", VERCEL_ENV: "", VERCEL_URL: "",
+  SAAS_LABORATORIO_ID: laboratorioId,
   RESEND_API_KEY: "", SAAS_EMAIL_ENVIO: "", TURNSTILE_SECRET_KEY: "", NEXT_PUBLIC_TURNSTILE_SITE_KEY: "",
 }
+// Ambiente hospedado é REMOVIDO (não esvaziado): o layout raiz trata `VERCEL_URL` vazio como
+// definido e montaria `https://` inválido; a atestação recusa qualquer `VERCEL*` presente.
+for (const chave of ["VERCEL", "VERCEL_ENV", "VERCEL_URL"]) delete baseEnv[chave]
 
 async function comServidor(env, fn) {
   const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "localhost", "-p", "3005"], { env, stdio: ["ignore", "inherit", "inherit"] })
