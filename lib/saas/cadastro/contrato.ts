@@ -39,15 +39,19 @@ export function dominioDescartavel(emailNormalizado: string): boolean {
 }
 
 /**
- * Chave do TrialGrant por email: Gmail ignora pontos e `+sufixo` — sem isso, `a.b+1@gmail.com`
- * renovaria o teste. O email de LOGIN continua como digitado (só minúsculas).
+ * Chave do TrialGrant por email: o `+sufixo` é removido em QUALQUER provedor (Gmail, Outlook/Hotmail,
+ * iCloud, Proton, Fastmail… entregam `nome+x@` na caixa de `nome@`) e o Gmail também ignora pontos —
+ * sem isso, `a.b+1@gmail.com` ou `nome+2@outlook.com` renovariam o teste (F-04, SAAS-002).
+ * O email de LOGIN continua como digitado (só minúsculas). Provedores com outro separador (ex.: `-`
+ * em domínios próprios) não são normalizados — limite registrado para o SAAS-006.
  */
 export function chaveTesteEmail(emailNormalizado: string): string {
   const at = emailNormalizado.lastIndexOf("@")
   let local = emailNormalizado.slice(0, at)
   let dominio = emailNormalizado.slice(at + 1)
   if (dominio === "googlemail.com") dominio = "gmail.com"
-  if (dominio === "gmail.com") local = local.split("+")[0].replace(/\./g, "")
+  local = local.split("+")[0] || local
+  if (dominio === "gmail.com") local = local.replace(/\./g, "")
   return `${local}@${dominio}`
 }
 

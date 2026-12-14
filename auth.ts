@@ -7,6 +7,8 @@ import bcrypt from "bcryptjs"
 import { isPlatformAuthority, resolveStoreModules } from "@/lib/auth/access-policy"
 import { isSessionRevocationEnabled, prismaAdminSessionStore, resolveAdminSession } from "@/lib/auth/admin-session"
 import { calcularEntitlementsSombra } from "@/lib/saas/entitlement-sombra"
+import { modulosDoPlano } from "@/lib/saas/enforcement"
+import { lerSaasFlags } from "@/lib/saas/flags"
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -14,6 +16,22 @@ const loginSchema = z.object({
 })
 
 const sessionStore = prismaAdminSessionStore(prisma)
+
+/**
+ * Lojas do token. Com enforcement efetivo traz também `organizationId` (recorte de módulos falha
+ * fechado). Coluna ausente (migration do SaaS não aplicada, Prisma P2022) ⇒ não existe loja comercial:
+ * cai na consulta de sempre. Flag desligada ⇒ consulta idêntica à anterior.
+ */
+async function lerLojasDoToken(ids: string[], enforceEfetivo: boolean): Promise<{ id: string; moduleAccess: unknown; organizationId?: string | null }[]> {
+  if (enforceEfetivo) {
+    try {
+      return await prisma.store.findMany({ where: { id: { in: ids } }, select: { id: true, moduleAccess: true, organizationId: true } })
+    } catch (e) {
+      if ((e as { code?: string })?.code !== "P2022") throw e
+    }
+  }
+  return prisma.store.findMany({ where: { id: { in: ids } }, select: { id: true, moduleAccess: true } })
+}
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
@@ -70,9 +88,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       const platform = isPlatformAuthority(current)
       const memberships = current.adminUserStores.map((s) => s.storeId)
       const ids = memberships.length ? memberships : current.lojaId ? [current.lojaId] : []
-      const stores = platform ? [] : await prisma.store.findMany({
-        where: { id: { in: ids } }, select: { id: true, moduleAccess: true },
-      })
+      const enforceEfetivo = lerSaasFlags().entitlementEnforceEfetivo
+      const stores: { id: string; moduleAccess: unknown; organizationId?: string | null }[] = platform ? [] : await lerLojasDoToken(ids, enforceEfetivo)
       token.name = current.name
       token.email = current.email
       token.role = current.role
@@ -84,12 +101,24 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       token.allowedStoreIdsJson = JSON.stringify(stores.map((s) => s.id))
       token.storeModules = Object.fromEntries(stores.map((s) => [s.id, resolveStoreModules(s.moduleAccess)]))
       token.mustChangePassword = current.mustChangePassword
-      // OMNI-SAAS-001A — entitlement comercial em MODO SOMBRA: só calcula e registra o que teria
-      // limitado. Não participa de nenhuma decisão de acesso e nunca derruba o login (falha =
-      // claim ausente). Enforcement só no SAAS-002, com autorização própria.
-      const storeEntitlements = platform ? undefined : await calcularEntitlementsSombra(prisma, stores.map((s) => s.id))
+      // OMNI-SAAS-001A/002 — entitlement comercial por loja, recalculado a cada resolução. Nunca
+      // derruba o login (falha = claim ausente; os gates consultam o banco nesse caso).
+      // SAAS-002 com `SAAS_ENTITLEMENT_ENFORCE=on`: o claim é APLICADO pelos gates e, nas lojas com
+      // organização, os módulos ficam restritos aos do plano contratado (o plano nunca concede módulo
+      // fora dele, mesmo que `Store.moduleAccess` tenha sido ampliado). Lojas legadas: inalteradas.
+      const planos: Record<string, string | null> = {}
+      const storeEntitlements = platform ? undefined : await calcularEntitlementsSombra(prisma, stores.map((s) => s.id), { planos })
       if (storeEntitlements) token.storeEntitlements = storeEntitlements
       else delete token.storeEntitlements
+      if (enforceEfetivo && token.storeModules) {
+        for (const s of stores) {
+          const comercial = Boolean(s.organizationId) || s.id in planos
+          if (!comercial || !token.storeModules[s.id]) continue
+          // Falha fechada (P2-02): sem o claim calculado, loja comercial fica sem módulos neste token
+          // (o próximo `auth()` recalcula); nunca herda `Store.moduleAccess` sem o recorte do plano.
+          token.storeModules[s.id] = storeEntitlements && s.id in planos ? modulosDoPlano(planos[s.id], token.storeModules[s.id]) : []
+        }
+      }
       return token
     },
   },

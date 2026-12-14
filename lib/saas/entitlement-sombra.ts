@@ -22,7 +22,10 @@ import {
  *   · custo: 1 consulta indexada (`stores.id IN … AND organizationId IS NOT NULL`); quando há
  *     loja com organização, o Prisma acrescenta 2 consultas em lote (organizations, subscriptions)
  *     — constante, sem N+1;
- *   · `SAAS_ENTITLEMENT_ENFORCE=on` é IGNORADO no SAAS-001A (só gera um aviso).
+ *   · com `SAAS_ENTITLEMENT_ENFORCE=on` (SAAS-002) o claim passa a ser APLICADO pelos gates
+ *     (`lib/saas/enforcement.server.ts`); sem a flag, segue só observado.
+ *   · `opcoes.planos` (opcional) recebe o plano de cada loja com organização — usado pelo callback
+ *     `jwt` para restringir `storeModules` aos módulos do plano contratado.
  */
 
 export const SELECT_ASSINATURA_ENTITLEMENT = {
@@ -65,14 +68,14 @@ export const TEMPO_LIMITE_SOMBRA_MS = 1500
 export async function calcularEntitlementsSombra(
   db: EntitlementDb,
   storeIds: readonly string[],
-  opcoes: { agora?: Date; env?: Record<string, string | undefined>; log?: Log; logErro?: Log; tempoLimiteMs?: number } = {},
+  opcoes: { agora?: Date; env?: Record<string, string | undefined>; log?: Log; logErro?: Log; tempoLimiteMs?: number; planos?: Record<string, string | null> } = {},
 ): Promise<Record<string, StoreEntitlementClaim> | undefined> {
   const log = opcoes.log ?? ((l) => console.info(l))
   const logErro = opcoes.logErro ?? ((l) => console.error(l))
   try {
     const agora = opcoes.agora ?? new Date()
     const flags = lerSaasFlags(opcoes.env)
-    if (flags.entitlementEnforceSolicitado) avisarEnforceIgnorado(log)
+    if (flags.entitlementEnforceSolicitado && !flags.entitlementEnforceEfetivo) avisarEnforceIgnorado(log)
 
     const ids = [...new Set(storeIds)]
     const claims: Record<string, StoreEntitlementClaim> = {}
@@ -97,7 +100,8 @@ export async function calcularEntitlementsSombra(
       if (!loja) continue // legado: ausência no mapa calculado = pleno/legado
       const entitlement = resolverEntitlement({ organizationId: loja.organizationId }, loja.organization?.subscription ?? null, agora)
       claims[id] = paraClaim(entitlement)
-      if (entitlement.modo !== "pleno") observarDecisaoSombra(id, entitlement.modo, entitlement.motivo, agora.getTime(), log)
+      if (opcoes.planos) opcoes.planos[id] = entitlement.planoId
+      if (entitlement.modo !== "pleno") observarDecisaoSombra(id, entitlement.modo, entitlement.motivo, agora.getTime(), log, flags.entitlementEnforceEfetivo)
     }
     return claims
   } catch {
@@ -130,7 +134,7 @@ let enforceAvisado = false
 let ultimaFalha: number | undefined
 let falhasCaladas = 0
 
-function observarDecisaoSombra(storeId: string, modo: ModoAcesso, motivo: MotivoEntitlement, agoraMs: number, log: Log) {
+function observarDecisaoSombra(storeId: string, modo: ModoAcesso, motivo: MotivoEntitlement, agoraMs: number, log: Log, applied = false) {
   const chaveContador = `${modo}:${motivo}`
   contadores.set(chaveContador, (contadores.get(chaveContador) ?? 0) + 1)
   const chave = `${storeId}|${chaveContador}`
@@ -143,7 +147,7 @@ function observarDecisaoSombra(storeId: string, modo: ModoAcesso, motivo: Motivo
   const suppressed = calados.get(chave) ?? 0
   calados.delete(chave)
   ultimoLog.set(chave, agoraMs)
-  log(JSON.stringify({ event: EVENTO_SOMBRA, v: 1, storeId, modo, motivo, applied: false, suppressed }))
+  log(JSON.stringify({ event: EVENTO_SOMBRA, v: 1, storeId, modo, motivo, applied, suppressed }))
 }
 
 function registrarFalhaSombra(agoraMs: number, logErro: Log) {
@@ -157,7 +161,7 @@ function registrarFalhaSombra(agoraMs: number, logErro: Log) {
 function avisarEnforceIgnorado(log: Log) {
   if (enforceAvisado) return
   enforceAvisado = true
-  log(JSON.stringify({ event: EVENTO_ENFORCE_IGNORADO, v: 1, motivo: "enforcement inexistente no SAAS-001A" }))
+  log(JSON.stringify({ event: EVENTO_ENFORCE_IGNORADO, v: 1, motivo: "enforcement não efetivo" }))
 }
 
 /**

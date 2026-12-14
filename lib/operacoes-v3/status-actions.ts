@@ -31,7 +31,7 @@ import { podeVerCustosV3 } from "./custo-catalogo-server";
 import type { Session } from "next-auth";
 import type { EventoTimeline, OrdemServico } from "@/types/os";
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { cancelContaReceber } from "@/lib/financeiro/services/contas-receber-service";
 import { localKeyContaReceberOSV3 } from "./payment-model";

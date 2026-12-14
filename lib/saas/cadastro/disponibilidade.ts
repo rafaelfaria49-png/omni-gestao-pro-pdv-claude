@@ -3,10 +3,10 @@ import { flagLigada, lerSaasFlags } from "@/lib/saas/flags"
 /**
  * Quando o cadastro self-service (e a recuperação de senha do SaaS) aceita pedidos — SAAS-001B.
  *
- * Público (`SAAS_CADASTRO_PUBLICO=on`) SÓ vale com enforcement de entitlement EFETIVO (R-P0-02):
- * sem os gates do SAAS-002, cada cadastro viraria uma loja com acesso pleno para sempre. No
- * SAAS-001B `entitlementEnforceEfetivo` é sempre `false` — logo o cadastro público fica
- * DESLIGADO mesmo com a variável `on`. Não basta configurar uma env.
+ * Público (`SAAS_CADASTRO_PUBLICO=on`) SÓ vale com enforcement de entitlement EFETIVO (R-P0-02)
+ * E com o gate de ativação comercial do SAAS-006 (`ATIVACAO_COMERCIAL_LIBERADA`, literal `false`
+ * no código). Assim o cadastro público fica DESLIGADO mesmo com `SAAS_CADASTRO_PUBLICO=on` e
+ * `SAAS_ENTITLEMENT_ENFORCE=on` configuradas por engano. Não basta configurar envs.
  *
  * Laboratório (`SAAS_CADASTRO_LABORATORIO=on`): homologação sintética. "Loopback + não-Production"
  * NÃO basta (um túnel SSH para um banco real também é loopback). Exige TODOS:
@@ -26,7 +26,7 @@ type Env = Record<string, string | undefined>
 
 export type DisponibilidadeCadastro =
   | { habilitado: true; modo: "publico" | "laboratorio" }
-  | { habilitado: false; modo: "desligado"; motivo: "flag_desligada" | "enforcement_inativo" | "laboratorio_fora_de_ambiente_isolado" }
+  | { habilitado: false; modo: "desligado"; motivo: "flag_desligada" | "enforcement_inativo" | "ativacao_comercial_pendente" | "laboratorio_fora_de_ambiente_isolado" }
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
 export const LABORATORIO_ID = /^[a-z0-9][a-z0-9-]{15,63}$/
@@ -95,9 +95,11 @@ export function laboratorioPermitidoPorAmbiente(env: Env): boolean {
 export function resolverDisponibilidadeCadastro(env: Env = process.env): DisponibilidadeCadastro {
   const flags = lerSaasFlags(env)
   if (flagLigada(env.SAAS_CADASTRO_PUBLICO)) {
-    // `entitlementEnforceEfetivo` é o literal `false` até o SAAS-002 — o ramo público nunca abre aqui.
-    if (flags.entitlementEnforceEfetivo) return { habilitado: true, modo: "publico" }
-    if (!flagLigada(env.SAAS_CADASTRO_LABORATORIO)) return { habilitado: false, modo: "desligado", motivo: "enforcement_inativo" }
+    // `cadastroPublico` exige enforcement efetivo E a ativação comercial do SAAS-006 (literal false).
+    if (flags.cadastroPublico) return { habilitado: true, modo: "publico" }
+    if (!flagLigada(env.SAAS_CADASTRO_LABORATORIO)) {
+      return { habilitado: false, modo: "desligado", motivo: flags.entitlementEnforceEfetivo ? "ativacao_comercial_pendente" : "enforcement_inativo" }
+    }
   }
   if (flagLigada(env.SAAS_CADASTRO_LABORATORIO)) {
     if (laboratorioPermitidoPorAmbiente(env)) return { habilitado: true, modo: "laboratorio" }

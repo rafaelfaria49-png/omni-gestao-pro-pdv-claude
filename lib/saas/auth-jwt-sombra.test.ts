@@ -71,12 +71,54 @@ describe("modo sombra nunca restringe", () => {
     expect(t?.allowedStoreIdsJson).toBe(JSON.stringify(["loja-1", "nova"]))
     expect(t?.storeEntitlements?.nova).toMatchObject({ modo: "limitado", motivo: "teste_vencido" })
   })
-  it("mesmo com SAAS_ENTITLEMENT_ENFORCE=on, nada muda", async () => {
+  it("SAAS-002 com SAAS_ENTITLEMENT_ENFORCE=on: login segue; módulos da loja comercial = interseção com o plano", async () => {
     vi.stubEnv("SAAS_ENTITLEMENT_ENFORCE", "on")
     h.db.store.findMany.mockImplementation(async (args: { where: Record<string, unknown> }) => ("organizationId" in args.where ? vencida : lojasBase))
     const t = await jwt({ sub: "u1", sessionVersion: 0 })
     expect(t).not.toBeNull()
     expect(t?.storeModules?.nova).toHaveLength(8)
+    expect(t?.storeEntitlements?.nova).toMatchObject({ modo: "limitado", motivo: "teste_vencido" })
+  })
+  it("SAAS-002: módulo fora do plano em Store.moduleAccess NUNCA chega ao token da loja comercial; loja legada intacta", async () => {
+    vi.stubEnv("SAAS_ENTITLEMENT_ENFORCE", "on")
+    const ampliadas = [
+      { id: "loja-1", moduleAccess: { version: 1, modules: ["home", "pdv", "finance", "service"] } },
+      { id: "nova", moduleAccess: { version: 1, modules: ["home", "pdv", "sales", "finance", "service", "whatsapp"] } },
+    ]
+    h.db.store.findMany.mockImplementation(async (args: { where: Record<string, unknown> }) => ("organizationId" in args.where ? vencida : ampliadas))
+    const t = await jwt({ sub: "u1", sessionVersion: 0 })
+    expect(t?.storeModules?.nova).toEqual(["home", "pdv", "sales"])
+    expect(t?.storeModules?.["loja-1"]).toEqual(["home", "pdv", "finance", "service"])
+  })
+  it("SAAS-002 P2-02: claim não calculado com a flag ligada ⇒ loja comercial SEM módulos (falha fechada); legada intacta", async () => {
+    vi.stubEnv("SAAS_ENTITLEMENT_ENFORCE", "on")
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    h.db.store.findMany.mockImplementation(async (args: { where: Record<string, unknown> }) => {
+      if ("organizationId" in args.where) throw new Error("banco indisponível")
+      return [{ id: "loja-1", moduleAccess: null, organizationId: null }, { id: "nova", moduleAccess: { version: 1, modules: ["home", "pdv"] }, organizationId: "org-1" }]
+    })
+    const t = await jwt({ sub: "u1", sessionVersion: 0 })
+    expect(t).not.toBeNull()
+    expect(t?.storeEntitlements).toBeUndefined()
+    expect(t?.storeModules?.nova).toEqual([])
+    expect((t?.storeModules?.["loja-1"] ?? []).length).toBeGreaterThan(0)
+  })
+  it("SAAS-002: coluna organizationId ausente (P2022, migration não aplicada) ⇒ consulta de sempre, login segue", async () => {
+    vi.stubEnv("SAAS_ENTITLEMENT_ENFORCE", "on")
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    h.db.store.findMany.mockImplementation(async (args: { where: Record<string, unknown>; select?: Record<string, unknown> }) => {
+      if ("organizationId" in args.where || args.select?.organizationId) throw Object.assign(new Error("column does not exist"), { code: "P2022" })
+      return lojasBase
+    })
+    const t = await jwt({ sub: "u1", sessionVersion: 0 })
+    expect(t).not.toBeNull()
+    expect(t?.storeModules?.nova).toHaveLength(8)
+  })
+  it("SAAS-002 sem a flag: módulos não são recortados (comportamento do 001A)", async () => {
+    const ampliadas = [{ id: "loja-1", moduleAccess: null }, { id: "nova", moduleAccess: { version: 1, modules: ["home", "finance"] } }]
+    h.db.store.findMany.mockImplementation(async (args: { where: Record<string, unknown> }) => ("organizationId" in args.where ? vencida : ampliadas))
+    const t = await jwt({ sub: "u1", sessionVersion: 0 })
+    expect(t?.storeModules?.nova).toEqual(["home", "finance"])
   })
   it("falha da consulta sombra não derruba o login e remove claim antigo", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})

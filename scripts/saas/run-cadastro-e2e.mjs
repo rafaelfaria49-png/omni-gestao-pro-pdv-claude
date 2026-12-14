@@ -88,6 +88,9 @@ try {
   // Fase C: laboratório ligado com TODAS as variáveis certas, mas identidade que NÃO bate com a marca
   // gravada no banco (simula um banco real alcançado em loopback) ⇒ indisponível, nada gravado.
   await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "on", SAAS_CADASTRO_PUBLICO: "", SAAS_LABORATORIO_ID: "lab-identidade-divergente-000" }, async () => pw("@atestacao"))
+  // Fase D (SAAS-002): enforcement EFETIVO — teste/48 h, vagas, vencimento sem cron, suspensão e loja
+  // legada intacta. Cadastro público continua fechado (literal + proxy confiável ausente).
+  await comServidor({ ...baseEnv, SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_CADASTRO_LABORATORIO: "", SAAS_CADASTRO_PUBLICO: "on" }, async () => pw("@saas002|@indisponivel"))
   status = "PASS"
 } finally {
   await writeFile(`${out}/isolation.json`, JSON.stringify({ status, database: "PostgreSQL descartável em loopback, criado vazio, com marca de laboratório atestada na conexão", emailsReais: 0, productionWrites: 0, publicSignup: "OFF" }, null, 2))

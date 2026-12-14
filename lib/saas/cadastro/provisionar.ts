@@ -4,6 +4,7 @@ import { enfileirarNotificacao, type OutboxDb } from "@/lib/saas/outbox"
 import { registrarAuditoriaPlataforma } from "@/lib/saas/platform-audit"
 import { condicoesContratadas, PLANO_VENDAS_E_ESTOQUE, type PlanoSaas } from "@/lib/saas/planos"
 import { normalizarWhatsapp } from "./contrato"
+import { assertVagaUsuario } from "@/lib/saas/vagas"
 
 /**
  * provisionarOrganizacao — SAAS-001B (arquitetura §5.1 passo 6 · handoff do 001A §14).
@@ -148,6 +149,9 @@ export async function provisionarOrganizacao(
     })
   }
   await etapa("teste")
+
+  // SAAS-002: o administrador recém-criado ocupa a 1ª vaga da loja nova (contrato do limite no fluxo).
+  await assertVagaUsuario(tx, [store.id], { adminUserId: user.id, titularDaLoja: true })
 
   await registrarAuditoriaPlataforma(tx, {
     atorId: ATOR_CADASTRO,

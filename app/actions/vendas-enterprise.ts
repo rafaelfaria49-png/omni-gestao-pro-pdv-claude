@@ -2,6 +2,7 @@
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
 
 import { prisma } from "@/lib/prisma"
+import { assertEscritaPermitida, ehRecusaPorAssinatura, type TxEscrita } from "@/lib/saas/escrita-permitida"
 
 type ItemDetalhe = {
   inventoryId: string
@@ -50,7 +51,9 @@ const RETRY_DELAY_MS = 700
 export async function enrichVendaEnterprise(
   input: EnterpriseEnrichInput
 ): Promise<{ ok: boolean }> {
-  await requireModuleAction(input.storeId, "sales")
+  // SAAS-002: grava no payload da venda — mesma regra da própria venda (classe de caixa no gate e,
+  // na transação, a sessão gravada na venda precisa estar na janela do §6.3).
+  await requireModuleAction(input.storeId, "sales", "operacao_caixa")
 
   const { pedidoId, storeId, ...enterpriseData } = input
   if (!pedidoId || !storeId) return { ok: false }
@@ -62,7 +65,7 @@ export async function enrichVendaEnterprise(
 
     const venda = await prisma.venda.findFirst({
       where: { pedidoId, storeId },
-      select: { id: true, payload: true },
+      select: { id: true, payload: true, terminalId: true },
     })
 
     if (!venda) continue
@@ -76,10 +79,23 @@ export async function enrichVendaEnterprise(
       },
     }
 
-    await prisma.venda.update({
-      where: { id: venda.id },
-      data: { payload: novoPayload as never },
-    })
+    const sessaoGravada = typeof payloadAtual.sessaoId === "string" && payloadAtual.sessaoId.trim() ? payloadAtual.sessaoId.trim() : null
+    // Recusa da assinatura = mesmo contrato de "venda não encontrada" ({ ok: false }): as telas chamam
+    // com `void` e a venda em si já foi gravada (R-08).
+    try {
+      await prisma.$transaction(async (tx) => {
+        await assertEscritaPermitida(tx as unknown as TxEscrita, storeId, {
+          tipo: "movimento_caixa", acao: "venda", sessaoId: sessaoGravada, terminalId: venda.terminalId, aceitaSessaoFechada: true,
+        })
+        await tx.venda.update({
+          where: { id: venda.id },
+          data: { payload: novoPayload as never },
+        })
+      })
+    } catch (e) {
+      if (ehRecusaPorAssinatura(e)) return { ok: false }
+      throw e
+    }
 
     return { ok: true }
   }

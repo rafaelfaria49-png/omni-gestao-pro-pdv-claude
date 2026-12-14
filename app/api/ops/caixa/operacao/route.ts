@@ -8,6 +8,7 @@ import { auth } from "@/auth"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { lerSessaoCaixaParaAtualizacao } from "@/lib/financeiro/services/recebimento-lote-service"
+import { assertEscritaPermitida, ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
 import { createEntrada, createSaida } from "@/lib/financeiro/services/movimentacoes-service"
 import type { EnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import type { Prisma } from "@/generated/prisma"
@@ -110,6 +111,9 @@ export async function POST(req: Request) {
       }
 
       await autorizarSessaoCaixaNaTx(tx, { storeId: lojaId, sessaoId, usuarioId: session?.user?.id, supervisorDoToken })
+      // SAAS-002 (§6.3): depois do replay (operação já registrada devolve a mesma, sem recusar) e
+      // ANTES de gravar. Modo limitado: só na sessão aberta antes do limite, dentro de 24 h.
+      await assertEscritaPermitida(tx, lojaId, { tipo: "movimento_caixa", acao: tipo, sessaoId })
       const payloadFinal = { ...payload, ...(localId ? { localId } : {}) }
       const op = await tx.caixaOperacao.create({
         data: {
@@ -141,6 +145,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, operacao: op })
     })
   } catch (e) {
+    if (ehRecusaPorAssinatura(e)) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.codigo, regularizavel: e.regularizavel }, { status: 403, headers: { "Cache-Control": "no-store" } })
+    }
     if (e instanceof SessaoCaixaNaoAutorizadaV3) {
       return NextResponse.json({ error: e.message, code: CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA }, { status: 403 })
     }

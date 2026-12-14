@@ -24,7 +24,7 @@ import type { EventoTimeline, OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { registroFinanceiroDaEmpresa } from "@/lib/gastos/financeiro-scope";
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
 import { camposSupervisorRef, legacyGlobalPinAllowedForStore, revalidarSupervisor } from "@/lib/auth/supervisor-credentials";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";

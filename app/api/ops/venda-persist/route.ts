@@ -28,6 +28,7 @@ import {
 } from "@/lib/ops-upsert-venda"
 import { handleEvent } from "@/lib/automation/automation-engine"
 import { dispatchSaleAutomationIfCreated } from "@/lib/vendas/sale-automation-dispatch"
+import { ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
 import { prepararComercialDaVenda } from "@/lib/comercial/venda/servidor"
 
 export const runtime = "nodejs"
@@ -222,6 +223,10 @@ export async function POST(req: Request) {
     // sem `SessaoCaixa` ABERTA válida é falha de negócio (409), não erro de servidor.
     // Nada foi gravado (validação dentro da transação). O PDV mantém `syncPending` e
     // mostra o toast — o operador abre o caixa e usa "Reenviar sync".
+    // SAAS-002: recusa pelo modo comercial (nada gravado; a venda fica pendente no aparelho).
+    if (ehRecusaPorAssinatura(error)) {
+      return NextResponse.json({ error: error.message, code: error.codigo, regularizavel: error.regularizavel }, { status: 403, headers: { "Cache-Control": "no-store" } })
+    }
     if (error instanceof CaixaSessaoInvalidaError) {
       console.warn(
         "[ops/venda-persist] caixa-fechado",

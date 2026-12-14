@@ -15,6 +15,11 @@ declare module "next-auth" {
       mustChangePassword?: boolean
       sessionVersion?: number
       storeModules?: Record<string, import("@/lib/auth/access-policy").AccessModule[]>
+      /**
+       * OMNI-SAAS-002 — modo de acesso comercial por loja (recalculado pelo callback `jwt` a cada
+       * `auth()`). Ausente = não calculado; mapa presente + loja ausente = legado (pleno).
+       */
+      storeEntitlements?: Record<string, import("@/lib/saas/entitlement").StoreEntitlementClaim>
     } & DefaultSession["user"]
   }
 
@@ -43,8 +48,9 @@ declare module "next-auth/jwt" {
     sid?: string
     storeModules?: Record<string, import("@/lib/auth/access-policy").AccessModule[]>
     /**
-     * OMNI-SAAS-001A — entitlement comercial por loja em MODO SOMBRA (observado, nunca aplicado).
-     * Ausente = não calculado. Não é exposto na Session.
+     * OMNI-SAAS-001A/002 — entitlement comercial por loja. Aplicado nos gates quando
+     * `SAAS_ENTITLEMENT_ENFORCE=on` (SAAS-002); sombra caso contrário. Ausente = não calculado.
+     * Exposto na Session como `user.storeEntitlements`.
      */
     storeEntitlements?: Record<string, import("@/lib/saas/entitlement").StoreEntitlementClaim>
   }

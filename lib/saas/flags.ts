@@ -1,36 +1,71 @@
 /**
- * Flags do programa SaaS (OMNI-SAAS-001A). Contrato: valor ausente ou diferente de `on`
- * (após trim, sem diferenciar maiúsculas) = DESLIGADO.
+ * Flags do programa SaaS. Contrato: valor ausente ou diferente de `on` (após trim, sem diferenciar
+ * maiúsculas) = DESLIGADO.
  *
- * - `SAAS_ENTITLEMENT_ENFORCE`: nesta etapa é só lido e registrado. O enforcement funcional
- *   NÃO existe no SAAS-001A: `enforcementEfetivo` é sempre `false`, mesmo com a flag `on`.
- *   Só o SAAS-002 (com autorização própria) pode trocar isso.
+ * - `SAAS_ENTITLEMENT_ENFORCE` (SAAS-002): liga a RECUSA de escrita por modo limitado/bloqueado e o
+ *   limite de usuários para lojas com organização. Desligada, o resolvedor continua em modo sombra
+ *   (só registra) e nenhum comportamento muda. Lojas legadas (`organizationId = NULL`) nunca são
+ *   afetadas, com ou sem a flag (SAAS-ADR-07).
  * - `SAAS_EMAIL_ENVIO`: liga o adaptador real de email (Resend) — e, ainda assim, só para os
  *   destinos de teste de `SAAS_EMAIL_DESTINOS_TESTE` (ver lib/saas/email/config.ts).
- * - `SAAS_CADASTRO_PUBLICO`: não existe cadastro público no SAAS-001A; reservado ao 001B/006.
+ * - `SAAS_CADASTRO_PUBLICO`: pedido de abertura do cadastro público. NÃO abre nada sozinho: exige
+ *   enforcement efetivo E a ativação comercial (gate do SAAS-006, abaixo).
+ * - `SAAS_PROVISIONAMENTO_COMERCIAL`: o provisionamento assistido da plataforma passa a criar
+ *   Organization + Subscription(trialing) + TrialGrant (SAAS-002). Desligada = provisionamento
+ *   administrativo de sempre (loja legada).
+ *
+ * GATE DE ATIVAÇÃO COMERCIAL (reservado ao SAAS-006): `ATIVACAO_COMERCIAL_LIBERADA` é um LITERAL
+ * `false` no código. Nenhuma variável de ambiente o liga — abrir o cadastro público exige uma
+ * mudança de código revisada no SAAS-006, com aprovação explícita do proprietário. Assim, mesmo
+ * com `SAAS_CADASTRO_PUBLICO=on` e `SAAS_ENTITLEMENT_ENFORCE=on` configuradas por engano, o
+ * cadastro público continua fechado.
+ *
+ * PRÉ-REQUISITOS DE ABERTURA (`pendenciasAberturaPublica`) — todos obrigatórios, além do literal:
+ *   · enforcement efetivo;
+ *   · proxy confiável DECLARADO (F-07 da revisão do 001B): `SAAS_PROXY_CONFIAVEL=vercel` E ambiente
+ *     hospedado na Vercel (`VERCEL=1`). Sem isso o limite por IP cai num balde único (restritivo).
  */
 
 type Env = Record<string, string | undefined>
+
+export const ATIVACAO_COMERCIAL_LIBERADA = false as const
 
 export function flagLigada(valor: string | undefined): boolean {
   return (valor ?? "").trim().toLowerCase() === "on"
 }
 
+export type PendenciaAbertura = "ativacao_comercial" | "enforcement" | "proxy_confiavel"
+
+/** O que ainda impede a abertura do cadastro público (vazio = nada impede). */
+export function pendenciasAberturaPublica(env: Env = process.env): PendenciaAbertura[] {
+  const p: PendenciaAbertura[] = []
+  if (!ATIVACAO_COMERCIAL_LIBERADA) p.push("ativacao_comercial")
+  if (!flagLigada(env.SAAS_ENTITLEMENT_ENFORCE)) p.push("enforcement")
+  if ((env.SAAS_PROXY_CONFIAVEL ?? "").trim().toLowerCase() !== "vercel" || env.VERCEL !== "1") p.push("proxy_confiavel")
+  return p
+}
+
 export type SaasFlags = {
-  /** A flag de enforcement foi configurada como `on` (só para observabilidade). */
+  /** A flag de enforcement foi configurada como `on`. */
   readonly entitlementEnforceSolicitado: boolean
-  /** Sempre false no SAAS-001A: nenhuma decisão comercial é aplicada à autorização. */
-  readonly entitlementEnforceEfetivo: false
+  /** Recusa real de escrita para lojas com organização (SAAS-002). */
+  readonly entitlementEnforceEfetivo: boolean
   readonly emailEnvio: boolean
-  /** Sempre false no SAAS-001A. */
-  readonly cadastroPublico: false
+  /** Cadastro público aberto: só com enforcement efetivo E ativação comercial (sempre false até o SAAS-006). */
+  readonly cadastroPublico: boolean
+  /** Provisionamento assistido comercial (Organization + teste). */
+  readonly provisionamentoComercial: boolean
+  readonly ativacaoComercialLiberada: typeof ATIVACAO_COMERCIAL_LIBERADA
 }
 
 export function lerSaasFlags(env: Env = process.env): SaasFlags {
+  const enforce = flagLigada(env.SAAS_ENTITLEMENT_ENFORCE)
   return {
-    entitlementEnforceSolicitado: flagLigada(env.SAAS_ENTITLEMENT_ENFORCE),
-    entitlementEnforceEfetivo: false,
+    entitlementEnforceSolicitado: enforce,
+    entitlementEnforceEfetivo: enforce,
     emailEnvio: flagLigada(env.SAAS_EMAIL_ENVIO),
-    cadastroPublico: false,
+    cadastroPublico: flagLigada(env.SAAS_CADASTRO_PUBLICO) && pendenciasAberturaPublica(env).length === 0,
+    provisionamentoComercial: flagLigada(env.SAAS_PROVISIONAMENTO_COMERCIAL),
+    ativacaoComercialLiberada: ATIVACAO_COMERCIAL_LIBERADA,
   }
 }

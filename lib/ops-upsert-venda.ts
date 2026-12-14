@@ -27,6 +27,7 @@ import {
 import { StockIdempotency, type StockDriftFailureDetails } from "@/lib/estoque/stock-ledger-contract"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { corPadraoDesativadaNaVenda } from "@/lib/compat/venda-cores-guard"
+import { assertEscritaPermitida, type TxEscrita } from "@/lib/saas/escrita-permitida"
 
 /** Re-exportado para as rotas traduzirem o erro de negócio em HTTP 409. */
 export { FractionalQuantityError }
@@ -384,6 +385,13 @@ export type UpsertVendaOptions = {
    */
   allowClosedOriginalSession?: boolean
   /**
+   * OMNI-SAAS-002 — modo comercial da loja, checado no BANCO dentro desta transação, depois do
+   * replay (venda já confirmada devolve o mesmo resultado, nunca é recusada) e ANTES de numerar
+   * ou gravar qualquer coisa. Padrão `"aplicar"`. `"plataforma"` só para regularização auditada
+   * feita pela plataforma (sincronização legada / recuperação de quarentena).
+   */
+  entitlement?: "aplicar" | "plataforma"
+  /**
    * Recuperação HISTÓRICA de venda preservada no cliente (quarentena) — nunca o PDV ao
    * vivo. Um AJUSTE absoluto de saldo do produto (`MovimentacaoEstoque.tipo = "ajuste"`:
    * contagem/inventário) posterior a `sale.at` já refletiu a saída física, então a baixa
@@ -703,6 +711,28 @@ async function resolveClienteIdForStore(
   return found.id
 }
 
+/**
+ * SAAS-002 (§6.3): venda em modo limitado só na sessão de caixa aberta ANTES de `limitedSince`
+ * (a referenciada pela venda — `sessaoId` — ou a aberta mais recente do terminal) e dentro de 24 h.
+ * Hora da venda informada pelo cliente (`sale.at`) NÃO entra na decisão: a prova é a sessão
+ * (carimbada pelo servidor) e o relógio do banco.
+ */
+async function exigirAssinaturaParaVenda(
+  tx: Prisma.TransactionClient,
+  lojaId: string,
+  sale: SalePayload,
+  options?: UpsertVendaOptions,
+): Promise<void> {
+  if (options?.entitlement === "plataforma") return
+  await assertEscritaPermitida(tx as unknown as TxEscrita, lojaId, {
+    tipo: "movimento_caixa",
+    acao: "venda",
+    sessaoId: typeof sale.sessaoId === "string" && sale.sessaoId.trim() ? sale.sessaoId.trim() : null,
+    terminalId: typeof sale.terminalId === "string" && sale.terminalId.trim() ? sale.terminalId.trim() : null,
+    aceitaSessaoFechada: options?.allowClosedOriginalSession === true,
+  })
+}
+
 /** Create-only de venda PDV, com replay fail-closed + efeitos na mesma transação. */
 export async function upsertVendaInTransaction(
   tx: Prisma.TransactionClient,
@@ -756,6 +786,7 @@ export async function upsertVendaInTransaction(
       )
     }
 
+    await exigirAssinaturaParaVenda(tx, lojaId, sale, options)
     numbering = await v2.allocate(tx)
     pedidoId = typeof numbering.pedidoId === "string" ? numbering.pedidoId.trim() : ""
     if (!pedidoId) throw new Error("allocate() não devolveu pedidoId")
@@ -779,6 +810,7 @@ export async function upsertVendaInTransaction(
       // títulos. Fatos diferentes ou outra loja falham antes de qualquer escrita.
       return classifyExistingVendaReplay(lojaId, sale, vendaExistente)
     }
+    await exigirAssinaturaParaVenda(tx, lojaId, sale, options)
   }
 
   const total = typeof sale.total === "number" && Number.isFinite(sale.total) ? sale.total : 0

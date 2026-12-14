@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { BASIC_MODULE_ACCESS } from "@/lib/auth/access-policy"
 import { OFERTA_COMERCIAL_GESTAO_LOJAS } from "@/lib/comercial/gestao-lojas-oferta"
-import { flagLigada, lerSaasFlags } from "@/lib/saas/flags"
+import { ATIVACAO_COMERCIAL_LIBERADA, flagLigada, lerSaasFlags, pendenciasAberturaPublica } from "@/lib/saas/flags"
 import { CATALOGO_PLANOS_SAAS, condicoesContratadas, obterPlanoSaas, PLANO_VENDAS_E_ESTOQUE, planosAtivosParaVenda } from "@/lib/saas/planos"
 
 describe("catálogo de planos SaaS", () => {
@@ -45,15 +45,34 @@ describe("flags SaaS — ausência = desligado", () => {
     expect(flagLigada(v)).toBe(v !== undefined && v.trim().toLowerCase() === "on")
   })
   it("sem configuração tudo desligado", () => {
-    expect(lerSaasFlags({})).toEqual({ entitlementEnforceSolicitado: false, entitlementEnforceEfetivo: false, emailEnvio: false, cadastroPublico: false })
+    expect(lerSaasFlags({})).toEqual({
+      entitlementEnforceSolicitado: false, entitlementEnforceEfetivo: false, emailEnvio: false,
+      cadastroPublico: false, provisionamentoComercial: false, ativacaoComercialLiberada: false,
+    })
   })
-  it("SAAS_ENTITLEMENT_ENFORCE=on NÃO liga enforcement no SAAS-001A", () => {
+  it("SAAS_ENTITLEMENT_ENFORCE=on liga o enforcement real (SAAS-002)", () => {
     const f = lerSaasFlags({ SAAS_ENTITLEMENT_ENFORCE: "on" })
     expect(f.entitlementEnforceSolicitado).toBe(true)
-    expect(f.entitlementEnforceEfetivo).toBe(false)
+    expect(f.entitlementEnforceEfetivo).toBe(true)
   })
-  it("SAAS_CADASTRO_PUBLICO=on é ignorado (cadastro público não existe nesta etapa)", () => {
+  it("cadastro público continua FECHADO mesmo com cadastro e enforcement ligados por engano (gate SAAS-006)", () => {
+    expect(ATIVACAO_COMERCIAL_LIBERADA).toBe(false)
     expect(lerSaasFlags({ SAAS_CADASTRO_PUBLICO: "on" }).cadastroPublico).toBe(false)
+    expect(lerSaasFlags({ SAAS_CADASTRO_PUBLICO: "on", SAAS_ENTITLEMENT_ENFORCE: "on" }).cadastroPublico).toBe(false)
+    // Tudo ligado por engano, inclusive proxy declarado na Vercel: o literal do código ainda fecha.
+    const tudo = { SAAS_CADASTRO_PUBLICO: "on", SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_PROXY_CONFIAVEL: "vercel", VERCEL: "1" }
+    expect(lerSaasFlags(tudo).cadastroPublico).toBe(false)
+    expect(pendenciasAberturaPublica(tudo)).toEqual(["ativacao_comercial"])
+  })
+  it("F-07: abertura exige proxy confiável DECLARADO e ambiente Vercel (fora disso, pendência)", () => {
+    expect(pendenciasAberturaPublica({})).toEqual(["ativacao_comercial", "enforcement", "proxy_confiavel"])
+    expect(pendenciasAberturaPublica({ SAAS_ENTITLEMENT_ENFORCE: "on", VERCEL: "1" })).toContain("proxy_confiavel")
+    expect(pendenciasAberturaPublica({ SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_PROXY_CONFIAVEL: "vercel" })).toContain("proxy_confiavel")
+    expect(pendenciasAberturaPublica({ SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_PROXY_CONFIAVEL: "vercel", VERCEL: "1" })).not.toContain("proxy_confiavel")
+  })
+  it("SAAS_PROVISIONAMENTO_COMERCIAL só com 'on'", () => {
+    expect(lerSaasFlags({ SAAS_PROVISIONAMENTO_COMERCIAL: "on" }).provisionamentoComercial).toBe(true)
+    expect(lerSaasFlags({ SAAS_PROVISIONAMENTO_COMERCIAL: "1" }).provisionamentoComercial).toBe(false)
   })
   it("SAAS_EMAIL_ENVIO só com 'on'", () => {
     expect(lerSaasFlags({ SAAS_EMAIL_ENVIO: "on" }).emailEnvio).toBe(true)

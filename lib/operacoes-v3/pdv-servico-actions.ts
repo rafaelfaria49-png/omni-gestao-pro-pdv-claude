@@ -40,7 +40,7 @@ import { prisma } from "@/lib/prisma";
 import { redigirOSDoResultadoV3 } from "./cost-privacy";
 import { podeVerCustosV3 } from "./custo-catalogo-server";
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { verifyScopedSupervisorAuthorization, type SupervisorRef } from "@/lib/auth/supervisor-authorization";
 import { ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, exigirSessaoCaixaAutorizadaV3, lerAberturaSessaoCaixaV3, recursoSessaoCaixaV3, SessaoCaixaNaoAutorizadaV3, type AutorizacaoSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
@@ -200,7 +200,7 @@ export interface CaixaSessaoV3 {
  * Sessão de outro operador ou legada (sem autoria) não é oferecida; usar uma exige o supervisor.
  */
 export async function getCaixaSessaoAbertaV3(storeId: string): Promise<CaixaSessaoV3> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "leitura")
   const sid = (storeId ?? "").trim();
   if (!sid) return { aberta: false };
   const session = await auth();
@@ -303,7 +303,7 @@ export async function lerPagamentoOSV3(
   osId: string,
   reconhecer?: ProvaConfirmacaoFinanceiraV3,
 ): Promise<PagamentoV3 & { sessao: CaixaSessaoV3; aPrazo: APrazoV3 | null; pendenciaConfirmacao?: PendenciaConfirmacaoFinanceiraV3 | null; confirmacaoBloqueada?: boolean }> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
   const sid = (storeId ?? "").trim();
   assertActiveStoreId(sid, "Operações V3");
   if (reconhecer) await reconhecerConfirmacaoFinanceiraV3(sid, osId, reconhecer);
