@@ -6,6 +6,7 @@ import { apiGuardEnterpriseOrOps } from "@/lib/auth/api-enterprise-guard"
 import { auth } from "@/auth"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { z } from "zod"
+import { assertEscritaPermitida, ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -95,6 +96,16 @@ export async function POST(req: Request) {
         "[ops/caixa/abrir] guard duplicidade falhou (segue criando):",
         guardErr instanceof Error ? guardErr.message : guardErr,
       )
+    }
+
+    // SAAS-002 (§6.3): caixa NOVO só em modo pleno — decidido no banco (assinatura + relógio do
+    // banco), não no claim. Corrida com o vencimento é inofensiva: sessão aberta depois de
+    // `limitedSince` nunca recebe venda/movimento (ASSINATURA_CAIXA_ABERTO_APOS_LIMITE).
+    try {
+      await prisma.$transaction((tx) => assertEscritaPermitida(tx, lojaId, { tipo: "abrir_caixa" }))
+    } catch (e) {
+      if (ehRecusaPorAssinatura(e)) return NextResponse.json({ ok: false, error: e.message, code: e.codigo }, { status: 403, headers: { "Cache-Control": "no-store" } })
+      throw e
     }
 
     let sessao

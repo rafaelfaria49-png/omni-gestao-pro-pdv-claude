@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import type { NovaOSDraftV3 } from "./nova-os-model";
 import { validarPrazoGarantiaServicoV3 } from "./garantia-servicos-model";
 import {

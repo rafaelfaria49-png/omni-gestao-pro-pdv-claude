@@ -7,6 +7,8 @@ import bcrypt from "bcryptjs"
 import { isPlatformAuthority, resolveStoreModules } from "@/lib/auth/access-policy"
 import { isSessionRevocationEnabled, prismaAdminSessionStore, resolveAdminSession } from "@/lib/auth/admin-session"
 import { calcularEntitlementsSombra } from "@/lib/saas/entitlement-sombra"
+import { modulosDoPlano } from "@/lib/saas/enforcement"
+import { lerSaasFlags } from "@/lib/saas/flags"
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -84,12 +86,20 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       token.allowedStoreIdsJson = JSON.stringify(stores.map((s) => s.id))
       token.storeModules = Object.fromEntries(stores.map((s) => [s.id, resolveStoreModules(s.moduleAccess)]))
       token.mustChangePassword = current.mustChangePassword
-      // OMNI-SAAS-001A — entitlement comercial em MODO SOMBRA: só calcula e registra o que teria
-      // limitado. Não participa de nenhuma decisão de acesso e nunca derruba o login (falha =
-      // claim ausente). Enforcement só no SAAS-002, com autorização própria.
-      const storeEntitlements = platform ? undefined : await calcularEntitlementsSombra(prisma, stores.map((s) => s.id))
+      // OMNI-SAAS-001A/002 — entitlement comercial por loja, recalculado a cada resolução. Nunca
+      // derruba o login (falha = claim ausente; os gates consultam o banco nesse caso).
+      // SAAS-002 com `SAAS_ENTITLEMENT_ENFORCE=on`: o claim é APLICADO pelos gates e, nas lojas com
+      // organização, os módulos ficam restritos aos do plano contratado (o plano nunca concede módulo
+      // fora dele, mesmo que `Store.moduleAccess` tenha sido ampliado). Lojas legadas: inalteradas.
+      const planos: Record<string, string | null> = {}
+      const storeEntitlements = platform ? undefined : await calcularEntitlementsSombra(prisma, stores.map((s) => s.id), { planos })
       if (storeEntitlements) token.storeEntitlements = storeEntitlements
       else delete token.storeEntitlements
+      if (storeEntitlements && lerSaasFlags().entitlementEnforceEfetivo && token.storeModules) {
+        for (const [storeId, planoId] of Object.entries(planos)) {
+          if (token.storeModules[storeId]) token.storeModules[storeId] = modulosDoPlano(planoId, token.storeModules[storeId])
+        }
+      }
       return token
     },
   },

@@ -12,7 +12,7 @@
 
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { registroFinanceiroDaEmpresa } from "@/lib/gastos/financeiro-scope";
 import { sumPagamentosFromHistoricoPayload } from "@/lib/financeiro/services/contas-receber-service";

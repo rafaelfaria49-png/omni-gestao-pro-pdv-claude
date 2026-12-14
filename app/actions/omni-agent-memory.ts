@@ -94,7 +94,7 @@ export async function createOmniAgentMemory(
   storeId: string,
   input: CreateOmniAgentMemoryInput,
 ): Promise<OmniAgentMemoryDTO> {
-  await requireModuleAction(storeId, "agent")
+  await requireModuleAction(storeId, "agent", "escrita_operacional")
 
   const { sid, g } = await guard(storeId)
 
@@ -138,7 +138,7 @@ export async function updateOmniAgentMemory(
   id: string,
   input: UpdateOmniAgentMemoryInput,
 ): Promise<OmniAgentMemoryDTO> {
-  await requireModuleAction(storeId, "agent")
+  await requireModuleAction(storeId, "agent", "escrita_operacional")
 
   const { sid } = await guard(storeId)
 
@@ -170,7 +170,7 @@ export async function updateOmniAgentMemory(
 }
 
 export async function archiveOmniAgentMemory(storeId: string, id: string): Promise<OmniAgentMemoryDTO> {
-  await requireModuleAction(storeId, "agent")
+  await requireModuleAction(storeId, "agent", "escrita_operacional")
 
   const { sid } = await guard(storeId)
 
@@ -193,7 +193,7 @@ export async function listOmniAgentMemoriesByCliente(
   clienteId: string,
   opts?: { includeArchived?: boolean; take?: number },
 ): Promise<OmniAgentMemoryDTO[]> {
-  await requireModuleAction(storeId, "agent")
+  await requireModuleAction(storeId, "agent", "leitura")
 
   const { sid } = await guard(storeId)
   await requireLeituraOperacionalEmpresa(sid, p => p.workspace.omniAgent)
@@ -216,7 +216,7 @@ export async function listRecentOmniAgentMemories(
   storeId: string,
   opts?: { take?: number },
 ): Promise<OmniAgentMemoryDTO[]> {
-  await requireModuleAction(storeId, "agent")
+  await requireModuleAction(storeId, "agent", "leitura")
 
   const { sid } = await guard(storeId)
   await requireLeituraOperacionalEmpresa(sid, p => p.workspace.omniAgent)
@@ -234,7 +234,7 @@ export async function searchOmniAgentMemories(
   term: string,
   opts?: { take?: number },
 ): Promise<OmniAgentMemoryDTO[]> {
-  await requireModuleAction(storeId, "agent")
+  await requireModuleAction(storeId, "agent", "escrita_operacional")
 
   const { sid } = await guard(storeId)
   await requireLeituraOperacionalEmpresa(sid, p => p.workspace.omniAgent)

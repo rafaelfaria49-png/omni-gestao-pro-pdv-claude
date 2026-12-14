@@ -118,10 +118,14 @@ describe("contrato do cadastro", () => {
     expect(cnpjValido("00000000000000")).toBe(false)
   })
 
-  it("chave anti-abuso do teste: Gmail sem pontos e sem +sufixo; outros domínios intactos", () => {
+  it("chave anti-abuso do teste: +sufixo removido em todo provedor; pontos só no Gmail (F-04)", () => {
     expect(chaveTesteEmail("ma.ria+loja2@gmail.com")).toBe("maria@gmail.com")
     expect(chaveTesteEmail("ma.ria@googlemail.com")).toBe("maria@gmail.com")
-    expect(chaveTesteEmail("ma.ria+x@empresa.com.br")).toBe("ma.ria+x@empresa.com.br")
+    expect(chaveTesteEmail("ma.ria+x@empresa.com.br")).toBe("ma.ria@empresa.com.br")
+    expect(chaveTesteEmail("joao+loja2@outlook.com")).toBe("joao@outlook.com")
+    expect(chaveTesteEmail("joao+1@hotmail.com")).toBe("joao@hotmail.com")
+    expect(chaveTesteEmail("jo.ao@outlook.com")).toBe("jo.ao@outlook.com")
+    expect(chaveTesteEmail("+x@empresa.com.br")).toBe("+x@empresa.com.br")
     expect(normalizarWhatsapp("11999990000")).toBe("5511999990000")
     expect(normalizarWhatsapp("5511999990000")).toBe("5511999990000")
     expect(dominioDescartavel("a@mailinator.com")).toBe(true)
@@ -143,9 +147,13 @@ describe("disponibilidade do cadastro (R-P0-02)", () => {
   it("padrão: desligado", () => {
     expect(resolverDisponibilidadeCadastro({})).toEqual({ habilitado: false, modo: "desligado", motivo: "flag_desligada" })
   })
-  it("SAAS_CADASTRO_PUBLICO=on SEM enforcement efetivo continua desligado (mesmo com SAAS_ENTITLEMENT_ENFORCE=on)", () => {
-    expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_PUBLICO: "on", SAAS_ENTITLEMENT_ENFORCE: "on", DATABASE_URL: REMOTO }))
+  it("SAAS_CADASTRO_PUBLICO=on sem enforcement continua desligado", () => {
+    expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_PUBLICO: "on", DATABASE_URL: REMOTO }))
       .toEqual({ habilitado: false, modo: "desligado", motivo: "enforcement_inativo" })
+  })
+  it("SAAS-002: público + enforcement ligados por engano continuam fechados (gate de ativação comercial do SAAS-006)", () => {
+    expect(resolverDisponibilidadeCadastro({ SAAS_CADASTRO_PUBLICO: "on", SAAS_ENTITLEMENT_ENFORCE: "on", DATABASE_URL: REMOTO }))
+      .toEqual({ habilitado: false, modo: "desligado", motivo: "ativacao_comercial_pendente" })
   })
   it("laboratório: identidade explícita + DATABASE_URL e DIRECT_URL loopback coerentes + fora da Vercel", () => {
     expect(resolverDisponibilidadeCadastro(LAB)).toEqual({ habilitado: true, modo: "laboratorio" })

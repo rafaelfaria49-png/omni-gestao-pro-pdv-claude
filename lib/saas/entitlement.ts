@@ -127,24 +127,30 @@ export function resolverEntitlement(
   if (sub.status === "suspended") {
     return base(sub.suspendedMode === "bloqueado" ? "bloqueado" : "limitado", "suspenso", limitadoDesde(null))
   }
+  // SAAS-002: cortesia que JÁ terminou empurra o início do limite para o fim dela — sem isso, o
+  // limite herdaria o vencimento antigo do teste e a loja perderia a janela do caixa aberto (§6.3)
+  // no instante em que a cortesia acaba. Não vale para suspensão (prevalece sobre cortesia).
+  const depoisDaCortesia = (inicio: Date | null): Date | null =>
+    valida(sub.cortesiaAte) && (!valida(inicio) || sub.cortesiaAte.getTime() > inicio.getTime()) ? sub.cortesiaAte : inicio
+  const limitadoDesdeNaoSuspenso = (derivado: Date | null) => depoisDaCortesia(limitadoDesde(derivado))
   if (antes(sub.cortesiaAte)) return base("pleno", "cortesia")
 
   switch (sub.status) {
     case "trialing":
-      if (!valida(sub.trialEndsAt)) return base("limitado", "inconsistente", limitadoDesde(null))
-      return antes(sub.trialEndsAt) ? base("pleno", "teste") : base("limitado", "teste_vencido", limitadoDesde(sub.trialEndsAt))
+      if (!valida(sub.trialEndsAt)) return base("limitado", "inconsistente", limitadoDesdeNaoSuspenso(null))
+      return antes(sub.trialEndsAt) ? base("pleno", "teste") : base("limitado", "teste_vencido", limitadoDesdeNaoSuspenso(sub.trialEndsAt))
     case "trial_expired":
-      return base("limitado", "teste_vencido", limitadoDesde(sub.trialEndsAt))
+      return base("limitado", "teste_vencido", limitadoDesdeNaoSuspenso(sub.trialEndsAt))
     case "pending_payment":
-      return base("limitado", "pagamento_pendente", limitadoDesde(sub.trialEndsAt))
+      return base("limitado", "pagamento_pendente", limitadoDesdeNaoSuspenso(sub.trialEndsAt))
     case "active":
       return base("pleno", "ok")
     case "past_due":
-      return antes(sub.graceEndsAt) ? base("pleno", "carencia") : base("limitado", "inadimplente", limitadoDesde(sub.graceEndsAt))
+      return antes(sub.graceEndsAt) ? base("pleno", "carencia") : base("limitado", "inadimplente", limitadoDesdeNaoSuspenso(sub.graceEndsAt))
     case "canceled":
-      return antes(sub.currentPeriodEnd) ? base("pleno", "cancelado") : base("limitado", "cancelado", limitadoDesde(sub.currentPeriodEnd))
+      return antes(sub.currentPeriodEnd) ? base("pleno", "cancelado") : base("limitado", "cancelado", limitadoDesdeNaoSuspenso(sub.currentPeriodEnd))
     default:
-      return base("limitado", "inconsistente", limitadoDesde(null))
+      return base("limitado", "inconsistente", limitadoDesdeNaoSuspenso(null))
   }
 }
 

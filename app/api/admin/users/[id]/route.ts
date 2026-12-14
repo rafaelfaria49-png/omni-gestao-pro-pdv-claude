@@ -10,6 +10,8 @@ import { adminUserSelect as userSelect } from "@/lib/auth/admin-user-select"
 import { canUseModule } from "@/lib/auth/enterprise-permissions"
 import { buildAdminUserPatchChanges, resolveAuditStoreIdForUser } from "@/lib/config-audit/admin-user"
 import { recordConfigAuditFromSession } from "@/lib/config-audit/record"
+import { ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
+import { assertVagaUsuario } from "@/lib/saas/vagas"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -56,6 +58,13 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     const user = await prisma.$transaction(async (tx) => {
       // A revalidação do supervisor segura conta → pertenças na mesma ordem.
       await tx.$queryRaw`SELECT "id" FROM "admin_users" WHERE "id" = ${id} FOR UPDATE`
+      // SAAS-002: só o que passa a OCUPAR vaga é conferido (reativar, voltar de plataforma, nova loja).
+      // Renomear, trocar senha, desativar ou remover loja nunca é barrado pelo limite.
+      const novas = lojasQuePassamAOcupar(
+        { active: existing.active, plataforma: isPlatformAuthority(existing), lojas: existing.adminUserStores.map((s) => s.storeId), lojaId: existing.lojaId },
+        { active: b.active ?? existing.active, plataforma: isPlatformAuthority({ role, accessScope }), lojas: ids, lojaId },
+      )
+      if (novas.length) await assertVagaUsuario(tx, novas, { adminUserId: id })
       if (toRemove.length) {
         await tx.adminUserStore.deleteMany({ where: { adminUserId: id, storeId: { in: toRemove } } })
       }
@@ -76,7 +85,17 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     } catch { /* auditoria não bloqueia o save; senha é somente o marcador "alterada" */ }
     return NextResponse.json({ ok: true, user: { ...user, storeIds: ids } })
   } catch (e) {
+    if (ehRecusaPorAssinatura(e)) return NextResponse.json({ ok: false, error: e.message, code: e.codigo }, { status: 403, headers: { "Cache-Control": "no-store" } })
     if (e instanceof Error && /permissão|Unidade/.test(e.message)) return error(e.message, 403)
     return error("Não foi possível alterar o usuário.", 400)
   }
+}
+
+type OcupacaoUsuario = { active: boolean; plataforma: boolean; lojas: string[]; lojaId: string | null }
+/** Lojas em que o usuário passa a ocupar vaga (vínculos explícitos; sem vínculo, a loja principal). */
+function lojasQuePassamAOcupar(antes: OcupacaoUsuario, depois: OcupacaoUsuario): string[] {
+  const efetivas = (u: OcupacaoUsuario) => (u.lojas.length ? u.lojas : u.lojaId ? [u.lojaId] : [])
+  if (!depois.active || depois.plataforma) return []
+  const ocupavaAntes = antes.active && !antes.plataforma ? new Set(efetivas(antes)) : new Set<string>()
+  return efetivas(depois).filter((sid) => !ocupavaAntes.has(sid))
 }

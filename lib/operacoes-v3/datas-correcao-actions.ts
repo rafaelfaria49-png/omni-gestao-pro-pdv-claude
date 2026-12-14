@@ -25,7 +25,7 @@ import type { OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { expirarGarantiasVencidas } from "@/lib/operacoes/services/garantia-operacional-service";
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { recebimentoLoteAdvisoryLock } from "@/lib/financeiro/services/recebimento-lote-service";
 import { chaveLockRecebimentoMistoV3, travarOS } from "./recebimento-misto-service";

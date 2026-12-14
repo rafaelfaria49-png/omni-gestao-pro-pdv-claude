@@ -3,14 +3,17 @@ import { resolverConfiguracaoEmail, type ModoEmail } from "@/lib/saas/email/conf
 import { processarOutbox, type OutboxDb, type ResumoOutbox } from "@/lib/saas/outbox"
 import { manutencaoCadastros, type ResumoManutencaoCadastro } from "@/lib/saas/cadastro/servico"
 import { limparLimitesAntigos } from "@/lib/saas/rate-limit"
+import { materializarTransicoes, type ResumoTransicoes } from "@/lib/saas/transicoes"
+import type { PrismaClient } from "@/generated/prisma"
 
 /**
  * Tarefas do cron comercial (`/api/cron/saas`).
  *
- * SAAS-001A: processamento da outbox. SAAS-001B: + manutenção de cadastros/tokens/limites. Em modo registro (padrão) nada é enviado; e
- * nenhuma tarefa aqui altera acesso de cliente nem cobra nada. Tarefas futuras (materializar
- * `trialing → trial_expired`, limpar cadastros vencidos, conciliação) entram nesta lista nos
- * GOALs 001B/002/003 — o acesso NUNCA depende do cron (arquitetura §6.2).
+ * SAAS-001A: processamento da outbox. SAAS-001B: + manutenção de cadastros/tokens/limites.
+ * SAAS-002: + materialização de estado (`trialing → trial_expired`, `limitedSince`) — só registro.
+ * Em modo registro (padrão) nenhum email é enviado; nenhuma tarefa aqui cobra nada, e o acesso NUNCA
+ * depende do cron (arquitetura §6.2): o resolvedor já decide no instante exato. Conciliação de
+ * cobrança entra no SAAS-003.
  *
  * Concorrência entre execuções: duas invocações simultâneas são seguras porque a outbox
  * reivindica linhas com FOR UPDATE SKIP LOCKED + lease — elas dividem o trabalho, nunca o
@@ -27,9 +30,11 @@ export type ResumoCronSaas = {
   outbox: ResumoOutbox
   /** SAAS-001B: expira/apaga cadastros e tokens vencidos; null = falhou (registrado sem detalhe). */
   cadastros?: (ResumoManutencaoCadastro & { limitesApagados: number }) | null
+  /** SAAS-002: transições materializadas; null = falhou ou indisponível (o acesso não depende disto). */
+  transicoes?: ResumoTransicoes | null
 }
 
-export async function executarCronSaas(db: OutboxDb, env: Record<string, string | undefined> = process.env): Promise<ResumoCronSaas> {
+export async function executarCronSaas(db: OutboxDb & Partial<Pick<PrismaClient, "$transaction">>, env: Record<string, string | undefined> = process.env): Promise<ResumoCronSaas> {
   const execucao = `cron-${randomUUID()}`
   const email = resolverConfiguracaoEmail(env)
   const outbox = await processarOutbox(db, email.adaptador, {
@@ -45,5 +50,13 @@ export async function executarCronSaas(db: OutboxDb, env: Record<string, string 
   } catch {
     console.error(JSON.stringify({ event: "saas_cron_manutencao_cadastros_failed", v: 1 }))
   }
-  return { execucao, emailModo: email.modo, outbox, cadastros }
+  let transicoes: ResumoCronSaas["transicoes"] = null
+  if (typeof db.$transaction === "function") {
+    try {
+      transicoes = await materializarTransicoes(db as Pick<PrismaClient, "$transaction">)
+    } catch {
+      console.error(JSON.stringify({ event: "saas_cron_transicoes_failed", v: 1 }))
+    }
+  }
+  return { execucao, emailModo: email.modo, outbox, cadastros, transicoes }
 }

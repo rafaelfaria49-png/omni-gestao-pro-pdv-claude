@@ -75,6 +75,8 @@ export const MANIFESTO = [
   { db: "saas_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/saas.pg.test.ts"] },
   // OMNI-SAAS-001B: cadastro self-service em banco próprio (a suíte 001A exige zero organizações).
   { db: "saas_cadastro_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/cadastro/cadastro.pg.test.ts"] },
+  // OMNI-SAAS-002: enforcement, teste/vencimento, caixa aberto, replay, vagas, cron, plataforma (banco próprio).
+  { db: "saas_002_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/entitlement-002.pg.test.ts"] },
   // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: custos comerciais, preparação, implantação, brindes e retroativa.
   { db: "comercial_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/comercial.pg.test.ts", "test/comercial/negociacao.pg.test.ts", "test/comercial/cadastro-rapido.pg.test.ts", "test/comercial/os-aquisicao.pg.test.ts", "test/comercial/os-custos.pg.test.ts"] },
   // Compatibilidade com o banco ANTERIOR à migration comercial (o teste aplica o down.sql no banco próprio).

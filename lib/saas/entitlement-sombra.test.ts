@@ -97,13 +97,12 @@ describe("falha nunca afeta o login", () => {
       expect(contadoresEntitlementSombra().falha).toBe(11)
     } finally { vi.useRealTimers() }
   })
-  it("SAAS_ENTITLEMENT_ENFORCE=on só avisa (uma vez) e não muda o resultado", async () => {
+  it("SAAS-002: com SAAS_ENTITLEMENT_ENFORCE=on o claim é o mesmo e NÃO há aviso de \"ignorado\" (agora é aplicado)", async () => {
     const log = vi.fn()
     const { db } = dbCom([])
     const a = await calcularEntitlementsSombra(db, ["loja-1"], { agora: AGORA, env: { SAAS_ENTITLEMENT_ENFORCE: "on" }, log })
-    await calcularEntitlementsSombra(db, ["loja-1"], { agora: AGORA, env: { SAAS_ENTITLEMENT_ENFORCE: "on" }, log })
     expect(a).toEqual({})
-    expect(log.mock.calls.filter(([l]) => String(l).includes("saas_entitlement_enforce_ignored"))).toHaveLength(1)
+    expect(log.mock.calls.filter(([l]) => String(l).includes("saas_entitlement_enforce_ignored"))).toHaveLength(0)
   })
 })
 

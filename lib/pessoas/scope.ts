@@ -4,6 +4,21 @@ import { prisma } from "@/lib/prisma"
 import { ASSISTEC_ACTIVE_STORE_COOKIE } from "@/lib/store-defaults"
 import { exigirModulo, hojeCivil, PessoasError } from "./domain"
 import { isPlatformSession } from "@/lib/auth/access-policy"
+import { AcessoRecusadoPorAssinatura, exigirEntitlementLojas } from "@/lib/saas/enforcement.server"
+
+/**
+ * OMNI-SAAS-002 — modo comercial da loja ativa. Capacidades `view*` são leitura (preservadas no
+ * modo limitado); as demais gravam. Sem sessão passada: o gate consulta a assinatura no banco.
+ */
+async function exigirModoComercial(storeId: string, capacidade: Capacidade | "listar"): Promise<void> {
+  const classe = capacidade === "listar" || capacidade.startsWith("view") ? "leitura" : "escrita_operacional"
+  try {
+    await exigirEntitlementLojas(null, [storeId], classe, `pessoas:${capacidade}`)
+  } catch (e) {
+    if (e instanceof AcessoRecusadoPorAssinatura) throw new PessoasError(e.codigo, e.status)
+    throw e
+  }
+}
 
 export const CAPACIDADES = [
   "viewCadastro", "editCadastro", "viewRemuneracao", "editContrato", "viewDocumento", "manageAccess",
@@ -64,11 +79,13 @@ export async function exigirEscopo(empregadorId: string, capacidade: Capacidade)
   if (!unidade || !acesso || empregador?.status !== "ATIVO" || !acesso.capacidades.includes(capacidade)) {
     throw new PessoasError("ESCOPO_NEGADO", 403)
   }
+  await exigirModoComercial(ator.storeId, capacidade)
   return Object.freeze({ ...ator, empregadorId, capacidades: acesso.capacidades })
 }
 
 export async function listarEscopos(capacidade: Capacidade): Promise<EscopoPessoas[]> {
   const ator = await exigirAtor()
+  await exigirModoComercial(ator.storeId, "listar")
   const hoje = hojeCivil()
   const acessos = await prisma.dpAcesso.findMany({
     where: {

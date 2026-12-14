@@ -30,7 +30,7 @@
 import { revalidatePath } from "next/cache";
 import type { OrdemServico } from "@/types/os";
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { resolverClienteOperacoesV3 } from "./cliente-resolver";
 import { criarOSPreOrcamentoV3 } from "./nova-os-actions";

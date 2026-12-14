@@ -22,7 +22,7 @@ import type { EventoTimeline, EventoTipo, OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { mutarPayloadOSV3, travarLinhaOSV3 } from "./os-payload-lock";
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { erroConflitoConcorrenciaV3 } from "@/lib/operacoes-v4/entrada-form";
 import type { ChecklistEntradaItemV3, ChecklistEstadoV3, DiagnosticoTecnicoV3, SenhaTipoV3 } from "./workspace-model";

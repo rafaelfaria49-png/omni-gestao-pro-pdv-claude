@@ -17,7 +17,7 @@ import { podeVerCustosV3 } from "./custo-catalogo-server";
 import type { Session } from "next-auth";
 import type { EventoTimeline, EventoTipo, OrdemServico } from "@/types/os";
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { garantiaCatalogoV3 } from "./garantia-textos";
 import { erroGarantiaLegalServicoV3, naturezaEfetivaGarantiaV3, naturezaReparoValidaV3 } from "./garantia-padrao-model";

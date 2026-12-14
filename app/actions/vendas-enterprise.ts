@@ -50,7 +50,7 @@ const RETRY_DELAY_MS = 700
 export async function enrichVendaEnterprise(
   input: EnterpriseEnrichInput
 ): Promise<{ ok: boolean }> {
-  await requireModuleAction(input.storeId, "sales")
+  await requireModuleAction(input.storeId, "sales", "leitura")
 
   const { pedidoId, storeId, ...enterpriseData } = input
   if (!pedidoId || !storeId) return { ok: false }

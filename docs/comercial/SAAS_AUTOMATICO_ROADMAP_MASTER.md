@@ -115,6 +115,8 @@ indivisível. **O cadastro público só liga em SAAS-006**, depois de 002 homolo
 
 ### SAAS-002 — Teste gratuito, modo limitado e limite de usuários
 
+- **Estado:** implementado em PR draft empilhada na 001B (2026-12-14), enforcement **OFF** em Production, nenhuma migration nova, lojas legadas inalteradas — ver
+  [SAAS_002](SAAS_002_ENTITLEMENT_TESTE_LIMITE.md). D-04/D-05/D-09 aplicadas como proposta (revisáveis).
 - **Objetivo:** 7 dias reais controlados pelo servidor e acesso limitado sem perder dados nem caixa.
 - **Dependências:** 001A (e 001B para o caminho self-service; o assistido já serve para testar).
 - **Escopo:** inventário de escritas por script + teste de cobertura (R-P0-01); modo `limitado`/`bloqueado`
