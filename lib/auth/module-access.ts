@@ -77,6 +77,8 @@ export async function requireModuleApi(req: Request, access: ApiAccess): Promise
   // O modo vale para a loja ALVO (header/query/corpo/caminho); o cookie da loja ativa só conta sem
   // alvo explícito — sem isso, uma loja comercial limitada no cookie recusaria escrita numa loja
   // legada do mesmo usuário (P2-06). O RBAC acima continua conferindo todas as candidatas.
+  // R-04 (aceito): sem header/query, o helper de leitura devolve o cookie — mesmo com loja no corpo.
+  // Erra para o lado RESTRITIVO de propósito: há rotas que gravam na loja do cookie (contador, R-02).
   const alvos = [storeIdFromAssistecRequestForRead(req), url.searchParams.get("storeId"), url.searchParams.get("lojaId"), body?.storeId, body?.lojaId,
     pathStore && !["import-catalog", "numeracao-venda"].includes(pathStore) ? decodeURIComponent(pathStore) : null]
     .filter((v): v is string => typeof v === "string" && !!v.trim())

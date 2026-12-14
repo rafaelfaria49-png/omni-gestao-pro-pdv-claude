@@ -2,7 +2,7 @@
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
 
 import { prisma } from "@/lib/prisma"
-import { assertEscritaPermitida, type TxEscrita } from "@/lib/saas/escrita-permitida"
+import { assertEscritaPermitida, ehRecusaPorAssinatura, type TxEscrita } from "@/lib/saas/escrita-permitida"
 
 type ItemDetalhe = {
   inventoryId: string
@@ -80,15 +80,22 @@ export async function enrichVendaEnterprise(
     }
 
     const sessaoGravada = typeof payloadAtual.sessaoId === "string" && payloadAtual.sessaoId.trim() ? payloadAtual.sessaoId.trim() : null
-    await prisma.$transaction(async (tx) => {
-      await assertEscritaPermitida(tx as unknown as TxEscrita, storeId, {
-        tipo: "movimento_caixa", acao: "venda", sessaoId: sessaoGravada, terminalId: venda.terminalId, aceitaSessaoFechada: true,
+    // Recusa da assinatura = mesmo contrato de "venda não encontrada" ({ ok: false }): as telas chamam
+    // com `void` e a venda em si já foi gravada (R-08).
+    try {
+      await prisma.$transaction(async (tx) => {
+        await assertEscritaPermitida(tx as unknown as TxEscrita, storeId, {
+          tipo: "movimento_caixa", acao: "venda", sessaoId: sessaoGravada, terminalId: venda.terminalId, aceitaSessaoFechada: true,
+        })
+        await tx.venda.update({
+          where: { id: venda.id },
+          data: { payload: novoPayload as never },
+        })
       })
-      await tx.venda.update({
-        where: { id: venda.id },
-        data: { payload: novoPayload as never },
-      })
-    })
+    } catch (e) {
+      if (ehRecusaPorAssinatura(e)) return { ok: false }
+      throw e
+    }
 
     return { ok: true }
   }

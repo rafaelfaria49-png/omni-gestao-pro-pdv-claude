@@ -142,14 +142,19 @@ describe("inventário de escritas × código (SAAS-002)", () => {
   })
 
   it("`leitura` não grava: corpo da action/método sem create/update/upsert/delete/\$executeRaw", () => {
-    const ESCRITA = /\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw/
+    // Limite conhecido: escrita INDIRETA (via service) não é detectada aqui — por isso a classe também
+    // é conferida contra o `requireModuleAction`/gate e a revisão humana do manifesto.
+    const ESCRITA = /\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|INSERT\s+INTO|UPDATE\s+"|DELETE\s+FROM/i
     // Exceções JUSTIFICADAS (sem dado de cliente, idempotentes) — acrescentar aqui exige revisão.
     const GRAVA_NA_LEITURA = new Set([
       "app/actions/terminais.ts#listTerminais", // semeia os terminais padrão da loja (createMany skipDuplicates) na 1ª leitura
     ])
     const gravam = inventario
       .filter((e) => lerEntrada(INVENTARIO_ESCRITAS[e.chave] ?? "").classe === "leitura" && !GRAVA_NA_LEITURA.has(e.chave))
-      .filter((e) => ESCRITA.test(corpoDaFuncao(ler(e.arquivo), e.tipo === "acao" ? e.chave.split("#")[1] : e.chave.split(" ")[1])))
+      .filter((e) => {
+        const corpo = corpoDaFuncao(ler(e.arquivo), e.tipo === "acao" ? e.chave.split("#")[1] : e.chave.split(" ")[1])
+        return !corpo || ESCRITA.test(corpo) // corpo não localizado também reprova (nada passa calado)
+      })
       .map((e) => e.chave)
     expect(gravam).toEqual([])
   })

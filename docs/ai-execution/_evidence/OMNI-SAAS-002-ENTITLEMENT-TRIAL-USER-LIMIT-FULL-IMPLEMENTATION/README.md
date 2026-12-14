@@ -81,3 +81,24 @@ Provas de mutação (teste novo × código anterior restaurado de `HEAD`, depois
 
 Observado no PG descartável: o INSERT de `sessoes_caixa` leva `abertaEm` como parâmetro (`$7`),
 ou seja, relógio da aplicação — base do P2-07.
+
+## Revisão independente nº 2 (HEAD `a749542`) → correções
+
+Veredito: REQUEST_CHANGES (único bloqueio R-01, P1: o "depois" do PATCH ainda vinha da leitura velha).
+Itens 2–10 OK. Tratamento de R-01…R-08: documento do SAAS-002 §13.1, "Revisão independente nº 2".
+
+| Prova | Código anterior (`a749542`) | Corrigido |
+| --- | --- | --- |
+| `admin-users-vagas.test.ts` R-01 (a) reativado no meio + loja nova; (b) loja nova no meio + reativação | 2 falhas | 5/5 |
+| Suíte PG nova com preparo na base do CI (`origin/feat/omni-saas-001b-…`) | 0/20 (`42883`) | 20/20 (e 20/20 com `origin/main`) |
+
+Revalidação completa após as correções (sequencial):
+
+| Validação | Resultado |
+| --- | --- |
+| Typecheck integral | `TYPECHECK_INTEGRAL_OK` 6728/6728, 0 diagnósticos |
+| Build (`VERCEL=1`) | PASS |
+| Playwright fases A–D | 12/12 |
+| Runner PG da raiz **com a base do CI** (`SAAS_BASE_REF`/`APARELHOS_BASE_REF` = branch da 001B) | `SUITES_PG_OK` 26/26 grupos, 595 testes, 0 falhas |
+| Unitários dos arquivos afetados + `lib/saas` | 1444 passaram (única falha: integração que exige PG, coberta pelo runner) |
+| ESLint (alterados) | 0 problemas |

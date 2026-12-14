@@ -21,7 +21,7 @@
  * Uso: SAAS_TEST_DATABASE_URL=postgresql://user@127.0.0.1:55473/saas_pg node scripts/saas/prepare-pg.mjs
  */
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -105,6 +105,17 @@ try {
   const noBaseline = new Set(execFileSync("git", ["ls-tree", "--name-only", `${baselineRef}:${MIG_DIR}`]).toString().split("\n").map((l) => l.trim()).filter(Boolean))
   const aplicar = readdirSync(MIG_DIR).filter((n) => isMigration(n) && !noBaseline.has(n)).sort()
   if (!aplicar.includes(SAAS_MIGRATION)) throw new Error(`BASELINE_INVALIDO: ${SAAS_MIGRATION} já estava no baseline.`)
+  // O baseline vem só do datamodel: funções SQL de migrations JÁ no baseline não existem. A P03 (pendente
+  // quando a base é a branch da 001B) chama as travas de identificação criadas pela P02 — sem elas,
+  // todo INSERT em estoque_produtos falha (42883). Recria só essas funções, copiadas da própria P02.
+  const P02 = "20261115120000_vestuario_p02_grades_catalogo"
+  if (aplicar.includes("20261116090000_identificadores_etiquetas_p03") && noBaseline.has(P02)) {
+    const fonte = readFileSync(join(MIG_DIR, P02, "migration.sql"), "utf8")
+    const funcoes = fonte.match(/CREATE OR REPLACE FUNCTION "vestuario_ident_lock(?:_shared)?"\(p_store TEXT\)[\s\S]*?\$fn\$;/g) ?? []
+    if (funcoes.length !== 2) throw new Error("BASELINE_INVALIDO: travas de identificação da P02 não encontradas.")
+    execSql("deps-p02.sql", funcoes.join("\n"))
+    console.log("DEPENDENCIAS_SQL_OK (travas de identificação da P02)")
+  }
   for (const name of aplicar) {
     prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, name, "migration.sql")])
     console.log(`MIGRATION_OK ${name}`)

@@ -22,6 +22,10 @@ describe("requireModuleApi — loja do modo comercial", () => {
     await requireModuleApi(new Request("http://t/api/ops/caixa/operacao", { method: "POST", headers: { ...COOKIE, "x-assistec-loja-id": "legada" } }), "cash")
     expect(h.resposta).toHaveBeenCalledWith(expect.anything(), ["legada"], "operacao_caixa", expect.any(String))
   })
+  it("R-04 (aceito, restritivo): alvo só no corpo — o cookie também entra no modo (rotas que gravam na loja ativa)", async () => {
+    await requireModuleApi(new Request("http://t/api/ops/caixa/operacao", { method: "POST", headers: { ...COOKIE, "content-type": "application/json" }, body: JSON.stringify({ storeId: "legada" }) }), "cash")
+    expect(h.resposta).toHaveBeenCalledWith(expect.anything(), ["comercial", "legada"], "operacao_caixa", expect.any(String))
+  })
   it("sem alvo explícito, vale a loja ativa do cookie", async () => {
     await requireModuleApi(new Request("http://t/api/ops/caixa/operacao", { method: "POST", headers: COOKIE }), "cash")
     expect(h.resposta).toHaveBeenCalledWith(expect.anything(), ["comercial"], "operacao_caixa", expect.any(String))

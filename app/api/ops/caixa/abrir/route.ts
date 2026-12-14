@@ -102,7 +102,7 @@ export async function POST(req: Request) {
     // SAAS-002 (§6.3): caixa NOVO só em modo pleno — decidido no banco (assinatura + relógio do
     // banco), não no claim. Corrida com o vencimento é inofensiva: sessão aberta depois de
     // `limitedSince` nunca recebe venda/movimento (ASSINATURA_CAIXA_ABERTO_APOS_LIMITE).
-    // Com enforcement efetivo, `abertaEm` é o relógio do BANCO lido na mesma transação da checagem
+    // Com enforcement efetivo e loja comercial, `abertaEm` é o relógio do BANCO lido na mesma transação da checagem
     // (o default do Prisma é o relógio do servidor da aplicação — P2-07): a comparação com
     // `limitedSince` fica num relógio só. Flag desligada: caminho idêntico ao anterior.
     let abertaEm: Date | undefined
@@ -110,7 +110,8 @@ export async function POST(req: Request) {
       await prisma.$transaction(async (tx) => {
         await assertEscritaPermitida(tx, lojaId, { tipo: "abrir_caixa" })
         if (lerSaasFlags().entitlementEnforceEfetivo) {
-          const [r] = await tx.$queryRaw<{ agora: Date }[]>`SELECT now() AS "agora"`
+          // Só loja COMERCIAL (com organização): loja legada segue o caminho de sempre (R-07).
+          const [r] = await tx.$queryRaw<{ agora: Date }[]>`SELECT now() AS "agora" FROM "stores" WHERE "id" = ${lojaId} AND "organizationId" IS NOT NULL`
           abertaEm = r?.agora
         }
       })

@@ -51,44 +51,59 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (lojaId && !ids.includes(lojaId)) return error("A loja principal deve pertencer às unidades permitidas.", 400)
     if (await prisma.store.count({ where: { id: { in: ids } } }) !== ids.length) return error("Unidade inválida.", 400)
     const password = b.password ? await bcrypt.hash(b.password, 12) : undefined
-    const prevIds = new Set(existing.adminUserStores.map((s) => s.storeId))
-    const nextIds = new Set(ids)
-    const toRemove = [...prevIds].filter((sid) => !nextIds.has(sid))
-    const toAdd = ids.filter((sid) => !prevIds.has(sid))
-    const user = await prisma.$transaction(async (tx) => {
+    const { user, ids: idsGravados } = await prisma.$transaction(async (tx) => {
       // A revalidação do supervisor segura conta → pertenças na mesma ordem.
       await tx.$queryRaw`SELECT "id" FROM "admin_users" WHERE "id" = ${id} FOR UPDATE`
       // SAAS-002: só o que passa a OCUPAR vaga é conferido (reativar, voltar de plataforma, nova loja).
       // Renomear, trocar senha, desativar ou remover loja nunca é barrado pelo limite.
-      // O "antes" é RELIDO aqui, depois do FOR UPDATE: a leitura de fora da transação pode estar velha
-      // (ex.: desativado por outra requisição durante o bcrypt, vaga ocupada por terceiro) — P1-01.
-      const atual = await tx.adminUser.findUnique({ where: { id }, select: { active: true, role: true, accessScope: true, lojaId: true, adminUserStores: { select: { storeId: true } } } })
-      if (!atual) throw new Error("Usuário indisponível.")
+      // O estado é RELIDO aqui, depois do FOR UPDATE, e TUDO o que decide a gravação sai dele — o
+      // "antes" e o "depois" (ativo, papel, escopo, lojas, loja principal, toAdd/toRemove). A leitura
+      // de fora da transação pode estar velha: outra requisição reativou o usuário ou mudou as lojas
+      // durante o bcrypt (P1-01 / R-01). As validações que dependem do estado são refeitas sobre ele.
+      const atual = await tx.adminUser.findUnique({ where: { id }, select: { id: true, active: true, role: true, accessScope: true, lojaId: true, adminUserStores: { select: { storeId: true } } } })
+      if (!atual || !actorMayManageUser(session, atual)) throw new RecusaPatch("Usuário indisponível para este ator.", 403)
+      const atuais = atual.adminUserStores.map((s) => s.storeId)
+      if ([...atuais, ...(atual.lojaId ? [atual.lojaId] : [])].some((sid) => !canUseModule(session, "settings", sid))) throw new RecusaPatch("Gestão de equipe não liberada nesta unidade.", 403)
+      if (isPlatformAuthority(atual) && (b.active === false || b.role || b.accessScope || b.password)) throw new RecusaPatch("Conta da plataforma protegida. Use segurança da própria conta para senha.", 403)
+      const roleTx = b.role ?? atual.role
+      const scopeTx = b.accessScope ?? atual.accessScope
+      if (roleTx === "SUPER_ADMIN" && scopeTx !== "PLATFORM") throw new RecusaPatch("SUPER_ADMIN exige autoridade explícita.", 400)
+      const idsTx = b.allowedStoreIds ? ids : normalizeAllowedStoreIdsForActor(session, atuais)
+      if (idsTx.some((sid) => !canUseModule(session, "settings", sid))) throw new RecusaPatch("Gestão de equipe não liberada nesta unidade.", 403)
+      const lojaTx = b.lojaId !== undefined ? b.lojaId : atual.lojaId
+      if (scopeTx === "STORE" && !idsTx.length) throw new RecusaPatch("Informe ao menos uma unidade.", 400)
+      if (lojaTx && !idsTx.includes(lojaTx)) throw new RecusaPatch("A loja principal deve pertencer às unidades permitidas.", 400)
+      const prevIds = new Set(atuais)
+      const nextIds = new Set(idsTx)
+      const toRemove = [...prevIds].filter((sid) => !nextIds.has(sid))
+      const toAdd = idsTx.filter((sid) => !prevIds.has(sid))
       const novas = lojasQuePassamAOcupar(
-        { active: atual.active, plataforma: isPlatformAuthority(atual), lojas: atual.adminUserStores.map((s) => s.storeId), lojaId: atual.lojaId },
-        { active: b.active ?? existing.active, plataforma: isPlatformAuthority({ role, accessScope }), lojas: ids, lojaId },
+        { active: atual.active, plataforma: isPlatformAuthority(atual), lojas: atuais, lojaId: atual.lojaId },
+        { active: b.active ?? atual.active, plataforma: isPlatformAuthority({ role: roleTx, accessScope: scopeTx }), lojas: idsTx, lojaId: lojaTx },
       )
       if (novas.length) await assertVagaUsuario(tx, novas, { adminUserId: id })
       if (toRemove.length) {
         await tx.adminUserStore.deleteMany({ where: { adminUserId: id, storeId: { in: toRemove } } })
       }
-      return tx.adminUser.update({ where: { id }, data: {
-        name: b.name, role, active: b.active, accessScope, lojaId,
+      const gravado = await tx.adminUser.update({ where: { id }, data: {
+        name: b.name, role: roleTx, active: b.active, accessScope: scopeTx, lojaId: lojaTx,
         ...(password ? { password, mustChangePassword: true } : {}), sessionVersion: { increment: 1 },
         ...(toAdd.length ? { adminUserStores: { create: toAdd.map((storeId) => ({ storeId })) } } : {}),
       }, select: userSelect })
+      return { user: gravado, ids: idsTx }
     })
     try {
       await recordConfigAuditFromSession(req, session, {
-        storeId: resolveAuditStoreIdForUser(user.lojaId, ids), section: "usuarios",
+        storeId: resolveAuditStoreIdForUser(user.lojaId, idsGravados), section: "usuarios",
         changes: buildAdminUserPatchChanges(
           { ...existing, storeIds: existing.adminUserStores.map((s) => s.storeId) },
-          { ...user, storeIds: ids }, b,
+          { ...user, storeIds: idsGravados }, b,
         ),
       })
     } catch { /* auditoria não bloqueia o save; senha é somente o marcador "alterada" */ }
-    return NextResponse.json({ ok: true, user: { ...user, storeIds: ids } })
+    return NextResponse.json({ ok: true, user: { ...user, storeIds: idsGravados } })
   } catch (e) {
+    if (e instanceof RecusaPatch) return error(e.message, e.status)
     if (ehRecusaPorAssinatura(e)) return NextResponse.json({ ok: false, error: e.message, code: e.codigo }, { status: 403, headers: { "Cache-Control": "no-store" } })
     if (e instanceof Error && /permissão|Unidade/.test(e.message)) return error(e.message, 403)
     return error("Não foi possível alterar o usuário.", 400)
@@ -97,6 +112,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
 type OcupacaoUsuario = { active: boolean; plataforma: boolean; lojas: string[]; lojaId: string | null }
 /** Lojas em que o usuário passa a ocupar vaga (vínculos explícitos; sem vínculo, a loja principal). */
+/** Recusa decidida DENTRO da transação (estado relido): nada foi gravado. */
+class RecusaPatch extends Error {
+  constructor(message: string, readonly status: number) { super(message); this.name = "RecusaPatch" }
+}
+
 function lojasQuePassamAOcupar(antes: OcupacaoUsuario, depois: OcupacaoUsuario): string[] {
   const efetivas = (u: OcupacaoUsuario) => (u.lojas.length ? u.lojas : u.lojaId ? [u.lojaId] : [])
   if (!depois.active || depois.plataforma) return []

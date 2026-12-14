@@ -191,6 +191,25 @@ Loja legada ou plataforma: nada aparece.
 | P2-09 provisionamento comercial com enforcement desligado | **Corrigido**: exige `entitlementEnforceEfetivo` (`ENFORCEMENT_DESLIGADO`) |
 | P2-10 chaves de teste antigas sem normalização de alias | Documentado: só existem em laboratório; o SAAS-006 deve recalcular antes de abrir o público |
 
+### Revisão independente nº 2 (HEAD `a749542`)
+
+| Achado | Tratamento |
+| --- | --- |
+| R-01 (P1) o "depois" do PATCH ainda saía da leitura velha (corridas reativar × acrescentar loja) | **Corrigido**: ativo, papel, escopo, lojas, loja principal e `toAdd`/`toRemove` saem da linha relida na transação; validações dependentes do estado refeitas sobre ela; 2 testes das duas ordens, ambos reprovam `a749542` |
+| R-02 (P2) rotas do contador gravam na loja do cookie | Documentado: hoje fechado (RBAC confere todas as candidatas e `accountant` está fora do plano). **Antes de um plano incluir `accountant`**, passar a loja efetiva do `requireContadorScope` ao gate |
+| R-03 (P2) guarda "leitura não grava" com falso negativo | Guarda reforçada (corpo não localizado reprova; SQL cru de escrita detectado); limite de escrita indireta documentado no teste; impressão de etiquetas mantida como leitura com justificativa no manifesto |
+| R-04 (P3) loja só no corpo ainda soma o cookie | **Aceito de propósito** (erra para o lado restritivo; afrouxar abriria o R-02); fixado em teste |
+| R-05 (P3) suspensão usa `limitedSince` cru, não o pós-cortesia | Documentado: só restringe, nunca reabre a janela |
+| R-06 (P3) no limitado, a venda de sessão fechada recebe 403 de assinatura antes do 409 `CAIXA_ORIGINAL_FECHADO` | Documentado para o SAAS-003: mapear o código no cliente (a venda segue guardada no aparelho) |
+| R-07 (P3) relógio do banco também em loja legada com a flag ligada | **Corrigido**: só loja com organização |
+| R-08 (P3) `void enrichVendaEnterprise` sem `.catch` | **Corrigido no servidor**: recusa da assinatura devolve `{ ok: false }` |
+
+CI da `a749542`: a suíte PG nova falhou no CI (0/20, `42883 vestuario_ident_lock_shared`) e passava localmente. Causa:
+com base = branch da 001B, o preparo `scripts/saas/prepare-pg.mjs` monta o baseline só pelo datamodel e
+aplica a P03 como pendente; as travas SQL da P02 (já no baseline) não existiam. Reproduzido localmente e
+corrigido no preparo (recria só essas duas funções, copiadas da P02): 20/20 nas bases 001B e `origin/main`.
+Os dois `validate` falharam na instalação de pacote do sistema (código 100, infraestrutura).
+
 ## 14. Handoff para o SAAS-003
 
 - Cobrança/contratação real (Asaas): a transição `trial_expired → active` deve passar por
