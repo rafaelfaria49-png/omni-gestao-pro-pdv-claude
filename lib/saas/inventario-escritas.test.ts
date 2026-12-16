@@ -28,6 +28,7 @@ const ESCRITOR_TX: Record<string, string[]> = {
   "app/api/ops/venda-persist/v2/route.ts POST": ["lib/ops-upsert-venda.ts", "lib/vendas/sale-writer-v2.ts"],
   "app/api/ops/trocas/route.ts POST": ["lib/pdv/trocas/troca-service.ts"],
   "app/api/platform/provision/route.ts POST": ["lib/saas/provisionamento-comercial.ts"],
+  "app/api/platform/saas/clientes/route.ts POST": ["lib/saas/provisionamento-comercial.ts"],
   "app/api/saas/cadastro/verificar/route.ts POST": ["lib/saas/cadastro/provisionar.ts"],
 }
 

@@ -11,6 +11,7 @@ import { canUseModule } from "@/lib/auth/enterprise-permissions"
 import { buildAdminUserPatchChanges, resolveAuditStoreIdForUser } from "@/lib/config-audit/admin-user"
 import { recordConfigAuditFromSession } from "@/lib/config-audit/record"
 import { ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
+import { resolverOperadorPlataforma } from "@/lib/saas/plataforma/rbac-core"
 import { assertVagaUsuario } from "@/lib/saas/vagas"
 
 export const runtime = "nodejs"
@@ -36,7 +37,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     const targetStores = [...existing.adminUserStores.map((s) => s.storeId), ...(existing.lojaId ? [existing.lojaId] : [])]
     if (targetStores.some((sid) => !canUseModule(session, "settings", sid))) return error("Gestão de equipe não liberada nesta unidade.", 403)
     if (b.role) assertActorMayAssignRole(session, b.role)
-    if (b.accessScope !== undefined && !isPlatformSession(session)) return error("Somente a plataforma altera autoridade.", 403)
+    if (b.accessScope !== undefined || b.role === "SUPER_ADMIN") {
+      if (!isPlatformSession(session)) return error("Somente a plataforma altera autoridade.", 403)
+      const op = await resolverOperadorPlataforma(prisma, session, { falharSeTabelaAusente: false })
+      if (!op.ok || op.operador.papel !== "PLATFORM_ADMIN") return error("Autoridade PLATFORM_ADMIN obrigatória.", 403)
+    }
     // O responsável não pode ser desativado, rebaixado ou ter credenciais trocadas pela gestão de equipe.
     if (isPlatformAuthority(existing) && (b.active === false || b.role || b.accessScope || b.password)) return error("Conta da plataforma protegida. Use segurança da própria conta para senha.", 403)
     if (id === session.user.id && (b.role || b.active === false || b.accessScope)) return error("Não é possível alterar o próprio acesso por aqui.", 403)

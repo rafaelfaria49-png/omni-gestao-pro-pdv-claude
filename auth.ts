@@ -85,16 +85,45 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         if (!session.ok) return null
         token.sid = session.sid
       }
-      const platform = isPlatformAuthority(current)
+      // OMNI-SAAS-004B (D-12 / P0-1): relê `platform_operator_roles` no banco para impedir que
+      // PLATFORM_SUPORTE ou operadores REVOGADOS herdem `platformAuthority=true` ou `storeAccess="all"`.
+      let registroD12: { papel: string; revogadoEm: Date | null } | null = null
+      if (current.accessScope !== "STORE") {
+        try {
+          const linhas = await prisma.$queryRaw<{ papel: string; revogadoEm: Date | null }[]>`
+            SELECT "papel", "revogadoEm" FROM "platform_operator_roles" WHERE "adminUserId" = ${current.id} LIMIT 1`
+          registroD12 = linhas[0] ?? null
+        } catch (e) {
+          const err = e as { code?: string; meta?: { code?: string }; message?: string } | null
+          const tabelaAusente =
+            err?.code === "P2021" ||
+            err?.code === "P2022" ||
+            err?.meta?.code === "42P01" ||
+            /platform_operator_roles.*does not exist/i.test(String(err?.message ?? ""))
+          if (!tabelaAusente) throw e
+        }
+      }
+      const revogadoD12 = registroD12 !== null && registroD12.revogadoEm !== null
+      const suporteD12 = !revogadoD12 && registroD12?.papel === "PLATFORM_SUPORTE" && current.accessScope !== "STORE"
+      const platform =
+        !revogadoD12 &&
+        !suporteD12 &&
+        isPlatformAuthority(current) &&
+        (!registroD12 || registroD12.papel === "PLATFORM_ADMIN")
+      const platformOperatorRole: "PLATFORM_ADMIN" | "PLATFORM_SUPORTE" | null =
+        platform ? "PLATFORM_ADMIN" : suporteD12 ? "PLATFORM_SUPORTE" : null
+
       const memberships = current.adminUserStores.map((s) => s.storeId)
       const ids = memberships.length ? memberships : current.lojaId ? [current.lojaId] : []
       const enforceEfetivo = lerSaasFlags().entitlementEnforceEfetivo
-      const stores: { id: string; moduleAccess: unknown; organizationId?: string | null }[] = platform ? [] : await lerLojasDoToken(ids, enforceEfetivo)
+      const semLojasPorPapel = platform || suporteD12 || (revogadoD12 && current.accessScope === "PLATFORM")
+      const stores: { id: string; moduleAccess: unknown; organizationId?: string | null }[] = semLojasPorPapel ? [] : await lerLojasDoToken(ids, enforceEfetivo)
       token.name = current.name
       token.email = current.email
       token.role = current.role
       token.accessScope = current.accessScope
       token.platformAuthority = platform
+      token.platformOperatorRole = platformOperatorRole
       token.billingAccess = Boolean(current.stripeCustomerId && current.stripeSubscriptionId)
       token.lojaId = current.lojaId
       token.storeAccess = platform ? "all" : "restricted"

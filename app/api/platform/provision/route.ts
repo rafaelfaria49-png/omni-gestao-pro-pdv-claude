@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/auth"
-import { isPlatformSession } from "@/lib/auth/access-policy"
+import { resolverOperadorPlataforma, validarOrigemMutacao } from "@/lib/saas/plataforma/rbac"
 import { provisionClient, provisionClientSchema } from "@/lib/auth/provision-client"
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/generated/prisma"
@@ -24,8 +24,10 @@ class PedidoNaoVinculado extends Error {}
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 export async function POST(req: Request) {
+  if (!validarOrigemMutacao(req).ok) return NextResponse.json({ ok: false, error: "Requisição recusada por política de origem (CSRF)." }, { status: 403 })
   const session = await auth()
-  if (!isPlatformSession(session) || session?.user.mustChangePassword) return NextResponse.json({ ok: false, error: "Somente a plataforma pode provisionar clientes." }, { status: 403 })
+  const authRes = await resolverOperadorPlataforma(prisma, session, { falharSeTabelaAusente: false })
+  if (!authRes.ok || authRes.operador.papel !== "PLATFORM_ADMIN") return NextResponse.json({ ok: false, error: "Somente administradores da plataforma podem provisionar clientes." }, { status: 403 })
   const body = await req.json().catch(() => null)
   // `solicitacaoId` (opcional) liga a conta ao pedido da página `/gestao-lojas`; o resto segue o schema estrito existente.
   const { solicitacaoId, modalidade, comercial, ...resto } = (body && typeof body === "object" ? body : {}) as Record<string, unknown>

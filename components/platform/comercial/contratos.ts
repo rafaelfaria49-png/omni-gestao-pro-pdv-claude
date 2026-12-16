@@ -37,21 +37,27 @@ export type OrigemOrganizacao = "self_service" | "assistido" | "piloto_vinculado
 export type ResumoVisaoGeralComercial = {
   periodo: PeriodoVisaoGeral
   atualizadoEm: string
-  // Contagens por estado
+  ambienteCobranca?: "laboratorio" | "sandbox" | "producao" | "todos"
+  // Contagens por estado (sempre avaliadas com relogio do banco + resolverEntitlement)
   totalOrganizacoes: number
   novosCadastrosPeriodo: number
   testesAtivos: number
   testesProximosVencimento48h: number
   testesVencidos: number
+  assinaturasContratadas?: number
   assinaturasAtivas: number
+  assinaturasEmCarencia?: number
+  acessoPorCortesia?: number
   pagamentosPendentes: number
   inadimplentes: number
   assinaturasCanceladas: number
   assinaturasSuspensas: number
-  // Financeiro estritamente separado (teste gratuito NUNCA entra em receita)
+  // Financeiro estritamente separado (teste gratuito e cortesia NUNCA entram em receita)
   mrrContratadoCentavos: number
   receitaRecebidaPeriodoCentavos: number
   valoresPendentesCentavos: number
+  estornosEChargebacksCentavos?: number
+  estornosEChargebacksQtd?: number
   // Conversao e movimento (numerador/denominador explicitos para nao inventar metrica sem fonte)
   coorteTestesEncerrados: number
   coorteConvertidosAtivos: number
@@ -119,6 +125,13 @@ export type AssinaturaOrganizacaoDetalhe = {
   planoNome: string
   precoPorLojaCentavos: number
   precoContratadoCentavos: number
+  precoPersonalizadoPorLojaCentavos?: number | null
+  descontoTipo?: "percentual" | "valor_fixo_centavos" | null
+  descontoValor?: number | null
+  descontoEscopo?: "por_loja" | "total_assinatura" | null
+  descontoValidoAte?: string | null
+  descontoMotivo?: string | null
+  provedorSubscriptionIdAtiva?: boolean
   metodoPagamento: "pix" | "cartao" | null
   provedor: "asaas" | "laboratorio" | null
   provedorAmbiente: "laboratorio" | "sandbox" | "producao" | null
@@ -411,15 +424,15 @@ export const DEFINICOES_ACOES_ADMINISTRATIVAS: readonly DefinicaoAcaoAdministrat
   },
   {
     id: "consultar_cobranca",
-    titulo: "Consultar cobranca no provedor",
-    descricaoCurta: "Dispara reconsulta idempotente de cobranca ou conciliacao da organizacao no provedor.",
+    titulo: "Conciliar cobranca no provedor",
+    descricaoCurta: "Dispara reconsulta idempotente de cobranca ou conciliacao da organizacao no provedor (pode alterar o direito de uso).",
     endpointPrevisto: "POST /api/platform/saas/clientes/:orgId/conciliar",
     metodoPrevisto: "POST",
     exigeMotivo: true,
     exigeConfirmacao: true,
     gravaAuditoria: true,
-    risco: "baixo",
-    papeisPropostosD12: ["PLATFORM_ADMIN", "PLATFORM_SUPORTE"],
+    risco: "medio",
+    papeisPropostosD12: ["PLATFORM_ADMIN"],
   },
 ] as const
 
@@ -433,7 +446,7 @@ export const MATRIZ_PERMISSOES_D12 = {
     },
     PLATFORM_SUPORTE: {
       rotulo: "Suporte da Plataforma",
-      resumo: "Consultas comerciais, reenvio de comunicacao, reconsulta de cobranca e extensao de teste ate 7 dias (teto 30d).",
+      resumo: "Consultas comerciais, reenvio de comunicacao e extensao de teste ate 7 dias (teto 30d). Conciliacao manual restrita a PLATFORM_ADMIN.",
     },
   },
 } as const
@@ -517,20 +530,18 @@ export function formatarDataHoraCurta(iso: string | null): string {
 }
 
 /**
- * Regra de isolamento de demonstracao (server-side):
+ * Regra de isolamento de demonstracao (server-side — SAAS-004B):
  * - Em Production (`VERCEL_ENV === "production"`), DEMO e SEMPRE bloqueado (impossivel ligar).
- * - Em Preview, desenvolvimento local ou laboratorio autenticado (`SAAS_PLATAFORMA_DEMO=on`),
- *   a demonstracao sintetica fica disponivel apenas atras do gate `isPlatformSession`.
+ * - Apos a integracao real do SAAS-004B, Preview, development e laboratorio usam as APIs reais
+ *   `/api/platform/saas/*` por padrao. O modo DEMO isolado exige opt-in explicito
+ *   (`SAAS_PLATAFORMA_DEMO=on`) fora de Production e NUNCA atua como fallback de erro.
  */
 export function resolverDemoPlataformaPermitido(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   const vercelEnv = (env.VERCEL_ENV ?? "").trim().toLowerCase()
   if (vercelEnv === "production") return false
-  if ((env.SAAS_PLATAFORMA_DEMO ?? "").trim().toLowerCase() === "on") return true
-  if (vercelEnv === "preview") return true
-  if ((env.NODE_ENV ?? "").trim().toLowerCase() === "development") return true
-  return false
+  return (env.SAAS_PLATAFORMA_DEMO ?? "").trim().toLowerCase() === "on"
 }
 
 /**

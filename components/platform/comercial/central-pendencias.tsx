@@ -21,7 +21,7 @@ type Props = {
   estadoTela: EstadoTela
   onTentarNovamente?: () => void
   onAbrirOrganizacao: (organizationId: string) => void
-  onAbrirAcao: (acao: AcaoAdministrativaId, organizationId: string | null) => void
+  onAbrirAcao: (acao: AcaoAdministrativaId, organizationId: string | null, pendenciaId?: string) => void
 }
 
 const CATEGORIAS_FILTRO: (CategoriaPendencia | "todas")[] = [
@@ -184,7 +184,7 @@ export function CentralPendenciasComercial({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => onAbrirAcao(item.acaoPrevistaId, item.organizationId)}
+                  onClick={() => onAbrirAcao(item.acaoPrevistaId, item.organizationId, item.id)}
                 >
                   {item.acaoPrevistaRotulo}
                 </Button>

@@ -8,6 +8,7 @@ import type { AdaptadorCobranca, AssinaturaProvedor } from "@/lib/saas/billing/t
 import { cnpjValido, cpfValido } from "@/lib/saas/cadastro/contrato"
 import { enfileirarNotificacao } from "@/lib/saas/outbox"
 import { obterPlanoSaas } from "@/lib/saas/planos"
+import { calcularPrecoEfetivoAssinatura, montarDescontoDeColunas } from "@/lib/saas/preco-comercial"
 
 /**
  * Contratar · regularizar · cancelar renovação · reativar — SAAS-003 (§6 do GOAL).
@@ -57,6 +58,11 @@ type Snapshot = {
   graceEndsAt: Date | null
   planoId: string
   planoVersao: number
+  precoPersonalizadoPorLojaCentavos?: number | null
+  descontoTipo?: string | null
+  descontoValor?: number | null
+  descontoEscopo?: string | null
+  descontoValidoAte?: Date | null
   geracaoCobranca: number
   provedor: string | null
   provedorAmbiente: string | null
@@ -69,6 +75,7 @@ type Snapshot = {
 async function lerSnapshot(tx: Prisma.TransactionClient, organizationId: string): Promise<Snapshot | null> {
   const [l] = await tx.$queryRaw<Snapshot[]>(Prisma.sql`
     SELECT "id", "status", "statusAntesSuspensao", "version", "trialEndsAt", "currentPeriodEnd", "graceEndsAt", "planoId", "planoVersao",
+           "precoPersonalizadoPorLojaCentavos", "descontoTipo", "descontoValor", "descontoEscopo", "descontoValidoAte",
            "geracaoCobranca", "provedor", "provedorAmbiente", "provedorCustomerId", "provedorSubscriptionId", "metodoPagamento", now() AS "agora"
       FROM "subscriptions" WHERE "organizationId" = ${organizationId} FOR UPDATE`)
   return l ?? null
@@ -85,11 +92,33 @@ type Plano = {
   graceEndsAt: Date | null
 }
 
-/** Decide a contratação a partir da linha travada (pura, sem I/O). */
+/** Decide a contratação a partir da linha travada (pura, sem I/O). Preserva preço personalizado e desconto ativo (SAAS-004B §7). */
 export function planejarContratacao(s: Snapshot, lojas: number, precoPorLoja: number): Plano | Recusa {
   if (!Number.isInteger(lojas) || lojas < 1) return recusa("SEM_LOJAS", "A organização não tem lojas para assinar.")
   const base = baseComercial(s)
-  const valorCentavos = precoPorLoja * lojas
+  const descontoObj = montarDescontoDeColunas({
+    descontoTipo: s.descontoTipo ?? null,
+    descontoValor: s.descontoValor ?? null,
+    descontoEscopo: s.descontoEscopo ?? null,
+    descontoValidoAte: s.descontoValidoAte ?? null,
+  })
+  const calc = calcularPrecoEfetivoAssinatura({
+    precoPlanoPorLojaCentavos: precoPorLoja,
+    lojas,
+    precoPersonalizadoPorLojaCentavos: s.precoPersonalizadoPorLojaCentavos ?? null,
+    desconto: descontoObj,
+    agora: s.agora,
+  })
+  // SAAS-004B (P1-4): desconto com data de término não pode criar recorrência permanente no provedor
+  // antes de a atualização remota de recorrência ser homologada no Sandbox Asaas.
+  if (calc.descontoAtivo && descontoObj?.validoAte !== null) {
+    return recusa(
+      "DESCONTO_TEMPORARIO_NAO_HOMOLOGADO",
+      "Esta assinatura possui desconto com data de validade, ainda não homologado para recorrência automática no provedor. Fale com a equipe OmniGestão.",
+      409,
+    )
+  }
+  const valorCentavos = calc.valorFinalCentavos
   if (s.provedorSubscriptionId) return recusa("JA_CONTRATADA", "A assinatura já está contratada.", 200)
   const testeVigente = s.trialEndsAt !== null && s.trialEndsAt.getTime() > s.agora.getTime()
   if (base === "trialing" && testeVigente) {

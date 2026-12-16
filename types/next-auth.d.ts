@@ -10,6 +10,8 @@ declare module "next-auth" {
       storeAccess: "all" | "restricted"
       allowedStoreIds?: string[]
       platformAuthority?: boolean
+      /** OMNI-SAAS-004B (D-12): papel operacional da plataforma resolvido do banco. */
+      platformOperatorRole?: "PLATFORM_ADMIN" | "PLATFORM_SUPORTE" | null
       billingAccess?: boolean
       accessScope?: string | null
       mustChangePassword?: boolean
@@ -40,6 +42,7 @@ declare module "next-auth/jwt" {
     /** JSON array de storeIds quando `storeAccess` === "restricted". */
     allowedStoreIdsJson?: string
     platformAuthority?: boolean
+    platformOperatorRole?: "PLATFORM_ADMIN" | "PLATFORM_SUPORTE" | null
     billingAccess?: boolean
     accessScope?: string | null
     mustChangePassword?: boolean

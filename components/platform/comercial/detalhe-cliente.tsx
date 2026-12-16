@@ -43,7 +43,7 @@ type Props = {
 const ACOES_RAPIDAS: { id: AcaoAdministrativaId; rotulo: string }[] = [
   { id: "estender_teste", rotulo: "Estender teste" },
   { id: "conceder_cortesia", rotulo: "Conceder cortesia" },
-  { id: "consultar_cobranca", rotulo: "Consultar cobrança" },
+  { id: "consultar_cobranca", rotulo: "Conciliar cobrança" },
   { id: "reenviar_comunicacao", rotulo: "Reenviar comunicação" },
   { id: "alterar_preco", rotulo: "Alterar preço" },
   { id: "conceder_desconto", rotulo: "Conceder desconto" },
@@ -204,7 +204,8 @@ export function DetalheClienteWorkspace({
           <div className="rounded-md border border-border bg-surface/60 p-4">
             <h3 className="text-sm font-semibold text-foreground">Ações administrativas disponíveis para esta organização</h3>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Todas exigem motivo obrigatório, confirmação explícita e registro em <code className="font-mono">PlatformAuditLog</code>. Execução real desabilitada até o SAAS-004B.
+              Todas exigem motivo obrigatório, confirmação explícita e registro em <code className="font-mono">PlatformAuditLog</code>.
+              {ehDemo ? " Execução real desabilitada no modo DEMO." : " Operações auditadas no servidor com CAS."}
             </p>
             <div className="mt-3 flex min-w-0 flex-wrap gap-2">
               {ACOES_RAPIDAS.map((acao) => {
@@ -300,6 +301,21 @@ export function DetalheClienteWorkspace({
             <DadoCard rotulo="Limited since" valor={formatarDataHoraCurta(assinatura.limitedSince)} nota="Referência da janela de 24h do caixa aberto" />
             <DadoCard rotulo="Última conciliação" valor={formatarDataHoraCurta(assinatura.ultimaConciliacaoEm)} nota="Reconsulta idempotente no provedor" />
             <DadoCard rotulo="Status antes suspensão" valor={assinatura.statusAntesSuspensao ?? "—"} nota="Preservado durante suspensão administrativa" mono />
+            <DadoCard
+              rotulo="Preço personalizado / Desconto"
+              valor={
+                assinatura.precoPersonalizadoPorLojaCentavos
+                  ? `${formatarMoedaBrl(assinatura.precoPersonalizadoPorLojaCentavos)}/loja`
+                  : `${formatarMoedaBrl(assinatura.precoPorLojaCentavos)}/loja (padrão)`
+              }
+              nota={
+                assinatura.descontoTipo && assinatura.descontoValor
+                  ? `Desconto: ${assinatura.descontoTipo === "percentual" ? `${assinatura.descontoValor}%` : formatarMoedaBrl(assinatura.descontoValor)} (${assinatura.descontoEscopo ?? "por_loja"})${assinatura.descontoValidoAte ? ` até ${formatarDataCurta(assinatura.descontoValidoAte)}` : ""}`
+                  : assinatura.provedorSubscriptionIdAtiva
+                    ? "Recorrência ativa no provedor (alteração remota bloqueada até homologação Sandbox)"
+                    : "Sem desconto comercial ativo"
+              }
+            />
           </dl>
         </TabsContent>
 

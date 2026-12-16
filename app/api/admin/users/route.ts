@@ -12,6 +12,7 @@ import { canUseModule } from "@/lib/auth/enterprise-permissions"
 import { buildAdminUserCreateChanges, resolveAuditStoreIdForUser } from "@/lib/config-audit/admin-user"
 import { recordConfigAuditFromSession } from "@/lib/config-audit/record"
 import { ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
+import { resolverOperadorPlataforma } from "@/lib/saas/plataforma/rbac-core"
 import { assertVagaUsuario } from "@/lib/saas/vagas"
 
 export const runtime = "nodejs"
@@ -54,7 +55,11 @@ export async function POST(req: Request) {
   const body = parsed.data
   try {
     assertActorMayAssignRole(session, body.role)
-    if ((body.accessScope === "PLATFORM" || body.role === "SUPER_ADMIN") && !isPlatformSession(session)) return error("Autoridade da plataforma obrigatória.", 403)
+    if (body.accessScope === "PLATFORM" || body.role === "SUPER_ADMIN") {
+      if (!isPlatformSession(session)) return error("Autoridade da plataforma obrigatória.", 403)
+      const op = await resolverOperadorPlataforma(prisma, session, { falharSeTabelaAusente: false })
+      if (!op.ok || op.operador.papel !== "PLATFORM_ADMIN") return error("Autoridade PLATFORM_ADMIN obrigatória.", 403)
+    }
     if (body.role === "SUPER_ADMIN" && body.accessScope !== "PLATFORM") return error("SUPER_ADMIN exige concessão explícita de plataforma.", 400)
     const ids = normalizeAllowedStoreIdsForActor(session, [...body.allowedStoreIds, ...(body.lojaId ? [body.lojaId] : [])])
     if (ids.some((sid) => !canUseModule(session, "settings", sid))) return error("Gestão de equipe não liberada nesta unidade.", 403)

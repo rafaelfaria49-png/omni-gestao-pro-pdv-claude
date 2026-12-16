@@ -13,6 +13,7 @@ export const ACOES_PLATAFORMA = [
   "assinatura.criar",
   "assinatura.alterar_status",
   "assinatura.alterar_preco",
+  "assinatura.conceder_desconto",
   "assinatura.suspender",
   "assinatura.reativar",
   "teste.estender",
@@ -21,6 +22,10 @@ export const ACOES_PLATAFORMA = [
   "organizacao.criar",
   "organizacao.vincular_loja",
   "organizacao.alterar_membro",
+  "notificacao.reenviar",
+  "cobranca.conciliar_manual",
+  "plataforma.papel_conceder",
+  "plataforma.papel_revogar",
 ] as const
 export type AcaoPlataforma = (typeof ACOES_PLATAFORMA)[number]
 

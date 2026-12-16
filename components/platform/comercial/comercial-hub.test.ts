@@ -30,10 +30,11 @@ describe("SAAS-004A — isolamento de demonstracao e seguranca", () => {
     expect(resolverDemoPlataformaPermitido({ VERCEL_ENV: "production", NODE_ENV: "development" })).toBe(false)
   })
 
-  it("permite demonstracao apenas fora de Production (preview, development ou SAAS_PLATAFORMA_DEMO=on)", () => {
-    expect(resolverDemoPlataformaPermitido({ VERCEL_ENV: "preview" })).toBe(true)
-    expect(resolverDemoPlataformaPermitido({ NODE_ENV: "development" })).toBe(true)
+  it("modo real e padrao fora de Production; DEMO exige SAAS_PLATAFORMA_DEMO=on explicito", () => {
+    expect(resolverDemoPlataformaPermitido({ VERCEL_ENV: "preview" })).toBe(false)
+    expect(resolverDemoPlataformaPermitido({ NODE_ENV: "development" })).toBe(false)
     expect(resolverDemoPlataformaPermitido({ NODE_ENV: "production", SAAS_PLATAFORMA_DEMO: "on" })).toBe(true)
+    expect(resolverDemoPlataformaPermitido({ VERCEL_ENV: "preview", SAAS_PLATAFORMA_DEMO: "on" })).toBe(true)
     expect(resolverDemoPlataformaPermitido({ NODE_ENV: "production" })).toBe(false)
   })
 
@@ -49,9 +50,18 @@ describe("SAAS-004A — isolamento de demonstracao e seguranca", () => {
     }
   })
 
-  it("PainelComercialHub com demoPermitido=false nao vaza nenhum dado DEMO", () => {
-    const html = renderToStaticMarkup(React.createElement(PainelComercialHub, { demoPermitido: false }))
-    expect(html).toContain("SAAS-004B")
+  it("PainelComercialHub com demoPermitido=false entra em modo REAL sem seletores simulados nem dados DEMO", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(PainelComercialHub, {
+        demoPermitido: false,
+        operadorPapel: "PLATFORM_ADMIN",
+        operadorNome: "Operador Real",
+      }),
+    )
+    expect(html).toContain("comercial-hub-real")
+    expect(html).toContain("PLATFORM_ADMIN")
+    expect(html).not.toContain("demo-seletor-papel")
+    expect(html).not.toContain("demo-seletor-estado")
     expect(html).not.toContain("[DEMO]")
     expect(html).not.toContain("Padaria Sol Nascente")
     expect(html).not.toContain("demo.omni.invalid")
@@ -148,7 +158,8 @@ describe("SAAS-004A — KPIs, estados comerciais, pendencias e D-12", () => {
     }
     expect(papelPodeExecutarAcaoProposta("PLATFORM_SUPORTE", "estender_teste")).toBe(true)
     expect(papelPodeExecutarAcaoProposta("PLATFORM_SUPORTE", "reenviar_comunicacao")).toBe(true)
-    expect(papelPodeExecutarAcaoProposta("PLATFORM_SUPORTE", "consultar_cobranca")).toBe(true)
+    // SAAS-004B §4: conciliacao manual restrita a PLATFORM_ADMIN porque pode alterar direito de uso.
+    expect(papelPodeExecutarAcaoProposta("PLATFORM_SUPORTE", "consultar_cobranca")).toBe(false)
     expect(papelPodeExecutarAcaoProposta("PLATFORM_SUPORTE", "suspender_acesso")).toBe(false)
     expect(papelPodeExecutarAcaoProposta("PLATFORM_SUPORTE", "alterar_preco")).toBe(false)
     expect(papelPodeExecutarAcaoProposta("PLATFORM_SUPORTE", "conceder_cortesia")).toBe(false)
