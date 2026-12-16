@@ -26,6 +26,9 @@ export function canAccessPage(p: EnterprisePermissions | null, pathname: string)
   if (at("/dashboard/cadastros-v2") || at("/dashboard/clientes") || at("/dashboard/produtos")) return p.hubs.cadastros
   if (at("/dashboard/estoque")) return p.hubs.cadastros && p.modules?.stock === true
   if (at("/dashboard/relatorios")) return p.hubs.relatorios
+  if (at("/dashboard/fidelizacao/configuracoes") || at("/dashboard/fidelizacao/campanhas")) return p.admin.configuracoes
+  if (at("/dashboard/fidelizacao/auditoria")) return p.admin.configuracoes && p.auditoria
+  if (at("/dashboard/fidelizacao")) return p.admin.configuracoes || p.hubs.relatorios
   if (at("/dashboard/configuracoes")) return p.admin.configuracoes
   if (at("/dashboard/financeiro") || at("/dashboard/financeiro-v2") || at("/dashboard/gestor-money")) return p.hubs.financeiro
   return false

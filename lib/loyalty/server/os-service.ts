@@ -142,9 +142,8 @@ export async function recordOsPerkUse(
 }
 
 /**
- * Registra oferta pendente de acessório ("Levar oferta ao PDV") para consumo pelo PDV.
- * Persistida de forma idempotente em `loyalty_events` (`fidelidade_oferta_pdv_criada`) + auditoria,
- * sem alterar tabelas existentes até a migration aditiva C1-B (`loyalty_pending_offers`).
+ * Registra oferta pendente de acessório ("Levar oferta ao PDV") na tabela dedicada `loyalty_pending_offers`
+ * (migration C1-B), deduplicada por `(storeId, osId, memberId)` + evento/auditoria.
  */
 export async function createPendingPdvOffer(
   db: Db | Tx,
@@ -152,11 +151,13 @@ export async function createPendingPdvOffer(
     storeId: string
     memberId: string
     osId: string | null
+    campaignId?: string | null
     sku: string
     label: string
     categoryCode: string
     priceCentavos: number
     discountCentavos: number
+    discountBp?: number
     ttlHours?: number
     actorUserId: string
     now: Date
@@ -179,43 +180,69 @@ export async function createPendingPdvOffer(
     }
 
     const ttlMs = (args.ttlHours ?? 24) * 3_600_000
-    const expiresAt = new Date(args.now.getTime() + ttlMs).toISOString()
-    const key = `${args.osId ?? "balcao"}:${member.id}:${args.sku}`
+    const expiresAtDate = new Date(args.now.getTime() + ttlMs)
+    const osKey = args.osId?.trim() || `balcao:${args.sku}`
+
+    const existing = await tx.loyaltyPendingOffer.findUnique({
+      where: { storeId_osId_memberId: { storeId: args.storeId, osId: osKey, memberId: member.id } },
+    })
+    const row =
+      existing ??
+      (await tx.loyaltyPendingOffer.create({
+        data: {
+          storeId: args.storeId,
+          programId: ctx.program.id,
+          memberId: member.id,
+          osId: osKey,
+          campaignId: args.campaignId ?? null,
+          label: args.label,
+          categoryCodes: [args.categoryCode],
+          discountCentavos: args.discountCentavos,
+          discountBp: args.discountBp ?? 0,
+          status: "PENDENTE",
+          expiresAt: expiresAtDate,
+          createdById: args.actorUserId,
+          createdAt: args.now,
+        },
+      }))
+
     const offer: PendingPdvOfferDTO = {
-      offerId: `oferta:${key}`,
+      offerId: row.id,
       storeId: args.storeId,
       memberId: member.id,
       clienteId: member.clienteId,
       osId: args.osId,
       sku: args.sku,
-      label: args.label,
+      label: row.label,
       categoryCode: args.categoryCode,
       priceCentavos: args.priceCentavos,
-      discountCentavos: args.discountCentavos,
-      status: "PENDENTE",
-      expiresAt,
-      createdAt: args.now.toISOString(),
-      createdByUserId: args.actorUserId,
+      discountCentavos: row.discountCentavos,
+      status: row.status as PendingPdvOfferDTO["status"],
+      expiresAt: row.expiresAt.toISOString(),
+      createdAt: row.createdAt.toISOString(),
+      createdByUserId: row.createdById ?? args.actorUserId,
     }
 
-    await emitEvent(tx, {
-      storeId: args.storeId,
-      programId: ctx.program.id,
-      memberId: member.id,
-      event: "fidelidade_oferta_pdv_criada",
-      key,
-      sourceKey: args.osId ? `os:${args.osId}` : `oferta:${member.id}`,
-      occurredAt: args.now,
-      data: offer,
-    })
-    await audit(tx, {
-      storeId: args.storeId,
-      programId: ctx.program.id,
-      action: "OFERTA_PDV_CRIADA",
-      actorUserId: args.actorUserId,
-      targetId: offer.offerId,
-      details: { sku: args.sku, osId: args.osId, discountCentavos: args.discountCentavos },
-    })
+    if (!existing) {
+      await emitEvent(tx, {
+        storeId: args.storeId,
+        programId: ctx.program.id,
+        memberId: member.id,
+        event: "fidelidade_oferta_pdv_criada",
+        key: row.id,
+        sourceKey: args.osId ? `os:${args.osId}` : `oferta:${member.id}`,
+        occurredAt: args.now,
+        data: offer,
+      })
+      await audit(tx, {
+        storeId: args.storeId,
+        programId: ctx.program.id,
+        action: "OFERTA_PDV_CRIADA",
+        actorUserId: args.actorUserId,
+        targetId: row.id,
+        details: { sku: args.sku, osId: args.osId, discountCentavos: args.discountCentavos },
+      })
+    }
     return offer
   })
 }
@@ -226,35 +253,33 @@ export async function listPendingPdvOffersForMember(
   memberId: string,
   now: Date,
 ): Promise<PendingPdvOfferDTO[]> {
-  const rows = await db.loyaltyEvent.findMany({
-    where: { storeId, memberId, event: "fidelidade_oferta_pdv_criada", consumedAt: null },
-    orderBy: { occurredAt: "desc" },
+  const rows = await db.loyaltyPendingOffer.findMany({
+    where: { storeId, memberId, status: { in: ["PENDENTE", "APLICADA"] } },
+    include: { member: { select: { clienteId: true } } },
+    orderBy: { createdAt: "desc" },
     take: 20,
   })
   const nowMs = now.getTime()
-  const out: PendingPdvOfferDTO[] = []
-  for (const r of rows) {
-    const p = r.payload as Partial<PendingPdvOfferDTO> | null
-    if (!p || !p.offerId || !p.expiresAt) continue
-    const expired = Date.parse(p.expiresAt) <= nowMs
-    out.push({
-      offerId: p.offerId,
-      storeId: p.storeId ?? storeId,
-      memberId: p.memberId ?? memberId,
-      clienteId: p.clienteId ?? "",
-      osId: p.osId ?? null,
-      sku: p.sku ?? "",
-      label: p.label ?? "",
-      categoryCode: p.categoryCode ?? "",
-      priceCentavos: p.priceCentavos ?? 0,
-      discountCentavos: p.discountCentavos ?? 0,
-      status: expired ? "EXPIRADA" : "PENDENTE",
-      expiresAt: p.expiresAt,
-      createdAt: p.createdAt ?? r.occurredAt.toISOString(),
-      createdByUserId: p.createdByUserId ?? null,
-    })
-  }
-  return out
+  return rows.map((r) => {
+    const cats = Array.isArray(r.categoryCodes) ? (r.categoryCodes as string[]) : []
+    const expired = r.status === "PENDENTE" && r.expiresAt.getTime() <= nowMs
+    return {
+      offerId: r.id,
+      storeId: r.storeId,
+      memberId: r.memberId,
+      clienteId: r.member.clienteId,
+      osId: r.osId.startsWith("balcao:") ? null : r.osId,
+      sku: r.osId.startsWith("balcao:") ? r.osId.slice("balcao:".length) : "",
+      label: r.label,
+      categoryCode: cats[0] ?? "",
+      priceCentavos: 0,
+      discountCentavos: r.discountCentavos,
+      status: expired ? "EXPIRADA" : (r.status as PendingPdvOfferDTO["status"]),
+      expiresAt: r.expiresAt.toISOString(),
+      createdAt: r.createdAt.toISOString(),
+      createdByUserId: r.createdById ?? null,
+    }
+  })
 }
 
 /** Wrapper isolado da C3 mantendo deduplicação exata por `os:{osId}` entre PDV, recebimento misto e F9. */
