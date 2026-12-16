@@ -26,6 +26,7 @@ import { bodyOf, specialRatesFor, useCoupon, useTradeIn } from "./campaigns"
 import { lockMember, type Db, type Tx } from "./db"
 import { loadActiveContext } from "./program"
 import { commitSaleRedeem, serverQuote } from "./quote"
+import { walletSummary } from "../engine/wallet"
 import { loadLots, pointsOnDay } from "./wallet"
 import { dayKey } from "../engine/time"
 
@@ -335,10 +336,24 @@ export type CommitSaleLoyaltyResult =
   | { applied: false; reason: "LOYALTY_DISABLED" | "VENDA_ANONIMA" }
   | {
       applied: true
+      programId: string
+      clubName: string
+      rulesVersionId: string
+      memberId: string
+      tierCode: string | null
+      tierLabel: string | null
       discounts: QuoteResult["discounts"]
       redeemKey: string | null
+      redeemCentavos: number
       benefitKeys: string[]
       consumedOfferId: string | null
+      expectedCashbackCentavos: number
+      expectedPoints: number
+      releaseDays: number
+      expectedReleaseAt: string | null
+      expectedExpiresAt: string | null
+      availableAfterCentavos: number
+      showBalanceOnReceipt: boolean
       accrualStatus: "ENFILEIRADO" | "IGNORADO" | "SEM_ACUMULO"
       accrualRequestId: string | null
     }
@@ -505,6 +520,7 @@ export async function prepareAndCommitSaleLoyalty(
   let redeemKey: string | null = null
   let discounts: QuoteResult["discounts"] = []
   let redeemAllocation: { lotId: string; kind: "CASHBACK" | "CAMPANHA"; centavos: number }[] = []
+  let finalQuote: QuoteResult
 
   if (wantsRedeem && args.redeem) {
     const committed = await commitSaleRedeem(tx, {
@@ -526,6 +542,7 @@ export async function prepareAndCommitSaleLoyalty(
     redeemKey = committed.redeemKey
     discounts = committed.quote.discounts
     redeemAllocation = committed.quote.redeem.allocation
+    finalQuote = committed.quote
   } else {
     // Valida combinações proibidas, autobenefício e integridade da cotação MESMO quando redeem === 0!
     const [lots, pointsTodayBefore, campaignRates] = await Promise.all([
@@ -558,7 +575,25 @@ export async function prepareAndCommitSaleLoyalty(
       throw new LoyaltyError("QUOTE_STALE", { reason: "HASH_COTACAO_DIVERGENTE" })
     }
     discounts = verifiedQuote.discounts
+    finalQuote = verifiedQuote
   }
+
+  // Saldo disponível atualizado após o eventual resgate (para exibição autorizada no recibo 80 mm)
+  const lotsAfter = await loadLots(tx, lockedMember)
+  const availableAfterCentavos = walletSummary(lotsAfter, args.now, ctx.rules.timezone).availableCentavos
+  const tierLabel = ctx.rules.tiers.find((t) => t.code === lockedMember.tierCode)?.label ?? lockedMember.tierCode
+  const clubName = ctx.rules.identity?.clubName?.trim() || ctx.program.name
+  const balanceAlertConsent = await tx.loyaltyConsent.findFirst({
+    where: {
+      storeId: args.storeId,
+      programId: ctx.program.id,
+      memberId: lockedMember.id,
+      kind: "AVISOS_SALDO",
+    },
+    orderBy: { at: "desc" },
+    select: { granted: true },
+  })
+  const showBalanceOnReceipt = balanceAlertConsent ? balanceAlertConsent.granted : true
 
   // Consome oferta pendente OS -> PDV se a venda está vinculada à OS
   let consumedOfferId: string | null = null
@@ -607,10 +642,24 @@ export async function prepareAndCommitSaleLoyalty(
 
   return {
     applied: true,
+    programId: ctx.program.id,
+    clubName,
+    rulesVersionId: ctx.version.id,
+    memberId: lockedMember.id,
+    tierCode: lockedMember.tierCode,
+    tierLabel,
     discounts,
     redeemKey,
+    redeemCentavos: finalQuote.redeem.appliedCentavos,
     benefitKeys,
     consumedOfferId,
+    expectedCashbackCentavos: accrualLines.length > 0 ? finalQuote.expectedCashbackCentavos : 0,
+    expectedPoints: accrualLines.length > 0 ? finalQuote.expectedPoints : 0,
+    releaseDays: ctx.rules.releaseDays.venda,
+    expectedReleaseAt: finalQuote.expectedRelease?.releaseAt ?? null,
+    expectedExpiresAt: finalQuote.expectedRelease?.expiresAt ?? null,
+    availableAfterCentavos,
+    showBalanceOnReceipt,
     accrualStatus,
     accrualRequestId,
   }

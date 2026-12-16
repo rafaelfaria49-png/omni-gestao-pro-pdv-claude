@@ -28,6 +28,9 @@ import { StockIdempotency, type StockDriftFailureDetails } from "@/lib/estoque/s
 import { AtomicStockError, commandDigest, hasAtomicCohort, openOptionalAtomicStockTx, readAtomicCommand } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { corPadraoDesativadaNaVenda } from "@/lib/compat/venda-cores-guard"
+import { isLoyaltyEnabledForStore } from "@/lib/loyalty/flags"
+import type { SaleLoyaltyCommittedSnapshot } from "@/lib/loyalty/contracts"
+import type { ValidatedSaleLoyaltyContext } from "@/lib/loyalty/server/sale-hook"
 
 /** Re-exportado para as rotas traduzirem o erro de negócio em HTTP 409. */
 export { FractionalQuantityError }
@@ -405,6 +408,12 @@ export type UpsertVendaOptions = {
    */
   comercial?: Record<string, unknown> | null
   /**
+   * OMNI-LOYALTY (C4 / ADR-0027) — contexto de fidelidade VALIDADO pelo servidor
+   * (`lib/loyalty/server/sale-hook.ts`). O `loyalty` cru do cliente é sempre descartado.
+   * Com a flag da loja desligada, é no-op absoluto (zero consultas/escritas).
+   */
+  loyaltyContext?: ValidatedSaleLoyaltyContext | null
+  /**
    * Fluxo V2: o caller traz `clientSaleId` e um callback que aloca o número
    * comercial DENTRO desta transação. Este módulo NÃO importa o allocator.
    */
@@ -459,6 +468,13 @@ export type SalePayload = {
    * servidor; o motor grava somente `UpsertVendaOptions.comercial`, nunca este valor cru.
    */
   comercial?: unknown
+  /**
+   * OMNI-LOYALTY (C4 / ADR-0027): intenção de fidelidade enviada pelo PDV (resgate/cupom/troca).
+   * É ENTRADA para o validador do servidor; `Venda.payload.loyalty` é sempre construído no servidor.
+   */
+  loyaltyRequest?: unknown
+  /** Snapshot autoritativo de fidelidade gravado pelo SERVIDOR no commit (C4). */
+  loyalty?: SaleLoyaltyCommittedSnapshot | null
   /**
    * Metadados de auditoria gravados pelo SERVIDOR (nunca enviados pelo cliente) quando
    * `allowClosedOriginalSession` é usado para sincronizar uma venda pendente cuja sessão
@@ -566,6 +582,8 @@ export type UpsertVendaResult = {
   replayed: boolean
   fingerprint: string
   venda: VendaPersistView
+  /** Snapshot autoritativo do Omni Loyalty quando aplicado na transação (C4). */
+  loyalty?: SaleLoyaltyCommittedSnapshot | null
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -992,6 +1010,8 @@ export async function upsertVendaInTransaction(
     idTermPag: _idTermPagClienteIgnorado,
     card: _cardClienteIgnorado,
     NSU: _nsuClienteIgnorado,
+    loyalty: _loyaltyClienteIgnorado,
+    loyaltyRequest: _loyaltyRequestClienteIgnorado,
     ...saleSemTPagCliente
   } = salePersistivel as SalePayload & {
     tPag?: unknown
@@ -1613,7 +1633,82 @@ export async function upsertVendaInTransaction(
     }
   }
 
-  const result = { replayed: false, fingerprint, venda: vendaPersistView(v) }
+  // ── 7. Omni Loyalty (C4 / ADR-0027) — somente quando a flag da loja está ativa ──
+  // Ordem determinística de locks conciliada com #455:
+  //   estoque/holds → Venda → ClienteCredito → LoyaltyMember → LoyaltyCampaign → LoyaltyPendingOffer.
+  // Flag desligada: zero consultas, zero gravações, fluxo 100% equivalente ao anterior.
+  let loyaltySnapshot: SaleLoyaltyCommittedSnapshot | null = null
+  const loyaltyEnv = options?.loyaltyContext?.env
+  if (isLoyaltyEnabledForStore(lojaId, loyaltyEnv)) {
+    const { commitSaleLoyaltyInTx } = await import("@/lib/loyalty/server/sale-hook")
+    const isOfflineSale = (sale as { registeredOffline?: unknown }).registeredOffline === true
+    const resolvedLinesForLoyalty = lines.map((line, lineIndex) => {
+      const rawInvId = typeof line.inventoryId === "string" ? line.inventoryId.trim() : ""
+      const isVirtual = !rawInvId || isVirtualSaleLine(rawInvId)
+      const resolved = !isVirtual ? resolvedProductMap.get(productResolutionKey(line).key) : undefined
+      const q = typeof line.quantity === "number" && Number.isFinite(line.quantity) ? line.quantity : 0
+      const unit = typeof line.unitPrice === "number" && Number.isFinite(line.unitPrice) ? line.unitPrice : 0
+      const lt =
+        typeof line.lineTotal === "number" && Number.isFinite(line.lineTotal)
+          ? line.lineTotal
+          : Math.round(unit * q * 100) / 100
+      const isService = line.itemType === "servico" || Boolean(line.serviceId)
+      const isOsServiceLine = Boolean(sale.linkedOsId) && (isVirtual || isService)
+      return {
+        lineIndex,
+        produtoId: resolved?.dbId ?? null,
+        quantity: q,
+        unitPrice: unit,
+        lineTotal: lt,
+        isVirtual,
+        isService,
+        isOsServiceLine,
+      }
+    })
+    loyaltySnapshot = await commitSaleLoyaltyInTx(tx, {
+      storeId: lojaId,
+      vendaId: v.id,
+      clientSaleId: clientSaleId ?? pedidoId,
+      saleClienteId: clienteId,
+      linkedOsId: typeof sale.linkedOsId === "string" && sale.linkedOsId.trim() ? sale.linkedOsId.trim() : null,
+      lines: resolvedLinesForLoyalty,
+      totalReais: total,
+      aPrazoReais: aPrazoVal,
+      online: !isOfflineSale,
+      enforceStock,
+      loyaltyContext: options?.loyaltyContext,
+      rawLoyaltyRequest: sale.loyaltyRequest,
+      env: loyaltyEnv,
+    })
+    if (loyaltySnapshot) {
+      const currentPayload =
+        stockAbsorbedByLaterAdjustment.length > 0
+          ? {
+              ...salePayloadForStorage,
+              recovery: {
+                ...asRecord((salePayloadForStorage as { recovery?: unknown }).recovery),
+                stockAbsorbedByLaterAdjustment,
+              },
+            }
+          : salePayloadForStorage
+      await tx.venda.update({
+        where: { id: v.id },
+        data: {
+          payload: asJsonPayload({
+            ...currentPayload,
+            loyalty: loyaltySnapshot,
+          } as SalePayload),
+        },
+      })
+    }
+  }
+
+  const result: UpsertVendaResult = {
+    replayed: false,
+    fingerprint,
+    venda: vendaPersistView(v),
+    ...(loyaltySnapshot ? { loyalty: loyaltySnapshot } : {}),
+  }
   const receiptProductId = [...protectedProducts].sort()[0]
   if (atomicScope && receiptProductId) {
     const receipt = await tx.stockAtomicCommand.create({ data: {

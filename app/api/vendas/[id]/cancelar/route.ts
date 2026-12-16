@@ -44,6 +44,8 @@ import { avaliarSessaoParaEstorno } from "@/lib/vendas/estorno-sessao-guard"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
 import { auth } from "@/auth"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
+import { enqueueSaleLoyaltyCancellationInTx } from "@/lib/loyalty/server/sale-hook"
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -302,6 +304,7 @@ export async function POST(
     }> = []
 
     let estornoReceber = false
+    let loyaltyCancelEnqueued = false
     const respostaCancelamento = () => ({
       ok: true,
       cancelada: true,
@@ -566,6 +569,15 @@ export async function POST(
       for (const carteiraId of [...carteirasParaRecalcular].sort()) {
         await recalcularSaldoCarteira(carteiraId, storeId, tx)
       }
+      // 4. Omni Loyalty (C5): estorno total de pontos/cashback/benefícios e restauração do resgate (idempotente).
+      const loyaltyRev = await enqueueSaleLoyaltyCancellationInTx(tx, {
+        storeId,
+        vendaId: venda.id,
+        payload: venda.payload,
+        cancelId: venda.id,
+        now,
+      })
+      if (loyaltyRev.enqueued) loyaltyCancelEnqueued = true
       if (atomicScope) {
         const current = await tx.venda.findUniqueOrThrow({ where: { id: venda.id }, select: { payload: true } })
         const payload = current.payload && typeof current.payload === "object" && !Array.isArray(current.payload) ? current.payload : {}
@@ -575,6 +587,10 @@ export async function POST(
       }
       return null
     })
+
+    if (!replay && loyaltyCancelEnqueued) {
+      await triggerLoyaltyQueueBestEffort(storeId, { workerTag: "venda-cancelar" })
+    }
 
     return NextResponse.json(replay ? { ...replay, idempotente: true } : respostaCancelamento())
   } catch (e) {

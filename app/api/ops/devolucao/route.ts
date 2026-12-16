@@ -20,6 +20,8 @@ import { linhasComDisponibilidade, linhasDaVenda } from "@/lib/pdv/trocas/troca-
 import { recebimentoDaVenda } from "@/lib/pdv/trocas/troca-recebimento"
 import { consultarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
+import { enqueueSaleLoyaltyPartialReturnInTx } from "@/lib/loyalty/server/sale-hook"
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -228,12 +230,19 @@ export async function POST(req: Request) {
       // valores do client com warning.
       const physicalReferences = new Map<string, string>()
       let creditoEfetivo = data.tipo === "somente_estoque" ? 0 : data.creditoEmitido
+      let loyaltyReturnContext: {
+        vendaId: string
+        payload: unknown
+        originalLines: Array<{ lineIndex: number; quantity: number }>
+        returnedLines: Array<{ lineIndex: number; returnedQuantity: number }>
+      } | null = null
       if (data.vendaLocalId) {
         // Mesmo lock do fluxo novo (`/api/ops/trocas`): devoluções da mesma venda em série.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pdv-devolucao:${lojaId}:${data.vendaLocalId}`}))`
         const vendaOrigem = await tx.venda.findFirst({
           where: { pedidoId: data.vendaLocalId, storeId: lojaId },
           select: {
+            id: true,
             total: true,
             status: true,
             payload: true,
@@ -250,7 +259,33 @@ export async function POST(req: Request) {
             where: { storeId: lojaId, vendaLocalId: data.vendaLocalId },
             select: { id: true, localId: true, tipo: true, at: true, payload: true, itens: { select: { inventoryId: true, nome: true, quantidade: true } } },
           })
-          const disp = linhasComDisponibilidade(linhasDaVenda(vendaOrigem.payload, vendaOrigem.itens), anteriores).linhas
+          const linhasOrig = linhasDaVenda(vendaOrigem.payload, vendaOrigem.itens)
+          const disp = linhasComDisponibilidade(linhasOrig, anteriores).linhas
+          const mappedReturned: Array<{ lineIndex: number; returnedQuantity: number }> = []
+          const availByLine = new Map(disp.map((l) => [l.lineIndex, l.disponivel]))
+          for (const it of data.itens) {
+            const k = (it.inventoryId ?? "").trim()
+            let rem = it.quantidade
+            for (const l of disp) {
+              if (rem <= 0) break
+              const matches = k
+                ? l.inventoryId === k || l.produtoId === k || l.name === it.nome
+                : l.name === it.nome
+              if (!matches) continue
+              const avail = availByLine.get(l.lineIndex) ?? 0
+              if (avail <= 0) continue
+              const take = Math.min(rem, avail)
+              mappedReturned.push({ lineIndex: l.lineIndex, returnedQuantity: take })
+              availByLine.set(l.lineIndex, avail - take)
+              rem -= take
+            }
+          }
+          loyaltyReturnContext = {
+            vendaId: vendaOrigem.id,
+            payload: vendaOrigem.payload,
+            originalLines: linhasOrig.map((l) => ({ lineIndex: l.lineIndex, quantity: l.quantity })),
+            returnedLines: mappedReturned,
+          }
           const livrePorChave = new Map<string, number>()
           const physicalItems = new Set(vendaOrigem.itens.filter((item) => item.quantidade > 0).map((item) => item.inventoryId))
           const aliases = new Map<string, string>()
@@ -480,10 +515,30 @@ export async function POST(req: Request) {
         })
       }
 
-      return { devolucaoId: dev.id, devolucao: dev }
+      // 5. Omni Loyalty (C5): estorno proporcional por linha original (idempotente por devolucao:{id}).
+      let loyaltyReturnEnqueued = false
+      if (loyaltyReturnContext && loyaltyReturnContext.returnedLines.length > 0) {
+        const rev = await enqueueSaleLoyaltyPartialReturnInTx(tx, {
+          storeId: lojaId,
+          vendaId: loyaltyReturnContext.vendaId,
+          payload: loyaltyReturnContext.payload,
+          originalLines: loyaltyReturnContext.originalLines,
+          returnedLines: loyaltyReturnContext.returnedLines,
+          devolucaoId: dev.id,
+          now: new Date(),
+        })
+        loyaltyReturnEnqueued = rev.enqueued
+      }
+
+      return { devolucaoId: dev.id, devolucao: dev, loyaltyReturnEnqueued }
     })
 
-    return NextResponse.json({ ok: true, ...result })
+    if ("loyaltyReturnEnqueued" in result && result.loyaltyReturnEnqueued) {
+      await triggerLoyaltyQueueBestEffort(lojaId, { workerTag: "ops-devolucao" })
+    }
+
+    const { loyaltyReturnEnqueued: _omit, ...responsePayload } = result as typeof result & { loyaltyReturnEnqueued?: boolean }
+    return NextResponse.json({ ok: true, ...responsePayload })
   } catch (e) {
     if (e instanceof DevolucaoIdempotenciaConflito || e instanceof DevolucaoEfeitoAmbiguo) {
       return NextResponse.json({ error: e.message, code: e.code }, { status: 409 })
