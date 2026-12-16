@@ -144,3 +144,26 @@ export type SaleLoyaltyRequest = {
   referralCode?: string | null
   approverUserId?: string | null
 }
+
+/**
+ * Oferta pendente de acessórios gerada na entrega da OS ("Levar oferta ao PDV" · C8)
+ * para ser consumida no PDV sem alterar o core da venda até o gate C4.
+ */
+export type PendingPdvOfferStatus = "PENDENTE" | "APLICADA" | "EXPIRADA" | "CANCELADA"
+
+export type PendingPdvOfferDTO = {
+  offerId: string
+  storeId: string
+  memberId: string
+  clienteId: string
+  osId: string | null
+  sku: string
+  label: string
+  categoryCode: string
+  priceCentavos: Centavos
+  discountCentavos: Centavos
+  status: PendingPdvOfferStatus
+  expiresAt: string
+  createdAt: string
+  createdByUserId: string | null
+}

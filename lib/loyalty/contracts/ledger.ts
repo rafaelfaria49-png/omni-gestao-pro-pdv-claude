@@ -87,6 +87,7 @@ export const LOYALTY_EVENT_NAMES = [
   "fidelidade_campanha_concedida",
   "fidelidade_beneficio_usado",
   "fidelidade_ajuste_manual",
+  "fidelidade_oferta_pdv_criada",
 ] as const
 export type LoyaltyEventName = (typeof LOYALTY_EVENT_NAMES)[number]
 

@@ -15,14 +15,19 @@ import {
   nextTierPerkTeaser,
   type AuditEntryDTO,
   type CampaignListItemDTO,
+  type CampaignMarginRowDTO,
+  type FinancialSimulationDTO,
   type HubDashboardDTO,
+  type IntegrationStatusDTO,
   type LedgerLineDTO,
   type LotDTO,
   type MemberDetailDTO,
   type MemberListItemDTO,
   type OsLoyaltyPanelDTO,
+  type PortalExtrasDTO,
   type PortalHomeDTO,
   type ReferralListItemDTO,
+  type ReportsDTO,
   type RulesVersionListItemDTO,
 } from "@/lib/loyalty/contracts"
 import { DEMO_HUB_DASHBOARD, DEMO_MEMBERS, DEMO_RULES_V3, DEMO_VERSIONS } from "@/lib/loyalty/fixtures/demo"
@@ -188,8 +193,8 @@ export const DEMO_REFERRALS: ReferralListItemDTO[] = [
   { referralId: "demo-ind-3", referrerMemberId: "demo-membro-beatriz", refereeMemberId: null, code: "BEATRIZ-2H6T", status: "BLOQUEADA_FRAUDE", createdAt: "2026-12-01T15:00:00.000Z", convertedAt: null, blockedReason: "Indicado já comprou na loja em 2026", referrerName: "Beatriz N.", refereeName: "Sílvia M." },
 ]
 
-/** Margin Guard por categoria no assistente de campanha (simulação do servidor — sem DTO ainda). */
-export type CampaignMarginRowView = { categoryLabel: string; avgPriceCentavos: number | null; avgCostCentavos: number | null; marginAfterBp: number | null; note: string; ok: boolean | null }
+/** Margin Guard por categoria no assistente de campanha (alias para DTO canônico do contrato). */
+export type CampaignMarginRowView = CampaignMarginRowDTO
 export const DEMO_CAMPAIGN_MARGIN: CampaignMarginRowView[] = [
   { categoryLabel: "Capinhas", avgPriceCentavos: 4000, avgCostCentavos: 800, marginAfterBp: 6000, note: "Dentro do mínimo (35%)", ok: true },
   { categoryLabel: "Películas", avgPriceCentavos: 3000, avgCostCentavos: 650, marginAfterBp: 5800, note: "Dentro do mínimo", ok: true },
@@ -197,14 +202,9 @@ export const DEMO_CAMPAIGN_MARGIN: CampaignMarginRowView[] = [
   { categoryLabel: "Sem custo", avgPriceCentavos: null, avgCostCentavos: null, marginAfterBp: null, note: "12 produtos excluídos", ok: null },
 ]
 
-/* ------------------------------------------------------------------ Relatórios (sem DTO ainda) */
+/* ------------------------------------------------------------------ Relatórios */
 
-export type ReportsView = {
-  periodLabel: string
-  movement: { month: string; issuedCentavos: number; usedCentavos: number; expiredCentavos: number; reversedCentavos: number }[]
-  costByCategory: { categoryLabel: string; byTier: Record<string, number | null>; revenueShareBp: number | null }[]
-  operators: { name: string; enrollments: number; usedCentavos: number; coupons: number; tradeIns: number; signal: string | null }[]
-}
+export type ReportsView = ReportsDTO
 
 export const DEMO_REPORTS: ReportsView = {
   periodLabel: "01/07/2026 – 13/12/2026",
@@ -239,7 +239,7 @@ export const DEMO_AUDIT: AuditEntryDTO[] = [
   { id: "demo-a1", at: "2026-10-30T14:05:00.000Z", actorName: "Admin · Matriz", approverName: null, action: "PUBLICAR_REGRAS", memberName: null, centavos: null, reason: "Regras v3 vigentes a partir de 01/11 00:00 · matriz de cabos ajustada" },
 ]
 
-export type IntegrationView = { key: string; title: string; status: string; tone: "success" | "warning" | "info" | "muted"; lines: string[]; action: string | null }
+export type IntegrationView = IntegrationStatusDTO
 export const DEMO_INTEGRATIONS: IntegrationView[] = [
   { key: "pontuacao", title: "Pontuação automática", status: "2 pendentes", tone: "warning", lines: ["Mais antiga: 26 h (venda VDA-2026-0799, sincronizada offline).", "Última execução: hoje 15:58."], action: "Reprocessar agora" },
   { key: "whatsapp", title: "WhatsApp", status: "Envio automático desligado", tone: "muted", lines: ["Aguardando homologação da integração oficial. Eventos continuam gravados.", "O atendente copia a mensagem pronta e envia manualmente.", "1.204 eventos gravados · 0 enviados"], action: null },
@@ -262,14 +262,7 @@ export const DEMO_VERSION_LIST: (RulesVersionListItemDTO & { summary: string; ef
   { id: "demo-regras-v1", number: 1, status: "SUPERADA", effectiveFrom: "2026-09-01T03:00:00.000Z", publishedAt: "2026-08-30T15:00:00.000Z", checksum: "demo", publishedByName: "Admin · Matriz", summary: "Modelo sugerido", effectiveTo: "2026-10-05T03:00:00.000Z" },
 ]
 
-export type FinancialSimulationView = {
-  baseLabel: string
-  monthlyCost: { currentCentavos: number; draftCentavos: number }
-  costRevenueBp: { current: number; draft: number; ceiling: number }
-  marginCappedSkus: number
-  newOutstandingCentavos: number
-  byTier: { tierCode: string; tierLabel: string; membersCurrent: number; membersDraft: number; cashbackCurrentCentavos: number; cashbackDraftCentavos: number }[]
-}
+export type FinancialSimulationView = FinancialSimulationDTO
 export const DEMO_FINANCIAL_SIMULATION: FinancialSimulationView = {
   baseLabel: "vendas da loja nos últimos 90 dias",
   monthlyCost: { currentCentavos: 131_000, draftCentavos: 134_200 },
@@ -317,21 +310,8 @@ export const DEMO_PORTAL_HOME: PortalHomeDTO = {
   referralCode: "MARINA-7Q2K",
 }
 
-/** Complemento do portal ainda sem DTO: nome completo, adesão, pendente, pontos e extras do portal. */
-export type PortalExtrasView = {
-  memberFullName: string
-  memberSince: string
-  points: number
-  nextTierMinPoints: number | null
-  nextRelease: { at: string; centavos: number } | null
-  ledger: LedgerLineDTO[]
-  referrals: { name: string; status: "LIBERADA" | "PENDENTE" | "AGUARDANDO"; detail: string; statusText: string }[]
-  referralsThisMonth: number
-  referralMonthlyCap: number
-  preferences: { balanceAlerts: boolean; balanceAlertsSince: string | null; offers: boolean }
-  devices: { label: string; activatedAt: string; current: boolean }[]
-  regulamento: { version: string; acceptedAt: string }
-}
+/** Complemento do portal (alias para DTO canônico do contrato). */
+export type PortalExtrasView = PortalExtrasDTO
 export const DEMO_PORTAL_EXTRAS: PortalExtrasView = {
   memberFullName: "Marina Alves",
   memberSince: "2026-11-05T15:00:00.000Z",

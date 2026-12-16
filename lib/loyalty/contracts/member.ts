@@ -53,17 +53,50 @@ export const enrollRequestSchema = z.object({
 })
 export type EnrollRequest = z.infer<typeof enrollRequestSchema>
 
+/** Preferências editáveis pelo membro no portal (AVISOS_SALDO depende de extensão de CHECK na C1-B). */
+export const portalPreferenceKindSchema = z.enum(["WHATSAPP_PROMOCIONAL", "AVISOS_SALDO"])
+export type PortalPreferenceKind = z.infer<typeof portalPreferenceKindSchema>
+
 /**
  * Acesso ao portal (C9). Ativação começa no BALCÃO (atendente confirma o cliente) e o cliente
- * confirma com código de uso único enviado ao telefone já verificado. Sessão curta, só leitura.
+ * confirma com código de uso único enviado ao telefone já verificado. Sessão isolada, só leitura
+ * da própria carteira (e preferências próprias). Nunca por CPF, telefone ou recibo.
  */
-export const portalAccessMethodSchema = z.enum(["ATIVACAO_BALCAO_COM_CODIGO"])
+export const portalAccessMethodSchema = z.enum([
+  "ATIVACAO_BALCAO_COM_CODIGO",
+  "PIN_DISPOSITIVO",
+  "PASSKEY",
+])
 export type PortalAccessMethod = z.infer<typeof portalAccessMethodSchema>
 
+export const portalActivationRequestSchema = z.object({
+  code: z.string().trim().min(6).max(32),
+  deviceLabel: z.string().trim().min(1).max(80).optional(),
+  pin: z.string().trim().regex(/^\d{4,6}$/, "PIN deve ter de 4 a 6 dígitos").optional(),
+})
+export type PortalActivationRequest = z.infer<typeof portalActivationRequestSchema>
+
+export const portalPinVerifyRequestSchema = z.object({
+  pin: z.string().trim().regex(/^\d{4,6}$/, "PIN deve ter de 4 a 6 dígitos"),
+})
+export type PortalPinVerifyRequest = z.infer<typeof portalPinVerifyRequestSchema>
+
+export const portalPasskeyCredentialSchema = z.object({
+  credentialId: z.string().min(16).max(512),
+  publicKeySpkiBase64: z.string().min(32).max(2048),
+  signCount: z.number().int().nonnegative().default(0),
+  deviceLabel: z.string().trim().min(1).max(80).optional(),
+})
+export type PortalPasskeyCredential = z.infer<typeof portalPasskeyCredentialSchema>
+
 export type PortalSession = {
+  sessionId?: string
   memberId: string
   storeId: string
+  programId?: string
   method: PortalAccessMethod
+  deviceLabel?: string | null
   issuedAt: string
   expiresAt: string
+  lastSeenAt?: string | null
 }
