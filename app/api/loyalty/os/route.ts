@@ -1,7 +1,13 @@
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { enrollRequestSchema } from "@/lib/loyalty/contracts"
-import { jsonOk, loyaltyErrorResponse, requireLoyaltyApi } from "@/lib/loyalty/server/api-auth"
+import { isLoyaltyEnabledForStore } from "@/lib/loyalty/flags"
+import {
+  jsonOk,
+  loyaltyErrorResponse,
+  requireLoyaltyApi,
+  resolveSecondSupervisorApprover,
+} from "@/lib/loyalty/server/api-auth"
 import { enrollMember } from "@/lib/loyalty/server/members"
 import { createPendingPdvOffer, getOsLoyaltyPanel, recordOsPerkUse } from "@/lib/loyalty/server/os-service"
 
@@ -17,8 +23,9 @@ const osActionSchema = z.discriminatedUnion("action", [
       perkCode: z.string().min(1),
       osId: z.string().min(1).max(80),
       centavos: z.number().int().nonnegative().default(0),
-      approverUserId: z.string().min(1).nullable().optional(),
-    }),
+      supervisorPin: z.string().trim().min(4).max(32).optional(),
+      supervisorId: z.string().min(1).nullable().optional(),
+    }).strict(),
   }),
   z.object({
     action: z.literal("create-offer"),
@@ -35,8 +42,15 @@ const osActionSchema = z.discriminatedUnion("action", [
 ])
 
 export async function GET(req: Request) {
-  const guard = await requireLoyaltyApi(req, { mode: "read", check: (p) => p.useAtCounter || p.viewHub })
+  const guard = await requireLoyaltyApi(req, {
+    mode: "read",
+    check: (p) => p.useAtCounter || p.viewHub,
+    requireStoreEnabled: false,
+  })
   if (!guard.ok) return guard.response
+  if (!isLoyaltyEnabledForStore(guard.ctx.storeId)) {
+    return jsonOk({ enabled: false, panel: null })
+  }
   try {
     const url = new URL(req.url)
     const clienteId = url.searchParams.get("clienteId")?.trim() || ""
@@ -52,7 +66,7 @@ export async function GET(req: Request) {
       serviceDescription,
       now: new Date(),
     })
-    return jsonOk(data)
+    return jsonOk({ enabled: true, ...data })
   } catch (err) {
     return loyaltyErrorResponse(err)
   }
@@ -75,6 +89,13 @@ export async function POST(req: Request) {
       return jsonOk({ memberId: res.member.id, created: res.created }, res.created ? 201 : 200)
     }
     if (body.action === "use-perk") {
+      const approver = body.payload.supervisorPin
+        ? await resolveSecondSupervisorApprover(body.payload.supervisorPin, guard.ctx.userId, {
+            storeId: guard.ctx.storeId,
+            supervisorId: body.payload.supervisorId ?? null,
+            acao: "loyalty_os_perk",
+          })
+        : null
       const res = await recordOsPerkUse(prisma, {
         storeId: guard.ctx.storeId,
         memberId: body.payload.memberId,
@@ -82,7 +103,7 @@ export async function POST(req: Request) {
         osId: body.payload.osId,
         centavos: body.payload.centavos,
         actorUserId: guard.ctx.userId,
-        approverUserId: body.payload.approverUserId,
+        approverUserId: approver?.id ?? null,
         now,
       })
       return jsonOk(res)

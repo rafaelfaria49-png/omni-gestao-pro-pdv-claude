@@ -50,6 +50,8 @@ import {
   statusMetaV3,
   statusV3FromOS,
 } from "./status-machine";
+import { enqueueOsLoyaltyReversalInTx } from "@/lib/loyalty/server/os-hook";
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger";
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -121,7 +123,7 @@ export async function aplicarTransicaoStatusV3(
   // Transição decidida e gravada sobre o payload MAIS RECENTE, sob a trava da linha da OS:
   // nenhum writer de payload (recebimento, recusa terminal, operacional) grava no meio, e
   // nenhum recebimento da V3 desta OS commita entre a checagem de pagamento e o status.
-  const { nextPayload, from, protectedStock } = await mutarPayloadOSV3({
+  const { nextPayload, from, protectedStock, loyaltyReversed } = await mutarPayloadOSV3({
     storeId: sid,
     osId: id,
     mutate: async ({ payload: snapshot }, tx) => {
@@ -186,7 +188,17 @@ export async function aplicarTransicaoStatusV3(
         timeline: [...timeline, evento],
         atualizadoEm: nowIso(),
       };
-      return { payload: nextPayload, colunas: { status: operacaoStatusToPrismaStatus(statusV2) }, resultado: { nextPayload, from, protectedStock } };
+      // Omni Loyalty (C8): cancelamento ou reabertura após entrega enfileira estorno idempotente.
+      let loyaltyReversed = false;
+      if (to === "cancelada" || from === "entregue") {
+        const rev = await enqueueOsLoyaltyReversalInTx(tx, {
+          storeId: sid,
+          osId: id,
+          reversalId: `${to}:${id}`,
+        });
+        loyaltyReversed = rev.enqueued;
+      }
+      return { payload: nextPayload, colunas: { status: operacaoStatusToPrismaStatus(statusV2) }, resultado: { nextPayload, from, protectedStock, loyaltyReversed } };
     },
   });
 
@@ -213,6 +225,10 @@ export async function aplicarTransicaoStatusV3(
       origem: "status-machine",
       metadata: { de: from, para: to, ...(estoqueStatus ? { estoque: estoqueStatus } : {}) },
     });
+  }
+
+  if (loyaltyReversed) {
+    await triggerLoyaltyQueueBestEffort(sid, { workerTag: "os-status-reversal" });
   }
 
   revalidatePath("/dashboard/operacoes-v3");
