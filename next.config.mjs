@@ -136,6 +136,7 @@ const withPWA = withPWAInit({
 })
 
 const isVercel = process.env.VERCEL === "1"
+const isHostedPreview = isVercel && process.env.VERCEL_ENV === "preview"
 
 /**
  * Carimbo de versão do build (PWA stale guard).
@@ -207,14 +208,19 @@ const nextConfig = {
     // dos workers. Isole as compilações sequenciais para liberar memória entre elas.
     webpackBuildWorker: true,
     webpackMemoryOptimizations: true,
+    ...(isHostedPreview && { cpus: 2 }),
   },
   webpack(config, { dev }) {
     // Em produção, o cache persistente de filesystem do Webpack (`maxMemoryGenerations: Infinity`)
     // chega a >2 GB só em `server-production` e invalida a cada deploy (BUILD_ID/BUILD_TIME),
     // estourando o limite de 8 GB da máquina Standard da Vercel por OOM (SIGKILL).
     // Documentação oficial Next.js (Memory Usage): desabilitar cache do Webpack em build produtivo.
+    // No Preview (máquina padrão), também limita `parallelism` conforme conciliação da pilha #453/#455.
     if (!dev) {
       config.cache = false
+      if (isHostedPreview) {
+        config.parallelism = 8
+      }
     }
     return config
   },
