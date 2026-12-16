@@ -78,6 +78,7 @@ export class SyntheticBackend {
     if (key === `GET /api/stores/${STORE}/settings`) return ok({ settings: {} })
     if (key === "POST /api/clientes/search") return ok({ items: [CUSTOMER], clientes: [CUSTOMER] })
     if (key === "GET /api/clientes") return ok({ clientes: [CUSTOMER] })
+    if (key === "GET /api/loyalty/pdv/context") return ok({ ok: true, data: { enabled: false } })
     if (key === "POST /__fixture/enrich") return ok({ ok: true })
     this.unexpected.push(key)
     throw new Error(`Unplanned request refused: ${key}`)

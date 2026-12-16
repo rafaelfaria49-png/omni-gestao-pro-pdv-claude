@@ -63,8 +63,8 @@ beforeEach(() => {
     // Writers e qualquer rota não prevista continuam sob o backend fail-closed.
     const store = url.searchParams.get("storeId") ?? url.searchParams.get("lojaId")
     if ((!init?.method || init.method === "GET") && store === `${STORE}-b` &&
-      ["/api/ops/servicos", "/api/ops/credito-cliente"].includes(url.pathname)) {
-      return new Response(JSON.stringify({ items: [], creditos: {} }), { status: 200 })
+      ["/api/ops/servicos", "/api/ops/credito-cliente", "/api/loyalty/pdv/context"].includes(url.pathname)) {
+      return new Response(JSON.stringify({ ok: true, data: { enabled: false }, items: [], creditos: {} }), { status: 200 })
     }
     return backend.fetch(input, init)
   }))

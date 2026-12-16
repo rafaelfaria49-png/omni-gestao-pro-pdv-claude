@@ -2183,7 +2183,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       aPrazoConfig,
       pixQrKind: meta?.pixQrKind,
       cashTendered: meta?.cashTendered,
-      ...(loyaltySelection.loyaltyRequest ? { loyaltyRequest: loyaltySelection.loyaltyRequest } : {}),
+      loyaltyRequest: loyaltySelection.loyaltyRequest ?? undefined,
     }
     const result = await finalizeSaleTransaction(finalizeInput)
 
