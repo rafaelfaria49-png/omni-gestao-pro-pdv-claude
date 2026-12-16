@@ -13,7 +13,7 @@ export type MemberStatus = z.infer<typeof memberStatusSchema>
 export const enrollmentChannelSchema = z.enum(["PDV", "OS", "QR_BALCAO", "INDICACAO"])
 export type EnrollmentChannel = z.infer<typeof enrollmentChannelSchema>
 
-export const consentKindSchema = z.enum(["REGULAMENTO", "WHATSAPP_PROMOCIONAL"])
+export const consentKindSchema = z.enum(["REGULAMENTO", "WHATSAPP_PROMOCIONAL", "AVISOS_SALDO"])
 export type ConsentKind = z.infer<typeof consentKindSchema>
 
 export type ConsentRecord = {
@@ -72,12 +72,13 @@ export type PortalAccessMethod = z.infer<typeof portalAccessMethodSchema>
 export const portalActivationRequestSchema = z.object({
   code: z.string().trim().min(6).max(32),
   deviceLabel: z.string().trim().min(1).max(80).optional(),
-  pin: z.string().trim().regex(/^\d{4,6}$/, "PIN deve ter de 4 a 6 dígitos").optional(),
+  pin: z.string().trim().regex(/^\d{6}$/, "PIN deve ter exatamente 6 dígitos").optional(),
 })
 export type PortalActivationRequest = z.infer<typeof portalActivationRequestSchema>
 
 export const portalPinVerifyRequestSchema = z.object({
-  pin: z.string().trim().regex(/^\d{4,6}$/, "PIN deve ter de 4 a 6 dígitos"),
+  pin: z.string().trim().regex(/^\d{6}$/, "PIN deve ter exatamente 6 dígitos"),
+  deviceLabel: z.string().trim().min(1).max(80).optional(),
 })
 export type PortalPinVerifyRequest = z.infer<typeof portalPinVerifyRequestSchema>
 
