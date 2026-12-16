@@ -76,6 +76,8 @@ export async function persistSaleV2(input: PersistSaleV2Input): Promise<UpsertVe
     ...(options?.finalizacaoAoVivo === true ? { finalizacaoAoVivo: true } : {}),
     // ADR-0026: `payload.comercial` validado pela rota (nunca o cru do cliente).
     ...(options?.comercial ? { comercial: options.comercial } : {}),
+    // OMNI-LOYALTY (C4): contexto validado no servidor (PIN/ator/pedido).
+    ...(options?.loyaltyContext ? { loyaltyContext: options.loyaltyContext } : {}),
     v2: {
       clientSaleId,
       allocate: (tx) => allocateSaleNumberForWriter(tx, storeId),

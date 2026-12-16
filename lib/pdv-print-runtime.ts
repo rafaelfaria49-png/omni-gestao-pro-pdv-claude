@@ -192,6 +192,18 @@ export async function printPdvSaleReceipt(params: {
         .join("")}`
       : ""
 
+  const loyaltyHtml = i.loyalty
+    ? `<div style="border-top:1px dashed #000;margin:6px 0"></div>
+      <div style="font-size:10px">
+        <div style="font-weight:700;text-align:center;margin-bottom:2px">${escapeHtml(i.loyalty.clubName.toUpperCase())}${i.loyalty.tierLabel ? ` · ${escapeHtml(i.loyalty.tierLabel)}` : ""}</div>
+        ${i.loyalty.benefitUsedCentavos > 0 ? `<div style="display:flex;justify-content:space-between"><span>Benefício usado:</span><span>-${br.format(i.loyalty.benefitUsedCentavos / 100)}</span></div>` : ""}
+        ${i.loyalty.expectedCashbackCentavos > 0 ? `<div style="display:flex;justify-content:space-between"><span>Cashback previsto:</span><span>${br.format(i.loyalty.expectedCashbackCentavos / 100)}</span></div><div style="font-size:9px">Liberação em ${i.loyalty.releaseDays} dia(s)</div>` : ""}
+        ${i.loyalty.expectedPoints > 0 ? `<div style="display:flex;justify-content:space-between"><span>Pontos da compra:</span><span>+${i.loyalty.expectedPoints} pts</span></div>` : ""}
+        ${i.loyalty.showBalanceOnReceipt && i.loyalty.availableAfterCentavos != null ? `<div style="display:flex;justify-content:space-between"><span>Saldo disponível:</span><span>${br.format(i.loyalty.availableAfterCentavos / 100)}</span></div>` : ""}
+        <div style="text-align:center;font-size:9px;margin-top:3px">Consulte sua carteira: ${escapeHtml(i.loyalty.portalPublicUrl || "/clube")}</div>
+      </div>`
+    : ""
+
   return printWithFallback(bytes, {
     config: params.config,
     receiptFooter: footer,
@@ -219,6 +231,7 @@ export async function printPdvSaleReceipt(params: {
       ${pagamentosHtml}
       ${i.cashTendered != null && i.cashTendered > 0.005 ? `<p>Dinheiro recebido: ${br.format(i.cashTendered)}</p>` : ""}
       ${i.troco != null && i.troco > 0.005 ? `<p style="font-weight:700">Troco: ${br.format(i.troco)}</p>` : ""}
+      ${loyaltyHtml}
       ${footer ? `<div style="font-size:10px;margin-top:8px;white-space:pre-wrap">${escapeHtml(footer)}</div>` : ""}
     `,
   })

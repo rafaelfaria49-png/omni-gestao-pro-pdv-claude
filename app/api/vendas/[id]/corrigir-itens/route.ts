@@ -38,6 +38,7 @@ import {
 import { FRACTIONAL_QUANTITY_CODE } from "@/lib/vendas/sale-quantity-contract"
 import { composeCorrectedSalePayloadLines } from "@/lib/vendas/preserve-sale-line-payload"
 import { buildIdempotencyKey } from "@/lib/estoque/stock-ledger-contract"
+import { openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { assertProductCommercialSaleSupported, ProductCommercialInvalidError, ProductWeightNotOperationalError } from "@/lib/cadastros/product-commercial-contract"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
@@ -239,6 +240,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       ? ((payload as Record<string, unknown>).correcoes as unknown[]).length
       : 0
     await prisma.$transaction(async (tx) => {
+      await openOptionalAtomicStockTx(tx, storeId)
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"pdv-devolucao:" + storeId + ":" + pedidoId}))`
+      const current = await tx.venda.findUnique({ where: { id: venda.id }, select: { payload: true, status: true, total: true } })
+      if (!current || current.total !== venda.total || current.status !== venda.status ||
+        JSON.stringify(current.payload) !== JSON.stringify(venda.payload)) throw new Error("ATOMIC_STALE_SALE")
       await exigirSupervisorNaCorrecaoVenda(tx, admin.ref, { storeId, pedidoId, action: "venda_corrigir_itens" })
       // 1) Estoque: aplica delta por produto pelo boundary canônico (lock +
       // ownership + depósito + ledger na MESMA transação da correção).
@@ -387,6 +393,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       estoqueNaoResolvido: naoResolvidos,
     })
   } catch (e) {
+    if (e instanceof Error && e.message === "ATOMIC_STALE_SALE") {
+      return NextResponse.json({ ok: false, error: "A venda foi alterada por outro processo.", code: "stale" }, { status: 409 })
+    }
     if (e instanceof SupervisorNaoAutorizadoParaEscrita) {
       return respostaSupervisorPinNegado({ ok: false, status: 401, code: "pin_invalid", error: e.message })
     }

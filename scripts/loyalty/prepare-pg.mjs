@@ -15,10 +15,14 @@
  * Uso: LOYALTY_TEST_DATABASE_URL=postgresql://user@127.0.0.1:55493/loyalty_c1 node scripts/loyalty/prepare-pg.mjs [--down-up]
  */
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+const PRE_MIGRATIONS = [
+  "20261213103000_omni_stock_position_foundation",
+  "20261213113000_omni_stock_atomic_holds",
+]
 const MIGRATIONS = [
   "20261214090000_omni_loyalty_foundation",
   "20261216090000_omni_loyalty_portal_and_offers",
@@ -65,6 +69,14 @@ try {
   writeFileSync(join(dir, "baseline.sql"), prisma(["migrate", "diff", "--from-empty", "--to-schema-datamodel", join(dir, "base.prisma"), "--script"]))
   prisma(["db", "execute", "--url", url, "--file", join(dir, "baseline.sql")])
   console.log(`BASELINE_OK schema de ${baseRef.slice(0, 12)}`)
+
+  for (const pre of PRE_MIGRATIONS) {
+    const preFile = join("prisma", "migrations", pre, "migration.sql")
+    if (existsSync(preFile)) {
+      prisma(["db", "execute", "--url", url, "--file", preFile])
+      console.log(`PRE_MIGRATION_OK ${pre}`)
+    }
+  }
 
   // Massa representativa: 2 lojas, clientes com e sem documento, sem nada do Clube.
   execSql("seed.sql", `

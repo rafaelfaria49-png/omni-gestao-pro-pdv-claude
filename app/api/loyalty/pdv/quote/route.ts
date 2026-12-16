@@ -1,12 +1,20 @@
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
+import type { CampaignLineDiscount, CampaignParams } from "@/lib/loyalty/contracts"
+import { LoyaltyError } from "@/lib/loyalty/contracts"
 import {
   jsonOk,
   loyaltyErrorResponse,
   requireLoyaltyApi,
   resolveSecondSupervisorApprover,
 } from "@/lib/loyalty/server/api-auth"
-import { quoteSaleForPdv } from "@/lib/loyalty/server/pdv-adapter"
+import { bodyOf } from "@/lib/loyalty/server/campaigns"
+import {
+  allocateCampaignDiscountsAcrossEligibleLines,
+  quoteSaleForPdv,
+  resolveAuthoritativePdvLines,
+} from "@/lib/loyalty/server/pdv-adapter"
+import { loadActiveContext } from "@/lib/loyalty/server/program"
 
 /**
  * Rota endurecida de cotação do PDV:
@@ -40,6 +48,8 @@ const pdvQuoteBodySchema = z
       .nullable()
       .default(null),
     online: z.boolean().default(true),
+    couponCode: z.string().trim().min(1).max(64).nullable().optional(),
+    tradeInCampaignId: z.string().trim().min(1).max(120).nullable().optional(),
     supervisorPin: z.string().trim().min(4).max(32).optional(),
     supervisorId: z.string().min(1).nullable().optional(),
   })
@@ -62,16 +72,93 @@ export async function POST(req: Request) {
         })
       : null
 
+    const now = new Date()
+    const campaignDiscounts: CampaignLineDiscount[] = []
+    if (body.couponCode || body.tradeInCampaignId) {
+      const ctx = await loadActiveContext(prisma, guard.ctx.storeId, now)
+      const { lines: resolvedLines } = await resolveAuthoritativePdvLines(
+        prisma,
+        guard.ctx.storeId,
+        ctx.rules,
+        body.lines,
+      )
+      if (body.couponCode) {
+        const camp = await prisma.loyaltyCampaign.findFirst({
+          where: {
+            programId: ctx.program.id,
+            storeId: guard.ctx.storeId,
+            couponCode: body.couponCode.trim().toUpperCase(),
+            status: "ATIVA",
+          },
+        })
+        if (!camp || camp.kind !== "CUPOM") throw new LoyaltyError("COUPON_INVALID")
+        const p = bodyOf(camp).params as Extract<CampaignParams, { kind: "CUPOM" }>
+        const probe = allocateCampaignDiscountsAcrossEligibleLines(
+          ctx.rules,
+          resolvedLines,
+          p.categoryCodes,
+          1,
+          "COUPON",
+          camp.id,
+          campaignDiscounts,
+        )
+        if (probe.eligibleTotalCentavos < p.minPurchaseCentavos) {
+          throw new LoyaltyError("COUPON_INVALID", { reason: "COMPRA_MINIMA", minPurchaseCentavos: p.minPurchaseCentavos })
+        }
+        const rawDisc =
+          p.discountCentavos != null
+            ? p.discountCentavos
+            : Math.floor((probe.eligibleTotalCentavos * (p.discountBp ?? 0)) / 10_000)
+        const alloc = allocateCampaignDiscountsAcrossEligibleLines(
+          ctx.rules,
+          resolvedLines,
+          p.categoryCodes,
+          rawDisc,
+          "COUPON",
+          camp.id,
+          campaignDiscounts,
+        )
+        campaignDiscounts.push(...alloc.discounts)
+      }
+      if (body.tradeInCampaignId) {
+        const camp = await prisma.loyaltyCampaign.findFirst({
+          where: {
+            id: body.tradeInCampaignId,
+            programId: ctx.program.id,
+            storeId: guard.ctx.storeId,
+            status: "ATIVA",
+          },
+        })
+        if (!camp || camp.kind !== "TROCA_CAPINHA") throw new LoyaltyError("COUPON_INVALID")
+        const p = bodyOf(camp).params as Extract<CampaignParams, { kind: "TROCA_CAPINHA" }>
+        const probe = allocateCampaignDiscountsAcrossEligibleLines(
+          ctx.rules,
+          resolvedLines,
+          p.categoryCodes,
+          p.discountCentavos,
+          "TRADE_IN",
+          camp.id,
+          campaignDiscounts,
+        )
+        const minReq = p.minPurchaseCentavos ?? 0
+        if (probe.eligibleTotalCentavos < minReq) {
+          throw new LoyaltyError("COUPON_INVALID", { reason: "COMPRA_MINIMA", minPurchaseCentavos: minReq })
+        }
+        campaignDiscounts.push(...probe.discounts)
+      }
+    }
+
     const outcome = await quoteSaleForPdv(prisma, {
       storeId: guard.ctx.storeId,
       memberId: body.memberId,
       saleClienteId: body.saleClienteId ?? null,
       clientLines: body.lines,
+      campaignDiscounts,
       redeemRequestCentavos: body.redeemRequestCentavos,
       payments: body.payments,
       actor: { userId: guard.ctx.userId, approverUserId: approver?.id ?? null },
       online: body.online,
-      now: new Date(),
+      now,
     })
     return jsonOk(outcome)
   } catch (err) {

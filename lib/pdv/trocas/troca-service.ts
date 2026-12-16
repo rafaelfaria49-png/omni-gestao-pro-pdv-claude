@@ -38,6 +38,7 @@ import {
   operacaoTocaAparelho,
 } from "@/lib/aparelhos/sale-reversal"
 import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract"
+import { openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { upsertVendaInTransaction, isPrismaUniqueConstraintError, type SalePayload, type UpsertVendaResult } from "@/lib/ops-upsert-venda"
@@ -48,6 +49,8 @@ import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
 import { recebimentoDaVenda } from "@/lib/pdv/trocas/troca-recebimento"
 import { consultarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { TituloReceberAlteradoError } from "@/lib/financeiro/services/contas-receber-service"
+import { enqueueSaleLoyaltyPartialReturnInTx } from "@/lib/loyalty/server/sale-hook"
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 import {
   TROCA_PAYLOAD_SCHEMA,
   arredonda2,
@@ -887,6 +890,19 @@ async function registrarNaTransacao(
     await tx.venda.update({ where: { id: venda.id }, data: { status: novoStatus } })
   }
 
+  // ── 7. Omni Loyalty (C5): estorno proporcional pelas linhas exatas devolvidas (idempotente).
+  if (!input.simular && selecionadas.length > 0) {
+    await enqueueSaleLoyaltyPartialReturnInTx(tx, {
+      storeId,
+      vendaId: venda.id,
+      payload: venda.payload,
+      originalLines: linhasOriginais.map((l) => ({ lineIndex: l.lineIndex, quantity: l.quantity })),
+      returnedLines: selecionadas.map((s) => ({ lineIndex: s.linha.lineIndex, returnedQuantity: s.quantidade })),
+      devolucaoId: dev.id,
+      now: at,
+    })
+  }
+
   return { replayed: false, resultado, ...(vendaCriada ? { vendaCriada } : {}) }
 }
 
@@ -928,12 +944,17 @@ export async function registrarTroca(input: RegistrarTrocaInput): Promise<Regist
   let lastError: unknown
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await prisma.$transaction(async (tx) => {
-        const out = await registrarNaTransacao(tx, input, requestHash)
+      const out = await prisma.$transaction(async (tx) => {
+        await openOptionalAtomicStockTx(tx, input.storeId)
+        const res = await registrarNaTransacao(tx, input, requestHash)
         // Simulação: tudo foi executado de verdade (mesmas regras/travas); o throw desfaz a transação.
-        if (input.simular && !out.replayed) throw new SimulacaoDesfeita(out)
-        return out
+        if (input.simular && !res.replayed) throw new SimulacaoDesfeita(res)
+        return res
       }, TX_OPTS)
+      if (!out.replayed && !out.simulado) {
+        await triggerLoyaltyQueueBestEffort(input.storeId, { workerTag: "pdv-troca" })
+      }
+      return out
     } catch (error) {
       lastError = error
       if (error instanceof SimulacaoDesfeita) return { replayed: false, simulado: true, resultado: error.saida.resultado }

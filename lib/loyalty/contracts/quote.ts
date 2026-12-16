@@ -135,14 +135,66 @@ export type QuoteResult = {
 
 /** O que o PDV manda no fechamento. O servidor descarta qualquer outro campo de fidelidade. */
 export type SaleLoyaltyRequest = {
-  memberId: string
-  quoteHash: string
+  memberId?: string | null
+  quoteHash?: string | null
+  rulesVersionId?: string | null
+  validUntil?: string | null
   redeemCentavos: Centavos
   couponCode?: string | null
+  tradeInCampaignId?: string | null
   tradeIn?: { units: 1 } | null
   perkCodes?: string[]
   referralCode?: string | null
+  /** PIN do 2º supervisor (validado no servidor; nunca confiar em approverUserId cru). */
+  supervisorPin?: string | null
+  supervisorId?: string | null
   approverUserId?: string | null
+}
+
+/** Snapshot autoritativo gravado pelo SERVIDOR em `Venda.payload.loyalty` no commit (C4/C5/Recibo). */
+export type SaleLoyaltyCommittedSnapshot = {
+  version: 1
+  programId: string
+  clubName: string
+  rulesVersionId: string
+  memberId: string
+  tierCode: string | null
+  tierLabel: string | null
+  redeemKey: string | null
+  redeemCentavos: Centavos
+  benefitKeys: string[]
+  discounts: QuoteResult["discounts"]
+  expectedCashbackCentavos: Centavos
+  expectedPoints: number
+  releaseDays: number
+  expectedReleaseAt: string | null
+  expectedExpiresAt: string | null
+  /** Saldo disponível após commit; só exibido no recibo quando autorizado (`showBalanceOnReceipt`). */
+  availableAfterCentavos: Centavos | null
+  showBalanceOnReceipt: boolean
+  /** Caminho público seguro do portal (ex.: `/clube`). NUNCA inclui tokens secretos ou códigos de ativação. */
+  portalPublicPath: string
+  consumedOfferId: string | null
+  accrualStatus: "ENFILEIRADO" | "IGNORADO" | "SEM_ACUMULO"
+  accrualRequestId: string | null
+  committedAt: string
+}
+
+/** Subconjunto seguro para impressão no recibo térmico 80 mm (zero tokens secretos). */
+export type PdvReceiptLoyaltySummary = {
+  clubName: string
+  tierLabel?: string | null
+  benefitUsedCentavos: Centavos
+  discounts?: Array<{ kind: "CASHBACK" | "COUPON" | "TRADE_IN" | "PERK_DISCOUNT"; centavos: Centavos }>
+  expectedCashbackCentavos: Centavos
+  expectedPoints: number
+  releaseDays: number
+  expectedReleaseAt?: string | null
+  /** Impresso somente quando explicitamente autorizado (`showBalanceOnReceipt === true`). */
+  availableAfterCentavos?: Centavos | null
+  showBalanceOnReceipt?: boolean
+  /** URL pública segura do Clube (ex.: `/clube` ou `https://.../clube`), nunca token/credencial. */
+  portalPublicUrl: string
 }
 
 /**

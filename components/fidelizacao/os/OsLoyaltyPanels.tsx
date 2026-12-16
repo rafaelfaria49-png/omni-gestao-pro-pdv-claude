@@ -72,6 +72,7 @@ export function OsLoyaltyReception({
   onEnroll,
   onSkip,
   onQrSignup,
+  onUsePerk,
 }: {
   clubName: string
   customer: { name: string; phoneMasked: string | null }
@@ -85,6 +86,7 @@ export function OsLoyaltyReception({
   onEnroll?: (intent: OsEnrollIntent) => Promise<void> | void
   onSkip?: () => void
   onQrSignup?: () => void
+  onUsePerk?: (code: string) => void
 }) {
   const [rules, setRules] = useState(false)
   const [alerts, setAlerts] = useState(false)
@@ -103,7 +105,7 @@ export function OsLoyaltyReception({
             {" "}Esta OS vale até {panel.expectedPoints} pontos.
           </span>
         </div>
-        <OsPerksList perks={panel.perks} />
+        <OsPerksList perks={panel.perks} onUsePerk={onUsePerk} />
       </div>
     )
   }
@@ -172,6 +174,7 @@ export function OsLoyaltyDelivery({
   offers = [],
   offerPreview,
   onSendOffer,
+  onUsePerk,
 }: {
   clubName: string
   memberName: string
@@ -186,6 +189,7 @@ export function OsLoyaltyDelivery({
   /** Prévia calculada pelo motor (computeQuote) para os itens marcados. */
   offerPreview?: (selectedIds: string[]) => { totalToPayCentavos: number; expectedCashbackCentavos: number; usedBonusCentavos: number } | null
   onSendOffer?: (selectedIds: string[]) => void
+  onUsePerk?: (code: string) => void
 }) {
   const [selected, setSelected] = useState<string[]>(offers.slice(0, 1).map((o) => o.id))
   const [msg, setMsg] = useState<string | null>(null)
@@ -222,7 +226,7 @@ export function OsLoyaltyDelivery({
       {panel.perks.length ? (
         <div className="min-w-0">
           <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold"><Star className="size-4" aria-hidden="true" />Benefícios do nível</p>
-          <OsPerksList perks={panel.perks} />
+          <OsPerksList perks={panel.perks} onUsePerk={onUsePerk} />
         </div>
       ) : null}
 
