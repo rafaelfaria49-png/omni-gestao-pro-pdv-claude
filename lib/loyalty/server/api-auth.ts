@@ -17,7 +17,7 @@ import {
   getPermissionsFromSession,
   type EnterprisePermissions,
 } from "@/lib/auth/enterprise-permissions"
-import { authenticateSupervisorPin } from "@/lib/auth/verify-supervisor-pin"
+import { autenticarSupervisorPinInline } from "@/lib/auth/supervisor-pin-inline"
 import { storeIdFromAssistecRequestForRead, storeIdFromAssistecRequestForWrite } from "@/lib/store-id-from-request"
 import { ASSISTEC_ACTIVE_STORE_COOKIE } from "@/lib/store-defaults"
 import {
@@ -168,22 +168,33 @@ export async function requireLoyaltyApi(
 }
 
 /**
- * Valida PIN individual de um 2º supervisor (obrigatório em ajuste manual, bloqueio/desbloqueio
- * e autobenefício de funcionário). Recusa PIN vazio, legado 1234 ou PIN do próprio operador.
+ * Valida PIN individual de um 2º supervisor pela infraestrutura oficial por loja
+ * (`autenticarSupervisorPinInline`: vínculo com a loja, política da loja, rate limit e auditoria).
+ * Recusa PIN vazio, legado bloqueado, fora de escopo ou PIN do próprio operador.
  */
 export async function resolveSecondSupervisorApprover(
   supervisorPin: string | null | undefined,
   actorUserId: string,
-  env: Record<string, string | undefined> = process.env,
+  opts?: { storeId?: string; acao?: string; supervisorId?: string | null },
 ): Promise<{ id: string; name: string }> {
   const pin = typeof supervisorPin === "string" ? supervisorPin.trim() : ""
   if (!pin) throw new LoyaltyError("SUPERVISOR_REQUIRED", { reason: "PIN_AUSENTE" })
-  const match = await authenticateSupervisorPin(pin, env)
-  if (!match) throw new LoyaltyError("SUPERVISOR_REQUIRED", { reason: "PIN_INVALIDO" })
-  if (match.id === actorUserId) {
+  const storeId = opts?.storeId?.trim() || ""
+  if (!storeId) throw new LoyaltyError("SUPERVISOR_REQUIRED", { reason: "LOJA_AUSENTE" })
+  const r = await autenticarSupervisorPinInline({
+    userId: actorUserId,
+    storeId,
+    pin,
+    supervisorId: opts?.supervisorId ?? null,
+    acao: opts?.acao ?? "loyalty_supervisor_action",
+  })
+  if (!r.ok) {
+    throw new LoyaltyError("SUPERVISOR_REQUIRED", { reason: r.code, message: r.error })
+  }
+  if (r.id === actorUserId) {
     throw new LoyaltyError("SELF_BENEFIT_FORBIDDEN", { reason: "APROVADOR_IGUAL_ATOR" })
   }
-  return match
+  return { id: r.id, name: r.name }
 }
 
 /**

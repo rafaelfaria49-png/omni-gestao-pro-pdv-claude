@@ -25,7 +25,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ memberI
   try {
     const { memberId } = await params
     const body = adjustBodySchema.parse(await req.json())
-    const approver = await resolveSecondSupervisorApprover(body.supervisorPin, guard.ctx.userId)
+    const approver = await resolveSecondSupervisorApprover(body.supervisorPin, guard.ctx.userId, {
+      storeId: guard.ctx.storeId,
+      acao: "loyalty_adjust",
+    })
     const now = new Date()
     const adjId = body.adjustmentId ?? `${memberId}:${now.getTime()}`
 

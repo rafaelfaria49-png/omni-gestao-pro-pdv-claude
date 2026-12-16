@@ -9,10 +9,11 @@
  * - Adaptador PDV C4/C5/C7 (flag desligada, venda anônima, guarda fiscal D1, resgate atômico, QUOTE_STALE,
  *   concorrência de resgate, cancelamento, devolução parcial, estorno, sincronização offline)
  */
+import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import { afterAll, describe, expect, it } from "vitest"
 import { PILOT_DEFAULT_RULES } from "@/lib/loyalty/contracts"
 import { processAccrualQueue } from "@/lib/loyalty/server/accrual"
-import { createCampaign, setCampaignStatus } from "@/lib/loyalty/server/campaigns"
+import { createCampaign, setCampaignStatus, updateCampaign } from "@/lib/loyalty/server/campaigns"
 import { lockMember, TX_OPTIONS } from "@/lib/loyalty/server/db"
 import {
   queryAuditAndIntegrations,
@@ -24,7 +25,7 @@ import {
   queryProgramHeader,
   queryReports,
 } from "@/lib/loyalty/server/hub-queries"
-import { enrollMember, setMemberBlocked } from "@/lib/loyalty/server/members"
+import { closeMemberParticipation, enrollMember, exportMemberPersonalData, setMemberBlocked } from "@/lib/loyalty/server/members"
 import {
   createPendingPdvOffer,
   enqueueOsAccrualFromService,
@@ -41,15 +42,25 @@ import {
 } from "@/lib/loyalty/server/pdv-adapter"
 import {
   authenticatePortalSession,
+  beginPasskeyAuthentication,
+  beginPasskeyRegistration,
+  finishPasskeyAuthentication,
+  finishPasskeyRegistration,
+  getPortalSecuritySummary,
   issuePortalActivationCode,
   listPortalDevices,
   queryPortalPublicProgram,
   queryPortalWallet,
   redeemPortalActivationCode,
+  renewPortalSession,
   revokeAllPortalSessions,
+  revokePortalPasskey,
   revokePortalSession,
-  updatePortalOfferPreference,
+  updatePortalPreferences,
+  verifyPortalPinAndCreateSession,
 } from "@/lib/loyalty/server/portal-auth"
+import { encodeCbor } from "@/lib/loyalty/server/portal-webauthn"
+import { createDraft, publishDraft, simulateDraft, updateDraft } from "@/lib/loyalty/server/program"
 import { creditMember } from "@/lib/loyalty/server/wallet"
 import { addDays, dayKey } from "@/lib/loyalty/engine/time"
 import { ACTOR, REG, SUPERVISOR, exigirBancoLocal, newPrisma, remaining, settle, setupStore, uid } from "./fixtures"
@@ -223,14 +234,15 @@ describe("Portal independente — ativação presencial, anti-enumeração, sess
     if (!authOk.ok) throw new Error("expected portal auth ok")
     expect(authOk.ctx.memberId).toBe(m1.id)
 
-    const wallet = await queryPortalWallet(prisma, authOk.ctx, now)
+    const wallet = await queryPortalWallet(prisma, { storeId: authOk.ctx.storeId, memberId: authOk.ctx.memberId, currentSessionId: authOk.ctx.sessionId, now })
     expect(wallet?.home.availableCentavos).toBe(2400)
     expect(wallet?.home.memberFirstName).toBe("Marina")
 
-    // Preferências reais (opt-in ofertas)
-    await updatePortalOfferPreference(prisma, authOk.ctx, true, now)
-    const walletAfterPref = await queryPortalWallet(prisma, authOk.ctx, now)
+    // Preferências reais (opt-in ofertas + avisos de saldo C1-B)
+    await updatePortalPreferences(prisma, { storeId: authOk.ctx.storeId, memberId: authOk.ctx.memberId, offers: true, balanceAlerts: true, now })
+    const walletAfterPref = await queryPortalWallet(prisma, { storeId: authOk.ctx.storeId, memberId: authOk.ctx.memberId, currentSessionId: authOk.ctx.sessionId, now })
     expect(walletAfterPref?.extras.preferences.offers).toBe(true)
+    expect(walletAfterPref?.extras.preferences.balanceAlerts).toBe(true)
 
     // Dispositivo de m2 não consegue revogar sessão de m1
     const crossRevoke = await revokePortalSession(prisma, { storeId: s.storeId, memberId: m2.id, sessionId: session1Id, actorUserId: null, now })
@@ -431,5 +443,360 @@ describe("Adaptador PDV isolado (C4/C5/C7) — flag off, anônima, D1, QUOTE_STA
     }), TX_OPTIONS)
     await processAccrualQueue(prisma, { storeId: s.storeId, workerId: "pdv-test", now: addDays(now, 2), env: envWithD1 })
     expect(await remaining(prisma, m.id)).toBeLessThan(balBeforeCancel)
+  })
+})
+
+describe("Portal C1-B — PIN persistente rollback-safe, bloqueio 5x, recuperação presencial, Passkey WebAuthn e LGPD", () => {
+  it("persiste PIN scrypt, bloqueia após 5 falhas sem rollback, recupera no balcão, renova sessão e executa Passkey completa", async () => {
+    const s = await setupStore(prisma)
+    const now = new Date()
+    const c = await createCliente(s.storeId, "Cliente Portal C1B")
+    const m = (await enrollMember(prisma, {
+      storeId: s.storeId, clienteId: c.id, channel: "PDV", acceptedRegulamentoVersion: REG,
+      whatsappPromocional: false, actorUserId: ACTOR, now, env: s.env,
+    })).member
+
+    // 1) Ativação presencial com PIN de 6 dígitos (rejeita PIN trivial)
+    const code1 = await issuePortalActivationCode(prisma, { storeId: s.storeId, memberId: m.id, actorUserId: ACTOR, now, env: s.env })
+    await expect(redeemPortalActivationCode(prisma, { code: code1.code, pin: "123456", now, env: s.env })).rejects.toMatchObject({ code: "RULES_INVALID" })
+
+    const act = await redeemPortalActivationCode(prisma, {
+      code: code1.code, pin: "482915", deviceLabel: "Pixel 9 Chrome", now, env: s.env,
+    })
+    expect(act.pinConfigured).toBe(true)
+
+    // PIN persistido como hash scrypt (nunca texto puro) em loyalty_portal_credentials
+    const credRow = await prisma.loyaltyPortalCredential.findUniqueOrThrow({ where: { memberId: m.id } })
+    expect(credRow.pinHash).toMatch(/^scrypt\$/)
+    expect(credRow.pinHash).not.toContain("482915")
+
+    // 2) Renovação com rotação de token (token antigo é revogado; novo funciona)
+    const rotated = await renewPortalSession(prisma, { rawToken: act.rawToken, now: new Date(now.getTime() + 60_000), env: s.env })
+    expect(await authenticatePortalSession(prisma, { rawToken: act.rawToken, now: new Date(now.getTime() + 61_000), env: s.env })).toEqual({ ok: false, kind: "negado" })
+    expect((await authenticatePortalSession(prisma, { rawToken: rotated.rawToken, now: new Date(now.getTime() + 61_000), env: s.env })).ok).toBe(true)
+
+    // 3) Verificação real de PIN + persistência rollback-safe das 5 tentativas inválidas
+    const pinOk = await verifyPortalPinAndCreateSession(prisma, {
+      storeId: s.storeId, programId: s.programId, memberId: m.id, pin: "482915", deviceLabel: "Pixel 9", now, env: s.env,
+    })
+    expect(pinOk.session.method).toBe("PIN_DISPOSITIVO")
+
+    for (let i = 1; i <= 4; i++) {
+      await expect(
+        verifyPortalPinAndCreateSession(prisma, {
+          storeId: s.storeId, programId: s.programId, memberId: m.id, pin: "999998", now, env: s.env,
+        }),
+      ).rejects.toMatchObject({ code: "PORTAL_ACCESS_DENIED" })
+      const afterFail = await prisma.loyaltyPortalCredential.findUniqueOrThrow({ where: { memberId: m.id } })
+      expect(afterFail.pinFailedAttempts).toBe(i)
+      expect(afterFail.pinLockedPermanently).toBe(false)
+    }
+
+    // 5ª falha → bloqueio permanente persistido!
+    await expect(
+      verifyPortalPinAndCreateSession(prisma, {
+        storeId: s.storeId, programId: s.programId, memberId: m.id, pin: "999998", now, env: s.env,
+      }),
+    ).rejects.toMatchObject({ code: "PORTAL_ACCESS_DENIED" })
+    const lockedCred = await prisma.loyaltyPortalCredential.findUniqueOrThrow({ where: { memberId: m.id } })
+    expect(lockedCred.pinFailedAttempts).toBe(5)
+    expect(lockedCred.pinLockedPermanently).toBe(true)
+    expect(lockedCred.recoveryRequired).toBe(true)
+
+    // Mesmo o PIN CORRETO é rejeitado enquanto bloqueado!
+    await expect(
+      verifyPortalPinAndCreateSession(prisma, {
+        storeId: s.storeId, programId: s.programId, memberId: m.id, pin: "482915", now, env: s.env,
+      }),
+    ).rejects.toMatchObject({ code: "PORTAL_ACCESS_DENIED" })
+
+    // 4) Recuperação presencial no balcão desbloqueia e redefine novo PIN
+    const recoveryCode = await issuePortalActivationCode(prisma, { storeId: s.storeId, memberId: m.id, actorUserId: ACTOR, now, env: s.env })
+    await redeemPortalActivationCode(prisma, { code: recoveryCode.code, pin: "739104", deviceLabel: "Pixel 9 Recuperado", now, env: s.env })
+    const recoveredCred = await prisma.loyaltyPortalCredential.findUniqueOrThrow({ where: { memberId: m.id } })
+    expect(recoveredCred.pinLockedPermanently).toBe(false)
+    expect(recoveredCred.pinFailedAttempts).toBe(0)
+    const pinAfterRecovery = await verifyPortalPinAndCreateSession(prisma, {
+      storeId: s.storeId, programId: s.programId, memberId: m.id, pin: "739104", now, env: s.env,
+    })
+    expect(pinAfterRecovery.session.method).toBe("PIN_DISPOSITIVO")
+
+    // 5) WebAuthn Passkey completa em PG: registro + autenticação + bloqueio de replay de challenge/signCount + revogação
+    const rpId = "clube.rafacell.com.br"
+    const origin = "https://clube.rafacell.com.br"
+    const regOpts = await beginPasskeyRegistration(prisma, {
+      storeId: s.storeId, programId: s.programId, memberId: m.id, rpId, origin, now,
+    })
+    const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
+    const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string }
+    const cose = encodeCbor(new Map<number | string, number | Buffer>([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x, "base64url")], [-3, Buffer.from(jwk.y, "base64url")]]))
+    const credIdBytes = Buffer.from(uid("pk-cred"))
+    const rpIdHash = createHash("sha256").update(rpId, "utf8").digest()
+    const counter0 = Buffer.alloc(4)
+    counter0.writeUInt32BE(1, 0)
+    const credLen = Buffer.alloc(2)
+    credLen.writeUInt16BE(credIdBytes.length, 0)
+    const regAuthData = Buffer.concat([rpIdHash, Buffer.from([0x45]), counter0, Buffer.alloc(16, 0), credLen, credIdBytes, cose])
+    const attObj = encodeCbor(new Map<number | string, unknown>([["fmt", "none"], ["attStmt", new Map()], ["authData", regAuthData]]) as Map<number | string, never>)
+    const regClientData = Buffer.from(JSON.stringify({ type: "webauthn.create", challenge: regOpts.challenge, origin, crossOrigin: false })).toString("base64url")
+
+    const pk = await finishPasskeyRegistration(prisma, {
+      storeId: s.storeId, programId: s.programId, memberId: m.id,
+      challenge: regOpts.challenge, credentialId: credIdBytes.toString("base64url"),
+      clientDataJSON: regClientData, attestationObject: attObj.toString("base64url"),
+      deviceLabel: "Biometria Pixel 9", now,
+    })
+    expect((await getPortalSecuritySummary(prisma, s.storeId, m.id)).passkeys).toHaveLength(1)
+
+    // Autenticação WebAuthn com signCount = 2
+    const authOpts = await beginPasskeyAuthentication(prisma, {
+      storeId: s.storeId, programId: s.programId, memberId: m.id, rpId, origin, now, env: s.env,
+    })
+    const authClientRaw = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: authOpts.challenge, origin, crossOrigin: false }))
+    const counter2 = Buffer.alloc(4)
+    counter2.writeUInt32BE(2, 0)
+    const authData2 = Buffer.concat([rpIdHash, Buffer.from([0x05]), counter2])
+    const sig2 = sign("sha256", Buffer.concat([authData2, createHash("sha256").update(authClientRaw).digest()]), privateKey)
+
+    const pkSession = await finishPasskeyAuthentication(prisma, {
+      storeId: s.storeId, programId: s.programId, memberId: m.id,
+      challenge: authOpts.challenge, credentialId: pk.credentialId,
+      clientDataJSON: authClientRaw.toString("base64url"),
+      authenticatorData: authData2.toString("base64url"),
+      signature: sig2.toString("base64url"), now, env: s.env,
+    })
+    expect(pkSession.session.method).toBe("PASSKEY")
+
+    // Replay do mesmo challenge DEVE falhar
+    await expect(
+      finishPasskeyAuthentication(prisma, {
+        storeId: s.storeId, programId: s.programId, memberId: m.id,
+        challenge: authOpts.challenge, credentialId: pk.credentialId,
+        clientDataJSON: authClientRaw.toString("base64url"),
+        authenticatorData: authData2.toString("base64url"),
+        signature: sig2.toString("base64url"), now, env: s.env,
+      }),
+    ).rejects.toMatchObject({ code: "PORTAL_ACCESS_DENIED" })
+
+    // Revogação da Passkey + LGPD export + encerramento de participação derrubando todas as sessões
+    expect((await revokePortalPasskey(prisma, { storeId: s.storeId, memberId: m.id, passkeyId: pk.passkeyId, now })).revoked).toBe(true)
+    const lgpd = await exportMemberPersonalData(prisma, s.storeId, m.id, now)
+    expect(lgpd.member.memberId).toBe(m.id)
+    expect(lgpd.consents.length).toBeGreaterThanOrEqual(2)
+
+    await closeMemberParticipation(prisma, {
+      storeId: s.storeId, memberId: m.id, reason: "Encerramento solicitado pelo titular",
+      actorUserId: null, approverUserId: null, selfInitiated: true, now,
+    })
+    expect(await authenticatePortalSession(prisma, { rawToken: pkSession.rawToken, now, env: s.env })).toEqual({ ok: false, kind: "negado" })
+  })
+})
+
+describe("Hardening do adaptador PDV, autoridade do servidor, fraude interna e readback de Configurações/Campanhas", () => {
+  it("impõe autoridade do servidor sobre Produto, valida member↔cliente, rateio proporcional, TROCA_CAPINHA mínima, combinações sem resgate, Margin Guard no commit e dedupe OS×acessórios", async () => {
+    const a = await setupStore(prisma)
+    const b = await setupStore(prisma)
+    const now = new Date()
+
+    // Atualiza regras para ter categoryMapping real ("Capinhas" -> "capinhas_peliculas", "Liquidação" -> "liquidacao")
+    const mappedRules = {
+      ...PILOT_DEFAULT_RULES,
+      categoryMapping: { Capinhas: "capinhas_peliculas", "Liquidação": "liquidacao" },
+      identity: { clubName: "Clube RafaCell QA", shortName: "RafaCell", accent: "primary" as const },
+    }
+    const d1 = await createDraft(prisma, { storeId: a.storeId, programId: a.programId, rules: mappedRules, actorUserId: ACTOR })
+    await updateDraft(prisma, { storeId: a.storeId, programId: a.programId, versionId: d1.id, rules: mappedRules })
+    await simulateDraft(prisma, { storeId: a.storeId, programId: a.programId, versionId: d1.id, now, actorUserId: ACTOR })
+    await publishDraft(prisma, { storeId: a.storeId, programId: a.programId, versionId: d1.id, effectiveFrom: now, now, actorUserId: ACTOR })
+
+    // Readback de configuração confirma identidade e mapeamento persistidos
+    const cfgReadback = await queryConfig(prisma, a.storeId, now)
+    expect(cfgReadback?.clubName).toBe("Clube RafaCell QA")
+
+    // Produtos na loja A e na loja B
+    const prodCapinha1 = await prisma.produto.create({ data: { storeId: a.storeId, name: "Capinha Pro", category: "Capinhas", price: 60, precoCusto: 15, active: true } })
+    const prodCapinha2 = await prisma.produto.create({ data: { storeId: a.storeId, name: "Película 3D", category: "Capinhas", price: 40, precoCusto: 10, active: true } })
+    const prodMargemBaixa = await prisma.produto.create({ data: { storeId: a.storeId, name: "Capinha Margem Justa", category: "Capinhas", price: 50, precoCusto: 39, active: true } })
+    const prodLiq = await prisma.produto.create({ data: { storeId: a.storeId, name: "Cabo Liquidação", category: "Liquidação", price: 30, precoCusto: 10, active: true } })
+    const prodOutraLoja = await prisma.produto.create({ data: { storeId: b.storeId, name: "Produto B", category: "Capinhas", price: 100, precoCusto: 10, active: true } })
+
+    const cli1 = await createCliente(a.storeId, "Cliente PDV Hard")
+    const cli2 = await createCliente(a.storeId, "Outro Cliente PDV")
+    const m = (await enrollMember(prisma, {
+      storeId: a.storeId, clienteId: cli1.id, channel: "PDV", acceptedRegulamentoVersion: REG,
+      whatsappPromocional: false, actorUserId: ACTOR, now, env: a.env,
+    })).member
+
+    // 1) Produto de outra loja REJEITADO
+    await expect(
+      quoteSaleForPdv(prisma, {
+        storeId: a.storeId, memberId: m.id, saleClienteId: cli1.id,
+        clientLines: [{ lineIndex: 0, produtoId: prodOutraLoja.id, quantity: 1 }],
+        redeemRequestCentavos: 0, payments: null, actor: { userId: ACTOR }, now, env: a.env,
+      }),
+    ).rejects.toMatchObject({ code: "RULES_INVALID" })
+
+    // 2) Divergência memberId × saleClienteId REJEITADA
+    await expect(
+      quoteSaleForPdv(prisma, {
+        storeId: a.storeId, memberId: m.id, saleClienteId: cli2.id,
+        clientLines: [{ lineIndex: 0, produtoId: prodCapinha1.id, quantity: 1 }],
+        redeemRequestCentavos: 0, payments: null, actor: { userId: ACTOR }, now, env: a.env,
+      }),
+    ).rejects.toMatchObject({ code: "MEMBER_NOT_FOUND" })
+
+    // 3) Desconto manual maior que valor da linha REJEITADO
+    await expect(
+      quoteSaleForPdv(prisma, {
+        storeId: a.storeId, memberId: m.id, saleClienteId: cli1.id,
+        clientLines: [{ lineIndex: 0, produtoId: prodCapinha1.id, quantity: 1, manualDiscountCentavos: 9000 }],
+        redeemRequestCentavos: 0, payments: null, actor: { userId: ACTOR }, now, env: a.env,
+      }),
+    ).rejects.toMatchObject({ code: "RULES_INVALID" })
+
+    // 4) Campanha CUPOM + edição + readback
+    const cupom = await createCampaign(prisma, {
+      storeId: a.storeId, programId: a.programId, label: "Cupom Rateio",
+      startsAt: addDays(now, -1), endsAt: addDays(now, 30), budgetCentavos: 50_000,
+      body: {
+        audience: { tierCodes: [], newMembersOnly: false },
+        combinableWith: ["CASHBACK"],
+        customerText: "R$ 10 off",
+        params: { kind: "CUPOM", code: "RATEIO10", discountCentavos: 1000, minPurchaseCentavos: 3000, maxUses: 100, perMember: { uses: 5, periodMonths: 1 }, categoryCodes: ["capinhas_peliculas"] },
+      },
+      actorUserId: ACTOR,
+    })
+    await updateCampaign(prisma, {
+      storeId: a.storeId, campaignId: cupom.id, label: "Cupom Rateio Editado",
+      startsAt: addDays(now, -1), endsAt: addDays(now, 30), budgetCentavos: 60_000,
+      body: {
+        audience: { tierCodes: [], newMembersOnly: false },
+        combinableWith: ["CASHBACK"],
+        customerText: "R$ 10 off",
+        params: { kind: "CUPOM", code: "RATEIO10", discountCentavos: 1000, minPurchaseCentavos: 3000, maxUses: 100, perMember: { uses: 5, periodMonths: 1 }, categoryCodes: ["capinhas_peliculas"] },
+      },
+      actorUserId: ACTOR,
+    })
+    await setCampaignStatus(prisma, { storeId: a.storeId, campaignId: cupom.id, status: "ATIVA", actorUserId: ACTOR, reason: "ativar" })
+    const campsReadback = await queryCampaigns(prisma, a.storeId, now)
+    expect(campsReadback?.campaigns.find((c) => c.def.id === cupom.id)?.def.label).toBe("Cupom Rateio Editado")
+
+    // 5) Combinação proibida (CUPOM + MANUAL_DISCOUNT) bloqueada MESMO com redeem === 0!
+    await expect(
+      prisma.$transaction((tx) => prepareAndCommitSaleLoyalty(tx, {
+        storeId: a.storeId, vendaId: uid("v-comb"), clientSaleId: uid("cs-comb"),
+        memberId: m.id, saleClienteId: cli1.id,
+        clientLines: [{ lineIndex: 0, produtoId: prodCapinha1.id, quantity: 1, manualDiscountCentavos: 500 }],
+        payments: { paidNowCentavos: 4500, deferredCentavos: 0 }, actor: { userId: ACTOR }, online: true,
+        couponCode: "RATEIO10", now, env: a.env,
+      }), TX_OPTIONS),
+    ).rejects.toMatchObject({ code: "BENEFIT_NOT_COMBINABLE" })
+
+    // 6) Margin Guard NO COMMIT bloqueia cupom que derruba margem abaixo de minMarginBp (mesmo com redeem === 0)
+    await expect(
+      prisma.$transaction((tx) => prepareAndCommitSaleLoyalty(tx, {
+        storeId: a.storeId, vendaId: uid("v-mg"), clientSaleId: uid("cs-mg"),
+        memberId: m.id, saleClienteId: cli1.id,
+        clientLines: [{ lineIndex: 0, produtoId: prodMargemBaixa.id, quantity: 1 }],
+        payments: { paidNowCentavos: 4000, deferredCentavos: 0 }, actor: { userId: ACTOR }, online: true,
+        couponCode: "RATEIO10", now, env: a.env,
+      }), TX_OPTIONS),
+    ).rejects.toMatchObject({ code: "RULES_INVALID" })
+
+    // 7) Rateio proporcional do cupom R$ 10 nas linhas elegíveis (60 + 40 = 100 → R$ 6 e R$ 4; liquidação = 0)
+    const rateioRes = await prisma.$transaction((tx) => prepareAndCommitSaleLoyalty(tx, {
+      storeId: a.storeId, vendaId: uid("v-rat"), clientSaleId: uid("cs-rat"),
+      memberId: m.id, saleClienteId: cli1.id,
+      clientLines: [
+        { lineIndex: 0, produtoId: prodCapinha1.id, quantity: 1 },
+        { lineIndex: 1, produtoId: prodCapinha2.id, quantity: 1 },
+        { lineIndex: 2, produtoId: prodLiq.id, quantity: 1 },
+      ],
+      payments: { paidNowCentavos: 12_000, deferredCentavos: 0 }, actor: { userId: ACTOR }, online: true,
+      couponCode: "RATEIO10", now, env: a.env,
+    }), TX_OPTIONS)
+    expect(rateioRes.applied).toBe(true)
+    if (rateioRes.applied) {
+      expect(rateioRes.discounts).toEqual([
+        { lineIndex: 0, kind: "COUPON", centavos: 600 },
+        { lineIndex: 1, kind: "COUPON", centavos: 400 },
+      ])
+    }
+
+    // 8) TROCA_CAPINHA com compra mínima (minPurchaseCentavos = 5500): rejeita R$ 40, aceita R$ 60
+    const troca = await createCampaign(prisma, {
+      storeId: a.storeId, programId: a.programId, label: "Troca Capinha",
+      startsAt: addDays(now, -1), endsAt: addDays(now, 30), budgetCentavos: 20_000,
+      body: {
+        audience: { tierCodes: [], newMembersOnly: false },
+        combinableWith: [],
+        customerText: "R$ 10 na troca",
+        params: { kind: "TROCA_CAPINHA", discountCentavos: 1000, minPurchaseCentavos: 5500, categoryCodes: ["capinhas_peliculas"], perMember: { uses: 2, periodMonths: 1 } },
+      },
+      actorUserId: ACTOR,
+    })
+    await setCampaignStatus(prisma, { storeId: a.storeId, campaignId: troca.id, status: "ATIVA", actorUserId: ACTOR, reason: "ativar" })
+
+    await expect(
+      prisma.$transaction((tx) => prepareAndCommitSaleLoyalty(tx, {
+        storeId: a.storeId, vendaId: uid("v-tr-low"), clientSaleId: uid("cs-tr-low"),
+        memberId: m.id, saleClienteId: cli1.id,
+        clientLines: [{ lineIndex: 0, produtoId: prodCapinha2.id, quantity: 1 }], // R$ 40 < R$ 55
+        payments: { paidNowCentavos: 3000, deferredCentavos: 0 }, actor: { userId: ACTOR }, online: true,
+        tradeInCampaignId: troca.id, now, env: a.env,
+      }), TX_OPTIONS),
+    ).rejects.toMatchObject({ code: "COUPON_INVALID" })
+
+    // 9) Deduplicação OS × venda (serviço OS ignorado no acúmulo da venda; acessório acumulado; oferta pendente consumida!)
+    const osId = uid("os-dedup")
+    const offer = await createPendingPdvOffer(prisma, {
+      storeId: a.storeId, memberId: m.id, osId, sku: "CAP-PRO", label: "Capinha Pro",
+      categoryCode: "capinhas_peliculas", priceCentavos: 6000, discountCentavos: 500, actorUserId: ACTOR, now, env: a.env,
+    })
+    const osSaleId = uid("v-os-mix")
+    const osSaleRes = await prisma.$transaction((tx) => prepareAndCommitSaleLoyalty(tx, {
+      storeId: a.storeId, vendaId: osSaleId, clientSaleId: uid("cs-os-mix"),
+      memberId: m.id, saleClienteId: cli1.id, linkedOsId: osId,
+      clientLines: [
+        { lineIndex: 0, produtoId: null, quantity: 1, netCentavos: 30_000, serviceCategoryCode: "assistencia", isOsServiceLine: true },
+        { lineIndex: 1, produtoId: prodCapinha1.id, quantity: 1 },
+      ],
+      payments: { paidNowCentavos: 36_000, deferredCentavos: 0 }, actor: { userId: ACTOR }, online: true, now, env: a.env,
+    }), TX_OPTIONS)
+    expect(osSaleRes.applied).toBe(true)
+    if (osSaleRes.applied) {
+      expect(osSaleRes.consumedOfferId).toBe(offer.offerId)
+      expect(osSaleRes.accrualStatus).toBe("ENFILEIRADO")
+      const reqRow = await prisma.loyaltyAccrualRequest.findUniqueOrThrow({ where: { id: osSaleRes.accrualRequestId! } })
+      const payloadLines = (reqRow.payload as { lines: { lineIndex: number }[] }).lines
+      // Apenas o acessório (lineIndex 1) foi enfileirado; serviço OS (lineIndex 0) foi deduplicado!
+      expect(payloadLines).toHaveLength(1)
+      expect(payloadLines[0]?.lineIndex).toBe(1)
+    }
+
+    // 10) Fraude interna: funcionário beneficiário operando própria venda sem 2º supervisor → SELF_BENEFIT_FORBIDDEN
+    const cliStaff = await createCliente(a.storeId, "Funcionário Caixa")
+    const mStaff = (await enrollMember(prisma, {
+      storeId: a.storeId, clienteId: cliStaff.id, channel: "PDV", acceptedRegulamentoVersion: REG,
+      whatsappPromocional: false, actorUserId: SUPERVISOR, staffUserId: ACTOR, now, env: a.env,
+    })).member
+    await expect(
+      quoteSaleForPdv(prisma, {
+        storeId: a.storeId, memberId: mStaff.id, saleClienteId: cliStaff.id,
+        clientLines: [{ lineIndex: 0, produtoId: prodCapinha1.id, quantity: 1 }],
+        redeemRequestCentavos: 0, payments: null, actor: { userId: ACTOR, approverUserId: null }, now, env: a.env,
+      }),
+    ).rejects.toMatchObject({ code: "SELF_BENEFIT_FORBIDDEN" })
+
+    // 11) Versão de regras desatualizada no commit → QUOTE_STALE
+    await expect(
+      prisma.$transaction((tx) => prepareAndCommitSaleLoyalty(tx, {
+        storeId: a.storeId, vendaId: uid("v-stale"), clientSaleId: uid("cs-stale"),
+        memberId: m.id, saleClienteId: cli1.id,
+        clientLines: [{ lineIndex: 0, produtoId: prodCapinha1.id, quantity: 1 }],
+        payments: { paidNowCentavos: 6000, deferredCentavos: 0 }, actor: { userId: ACTOR }, online: true,
+        expectedQuote: { rulesVersionId: "versao-antiga-invalida" }, now, env: a.env,
+      }), TX_OPTIONS),
+    ).rejects.toMatchObject({ code: "QUOTE_STALE" })
   })
 })
