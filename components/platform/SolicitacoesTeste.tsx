@@ -1,7 +1,10 @@
 "use client"
 import { useCallback, useEffect, useState } from "react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PilotProvisioning, type ProvisioningPrefill } from "@/components/platform/PilotProvisioning"
+import { PainelComercialHub } from "@/components/platform/comercial/painel-comercial-hub"
 import { RAMOS_SOLICITACAO, PLANOS_GESTAO_LOJAS } from "@/lib/comercial/gestao-lojas-oferta"
 import { linkWhatsappInteressado } from "@/lib/comercial/atendimento"
 
@@ -12,21 +15,66 @@ type Solicitacao = {
 
 const STATUS_LABEL: Record<string, string> = { recebida: "Nova", em_contato: "Em contato", provisionada: "Acesso liberado", descartada: "Descartada" }
 
+export type AbaPlataforma = "pilotos" | "comercial"
+
 /**
- * Painel da plataforma: solicitações vindas de `/gestao-lojas` + o provisionamento
- * assistido existente. "Usar no provisionamento" só copia os dados para o formulário;
- * a conta só existe depois que a plataforma clica em "Provisionar cliente".
+ * Painel da plataforma: preserva integralmente Solicitações de `/gestao-lojas` e o
+ * provisionamento assistido existente (aba padrão "pilotos"), e integra a nova área
+ * Comercial SaaS (SAAS-004A) em aba dedicada.
  */
-export function PlataformaComercial() {
+export function PlataformaComercial({
+  demoPermitido = false,
+  abaInicial = "pilotos",
+}: {
+  demoPermitido?: boolean
+  abaInicial?: AbaPlataforma
+} = {}) {
   const [prefill, setPrefill] = useState<ProvisioningPrefill | null>(null)
   const [versao, setVersao] = useState(0)
-  return <div className="space-y-10">
-    <SolicitacoesTeste versao={versao} onUsar={(s) => {
-      setPrefill({ key: s.id + Date.now(), storeName: s.nomeLoja, name: s.nome, email: s.email, branch: s.ramo, solicitacaoId: s.id, protocolo: s.protocolo })
-      document.getElementById("provisionar-cliente")?.scrollIntoView({ behavior: "smooth", block: "start" })
-    }} />
-    <PilotProvisioning prefill={prefill} onProvisionado={() => setVersao((v) => v + 1)} />
-  </div>
+  const [aba, setAba] = useState<AbaPlataforma>(abaInicial)
+
+  return (
+    <div className="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-6 pb-8" data-testid="plataforma-comercial-root">
+      <Tabs value={aba} onValueChange={(v) => setAba(v as AbaPlataforma)} className="min-w-0">
+        <div className="flex min-w-0 flex-col gap-3 border-b border-border pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">Administração da plataforma</h1>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              Solicitações de teste, provisionamento de pilotos e painel comercial SaaS.
+            </p>
+          </div>
+          <TabsList className="h-auto w-fit max-w-full flex-wrap gap-1 p-1" aria-label="Módulos da plataforma">
+            <TabsTrigger value="pilotos" data-testid="plataforma-tab-pilotos">
+              Solicitações e pilotos
+            </TabsTrigger>
+            <TabsTrigger value="comercial" data-testid="plataforma-tab-comercial" className="gap-1.5">
+              <span>Comercial SaaS</span>
+              <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                {demoPermitido ? "Demo" : "004B"}
+              </Badge>
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="pilotos" className="mt-4">
+          <div className="space-y-10">
+            <SolicitacoesTeste
+              versao={versao}
+              onUsar={(s) => {
+                setPrefill({ key: s.id + Date.now(), storeName: s.nomeLoja, name: s.nome, email: s.email, branch: s.ramo, solicitacaoId: s.id, protocolo: s.protocolo })
+                document.getElementById("provisionar-cliente")?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }}
+            />
+            <PilotProvisioning prefill={prefill} onProvisionado={() => setVersao((v) => v + 1)} />
+          </div>
+        </TabsContent>
+
+        <TabsContent value="comercial" className="mt-4">
+          <PainelComercialHub demoPermitido={demoPermitido} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
 }
 
 function SolicitacoesTeste({ onUsar, versao }: { onUsar: (s: Solicitacao) => void; versao: number }) {
