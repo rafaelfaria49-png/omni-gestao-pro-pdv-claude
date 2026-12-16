@@ -5,6 +5,7 @@
 
 import { PDV_NON_FISCAL_NOTICE, PDV_NON_FISCAL_EXPLANATION } from "./pdv-non-fiscal-notice"
 import { resolveCupomEndereco } from "./pdv-impressao-config"
+import type { PdvReceiptLoyaltySummary } from "@/lib/loyalty/contracts"
 
 export const ESC = 0x1b
 export const GS = 0x1d
@@ -116,6 +117,8 @@ export type PdvReceiptInput = {
   discount: number
   total: number
   dataHora: string
+  /** Resumo seguro do Clube de fidelização (C7 · zero tokens/credenciais). */
+  loyalty?: PdvReceiptLoyaltySummary | null
 }
 
 /** Breakdown de formas de pagamento do PDV (chaves do paymentBreakdown). */
@@ -227,6 +230,28 @@ export function buildPdvReceiptEscPos(
     parts.push(escposBold(true))
     parts.push(line(`Troco: ${br.format(input.troco)}`))
     parts.push(escposBold(false))
+  }
+  if (input.loyalty) {
+    const loy = input.loyalty
+    parts.push(line(sep))
+    parts.push(escposBold(true))
+    parts.push(line(truncateField(loy.clubName.toUpperCase(), maxChars)))
+    parts.push(escposBold(false))
+    if (loy.tierLabel) parts.push(line(truncateField(`Nivel: ${loy.tierLabel}`, maxChars)))
+    if (loy.benefitUsedCentavos > 0) {
+      parts.push(line(`Beneficio usado: -${br.format(loy.benefitUsedCentavos / 100)}`))
+    }
+    if (loy.expectedCashbackCentavos > 0) {
+      parts.push(line(`Cashback previsto: ${br.format(loy.expectedCashbackCentavos / 100)}`))
+      parts.push(line(`Liberacao: em ${loy.releaseDays} dia(s)`))
+    }
+    if (loy.expectedPoints > 0) {
+      parts.push(line(`Pontos da compra: +${loy.expectedPoints} pts`))
+    }
+    if (loy.showBalanceOnReceipt && loy.availableAfterCentavos != null) {
+      parts.push(line(`Saldo disponivel: ${br.format(loy.availableAfterCentavos / 100)}`))
+    }
+    parts.push(line(truncateField(`Portal: ${loy.portalPublicUrl || "/clube"}`, maxChars)))
   }
   parts.push(line(""))
   const footer = (input.receiptFooter || "").trim()
