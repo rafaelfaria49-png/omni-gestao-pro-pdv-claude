@@ -374,6 +374,7 @@ export async function queryMemberDetail(db: Db | Tx, storeId: string, memberId: 
 
   const regConsent = consents.find((c) => c.kind === "REGULAMENTO")
   const waConsent = consents.find((c) => c.kind === "WHATSAPP_PROMOCIONAL")
+  const alertsConsent = consents.find((c) => c.kind === "AVISOS_SALDO")
   const latestConsentAt = consents.reduce<string | null>((acc, c) => (!acc || c.at.toISOString() > acc ? c.at.toISOString() : acc), null)
   const lastPurchase = stmt.entries.find((e) => e.kind === "CREDITO")?.at ?? null
   const progress = tierProgress(rules.tiers, m.tierCode, stats.points, stats.purchaseDays)
@@ -433,8 +434,8 @@ export async function queryMemberDetail(db: Db | Tx, storeId: string, memberId: 
     consents: {
       regulamentoVersion: regConsent?.textVersion ?? null,
       whatsappPromocional: Boolean(waConsent?.granted),
-      balanceAlerts: false,
-      supportsBalanceAlertsConsent: false,
+      balanceAlerts: Boolean(alertsConsent?.granted),
+      supportsBalanceAlertsConsent: true,
       updatedAt: latestConsentAt,
     },
   }

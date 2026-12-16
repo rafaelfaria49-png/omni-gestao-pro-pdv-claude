@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -10,6 +11,7 @@ import {
   campaignDefSchema,
   type BenefitKind,
   type CampaignDef,
+  type CampaignKind,
   type CampaignListItemDTO,
   type CampaignStatus,
   type LoyaltyRulesV1,
@@ -67,9 +69,85 @@ function period(def: CampaignDef): string {
   return `${dayMonthBR(def.startsAt)} a ${dateBR(def.endsAt)}`
 }
 
-export function Campaigns({ campaigns, referrals, margin, caps, minMarginBp }: { campaigns: CampaignListItemDTO[]; referrals: ReferralListItemDTO[]; margin: CampaignMarginRowView[]; caps: LoyaltyRulesV1["caps"]; minMarginBp: number }) {
+export function Campaigns({
+  campaigns,
+  referrals,
+  margin,
+  caps,
+  minMarginBp,
+  realMode = false,
+}: {
+  campaigns: CampaignListItemDTO[]
+  referrals: ReferralListItemDTO[]
+  margin: CampaignMarginRowView[]
+  caps: LoyaltyRulesV1["caps"]
+  minMarginBp: number
+  realMode?: boolean
+}) {
+  const router = useRouter()
   const perms = useLoyaltyPerms()
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<CampaignDef | null>(null)
+  const [editLabel, setEditLabel] = useState("")
+  const [editBudget, setEditBudget] = useState("")
+  const [actionMsg, setActionMsg] = useState<string | null>(null)
+
   const coupons = campaigns.filter((c) => c.def.params.kind === "CUPOM" && c.def.status === "ATIVA")
+
+  const changeStatus = async (campaignId: string, status: "ATIVA" | "PAUSADA" | "ENCERRADA") => {
+    if (!realMode) { setActionMsg(DEMO_NOTHING_SAVED); return }
+    setBusyId(campaignId); setActionMsg(null)
+    try {
+      const res = await fetch(`/api/loyalty/campaigns/${encodeURIComponent(campaignId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, reason: `Status alterado para ${status} no HUB` }),
+      })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!res.ok || !json?.ok) { setActionMsg(json?.error ?? "Falha ao atualizar status da campanha."); return }
+      setActionMsg(`Campanha atualizada para ${STATUS[status].label}.`)
+      router.refresh()
+    } finally { setBusyId(null) }
+  }
+
+  const startEdit = (def: CampaignDef) => {
+    setEditing(def)
+    setEditLabel(def.label)
+    setEditBudget((def.budgetCentavos / 100).toFixed(2).replace(".", ","))
+    setActionMsg(null)
+  }
+
+  const saveEdit = async () => {
+    if (!editing || !realMode) return
+    const budgetC = parseBrlToCentavos(editBudget)
+    if (budgetC === null) { setActionMsg("Orçamento inválido."); return }
+    setBusyId(editing.id); setActionMsg(null)
+    try {
+      const res = await fetch(`/api/loyalty/campaigns/${encodeURIComponent(editing.id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: editLabel.trim(),
+          startsAt: editing.startsAt,
+          endsAt: editing.endsAt,
+          budgetCentavos: budgetC,
+          body: {
+            audience: editing.audience,
+            combinableWith: editing.combinableWith,
+            customerText: editing.customerText,
+            params: editing.params,
+          },
+          reason: "Edição de campanha no HUB",
+        }),
+      })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!res.ok || !json?.ok) { setActionMsg(json?.error ?? "Falha ao editar campanha."); return }
+      setEditing(null)
+      setActionMsg("Campanha atualizada.")
+      router.refresh()
+    } finally { setBusyId(null) }
+  }
+
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <section aria-label="Campanhas" className={card}>
@@ -82,12 +160,14 @@ export function Campaigns({ campaigns, referrals, margin, caps, minMarginBp }: {
               <TableHead scope="col">Vigência</TableHead>
               <TableHead scope="col">Orçamento usado</TableHead>
               <TableHead scope="col">Combina com</TableHead>
+              {perms.manageCampaigns && realMode ? <TableHead scope="col" className="text-right">Ações</TableHead> : null}
             </TableRow>
           </TableHeader>
           <TableBody>
             {campaigns.map((c) => {
               const s = STATUS[c.def.status]
               const warn = c.budgetUsedBp >= 8000 && c.def.status === "ATIVA"
+              const isBusy = busyId === c.def.id
               return (
                 <TableRow key={c.def.id}>
                   <TableHead scope="row" className="h-auto py-2.5 font-normal">
@@ -102,39 +182,77 @@ export function Campaigns({ campaigns, referrals, margin, caps, minMarginBp }: {
                     {warn ? <span className="ml-1.5"><StatusPill tone="warning">{pctFromBp(c.budgetUsedBp)} · alerta</StatusPill></span> : null}
                   </TableCell>
                   <TableCell className="whitespace-normal">{c.def.combinableWith.length ? c.def.combinableWith.map((k) => BENEFIT_LABEL[k]).join(", ") : "—"}</TableCell>
+                  {perms.manageCampaigns && realMode ? (
+                    <TableCell className="text-right">
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {c.def.status !== "ENCERRADA" ? (
+                          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={isBusy} onClick={() => startEdit(c.def)}>Editar</Button>
+                        ) : null}
+                        {c.def.status === "RASCUNHO" || c.def.status === "PAUSADA" || c.def.status === "AGENDADA" ? (
+                          <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={isBusy} onClick={() => void changeStatus(c.def.id, "ATIVA")}>Ativar</Button>
+                        ) : null}
+                        {c.def.status === "ATIVA" ? (
+                          <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={isBusy} onClick={() => void changeStatus(c.def.id, "PAUSADA")}>Pausar</Button>
+                        ) : null}
+                        {c.def.status !== "ENCERRADA" ? (
+                          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" disabled={isBusy} onClick={() => void changeStatus(c.def.id, "ENCERRADA")}>Encerrar</Button>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                  ) : null}
                 </TableRow>
               )
             })}
+            {campaigns.length === 0 ? (
+              <TableRow><TableCell colSpan={perms.manageCampaigns && realMode ? 7 : 6} className="py-6 text-center text-sm text-muted-foreground">Nenhuma campanha cadastrada ainda. Crie a primeira abaixo.</TableCell></TableRow>
+            ) : null}
           </TableBody>
         </Table>
+        {editing ? (
+          <div className="flex flex-wrap items-end gap-3 border-t border-border bg-secondary/30 p-3.5 text-sm">
+            <div className="grid min-w-48 flex-1 gap-1">
+              <Label htmlFor="edit-camp-label">Editar nome</Label>
+              <Input id="edit-camp-label" value={editLabel} onChange={(e) => setEditLabel(e.target.value)} className="h-8" />
+            </div>
+            <div className="grid w-36 gap-1">
+              <Label htmlFor="edit-camp-budget">Orçamento (R$)</Label>
+              <Input id="edit-camp-budget" value={editBudget} onChange={(e) => setEditBudget(e.target.value)} className="h-8 text-right tabular-nums" />
+            </div>
+            <Button type="button" size="sm" disabled={busyId === editing.id || editLabel.trim().length < 2} onClick={() => void saveEdit()}>Salvar edição</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => setEditing(null)}>Cancelar</Button>
+          </div>
+        ) : null}
+        {actionMsg ? <p role="status" aria-live="polite" className="border-t border-border px-3.5 py-2 text-xs text-foreground">{actionMsg}</p> : null}
       </section>
 
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        {perms.manageCampaigns ? <CampaignWizard caps={caps} margin={margin} minMarginBp={minMarginBp} /> : (
+        {perms.manageCampaigns ? <CampaignWizard caps={caps} margin={margin} minMarginBp={minMarginBp} realMode={realMode} /> : (
           <section className={cn(card, "p-4 text-sm text-muted-foreground")}>Criar campanhas exige a permissão de gerenciar a Fidelização.</section>
         )}
 
         <section aria-label="Indicações" className={cn(card, "flex flex-col gap-3 p-4")}>
           <h2 className="text-base font-semibold">Indicações</h2>
           <p className="text-xs text-muted-foreground">Indicado sem compra nos últimos 12 meses. Recompensa só depois que a 1ª compra do indicado é liberada. Indicador não muda depois de registrado.</p>
-          <ul className="flex flex-col gap-2">
-            {referrals.map((r) => (
-              <li key={r.referralId} className="min-w-0 rounded-lg border border-border p-3 text-sm">
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                  <strong className="min-w-0 truncate">{r.refereeName ?? "Convite"} ← {r.referrerName}</strong>
-                  <StatusPill tone={REFERRAL[r.status].tone}>{REFERRAL[r.status].label}</StatusPill>
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  {r.blockedReason ? `Motivo: ${r.blockedReason}` : r.convertedAt ? `Convertida em ${dateBR(r.convertedAt)}` : `Registrada em ${dateBR(r.createdAt)} · aguarda liberação da 1ª compra`}
-                </span>
-              </li>
-            ))}
-          </ul>
+          {referrals.length ? (
+            <ul className="flex flex-col gap-2">
+              {referrals.map((r) => (
+                <li key={r.referralId} className="min-w-0 rounded-lg border border-border p-3 text-sm">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                    <strong className="min-w-0 truncate">{r.refereeName ?? "Convite"} ← {r.referrerName}</strong>
+                    <StatusPill tone={REFERRAL[r.status].tone}>{REFERRAL[r.status].label}</StatusPill>
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    {r.blockedReason ? `Motivo: ${r.blockedReason}` : r.convertedAt ? `Convertida em ${dateBR(r.convertedAt)}` : `Registrada em ${dateBR(r.createdAt)} · aguarda liberação da 1ª compra`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-xs text-muted-foreground">Nenhuma indicação registrada ainda.</p>}
           <div className="rounded-lg border border-border p-3 text-sm">
             <h3 className="font-semibold">Cupons ativos</h3>
-            {coupons.map((c) => c.def.params.kind === "CUPOM" ? (
+            {coupons.length ? coupons.map((c) => c.def.params.kind === "CUPOM" ? (
               <p key={c.def.id} className="mt-1"><code className="rounded bg-secondary px-1.5 py-0.5 text-xs font-semibold">{c.def.params.code}</code> · {c.usage.grants} usos · {c.def.params.perMember.uses} por cliente</p>
-            ) : null)}
+            ) : null) : <p className="mt-1 text-xs text-muted-foreground">Nenhum cupom ativo no momento.</p>}
             <p className="mt-1 text-xs text-muted-foreground">Código público, sem verificação de seguidor. Exige cliente identificado no PDV.</p>
           </div>
         </section>
@@ -146,21 +264,78 @@ export function Campaigns({ campaigns, referrals, margin, caps, minMarginBp }: {
 const STEPS = ["Modelo", "Regras", "Público", "Vigência", "Limites e simulação", "Publicar"] as const
 const COMBINABLE: BenefitKind[] = ["CASHBACK", "COUPON", "TRADE_IN", "MANUAL_DISCOUNT"]
 
-function CampaignWizard({ caps, margin, minMarginBp }: { caps: LoyaltyRulesV1["caps"]; margin: CampaignMarginRowView[]; minMarginBp: number }) {
+function CampaignWizard({
+  caps,
+  margin,
+  minMarginBp,
+  realMode,
+}: {
+  caps: LoyaltyRulesV1["caps"]
+  margin: CampaignMarginRowView[]
+  minMarginBp: number
+  realMode: boolean
+}) {
+  const router = useRouter()
   const [step, setStep] = useState(4)
+  const [kind, setKind] = useState<CampaignKind>("CASHBACK_ESPECIAL")
   const [label, setLabel] = useState("Cashback especial de Natal")
   const [rate, setRate] = useState("20")
+  const [couponCode, setCouponCode] = useState("CLUBE10")
+  const [discountReais, setDiscountReais] = useState("10,00")
+  const [minPurchaseReais, setMinPurchaseReais] = useState("50,00")
   const [budget, setBudget] = useState("600,00")
   const [startsAt, setStartsAt] = useState("2026-12-15")
   const [endsAt, setEndsAt] = useState("2026-12-24")
   const [newOnly, setNewOnly] = useState(false)
   const [combos, setCombos] = useState<Set<BenefitKind>>(new Set(["CASHBACK"]))
+  const [publishNow, setPublishNow] = useState(true)
+  const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
 
   const rateBp = parsePercentToBp(rate)
   const budgetC = parseBrlToCentavos(budget)
-  const rateErr = rateBp === null ? "Informe um percentual válido." : rateBp > caps.maxCampaignRateBp ? `Máximo permitido: ${pctFromBp(caps.maxCampaignRateBp)}.` : null
+  const discountC = parseBrlToCentavos(discountReais) ?? 1000
+  const minPurchaseC = parseBrlToCentavos(minPurchaseReais) ?? 5000
+  const rateErr = kind === "CASHBACK_ESPECIAL"
+    ? rateBp === null ? "Informe um percentual válido." : rateBp > caps.maxCampaignRateBp ? `Máximo permitido: ${pctFromBp(caps.maxCampaignRateBp)}.` : null
+    : null
   const budgetErr = budgetC === null ? "Informe um valor em reais." : null
+
+  const params: CampaignDef["params"] =
+    kind === "CUPOM"
+      ? {
+          kind: "CUPOM",
+          code: couponCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || "CLUBE10",
+          discountCentavos: discountC,
+          minPurchaseCentavos: minPurchaseC,
+          categoryCodes: ["capinhas_peliculas"],
+          maxUses: 200,
+          perMember: { uses: 1, periodMonths: 1 },
+        }
+      : kind === "TROCA_CAPINHA"
+        ? {
+            kind: "TROCA_CAPINHA",
+            discountCentavos: discountC,
+            minPurchaseCentavos: minPurchaseC,
+            categoryCodes: ["capinhas_peliculas"],
+            perMember: { uses: 1, periodMonths: 1 },
+          }
+        : kind === "BOAS_VINDAS_OS"
+          ? {
+              kind: "BOAS_VINDAS_OS",
+              bonusCentavos: discountC,
+              minOsCentavos: minPurchaseC,
+              firstOsOnly: true,
+            }
+          : kind === "INDICACAO"
+            ? {
+                kind: "INDICACAO",
+                referrerBonusCentavos: discountC,
+                referrerPoints: 50,
+                refereeDiscountCentavos: discountC,
+                maxPerReferrerPerMonth: 5,
+              }
+            : { kind: "CASHBACK_ESPECIAL", rateBp: rateBp ?? -1, categoryCodes: ["capinhas_peliculas"] }
 
   const def = {
     id: "rascunho-local",
@@ -171,17 +346,65 @@ function CampaignWizard({ caps, margin, minMarginBp }: { caps: LoyaltyRulesV1["c
     budgetCentavos: budgetC ?? -1,
     audience: { tierCodes: [], newMembersOnly: newOnly },
     combinableWith: [...combos],
-    customerText: `${rate}% de volta em capinhas e películas.`,
-    params: { kind: "CASHBACK_ESPECIAL" as const, rateBp: rateBp ?? -1, categoryCodes: ["capinhas_peliculas"] },
+    customerText: kind === "CASHBACK_ESPECIAL" ? `${rate}% de volta em capinhas e películas.` : `${label}.`,
+    params,
   }
   const parsed = campaignDefSchema.safeParse(def)
   const canPublish = parsed.success && !rateErr && !budgetErr
 
+  const submitCampaign = async () => {
+    if (!realMode) { setMsg(DEMO_NOTHING_SAVED); return }
+    if (!parsed.success || budgetC === null) return
+    setBusy(true); setMsg(null)
+    try {
+      const createRes = await fetch("/api/loyalty/campaigns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: label.trim(),
+          startsAt: def.startsAt,
+          endsAt: def.endsAt,
+          budgetCentavos: budgetC,
+          body: {
+            audience: def.audience,
+            combinableWith: def.combinableWith,
+            customerText: def.customerText,
+            params: def.params,
+          },
+        }),
+      })
+      const createJson = (await createRes.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { id?: string } } | null
+      if (!createRes.ok || !createJson?.ok || !createJson.data?.id) {
+        setMsg(createJson?.error ?? "Não foi possível criar a campanha.")
+        return
+      }
+      if (publishNow) {
+        const actRes = await fetch(`/api/loyalty/campaigns/${encodeURIComponent(createJson.data.id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "ATIVA", reason: "Publicação imediata no assistente do HUB" }),
+        })
+        const actJson = (await actRes.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+        if (!actRes.ok || !actJson?.ok) {
+          setMsg(`Campanha criada em rascunho, mas falhou ativação: ${actJson?.error ?? "erro"}`)
+          router.refresh()
+          return
+        }
+      }
+      setMsg(publishNow ? "Campanha criada e publicada com sucesso." : "Campanha salva em rascunho.")
+      router.refresh()
+    } catch {
+      setMsg("Erro de conexão ao salvar campanha.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <section id="nova-campanha" aria-label="Assistente de nova campanha" className={cn(card, "flex scroll-mt-24 flex-col gap-4 p-4")}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-base font-semibold">Nova campanha · Cashback especial</h2>
-        <span className="text-xs text-muted-foreground">Rascunho local desta tela · não é salvo</span>
+        <h2 className="text-base font-semibold">Nova campanha</h2>
+        <span className="text-xs text-muted-foreground">{realMode ? "Grava no servidor ao publicar" : "Rascunho local desta tela · não é salvo"}</span>
       </div>
       <ol aria-label="Etapas" className="flex min-w-0 flex-wrap gap-1.5">
         {STEPS.map((s, i) => (
@@ -194,16 +417,30 @@ function CampaignWizard({ caps, margin, minMarginBp }: { caps: LoyaltyRulesV1["c
       </ol>
 
       {step === 0 ? (
-        <p className="text-sm text-muted-foreground">Modelo escolhido: <strong className="text-foreground">Cashback especial</strong> — taxa que substitui a do nível quando for maior, em categorias escolhidas.</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {(["CASHBACK_ESPECIAL", "CUPOM", "TROCA_CAPINHA", "BOAS_VINDAS_OS", "INDICACAO"] as CampaignKind[]).map((k) => (
+            <Button key={k} type="button" variant={kind === k ? "secondary" : "outline"} className={cn("justify-start", kind === k && "border-primary/50")} onClick={() => setKind(k)}>
+              {k === "CASHBACK_ESPECIAL" ? "Cashback especial" : k === "CUPOM" ? "Cupom promocional" : k === "TROCA_CAPINHA" ? "Troca de capinha" : k === "BOAS_VINDAS_OS" ? "Bônus pós-OS" : "Indicação"}
+            </Button>
+          ))}
+        </div>
       ) : null}
       {step === 1 ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid gap-1.5"><Label htmlFor="cw-label">Nome da campanha</Label><Input id="cw-label" value={label} onChange={(e) => setLabel(e.target.value)} /></div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="cw-rate">Taxa da campanha (%)</Label>
-            <Input id="cw-rate" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} aria-invalid={!!rateErr} aria-describedby="cw-rate-h" className="text-right tabular-nums" />
-            <span id="cw-rate-h" className={cn("text-xs", rateErr ? "text-destructive" : "text-muted-foreground")}>{rateErr ?? "Substitui a taxa do nível quando maior. Nunca soma."}</span>
-          </div>
+          {kind === "CASHBACK_ESPECIAL" ? (
+            <div className="grid gap-1.5">
+              <Label htmlFor="cw-rate">Taxa da campanha (%)</Label>
+              <Input id="cw-rate" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} aria-invalid={!!rateErr} aria-describedby="cw-rate-h" className="text-right tabular-nums" />
+              <span id="cw-rate-h" className={cn("text-xs", rateErr ? "text-destructive" : "text-muted-foreground")}>{rateErr ?? "Substitui a taxa do nível quando maior. Nunca soma."}</span>
+            </div>
+          ) : (
+            <>
+              {kind === "CUPOM" ? <div className="grid gap-1.5"><Label htmlFor="cw-code">Código do cupom</Label><Input id="cw-code" value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} maxLength={16} /></div> : null}
+              <div className="grid gap-1.5"><Label htmlFor="cw-disc">Desconto / Bônus (R$)</Label><Input id="cw-disc" inputMode="decimal" value={discountReais} onChange={(e) => setDiscountReais(e.target.value)} className="text-right tabular-nums" /></div>
+              <div className="grid gap-1.5"><Label htmlFor="cw-min">Compra mínima (R$)</Label><Input id="cw-min" inputMode="decimal" value={minPurchaseReais} onChange={(e) => setMinPurchaseReais(e.target.value)} className="text-right tabular-nums" /></div>
+            </>
+          )}
         </div>
       ) : null}
       {step === 2 ? (
@@ -221,11 +458,18 @@ function CampaignWizard({ caps, margin, minMarginBp }: { caps: LoyaltyRulesV1["c
       {step === 4 ? (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="grid gap-1.5">
-              <Label htmlFor="cw-rate2">Taxa da campanha (%)</Label>
-              <Input id="cw-rate2" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} aria-invalid={!!rateErr} className="text-right tabular-nums" />
-              <span className={cn("text-xs", rateErr ? "text-destructive" : "text-muted-foreground")}>{rateErr ?? "Substitui a taxa do nível quando maior. Nunca soma."}</span>
-            </div>
+            {kind === "CASHBACK_ESPECIAL" ? (
+              <div className="grid gap-1.5">
+                <Label htmlFor="cw-rate2">Taxa da campanha (%)</Label>
+                <Input id="cw-rate2" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} aria-invalid={!!rateErr} className="text-right tabular-nums" />
+                <span className={cn("text-xs", rateErr ? "text-destructive" : "text-muted-foreground")}>{rateErr ?? "Substitui a taxa do nível quando maior. Nunca soma."}</span>
+              </div>
+            ) : (
+              <div className="grid gap-1.5">
+                <Label htmlFor="cw-disc2">Desconto / Bônus (R$)</Label>
+                <Input id="cw-disc2" inputMode="decimal" value={discountReais} onChange={(e) => setDiscountReais(e.target.value)} className="text-right tabular-nums" />
+              </div>
+            )}
             <div className="grid gap-1.5">
               <span className="text-sm font-medium">Teto de resgate desta campanha</span>
               <p className="flex h-8 items-center rounded-md border border-border bg-secondary px-2.5 text-sm tabular-nums">{pctFromBp(caps.campaignRedeemPctBp)} da compra elegível</p>
@@ -271,8 +515,14 @@ function CampaignWizard({ caps, margin, minMarginBp }: { caps: LoyaltyRulesV1["c
       ) : null}
       {step === 5 ? (
         <div className="flex flex-col gap-2 text-sm">
-          <p><strong>{label}</strong> · {rateBp !== null ? pctFromBp(rateBp) : "—"} · {startsAt.split("-").reverse().join("/")} a {endsAt.split("-").reverse().join("/")} · orçamento {budgetC !== null ? brl(budgetC) : "—"}</p>
+          <p><strong>{label}</strong> ({kind}) · {startsAt.split("-").reverse().join("/")} a {endsAt ? endsAt.split("-").reverse().join("/") : "contínua"} · orçamento {budgetC !== null ? brl(budgetC) : "—"}</p>
           <p className="text-muted-foreground">Combina com: {combos.size ? [...combos].map((k) => BENEFIT_LABEL[k]).join(", ") : "nada (bloqueado)"}</p>
+          {realMode ? (
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <Checkbox checked={publishNow} onCheckedChange={(v) => setPublishNow(v === true)} />
+              Ativar campanha imediatamente após criar
+            </label>
+          ) : null}
           {!parsed.success ? (
             <ul className="list-inside list-disc text-destructive">
               {parsed.error.issues.map((i, k) => <li key={k}>{i.path.join(".")}: {i.message}</li>)}
@@ -282,12 +532,14 @@ function CampaignWizard({ caps, margin, minMarginBp }: { caps: LoyaltyRulesV1["c
       ) : null}
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
-        <span role="status" aria-live="polite" className={msg ? "mr-auto max-w-sm text-xs text-muted-foreground" : "sr-only"}>{msg ?? ""}</span>
-        <Button type="button" variant="outline" size="lg" disabled={step === 0} onClick={() => setStep((s) => Math.max(0, s - 1))}>Voltar</Button>
+        <span role="status" aria-live="polite" className={msg ? "mr-auto max-w-sm text-xs text-foreground" : "sr-only"}>{msg ?? ""}</span>
+        <Button type="button" variant="outline" size="lg" disabled={step === 0 || busy} onClick={() => setStep((s) => Math.max(0, s - 1))}>Voltar</Button>
         {step < STEPS.length - 1 ? (
           <Button type="button" size="lg" onClick={() => setStep((s) => s + 1)}>{step === 4 ? "Revisar e publicar" : "Próximo"}</Button>
         ) : (
-          <Button type="button" size="lg" disabled={!canPublish} onClick={() => setMsg(DEMO_NOTHING_SAVED)}>Publicar campanha</Button>
+          <Button type="button" size="lg" disabled={!canPublish || busy} onClick={() => void submitCampaign()}>
+            {busy ? "Salvando…" : publishNow ? "Publicar campanha" : "Salvar rascunho"}
+          </Button>
         )}
       </div>
     </section>

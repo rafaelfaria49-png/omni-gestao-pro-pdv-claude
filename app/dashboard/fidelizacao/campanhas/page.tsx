@@ -12,7 +12,7 @@ export default async function FidelizacaoCampanhasPage() {
     <>
       <HubPageHeader title="Campanhas, cupons e indicações" actions={<Button asChild size="lg"><Link href="#nova-campanha">Nova campanha</Link></Button>} />
       <HubTabs />
-      <Campaigns {...read.data} />
+      <Campaigns {...read.data} realMode={read.status === "REAL"} />
     </>
   )
 }

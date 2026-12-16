@@ -6,7 +6,7 @@ import { brl } from "@/components/fidelizacao/shared/format"
 
 export default async function ClubeIndicacoesPage() {
   const [read, camps] = await Promise.all([loadPortal(), loadCampaigns()])
-  if (read.status === "INDISPONIVEL") return <PortalFrame demo={false}><PortalAccessState kind={read.accessKind ?? "negado"} /></PortalFrame>
+  if (read.status === "INDISPONIVEL") return <PortalFrame demo={false}><PortalAccessState kind={read.accessKind ?? "negado"} canUnlockWithDevice={read.canUnlockWithDevice} /></PortalFrame>
   const campList = camps.status !== "INDISPONIVEL" ? camps.data.campaigns : []
   const ref = campList.find((c) => c.def.params.kind === "INDICACAO")?.def.params
   const coupon = campList.find((c) => c.def.params.kind === "CUPOM")?.def.params

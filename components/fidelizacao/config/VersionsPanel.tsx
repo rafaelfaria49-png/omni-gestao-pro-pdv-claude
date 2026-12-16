@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { useRouter } from "next/navigation"
 import { CheckCircle2, AlertTriangle, XCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -80,7 +81,8 @@ export function VersionsPanel({
   financial: FinancialSimulationView
   realMode?: boolean
 }) {
-  const { current, draft, draftNumber, parsedDraft, changes, issues, replaceDraft } = useConfigDraft()
+  const router = useRouter()
+  const { current, draft, draftNumber, draftVersionId, parsedDraft, changes, issues, replaceDraft } = useConfigDraft()
   const perms = useLoyaltyPerms()
   const [which, setWhich] = useState<"vigente" | "rascunho">("vigente")
   const [redeemRaw, setRedeemRaw] = useState("20,00")
@@ -90,7 +92,61 @@ export function VersionsPanel({
   const [publishing, setPublishing] = useState(false)
   const [diffOf, setDiffOf] = useState<string | null>(null)
 
-  const existingDraft = versions.find((v) => v.status === "RASCUNHO")
+  const existingDraftId = draftVersionId ?? versions.find((v) => v.status === "RASCUNHO")?.id
+
+  const handleServerSimulate = async () => {
+    if (!realMode || !parsedDraft) return
+    setPublishing(true)
+    setMsg(null)
+    try {
+      const saveRes = await fetch("/api/loyalty/config/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId: existingDraftId, rules: parsedDraft }),
+      })
+      const saveJson = (await saveRes.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { versionId?: string } } | null
+      if (!saveRes.ok || !saveJson?.ok || !saveJson.data?.versionId) {
+        setMsg(saveJson?.error ?? "Não foi possível salvar o rascunho para simular.")
+        return
+      }
+      const simRes = await fetch("/api/loyalty/config/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId: saveJson.data.versionId }),
+      })
+      const simJson = (await simRes.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!simRes.ok || !simJson?.ok) {
+        setMsg(simJson?.error ?? "Falha na simulação no servidor.")
+        return
+      }
+      setMsg("Rascunho salvo e simulado no servidor com sucesso.")
+      router.refresh()
+    } finally {
+      setPublishing(false)
+    }
+  }
+
+  const handleCancelScheduled = async (versionId: string) => {
+    if (!realMode) return
+    setPublishing(true)
+    setMsg(null)
+    try {
+      const res = await fetch("/api/loyalty/config/publish", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId, reason: "Cancelamento de publicação agendada no HUB" }),
+      })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!res.ok || !json?.ok) {
+        setMsg(json?.error ?? "Não foi possível cancelar o agendamento.")
+        return
+      }
+      setMsg("Publicação agendada cancelada.")
+      router.refresh()
+    } finally {
+      setPublishing(false)
+    }
+  }
 
   const handlePublish = async () => {
     if (!realMode) {
@@ -107,7 +163,7 @@ export function VersionsPanel({
       const saveRes = await fetch("/api/loyalty/config/draft", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ versionId: existingDraft?.id, rules: parsedDraft }),
+        body: JSON.stringify({ versionId: existingDraftId, rules: parsedDraft }),
       })
       const saveJson = (await saveRes.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { versionId?: string } } | null
       if (!saveRes.ok || !saveJson?.ok || !saveJson.data?.versionId) {
@@ -140,6 +196,7 @@ export function VersionsPanel({
         return
       }
       setMsg(`Versão v${pubJson.data?.number ?? draftNumber} simulada e publicada/agendada com sucesso.`)
+      router.refresh()
     } catch {
       setMsg("Erro de conexão ao publicar regras.")
     } finally {
@@ -237,7 +294,18 @@ export function VersionsPanel({
             ))}
           </TableBody>
         </Table>
-        <p className="mt-2 text-xs text-muted-foreground">Estes números vêm de uma simulação no servidor sobre o rascunho publicado na API; nesta demonstração são fixos e não acompanham as suas edições.</p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            {realMode
+              ? "Estes números vêm da simulação real no servidor sobre o rascunho salvo."
+              : "Estes números vêm de uma simulação no servidor sobre o rascunho publicado na API; nesta demonstração são fixos e não acompanham as suas edições."}
+          </p>
+          {realMode && perms.editRules ? (
+            <Button type="button" variant="outline" size="sm" disabled={publishing || !parsedDraft} onClick={() => void handleServerSimulate()}>
+              {publishing ? "Simulando…" : "Atualizar simulação no servidor"}
+            </Button>
+          ) : null}
+        </div>
       </Section>
 
       <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
@@ -321,6 +389,7 @@ export function VersionsPanel({
                     <div className="flex flex-wrap gap-1">
                       {full && v.status !== "VIGENTE" && v.status !== "RASCUNHO" ? <Button type="button" variant="ghost" size="sm" className="h-8" onClick={() => setDiffOf(v.id)}>Diferenças</Button> : null}
                       {full && v.status !== "RASCUNHO" && perms.editRules ? <Button type="button" variant="ghost" size="sm" className="h-8" onClick={() => replaceDraft(full.rules)}>Duplicar como rascunho</Button> : null}
+                      {realMode && v.status === "AGENDADA" && perms.publishRules ? <Button type="button" variant="ghost" size="sm" className="h-8 text-destructive" disabled={publishing} onClick={() => void handleCancelScheduled(v.id)}>Cancelar agendamento</Button> : null}
                       {!full ? <span className="text-xs text-muted-foreground">detalhes com a API</span> : null}
                     </div>
                   </TableCell>

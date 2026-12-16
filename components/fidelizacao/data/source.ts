@@ -55,7 +55,13 @@ import {
 export type LoyaltyRead<T> =
   | { status: "REAL"; data: T }
   | { status: "DEMO"; data: T }
-  | { status: "INDISPONIVEL"; accessKind?: "negado" | "carteira-bloqueada" | "indisponivel" }
+  | {
+      status: "INDISPONIVEL"
+      accessKind?: "negado" | "pin-bloqueado" | "carteira-bloqueada" | "indisponivel"
+      canUnlockWithDevice?: boolean
+      needsBootstrap?: boolean
+      storeId?: string
+    }
 
 export function loyaltyUiDemoAllowed(env: Record<string, string | undefined> = process.env): boolean {
   if (env.LOYALTY_KILL_SWITCH === "1") return false
@@ -95,7 +101,9 @@ async function readHub<T>(
     if (ctx) {
       // Loja autenticada e habilitada: NUNCA faz fallback silencioso para DEMO.
       const real = await loadReal({ prisma, queries }, ctx.storeId, new Date())
-      return real ? { status: "REAL", data: real } : { status: "INDISPONIVEL" }
+      return real
+        ? { status: "REAL", data: real }
+        : { status: "INDISPONIVEL", needsBootstrap: true, storeId: ctx.storeId }
     }
   }
   return demoFallback(makeDemo, env)
@@ -196,6 +204,7 @@ export type ConfigView = {
   financial: FinancialSimulationDTO
   campaigns: CampaignListItemDTO[]
   clubName: string
+  programStatus?: "ATIVO" | "ACUMULO_PAUSADO" | "ENCERRANDO" | "ENCERRADO"
 }
 
 export const loadConfig = (env?: Record<string, string | undefined>) =>
@@ -256,16 +265,35 @@ export async function loadPortal(env: Record<string, string | undefined> = proce
         import("@/lib/loyalty/server/portal-auth"),
         import("@/lib/prisma"),
       ])
-      rawToken = (await cookies()).get(portalAuth.PORTAL_SESSION_COOKIE)?.value ?? null
+      const jar = await cookies()
+      rawToken = jar.get(portalAuth.PORTAL_SESSION_COOKIE)?.value ?? null
       if (rawToken) {
         const now = new Date()
         const auth = await portalAuth.authenticatePortalSession(prisma, { rawToken, now, env })
         if (!auth.ok) {
-          return { status: "INDISPONIVEL", accessKind: auth.kind }
+          const device = portalAuth.verifyPortalDeviceCookie(jar.get(portalAuth.PORTAL_DEVICE_COOKIE)?.value, env)
+          return { status: "INDISPONIVEL", accessKind: auth.kind, canUnlockWithDevice: Boolean(device) }
         }
-        const wallet = await portalAuth.queryPortalWallet(prisma, auth.ctx, now)
+        const wallet = await portalAuth.queryPortalWallet(prisma, {
+          storeId: auth.ctx.storeId,
+          memberId: auth.ctx.memberId,
+          currentSessionId: auth.ctx.sessionId,
+          now,
+        })
         if (!wallet) return { status: "INDISPONIVEL", accessKind: "indisponivel" }
         return { status: "REAL", data: wallet }
+      }
+      const device = portalAuth.verifyPortalDeviceCookie(jar.get(portalAuth.PORTAL_DEVICE_COOKIE)?.value, env)
+      if (device) {
+        const sec = await portalAuth.getPortalSecuritySummary(prisma, device.storeId, device.memberId)
+        return {
+          status: "INDISPONIVEL",
+          accessKind: sec.pinLocked ? "pin-bloqueado" : "negado",
+          canUnlockWithDevice: !sec.pinLocked,
+        }
+      }
+      if (env.LOYALTY_UI_DEMO !== "1") {
+        return { status: "INDISPONIVEL", accessKind: "negado", canUnlockWithDevice: false }
       }
     } catch {
       rawToken = null

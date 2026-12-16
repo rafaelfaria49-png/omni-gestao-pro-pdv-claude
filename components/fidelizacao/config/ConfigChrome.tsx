@@ -33,7 +33,7 @@ export function ConfigModeToggle() {
 }
 
 export function ConfigVersionBar() {
-  const { current, draftNumber, changes, issues, discard } = useConfigDraft()
+  const { realMode, current, draftNumber, changes, issues, discard, saveDraft, savingDraft, saveMessage } = useConfigDraft()
   const perms = useLoyaltyPerms()
   const pathname = usePathname() ?? BASE
   const step = pathname.startsWith(`${BASE}/versoes`) ? (issues.length ? 1 : 3) : 0
@@ -42,7 +42,8 @@ export function ConfigVersionBar() {
       <div className="flex min-w-0 flex-wrap items-center gap-2.5 text-sm">
         <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-bold tracking-wide">RASCUNHO v{draftNumber}</span>
         <span className="min-w-0 flex-1">
-          Editando um rascunho local. <strong>A versão vigente (v{current.number}, desde {current.effectiveFrom ? dateBR(current.effectiveFrom) : "—"}) não muda</strong> até a publicação.{" "}
+          {realMode ? "Editando rascunho persistível. " : "Editando um rascunho local. "}
+          <strong>A versão vigente (v{current.number}, desde {current.effectiveFrom ? dateBR(current.effectiveFrom) : "—"}) não muda</strong> até a publicação.{" "}
           {changes.length} {changes.length === 1 ? "alteração não publicada" : "alterações não publicadas"}
           {issues.length ? ` · ${issues.length} ${issues.length === 1 ? "erro" : "erros"} para corrigir` : ""}.
         </span>
@@ -56,8 +57,14 @@ export function ConfigVersionBar() {
             </li>
           ))}
         </ol>
-        <div className="flex flex-wrap gap-2">
-          {perms.editRules ? <Button type="button" variant="outline" size="lg" disabled={!changes.length} onClick={discard}>Descartar</Button> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {saveMessage ? <span role="status" aria-live="polite" className="text-xs text-muted-foreground">{saveMessage}</span> : null}
+          {perms.editRules ? <Button type="button" variant="outline" size="lg" disabled={!changes.length || savingDraft} onClick={discard}>Descartar</Button> : null}
+          {realMode && perms.editRules ? (
+            <Button type="button" variant="secondary" size="lg" disabled={savingDraft || issues.length > 0} onClick={() => void saveDraft()}>
+              {savingDraft ? "Salvando…" : "Salvar rascunho"}
+            </Button>
+          ) : null}
           <Button asChild size="lg"><Link href={`${BASE}/versoes#simulador`}>Simular alterações</Link></Button>
         </div>
       </div>

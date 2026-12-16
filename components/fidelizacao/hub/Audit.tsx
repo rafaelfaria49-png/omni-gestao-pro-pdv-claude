@@ -45,6 +45,8 @@ export function Audit({
               <div className="mt-auto pt-1">
                 {g.key === "pontuacao" ? (
                   <ReconcileButton realMode={realMode} label={g.action} size="default" />
+                ) : realMode ? (
+                  <Button asChild variant="outline" size="default"><Link href="/dashboard/fidelizacao/configuracoes">{g.action}</Link></Button>
                 ) : (
                   <DemoActionButton size="default">{g.action}</DemoActionButton>
                 )}

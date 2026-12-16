@@ -12,7 +12,7 @@ const PREVIEW: PortalAccessKind[] = ["negado", "pin-bloqueado", "carteira-bloque
 export default async function ClubeCarteiraPage({ searchParams }: { searchParams: Promise<{ estado?: string }> }) {
   const read = await loadPortal()
   if (read.status === "INDISPONIVEL") {
-    return <PortalFrame demo={false}><PortalAccessState kind={read.accessKind ?? "negado"} /></PortalFrame>
+    return <PortalFrame demo={false}><PortalAccessState kind={read.accessKind ?? "negado"} canUnlockWithDevice={read.canUnlockWithDevice} /></PortalFrame>
   }
   const { estado } = await searchParams
   const preview = read.status === "DEMO" ? PREVIEW.find((k) => k === estado) : undefined
