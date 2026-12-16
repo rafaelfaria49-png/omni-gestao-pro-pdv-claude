@@ -101,6 +101,21 @@ export const perkDefSchema = z.object({
 })
 export type PerkDef = z.infer<typeof perkDefSchema>
 
+/** Identidade visual do Clube (opcional nas regras versionadas; retrocompatível com C0–C3). */
+export const clubIdentitySchema = z.object({
+  clubName: z.string().trim().min(1).max(60),
+  shortName: z.string().trim().min(1).max(24).optional(),
+  accent: z.enum(["primary", "purple", "info"]).default("primary"),
+})
+export type ClubIdentity = z.infer<typeof clubIdentitySchema>
+
+/** Elegibilidade de serviços da OS para bônus pós-assistência e pontuação. */
+export const osServiceEligibilitySchema = z.object({
+  eligibleServiceKeywords: z.array(z.string().trim().min(1).max(60)).max(50).default([]),
+  excludedServiceKeywords: z.array(z.string().trim().min(1).max(60)).max(50).default([]),
+})
+export type OsServiceEligibility = z.infer<typeof osServiceEligibilitySchema>
+
 const pairSchema = z.tuple([benefitKindSchema, benefitKindSchema])
 
 export const loyaltyRulesV1Schema = z
@@ -163,6 +178,12 @@ export const loyaltyRulesV1Schema = z
     }),
     quote: z.object({ ttlMinutes: z.number().int().min(1).max(60) }),
     perks: z.array(perkDefSchema).max(30).default([]),
+    /** Identidade visual opcional do Clube (nome, nome curto, acento semântico). */
+    identity: clubIdentitySchema.optional(),
+    /** Mapeamento categoria do estoque (normalizada) → código da categoria do Clube. */
+    categoryMapping: z.record(z.string().trim().min(1).max(80), slugSchema).optional(),
+    /** Elegibilidade de serviços da OS para bônus de boas-vindas. */
+    osEligibility: osServiceEligibilitySchema.optional(),
   })
   .superRefine((r, ctx) => {
     const codes = r.tiers.map((t) => t.code)
@@ -200,6 +221,13 @@ export const loyaltyRulesV1Schema = z
       for (const k of Object.keys(p.byTier)) if (!tierSet.has(k)) ctx.addIssue({ code: "custom", path: ["perks", i, "byTier"], message: `nível desconhecido: ${k}` })
       for (const c of p.categoryCodes) if (!catSet.has(c)) ctx.addIssue({ code: "custom", path: ["perks", i, "categoryCodes"], message: `categoria desconhecida: ${c}` })
     })
+    if (r.categoryMapping) {
+      for (const [stockCat, clubCat] of Object.entries(r.categoryMapping)) {
+        if (!catSet.has(clubCat)) {
+          ctx.addIssue({ code: "custom", path: ["categoryMapping", stockCat], message: `categoria do Clube desconhecida: ${clubCat}` })
+        }
+      }
+    }
   })
 export type LoyaltyRulesV1 = z.infer<typeof loyaltyRulesV1Schema>
 

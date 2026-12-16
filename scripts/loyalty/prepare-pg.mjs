@@ -19,7 +19,10 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-const MIGRATION = "20261214090000_omni_loyalty_foundation"
+const MIGRATIONS = [
+  "20261214090000_omni_loyalty_foundation",
+  "20261216090000_omni_loyalty_portal_and_offers",
+]
 const url = (process.env.LOYALTY_TEST_DATABASE_URL ?? "").trim()
 if (!url) throw new Error("BLOQUEIO_EXPLICITO_PG: defina LOYALTY_TEST_DATABASE_URL (PostgreSQL local descartável).")
 const parsed = new URL(url)
@@ -72,9 +75,11 @@ try {
       ('qa-loy-cli-b1','qa-loy-loja-b','Cliente B1','11900000003');`)
   snapshot("antes")
 
-  const migrationFile = join("prisma", "migrations", MIGRATION, "migration.sql")
-  prisma(["db", "execute", "--url", url, "--file", migrationFile])
-  console.log(`MIGRATION_OK ${MIGRATION}`)
+  for (const mig of MIGRATIONS) {
+    const migrationFile = join("prisma", "migrations", mig, "migration.sql")
+    prisma(["db", "execute", "--url", url, "--file", migrationFile])
+    console.log(`MIGRATION_OK ${mig}`)
+  }
   snapshot("depois")
 
   const drift = prisma(["migrate", "diff", "--from-url", url, "--to-schema-datamodel", "prisma/schema.prisma", "--script"])
@@ -89,19 +94,23 @@ try {
     `NOT EXISTS (SELECT 1 FROM "_qa_loy_snapshot" a JOIN "_qa_loy_snapshot" d ON d.tabela = a.tabela AND d.tag = 'depois' WHERE a.tag = 'antes' AND a.linhas <> d.linhas)`,
     "nenhuma tabela pré-existente mudou de contagem")
   assertSql("clube_vazio",
-    `(SELECT count(*) FROM "_qa_loy_snapshot" WHERE tag = 'depois' AND tabela LIKE 'loyalty_%') = 17 AND NOT EXISTS (SELECT 1 FROM "_qa_loy_snapshot" WHERE tag = 'depois' AND tabela LIKE 'loyalty_%' AND linhas > 0)`,
-    "17 tabelas do Clube criadas e todas vazias (nenhum programa ativado)")
-  assertSql("gatilhos", `(SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'loyalty_%' AND NOT tgisinternal) = 11`, "11 gatilhos de integridade")
-  assertSql("checks", `(SELECT count(*) FROM pg_constraint WHERE conname LIKE 'loyalty_%_chk' AND contype = 'c') >= 40`, "CHECKs do Clube presentes")
+    `(SELECT count(*) FROM "_qa_loy_snapshot" WHERE tag = 'depois' AND tabela LIKE 'loyalty_%') = 22 AND NOT EXISTS (SELECT 1 FROM "_qa_loy_snapshot" WHERE tag = 'depois' AND tabela LIKE 'loyalty_%' AND linhas > 0)`,
+    "22 tabelas do Clube criadas (C1 + C1-B) e todas vazias (nenhum programa ativado)")
+  assertSql("gatilhos", `(SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'loyalty_%' AND NOT tgisinternal) = 12`, "12 gatilhos de integridade")
+  assertSql("checks", `(SELECT count(*) FROM pg_constraint WHERE conname LIKE 'loyalty_%_chk' AND contype = 'c') >= 48`, "CHECKs do Clube presentes (C1 + C1-B)")
 
   if (process.argv.includes("--down-up")) {
-    prisma(["db", "execute", "--url", url, "--file", join("prisma", "migrations", MIGRATION, "down.sql")])
+    for (const mig of [...MIGRATIONS].reverse()) {
+      prisma(["db", "execute", "--url", url, "--file", join("prisma", "migrations", mig, "down.sql")])
+    }
     snapshot("revertido")
     assertSql("down_so_clube",
       `NOT EXISTS (SELECT 1 FROM "_qa_loy_snapshot" WHERE tag = 'revertido' AND tabela LIKE 'loyalty_%')
        AND NOT EXISTS (SELECT 1 FROM "_qa_loy_snapshot" a LEFT JOIN "_qa_loy_snapshot" r ON r.tabela = a.tabela AND r.tag = 'revertido' WHERE a.tag = 'antes' AND (r.linhas IS NULL OR r.linhas <> a.linhas))`,
-      "down.sql removeu só o Clube; tabelas existentes e dados intactos")
-    prisma(["db", "execute", "--url", url, "--file", migrationFile])
+      "down.sql removeu só o Clube (C1-B + C1); tabelas existentes e dados intactos")
+    for (const mig of MIGRATIONS) {
+      prisma(["db", "execute", "--url", url, "--file", join("prisma", "migrations", mig, "migration.sql")])
+    }
     console.log("REAPLICADA_OK depois do down.sql")
   }
 

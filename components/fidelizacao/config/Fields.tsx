@@ -35,9 +35,21 @@ export function formatChange(kind: FieldKind, v: unknown): string {
   return String(v)
 }
 
-/** Selo "ALTERADO" (texto, nunca só cor). Tom `info`: alteração pendente não é erro — `primary` é vermelho no tema claro. */
+/**
+ * Selo "ALTERADO" (texto + borda, nunca só cor). Tom `info` semântico com contraste >= 4,5:1
+ * nos temas Claro, Midnight e Black Edition sem alterar `app/globals.css`.
+ */
 export function ChangedTag({ className }: { className?: string }) {
-  return <span className={cn("rounded bg-info px-1 py-px text-[9px] font-bold tracking-wide text-background", className)}>ALTERADO</span>
+  return (
+    <span
+      className={cn(
+        "rounded border border-info/50 bg-info/15 px-1 py-px text-[9px] font-bold tracking-wide text-foreground",
+        className,
+      )}
+    >
+      ALTERADO
+    </span>
+  )
 }
 
 /**

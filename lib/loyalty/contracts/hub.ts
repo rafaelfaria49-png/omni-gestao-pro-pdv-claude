@@ -51,6 +51,11 @@ export type MemberListItemDTO = {
   points12m: number
   lastPurchaseAt: string | null
   whatsappOptIn: boolean
+  /** Próximo lote a vencer (opcional para retrocompatibilidade com C0). */
+  nextExpiryAt?: string | null
+  nextExpiryCentavos?: Centavos
+  /** Membro também é usuário/funcionário da loja (antifraude de autobenefício). */
+  isStaff?: boolean
 }
 
 export type MemberListQuery = { search?: string; tierCode?: string; status?: MemberStatus; cursor?: string; limit?: number }
@@ -86,7 +91,13 @@ export type MemberDetailDTO = MemberListItemDTO & {
   ledger: LedgerLineDTO[]
   perks: PerkView[]
   referralCode: string
-  consents: { regulamentoVersion: string | null; whatsappPromocional: boolean; updatedAt: string | null }
+  consents: {
+    regulamentoVersion: string | null
+    whatsappPromocional: boolean
+    balanceAlerts?: boolean
+    supportsBalanceAlertsConsent?: boolean
+    updatedAt: string | null
+  }
 }
 
 export type CampaignListItemDTO = { def: CampaignDef; usage: CampaignUsage; budgetUsedBp: number; returnRatioBp: number | null }
@@ -139,4 +150,104 @@ export type PortalHomeDTO = {
   perks: PerkView[]
   nextTierTeaser: { tierLabel: string; perkLabels: string[] } | null
   referralCode: string
+}
+
+/** Relatórios do HUB (movimento mensal, custo por categoria×nível e ranking operacional). */
+export type ReportsDTO = {
+  periodLabel: string
+  movement: {
+    month: string
+    issuedCentavos: Centavos
+    usedCentavos: Centavos
+    expiredCentavos: Centavos
+    reversedCentavos: Centavos
+  }[]
+  costByCategory: {
+    categoryLabel: string
+    byTier: Record<string, Centavos | null>
+    revenueShareBp: number | null
+  }[]
+  operators: {
+    name: string
+    enrollments: number
+    usedCentavos: Centavos
+    coupons: number
+    tradeIns: number
+    signal: string | null
+  }[]
+}
+
+/** Estado das integrações exibido na aba Auditoria e Integrações. */
+export type IntegrationStatusDTO = {
+  key: string
+  title: string
+  status: string
+  tone: "success" | "warning" | "info" | "muted"
+  lines: string[]
+  action: string | null
+}
+
+/** Simulação financeira comparativa entre versão vigente e rascunho. */
+export type FinancialSimulationDTO = {
+  baseLabel: string
+  monthlyCost: { currentCentavos: Centavos; draftCentavos: Centavos }
+  costRevenueBp: { current: number; draft: number; ceiling: number }
+  marginCappedSkus: number
+  newOutstandingCentavos: Centavos
+  byTier: {
+    tierCode: string
+    tierLabel: string
+    membersCurrent: number
+    membersDraft: number
+    cashbackCurrentCentavos: Centavos
+    cashbackDraftCentavos: Centavos
+  }[]
+}
+
+/** Margin Guard por categoria na avaliação de campanhas. */
+export type CampaignMarginRowDTO = {
+  categoryLabel: string
+  avgPriceCentavos: Centavos | null
+  avgCostCentavos: Centavos | null
+  marginAfterBp: number | null
+  note: string
+  ok: boolean | null
+}
+
+export type PortalDeviceDTO = {
+  sessionId?: string
+  label: string
+  activatedAt: string
+  lastSeenAt?: string | null
+  current: boolean
+}
+
+export type PortalReferralItemDTO = {
+  name: string
+  status: "LIBERADA" | "PENDENTE" | "AGUARDANDO"
+  detail: string
+  statusText: string
+}
+
+export type PortalPreferencesDTO = {
+  balanceAlerts: boolean
+  balanceAlertsSince: string | null
+  offers: boolean
+  supportsBalanceAlertsConsent?: boolean
+}
+
+/** Complemento autenticado do Portal do Cliente (carteira, extrato, indicações, dispositivos, preferências). */
+export type PortalExtrasDTO = {
+  memberFullName: string
+  memberSince: string
+  points: number
+  nextTierMinPoints: number | null
+  nextRelease: { at: string; centavos: Centavos } | null
+  ledger: LedgerLineDTO[]
+  referrals: PortalReferralItemDTO[]
+  referralsThisMonth: number
+  referralMonthlyCap: number
+  preferences: PortalPreferencesDTO
+  devices: PortalDeviceDTO[]
+  regulamento: { version: string; acceptedAt: string }
 }

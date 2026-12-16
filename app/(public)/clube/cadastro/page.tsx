@@ -5,12 +5,13 @@ import { PortalSignup } from "@/components/fidelizacao/portal/PortalSignup"
 import { loadPublicProgram } from "@/components/fidelizacao/data/source"
 
 /** Cadastro pelo QR do balcão (telas). O envio real e o código de confirmação são do servidor. */
-export default function ClubeCadastroPage() {
-  const read = loadPublicProgram()
-  if (read.status !== "DEMO") return <PortalFrame demo={false}><PortalAccessState kind="indisponivel" /></PortalFrame>
+export default async function ClubeCadastroPage({ searchParams }: { searchParams: Promise<{ loja?: string }> }) {
+  const { loja } = await searchParams
+  const read = await loadPublicProgram(loja)
+  if (read.status === "INDISPONIVEL") return <PortalFrame demo={false}><PortalAccessState kind="indisponivel" /></PortalFrame>
   return (
-    <PortalFrame demo>
-      <PortalSignup clubName={read.data.clubName} regulamentoVersion="v2" summary={regulationSummary(read.data.rules)} demo />
+    <PortalFrame demo={read.status === "DEMO"}>
+      <PortalSignup clubName={read.data.clubName} regulamentoVersion={read.data.regulamentoVersion} summary={regulationSummary(read.data.rules)} demo={read.status === "DEMO"} />
     </PortalFrame>
   )
 }

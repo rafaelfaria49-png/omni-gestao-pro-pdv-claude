@@ -5552,8 +5552,12 @@ model LoyaltyMember {
   benefitUses  LoyaltyBenefitUse[]
   referralsOut LoyaltyReferral[]   @relation("LoyaltyReferrer")
   referralIn   LoyaltyReferral?    @relation("LoyaltyReferee")
-  portalCodes  LoyaltyPortalCode[]
-  portalSessions LoyaltyPortalSession[]
+  portalCodes      LoyaltyPortalCode[]
+  portalSessions   LoyaltyPortalSession[]
+  portalCredential LoyaltyPortalCredential?
+  portalPasskeys   LoyaltyPortalPasskey[]
+  portalChallenges LoyaltyPortalChallenge[]
+  pendingOffers    LoyaltyPendingOffer[]
 
   @@unique([id, programId, storeId])
   @@unique([programId, clienteId])
@@ -5569,7 +5573,7 @@ model LoyaltyConsent {
   programId   String
   memberId    String
   member      LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
-  /// REGULAMENTO | WHATSAPP_PROMOCIONAL
+  /// REGULAMENTO | WHATSAPP_PROMOCIONAL | AVISOS_SALDO
   kind        String
   granted     Boolean
   textVersion String
@@ -5692,7 +5696,8 @@ model LoyaltyCampaign {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
-  benefitUses LoyaltyBenefitUse[]
+  benefitUses   LoyaltyBenefitUse[]
+  pendingOffers LoyaltyPendingOffer[]
 
   @@unique([id, programId, storeId])
   @@unique([programId, couponCode])
@@ -5767,19 +5772,124 @@ model LoyaltyPortalCode {
 
 /// Sessão do portal (token guardado só como hash; só leitura; expira).
 model LoyaltyPortalSession {
-  id         String        @id @default(cuid())
-  storeId    String
-  programId  String
-  memberId   String
-  member     LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
-  tokenHash  String        @unique
-  expiresAt  DateTime
-  revokedAt  DateTime?
-  lastSeenAt DateTime?
-  createdAt  DateTime      @default(now())
+  id            String        @id @default(cuid())
+  storeId       String
+  programId     String
+  memberId      String
+  member        LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  tokenHash     String        @unique
+  deviceLabel   String        @default("Dispositivo")
+  /// ATIVACAO_BALCAO_COM_CODIGO | PIN | PASSKEY | RENOVACAO
+  authMethod    String        @default("ATIVACAO_BALCAO_COM_CODIGO")
+  rotatedFromId String?
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  lastSeenAt    DateTime?
+  createdAt     DateTime      @default(now())
 
   @@index([memberId])
   @@map("loyalty_portal_sessions")
+}
+
+/// Credencial persistente do portal (PIN de 6 dígitos com scrypt, tentativas e bloqueio).
+model LoyaltyPortalCredential {
+  id                   String        @id @default(cuid())
+  storeId              String
+  programId            String
+  memberId             String        @unique
+  member               LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  pinHash              String?
+  pinSetAt             DateTime?
+  pinFailedAttempts    Int           @default(0)
+  pinLockedUntil       DateTime?
+  pinLockedPermanently Boolean       @default(false)
+  recoveryRequired     Boolean       @default(false)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  @@unique([memberId, programId, storeId])
+  @@map("loyalty_portal_credentials")
+}
+
+/// Credencial WebAuthn / Passkey do portal (chave pública SPKI + contador anti-replay).
+model LoyaltyPortalPasskey {
+  id            String        @id @default(cuid())
+  storeId       String
+  programId     String
+  memberId      String
+  member        LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  credentialId  String        @unique
+  publicKeySpki String
+  algorithm     Int           @default(-7)
+  counter       BigInt        @default(0)
+  deviceLabel   String        @default("Dispositivo")
+  transports    Json?         @db.JsonB
+  createdAt     DateTime      @default(now())
+  lastUsedAt    DateTime?
+  revokedAt     DateTime?
+
+  @@index([storeId, memberId, revokedAt])
+  @@map("loyalty_portal_passkeys")
+}
+
+/// Desafio WebAuthn de uso único com validação de RP ID, origin e expiração curta.
+model LoyaltyPortalChallenge {
+  id            String        @id @default(cuid())
+  storeId       String
+  programId     String
+  memberId      String
+  member        LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  /// REGISTER | AUTHENTICATE
+  purpose       String
+  challengeHash String        @unique
+  rpId          String
+  origin        String
+  expiresAt     DateTime
+  consumedAt    DateTime?
+  createdAt     DateTime      @default(now())
+
+  @@index([memberId, purpose, expiresAt])
+  @@map("loyalty_portal_challenges")
+}
+
+/// Controle persistente de taxa/brute-force do portal (independente de rollback de transação).
+model LoyaltyPortalRateLimit {
+  id           String    @id @default(cuid())
+  bucketKey    String    @unique
+  windowStart  DateTime
+  attempts     Int       @default(1)
+  blockedUntil DateTime?
+  updatedAt    DateTime  @updatedAt
+
+  @@map("loyalty_portal_rate_limits")
+}
+
+/// Oferta pendente de acessórios gerada na entrega da OS para resgate no PDV.
+model LoyaltyPendingOffer {
+  id               String           @id @default(cuid())
+  storeId          String
+  programId        String
+  memberId         String
+  member           LoyaltyMember    @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  osId             String
+  campaignId       String?
+  campaign         LoyaltyCampaign? @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  label            String
+  categoryCodes    Json             @db.JsonB
+  discountCentavos Int              @default(0)
+  discountBp       Int              @default(0)
+  /// PENDENTE | APLICADA | EXPIRADA | CANCELADA
+  status           String           @default("PENDENTE")
+  expiresAt        DateTime
+  consumedSaleId   String?
+  consumedAt       DateTime?
+  createdById      String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@unique([storeId, osId, memberId])
+  @@index([storeId, memberId, status, expiresAt])
+  @@map("loyalty_pending_offers")
 }
 
 /// Pedido persistido de acúmulo/estorno (fila de domínio). `sourceKey` único por loja = OS recebida por

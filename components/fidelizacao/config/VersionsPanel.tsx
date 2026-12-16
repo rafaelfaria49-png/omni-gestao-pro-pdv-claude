@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { useRouter } from "next/navigation"
 import { CheckCircle2, AlertTriangle, XCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -69,15 +70,139 @@ function runQuote(rules: LoyaltyRulesV1 | null, versionId: string, redeem: numbe
   }
 }
 
-export function VersionsPanel({ versionList, versions, financial }: { versionList: VersionRow[]; versions: LoyaltyRulesVersion[]; financial: FinancialSimulationView }) {
-  const { current, draft, draftNumber, parsedDraft, changes, issues, replaceDraft } = useConfigDraft()
+export function VersionsPanel({
+  versionList,
+  versions,
+  financial,
+  realMode = false,
+}: {
+  versionList: VersionRow[]
+  versions: LoyaltyRulesVersion[]
+  financial: FinancialSimulationView
+  realMode?: boolean
+}) {
+  const router = useRouter()
+  const { current, draft, draftNumber, draftVersionId, parsedDraft, changes, issues, replaceDraft } = useConfigDraft()
   const perms = useLoyaltyPerms()
   const [which, setWhich] = useState<"vigente" | "rascunho">("vigente")
   const [redeemRaw, setRedeemRaw] = useState("20,00")
   const [when, setWhen] = useState<"meia-noite" | "data">("data")
   const [date, setDate] = useState("2027-01-01")
   const [msg, setMsg] = useState<string | null>(null)
+  const [publishing, setPublishing] = useState(false)
   const [diffOf, setDiffOf] = useState<string | null>(null)
+
+  const existingDraftId = draftVersionId ?? versions.find((v) => v.status === "RASCUNHO")?.id
+
+  const handleServerSimulate = async () => {
+    if (!realMode || !parsedDraft) return
+    setPublishing(true)
+    setMsg(null)
+    try {
+      const saveRes = await fetch("/api/loyalty/config/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId: existingDraftId, rules: parsedDraft }),
+      })
+      const saveJson = (await saveRes.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { versionId?: string } } | null
+      if (!saveRes.ok || !saveJson?.ok || !saveJson.data?.versionId) {
+        setMsg(saveJson?.error ?? "Não foi possível salvar o rascunho para simular.")
+        return
+      }
+      const simRes = await fetch("/api/loyalty/config/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId: saveJson.data.versionId }),
+      })
+      const simJson = (await simRes.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!simRes.ok || !simJson?.ok) {
+        setMsg(simJson?.error ?? "Falha na simulação no servidor.")
+        return
+      }
+      setMsg("Rascunho salvo e simulado no servidor com sucesso.")
+      router.refresh()
+    } finally {
+      setPublishing(false)
+    }
+  }
+
+  const handleCancelScheduled = async (versionId: string) => {
+    if (!realMode) return
+    setPublishing(true)
+    setMsg(null)
+    try {
+      const res = await fetch("/api/loyalty/config/publish", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId, reason: "Cancelamento de publicação agendada no HUB" }),
+      })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!res.ok || !json?.ok) {
+        setMsg(json?.error ?? "Não foi possível cancelar o agendamento.")
+        return
+      }
+      setMsg("Publicação agendada cancelada.")
+      router.refresh()
+    } finally {
+      setPublishing(false)
+    }
+  }
+
+  const handlePublish = async () => {
+    if (!realMode) {
+      setMsg(DEMO_NOTHING_SAVED)
+      return
+    }
+    if (!parsedDraft) {
+      setMsg(LOYALTY_ERROR_MESSAGES_PT.RULES_INVALID)
+      return
+    }
+    setPublishing(true)
+    setMsg(null)
+    try {
+      const saveRes = await fetch("/api/loyalty/config/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId: existingDraftId, rules: parsedDraft }),
+      })
+      const saveJson = (await saveRes.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { versionId?: string } } | null
+      if (!saveRes.ok || !saveJson?.ok || !saveJson.data?.versionId) {
+        setMsg(saveJson?.error ?? "Não foi possível salvar o rascunho.")
+        return
+      }
+      const versionId = saveJson.data.versionId
+      const simRes = await fetch("/api/loyalty/config/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId }),
+      })
+      const simJson = (await simRes.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!simRes.ok || !simJson?.ok) {
+        setMsg(simJson?.error ?? "Falha na simulação obrigatória.")
+        return
+      }
+      const effectiveFrom =
+        when === "data" && date
+          ? new Date(`${date}T03:00:00.000Z`).toISOString()
+          : new Date(Date.now() + 60_000).toISOString()
+      const pubRes = await fetch("/api/loyalty/config/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId, effectiveFrom }),
+      })
+      const pubJson = (await pubRes.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { number?: number } } | null
+      if (!pubRes.ok || !pubJson?.ok) {
+        setMsg(pubJson?.error ?? "Não foi possível agendar a publicação.")
+        return
+      }
+      setMsg(`Versão v${pubJson.data?.number ?? draftNumber} simulada e publicada/agendada com sucesso.`)
+      router.refresh()
+    } catch {
+      setMsg("Erro de conexão ao publicar regras.")
+    } finally {
+      setPublishing(false)
+    }
+  }
 
   const redeem = parseBrlToCentavos(redeemRaw)
   const sim = useMemo(() => runQuote(which === "vigente" ? current.rules : parsedDraft, which === "vigente" ? current.id : "rascunho-local", redeem ?? 0), [which, current, parsedDraft, redeem])
@@ -169,7 +294,18 @@ export function VersionsPanel({ versionList, versions, financial }: { versionLis
             ))}
           </TableBody>
         </Table>
-        <p className="mt-2 text-xs text-muted-foreground">Estes números vêm de uma simulação no servidor sobre o rascunho publicado na API; nesta demonstração são fixos e não acompanham as suas edições.</p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            {realMode
+              ? "Estes números vêm da simulação real no servidor sobre o rascunho salvo."
+              : "Estes números vêm de uma simulação no servidor sobre o rascunho publicado na API; nesta demonstração são fixos e não acompanham as suas edições."}
+          </p>
+          {realMode && perms.editRules ? (
+            <Button type="button" variant="outline" size="sm" disabled={publishing || !parsedDraft} onClick={() => void handleServerSimulate()}>
+              {publishing ? "Simulando…" : "Atualizar simulação no servidor"}
+            </Button>
+          ) : null}
+        </div>
       </Section>
 
       <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
@@ -225,7 +361,9 @@ export function VersionsPanel({ versionList, versions, financial }: { versionLis
           </div>
           <div className="flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border p-3">
             <p className="text-sm text-muted-foreground">Publicar exige o seu PIN de gerente. Depois de publicada, a v{draftNumber} não pode ser editada; mudanças viram v{draftNumber + 1}.</p>
-            <Button type="button" size="lg" disabled={!canPublish} onClick={() => setMsg(DEMO_NOTHING_SAVED)}>Agendar publicação da v{draftNumber}</Button>
+            <Button type="button" size="lg" disabled={!canPublish || publishing} onClick={() => void handlePublish()}>
+              {publishing ? "Publicando…" : `Agendar publicação da v${draftNumber}`}
+            </Button>
             {!perms.publishRules ? <p className="text-xs text-muted-foreground">Publicar exige permissão de gerenciar a Fidelização e o Financeiro.</p> : null}
             {issues.length ? <p className="text-xs text-destructive">{LOYALTY_ERROR_MESSAGES_PT.RULES_INVALID}</p> : null}
             <p role="status" aria-live="polite" className={msg ? "text-xs text-muted-foreground" : "sr-only"}>{msg ?? ""}</p>
@@ -251,6 +389,7 @@ export function VersionsPanel({ versionList, versions, financial }: { versionLis
                     <div className="flex flex-wrap gap-1">
                       {full && v.status !== "VIGENTE" && v.status !== "RASCUNHO" ? <Button type="button" variant="ghost" size="sm" className="h-8" onClick={() => setDiffOf(v.id)}>Diferenças</Button> : null}
                       {full && v.status !== "RASCUNHO" && perms.editRules ? <Button type="button" variant="ghost" size="sm" className="h-8" onClick={() => replaceDraft(full.rules)}>Duplicar como rascunho</Button> : null}
+                      {realMode && v.status === "AGENDADA" && perms.publishRules ? <Button type="button" variant="ghost" size="sm" className="h-8 text-destructive" disabled={publishing} onClick={() => void handleCancelScheduled(v.id)}>Cancelar agendamento</Button> : null}
                       {!full ? <span className="text-xs text-muted-foreground">detalhes com a API</span> : null}
                     </div>
                   </TableCell>

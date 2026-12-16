@@ -19,7 +19,13 @@ const limitSchema = z.object({ uses: z.number().int().min(1).max(100), periodMon
 
 export const campaignParamsSchema = z.discriminatedUnion("kind", [
   /** Traga a capinha velha: desconto fixo na nova (TRADE_IN). Cliente novo pode aderir e usar na mesma visita. */
-  z.object({ kind: z.literal("TROCA_CAPINHA"), discountCentavos: centavos, categoryCodes: z.array(z.string()).min(1), perMember: limitSchema }),
+  z.object({
+    kind: z.literal("TROCA_CAPINHA"),
+    discountCentavos: centavos,
+    minPurchaseCentavos: centavos.optional(),
+    categoryCodes: z.array(z.string()).min(1),
+    perMember: limitSchema,
+  }),
   /** Bônus pós-assistência: lote de CAMPANHA liberado na entrega da OS quitada. */
   z.object({ kind: z.literal("BOAS_VINDAS_OS"), bonusCentavos: centavos, minOsCentavos: centavos, firstOsOnly: z.boolean() }),
   /** Cashback especial: taxa que SUBSTITUI a do nível quando maior (nunca soma); ≤ caps.maxCampaignRateBp. */
@@ -82,3 +88,13 @@ export type ReferralRecord = {
   convertedAt: string | null
   blockedReason: string | null
 }
+
+/** Pedido de registro de uso de benefício fixo do nível (OS/PDV). */
+export const perkUsageRequestSchema = z.object({
+  memberId: z.string().min(1),
+  perkCode: z.string().min(1),
+  usoId: z.string().min(1).max(80),
+  centavos: centavos.default(0),
+  approverUserId: z.string().min(1).nullable().optional(),
+})
+export type PerkUsageRequest = z.infer<typeof perkUsageRequestSchema>

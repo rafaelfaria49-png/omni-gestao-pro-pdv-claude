@@ -1,28 +1,35 @@
 /**
- * Camada de leitura do Clube para as telas (C6/C8/C9). Ponto ÚNICO a trocar quando
- * `app/api/loyalty/**` existir (Claude Code, após o C4): as telas recebem `LoyaltyRead<T>` e não sabem
- * de onde veio o dado.
+ * Camada de leitura do Clube para as telas (C6/C8/C9).
  *
- * FAIL-CLOSED:
- * - não há fonte real ainda → fora da demonstração, tudo responde `INDISPONIVEL` (tela "desligado");
- * - a demonstração NUNCA roda em produção da Vercel, nem com `LOYALTY_KILL_SWITCH=1`;
- * - em build de produção local (`next start`) só com `LOYALTY_UI_DEMO=1` explícito;
- * - em `next dev` fica ligada para o desenvolvimento das telas, sempre com a faixa "Dados de demonstração".
+ * FAIL-CLOSED E HONESTIDADE DEMO × REAL:
+ * - Quando há sessão autenticada (HUB) ou sessão independente do Portal (`/clube`) em loja com o
+ *   Clube habilitado (`LOYALTY_ENABLED_STORE_IDS`, sem kill switch), consulta o PostgreSQL real e
+ *   devolve `{ status: "REAL", data }`. Nunca mistura fixture com dado real.
+ * - Sem contexto REAL ativo, só entrega `{ status: "DEMO", data }` em `NODE_ENV=development` ou com
+ *   opt-in explícito `LOYALTY_UI_DEMO=1` fora de `VERCEL_ENV=production` e sem `LOYALTY_KILL_SWITCH=1`.
+ * - Em produção da Vercel (ou com kill switch), nunca há fallback DEMO: sem dado real, devolve
+ *   `{ status: "INDISPONIVEL" }`.
  *
- * Só para Server Components (lê `process.env` sem `NEXT_PUBLIC_`).
+ * Só para Server Components (lê `process.env` e cookies no servidor).
  */
 import type {
   AuditEntryDTO,
   CampaignListItemDTO,
+  CampaignMarginRowDTO,
+  FinancialSimulationDTO,
   HubDashboardDTO,
+  IntegrationStatusDTO,
+  LoyaltyRulesVersion,
   MemberDetailDTO,
   MemberListItemDTO,
   OsLoyaltyPanelDTO,
+  PortalExtrasDTO,
   PortalHomeDTO,
   ReferralListItemDTO,
-  LoyaltyRulesVersion,
+  ReportsDTO,
 } from "@/lib/loyalty/contracts"
 import { DEMO_MEMBERS, DEMO_RULES_V3, DEMO_VERSIONS } from "@/lib/loyalty/fixtures/demo"
+import { parseStoreAllowlist } from "@/lib/loyalty/flags"
 import {
   DEMO_AUDIT,
   DEMO_CAMPAIGN_MARGIN,
@@ -43,14 +50,18 @@ import {
   DEMO_STORE_NAME,
   DEMO_VERSION_LIST,
   demoMemberDetail,
-  type CampaignMarginRowView,
-  type FinancialSimulationView,
-  type IntegrationView,
-  type PortalExtrasView,
-  type ReportsView,
 } from "./demo-extra"
 
-export type LoyaltyRead<T> = { status: "DEMO"; data: T } | { status: "INDISPONIVEL" }
+export type LoyaltyRead<T> =
+  | { status: "REAL"; data: T }
+  | { status: "DEMO"; data: T }
+  | {
+      status: "INDISPONIVEL"
+      accessKind?: "negado" | "pin-bloqueado" | "carteira-bloqueada" | "indisponivel"
+      canUnlockWithDevice?: boolean
+      needsBootstrap?: boolean
+      storeId?: string
+    }
 
 export function loyaltyUiDemoAllowed(env: Record<string, string | undefined> = process.env): boolean {
   if (env.LOYALTY_KILL_SWITCH === "1") return false
@@ -59,51 +70,155 @@ export function loyaltyUiDemoAllowed(env: Record<string, string | undefined> = p
   return env.LOYALTY_UI_DEMO === "1"
 }
 
-function read<T>(make: () => T, env?: Record<string, string | undefined>): LoyaltyRead<T> {
+function demoFallback<T>(make: () => T, env?: Record<string, string | undefined>): LoyaltyRead<T> {
   return loyaltyUiDemoAllowed(env) ? { status: "DEMO", data: make() } : { status: "INDISPONIVEL" }
 }
 
+function anyStoreEnabled(env: Record<string, string | undefined>): boolean {
+  if (env.LOYALTY_KILL_SWITCH === "1") return false
+  return parseStoreAllowlist(env.LOYALTY_ENABLED_STORE_IDS).size > 0
+}
+
+async function readHub<T>(
+  loadReal: (
+    deps: {
+      prisma: (typeof import("@/lib/prisma"))["prisma"]
+      queries: typeof import("@/lib/loyalty/server/hub-queries")
+    },
+    storeId: string,
+    now: Date,
+  ) => Promise<T | null>,
+  makeDemo: () => T,
+  env: Record<string, string | undefined> = process.env,
+): Promise<LoyaltyRead<T>> {
+  if (anyStoreEnabled(env)) {
+    const [{ resolveLoyaltyServerContext }, { prisma }, queries] = await Promise.all([
+      import("@/lib/loyalty/server/api-auth"),
+      import("@/lib/prisma"),
+      import("@/lib/loyalty/server/hub-queries"),
+    ])
+    const ctx = await resolveLoyaltyServerContext(env)
+    if (ctx) {
+      // Loja autenticada e habilitada: NUNCA faz fallback silencioso para DEMO.
+      const real = await loadReal({ prisma, queries }, ctx.storeId, new Date())
+      return real
+        ? { status: "REAL", data: real }
+        : { status: "INDISPONIVEL", needsBootstrap: true, storeId: ctx.storeId }
+    }
+  }
+  return demoFallback(makeDemo, env)
+}
+
 /** Identificação do programa exibida no cabeçalho do HUB. */
-export type ProgramHeaderView = { clubName: string; storeName: string; currentVersion: LoyaltyRulesVersion; rulesTierCodes: string[] }
+export type ProgramHeaderView = {
+  clubName: string
+  storeName: string
+  currentVersion: LoyaltyRulesVersion
+  rulesTierCodes: string[]
+}
 
-export const loadProgramHeader = () =>
-  read<ProgramHeaderView>(() => ({
-    clubName: DEMO_CLUB_NAME,
-    storeName: DEMO_STORE_NAME,
-    currentVersion: DEMO_VERSIONS.find((v) => v.status === "VIGENTE")!,
-    rulesTierCodes: DEMO_RULES_V3.tiers.map((t) => t.code),
-  }))
+export const loadProgramHeader = (env?: Record<string, string | undefined>) =>
+  readHub<ProgramHeaderView>(
+    ({ prisma, queries }, storeId, now) => queries.queryProgramHeader(prisma, storeId, now),
+    () => ({
+      clubName: DEMO_CLUB_NAME,
+      storeName: DEMO_STORE_NAME,
+      currentVersion: DEMO_VERSIONS.find((v) => v.status === "VIGENTE")!,
+      rulesTierCodes: DEMO_RULES_V3.tiers.map((t) => t.code),
+    }),
+    env,
+  )
 
-export type OverviewView = { dashboard: HubDashboardDTO; campaigns: CampaignListItemDTO[]; referrals: ReferralListItemDTO[] }
-export const loadHubDashboard = () => read<OverviewView>(() => ({ dashboard: DEMO_DASHBOARD_VIEW, campaigns: DEMO_CAMPAIGNS, referrals: DEMO_REFERRALS }))
+export type OverviewView = {
+  dashboard: HubDashboardDTO
+  campaigns: CampaignListItemDTO[]
+  referrals: ReferralListItemDTO[]
+}
 
-export type MembersView = { members: MemberListItemDTO[]; details: Record<string, MemberDetailDTO>; totalMembers: number; tierCodes: string[] }
-export const loadMembers = () =>
-  read<MembersView>(() => ({
-    members: DEMO_MEMBERS_VIEW,
-    details: Object.fromEntries(DEMO_MEMBERS_VIEW.map((m) => [m.memberId, demoMemberDetail(m.memberId)!])),
-    totalMembers: DEMO_DASHBOARD_VIEW.kpis.activeMembers,
-    tierCodes: DEMO_RULES_V3.tiers.map((t) => t.code),
-  }))
+export const loadHubDashboard = (env?: Record<string, string | undefined>) =>
+  readHub<OverviewView>(
+    ({ prisma, queries }, storeId, now) => queries.queryHubDashboard(prisma, storeId, now),
+    () => ({ dashboard: DEMO_DASHBOARD_VIEW, campaigns: DEMO_CAMPAIGNS, referrals: DEMO_REFERRALS }),
+    env,
+  )
 
-export type CampaignsView = { campaigns: CampaignListItemDTO[]; referrals: ReferralListItemDTO[]; margin: CampaignMarginRowView[]; caps: typeof DEMO_RULES_V3.caps; minMarginBp: number }
-export const loadCampaigns = () =>
-  read<CampaignsView>(() => ({ campaigns: DEMO_CAMPAIGNS, referrals: DEMO_REFERRALS, margin: DEMO_CAMPAIGN_MARGIN, caps: DEMO_RULES_V3.caps, minMarginBp: DEMO_RULES_V3.marginGuard.minMarginBp }))
+export type MembersView = {
+  members: MemberListItemDTO[]
+  details: Record<string, MemberDetailDTO>
+  totalMembers: number
+  tierCodes: string[]
+}
 
-export const loadReports = () => read<ReportsView & { tiers: { code: string; label: string }[] }>(() => ({ ...DEMO_REPORTS, tiers: DEMO_RULES_V3.tiers.map((t) => ({ code: t.code, label: t.label })) }))
+export const loadMembers = (env?: Record<string, string | undefined>) =>
+  readHub<MembersView>(
+    ({ prisma, queries }, storeId, now) => queries.queryMembers(prisma, storeId, {}, now),
+    () => ({
+      members: DEMO_MEMBERS_VIEW,
+      details: Object.fromEntries(DEMO_MEMBERS_VIEW.map((m) => [m.memberId, demoMemberDetail(m.memberId)!])),
+      totalMembers: DEMO_DASHBOARD_VIEW.kpis.activeMembers,
+      tierCodes: DEMO_RULES_V3.tiers.map((t) => t.code),
+    }),
+    env,
+  )
 
-export type AuditView = { audit: AuditEntryDTO[]; integrations: IntegrationView[] }
-export const loadAudit = () => read<AuditView>(() => ({ audit: DEMO_AUDIT, integrations: DEMO_INTEGRATIONS }))
+export type CampaignsView = {
+  campaigns: CampaignListItemDTO[]
+  referrals: ReferralListItemDTO[]
+  margin: CampaignMarginRowDTO[]
+  caps: typeof DEMO_RULES_V3.caps
+  minMarginBp: number
+}
+
+export const loadCampaigns = (env?: Record<string, string | undefined>) =>
+  readHub<CampaignsView>(
+    ({ prisma, queries }, storeId, now) => queries.queryCampaigns(prisma, storeId, now),
+    () => ({
+      campaigns: DEMO_CAMPAIGNS,
+      referrals: DEMO_REFERRALS,
+      margin: DEMO_CAMPAIGN_MARGIN,
+      caps: DEMO_RULES_V3.caps,
+      minMarginBp: DEMO_RULES_V3.marginGuard.minMarginBp,
+    }),
+    env,
+  )
+
+export const loadReports = (env?: Record<string, string | undefined>) =>
+  readHub<ReportsDTO & { tiers: { code: string; label: string }[] }>(
+    ({ prisma, queries }, storeId, now) => queries.queryReports(prisma, storeId, now),
+    () => ({ ...DEMO_REPORTS, tiers: DEMO_RULES_V3.tiers.map((t) => ({ code: t.code, label: t.label })) }),
+    env,
+  )
+
+export type AuditView = { audit: AuditEntryDTO[]; integrations: IntegrationStatusDTO[] }
+
+export const loadAudit = (env?: Record<string, string | undefined>) =>
+  readHub<AuditView>(
+    ({ prisma, queries }, storeId, now) => queries.queryAuditAndIntegrations(prisma, storeId, now),
+    () => ({ audit: DEMO_AUDIT, integrations: DEMO_INTEGRATIONS }),
+    env,
+  )
 
 export type ConfigView = {
   versions: LoyaltyRulesVersion[]
   versionList: typeof DEMO_VERSION_LIST
-  financial: FinancialSimulationView
+  financial: FinancialSimulationDTO
   campaigns: CampaignListItemDTO[]
   clubName: string
+  programStatus?: "ATIVO" | "ACUMULO_PAUSADO" | "ENCERRANDO" | "ENCERRADO"
 }
-export const loadConfig = () =>
-  read<ConfigView>(() => ({ versions: DEMO_VERSIONS, versionList: DEMO_VERSION_LIST, financial: DEMO_FINANCIAL_SIMULATION, campaigns: DEMO_CAMPAIGNS, clubName: DEMO_CLUB_NAME }))
+
+export const loadConfig = (env?: Record<string, string | undefined>) =>
+  readHub<ConfigView>(
+    ({ prisma, queries }, storeId, now) => queries.queryConfig(prisma, storeId, now),
+    () => ({
+      versions: DEMO_VERSIONS,
+      versionList: DEMO_VERSION_LIST,
+      financial: DEMO_FINANCIAL_SIMULATION,
+      campaigns: DEMO_CAMPAIGNS,
+      clubName: DEMO_CLUB_NAME,
+    }),
+    env,
+  )
 
 export type OsPreviewView = {
   receptionNonMember: OsLoyaltyPanelDTO
@@ -114,23 +229,110 @@ export type OsPreviewView = {
   marina: MemberListItemDTO
   carlos: MemberListItemDTO
 }
-export const loadOsPreview = () =>
-  read<OsPreviewView>(() => ({
-    receptionNonMember: DEMO_OS_RECEPTION_NON_MEMBER,
-    receptionMember: DEMO_OS_RECEPTION_MEMBER,
-    delivery: DEMO_OS_DELIVERY,
-    deliveryVip: DEMO_OS_DELIVERY_VIP,
-    clubName: DEMO_CLUB_NAME,
-    marina: DEMO_MEMBERS[0],
-    carlos: DEMO_MEMBERS[1],
-  }))
 
-export type PortalView = { clubName: string; home: PortalHomeDTO; extras: PortalExtrasView; rules: typeof DEMO_RULES_V3 }
+/** Prévia isolada de componentes C8 (exclusivamente DEMO; em produção real a OS chama `/api/loyalty/os`). */
+export const loadOsPreview = (env?: Record<string, string | undefined>): LoyaltyRead<OsPreviewView> =>
+  demoFallback<OsPreviewView>(
+    () => ({
+      receptionNonMember: DEMO_OS_RECEPTION_NON_MEMBER,
+      receptionMember: DEMO_OS_RECEPTION_MEMBER,
+      delivery: DEMO_OS_DELIVERY,
+      deliveryVip: DEMO_OS_DELIVERY_VIP,
+      clubName: DEMO_CLUB_NAME,
+      marina: DEMO_MEMBERS[0],
+      carlos: DEMO_MEMBERS[1],
+    }),
+    env,
+  )
+
+export type PortalView = {
+  clubName: string
+  home: PortalHomeDTO
+  extras: PortalExtrasDTO
+  rules: typeof DEMO_RULES_V3
+}
+
 /**
- * Portal: só demonstração. A carteira REAL depende da sessão do portal (Claude Code); sem ela esta
- * função nunca devolve dado de membro.
+ * Portal do cliente: lê primeiro pela sessão independente (`PORTAL_SESSION_COOKIE`).
+ * Sem sessão válida, nunca devolve dado de membro real; só entrega DEMO em dev autorizado.
  */
-export const loadPortal = () => read<PortalView>(() => ({ clubName: DEMO_CLUB_NAME, home: DEMO_PORTAL_HOME, extras: DEMO_PORTAL_EXTRAS, rules: DEMO_RULES_V3 }))
+export async function loadPortal(env: Record<string, string | undefined> = process.env): Promise<LoyaltyRead<PortalView>> {
+  let rawToken: string | null = null
+  if (anyStoreEnabled(env)) {
+    try {
+      const [{ cookies }, portalAuth, { prisma }] = await Promise.all([
+        import("next/headers"),
+        import("@/lib/loyalty/server/portal-auth"),
+        import("@/lib/prisma"),
+      ])
+      const jar = await cookies()
+      rawToken = jar.get(portalAuth.PORTAL_SESSION_COOKIE)?.value ?? null
+      if (rawToken) {
+        const now = new Date()
+        const auth = await portalAuth.authenticatePortalSession(prisma, { rawToken, now, env })
+        if (!auth.ok) {
+          const device = portalAuth.verifyPortalDeviceCookie(jar.get(portalAuth.PORTAL_DEVICE_COOKIE)?.value, env)
+          return { status: "INDISPONIVEL", accessKind: auth.kind, canUnlockWithDevice: Boolean(device) }
+        }
+        const wallet = await portalAuth.queryPortalWallet(prisma, {
+          storeId: auth.ctx.storeId,
+          memberId: auth.ctx.memberId,
+          currentSessionId: auth.ctx.sessionId,
+          now,
+        })
+        if (!wallet) return { status: "INDISPONIVEL", accessKind: "indisponivel" }
+        return { status: "REAL", data: wallet }
+      }
+      const device = portalAuth.verifyPortalDeviceCookie(jar.get(portalAuth.PORTAL_DEVICE_COOKIE)?.value, env)
+      if (device) {
+        const sec = await portalAuth.getPortalSecuritySummary(prisma, device.storeId, device.memberId)
+        return {
+          status: "INDISPONIVEL",
+          accessKind: sec.pinLocked ? "pin-bloqueado" : "negado",
+          canUnlockWithDevice: !sec.pinLocked,
+        }
+      }
+      if (env.LOYALTY_UI_DEMO !== "1") {
+        return { status: "INDISPONIVEL", accessKind: "negado", canUnlockWithDevice: false }
+      }
+    } catch {
+      rawToken = null
+    }
+  }
+
+  return demoFallback<PortalView>(
+    () => ({
+      clubName: DEMO_CLUB_NAME,
+      home: DEMO_PORTAL_HOME,
+      extras: DEMO_PORTAL_EXTRAS,
+      rules: DEMO_RULES_V3,
+    }),
+    env,
+  )
+}
 
 /** Página pública: só regras do programa (sem dado de membro). */
-export const loadPublicProgram = () => read(() => ({ clubName: DEMO_CLUB_NAME, storeName: DEMO_STORE_NAME, rules: DEMO_RULES_V3 }))
+export async function loadPublicProgram(
+  storeId?: string | null,
+  env: Record<string, string | undefined> = process.env,
+) {
+  if (storeId?.trim() && anyStoreEnabled(env)) {
+    const [{ prisma }, { queryPortalPublicProgram }] = await Promise.all([
+      import("@/lib/prisma"),
+      import("@/lib/loyalty/server/portal-auth"),
+    ])
+    const real = await queryPortalPublicProgram(prisma, storeId.trim(), new Date(), env)
+    if (real) return { status: "REAL" as const, data: real }
+    return { status: "INDISPONIVEL" as const }
+  }
+  if (storeId?.trim()) return { status: "INDISPONIVEL" as const }
+  return demoFallback(
+    () => ({
+      clubName: DEMO_CLUB_NAME,
+      storeName: DEMO_STORE_NAME,
+      regulamentoVersion: "v2",
+      rules: DEMO_RULES_V3,
+    }),
+    env,
+  )
+}

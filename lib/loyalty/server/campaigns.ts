@@ -65,6 +65,55 @@ export async function createCampaign(db: Db | Tx, a: { storeId: string; programI
   })
 }
 
+export async function updateCampaign(
+  db: Db | Tx,
+  a: {
+    storeId: string
+    campaignId: string
+    label: string
+    startsAt: Date
+    endsAt: Date | null
+    budgetCentavos: number
+    body: unknown
+    actorUserId: string
+    reason?: string
+  },
+) {
+  const body = campaignBodySchema.parse(a.body)
+  if (!Number.isSafeInteger(a.budgetCentavos) || a.budgetCentavos < 0) throw new LoyaltyError("RULES_INVALID", { reason: "ORCAMENTO_INVALIDO" })
+  if (a.endsAt && a.endsAt.getTime() <= a.startsAt.getTime()) throw new LoyaltyError("RULES_INVALID", { reason: "PERIODO_INVALIDO" })
+  const p = body.params
+  return inTx(db, async (tx) => {
+    const c = await tx.loyaltyCampaign.findFirst({ where: { id: a.campaignId, storeId: a.storeId } })
+    if (!c) throw new LoyaltyError("RULES_INVALID", { reason: "CAMPANHA_INEXISTENTE" })
+    if (c.status === "ENCERRADA") throw new LoyaltyError("RULES_INVALID", { reason: "CAMPANHA_ENCERRADA" })
+    if (a.budgetCentavos < c.grantedCentavos) throw new LoyaltyError("RULES_INVALID", { reason: "ORCAMENTO_MENOR_QUE_CONCEDIDO" })
+    const updated = await tx.loyaltyCampaign.update({
+      where: { id: c.id },
+      data: {
+        kind: p.kind,
+        label: a.label.trim(),
+        def: asJson(body),
+        couponCode: p.kind === "CUPOM" ? p.code : null,
+        maxUses: p.kind === "CUPOM" ? p.maxUses : null,
+        startsAt: a.startsAt,
+        endsAt: a.endsAt,
+        budgetCentavos: a.budgetCentavos,
+      },
+    })
+    await audit(tx, {
+      storeId: c.storeId,
+      programId: c.programId,
+      action: "CAMPANHA_EDITADA",
+      actorUserId: a.actorUserId,
+      targetId: c.id,
+      reason: a.reason ?? "Edição de campanha no HUB",
+      details: { label: updated.label, budgetCentavos: updated.budgetCentavos },
+    })
+    return updated
+  })
+}
+
 /** Ativar, pausar, encerrar. ESGOTADA só o servidor define (ao reservar o último centavo). */
 export async function setCampaignStatus(db: Db | Tx, a: { storeId: string; campaignId: string; status: "AGENDADA" | "ATIVA" | "PAUSADA" | "ENCERRADA"; actorUserId: string; reason: string }) {
   campaignStatusSchema.parse(a.status)
@@ -191,8 +240,8 @@ export async function useCoupon(db: Db | Tx, a: { storeId: string; programId: st
   })
 }
 
-/** Troca de capinha: membro obrigatório (pode aderir na mesma visita), limite por membro. */
-export async function useTradeIn(db: Db | Tx, a: { storeId: string; campaignId: string; memberId: string; saleKey: string; actorUserId: string; approverUserId?: string | null; now: Date }): Promise<DiscountUse> {
+/** Troca de capinha: membro obrigatório (pode aderir na mesma visita), limite por membro e compra mínima. */
+export async function useTradeIn(db: Db | Tx, a: { storeId: string; campaignId: string; memberId: string; saleKey: string; purchaseCentavos?: number; actorUserId: string; approverUserId?: string | null; now: Date }): Promise<DiscountUse> {
   return inTx(db, async (tx) => {
     const m = await lockMember(tx, a.storeId, a.memberId)
     const c = await tx.loyaltyCampaign.findFirst({ where: { id: a.campaignId, storeId: a.storeId, programId: m.programId } })
@@ -203,6 +252,9 @@ export async function useTradeIn(db: Db | Tx, a: { storeId: string; campaignId: 
     if (prev.use) return { useId: prev.use.id, campaignId: c.id, kind: "TRADE_IN", centavos: prev.use.centavos, replay: true }
     if (m.status !== "ATIVO") throw new LoyaltyError("MEMBER_BLOCKED")
     if (c.status !== "ATIVA" || c.startsAt > a.now || (c.endsAt && c.endsAt <= a.now)) throw new LoyaltyError(c.status === "ESGOTADA" ? "CAMPAIGN_BUDGET_EXHAUSTED" : "COUPON_INVALID")
+    if (p.minPurchaseCentavos && p.minPurchaseCentavos > 0 && (a.purchaseCentavos ?? 0) < p.minPurchaseCentavos) {
+      throw new LoyaltyError("COUPON_INVALID", { reason: "COMPRA_MINIMA_TROCA_CAPINHA", minPurchaseCentavos: p.minPurchaseCentavos })
+    }
     if (!audienceAllows(c, m)) throw new LoyaltyError("COUPON_INVALID", { reason: "PUBLICO" })
     assertNoSelfBenefit({ memberStaffUserId: m.staffUserId, actorUserId: a.actorUserId, approverUserId: a.approverUserId, grantsBenefit: true })
     if ((await usesInWindow(tx, { campaignId: c.id, memberId: m.id, kind: "TRADE_IN", months: p.perMember.periodMonths, now: a.now })) >= p.perMember.uses) throw new LoyaltyError("ALREADY_CLAIMED")

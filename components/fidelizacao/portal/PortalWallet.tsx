@@ -196,32 +196,166 @@ export function PortalReferrals({ home: h, extras: x, referrerBonusCentavos, min
 
 /* ------------------------------------------------------------------ Perfil e preferências */
 
-export function PortalPreferences({ extras: x }: { extras: PortalExtrasView }) {
+export function PortalPreferences({ extras: x, realMode = false }: { extras: PortalExtrasView; realMode?: boolean }) {
   const [alerts, setAlerts] = useState(x.preferences.balanceAlerts)
   const [offers, setOffers] = useState(x.preferences.offers)
+  const [devices, setDevices] = useState(x.devices)
+  const [busy, setBusy] = useState(false)
+  const [confirmExit, setConfirmExit] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const dirty = alerts !== x.preferences.balanceAlerts || offers !== x.preferences.offers
   const sub = "mb-1 mt-4 text-xs font-semibold tracking-[0.12em] text-muted-foreground"
+
+  const savePreferences = async () => {
+    if (!realMode) {
+      setMsg(DEMO_NOTHING_SAVED)
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      const res = await fetch("/api/loyalty/portal/wallet", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ offers, balanceAlerts: alerts }),
+      })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      setMsg(res.ok && json?.ok ? "Preferências salvas." : (json?.error ?? "Não foi possível salvar."))
+    } catch {
+      setMsg("Erro de conexão ao salvar preferências.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const revokeOne = async (sessionId: string) => {
+    if (!realMode) {
+      setMsg(DEMO_NOTHING_SAVED)
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      const res = await fetch(`/api/loyalty/portal/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (res.ok && json?.ok) {
+        setDevices((prev) => prev.filter((d) => d.sessionId !== sessionId))
+        setMsg("Dispositivo desconectado.")
+      } else {
+        setMsg(json?.error ?? "Não foi possível revogar este dispositivo.")
+      }
+    } catch {
+      setMsg("Erro ao revogar dispositivo.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const revokeAll = async () => {
+    if (!realMode) {
+      setMsg(DEMO_NOTHING_SAVED)
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      const res = await fetch("/api/loyalty/portal/activate?all=1", { method: "DELETE" })
+      if (res.ok) {
+        setDevices([])
+        setMsg("Todas as sessões foram encerradas com segurança.")
+      } else {
+        setMsg("Não foi possível encerrar as sessões.")
+      }
+    } catch {
+      setMsg("Erro ao encerrar sessões.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const exportOwnData = async () => {
+    if (!realMode) {
+      setMsg(DEMO_NOTHING_SAVED)
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      const res = await fetch("/api/loyalty/portal/export")
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: unknown; error?: string } | null
+      if (!res.ok || !json?.ok) {
+        setMsg(json?.error ?? "Não foi possível gerar a cópia dos dados.")
+        return
+      }
+      const blob = new Blob([JSON.stringify(json.data, null, 2)], { type: "application/json" })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = "meus-dados-clube.json"
+      a.click()
+      URL.revokeObjectURL(url)
+      setMsg("Cópia dos seus dados baixada em JSON.")
+    } catch {
+      setMsg("Erro ao exportar dados.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const closeOwnMembership = async () => {
+    if (!realMode) {
+      setMsg(DEMO_NOTHING_SAVED)
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      const res = await fetch("/api/loyalty/portal/close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Encerramento solicitado pelo titular no portal" }),
+      })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (res.ok && json?.ok) {
+        setConfirmExit(false)
+        setMsg("Participação encerrada e sessões revogadas.")
+      } else {
+        setMsg(json?.error ?? "Não foi possível encerrar a participação.")
+      }
+    } catch {
+      setMsg("Erro ao encerrar participação.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <>
       <PortalTopBar back="/clube/carteira" title={<strong>Perfil</strong>} />
       <PortalBody className="gap-0">
         <p className={sub}>AVISOS</p>
         <label className={cn(row, "cursor-pointer")}>
-          <span className="min-w-0">Saldo e vencimento por WhatsApp<span className="block text-xs text-muted-foreground">{x.preferences.balanceAlertsSince ? `aceito em ${dateBR(x.preferences.balanceAlertsSince)}` : "desligado"}</span></span>
+          <span className="min-w-0">Saldo e vencimento por WhatsApp<span className="block text-xs text-muted-foreground">{alerts ? (x.preferences.balanceAlertsSince ? `aceito em ${dateBR(x.preferences.balanceAlertsSince)}` : "ligado") : "desligado"}</span></span>
           <Switch checked={alerts} onCheckedChange={setAlerts} />
         </label>
         <label className={cn(row, "cursor-pointer")}>
           <span className="min-w-0">Ofertas e campanhas<span className="block text-xs text-muted-foreground">{offers ? "ligado" : "desligado"}</span></span>
           <Switch checked={offers} onCheckedChange={setOffers} />
         </label>
-        {dirty ? <Button size="xl" className="mt-3 h-11" onClick={() => setMsg(DEMO_NOTHING_SAVED)}>Salvar preferências</Button> : null}
+        {dirty ? <Button size="xl" className="mt-3 h-11" disabled={busy} onClick={() => void savePreferences()}>{busy ? "Salvando…" : "Salvar preferências"}</Button> : null}
 
         <p className={sub}>DISPOSITIVOS COM ACESSO</p>
-        {x.devices.map((d, i) => (
-          <div key={i} className={row}><span className="min-w-0">{d.label}<span className="block text-xs text-muted-foreground">ativado {dateBR(d.activatedAt)}</span></span>{d.current ? <span className="text-xs text-muted-foreground">atual</span> : null}</div>
+        {devices.map((d, i) => (
+          <div key={d.sessionId ?? i} className={row}>
+            <span className="min-w-0">{d.label}<span className="block text-xs text-muted-foreground">ativado {dateBR(d.activatedAt)}</span></span>
+            {d.current ? (
+              <span className="text-xs text-muted-foreground">atual</span>
+            ) : d.sessionId ? (
+              <Button type="button" size="sm" variant="ghost" className="h-8 text-xs text-destructive" disabled={busy} onClick={() => void revokeOne(d.sessionId!)}>Revogar</Button>
+            ) : null}
+          </div>
         ))}
-        <Button size="xl" variant="outline" className="mt-3 h-11 text-destructive" onClick={() => setMsg(DEMO_NOTHING_SAVED)}>Sair de todos os dispositivos</Button>
+        <Button size="xl" variant="outline" className="mt-3 h-11 text-destructive" disabled={busy} onClick={() => void revokeAll()}>Sair de todos os dispositivos</Button>
 
         <p className={sub}>REGULAMENTO</p>
         <Link href="/clube/regulamento" className={cn(row, "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")}>
@@ -230,13 +364,22 @@ export function PortalPreferences({ extras: x }: { extras: PortalExtrasView }) {
         </Link>
 
         <p className={sub}>SEUS DADOS</p>
-        <button type="button" className={cn(row, "w-full text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")} onClick={() => setMsg(DEMO_NOTHING_SAVED)}>
+        <button type="button" disabled={busy} className={cn(row, "w-full text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")} onClick={() => void exportOwnData()}>
           <span>Pedir cópia dos meus dados</span><ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
         </button>
-        <button type="button" className={cn(row, "w-full text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")} onClick={() => setMsg(DEMO_NOTHING_SAVED)}>
+        <button type="button" disabled={busy} className={cn(row, "w-full text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")} onClick={() => (realMode ? setConfirmExit((v) => !v) : setMsg(DEMO_NOTHING_SAVED))}>
           <span className="min-w-0">Sair do Clube<span className="block text-xs text-muted-foreground">o regulamento diz o que acontece com o saldo</span></span>
           <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
         </button>
+        {confirmExit ? (
+          <div className="mt-2 grid gap-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
+            <p>Confirma o encerramento definitivo da sua participação no Clube? Suas sessões serão revogadas imediatamente.</p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void closeOwnMembership()}>Confirmar encerramento</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setConfirmExit(false)}>Cancelar</Button>
+            </div>
+          </div>
+        ) : null}
         <p role="status" aria-live="polite" className={msg ? "mt-3 text-xs text-muted-foreground" : "sr-only"}>{msg ?? ""}</p>
       </PortalBody>
       <PortalBottomNav />
