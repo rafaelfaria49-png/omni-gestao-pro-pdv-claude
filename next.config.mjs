@@ -208,6 +208,16 @@ const nextConfig = {
     webpackBuildWorker: true,
     webpackMemoryOptimizations: true,
   },
+  webpack(config, { dev }) {
+    // Em produção, o cache persistente de filesystem do Webpack (`maxMemoryGenerations: Infinity`)
+    // chega a >2 GB só em `server-production` e invalida a cada deploy (BUILD_ID/BUILD_TIME),
+    // estourando o limite de 8 GB da máquina Standard da Vercel por OOM (SIGKILL).
+    // Documentação oficial Next.js (Memory Usage): desabilitar cache do Webpack em build produtivo.
+    if (!dev) {
+      config.cache = false
+    }
+    return config
+  },
   env,
   /**
    * CATALOGO-APARELHOS-SEEDS-TRACING-002 — o loader server-only (`lib/catalogo-aparelhos/
