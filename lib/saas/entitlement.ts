@@ -17,9 +17,12 @@
  * |-----------------|----------------------------------|----------|--------------------|
  * | trialing        | agora <  trialEndsAt             | pleno    | teste              |
  * | trialing        | agora >= trialEndsAt             | limitado | teste_vencido      |
+ * | trialing contratado (graceEndsAt > trialEndsAt), agora em [trialEndsAt, graceEndsAt) | pleno | carencia |
+ * | trialing contratado, agora >= graceEndsAt                         | limitado | inadimplente |
  * | trial_expired   | —                                | limitado | teste_vencido      |
  * | pending_payment | —                                | limitado | pagamento_pendente |
- * | active          | —                                | pleno    | ok                 |
+ * | active          | sem graceEndsAt / agora < grace  | pleno    | ok                 |
+ * | active          | agora >= graceEndsAt             | limitado | inadimplente       |
  * | past_due        | agora <  graceEndsAt             | pleno    | carencia           |
  * | past_due        | agora >= graceEndsAt / sem data  | limitado | inadimplente       |
  * | canceled        | agora <  currentPeriodEnd        | pleno    | cancelado          |
@@ -138,12 +141,22 @@ export function resolverEntitlement(
   switch (sub.status) {
     case "trialing":
       if (!valida(sub.trialEndsAt)) return base("limitado", "inconsistente", limitadoDesdeNaoSuspenso(null))
-      return antes(sub.trialEndsAt) ? base("pleno", "teste") : base("limitado", "teste_vencido", limitadoDesdeNaoSuspenso(sub.trialEndsAt))
+      if (antes(sub.trialEndsAt)) return base("pleno", "teste")
+      // SAAS-003: contratou durante o teste — a 1ª cobrança vence no fim do teste e a carência (D-07)
+      // foi gravada na contratação. Decide pela DATA, sem depender de webhook ou cron.
+      if (valida(sub.graceEndsAt) && sub.graceEndsAt.getTime() > sub.trialEndsAt.getTime()) {
+        return antes(sub.graceEndsAt) ? base("pleno", "carencia") : base("limitado", "inadimplente", limitadoDesdeNaoSuspenso(sub.graceEndsAt))
+      }
+      return base("limitado", "teste_vencido", limitadoDesdeNaoSuspenso(sub.trialEndsAt))
     case "trial_expired":
       return base("limitado", "teste_vencido", limitadoDesdeNaoSuspenso(sub.trialEndsAt))
     case "pending_payment":
       return base("limitado", "pagamento_pendente", limitadoDesdeNaoSuspenso(sub.trialEndsAt))
     case "active":
+      // SAAS-003: período pago termina e a carência da próxima cobrança passa sem pagamento conciliado
+      // → limitado no instante gravado, mesmo se o webhook se perder e o cron atrasar. Sem
+      // `graceEndsAt` (assinatura manual/legada da plataforma): pleno, como no SAAS-002.
+      if (valida(sub.graceEndsAt) && !antes(sub.graceEndsAt)) return base("limitado", "inadimplente", limitadoDesdeNaoSuspenso(sub.graceEndsAt))
       return base("pleno", "ok")
     case "past_due":
       return antes(sub.graceEndsAt) ? base("pleno", "carencia") : base("limitado", "inadimplente", limitadoDesdeNaoSuspenso(sub.graceEndsAt))

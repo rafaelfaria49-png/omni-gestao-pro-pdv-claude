@@ -38,8 +38,14 @@ export const SAAS_MIGRATION = "20261124120000_saas_fundacao_comercial"
 export const SAAS_001B_MIGRATION = "20261213120000_saas_cadastro_self_service"
 export const TABELAS_001B = ["signup_requests", "password_reset_tokens", "saas_rate_limits"]
 export const TABELAS_NOVAS = ["organizations", "organization_members", "subscriptions", "subscription_history", "trial_grants", "notification_outbox", "platform_audit_logs", ...TABELAS_001B]
+export const SAAS_003_MIGRATION = "20261214120000_saas_billing_asaas"
+export const TABELAS_003 = ["billing_charges", "billing_events", "billing_operations"]
 /** 16 CHECKs do 001A + 9 do 001B (signup_requests 6, password_reset_tokens 1, saas_rate_limits 1, organizations 1). */
-const CHECKS_ESPERADOS = 25
+const CHECKS_BASE = 25
+/** SAAS-003: 4 CHECKs novos em subscriptions; nas tabelas novas, 7 + 4 + 4 CHECKs e 4 gatilhos. */
+const CHECKS_003_SUBSCRIPTIONS = 4
+const CHECKS_003_TABELAS = 15
+const GATILHOS_003 = 4
 const TABELAS_LEGADAS = ["stores", "store_settings", "admin_users", "admin_user_stores", "estoque_produtos"]
 
 const baseRef = process.env.SAAS_BASE_REF || process.env.APARELHOS_BASE_REF || "origin/main"
@@ -136,7 +142,21 @@ try {
     SELECT (SELECT count(*)::int FROM pg_constraint WHERE contype = 'c' AND conrelid::regclass::text = ANY($1)) AS checks,
            (SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text = ANY($1)) AS gatilhos`,
     TABELAS_NOVAS)
+  const aplica003 = aplicar.includes(SAAS_003_MIGRATION)
+  const CHECKS_ESPERADOS = CHECKS_BASE + (aplica003 ? CHECKS_003_SUBSCRIPTIONS : 0)
   if (checks !== CHECKS_ESPERADOS || gatilhos !== 4) throw new Error(`INTEGRIDADE_AUSENTE checks=${checks} gatilhos=${gatilhos}`)
+  if (aplica003) {
+    for (const t of TABELAS_003) {
+      const [{ n }] = await db.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${t}"`)
+      if (n !== 0) throw new Error(`TABELA_NOVA_NAO_VAZIA ${t}`)
+    }
+    const [i3] = await db.$queryRawUnsafe(`
+      SELECT (SELECT count(*)::int FROM pg_constraint WHERE contype = 'c' AND conrelid::regclass::text = ANY($1)) AS checks,
+             (SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text = ANY($1)) AS gatilhos`,
+      TABELAS_003)
+    if (i3.checks !== CHECKS_003_TABELAS || i3.gatilhos !== GATILHOS_003) throw new Error(`INTEGRIDADE_003_AUSENTE checks=${i3.checks} gatilhos=${i3.gatilhos}`)
+    console.log(`INTEGRIDADE_003_OK checks=${i3.checks} gatilhos=${i3.gatilhos}`)
+  }
 
   const semDrift = (etapa) => {
     const drift = prisma(["migrate", "diff", "--from-url", url, "--to-schema-datamodel", "prisma/schema.prisma", "--script"])
@@ -160,6 +180,21 @@ try {
     prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, SAAS_001B_MIGRATION, "migration.sql")])
     semDrift("reaplicacao 001B")
     console.log("REAPLICACAO_001B_OK")
+  }
+  // OMNI-SAAS-003: rollback REAL (down.sql) → re-aplica → drift zero. Roda por último (depende do 001A).
+  if (aplicar.includes(SAAS_003_MIGRATION)) {
+    prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, SAAS_003_MIGRATION, "down.sql")])
+    const [{ restantes, colunas }] = await db.$queryRawUnsafe(
+      `SELECT (SELECT count(*)::int FROM unnest($1::text[]) t WHERE to_regclass('public.' || t) IS NOT NULL) AS restantes,
+              (SELECT count(*)::int FROM information_schema.columns WHERE table_name = 'subscriptions'
+                 AND column_name IN ('provedorAmbiente', 'metodoPagamento', 'statusAntesSuspensao', 'geracaoCobranca', 'ultimaConciliacaoEm')) AS colunas`,
+      TABELAS_003)
+    if (restantes !== 0 || colunas !== 0) throw new Error(`ROLLBACK_003_INCOMPLETO tabelas=${restantes} colunas=${colunas}`)
+    if (JSON.stringify(await retrato()) !== JSON.stringify(antes)) throw new Error("ROLLBACK_003_ALTEROU_LEGADO")
+    console.log("ROLLBACK_003_OK")
+    prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, SAAS_003_MIGRATION, "migration.sql")])
+    semDrift("reaplicacao 003")
+    console.log("REAPLICACAO_003_OK")
   }
   if (laboratorioId) {
     // Nome e ID já validados por regex (sem aspas possíveis).

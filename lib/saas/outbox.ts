@@ -130,7 +130,9 @@ export async function reivindicarLote(db: OutboxDb, opts: { workerId: string; li
   return db.$queryRaw<ItemReivindicado[]>(Prisma.sql`
     WITH alvo AS (
       SELECT id FROM notification_outbox
-      WHERE tentativas < "maxTentativas" AND (
+      -- SAAS-003: só email é despachado. Canal "interno" = evento registrado para o SAAS-005 (avisos de
+      -- cobrança), que ainda não tem modelo nem envio — fica pendente, nunca vira falha nem mensagem real.
+      WHERE canal = 'email' AND tentativas < "maxTentativas" AND (
         (status = 'pendente' AND "proximaTentativaEm" <= now()
             -- NULL-safe: linha nova (sem erro, sem 1ª tentativa) sempre elegível.
             AND ("ultimoErroTipo" IS DISTINCT FROM 'desconhecido' OR "primeiraTentativaEm" IS NULL

@@ -4,6 +4,7 @@ import { auth } from "@/auth"
 import { stripe, getPriceId, PLAN_CONFIG } from "@/lib/stripe"
 import { prisma } from "@/lib/prisma"
 import type { PlanName, BillingInterval } from "@/lib/stripe"
+import { CODIGO_OFERTA_ASAAS, usuarioDaOfertaComercial } from "@/lib/saas/billing/stripe-legado"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -17,6 +18,16 @@ export async function POST(req: Request) {
   const session = await auth()
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 })
+  }
+
+  // SAAS-003: organização comercial nunca abre o checkout Stripe legado (14 dias + cartão). A
+  // assinatura dela é da organização, em /dashboard/assinatura. Falha ao verificar = recusa.
+  const comercial = await usuarioDaOfertaComercial(prisma, session.user.id, [session.user.lojaId ?? "", ...(session.user.allowedStoreIds ?? [])]).catch(() => true)
+  if (comercial) {
+    return NextResponse.json(
+      { error: "Sua assinatura é gerenciada em Minha assinatura.", code: CODIGO_OFERTA_ASAAS, redirect: "/dashboard/assinatura" },
+      { status: 410, headers: { "Cache-Control": "no-store" } },
+    )
   }
 
   let body: { plan?: string; interval?: string }

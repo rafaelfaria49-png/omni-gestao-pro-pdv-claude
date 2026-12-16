@@ -4697,6 +4697,9 @@ model Organization {
   subscription  Subscription?
   trialGrant    TrialGrant?
   notifications NotificationOutbox[]
+  billingCharges    BillingCharge[]
+  billingOperations BillingOperation[]
+  billingEvents     BillingEvent[]
 
   @@map("organizations")
 }
@@ -4751,11 +4754,21 @@ model Subscription {
   provedor                String?
   provedorCustomerId      String?
   provedorSubscriptionId  String?      @unique
+  /** SAAS-003: laboratorio | sandbox | producao (produção permanece desligada no código). */
+  provedorAmbiente        String?
+  /** SAAS-003: pix | cartao — modalidade contratada. */
+  metodoPagamento         String?
+  /** SAAS-003: status comercial preservado durante a suspensão administrativa (nunca 'suspended'). */
+  statusAntesSuspensao    String?
+  /** SAAS-003: incrementa quando um contrato no provedor é encerrado — compõe a chave de idempotência. */
+  geracaoCobranca         Int          @default(0)
+  ultimaConciliacaoEm     DateTime?    @db.Timestamptz(3)
   version                 Int          @default(0)
   createdAt               DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt               DateTime     @updatedAt @db.Timestamptz(3)
 
   history SubscriptionHistory[]
+  charges BillingCharge[]
 
   @@index([status])
   @@map("subscriptions")
@@ -4840,6 +4853,119 @@ model NotificationOutbox {
  * Só inserção (gatilho na migration). Sem FK: o registro sobrevive a qualquer mudança da entidade.
  * NÃO substitui os logs operacionais de PDV/Caixa/Financeiro.
  */
+/**
+ * SAAS-003 — cobrança da MENSALIDADE da plataforma (receita da OmniGestão). Nunca toca o financeiro
+ * do lojista. Linha = estado RECONSULTADO no provedor (o corpo do webhook nunca é prova). Valores em
+ * centavos inteiros. Nada é apagado: só status/datas mudam.
+ */
+model BillingCharge {
+  id                     String       @id @default(cuid())
+  organizationId         String
+  organization           Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  subscriptionId         String
+  subscription           Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  /** asaas | laboratorio */
+  provedor               String
+  /** laboratorio | sandbox | producao */
+  ambiente               String
+  provedorChargeId       String
+  provedorSubscriptionId String?
+  /** pix | pix_automatico | cartao | indefinido */
+  metodo                 String
+  valorCentavos          Int
+  moeda                  String       @default("BRL")
+  /** pendente | paga | vencida | estornada | estorno_parcial | contestada | removida | em_analise | divergente */
+  status                 String
+  statusProvedor         String
+  /** 00:00 de America/Sao_Paulo do dia de vencimento. */
+  venceEm                DateTime     @db.Timestamptz(3)
+  pagoEm                 DateTime?    @db.Timestamptz(3)
+  estornadoEm            DateTime?    @db.Timestamptz(3)
+  /** Período que esta cobrança liberou (preenchido quando aplicada à assinatura). */
+  periodoInicio          DateTime?    @db.Timestamptz(3)
+  periodoFim             DateTime?    @db.Timestamptz(3)
+  divergencia            String?
+  reconsultadaEm         DateTime     @db.Timestamptz(3)
+  createdAt              DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([provedor, provedorChargeId])
+  @@index([organizationId, venceEm])
+  @@index([subscriptionId])
+  @@map("billing_charges")
+}
+
+/**
+ * SAAS-003 — evento recebido do provedor (webhook). Único por (provedor, eventoId): repetição não
+ * duplica efeito. Processamento recuperável com lease + cerca (fencing). `resumo` só com ids.
+ */
+model BillingEvent {
+  id                 String        @id @default(cuid())
+  provedor           String
+  ambiente           String
+  eventoId           String
+  tipo               String
+  /** payment | subscription | checkout | pix_automatico */
+  recursoTipo        String
+  recursoId          String?
+  organizationId     String?
+  organization       Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  /** pendente | processando | processado | ignorado | revisao */
+  status             String        @default("pendente")
+  tentativas         Int           @default(0)
+  proximaTentativaEm DateTime      @default(now()) @db.Timestamptz(3)
+  lockedBy           String?
+  lockedUntil        DateTime?     @db.Timestamptz(3)
+  cerca              Int           @default(0)
+  resultado          String?
+  ultimoErro         String?
+  resumo             Json          @default("{}")
+  recebidoEm         DateTime      @default(now()) @db.Timestamptz(3)
+  processadoEm       DateTime?     @db.Timestamptz(3)
+  createdAt          DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime      @updatedAt @db.Timestamptz(3)
+
+  @@unique([provedor, eventoId])
+  @@index([status, proximaTentativaEm])
+  @@index([organizationId])
+  @@map("billing_events")
+}
+
+/**
+ * SAAS-003 — intenção DURÁVEL de efeito externo (criar cliente/assinatura/checkout, cancelar),
+ * gravada ANTES de chamar o provedor. Chave única = idempotência própria (o externalReference do
+ * provedor não é tratado como garantia). Resultado desconhecido → concilia antes de recriar; sem
+ * prova → `revisao` (bloqueia novos efeitos).
+ */
+model BillingOperation {
+  id                 String       @id @default(cuid())
+  organizationId     String
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  /** criar_cliente | criar_assinatura | criar_checkout | cancelar_assinatura */
+  tipo               String
+  chave              String       @unique
+  provedor           String
+  ambiente           String
+  referenciaExterna  String
+  /** pendente | executando | concluida | desconhecida | falhou | revisao */
+  status             String       @default("pendente")
+  tentativas         Int          @default(0)
+  conciliacoes       Int          @default(0)
+  lockedBy           String?
+  lockedUntil        DateTime?    @db.Timestamptz(3)
+  cerca              Int          @default(0)
+  resultadoId        String?
+  resultado          Json         @default("{}")
+  ultimoErro         String?
+  concluidaEm        DateTime?    @db.Timestamptz(3)
+  createdAt          DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@index([organizationId, status])
+  @@index([status, updatedAt])
+  @@map("billing_operations")
+}
+
 model PlatformAuditLog {
   id             String   @id @default(cuid())
   atorId         String
