@@ -49,6 +49,7 @@ try {
 
 const origin = "http://localhost:3005"
 const appSecret = randomBytes(32).toString("base64url")
+const webhookToken = "lab-" + randomBytes(24).toString("hex")
 const baseEnv = {
   ...process.env, NODE_ENV: "production", DATABASE_URL: url, DIRECT_URL: url, AUTH_SECRET: appSecret, AUTH_TRUST_HOST: "true",
   NEXTAUTH_URL: origin, SAAS_APP_URL: origin, NEXT_TELEMETRY_DISABLED: "1", AUTH_SESSION_REVOCATION: "on",
@@ -76,7 +77,7 @@ async function comServidor(env, fn) {
 }
 
 const pw = (grep, extra) => run(["node_modules/@playwright/test/cli.js", "test", "--config", "e2e/saas-cadastro.playwright.config.ts", "--grep", grep], {
-  ...process.env, SAAS_E2E_BASE_URL: origin, SAAS_TEST_DATABASE_URL: url, SAAS_E2E_AUTH_SECRET: appSecret, SAAS_E2E_SENHA_LEGADO: segredoLegado, ...extra,
+  ...process.env, SAAS_E2E_BASE_URL: origin, SAAS_TEST_DATABASE_URL: url, SAAS_E2E_AUTH_SECRET: appSecret, SAAS_E2E_SENHA_LEGADO: segredoLegado, SAAS_E2E_WEBHOOK_TOKEN: webhookToken, ...extra,
 })
 
 let status = "FAIL"
@@ -91,7 +92,10 @@ try {
   // Fase D (SAAS-002): enforcement EFETIVO — teste/48 h, vagas, vencimento sem cron, suspensão e loja
   // legada intacta. Cadastro público continua fechado (literal + proxy confiável ausente).
   await comServidor({ ...baseEnv, SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_CADASTRO_LABORATORIO: "", SAAS_CADASTRO_PUBLICO: "on" }, async () => pw("@saas002|@indisponivel"))
+  // Fase E (SAAS-003): cobrança em LABORATÓRIO — provedor sintético em memória do servidor, webhook
+  // real com token, banco atestado. Nenhuma chamada externa; produção desligada por literal.
+  await comServidor({ ...baseEnv, SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_COBRANCA: "on", SAAS_COBRANCA_AMBIENTE: "laboratorio", ASAAS_WEBHOOK_TOKEN: webhookToken, ASAAS_API_KEY: "" }, async () => pw("@saas003"))
   status = "PASS"
 } finally {
-  await writeFile(`${out}/isolation.json`, JSON.stringify({ status, database: "PostgreSQL descartável em loopback, criado vazio, com marca de laboratório atestada na conexão", emailsReais: 0, productionWrites: 0, publicSignup: "OFF" }, null, 2))
+  await writeFile(`${out}/isolation.json`, JSON.stringify({ status, database: "PostgreSQL descartável em loopback, criado vazio, com marca de laboratório atestada na conexão", emailsReais: 0, cobrancasReais: 0, chamadasExternasDeCobranca: 0, productionWrites: 0, publicSignup: "OFF" }, null, 2))
 }

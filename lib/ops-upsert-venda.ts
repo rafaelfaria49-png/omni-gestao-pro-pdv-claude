@@ -27,7 +27,7 @@ import {
 import { StockIdempotency, type StockDriftFailureDetails } from "@/lib/estoque/stock-ledger-contract"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { corPadraoDesativadaNaVenda } from "@/lib/compat/venda-cores-guard"
-import { assertEscritaPermitida, type TxEscrita } from "@/lib/saas/escrita-permitida"
+import { assertEscritaPermitida, ehRecusaPorAssinatura, type TxEscrita } from "@/lib/saas/escrita-permitida"
 
 /** Re-exportado para as rotas traduzirem o erro de negócio em HTTP 409. */
 export { FractionalQuantityError }
@@ -724,13 +724,32 @@ async function exigirAssinaturaParaVenda(
   options?: UpsertVendaOptions,
 ): Promise<void> {
   if (options?.entitlement === "plataforma") return
-  await assertEscritaPermitida(tx as unknown as TxEscrita, lojaId, {
-    tipo: "movimento_caixa",
-    acao: "venda",
-    sessaoId: typeof sale.sessaoId === "string" && sale.sessaoId.trim() ? sale.sessaoId.trim() : null,
-    terminalId: typeof sale.terminalId === "string" && sale.terminalId.trim() ? sale.terminalId.trim() : null,
-    aceitaSessaoFechada: options?.allowClosedOriginalSession === true,
-  })
+  const sessaoId = typeof sale.sessaoId === "string" && sale.sessaoId.trim() ? sale.sessaoId.trim() : null
+  const terminalId = typeof sale.terminalId === "string" && sale.terminalId.trim() ? sale.terminalId.trim() : null
+  try {
+    await assertEscritaPermitida(tx as unknown as TxEscrita, lojaId, {
+      tipo: "movimento_caixa",
+      acao: "venda",
+      sessaoId,
+      terminalId,
+      aceitaSessaoFechada: options?.allowClosedOriginalSession === true,
+    })
+  } catch (e) {
+    // SAAS-003 (R-06 do SAAS-002): venda PENDENTE cuja sessão original já foi FECHADA. Se a assinatura
+    // ACEITARIA esta venda pelo caminho retroativo (sessão aberta antes do limite — §6.3 item 3), a
+    // recusa correta é o 409 `CAIXA_ORIGINAL_FECHADO`, que leva o operador ao "Sincronizar
+    // retroativo" (e aí `aceitaSessaoFechada` libera). Sem isto, a recusa de assinatura escondia o
+    // caminho de recuperação. Nada é gravado em nenhum dos dois caminhos.
+    if (!ehRecusaPorAssinatura(e) || options?.allowClosedOriginalSession === true || !sessaoId || options?.requireCaixaSession !== true) throw e
+    const sessao = await tx.sessaoCaixa.findFirst({ where: { id: sessaoId, storeId: lojaId }, select: { status: true } })
+    if (!sessao || sessao.status === "ABERTA") throw e
+    try {
+      await assertEscritaPermitida(tx as unknown as TxEscrita, lojaId, { tipo: "movimento_caixa", acao: "venda", sessaoId, terminalId, aceitaSessaoFechada: true })
+    } catch {
+      throw e
+    }
+    throw new CaixaOriginalFechadoError()
+  }
 }
 
 /** Create-only de venda PDV, com replay fail-closed + efeitos na mesma transação. */
