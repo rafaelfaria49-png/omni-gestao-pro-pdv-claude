@@ -1,0 +1,36 @@
+BASELINE_OK (origin/main)
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+MIGRATION_OK 20261214120000_saas_billing_asaas
+MIGRATION_OK 20261216120000_saas_platform_rbac_d12
+INTEGRIDADE_004B_OK checks=2
+INTEGRIDADE_003_OK checks=15 gatilhos=4
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+ROLLBACK_003_OK
+REAPLICACAO_003_OK
+ROLLBACK_004B_OK
+REAPLICACAO_004B_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"bb4257da21fff1707df85879f7d0edd6"},"store_settings":{"n":3,"h":"bd2896608a44523ee2ec6a033a5c8407"},"admin_users":{"n":3,"h":"b8748eb3bc1398dbb8495bd7eee2af9c"},"admin_user_stores":{"n":3,"h":"6e80ebb9983a3d1c97be422f052c1aaa"},"estoque_produtos":{"n":3,"h":"986fee448c07b382fc07b2b9326367d1"}}
+INTEGRIDADE_OK checks=34 gatilhos=4
+DRIFT_ZERO
+
+
+
+=== VITEST ===
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.4 [39m[90mC:/Projetos/omni-gestao/.worktrees/omni-saas-001a[39m
+
+ [32m✓[39m lib/saas/cadastro/cadastro.pg.test.ts [2m([22m[2m44 tests[22m[2m)[22m[33m 1813[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m44 passed[39m[22m[90m (44)[39m
+[2m   Start at [22m 08:01:00
+[2m   Duration [22m 2.80s[2m (transform 464ms, setup 0ms, import 716ms, tests 1.81s, environment 0ms)[22m
+
+
+[90mstderr[2m | lib/saas/cadastro/cadastro.pg.test.ts[2m > [22m[2mlaboratório: marca lida DENTRO da conexão real[2m > [22m[2msó atesta com a marca exata do banco; sem marca ou outra identidade → recusa
+[22m[39m{"event":"saas_laboratorio_atestacao_recusada","v":1}
+
+[90mstderr[2m | lib/saas/cadastro/cadastro.pg.test.ts[2m > [22m[2mlaboratório: marca lida DENTRO da conexão real[2m > [22m[2msó atesta com a marca exata do banco; sem marca ou outra identidade → recusa
+[22m[39m{"event":"saas_laboratorio_atestacao_recusada","v":1}

@@ -9,6 +9,7 @@ import type { AdaptadorCobranca } from "@/lib/saas/billing/tipos"
 import { atestarBancoLaboratorio } from "@/lib/saas/cadastro/laboratorio"
 import { entitlementDaLojaNaTx } from "@/lib/saas/escrita-permitida"
 import { obterPlanoSaas } from "@/lib/saas/planos"
+import { calcularPrecoEfetivoAssinatura, montarDescontoDeColunas } from "@/lib/saas/preco-comercial"
 import { contarUsuariosDaLoja } from "@/lib/saas/vagas"
 
 type Env = Record<string, string | undefined>
@@ -96,16 +97,28 @@ export async function montarPainelAssinatura(
   const [s] = await db.$queryRaw<{
     status: string; statusAntesSuspensao: string | null; trialEndsAt: Date | null; currentPeriodEnd: Date | null; graceEndsAt: Date | null
     metodoPagamento: string | null; provedorSubscriptionId: string | null; cancelAtPeriodEnd: boolean; planoId: string; planoVersao: number
-    precoContratadoCentavos: number; limiteUsuariosPorLoja: number; provedor: string | null; nome: string; documento: string | null; lojas: number; agora: Date
+    precoContratadoCentavos: number; precoPersonalizadoPorLojaCentavos: number | null
+    descontoTipo: string | null; descontoValor: number | null; descontoEscopo: string | null; descontoValidoAte: Date | null
+    limiteUsuariosPorLoja: number; provedor: string | null; nome: string; documento: string | null; lojas: number; agora: Date
   }[]>(Prisma.sql`
     SELECT s."status", s."statusAntesSuspensao", s."trialEndsAt", s."currentPeriodEnd", s."graceEndsAt", s."metodoPagamento", s."provedorSubscriptionId",
-           s."cancelAtPeriodEnd", s."planoId", s."planoVersao", s."precoContratadoCentavos", s."limiteUsuariosPorLoja", s."provedor",
+           s."cancelAtPeriodEnd", s."planoId", s."planoVersao", s."precoContratadoCentavos", s."precoPersonalizadoPorLojaCentavos",
+           s."descontoTipo", s."descontoValor", s."descontoEscopo", s."descontoValidoAte",
+           s."limiteUsuariosPorLoja", s."provedor",
            o."nome", o."documento", (SELECT count(*)::int FROM "stores" st WHERE st."organizationId" = o."id") AS "lojas", now() AS "agora"
       FROM "subscriptions" s JOIN "organizations" o ON o."id" = s."organizationId"
      WHERE s."organizationId" = ${ctx.organizationId}`)
   if (!s) return null
   const plano = obterPlanoSaas(s.planoId, s.planoVersao)
-  const precoPorLoja = plano?.precoMensalCentavos ?? s.precoContratadoCentavos
+  const calcPreco = calcularPrecoEfetivoAssinatura({
+    precoPlanoPorLojaCentavos: plano?.precoMensalCentavos ?? s.precoContratadoCentavos,
+    lojas: Math.max(1, s.lojas),
+    precoPersonalizadoPorLojaCentavos: s.precoPersonalizadoPorLojaCentavos,
+    desconto: montarDescontoDeColunas(s),
+    agora: s.agora,
+  })
+  const precoPorLoja = calcPreco.precoBasePorLojaCentavos
+  const totalMensalCentavos = s.provedorSubscriptionId ? s.precoContratadoCentavos : calcPreco.valorFinalCentavos
   const lido = await entitlementDaLojaNaTx(db as never, ctx.storeId)
   const usados = await contarUsuariosDaLoja(db, ctx.storeId, null)
   const cobrancas = await db.$queryRaw<{ id: string; venceEm: Date; valorCentavos: number; status: string; metodo: string; pagoEm: Date | null; provedor: string }[]>(Prisma.sql`
@@ -138,7 +151,7 @@ export async function montarPainelAssinatura(
     ambiente: { modo: cobranca.ok ? cobranca.ambiente.modo : "desligado", ...rotulo },
     podeGerenciar: ctx.podeGerenciar,
     organizacao: { nome: s.nome, lojas: s.lojas, documentoInformado: s.documento !== null },
-    plano: { nome: plano?.nome ?? s.planoId, precoPorLojaCentavos: precoPorLoja, totalMensalCentavos: precoPorLoja * Math.max(1, s.lojas), usuariosPorLoja: s.limiteUsuariosPorLoja },
+    plano: { nome: plano?.nome ?? s.planoId, precoPorLojaCentavos: precoPorLoja, totalMensalCentavos, usuariosPorLoja: s.limiteUsuariosPorLoja },
     assinatura: {
       status: s.status,
       statusComercial,

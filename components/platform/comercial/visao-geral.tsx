@@ -214,9 +214,48 @@ export function VisaoGeralComercial({
               </p>
               <p className="mt-1.5 text-xs text-muted-foreground">
                 Cobranças pendentes ou vencidas; mantidas separadas do MRR e da receita recebida.
+                {typeof resumo.estornosEChargebacksCentavos === "number" && resumo.estornosEChargebacksCentavos > 0 ? (
+                  <>
+                    {" "}Estornos/chargebacks no período:{" "}
+                    <strong className="tabular-nums text-destructive" data-testid="kpi-estornos">
+                      {formatarMoedaBrl(resumo.estornosEChargebacksCentavos)}
+                    </strong>{" "}
+                    ({resumo.estornosEChargebacksQtd ?? 0}).
+                  </>
+                ) : null}
               </p>
             </div>
           </div>
+
+          {/* Detalhamento complementar real (004B): contratadas, carência, cortesia e ambiente isolado */}
+          {typeof resumo.assinaturasContratadas === "number" ? (
+            <div className="grid min-w-0 grid-cols-2 gap-2.5 sm:grid-cols-4" data-testid="visao-geral-complementar">
+              <div className="rounded-md border border-border bg-surface/50 px-3 py-2">
+                <p className="text-[11px] text-muted-foreground">Contratadas no provedor</p>
+                <p className="mt-0.5 text-sm font-semibold tabular-nums text-foreground" data-testid="kpi-contratadas">
+                  {resumo.assinaturasContratadas}
+                </p>
+              </div>
+              <div className="rounded-md border border-border bg-surface/50 px-3 py-2">
+                <p className="text-[11px] text-muted-foreground">Em carência (grace)</p>
+                <p className="mt-0.5 text-sm font-semibold tabular-nums text-foreground" data-testid="kpi-em-carencia">
+                  {resumo.assinaturasEmCarencia ?? 0}
+                </p>
+              </div>
+              <div className="rounded-md border border-border bg-surface/50 px-3 py-2">
+                <p className="text-[11px] text-muted-foreground">Acesso só por cortesia</p>
+                <p className="mt-0.5 text-sm font-semibold tabular-nums text-foreground" data-testid="kpi-cortesia">
+                  {resumo.acessoPorCortesia ?? 0}
+                </p>
+              </div>
+              <div className="rounded-md border border-border bg-surface/50 px-3 py-2">
+                <p className="text-[11px] text-muted-foreground">Ambiente financeiro</p>
+                <p className="mt-0.5 font-mono text-xs font-semibold text-foreground" data-testid="kpi-ambiente">
+                  {resumo.ambienteCobranca ?? "producao"}
+                </p>
+              </div>
+            </div>
+          ) : null}
 
           {/* Faixa 2: Matriz de contagem por estado comercial (Linear-grade compact grid) */}
           <div className="rounded-lg border border-border bg-card">

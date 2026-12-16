@@ -35,6 +35,10 @@ export const authConfig = {
       session.user.role = (token.role as string) ?? "OPERADOR"
       session.user.lojaId = (token.lojaId as string | null) ?? null
       session.user.platformAuthority = token.platformAuthority === true
+      session.user.platformOperatorRole =
+        token.platformOperatorRole === "PLATFORM_ADMIN" || token.platformOperatorRole === "PLATFORM_SUPORTE"
+          ? token.platformOperatorRole
+          : null
       session.user.billingAccess = token.billingAccess === true
       session.user.accessScope = typeof token.accessScope === "string" || token.accessScope === null ? token.accessScope : undefined
       session.user.mustChangePassword = token.mustChangePassword === true

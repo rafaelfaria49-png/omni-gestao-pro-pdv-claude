@@ -40,12 +40,17 @@ export const TABELAS_001B = ["signup_requests", "password_reset_tokens", "saas_r
 export const TABELAS_NOVAS = ["organizations", "organization_members", "subscriptions", "subscription_history", "trial_grants", "notification_outbox", "platform_audit_logs", ...TABELAS_001B]
 export const SAAS_003_MIGRATION = "20261214120000_saas_billing_asaas"
 export const TABELAS_003 = ["billing_charges", "billing_events", "billing_operations"]
+export const SAAS_004B_MIGRATION = "20261216120000_saas_platform_rbac_d12"
+export const TABELAS_004B = ["platform_operator_roles"]
 /** 16 CHECKs do 001A + 9 do 001B (signup_requests 6, password_reset_tokens 1, saas_rate_limits 1, organizations 1). */
 const CHECKS_BASE = 25
 /** SAAS-003: 4 CHECKs novos em subscriptions; nas tabelas novas, 7 + 4 + 4 CHECKs e 4 gatilhos. */
 const CHECKS_003_SUBSCRIPTIONS = 4
 const CHECKS_003_TABELAS = 15
 const GATILHOS_003 = 4
+/** SAAS-004B: 5 CHECKs novos em subscriptions + 2 CHECKs em platform_operator_roles. */
+const CHECKS_004B_SUBSCRIPTIONS = 5
+const CHECKS_004B_TABELA = 2
 const TABELAS_LEGADAS = ["stores", "store_settings", "admin_users", "admin_user_stores", "estoque_produtos"]
 
 const baseRef = process.env.SAAS_BASE_REF || process.env.APARELHOS_BASE_REF || "origin/main"
@@ -143,8 +148,20 @@ try {
            (SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text = ANY($1)) AS gatilhos`,
     TABELAS_NOVAS)
   const aplica003 = aplicar.includes(SAAS_003_MIGRATION)
-  const CHECKS_ESPERADOS = CHECKS_BASE + (aplica003 ? CHECKS_003_SUBSCRIPTIONS : 0)
+  const aplica004B = aplicar.includes(SAAS_004B_MIGRATION)
+  const CHECKS_ESPERADOS = CHECKS_BASE + (aplica003 ? CHECKS_003_SUBSCRIPTIONS : 0) + (aplica004B ? CHECKS_004B_SUBSCRIPTIONS : 0)
   if (checks !== CHECKS_ESPERADOS || gatilhos !== 4) throw new Error(`INTEGRIDADE_AUSENTE checks=${checks} gatilhos=${gatilhos}`)
+  if (aplica004B) {
+    for (const t of TABELAS_004B) {
+      const [{ n }] = await db.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${t}"`)
+      if (n !== 0) throw new Error(`TABELA_NOVA_NAO_VAZIA ${t}`)
+    }
+    const [i4] = await db.$queryRawUnsafe(`
+      SELECT (SELECT count(*)::int FROM pg_constraint WHERE contype = 'c' AND conrelid::regclass::text = ANY($1)) AS checks`,
+      TABELAS_004B)
+    if (i4.checks !== CHECKS_004B_TABELA) throw new Error(`INTEGRIDADE_004B_AUSENTE checks=${i4.checks}`)
+    console.log(`INTEGRIDADE_004B_OK checks=${i4.checks}`)
+  }
   if (aplica003) {
     for (const t of TABELAS_003) {
       const [{ n }] = await db.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${t}"`)
@@ -195,6 +212,21 @@ try {
     prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, SAAS_003_MIGRATION, "migration.sql")])
     semDrift("reaplicacao 003")
     console.log("REAPLICACAO_003_OK")
+  }
+  // OMNI-SAAS-004B: rollback REAL (down.sql) → re-aplica → drift zero.
+  if (aplicar.includes(SAAS_004B_MIGRATION)) {
+    prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, SAAS_004B_MIGRATION, "down.sql")])
+    const [{ restantes, colunas }] = await db.$queryRawUnsafe(
+      `SELECT (SELECT count(*)::int FROM unnest($1::text[]) t WHERE to_regclass('public.' || t) IS NOT NULL) AS restantes,
+              (SELECT count(*)::int FROM information_schema.columns WHERE table_name = 'subscriptions'
+                 AND column_name IN ('precoPersonalizadoPorLojaCentavos', 'descontoTipo', 'descontoValor', 'descontoEscopo', 'descontoValidoAte', 'descontoMotivo')) AS colunas`,
+      TABELAS_004B)
+    if (restantes !== 0 || colunas !== 0) throw new Error(`ROLLBACK_004B_INCOMPLETO tabelas=${restantes} colunas=${colunas}`)
+    if (JSON.stringify(await retrato()) !== JSON.stringify(antes)) throw new Error("ROLLBACK_004B_ALTEROU_LEGADO")
+    console.log("ROLLBACK_004B_OK")
+    prisma(["db", "execute", "--url", url, "--file", join(MIG_DIR, SAAS_004B_MIGRATION, "migration.sql")])
+    semDrift("reaplicacao 004B")
+    console.log("REAPLICACAO_004B_OK")
   }
   if (laboratorioId) {
     // Nome e ID já validados por regex (sem aspas possíveis).

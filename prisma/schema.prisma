@@ -2381,6 +2381,8 @@ model AdminUser {
   organizationMemberships OrganizationMember[]
   /** Pedidos de redefinição de senha (SAAS-001B). Só o hash do token é guardado. */
   passwordResetTokens     PasswordResetToken[]
+  /** Papel fino de plataforma (D-12 · SAAS-004B). Tabela nasce vazia; nenhum usuário real recebe papel automático. */
+  platformOperatorRole    PlatformOperatorRole?
 
   // ─── Stripe / Billing ───────────────────────────────────────────────────────
   stripeCustomerId     String?   @unique
@@ -4748,8 +4750,20 @@ model Subscription {
   /** Instante a partir do qual escrita nova é recusada (SAAS-002). */
   limitedSince            DateTime?    @db.Timestamptz(3)
   /** Cópia do preço e do limite contratados: mudar o catálogo não altera contrato vigente. */
-  precoContratadoCentavos Int
-  limiteUsuariosPorLoja   Int
+  precoContratadoCentavos           Int
+  /** SAAS-004B: preço base personalizado por loja (centavos inteiros). Quando definido, preserva o valor na contratação. */
+  precoPersonalizadoPorLojaCentavos Int?
+  /** SAAS-004B: desconto comercial (percentual | valor_fixo_centavos). */
+  descontoTipo                      String?
+  /** SAAS-004B: valor do desconto (1..99 se percentual; centavos inteiros > 0 se valor fixo). */
+  descontoValor                     Int?
+  /** SAAS-004B: escopo do desconto (por_loja | total_assinatura) — impede duplicação ao alterar lojas. */
+  descontoEscopo                    String?
+  /** SAAS-004B: data limite do desconto (NULL = sem expiração automática). */
+  descontoValidoAte                 DateTime? @db.Timestamptz(3)
+  /** SAAS-004B: motivo auditado do desconto vigente. */
+  descontoMotivo                    String?
+  limiteUsuariosPorLoja             Int
   cortesiaAte             DateTime?    @db.Timestamptz(3)
   provedor                String?
   provedorCustomerId      String?
@@ -4982,6 +4996,28 @@ model PlatformAuditLog {
   @@index([atorId, createdAt])
   @@index([acao, createdAt])
   @@map("platform_audit_logs")
+}
+
+/**
+ * Papel fino de operador da plataforma — Proposta D-12 (OMNI-SAAS-004B · aditivo).
+ * Nasce vazia (nenhuma atribuição automática a usuários reais). Revogação imediata via `revogadoEm`
+ * + incremento de `AdminUser.sessionVersion`. CHECKs vivem na migration 20261216120000_saas_platform_rbac_d12.
+ */
+model PlatformOperatorRole {
+  id             String    @id @default(cuid())
+  adminUserId    String    @unique
+  adminUser      AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  /** PLATFORM_ADMIN | PLATFORM_SUPORTE */
+  papel          String
+  revogadoEm     DateTime? @db.Timestamptz(3)
+  concedidoPorId String?
+  revogadoPorId  String?
+  motivo         String
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([papel, revogadoEm])
+  @@map("platform_operator_roles")
 }
 
 // =================================================================================

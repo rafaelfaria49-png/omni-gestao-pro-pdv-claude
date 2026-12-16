@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PilotProvisioning, type ProvisioningPrefill } from "@/components/platform/PilotProvisioning"
 import { PainelComercialHub } from "@/components/platform/comercial/painel-comercial-hub"
+import type { PapelPlataformaProposto } from "@/components/platform/comercial/contratos"
 import { RAMOS_SOLICITACAO, PLANOS_GESTAO_LOJAS } from "@/lib/comercial/gestao-lojas-oferta"
 import { linkWhatsappInteressado } from "@/lib/comercial/atendimento"
 
@@ -25,13 +26,18 @@ export type AbaPlataforma = "pilotos" | "comercial"
 export function PlataformaComercial({
   demoPermitido = false,
   abaInicial = "pilotos",
+  operadorPapel = "PLATFORM_ADMIN",
+  operadorNome = "Plataforma",
 }: {
   demoPermitido?: boolean
   abaInicial?: AbaPlataforma
+  operadorPapel?: PapelPlataformaProposto
+  operadorNome?: string
 } = {}) {
   const [prefill, setPrefill] = useState<ProvisioningPrefill | null>(null)
   const [versao, setVersao] = useState(0)
   const [aba, setAba] = useState<AbaPlataforma>(abaInicial)
+  const podeAdminPilotos = operadorPapel === "PLATFORM_ADMIN"
 
   return (
     <div className="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-6 pb-8" data-testid="plataforma-comercial-root">
@@ -50,7 +56,7 @@ export function PlataformaComercial({
             <TabsTrigger value="comercial" data-testid="plataforma-tab-comercial" className="gap-1.5">
               <span>Comercial SaaS</span>
               <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                {demoPermitido ? "Demo" : "004B"}
+                {demoPermitido ? "Demo" : "Real"}
               </Badge>
             </TabsTrigger>
           </TabsList>
@@ -60,24 +66,43 @@ export function PlataformaComercial({
           <div className="space-y-10">
             <SolicitacoesTeste
               versao={versao}
+              somenteLeitura={!podeAdminPilotos}
               onUsar={(s) => {
                 setPrefill({ key: s.id + Date.now(), storeName: s.nomeLoja, name: s.nome, email: s.email, branch: s.ramo, solicitacaoId: s.id, protocolo: s.protocolo })
                 document.getElementById("provisionar-cliente")?.scrollIntoView({ behavior: "smooth", block: "start" })
               }}
             />
-            <PilotProvisioning prefill={prefill} onProvisionado={() => setVersao((v) => v + 1)} />
+            {podeAdminPilotos ? (
+              <PilotProvisioning prefill={prefill} onProvisionado={() => setVersao((v) => v + 1)} />
+            ) : (
+              <section className="mx-auto w-full max-w-4xl rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
+                Provisionamento assistido de lojas piloto é restrito ao papel <code className="font-mono text-foreground">PLATFORM_ADMIN</code> (D-12).
+              </section>
+            )}
           </div>
         </TabsContent>
 
         <TabsContent value="comercial" className="mt-4">
-          <PainelComercialHub demoPermitido={demoPermitido} />
+          <PainelComercialHub
+            demoPermitido={demoPermitido}
+            operadorPapel={operadorPapel}
+            operadorNome={operadorNome}
+          />
         </TabsContent>
       </Tabs>
     </div>
   )
 }
 
-function SolicitacoesTeste({ onUsar, versao }: { onUsar: (s: Solicitacao) => void; versao: number }) {
+function SolicitacoesTeste({
+  onUsar,
+  versao,
+  somenteLeitura = false,
+}: {
+  onUsar: (s: Solicitacao) => void
+  versao: number
+  somenteLeitura?: boolean
+}) {
   const [lista, setLista] = useState<Solicitacao[] | null>(null)
   const [erro, setErro] = useState("")
   const [ocupado, setOcupado] = useState("")
@@ -121,12 +146,14 @@ function SolicitacoesTeste({ onUsar, versao }: { onUsar: (s: Solicitacao) => voi
         </p>
         <p className="mt-1 text-sm text-muted-foreground">{RAMOS_SOLICITACAO[s.ramo as keyof typeof RAMOS_SOLICITACAO] ?? s.ramo}{s.planoInteresse ? ` · interesse: ${PLANOS_GESTAO_LOJAS.find((p) => p.id === s.planoInteresse)?.nome ?? s.planoInteresse}` : ""}</p>
         {s.mensagem && <p className="mt-2 whitespace-pre-wrap text-sm">{s.mensagem}</p>}
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => onUsar(s)}>Usar no provisionamento</Button>
-          {s.status === "recebida" && <Button size="sm" variant="outline" disabled={ocupado === s.id} onClick={() => void mudarStatus(s.id, "em_contato")}>Marcar em contato</Button>}
-          <Button size="sm" variant="outline" disabled={ocupado === s.id} onClick={() => void mudarStatus(s.id, "provisionada")}>Marcar acesso liberado</Button>
-          <Button size="sm" variant="ghost" disabled={ocupado === s.id} onClick={() => void mudarStatus(s.id, "descartada")}>Descartar</Button>
-        </div>
+        {!somenteLeitura ? (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => onUsar(s)}>Usar no provisionamento</Button>
+            {s.status === "recebida" && <Button size="sm" variant="outline" disabled={ocupado === s.id} onClick={() => void mudarStatus(s.id, "em_contato")}>Marcar em contato</Button>}
+            <Button size="sm" variant="outline" disabled={ocupado === s.id} onClick={() => void mudarStatus(s.id, "provisionada")}>Marcar acesso liberado</Button>
+            <Button size="sm" variant="ghost" disabled={ocupado === s.id} onClick={() => void mudarStatus(s.id, "descartada")}>Descartar</Button>
+          </div>
+        ) : null}
       </li>)}
     </ul>
   </section>
