@@ -5,9 +5,9 @@ import { HubPageHeader, HubTabs } from "@/components/fidelizacao/hub/HubChrome"
 import { HubState } from "@/components/fidelizacao/hub/HubStates"
 import { loadCampaigns } from "@/components/fidelizacao/data/source"
 
-export default function FidelizacaoCampanhasPage() {
-  const read = loadCampaigns()
-  if (read.status !== "DEMO") return <HubState kind="desligado" />
+export default async function FidelizacaoCampanhasPage() {
+  const read = await loadCampaigns()
+  if (read.status === "INDISPONIVEL") return <HubState kind="desligado" />
   return (
     <>
       <HubPageHeader title="Campanhas, cupons e indicações" actions={<Button asChild size="lg"><Link href="#nova-campanha">Nova campanha</Link></Button>} />

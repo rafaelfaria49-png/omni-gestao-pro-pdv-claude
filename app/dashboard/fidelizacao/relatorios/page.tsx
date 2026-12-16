@@ -4,9 +4,9 @@ import { Reports } from "@/components/fidelizacao/hub/Reports"
 import { DemoActionButton } from "@/components/fidelizacao/shared/DemoActionButton"
 import { loadReports } from "@/components/fidelizacao/data/source"
 
-export default function FidelizacaoRelatoriosPage() {
-  const read = loadReports()
-  if (read.status !== "DEMO") return <HubState kind="desligado" />
+export default async function FidelizacaoRelatoriosPage() {
+  const read = await loadReports()
+  if (read.status === "INDISPONIVEL") return <HubState kind="desligado" />
   return (
     <>
       <HubPageHeader

@@ -10,8 +10,8 @@ export const metadata: Metadata = { title: "Fidelização · OmniGestão Pro" }
  * só autoridade de plataforma) até a regra de acesso ser autorizada. Sem fonte de dados liberada
  * (produção, kill switch), mostra o estado "desligado" e nenhuma tela de dados.
  */
-export default function FidelizacaoLayout({ children }: { children: React.ReactNode }) {
-  const header = loadProgramHeader()
+export default async function FidelizacaoLayout({ children }: { children: React.ReactNode }) {
+  const header = await loadProgramHeader()
   if (header.status === "INDISPONIVEL") {
     return (
       <HubFrame demo={false}>
@@ -19,5 +19,5 @@ export default function FidelizacaoLayout({ children }: { children: React.ReactN
       </HubFrame>
     )
   }
-  return <HubFrame demo>{children}</HubFrame>
+  return <HubFrame demo={header.status === "DEMO"}>{children}</HubFrame>
 }

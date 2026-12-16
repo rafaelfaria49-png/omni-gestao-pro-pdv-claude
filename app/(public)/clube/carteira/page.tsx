@@ -10,12 +10,14 @@ const PREVIEW: PortalAccessKind[] = ["negado", "pin-bloqueado", "carteira-bloque
  * demonstração a resposta é sempre "ative no balcão", sem nenhum dado de membro.
  */
 export default async function ClubeCarteiraPage({ searchParams }: { searchParams: Promise<{ estado?: string }> }) {
-  const read = loadPortal()
-  if (read.status !== "DEMO") return <PortalFrame demo={false}><PortalAccessState kind="negado" /></PortalFrame>
+  const read = await loadPortal()
+  if (read.status === "INDISPONIVEL") {
+    return <PortalFrame demo={false}><PortalAccessState kind={read.accessKind ?? "negado"} /></PortalFrame>
+  }
   const { estado } = await searchParams
-  const preview = PREVIEW.find((k) => k === estado)
+  const preview = read.status === "DEMO" ? PREVIEW.find((k) => k === estado) : undefined
   return (
-    <PortalFrame demo>
+    <PortalFrame demo={read.status === "DEMO"}>
       {preview ? <PortalAccessState kind={preview} clubName={read.data.clubName} /> : <PortalHome {...read.data} />}
     </PortalFrame>
   )

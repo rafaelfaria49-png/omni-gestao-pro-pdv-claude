@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useState } from "react"
 import { Fingerprint, Lock, ShieldCheck, Smartphone, Store } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { LOYALTY_ERROR_MESSAGES_PT } from "@/lib/loyalty/contracts"
 import { PortalBody, PortalTopBar } from "./PortalShell"
@@ -38,9 +39,52 @@ export function PortalAccessState({ kind, clubName = "Clube" }: { kind: PortalAc
  * Somente TELAS: a validação do código, a chave de acesso e o PIN são do Claude Code (auth do portal).
  * Em demonstração nenhuma credencial é criada e a tela final diz isso.
  */
-export function PortalActivation({ clubName, storeName, memberFirstName, demo }: { clubName: string; storeName: string; memberFirstName: string; demo: boolean }) {
+export function PortalActivation({
+  clubName,
+  storeName,
+  memberFirstName,
+  demo,
+  initialCode = "",
+}: {
+  clubName: string
+  storeName: string
+  memberFirstName: string
+  demo: boolean
+  initialCode?: string
+}) {
   const [step, setStep] = useState<1 | 2 | 3 | "nao-sou-eu">(1)
+  const [code, setCode] = useState(initialCode)
   const [pin, setPin] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submitActivation = async (withPin: string | null) => {
+    if (demo) {
+      setPin("")
+      setStep(3)
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch("/api/loyalty/portal/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, pin: withPin || undefined }),
+      })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!res.ok || !json?.ok) {
+        setError(json?.error ?? LOYALTY_ERROR_MESSAGES_PT.PORTAL_ACCESS_DENIED)
+        return
+      }
+      setPin("")
+      setStep(3)
+    } catch {
+      setError("Erro de conexão ao ativar o acesso.")
+    } finally {
+      setBusy(false)
+    }
+  }
   if (step === "nao-sou-eu") {
     return (
       <>
@@ -65,9 +109,21 @@ export function PortalActivation({ clubName, storeName, memberFirstName, demo }:
             <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Atendente</dt><dd className="font-semibold">quem gerou o código</dd></div>
             <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Código</dt><dd className="font-semibold">uso único · expira em minutos</dd></div>
           </dl>
+          {!demo ? (
+            <div className="grid gap-1.5">
+              <label htmlFor="portal-activation-code" className="text-xs font-medium text-foreground">Código de ativação do balcão</label>
+              <Input
+                id="portal-activation-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                placeholder="XXXX-XXXX"
+                className="h-10 font-mono uppercase tracking-widest"
+              />
+            </div>
+          ) : null}
           <p className="text-xs text-muted-foreground">Este código só funciona uma vez e foi gerado agora no balcão. Se não foi você que pediu, feche esta página.</p>
           <div className="mt-auto grid gap-2">
-            <Button size="xl" className="h-11" onClick={() => setStep(2)}>Continuar</Button>
+            <Button size="xl" className="h-11" disabled={!demo && code.trim().length < 6} onClick={() => setStep(2)}>Continuar</Button>
             <Button size="xl" variant="outline" className="h-11" onClick={() => setStep("nao-sou-eu")}>Não sou eu</Button>
           </div>
         </PortalBody>
@@ -80,7 +136,7 @@ export function PortalActivation({ clubName, storeName, memberFirstName, demo }:
         <PortalTopBar title="Passo 2 de 2" right={<Button variant="ghost" size="lg" className="h-11" onClick={() => setStep(1)}>Voltar</Button>} />
         <PortalBody>
           <h1 className="font-display text-2xl font-bold">Como você quer entrar?</h1>
-          <Button type="button" variant="outline" className="h-auto min-h-16 justify-start gap-3 whitespace-normal rounded-2xl p-4 text-left" onClick={() => setStep(3)}>
+          <Button type="button" variant="outline" className="h-auto min-h-16 justify-start gap-3 whitespace-normal rounded-2xl p-4 text-left" disabled={busy} onClick={() => void submitActivation(null)}>
             <Fingerprint className="size-6 shrink-0 text-primary" aria-hidden="true" />
             <span className="min-w-0"><strong className="block">Biometria ou bloqueio de tela</strong><span className="text-xs text-muted-foreground">Recomendado · usa a chave de acesso do celular</span></span>
           </Button>
@@ -93,8 +149,9 @@ export function PortalActivation({ clubName, storeName, memberFirstName, demo }:
             </InputOTP>
             <span className="text-xs text-muted-foreground">Evite datas e sequências. Após 5 tentativas erradas, o acesso é bloqueado e reativado no balcão.</span>
           </div>
+          {error ? <p role="alert" className="text-xs font-medium text-destructive">{error}</p> : null}
           <p className="text-xs text-muted-foreground">A loja nunca pede o seu PIN, CPF ou código por mensagem. O acesso vale só neste celular e pode ser desligado a qualquer momento.</p>
-          <Button size="xl" className="mt-auto h-11" disabled={pin.length !== 6} onClick={() => { setPin(""); setStep(3) }}>Ativar acesso</Button>
+          <Button size="xl" className="mt-auto h-11" disabled={busy || pin.length !== 6} onClick={() => void submitActivation(pin)}>{busy ? "Ativando…" : "Ativar acesso"}</Button>
         </PortalBody>
       </>
     )

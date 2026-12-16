@@ -5,9 +5,10 @@ import { DemoActionButton } from "@/components/fidelizacao/shared/DemoActionButt
 import { loadMembers } from "@/components/fidelizacao/data/source"
 import { DEMO_NOW } from "@/lib/loyalty/fixtures/demo"
 
-export default function FidelizacaoMembrosPage() {
-  const read = loadMembers()
-  if (read.status !== "DEMO") return <HubState kind="desligado" />
+export default async function FidelizacaoMembrosPage() {
+  const read = await loadMembers()
+  if (read.status === "INDISPONIVEL") return <HubState kind="desligado" />
+  const nowIso = read.status === "REAL" ? new Date().toISOString() : DEMO_NOW.toISOString()
   return (
     <>
       <HubPageHeader
@@ -15,12 +16,12 @@ export default function FidelizacaoMembrosPage() {
         actions={
           <>
             <DemoActionButton>Exportar CSV</DemoActionButton>
-            <DemoActionButton variant="default" notice="Demonstração: nenhuma adesão foi feita. A adesão real acontece no PDV ou na OS, com aceite do regulamento.">Aderir cliente</DemoActionButton>
+            <DemoActionButton variant="default" notice={read.status === "REAL" ? "A adesão é feita no balcão (PDV/OS) via POST /api/loyalty/members com aceite do regulamento." : "Demonstração: nenhuma adesão foi feita. A adesão real acontece no PDV ou na OS, com aceite do regulamento."}>Aderir cliente</DemoActionButton>
           </>
         }
       />
       <HubTabs />
-      <Members {...read.data} nowIso={DEMO_NOW.toISOString()} />
+      <Members {...read.data} nowIso={nowIso} />
     </>
   )
 }

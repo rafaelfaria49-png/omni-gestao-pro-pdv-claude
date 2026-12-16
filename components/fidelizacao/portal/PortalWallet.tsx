@@ -196,12 +196,57 @@ export function PortalReferrals({ home: h, extras: x, referrerBonusCentavos, min
 
 /* ------------------------------------------------------------------ Perfil e preferências */
 
-export function PortalPreferences({ extras: x }: { extras: PortalExtrasView }) {
+export function PortalPreferences({ extras: x, realMode = false }: { extras: PortalExtrasView; realMode?: boolean }) {
   const [alerts, setAlerts] = useState(x.preferences.balanceAlerts)
   const [offers, setOffers] = useState(x.preferences.offers)
+  const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const dirty = alerts !== x.preferences.balanceAlerts || offers !== x.preferences.offers
   const sub = "mb-1 mt-4 text-xs font-semibold tracking-[0.12em] text-muted-foreground"
+
+  const savePreferences = async () => {
+    if (!realMode) {
+      setMsg(DEMO_NOTHING_SAVED)
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      const res = await fetch("/api/loyalty/portal/wallet", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ offers }),
+      })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      setMsg(res.ok && json?.ok ? "Preferências salvas." : (json?.error ?? "Não foi possível salvar."))
+    } catch {
+      setMsg("Erro de conexão ao salvar preferências.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const revokeAll = async () => {
+    if (!realMode) {
+      setMsg(DEMO_NOTHING_SAVED)
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      for (const d of x.devices) {
+        if (d.sessionId && !d.current) {
+          await fetch(`/api/loyalty/portal/sessions/${encodeURIComponent(d.sessionId)}`, { method: "DELETE" })
+        }
+      }
+      await fetch("/api/loyalty/portal/activate", { method: "DELETE" })
+      setMsg("Sessões encerradas com segurança.")
+    } catch {
+      setMsg("Erro ao encerrar sessões.")
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <>
       <PortalTopBar back="/clube/carteira" title={<strong>Perfil</strong>} />
@@ -215,13 +260,13 @@ export function PortalPreferences({ extras: x }: { extras: PortalExtrasView }) {
           <span className="min-w-0">Ofertas e campanhas<span className="block text-xs text-muted-foreground">{offers ? "ligado" : "desligado"}</span></span>
           <Switch checked={offers} onCheckedChange={setOffers} />
         </label>
-        {dirty ? <Button size="xl" className="mt-3 h-11" onClick={() => setMsg(DEMO_NOTHING_SAVED)}>Salvar preferências</Button> : null}
+        {dirty ? <Button size="xl" className="mt-3 h-11" disabled={busy} onClick={() => void savePreferences()}>{busy ? "Salvando…" : "Salvar preferências"}</Button> : null}
 
         <p className={sub}>DISPOSITIVOS COM ACESSO</p>
         {x.devices.map((d, i) => (
-          <div key={i} className={row}><span className="min-w-0">{d.label}<span className="block text-xs text-muted-foreground">ativado {dateBR(d.activatedAt)}</span></span>{d.current ? <span className="text-xs text-muted-foreground">atual</span> : null}</div>
+          <div key={d.sessionId ?? i} className={row}><span className="min-w-0">{d.label}<span className="block text-xs text-muted-foreground">ativado {dateBR(d.activatedAt)}</span></span>{d.current ? <span className="text-xs text-muted-foreground">atual</span> : null}</div>
         ))}
-        <Button size="xl" variant="outline" className="mt-3 h-11 text-destructive" onClick={() => setMsg(DEMO_NOTHING_SAVED)}>Sair de todos os dispositivos</Button>
+        <Button size="xl" variant="outline" className="mt-3 h-11 text-destructive" disabled={busy} onClick={() => void revokeAll()}>Sair de todos os dispositivos</Button>
 
         <p className={sub}>REGULAMENTO</p>
         <Link href="/clube/regulamento" className={cn(row, "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")}>

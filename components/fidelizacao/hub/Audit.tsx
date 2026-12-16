@@ -5,6 +5,7 @@ import type { AuditEntryDTO } from "@/lib/loyalty/contracts"
 import { cn } from "@/lib/utils"
 import type { IntegrationView } from "../data/demo-extra"
 import { DemoActionButton } from "../shared/DemoActionButton"
+import { ReconcileButton } from "./ReconcileButton"
 import { brl, dateTimeBR } from "../shared/format"
 import { StatusPill } from "../shared/StatusPill"
 
@@ -21,7 +22,15 @@ const ACTION: Record<AuditEntryDTO["action"], string> = {
   AUTO_BENEFICIO_NEGADO: "Benefício próprio recusado",
 }
 
-export function Audit({ audit, integrations }: { audit: AuditEntryDTO[]; integrations: IntegrationView[] }) {
+export function Audit({
+  audit,
+  integrations,
+  realMode = false,
+}: {
+  audit: AuditEntryDTO[]
+  integrations: IntegrationView[]
+  realMode?: boolean
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <section aria-label="Estado das integrações" className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -32,7 +41,15 @@ export function Audit({ audit, integrations }: { audit: AuditEntryDTO[]; integra
               <StatusPill tone={g.tone}>{g.status}</StatusPill>
             </div>
             {g.lines.map((l, i) => <p key={i} className="text-sm text-muted-foreground">{l}</p>)}
-            {g.action ? <div className="mt-auto pt-1"><DemoActionButton size="default">{g.action}</DemoActionButton></div> : null}
+            {g.action ? (
+              <div className="mt-auto pt-1">
+                {g.key === "pontuacao" ? (
+                  <ReconcileButton realMode={realMode} label={g.action} size="default" />
+                ) : (
+                  <DemoActionButton size="default">{g.action}</DemoActionButton>
+                )}
+              </div>
+            ) : null}
           </div>
         ))}
         <div className={cn(card, "flex flex-col gap-2")}>

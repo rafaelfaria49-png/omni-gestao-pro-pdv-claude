@@ -69,7 +69,17 @@ function runQuote(rules: LoyaltyRulesV1 | null, versionId: string, redeem: numbe
   }
 }
 
-export function VersionsPanel({ versionList, versions, financial }: { versionList: VersionRow[]; versions: LoyaltyRulesVersion[]; financial: FinancialSimulationView }) {
+export function VersionsPanel({
+  versionList,
+  versions,
+  financial,
+  realMode = false,
+}: {
+  versionList: VersionRow[]
+  versions: LoyaltyRulesVersion[]
+  financial: FinancialSimulationView
+  realMode?: boolean
+}) {
   const { current, draft, draftNumber, parsedDraft, changes, issues, replaceDraft } = useConfigDraft()
   const perms = useLoyaltyPerms()
   const [which, setWhich] = useState<"vigente" | "rascunho">("vigente")
@@ -77,7 +87,65 @@ export function VersionsPanel({ versionList, versions, financial }: { versionLis
   const [when, setWhen] = useState<"meia-noite" | "data">("data")
   const [date, setDate] = useState("2027-01-01")
   const [msg, setMsg] = useState<string | null>(null)
+  const [publishing, setPublishing] = useState(false)
   const [diffOf, setDiffOf] = useState<string | null>(null)
+
+  const existingDraft = versions.find((v) => v.status === "RASCUNHO")
+
+  const handlePublish = async () => {
+    if (!realMode) {
+      setMsg(DEMO_NOTHING_SAVED)
+      return
+    }
+    if (!parsedDraft) {
+      setMsg(LOYALTY_ERROR_MESSAGES_PT.RULES_INVALID)
+      return
+    }
+    setPublishing(true)
+    setMsg(null)
+    try {
+      const saveRes = await fetch("/api/loyalty/config/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId: existingDraft?.id, rules: parsedDraft }),
+      })
+      const saveJson = (await saveRes.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { versionId?: string } } | null
+      if (!saveRes.ok || !saveJson?.ok || !saveJson.data?.versionId) {
+        setMsg(saveJson?.error ?? "Não foi possível salvar o rascunho.")
+        return
+      }
+      const versionId = saveJson.data.versionId
+      const simRes = await fetch("/api/loyalty/config/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId }),
+      })
+      const simJson = (await simRes.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!simRes.ok || !simJson?.ok) {
+        setMsg(simJson?.error ?? "Falha na simulação obrigatória.")
+        return
+      }
+      const effectiveFrom =
+        when === "data" && date
+          ? new Date(`${date}T03:00:00.000Z`).toISOString()
+          : new Date(Date.now() + 60_000).toISOString()
+      const pubRes = await fetch("/api/loyalty/config/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId, effectiveFrom }),
+      })
+      const pubJson = (await pubRes.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { number?: number } } | null
+      if (!pubRes.ok || !pubJson?.ok) {
+        setMsg(pubJson?.error ?? "Não foi possível agendar a publicação.")
+        return
+      }
+      setMsg(`Versão v${pubJson.data?.number ?? draftNumber} simulada e publicada/agendada com sucesso.`)
+    } catch {
+      setMsg("Erro de conexão ao publicar regras.")
+    } finally {
+      setPublishing(false)
+    }
+  }
 
   const redeem = parseBrlToCentavos(redeemRaw)
   const sim = useMemo(() => runQuote(which === "vigente" ? current.rules : parsedDraft, which === "vigente" ? current.id : "rascunho-local", redeem ?? 0), [which, current, parsedDraft, redeem])
@@ -225,7 +293,9 @@ export function VersionsPanel({ versionList, versions, financial }: { versionLis
           </div>
           <div className="flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border p-3">
             <p className="text-sm text-muted-foreground">Publicar exige o seu PIN de gerente. Depois de publicada, a v{draftNumber} não pode ser editada; mudanças viram v{draftNumber + 1}.</p>
-            <Button type="button" size="lg" disabled={!canPublish} onClick={() => setMsg(DEMO_NOTHING_SAVED)}>Agendar publicação da v{draftNumber}</Button>
+            <Button type="button" size="lg" disabled={!canPublish || publishing} onClick={() => void handlePublish()}>
+              {publishing ? "Publicando…" : `Agendar publicação da v${draftNumber}`}
+            </Button>
             {!perms.publishRules ? <p className="text-xs text-muted-foreground">Publicar exige permissão de gerenciar a Fidelização e o Financeiro.</p> : null}
             {issues.length ? <p className="text-xs text-destructive">{LOYALTY_ERROR_MESSAGES_PT.RULES_INVALID}</p> : null}
             <p role="status" aria-live="polite" className={msg ? "text-xs text-muted-foreground" : "sr-only"}>{msg ?? ""}</p>

@@ -1,15 +1,36 @@
 import { PortalAccessState, PortalActivation } from "@/components/fidelizacao/portal/PortalAccess"
 import { PortalFrame } from "@/components/fidelizacao/portal/PortalShell"
-import { loadPortal } from "@/components/fidelizacao/data/source"
+import { loadPortal, loadPublicProgram } from "@/components/fidelizacao/data/source"
 import { DEMO_STORE_NAME } from "@/components/fidelizacao/data/demo-extra"
 
-/** Ativação presencial (telas). A validação do código de uso único é do Claude Code. */
-export default function ClubeAtivarPage() {
-  const read = loadPortal()
-  if (read.status !== "DEMO") return <PortalFrame demo={false}><PortalAccessState kind="negado" /></PortalFrame>
+/** Ativação presencial com código de uso único emitido no balcão (sem expor dados antes da validação). */
+export default async function ClubeAtivarPage({ searchParams }: { searchParams: Promise<{ codigo?: string; loja?: string }> }) {
+  const { codigo, loja } = await searchParams
+  const pub = await loadPublicProgram(loja)
+  if (pub.status === "REAL") {
+    return (
+      <PortalFrame demo={false}>
+        <PortalActivation
+          clubName={pub.data.clubName}
+          storeName={pub.data.storeName}
+          memberFirstName="cliente"
+          demo={false}
+          initialCode={codigo ?? ""}
+        />
+      </PortalFrame>
+    )
+  }
+  const read = await loadPortal()
+  if (read.status === "INDISPONIVEL") return <PortalFrame demo={false}><PortalAccessState kind="negado" /></PortalFrame>
   return (
-    <PortalFrame demo>
-      <PortalActivation clubName={read.data.clubName} storeName={DEMO_STORE_NAME} memberFirstName={read.data.home.memberFirstName} demo />
+    <PortalFrame demo={read.status === "DEMO"}>
+      <PortalActivation
+        clubName={read.data.clubName}
+        storeName={read.status === "REAL" ? read.data.home.storeName : DEMO_STORE_NAME}
+        memberFirstName={read.data.home.memberFirstName}
+        demo={read.status === "DEMO"}
+        initialCode={codigo ?? ""}
+      />
     </PortalFrame>
   )
 }
