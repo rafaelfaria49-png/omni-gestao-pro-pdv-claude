@@ -11,6 +11,7 @@ import { requireFinanceiroPerfilAccessPorPrincipal } from "@/lib/gastos/access"
 import { cadastrarCartaoGasto, cadastrarCicloGasto, consultarCartoesGasto } from "@/lib/gastos/cartoes"
 import { gravarTituloFinanceiro } from "@/lib/gastos/financeiro-scope"
 import { diaCivil, somarDias } from "@/lib/gestor-money-assistente/datas"
+import { ciclosMensaisConsecutivos } from "./ciclos-mensais-fixture"
 
 const suite = habilitadoG007 ? describe : describe.skip
 const textos = (l: Array<{ texto: string }>) => l.map(x => x.texto).join("\n---\n")
@@ -60,7 +61,7 @@ suite("contratos #405 pela conversa (PostgreSQL descartável)", () => {
     const c = await cenarioG007(), ler = leitor(c)
     const ctx = await ctxDe(c.U1, { tipo: "PESSOAL", perfilId: c.P1 })
     const cartao = await cadastrarCartaoGasto(ctx, { nome: "Cartão Pessoal", limiteCentavos: "300000" })
-    const hoje = diaCivil(new Date()), m1 = somarDias(hoje, 15), m2 = somarDias(hoje, 45)
+    const [m1, m2] = ciclosMensaisConsecutivos(diaCivil(new Date()), 2).map(c => c.vencimento) as [string, string]
     await cadastrarCicloGasto(ctx, { cartaoId: cartao.id, identificador: m1.slice(0, 7), competencia: m1.slice(0, 7), vencimento: m1, fechamentoEm: m1 })
     await cadastrarCicloGasto(ctx, { cartaoId: cartao.id, identificador: m2.slice(0, 7), competencia: m2.slice(0, 7), vencimento: m2, fechamentoEm: m2 })
     await parear(c, c.U1, c.T1); ler(c.T1)
