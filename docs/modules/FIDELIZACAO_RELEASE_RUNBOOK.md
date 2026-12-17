@@ -27,12 +27,61 @@
 3. `20261214090000_omni_loyalty_foundation` — 17 tabelas `loyalty_*`, CHECKs e 11 gatilhos de integridade (`lock_timeout = 500ms`).
 4. `20261216090000_omni_loyalty_portal_and_offers` — 5 tabelas C1-B (`loyalty_portal_*` + `loyalty_pending_offers`), consentimento `AVISOS_SALDO`, 3 gatilhos `BEFORE TRUNCATE` complementares (15 gatilhos `loyalty_*` no total), `SET search_path = public, pg_temp` nas funções, `ENABLE ROW LEVEL SECURITY` + `REVOKE ALL FROM PUBLIC` + policy estrita `omni_runtime_access` (`current_user IN ('omni_runtime_v2', 'preview_runtime')`) + `REVOKE ALL` da role de runtime seguido de `GRANT`s mínimos automáticos quando as roles existirem — determinístico mesmo com `ALTER DEFAULT PRIVILEGES` (`lock_timeout = 500ms`).
 
+### 2.1.1 Autoridade de migrations (confirmada em 2026-12-17, sem ler o valor)
+- `MIGRATION_AUTHORITY_ENABLED` existe em Production do `omni-gestao-pro` (criptografada, criada há ~135 dias).
+- **Valor efetivo:** o último build de Production (`omni-gestao-57ljlp8h4`, 13/12, commit `2f15e48`) registrou `MIGRATION_SKIPPED`. Pelo `evaluateMigrationAuthority`, num build Production do projeto canônico isso só ocorre com a flag **ausente, vazia ou `"false"`** (`authority-disabled`). `"true"` rodaria o migrate e qualquer outro valor daria `MIGRATION_GUARD_BLOCKED`.
+- **Consequência:** o merge da #467 **não** aplica as migrations. O deploy sobe código novo sobre o banco sem as tabelas `loyalty_*`/`stock_*`. Com as flags ausentes, o Clube fica desligado. O caminho de venda não depende das tabelas novas: o estoque atômico só abre com `STOCK_ATOMIC_HOLDS_LAB=1` e recusa `VERCEL_ENV` preview/production, e o Loyalty fica atrás de `LOYALTY_ENABLED_STORE_IDS`. Mesmo assim, **recomenda-se** aplicar as 4 migrations manualmente pelo `neondb_owner` (ordem 2.1, após backup 2.2 e preflight 2.1.2) **antes** do merge, para que rotas do HUB/portal nunca consultem tabelas inexistentes.
+- Ressalva: a Vercel não expõe data de *atualização* da env. Se ela for alterada depois de 13/12, o próximo build é que vale. Reconfirmar no log do build de Production pós-merge (`MIGRATION_SKIPPED` esperado).
+
+### 2.1.2 Preflight read-only em produção (pendente de autorização de acesso ao banco operacional)
+Executar como `neondb_owner`, conexão direta, em transação somente leitura (`psql "$env:PROD_DIRECT_URL" -v ON_ERROR_STOP=1 -1 -f preflight.sql`):
+```sql
+SET TRANSACTION READ ONLY;
+-- 1. Banco correto
+SELECT current_database() AS banco, current_user AS usuario, inet_server_addr() IS NOT NULL AS remoto, version();
+-- esperado: omnigestao_prod
+-- 2. Role de runtime existe, sem superpoderes
+SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolcanlogin
+FROM pg_roles WHERE rolname IN ('omni_runtime_v2', 'preview_runtime');
+-- esperado: omni_runtime_v2 | f | f | f | f | t
+-- 3. Migrations pendentes: nenhuma das 4 aplicada e nenhuma migration falha
+SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations
+WHERE migration_name LIKE '202612%' OR finished_at IS NULL ORDER BY started_at;
+-- esperado: 0 linhas para 20261213103000/20261213113000/20261214090000/20261216090000 e 0 linhas com finished_at NULL
+-- 4. Tabelas novas ainda não existem (sem colisão)
+SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND (tablename LIKE 'loyalty_%' OR tablename LIKE 'stock_%');
+-- esperado: 0 linhas
+-- 5. Permissões efetivas do runtime nas tabelas de core que as migrations referenciam
+SELECT t, has_table_privilege('omni_runtime_v2', t, 'SELECT') sel, has_table_privilege('omni_runtime_v2', t, 'INSERT') ins,
+       has_table_privilege('omni_runtime_v2', t, 'UPDATE') upd
+FROM unnest(ARRAY['public.stores','public.clientes_importados','public.estoque_produtos','public.vendas']) t;
+-- esperado: todos t
+-- 6. Default privileges que dariam acesso amplo a tabelas novas (a migration revoga, mas registrar)
+SELECT pg_get_userbyid(defaclrole) dono, defaclobjtype, defaclacl FROM pg_default_acl;
+-- 7. Locks/transações longas no momento (decide a janela)
+SELECT pid, state, now() - xact_start AS idade, left(query, 80) FROM pg_stat_activity
+WHERE datname = current_database() AND xact_start < now() - interval '30 seconds';
+```
+Critério para seguir: itens 1–5 como esperado e item 7 sem transação longa. Qualquer divergência interrompe a janela.
+
 ### 2.2 Estratégia de Backup & Ponto de Recuperação (Antes de Qualquer DDL)
-1. **Ponto de recuperação instantâneo no Neon:** criar branch de backup imutável a partir da branch de produção (`br-muddy-meadow-ac7ah2wl`) antes da janela (ex.: `backup-pre-loyalty-YYYYMMDD-HHMM`).
-2. **Backup lógico complementar:** `pg_dump --format=custom --no-owner --no-acl` em armazenamento seguro fora do repositório.
-3. **Flags fail-closed obrigatórias antes do merge/deploy:**
-   - `LOYALTY_ENABLED_STORE_IDS` **vazio** (nenhuma loja habilitada).
-   - `LOYALTY_KILL_SWITCH=1` (ou flag ausente).
+Procedimento exato, **antes do merge** e com autorização do Founder (nada disso foi executado):
+
+1. **Branch de backup Neon** (ponto de recuperação instantâneo, sem tocar a produção):
+   - Console: projeto `dry-mouse-36002471` → *Branches* → *Create branch* → *Parent* = `br-muddy-meadow-ac7ah2wl` (produção), *Include data up to* = *Current point in time*, nome `backup-pre-loyalty-AAAAMMDD-HHMM`, **sem compute**.
+   - CLI equivalente: `neonctl branches create --project-id dry-mouse-36002471 --parent br-muddy-meadow-ac7ah2wl --name backup-pre-loyalty-AAAAMMDD-HHMM --no-compute`.
+   - Anotar o ID da branch e o LSN/horário exibido. Esse é o ponto de restauração (*Restore* da branch de produção a partir dele).
+2. **Backup lógico (`pg_dump`)** pela conexão **direta** (não pooler) do `neondb_owner`, com a URL lida de variável de ambiente local (nunca colada em arquivo ou chat):
+   ```powershell
+   & "C:\Program Files\PostgreSQL\17\bin\pg_dump.exe" --dbname=$env:PROD_DIRECT_URL --format=custom --no-owner --no-acl --file "D:\omni-backups\omnigestao_prod-pre-loyalty-AAAAMMDD-HHMM.dump"
+   & "C:\Program Files\PostgreSQL\17\bin\pg_restore.exe" --list "D:\omni-backups\omnigestao_prod-pre-loyalty-AAAAMMDD-HHMM.dump" | Measure-Object -Line
+   Get-FileHash "D:\omni-backups\omnigestao_prod-pre-loyalty-AAAAMMDD-HHMM.dump" -Algorithm SHA256
+   ```
+   - Guardar fora do repositório (pasta de backup + OneDrive/OmniArchive), registrando o SHA-256 e a contagem do `--list`.
+   - Versão do `pg_dump` ≥ versão do servidor (17).
+3. **Flags fail-closed obrigatórias antes do merge/deploy** (estado confirmado em 2026-12-17: todas as `LOYALTY_*` e `NEXT_PUBLIC_LOYALTY_HUB_NAV` **ausentes** em Production; ausência já significa Clube desligado):
+   - `LOYALTY_ENABLED_STORE_IDS` **ausente/vazio** (nenhuma loja habilitada).
+   - `LOYALTY_KILL_SWITCH` ausente é aceitável: com allowlist vazia nada liga. `=1` desliga tudo mesmo com loja na allowlist.
    - `LOYALTY_REDEEM_FISCAL_APPROVED` **ausente / `0`** (resgate financeiro bloqueado até parecer D1).
    - `LOYALTY_UI_DEMO` **nunca** habilitado em produção (e já ignorado em `VERCEL_ENV=production`).
 
@@ -56,8 +105,8 @@
 - **Pré-checagem read-only em produção (na janela, com autorização):** `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'omni_runtime_v2';` deve retornar 1 linha `f|f`. Se a role não existir, a migration cria a policy mas **não** concede GRANT, e Clube/estoque ficam inacessíveis ao runtime.
 
 ### 2.4 Procedimento de Contingência (NUNCA usar `down.sql` com Dados Reais)
-- **Nível 1 — Contenção imediata sem deploy (< 1 min):** definir `LOYALTY_KILL_SWITCH=1` ou esvaziar `LOYALTY_ENABLED_STORE_IDS` no `omni-gestao-pro`. O PDV, OS, Caixa e Financeiro operam 100% sem o Clube; eventos pendentes na fila C3 são adiados sem perda.
-- **Nível 2 — Contenção comercial preservando direitos:** mudar estado do programa no HUB para `ACUMULO_PAUSADO` (cessa novas adesões e novos acúmulos preservando saldo já liberado) ou `ENCERRANDO` com data marcada.
+- **Nível 1 — Contenção imediata sem deploy (dados, efeito na próxima requisição):** mudar o estado do programa no HUB para `ACUMULO_PAUSADO` (cessa novas adesões e acúmulos, preservando o saldo já liberado) ou `ENCERRANDO` com data marcada. Fica no banco, então não depende de deploy.
+- **Nível 2 — Desligamento por flag (exige novo deployment):** `lib/loyalty/flags.ts` lê `LOYALTY_KILL_SWITCH` / `LOYALTY_ENABLED_STORE_IDS` de `process.env`, sem mecanismo dinâmico. Na Vercel, alterar a env **só vale após um novo deployment de Production** (*Redeploy* do último deployment, ~3 min de build). Com o Clube desligado, PDV, OS, Caixa e Financeiro seguem operando; eventos pendentes da fila C3 são adiados sem perda.
 - **Nível 3 — Rollback de código:** promover deployment anterior na Vercel (`omni-gestao-pro`). Como as 4 migrations são estritamente aditivas, o código anterior continua compatível com o banco migrado sem tocar nas tabelas novas.
 - **Proibição absoluta:** `down.sql` só existe para bancos descartáveis de QA (`prepare-pg.mjs --down-up`); **nunca** executar `down.sql` ou `DROP TABLE` em banco com dados reais.
 
