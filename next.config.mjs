@@ -1,4 +1,5 @@
 import withPWAInit from "@ducanh2912/next-pwa"
+import { isSelfhostRequested } from "./lib/deploy/deployment-runtime.mjs"
 
 /**
  * OMNI-PWA-OFFLINE-CACHE-LOGOUT-ISOLATION-P1-001:
@@ -138,6 +139,13 @@ const withPWA = withPWAInit({
 const isVercel = process.env.VERCEL === "1"
 
 /**
+ * Build portátil self-host (INFRA-OMNI-SELF-HOSTING-003). Só `scripts/selfhost/build-release.mjs`
+ * liga `OMNI_BUILD_STANDALONE=1`; o build da Vercel não muda (sem `output`).
+ */
+const isStandaloneBuild = process.env.OMNI_BUILD_STANDALONE === "1"
+const isSelfhostProductionBuild = isSelfhostRequested(process.env) && process.env.OMNI_DEPLOY_ENV === "production"
+
+/**
  * Carimbo de versão do build (PWA stale guard).
  *
  * Avaliado UMA vez por build e inlined via `env` no bundle do cliente E no código
@@ -149,6 +157,7 @@ const isVercel = process.env.VERCEL === "1"
  */
 const BUILD_ID =
   (process.env.VERCEL_GIT_COMMIT_SHA && process.env.VERCEL_GIT_COMMIT_SHA.slice(0, 12)) ||
+  (process.env.OMNI_GIT_COMMIT_SHA && process.env.OMNI_GIT_COMMIT_SHA.slice(0, 12)) ||
   process.env.NEXT_PUBLIC_BUILD_ID ||
   String(Date.now())
 const BUILD_TIME = new Date().toISOString()
@@ -182,7 +191,7 @@ const securityHeaders = [
   },
 ]
 
-if (isVercel) {
+if (isVercel || isSelfhostProductionBuild) {
   securityHeaders.push({
     key: "Strict-Transport-Security",
     value: "max-age=63072000; includeSubDomains; preload",
@@ -198,6 +207,7 @@ const privateNoStoreHeaders = [
 const nextConfig = {
   // Isola tracing na própria árvore (inclusive worktrees), sem incluir o checkout pai.
   outputFileTracingRoot: process.cwd(),
+  ...(isStandaloneBuild ? { output: "standalone" } : {}),
   /** Next.js 16 — HMR/webpack dev a partir de 127.0.0.1 (ex.: Playwright com IPv4). */
   allowedDevOrigins: ["127.0.0.1"],
   /** Next.js 16 usa Turbopack por padrão; o plugin PWA injeta webpack — config vazia evita erro de build. */

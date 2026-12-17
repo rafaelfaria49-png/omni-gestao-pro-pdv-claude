@@ -1,5 +1,7 @@
 import "server-only"
 
+import { deploymentEnvironment } from "@/lib/deploy/deployment-runtime.mjs"
+
 /**
  * Flags privadas do vestuário. P02: somente o CATÁLOGO (cadastro de grades/cores/variantes) pode ser
  * habilitado com flag privada literal "1" e loja na allowlist explícita. Em Production, exige
@@ -25,7 +27,7 @@ export function vestuarioFeatureFlags(
   }
   // Production exige liberação EXTRA explícita, sem herdar acidentalmente flags de QA/Preview.
   // Independente do ambiente, estoque e venda de variantes permanecem não operacionais.
-  const production = env.VERCEL_ENV === "production"
+  const production = deploymentEnvironment(env) === "production"
   const productionReleased = env.VESTUARIO_CATALOG_PRODUCTION_ENABLED === "1"
   const catalog = requested.catalog && (!production || productionReleased)
   return {

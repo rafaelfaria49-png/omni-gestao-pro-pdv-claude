@@ -1,10 +1,10 @@
 import "server-only"
 
 import {
-  isCanonicalVercelProject,
   isKnownVercelEnvironment,
   isProductionVercelEnvironment,
 } from "@/lib/deploy/canonical-deployment"
+import { resolveDeploymentIdentity } from "@/lib/deploy/deployment-runtime.mjs"
 
 import { SALE_WRITER_FLOW, type SaleWriterFlow } from "./sale-identity-contracts"
 
@@ -26,6 +26,12 @@ import { SALE_WRITER_FLOW, type SaleWriterFlow } from "./sale-identity-contracts
  *
  * O projeto legado nunca ativa v2, mesmo com a flag configurada por engano — ele
  * falha na condição 2, avaliada ANTES da flag.
+ *
+ * SELF-HOST (INFRA-OMNI-SELF-HOSTING-003): com `OMNI_DEPLOY_PLATFORM=selfhost`, as
+ * condições 1 e 2 são lidas de `OMNI_DEPLOY_ENV` e `OMNI_DEPLOYMENT_ID` (deployment
+ * canônico self-host), via `@/lib/deploy/deployment-runtime.mjs`. Self-host com
+ * qualquer variável `VERCEL*` é conflito → v1. Sem `OMNI_DEPLOY_PLATFORM=selfhost`
+ * a avaliação é idêntica à anterior.
  *
  * Este módulo é independente de `scripts/migration-authority-guard.mjs` como
  * decisão: `MIGRATION_AUTHORITY_ENABLED` não influencia o writer, e
@@ -66,6 +72,10 @@ export type SaleNumberingGateEnv = {
   readonly VERCEL_ENV?: string | undefined
   readonly VERCEL_PROJECT_ID?: string | undefined
   readonly SALE_SERVER_NUMBERING_ENABLED?: string | undefined
+  readonly OMNI_DEPLOY_PLATFORM?: string | undefined
+  readonly OMNI_DEPLOY_ENV?: string | undefined
+  readonly OMNI_DEPLOYMENT_ID?: string | undefined
+  readonly [key: string]: string | undefined
 }
 
 export type SaleNumberingGateDecision = {
@@ -87,8 +97,9 @@ function decision(
 export function evaluateSaleNumberingWriter(
   env: SaleNumberingGateEnv = {},
 ): SaleNumberingGateDecision {
-  const vercelEnvironment = env.VERCEL_ENV
-  const projectId = env.VERCEL_PROJECT_ID
+  const deployment = resolveDeploymentIdentity(env)
+  const vercelEnvironment = deployment.environment
+  const projectId = deployment.identity
   const flag = env.SALE_SERVER_NUMBERING_ENABLED
 
   if (vercelEnvironment === undefined || vercelEnvironment === null || vercelEnvironment === "") {
@@ -104,7 +115,7 @@ export function evaluateSaleNumberingWriter(
   if (projectId === undefined || projectId === null || projectId === "") {
     return decision(SALE_WRITER_FLOW.V1, SALE_NUMBERING_GATE_REASON.MISSING_PROJECT_ID)
   }
-  if (!isCanonicalVercelProject(projectId)) {
+  if (!deployment.canonical) {
     return decision(SALE_WRITER_FLOW.V1, SALE_NUMBERING_GATE_REASON.NON_CANONICAL_PROJECT)
   }
 
@@ -120,11 +131,7 @@ export function evaluateSaleNumberingWriter(
 
 /** Leitura do ambiente do processo. Server-only por construção. */
 export function resolveSaleNumberingWriter(): SaleNumberingGateDecision {
-  return evaluateSaleNumberingWriter({
-    VERCEL_ENV: process.env.VERCEL_ENV,
-    VERCEL_PROJECT_ID: process.env.VERCEL_PROJECT_ID,
-    SALE_SERVER_NUMBERING_ENABLED: process.env.SALE_SERVER_NUMBERING_ENABLED,
-  })
+  return evaluateSaleNumberingWriter(process.env)
 }
 
 export function isServerSaleNumberingEnabled(env?: SaleNumberingGateEnv): boolean {
