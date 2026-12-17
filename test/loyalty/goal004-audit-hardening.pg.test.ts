@@ -80,7 +80,6 @@ function makeSale(over: Partial<SalePayload> = {}): SalePayload {
   return {
     id: `${RUN}-V-${Math.random().toString(36).slice(2, 8)}`,
     total: 100,
-    payment: "dinheiro",
     paymentBreakdown: { dinheiro: 100 },
     customerName: "Cliente Audit 1",
     clienteId: cli1Id,
