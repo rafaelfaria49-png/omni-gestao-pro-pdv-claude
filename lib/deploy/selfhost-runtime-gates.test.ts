@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest"
 
 import { CANONICAL_VERCEL_PROJECT_ID } from "@/lib/deploy/canonical-deployment"
 import { CANONICAL_SELFHOST_DEPLOYMENT_ID } from "@/lib/deploy/deployment-runtime.mjs"
+import {
+  evaluateWsdlCanonicalProductionSurface,
+  WSDL_CANONICAL_PRODUCTION_HOST,
+  WSDL_CANONICAL_PRODUCTION_SURFACE_REASON,
+  WSDL_CANONICAL_SELFHOST_HOST,
+} from "@/lib/fiscal/provider/sefaz/wsdl/wsdl-canonical-production-surface"
 import { configuracaoPilotoFounder } from "@/lib/gestor-money-assistente/whatsapp/piloto-founder"
 import { identificationEnabled } from "@/lib/identificacao/feature-flags.server"
 import { mercadoLivreConfig } from "@/lib/marketplace/mercado-livre/config"
@@ -98,5 +104,36 @@ describe("piloto Founder: destino fixo em produção também no self-host", () =
     expect(configuracaoPilotoFounder({ ...env, VERCEL_ENV: "production" })).toBeNull()
     expect(configuracaoPilotoFounder({ ...env, ...SELFHOST_PROD })).toBeNull()
     expect(configuracaoPilotoFounder({ ...env })).not.toBeNull()
+  })
+})
+
+describe("fiscal WSDL: superfície canônica no self-host (INFRA-OMNI-LINUX-RELEASE-004)", () => {
+  const url = (host: string) => `https://${host}/api/fiscal/wsdl/ephemeral-execution`
+  const HOST = "app.omni.example"
+
+  it("constante versionada nasce null: self-host com autoridade completa continua fechado", () => {
+    expect(WSDL_CANONICAL_SELFHOST_HOST).toBeNull()
+    expect(evaluateWsdlCanonicalProductionSurface({
+      requestUrl: url(HOST), vercelEnv: undefined, vercelProjectId: undefined, selfhostProductionAuthority: true,
+    })).toEqual({ allowed: false, reason: WSDL_CANONICAL_PRODUCTION_SURFACE_REASON.REQUEST_HOST_NOT_CANONICAL })
+  })
+
+  it("com host canônico definido, exige as duas provas e nunca mistura Vercel", () => {
+    const base = { vercelEnv: undefined, vercelProjectId: undefined, selfhostCanonicalHost: HOST }
+    expect(evaluateWsdlCanonicalProductionSurface({ ...base, requestUrl: url(HOST), selfhostProductionAuthority: true }).allowed).toBe(true)
+    expect(evaluateWsdlCanonicalProductionSurface({ ...base, requestUrl: url(HOST), selfhostProductionAuthority: false }).allowed).toBe(false)
+    expect(evaluateWsdlCanonicalProductionSurface({ ...base, requestUrl: url("outro.example"), selfhostProductionAuthority: true }).allowed).toBe(false)
+    expect(evaluateWsdlCanonicalProductionSurface({ ...base, requestUrl: `http://${HOST}/x`, selfhostProductionAuthority: true }).allowed).toBe(false)
+    expect(evaluateWsdlCanonicalProductionSurface({ ...base, requestUrl: url(HOST), selfhostProductionAuthority: true, vercelEnv: "production" }).allowed).toBe(false)
+    // O host da Vercel nunca vale como host self-host.
+    expect(evaluateWsdlCanonicalProductionSurface({ ...base, selfhostCanonicalHost: WSDL_CANONICAL_PRODUCTION_HOST,
+      requestUrl: url(WSDL_CANONICAL_PRODUCTION_HOST), selfhostProductionAuthority: true }).allowed).toBe(false)
+  })
+
+  it("caminho Vercel inalterado", () => {
+    const vercel = { requestUrl: url(WSDL_CANONICAL_PRODUCTION_HOST), vercelEnv: "production", vercelProjectId: CANONICAL_VERCEL_PROJECT_ID }
+    expect(evaluateWsdlCanonicalProductionSurface(vercel).allowed).toBe(true)
+    expect(evaluateWsdlCanonicalProductionSurface({ ...vercel, selfhostProductionAuthority: false }).allowed).toBe(true)
+    expect(evaluateWsdlCanonicalProductionSurface({ ...vercel, vercelEnv: "preview" }).allowed).toBe(false)
   })
 })
