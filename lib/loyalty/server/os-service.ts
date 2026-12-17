@@ -57,7 +57,7 @@ export async function getOsLoyaltyPanel(
   const member = await findMemberByCliente(db, args.storeId, args.clienteId)
 
   const osCat = rules.categories.find((c) => c.kind === "SERVICO")
-  const rawPoints = osCat ? Math.round((Math.max(0, args.osTotalCentavos) * osCat.pointsPerRealMilli) / 100_000) : 0
+  const rawPoints = osCat ? Math.floor((Math.max(0, args.osTotalCentavos) * osCat.pointsPerRealMilli) / 100_000) : 0
   const pointsTodayBefore = member
     ? await pointsOnDay(db, member.id, dayKey(args.now, rules.timezone))
     : 0

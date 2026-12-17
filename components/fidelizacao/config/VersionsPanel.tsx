@@ -61,10 +61,71 @@ export function describeChange(c: RulesChange, r: LoyaltyRulesV1): { label: stri
   return { label: c.path, from: fmt(c.from, isBp ? "bp" : isBrl ? "brl" : "raw"), to: fmt(c.to, isBp ? "bp" : isBrl ? "brl" : "raw") }
 }
 
+function tomorrowIsoDate(): string {
+  const dt = new Date(Date.now() + 86_400_000)
+  return dt.toISOString().slice(0, 10)
+}
+
+/** Calcula o timestamp UTC correspondente à próxima 00:00 no fuso configurado da loja. */
+function nextMidnightIsoInTimeZone(timeZone: string): string {
+  const now = new Date()
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(now)
+    const y = Number(parts.find((p) => p.type === "year")?.value ?? now.getUTCFullYear())
+    const m = Number(parts.find((p) => p.type === "month")?.value ?? now.getUTCMonth() + 1)
+    const d = Number(parts.find((p) => p.type === "day")?.value ?? now.getUTCDate())
+    // Próximo dia civil em `timeZone`, às 00:00 locais: encontra o offset do fuso nesse instante.
+    const approxUtc = Date.UTC(y, m - 1, d + 1, 3, 0, 0)
+    const localAtApprox = new Date(approxUtc)
+    const fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(localAtApprox)
+    const lh = Number(fmt.find((p) => p.type === "hour")?.value ?? 0)
+    const lm = Number(fmt.find((p) => p.type === "minute")?.value ?? 0)
+    const targetMs = approxUtc - (lh * 60 + lm) * 60_000
+    if (targetMs > now.getTime() + 60_000) return new Date(targetMs).toISOString()
+    return new Date(targetMs + 86_400_000).toISOString()
+  } catch {
+    return new Date(now.getTime() + 86_400_000).toISOString()
+  }
+}
+
 function runQuote(rules: LoyaltyRulesV1 | null, versionId: string, redeem: number): { ok: true; q: QuoteResult } | { ok: false; message: string } {
   if (!rules) return { ok: false, message: LOYALTY_ERROR_MESSAGES_PT.RULES_INVALID }
   try {
-    return { ok: true, q: computeQuote(demoCarlosQuoteInput({ rules, rulesVersionId: versionId, redeemRequestCentavos: redeem })) }
+    const base = demoCarlosQuoteInput({ rules, rulesVersionId: versionId, redeemRequestCentavos: redeem })
+    const tierCodes = new Set(rules.tiers.map((t) => t.code))
+    const catCodes = new Set(rules.categories.map((c) => c.code))
+    const fallbackTier = rules.tiers[Math.min(1, rules.tiers.length - 1)]?.code ?? base.member?.tierCode ?? "T0"
+    const fallbackCat =
+      rules.categories.find((c) => Object.values(c.ratesBp).some((r) => r > 0))?.code ??
+      rules.categories[0]?.code ??
+      null
+    const adapted = {
+      ...base,
+      member: base.member
+        ? {
+            ...base.member,
+            tierCode: tierCodes.has(base.member.tierCode) ? base.member.tierCode : fallbackTier,
+          }
+        : null,
+      lines: base.lines.map((l) => ({
+        ...l,
+        categoryCode: l.categoryCode && catCodes.has(l.categoryCode) ? l.categoryCode : fallbackCat,
+      })),
+    }
+    return { ok: true, q: computeQuote(adapted) }
   } catch (e) {
     return { ok: false, message: isLoyaltyError(e) ? LOYALTY_ERROR_MESSAGES_PT[e.code] : "Não foi possível simular." }
   }
@@ -86,8 +147,8 @@ export function VersionsPanel({
   const perms = useLoyaltyPerms()
   const [which, setWhich] = useState<"vigente" | "rascunho">("vigente")
   const [redeemRaw, setRedeemRaw] = useState("20,00")
-  const [when, setWhen] = useState<"meia-noite" | "data">("data")
-  const [date, setDate] = useState("2027-01-01")
+  const [when, setWhen] = useState<"meia-noite" | "data">("meia-noite")
+  const [date, setDate] = useState(tomorrowIsoDate)
   const [msg, setMsg] = useState<string | null>(null)
   const [publishing, setPublishing] = useState(false)
   const [diffOf, setDiffOf] = useState<string | null>(null)
@@ -184,7 +245,7 @@ export function VersionsPanel({
       const effectiveFrom =
         when === "data" && date
           ? new Date(`${date}T03:00:00.000Z`).toISOString()
-          : new Date(Date.now() + 60_000).toISOString()
+          : nextMidnightIsoInTimeZone(parsedDraft.timezone)
       const pubRes = await fetch("/api/loyalty/config/publish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -251,7 +312,11 @@ export function VersionsPanel({
                       <TableHead scope="row" className="h-auto whitespace-normal py-2 font-medium text-foreground">
                         {LINE_LABEL[src?.produtoId ?? ""] ?? `Item ${l.lineIndex + 1}`}
                         {l.ineligibleReason ? <span className="block text-xs font-normal text-muted-foreground">sem cashback · {REASON[l.ineligibleReason]}</span> : null}
-                        {l.marginCapped ? <span className="block text-xs font-normal text-warning">taxa limitada pelo Margin Guard</span> : null}
+                        {l.marginCapped ? (
+                          <span className="mt-0.5 inline-block rounded border border-warning/50 bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-foreground">
+                            taxa limitada pelo Margin Guard
+                          </span>
+                        ) : null}
                       </TableHead>
                       <TableCell className="text-right tabular-nums">{brl(l.paidCentavos)}</TableCell>
                       <TableCell className="text-right tabular-nums">{l.redeemCentavos ? brl(l.redeemCentavos) : "—"}</TableCell>
@@ -360,7 +425,7 @@ export function VersionsPanel({
             ) : null}
           </div>
           <div className="flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border p-3">
-            <p className="text-sm text-muted-foreground">Publicar exige o seu PIN de gerente. Depois de publicada, a v{draftNumber} não pode ser editada; mudanças viram v{draftNumber + 1}.</p>
+            <p className="text-sm text-muted-foreground">Publicar exige permissão de Fidelização + Financeiro e simulação prévia no servidor. Depois de publicada, a v{draftNumber} não pode ser editada; mudanças viram v{draftNumber + 1}.</p>
             <Button type="button" size="lg" disabled={!canPublish || publishing} onClick={() => void handlePublish()}>
               {publishing ? "Publicando…" : `Agendar publicação da v${draftNumber}`}
             </Button>

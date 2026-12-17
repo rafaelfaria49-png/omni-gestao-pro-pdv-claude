@@ -12,11 +12,13 @@
 import "server-only"
 
 import type { ContaReceberTitulo, Prisma } from "@/generated/prisma"
-import { loyaltyKeys } from "../contracts"
+import { isLoyaltyError, loyaltyKeys } from "../contracts"
 import { isLoyaltyEnabledForStore } from "../flags"
 import { enqueueOsAccrual, enqueueReversal } from "./accrual"
 import type { Tx } from "./db"
+import { loyaltyLog } from "./events"
 import { loadActiveContext } from "./program"
+import { parseFinanceiroLocalKey } from "@/lib/financeiro/contracts/local-key"
 import { normalizeReceberStatus, RECEBER_STATUS } from "@/lib/financeiro/contracts/status"
 import { sumPagamentosFromHistoricoPayload } from "@/lib/financeiro/services/contas-receber-service"
 import { localKeyContaReceberOSV3 } from "@/lib/operacoes-v3/payment-model"
@@ -27,13 +29,21 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v && typeof v === "object" && !Array.isArray(v))
 }
 
-function extractOsIdFromTitulo(titulo: Pick<ContaReceberTitulo, "localKey" | "payload">): string | null {
+export function extractOsIdFromTitulo(
+  titulo: Pick<ContaReceberTitulo, "localKey" | "payload">,
+  expectedStoreId?: string,
+): string | null {
   if (isRecord(titulo.payload)) {
     const fromPayload = titulo.payload.ordemServicoId
     if (typeof fromPayload === "string" && fromPayload.trim()) return fromPayload.trim()
   }
   const lk = (titulo.localKey ?? "").trim()
-  // Formato canônico: `os-faturamento:<storeId>:<osId>` ou `os-faturamento:<osId>`
+  if (!lk) return null
+  const parsed = parseFinanceiroLocalKey(lk)
+  if (parsed.type === "os_faturamento" || parsed.type === "receber_os") {
+    if (expectedStoreId && parsed.storeId && parsed.storeId !== expectedStoreId) return null
+    if (parsed.ordemServicoId) return parsed.ordemServicoId
+  }
   if (lk.startsWith("os-faturamento:")) {
     const parts = lk.split(":")
     const last = parts[parts.length - 1]?.trim()
@@ -188,28 +198,49 @@ export async function syncOsLoyaltyAccrualInTx(
 
   const quitadaAt = extractQuitadaAtFromTitulo(titulo, now.toISOString())
 
-  const res = await enqueueOsAccrual(loyaltyTx, {
-    storeId: args.storeId,
-    osId: args.osId,
-    memberId: member.id,
-    lines: [
-      {
-        lineIndex: 0,
-        produtoId: null,
-        categoryCode: servicoCat.code,
-        quantity: 1,
-        netCentavos: paidCentavos,
-        costCentavos: null,
-      },
-    ],
-    payments: { paidNowCentavos: paidCentavos, deferredCentavos: 0 },
-    actor: { userId: args.actorUserId || "os-operador" },
-    quitadaAt,
-    entregueAt,
-    canceladaAt: null,
-    osTotalCentavos: paidCentavos,
-    env,
-  })
+  let res: Awaited<ReturnType<typeof enqueueOsAccrual>>
+  try {
+    res = await enqueueOsAccrual(loyaltyTx, {
+      storeId: args.storeId,
+      osId: args.osId,
+      memberId: member.id,
+      lines: [
+        {
+          lineIndex: 0,
+          produtoId: null,
+          categoryCode: servicoCat.code,
+          quantity: 1,
+          netCentavos: paidCentavos,
+          costCentavos: null,
+        },
+      ],
+      payments: { paidNowCentavos: paidCentavos, deferredCentavos: 0 },
+      actor: { userId: args.actorUserId || "os-operador" },
+      quitadaAt,
+      entregueAt,
+      canceladaAt: null,
+      osTotalCentavos: paidCentavos,
+      env,
+    })
+  } catch (err) {
+    // Recusas comerciais esperadas do Clube (ex.: OS retroativa antes da 1ª versão, técnico = cliente da OS, membro bloqueado)
+    // nunca podem abortar nem fazer rollback da entrega/recebimento operacional da OS (P1-2).
+    if (
+      isLoyaltyError(err) &&
+      (err.code === "LOYALTY_DISABLED" ||
+        err.code === "PROGRAM_NOT_ACTIVE" ||
+        err.code === "SELF_BENEFIT_FORBIDDEN" ||
+        err.code === "MEMBER_BLOCKED")
+    ) {
+      loyaltyLog("info", "os_accrual_skipped_business_guard", {
+        storeId: args.storeId,
+        osId: args.osId,
+        code: err.code,
+      })
+      return { enqueued: false, reason: err.code }
+    }
+    throw err
+  }
 
   return {
     enqueued: res.status === "ENFILEIRADO",

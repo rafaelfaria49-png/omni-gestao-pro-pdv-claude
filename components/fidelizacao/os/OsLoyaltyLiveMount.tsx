@@ -124,8 +124,9 @@ export function OsLoyaltyReceptionLive({
         supportsBalanceAlertsConsent
         onEnroll={handleEnroll}
         onSkip={() => setSkipped(true)}
+        hidePerkUseAction
         onQrSignup={() => {
-          const url = `${window.location.origin}/clube/cadastro`
+          const url = `${window.location.origin}/clube/cadastro?loja=${encodeURIComponent(storeId)}`
           void navigator.clipboard?.writeText(url).catch(() => {})
           const msg = `Link de cadastro copiado: ${url}`
           setStatusMsg(msg)

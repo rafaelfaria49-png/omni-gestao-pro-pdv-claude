@@ -33,6 +33,9 @@ type ResolvedLine = {
 
 function resolveLine(rules: LoyaltyRulesV1, line: QuoteInput["lines"][number], discounts: CampaignLineDiscount[]): ResolvedLine {
   if (!Number.isSafeInteger(line.netCentavos) || line.netCentavos < 0) throw new RangeError(`linha ${line.lineIndex}: valor inválido`)
+  if (line.costCentavos !== null && (!Number.isSafeInteger(line.costCentavos) || line.costCentavos < 0)) {
+    throw new RangeError(`linha ${line.lineIndex}: custo inválido`)
+  }
   const override = line.produtoId ? rules.productOverrides.find((o) => o.produtoId === line.produtoId) ?? null : null
   const code = override?.categoryCode ?? line.categoryCode
   const category = code ? rules.categories.find((c) => c.code === code) ?? null : null
@@ -42,7 +45,7 @@ function resolveLine(rules: LoyaltyRulesV1, line: QuoteInput["lines"][number], d
   if (!category) ineligible = "SEM_CATEGORIA"
   else if (override?.eligible === false) ineligible = "PRODUTO"
   else if (category.kind === "LIQUIDACAO") ineligible = "LIQUIDACAO"
-  else if (line.costCentavos === null) ineligible = "SEM_CUSTO"
+  else if (line.costCentavos === null || line.costCentavos <= 0) ineligible = "SEM_CUSTO"
   // D4: resgate só em mercadoria elegível e com custo conhecido (sem custo não dá para proteger a margem).
   const redeemable = !!category && ineligible === null && category.kind === "MERCADORIA" && category.redeemable
   return { lineIndex: line.lineIndex, net: line.netCentavos, cost: line.costCentavos, category, override, campaignDiscount, redeemable, ineligible }
@@ -75,6 +78,9 @@ export function computeQuote(input: QuoteInput): QuoteResult {
   if (!input.online && (redeemRequest > 0 || campaignDiscounts.length > 0)) throw new LoyaltyError("OFFLINE_BLOCKED")
   if (redeemRequest > 0 && !programAllows(input.programStatus, "REDEEM")) throw new LoyaltyError("PROGRAM_NOT_ACTIVE", { action: "REDEEM" })
   const earnAllowed = programAllows(input.programStatus, "EARN")
+  if (campaignDiscounts.length > 0 && !earnAllowed) {
+    throw new LoyaltyError("PROGRAM_NOT_ACTIVE", { action: "EARN" })
+  }
 
   const kinds: BenefitKind[] = campaignDiscounts.map((d) => d.kind)
   if (redeemRequest > 0) kinds.push("CASHBACK")
@@ -111,18 +117,28 @@ export function computeQuote(input: QuoteInput): QuoteResult {
     let rateSource: QuoteLineResult["rateSource"] = "NENHUMA"
     let marginCapped = false
     let reason = l.ineligible
+    let cashbackCentavos = 0
     if (earnAllowed && reason === null && l.category) {
       const productRate = l.override?.ratesBp?.[tierCode]
       rateBp = productRate ?? l.category.ratesBp[tierCode] ?? 0
       rateSource = productRate !== undefined ? "PRODUTO" : "NIVEL"
       const camp = campaignRates.filter((c) => c.lineIndex === l.lineIndex).reduce((m, c) => Math.max(m, c.rateBp), 0)
-      const campRate = Math.min(camp, rules.caps.maxCampaignRateBp)
+      const campRate = Math.min(camp, Math.min(2000, rules.caps.maxCampaignRateBp))
       if (campRate > rateBp) { rateBp = campRate; rateSource = "CAMPANHA" }
       if (rateBp === 0) { reason = "CATEGORIA"; rateSource = "NENHUMA" }
       else {
-        const cap = marginCapBp(l.net - l.campaignDiscount, l.cost ?? 0, earnBase[i], rules)
+        const lineRevenue = l.net - l.campaignDiscount
+        const lineCost = l.cost ?? 0
+        const cap = marginCapBp(lineRevenue, lineCost, earnBase[i], rules)
         if (cap < rateBp) { rateBp = cap; marginCapped = true }
         if (rateBp === 0) { reason = "MARGEM"; rateSource = "NENHUMA" }
+        else {
+          const marginRoomCentavos = Math.max(
+            0,
+            Math.floor((lineRevenue * (10_000 - rules.marginGuard.minMarginBp) - lineCost * 10_000) / 10_000),
+          )
+          cashbackCentavos = Math.min(applyBpHalfUp(earnBase[i], rateBp), marginRoomCentavos)
+        }
       }
     }
     return {
@@ -135,7 +151,7 @@ export function computeQuote(input: QuoteInput): QuoteResult {
       rateBp,
       rateSource,
       marginCapped,
-      cashbackCentavos: applyBpHalfUp(earnBase[i], rateBp),
+      cashbackCentavos,
       points: 0,
       ineligibleReason: reason,
     }
@@ -156,12 +172,21 @@ export function computeQuote(input: QuoteInput): QuoteResult {
   assertNoSelfBenefit({ memberStaffUserId: member?.staffUserId ?? null, actorUserId: input.actor.userId, approverUserId: input.actor.approverUserId, grantsBenefit })
 
   const discounts: QuoteResult["discounts"] = []
+  const remainingCampaignCapByLine = new Map<number, number>(
+    results.map((r) => [r.lineIndex, r.campaignDiscountCentavos]),
+  )
   for (const d of campaignDiscounts) {
-    const r = results.find((x) => x.lineIndex === d.lineIndex)
-    if (r && d.centavos > 0) discounts.push({ lineIndex: d.lineIndex, kind: d.kind, centavos: Math.min(d.centavos, r.campaignDiscountCentavos) })
+    const capLeft = remainingCampaignCapByLine.get(d.lineIndex) ?? 0
+    const applied = Math.min(Math.max(0, d.centavos), capLeft)
+    if (applied > 0) {
+      discounts.push({ lineIndex: d.lineIndex, kind: d.kind, centavos: applied })
+      remainingCampaignCapByLine.set(d.lineIndex, capLeft - applied)
+    }
   }
   results.forEach((r) => { if (r.redeemCentavos > 0) discounts.push({ lineIndex: r.lineIndex, kind: "CASHBACK", centavos: r.redeemCentavos }) })
 
+  // `payments` não entra no quoteHash porque o rateio de pagamento é escolhido somente no modal
+  // de pagamento (após a prévia do PDV); o hash fixa versão de regras, membro, linhas, descontos, lotes e resgate.
   const quoteHash = stableHash({
     v: input.rulesVersionId,
     m: member ? [member.memberId, member.tierCode, member.staffUserId, member.pointsTodayBefore] : null,
@@ -170,7 +195,6 @@ export function computeQuote(input: QuoteInput): QuoteResult {
     cr: campaignRates.map((c) => [c.lineIndex, c.rateBp, c.campaignId]),
     lots: lots.map((x) => [x.lotId, x.kind, x.remainingCentavos, x.releaseAt, x.expiresAt]),
     r: redeemRequest,
-    p: input.payments,
   })
 
   return {

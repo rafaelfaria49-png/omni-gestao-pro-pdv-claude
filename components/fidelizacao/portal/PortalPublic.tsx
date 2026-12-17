@@ -1,25 +1,26 @@
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import type { LoyaltyRulesV1 } from "@/lib/loyalty/contracts"
+import type { PublicClubRulesDTO } from "@/lib/loyalty/contracts"
 import { pctFromBp } from "../shared/format"
 import { PortalBody, PortalTopBar } from "./PortalShell"
 
 /** Texto curto do regulamento a partir das REGRAS (sem dado de membro). */
-export function regulationSummary(r: LoyaltyRulesV1): string {
+export function regulationSummary(r: PublicClubRulesDTO): string {
   return `Cashback libera após um prazo de segurança e vale ${r.validityDays.cashback} dias. Use até ${pctFromBp(r.caps.redeemPctBp)} de cada compra elegível. Nível vale ${r.tierPolicy.statusMonths} meses.`
 }
 
-function headlineCategory(r: LoyaltyRulesV1) {
+function headlineCategory(r: PublicClubRulesDTO) {
   return r.categories.filter((c) => c.kind === "MERCADORIA").sort((a, b) => Math.max(...Object.values(b.ratesBp)) - Math.max(...Object.values(a.ratesBp)))[0]
 }
 
 /** Página pública (QR do recibo): só regras do programa, nunca carteira. */
-export function PortalPublic({ clubName, rules: r }: { clubName: string; rules: LoyaltyRulesV1 }) {
+export function PortalPublic({ clubName, rules: r, storeId, demo = false }: { clubName: string; rules: PublicClubRulesDTO; storeId?: string | null; demo?: boolean }) {
   const cat = headlineCategory(r)
   const top = cat ? Math.max(...Object.values(cat.ratesBp)) : 0
+  const lojaQs = storeId ? `?loja=${encodeURIComponent(storeId)}` : ""
   return (
     <>
-      <PortalTopBar title={<strong>{clubName}</strong>} right={<Button asChild variant="ghost" size="lg" className="h-11"><Link href="/clube/regulamento">Regulamento</Link></Button>} />
+      <PortalTopBar title={<strong>{clubName}</strong>} right={<Button asChild variant="ghost" size="lg" className="h-11"><Link href={`/clube/regulamento${lojaQs}`}>Regulamento</Link></Button>} />
       <PortalBody>
         <div>
           <h1 className="font-display text-3xl font-bold leading-tight">Compre, ganhe de volta e suba de nível.</h1>
@@ -45,9 +46,13 @@ export function PortalPublic({ clubName, rules: r }: { clubName: string; rules: 
           </section>
         ) : null}
         <div className="mt-auto grid gap-2 rounded-2xl bg-card p-4 text-sm">
-          <p>Para ver sua carteira, <strong>ative o acesso no balcão da loja</strong>. Leva menos de um minuto.</p>
+          <p>Para participar ou ver sua carteira, <strong>faça a adesão e ative o acesso no balcão da loja</strong>. Leva menos de um minuto.</p>
           <Button asChild size="xl" variant="outline" className="h-11"><Link href="/clube/carteira">Já ativei neste celular · Entrar</Link></Button>
-          <Button asChild size="xl" className="h-11"><Link href="/clube/cadastro">Quero entrar no Clube</Link></Button>
+          {demo ? (
+            <Button asChild size="xl" className="h-11"><Link href={`/clube/cadastro${lojaQs}`}>Quero entrar no Clube</Link></Button>
+          ) : (
+            <Button asChild size="xl" className="h-11"><Link href="/clube/ativar">Tenho um código de ativação do balcão</Link></Button>
+          )}
         </div>
       </PortalBody>
     </>
@@ -55,7 +60,8 @@ export function PortalPublic({ clubName, rules: r }: { clubName: string; rules: 
 }
 
 /** Regulamento resumido a partir das regras vigentes. O texto jurídico completo vem da API. */
-export function PortalRegulation({ clubName, rules: r, version }: { clubName: string; rules: LoyaltyRulesV1; version: string }) {
+export function PortalRegulation({ clubName, rules: r, version, storeId }: { clubName: string; rules: PublicClubRulesDTO; version: string; storeId?: string | null }) {
+  const backHref = storeId ? `/clube?loja=${encodeURIComponent(storeId)}` : "/clube/carteira"
   const items = [
     `Participação gratuita, para clientes identificados na loja.`,
     `O cashback é calculado sobre o valor pago em cada item elegível, depois de descontos, e conforme o seu nível.`,
@@ -69,7 +75,7 @@ export function PortalRegulation({ clubName, rules: r, version }: { clubName: st
   ]
   return (
     <>
-      <PortalTopBar back="/clube" title={<strong>Regulamento</strong>} />
+      <PortalTopBar back={backHref} title={<strong>Regulamento</strong>} />
       <PortalBody>
         <h1 className="font-display text-2xl font-bold">{clubName} · regulamento {version}</h1>
         <p className="text-xs text-muted-foreground">Resumo gerado a partir das regras vigentes. O texto completo e o histórico de versões ficam disponíveis com a carteira ligada.</p>

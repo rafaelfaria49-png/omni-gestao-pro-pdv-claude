@@ -1,7 +1,7 @@
 import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
+import { assertSameOriginRequest, jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
 import {
   PORTAL_SESSION_COOKIE,
   PORTAL_SESSION_TTL_DAYS,
@@ -9,7 +9,9 @@ import {
   renewPortalSession,
 } from "@/lib/loyalty/server/portal-auth"
 
-export async function POST() {
+export async function POST(req: Request) {
+  const csrf = assertSameOriginRequest(req)
+  if (csrf) return csrf
   try {
     const cookieStore = await cookies()
     const raw = cookieStore.get(PORTAL_SESSION_COOKIE)?.value

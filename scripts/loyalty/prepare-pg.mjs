@@ -108,7 +108,8 @@ try {
   assertSql("clube_vazio",
     `(SELECT count(*) FROM "_qa_loy_snapshot" WHERE tag = 'depois' AND tabela LIKE 'loyalty_%') = 22 AND NOT EXISTS (SELECT 1 FROM "_qa_loy_snapshot" WHERE tag = 'depois' AND tabela LIKE 'loyalty_%' AND linhas > 0)`,
     "22 tabelas do Clube criadas (C1 + C1-B) e todas vazias (nenhum programa ativado)")
-  assertSql("gatilhos", `(SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'loyalty_%' AND NOT tgisinternal) = 12`, "12 gatilhos de integridade")
+  assertSql("gatilhos", `(SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'loyalty_%' AND NOT tgisinternal) = 15`, "15 gatilhos de integridade (incluindo NO TRUNCATE em todas as tabelas append-only)")
+  assertSql("rls_clube", `(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname LIKE 'loyalty_%' AND c.relrowsecurity = true) = 22`, "RLS habilitada em todas as 22 tabelas do Clube")
   assertSql("checks", `(SELECT count(*) FROM pg_constraint WHERE conname LIKE 'loyalty_%_chk' AND contype = 'c') >= 48`, "CHECKs do Clube presentes (C1 + C1-B)")
 
   if (process.argv.includes("--down-up")) {

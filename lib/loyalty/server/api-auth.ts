@@ -65,6 +65,76 @@ const ERROR_HTTP_STATUS: Record<LoyaltyErrorCode, number> = {
   PORTAL_ACCESS_DENIED: 403,
 }
 
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const
+
+/**
+ * Defesa contra CSRF em mutações (Admin e Portal):
+ * bloqueia `Sec-Fetch-Site: cross-site` e valida `Origin` contra o host/URL canônico do app.
+ */
+export function assertSameOriginRequest(
+  req: Request,
+  env: Record<string, string | undefined> = process.env,
+): NextResponse | null {
+  const method = req.method.toUpperCase()
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return null
+
+  const secFetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase()
+  if (secFetchSite === "cross-site") {
+    return NextResponse.json(
+      { ok: false, code: "PORTAL_ACCESS_DENIED", error: "Origem não autorizada para esta operação." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    )
+  }
+
+  const originHeader = req.headers.get("origin")?.trim()
+  if (!originHeader) return null
+
+  let parsedOrigin: URL
+  try {
+    parsedOrigin = new URL(originHeader)
+  } catch {
+    return NextResponse.json(
+      { ok: false, code: "PORTAL_ACCESS_DENIED", error: "Cabeçalho Origin inválido." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    )
+  }
+
+  const allowedOrigins = new Set<string>()
+  const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host")?.trim()
+  if (host) {
+    allowedOrigins.add(`https://${host}`)
+    allowedOrigins.add(`http://${host}`)
+  }
+  for (const raw of [
+    env.NEXT_PUBLIC_APP_URL,
+    env.NEXTAUTH_URL,
+    env.AUTH_URL,
+    ...(env.LOYALTY_PORTAL_ALLOWED_ORIGINS?.split(",") ?? []),
+    env.VERCEL_URL ? `https://${env.VERCEL_URL}` : undefined,
+  ]) {
+    const trimmed = raw?.trim()
+    if (!trimmed) continue
+    try {
+      allowedOrigins.add(new URL(trimmed).origin)
+    } catch {
+      // ignora URL malformada
+    }
+  }
+  try {
+    allowedOrigins.add(new URL(req.url).origin)
+  } catch {
+    // ignora
+  }
+
+  if (!allowedOrigins.has(parsedOrigin.origin)) {
+    return NextResponse.json(
+      { ok: false, code: "PORTAL_ACCESS_DENIED", error: "Origem não autorizada para esta operação." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    )
+  }
+  return null
+}
+
 export function loyaltyErrorResponse(err: unknown): NextResponse {
   if (isLoyaltyError(err)) {
     const status = ERROR_HTTP_STATUS[err.code] ?? 400
@@ -75,7 +145,7 @@ export function loyaltyErrorResponse(err: unknown): NextResponse {
         error: err.message || LOYALTY_ERROR_MESSAGES_PT[err.code],
         ...(err.details ? { details: err.details } : {}),
       },
-      { status },
+      { status, headers: NO_STORE_HEADERS },
     )
   }
   if (err instanceof ZodError) {
@@ -86,17 +156,17 @@ export function loyaltyErrorResponse(err: unknown): NextResponse {
         error: "Dados de entrada inválidos.",
         issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
       },
-      { status: 400 },
+      { status: 400, headers: NO_STORE_HEADERS },
     )
   }
   return NextResponse.json(
     { ok: false, error: "Não foi possível concluir a operação do Clube." },
-    { status: 500 },
+    { status: 500, headers: NO_STORE_HEADERS },
   )
 }
 
 export function jsonOk<T>(data: T, status = 200): NextResponse {
-  return NextResponse.json({ ok: true, data }, { status, headers: { "Cache-Control": "no-store" } })
+  return NextResponse.json({ ok: true, data }, { status, headers: NO_STORE_HEADERS })
 }
 
 export async function requireLoyaltyApi(
@@ -109,14 +179,25 @@ export async function requireLoyaltyApi(
     env?: Record<string, string | undefined>
   },
 ): Promise<LoyaltyApiGuardResult> {
+  if (opts.mode === "write") {
+    const csrfBlocked = assertSameOriginRequest(req, opts.env ?? process.env)
+    if (csrfBlocked) return { ok: false, response: csrfBlocked }
+  }
+
   const session = await auth()
   if (!session?.user?.id) {
-    return { ok: false, response: NextResponse.json({ ok: false, error: "Não autenticado." }, { status: 401 }) }
+    return {
+      ok: false,
+      response: NextResponse.json({ ok: false, error: "Não autenticado." }, { status: 401, headers: NO_STORE_HEADERS }),
+    }
   }
   if (session.user.mustChangePassword) {
     return {
       ok: false,
-      response: NextResponse.json({ ok: false, error: "Altere sua senha antes de continuar." }, { status: 403 }),
+      response: NextResponse.json(
+        { ok: false, error: "Altere sua senha antes de continuar." },
+        { status: 403, headers: NO_STORE_HEADERS },
+      ),
     }
   }
 
@@ -131,7 +212,10 @@ export async function requireLoyaltyApi(
   if (!storeId || !canAccessStore(session, storeId)) {
     return {
       ok: false,
-      response: NextResponse.json({ ok: false, error: "Sem permissão para esta unidade." }, { status: 403 }),
+      response: NextResponse.json(
+        { ok: false, error: "Sem permissão para esta unidade." },
+        { status: 403, headers: NO_STORE_HEADERS },
+      ),
     }
   }
 
@@ -142,7 +226,7 @@ export async function requireLoyaltyApi(
       ok: false,
       response: NextResponse.json(
         { ok: false, error: opts.forbiddenMessage ?? "Sem permissão para esta operação do Clube." },
-        { status: 403 },
+        { status: 403, headers: NO_STORE_HEADERS },
       ),
     }
   }

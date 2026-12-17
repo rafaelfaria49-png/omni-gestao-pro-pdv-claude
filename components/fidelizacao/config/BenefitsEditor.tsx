@@ -62,11 +62,30 @@ function campaignOf<K extends CampaignDef["params"]["kind"]>(cs: CampaignDef[], 
 }
 
 export function BenefitsEditor() {
-  const { draft: d, update, mode, campaigns, updateCampaign, changedAt, issuesAt, identity, setIdentity, programStatus, setProgramStatus } = useConfigDraft()
+  const {
+    realMode,
+    draft: d,
+    update,
+    mode,
+    campaigns,
+    updateCampaign,
+    changedAt,
+    issuesAt,
+    identity,
+    setIdentity,
+    programStatus,
+    setProgramStatus,
+    applyProgramStatus,
+    savingStatus,
+  } = useConfigDraft()
   const perms = useLoyaltyPerms()
   const ro = !perms.editRules
   const full = mode === "COMPLETO"
   const [msg, setMsg] = useState<string | null>(null)
+  const [closingDate, setClosingDate] = useState(() => {
+    const dt = new Date(Date.now() + 90 * 86_400_000)
+    return dt.toISOString().slice(0, 10)
+  })
   const os = campaignOf(campaigns, "BOAS_VINDAS_OS")
   const ref = campaignOf(campaigns, "INDICACAO")
   const trade = campaignOf(campaigns, "TROCA_CAPINHA")
@@ -223,14 +242,37 @@ export function BenefitsEditor() {
             </Section>
           ) : null}
           <Section id="estado" title="Estado do programa" description="Pausar ou encerrar nunca apaga saldo já liberado.">
-            <RadioGroup value={programStatus} onValueChange={(v) => setProgramStatus(v as LoyaltyProgramStatus)} aria-label="Estado" disabled={!perms.publishRules} className="gap-1">
+            <RadioGroup value={programStatus} onValueChange={(v) => setProgramStatus(v as LoyaltyProgramStatus)} aria-label="Estado" disabled={!perms.publishRules || savingStatus} className="gap-1">
               {([["ATIVO", "Ativo"], ["ACUMULO_PAUSADO", "Pausar acúmulo (resgate continua)"], ["ENCERRANDO", "Encerrar em data marcada"]] as const).map(([v, l]) => (
                 <label key={v} className="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-md px-1 text-sm hover:bg-accent">
                   <RadioGroupItem value={v} />{l}
                 </label>
               ))}
             </RadioGroup>
-            <Button type="button" size="lg" variant="outline" className="mt-2" disabled={!perms.publishRules} onClick={() => setMsg(DEMO_NOTHING_SAVED)}>Aplicar estado</Button>
+            {programStatus === "ENCERRANDO" ? (
+              <div className="mt-2 grid gap-1">
+                <Label htmlFor="prog-closing-date" className="text-xs">Data de encerramento</Label>
+                <Input id="prog-closing-date" type="date" className="h-8" value={closingDate} disabled={!perms.publishRules || savingStatus} onChange={(e) => setClosingDate(e.target.value)} />
+              </div>
+            ) : null}
+            <Button
+              type="button"
+              size="lg"
+              variant="outline"
+              className="mt-2"
+              disabled={!perms.publishRules || savingStatus}
+              onClick={async () => {
+                if (!realMode) {
+                  setMsg(DEMO_NOTHING_SAVED)
+                  return
+                }
+                const closingAt = programStatus === "ENCERRANDO" && closingDate ? `${closingDate}T23:59:59.000Z` : null
+                const res = await applyProgramStatus(programStatus, closingAt)
+                setMsg(res.message)
+              }}
+            >
+              {savingStatus ? "Aplicando…" : "Aplicar estado"}
+            </Button>
             <p role="status" aria-live="polite" className={msg ? "mt-1 text-xs text-muted-foreground" : "sr-only"}>{msg ?? ""}</p>
           </Section>
         </div>
@@ -254,10 +296,10 @@ export function BenefitsEditor() {
                 </RadioGroup>
               </fieldset>
               <div className="grid gap-3 sm:grid-cols-2">
-                <FixedField label="Logo" value="Envio de logo chega com a API" />
-                <FixedField label="Regulamento" value="v2 · vigente" hint="Editar gera nova versão e pede novo aceite." />
+                <FixedField label="Logo" value="Identidade tipográfica (V1)" hint="Usa o nome do clube no recibo 80mm e no portal." />
+                <FixedField label="Regulamento" value="v1 · vigente" hint="Publicar novas regras atualiza o regulamento do portal." />
               </div>
-              <p className="text-xs text-muted-foreground">Nome, nome curto e cor ainda não existem no contrato de regras: ficam só nesta tela até a API do Clube.</p>
+              <p className="text-xs text-muted-foreground">Nome, nome curto e cor de destaque são salvos junto com o rascunho e aplicados ao publicar.</p>
             </div>
             <div aria-label="Pré-visualização do cartão" className="midnight min-w-0 rounded-2xl border border-border bg-gradient-to-br from-card to-background p-5 text-foreground">
               <div className="flex items-center justify-between gap-2 text-xs font-bold tracking-[0.12em]">

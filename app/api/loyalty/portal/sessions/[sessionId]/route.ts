@@ -1,26 +1,20 @@
+import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
+import { assertSameOriginRequest, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
 import {
   PORTAL_SESSION_COOKIE,
   authenticatePortalSession,
   revokePortalSession,
 } from "@/lib/loyalty/server/portal-auth"
 
-function readCookie(req: Request, name: string): string | null {
-  const header = req.headers.get("cookie")
-  if (!header) return null
-  for (const part of header.split(";")) {
-    const s = part.trim()
-    if (s.startsWith(`${name}=`)) return decodeURIComponent(s.slice(name.length + 1))
-  }
-  return null
-}
-
 /** Revoga um dispositivo da própria carteira autenticada. */
 export async function DELETE(req: Request, { params }: { params: Promise<{ sessionId: string }> }) {
+  const csrf = assertSameOriginRequest(req)
+  if (csrf) return csrf
   try {
-    const rawToken = readCookie(req, PORTAL_SESSION_COOKIE)
+    const cookieStore = await cookies()
+    const rawToken = cookieStore.get(PORTAL_SESSION_COOKIE)?.value ?? null
     const now = new Date()
     const auth = await authenticatePortalSession(prisma, { rawToken, now })
     if (!auth.ok) {

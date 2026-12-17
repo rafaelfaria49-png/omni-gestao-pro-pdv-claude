@@ -31,11 +31,11 @@ export function assertNoSelfBenefit(args: { memberStaffUserId: string | null; ac
 
 export type ProgramAction = "ENROLL" | "EARN" | "REDEEM"
 
-/** Pausar o acúmulo mantém o resgate; encerrando: só resgate até a data; encerrado: nada. */
+/** Pausar o acúmulo mantém o resgate de saldo existente (sem novas adesões ou acúmulos); encerrando: só resgate até a data; encerrado: nada. */
 export function programAllows(status: LoyaltyProgramStatus, action: ProgramAction): boolean {
   switch (status) {
     case "ATIVO": return true
-    case "ACUMULO_PAUSADO": return action === "REDEEM" || action === "ENROLL"
+    case "ACUMULO_PAUSADO": return action === "REDEEM"
     case "ENCERRANDO": return action === "REDEEM"
     case "ENCERRADO": return false
   }

@@ -35,7 +35,7 @@ export function Reports({ data }: { data: ReportsView & { tiers: { code: string;
               ) : (
                 <span className="flex min-h-9 items-center justify-between gap-2 px-2.5 text-sm text-muted-foreground">
                   <span className="min-w-0">{r.label}</span>
-                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide">com a API</span>
+                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide">em breve</span>
                 </span>
               )}
             </li>

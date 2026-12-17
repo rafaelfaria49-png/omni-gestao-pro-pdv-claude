@@ -2,7 +2,7 @@ import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
-import { jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
+import { assertSameOriginRequest, jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
 import {
   PORTAL_SESSION_COOKIE,
   authenticatePortalSession,
@@ -23,7 +23,10 @@ export async function GET() {
     const raw = cookieStore.get(PORTAL_SESSION_COOKIE)?.value
     const authRes = await authenticatePortalSession(prisma, { rawToken: raw, now: new Date() })
     if (!authRes.ok) {
-      return NextResponse.json({ ok: false, code: "PORTAL_ACCESS_DENIED", accessKind: authRes.kind }, { status: 401 })
+      return NextResponse.json(
+        { ok: false, code: "PORTAL_ACCESS_DENIED", accessKind: authRes.kind },
+        { status: 401, headers: { "Cache-Control": "no-store" } },
+      )
     }
     const wallet = await queryPortalWallet(prisma, {
       storeId: authRes.ctx.storeId,
@@ -32,7 +35,10 @@ export async function GET() {
       now: new Date(),
     })
     if (!wallet) {
-      return NextResponse.json({ ok: false, code: "LOYALTY_DISABLED" }, { status: 404 })
+      return NextResponse.json(
+        { ok: false, code: "LOYALTY_DISABLED" },
+        { status: 404, headers: { "Cache-Control": "no-store" } },
+      )
     }
     return jsonOk(wallet)
   } catch (err) {
@@ -41,6 +47,8 @@ export async function GET() {
 }
 
 export async function PATCH(req: Request) {
+  const csrf = assertSameOriginRequest(req)
+  if (csrf) return csrf
   try {
     const cookieStore = await cookies()
     const raw = cookieStore.get(PORTAL_SESSION_COOKIE)?.value

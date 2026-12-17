@@ -265,6 +265,8 @@ export async function restoreRedeem(tx: Tx, m: LockedMember, r: RestoreInput): P
     const take = Math.min(left, -a.centavos - (restoredFrom.get(a.lotId) ?? 0))
     if (take <= 0) continue
     const orig = await tx.loyaltyLot.findUniqueOrThrow({ where: { id: a.lotId } })
+    // Proteção anti-ressurreição (P1-5): lote cuja venda de origem já foi estornada/absorvida nunca pode ser restaurado.
+    if (orig.reversedAt !== null) continue
     const dates = restoredLotDates(orig.expiresAt.toISOString(), r.now, r.rules)
     if (dates.reuseOriginal) {
       await tx.loyaltyLot.update({ where: { id: orig.id }, data: { remainingCentavos: { increment: take } } })
@@ -300,6 +302,7 @@ export type AdjustInput = {
 
 /** Ajuste manual auditado: motivo + aprovador diferente de quem lança; funcionário nunca para si. */
 export async function adjustWallet(tx: Tx, m: LockedMember, a: AdjustInput): Promise<{ entryId: string; replay: boolean }> {
+  if (m.status === "ENCERRADO") throw new LoyaltyError("MEMBER_BLOCKED", { reason: "MEMBRO_ENCERRADO" })
   const points = a.points ?? 0
   if (!a.approverUserId || a.approverUserId === a.actorUserId || a.reason.trim().length < 5) throw new LoyaltyError("SUPERVISOR_REQUIRED")
   if (!Number.isSafeInteger(a.centavos) || !Number.isSafeInteger(points) || (a.centavos === 0 && points === 0)) throw new RangeError("ajuste inválido")

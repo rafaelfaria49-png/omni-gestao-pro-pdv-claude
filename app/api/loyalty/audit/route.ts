@@ -3,7 +3,7 @@ import { jsonOk, loyaltyErrorResponse, requireLoyaltyApi } from "@/lib/loyalty/s
 import { queryAuditAndIntegrations } from "@/lib/loyalty/server/hub-queries"
 
 export async function GET(req: Request) {
-  const guard = await requireLoyaltyApi(req, { mode: "read", check: (p) => p.viewHub || p.viewAudit })
+  const guard = await requireLoyaltyApi(req, { mode: "read", check: (p) => p.editRules && p.viewAudit })
   if (!guard.ok) return guard.response
   try {
     const data = await queryAuditAndIntegrations(prisma, guard.ctx.storeId, new Date())

@@ -88,6 +88,9 @@ const authProxy = auth(async (req) => {
   if (isLoyaltyPortalPath(pathname)) {
     const res = nextWithPath()
     res.headers.set("Referrer-Policy", "no-referrer")
+    if (pathname.startsWith("/clube/carteira") || pathname.startsWith("/clube/ativar")) {
+      res.headers.set("Cache-Control", "private, no-store, max-age=0, must-revalidate")
+    }
     return res
   }
 

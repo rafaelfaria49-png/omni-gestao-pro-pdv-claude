@@ -10,6 +10,7 @@
 -- Estritamente ADITIVA. Nenhuma tabela pré-existente fora do domínio loyalty_* é alterada.
 
 BEGIN;
+SET LOCAL lock_timeout = '500ms';
 
 -- 1. Ampliar CHECK de consentimentos para aceitar AVISOS_SALDO
 ALTER TABLE "loyalty_consents" DROP CONSTRAINT "loyalty_consents_kind_chk";
@@ -180,7 +181,7 @@ ALTER TABLE "loyalty_pending_offers"
   ADD CONSTRAINT "loyalty_pending_offers_cats_chk" CHECK (jsonb_typeof("categoryCodes") = 'array');
 
 -- Gatilho de isolamento de campanha em ofertas pendentes (mesma loja e mesmo programa)
-CREATE FUNCTION "loyalty_pending_offer_scope_guard"() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION "loyalty_pending_offer_scope_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF NEW."campaignId" IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM "loyalty_campaigns" c
@@ -195,5 +196,56 @@ $$;
 CREATE TRIGGER "loyalty_pending_offers_scope"
   BEFORE INSERT OR UPDATE ON "loyalty_pending_offers"
   FOR EACH ROW EXECUTE FUNCTION "loyalty_pending_offer_scope_guard"();
+
+-- 8. Fechar lacuna de TRUNCATE nas tabelas append-only complementares do Clube
+CREATE TRIGGER "loyalty_tier_history_no_truncate"
+  BEFORE TRUNCATE ON "loyalty_tier_history"
+  FOR EACH STATEMENT EXECUTE FUNCTION "loyalty_append_only"();
+CREATE TRIGGER "loyalty_consents_no_truncate"
+  BEFORE TRUNCATE ON "loyalty_consents"
+  FOR EACH STATEMENT EXECUTE FUNCTION "loyalty_append_only"();
+CREATE TRIGGER "loyalty_audit_logs_no_truncate"
+  BEFORE TRUNCATE ON "loyalty_audit_logs"
+  FOR EACH STATEMENT EXECUTE FUNCTION "loyalty_append_only"();
+
+-- 9. Hardening Supabase/PostgREST: habilitar RLS (default-deny sem policies públicas),
+--    revogar privilégios de PUBLIC/anon/authenticated em todas as tabelas loyalty_* e stock_*
+--    e fixar search_path + revogar EXECUTE de PUBLIC nas funções do Clube.
+ALTER FUNCTION public."loyalty_append_only"() SET search_path = public, pg_temp;
+ALTER FUNCTION public."loyalty_rules_version_guard"() SET search_path = public, pg_temp;
+ALTER FUNCTION public."loyalty_lot_guard"() SET search_path = public, pg_temp;
+ALTER FUNCTION public."loyalty_member_guard"() SET search_path = public, pg_temp;
+ALTER FUNCTION public."loyalty_member_store_guard"() SET search_path = public, pg_temp;
+ALTER FUNCTION public."loyalty_same_scope_guard"() SET search_path = public, pg_temp;
+
+REVOKE ALL ON FUNCTION public."loyalty_append_only"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public."loyalty_rules_version_guard"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public."loyalty_lot_guard"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public."loyalty_member_guard"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public."loyalty_member_store_guard"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public."loyalty_same_scope_guard"() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public."loyalty_pending_offer_scope_guard"() FROM PUBLIC;
+
+DO $$
+DECLARE
+  tbl record;
+BEGIN
+  FOR tbl IN
+    SELECT tablename
+    FROM pg_tables
+    WHERE schemaname = 'public'
+      AND (tablename LIKE 'loyalty_%' OR tablename LIKE 'stock_%')
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl.tablename);
+    EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC', tbl.tablename);
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+      EXECUTE format('REVOKE ALL ON TABLE public.%I FROM anon', tbl.tablename);
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+      EXECUTE format('REVOKE ALL ON TABLE public.%I FROM authenticated', tbl.tablename);
+    END IF;
+  END LOOP;
+END
+$$;
 
 COMMIT;

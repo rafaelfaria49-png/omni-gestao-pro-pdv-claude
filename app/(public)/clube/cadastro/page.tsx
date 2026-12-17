@@ -11,7 +11,7 @@ export default async function ClubeCadastroPage({ searchParams }: { searchParams
   if (read.status === "INDISPONIVEL") return <PortalFrame demo={false}><PortalAccessState kind="indisponivel" /></PortalFrame>
   return (
     <PortalFrame demo={read.status === "DEMO"}>
-      <PortalSignup clubName={read.data.clubName} regulamentoVersion={read.data.regulamentoVersion} summary={regulationSummary(read.data.rules)} demo={read.status === "DEMO"} />
+      <PortalSignup clubName={read.data.clubName} regulamentoVersion={read.data.regulamentoVersion} summary={regulationSummary(read.data.rules)} demo={read.status === "DEMO"} storeId={read.data.storeId} />
     </PortalFrame>
   )
 }

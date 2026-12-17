@@ -1,7 +1,6 @@
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
-import { LoyaltyError, loyaltyRulesV1Schema, programStatusSchema } from "@/lib/loyalty/contracts"
-import { DEMO_RULES_V3 } from "@/lib/loyalty/fixtures/demo"
+import { LoyaltyError, PILOT_DEFAULT_RULES, loyaltyRulesV1Schema, programStatusSchema } from "@/lib/loyalty/contracts"
 import { jsonOk, loyaltyErrorResponse, requireLoyaltyApi } from "@/lib/loyalty/server/api-auth"
 import { queryConfig } from "@/lib/loyalty/server/hub-queries"
 import {
@@ -27,7 +26,7 @@ const bootstrapProgramSchema = z.object({
 })
 
 export async function GET(req: Request) {
-  const guard = await requireLoyaltyApi(req, { mode: "read", check: (p) => p.viewHub })
+  const guard = await requireLoyaltyApi(req, { mode: "read", check: (p) => p.editRules })
   if (!guard.ok) return guard.response
   try {
     const data = await queryConfig(prisma, guard.ctx.storeId, new Date())
@@ -53,7 +52,7 @@ export async function POST(req: Request) {
     }
     const now = new Date()
     const baseRules = body.rules ?? {
-      ...DEMO_RULES_V3,
+      ...PILOT_DEFAULT_RULES,
       timezone: body.timezone,
       identity: { clubName: body.name, shortName: body.name.slice(0, 20), accent: "primary" as const },
     }

@@ -1,12 +1,13 @@
 "use client"
 
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { useMemo, useState } from "react"
 import { ChevronRight, Copy, QrCode, Share2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
-import type { LedgerEntryKind, LoyaltyRulesV1, PortalHomeDTO } from "@/lib/loyalty/contracts"
+import type { LedgerEntryKind, PortalHomeDTO, PublicClubRulesDTO } from "@/lib/loyalty/contracts"
 import { cn } from "@/lib/utils"
 import type { PortalExtrasView } from "../data/demo-extra"
 import { DEMO_NOTHING_SAVED } from "../shared/DemoBanner"
@@ -17,11 +18,12 @@ const row = "flex min-h-12 min-w-0 items-center justify-between gap-3 border-b b
 
 /* ------------------------------------------------------------------ Início · Variante B */
 
-export function PortalHome({ clubName, home: h, extras: x, rules }: { clubName: string; home: PortalHomeDTO; extras: PortalExtrasView; rules: LoyaltyRulesV1 }) {
+export function PortalHome({ clubName, home: h, extras: x, rules }: { clubName: string; home: PortalHomeDTO; extras: PortalExtrasView; rules: PublicClubRulesDTO }) {
   const tierCode = rules.tiers.find((t) => t.label === h.tierLabel)?.code
   const mainCat = rules.categories.find((c) => c.code === "capinhas_peliculas") ?? rules.categories.find((c) => c.kind === "MERCADORIA")
   const nextTier = rules.tiers[rules.tiers.findIndex((t) => t.code === tierCode) + 1]
   const tp = h.tierProgress
+  const regHref = x.storeId ? `/clube/regulamento?loja=${encodeURIComponent(x.storeId)}` : "/clube/regulamento"
   return (
     <>
       <PortalTopBar
@@ -82,33 +84,15 @@ export function PortalHome({ clubName, home: h, extras: x, rules }: { clubName: 
               {mainCat && nextTier ? ` e ${pctFromBp(mainCat.ratesBp[nextTier.code] ?? 0)} de cashback` : ""}.
             </p>
           ) : null}
-          <ShowQrRow />
           <Link href="/clube/carteira/indicacoes" className={cn(row, "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")}>
             <span>Indicar um amigo</span><ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
           </Link>
-          <Link href="/clube/regulamento" className={cn(row, "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")}>
+          <Link href={regHref} className={cn(row, "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")}>
             <span>Regulamento</span><ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
           </Link>
         </section>
       </PortalBody>
       <PortalBottomNav />
-    </>
-  )
-}
-
-function ShowQrRow() {
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn(row, "w-full text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50")}>
-        <span>Mostrar meu QR no balcão</span><ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden="true" />
-      </button>
-      {open ? (
-        <div className="my-2 flex flex-col items-center gap-2 rounded-2xl bg-card p-4 text-center text-xs text-muted-foreground">
-          <QrCode className="size-16" aria-hidden="true" />
-          O QR de identificação é gerado pelo servidor a cada abertura e expira em minutos. Disponível quando a carteira estiver ligada.
-        </div>
-      ) : null}
     </>
   )
 }
@@ -197,13 +181,16 @@ export function PortalReferrals({ home: h, extras: x, referrerBonusCentavos, min
 /* ------------------------------------------------------------------ Perfil e preferências */
 
 export function PortalPreferences({ extras: x, realMode = false }: { extras: PortalExtrasView; realMode?: boolean }) {
+  const router = useRouter()
+  const [savedAlerts, setSavedAlerts] = useState(x.preferences.balanceAlerts)
+  const [savedOffers, setSavedOffers] = useState(x.preferences.offers)
   const [alerts, setAlerts] = useState(x.preferences.balanceAlerts)
   const [offers, setOffers] = useState(x.preferences.offers)
   const [devices, setDevices] = useState(x.devices)
   const [busy, setBusy] = useState(false)
   const [confirmExit, setConfirmExit] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
-  const dirty = alerts !== x.preferences.balanceAlerts || offers !== x.preferences.offers
+  const dirty = alerts !== savedAlerts || offers !== savedOffers
   const sub = "mb-1 mt-4 text-xs font-semibold tracking-[0.12em] text-muted-foreground"
 
   const savePreferences = async () => {
@@ -220,7 +207,14 @@ export function PortalPreferences({ extras: x, realMode = false }: { extras: Por
         body: JSON.stringify({ offers, balanceAlerts: alerts }),
       })
       const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
-      setMsg(res.ok && json?.ok ? "Preferências salvas." : (json?.error ?? "Não foi possível salvar."))
+      if (res.ok && json?.ok) {
+        setSavedAlerts(alerts)
+        setSavedOffers(offers)
+        setMsg("Preferências salvas.")
+        router.refresh()
+      } else {
+        setMsg(json?.error ?? "Não foi possível salvar.")
+      }
     } catch {
       setMsg("Erro de conexão ao salvar preferências.")
     } finally {
@@ -263,6 +257,7 @@ export function PortalPreferences({ extras: x, realMode = false }: { extras: Por
       if (res.ok) {
         setDevices([])
         setMsg("Todas as sessões foram encerradas com segurança.")
+        router.refresh()
       } else {
         setMsg("Não foi possível encerrar as sessões.")
       }
@@ -319,6 +314,7 @@ export function PortalPreferences({ extras: x, realMode = false }: { extras: Por
       if (res.ok && json?.ok) {
         setConfirmExit(false)
         setMsg("Participação encerrada e sessões revogadas.")
+        router.refresh()
       } else {
         setMsg(json?.error ?? "Não foi possível encerrar a participação.")
       }

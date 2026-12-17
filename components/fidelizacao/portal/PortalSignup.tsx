@@ -13,7 +13,7 @@ import { PortalBody, PortalTopBar } from "./PortalShell"
  * ao atendente. Somente TELAS. O envio real, o código de confirmação e a expiração são do servidor
  * (Claude Code). Sem confirmação no balcão, nada vira membro. Em demonstração nada é enviado.
  */
-export function PortalSignup({ clubName, regulamentoVersion, summary, demo }: { clubName: string; regulamentoVersion: string; summary: string; demo: boolean }) {
+export function PortalSignup({ clubName, regulamentoVersion, summary, demo, storeId }: { clubName: string; regulamentoVersion: string; summary: string; demo: boolean; storeId?: string | null }) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
@@ -26,6 +26,37 @@ export function PortalSignup({ clubName, regulamentoVersion, summary, demo }: { 
   const phoneOk = digits.length === 10 || digits.length === 11
   const nameOk = name.trim().length >= 2
   const bdayOk = (!day && !month) || (/^\d{1,2}$/.test(day) && /^\d{1,2}$/.test(month) && +day >= 1 && +day <= 31 && +month >= 1 && +month <= 12)
+  const lojaQs = storeId ? `?loja=${encodeURIComponent(storeId)}` : ""
+
+  // Em modo REAL a adesão é presencial no balcão com confirmação do atendente (nunca stub de código vazio · P0-2).
+  if (!demo) {
+    return (
+      <>
+        <PortalTopBar back={`/clube${lojaQs}`} title={<strong>{clubName}</strong>} />
+        <PortalBody>
+          <h1 className="font-display text-2xl font-bold">Adesão presencial no balcão</h1>
+          <p className="text-sm text-muted-foreground">
+            Para proteger o seu saldo e seus dados, a adesão ao {clubName} é concluída no balcão ou na recepção da loja, em menos de 1 minuto.
+          </p>
+          <div className="rounded-2xl bg-card p-4 text-sm">
+            <strong className="block">Resumo do regulamento ({regulamentoVersion})</strong>
+            <p className="mt-1 text-muted-foreground">{summary}</p>
+            <a href={`/clube/regulamento${lojaQs}`} className="mt-1 inline-flex min-h-11 items-center font-semibold text-primary underline-offset-4 hover:underline">
+              Ler regulamento completo
+            </a>
+          </div>
+          <ol className="grid gap-2 text-sm text-muted-foreground">
+            <li className="rounded-2xl border border-border p-3">1. Peça ao atendente para ativar seu cadastro no Clube.</li>
+            <li className="rounded-2xl border border-border p-3">2. Receba o código presencial de uso único e escaneie o QR ou digite o código abaixo.</li>
+            <li className="rounded-2xl border border-border p-3">3. Crie seu PIN de 6 dígitos ou biometria neste celular.</li>
+          </ol>
+          <Button asChild size="xl" className="mt-auto h-11">
+            <a href="/clube/ativar">Já tenho um código de ativação</a>
+          </Button>
+        </PortalBody>
+      </>
+    )
+  }
 
   if (step === 1) {
     return (

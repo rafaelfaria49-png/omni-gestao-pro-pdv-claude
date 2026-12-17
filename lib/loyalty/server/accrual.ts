@@ -17,6 +17,7 @@ import type { LotKind } from "../contracts/ledger"
 import { loyaltyKeys } from "../contracts/ledger"
 import type { CampaignParams } from "../contracts/campaigns"
 import { LoyaltyError, isLoyaltyError } from "../contracts/errors"
+import { programAllows } from "../engine/guards"
 import { computeQuote } from "../engine/quote"
 import { osAccrualEffectiveAt, proportionalReversal } from "../engine/reversal"
 import { lotDates } from "../engine/wallet"
@@ -135,6 +136,9 @@ export async function enqueueOsAccrual(tx: Tx, a: CommonDocInput & { osId: strin
   const sourceKey = loyaltyKeys.os(a.osId)
   const built = await buildDocPayload(tx, { ...a, kind: "OS", sourceKey, effectiveAt, redeem: null, documentTotalCentavos: a.osTotalCentavos })
   if (!built.payload) return { status: "IGNORADO" as const, reason: built.reason }
+  if (!programAllows(built.ctx.program.status as LoyaltyProgramStatus, "EARN")) {
+    return { status: "IGNORADO" as const, reason: "ACUMULO_PAUSADO" }
+  }
   const r = await enqueueAccrual(tx, { storeId: a.storeId, programId: built.ctx.program.id, kind: "OS", sourceKey, payload: built.payload, availableAt: effectiveAt, now: effectiveAt })
   return { status: "ENFILEIRADO" as const, ...r }
 }
@@ -172,8 +176,10 @@ async function applyEarn(tx: Tx, req: ReqRow, now: Date): Promise<Outcome> {
   const room = rules.caps.pointsPerDay - (await pointsOnDay(tx, m.id, p.dayKey))
   const fallback = new Set<string>()
   let amounts = accrualAmounts(p, room, fallback)
-  // Cashback especial consome o orçamento da campanha; sem orçamento, a linha volta à taxa do nível.
-  for (const d of amounts.campaignDeltas) {
+  // Cashback especial consome o orçamento da campanha em ordem determinística por campaignId (evita deadlocks);
+  // sem orçamento, a linha volta à taxa do nível.
+  const sortedDeltas = [...amounts.campaignDeltas].sort((a, b) => a.campaignId.localeCompare(b.campaignId))
+  for (const d of sortedDeltas) {
     if (d.centavos <= 0) continue
     try { await reserveBudget(tx, { campaignId: d.campaignId, centavos: d.centavos, countUse: true, markUsed: false, at: now }) }
     catch (e) { if (isLoyaltyError(e) && (e.code === "CAMPAIGN_BUDGET_EXHAUSTED" || e.code === "COUPON_EXHAUSTED")) fallback.add(d.campaignId); else throw e }
@@ -199,9 +205,9 @@ async function applyEarn(tx: Tx, req: ReqRow, now: Date): Promise<Outcome> {
     }
   }
 
-  // Bônus pós-assistência (BOAS_VINDAS_OS): lote de campanha na entrega da OS quitada.
-  const welcome: { campaignId: string; centavos: number; status: string }[] = []
-  if (p.kind === "OS") {
+  // Bônus pós-assistência (BOAS_VINDAS_OS): lote de campanha na entrega da OS quitada (somente com acúmulo ativo).
+  const welcome: { campaignId: string; centavos: number; status: string; sourceKey?: string }[] = []
+  if (p.kind === "OS" && programAllows(program.status as LoyaltyProgramStatus, "EARN")) {
     for (const c of await activeCampaigns(tx, req.programId, effectiveAt, "BOAS_VINDAS_OS")) {
       const prm = bodyOf(c).params as Extract<CampaignParams, { kind: "BOAS_VINDAS_OS" }>
       if (!audienceAllows(c, m) || p.documentTotalCentavos < prm.minOsCentavos || prm.bonusCentavos <= 0) continue
@@ -209,7 +215,7 @@ async function applyEarn(tx: Tx, req: ReqRow, now: Date): Promise<Outcome> {
       if (prm.firstOsOnly && (await tx.loyaltyLot.count({ where: { programId: req.programId, memberId: m.id, sourceKey: { startsWith: prefix } } })) > 0) continue
       try {
         const g = await grantCampaignBonus(tx, m, { campaign: c, centavos: prm.bonusCentavos, periodKey: prm.firstOsOnly ? "primeira-os" : req.sourceKey, effectiveAt, origin: "OS", rules, rulesVersionId: versionId, now })
-        welcome.push({ campaignId: c.id, centavos: prm.bonusCentavos, status: g.granted ? "CONCEDIDO" : "JA_CONCEDIDO" })
+        welcome.push({ campaignId: c.id, centavos: prm.bonusCentavos, status: g.granted ? "CONCEDIDO" : "JA_CONCEDIDO", sourceKey: g.key })
       } catch (e) {
         if (isLoyaltyError(e) && (e.code === "CAMPAIGN_BUDGET_EXHAUSTED" || e.code === "COUPON_EXHAUSTED")) welcome.push({ campaignId: c.id, centavos: 0, status: "SEM_ORCAMENTO" })
         else throw e
@@ -222,7 +228,12 @@ async function applyEarn(tx: Tx, req: ReqRow, now: Date): Promise<Outcome> {
   }
 }
 
-type EarnResult = { cashbackCentavos: number; points: number; lines: { lineIndex: number; quantity: number; cashbackCentavos: number; points: number }[] }
+type EarnResult = {
+  cashbackCentavos: number
+  points: number
+  lines: { lineIndex: number; quantity: number; cashbackCentavos: number; points: number }[]
+  welcome?: { campaignId: string; centavos: number; status: string; sourceKey?: string }[]
+}
 
 async function applyReversal(tx: Tx, req: ReqRow, now: Date, workerId: string): Promise<Outcome> {
   const p = req.payload as ReversalPayload
@@ -257,6 +268,31 @@ async function applyReversal(tx: Tx, req: ReqRow, now: Date, workerId: string): 
     }
     const rev = await reverseCredit(tx, m, { originalKey: p.originalSourceKey, reversalKey: req.sourceKey, amountCentavos: amount, points, timezone: rules.timezone, reason: req.kind, now })
     result.reversal = rev
+    // Reverte também eventuais bônus BOAS_VINDAS_OS concedidos junto à OS cancelada/reaberta/estornada (P1-4)
+    if (req.kind === "CANCELAMENTO" && Array.isArray(earn.welcome)) {
+      const welcomeReversed: string[] = []
+      for (const w of earn.welcome) {
+        if (w.status !== "CONCEDIDO" || !w.sourceKey || w.centavos <= 0) continue
+        await reverseCredit(tx, m, {
+          originalKey: w.sourceKey,
+          reversalKey: `${req.sourceKey}:welcome:${w.campaignId}`,
+          amountCentavos: w.centavos,
+          points: 0,
+          timezone: rules.timezone,
+          reason: `${req.kind}_BOAS_VINDAS_OS`,
+          now,
+        })
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE "loyalty_campaigns"
+          SET "grantedCentavos" = GREATEST(0, "grantedCentavos" - ${w.centavos}),
+              "uses" = GREATEST(0, "uses" - 1),
+              "updatedAt" = ${utc(now)}
+          WHERE "id" = ${w.campaignId}
+        `)
+        welcomeReversed.push(w.sourceKey)
+      }
+      if (welcomeReversed.length) result.welcomeReversed = welcomeReversed
+    }
     result.tierUndo = await undoRecentPromotionIfUnqualified(tx, m, current?.rules ?? rules, now, req.sourceKey, current?.id ?? versionId)
   }
   if (p.redeemKey && (p.restoreRedeemCentavos ?? 0) > 0) {
@@ -272,6 +308,8 @@ async function applyReversal(tx: Tx, req: ReqRow, now: Date, workerId: string): 
 
 async function applyReferral(tx: Tx, req: ReqRow, now: Date): Promise<Outcome> {
   const p = req.payload as ReferralPayload
+  const program = await tx.loyaltyProgram.findUniqueOrThrow({ where: { id: req.programId }, select: { status: true } })
+  if (program.status === "ENCERRADO") return ignored("PROGRAMA_ENCERRADO")
   const ref = await tx.loyaltyReferral.findFirst({ where: { id: p.referralId, storeId: req.storeId, programId: req.programId } })
   if (!ref || ref.status !== "COMPRA_PENDENTE") return ignored("INDICACAO_FORA_DE_ESTADO", { status: ref?.status ?? null })
   const refereeLot = await tx.loyaltyLot.findUnique({ where: { programId_sourceKey: { programId: req.programId, sourceKey: p.refereeSourceKey } } })
@@ -303,6 +341,9 @@ async function applyReferral(tx: Tx, req: ReqRow, now: Date): Promise<Outcome> {
       await grantCampaignBonus(tx, referrer, { campaign, centavos: prm.referrerBonusCentavos, points: Math.min(prm.referrerPoints, room), periodKey: ref.id, effectiveAt: now, origin: "INDICACAO", rules: current.rules, rulesVersionId: current.id, now })
       bonus = prm.referrerBonusCentavos
       points = Math.min(prm.referrerPoints, room)
+      if (points > 0) {
+        await promoteIfQualified(tx, referrer, current.rules, now, `indicacao:${ref.id}`, current.id)
+      }
     } catch (e) {
       if (!(isLoyaltyError(e) && (e.code === "CAMPAIGN_BUDGET_EXHAUSTED" || e.code === "COUPON_EXHAUSTED"))) throw e
     }
@@ -324,8 +365,9 @@ async function applyRequest(tx: Tx, req: ReqRow, now: Date, workerId: string): P
 }
 
 /** PROCESSANDO parado (worker caiu) volta para a fila. Seguro: o processamento é idempotente. */
-export async function recoverStuck(db: Db | Tx, now: Date, staleMs = 5 * 60_000): Promise<number> {
-  return db.$executeRaw(Prisma.sql`UPDATE "loyalty_accrual_requests" SET "status" = 'PENDENTE', "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = ${utc(now)} WHERE "status" = 'PROCESSANDO' AND "lockedAt" < ${utc(new Date(now.getTime() - staleMs))}`)
+export async function recoverStuck(db: Db | Tx, now: Date, staleMs = 5 * 60_000, storeId?: string): Promise<number> {
+  const storeClause = storeId ? Prisma.sql`AND "storeId" = ${storeId}` : Prisma.empty
+  return db.$executeRaw(Prisma.sql`UPDATE "loyalty_accrual_requests" SET "status" = 'PENDENTE', "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = ${utc(now)} WHERE "status" = 'PROCESSANDO' AND "lockedAt" < ${utc(new Date(now.getTime() - staleMs))} ${storeClause}`)
 }
 
 export type ProcessSummary = { recovered: number; claimed: number; processed: number; ignored: number; failed: number; deferred: number }
@@ -338,7 +380,7 @@ export type ProcessSummary = { recovered: number; claimed: number; processed: nu
 export async function processAccrualQueue(db: Db, opts: { workerId: string; now?: Date; limit?: number; storeId?: string; staleMs?: number; env?: Record<string, string | undefined> }): Promise<ProcessSummary> {
   const now = opts.now ?? new Date()
   const env = opts.env ?? process.env
-  const summary: ProcessSummary = { recovered: await recoverStuck(db, now, opts.staleMs), claimed: 0, processed: 0, ignored: 0, failed: 0, deferred: 0 }
+  const summary: ProcessSummary = { recovered: await recoverStuck(db, now, opts.staleMs, opts.storeId), claimed: 0, processed: 0, ignored: 0, failed: 0, deferred: 0 }
   const storeFilter = opts.storeId ? Prisma.sql`AND "storeId" = ${opts.storeId}` : Prisma.empty
   const claimedRows = await db.$queryRaw<{ id: string; storeId: string; availableAt: Date }[]>(Prisma.sql`
     UPDATE "loyalty_accrual_requests" SET "status" = 'PROCESSANDO', "lockedAt" = ${utc(now)}, "lockedBy" = ${opts.workerId}, "attempts" = "attempts" + 1, "updatedAt" = ${utc(now)}

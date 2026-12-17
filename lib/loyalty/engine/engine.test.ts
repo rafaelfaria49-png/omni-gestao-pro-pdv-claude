@@ -4,10 +4,10 @@ import type { LotSnapshot, QuoteInput } from "../contracts/quote"
 import { isLoyaltyError, LoyaltyError } from "../contracts/errors"
 import { computeQuote } from "./quote"
 import { applyBpHalfUp, apportion } from "./money"
-import { dayKey } from "./time"
+import { addMonths, dayKey } from "./time"
 import { evaluateTier, reviewTierAtExpiry, tierProgress } from "./tiers"
 import { lotDates, restoredLotDates, walletSummary } from "./wallet"
-import { assertQuoteStillValid } from "./guards"
+import { assertQuoteStillValid, programAllows } from "./guards"
 import { osAccrualEffectiveAt, planCreditReversal, proportionalReversal } from "./reversal"
 import { nextTierPerkTeaser, perksForTier } from "./perks"
 import { rulesDiff, versionAt } from "./versions"
@@ -286,5 +286,61 @@ describe("regras e flags", () => {
     expect(isLoyaltyEnabledForStore("loja-1", { LOYALTY_ENABLED_STORE_IDS: "loja-1", LOYALTY_KILL_SWITCH: "1" })).toBe(false)
     expect(isLoyaltyEnabledForStore("loja-1", { LOYALTY_ENABLED_STORE_IDS: "*" })).toBe(false)
     expect(isLoyaltyEnabledForStore(null, { LOYALTY_ENABLED_STORE_IDS: "loja-1" })).toBe(false)
+  })
+  it("GOAL 004 invariantes: tetos rígidos (25%/50%/20%/margem>=5%), arredondamento Margin Guard, quoteHash sem payments, ACUMULO_PAUSADO e addMonths", () => {
+    // Tetos contratuais rígidos
+    expect(() => parseLoyaltyRules({ ...R, caps: { ...R.caps, redeemPctBp: 2501 } })).toThrow()
+    expect(() => parseLoyaltyRules({ ...R, caps: { ...R.caps, campaignRedeemPctBp: 5001 } })).toThrow()
+    expect(() => parseLoyaltyRules({ ...R, caps: { ...R.caps, combinedRedeemCapBp: 5001 } })).toThrow()
+    expect(() => parseLoyaltyRules({ ...R, caps: { ...R.caps, maxCampaignRateBp: 2001 } })).toThrow()
+    expect(() => parseLoyaltyRules({ ...R, marginGuard: { ...R.marginGuard, minMarginBp: 499 } })).toThrow()
+
+    // Invariante de arredondamento do Margin Guard (minMarginBp = 3500 -> 35% de 1001c = 350.35c)
+    // Com custo 649c, sobram 352c -> folga real = 1.65c -> cashback máximo = 1c (nunca arredonda para 2c)
+    const tightLine = {
+      lineIndex: 0,
+      produtoId: "p-tight",
+      categoryCode: "capinhas_peliculas",
+      quantity: 1,
+      netCentavos: 1001, // R$ 10,01
+      costCentavos: 649,
+      isClearance: false,
+      isService: false,
+    }
+    const qTight = computeQuote(
+      base({
+        lines: [tightLine],
+        payments: { paidNowCentavos: 1001, deferredCentavos: 0 },
+      }),
+    )
+    expect(qTight.lines[0].cashbackCentavos).toBeLessThanOrEqual(1)
+    const netAfter = tightLine.netCentavos - tightLine.costCentavos - qTight.lines[0].cashbackCentavos
+    expect(netAfter * 10_000).toBeGreaterThanOrEqual(tightLine.netCentavos * R.marginGuard.minMarginBp)
+
+    // Custo zero tratado como SEM_CUSTO (nunca libera cashback sem custo positivo)
+    const qZeroCost = computeQuote(
+      base({
+        lines: [{ ...tightLine, costCentavos: 0 }],
+        payments: { paidNowCentavos: 1001, deferredCentavos: 0 },
+      }),
+    )
+    expect(qZeroCost.lines[0].ineligibleReason).toBe("SEM_CUSTO")
+    expect(qZeroCost.lines[0].cashbackCentavos).toBe(0)
+
+    // PDV P0-1: quoteHash da prévia (payments: null) coincide com o commit (payments preenchido)
+    const qPreview = computeQuote(base({ payments: null }))
+    const qCommit = computeQuote(base({ payments: { paidNowCentavos: 10000, deferredCentavos: 0 } }))
+    expect(qPreview.quoteHash).toBe(qCommit.quoteHash)
+
+    // ACUMULO_PAUSADO bloqueia ENROLL e EARN, mas preserva REDEEM
+    expect(programAllows("ACUMULO_PAUSADO", "ENROLL")).toBe(false)
+    expect(programAllows("ACUMULO_PAUSADO", "EARN")).toBe(false)
+    expect(programAllows("ACUMULO_PAUSADO", "REDEEM")).toBe(true)
+
+    // addMonths sem overflow de fim de mês (31/01 + 1 mês = 28/02)
+    const jan31 = new Date("2026-01-31T15:00:00.000Z")
+    const feb = addMonths(jan31, 1)
+    expect(feb.getUTCMonth()).toBe(1) // Fevereiro (0-indexed)
+    expect(feb.getUTCDate()).toBe(28)
   })
 })

@@ -1,10 +1,12 @@
 import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
+import { assertSameOriginRequest, jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
 import { PORTAL_SESSION_COOKIE, authenticatePortalSession, revokePortalPasskey } from "@/lib/loyalty/server/portal-auth"
 
-export async function DELETE(_req: Request, context: { params: Promise<{ passkeyId: string }> }) {
+export async function DELETE(req: Request, context: { params: Promise<{ passkeyId: string }> }) {
+  const csrf = assertSameOriginRequest(req)
+  if (csrf) return csrf
   try {
     const { passkeyId } = await context.params
     const cookieStore = await cookies()

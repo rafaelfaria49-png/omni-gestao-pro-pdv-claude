@@ -211,6 +211,7 @@ export function PortalActivation({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [registeredMethod, setRegisteredMethod] = useState<"PIN" | "PASSKEY" | "SESSION_ONLY" | null>(null)
+  const [sessionActivated, setSessionActivated] = useState(false)
   const [webAuthnAvailable, setWebAuthnAvailable] = useState(false)
 
   useEffect(() => {
@@ -227,18 +228,26 @@ export function PortalActivation({
     setBusy(true)
     setError(null)
     try {
-      const res = await fetch("/api/loyalty/portal/activate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, pin, deviceLabel: detectDeviceLabel() }),
-      })
+      // Se a sessão já foi ativada no passo anterior (ex.: Passkey cancelada), registra o PIN direto na sessão ativa (P1-8)!
+      const res = sessionActivated
+        ? await fetch("/api/loyalty/portal/pin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pin, deviceLabel: detectDeviceLabel() }),
+          })
+        : await fetch("/api/loyalty/portal/activate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code, pin, deviceLabel: detectDeviceLabel() }),
+          })
       const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { pinConfigured?: boolean } } | null
       if (!res.ok || !json?.ok) {
         setError(json?.error ?? LOYALTY_ERROR_MESSAGES_PT.PORTAL_ACCESS_DENIED)
         return
       }
+      setSessionActivated(true)
       setPin("")
-      setRegisteredMethod(json.data?.pinConfigured ? "PIN" : "SESSION_ONLY")
+      setRegisteredMethod(sessionActivated || json.data?.pinConfigured ? "PIN" : "SESSION_ONLY")
       setStep(3)
     } catch {
       setError("Erro de conexão ao ativar o acesso.")
@@ -260,15 +269,18 @@ export function PortalActivation({
     setBusy(true)
     setError(null)
     try {
-      const actRes = await fetch("/api/loyalty/portal/activate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, deviceLabel: detectDeviceLabel() }),
-      })
-      const actJson = (await actRes.json().catch(() => null)) as { ok?: boolean; error?: string } | null
-      if (!actRes.ok || !actJson?.ok) {
-        setError(actJson?.error ?? LOYALTY_ERROR_MESSAGES_PT.PORTAL_ACCESS_DENIED)
-        return
+      if (!sessionActivated) {
+        const actRes = await fetch("/api/loyalty/portal/activate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, deviceLabel: detectDeviceLabel() }),
+        })
+        const actJson = (await actRes.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+        if (!actRes.ok || !actJson?.ok) {
+          setError(actJson?.error ?? LOYALTY_ERROR_MESSAGES_PT.PORTAL_ACCESS_DENIED)
+          return
+        }
+        setSessionActivated(true)
       }
       const optRes = await fetch("/api/loyalty/portal/passkey/register/options", { method: "POST" })
       const optJson = (await optRes.json().catch(() => null)) as {

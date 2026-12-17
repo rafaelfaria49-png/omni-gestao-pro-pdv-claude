@@ -1,7 +1,7 @@
 import { cookies } from "next/headers"
 import { prisma } from "@/lib/prisma"
 import { portalActivationRequestSchema } from "@/lib/loyalty/contracts"
-import { jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
+import { assertSameOriginRequest, jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
 import {
   PORTAL_DEVICE_COOKIE,
   PORTAL_DEVICE_TTL_DAYS,
@@ -16,6 +16,8 @@ import {
 } from "@/lib/loyalty/server/portal-auth"
 
 export async function POST(req: Request) {
+  const csrf = assertSameOriginRequest(req)
+  if (csrf) return csrf
   try {
     const body = portalActivationRequestSchema.parse(await req.json())
     const result = await redeemPortalActivationCode(prisma, {
@@ -35,6 +37,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const csrf = assertSameOriginRequest(req)
+  if (csrf) return csrf
   try {
     const cookieStore = await cookies()
     const raw = cookieStore.get(PORTAL_SESSION_COOKIE)?.value

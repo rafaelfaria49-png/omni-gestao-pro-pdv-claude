@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import {
   encodeCbor,
+  resolveWebAuthnRp,
   verifyWebAuthnAssertion,
   verifyWebAuthnRegistration,
 } from "./portal-webauthn"
@@ -215,5 +216,31 @@ describe("WebAuthn Passkey L2/L3 verification (CBOR + COSE + replay + origin/rpI
         ...noUv,
       }),
     ).toThrow("WEBAUTHN_USER_NOT_VERIFIED")
+  })
+
+  it("GOAL 004 P0-1: resolveWebAuthnRp rejeita Origin não confiável e nunca aceita spoofing de RP ID", () => {
+    const reqSpoof = new Request("https://clube.rafacell.com.br/api/loyalty/portal/passkey/auth/options", {
+      headers: {
+        host: "clube.rafacell.com.br",
+        origin: "https://evil-attacker.example",
+      },
+    })
+    let caught: unknown = null
+    try {
+      resolveWebAuthnRp(reqSpoof, { NEXT_PUBLIC_APP_URL: "https://clube.rafacell.com.br" })
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toMatchObject({ code: "PORTAL_ACCESS_DENIED" })
+
+    const reqValid = new Request("https://clube.rafacell.com.br/api/loyalty/portal/passkey/auth/options", {
+      headers: {
+        host: "clube.rafacell.com.br",
+        origin: "https://clube.rafacell.com.br",
+      },
+    })
+    const rp = resolveWebAuthnRp(reqValid, { NEXT_PUBLIC_APP_URL: "https://clube.rafacell.com.br" })
+    expect(rp.rpId).toBe("clube.rafacell.com.br")
+    expect(rp.origin).toBe("https://clube.rafacell.com.br")
   })
 })

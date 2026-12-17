@@ -2176,7 +2176,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       openCaixaIfClosed: false,
       auditMeta: {
         cashierId,
-        discountReais: discountType === "reais" ? discountReais : desconto,
+        discountReais: desconto,
         discountPercent: discountType === "percent" ? discountPercent : (subtotal > 0 ? (desconto / subtotal) * 100 : 0),
         discountAuthorizedByAdminId: meta?.discountAuthorizedByAdminId,
       },
@@ -2235,7 +2235,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         benefitUsedCentavos,
         expectedCashbackCentavos: loy.expectedCashbackCentavos || 0,
         expectedPoints: loy.expectedPoints || 0,
-        releaseDays: loy.releaseDays || 7,
+        releaseDays: loy.releaseDays ?? 7,
         expectedReleaseAt: loy.expectedReleaseAt ?? null,
         availableAfterCentavos: loy.showBalanceOnReceipt ? loy.availableAfterCentavos : null,
         showBalanceOnReceipt: loy.showBalanceOnReceipt === true,
