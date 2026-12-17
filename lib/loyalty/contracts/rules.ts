@@ -128,14 +128,14 @@ export const loyaltyRulesV1Schema = z
     productOverrides: z.array(productOverrideSchema).max(2000).default([]),
     caps: z.object({
       pointsPerDay: z.number().int().min(0),
-      /** Teto do saldo NORMAL de cashback por venda (2500 = 25% da base resgatável). */
-      redeemPctBp: bp,
-      /** Teto dos lotes de CAMPANHA/bônus (D5: 5000 = 50%). */
-      campaignRedeemPctBp: bp,
-      /** Teto COMBINADO normal + campanha. Nunca a soma dos dois (§2). */
-      combinedRedeemCapBp: bp,
-      /** Taxa máxima de uma campanha de cashback especial (substitui a do nível; não soma). */
-      maxCampaignRateBp: bp,
+      /** Teto do saldo NORMAL de cashback por venda (máx. 2500 = 25% da base resgatável). */
+      redeemPctBp: bp.max(2500),
+      /** Teto dos lotes de CAMPANHA/bônus (D5: máx. 5000 = 50%). */
+      campaignRedeemPctBp: bp.max(5000),
+      /** Teto COMBINADO normal + campanha (máx. 5000 = 50%). Nunca a soma dos dois (§2). */
+      combinedRedeemCapBp: bp.max(5000),
+      /** Taxa máxima de uma campanha de cashback especial (máx. 2000 = 20%; substitui a do nível). */
+      maxCampaignRateBp: bp.max(2000),
     }),
     validityDays: z.object({
       cashback: z.number().int().min(1).max(730),
@@ -159,7 +159,7 @@ export const loyaltyRulesV1Schema = z
     }),
     marginGuard: z.object({
       /** Margem mínima depois dos benefícios NOVOS da venda (cashback ganho + descontos de campanha). */
-      minMarginBp: bp,
+      minMarginBp: bp.min(500),
       /** A taxa limitada é arredondada PARA BAIXO neste passo (100 = 1 ponto percentual). */
       rateStepBp: z.number().int().min(1).max(1000),
       unknownCost: z.literal("INELIGIBLE"),

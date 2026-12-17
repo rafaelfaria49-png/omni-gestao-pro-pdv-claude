@@ -182,6 +182,9 @@ export function allocateCampaignDiscountsAcrossEligibleLines(
       const code = override?.categoryCode ?? l.categoryCode
       const cat = code ? rules.categories.find((c) => c.code === code) : undefined
       if (!cat || cat.kind === "LIQUIDACAO" || override?.eligible === false) return { line: l, room: 0 }
+      if (rules.marginGuard.unknownCost === "INELIGIBLE" && (l.costCentavos === null || l.costCentavos <= 0)) {
+        return { line: l, room: 0 }
+      }
       if (campaignCategoryCodes.length > 0 && !campaignCategoryCodes.includes(cat.code)) return { line: l, room: 0 }
       const used = existingByLine.get(l.lineIndex) ?? 0
       const room = Math.max(0, l.netCentavos - used)
@@ -225,7 +228,10 @@ export function assertCommitMarginGuard(
     if (disc > l.netCentavos) {
       throw new LoyaltyError("RULES_INVALID", { reason: "DESCONTO_MAIOR_QUE_LINHA", lineIndex: l.lineIndex })
     }
-    if (l.costCentavos !== null) {
+    if (rules.marginGuard.unknownCost === "INELIGIBLE" && (l.costCentavos === null || l.costCentavos <= 0)) {
+      throw new LoyaltyError("RULES_INVALID", { reason: "CUSTO_DESCONHECIDO_PARA_DESCONTO", lineIndex: l.lineIndex })
+    }
+    if (l.costCentavos !== null && l.costCentavos > 0) {
       const netAfter = l.netCentavos - disc
       const marginFloorOk = netAfter > 0 && (netAfter - l.costCentavos) * 10_000 >= netAfter * rules.marginGuard.minMarginBp
       if (!marginFloorOk) {
@@ -279,7 +285,10 @@ export async function quoteSaleForPdv(
 
   const ctx = await loadActiveContext(db, args.storeId, args.now, env)
 
-  if (args.memberId && args.saleClienteId) {
+  if (args.memberId && args.saleClienteId !== undefined) {
+    if (!args.saleClienteId) {
+      throw new LoyaltyError("MEMBER_NOT_FOUND", { reason: "VENDA_ANONIMA_NAO_ACEITA_MEMBRO" })
+    }
     const m = await db.loyaltyMember.findFirst({
       where: { id: args.memberId, storeId: args.storeId, programId: ctx.program.id },
       select: { clienteId: true },
@@ -292,6 +301,10 @@ export async function quoteSaleForPdv(
   const resolvedLines = args.clientLines
     ? (await resolveAuthoritativePdvLines(db, args.storeId, ctx.rules, args.clientLines)).lines
     : (args.lines ?? [])
+
+  if (args.campaignDiscounts && args.campaignDiscounts.length > 0) {
+    assertCommitMarginGuard(ctx.rules, resolvedLines, args.campaignDiscounts)
+  }
 
   const quote = await serverQuote(db, {
     storeId: args.storeId,
@@ -398,7 +411,7 @@ export async function prepareAndCommitSaleLoyalty(
   if (lockedMember.programId !== ctx.program.id) {
     throw new LoyaltyError("MEMBER_NOT_FOUND")
   }
-  if (args.saleClienteId && lockedMember.clienteId !== args.saleClienteId) {
+  if (args.saleClienteId !== undefined && (!args.saleClienteId || lockedMember.clienteId !== args.saleClienteId)) {
     throw new LoyaltyError("MEMBER_NOT_FOUND", { reason: "MEMBRO_DIVERGENTE_DO_CLIENTE_DA_VENDA" })
   }
   if (lockedMember.status === "ENCERRADO" || lockedMember.status === "BLOQUEADO") {

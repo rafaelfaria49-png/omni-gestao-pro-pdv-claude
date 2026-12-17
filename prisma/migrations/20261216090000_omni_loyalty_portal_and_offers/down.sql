@@ -1,6 +1,9 @@
 -- Rollback isolado da migration complementar C1-B (exclusivo para ambientes descartáveis/antes de ativação).
 BEGIN;
 
+DROP TRIGGER IF EXISTS "loyalty_audit_logs_no_truncate" ON "loyalty_audit_logs";
+DROP TRIGGER IF EXISTS "loyalty_consents_no_truncate" ON "loyalty_consents";
+DROP TRIGGER IF EXISTS "loyalty_tier_history_no_truncate" ON "loyalty_tier_history";
 DROP TRIGGER IF EXISTS "loyalty_pending_offers_scope" ON "loyalty_pending_offers";
 DROP FUNCTION IF EXISTS "loyalty_pending_offer_scope_guard"();
 

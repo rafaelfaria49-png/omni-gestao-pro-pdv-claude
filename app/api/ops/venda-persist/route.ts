@@ -199,7 +199,12 @@ export async function POST(req: Request) {
         if (winner) {
           try {
             const replay = classifyExistingVendaReplay(lojaId, sale, winner)
-            return NextResponse.json({ ok: true, replayed: true, venda: replay.venda })
+            return NextResponse.json({
+              ok: true,
+              replayed: true,
+              venda: replay.venda,
+              ...(replay.loyalty ? { loyalty: replay.loyalty } : {}),
+            })
           } catch (classificationError) {
             error = classificationError
           }

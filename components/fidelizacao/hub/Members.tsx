@@ -299,7 +299,7 @@ export function Members({
       </section>
 
       <aside aria-label="Perfil do membro" className={cn(card, "hidden p-4 lg:block")}>
-        {detail ? <MemberProfile m={detail} tierCodes={tierCodes} realMode={realMode} /> : <p className="text-sm text-muted-foreground">Selecione um membro.</p>}
+        {detail ? <MemberProfile key={detail.memberId} m={detail} tierCodes={tierCodes} realMode={realMode} /> : <p className="text-sm text-muted-foreground">Selecione um membro.</p>}
       </aside>
 
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
@@ -308,7 +308,7 @@ export function Members({
             <SheetTitle>Perfil do membro</SheetTitle>
             <SheetDescription>{realMode ? "Carteira real da unidade." : "Dados de demonstração."}</SheetDescription>
           </SheetHeader>
-          <div className="px-4 pb-6">{detail ? <MemberProfile m={detail} tierCodes={tierCodes} realMode={realMode} /> : null}</div>
+          <div className="px-4 pb-6">{detail ? <MemberProfile key={detail.memberId} m={detail} tierCodes={tierCodes} realMode={realMode} /> : null}</div>
         </SheetContent>
       </Sheet>
     </div>
@@ -394,6 +394,19 @@ function MemberProfile({ m, tierCodes, realMode }: { m: MemberDetailDTO; tierCod
       if (!res.ok || !json?.ok || !json.data) { setFeedback(json?.error ?? "Não foi possível gerar o código."); return }
       setPortalCode(json.data)
       setFeedback(`Código de ativação gerado: ${json.data.code}`)
+    } finally { setBusy(false) }
+  }
+
+  const revokePortalSessions = async () => {
+    setBusy(true); setFeedback(null)
+    try {
+      const res = await fetch(`/api/loyalty/members/${encodeURIComponent(m.memberId)}/portal-invite`, { method: "DELETE" })
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; data?: { revokedCount?: number } } | null
+      if (!res.ok || !json?.ok) { setFeedback(json?.error ?? "Não foi possível revogar as sessões do portal."); return }
+      setPortalCode(null)
+      const count = json.data?.revokedCount ?? 0
+      setFeedback(`Sessões e biometrias do portal revogadas (${count}). Será necessário novo código presencial.`)
+      router.refresh()
     } finally { setBusy(false) }
   }
 
@@ -537,7 +550,14 @@ function MemberProfile({ m, tierCodes, realMode }: { m: MemberDetailDTO; tierCod
               <QrCode className="size-4" aria-hidden="true" />QR de ativação do portal
             </Button>
           ) : null}
-          <Button type="button" variant="outline" size="default" disabled={busy} onClick={() => void exportHolderData()}>Exportar dados do titular</Button>
+          {perms.adjustBalance || perms.editRules ? (
+            <Button type="button" variant="outline" size="default" disabled={busy} onClick={() => void revokePortalSessions()}>
+              Revogar sessões do portal
+            </Button>
+          ) : null}
+          {perms.editRules || perms.adjustBalance ? (
+            <Button type="button" variant="outline" size="default" disabled={busy} onClick={() => void exportHolderData()}>Exportar dados do titular</Button>
+          ) : null}
           {perms.adjustBalance && m.status !== "ENCERRADO" ? (
             <Button type="button" variant="outline" size="default" className="text-destructive" disabled={busy} onClick={() => setPanel((p) => (p === "block" ? null : "block"))}>
               {m.status === "BLOQUEADO" ? "Desbloquear carteira" : "Bloquear carteira"}

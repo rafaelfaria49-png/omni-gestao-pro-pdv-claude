@@ -142,15 +142,29 @@ export async function closeMemberParticipation(
 /**
  * Exportação estruturada LGPD dos dados do titular no Clube (sem expor hashes ou segredos internos).
  */
-export async function exportMemberPersonalData(db: Db | Tx, storeId: string, memberId: string, now: Date) {
+export async function exportMemberPersonalData(
+  db: Db | Tx,
+  storeId: string,
+  memberId: string,
+  now: Date,
+  actorUserId: string | null = null,
+) {
   const member = await db.loyaltyMember.findFirst({
     where: { id: memberId, storeId },
     include: {
-      cliente: { select: { id: true, name: true, phone: true, email: true, document: true } },
+      cliente: { select: { id: true, name: true, phone: true, email: true } },
       program: { select: { id: true, name: true, regulamentoVersion: true } },
     },
   })
   if (!member) throw new LoyaltyError("MEMBER_NOT_FOUND")
+  await audit(db, {
+    storeId,
+    programId: member.programId,
+    action: "EXPORTAR_DADOS_TITULAR",
+    actorUserId,
+    targetId: member.id,
+    details: { channel: "HUB_LGPD_EXPORT" },
+  })
   const [consents, lots, ledger, tierHistory, benefitUses, referralsOut, devices] = await Promise.all([
     db.loyaltyConsent.findMany({ where: { storeId, memberId }, orderBy: { at: "desc" } }),
     db.loyaltyLot.findMany({ where: { storeId, memberId }, orderBy: { createdAt: "desc" } }),

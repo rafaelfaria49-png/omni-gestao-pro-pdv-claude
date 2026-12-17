@@ -3,7 +3,7 @@
  * Codex · C6/C8/C9). Todos os valores chegam prontos do servidor (C2/C3); a UI não recalcula regra,
  * só formata. Dinheiro em centavos, taxas em bp, datas ISO.
  */
-import type { Centavos, LoyaltyProgramStatus, LoyaltyRulesVersion, RulesVersionStatus } from "./rules"
+import type { Centavos, LoyaltyProgramStatus, LoyaltyRulesV1, LoyaltyRulesVersion, RulesVersionStatus } from "./rules"
 import type { LedgerEntryKind, LotKind, LotOrigin, LotState } from "./ledger"
 import type { CampaignDef, CampaignUsage, ReferralRecord } from "./campaigns"
 import type { MemberStatus } from "./member"
@@ -237,7 +237,20 @@ export type PortalPreferencesDTO = {
 }
 
 /** Complemento autenticado do Portal do Cliente (carteira, extrato, indicações, dispositivos, preferências). */
+export type PublicClubRulesDTO = Omit<
+  LoyaltyRulesV1,
+  "marginGuard" | "budget" | "productOverrides" | "categoryMapping" | "osEligibility" | "staff" | "quote"
+>
+
+export type PortalReferralOfferDTO = {
+  bonusCentavos: Centavos
+  refereeDiscountCentavos: Centavos
+  minPurchaseCentavos: Centavos
+  customerText: string
+}
+
 export type PortalExtrasDTO = {
+  storeId?: string
   memberFullName: string
   memberSince: string
   points: number
@@ -247,6 +260,7 @@ export type PortalExtrasDTO = {
   referrals: PortalReferralItemDTO[]
   referralsThisMonth: number
   referralMonthlyCap: number
+  referralOffer?: PortalReferralOfferDTO | null
   preferences: PortalPreferencesDTO
   devices: PortalDeviceDTO[]
   regulamento: { version: string; acceptedAt: string }

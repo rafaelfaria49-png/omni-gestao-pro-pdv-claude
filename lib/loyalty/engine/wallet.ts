@@ -64,9 +64,12 @@ export type RedeemCaps = { maxCentavos: Centavos; maxCashbackCentavos: Centavos;
  * `combinedRedeemCapBp` — o teto combinado NUNCA é a soma dos tetos (§2). Arredonda para baixo.
  */
 export function redeemCaps(baseCentavos: Centavos, wallet: Pick<WalletSummary, "availableCashbackCentavos" | "availableCampaignCentavos">, caps: LoyaltyRulesV1["caps"]): RedeemCaps {
-  const maxCashbackCentavos = Math.min(wallet.availableCashbackCentavos, applyBpFloor(baseCentavos, caps.redeemPctBp))
-  const maxCampaignCentavos = Math.min(wallet.availableCampaignCentavos, applyBpFloor(baseCentavos, caps.campaignRedeemPctBp))
-  const maxCentavos = Math.min(maxCashbackCentavos + maxCampaignCentavos, applyBpFloor(baseCentavos, caps.combinedRedeemCapBp))
+  const normalBp = Math.min(2500, Math.max(0, caps.redeemPctBp))
+  const campBp = Math.min(5000, Math.max(0, caps.campaignRedeemPctBp))
+  const combinedBp = Math.min(5000, Math.max(normalBp, caps.combinedRedeemCapBp))
+  const maxCashbackCentavos = Math.min(wallet.availableCashbackCentavos, applyBpFloor(baseCentavos, normalBp))
+  const maxCampaignCentavos = Math.min(wallet.availableCampaignCentavos, applyBpFloor(baseCentavos, campBp))
+  const maxCentavos = Math.min(maxCashbackCentavos + maxCampaignCentavos, applyBpFloor(baseCentavos, combinedBp))
   return { maxCentavos, maxCashbackCentavos, maxCampaignCentavos }
 }
 

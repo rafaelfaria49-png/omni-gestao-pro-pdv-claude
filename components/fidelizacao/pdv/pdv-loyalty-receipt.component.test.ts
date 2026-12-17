@@ -162,6 +162,27 @@ describe("Cenário 29 — Recibo 80 mm do Clube + reimpressão idempotente + zer
     const mapped = mapVendaDetalheToCupom(detalhe, { nome: "RafaCell" })
     expect(mapped.loyalty).toEqual(sampleLoyalty)
   })
+
+  it("GOAL 004 P2-1: ESC/POS preserva URL longa com ?loja= sem truncar e codifica reticências em CP1252 (0x85)", () => {
+    const longUrl = "/clube?loja=cm1234567890rafacellpiloto"
+    const buf = buildPdvReceiptEscPos(
+      {
+        nomeFantasia: "RafaCell",
+        cnpj: "12.345.678/0001-90",
+        itens: [{ name: "Capinha Protetora Reforcada com Anel Magnetico", quantity: 1, unitPrice: 50, lineTotal: 50 }],
+        subtotal: 50,
+        taxes: 0,
+        discount: 0,
+        total: 50,
+        dataHora: "16/12/2026 12:00",
+        loyalty: { ...sampleLoyalty, portalPublicUrl: longUrl },
+      },
+      { maxChars: 32 },
+    )
+    expect(Array.from(buf)).toContain(0x85)
+    const out = new TextDecoder("windows-1252").decode(buf)
+    expect(out.replace(/\n/g, "")).toContain(longUrl)
+  })
 })
 
 describe("C7 — PdvLoyaltyPanel (Variante A)", () => {

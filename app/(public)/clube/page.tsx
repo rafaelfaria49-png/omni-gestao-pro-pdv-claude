@@ -7,5 +7,5 @@ export default async function ClubePublicoPage({ searchParams }: { searchParams:
   const { loja } = await searchParams
   const read = await loadPublicProgram(loja)
   if (read.status === "INDISPONIVEL") return <PortalFrame demo={false}><PortalAccessState kind="indisponivel" /></PortalFrame>
-  return <PortalFrame demo={read.status === "DEMO"}><PortalPublic clubName={read.data.clubName} rules={read.data.rules} /></PortalFrame>
+  return <PortalFrame demo={read.status === "DEMO"}><PortalPublic clubName={read.data.clubName} rules={read.data.rules} storeId={read.data.storeId} demo={read.status === "DEMO"} /></PortalFrame>
 }

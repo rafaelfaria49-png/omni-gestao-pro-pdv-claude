@@ -2,7 +2,7 @@ import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
-import { jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
+import { assertSameOriginRequest, jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
 import { PORTAL_SESSION_COOKIE, authenticatePortalSession, finishPasskeyRegistration } from "@/lib/loyalty/server/portal-auth"
 
 const registerVerifySchema = z.object({
@@ -15,6 +15,8 @@ const registerVerifySchema = z.object({
 })
 
 export async function POST(req: Request) {
+  const csrf = assertSameOriginRequest(req)
+  if (csrf) return csrf
   try {
     const cookieStore = await cookies()
     const raw = cookieStore.get(PORTAL_SESSION_COOKIE)?.value

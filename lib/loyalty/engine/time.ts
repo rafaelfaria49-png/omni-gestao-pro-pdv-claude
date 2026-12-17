@@ -20,8 +20,12 @@ export function addMinutes(instant: Date, minutes: number): Date {
 }
 
 export function addMonths(instant: Date, months: number): Date {
+  const origDay = instant.getUTCDate()
   const d = new Date(instant.getTime())
+  d.setUTCDate(1)
   d.setUTCMonth(d.getUTCMonth() + months)
+  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()
+  d.setUTCDate(Math.min(origDay, lastDay))
   return d
 }
 

@@ -25,6 +25,7 @@ import type {
   OsLoyaltyPanelDTO,
   PortalExtrasDTO,
   PortalHomeDTO,
+  PublicClubRulesDTO,
   ReferralListItemDTO,
   ReportsDTO,
 } from "@/lib/loyalty/contracts"
@@ -249,7 +250,7 @@ export type PortalView = {
   clubName: string
   home: PortalHomeDTO
   extras: PortalExtrasDTO
-  rules: typeof DEMO_RULES_V3
+  rules: PublicClubRulesDTO
 }
 
 /**
@@ -311,27 +312,44 @@ export async function loadPortal(env: Record<string, string | undefined> = proce
   )
 }
 
-/** Página pública: só regras do programa (sem dado de membro). */
+/** Página pública: só regras do programa (sem dado de membro). Também resolve loja via sessão do portal quando `?loja=` não veio na URL. */
 export async function loadPublicProgram(
   storeId?: string | null,
   env: Record<string, string | undefined> = process.env,
 ) {
-  if (storeId?.trim() && anyStoreEnabled(env)) {
+  let effectiveStoreId = storeId?.trim() || ""
+  if (!effectiveStoreId && anyStoreEnabled(env)) {
+    try {
+      const { cookies } = await import("next/headers")
+      const { PORTAL_SESSION_COOKIE, authenticatePortalSession } = await import("@/lib/loyalty/server/portal-auth")
+      const { prisma } = await import("@/lib/prisma")
+      const cookieStore = await cookies()
+      const rawToken = cookieStore.get(PORTAL_SESSION_COOKIE)?.value
+      if (rawToken) {
+        const authRes = await authenticatePortalSession(prisma, { rawToken, now: new Date(), env })
+        if (authRes.ok) effectiveStoreId = authRes.ctx.storeId
+      }
+    } catch {
+      // ignora em ambiente sem request cookies
+    }
+  }
+  if (effectiveStoreId && anyStoreEnabled(env)) {
     const [{ prisma }, { queryPortalPublicProgram }] = await Promise.all([
       import("@/lib/prisma"),
       import("@/lib/loyalty/server/portal-auth"),
     ])
-    const real = await queryPortalPublicProgram(prisma, storeId.trim(), new Date(), env)
-    if (real) return { status: "REAL" as const, data: real }
+    const real = await queryPortalPublicProgram(prisma, effectiveStoreId, new Date(), env)
+    if (real) return { status: "REAL" as const, data: { ...real, storeId: effectiveStoreId } }
     return { status: "INDISPONIVEL" as const }
   }
-  if (storeId?.trim()) return { status: "INDISPONIVEL" as const }
+  if (effectiveStoreId) return { status: "INDISPONIVEL" as const }
   return demoFallback(
     () => ({
       clubName: DEMO_CLUB_NAME,
       storeName: DEMO_STORE_NAME,
+      storeId: null as string | null,
       regulamentoVersion: "v2",
-      rules: DEMO_RULES_V3,
+      rules: DEMO_RULES_V3 as PublicClubRulesDTO,
     }),
     env,
   )

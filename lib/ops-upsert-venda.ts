@@ -652,10 +652,17 @@ export function classifyExistingVendaReplayByClientSaleId(
     throw new ClientSaleIdReusedError(clientSaleId)
   }
 
+  const existingLoyalty = asRecord(existing.payload).loyalty
+  const loyaltyReplay =
+    existingLoyalty && typeof existingLoyalty === "object" && (existingLoyalty as { version?: unknown }).version === 1
+      ? (existingLoyalty as SaleLoyaltyCommittedSnapshot)
+      : null
+
   return {
     replayed: true,
     fingerprint: incomingFingerprint,
     venda: vendaPersistView(existing),
+    ...(loyaltyReplay ? { loyalty: loyaltyReplay } : {}),
   }
 }
 
@@ -687,10 +694,17 @@ export function classifyExistingVendaReplay(
     )
   }
 
+  const existingLoyalty = asRecord(existing.payload).loyalty
+  const loyaltyReplay =
+    existingLoyalty && typeof existingLoyalty === "object" && (existingLoyalty as { version?: unknown }).version === 1
+      ? (existingLoyalty as SaleLoyaltyCommittedSnapshot)
+      : null
+
   return {
     replayed: true,
     fingerprint: incomingFingerprint,
     venda: vendaPersistView(existing),
+    ...(loyaltyReplay ? { loyalty: loyaltyReplay } : {}),
   }
 }
 
@@ -1639,7 +1653,9 @@ export async function upsertVendaInTransaction(
   // Flag desligada: zero consultas, zero gravações, fluxo 100% equivalente ao anterior.
   let loyaltySnapshot: SaleLoyaltyCommittedSnapshot | null = null
   const loyaltyEnv = options?.loyaltyContext?.env
-  if (isLoyaltyEnabledForStore(lojaId, loyaltyEnv)) {
+  // Executa Omni Loyalty SOMENTE em vendas reais com `enforceStock: true` e contexto preparado pelo endpoint/writer;
+  // impede que `/api/ops/sync-legacy-vendas` (enforceStock: false, loyaltyContext: undefined) emita pontos/cashback indevidos (P0-2).
+  if (enforceStock && options?.loyaltyContext !== undefined && isLoyaltyEnabledForStore(lojaId, loyaltyEnv)) {
     const { commitSaleLoyaltyInTx } = await import("@/lib/loyalty/server/sale-hook")
     const isOfflineSale = (sale as { registeredOffline?: unknown }).registeredOffline === true
     const resolvedLinesForLoyalty = lines.map((line, lineIndex) => {

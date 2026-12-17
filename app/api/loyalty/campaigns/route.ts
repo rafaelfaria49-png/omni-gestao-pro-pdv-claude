@@ -15,11 +15,24 @@ const createCampaignBodySchema = z.object({
 })
 
 export async function GET(req: Request) {
-  const guard = await requireLoyaltyApi(req, { mode: "read", check: (p) => p.viewHub })
+  const guard = await requireLoyaltyApi(req, { mode: "read", check: (p) => p.manageCampaigns })
   if (!guard.ok) return guard.response
   try {
     const data = await queryCampaigns(prisma, guard.ctx.storeId, new Date())
     if (!data) return jsonOk({ status: "INDISPONIVEL" as const })
+    if (!guard.ctx.permissions.viewMargins) {
+      return jsonOk({
+        status: "REAL" as const,
+        data: {
+          ...data,
+          margin: data.margin.map((m) => ({
+            ...m,
+            avgCostCentavos: null,
+            marginAfterBp: null,
+          })),
+        },
+      })
+    }
     return jsonOk({ status: "REAL" as const, data })
   } catch (err) {
     return loyaltyErrorResponse(err)

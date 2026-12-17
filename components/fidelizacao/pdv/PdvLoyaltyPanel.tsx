@@ -162,20 +162,25 @@ export function PdvLoyaltyPanel({
     void fetchContext()
   }, [fetchContext, refreshToken])
 
-  // Atalho dedicado Alt+C (não conflita com F1–F12 nem Ctrl+Shift+Alt do Desktop)
+  // Atalho dedicado Alt+C (não conflita com F1–F12 nem Ctrl+Shift+Alt do Desktop).
+  // Listener em fase de captura para que Esc recolha o painel do Clube antes do handler do Modo Rápido.
   useEffect(() => {
     if (!ctx?.enabled) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "c") {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === "KeyC" || e.key.toLowerCase() === "c")) {
+        if (document.querySelector('[role="dialog"]')) return
         e.preventDefault()
         setExpanded((prev) => !prev)
         requestAnimationFrame(() => toggleBtnRef.current?.focus())
       } else if (e.key === "Escape" && expanded) {
+        if (document.querySelector('[role="dialog"]')) return
+        e.preventDefault()
+        e.stopImmediatePropagation()
         setExpanded(false)
       }
     }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
+    window.addEventListener("keydown", onKeyDown, { capture: true })
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true })
   }, [ctx?.enabled, expanded])
 
   const linesKey = JSON.stringify(cartLines)
@@ -401,6 +406,7 @@ export function PdvLoyaltyPanel({
         <button
           ref={toggleBtnRef}
           type="button"
+          aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded"
         >
@@ -583,6 +589,13 @@ export function PdvLoyaltyPanel({
               <Input
                 value={couponInput}
                 onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && couponInput.trim() && !appliedCoupon) {
+                    e.preventDefault()
+                    setAppliedCoupon(couponInput.trim().toUpperCase())
+                    onClearStaleError?.()
+                  }
+                }}
                 placeholder="Cupom (ex.: INSTA10)"
                 className="h-7 text-xs uppercase"
                 aria-label="Código do cupom do Clube"

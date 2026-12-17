@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 import type { IntegrationView } from "../data/demo-extra"
 import { DemoActionButton } from "../shared/DemoActionButton"
 import { ReconcileButton } from "./ReconcileButton"
-import { brl, dateTimeBR } from "../shared/format"
+import { dateTimeBR, signedBrl } from "../shared/format"
 import { StatusPill } from "../shared/StatusPill"
 
 const card = "min-w-0 rounded-xl border border-border bg-card p-4 text-card-foreground"
@@ -46,7 +46,11 @@ export function Audit({
                 {g.key === "pontuacao" ? (
                   <ReconcileButton realMode={realMode} label={g.action} size="default" />
                 ) : realMode ? (
-                  <Button asChild variant="outline" size="default"><Link href="/dashboard/fidelizacao/configuracoes">{g.action}</Link></Button>
+                  <Button asChild variant="outline" size="default">
+                    <Link href={g.key === "portal" ? "/dashboard/fidelizacao/membros" : "/dashboard/fidelizacao/configuracoes"}>
+                      {g.action}
+                    </Link>
+                  </Button>
                 ) : (
                   <DemoActionButton size="default">{g.action}</DemoActionButton>
                 )}
@@ -54,11 +58,13 @@ export function Audit({
             ) : null}
           </div>
         ))}
-        <div className={cn(card, "flex flex-col gap-2")}>
-          <h2 className="text-sm font-semibold">Componentes da OS</h2>
-          <p className="text-sm text-muted-foreground">Prévia da recepção e da entrega com o Clube. O ponto de montagem na OS é combinado com o time do core.</p>
-          <Button asChild variant="outline" size="lg" className="mt-auto self-start"><Link href="/dashboard/fidelizacao/previa-os">Ver prévia da OS</Link></Button>
-        </div>
+        {!realMode ? (
+          <div className={cn(card, "flex flex-col gap-2")}>
+            <h2 className="text-sm font-semibold">Componentes da OS</h2>
+            <p className="text-sm text-muted-foreground">Prévia da recepção e da entrega com o Clube.</p>
+            <Button asChild variant="outline" size="lg" className="mt-auto self-start"><Link href="/dashboard/fidelizacao/previa-os">Ver prévia da OS</Link></Button>
+          </div>
+        ) : null}
       </section>
 
       <section aria-label="Log de auditoria" className={card}>
@@ -81,7 +87,7 @@ export function Audit({
             {audit.map((a) => (
               <TableRow key={a.id}>
                 <TableCell className="tabular-nums">{dateTimeBR(a.at)}</TableCell>
-                <TableHead scope="row" className="font-semibold text-foreground">{ACTION[a.action]}{a.centavos !== null ? ` ${a.action === "AJUSTE_MANUAL" ? "+" : ""}${brl(a.centavos)}` : ""}</TableHead>
+                <TableHead scope="row" className="font-semibold text-foreground">{ACTION[a.action]}{a.centavos !== null ? ` ${signedBrl(a.centavos)}` : ""}</TableHead>
                 <TableCell>{a.memberName ?? "—"}</TableCell>
                 <TableCell>{a.actorName ?? "—"}</TableCell>
                 <TableCell>{a.approverName ?? "—"}</TableCell>

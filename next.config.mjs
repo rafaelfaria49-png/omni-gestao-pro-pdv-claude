@@ -275,6 +275,22 @@ const nextConfig = {
         source: "/conta/:path*",
         headers: privateNoStoreHeaders,
       },
+      {
+        source: "/clube/carteira",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/clube/carteira/:path*",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/clube/ativar",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/api/loyalty/:path*",
+        headers: privateNoStoreHeaders,
+      },
     ]
   },
   async rewrites() {

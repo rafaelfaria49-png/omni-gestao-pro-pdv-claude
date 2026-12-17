@@ -17,13 +17,18 @@
  *   e cookie de dispositivo assinado com HMAC-SHA256 para reautenticação por PIN/Passkey no mesmo aparelho.
  */
 import { createHash, createHmac, createPublicKey, randomBytes, randomInt, scryptSync, timingSafeEqual, verify } from "node:crypto"
+import { Prisma } from "@/generated/prisma"
 import type {
+  CampaignParams,
   LedgerLineDTO,
+  LoyaltyRulesV1,
   PortalDeviceDTO,
   PortalExtrasDTO,
   PortalHomeDTO,
   PortalReferralItemDTO,
+  PortalReferralOfferDTO,
   PortalSession,
+  PublicClubRulesDTO,
 } from "../contracts"
 import {
   LoyaltyError,
@@ -33,7 +38,7 @@ import {
   tierProgress,
 } from "../contracts"
 import { isLoyaltyEnabledForStore } from "../flags"
-import { perkUsage } from "./campaigns"
+import { activeCampaigns, bodyOf, perkUsage } from "./campaigns"
 import { inTx, type Db, type Tx } from "./db"
 import { audit } from "./events"
 import { currentConsents, setConsent } from "./members"
@@ -112,9 +117,25 @@ export function signPortalDeviceCookie(
   return `${body}.${sig}`
 }
 
+/** Projeta apenas campos voltados ao cliente, removendo segredos de negócio (margem, orçamento, overrides, staff). */
+export function projectPublicClubRules(rules: LoyaltyRulesV1): PublicClubRulesDTO {
+  const {
+    marginGuard: _mg,
+    budget: _b,
+    productOverrides: _po,
+    categoryMapping: _cm,
+    osEligibility: _os,
+    staff: _st,
+    quote: _q,
+    ...publicRules
+  } = rules
+  return publicRules
+}
+
 export function verifyPortalDeviceCookie(
   raw: string | null | undefined,
   env: Record<string, string | undefined> = process.env,
+  now: Date = new Date(),
 ): PortalDevicePayload | null {
   if (!raw) return null
   const parts = raw.split(".")
@@ -128,12 +149,16 @@ export function verifyPortalDeviceCookie(
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null
     const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Partial<PortalDevicePayload>
     if (!parsed.storeId || !parsed.programId || !parsed.memberId) return null
+    const issuedAt = typeof parsed.issuedAt === "number" ? parsed.issuedAt : 0
+    if (issuedAt <= 0 || now.getTime() - issuedAt > PORTAL_DEVICE_TTL_DAYS * 86_400_000) {
+      return null
+    }
     return {
       storeId: parsed.storeId,
       programId: parsed.programId,
       memberId: parsed.memberId,
       deviceLabel: parsed.deviceLabel || "Dispositivo",
-      issuedAt: typeof parsed.issuedAt === "number" ? parsed.issuedAt : 0,
+      issuedAt,
     }
   } catch {
     return null
@@ -141,15 +166,15 @@ export function verifyPortalDeviceCookie(
 }
 
 export function extractPortalRateClientKey(req: Request): string {
-  const fwd = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
+  const vercelIp = req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim()
   const realIp = req.headers.get("x-real-ip")?.trim()
-  const ua = req.headers.get("user-agent")?.slice(0, 80) ?? ""
-  return sha256Hex(`${fwd || realIp || "local"}|${ua}`)
+  const fwd = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
+  return sha256Hex(`ip:${vercelIp || realIp || fwd || "local"}`)
 }
 
 /**
- * Rate limit persistente em `loyalty_portal_rate_limits`.
- * Executa FORA de transações que dão rollback para que o contador jamais seja desfeito em erro!
+ * Rate limit persistente e ATÔMICO em `loyalty_portal_rate_limits` (`INSERT ... ON CONFLICT DO UPDATE`).
+ * Executa FORA de transações que dão rollback para que o contador jamais seja desfeito em erro ou corrida!
  */
 export async function enforcePortalRateLimit(
   db: Db,
@@ -166,28 +191,48 @@ export async function enforcePortalRateLimit(
   const windowMs = (args.windowMinutes ?? PORTAL_RATE_WINDOW_MINUTES) * 60_000
   const blockMs = (args.blockMinutes ?? PORTAL_RATE_BLOCK_MINUTES) * 60_000
   const bucketKey = sha256Hex(`${args.scope}:${args.clientKey}`)
+  const windowCutoff = new Date(args.now.getTime() - windowMs)
+  const blockUntil = new Date(args.now.getTime() + blockMs)
 
-  const existing = await db.loyaltyPortalRateLimit.findUnique({ where: { bucketKey } })
-  if (existing?.blockedUntil && existing.blockedUntil.getTime() > args.now.getTime()) {
-    throw new LoyaltyError("PORTAL_ACCESS_DENIED", { reason: "RATE_LIMITED" })
-  }
-
-  if (!existing || args.now.getTime() - existing.windowStart.getTime() > windowMs) {
-    await db.loyaltyPortalRateLimit.upsert({
-      where: { bucketKey },
-      create: { bucketKey, windowStart: args.now, attempts: 1, blockedUntil: null },
-      update: { windowStart: args.now, attempts: 1, blockedUntil: null },
-    })
-    return
-  }
-
-  const nextAttempts = existing.attempts + 1
-  const blockedUntil = nextAttempts > maxAttempts ? new Date(args.now.getTime() + blockMs) : null
-  await db.loyaltyPortalRateLimit.update({
-    where: { bucketKey },
-    data: { attempts: nextAttempts, blockedUntil },
-  })
-  if (blockedUntil) {
+  const nowUtc = args.now.toISOString().replace("Z", "")
+  const cutoffUtc = windowCutoff.toISOString().replace("Z", "")
+  const blockUtc = blockUntil.toISOString().replace("Z", "")
+  const rowId = `rl_${randomBytes(12).toString("hex")}`
+  const rows = await db.$queryRaw<Array<{ attempts: number; blockedUntil: Date | null }>>(Prisma.sql`
+    INSERT INTO "loyalty_portal_rate_limits" ("id", "bucketKey", "windowStart", "attempts", "blockedUntil", "updatedAt")
+    VALUES (${rowId}, ${bucketKey}, ${nowUtc}::timestamp, 1, NULL, ${nowUtc}::timestamp)
+    ON CONFLICT ("bucketKey") DO UPDATE SET
+      "windowStart" = CASE
+        WHEN "loyalty_portal_rate_limits"."blockedUntil" IS NOT NULL
+          AND "loyalty_portal_rate_limits"."blockedUntil" > ${nowUtc}::timestamp
+          THEN "loyalty_portal_rate_limits"."windowStart"
+        WHEN "loyalty_portal_rate_limits"."windowStart" < ${cutoffUtc}::timestamp
+          THEN ${nowUtc}::timestamp
+        ELSE "loyalty_portal_rate_limits"."windowStart"
+      END,
+      "attempts" = CASE
+        WHEN "loyalty_portal_rate_limits"."blockedUntil" IS NOT NULL
+          AND "loyalty_portal_rate_limits"."blockedUntil" > ${nowUtc}::timestamp
+          THEN "loyalty_portal_rate_limits"."attempts" + 1
+        WHEN "loyalty_portal_rate_limits"."windowStart" < ${cutoffUtc}::timestamp
+          THEN 1
+        ELSE "loyalty_portal_rate_limits"."attempts" + 1
+      END,
+      "blockedUntil" = CASE
+        WHEN "loyalty_portal_rate_limits"."blockedUntil" IS NOT NULL
+          AND "loyalty_portal_rate_limits"."blockedUntil" > ${nowUtc}::timestamp
+          THEN "loyalty_portal_rate_limits"."blockedUntil"
+        WHEN "loyalty_portal_rate_limits"."windowStart" < ${cutoffUtc}::timestamp
+          THEN NULL
+        WHEN "loyalty_portal_rate_limits"."attempts" + 1 > ${maxAttempts}
+          THEN ${blockUtc}::timestamp
+        ELSE NULL
+      END,
+      "updatedAt" = ${nowUtc}::timestamp
+    RETURNING "attempts", "blockedUntil"
+  `)
+  const row = rows[0]
+  if (row && (row.attempts > maxAttempts || (row.blockedUntil && row.blockedUntil.getTime() > args.now.getTime()))) {
     throw new LoyaltyError("PORTAL_ACCESS_DENIED", { reason: "RATE_LIMITED" })
   }
 }
@@ -325,6 +370,9 @@ export async function redeemPortalActivationCode(
     await enforcePortalRateLimit(db, { scope: "portal:activate", clientKey: args.clientKey, now: args.now })
   }
 
+  // Valida o formato do PIN ANTES de consultar o código (elimina oráculo de existência do código!)
+  const pinHash = args.pin ? hashPortalPin(args.pin) : null
+
   const normalized = normalizeActivationCode(args.code)
   if (normalized.length < 6) {
     throw new LoyaltyError("PORTAL_ACCESS_DENIED")
@@ -350,8 +398,6 @@ export async function redeemPortalActivationCode(
     throw new LoyaltyError("PORTAL_ACCESS_DENIED")
   }
 
-  // Valida o formato do PIN antes de consumir o código (sem queimar o código em erro de digitação)
-  const pinHash = args.pin ? hashPortalPin(args.pin) : null
   const label = (args.deviceLabel?.trim() || "Navegador").slice(0, 80)
 
   return inTx(db, async (tx) => {
@@ -554,20 +600,35 @@ export async function verifyPortalPinAndCreateSession(
     throw new LoyaltyError("PORTAL_ACCESS_DENIED", { locked: true })
   }
 
+  // Rate limit adicional por membro (impede rotação de IP contra o PIN de um membro específico)
+  await enforcePortalRateLimit(db, {
+    scope: "portal:pin:member",
+    clientKey: args.memberId,
+    now: args.now,
+    maxAttempts: PORTAL_PIN_MAX_ATTEMPTS * 2,
+  })
+
   const valid = verifyPortalPin(args.pin, cred.pinHash)
   if (!valid) {
-    // COMMIT IMEDIATO fora de transação lançadora: nunca sofre rollback!
-    const nextAttempts = cred.pinFailedAttempts + 1
-    const nowLocked = nextAttempts >= PORTAL_PIN_MAX_ATTEMPTS
-    await db.loyaltyPortalCredential.update({
-      where: { id: cred.id },
-      data: {
-        pinFailedAttempts: nextAttempts,
-        pinLockedPermanently: nowLocked,
-        recoveryRequired: nowLocked,
-        pinLockedUntil: nowLocked ? new Date(args.now.getTime() + 365 * 86_400_000) : null,
-      },
-    })
+    // INCREMENTO ATÔMICO EM SQL FORA DE TRANSAÇÃO: elimina corrida entre tentativas concorrentes e nunca sofre rollback!
+    const lockUntilUtc = new Date(args.now.getTime() + 365 * 86_400_000).toISOString().replace("Z", "")
+    const nowUtc = args.now.toISOString().replace("Z", "")
+    const updatedRows = await db.$queryRaw<Array<{ pinFailedAttempts: number; pinLockedPermanently: boolean }>>(Prisma.sql`
+      UPDATE "loyalty_portal_credentials"
+      SET
+        "pinFailedAttempts" = "pinFailedAttempts" + 1,
+        "pinLockedPermanently" = ("pinFailedAttempts" + 1 >= ${PORTAL_PIN_MAX_ATTEMPTS}),
+        "recoveryRequired" = ("recoveryRequired" OR ("pinFailedAttempts" + 1 >= ${PORTAL_PIN_MAX_ATTEMPTS})),
+        "pinLockedUntil" = CASE
+          WHEN ("pinFailedAttempts" + 1 >= ${PORTAL_PIN_MAX_ATTEMPTS}) THEN ${lockUntilUtc}::timestamp
+          ELSE "pinLockedUntil"
+        END,
+        "updatedAt" = ${nowUtc}::timestamp
+      WHERE "id" = ${cred.id}
+      RETURNING "pinFailedAttempts", "pinLockedPermanently"
+    `)
+    const nextAttempts = updatedRows[0]?.pinFailedAttempts ?? cred.pinFailedAttempts + 1
+    const nowLocked = updatedRows[0]?.pinLockedPermanently ?? nextAttempts >= PORTAL_PIN_MAX_ATTEMPTS
     await audit(db, {
       storeId: cred.storeId,
       programId: cred.programId,
@@ -836,12 +897,24 @@ export async function beginPasskeyAuthentication(
     memberId: string
     rpId: string
     origin: string
+    clientKey?: string
     now: Date
     env?: Record<string, string | undefined>
   },
 ) {
+  if (args.clientKey) {
+    await enforcePortalRateLimit(db, { scope: "portal:passkey:options", clientKey: args.clientKey, now: args.now })
+  }
+  await enforcePortalRateLimit(db, { scope: "portal:passkey:member", clientKey: args.memberId, now: args.now })
   if (!isLoyaltyEnabledForStore(args.storeId, args.env)) {
     throw new LoyaltyError("PORTAL_ACCESS_DENIED")
+  }
+  const cred = await db.loyaltyPortalCredential.findUnique({
+    where: { memberId: args.memberId },
+    select: { recoveryRequired: true },
+  })
+  if (cred?.recoveryRequired) {
+    throw new LoyaltyError("PORTAL_ACCESS_DENIED", { locked: true, reason: "RECUPERACAO_NECESSARIA" })
   }
   const passkeys = await db.loyaltyPortalPasskey.findMany({
     where: { storeId: args.storeId, programId: args.programId, memberId: args.memberId, revokedAt: null },
@@ -900,8 +973,17 @@ export async function finishPasskeyAuthentication(
   if (args.clientKey) {
     await enforcePortalRateLimit(db, { scope: "portal:passkey", clientKey: args.clientKey, now: args.now })
   }
+  await enforcePortalRateLimit(db, { scope: "portal:passkey:member", clientKey: args.memberId, now: args.now })
   if (!isLoyaltyEnabledForStore(args.storeId, args.env)) {
     throw new LoyaltyError("PORTAL_ACCESS_DENIED")
+  }
+
+  const credCheck = await db.loyaltyPortalCredential.findUnique({
+    where: { memberId: args.memberId },
+    select: { recoveryRequired: true },
+  })
+  if (credCheck?.recoveryRequired) {
+    throw new LoyaltyError("PORTAL_ACCESS_DENIED", { locked: true, reason: "RECUPERACAO_NECESSARIA" })
   }
 
   const challengeHash = sha256Hex(args.challenge)
@@ -912,6 +994,7 @@ export async function finishPasskeyAuthentication(
     ch.expiresAt.getTime() <= args.now.getTime() ||
     ch.purpose !== "AUTHENTICATE" ||
     ch.memberId !== args.memberId ||
+    ch.programId !== args.programId ||
     ch.storeId !== args.storeId
   ) {
     throw new LoyaltyError("PORTAL_ACCESS_DENIED")
@@ -1186,8 +1269,26 @@ export async function revokeAllPortalSessions(
       where: { storeId: args.storeId, memberId: args.memberId, revokedAt: null },
       data: { revokedAt: args.now },
     })
+    // Revoga também todas as Passkeys vinculadas e marca `recoveryRequired = true`,
+    // impedindo que um aparelho perdido/roubado com `PORTAL_DEVICE_COOKIE` emita nova sessão sem novo código no balcão.
+    const pkRevoked = await tx.loyaltyPortalPasskey.updateMany({
+      where: { storeId: args.storeId, memberId: args.memberId, revokedAt: null },
+      data: { revokedAt: args.now },
+    })
     const program = await getProgram(tx, args.storeId)
     if (program) {
+      await tx.loyaltyPortalCredential.upsert({
+        where: { memberId: args.memberId },
+        create: {
+          storeId: args.storeId,
+          programId: program.id,
+          memberId: args.memberId,
+          recoveryRequired: true,
+        },
+        update: {
+          recoveryRequired: true,
+        },
+      })
       await audit(tx, {
         storeId: args.storeId,
         programId: program.id,
@@ -1195,7 +1296,7 @@ export async function revokeAllPortalSessions(
         actorUserId: args.actorUserId,
         targetId: args.memberId,
         reason: args.reason,
-        details: { revokedCount: r.count },
+        details: { revokedCount: r.count, passkeysRevoked: pkRevoked.count, devicesInvalidated: true },
       })
     }
     return { revokedCount: r.count }
@@ -1213,7 +1314,7 @@ export async function queryPortalWallet(
   clubName: string
   home: PortalHomeDTO
   extras: PortalExtrasDTO
-  rules: ReturnType<typeof loyaltyRulesV1Schema.parse>
+  rules: PublicClubRulesDTO
   security: Awaited<ReturnType<typeof getPortalSecuritySummary>>
 } | null> {
   const program = await getProgram(db, args.storeId)
@@ -1324,7 +1425,21 @@ export async function queryPortalWallet(
     referralCode: member.referralCode,
   }
 
+  const indCamps = await activeCampaigns(db, program.id, args.now, "INDICACAO")
+  let referralOffer: PortalReferralOfferDTO | null = null
+  if (indCamps[0]) {
+    const body = bodyOf(indCamps[0])
+    const p = body.params as Extract<CampaignParams, { kind: "INDICACAO" }>
+    referralOffer = {
+      bonusCentavos: p.referrerBonusCentavos,
+      refereeDiscountCentavos: p.refereeDiscountCentavos,
+      minPurchaseCentavos: 0,
+      customerText: body.customerText || "",
+    }
+  }
+
   const extras: PortalExtrasDTO = {
+    storeId: args.storeId,
     memberFullName: member.cliente.name,
     memberSince: member.enrolledAt.toISOString(),
     points: stats.points,
@@ -1334,6 +1449,7 @@ export async function queryPortalWallet(
     referrals: portalReferrals,
     referralsThisMonth,
     referralMonthlyCap: 5,
+    referralOffer,
     devices,
     preferences: {
       balanceAlerts: Boolean(alertsConsent?.granted),
@@ -1347,7 +1463,7 @@ export async function queryPortalWallet(
     },
   }
 
-  return { clubName, home, extras, rules, security }
+  return { clubName, home, extras, rules: projectPublicClubRules(rules), security }
 }
 
 /** Atualiza preferências do titular no portal (WHATSAPP_PROMOCIONAL e AVISOS_SALDO — C1-B). */
@@ -1406,7 +1522,7 @@ export async function queryPortalPublicProgram(
   clubName: string
   storeName: string
   regulamentoVersion: string
-  rules: ReturnType<typeof loyaltyRulesV1Schema.parse>
+  rules: PublicClubRulesDTO
 } | null> {
   if (!isLoyaltyEnabledForStore(storeId, env)) return null
   const program = await getProgram(db, storeId)
@@ -1421,6 +1537,6 @@ export async function queryPortalPublicProgram(
     clubName: rules.identity?.clubName?.trim() || program.name,
     storeName: store?.name || "Loja",
     regulamentoVersion: program.regulamentoVersion || `v${ver.number}`,
-    rules,
+    rules: projectPublicClubRules(rules),
   }
 }

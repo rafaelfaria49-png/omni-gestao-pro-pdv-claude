@@ -45,11 +45,25 @@ export type CampaignRow = {
 
 export const bodyOf = (c: CampaignRow): CampaignBody => campaignBodySchema.parse(c.def)
 
+function validateCampaignParamsBusinessBounds(p: CampaignParams): void {
+  if (p.kind === "CASHBACK_ESPECIAL" && p.rateBp > 2000) {
+    throw new LoyaltyError("RULES_INVALID", { reason: "TAXA_CAMPANHA_ACIMA_DO_TETO", maxCampaignRateBp: 2000 })
+  }
+  if (p.kind === "CUPOM") {
+    const hasFixed = typeof p.discountCentavos === "number" && p.discountCentavos > 0
+    const hasPct = typeof p.discountBp === "number" && p.discountBp > 0
+    if (hasFixed === hasPct) {
+      throw new LoyaltyError("RULES_INVALID", { reason: "CUPOM_DESCONTO_INVALIDO" })
+    }
+  }
+}
+
 export async function createCampaign(db: Db | Tx, a: { storeId: string; programId: string; label: string; startsAt: Date; endsAt: Date | null; budgetCentavos: number; body: unknown; actorUserId: string }) {
   const body = campaignBodySchema.parse(a.body)
   if (!Number.isSafeInteger(a.budgetCentavos) || a.budgetCentavos < 0) throw new LoyaltyError("RULES_INVALID", { reason: "ORCAMENTO_INVALIDO" })
   if (a.endsAt && a.endsAt.getTime() <= a.startsAt.getTime()) throw new LoyaltyError("RULES_INVALID", { reason: "PERIODO_INVALIDO" })
   const p = body.params
+  validateCampaignParamsBusinessBounds(p)
   return inTx(db, async (tx) => {
     const program = await tx.loyaltyProgram.findFirst({ where: { id: a.programId, storeId: a.storeId }, select: { id: true } })
     if (!program) throw new LoyaltyError("PROGRAM_NOT_ACTIVE", { reason: "PROGRAMA_INEXISTENTE" })
@@ -83,6 +97,7 @@ export async function updateCampaign(
   if (!Number.isSafeInteger(a.budgetCentavos) || a.budgetCentavos < 0) throw new LoyaltyError("RULES_INVALID", { reason: "ORCAMENTO_INVALIDO" })
   if (a.endsAt && a.endsAt.getTime() <= a.startsAt.getTime()) throw new LoyaltyError("RULES_INVALID", { reason: "PERIODO_INVALIDO" })
   const p = body.params
+  validateCampaignParamsBusinessBounds(p)
   return inTx(db, async (tx) => {
     const c = await tx.loyaltyCampaign.findFirst({ where: { id: a.campaignId, storeId: a.storeId } })
     if (!c) throw new LoyaltyError("RULES_INVALID", { reason: "CAMPANHA_INEXISTENTE" })
@@ -218,10 +233,14 @@ export async function useCoupon(db: Db | Tx, a: { storeId: string; programId: st
   return inTx(db, async (tx) => {
     const key = `cupom:${a.saleKey}`
     const m = a.memberId ? await lockMember(tx, a.storeId, a.memberId) : null
+    const program = await tx.loyaltyProgram.findFirst({ where: { id: a.programId, storeId: a.storeId }, select: { status: true } })
+    if (!program || program.status !== "ATIVO") throw new LoyaltyError("PROGRAM_NOT_ACTIVE", { action: "EARN" })
+    if (m && m.status !== "ATIVO") throw new LoyaltyError("MEMBER_BLOCKED")
     const c = await tx.loyaltyCampaign.findFirst({ where: { programId: a.programId, storeId: a.storeId, couponCode: a.code.trim().toUpperCase() } })
     if (!c || c.kind !== "CUPOM") throw new LoyaltyError("COUPON_INVALID")
     const p = bodyOf(c).params as Extract<CampaignParams, { kind: "CUPOM" }>
-    const discount = p.discountCentavos ?? Math.floor((a.purchaseCentavos * (p.discountBp ?? 0)) / 10_000)
+    const rawDiscount = p.discountCentavos ?? Math.floor((a.purchaseCentavos * (p.discountBp ?? 0)) / 10_000)
+    const discount = Math.min(rawDiscount, Math.max(0, a.purchaseCentavos))
     const prev = await findPreviousUse(tx, { ...a, memberId: m?.id ?? null, campaignId: c.id, kind: "COUPON", centavos: discount, sourceKey: a.saleKey, idempotencyKey: key })
     if (prev.use) return { useId: prev.use.id, campaignId: c.id, kind: "COUPON", centavos: prev.use.centavos, replay: true }
     if (c.status === "ESGOTADA") throw new LoyaltyError("COUPON_EXHAUSTED", { campaignId: c.id })
@@ -244,11 +263,14 @@ export async function useCoupon(db: Db | Tx, a: { storeId: string; programId: st
 export async function useTradeIn(db: Db | Tx, a: { storeId: string; campaignId: string; memberId: string; saleKey: string; purchaseCentavos?: number; actorUserId: string; approverUserId?: string | null; now: Date }): Promise<DiscountUse> {
   return inTx(db, async (tx) => {
     const m = await lockMember(tx, a.storeId, a.memberId)
+    const program = await tx.loyaltyProgram.findFirst({ where: { id: m.programId, storeId: a.storeId }, select: { status: true } })
+    if (!program || program.status !== "ATIVO") throw new LoyaltyError("PROGRAM_NOT_ACTIVE", { action: "EARN" })
     const c = await tx.loyaltyCampaign.findFirst({ where: { id: a.campaignId, storeId: a.storeId, programId: m.programId } })
     if (!c || c.kind !== "TROCA_CAPINHA") throw new LoyaltyError("COUPON_INVALID")
     const p = bodyOf(c).params as Extract<CampaignParams, { kind: "TROCA_CAPINHA" }>
+    const discount = a.purchaseCentavos != null && a.purchaseCentavos > 0 ? Math.min(p.discountCentavos, a.purchaseCentavos) : p.discountCentavos
     const key = `troca:${a.saleKey}`
-    const prev = await findPreviousUse(tx, { storeId: a.storeId, programId: m.programId, memberId: m.id, campaignId: c.id, kind: "TRADE_IN", centavos: p.discountCentavos, sourceKey: a.saleKey, idempotencyKey: key, actorUserId: a.actorUserId, now: a.now })
+    const prev = await findPreviousUse(tx, { storeId: a.storeId, programId: m.programId, memberId: m.id, campaignId: c.id, kind: "TRADE_IN", centavos: discount, sourceKey: a.saleKey, idempotencyKey: key, actorUserId: a.actorUserId, now: a.now })
     if (prev.use) return { useId: prev.use.id, campaignId: c.id, kind: "TRADE_IN", centavos: prev.use.centavos, replay: true }
     if (m.status !== "ATIVO") throw new LoyaltyError("MEMBER_BLOCKED")
     if (c.status !== "ATIVA" || c.startsAt > a.now || (c.endsAt && c.endsAt <= a.now)) throw new LoyaltyError(c.status === "ESGOTADA" ? "CAMPAIGN_BUDGET_EXHAUSTED" : "COUPON_INVALID")
@@ -258,10 +280,10 @@ export async function useTradeIn(db: Db | Tx, a: { storeId: string; campaignId: 
     if (!audienceAllows(c, m)) throw new LoyaltyError("COUPON_INVALID", { reason: "PUBLICO" })
     assertNoSelfBenefit({ memberStaffUserId: m.staffUserId, actorUserId: a.actorUserId, approverUserId: a.approverUserId, grantsBenefit: true })
     if ((await usesInWindow(tx, { campaignId: c.id, memberId: m.id, kind: "TRADE_IN", months: p.perMember.periodMonths, now: a.now })) >= p.perMember.uses) throw new LoyaltyError("ALREADY_CLAIMED")
-    await reserveBudget(tx, { campaignId: c.id, centavos: p.discountCentavos, countUse: true, markUsed: true, at: a.now })
-    const use = await tx.loyaltyBenefitUse.create({ data: { storeId: a.storeId, programId: m.programId, memberId: m.id, campaignId: c.id, kind: "TRADE_IN", centavos: p.discountCentavos, sourceKey: a.saleKey, idempotencyKey: key, actorUserId: a.actorUserId, at: a.now } })
-    await emitEvent(tx, { storeId: a.storeId, programId: m.programId, memberId: m.id, event: "fidelidade_beneficio_usado", key, sourceKey: a.saleKey, occurredAt: a.now, data: { kind: "TRADE_IN", campaignId: c.id, centavos: p.discountCentavos } })
-    return { useId: use.id, campaignId: c.id, kind: "TRADE_IN", centavos: p.discountCentavos, replay: false }
+    await reserveBudget(tx, { campaignId: c.id, centavos: discount, countUse: true, markUsed: true, at: a.now })
+    const use = await tx.loyaltyBenefitUse.create({ data: { storeId: a.storeId, programId: m.programId, memberId: m.id, campaignId: c.id, kind: "TRADE_IN", centavos: discount, sourceKey: a.saleKey, idempotencyKey: key, actorUserId: a.actorUserId, at: a.now } })
+    await emitEvent(tx, { storeId: a.storeId, programId: m.programId, memberId: m.id, event: "fidelidade_beneficio_usado", key, sourceKey: a.saleKey, occurredAt: a.now, data: { kind: "TRADE_IN", campaignId: c.id, centavos: discount } })
+    return { useId: use.id, campaignId: c.id, kind: "TRADE_IN", centavos: discount, replay: false }
   })
 }
 
@@ -269,6 +291,8 @@ export async function useTradeIn(db: Db | Tx, a: { storeId: string; campaignId: 
 export async function usePerk(db: Db | Tx, a: { storeId: string; memberId: string; perkCode: string; usoId: string; centavos: number; rules: LoyaltyRulesV1; actorUserId: string; approverUserId?: string | null; now: Date }): Promise<DiscountUse> {
   return inTx(db, async (tx) => {
     const m = await lockMember(tx, a.storeId, a.memberId)
+    const program = await tx.loyaltyProgram.findFirst({ where: { id: m.programId, storeId: a.storeId }, select: { status: true } })
+    if (!program || program.status !== "ATIVO") throw new LoyaltyError("PROGRAM_NOT_ACTIVE", { action: "EARN" })
     const key = loyaltyKeys.perk(a.perkCode, m.id, a.usoId)
     const prev = await findPreviousUse(tx, { storeId: a.storeId, programId: m.programId, memberId: m.id, campaignId: null, kind: "PERK", perkCode: a.perkCode, centavos: a.centavos, sourceKey: key, idempotencyKey: key, actorUserId: a.actorUserId, now: a.now })
     if (prev.use) return { useId: prev.use.id, campaignId: null, kind: "PERK", centavos: prev.use.centavos, replay: true }

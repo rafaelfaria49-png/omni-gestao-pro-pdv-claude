@@ -305,6 +305,7 @@ async function registrarNaTransacao(
       total: true,
       at: true,
       payload: true,
+      clienteId: true,
       clienteNome: true,
       contaReceberTituloId: true,
       itens: { select: { inventoryId: true, nome: true, quantidade: true, precoUnitario: true, lineTotal: true }, orderBy: { id: "asc" } },
@@ -767,6 +768,7 @@ async function registrarNaTransacao(
     const sale: SalePayload = {
       at: at.toISOString(),
       total: totalNovaCompra,
+      clienteId: venda.clienteId ?? undefined,
       customerName: nome || undefined,
       customerCpf: doc || undefined,
       sessaoId,
@@ -791,6 +793,11 @@ async function registrarNaTransacao(
     const r = await upsertVendaInTransaction(tx, storeId, sale, input.operadorLabel || undefined, {
       enforceStock: true,
       requireCaixaSession: true,
+      loyaltyContext: {
+        request: null,
+        actorUserId: input.operadorLabel || "pdv-troca",
+        approverUserId: null,
+      },
       // Regularização: grava na sessão original fechada (contrato retroativo do motor, auditado).
       // + `historicalRecovery`: a baixa do item novo é pulada se uma contagem posterior já a refletiu.
       ...(regularizacaoTrilha
@@ -891,7 +898,8 @@ async function registrarNaTransacao(
   }
 
   // ── 7. Omni Loyalty (C5): estorno proporcional pelas linhas exatas devolvidas (idempotente).
-  if (!input.simular && selecionadas.length > 0) {
+  // `somente_estoque` (valorTotal = 0, devolução financeira bloqueada) nunca restaura cashback resgatado (P2-2).
+  if (!input.simular && input.modo !== "somente_estoque" && selecionadas.length > 0) {
     await enqueueSaleLoyaltyPartialReturnInTx(tx, {
       storeId,
       vendaId: venda.id,

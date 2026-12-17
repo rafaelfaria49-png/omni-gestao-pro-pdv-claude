@@ -28,7 +28,15 @@ function Status({ msg }: { msg: string | null }) {
 }
 
 /** Benefícios VIP / do nível com uso registrado na OS. */
-export function OsPerksList({ perks, onUsePerk }: { perks: PerkView[]; onUsePerk?: (code: string) => void }) {
+export function OsPerksList({
+  perks,
+  onUsePerk,
+  hideUseAction = false,
+}: {
+  perks: PerkView[]
+  onUsePerk?: (code: string) => void
+  hideUseAction?: boolean
+}) {
   const [msg, setMsg] = useState<string | null>(null)
   if (!perks.length) return null
   const priority = perks.find((p) => p.kind === "PRIORIDADE")
@@ -46,10 +54,12 @@ export function OsPerksList({ perks, onUsePerk }: { perks: PerkView[]; onUsePerk
             {p.kind === "SERVICO_INCLUSO" ? (
               <span className="flex items-center gap-2">
                 <span className="text-xs text-muted-foreground">{p.usesLeft === null ? "sem limite" : `${p.usesLeft} disponível`}</span>
-                <Button type="button" size="sm" variant="outline" className="h-8" disabled={!p.available}
-                  onClick={() => (onUsePerk ? onUsePerk(p.code) : setMsg("Demonstração: nenhum uso foi registrado. O uso do benefício entra no extrato quando a API do Clube estiver ligada."))}>
-                  Registrar uso
-                </Button>
+                {hideUseAction ? null : (
+                  <Button type="button" size="sm" variant="outline" className="h-8" disabled={!p.available}
+                    onClick={() => (onUsePerk ? onUsePerk(p.code) : setMsg("Demonstração: nenhum uso foi registrado. O uso do benefício entra no extrato quando a API do Clube estiver ligada."))}>
+                    Registrar uso
+                  </Button>
+                )}
               </span>
             ) : <span className="text-xs text-muted-foreground">{p.available ? "disponível" : "usado no período"}</span>}
           </li>
@@ -69,6 +79,7 @@ export function OsLoyaltyReception({
   welcomeCondition,
   regulamentoVersion,
   supportsBalanceAlertsConsent = false,
+  hidePerkUseAction = false,
   onEnroll,
   onSkip,
   onQrSignup,
@@ -83,6 +94,8 @@ export function OsLoyaltyReception({
   regulamentoVersion: string
   /** O contrato ainda não tem o consentimento "avisos de saldo"; o canvas prevê. */
   supportsBalanceAlertsConsent?: boolean
+  /** Oculta o botão de registro de uso quando a OS ainda não foi criada (recepção). */
+  hidePerkUseAction?: boolean
   onEnroll?: (intent: OsEnrollIntent) => Promise<void> | void
   onSkip?: () => void
   onQrSignup?: () => void
@@ -105,7 +118,7 @@ export function OsLoyaltyReception({
             {" "}Esta OS vale até {panel.expectedPoints} pontos.
           </span>
         </div>
-        <OsPerksList perks={panel.perks} onUsePerk={onUsePerk} />
+        <OsPerksList perks={panel.perks} onUsePerk={onUsePerk} hideUseAction={hidePerkUseAction} />
       </div>
     )
   }

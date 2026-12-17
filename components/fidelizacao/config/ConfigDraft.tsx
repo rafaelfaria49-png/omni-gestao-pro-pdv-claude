@@ -43,6 +43,8 @@ type Ctx = {
   setIdentity: (i: Identity) => void
   programStatus: LoyaltyProgramStatus
   setProgramStatus: (s: LoyaltyProgramStatus) => void
+  applyProgramStatus: (status: LoyaltyProgramStatus, closingAt?: string | null) => Promise<{ ok: boolean; message: string }>
+  savingStatus: boolean
 }
 
 const C = createContext<Ctx | null>(null)
@@ -98,6 +100,7 @@ export function ConfigDraftProvider({
   })
   const [programStatus, setProgramStatusState] = useState<LoyaltyProgramStatus>(initialProgramStatus)
   const [savingDraft, setSavingDraft] = useState(false)
+  const [savingStatus, setSavingStatus] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
 
   const update = useCallback((fn: (d: LoyaltyRulesV1) => LoyaltyRulesV1) => {
@@ -111,19 +114,48 @@ export function ConfigDraftProvider({
     setDraft((d) => ({ ...d, identity: { clubName: i.clubName, shortName: i.shortName, accent: i.accent } }))
   }, [])
 
-  const setProgramStatus = useCallback(
-    (next: LoyaltyProgramStatus) => {
-      setProgramStatusState(next)
-      if (!realMode) return
-      void fetch("/api/loyalty/config", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: next, reason: `Status do programa alterado para ${next} no HUB` }),
-      }).then(async (res) => {
+  const setProgramStatus = useCallback((next: LoyaltyProgramStatus) => {
+    setProgramStatusState(next)
+    setSaveMessage(null)
+  }, [])
+
+  const applyProgramStatus = useCallback(
+    async (next: LoyaltyProgramStatus, closingAt?: string | null) => {
+      if (!realMode) {
+        const message = "Demonstração: nenhuma alteração foi gravada."
+        setSaveMessage(message)
+        return { ok: false, message }
+      }
+      setSavingStatus(true)
+      setSaveMessage(null)
+      try {
+        const res = await fetch("/api/loyalty/config", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: next,
+            closingAt: next === "ENCERRANDO" ? (closingAt ?? null) : null,
+            reason: `Status do programa alterado para ${next} no HUB`,
+          }),
+        })
         const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
-        setSaveMessage(res.ok && json?.ok ? `Status do programa salvo: ${next}.` : (json?.error ?? "Falha ao alterar status."))
-        if (res.ok && json?.ok) router.refresh()
-      })
+        if (!res.ok || !json?.ok) {
+          const message = json?.error ?? "Falha ao alterar status do programa."
+          setSaveMessage(message)
+          return { ok: false, message }
+        }
+        setProgramStatusState(next)
+        const message = `Estado do programa aplicado: ${next}.`
+        setSaveMessage(message)
+        router.refresh()
+        return { ok: true, message }
+      } catch {
+        const message = "Erro de conexão ao aplicar estado do programa."
+        setSaveMessage(message)
+        return { ok: false, message }
+      } finally {
+        setSavingStatus(false)
+      }
     },
     [realMode, router],
   )
@@ -196,6 +228,8 @@ export function ConfigDraftProvider({
     setIdentity,
     programStatus,
     setProgramStatus,
+    applyProgramStatus,
+    savingStatus,
   }
   return <C.Provider value={value}>{children}</C.Provider>
 }

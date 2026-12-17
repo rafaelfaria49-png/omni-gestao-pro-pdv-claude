@@ -401,10 +401,10 @@ describe("GOAL 003 · Core Integration C3–C8 (PostgreSQL 17 real)", () => {
     expect(wAfter.availableCentavos).toBe(500)
     expect(wAfter.pendingCentavos).toBe(0)
 
-    // Recibo seguro: zero tokens secretos
+    // Recibo seguro: zero tokens secretos e vínculo explícito de loja
     const receipt = toReceiptLoyaltySummary(saleRes.loyalty)
     expect(receipt?.clubName).toBe("Clube RafaCell")
-    expect(receipt?.portalPublicUrl).toBe("/clube")
+    expect(receipt?.portalPublicUrl).toBe(`/clube?loja=${encodeURIComponent(STORE_A)}`)
     expect(receipt?.expectedCashbackCentavos).toBe(500)
   })
 

@@ -2,7 +2,7 @@ import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { LoyaltyError, portalPinVerifyRequestSchema } from "@/lib/loyalty/contracts"
-import { jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
+import { assertSameOriginRequest, jsonOk, loyaltyErrorResponse } from "@/lib/loyalty/server/api-auth"
 import {
   PORTAL_DEVICE_COOKIE,
   PORTAL_SESSION_COOKIE,
@@ -17,6 +17,8 @@ import {
 
 /** POST: registra/atualiza PIN de 6 dígitos na sessão autenticada do Portal. */
 export async function POST(req: Request) {
+  const csrf = assertSameOriginRequest(req)
+  if (csrf) return csrf
   try {
     const cookieStore = await cookies()
     const raw = cookieStore.get(PORTAL_SESSION_COOKIE)?.value
@@ -40,6 +42,8 @@ export async function POST(req: Request) {
 
 /** PUT: reautentica dispositivo previamente ativado (via cookie HMAC) usando PIN de 6 dígitos. */
 export async function PUT(req: Request) {
+  const csrf = assertSameOriginRequest(req)
+  if (csrf) return csrf
   try {
     const cookieStore = await cookies()
     const device = verifyPortalDeviceCookie(cookieStore.get(PORTAL_DEVICE_COOKIE)?.value)

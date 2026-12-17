@@ -194,7 +194,7 @@ export async function aplicarTransicaoStatusV3(
         const rev = await enqueueOsLoyaltyReversalInTx(tx, {
           storeId: sid,
           osId: id,
-          reversalId: `${to}:${id}`,
+          reversalId: `${to}:${evento.id}`,
         });
         loyaltyReversed = rev.enqueued;
       }

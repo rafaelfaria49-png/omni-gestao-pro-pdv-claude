@@ -3,6 +3,7 @@
  * quando o status vence (por data, sem job), desfazer promoção recente quando um estorno tira a
  * qualificação. Histórico append-only. Sempre com o membro travado.
  */
+import { Prisma } from "@/generated/prisma"
 import type { LoyaltyRulesV1, TierDef } from "../contracts/rules"
 import type { LoyaltyEventName } from "../contracts/ledger"
 import { evaluateTier, reviewTierAtExpiry } from "../engine/tiers"
@@ -10,13 +11,22 @@ import { addDays, addMonths, dayKey } from "../engine/time"
 import type { Db, LockedMember, Tx } from "./db"
 import { emitEvent } from "./events"
 
-/** Pontos líquidos e dias distintos de compra pontuada na janela de `statusMonths` meses. */
+/** Pontos líquidos e dias distintos de compra pontuada líquida (> 0 após estornos) na janela de `statusMonths` meses. */
 export async function tierWindowStats(db: Db | Tx, memberId: string, rules: LoyaltyRulesV1, now: Date): Promise<{ points: number; purchaseDays: number }> {
   const fromDay = dayKey(addMonths(now, -rules.tierPolicy.statusMonths), rules.timezone)
   const toDay = dayKey(now, rules.timezone)
   const sum = await db.loyaltyLedgerEntry.aggregate({ where: { memberId, dayKey: { gte: fromDay, lte: toDay } }, _sum: { points: true } })
-  const days = await db.loyaltyLedgerEntry.groupBy({ by: ["dayKey"], where: { memberId, kind: "CREDITO", points: { gt: 0 }, dayKey: { gte: fromDay, lte: toDay } } })
-  return { points: Math.max(0, sum._sum.points ?? 0), purchaseDays: days.length }
+  const netDays = await db.$queryRaw<Array<{ dayKey: string }>>(Prisma.sql`
+    SELECT "dayKey"
+    FROM "loyalty_ledger_entries"
+    WHERE "memberId" = ${memberId}
+      AND "dayKey" >= ${fromDay}
+      AND "dayKey" <= ${toDay}
+      AND "kind" IN ('CREDITO', 'ESTORNO_CREDITO')
+    GROUP BY "dayKey"
+    HAVING SUM("points") > 0
+  `)
+  return { points: Math.max(0, sum._sum.points ?? 0), purchaseDays: netDays.length }
 }
 
 const idx = (tiers: readonly TierDef[], code: string) => Math.max(0, tiers.findIndex((t) => t.code === code))

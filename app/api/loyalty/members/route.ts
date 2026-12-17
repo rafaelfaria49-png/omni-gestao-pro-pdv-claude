@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
-import { enrollRequestSchema, memberStatusSchema } from "@/lib/loyalty/contracts"
+import { LoyaltyError, enrollRequestSchema, memberStatusSchema } from "@/lib/loyalty/contracts"
 import { jsonOk, loyaltyErrorResponse, requireLoyaltyApi } from "@/lib/loyalty/server/api-auth"
 import { queryMembers } from "@/lib/loyalty/server/hub-queries"
 import { enrollMember } from "@/lib/loyalty/server/members"
@@ -41,8 +41,27 @@ export async function POST(req: Request) {
   if (!guard.ok) return guard.response
   try {
     const body = enrollBodySchema.parse(await req.json())
+    let verifiedStaffUserId: string | null = null
+    if (body.staffUserId) {
+      if (!guard.ctx.permissions.editRules) {
+        return loyaltyErrorResponse(new LoyaltyError("SUPERVISOR_REQUIRED", { reason: "VINCULO_FUNCIONARIO_RESTRITO" }))
+      }
+      const staffUser = await prisma.adminUser.findFirst({
+        where: {
+          id: body.staffUserId,
+          active: true,
+          OR: [{ lojaId: guard.ctx.storeId }, { adminUserStores: { some: { storeId: guard.ctx.storeId } } }],
+        },
+        select: { id: true },
+      })
+      if (!staffUser) {
+        return loyaltyErrorResponse(new LoyaltyError("RULES_INVALID", { reason: "FUNCIONARIO_NAO_VINCULADO_A_LOJA" }))
+      }
+      verifiedStaffUserId = staffUser.id
+    }
     const res = await enrollMember(prisma, {
       ...body,
+      staffUserId: verifiedStaffUserId,
       storeId: guard.ctx.storeId,
       actorUserId: guard.ctx.userId,
       now: new Date(),

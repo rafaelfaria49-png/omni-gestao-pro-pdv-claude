@@ -261,7 +261,7 @@ export async function POST(req: Request) {
           })
           const linhasOrig = linhasDaVenda(vendaOrigem.payload, vendaOrigem.itens)
           const disp = linhasComDisponibilidade(linhasOrig, anteriores).linhas
-          const mappedReturned: Array<{ lineIndex: number; returnedQuantity: number }> = []
+          const mappedByLine = new Map<number, number>()
           const availByLine = new Map(disp.map((l) => [l.lineIndex, l.disponivel]))
           for (const it of data.itens) {
             const k = (it.inventoryId ?? "").trim()
@@ -275,11 +275,15 @@ export async function POST(req: Request) {
               const avail = availByLine.get(l.lineIndex) ?? 0
               if (avail <= 0) continue
               const take = Math.min(rem, avail)
-              mappedReturned.push({ lineIndex: l.lineIndex, returnedQuantity: take })
+              mappedByLine.set(l.lineIndex, (mappedByLine.get(l.lineIndex) ?? 0) + take)
               availByLine.set(l.lineIndex, avail - take)
               rem -= take
             }
           }
+          const mappedReturned = [...mappedByLine.entries()].map(([lineIndex, returnedQuantity]) => ({
+            lineIndex,
+            returnedQuantity,
+          }))
           loyaltyReturnContext = {
             vendaId: vendaOrigem.id,
             payload: vendaOrigem.payload,
@@ -516,8 +520,9 @@ export async function POST(req: Request) {
       }
 
       // 5. Omni Loyalty (C5): estorno proporcional por linha original (idempotente por devolucao:{id}).
+      // Devolução `somente_estoque` (sem impacto financeiro) nunca restaura cashback (P2-2).
       let loyaltyReturnEnqueued = false
-      if (loyaltyReturnContext && loyaltyReturnContext.returnedLines.length > 0) {
+      if (data.tipo !== "somente_estoque" && loyaltyReturnContext && loyaltyReturnContext.returnedLines.length > 0) {
         const rev = await enqueueSaleLoyaltyPartialReturnInTx(tx, {
           storeId: lojaId,
           vendaId: loyaltyReturnContext.vendaId,

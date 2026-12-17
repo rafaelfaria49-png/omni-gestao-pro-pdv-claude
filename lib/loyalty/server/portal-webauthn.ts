@@ -10,6 +10,7 @@
  *   monotonicidade de `signCount` (proteção contra replay/clonagem).
  */
 import { createHash, createPublicKey, timingSafeEqual, verify } from "node:crypto"
+import { LoyaltyError } from "../contracts/errors"
 
 export type CborValue =
   | number
@@ -329,13 +330,66 @@ export function verifyWebAuthnAssertion(args: {
   return { counter, userVerified }
 }
 
-/** Resolve `(rpId, origin)` de forma segura a partir do `Request` ou env canônico. */
+/**
+ * Resolve `(rpId, origin)` estritamente a partir de origens canônicas do servidor.
+ * NUNCA aceita um header `Origin` arbitrário fora da allowlist (evita phishing/RP spoofing).
+ */
 export function resolveWebAuthnRp(req: Request, env: Record<string, string | undefined> = process.env): { rpId: string; origin: string } {
-  const configured = env.NEXT_PUBLIC_APP_URL?.trim() || env.NEXTAUTH_URL?.trim()
+  const candidates = [
+    env.NEXT_PUBLIC_APP_URL,
+    env.NEXTAUTH_URL,
+    env.AUTH_URL,
+    ...(env.LOYALTY_PORTAL_ALLOWED_ORIGINS?.split(",") ?? []),
+    env.VERCEL_URL ? `https://${env.VERCEL_URL}` : undefined,
+  ]
+    .map((v) => v?.trim())
+    .filter((v): v is string => Boolean(v))
+
+  const allowed = new Map<string, URL>()
+  for (const raw of candidates) {
+    try {
+      const u = new URL(raw)
+      if (u.protocol === "https:" || u.protocol === "http:") {
+        allowed.set(u.origin, u)
+      }
+    } catch {
+      // ignora URL malformada de ambiente
+    }
+  }
+
+  // Fallback para req.url somente quando nenhuma URL canônica foi configurada (dev/test local)
+  if (allowed.size === 0) {
+    try {
+      const reqUrl = new URL(req.url)
+      if (reqUrl.protocol === "https:" || reqUrl.protocol === "http:") {
+        allowed.set(reqUrl.origin, reqUrl)
+      }
+    } catch {
+      throw new LoyaltyError("PORTAL_ACCESS_DENIED", { reason: "ORIGEM_INVALIDA" })
+    }
+  }
+
   const headerOrigin = req.headers.get("origin")?.trim()
-  const url = new URL(headerOrigin || configured || req.url)
+  if (headerOrigin) {
+    let parsedHeader: URL
+    try {
+      parsedHeader = new URL(headerOrigin)
+    } catch {
+      throw new LoyaltyError("PORTAL_ACCESS_DENIED", { reason: "ORIGEM_INVALIDA" })
+    }
+    const matched = allowed.get(parsedHeader.origin)
+    if (!matched) {
+      throw new LoyaltyError("PORTAL_ACCESS_DENIED", { reason: "ORIGEM_NAO_AUTORIZADA" })
+    }
+    return { rpId: matched.hostname, origin: matched.origin }
+  }
+
+  const primary = allowed.values().next().value
+  if (!primary) {
+    throw new LoyaltyError("PORTAL_ACCESS_DENIED", { reason: "ORIGEM_INVALIDA" })
+  }
   return {
-    rpId: url.hostname,
-    origin: url.origin,
+    rpId: primary.hostname,
+    origin: primary.origin,
   }
 }
