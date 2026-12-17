@@ -8,6 +8,12 @@ export type MensagemEmail = {
   assunto: string
   texto: string
   html?: string
+  /** Modelo de origem obrigatório (trava fail-closed em modelos novos SAAS-005). */
+  modelo: string
+  /** Endereço de resposta opcional (homologação Resend · §6). */
+  replyTo?: string
+  /** Cabeçalhos opcionais seguros (ex.: List-Unsubscribe, X-Omni-Platform). */
+  headers?: Record<string, string>
   /** Estável entre tentativas da MESMA notificação — o provedor descarta a repetição. */
   idempotencyKey: string
 }

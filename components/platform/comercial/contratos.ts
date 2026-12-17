@@ -185,12 +185,19 @@ export type HistoricoComercialItem = {
 export type NotificacaoComercialItem = {
   id: string
   modelo: string
-  canal: "email" | "interno"
-  status: "pendente" | "enviando" | "enviado" | "falhou" | "cancelado"
+  canal: "email" | "interno" | "whatsapp"
+  status: "pendente" | "enviando" | "enviado" | "registrado" | "falhou" | "cancelado" | "suprimido"
   destinoMascarado: string
   tentativas: number
   maxTentativas: number
   ultimoErroCurto: string | null
+  ultimoErroTipo?: "transitorio" | "permanente" | "desconhecido" | null
+  resultadoDesconhecido?: boolean
+  suprimidoMotivo?: string | null
+  origemNotificacaoId?: string | null
+  ehReenvio?: boolean
+  criadoEm?: string
+  agendadoPara?: string
   atualizadoEm: string
 }
 

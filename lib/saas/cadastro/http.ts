@@ -4,6 +4,7 @@ import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { resolverConfiguracaoEmail } from "@/lib/saas/email/config"
 import { processarOutbox } from "@/lib/saas/outbox"
+import { MODELOS_TRANSACIONAIS_IMEDIATOS } from "@/lib/saas/comunicacao/politica"
 import { segredoAplicacao, urlBaseAplicacao } from "@/lib/saas/tokens"
 import { modoTurnstile, verificarTurnstile } from "@/lib/saas/turnstile"
 import { ambienteHospedado, resolverDisponibilidadeCadastro, type DisponibilidadeCadastro } from "./disponibilidade"
@@ -113,7 +114,12 @@ export function statusDe(r: { ok: boolean; codigo?: string }): number {
  */
 export async function enviarTransacionaisAgora(): Promise<void> {
   try {
-    await processarOutbox(prisma, resolverConfiguracaoEmail().adaptador, { lote: 3, limiteTotal: 3, prazoMs: 8_000 })
+    await processarOutbox(prisma, resolverConfiguracaoEmail().adaptador, {
+      lote: 3,
+      limiteTotal: 3,
+      prazoMs: 8_000,
+      modelosPermitidos: MODELOS_TRANSACIONAIS_IMEDIATOS,
+    })
   } catch {
     console.error(JSON.stringify({ event: "saas_envio_imediato_failed", v: 1 }))
   }

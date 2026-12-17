@@ -1,0 +1,34 @@
+BASELINE_OK (origin/main)
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+MIGRATION_OK 20261214120000_saas_billing_asaas
+MIGRATION_OK 20261216120000_saas_platform_rbac_d12
+MIGRATION_OK 20261217120000_saas_comunicacao_regua_005
+INTEGRIDADE_005_OK checks=8 gatilhos=2
+INTEGRIDADE_004B_OK checks=2
+INTEGRIDADE_003_OK checks=15 gatilhos=4
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+ROLLBACK_003_OK
+REAPLICACAO_003_OK
+ROLLBACK_004B_OK
+REAPLICACAO_004B_OK
+ROLLBACK_005_OK
+REAPLICACAO_005_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"e671e41cced8919e22471d1ec6234296"},"store_settings":{"n":3,"h":"ebe1a8841098fe7ad2e9207d048ea56d"},"admin_users":{"n":3,"h":"c561524a58d20823d7a31370bddba49e"},"admin_user_stores":{"n":3,"h":"9e2f0af4d9686702e57f8b77cec5b61e"},"estoque_produtos":{"n":3,"h":"5b5fa1f6b25879d162f20cae79e4c026"}}
+INTEGRIDADE_OK checks=35 gatilhos=4
+DRIFT_ZERO
+
+
+
+=== VITEST ===
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.4 [39m[90mC:/Projetos/omni-gestao/.worktrees/omni-saas-001a[39m
+
+ [32m✓[39m lib/saas/saas.pg.test.ts [2m([22m[2m20 tests[22m[2m)[22m[33m 1341[2mms[22m[39m
+     [33m[2m✓[22m[39m dois ciclos completos em paralelo: cada notificação enviada exatamente uma vez [33m 399[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m20 passed[39m[22m[90m (20)[39m
+[2m   Start at [22m 16:51:32
+[2m   Duration [22m 2.29s[2m (transform 475ms, setup 0ms, import 758ms, tests 1.34s, environment 0ms)[22m

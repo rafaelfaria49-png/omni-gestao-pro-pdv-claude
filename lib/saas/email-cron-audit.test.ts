@@ -7,7 +7,7 @@ import { classificarRespostaResend, criarAdaptadorResend, RESEND_ENDPOINT } from
 import { calcularBackoffMs, validarNovaNotificacao } from "@/lib/saas/outbox"
 import { registrarAuditoriaPlataforma, sanitizarParaAuditoria, validarRegistroAuditoria } from "@/lib/saas/platform-audit"
 
-const MSG = { para: "qa@teste.invalid", assunto: "A", texto: "B", idempotencyKey: "outbox:1" }
+const MSG = { para: "qa@teste.invalid", assunto: "A", texto: "B", modelo: "saas.teste_infra", idempotencyKey: "outbox:1" }
 const SEGREDO = "re_chave_sintetica_que_nunca_pode_vazar"
 
 afterEach(() => vi.restoreAllMocks())

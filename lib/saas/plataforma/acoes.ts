@@ -415,6 +415,23 @@ export async function reenviarComunicacaoPlataforma(
       if (cad.status !== "pendente") {
         throw new AcaoPlataformaRecusada("CADASTRO_ENCERRADO", "Apenas cadastros pendentes podem receber novo link de verificação.", 409)
       }
+      // SAAS-005 (§9 / P1-11): nunca reenviar cegamente quando há envio em curso (`enviando`)
+      // ou tentativa anterior com resultado externo desconhecido.
+      const incerta = await tx.notificationOutbox.findFirst({
+        where: {
+          destino: cad.emailNormalizado,
+          modelo: "saas.cadastro.verificacao",
+          OR: [{ ultimoErroTipo: "desconhecido" }, { status: "enviando" }],
+        },
+        select: { id: true },
+      })
+      if (incerta) {
+        throw new AcaoPlataformaRecusada(
+          "RESULTADO_DESCONHECIDO_REQUER_REVISAO",
+          "Existe uma tentativa anterior em curso ou com resultado externo desconhecido. Confirme o status no provedor antes de reenviar.",
+          409,
+        )
+      }
       const agora = await lerRelogioBanco(tx)
       // Cancela envios pendentes anteriores com token antigo antes de emitir o novo link (P2-2).
       await tx.notificationOutbox.updateMany({
@@ -460,6 +477,35 @@ export async function reenviarComunicacaoPlataforma(
   return db.$transaction(async (tx) => {
     const org = await tx.organization.findUnique({ where: { id: dados.organizationId! }, select: { id: true } })
     if (!org) throw new AcaoPlataformaRecusada("ORGANIZACAO_NAO_ENCONTRADA", "Organização não encontrada.", 404)
+    // SAAS-005 (§9 / P1-11): nunca reenviar cegamente quando há entrega em curso (`enviando`)
+    // ou resultado externo desconhecido no conjunto de modelos equivalente ao solicitado.
+    const modelosRelacionados =
+      dados.modelo === "aviso_teste_vencendo"
+        ? ["aviso_teste_vencendo", "saas.regua.teste_vencendo_48h", "saas.regua.teste_vencido"]
+        : ["cobranca_pagamento_pendente", "saas.regua.pagamento_pendente", "saas.regua.mensalidade_vencida"]
+    const incerta = await tx.notificationOutbox.findFirst({
+      where: {
+        organizationId: org.id,
+        modelo: { in: modelosRelacionados },
+        OR: [
+          { status: "enviando" },
+          { ultimoErroTipo: "desconhecido", status: { in: ["pendente", "enviando", "falhou"] } },
+        ],
+      },
+      select: { id: true, modelo: true },
+    })
+    if (incerta) {
+      throw new AcaoPlataformaRecusada(
+        "RESULTADO_DESCONHECIDO_REQUER_REVISAO",
+        "Há uma notificação desta organização em curso ou com resultado externo desconhecido. Revise antes de disparar reenvio.",
+        409,
+      )
+    }
+    const anterior = await tx.notificationOutbox.findFirst({
+      where: { organizationId: org.id, modelo: { in: modelosRelacionados } },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    })
     const dedupeKey = `reenvio-plataforma:org:${org.id}:${dados.modelo}:${chaveIdem}`
     const enq = await enfileirarNotificacao(tx as unknown as OutboxDb, {
       dedupeKey,
@@ -467,6 +513,7 @@ export async function reenviarComunicacaoPlataforma(
       modelo: dados.modelo,
       destino: `organizacao:${org.id}`,
       organizationId: org.id,
+      origemNotificacaoId: anterior?.id ?? null,
       dados: { solicitadoPor: operador.adminUserId },
     })
     if (enq.criada) {

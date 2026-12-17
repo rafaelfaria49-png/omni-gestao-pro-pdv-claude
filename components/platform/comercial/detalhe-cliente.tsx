@@ -374,25 +374,64 @@ export function DetalheClienteWorkspace({
           )}
         </TabsContent>
 
-        {/* Aba 7: Notificações */}
+        {/* Aba 7: Notificações (SAAS-004B + SAAS-005 §9) */}
         <TabsContent value="notificacoes" className="mt-3">
           {detalhe.notificacoes.length === 0 ? (
             <EstadoAbaVazio texto="Nenhuma notificação enfileirada na outbox para esta organização." />
           ) : (
             <div className="flex min-w-0 flex-col divide-y divide-border rounded-md border border-border">
               {detalhe.notificacoes.map((n) => (
-                <div key={n.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 p-3 text-sm">
-                  <div className="min-w-0">
-                    <p className="font-medium text-foreground">
-                      <code className="font-mono text-xs">{n.modelo}</code> · canal {n.canal}
+                <div key={n.id} className="flex min-w-0 flex-wrap items-start justify-between gap-2 p-3 text-sm">
+                  <div className="min-w-0 space-y-1">
+                    <p className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
+                      <code className="font-mono text-xs">{n.modelo}</code>
+                      <span className="text-xs font-normal text-muted-foreground">· canal {n.canal}</span>
+                      {n.ehReenvio ? (
+                        <Badge variant="outline" className="text-[10px]">
+                          Reenvio auditado
+                        </Badge>
+                      ) : null}
+                      {n.resultadoDesconhecido || n.status === "enviando" ? (
+                        <Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-300">
+                          Resultado desconhecido
+                        </Badge>
+                      ) : n.status === "pendente" ? (
+                        <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                          Aguardando envio
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                          Resultado conhecido
+                        </Badge>
+                      )}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       Destino: {n.destinoMascarado} · Tentativas {n.tentativas}/{n.maxTentativas}
-                      {n.ultimoErroCurto ? ` · Erro: ${n.ultimoErroCurto}` : ""}
+                      {n.criadoEm ? ` · Criada: ${formatarDataHoraCurta(n.criadoEm)}` : ""}
+                      {n.agendadoPara ? ` · Agendada: ${formatarDataHoraCurta(n.agendadoPara)}` : ""}
                     </p>
+                    {n.suprimidoMotivo ? (
+                      <p className="text-xs text-muted-foreground">
+                        Suprimida por inelegibilidade: <code className="font-mono">{n.suprimidoMotivo}</code>
+                      </p>
+                    ) : null}
+                    {n.ultimoErroCurto ? (
+                      <p className="text-xs text-destructive">
+                        Motivo da falha: {n.ultimoErroCurto}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex min-w-0 items-center gap-2">
-                    <Badge variant="outline" className={n.status === "falhou" ? "border-destructive/45 bg-destructive/12" : ""}>
+                    <Badge
+                      variant="outline"
+                      className={
+                        n.status === "falhou"
+                          ? "border-destructive/45 bg-destructive/12"
+                          : n.status === "suprimido"
+                            ? "border-muted-foreground/40 bg-muted/50 text-muted-foreground"
+                            : ""
+                      }
+                    >
                       {n.status}
                     </Badge>
                     <span className="text-xs tabular-nums text-muted-foreground">{formatarDataHoraCurta(n.atualizadoEm)}</span>
