@@ -208,9 +208,14 @@ CREATE TRIGGER "loyalty_audit_logs_no_truncate"
   BEFORE TRUNCATE ON "loyalty_audit_logs"
   FOR EACH STATEMENT EXECUTE FUNCTION "loyalty_append_only"();
 
--- 9. Hardening Supabase/PostgREST: habilitar RLS (default-deny sem policies públicas),
---    revogar privilégios de PUBLIC/anon/authenticated em todas as tabelas loyalty_* e stock_*
---    e fixar search_path + revogar EXECUTE de PUBLIC nas funções do Clube.
+-- 9. Hardening PostgreSQL/Neon (RLS + menor privilégio para roles de runtime não-owner):
+--    - Habilita RLS e revoga privilégios de PUBLIC/anon/authenticated em todas as tabelas loyalty_* e stock_*.
+--    - Cria policy estrita `omni_runtime_access` permitindo acesso somente aos papéis de runtime canônicos
+--      (`omni_runtime_v2` em produção Neon e `preview_runtime` em preview QA), além do owner da migration.
+--    - Quando `omni_runtime_v2` ou `preview_runtime` existirem no cluster, aplica GRANTs mínimos
+--      (somente SELECT, INSERT em tabelas append-only; SELECT, INSERT, UPDATE em members/lots;
+--      SELECT, INSERT, UPDATE, DELETE nas demais operacionais — nunca TRUNCATE/DDL/SUPERUSER/BYPASSRLS).
+--    - Fixa search_path e revoga EXECUTE de PUBLIC nas funções do Clube.
 ALTER FUNCTION public."loyalty_append_only"() SET search_path = public, pg_temp;
 ALTER FUNCTION public."loyalty_rules_version_guard"() SET search_path = public, pg_temp;
 ALTER FUNCTION public."loyalty_lot_guard"() SET search_path = public, pg_temp;
@@ -229,6 +234,19 @@ REVOKE ALL ON FUNCTION public."loyalty_pending_offer_scope_guard"() FROM PUBLIC;
 DO $$
 DECLARE
   tbl record;
+  rt_role text;
+  append_only_tables text[] := ARRAY[
+    'loyalty_ledger_entries',
+    'loyalty_tier_history',
+    'loyalty_consents',
+    'loyalty_audit_logs',
+    'stock_position_observations',
+    'stock_physical_ledger_lines'
+  ];
+  no_delete_tables text[] := ARRAY[
+    'loyalty_members',
+    'loyalty_lots'
+  ];
 BEGIN
   FOR tbl IN
     SELECT tablename
@@ -243,6 +261,47 @@ BEGIN
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
       EXECUTE format('REVOKE ALL ON TABLE public.%I FROM authenticated', tbl.tablename);
+    END IF;
+
+    EXECUTE format('DROP POLICY IF EXISTS "omni_runtime_access" ON public.%I', tbl.tablename);
+    EXECUTE format(
+      'CREATE POLICY "omni_runtime_access" ON public.%I FOR ALL USING (current_user IN (''omni_runtime_v2'', ''preview_runtime'')) WITH CHECK (current_user IN (''omni_runtime_v2'', ''preview_runtime''))',
+      tbl.tablename
+    );
+
+    FOREACH rt_role IN ARRAY ARRAY['omni_runtime_v2', 'preview_runtime'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = rt_role) THEN
+        -- Determinístico: descarta qualquer privilégio herdado (ex.: default privileges) antes do GRANT mínimo.
+        EXECUTE format('REVOKE ALL ON TABLE public.%I FROM %I', tbl.tablename, rt_role);
+        IF tbl.tablename = ANY(append_only_tables) THEN
+          EXECUTE format('GRANT SELECT, INSERT ON TABLE public.%I TO %I', tbl.tablename, rt_role);
+        ELSIF tbl.tablename = ANY(no_delete_tables) THEN
+          EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.%I TO %I', tbl.tablename, rt_role);
+        ELSE
+          EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO %I', tbl.tablename, rt_role);
+        END IF;
+      END IF;
+    END LOOP;
+  END LOOP;
+
+  -- Funções auxiliares de estoque (chamadas pelos gatilhos em estoque_produtos/vendas)
+  FOREACH rt_role IN ARRAY ARRAY['omni_runtime_v2', 'preview_runtime'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = rt_role) THEN
+      IF to_regprocedure('public.stock_atomic_lab()') IS NOT NULL THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.stock_atomic_lab() TO %I', rt_role);
+      END IF;
+      IF to_regprocedure('public.stock_atomic_authorized()') IS NOT NULL THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.stock_atomic_authorized() TO %I', rt_role);
+      END IF;
+      IF to_regprocedure('public.stock_atomic_has_cohort(text, text)') IS NOT NULL THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.stock_atomic_has_cohort(text, text) TO %I', rt_role);
+      END IF;
+      IF to_regprocedure('public.stock_atomic_pending(text, text, text)') IS NOT NULL THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.stock_atomic_pending(text, text, text) TO %I', rt_role);
+      END IF;
+      IF to_regprocedure('public.stock_atomic_enrolled_store(text)') IS NOT NULL THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.stock_atomic_enrolled_store(text) TO %I', rt_role);
+      END IF;
     END IF;
   END LOOP;
 END

@@ -627,4 +627,157 @@ describe("GOAL 004 · Auditoria Independente & Hardening (PostgreSQL 17)", () =>
       actorUserId: ACTOR,
     })
   })
+
+  it("9. Runtime não-owner (omni_runtime_v2 sem SUPERUSER/BYPASSRLS): acesso completo ao PDV+Clube, append-only travado em SQL e role não autorizada bloqueada por GRANT + RLS", async () => {
+    // Provisiona papéis equivalentes à produção (Neon omni_runtime_v2) e um papel não autorizado (ambos NOSUPERUSER NOBYPASSRLS)
+    await db.$executeRawUnsafe(`
+      DO $$
+      DECLARE
+        tbl record;
+        append_only_tables text[] := ARRAY[
+          'loyalty_ledger_entries',
+          'loyalty_tier_history',
+          'loyalty_consents',
+          'loyalty_audit_logs',
+          'stock_position_observations',
+          'stock_physical_ledger_lines'
+        ];
+        no_delete_tables text[] := ARRAY['loyalty_members', 'loyalty_lots'];
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'omni_runtime_v2') THEN
+          CREATE ROLE omni_runtime_v2 NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qa_unauth_probe') THEN
+          CREATE ROLE qa_unauth_probe NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+        END IF;
+
+        GRANT USAGE ON SCHEMA public TO omni_runtime_v2, qa_unauth_probe;
+
+        -- Grants de core já existentes no ambiente produtivo Neon (02-grants-runtime.sql)
+        FOR tbl IN
+          SELECT tablename FROM pg_tables
+          WHERE schemaname = 'public'
+            AND tablename NOT LIKE 'loyalty_%'
+            AND tablename NOT LIKE 'stock_%'
+            AND tablename NOT LIKE '_prisma_%'
+        LOOP
+          EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO omni_runtime_v2', tbl.tablename);
+        END LOOP;
+
+        -- Grants mínimos da janela de rollout para loyalty_* e stock_*
+        FOR tbl IN
+          SELECT tablename FROM pg_tables
+          WHERE schemaname = 'public'
+            AND (tablename LIKE 'loyalty_%' OR tablename LIKE 'stock_%')
+        LOOP
+          IF tbl.tablename = ANY(append_only_tables) THEN
+            EXECUTE format('GRANT SELECT, INSERT ON TABLE public.%I TO omni_runtime_v2', tbl.tablename);
+          ELSIF tbl.tablename = ANY(no_delete_tables) THEN
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.%I TO omni_runtime_v2', tbl.tablename);
+          ELSE
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO omni_runtime_v2', tbl.tablename);
+          END IF;
+        END LOOP;
+
+        -- Concede SELECT acidental em loyalty_programs ao papel não autorizado para provar que RLS default-deny retorna 0 linhas!
+        GRANT SELECT ON TABLE public."loyalty_programs" TO qa_unauth_probe;
+      END
+      $$;
+    `)
+
+    // 9a. Papel não autorizado (qa_unauth_probe): sem GRANT em loyalty_members (42501) e RLS retorna 0 linhas em loyalty_programs
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL ROLE qa_unauth_probe`)
+      const who = await tx.$queryRaw<Array<{ usr: string; sup: boolean; bypass: boolean }>>`
+        SELECT current_user::text AS usr, rolsuper AS sup, rolbypassrls AS bypass
+        FROM pg_roles WHERE rolname = current_user
+      `
+      expect(who[0]).toEqual({ usr: "qa_unauth_probe", sup: false, bypass: false })
+
+      const hiddenPrograms = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."loyalty_programs"`
+      expect(hiddenPrograms).toHaveLength(0)
+
+      await expect(tx.$queryRaw`SELECT "id" FROM public."loyalty_members"`).rejects.toThrow(/permission denied|42501/i)
+    })
+
+    // 9b. Papel de runtime não-owner (omni_runtime_v2): executa venda PDV real + gatilho stock_atomic + acúmulo Loyalty!
+    const liveNow = new Date()
+    const saleAsRuntime = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL ROLE omni_runtime_v2`)
+      const who = await tx.$queryRaw<
+        Array<{ usr: string; sup: boolean; bypass: boolean; owner: string }>
+      >`
+        SELECT current_user::text AS usr, r.rolsuper AS sup, r.rolbypassrls AS bypass, t.tableowner::text AS owner
+        FROM pg_roles r
+        JOIN pg_tables t ON t.schemaname = 'public' AND t.tablename = 'loyalty_programs'
+        WHERE r.rolname = current_user
+      `
+      expect(who[0]?.usr).toBe("omni_runtime_v2")
+      expect(who[0]?.sup).toBe(false)
+      expect(who[0]?.bypass).toBe(false)
+      expect(who[0]?.owner).not.toBe("omni_runtime_v2")
+
+      const q = await quoteSaleForPdv(tx, {
+        storeId: STORE,
+        memberId: member1Id,
+        saleClienteId: cli1Id,
+        clientLines: [{ lineIndex: 0, produtoId: prodCapaId, quantity: 1 }],
+        redeemRequestCentavos: 0,
+        payments: null,
+        actor: { userId: ACTOR },
+        now: liveNow,
+        env: ENV_ON,
+      })
+      expect(q.enabled).toBe(true)
+      if (!q.enabled) throw new Error("expected enabled quote")
+
+      return {
+        quotedCashback: q.quote.expectedCashbackCentavos,
+        sale: await upsertVendaInTransaction(tx, STORE, makeSale({ id: `${RUN}-V-RUNTIME-ROLE` }), "Operador Runtime", {
+          enforceStock: true,
+          requireCaixaSession: true,
+          loyaltyContext: {
+            request: {
+              memberId: member1Id,
+              quoteHash: q.quote.quoteHash,
+              rulesVersionId: q.quote.rulesVersionId,
+              validUntil: q.quote.validUntil,
+              redeemCentavos: 0,
+              couponCode: null,
+              tradeInCampaignId: null,
+            },
+            actorUserId: ACTOR,
+            approverUserId: null,
+            env: ENV_ON,
+          },
+        }),
+      }
+    })
+    expect(saleAsRuntime.quotedCashback).toBeGreaterThan(0)
+    expect(saleAsRuntime.sale.loyalty?.accrualStatus).toBe("ENFILEIRADO")
+    expect(saleAsRuntime.sale.loyalty?.expectedCashbackCentavos).toBe(saleAsRuntime.quotedCashback)
+
+    // 9c. Defesa em profundidade SQL: omni_runtime_v2 não tem UPDATE/DELETE em tabelas append-only nem DELETE em members/lots
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL ROLE omni_runtime_v2`)
+      await expect(
+        tx.$executeRawUnsafe(`DELETE FROM public."loyalty_ledger_entries" WHERE "storeId" = '${STORE}'`),
+      ).rejects.toThrow(/permission denied|42501/i)
+    })
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL ROLE omni_runtime_v2`)
+      await expect(
+        tx.$executeRawUnsafe(`UPDATE public."loyalty_audit_logs" SET "action" = 'X' WHERE "storeId" = '${STORE}'`),
+      ).rejects.toThrow(/permission denied|42501/i)
+    })
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL ROLE omni_runtime_v2`)
+      await expect(
+        tx.$executeRawUnsafe(`DELETE FROM public."loyalty_members" WHERE "storeId" = '${STORE}'`),
+      ).rejects.toThrow(/permission denied|42501/i)
+    })
+
+    // Limpa privilégio temporário do papel de prova
+    await db.$executeRawUnsafe(`REVOKE ALL ON TABLE public."loyalty_programs" FROM qa_unauth_probe;`)
+  })
 })
