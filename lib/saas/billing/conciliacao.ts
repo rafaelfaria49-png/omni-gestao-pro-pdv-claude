@@ -270,7 +270,7 @@ export async function reivindicarEventos(db: Pick<PrismaClient, "$queryRaw">, ad
       SELECT "id" FROM "billing_events"
        WHERE "provedor" = ${adaptador.provedor} AND "ambiente" = ${adaptador.ambiente}
          AND (${opcoes.id ?? null}::text IS NULL OR "id" = ${opcoes.id ?? null}::text)
-         AND (("status" = 'pendente' AND "proximaTentativaEm" <= now()) OR ("status" = 'processando' AND "lockedUntil" < now()))
+         AND (("status" = 'pendente' AND "proximaTentativaEm" <= now()::timestamptz(3)) OR ("status" = 'processando' AND "lockedUntil" < now()))
        ORDER BY "recebidoEm", "id"
        LIMIT ${limite}::int
        FOR UPDATE SKIP LOCKED)
