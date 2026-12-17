@@ -80,7 +80,6 @@ function makeSale(over: Partial<SalePayload> = {}): SalePayload {
   return {
     id: `${RUN}-V-${Math.random().toString(36).slice(2, 8)}`,
     total: 100,
-    discount: 0,
     payment: "dinheiro",
     paymentBreakdown: { dinheiro: 100 },
     customerName: "Cliente Audit 1",
@@ -306,7 +305,6 @@ describe("GOAL 004 · Auditoria Independente & Hardening (PostgreSQL 17)", () =>
           STORE,
           makeSale({
             id: `${RUN}-V-PRICE-TAMPER`,
-            discount: 10,
             total: 70,
             paymentBreakdown: { dinheiro: 70 },
             lines: [{ inventoryId: prodCapaId, name: "Capinha", quantity: 1, unitPrice: 80, lineTotal: 80 }],
