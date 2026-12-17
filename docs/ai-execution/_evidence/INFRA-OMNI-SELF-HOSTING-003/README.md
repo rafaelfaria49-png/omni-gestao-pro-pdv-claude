@@ -83,5 +83,19 @@ com `selfhost`, só `OMNI_*`; `selfhost` + qualquer `VERCEL*` = `conflict` (nunc
 | PORTABLE_BUILD_READY | **PARCIAL** | script e pacote standalone provados em Windows; falta a execução em Linux x64 (engine Prisma Linux) |
 | PRODUCTION_MIGRATION_READY | **NÃO** | sem host Linux, sem release Linux, sem teste com Neon de QA, sem procedimento de migration self-host, sem janela de corte (domínio, webhooks, PWA, Desktop) |
 
-## 6. Suíte completa
-Preenchido ao final (ver relatório da sessão).
+## 6. Suíte completa (vitest, sem DATABASE_URL/DIRECT_URL, Windows, Node 26)
+
+| Execução | Arquivos com falha | Testes falhos | Testes aprovados |
+|---|---|---|---|
+| Baseline `origin/main` 2f15e48 (worktree temporária, removida) | 80 | 366 | 12875 |
+| Esta branch | 82 | 368 | 12880 |
+
+- Mesmo conjunto de 80 arquivos falha nas duas execuções (componentes do PDV com `localStorage` indefinido no Node 26, PG ausente, `xmllint` ausente) — pré-existente e ambiental.
+- Os 2 arquivos a mais (`lib/multi-loja-no-hardcoded-fallback.test.ts`, `lib/ops-inventory-sync-safety.test.ts`) falharam por timeout de 5 s sob carga e passam isolados (9/9).
+- **Regressões atribuíveis a esta mudança: 0.** +5 testes aprovados = os novos `selfhost-runtime-gates`.
+
+## 7. Observação sobre a release do smoke
+O pacote `dist/selfhost/2f15e484d95e` foi gerado antes do commit, com o mesmo código do commit
+desta branch, mas `RELEASE.json.commit` registra a base (`2f15e48`) porque o SHA veio de `git rev-parse HEAD`
+naquele momento. A release real deve ser gerada no CI a partir do commit final (o preflight exige
+`OMNI_GIT_COMMIT_SHA` = `RELEASE.json.commit`). O pacote local não é artefato de publicação.
