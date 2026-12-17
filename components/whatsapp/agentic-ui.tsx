@@ -17,7 +17,7 @@ import {
 import {
   buildLocalSuggestReply,
   detectIntentFromPreview,
-} from "@/lib/whatsapp/ai-local-suggestion"
+} from "@/lib/whatsapp/ai-local-suggestion-text"
 
 // ─── Layout tokens (theme-aware, no hardcoded white/black) ───────────────────
 

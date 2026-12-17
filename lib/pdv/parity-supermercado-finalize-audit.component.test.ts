@@ -25,7 +25,7 @@ vi.mock("@/lib/pdv-operator-id", () => ({ getOrCreatePdvOperatorId: () => "n5-c-
 vi.mock("@/components/dashboard/caixa/caixa-provider", () => ({ useCaixa: () => ({ caixa: runtime.ops?.caixa ?? { isOpen: true }, sessaoId: "n5-c-caixa" }) }))
 vi.mock("@/components/dashboard/caixa/use-atualizar-caixa", () => ({ useGarantirSessaoCaixa: () => ({ garantirSessao: runtime.noop }) }))
 vi.mock("@/components/dashboard/caixa/caixa-status-bar", () => ({ CaixaStatusBar: () => null }))
-vi.mock("@/lib/automation/automation-engine", () => ({ initAutomationEngineClient: () => {} }))
+vi.mock("@/lib/automation/automation-engine-client", () => ({ initAutomationEngineClient: () => {} }))
 vi.mock("@/components/dashboard/vendas/payment-modal", async (original) => {
   const actual = await original<typeof import("@/components/dashboard/vendas/payment-modal")>()
   return { ...actual, PaymentModal: (props: PaymentProps) => { runtime.payment = props; return createElement(actual.PaymentModal, props) } }

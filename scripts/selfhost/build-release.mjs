@@ -28,11 +28,13 @@ export const STEPS = Object.freeze([
   Object.freeze(['npx', ['prisma', 'generate']]),
   Object.freeze(['npx', ['next', 'build', '--webpack']]),
   Object.freeze(['node', ['scripts/platform/verify-proxy-prisma-artifact.mjs']]),
+  Object.freeze(['node', ['scripts/selfhost/verify-client-bundle.mjs']]),
 ])
 
 /** Arquivos copiados para a release para o preflight (sem dependências npm). */
 export const RUNTIME_TOOL_FILES = Object.freeze([
   'scripts/selfhost/preflight.mjs',
+  'scripts/selfhost/homologate-staging.mjs',
   'lib/deploy/deployment-runtime.mjs',
   'lib/db/datasource-policy.mjs',
   'scripts/migration-authority-guard.mjs',

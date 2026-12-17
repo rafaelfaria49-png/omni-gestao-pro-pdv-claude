@@ -9,6 +9,8 @@ import {
   BUILD_ENV_DENYLIST, buildChildEnv, main, rootEnvFiles, scanForSecrets, STEPS, validateBuildEnv,
 } from './build-release.mjs'
 import { evaluatePreflight } from './preflight.mjs'
+import { verifyClientBundle } from './verify-client-bundle.mjs'
+import { stagingRefusals } from './homologate-staging.mjs'
 
 const SHA = '0123456789abcdef0123456789abcdef01234567'
 const buildEnv = { OMNI_DEPLOY_PLATFORM: 'selfhost', OMNI_DEPLOY_ENV: 'production', OMNI_GIT_COMMIT_SHA: SHA }
@@ -18,6 +20,7 @@ test('build: passos fechados, sem migration/baseline/db push', () => {
   assert.doesNotMatch(flat, /migrate|baseline|db push|db:push|db:migrate/)
   assert.deepEqual(STEPS.map(([c, a]) => [c, ...a].join(' ')), [
     'npx prisma generate', 'npx next build --webpack', 'node scripts/platform/verify-proxy-prisma-artifact.mjs',
+    'node scripts/selfhost/verify-client-bundle.mjs',
   ])
 })
 
@@ -92,4 +95,37 @@ test('preflight: recusa VERCEL*, ID não canônico, URL divergente, release dife
 test('preflight: mensagens nunca contêm valores', () => {
   const r = evaluatePreflight({ ...runtime, VERCEL_URL: 'segredo-unico.vercel.app', AUTH_SECRET: '' })
   assert.equal(JSON.stringify(r).includes('segredo-unico'), false)
+})
+
+test('bundle público: acusa Prisma, política, IDs e hosts; aceita bundle limpo', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-bundle-'))
+  const chunks = path.join(root, '.next', 'static', 'chunks')
+  fs.mkdirSync(chunks, { recursive: true })
+  fs.writeFileSync(path.join(chunks, 'ok.js'), 'console.log("ok")')
+  assert.deepEqual(verifyClientBundle(root).findings, [])
+  fs.writeFileSync(path.join(chunks, 'bad.js'), [
+    '"PrismaClient is unable to run in this browser environment"', '"ISOLATION_SCOPE_BLOCKED"',
+    '"prj_' + 'x'.repeat(28) + '"', '"ep-a.sa-east-1.aws.neon.tech"',
+  ].join(';'))
+  const markers = verifyClientBundle(root).findings.map((f) => f.marker).sort()
+  assert.deepEqual(markers, ['datasource-policy', 'neon-host', 'prisma-browser-stub', 'vercel-project-id'])
+  fs.rmSync(root, { recursive: true, force: true })
+  assert.throws(() => verifyClientBundle(path.join(os.tmpdir(), 'inexistente-omni')), /CLIENT_BUNDLE_MISSING/)
+})
+
+test('homologação staging: só preview + perfil Neon atestado; produção recusada', () => {
+  const host = 'ep-purple-morning-b6ajdsfk.c-2.sa-east-1.aws.neon.tech'
+  const url = `postgresql://preview_runtime:synthetic@${host}:5432/omnigestao_preview?sslmode=require`
+  const staging = {
+    ...runtime, OMNI_DEPLOY_ENV: 'preview', OMNI_DEPLOYMENT_ID: 'omni-gestao-pro-selfhost-staging',
+    DATABASE_URL: url, DIRECT_URL: url,
+  }
+  assert.deepEqual(stagingRefusals(staging, { commit: SHA }), [])
+  assert.ok(stagingRefusals(runtime, { commit: SHA }).includes('NOT_STAGING_ENV'))
+  assert.ok(stagingRefusals({ ...staging, OMNI_DEPLOYMENT_ID: CANONICAL_SELFHOST_DEPLOYMENT_ID }, { commit: SHA })
+    .includes('CANONICAL_ID_ON_STAGING'))
+  // Banco fora dos perfis atestados (ex.: produção) é recusado pela política de datasource.
+  const prodLike = 'postgresql://u:p@ep-x.sa-east-1.aws.neon.tech:5432/neondb?sslmode=require'
+  assert.ok(stagingRefusals({ ...staging, DATABASE_URL: prodLike, DIRECT_URL: prodLike }, { commit: SHA })
+    .some((r) => r.startsWith('PREFLIGHT_')))
 })
