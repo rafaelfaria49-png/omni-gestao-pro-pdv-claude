@@ -82,19 +82,27 @@ const pw = (grep, extra) => run(["node_modules/@playwright/test/cli.js", "test",
 
 let status = "FAIL"
 try {
-  // Fase A: cadastro em LABORATÓRIO (flag pública continua OFF).
-  await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "on", SAAS_CADASTRO_PUBLICO: "" }, async () => pw("@laboratorio"))
-  // Fase B: sem laboratório e com a flag pública ligada — enforcement inativo ⇒ continua indisponível.
-  await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "", SAAS_CADASTRO_PUBLICO: "on" }, async () => pw("@indisponivel"))
-  // Fase C: laboratório ligado com TODAS as variáveis certas, mas identidade que NÃO bate com a marca
-  // gravada no banco (simula um banco real alcançado em loopback) ⇒ indisponível, nada gravado.
-  await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "on", SAAS_CADASTRO_PUBLICO: "", SAAS_LABORATORIO_ID: "lab-identidade-divergente-000" }, async () => pw("@atestacao"))
-  // Fase D (SAAS-002): enforcement EFETIVO — teste/48 h, vagas, vencimento sem cron, suspensão e loja
-  // legada intacta. Cadastro público continua fechado (literal + proxy confiável ausente).
-  await comServidor({ ...baseEnv, SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_CADASTRO_LABORATORIO: "", SAAS_CADASTRO_PUBLICO: "on" }, async () => pw("@saas002|@indisponivel"))
-  // Fase E (SAAS-003): cobrança em LABORATÓRIO — provedor sintético em memória do servidor, webhook
-  // real com token, banco atestado. Nenhuma chamada externa; produção desligada por literal.
-  await comServidor({ ...baseEnv, SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_COBRANCA: "on", SAAS_COBRANCA_AMBIENTE: "laboratorio", ASAAS_WEBHOOK_TOKEN: webhookToken, ASAAS_API_KEY: "" }, async () => pw("@saas003"))
+  // SAAS_E2E_SOMENTE=006a roda só a fase F (iteração local); o CI roda todas.
+  if (process.env.SAAS_E2E_SOMENTE !== "006a") {
+    // Fase A: cadastro em LABORATÓRIO (flag pública continua OFF).
+    await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "on", SAAS_CADASTRO_PUBLICO: "" }, async () => pw("@laboratorio"))
+    // Fase B: sem laboratório e com a flag pública ligada — enforcement inativo ⇒ continua indisponível.
+    await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "", SAAS_CADASTRO_PUBLICO: "on" }, async () => pw("@indisponivel"))
+    // Fase C: laboratório ligado com TODAS as variáveis certas, mas identidade que NÃO bate com a marca
+    // gravada no banco (simula um banco real alcançado em loopback) ⇒ indisponível, nada gravado.
+    await comServidor({ ...baseEnv, SAAS_CADASTRO_LABORATORIO: "on", SAAS_CADASTRO_PUBLICO: "", SAAS_LABORATORIO_ID: "lab-identidade-divergente-000" }, async () => pw("@atestacao"))
+    // Fase D (SAAS-002): enforcement EFETIVO — teste/48 h, vagas, vencimento sem cron, suspensão e loja
+    // legada intacta. Cadastro público continua fechado (literal + proxy confiável ausente).
+    await comServidor({ ...baseEnv, SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_CADASTRO_LABORATORIO: "", SAAS_CADASTRO_PUBLICO: "on" }, async () => pw("@saas002|@indisponivel"))
+    // Fase E (SAAS-003): cobrança em LABORATÓRIO — provedor sintético em memória do servidor, webhook
+    // real com token, banco atestado. Nenhuma chamada externa; produção desligada por literal.
+    await comServidor({ ...baseEnv, SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_COBRANCA: "on", SAAS_COBRANCA_AMBIENTE: "laboratorio", ASAAS_WEBHOOK_TOKEN: webhookToken, ASAAS_API_KEY: "" }, async () => pw("@saas003"))
+  }
+  // Fase F (SAAS-006A): a MESMA organização percorre o ciclo comercial completo — cadastro em
+  // laboratório + enforcement efetivo + cobrança sintética, no mesmo servidor. Nada sai da máquina.
+  if (!process.env.SAAS_E2E_SOMENTE || process.env.SAAS_E2E_SOMENTE === "006a") {
+    await comServidor({ ...baseEnv, SAAS_ENTITLEMENT_ENFORCE: "on", SAAS_CADASTRO_LABORATORIO: "on", SAAS_CADASTRO_PUBLICO: "", SAAS_COBRANCA: "on", SAAS_COBRANCA_AMBIENTE: "laboratorio", ASAAS_WEBHOOK_TOKEN: webhookToken, ASAAS_API_KEY: "" }, async () => pw("@saas006a"))
+  }
   status = "PASS"
 } finally {
   await writeFile(`${out}/isolation.json`, JSON.stringify({ status, database: "PostgreSQL descartável em loopback, criado vazio, com marca de laboratório atestada na conexão", emailsReais: 0, cobrancasReais: 0, chamadasExternasDeCobranca: 0, productionWrites: 0, publicSignup: "OFF" }, null, 2))

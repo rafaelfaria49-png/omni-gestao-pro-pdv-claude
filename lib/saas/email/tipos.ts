@@ -14,6 +14,8 @@ export type MensagemEmail = {
   replyTo?: string
   /** Cabeçalhos opcionais seguros (ex.: List-Unsubscribe, X-Omni-Platform). */
   headers?: Record<string, string>
+  /** Timeout máximo para esta chamada externa (limitado ao orçamento restante do cron · SAAS-006A §12). */
+  timeoutMs?: number
   /** Estável entre tentativas da MESMA notificação — o provedor descarta a repetição. */
   idempotencyKey: string
 }

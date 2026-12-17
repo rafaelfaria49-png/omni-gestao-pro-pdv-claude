@@ -5,7 +5,11 @@ import {
   MAPA_EVENTO_INTERNO_PARA_EMAIL,
   categoriaOpcionalDoModelo,
 } from "@/lib/saas/comunicacao/politica"
-import { avaliarElegibilidadePura, resolverAmbienteComunicacao } from "@/lib/saas/comunicacao/elegibilidade"
+import {
+  avaliarElegibilidadePura,
+  resolverAmbienteComunicacao,
+  type AmbienteComunicacao,
+} from "@/lib/saas/comunicacao/elegibilidade"
 
 /**
  * Régua automática de comunicação e ponte de eventos internos — OMNI-SAAS-005 (§3, §4, §5, §10).
@@ -185,7 +189,7 @@ export async function enfileirarReguaComercial(
     prazoAteMs?: number
     relogioMs?: () => number
     agoraOverride?: Date
-    ambienteAtual?: "laboratorio" | "sandbox" | "producao"
+    ambienteAtual?: AmbienteComunicacao
     loteEventos?: number
     loteOrganizacoes?: number
   } = {},
@@ -203,6 +207,11 @@ export async function enfileirarReguaComercial(
     emailsDeReguaEnfileirados: 0,
     suprimidosNaOrigem: 0,
     interrompidoPorPrazo: false,
+  }
+
+  // SAAS-006A (§4): configuração contraditória de ambiente falha fechado — nada é enfileirado.
+  if (ambiente === "bloqueado_contradicao") {
+    return resumo
   }
 
   // ─── Fase A: Ponte de eventos internos (SAAS-002/003) → email (sem duplicar e sem capturar reenvios internos) ─

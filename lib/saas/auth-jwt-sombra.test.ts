@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
     adminUser: { findUnique: vi.fn(), updateMany: vi.fn() },
     store: { findMany: vi.fn() },
     adminSession: { create: vi.fn(), createMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+    // SAAS-004B (D-12): o jwt relê platform_operator_roles para escopo PLATFORM; sem registro = [].
+    $queryRaw: vi.fn(async () => []),
   },
 }))
 vi.mock("@/lib/prisma", () => ({ prisma: h.db }))

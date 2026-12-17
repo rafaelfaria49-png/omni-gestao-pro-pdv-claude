@@ -1,5 +1,7 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma"
 import { resolverEntitlement, type AssinaturaEntitlementInput } from "@/lib/saas/entitlement"
+import { ambienteHospedado } from "@/lib/saas/cadastro/disponibilidade"
+import { flagLigada } from "@/lib/saas/flags"
 import { categoriaOpcionalDoModelo } from "@/lib/saas/comunicacao/politica"
 import { categoriaOpcionalHabilitada } from "@/lib/saas/comunicacao/descadastro"
 
@@ -30,12 +32,14 @@ export type DecisaoElegibilidade =
   | { elegivel: true }
   | { elegivel: false; motivo: MotivoSupressao }
 
+export type AmbienteComunicacao = "laboratorio" | "sandbox" | "producao" | "bloqueado_contradicao"
+
 export type ContextoElegibilidadePuro = {
   modelo: string
   destino: string
   dados: Record<string, unknown>
   agora: Date
-  ambienteAtual: "laboratorio" | "sandbox" | "producao"
+  ambienteAtual: AmbienteComunicacao
   organizacao: {
     id: string
     contatoEmail: string
@@ -61,7 +65,12 @@ const DIA_MS = 24 * HORA_MS
 export function avaliarElegibilidadePura(ctx: ContextoElegibilidadePuro): DecisaoElegibilidade {
   const { modelo, dados, agora, organizacao, assinatura } = ctx
 
-  // 1. Isolamento de ambiente: nunca misturar laboratório/sandbox com produção.
+  // 1. Isolamento absoluto de ambiente (SAAS-006A §4):
+  //    Configuração contraditória (ex.: VERCEL_ENV=production + SAAS_COBRANCA_AMBIENTE=sandbox/laboratorio)
+  //    FALHA FECHADO em qualquer modelo da régua; nunca confunde Produção com Sandbox ou Laboratório.
+  if (ctx.ambienteAtual === "bloqueado_contradicao") {
+    return { elegivel: false, motivo: "ambiente_incompativel" }
+  }
   const ambienteItem = typeof dados.ambiente === "string" ? dados.ambiente.trim().toLowerCase() : null
   if (ambienteItem && ambienteItem !== ctx.ambienteAtual) {
     return { elegivel: false, motivo: "ambiente_incompativel" }
@@ -249,14 +258,36 @@ export function avaliarElegibilidadePura(ctx: ContextoElegibilidadePuro): Decisa
   }
 }
 
-export function resolverAmbienteComunicacao(env: Record<string, string | undefined> = process.env): "laboratorio" | "sandbox" | "producao" {
-  // Alinhado com `lib/saas/billing/ambiente.ts`: lê `SAAS_COBRANCA_AMBIENTE` (nunca `SAAS_COBRANCA`, que é flag booleana).
+/**
+ * Resolve o ambiente de comunicação com precedência estrita de segurança (SAAS-006A §4 Ponto B):
+ * - `VERCEL_ENV=production` NUNCA pode ser sobrescrito por `SAAS_COBRANCA_AMBIENTE=sandbox|laboratorio`,
+ *   `SAAS_LABORATORIO_ID` ou `SAAS_CADASTRO_LABORATORIO=on` → retorna `"bloqueado_contradicao"` (fail-closed).
+ * - Qualquer ambiente hospedado Vercel (Preview/Prod) recusa sinais de laboratório → `"bloqueado_contradicao"`.
+ * - Fora da Vercel, `SAAS_COBRANCA_AMBIENTE=producao` é contraditório → `"bloqueado_contradicao"`.
+ */
+export function resolverAmbienteComunicacao(env: Record<string, string | undefined> = process.env): AmbienteComunicacao {
+  const vercelEnv = (env.VERCEL_ENV ?? "").trim().toLowerCase()
+  const hospedado = ambienteHospedado(env)
   const amb = (env.SAAS_COBRANCA_AMBIENTE ?? "").trim().toLowerCase()
-  if (amb === "laboratorio") return "laboratorio"
-  if (amb === "sandbox") return "sandbox"
-  if ((env.SAAS_LABORATORIO_ID ?? "").trim()) return "laboratorio"
-  if (env.NODE_ENV === "test") return "laboratorio"
-  return env.VERCEL_ENV === "production" ? "producao" : "sandbox"
+  const temSinalLab =
+    amb === "laboratorio" ||
+    Boolean((env.SAAS_LABORATORIO_ID ?? "").trim()) ||
+    flagLigada(env.SAAS_CADASTRO_LABORATORIO)
+
+  if (vercelEnv === "production") {
+    if (temSinalLab || amb === "sandbox") return "bloqueado_contradicao"
+    return "producao"
+  }
+  if (hospedado) {
+    if (temSinalLab || amb === "producao" || amb === "production") return "bloqueado_contradicao"
+    return "sandbox"
+  }
+  if (amb === "producao" || amb === "production") return "bloqueado_contradicao"
+  if (amb === "sandbox") {
+    return temSinalLab ? "bloqueado_contradicao" : "sandbox"
+  }
+  if (temSinalLab || env.NODE_ENV === "test") return "laboratorio"
+  return "sandbox"
 }
 
 export type DbElegibilidade = Pick<PrismaClient, "$queryRaw" | "communicationPreference">
@@ -268,12 +299,17 @@ export type DbElegibilidade = Pick<PrismaClient, "$queryRaw" | "communicationPre
 export async function avaliarElegibilidadeOutbox(
   db: DbElegibilidade,
   item: { modelo: string; destino: string; organizationId: string | null; dados: unknown },
-  opcoes: { agora?: Date; ambienteAtual?: "laboratorio" | "sandbox" | "producao" } = {},
+  opcoes: { agora?: Date; ambienteAtual?: AmbienteComunicacao } = {},
 ): Promise<DecisaoElegibilidade> {
   const dados = item.dados && typeof item.dados === "object" && !Array.isArray(item.dados)
     ? (item.dados as Record<string, unknown>)
     : {}
   const ambienteAtual = opcoes.ambienteAtual ?? resolverAmbienteComunicacao()
+
+  // Fail-closed em configuração contraditória para qualquer modelo comercial da régua.
+  if (ambienteAtual === "bloqueado_contradicao" && item.modelo.startsWith("saas.regua.")) {
+    return { elegivel: false, motivo: "ambiente_incompativel" }
+  }
 
   // Isolamento de ambiente aplica-se a TODOS os itens que carregam marca de ambiente.
   const ambienteItem = typeof dados.ambiente === "string" ? dados.ambiente.trim().toLowerCase() : null

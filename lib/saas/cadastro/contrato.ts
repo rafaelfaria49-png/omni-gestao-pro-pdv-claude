@@ -55,9 +55,12 @@ export function chaveTesteEmail(emailNormalizado: string): string {
   return `${local}@${dominio}`
 }
 
-/** WhatsApp só dígitos; número nacional ganha o DDI 55 (mesma pessoa com/sem DDI = mesma chave). */
+/**
+ * WhatsApp só dígitos; remove zeros iniciais do DDD (ex.: `011999990000`) e adiciona DDI 55
+ * em números nacionais — impede burlar `TrialGrant` com variação de zero à esquerda (F-04).
+ */
 export function normalizarWhatsapp(bruto: string): string {
-  const d = bruto.replace(/\D/g, "")
+  const d = bruto.replace(/\D/g, "").replace(/^0+/, "")
   return d.length === 10 || d.length === 11 ? `55${d}` : d
 }
 
@@ -113,6 +116,8 @@ export const cadastroSchema = z.object({
   privacidadeVersao: versao(PRIVACIDADE_VERSAO, "Recarregue a página: a política mudou."),
   avisoFiscalVersao: versao(AVISO_FISCAL_VERSAO, "Recarregue a página: o aviso mudou."),
   turnstileToken: z.string().max(2048).optional(),
+  /** SAAS-006A (§9): código de convite assinado quando o rollout público operar em modo `convite`. */
+  codigoConvite: z.string().trim().max(512).optional(),
   /** Campo-isca invisível. Pessoa real deixa vazio. */
   site: z.string().max(0).optional(),
 }).strict().superRefine((d, ctx) => {

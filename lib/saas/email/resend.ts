@@ -77,7 +77,9 @@ export function criarAdaptadorResend(cfg: {
             ...(replyToLimpo ? { reply_to: replyToLimpo } : {}),
             ...(headersExtras ? { headers: headersExtras } : {}),
           }),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(
+            Math.max(500, Math.min(timeoutMs, typeof m.timeoutMs === "number" && Number.isFinite(m.timeoutMs) ? m.timeoutMs : timeoutMs)),
+          ),
         })
       } catch {
         // Timeout ou conexão: o provedor pode ter recebido. Repetir só com a mesma chave.

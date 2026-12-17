@@ -83,6 +83,8 @@ export const MANIFESTO = [
   { db: "saas_004b_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/plataforma/plataforma.pg.test.ts"] },
   // OMNI-SAAS-005: Comunicação automática, régua, elegibilidade dinâmica, descadastro, avisos internos e orçamento global do cron.
   { db: "saas_005_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/comunicacao/comunicacao.pg.test.ts"] },
+  // OMNI-SAAS-006A: Prontidão integrada (F-01 anti-griefing, compatibilidade código antigo 5 migrations, rollout diário, capacidade do cron).
+  { db: "saas_006a_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/release-readiness-006a.pg.test.ts"] },
   // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: custos comerciais, preparação, implantação, brindes e retroativa.
   { db: "comercial_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/comercial.pg.test.ts", "test/comercial/negociacao.pg.test.ts", "test/comercial/cadastro-rapido.pg.test.ts", "test/comercial/os-aquisicao.pg.test.ts", "test/comercial/os-custos.pg.test.ts"] },
   // Compatibilidade com o banco ANTERIOR à migration comercial (o teste aplica o down.sql no banco próprio).

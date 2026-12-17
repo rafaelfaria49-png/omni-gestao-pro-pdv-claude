@@ -6,7 +6,9 @@ import { GestaoLojasHeader } from "@/components/gestao-lojas/GestaoLojasHeader"
 import { HeroStage } from "@/components/gestao-lojas/HeroStage"
 import { SistemaShowcase } from "@/components/gestao-lojas/SistemaShowcase"
 import { SolicitacaoTesteForm } from "@/components/gestao-lojas/SolicitacaoTesteForm"
+import { CtaTesteAutomatico } from "@/components/gestao-lojas/CtaTesteAutomatico"
 import { MobileStickyBar } from "@/components/gestao-lojas/MobileStickyBar"
+import { lerSaasFlags } from "@/lib/saas/flags"
 import {
   OFERTA_COMERCIAL_GESTAO_LOJAS,
   OFERTA_NOME,
@@ -135,6 +137,9 @@ function WhatsappIcon({ stroke = "currentColor" }: { stroke?: string }) {
 
 export default function GestaoLojasPage() {
   const config = resolverGestaoLojasConfig()
+  // SAAS-006A (§9): enquanto ATIVACAO_COMERCIAL_LIBERADA=false, `cadastroPublico` é sempre false
+  // e a comunicação atual de teste acompanhado permanece integralmente preservada.
+  const cadastroPublicoAtivo = lerSaasFlags().cadastroPublico
   const precoFormatado = formatarPrecoMensal(OFERTA_COMERCIAL_GESTAO_LOJAS.precoMensalCentavos)
   const precoNumero = (OFERTA_COMERCIAL_GESTAO_LOJAS.precoMensalCentavos / 100).toLocaleString("pt-BR", {
     minimumFractionDigits: 2,
@@ -187,12 +192,16 @@ export default function GestaoLojasPage() {
               </div>
 
               <div className="gl-hero__actions">
-                <a className="gl-btn gl-btn--primary" href="#solicitar">
-                  Pedir {OFERTA_COMERCIAL_GESTAO_LOJAS.diasTesteGratuito} dias de teste grátis
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M5 12h14M13 5l7 7-7 7" />
-                  </svg>
-                </a>
+                {cadastroPublicoAtivo ? (
+                  <CtaTesteAutomatico />
+                ) : (
+                  <a className="gl-btn gl-btn--primary" href="#solicitar">
+                    Pedir {OFERTA_COMERCIAL_GESTAO_LOJAS.diasTesteGratuito} dias de teste grátis
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 12h14M13 5l7 7-7 7" />
+                    </svg>
+                  </a>
+                )}
                 {waHref ? (
                   <a className="gl-btn gl-btn--glass" href={waHref} target="_blank" rel="noopener noreferrer">
                     <WhatsappIcon stroke="#6ee7b7" />

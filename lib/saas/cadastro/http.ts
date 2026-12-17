@@ -104,7 +104,7 @@ export async function prepararRota(req: Request): Promise<PreparoRota> {
 
 export function statusDe(r: { ok: boolean; codigo?: string }): number {
   if (r.ok) return 202
-  return r.codigo === "INVALIDO" || r.codigo === "CAPTCHA" ? 400 : r.codigo === "LIMITE" ? 429 : 503
+  return r.codigo === "INVALIDO" || r.codigo === "CAPTCHA" ? 400 : r.codigo === "LIMITE" ? 429 : r.codigo === "ROLLOUT" ? 403 : 503
 }
 
 /**

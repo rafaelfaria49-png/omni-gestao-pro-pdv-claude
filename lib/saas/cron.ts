@@ -12,6 +12,11 @@ import {
   type DbElegibilidade,
 } from "@/lib/saas/comunicacao/elegibilidade"
 import { enfileirarReguaComercial, type ResumoReguaComercial } from "@/lib/saas/comunicacao/regua"
+import {
+  avaliarAlertasOperacionaisSaas,
+  registrarTelemetriaCronSaas,
+  type AlertaOperacionalSaas,
+} from "@/lib/saas/observabilidade"
 import type { PrismaClient } from "@/generated/prisma"
 
 /**
@@ -69,6 +74,8 @@ export type ResumoCronSaas = {
   regua?: ResumoReguaComercial | null
   /** SAAS-005 (§10): telemetria do orçamento global de execução. */
   orcamento: ResumoOrcamentoCron
+  /** SAAS-006A (§12): alertas operacionais avaliados sem PII. */
+  alertas: AlertaOperacionalSaas[]
 }
 
 export function calcularPrazoEtapa(agoraMs: number, fimGlobalMs: number, tetoEtapaMs: number): number {
@@ -205,6 +212,23 @@ export async function executarCronSaas(
 
   const decorridoMs = Math.max(0, relogio() - inicioMs)
   const restanteMs = Math.max(0, fimGlobalMs - relogio())
+  const interrompido =
+    etapasPuladasPorPrazo.length > 0 ||
+    outbox.interrompidoPorPrazo ||
+    Boolean(regua?.interrompidoPorPrazo)
+  const metricas = {
+    cronDecorridoMs: decorridoMs,
+    cronInterrompidoPorPrazo: interrompido,
+    outboxFalhas: outbox.falhas,
+    outboxDesconhecidos: outbox.resultadosDesconhecidosEncerrados,
+    cobrancaErrosOuRevisoes:
+      (cobranca?.organizacoes.comErro ?? 0) +
+      (cobranca?.eventos.revisao ?? 0) +
+      (cobranca?.operacoes.semProva ?? 0),
+    webhookReagendados: cobranca?.eventos.reagendados ?? 0,
+  }
+  const alertas = avaliarAlertasOperacionaisSaas(metricas)
+  registrarTelemetriaCronSaas(execucao, ambienteAtual, metricas, alertas)
 
   return {
     execucao,
@@ -221,5 +245,6 @@ export async function executarCronSaas(
       etapasExecutadas,
       etapasPuladasPorPrazo,
     },
+    alertas,
   }
 }

@@ -288,7 +288,7 @@ export type ResumoOutbox = {
   interrompidoPorPrazo: boolean
 }
 
-async function entregar(item: ItemReivindicado, email: AdaptadorEmail): Promise<ResultadoEnvio> {
+async function entregar(item: ItemReivindicado, email: AdaptadorEmail, timeoutRestanteMs?: number): Promise<ResultadoEnvio> {
   if (item.canal !== "email") return { ok: false, tipo: "permanente", codigo: "canal_nao_suportado" }
   const conteudo = renderizarModelo(item.modelo, item.dados)
   // Modelo inexistente, ou modelo com link cujo segredo/URL base não está configurado (SAAS-001B).
@@ -302,6 +302,7 @@ async function entregar(item: ItemReivindicado, email: AdaptadorEmail): Promise<
       modelo: item.modelo,
       ...(conteudo.replyTo ? { replyTo: conteudo.replyTo } : {}),
       ...(conteudo.headers ? { headers: conteudo.headers } : {}),
+      ...(timeoutRestanteMs !== undefined ? { timeoutMs: Math.max(500, Math.min(10_000, timeoutRestanteMs)) } : {}),
       idempotencyKey: `outbox:${item.id}`,
     })
   } catch {
@@ -403,7 +404,8 @@ export async function processarOutbox(
           continue
         }
       }
-      const d = await concluirTentativa(db, item, workerId, await entregar(item, email))
+      const restanteChamadaMs = Math.max(500, prazo - relogio())
+      const d = await concluirTentativa(db, item, workerId, await entregar(item, email, restanteChamadaMs))
       if (d === "enviado") resumo.enviadas++
       else if (d === "registrado") resumo.registradas++
       else if (d === "reagendado") resumo.reagendadas++

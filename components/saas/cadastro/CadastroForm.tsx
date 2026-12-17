@@ -39,6 +39,8 @@ export function CadastroForm({ versoes, turnstileSiteKey, laboratorio }: { verso
       aceiteTermos: f.get("aceiteTermos") === "on", aceiteAvisoFiscal: f.get("aceiteAvisoFiscal") === "on",
       termosVersao: versoes.termos, privacidadeVersao: versoes.privacidade, avisoFiscalVersao: versoes.avisoFiscal,
       turnstileToken: captcha ?? undefined, site: String(f.get("site") ?? "") || undefined,
+      // SAAS-006A (§9): convite do rollout gradual chega pelo link (?convite=…); sem ele, ausente.
+      codigoConvite: new URLSearchParams(window.location.search).get("convite")?.trim().slice(0, 512) || undefined,
     }
     const { status, dados } = await postJson<Resposta>("/api/saas/cadastro", corpo)
     setEnviando(false)

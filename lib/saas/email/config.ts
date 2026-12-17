@@ -1,8 +1,9 @@
-import { lerSaasFlags } from "@/lib/saas/flags"
+import { flagLigada, lerSaasFlags } from "@/lib/saas/flags"
 import { criarAdaptadorRegistro } from "@/lib/saas/email/registro"
 import { criarAdaptadorResend } from "@/lib/saas/email/resend"
 import type { AdaptadorEmail } from "@/lib/saas/email/tipos"
 import { modeloAutorizadoParaEnvioReal } from "@/lib/saas/comunicacao/politica"
+import { resolverAmbienteComunicacao } from "@/lib/saas/comunicacao/elegibilidade"
 
 /**
  * Escolha do adaptador de email (falha FECHADA para envio real).
@@ -24,7 +25,12 @@ export type ModoEmail = "registro" | "real_restrito"
 
 export type ConfiguracaoEmail = {
   modo: ModoEmail
-  motivo: "flag_desligada" | "config_incompleta" | "configurado"
+  motivo:
+    | "flag_desligada"
+    | "config_incompleta"
+    | "ambiente_contraditorio"
+    | "laboratorio_bloqueia_envio_real"
+    | "configurado"
   adaptador: AdaptadorEmail
 }
 
@@ -53,6 +59,20 @@ export function resolverConfiguracaoEmail(env: Env = process.env, deps: { fetchI
   const registro = criarAdaptadorRegistro()
   if (!lerSaasFlags(env).emailEnvio) return { modo: "registro", motivo: "flag_desligada", adaptador: registro }
 
+  // SAAS-006A (§4 Pontos A e B): configuração contraditória ou sinais de laboratório sintético
+  // NUNCA disparam email real no Resend — falham fechado em modo `registro`.
+  const ambienteCom = resolverAmbienteComunicacao(env)
+  if (ambienteCom === "bloqueado_contradicao") {
+    return { modo: "registro", motivo: "ambiente_contraditorio", adaptador: registro }
+  }
+  const temSinalLaboratorioExplicito =
+    (env.SAAS_COBRANCA_AMBIENTE ?? "").trim().toLowerCase() === "laboratorio" ||
+    Boolean((env.SAAS_LABORATORIO_ID ?? "").trim()) ||
+    flagLigada(env.SAAS_CADASTRO_LABORATORIO)
+  if (temSinalLaboratorioExplicito) {
+    return { modo: "registro", motivo: "laboratorio_bloqueia_envio_real", adaptador: registro }
+  }
+
   const apiKey = (env.RESEND_API_KEY ?? "").trim()
   const remetente = (env.SAAS_EMAIL_REMETENTE ?? "").trim()
   const destinos = lerDestinosTeste(env.SAAS_EMAIL_DESTINOS_TESTE)
@@ -67,8 +87,9 @@ export function resolverConfiguracaoEmail(env: Env = process.env, deps: { fetchI
     adaptador: {
       nome: "resend_restrito",
       enviar: (m) => {
-        // SAAS-005 (§6): fail-closed — sem modelo conhecido/autorizado ou modelo novo da régua
-        // com REGUA_ENVIO_REAL_AUTORIZADO=false, NUNCA dispara email real no provedor.
+        // SAAS-005/006A (§4 Ponto A): fail-closed — sem modelo autorizado (todos os 13 modelos
+        // novos `saas.regua.*` bloqueados por `REGUA_ENVIO_REAL_AUTORIZADO=false`) ou fora da
+        // allowlist estrita de `SAAS_EMAIL_DESTINOS_TESTE`, NUNCA dispara email real no provedor.
         if (!m.modelo || !modeloAutorizadoParaEnvioReal(m.modelo)) {
           return registro.enviar(m)
         }

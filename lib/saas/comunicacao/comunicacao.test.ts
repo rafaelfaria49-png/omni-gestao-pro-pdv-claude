@@ -113,8 +113,9 @@ describe("SAAS-005 · Política, Trava de Envio Real e 14 Modelos PT-BR", () => 
     expect(fetchImpl).not.toHaveBeenCalled()
     // P0-3: cobranca_renovacao (paga) mapeia para pagamento_confirmado
     expect(MAPA_EVENTO_INTERNO_PARA_EMAIL["cobranca_renovacao"]).toBe("saas.regua.pagamento_confirmado")
-    // P1-5: SAAS_COBRANCA_AMBIENTE prevalece mesmo com VERCEL_ENV=production
-    expect(resolverAmbienteComunicacao({ VERCEL_ENV: "production", SAAS_COBRANCA_AMBIENTE: "sandbox" })).toBe("sandbox")
+    // SAAS-006A (§4 Ponto B): VERCEL_ENV=production + SAAS_COBRANCA_AMBIENTE=sandbox é contraditório → falha fechado
+    expect(resolverAmbienteComunicacao({ VERCEL_ENV: "production", SAAS_COBRANCA_AMBIENTE: "sandbox" })).toBe("bloqueado_contradicao")
+    expect(resolverAmbienteComunicacao({ VERCEL_ENV: "preview", SAAS_COBRANCA_AMBIENTE: "sandbox" })).toBe("sandbox")
   })
 
   it("renderiza TODOS os 14 modelos do roadmap em PT-BR com texto + HTML, origem oficial e sem dados sensíveis", () => {

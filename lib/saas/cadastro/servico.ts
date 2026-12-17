@@ -44,6 +44,11 @@ export type Contexto = {
   ip: string
   /** Verificação anti-robô (Turnstile); injetada para testes. */
   verificarCaptcha: (token: string | undefined) => Promise<boolean>
+  /**
+   * SAAS-006A (§9): gate de rollout gradual (convite / limite diário), aplicado SÓ depois do captcha
+   * e do limite por origem — robô sem captcha não consome a cota do dia nem testa convites.
+   */
+  gateRollout?: (codigoConvite: string | undefined) => Promise<{ permitido: true } | { permitido: false; mensagem: string }>
   /** Custo do bcrypt (12 em produção; testes podem baixar). */
   custoBcrypt?: number
 }
@@ -54,6 +59,7 @@ export type RespostaPublica =
   | { ok: false; codigo: "CAPTCHA"; mensagem: string }
   | { ok: false; codigo: "LIMITE"; mensagem: string }
   | { ok: false; codigo: "INDISPONIVEL"; mensagem: string }
+  | { ok: false; codigo: "ROLLOUT"; mensagem: string }
 
 const MSG_LIMITE = "Muitas tentativas a partir desta conexão. Aguarde alguns minutos e tente de novo."
 const MSG_CAPTCHA = "Não conseguimos confirmar que você não é um robô. Recarregue a página e tente de novo."
@@ -138,6 +144,10 @@ export async function registrarCadastro(db: Db, bruto: unknown, ctx: Contexto): 
   try {
     const freio = await freioOrigem(db, ctx, "cadastro", LIMITES_CADASTRO.porIpHora, LIMITES_CADASTRO.global10min, () => ctx.verificarCaptcha(d.turnstileToken))
     if (freio !== "ok") return respostaFreio(freio)
+    if (ctx.gateRollout) {
+      const gate = await ctx.gateRollout(d.codigoConvite)
+      if (!gate.permitido) return { ok: false, codigo: "ROLLOUT", mensagem: gate.mensagem }
+    }
     // Limite por email é SILENCIOSO: excedeu → mesma resposta, nenhum email (anti email-bombing).
     const porEmail = await consumirLimites(db, [regraEmail(ctx, "cadastro", email, LIMITES_CADASTRO.porEmailDia, 86_400)])
     // bcrypt sempre (antes de ramificar): tempo de resposta não revela se o email existe.
@@ -169,6 +179,9 @@ export async function registrarCadastro(db: Db, bruto: unknown, ctx: Contexto): 
           if (aberto && aberto.expiraEm.getTime() > agora.getTime()) {
             // Cadastro pendente ainda válido: o envio mais novo vale (dados + senha + link novo); o
             // link anterior deixa de existir. Respeita o teto de reenvios e o intervalo mínimo.
+            // SAAS-006A (F-01): NÃO ignorar envios de outra origem — como a confirmação exige a
+            // senha gravada, quem chegasse primeiro travaria o titular por 24 h com UM captcha.
+            // "O mais novo vale" obriga o griefing a repetir captcha + limite por IP (residual P2).
             if (aberto.envios >= MAX_ENVIOS_VERIFICACAO) return
             if (agora.getTime() - aberto.ultimoEnvioEm.getTime() < INTERVALO_MIN_REENVIO_SEGUNDOS * 1000) return
             const token = gerarTokenBruto()
