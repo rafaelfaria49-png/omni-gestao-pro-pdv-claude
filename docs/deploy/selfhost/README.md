@@ -32,7 +32,8 @@ Gates que **continuam exclusivos da Vercel canônica** (fail-closed no self-host
 
 ## 2. Build portátil (não executa migration)
 
-Em **Linux x64** (GitHub Actions `ubuntu-latest` ou host de build), Node 24, checkout limpo do commit:
+Caminho padrão: workflow manual `.github/workflows/selfhost-linux-release.yml` (x64 ou arm64, ver
+`AWS_STAGING_PLAN.md`). Equivalente manual em **Linux** (host de build), Node 24, checkout limpo do commit:
 
 ```bash
 npm ci
@@ -45,7 +46,8 @@ tar -C dist/selfhost -czf omni-gestao-<sha12>.tar.gz <sha12>
 
 O script: recusa `VERCEL*`, `.env*` na raiz e SHA inválido; confirma que o guard de migration
 devolve SKIP; roda só `prisma generate` → `next build --webpack` (com `output: "standalone"`) →
-verificação do engine Prisma do proxy; remove `DATABASE_URL`/`DIRECT_URL`/`MIGRATION_AUTHORITY_ENABLED`
+verificação do engine Prisma do proxy → gate do bundle público (`verify-client-bundle.mjs`: sem Prisma
+Client, política de datasource, IDs de projeto ou hosts Neon em `.next/static`/`public`); remove `DATABASE_URL`/`DIRECT_URL`/`MIGRATION_AUTHORITY_ENABLED`
 do ambiente dos subprocessos; monta `dist/selfhost/<sha12>/` (server.js, `.next/static`, `public`,
 preflight) sem `.env*`; varre por padrões de segredo; grava `RELEASE.json`.
 
@@ -96,8 +98,8 @@ Rollback nunca desfaz migration — migrations continuam aditivas e só na Verce
 
 Separadas da compilação. No self-host **não há** autoridade de migration neste GOAL: `build-release.mjs`
 não tem o passo, o guard devolve SKIP sem `VERCEL_ENV` e o preflight ignora `MIGRATION_AUTHORITY_ENABLED`.
-Enquanto a Vercel existir, migrations seguem no build da Vercel (fluxo atual). Um runner self-host de
-migration (comando manual, Founder, `DIRECT_URL`, janela sem venda) é item do GOAL 004+.
+Enquanto a Vercel existir, migrations seguem o fluxo atual. Procedimento self-host separado (manual,
+estação de operação, snapshot Neon antes): `MIGRATIONS.md`. Troca de domínio: `DOMAIN_CHANGE.md`.
 
 ## 7. Dependências que mudam na migração
 
