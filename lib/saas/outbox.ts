@@ -60,6 +60,8 @@ export type NovaNotificacao = {
   destino: string
   dados?: Record<string, unknown>
   organizationId?: string | null
+  /** SAAS-005: vínculo opcional com notificação/evento interno de origem ou reenvio. */
+  origemNotificacaoId?: string | null
   agendadoPara?: Date
   maxTentativas?: number
 }
@@ -94,6 +96,7 @@ export async function enfileirarNotificacao(db: OutboxDb, n: NovaNotificacao): P
       destino: n.destino,
       dados: (n.dados ?? {}) as Prisma.InputJsonValue,
       organizationId: n.organizationId ?? null,
+      ...(n.origemNotificacaoId ? { origemNotificacaoId: n.origemNotificacaoId } : {}),
       ...(n.agendadoPara ? { agendadoPara: n.agendadoPara, proximaTentativaEm: n.agendadoPara } : {}),
       ...(n.maxTentativas ? { maxTentativas: n.maxTentativas } : {}),
     }],
@@ -124,15 +127,21 @@ export type ItemReivindicado = {
  * Reivindica até `limite` linhas prontas. Uma linha volta a ser elegível se o lease venceu e a
  * janela de idempotência ainda vale. Cada reivindicação conta uma tentativa.
  */
-export async function reivindicarLote(db: OutboxDb, opts: { workerId: string; limite: number; leaseMs?: number }): Promise<ItemReivindicado[]> {
+export async function reivindicarLote(
+  db: OutboxDb,
+  opts: { workerId: string; limite: number; leaseMs?: number; modelosPermitidos?: readonly string[] },
+): Promise<ItemReivindicado[]> {
   const limite = Math.max(1, Math.min(100, Math.floor(opts.limite)))
   const leaseSeg = (opts.leaseMs ?? LEASE_PADRAO_MS) / 1000
+  const filtroModelos =
+    opts.modelosPermitidos && opts.modelosPermitidos.length > 0
+      ? Prisma.sql`AND modelo = ANY(${[...opts.modelosPermitidos]}::text[])`
+      : Prisma.empty
   return db.$queryRaw<ItemReivindicado[]>(Prisma.sql`
     WITH alvo AS (
       SELECT id FROM notification_outbox
-      -- SAAS-003: só email é despachado. Canal "interno" = evento registrado para o SAAS-005 (avisos de
-      -- cobrança), que ainda não tem modelo nem envio — fica pendente, nunca vira falha nem mensagem real.
-      WHERE canal = 'email' AND tentativas < "maxTentativas" AND (
+      -- SAAS-003/005: só email é despachado. Canal "interno" = evento registrado (avisos internos / ponte Fase A).
+      WHERE canal = 'email' ${filtroModelos} AND tentativas < "maxTentativas" AND (
         (status = 'pendente' AND "proximaTentativaEm" <= now()
             -- NULL-safe: linha nova (sem erro, sem 1ª tentativa) sempre elegível.
             AND ("ultimoErroTipo" IS DISTINCT FROM 'desconhecido' OR "primeiraTentativaEm" IS NULL
@@ -182,7 +191,7 @@ export async function limparLinksEncerrados(db: OutboxDb): Promise<number> {
   return db.$executeRaw(Prisma.sql`
     UPDATE notification_outbox SET dados = dados - ${CHAVE_LINK_CIFRADO}::text, "updatedAt" = now()
     WHERE (dados -> ${CHAVE_LINK_CIFRADO}::text) IS NOT NULL AND (
-      status IN ('enviado', 'falhou')
+      status IN ('enviado', 'falhou', 'suprimido', 'cancelado')
       OR (status = 'registrado' AND "updatedAt" < now() - make_interval(hours => ${RETENCAO_LINK_REGISTRADO_HORAS}::int))
     )`)
 }
@@ -200,7 +209,37 @@ export async function liberarNaoTentados(db: OutboxDb, ids: string[], workerId: 
     WHERE id IN (${Prisma.join(ids)}) AND status = 'enviando' AND "lockedBy" = ${workerId} AND tentativas = 1`)
 }
 
-export type DesfechoGravado = "enviado" | "registrado" | "reagendado" | "falhou" | "lease_perdido"
+export type DesfechoGravado = "enviado" | "registrado" | "reagendado" | "falhou" | "suprimido" | "lease_perdido"
+
+export type ValidadorElegibilidadeOutbox = (
+  item: ItemReivindicado,
+) => Promise<{ elegivel: true } | { elegivel: false; motivo: string }>
+
+/** Marca o item reivindicado como `suprimido` (sem contar como falha de entrega), com fencing por workerId. */
+export async function concluirSupressao(
+  db: OutboxDb,
+  item: ItemReivindicado,
+  workerId: string,
+  motivo: string,
+): Promise<"suprimido" | "lease_perdido"> {
+  const motivoSeguro = motivo.replace(/[^a-z0-9_:-]/gi, "_").slice(0, 100) || "inelegivel"
+  const evento = JSON.stringify([
+    { em: new Date().toISOString(), worker: workerId, tentativa: item.tentativas, evento: "suprimido", motivo: motivoSeguro },
+  ])
+  const afetadas = await db.$executeRaw(Prisma.sql`
+    UPDATE notification_outbox SET
+      status = 'suprimido',
+      "suprimidoMotivo" = ${motivoSeguro},
+      "ultimoErro" = NULL,
+      "ultimoErroTipo" = NULL,
+      "lockedBy" = NULL,
+      "lockedUntil" = NULL,
+      dados = dados - ${CHAVE_LINK_CIFRADO}::text,
+      historico = historico || ${evento}::jsonb,
+      "updatedAt" = now()
+    WHERE id = ${item.id} AND status = 'enviando' AND "lockedBy" = ${workerId}`)
+  return afetadas === 1 ? "suprimido" : "lease_perdido"
+}
 
 /** Grava o desfecho com fencing pelo `workerId`. */
 export async function concluirTentativa(db: OutboxDb, item: ItemReivindicado, workerId: string, r: ResultadoEnvio): Promise<DesfechoGravado> {
@@ -242,6 +281,7 @@ export type ResumoOutbox = {
   registradas: number
   reagendadas: number
   falhas: number
+  suprimidas: number
   leasesPerdidos: number
   resultadosDesconhecidosEncerrados: number
   devolvidosSemTentativa: number
@@ -254,30 +294,66 @@ async function entregar(item: ItemReivindicado, email: AdaptadorEmail): Promise<
   // Modelo inexistente, ou modelo com link cujo segredo/URL base não está configurado (SAAS-001B).
   if (!conteudo) return { ok: false, tipo: "permanente", codigo: modeloExiste(item.modelo) ? "modelo_sem_link" : "modelo_desconhecido" }
   try {
-    return await email.enviar({ para: item.destino, assunto: conteudo.assunto, texto: conteudo.texto, idempotencyKey: `outbox:${item.id}` })
+    return await email.enviar({
+      para: item.destino,
+      assunto: conteudo.assunto,
+      texto: conteudo.texto,
+      ...(conteudo.html ? { html: conteudo.html } : {}),
+      modelo: item.modelo,
+      ...(conteudo.replyTo ? { replyTo: conteudo.replyTo } : {}),
+      ...(conteudo.headers ? { headers: conteudo.headers } : {}),
+      idempotencyKey: `outbox:${item.id}`,
+    })
   } catch {
     return { ok: false, tipo: "desconhecido", codigo: "adaptador_lancou" }
   }
 }
 
-/** Um ciclo do worker: limitado por quantidade total e por prazo. */
+/** Um ciclo do worker: limitado por quantidade total e por prazo (individual ou global). */
 export async function processarOutbox(
   db: OutboxDb,
   email: AdaptadorEmail,
-  opts: { workerId?: string; lote?: number; limiteTotal?: number; prazoMs?: number; leaseMs?: number; relogioMs?: () => number } = {},
+  opts: {
+    workerId?: string
+    lote?: number
+    limiteTotal?: number
+    prazoMs?: number
+    prazoAteMs?: number
+    leaseMs?: number
+    relogioMs?: () => number
+    modelosPermitidos?: readonly string[]
+    validarAntesEnvio?: ValidadorElegibilidadeOutbox
+  } = {},
 ): Promise<ResumoOutbox> {
   const workerId = opts.workerId ?? `w-${randomUUID()}`
   const lote = opts.lote ?? 10
   const limiteTotal = opts.limiteTotal ?? 50
   const relogio = opts.relogioMs ?? Date.now
-  const prazo = relogio() + (opts.prazoMs ?? 40_000)
-  const resumo: ResumoOutbox = { reivindicadas: 0, enviadas: 0, registradas: 0, reagendadas: 0, falhas: 0, leasesPerdidos: 0, resultadosDesconhecidosEncerrados: 0, devolvidosSemTentativa: 0, interrompidoPorPrazo: false }
+  const prazoLocal = relogio() + (opts.prazoMs ?? 40_000)
+  const prazo = opts.prazoAteMs !== undefined ? Math.min(prazoLocal, opts.prazoAteMs) : prazoLocal
+  const resumo: ResumoOutbox = {
+    reivindicadas: 0,
+    enviadas: 0,
+    registradas: 0,
+    reagendadas: 0,
+    falhas: 0,
+    suprimidas: 0,
+    leasesPerdidos: 0,
+    resultadosDesconhecidosEncerrados: 0,
+    devolvidosSemTentativa: 0,
+    interrompidoPorPrazo: false,
+  }
 
   resumo.resultadosDesconhecidosEncerrados = await encerrarResultadosDesconhecidos(db)
   await limparLinksEncerrados(db)
   while (resumo.reivindicadas < limiteTotal) {
     if (relogio() >= prazo) { resumo.interrompidoPorPrazo = true; break }
-    const itens = await reivindicarLote(db, { workerId, limite: Math.min(lote, limiteTotal - resumo.reivindicadas), leaseMs: opts.leaseMs })
+    const itens = await reivindicarLote(db, {
+      workerId,
+      limite: Math.min(lote, limiteTotal - resumo.reivindicadas),
+      leaseMs: opts.leaseMs,
+      modelosPermitidos: opts.modelosPermitidos,
+    })
     if (itens.length === 0) break
     resumo.reivindicadas += itens.length
     for (const [i, item] of itens.entries()) {
@@ -285,6 +361,47 @@ export async function processarOutbox(
         resumo.interrompidoPorPrazo = true
         resumo.devolvidosSemTentativa += await liberarNaoTentados(db, itens.slice(i).map((x) => x.id), workerId)
         break
+      }
+      // Fail-closed (P0-2): itens da régua comercial (`saas.regua.*`) NUNCA podem ser enviados
+      // sem revalidação dinâmica de elegibilidade (`validarAntesEnvio`).
+      if (item.modelo.startsWith("saas.regua.") && !opts.validarAntesEnvio) {
+        const devolvido = item.tentativas === 1 ? await liberarNaoTentados(db, [item.id], workerId) : 0
+        if (devolvido === 1) {
+          resumo.devolvidosSemTentativa += 1
+        } else {
+          const d = await concluirTentativa(db, item, workerId, {
+            ok: false,
+            tipo: "transitorio",
+            codigo: "elegibilidade_nao_configurada",
+          })
+          if (d === "reagendado") resumo.reagendadas++
+          else if (d === "falhou") resumo.falhas++
+          else resumo.leasesPerdidos++
+        }
+        continue
+      }
+      if (opts.validarAntesEnvio) {
+        let decisao: { elegivel: true } | { elegivel: false; motivo: string }
+        try {
+          decisao = await opts.validarAntesEnvio(item)
+        } catch {
+          // Falha transitória ao consultar elegibilidade não derruba o lote nem deixa itens presos em `enviando` (P1-8).
+          const d = await concluirTentativa(db, item, workerId, {
+            ok: false,
+            tipo: "transitorio",
+            codigo: "erro_validacao_elegibilidade",
+          })
+          if (d === "reagendado") resumo.reagendadas++
+          else if (d === "falhou") resumo.falhas++
+          else resumo.leasesPerdidos++
+          continue
+        }
+        if (!decisao.elegivel) {
+          const s = await concluirSupressao(db, item, workerId, decisao.motivo)
+          if (s === "suprimido") resumo.suprimidas++
+          else resumo.leasesPerdidos++
+          continue
+        }
       }
       const d = await concluirTentativa(db, item, workerId, await entregar(item, email))
       if (d === "enviado") resumo.enviadas++

@@ -325,12 +325,25 @@ export type ResumoEventos = { processados: number; revisao: number; ignorados: n
 export async function processarEventosPendentes(
   db: DbCobranca,
   adaptador: AdaptadorCobranca,
-  opcoes: { workerId?: string; limite?: number; id?: string } = {},
+  opcoes: { workerId?: string; limite?: number; id?: string; prazoAteMs?: number; relogioMs?: () => number } = {},
 ): Promise<ResumoEventos> {
   const workerId = opcoes.workerId ?? `bev-${randomUUID()}`
+  const relogio = opcoes.relogioMs ?? Date.now
   const resumo: ResumoEventos = { processados: 0, revisao: 0, ignorados: 0, reagendados: 0, leasePerdido: 0 }
   const lote = await reivindicarEventos(db, adaptador, workerId, { limite: opcoes.limite ?? 20, id: opcoes.id })
-  for (const ev of lote) {
+  for (const [idx, ev] of lote.entries()) {
+    if (opcoes.prazoAteMs !== undefined && relogio() >= opcoes.prazoAteMs) {
+      // Devolve eventos reivindicados ainda não tentados para a fila sem estourar o prazo global (P1-8).
+      const restantes = lote.slice(idx)
+      for (const r of restantes) {
+        await db.$executeRaw(Prisma.sql`
+          UPDATE "billing_events"
+             SET "status" = 'pendente', "tentativas" = GREATEST(0, "tentativas" - 1),
+                 "lockedBy" = NULL, "lockedUntil" = NULL, "updatedAt" = now()
+           WHERE "id" = ${r.id} AND "cerca" = ${r.cerca} AND "lockedBy" = ${workerId} AND "status" = 'processando'`).catch(() => 0)
+      }
+      break
+    }
     let d: Desfecho | null = null
     let erro: string | null = null
     try {

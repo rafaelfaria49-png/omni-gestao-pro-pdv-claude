@@ -2,6 +2,7 @@ import { lerSaasFlags } from "@/lib/saas/flags"
 import { criarAdaptadorRegistro } from "@/lib/saas/email/registro"
 import { criarAdaptadorResend } from "@/lib/saas/email/resend"
 import type { AdaptadorEmail } from "@/lib/saas/email/tipos"
+import { modeloAutorizadoParaEnvioReal } from "@/lib/saas/comunicacao/politica"
 
 /**
  * Escolha do adaptador de email (falha FECHADA para envio real).
@@ -65,7 +66,14 @@ export function resolverConfiguracaoEmail(env: Env = process.env, deps: { fetchI
     motivo: "configurado",
     adaptador: {
       nome: "resend_restrito",
-      enviar: (m) => (destinoPermitido(m.para, destinos) ? resend.enviar(m) : registro.enviar(m)),
+      enviar: (m) => {
+        // SAAS-005 (§6): fail-closed — sem modelo conhecido/autorizado ou modelo novo da régua
+        // com REGUA_ENVIO_REAL_AUTORIZADO=false, NUNCA dispara email real no provedor.
+        if (!m.modelo || !modeloAutorizadoParaEnvioReal(m.modelo)) {
+          return registro.enviar(m)
+        }
+        return destinoPermitido(m.para, destinos) ? resend.enviar(m) : registro.enviar(m)
+      },
     },
   }
 }

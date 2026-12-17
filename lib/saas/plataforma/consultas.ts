@@ -78,6 +78,11 @@ export function mascararDocumento(doc: string | null | undefined): string | null
 
 function mascararDestinoNotificacao(destino: string, canal: string): string {
   if (canal === "email" && destino.includes("@")) return mascararEmail(destino)
+  if (canal === "whatsapp") {
+    const dig = destino.replace(/\D/g, "")
+    if (dig.length >= 6) return `+${dig.slice(0, 4)}****${dig.slice(-4)}`
+    return "***"
+  }
   return destino.slice(0, 80)
 }
 
@@ -740,9 +745,15 @@ export async function obterDetalheClienteComercial(
           canal: true,
           status: true,
           destino: true,
+          dedupeKey: true,
+          agendadoPara: true,
           tentativas: true,
           maxTentativas: true,
           ultimoErro: true,
+          ultimoErroTipo: true,
+          suprimidoMotivo: true,
+          origemNotificacaoId: true,
+          createdAt: true,
           updatedAt: true,
         },
         orderBy: { updatedAt: "desc" },
@@ -986,12 +997,21 @@ export async function obterDetalheClienteComercial(
     notificacoes: org.notifications.map((n) => ({
       id: n.id,
       modelo: n.modelo,
-      canal: n.canal === "email" ? "email" : "interno",
-      status: (n.status === "registrado" ? "enviado" : n.status) as DetalheClienteComercial["notificacoes"][number]["status"],
+      canal: (n.canal === "email" || n.canal === "whatsapp" ? n.canal : "interno") as "email" | "interno" | "whatsapp",
+      status: n.status as DetalheClienteComercial["notificacoes"][number]["status"],
       destinoMascarado: mascararDestinoNotificacao(n.destino, n.canal),
       tentativas: n.tentativas,
       maxTentativas: n.maxTentativas,
       ultimoErroCurto: n.ultimoErro ? n.ultimoErro.slice(0, 120) : null,
+      ultimoErroTipo: (n.ultimoErroTipo === "transitorio" || n.ultimoErroTipo === "permanente" || n.ultimoErroTipo === "desconhecido"
+        ? n.ultimoErroTipo
+        : null),
+      resultadoDesconhecido: n.ultimoErroTipo === "desconhecido" || n.status === "enviando",
+      suprimidoMotivo: n.suprimidoMotivo ? n.suprimidoMotivo.slice(0, 120) : null,
+      origemNotificacaoId: n.origemNotificacaoId ?? null,
+      ehReenvio: n.dedupeKey.startsWith("reenvio-plataforma:"),
+      criadoEm: n.createdAt.toISOString(),
+      agendadoPara: n.agendadoPara.toISOString(),
       atualizadoEm: n.updatedAt.toISOString(),
     })),
     auditoria,

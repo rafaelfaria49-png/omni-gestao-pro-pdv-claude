@@ -27,9 +27,19 @@ const CTX_CRON = (organizationId: string) => ({ organizationId, adminUserId: "si
 
 type Db = PrismaClient
 
-export async function conciliarCobrancas(db: Db, adaptador: AdaptadorCobranca, prazo: { ate: number } = { ate: Date.now() + 30_000 }): Promise<ResumoCronCobranca> {
+export async function conciliarCobrancas(
+  db: Db,
+  adaptador: AdaptadorCobranca,
+  prazo: { ate: number; relogioMs?: () => number } = { ate: Date.now() + 30_000 },
+): Promise<ResumoCronCobranca> {
+  const relogio = prazo.relogioMs ?? Date.now
   const workerId = `cron-cobranca-${randomUUID()}`
-  const eventos = await processarEventosPendentes(db, adaptador, { workerId, limite: 20 })
+  const eventos = await processarEventosPendentes(db, adaptador, {
+    workerId,
+    limite: 20,
+    prazoAteMs: prazo.ate,
+    relogioMs: relogio,
+  })
   const operacoes = { conciliadas: 0, semProva: 0, vinculadas: 0 }
   const incertas = await db.$queryRaw<{ organizationId: string; tipo: TipoOperacao; chave: string; referenciaExterna: string }[]>(Prisma.sql`
     SELECT "organizationId", "tipo", "chave", "referenciaExterna" FROM "billing_operations"
@@ -40,7 +50,7 @@ export async function conciliarCobrancas(db: Db, adaptador: AdaptadorCobranca, p
        AND ("tipo" <> 'criar_checkout' OR "createdAt" < now() - make_interval(secs => ${VALIDADE_CHECKOUT_MS / 1000}::double precision))
      ORDER BY "updatedAt" LIMIT ${LIMITE_OPERACOES_CRON}::int`)
   for (const op of incertas) {
-    if (Date.now() > prazo.ate) break
+    if (relogio() > prazo.ate) break
     if (op.tipo === "cancelar_assinatura") {
       const c = await cancelarRenovacao(db, adaptador, CTX_CRON(op.organizationId), { chave: op.chave, assinaturaId: op.referenciaExterna }).catch(() => null)
       if (c?.ok && c.estado === "cancelada") operacoes.conciliadas += 1
@@ -98,7 +108,7 @@ export async function conciliarCobrancas(db: Db, adaptador: AdaptadorCobranca, p
             OR ("currentPeriodEnd" IS NOT NULL AND "currentPeriodEnd" < now() + interval '6 days' AND "ultimaConciliacaoEm" < now() - interval '1 hour'))
      ORDER BY "ultimaConciliacaoEm" ASC NULLS FIRST LIMIT ${LIMITE_ORGANIZACOES_CRON}::int`)
   for (const a of alvos) {
-    if (Date.now() > prazo.ate) break
+    if (relogio() > prazo.ate) break
     try {
       const r = await conciliarOrganizacao(db, adaptador, a.organizationId, "sistema:cron-cobranca")
       if (r.erro) organizacoes.comErro += 1

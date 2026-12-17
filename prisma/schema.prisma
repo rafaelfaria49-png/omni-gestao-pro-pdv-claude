@@ -4702,6 +4702,8 @@ model Organization {
   billingCharges    BillingCharge[]
   billingOperations BillingOperation[]
   billingEvents     BillingEvent[]
+  communicationPreferences    CommunicationPreference[]
+  internalNotificationStates  InternalNotificationState[]
 
   @@map("organizations")
 }
@@ -4837,7 +4839,7 @@ model NotificationOutbox {
   dados               Json          @default("{}")
   dedupeKey           String        @unique
   agendadoPara        DateTime      @default(now()) @db.Timestamptz(3)
-  /** pendente | enviando | enviado | registrado | falhou | cancelado */
+  /** pendente | enviando | enviado | registrado | falhou | cancelado | suprimido */
   status              String        @default("pendente")
   tentativas          Int           @default(0)
   maxTentativas       Int           @default(5)
@@ -4849,6 +4851,10 @@ model NotificationOutbox {
   ultimoErro          String?
   /** transitorio | permanente | desconhecido */
   ultimoErroTipo      String?
+  /** SAAS-005: motivo sanitizado quando suprimido por perda de elegibilidade ou opt-out. */
+  suprimidoMotivo     String?
+  /** SAAS-005: referência opcional à notificação de origem (ex.: evento interno ou reenvio). */
+  origemNotificacaoId String?
   provedor            String?
   provedorMensagemId  String?
   enviadoEm           DateTime?     @db.Timestamptz(3)
@@ -4859,7 +4865,81 @@ model NotificationOutbox {
   @@index([status, proximaTentativaEm])
   @@index([status, lockedUntil])
   @@index([organizationId])
+  @@index([origemNotificacaoId])
   @@map("notification_outbox")
+}
+
+/**
+ * Preferências de comunicação OPCIONAL por organização e canal — OMNI-SAAS-005 (aditivo).
+ * Comunicações essenciais (conta, segurança, contrato/cobrança) NÃO entram aqui e nunca podem ser
+ * suprimidas por descadastro comercial. CHECKs vivem na migration 20261217120000_saas_comunicacao_regua_005.
+ */
+model CommunicationPreference {
+  id                  String       @id @default(cuid())
+  organizationId      String
+  organization        Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  /** email | whatsapp */
+  canal               String
+  /** dicas_onboarding | retencao_conversao | novidades_comerciais */
+  categoria           String
+  habilitado          Boolean      @default(true)
+  /** padrao | painel_loja | link_descadastro | plataforma */
+  origemAlteracao     String       @default("padrao")
+  atualizadoPorId     String?
+  consentimentoVersao String?
+  createdAt           DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organizationId, canal, categoria])
+  @@index([organizationId])
+  @@map("communication_preferences")
+}
+
+/**
+ * Trilha imutável (append-only) de consentimento e descadastro — OMNI-SAAS-005 (aditivo).
+ * Gatilhos na migration impedem UPDATE/DELETE/TRUNCATE. Nunca guarda token bruto nem email cru.
+ */
+model CommunicationPreferenceLog {
+  id                  String   @id @default(cuid())
+  organizationId      String
+  /** email | whatsapp */
+  canal               String
+  /** dicas_onboarding | retencao_conversao | novidades_comerciais */
+  categoria           String
+  antesHabilitado     Boolean?
+  depoisHabilitado    Boolean
+  /** padrao | painel_loja | link_descadastro | plataforma */
+  origemAlteracao     String
+  atorId              String?
+  consentimentoVersao String?
+  ipHash              String?
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([organizationId, createdAt])
+  @@map("communication_preference_logs")
+}
+
+/**
+ * Estado de leitura/dispensa de avisos internos comerciais no dashboard — OMNI-SAAS-005 (aditivo).
+ * Completamente separado da autoridade de assinatura e cobrança: marcar como lido ou dispensado
+ * jamais altera direito de uso, vencimento ou mensalidade.
+ */
+model InternalNotificationState {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  adminUserId    String
+  chave          String
+  /** lida | dispensada */
+  estado         String
+  lidaEm         DateTime?    @db.Timestamptz(3)
+  dispensadaEm   DateTime?    @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organizationId, adminUserId, chave])
+  @@index([organizationId, adminUserId])
+  @@map("internal_notification_states")
 }
 
 /**
