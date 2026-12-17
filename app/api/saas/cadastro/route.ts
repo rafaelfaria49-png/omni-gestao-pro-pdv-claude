@@ -23,7 +23,7 @@ export async function POST(req: Request) {
         ...prep.ctx,
         gateRollout: async (codigoConvite: string | undefined) => {
           const gate = await validarGateRolloutPublico(prisma, { codigoConvite, segredo: prep.ctx.segredo })
-          return gate.permitido ? { permitido: true as const } : { permitido: false as const, mensagem: gate.mensagem }
+          return gate.permitido ? { permitido: true as const } : { permitido: false as const, mensagem: gate.mensagem, limiteDiario: gate.status === 429 }
         },
       }
     : prep.ctx

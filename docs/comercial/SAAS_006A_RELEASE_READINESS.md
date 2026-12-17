@@ -37,7 +37,7 @@
 |---|---|---|---|---|
 | **F-01** — Griefing de `SignupRequest` pendente por terceiro (mesmo email) | Quem sabe o email e resolve captchas substitui o pendente (o link anterior morre) e pode esgotar o teto de reenvios por até 24 h. **Sem sequestro:** a conta só nasce com o token (caixa do titular) **e** a senha gravada. | A primeira versão do 006A (Antigravity) passou a **ignorar** envios de outra origem (`ipHash` diferente). A revisão desta etapa provou que isso **piorava** o risco: quem chegasse primeiro travaria o titular por 24 h com **um único** captcha (o titular não confirma com a senha do terceiro e o reenvio dele era descartado; IP móvel muda a todo momento). **Revertido** para "o mais novo vale" (comportamento aprovado no 001B). | `lib/saas/release-readiness-006a.pg.test.ts` teste 1 (titular de outra origem retoma o pendente aberto por terceiro: token e senha trocados, link do terceiro morto) | **Residual P2 aceito, não resolvido.** Contenção: Turnstile + limite por IP/global + rollout `convite`/`limite_diario`. Solução definitiva proposta (exige contrato novo, fora do 006A): o dono da caixa postal, ao abrir o link, poder "descartar este cadastro e recomeçar". |
 | **F-04** — Abuso de múltiplos testes gratuitos (variações de email e WhatsApp) | `+suffix`, pontos em Gmail/`googlemail.com` e lock em `TrialGrant` existiam, mas WhatsApp com zero à esquerda no DDD (`011999990000`) gerava hash diferente de `119999990000`. | Em `lib/saas/cadastro/contrato.ts` (`normalizarWhatsapp`), zeros iniciais são removidos antes de normalizar o DDI `55`, unificando `(011) 99999-0000`, `11999990000` e `+55 11 99999-0000` no mesmo hash canônico de `TrialGrant`, preservando advisory lock transacional na criação. | `lib/saas/release-readiness-006a.test.ts` (normalização) — a trava consultiva do `TrialGrant` já era provada em `cadastro.pg.test.ts` (001B) | **Mitigado em código** (abuso com identidades sintéticas totalmente distintas permanece risco operacional residual monitorado via alertas de cadastro e rollout `convite` / `limite_diario`) |
-| **F-07** — Spoofing de cabeçalho de IP (`x-forwarded-for`) em rate limiting | Sem proxy confiável configurado, `x-forwarded-for` poderia ser forjado fora da Vercel. | `lib/saas/flags.ts` (`pendenciasAberturaPublica`) bloqueia ativação pública caso `VERCEL !== "1"` ou `SAAS_PROXY_CONFIAVEL !== "vercel"`. Fora de proxy confiável, a chave de IP cai para bucket conservador compartilhado (`sem-proxy-confiavel`). | `lib/saas/release-readiness-006a.test.ts` (`pendenciasAberturaPublica`) | **Contido por gate fail-closed** (falha restritiva, nunca permissiva). Abrir ao público exige `VERCEL=1` + `SAAS_PROXY_CONFIAVEL=vercel` + liberação literal. |
+| **F-07** — Spoofing de cabeçalho de IP (`x-forwarded-for`) em rate limiting | Sem proxy confiável configurado, `x-forwarded-for` poderia ser forjado fora da Vercel. | `lib/saas/flags.ts` (`pendenciasAberturaPublica`) bloqueia ativação pública caso `VERCEL !== "1"` ou `SAAS_PROXY_CONFIAVEL !== "vercel"`. Fora de proxy confiável, a chave de IP cai para bucket conservador compartilhado (`origem-sem-proxy-confiavel`, `lib/saas/cadastro/http.ts`). | `lib/saas/release-readiness-006a.test.ts` (`pendenciasAberturaPublica`) | **Contido por gate fail-closed** (falha restritiva, nunca permissiva). Abrir ao público exige `VERCEL=1` + `SAAS_PROXY_CONFIAVEL=vercel` + liberação literal. |
 
 ### 2.2 Isolamento Absoluto de Ambientes (Pontos A e B do Orquestrador)
 
@@ -243,7 +243,27 @@ painel (004B) e o aviso interno de pagamento (005) foram cobertos dentro da jorn
 - F-01 griefing (P2) · F-07 balde único fora da Vercel (contido por gate) · abuso de teste com
   identidades totalmente distintas (operacional).
 - Cron sem `statement_timeout` no banco (P2, §6.1).
+- Cota do rollout consumida por **tentativa** (depois do captcha), não por cadastro novo: com IPs e
+  captchas resolvidos dá para esgotar as vagas do dia; reenvios legítimos também gastam usos do convite
+  (P2, revisão independente). Mantido de propósito: cobrar só ao criar o pedido faria a recusa depender
+  de o email já existir (oráculo de enumeração). Mitigação na operação: teto diário baixo + convite.
+- Convites: sem ferramenta de emissão e sem teto total (P2) — pré-requisito da Etapa 3A do 006C.
+- Ambiente contraditório em Production derruba também os emails transacionais (marcados `registrado`,
+  terminal). Agora emite `saas_email_ambiente_contraditorio` em ambiente hospedado; não há alerta externo.
+- Comportamento local deliberado: `SAAS_LABORATORIO_ID` + `SAAS_COBRANCA_AMBIENTE=sandbox` passou a
+  resolver `bloqueado_contradicao` (antes `sandbox`).
 - 3 alertas sem métrica alimentada e nenhum destino externo de alerta (§6.2).
 - CTA preparado só visível com a liberação; layout dele dentro da linha de botões do hero ainda não foi
   conferido visualmente (só aparece com `ATIVACAO_COMERCIAL_LIBERADA=true`).
 - Textos jurídicos, identidade do operador e email de contato de `/privacy` dependem do Founder (D-15).
+
+### 9.4 Auditoria independente adversarial (HEAD `30b8b35`)
+
+Revisor independente (agente separado, somente leitura, sem o contexto desta sessão) sobre
+`bc72831..30b8b35`: **APPROVE_WITH_NITS · P0 = 0 · P1 = 0**. Confirmou: Production nunca vira
+sandbox/laboratório; transacionais preservados em configuração correta; gate de rollout sem bypass e
+sem oráculo de email; raciocínio do F-01 correto (bcrypt + compare-and-set na confirmação); timeouts
+com estouro máximo de ~500 ms por chamada; telemetria sem PII; lojas legadas intocadas.
+Tratados no commit seguinte: `limite_diario` passa a responder **429** (`ROLLOUT_LIMITE`) em vez de 403;
+evento `saas_email_ambiente_contraditorio` em ambiente hospedado; correções de documentação. Demais P2
+registrados em §9.3.

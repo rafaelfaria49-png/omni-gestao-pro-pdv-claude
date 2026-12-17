@@ -111,9 +111,9 @@ Interromper imediatamente a janela caso ocorra qualquer um dos eventos abaixo:
    - Monitorar `storeEntitlements` em sombra; confirmar 0 recusas virtuais indevidas em lojas legadas.
 3. **Fase 2 — Enforcement + Cobrança controlada para organização teste do Founder:**
    - Ligar `SAAS_ENTITLEMENT_ENFORCE=on` (somente organizações com `organizationId != NULL` são afetadas; legadas seguem plenas).
-   - Validar ciclo real com conta de teste do próprio Founder em Production.
+   - **Atenção:** cobrança em Production é impossível por desenho — `COBRANCA_PRODUCAO_LIBERADA` é literal `false` e o Sandbox é recusado com `VERCEL_ENV=production`. Validar o ciclo pago em Production exige antes uma mudança de código revisada (liberação literal + adaptador de produção homologado no 006B). Nesta fase, só enforcement sobre uma organização de teste do Founder, sem cobrança.
 4. **Fase 3 — Rollout gradual de cadastro público:**
-   - Etapa 3A: `SAAS_CADASTRO_ROLLOUT_MODO=convite` (convites HMAC individuais, revogáveis e auditáveis).
+   - Etapa 3A: `SAAS_CADASTRO_ROLLOUT_MODO=convite` (convites HMAC individuais, revogáveis e auditáveis). **Pré-requisito ainda não implementado:** ferramenta restrita ao Founder para emitir convites (hoje `gerarConviteRollout` só é chamada por testes) e validade curta por padrão — o teto é por dia (3), sem teto total, e o convite é portador (não amarrado a um email).
    - Etapa 3B: `SAAS_CADASTRO_ROLLOUT_MODO=limite_diario` (`SAAS_CADASTRO_LIMITE_DIARIO=10`; padrão do código sem a variável = 20).
    - Etapa 3C: `SAAS_CADASTRO_ROLLOUT_MODO=aberto` (somente após validação de capacidade, cron e observabilidade).
 

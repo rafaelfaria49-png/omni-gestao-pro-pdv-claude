@@ -100,7 +100,7 @@ describe("OMNI-SAAS-006A · PostgreSQL Real (Release Readiness)", () => {
     const gateRollout = async (codigoConvite: string | undefined) => {
       chamadasGate++
       const g = await validarGateRolloutPublico(db, { codigoConvite, segredo: SEGREDO, env })
-      return g.permitido ? { permitido: true as const } : { permitido: false as const, mensagem: g.mensagem }
+      return g.permitido ? { permitido: true as const } : { permitido: false as const, mensagem: g.mensagem, limiteDiario: g.status === 429 }
     }
     const base = {
       nome: "Robo", nomeLoja: "Loja Robo", whatsapp: "11977771111", senha: "SenhaRoboForte2026!", confirmacaoSenha: "SenhaRoboForte2026!",
@@ -123,7 +123,7 @@ describe("OMNI-SAAS-006A · PostgreSQL Real (Release Readiness)", () => {
     const recusado = await registrarCadastro(db, { ...base, email: "pessoa2@saas-006a-gate.invalid" }, {
       segredo: SEGREDO, ip: "192.0.2.51", verificarCaptcha: async () => true, custoBcrypt: 4, gateRollout,
     })
-    expect(recusado).toMatchObject({ ok: false, codigo: "ROLLOUT" })
+    expect(recusado).toMatchObject({ ok: false, codigo: "ROLLOUT_LIMITE" })
     expect(await db.signupRequest.count({ where: { emailNormalizado: "pessoa2@saas-006a-gate.invalid" } })).toBe(0)
   })
 
