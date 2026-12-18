@@ -32,7 +32,9 @@ read -r ART_ID ART_NAME < <(gh api "repos/$REPO/actions/runs/$RUN/artifacts" \
 case "$ART_NAME" in *-linux-x64-*) ;; *) echo "artefato $ART_NAME não é linux-x64" >&2; exit 1 ;; esac
 
 # URL assinada (expira em ~1 min); só ela vai para o servidor.
-URL=$(gh api -i "repos/$REPO/actions/artifacts/$ART_ID/zip" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="location:"{print $2; exit}')
+# `gh api` segue o redirect; curl sem -L devolve o 302 com a URL assinada. O token não sai daqui.
+URL=$(curl -sS -o /dev/null -D - -H "Authorization: Bearer $(gh auth token)" -H "Accept: application/vnd.github+json" \
+  "https://api.github.com/repos/$REPO/actions/artifacts/$ART_ID/zip" | tr -d '\r' | awk 'tolower($1)=="location:"{print $2; exit}')
 [ -n "$URL" ] || { echo "não foi possível obter a URL do artefato" >&2; exit 1; }
 
 echo "publicando $ART_NAME (run $RUN) em $HOST"

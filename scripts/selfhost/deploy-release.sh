@@ -39,7 +39,9 @@ switch_to() {
   local dir=$1
   set_env_sha "$(release_sha "$dir")"
   ln -sfn "$dir" "$ROOT/current.new" && mv -T "$ROOT/current.new" "$ROOT/current"
-  systemctl restart "$SERVICE"
+  # Falha de start (ex.: preflight recusando o datasource) não pode abortar o script sob `set -e`:
+  # quem decide é o health check, que dispara a volta automática.
+  systemctl restart "$SERVICE" || log "systemctl restart falhou para $(basename "$dir")"
 }
 
 healthy() {
@@ -90,8 +92,13 @@ case "${1:-}" in
     fi ;;
   rollback)
     prev=$(previous_release); [ -n "$prev" ] || die "não há release anterior"
+    cur=$(current_release)
     log "rollback para $(basename "$prev")"; switch_to "$prev"
-    healthy "$prev" && log "rollback OK" || die "rollback falhou: ver journalctl -u $SERVICE" ;;
+    if healthy "$prev"; then log "rollback OK"; else
+      log "rollback falhou em $(basename "$prev") (ver journalctl -u $SERVICE); voltando para $(basename "$cur")"
+      switch_to "$cur"; healthy "$cur" && log "restaurado $(basename "$cur")" || log "restauração também falhou"
+      exit 1
+    fi ;;
   status)
     log "current: $(basename "$(current_release)")"; ls -1t "$RELEASES"
     curl -fsS --max-time 3 "$HEALTH_URL" && echo
