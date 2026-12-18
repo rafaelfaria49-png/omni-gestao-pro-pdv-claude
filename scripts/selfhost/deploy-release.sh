@@ -5,6 +5,8 @@
 #   deploy-release.sh publish <pacote.tar.gz> <pacote.tar.gz.sha256>
 #   deploy-release.sh rollback            # volta para a release anterior a `current`
 #   deploy-release.sh status
+#   deploy-release.sh applied                    # lista migrations aplicadas (leitura, READ ONLY)
+#   deploy-release.sh check <dir-alvo> [<dir-origem>]   # só a trava de schema, sem trocar nada
 #
 # O pacote é o artefato do workflow `selfhost-linux-release.yml` (nunca compilado no servidor).
 # Não executa migration nem escreve no banco: troca o symlink, ajusta OMNI_GIT_COMMIT_SHA no
@@ -33,6 +35,54 @@ set_env_sha() {
   grep -v '^OMNI_GIT_COMMIT_SHA=' "$ENV_FILE" > "$tmp" || true
   echo "OMNI_GIT_COMMIT_SHA=$sha" >> "$tmp"
   install -o root -g omni -m 0640 "$tmp" "$ENV_FILE"; rm -f "$tmp"
+}
+
+# --- Trava de consistência código × schema (GOAL INFRA-OMNI-PRODUCTION-READINESS-006) -------------
+# Nunca escreve no banco: lê _prisma_migrations numa transação READ ONLY com a DIRECT_URL do runtime.
+# Recusa (1) colocar no ar código que conhece migration ainda não aplicada (código à frente do schema
+# quebra telas), salvo as listadas em OMNI_MIGRATIONS_ALLOWED_PENDING (feature desligada, decisão
+# registrada); (2) voltar para código que não conhece uma migration CONTRACT já aplicada (rollback
+# atravessando drop/rename). Migrations aditivas aplicadas e desconhecidas do alvo são permitidas.
+env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"; }
+
+applied_migrations() {
+  local url; url=$(env_value DIRECT_URL); [ -n "$url" ] || url=$(env_value DATABASE_URL)
+  [ -n "$url" ] || return 1
+  # psql não aceita parâmetros do Prisma (pgbouncer, connection_limit...): mantém só os de libpq.
+  local base=${url%%\?*} q=${url#*\?} keep=() kv
+  [ "$q" != "$url" ] || q=
+  IFS='&' read -ra parts <<<"$q"
+  for kv in "${parts[@]}"; do case ${kv%%=*} in sslmode|channel_binding|connect_timeout|options) keep+=("$kv");; esac; done
+  url=$base; [ ${#keep[@]} -eq 0 ] || url="$base?$(IFS='&'; echo "${keep[*]}")"
+  PGCONNECT_TIMEOUT=10 psql "$url" -qAtX -v ON_ERROR_STOP=1 \
+    -c "begin transaction read only" \
+    -c "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1" \
+    -c "commit" 2>/dev/null
+}
+
+schema_guard() {
+  local target=$1 cur=${2:-} applied allowed missing=() crossing=() m
+  [ "${OMNI_SKIP_SCHEMA_GUARD:-}" != 1 ] || { log "AVISO: trava de schema ignorada (OMNI_SKIP_SCHEMA_GUARD=1)"; return 0; }
+  jq -e '.migrationSet | type == "array"' "$target/RELEASE.json" >/dev/null 2>&1 \
+    || die "release $(basename "$target") sem inventário de migrations (pacote anterior ao GOAL 006); use OMNI_SKIP_SCHEMA_GUARD=1 só com verificação manual"
+  applied=$(applied_migrations) || die "não foi possível ler _prisma_migrations (somente leitura); nada foi alterado"
+  allowed=$(env_value OMNI_MIGRATIONS_ALLOWED_PENDING | tr ', ' '\n\n')
+  while read -r m; do
+    [ -n "$m" ] || continue
+    grep -qxF "$m" <<<"$applied" && continue
+    grep -qxF "$m" <<<"$allowed" && { log "pendente permitida: $m"; continue; }
+    missing+=("$m")
+  done < <(jq -r '.migrationSet[]' "$target/RELEASE.json")
+  [ ${#missing[@]} -eq 0 ] || die "código à frente do schema: $(basename "$target") precisa de ${missing[*]} (aplicar a migration antes, pelo fluxo de MIGRATIONS.md)"
+  if [ -n "$cur" ] && [ -f "$cur/RELEASE.json" ]; then
+    while read -r m; do
+      [ -n "$m" ] || continue
+      grep -qxF "$m" <<<"$applied" || continue
+      jq -e --arg m "$m" '.migrationSet | index($m)' "$target/RELEASE.json" >/dev/null || crossing+=("$m")
+    done < <(jq -r '.contractMigrations[]? // empty' "$cur/RELEASE.json")
+    [ ${#crossing[@]} -eq 0 ] || die "rollback atravessaria migration CONTRACT já aplicada: ${crossing[*]} (o código de $(basename "$target") não a tolera)"
+  fi
+  log "schema OK para $(basename "$target"): $(jq '.migrationSet | length' "$target/RELEASE.json") migrations conhecidas, todas aplicadas ou permitidas"
 }
 
 switch_to() {
@@ -78,6 +128,8 @@ case "${1:-}" in
     if grep -E '(^|/)\.env' <<<"$list" >/dev/null; then die "pacote contém .env"; fi
     tar -C "$RELEASES" -xzf "$pkg"; chown -R omni:omni "$RELEASES/$top"
     prev=$(current_release)
+    # Trava antes de qualquer troca; se recusar, remove a pasta extraída (nada mudou no ar).
+    ( schema_guard "$RELEASES/$top" "$prev" ) || { rm -rf "${RELEASES:?}/$top"; exit 1; }
     log "publicando $top (anterior: ${prev:+$(basename "$prev")})"
     switch_to "$RELEASES/$top"
     if healthy "$RELEASES/$top"; then
@@ -93,15 +145,20 @@ case "${1:-}" in
   rollback)
     prev=$(previous_release); [ -n "$prev" ] || die "não há release anterior"
     cur=$(current_release)
+    schema_guard "$prev" "$cur"
     log "rollback para $(basename "$prev")"; switch_to "$prev"
     if healthy "$prev"; then log "rollback OK"; else
       log "rollback falhou em $(basename "$prev") (ver journalctl -u $SERVICE); voltando para $(basename "$cur")"
       switch_to "$cur"; healthy "$cur" && log "restaurado $(basename "$cur")" || log "restauração também falhou"
       exit 1
     fi ;;
+  applied)
+    applied_migrations || die "não foi possível ler _prisma_migrations" ;;
+  check)
+    t=${2:?pasta da release}; schema_guard "$t" "${3:-$(current_release)}" ;;
   status)
     log "current: $(basename "$(current_release)")"; ls -1t "$RELEASES"
     curl -fsS --max-time 3 "$HEALTH_URL" && echo
     systemctl --no-pager --lines=0 status "$SERVICE" | head -n 3 ;;
-  *) die "uso: $0 publish <pkg> <sha256> | rollback | status" ;;
+  *) die "uso: $0 publish <pkg> <sha256> | rollback | check <dir> | applied | status" ;;
 esac

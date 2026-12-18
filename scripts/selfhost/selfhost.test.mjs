@@ -6,8 +6,23 @@ import { test } from 'node:test'
 
 import { CANONICAL_SELFHOST_DEPLOYMENT_ID } from '../../lib/deploy/deployment-runtime.mjs'
 import {
-  BUILD_ENV_DENYLIST, buildChildEnv, main, rootEnvFiles, scanForSecrets, STEPS, validateBuildEnv,
+  BUILD_ENV_DENYLIST, buildChildEnv, main, migrationInventory, rootEnvFiles, scanForSecrets, STEPS, validateBuildEnv,
 } from './build-release.mjs'
+
+test('build: inventário de migrations lista pastas com migration.sql e marca CONTRACT', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-mig-'))
+  const mk = (n, files) => { fs.mkdirSync(path.join(root, 'prisma', 'migrations', n), { recursive: true }); for (const f of files) fs.writeFileSync(path.join(root, 'prisma', 'migrations', n, f), '') }
+  mk('0002_b', ['migration.sql', 'CONTRACT'])
+  mk('0001_a', ['migration.sql'])
+  mk('0003_sem_sql', ['README.md'])
+  fs.writeFileSync(path.join(root, 'prisma', 'migrations', 'migration_lock.toml'), '')
+  assert.deepEqual(migrationInventory(root), { names: ['0001_a', '0002_b'], contract: ['0002_b'] })
+  assert.deepEqual(migrationInventory(path.join(root, 'nada')), { names: [], contract: [] })
+  // O repositório real: todas as migrations conhecidas, nenhuma CONTRACT hoje.
+  const real = migrationInventory(path.resolve(import.meta.dirname, '..', '..'))
+  assert.ok(real.names.length >= 45)
+  assert.deepEqual(real.contract, [])
+})
 import { evaluatePreflight } from './preflight.mjs'
 import { verifyClientBundle } from './verify-client-bundle.mjs'
 import { stagingRefusals } from './homologate-staging.mjs'

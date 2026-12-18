@@ -118,6 +118,22 @@ export function scanForSecrets(dir) {
   return findings
 }
 
+/**
+ * Inventário das migrations que este código conhece (nomes de pasta, ordenados) e das
+ * marcadas como destrutivas (arquivo `CONTRACT` na pasta: drop/rename que código antigo
+ * não tolera). Usado por deploy-release.sh para recusar publicar código à frente do
+ * schema e rollback para trás de uma migration CONTRACT. Só lê arquivos; não abre banco.
+ */
+export function migrationInventory(root) {
+  const dir = path.join(root, 'prisma', 'migrations')
+  if (!fs.existsSync(dir)) return { names: [], contract: [] }
+  const names = fs.readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, 'migration.sql')))
+    .map((d) => d.name).sort()
+  const contract = names.filter((n) => fs.existsSync(path.join(dir, n, 'CONTRACT')))
+  return { names, contract }
+}
+
 function run([cmd, args], env, cwd) {
   const res = spawnSync(cmd, args, { stdio: 'inherit', env, cwd, shell: process.platform === 'win32' })
   return res.error ? 1 : (res.status ?? 1)
@@ -170,6 +186,7 @@ export function main({ env = process.env, root = process.cwd(), log = console.lo
   }
 
   const files = walk(out)
+  const inventory = migrationInventory(root)
   const manifest = {
     schema: 'omni-selfhost-release/1',
     commit: sha,
@@ -182,6 +199,8 @@ export function main({ env = process.env, root = process.cwd(), log = console.lo
     files: files.length,
     serverSha256: sha256(path.join(out, 'server.js')),
     migrations: 'not-executed',
+    migrationSet: inventory.names,
+    contractMigrations: inventory.contract,
   }
   fs.writeFileSync(path.join(out, 'RELEASE.json'), JSON.stringify(manifest, null, 2) + '\n')
   log(`SELFHOST_BUILD_OK ${path.relative(root, out)} files=${files.length}`)
