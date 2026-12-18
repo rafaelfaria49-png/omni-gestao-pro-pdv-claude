@@ -1,6 +1,8 @@
 # Pacote self-host Linux do OmniGestão Pro (INFRA-OMNI-LINUX-RELEASE-004).
 #
-# SOMENTE disparo manual (workflow_dispatch). Não roda em push/PR, não publica,
+# Disparo manual (workflow_dispatch) ou push NA BRANCH DE INFRAESTRUTURA abaixo — o
+# GitHub só aceita dispatch de workflow que já existe na branch padrão, e este ainda
+# não foi mergeado. O push usa x64 + preview. Nunca roda em PR nem na main; não publica,
 # não faz deploy, não executa migrations e não lê nenhum secret do repositório.
 # Runners GitHub-hosted padrão (repositório público ⇒ minutos sem custo);
 # nenhum runner pago/larger. Artefato com retenção curta (3 dias).
@@ -9,6 +11,8 @@
 name: selfhost-linux-release
 
 on:
+  push:
+    branches: [infra/omni-self-hosting-003]
   workflow_dispatch:
     inputs:
       arch:
@@ -26,17 +30,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: selfhost-linux-release-${{ github.ref }}-${{ inputs.arch }}
+  group: selfhost-linux-release-${{ github.ref }}-${{ inputs.arch || 'x64' }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: build (${{ inputs.arch }}, ${{ inputs.deploy_env }})
-    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    name: build (${{ inputs.arch || 'x64' }}, ${{ inputs.deploy_env || 'preview' }})
+    runs-on: ${{ (inputs.arch || 'x64') == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     env:
       OMNI_DEPLOY_PLATFORM: selfhost
-      OMNI_DEPLOY_ENV: ${{ inputs.deploy_env }}
+      OMNI_DEPLOY_ENV: ${{ inputs.deploy_env || 'preview' }}
       OMNI_GIT_COMMIT_SHA: ${{ github.sha }}
       OMNI_GIT_COMMIT_REF: ${{ github.ref_name }}
       NEXT_TELEMETRY_DISABLED: "1"
@@ -123,7 +127,7 @@ jobs:
         run: |
           set -euo pipefail
           SHA12="${{ steps.pkg.outputs.sha12 }}"
-          NAME="omni-selfhost-${SHA12}-linux-${{ inputs.arch }}"
+          NAME="omni-selfhost-${SHA12}-linux-${{ inputs.arch || 'x64' }}"
           mkdir -p out
           tar -C dist/selfhost -czf "out/${NAME}.tar.gz" "$SHA12"
           cp "dist/selfhost/${SHA12}/RELEASE.json" "out/${NAME}.RELEASE.json"
@@ -132,7 +136,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: omni-selfhost-${{ steps.pkg.outputs.sha12 }}-linux-${{ inputs.arch }}-${{ inputs.deploy_env }}
+          name: omni-selfhost-${{ steps.pkg.outputs.sha12 }}-linux-${{ inputs.arch || 'x64' }}-${{ inputs.deploy_env || 'preview' }}
           path: out/
           retention-days: 3
           if-no-files-found: error
