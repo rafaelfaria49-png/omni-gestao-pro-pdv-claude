@@ -29,6 +29,11 @@
 4. Janela: sincronizar vendas offline (D2), trocar o callback Meta (D4) e o DNS do domínio próprio.
 5. Monitorar e, só depois de estável, remover os endpoints antigos.
 
+> **Atualização GOAL 006:** o Desktop instalado bloqueia o *redirect* para outra origem (`will-redirect`
+> passa por `classifyNavigation`). A origem antiga **não pode redirecionar** enquanto houver Desktop antigo
+> em uso; ela continua servindo o app até a release nova do Desktop chegar a todos os caixas.
+> Ordem detalhada em `PRODUCTION_RUNBOOK.md` §4.
+
 ## 3. Pré-requisitos que não são código
 
 - Decidir o domínio canônico (Founder).

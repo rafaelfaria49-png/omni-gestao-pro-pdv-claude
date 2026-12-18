@@ -63,7 +63,15 @@ servidor baixar o artefato do GitHub Actions, conferir o SHA-256 e chamar
 symlink, `OMNI_GIT_COMMIT_SHA` reescrito a partir do `RELEASE.json`, health check pelo `buildId` e
 rollback automático. `omni-deploy rollback` volta para a release anterior e, se ela não subir
 (ex.: preflight recusando o datasource), restaura a atual. Monitor leve em `monitor/`
-(timer de 5 min, sem tocar o banco). Procedimento manual equivalente:
+(timer de 5 min, sem tocar o banco).
+
+Desde o GOAL 006 há duas mudanças:
+- toda publicação e todo rollback passam pela **trava código × schema**: leitura READ ONLY de
+  `_prisma_migrations`, que recusa código à frente do schema e rollback através de migration CONTRACT;
+- produção usa `scripts/selfhost/publish-production.sh`, que exige artefato *production*, commit na `main` e
+  confirmação do sha12.
+
+Ver `PRODUCTION_RUNBOOK.md`. Procedimento manual equivalente (sem a trava):
 
 ```bash
 # no servidor (usuário com sudo), release já copiada para /tmp
