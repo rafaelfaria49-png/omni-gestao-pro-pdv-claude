@@ -56,6 +56,15 @@ do build: build em Windows só serve para smoke local.
 
 ## 3. Publicação
 
+**Automatizado (homologado no GOAL INFRA-OMNI-AWS-STAGING-005):**
+`scripts/selfhost/publish-staging.sh <run_id>` (na máquina do operador, com `gh` autenticado) faz o
+servidor baixar o artefato do GitHub Actions, conferir o SHA-256 e chamar
+`/usr/local/sbin/omni-deploy publish` (= `scripts/selfhost/deploy-release.sh`): troca atômica do
+symlink, `OMNI_GIT_COMMIT_SHA` reescrito a partir do `RELEASE.json`, health check pelo `buildId` e
+rollback automático. `omni-deploy rollback` volta para a release anterior e, se ela não subir
+(ex.: preflight recusando o datasource), restaura a atual. Monitor leve em `monitor/`
+(timer de 5 min, sem tocar o banco). Procedimento manual equivalente:
+
 ```bash
 # no servidor (usuário com sudo), release já copiada para /tmp
 sudo -u omni mkdir -p /srv/omni-gestao/releases/<sha12>

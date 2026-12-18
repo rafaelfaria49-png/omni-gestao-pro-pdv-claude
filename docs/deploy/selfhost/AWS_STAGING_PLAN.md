@@ -1,5 +1,14 @@
 # Plano exato: staging self-host na AWS
 
+> **EXECUTADO em 2026-12-18 (GOAL INFRA-OMNI-AWS-STAGING-005), com desvios:**
+> - Região **us-east-2 (Ohio)**: a conta Pixel Perfect (plano gratuito) bloqueia sa-east-1 por SCP.
+> - Banco: um projeto Neon de teste em Ohio.
+> - Instância: Lightsail `medium_3_0` (4 GB).
+>
+> Estado real, medições e plano definitivo:
+> `docs/ai-execution/_evidence/INFRA-OMNI-AWS-STAGING-005/README.md`.
+> O texto abaixo é o plano original.
+
 > INFRA-OMNI-LINUX-RELEASE-004. **Plano, não execução.** Cada passo marcado com 🔒 exige
 > autorização específica do Founder: criação de recurso AWS, push, disparo de workflow ou DNS.
 > Sem Docker, sem Coolify.
