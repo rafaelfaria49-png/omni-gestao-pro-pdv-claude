@@ -4,6 +4,7 @@ import {
   isIsolatedGestorMoneyPreview,
   isPlanOrSupport,
   isPublicPath,
+  isSaasPaginaPublica,
   resolveProxyEntry,
   type ProxyEntryDecision,
 } from "@/lib/auth/proxy-session-gate"
@@ -174,3 +175,5 @@ it.each(["/privacy/internal", "/privacy-admin", "/client-privacy-cache.js/privat
 // OMNI-SAAS-VENDAS-SIMPLES-LANDING-COMERCIAL-001: só a página comercial e a sua imagem OG ficam públicas.
 it.each(["/gestao-lojas", "/gestao-lojas/", "/gestao-lojas/opengraph-image", "/gestao-lojas/opengraph-image-1a2b3c"])("%s é público (página comercial)", (p) => { expect(isPublicPath(p)).toBe(true); expect(entrar(p, false)).toEqual({ kind: "allow" }) })
 it.each(["/gestao-lojas/admin", "/gestao-lojas-interno", "/gestao-lojasx", "/dashboard/plataforma"])("%s NÃO fica público por herança da página comercial", (p) => { expect(isPublicPath(p)).toBe(false); expect(entrar(p, false).kind).toBe("redirect-login") })
+it.each(["/cadastro", "/cadastro/", "/cadastro/verificar", "/cadastro/termos", "/recuperar-senha", "/redefinir-senha/"])("%s é público (SAAS-001B)", (p) => { expect(isPublicPath(p)).toBe(true); expect(isSaasPaginaPublica(p)).toBe(true); expect(entrar(p, false)).toEqual({ kind: "allow" }) })
+it.each(["/cadastro/admin", "/cadastros", "/cadastro-x", "/cadastro/verificar/x", "/redefinir-senha/abc"])("%s NÃO fica público por herança do cadastro", (p) => { expect(isPublicPath(p)).toBe(false); expect(isSaasPaginaPublica(p)).toBe(false); expect(entrar(p, false).kind).toBe("redirect-login") })

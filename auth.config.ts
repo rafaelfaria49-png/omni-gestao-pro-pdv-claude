@@ -35,11 +35,18 @@ export const authConfig = {
       session.user.role = (token.role as string) ?? "OPERADOR"
       session.user.lojaId = (token.lojaId as string | null) ?? null
       session.user.platformAuthority = token.platformAuthority === true
+      session.user.platformOperatorRole =
+        token.platformOperatorRole === "PLATFORM_ADMIN" || token.platformOperatorRole === "PLATFORM_SUPORTE"
+          ? token.platformOperatorRole
+          : null
       session.user.billingAccess = token.billingAccess === true
       session.user.accessScope = typeof token.accessScope === "string" || token.accessScope === null ? token.accessScope : undefined
       session.user.mustChangePassword = token.mustChangePassword === true
       session.user.sessionVersion = typeof token.sessionVersion === "number" ? token.sessionVersion : 0
       session.user.storeModules = (token.storeModules ?? {}) as NonNullable<typeof session.user.storeModules>
+      // OMNI-SAAS-002: modo comercial por loja (recalculado no `jwt` a cada `auth()`); ausente = não calculado.
+      if (token.storeEntitlements && typeof token.storeEntitlements === "object") session.user.storeEntitlements = token.storeEntitlements
+      else delete session.user.storeEntitlements
       session.user.storeAccess = token.platformAuthority === true ? "all" : "restricted"
       const raw = String(token.allowedStoreIdsJson || "").trim()
       if (session.user.storeAccess === "restricted") {

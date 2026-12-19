@@ -22,6 +22,7 @@
  * vivem em `DevolucaoVenda.payload` (schema `pdv-troca-v1`).
  */
 import "server-only"
+import { assertEscritaPermitida, type TxEscrita } from "@/lib/saas/escrita-permitida"
 
 import { createHash } from "node:crypto"
 import type { Prisma } from "@/generated/prisma"
@@ -292,6 +293,16 @@ async function registrarNaTransacao(
 
   const replay1 = await replayExistente(tx, input, requestHash)
   if (replay1) return { replayed: true, resultado: replay1 }
+
+  // SAAS-002 (§6.3): depois do replay, antes de qualquer escrita. Modo limitado: só na sessão aberta
+  // antes do limite (a da regularização, quando houver) e dentro de 24 h.
+  await assertEscritaPermitida(tx as unknown as TxEscrita, storeId, {
+    tipo: "movimento_caixa",
+    acao: "troca",
+    sessaoId: (input.regularizacao?.sessaoId ?? input.sessaoId)?.trim() || null,
+    terminalId: input.terminalId?.trim() || null,
+    aceitaSessaoFechada: Boolean(input.regularizacao),
+  })
 
   const venda = await tx.venda.findFirst({
     where: { storeId, pedidoId },

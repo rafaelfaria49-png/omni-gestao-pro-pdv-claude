@@ -9,7 +9,12 @@ export function canAccessPage(p: EnterprisePermissions | null, pathname: string)
   if (path === "/dashboard") return p.modules?.home === true
   const at = (base: string) => path === base || path.startsWith(base + "/")
   if (at("/meu-plano") || at("/dashboard/billing")) return p.billingAccess === true
-  if (at("/dashboard/plataforma") || at("/dashboard/master-console") || at("/dashboard/unidades")) return false
+  // SAAS-003: "Minha assinatura" da organização. Qualquer usuário de loja vê; a API restringe as ações
+  // (ADMIN + OWNER/BILLING) e responde 404 a loja sem organização. Precisa abrir também em modo
+  // limitado/bloqueado — é por aqui que se regulariza.
+  if (at("/dashboard/assinatura")) return true
+  if (at("/dashboard/plataforma")) return p.platformOperatorRole === "PLATFORM_SUPORTE"
+  if (at("/dashboard/master-console") || at("/dashboard/unidades")) return false
   if (at("/dashboard/catalogo-aparelhos")) return p.hubs.cadastros && p.modules?.deviceCatalog === true
   if (at("/dashboard/ia-mestre") || at("/dashboard/produtos/assistente-ia") || at("/dashboard/creditos")) return p.workspace.iaMestre
   if (at("/dashboard/omni-agent")) return p.workspace.omniAgent

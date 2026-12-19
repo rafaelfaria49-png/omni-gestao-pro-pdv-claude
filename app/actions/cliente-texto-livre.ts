@@ -13,7 +13,7 @@ import { CLIENT_CAPTURE_SOURCE_INVALID_MESSAGE, isClientCaptureSource } from "@/
 export async function interpretarClienteTextoLivre(storeId: string, text: unknown, captureSource: unknown = "text"): Promise<
   { ok: true; sugestao: ClientTextSuggestion } | { ok: false; message: string }
 > {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   await requireCadastrosActionAccess(storeId, "hub")
   // Only the literals "text"/"voice" are accepted, as a label. The server does not
@@ -26,7 +26,7 @@ export async function interpretarClienteTextoLivre(storeId: string, text: unknow
 
 /** A separate, explicit human submit. No raw capture or provenance enters the writer. */
 export async function salvarClienteRevisado(storeId: string, clientId: string | null, raw: ClientEditorValues, confirmed: boolean) {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "escrita_operacional")
 
   const gate = await requireCadastrosActionAccess(storeId, "hub")
   if (confirmed !== true) return { ok: false as const, message: "Revise e confirme os dados antes de salvar." }

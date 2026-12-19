@@ -1,0 +1,8 @@
+
+Running 3 tests using 1 worker
+
+  ok 1 [chromium] › e2e\saas-cadastro\saas-004b-real.spec.ts:181:7 › OMNI-SAAS-004B — Painel Comercial Real E2E › 1. Lojista ADMIN e bloqueado em /dashboard/plataforma e nas APIs /api/platform/saas/* (1.7s)
+  ok 2 [chromium] › e2e\saas-cadastro\saas-004b-real.spec.ts:192:7 › OMNI-SAAS-004B — Painel Comercial Real E2E › 2. PLATFORM_ADMIN opera painel REAL (sem DEMO), executa acoes em v0 com auditoria e trata erro 503 sem fallback DEMO (8.8s)
+  ok 3 [chromium] › e2e\saas-cadastro\saas-004b-real.spec.ts:270:7 › OMNI-SAAS-004B — Painel Comercial Real E2E › 3. PLATFORM_SUPORTE respeita D-12 (<=7d ok, >7d/suspender/conciliar/admin-users 403) e revogacao e imediata (1.1s)
+
+  3 passed (13.5s)

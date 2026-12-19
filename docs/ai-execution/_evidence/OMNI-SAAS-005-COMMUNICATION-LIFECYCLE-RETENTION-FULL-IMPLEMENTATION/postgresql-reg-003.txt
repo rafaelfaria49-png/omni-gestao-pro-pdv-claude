@@ -1,0 +1,58 @@
+BASELINE_OK (origin/main)
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+MIGRATION_OK 20261214120000_saas_billing_asaas
+MIGRATION_OK 20261216120000_saas_platform_rbac_d12
+MIGRATION_OK 20261217120000_saas_comunicacao_regua_005
+INTEGRIDADE_005_OK checks=8 gatilhos=2
+INTEGRIDADE_004B_OK checks=2
+INTEGRIDADE_003_OK checks=15 gatilhos=4
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+ROLLBACK_003_OK
+REAPLICACAO_003_OK
+ROLLBACK_004B_OK
+REAPLICACAO_004B_OK
+ROLLBACK_005_OK
+REAPLICACAO_005_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"bf9030cb290d41b6ca860e6a790e0403"},"store_settings":{"n":3,"h":"90d9e69c2f5a5eaeec9a015f0f34f9a8"},"admin_users":{"n":3,"h":"557f69d91e3ff8825f725010b4f5cc4f"},"admin_user_stores":{"n":3,"h":"4b8c3ebd2dc6f38bcabf66881bf50776"},"estoque_produtos":{"n":3,"h":"ec62ca0bec252147a212929d172c002e"}}
+INTEGRIDADE_OK checks=35 gatilhos=4
+DRIFT_ZERO
+
+
+
+=== VITEST ===
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.4 [39m[90mC:/Projetos/omni-gestao/.worktrees/omni-saas-001a[39m
+
+[90mstdout[2m | lib/saas/billing/billing.pg.test.ts[2m > [22m[2mwebhook — rota real[2m > [22m[2mevento forjado com token válido: o corpo diz RECEIVED, a reconsulta diz pendente → nenhum acesso
+[22m[39m{"event":"saas_billing_webhook","v":1,"tipo":"PAYMENT_RECEIVED","processados":1,"revisao":0,"ignorados":0,"reagendados":0,"leasePerdido":0}
+
+[90mstdout[2m | lib/saas/billing/billing.pg.test.ts[2m > [22m[2mwebhook — rota real[2m > [22m[2mevento forjado com token válido: o corpo diz RECEIVED, a reconsulta diz pendente → nenhum acesso
+[22m[39m{"event":"saas_billing_webhook","v":1,"tipo":"PAYMENT_RECEIVED","processados":0,"revisao":1,"ignorados":0,"reagendados":0,"leasePerdido":0}
+
+[90mstdout[2m | lib/saas/billing/billing.pg.test.ts[2m > [22m[2mwebhook — rota real[2m > [22m[2mevento forjado com token válido: o corpo diz RECEIVED, a reconsulta diz pendente → nenhum acesso
+[22m[39m{"event":"saas_billing_webhook","v":1,"tipo":"PAYMENT_RECEIVED","processados":1,"revisao":0,"ignorados":0,"reagendados":0,"leasePerdido":0}
+
+[90mstdout[2m | lib/saas/billing/billing.pg.test.ts[2m > [22m[2mwebhook — rota real[2m > [22m[2mfora de ordem: PAYMENT_CREATED/OVERDUE antigos chegando depois do pagamento não regridem o estado
+[22m[39m{"event":"saas_billing_webhook","v":1,"tipo":"PAYMENT_RECEIVED","processados":1,"revisao":0,"ignorados":0,"reagendados":0,"leasePerdido":0}
+
+[90mstdout[2m | lib/saas/billing/billing.pg.test.ts[2m > [22m[2mwebhook — rota real[2m > [22m[2mfora de ordem: PAYMENT_CREATED/OVERDUE antigos chegando depois do pagamento não regridem o estado
+[22m[39m{"event":"saas_billing_webhook","v":1,"tipo":"PAYMENT_CREATED","processados":1,"revisao":0,"ignorados":0,"reagendados":0,"leasePerdido":0}
+
+[90mstdout[2m | lib/saas/billing/billing.pg.test.ts[2m > [22m[2mwebhook — rota real[2m > [22m[2mfora de ordem: PAYMENT_CREATED/OVERDUE antigos chegando depois do pagamento não regridem o estado
+[22m[39m{"event":"saas_billing_webhook","v":1,"tipo":"PAYMENT_OVERDUE","processados":1,"revisao":0,"ignorados":0,"reagendados":0,"leasePerdido":0}
+
+[90mstdout[2m | lib/saas/billing/billing.pg.test.ts[2m > [22m[2mwebhook — rota real[2m > [22m[2mPix Automático: evento registrado e ignorado (gate próprio, não homologado)
+[22m[39m{"event":"saas_billing_webhook","v":1,"tipo":"PIX_AUTOMATIC_RECURRING_AUTHORIZATION_ACTIVATED","processados":0,"revisao":0,"ignorados":1,"reagendados":0,"leasePerdido":0}
+
+ [32m✓[39m lib/saas/billing/billing.pg.test.ts [2m([22m[2m49 tests[22m[2m)[22m[33m 3227[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m49 passed[39m[22m[90m (49)[39m
+[2m   Start at [22m 16:53:55
+[2m   Duration [22m 4.99s[2m (transform 1.12s, setup 0ms, import 1.57s, tests 3.23s, environment 0ms)[22m
+
+
+[90mstderr[2m | lib/saas/billing/billing.pg.test.ts[2m > [22m[2mambiente de cobrança[2m > [22m[2mlaboratório só com o banco atestado; produção literal-off; sandbox exige chave de homologação
+[22m[39m{"event":"saas_laboratorio_atestacao_recusada","v":1}

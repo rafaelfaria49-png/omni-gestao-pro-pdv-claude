@@ -1,4 +1,5 @@
 import { resolverGestaoLojasConfig } from "@/lib/comercial/gestao-lojas-oferta"
+import { DescadastroEmailPanel } from "@/components/saas/descadastro-email-panel"
 
 // Mesmas chaves da /gestao-lojas (GESTAO_LOJAS_CONTATO_*), lidas no build como lá.
 // Sem contato aprovado configurado, a página não mostra nenhum número ou email:
@@ -32,6 +33,7 @@ export default function SuportePage() {
           </p>
         )}
       </div>
+      <DescadastroEmailPanel />
     </div>
   )
 }

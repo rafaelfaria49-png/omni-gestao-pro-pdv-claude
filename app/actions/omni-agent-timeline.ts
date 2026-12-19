@@ -57,7 +57,7 @@ export async function getOmniAgentTimeline(
   storeId: string,
   input: GetOmniAgentTimelineInput = {},
 ): Promise<OmniTimelinePage> {
-  await requireModuleAction(storeId, "agent")
+  await requireModuleAction(storeId, "agent", "leitura")
 
   const sid = assertStoreId(storeId)
   const g = await requireEnterpriseWith(sid, (p) => p.workspace.omniAgent, "Sem permissão para o Omni Agent HUB.")

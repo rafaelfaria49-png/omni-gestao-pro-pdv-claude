@@ -14,7 +14,12 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.setConfig({ testTimeout: 20_000 })
+// O hash do PIN é o REAL (HMAC + bcryptjs custo 12, JS puro): cada comparação custa ~0,3–1,5 s
+// conforme a carga da máquina, e os testes de rate limit fazem 6–12 comparações. Com 20 s, um
+// teste estourava sob carga (typecheck/build em paralelo, runner de 2 vCPU) e as chamadas ainda
+// pendentes vazavam para o teste seguinte (`userFindMany` chamado). Folga ampla, mesmo custo,
+// mesmas asserções — nenhum controle reduzido (SAAS-001B-FINAL-CI-SECURITY-CLOSURE-002).
+vi.setConfig({ testTimeout: 90_000 })
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import { ASSISTEC_ACTIVE_STORE_COOKIE } from "@/lib/store-defaults"
 import {

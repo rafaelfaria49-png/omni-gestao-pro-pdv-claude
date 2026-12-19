@@ -111,7 +111,7 @@ export async function listTerminais(
   storeId: string,
   deviceId?: string,
 ): Promise<PdvTerminalDTO[]> {
-  await requireModuleAction(storeId, "pdv")
+  await requireModuleAction(storeId, "pdv", "leitura")
 
   const sid = (storeId || "").trim()
   if (!sid) return []
@@ -144,7 +144,7 @@ export async function criarTerminal(
   storeId: string,
   input?: { name?: string },
 ): Promise<TerminalMutationResult> {
-  await requireModuleAction(storeId, "settings")
+  await requireModuleAction(storeId, "settings", "escrita_operacional")
 
   const sid = (storeId || "").trim()
   if (!sid) return { ok: false, error: "Loja inválida." }
@@ -176,7 +176,7 @@ export async function setTerminalStatus(
   terminalId: string,
   status: TerminalStatus,
 ): Promise<TerminalMutationResult> {
-  await requireModuleAction(storeId, "settings")
+  await requireModuleAction(storeId, "settings", "escrita_operacional")
 
   const sid = (storeId || "").trim()
   const tid = (terminalId || "").trim()

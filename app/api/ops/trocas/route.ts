@@ -7,6 +7,7 @@
  * `ok: true` só existe depois do COMMIT — o cliente nunca declara troca concluída antes.
  */
 import { requireModuleApi } from "@/lib/auth/module-access"
+import { ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
 import { NextResponse } from "next/server"
 import { z } from "zod"
 import { auth } from "@/auth"
@@ -146,6 +147,9 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ ok: true, replayed: out.replayed, simulado: out.simulado === true, resultado: out.resultado })
   } catch (e) {
+    if (ehRecusaPorAssinatura(e)) {
+      return NextResponse.json({ error: e.message, code: e.codigo, regularizavel: e.regularizavel }, { status: 403, headers: { "Cache-Control": "no-store" } })
+    }
     if (e instanceof TrocaError) {
       return NextResponse.json({ error: e.message, code: e.code, ...(e.detail ? { detail: e.detail } : {}) }, { status: e.status })
     }

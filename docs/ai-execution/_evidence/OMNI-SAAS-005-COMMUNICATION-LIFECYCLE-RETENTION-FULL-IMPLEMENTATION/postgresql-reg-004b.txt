@@ -1,0 +1,35 @@
+BASELINE_OK (origin/main)
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+MIGRATION_OK 20261214120000_saas_billing_asaas
+MIGRATION_OK 20261216120000_saas_platform_rbac_d12
+MIGRATION_OK 20261217120000_saas_comunicacao_regua_005
+INTEGRIDADE_005_OK checks=8 gatilhos=2
+INTEGRIDADE_004B_OK checks=2
+INTEGRIDADE_003_OK checks=15 gatilhos=4
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+ROLLBACK_003_OK
+REAPLICACAO_003_OK
+ROLLBACK_004B_OK
+REAPLICACAO_004B_OK
+ROLLBACK_005_OK
+REAPLICACAO_005_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"ff5e1434070f52ee0995e2ef3363bcdf"},"store_settings":{"n":3,"h":"4ae45bb8a3332cd2f16ed95462715751"},"admin_users":{"n":3,"h":"7eaf690cce1094470f678e3a9600d8ae"},"admin_user_stores":{"n":3,"h":"d10f4daad705b87d1977e3848316215f"},"estoque_produtos":{"n":3,"h":"a8c087f3dcffcc5dc03c4f6cdb6595f2"}}
+INTEGRIDADE_OK checks=35 gatilhos=4
+DRIFT_ZERO
+
+
+
+=== VITEST ===
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.4 [39m[90mC:/Projetos/omni-gestao/.worktrees/omni-saas-001a[39m
+
+ [32m✓[39m lib/saas/plataforma/plataforma.pg.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 3192[2mms[22m[39m
+     [33m[2m✓[22m[39m cria base sintetica heterogenea e confere 100% de paridade entre consultarResumoComercial e SQL independente [33m 1739[2mms[22m[39m
+     [33m[2m✓[22m[39m aplica preco personalizado + desconto, preserva na contratacao com provedor sintetico e bloqueia alteracao apos recorrencia ativa [33m 403[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m13 passed[39m[22m[90m (13)[39m
+[2m   Start at [22m 16:54:47
+[2m   Duration [22m 4.53s[2m (transform 817ms, setup 0ms, import 1.14s, tests 3.19s, environment 0ms)[22m

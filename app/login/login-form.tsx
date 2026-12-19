@@ -33,9 +33,13 @@ function SubmitButton() {
 export function LoginForm({
   showDesktopDownload = false,
   continuarGestorMoney = false,
+  emailInicial,
+  mostrarRecuperacaoSenha = false,
 }: {
   showDesktopDownload?: boolean
   continuarGestorMoney?: boolean
+  emailInicial?: string
+  mostrarRecuperacaoSenha?: boolean
 }) {
   const [state, formAction] = useActionState(signInAction, { error: null })
   const [showPassword, setShowPassword] = useState(false)
@@ -112,6 +116,7 @@ export function LoginForm({
                   type="email"
                   placeholder="email@empresa.com.br"
                   autoComplete="email"
+                  defaultValue={emailInicial}
                   required
                 />
               </div>
@@ -157,6 +162,11 @@ export function LoginForm({
               )}
 
               <SubmitButton />
+              {mostrarRecuperacaoSenha ? (
+                <p className="text-center text-sm">
+                  <a href="/recuperar-senha" className="text-primary underline-offset-4 hover:underline">Esqueci minha senha</a>
+                </p>
+              ) : null}
             </form>
           </CardContent>
         </Card>

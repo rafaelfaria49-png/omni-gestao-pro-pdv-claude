@@ -26,7 +26,7 @@ import {
 } from "./pdv-servico-actions";
 import { somaSplitV3, validarSplitV3, type SplitLinhaV3 } from "./payment-model";
 import { gerarOperacaoIdV3 } from "./recebimento-misto-model";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { redigirCustosOSV3 } from "./cost-privacy";
 
 export type RecebimentoInicialModoV3 =

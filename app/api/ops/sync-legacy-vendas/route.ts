@@ -63,7 +63,8 @@ export async function POST(req: Request) {
       if (!sale || typeof sale !== "object") continue
       try {
         await prisma.$transaction(async (tx) => {
-          await upsertVendaInTransaction(tx, lojaId, sale)
+          // Rota da plataforma (regularização auditada): não consulta o modo comercial (SAAS-002).
+          await upsertVendaInTransaction(tx, lojaId, sale, undefined, { entitlement: "plataforma" })
         })
         salesApplied += 1
       } catch (rowErr) {
