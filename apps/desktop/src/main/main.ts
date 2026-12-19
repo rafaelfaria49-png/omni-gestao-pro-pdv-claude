@@ -19,6 +19,8 @@ import { installDirectPrint } from "./direct-print"
 import { isAuthSessionCookie, LogoutGuard } from "./privacy"
 import { handleSquirrelEvent } from "./squirrel"
 import { checkDesktopUpdate, type UpdateStatus } from "./updates"
+import { probeLegacyPendingSales } from "./legacy-probe"
+import { chooseStartOrigin, shouldProbeLegacy } from "../shared/legacy-drain"
 
 const startedAt = Date.now()
 
@@ -424,6 +426,24 @@ function run(config: DesktopBuildConfig) {
   })
 }
 
+// ---- transição de domínio (INFRA-OMNI-PRODUCTION-CUTOVER-007) -------------------------------
+
+/**
+ * Produção apontada para o domínio novo: antes de abrir, confere se a origem anterior ainda tem
+ * venda pendente neste perfil. Se tiver, abre a origem anterior para ela sincronizar (o app web
+ * faz o reenvio como sempre); a troca acontece sozinha numa próxima abertura sem pendência.
+ */
+async function startWithDomainTransition(cfg: DesktopBuildConfig) {
+  if (!shouldProbeLegacy(cfg)) return run(cfg)
+  await app.whenReady()
+  const pending = await probeLegacyPendingSales(`persist:omnigestao-${cfg.channel}`, log)
+  const decision = chooseStartOrigin(cfg, pending)
+  if (decision.mode === "drain-legacy") {
+    log(`drain-legacy pendentes=${decision.pending}: abrindo a origem anterior até sincronizar`)
+  }
+  run({ ...cfg, origin: decision.origin })
+}
+
 // ---- inicialização -------------------------------------------------------------------------
 
 let config: DesktopBuildConfig | null = null
@@ -457,7 +477,7 @@ if (!handleSquirrelEvent(squirrelEvent, () => app.quit())) {
       app.enableSandbox()
       registerLocalScheme()
       Menu.setApplicationMenu(null) // sem aceleradores nativos: F5, Ctrl+R, Ctrl+W etc. ficam com o PDV
-      run(config)
+      void startWithDomainTransition(config)
     }
   }
 }

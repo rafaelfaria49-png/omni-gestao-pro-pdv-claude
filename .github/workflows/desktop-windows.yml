@@ -161,7 +161,7 @@ jobs:
           $dir = "out/make/squirrel.windows/x64"
           $sums = Get-Content "$dir/SHA256SUMS.txt" -Raw
           $notes = @"
-          OmniGestão Pro para Windows $($pkg.version) — canal Produção (https://omni-gestao-pro.vercel.app)
+          OmniGestão Pro para Windows $($pkg.version) — canal Produção (https://app.omnigestaopro.tech)
           Commit: ${{ github.sha }} · build: GitHub Actions run ${{ github.run_id }}
 
           NÃO ASSINADO — somente instalação interna. O Windows SmartScreen pode avisar "editor desconhecido".
