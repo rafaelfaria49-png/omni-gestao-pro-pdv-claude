@@ -1020,6 +1020,9 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         precoPorKg: inv.precoPorKg,
         atributos: inv.atributos,
         ...(inv.accessoryConfig ? { accessoryConfig: inv.accessoryConfig } : {}),
+        // Modelo de aparelho por IMEI: sem este marcador o carrinho aceita o modelo como item genérico
+        // e o servidor recusa na finalização (APARELHO_IMEI_OBRIGATORIO / LINHAS_VENDA_INVALIDAS).
+        ...(inv.serializedDevice ? { serializedDevice: true } : {}),
       }
     })
   }, [inventory])

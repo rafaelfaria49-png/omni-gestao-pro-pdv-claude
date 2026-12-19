@@ -246,6 +246,17 @@ test("03 Venda Completa — cliente obrigatório, unidade pelo IMEI, garantia 6 
   await page.getByRole("button", { name: new RegExp(CLIENTE) }).first().click()
   await expect(page.getByText(CLIENTE, { exact: true }).first()).toBeVisible()
 
+  // HOTFIX PDV-APARELHO-IMEI-VENDA-001 — buscar o MODELO pelo nome na busca de produtos abre a
+  // escolha da unidade pelo IMEI; nunca entra como item genérico (o servidor recusaria no fim).
+  const busca = page.getByPlaceholder("Adicionar: nome, SKU ou código de barras… [F3]")
+  await busca.fill("iPhone 14")
+  await page.getByRole("button", { name: /iPhone 14/ }).first().click()
+  const dlgBusca = page.getByRole("dialog", { name: "Adicionar aparelho" })
+  await expect(dlgBusca).toBeVisible()
+  await expect(page.getByText("Garantia dos aparelhos")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(dlgBusca).toHaveCount(0)
+
   await page.getByRole("button", { name: "Adicionar aparelho" }).click()
   const dlg = page.getByRole("dialog", { name: "Adicionar aparelho" })
   await expect(dlg).toBeVisible()
