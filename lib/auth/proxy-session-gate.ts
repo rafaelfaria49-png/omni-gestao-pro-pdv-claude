@@ -67,11 +67,56 @@ export function isClientePortalPath(pathname: string): boolean {
   return pathname === "/portal" || pathname.startsWith("/portal/")
 }
 
+/**
+ * Omni Loyalty — rotas públicas do Clube (`/clube`, ativação presencial, cadastro e regulamento).
+ * Separadas das páginas autenticadas da carteira (`/clube/carteira/**`), que validam sessão
+ * independente do portal a cada requisição.
+ */
+const LOYALTY_PUBLIC_PAGE_PATHS = new Set([
+  "/clube",
+  "/clube/ativar",
+  "/clube/cadastro",
+  "/clube/regulamento",
+])
+
+export function isLoyaltyPublicPagePath(pathname: string): boolean {
+  const norm = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname
+  return LOYALTY_PUBLIC_PAGE_PATHS.has(norm)
+}
+
+export function isLoyaltyPortalWalletPath(pathname: string): boolean {
+  return pathname === "/clube/carteira" || pathname.startsWith("/clube/carteira/")
+}
+
+/** Segmento completo do portal do Clube (não usa sessão ERP; carteira valida sessão própria). */
+export function isLoyaltyPortalPath(pathname: string): boolean {
+  return isLoyaltyPublicPagePath(pathname) || isLoyaltyPortalWalletPath(pathname)
+}
+
+/**
+ * Allowlist ESTRITA de endpoints públicos do portal do Clube (ativação por código único,
+ * regras públicas sem PII, verificação de PIN/Passkey vinculada ao cookie HMAC do dispositivo).
+ * NUNCA incluir `/api/loyalty/**` de forma genérica.
+ */
+export const LOYALTY_PORTAL_PUBLIC_API_PATHS: ReadonlySet<string> = new Set([
+  "/api/loyalty/portal/public",
+  "/api/loyalty/portal/activate",
+  "/api/loyalty/portal/pin",
+  "/api/loyalty/portal/passkey/auth/options",
+  "/api/loyalty/portal/passkey/auth/verify",
+])
+
+export function isLoyaltyPortalPublicApiPath(pathname: string): boolean {
+  const norm = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname
+  return LOYALTY_PORTAL_PUBLIC_API_PATHS.has(norm)
+}
+
 /** Rotas alcançáveis sem sessão: públicas, regularização e portas de login. */
 export function isOpenPath(pathname: string): boolean {
   return (
     isPublicPath(pathname) ||
     isClientePortalPath(pathname) ||
+    isLoyaltyPortalPath(pathname) ||
     isPlanOrSupport(pathname) ||
     isLoginAdminPath(pathname) ||
     isLoginContadorPath(pathname)

@@ -20,6 +20,7 @@
  * Recusa host que não seja loopback. Nunca toca banco real.
  * Uso: PG_ADMIN_URL=postgresql://user:senha@127.0.0.1:5432/postgres node scripts/ci/run-root-pg-suites.mjs
  */
+import { randomBytes } from "node:crypto"
 import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -85,12 +86,17 @@ export const MANIFESTO = [
   { db: "ops_v3_a3_enum_qa_ci", envs: ["OPS_V3_A3_ENUM_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-enum/cancelada.pg.test.ts"] },
   // OMNI-GESTOR-MONEY-LEGACY-COMPATIBILITY-FINAL-004: gatilho G002 venda × título com legado cruzado.
   // Preparo "aparelhos" = migrations REAIS (os gatilhos não estão no datamodel).
+  { db: "omni_stock_position_ci", envs: ["STOCK_POSITION_TEST_DATABASE_URL"], preparo: "stock-position", arquivos: ["test/estoque/stock-position.pg.test.ts"] },
+  { db: "omni_stock_position_atomicci", envs: ["STOCK_POSITION_TEST_DATABASE_URL"], preparo: "stock-atomic", arquivos: ["test/estoque/stock-atomic-holds.pg.test.ts"] },
   { db: "gastos_venda_titulo_legado_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "GASTOS_LEGADO_PG_URL"], preparo: "aparelhos", arquivos: ["test/gastos/venda-titulo-legado.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001 · P-2: GET das rotas REST legadas de OS sem senha/credenciais/imagens.
   { db: "ops_v3_a3_rest_qa_ci", envs: ["OPS_V3_A3_REST_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-rest/rotas-legadas-dto.pg.test.ts"] },
   // OPS-V3-PREMIUM-PRODUCTION-POLISH-001: regra canônica da garantia na abertura (servidor × cadastro real).
   { db: "ops_v3_polish_qa_ci", envs: ["OPS_V3_POLISH_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-production-polish-001/garantia-abertura.pg.test.ts"] },
   { db: "caixa_sessao_b2_qa_ci", envs: ["CAIXA_SESSAO_B2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/caixa-sessao-b2/sessao-posse.pg.test.ts"] },
+  // OMNI-LOYALTY GOAL 003 · C2/C3/C4-C8: carteira, ledger append-only, campanhas, fila, PDV, OS e reconciliação.
+  // Preparo "aparelhos" = migrations REAIS (CHECKs e gatilhos do Clube não estão no datamodel). Banco loyalty_* exigido pela fixture.
+  { db: "loyalty_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "LOYALTY_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/loyalty/c2-carteira.pg.test.ts", "test/loyalty/c3-fila.pg.test.ts", "test/loyalty/c4-c9-integration.pg.test.ts", "test/loyalty/c4-c8-core-integration.pg.test.ts", "test/loyalty/goal004-audit-hardening.pg.test.ts"] },
 ]
 
 const npx = process.platform === "win32" ? "npx.cmd" : "npx"
@@ -170,8 +176,31 @@ function main() {
         execFileSync(process.execPath, ["scripts/aparelhos/prepare-pg.mjs"], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] })
       } else {
         prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", datamodel], env)
+        if (grupo.preparo === "stock-position" || grupo.preparo === "stock-atomic") {
+          const token = randomBytes(16).toString("hex")
+          sql(admin, `ALTER DATABASE ${grupo.db} SET "omni.stock_position_fixture" TO '${token}'`)
+          env.STOCK_POSITION_FIXTURE_TOKEN = token
+          const foundation = "prisma/migrations/20261213103000_omni_stock_position_foundation"
+          const atomic = "prisma/migrations/20261213113000_omni_stock_atomic_holds"
+          const execute = (folder, file) => prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", join(folder, file)], env)
+          // O datamodel instala tabelas e FKs, mas as proteções SQL são reaplicadas aqui.
+          execute(atomic, "down.sql")
+          execute(foundation, "down.sql")
+          execute(foundation, "migration.sql")
+          execute(atomic, "migration.sql")
+          if (grupo.preparo === "stock-atomic") {
+            execute(atomic, "down.sql")
+            execute(atomic, "migration.sql")
+            env.STOCK_ATOMIC_HOLDS_LAB = "1"
+          } else {
+            env.STOCK_ATOMIC_HOLDS_LAB = "0"
+          }
+          prisma(["migrate", "diff", "--from-url", url, "--to-schema-datamodel", "prisma/schema.prisma", "--exit-code"], env)
+          console.log("STOCK_POSITION_MIGRATION_DRIFT_ZERO")
+        }
       }
-      const r = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...grupo.arquivos, "--maxWorkers=1", "--testTimeout=120000", "--hookTimeout=120000"], {
+      const r = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...grupo.arquivos, "--maxWorkers=1",
+          "--testTimeout=" + (grupo.preparo === "stock-atomic" ? "180000" : "120000"), "--hookTimeout=120000"], {
         env: { ...process.env, ...env },
         stdio: "inherit",
       })

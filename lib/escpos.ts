@@ -5,6 +5,7 @@
 
 import { PDV_NON_FISCAL_NOTICE, PDV_NON_FISCAL_EXPLANATION } from "./pdv-non-fiscal-notice"
 import { resolveCupomEndereco } from "./pdv-impressao-config"
+import type { PdvReceiptLoyaltySummary } from "@/lib/loyalty/contracts"
 
 export const ESC = 0x1b
 export const GS = 0x1d
@@ -22,13 +23,17 @@ export function concatBytes(...parts: Uint8Array[]): Uint8Array {
   return out
 }
 
-/** Bytes Latin-1 / CP1252 subset (acentos PT). */
+/** Bytes Latin-1 / CP1252 subset (acentos PT + euro + reticências). */
 export function textWin1252(s: string): Uint8Array {
   const b: number[] = []
   for (const ch of s) {
     const u = ch.codePointAt(0)!
     if (u === 0x20ac) {
       b.push(0x80)
+      continue
+    }
+    if (u === 0x2026) {
+      b.push(0x85)
       continue
     }
     if (u < 256) b.push(u)
@@ -116,6 +121,8 @@ export type PdvReceiptInput = {
   discount: number
   total: number
   dataHora: string
+  /** Resumo seguro do Clube de fidelização (C7 · zero tokens/credenciais). */
+  loyalty?: PdvReceiptLoyaltySummary | null
 }
 
 /** Breakdown de formas de pagamento do PDV (chaves do paymentBreakdown). */
@@ -227,6 +234,37 @@ export function buildPdvReceiptEscPos(
     parts.push(escposBold(true))
     parts.push(line(`Troco: ${br.format(input.troco)}`))
     parts.push(escposBold(false))
+  }
+  if (input.loyalty) {
+    const loy = input.loyalty
+    parts.push(line(sep))
+    parts.push(escposBold(true))
+    parts.push(line(truncateField(loy.clubName.toUpperCase(), maxChars)))
+    parts.push(escposBold(false))
+    if (loy.tierLabel) parts.push(line(truncateField(`Nivel: ${loy.tierLabel}`, maxChars)))
+    if (loy.benefitUsedCentavos > 0) {
+      parts.push(line(truncateField(`Beneficio usado: -${br.format(loy.benefitUsedCentavos / 100)}`, maxChars)))
+    }
+    if (loy.expectedCashbackCentavos > 0) {
+      parts.push(line(truncateField(`Cashback previsto: ${br.format(loy.expectedCashbackCentavos / 100)}`, maxChars)))
+      parts.push(line(truncateField(`Liberacao: em ${loy.releaseDays} dia(s)`, maxChars)))
+    }
+    if (loy.expectedPoints > 0) {
+      parts.push(line(truncateField(`Pontos da compra: +${loy.expectedPoints} pts`, maxChars)))
+    }
+    if (loy.showBalanceOnReceipt && loy.availableAfterCentavos != null) {
+      parts.push(line(truncateField(`Saldo disponivel: ${br.format(loy.availableAfterCentavos / 100)}`, maxChars)))
+    }
+    const portalUrl = (loy.portalPublicUrl || "/clube").trim()
+    const portalLine = `Portal: ${portalUrl}`
+    if (portalLine.length <= maxChars) {
+      parts.push(line(portalLine))
+    } else {
+      parts.push(line("Portal:"))
+      for (let i = 0; i < portalUrl.length; i += maxChars) {
+        parts.push(line(portalUrl.slice(i, i + maxChars)))
+      }
+    }
   }
   parts.push(line(""))
   const footer = (input.receiptFooter || "").trim()

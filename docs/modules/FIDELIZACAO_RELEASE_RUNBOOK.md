@@ -1,0 +1,156 @@
+# OMNI LOYALTY — Runbook de Publicação, Banco (Neon), Piloto Clube RafaCell & Homologação Física
+
+> **Status:** Versão candidata consolidada (`release/omni-loyalty-stock-consolidated`).
+> **Gates obrigatórios abertos:** autorização explícita do Founder para merge na `main`, janela controlada de migrations, homologação física (Android / iPhone / Desktop Windows / térmica 80mm), confirmação comercial do piloto Clube RafaCell e parecer contábil/fiscal **D1** para resgate real.
+
+---
+
+## 1. Infraestrutura Confirmada (Evidência do Repositório)
+
+| Componente | Configuração Confirmada | Evidência |
+|---|---|---|
+| **Provedor PostgreSQL** | **Neon** (gerenciado) — Produção `dry-mouse-36002471` / `br-muddy-meadow-ac7ah2wl` / banco `omnigestao_prod`; Preview QA `nameless-frost-19035275` / banco `omnigestao_preview` (`omnigestao_prod_candidate`) | `docs/ai/START_HERE.md`, `docs/ai/CURRENT_STATUS.md`, `docs/catalogo/rollout/ROLLOUT_20261107120000_catalogo_aparelhos_loja.md` |
+| **Owner de migrations** | `neondb_owner` (conexão direta `DIRECT_URL`) | `docs/catalogo/rollout/ROLLOUT_20261107120000_catalogo_aparelhos_loja.md` |
+| **Role de runtime (menor privilégio)** | `omni_runtime_v2` (Produção, `NOSUPERUSER NOBYPASSRLS`) e `preview_runtime` (Preview QA, `NOSUPERUSER NOBYPASSRLS`) | `docs/catalogo/rollout/ROLLOUT_20261107120000_catalogo_aparelhos_loja.md`, `docs/ai-execution/FINANCEIRO-F9-HUB-RECONCILIACAO-MAIN-001.md` |
+| **Projeto Vercel canônico** | `omni-gestao-pro` (`omni-gestao-pro.vercel.app`, `VERCEL_PROJECT_ID=prj_wjkHKw2jFQfY8regMYtkYXwgavuz`), máquina **Standard** | `scripts/migration-authority-guard.mjs` |
+| **Projeto Vercel legado** | `omni-gestao` (`omni-gestao-pi.vercel.app`) — **sem autoridade de migrations** (sempre `MIGRATION_SKIPPED` por mismatch de `VERCEL_PROJECT_ID`) | `scripts/migration-authority-guard.mjs`, `docs/audits/DEPLOY_LEGACY_PROJECT_REAL_USAGE_AUDIT_001.md` |
+| **Disparo de `prisma migrate deploy`** | Executado em `scripts/vercel-build.mjs` **exclusivamente** quando `VERCEL_ENV=production` **E** `VERCEL_PROJECT_ID=prj_wjkHKw2jFQfY8regMYtkYXwgavuz` **E** `MIGRATION_AUTHORITY_ENABLED=true`. Fora disso (Preview, dev, legado, ou flag diferente de `"true"`): `MIGRATION_SKIPPED`. | `scripts/vercel-build.mjs`, `scripts/migration-authority-guard.mjs` |
+| **Build & Memória Webpack** | `config.cache = false` em produção (`next.config.mjs`), `webpackBuildWorker`, `webpackMemoryOptimizations`, typecheck integral serial (`scripts/ci/typecheck-serial.mjs`), PWA (`public/sw.js`), `PROXY_PRISMA_ARTIFACT_VERIFIED`, headers `private, no-store` em `/api/loyalty/:path*`, `/clube/carteira/:path*` e `/clube/ativar` | `next.config.mjs`, `proxy.ts`, `scripts/vercel-build.mjs` |
+
+---
+
+## 2. Sequência de Migrations, Backup, Locks, RLS e GRANTs Mínimos
+
+### 2.1 Ordem Exata das 4 Migrations Aditivas
+1. `20261213103000_omni_stock_position_foundation` — 5 tabelas `stock_*`, enums, CHECKs, 2 gatilhos append-only (`lock_timeout = 5s`).
+2. `20261213113000_omni_stock_atomic_holds` — 3 tabelas `stock_atomic_*`, funções e gatilhos de proteção condicional (`lock_timeout = 5s`).
+3. `20261214090000_omni_loyalty_foundation` — 17 tabelas `loyalty_*`, CHECKs e 11 gatilhos de integridade (`lock_timeout = 500ms`).
+4. `20261216090000_omni_loyalty_portal_and_offers` — 5 tabelas C1-B (`loyalty_portal_*` + `loyalty_pending_offers`), consentimento `AVISOS_SALDO`, 3 gatilhos `BEFORE TRUNCATE` complementares (15 gatilhos `loyalty_*` no total), `SET search_path = public, pg_temp` nas funções, `ENABLE ROW LEVEL SECURITY` + `REVOKE ALL FROM PUBLIC` + policy estrita `omni_runtime_access` (`current_user IN ('omni_runtime_v2', 'preview_runtime')`) + `REVOKE ALL` da role de runtime seguido de `GRANT`s mínimos automáticos quando as roles existirem — determinístico mesmo com `ALTER DEFAULT PRIVILEGES` (`lock_timeout = 500ms`).
+
+### 2.1.1 Autoridade de migrations (confirmada em 2026-12-17, sem ler o valor)
+- `MIGRATION_AUTHORITY_ENABLED` existe em Production do `omni-gestao-pro` (criptografada, criada há ~135 dias).
+- **Valor efetivo:** o último build de Production (`omni-gestao-57ljlp8h4`, 13/12, commit `2f15e48`) registrou `MIGRATION_SKIPPED`. Pelo `evaluateMigrationAuthority`, num build Production do projeto canônico isso só ocorre com a flag **ausente, vazia ou `"false"`** (`authority-disabled`). `"true"` rodaria o migrate e qualquer outro valor daria `MIGRATION_GUARD_BLOCKED`.
+- **Consequência:** o merge da #467 **não** aplica as migrations. O deploy sobe código novo sobre o banco sem as tabelas `loyalty_*`/`stock_*`. Com as flags ausentes, o Clube fica desligado. O caminho de venda não depende das tabelas novas: o estoque atômico só abre com `STOCK_ATOMIC_HOLDS_LAB=1` e recusa `VERCEL_ENV` preview/production, e o Loyalty fica atrás de `LOYALTY_ENABLED_STORE_IDS`. Mesmo assim, **recomenda-se** aplicar as 4 migrations manualmente pelo `neondb_owner` (ordem 2.1, após backup 2.2 e preflight 2.1.2) **antes** do merge, para que rotas do HUB/portal nunca consultem tabelas inexistentes.
+- Ressalva: a Vercel não expõe data de *atualização* da env. Se ela for alterada depois de 13/12, o próximo build é que vale. Reconfirmar no log do build de Production pós-merge (`MIGRATION_SKIPPED` esperado).
+
+### 2.1.2 Preflight read-only em produção (pendente de autorização de acesso ao banco operacional)
+Executar como `neondb_owner`, conexão direta, em transação somente leitura (`psql "$env:PROD_DIRECT_URL" -v ON_ERROR_STOP=1 -1 -f preflight.sql`):
+```sql
+SET TRANSACTION READ ONLY;
+-- 1. Banco correto
+SELECT current_database() AS banco, current_user AS usuario, inet_server_addr() IS NOT NULL AS remoto, version();
+-- esperado: omnigestao_prod
+-- 2. Role de runtime existe, sem superpoderes
+SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolcanlogin
+FROM pg_roles WHERE rolname IN ('omni_runtime_v2', 'preview_runtime');
+-- esperado: omni_runtime_v2 | f | f | f | f | t
+-- 3. Migrations pendentes: nenhuma das 4 aplicada e nenhuma migration falha
+SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations
+WHERE migration_name LIKE '202612%' OR finished_at IS NULL ORDER BY started_at;
+-- esperado: 0 linhas para 20261213103000/20261213113000/20261214090000/20261216090000 e 0 linhas com finished_at NULL
+-- 4. Tabelas novas ainda não existem (sem colisão)
+SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND (tablename LIKE 'loyalty_%' OR tablename LIKE 'stock_%');
+-- esperado: 0 linhas
+-- 5. Permissões efetivas do runtime nas tabelas de core que as migrations referenciam
+SELECT t, has_table_privilege('omni_runtime_v2', t, 'SELECT') sel, has_table_privilege('omni_runtime_v2', t, 'INSERT') ins,
+       has_table_privilege('omni_runtime_v2', t, 'UPDATE') upd
+FROM unnest(ARRAY['public.stores','public.clientes_importados','public.estoque_produtos','public.vendas']) t;
+-- esperado: todos t
+-- 6. Default privileges que dariam acesso amplo a tabelas novas (a migration revoga, mas registrar)
+SELECT pg_get_userbyid(defaclrole) dono, defaclobjtype, defaclacl FROM pg_default_acl;
+-- 7. Locks/transações longas no momento (decide a janela)
+SELECT pid, state, now() - xact_start AS idade, left(query, 80) FROM pg_stat_activity
+WHERE datname = current_database() AND xact_start < now() - interval '30 seconds';
+```
+Critério para seguir: itens 1–5 como esperado e item 7 sem transação longa. Qualquer divergência interrompe a janela.
+
+### 2.2 Estratégia de Backup & Ponto de Recuperação (Antes de Qualquer DDL)
+Procedimento exato, **antes do merge** e com autorização do Founder (nada disso foi executado):
+
+1. **Branch de backup Neon** (ponto de recuperação instantâneo, sem tocar a produção):
+   - Console: projeto `dry-mouse-36002471` → *Branches* → *Create branch* → *Parent* = `br-muddy-meadow-ac7ah2wl` (produção), *Include data up to* = *Current point in time*, nome `backup-pre-loyalty-AAAAMMDD-HHMM`, **sem compute**.
+   - CLI equivalente: `neonctl branches create --project-id dry-mouse-36002471 --parent br-muddy-meadow-ac7ah2wl --name backup-pre-loyalty-AAAAMMDD-HHMM --no-compute`.
+   - Anotar o ID da branch e o LSN/horário exibido. Esse é o ponto de restauração (*Restore* da branch de produção a partir dele).
+2. **Backup lógico (`pg_dump`)** pela conexão **direta** (não pooler) do `neondb_owner`, com a URL lida de variável de ambiente local (nunca colada em arquivo ou chat):
+   ```powershell
+   & "C:\Program Files\PostgreSQL\17\bin\pg_dump.exe" --dbname=$env:PROD_DIRECT_URL --format=custom --no-owner --no-acl --file "D:\omni-backups\omnigestao_prod-pre-loyalty-AAAAMMDD-HHMM.dump"
+   & "C:\Program Files\PostgreSQL\17\bin\pg_restore.exe" --list "D:\omni-backups\omnigestao_prod-pre-loyalty-AAAAMMDD-HHMM.dump" | Measure-Object -Line
+   Get-FileHash "D:\omni-backups\omnigestao_prod-pre-loyalty-AAAAMMDD-HHMM.dump" -Algorithm SHA256
+   ```
+   - Guardar fora do repositório (pasta de backup + OneDrive/OmniArchive), registrando o SHA-256 e a contagem do `--list`.
+   - Versão do `pg_dump` ≥ versão do servidor (17).
+3. **Flags fail-closed obrigatórias antes do merge/deploy** (estado confirmado em 2026-12-17: todas as `LOYALTY_*` e `NEXT_PUBLIC_LOYALTY_HUB_NAV` **ausentes** em Production; ausência já significa Clube desligado):
+   - `LOYALTY_ENABLED_STORE_IDS` **ausente/vazio** (nenhuma loja habilitada).
+   - `LOYALTY_KILL_SWITCH` ausente é aceitável: com allowlist vazia nada liga. `=1` desliga tudo mesmo com loja na allowlist.
+   - `LOYALTY_REDEEM_FISCAL_APPROVED` **ausente / `0`** (resgate financeiro bloqueado até parecer D1).
+   - `LOYALTY_UI_DEMO` **nunca** habilitado em produção (e já ignorado em `VERCEL_ENV=production`).
+
+### 2.3 Verificação de Locks, Integridade e Role de Runtime (Pós-Migration)
+- **Locks:** as migrations aplicam `SET LOCAL lock_timeout` (`5s` nas de estoque, `500ms` nas de fidelização). Se houver transação concorrente longa em `stores`/`clientes_importados`/`estoque_produtos`, o DDL aborta sem fila de bloqueio.
+- **Integridade pós-aplicação (read-only):**
+  1. Confirmar `prisma migrate status` = `Database schema is up to date!`.
+  2. Confirmar `22` tabelas `loyalty_*` criadas e **todas com `0` linhas**.
+  3. Confirmar `15` gatilhos `loyalty_*` ativos (`NOT tgisinternal`).
+  4. Confirmar `relrowsecurity = true` e policy `omni_runtime_access` nas `22` tabelas `loyalty_*` e `8` tabelas `stock_*`.
+  5. Confirmar privilégios mínimos em `omni_runtime_v2` (e `preview_runtime` no Preview):
+     - **Append-only** (`loyalty_ledger_entries`, `loyalty_tier_history`, `loyalty_consents`, `loyalty_audit_logs`, `stock_position_observations`, `stock_physical_ledger_lines`): somente `SELECT, INSERT` (sem `UPDATE`, sem `DELETE`, sem `TRUNCATE`).
+     - **Sem exclusão** (`loyalty_members`, `loyalty_lots`): somente `SELECT, INSERT, UPDATE`.
+     - **Operacionais mutáveis restantes:** `SELECT, INSERT, UPDATE, DELETE` (sem `TRUNCATE`, sem DDL, sem `BYPASSRLS`).
+     - **Funções auxiliares de estoque:** `EXECUTE` em `stock_atomic_lab`, `stock_atomic_authorized`, `stock_atomic_has_cohort`, `stock_atomic_pending`, `stock_atomic_enrolled_store`.
+
+### 2.3.1 Prova em PostgreSQL 17 descartável (2026-12-17)
+- `prepare-pg.mjs --down-up`: 4 migrations aplicadas, `down.sql` remove só o Clube, reaplicação OK, 22 policies `omni_runtime_access`.
+- Banco com `omni_runtime_v2` (NOSUPERUSER NOBYPASSRLS) pré-existente **e** `ALTER DEFAULT PRIVILEGES ... GRANT ALL`: matriz final = append-only `SELECT,INSERT`; members/lots `SELECT,INSERT,UPDATE`; demais `SELECT,INSERT,UPDATE,DELETE`; RLS + policy em 8/8 `stock_*`.
+- Suítes `test/loyalty/*.pg.test.ts`: 60/60 (inclui teste 9: venda PDV + gatilho de estoque + acúmulo executados como `omni_runtime_v2`; role não autorizada recebe 0 linhas / 42501).
+- **Pré-checagem read-only em produção (na janela, com autorização):** `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'omni_runtime_v2';` deve retornar 1 linha `f|f`. Se a role não existir, a migration cria a policy mas **não** concede GRANT, e Clube/estoque ficam inacessíveis ao runtime.
+
+### 2.4 Procedimento de Contingência (NUNCA usar `down.sql` com Dados Reais)
+- **Nível 1 — Contenção imediata sem deploy (dados, efeito na próxima requisição):** mudar o estado do programa no HUB para `ACUMULO_PAUSADO` (cessa novas adesões e acúmulos, preservando o saldo já liberado) ou `ENCERRANDO` com data marcada. Fica no banco, então não depende de deploy.
+- **Nível 2 — Desligamento por flag (exige novo deployment):** `lib/loyalty/flags.ts` lê `LOYALTY_KILL_SWITCH` / `LOYALTY_ENABLED_STORE_IDS` de `process.env`, sem mecanismo dinâmico. Na Vercel, alterar a env **só vale após um novo deployment de Production** (*Redeploy* do último deployment, ~3 min de build). Com o Clube desligado, PDV, OS, Caixa e Financeiro seguem operando; eventos pendentes da fila C3 são adiados sem perda.
+- **Nível 3 — Rollback de código:** promover deployment anterior na Vercel (`omni-gestao-pro`). Como as 4 migrations são estritamente aditivas, o código anterior continua compatível com o banco migrado sem tocar nas tabelas novas.
+- **Proibição absoluta:** `down.sql` só existe para bancos descartáveis de QA (`prepare-pg.mjs --down-up`); **nunca** executar `down.sql` ou `DROP TABLE` em banco com dados reais.
+
+---
+
+## 3. Configuração Inicial do Piloto — Clube RafaCell (Aguardando Confirmação do Founder)
+
+### 3.1 Parâmetros Iniciais Padrão (`PILOT_DEFAULT_RULES`)
+- **Nome / Identidade:** `Clube RafaCell` (nome curto recibo: `Clube RafaCell`, cor de destaque: token `primary`, fuso `America/Sao_Paulo`).
+- **Níveis (12 meses):** `Bronze` (0 pts), `Prata` (300 pts / 2 dias de compra), `Ouro` (800 pts / 4 dias de compra).
+- **Cashback normal por categoria:** Capinhas e Películas (5% / 7% / 10%), Cabos e Carregadores (3% / 5% / 6%), Áudio e Acessórios (3% / 4% / 5%), Serviços de Assistência (0% cashback — gera pontos e bônus pós-OS), Aparelhos/Liquidação (0%).
+- **Tetos rígidos (contrato + motor):** resgate normal ≤ **25%**, resgate promocional/combinado ≤ **50%** (nunca soma limites), taxa especial de campanha ≤ **20%**, Margin Guard ≥ **35%** (piso contratual 5%), sem custo = inelegível (`SEM_CUSTO`).
+- **Carência & Validade:** liberação após **7 dias**, validade de **90 dias** (FEFO), teto diário de **150 pontos/dia**, 1 ponto por R$ 1,00 em mercadorias (0,5 pt/R$ em serviços).
+- **Gate Fiscal D1:** `LOYALTY_REDEEM_FISCAL_APPROVED` **desligado** na ativação inicial (piloto inicia em modo acúmulo + pontos + níveis + benefícios/cupons; resgate de cashback só liga após parecer contábil/fiscal formal).
+
+### 3.2 Confirmações Obrigatórias do Founder Antes da Ativação
+1. **`storeId` exato** da unidade piloto Clube RafaCell (conferido pelo cadastro real autorizado).
+2. **Município e UF** oficiais da unidade piloto (para regulamento e comprovantes).
+3. **PDV utilizado no balcão:** confirmar se a operação piloto usa o **PDV Assistência** (`/dashboard/vendas` com `pdvClassicLayout=services`, onde a Variante A já está montada) ou outra superfície (Classic / Supermercado / Next / Rápido).
+4. **Responsáveis administrativos:** e-mails dos gerentes com permissão `Fidelização + Financeiro` (publicação de regras) e supervisores com PIN individual para ajustes manuais.
+5. **Mapeamento de categorias (`categoryMapping`):** confirmar nomes exatos das categorias de produtos cadastradas na loja piloto.
+6. **Qualidade dos custos (`precoCusto`):** confirmar revisão de SKUs sem custo cadastrado (SKUs sem custo ficam bloqueados pelo Margin Guard).
+7. **Texto final do Regulamento v1** (vigência, carência, expiração, política de encerramento, LGPD).
+8. **Campanhas iniciais aprovadas:** confirmar valores/teto mensal de `BOAS_VINDAS_OS`, `TROCA_CAPINHA`, `CUPOM` (ex.: Instagram) e `INDICACAO`.
+
+---
+
+## 4. Roteiro de Homologação Física (Obrigatório Antes do Lançamento Comercial)
+
+1. **Android (Chrome) — Portal do Cliente:**
+   - Ler QR Code do balcão/recibo → abrir `/clube?loja=<storeId>` → conferir carregamento, tema e ausência de dados internos.
+   - Ativar carteira com código presencial de uso único em `/clube/ativar` → cadastrar PIN de 6 dígitos → registrar **Passkey biométrica (digital/rosto)**.
+   - Fechar navegador, reabrir `/clube/carteira`, desbloquear com biometria e depois testar fallback por PIN.
+   - Testar revogação remota pelo gerente no HUB (`Membros → Revogar sessões do portal`) e confirmar bloqueio imediato do aparelho até novo código presencial.
+2. **iPhone (Safari / iOS) — Portal do Cliente:**
+   - Repetir ativação por QR Code, PIN de 6 dígitos e **Face ID / Touch ID (WebAuthn Passkey)** em Safari.
+   - Conferir responsividade mobile (`390px`), navegação inferior, cópia de código de indicação e preferências de consentimento.
+3. **Desktop Windows (OmniGestão Pro Electron / MSIX):**
+   - Abrir HUB (`/dashboard/fidelizacao`), PDV Assistência (`/dashboard/vendas`) e Operações V3 (`/dashboard/operacoes-v3`).
+   - Testar atalhos `F2` (Cliente), `Alt+C` (expandir/focar Clube), `Esc` (recolher Clube sem apagar item no Modo Rápido) e `F1–F12` sem conflito.
+   - Conferir os 4 temas oficiais (`light`, `soft-ice`, `midnight`, `black-edition`).
+4. **Impressora Térmica 80mm (ESC/POS — TM-T20 / TM-T88):**
+   - Imprimir cupom de venda identificada de membro via spooler direto (`/api/print/raw`) e via impressão web.
+   - Conferir legibilidade CP1252 (acentos, reticências `0x85`), corte, alinhamento, bloco `CLUBE RAFACELL`, cashback previsto, pontos, prazo de liberação e URL `/clube?loja=<storeId>` completa sem truncamento e **sem tokens secretos**.
+   - Imprimir **2ª via** pelo Histórico de Vendas e confirmar ausência de duplicação no extrato do membro.
+5. **Adesão, OS & Recuperação de Acesso no Balcão:**
+   - Aderir cliente na Nova OS, quitar OS pelos caminhos reais, confirmar crédito único após entrega+quitação e testar recuperação presencial após 5 tentativas inválidas de PIN.

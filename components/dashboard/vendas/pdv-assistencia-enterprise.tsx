@@ -122,6 +122,7 @@ import {
 import { AUDIT_DISCOUNT_ALERT_PCT } from "@/lib/audit-constants"
 import { resolveCupomRodape } from "@/lib/pdv-impressao-config"
 import { buildPagamentosResumo, type PdvReceiptInput } from "@/lib/escpos"
+import { PdvLoyaltyPanel, type PdvLoyaltySelection } from "@/components/fidelizacao/pdv/PdvLoyaltyPanel"
 import { PdvPostSaleDialog } from "./pdv-post-sale-dialog"
 import { PdvAutoPrintFeedback } from "./pdv-auto-print-feedback"
 import { VendaEsperaModal } from "./venda-espera-modal"
@@ -1133,6 +1134,14 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
   const [selectedClienteId, setSelectedClienteId] = useState<string | null>(null)
   const [selectedClienteDoc, setSelectedClienteDoc] = useState<string | null>(null)
   const [customerCreditFetched, setCustomerCreditFetched] = useState<number | null>(null)
+  const [loyaltySelection, setLoyaltySelection] = useState<PdvLoyaltySelection>({
+    loyaltyDiscountCentavos: 0,
+    loyaltyRequest: null,
+    quoteStaleBlocked: false,
+    clubName: null,
+  })
+  const [loyaltyRefreshToken, setLoyaltyRefreshToken] = useState(0)
+  const [loyaltyStaleErrorCode, setLoyaltyStaleErrorCode] = useState<string | null>(null)
 
   useEffect(() => {
     setCustomerCreditFetched(null)
@@ -1388,11 +1397,26 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     () => computeMerchandiseDiscount(subtotal, discountType, discountReais, discountPercent),
     [subtotal, discountType, discountReais, discountPercent],
   )
-  const desconto = discountCalc.amount
+  const loyaltyDesconto = Math.max(0, Math.round(loyaltySelection.loyaltyDiscountCentavos) / 100)
+  const desconto = Math.min(subtotal, Math.round((discountCalc.amount + loyaltyDesconto) * 100) / 100)
   const discountOverTotal = discountCalc.overTotal
   const { impostoEstimado, total } = useMemo(
     () => computePdvCartTotals(subtotal, desconto, pdvParams),
     [subtotal, desconto, pdvParams],
+  )
+  const loyaltyCartLines = useMemo(
+    () =>
+      cart.map((l, lineIndex) => {
+        const inv = l.itemType === "produto" ? inventory.find((item) => item.id === l.inventoryId) : undefined
+        return {
+          lineIndex,
+          produtoId: inv?.dbId ?? null,
+          quantity: l.qty,
+          netCentavos: Math.max(0, Math.round(l.price * l.qty * 100)),
+          isService: l.itemType === "servico",
+        }
+      }),
+    [cart, inventory],
   )
 
   const resetDiscountState = useCallback(() => {
@@ -1510,6 +1534,14 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       toast({
         title: "Desconto inválido",
         description: "O desconto não pode ser maior que o subtotal.",
+        variant: "destructive",
+      })
+      return
+    }
+    if (loyaltySelection.quoteStaleBlocked) {
+      toast({
+        title: "Clube atualizado em outro caixa",
+        description: "Recalcule ou remova o benefício do Clube no painel lateral antes de finalizar o pagamento.",
         variant: "destructive",
       })
       return
@@ -2144,17 +2176,22 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       openCaixaIfClosed: false,
       auditMeta: {
         cashierId,
-        discountReais: discountType === "reais" ? discountReais : desconto,
+        discountReais: desconto,
         discountPercent: discountType === "percent" ? discountPercent : (subtotal > 0 ? (desconto / subtotal) * 100 : 0),
         discountAuthorizedByAdminId: meta?.discountAuthorizedByAdminId,
       },
       aPrazoConfig,
       pixQrKind: meta?.pixQrKind,
       cashTendered: meta?.cashTendered,
+      loyaltyRequest: loyaltySelection.loyaltyRequest ?? undefined,
     }
     const result = await finalizeSaleTransaction(finalizeInput)
 
     if (!result.ok) {
+      if (result.code === "QUOTE_STALE" || result.code === "QUOTE_EXPIRED") {
+        setLoyaltyStaleErrorCode(result.code)
+        closePaymentModal(false)
+      }
       toast({ title: "Falha ao finalizar", description: result.reason, variant: "destructive" })
       return false
     }
@@ -2187,6 +2224,24 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     }
 
     _printInput.numeroVenda = displaySaleNumber(result.saleId, result.pending)
+    if (result.loyalty) {
+      const loy = result.loyalty
+      const benefitUsedCentavos = Array.isArray(loy.discounts)
+        ? loy.discounts.reduce((s, d) => s + (Number(d.centavos) || 0), 0)
+        : loy.redeemCentavos || 0
+      _printInput.loyalty = {
+        clubName: loy.clubName || loyaltySelection.clubName || "Clube",
+        tierLabel: loy.tierLabel ?? null,
+        benefitUsedCentavos,
+        expectedCashbackCentavos: loy.expectedCashbackCentavos || 0,
+        expectedPoints: loy.expectedPoints || 0,
+        releaseDays: loy.releaseDays ?? 7,
+        expectedReleaseAt: loy.expectedReleaseAt ?? null,
+        availableAfterCentavos: loy.showBalanceOnReceipt ? loy.availableAfterCentavos : null,
+        showBalanceOnReceipt: loy.showBalanceOnReceipt === true,
+        portalPublicUrl: loy.portalPublicPath || "/clube",
+      }
+    }
     // Saldo à prazo → Conta a Receber (cache local; o servidor é a fonte da verdade).
     if (aPrazo > 0.02 && (clienteVendaNome || selectedClienteId) && !result.pending) {
       appendContaReceberTituloPdvAprazo({
@@ -2236,6 +2291,8 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     setSelectedLineId(null)
     setRapidoFlashLineId(null)
     setRapidoPickIdx(0)
+    setLoyaltyStaleErrorCode(null)
+    setLoyaltyRefreshToken((t) => t + 1)
     closePaymentModal(false)
     toast({ title: "Venda finalizada", description: result.saleId, duration: 4000 })
 
@@ -2930,6 +2987,39 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
               )}
             </div>
           </div>
+
+          {/* Omni Loyalty (C7 · Variante A abaixo de Cliente [F2], fail-closed quando desligado) */}
+          <PdvLoyaltyPanel
+            storeId={storeIdKey}
+            clienteId={selectedClienteId}
+            customerName={customerName}
+            cartLines={loyaltyCartLines}
+            refreshToken={loyaltyRefreshToken}
+            staleErrorCode={loyaltyStaleErrorCode}
+            onClearStaleError={() => setLoyaltyStaleErrorCode(null)}
+            onFocusCustomer={() => customerInputRef.current?.focus()}
+            onApplyPendingOffer={(offer) => {
+              const matched = inventory.find(
+                (it) =>
+                  it.id === offer.sku ||
+                  (it.sku && it.sku.toLowerCase() === offer.sku.toLowerCase()) ||
+                  it.name.toLowerCase().includes(offer.label.toLowerCase()),
+              )
+              if (matched) {
+                addItem({
+                  id: matched.id,
+                  name: matched.name,
+                  price: matched.price,
+                  stock: matched.stock,
+                  category: matched.category,
+                })
+                toast({ title: "Oferta da OS adicionada", description: `${matched.name} entrou no carrinho.` })
+              } else {
+                toast({ title: "Oferta da OS", description: `Busque "${offer.label}" no catálogo para aplicar.` })
+              }
+            }}
+            onSelectionChange={setLoyaltySelection}
+          />
 
           {/* Cart header */}
           <div className="shrink-0 border-b border-border px-3.5 py-2">
