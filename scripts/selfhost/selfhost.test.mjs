@@ -100,6 +100,10 @@ test('preflight: recusa VERCEL*, ID não canônico, URL divergente, release dife
   for (const v of [undefined, '', 'TRUE', '1']) {
     assert.ok(has({ ...runtime, SALE_SERVER_NUMBERING_ENABLED: v }, 'PRODUCTION_SALE_SERVER_NUMBERING_DISABLED'))
   }
+  const p03 = '20261116090000_identificadores_etiquetas_p03'
+  assert.ok(has({ ...runtime, OMNI_MIGRATIONS_ALLOWED_PENDING: `x, ${p03}`, VESTUARIO_P03_ENABLED: '1' }, 'FEATURE_ENABLED_WITH_MIGRATION_PENDING'))
+  assert.ok(!has({ ...runtime, OMNI_MIGRATIONS_ALLOWED_PENDING: p03 }, 'FEATURE_ENABLED_WITH_MIGRATION_PENDING'))
+  assert.ok(!has({ ...runtime, VESTUARIO_P03_ENABLED: '1' }, 'FEATURE_ENABLED_WITH_MIGRATION_PENDING'))
   assert.ok(has({ ...runtime, NEXTAUTH_URL: 'https://other.test' }, 'AUTH_URL_MISMATCH'))
   assert.ok(has({ ...runtime, HOSTNAME: '0.0.0.0' }, 'HOSTNAME_NOT_LOOPBACK'))
   assert.ok(has({ ...runtime, AUTH_TRUST_HOST: '1' }, 'AUTH_TRUST_HOST_NOT_TRUE'))

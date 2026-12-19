@@ -31,6 +31,10 @@ export const REQUIRED_ALWAYS = Object.freeze([
  * @param {{ release?: { commit?: string } | null }} [opts]
  * @returns {{ ok: boolean, errors: string[], warnings: string[], datasource: string | null }}
  */
+export const FEATURE_FLAG_BY_OPTIONAL_MIGRATION = Object.freeze({
+  '20261116090000_identificadores_etiquetas_p03': 'VESTUARIO_P03_ENABLED',
+})
+
 export function evaluatePreflight(env, { release = null } = {}) {
   const errors = []
   const warnings = []
@@ -76,6 +80,12 @@ export function evaluatePreflight(env, { release = null } = {}) {
     if (env.SALE_SERVER_NUMBERING_ENABLED !== 'true') errors.push('PRODUCTION_SALE_SERVER_NUMBERING_DISABLED')
   } else if (env.OMNI_DEPLOYMENT_ID === CANONICAL_SELFHOST_DEPLOYMENT_ID) {
     errors.push('NONPRODUCTION_USES_CANONICAL_DEPLOYMENT_ID')
+  }
+  // Migration tolerada como pendente (OMNI_MIGRATIONS_ALLOWED_PENDING) só é segura com a feature dela
+  // desligada: ligar a flag sem as tabelas quebra a tela em runtime (GOAL 007 · P03 Vestuário).
+  const allowedPending = String(env.OMNI_MIGRATIONS_ALLOWED_PENDING ?? '').split(/[\s,]+/).filter(Boolean)
+  for (const [migration, flag] of Object.entries(FEATURE_FLAG_BY_OPTIONAL_MIGRATION)) {
+    if (allowedPending.includes(migration) && env[flag] === '1') errors.push(`FEATURE_ENABLED_WITH_MIGRATION_PENDING ${flag}`)
   }
   if (env.MIGRATION_AUTHORITY_ENABLED) warnings.push('MIGRATION_AUTHORITY_ENABLED_IGNORED_AT_RUNTIME')
 
