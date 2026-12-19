@@ -74,7 +74,12 @@ foi removido. Tabela completa: runbook §6.
 - **Instalação preservada.** Mesmo appId, mesma partição `persist:omnigestao-production` e instalação
   por cima do 1.0.x.
 - **Verificação.** Typecheck OK; vitest 42/42 (inclui `legacy-drain.test.ts` e `build-config.test.ts`).
-- **Pendente físico:** build empacotado em Windows real, com o domínio novo no ar. Depende do corte.
+- **CI Windows real (run `50421431064`, dispatch na branch, sem release).** Typecheck, unitários, E2E
+  Electron, `make`, fuses e hashes OK. Instalação: **71/79**. Passaram instalar, reabrir, reinstalar,
+  atualizar 1.1.0→1.1.1 com dados preservados e desinstalar preservando o perfil com vendas pendentes.
+  As **8 falhas** são o mesmo par de checagens nas 4 aberturas: "login carregou da nuvem" e "sem tela de
+  erro de conexão". Causa: `app.omnigestaopro.tech` **ainda não existe no DNS** (NXDOMAIN). Devem passar
+  quando o DNS do corte for criado. Reexecutar este workflow é o gate antes de distribuir o 1.1.0.
 
 ## 6. P03 — compatível sem ativar (commit `c4658d3`)
 
