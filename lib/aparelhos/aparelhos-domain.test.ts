@@ -160,7 +160,9 @@ describe("Documentos (33–35)", () => {
       aparelho: { ...snap.aparelho, marca: "Samsung Electrônica da Amazônia", modelo: "Galaxy S24 Ultra Edição Titânio" } }
     const html = renderTermoGarantia(longo, "80mm")
     expect(html).toContain(`<span class="rot">Garantia contratual adicional</span> <b>6 meses (180 dias)</b> <span class="muted">de 10/11/2026 a 09/05/2027</span>`)
-    expect(html).toContain(`<span class="rot">Cobertura total até</span> <b>07/08/2027</b>`)
+    // PDV-APARELHO-IMEI-OPCIONAL-001: total explícito (90 legais inclusos + adicional contratual).
+    expect(html).toContain(`<span class="rot">Garantia total</span> <b>270 dias — até 07/08/2027</b>`)
+    expect(html).toContain(`<span class="rot">Garantia legal (inclusa)</span> <b>90 dias</b>`)
     expect(html).toMatch(/<th>Valor<\/th><td>R\$\s4\.999,00<\/td>/)
     expect(html).toContain("Maria Aparecida da Conceição Albuquerque Gonçalves")
     expect(html).toContain("Samsung Electrônica da Amazônia · Galaxy S24 Ultra Edição Titânio")

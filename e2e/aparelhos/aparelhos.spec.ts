@@ -79,6 +79,13 @@ async function abrirPdvComCaixa(page: Page) {
   if (await usar.isVisible()) await usar.click()
   else if (await semTerminal.isVisible()) await semTerminal.click()
   await expect(bipe).toBeVisible({ timeout: 60_000 })
+  await abrirCaixaSeFechado(page)
+  return bipe
+}
+
+/** Abre o caixa do terminal desta tela quando ele aparece fechado (status carrega depois da tela). */
+async function abrirCaixaSeFechado(page: Page) {
+  await page.waitForLoadState("networkidle").catch(() => {})
   const abrir = page.getByRole("button", { name: "Abrir Caixa", exact: true }).first()
   if (await abrir.isVisible().catch(() => false)) {
     await abrir.click()
@@ -89,7 +96,6 @@ async function abrirPdvComCaixa(page: Page) {
     await expect(page.getByRole("button", { name: "Abrir Caixa", exact: true })).toHaveCount(0, { timeout: 30_000 })
     if (await page.getByRole("dialog").count()) await page.keyboard.press("Escape")
   }
-  return bipe
 }
 
 async function semRolagemHorizontal(page: Page) {
@@ -242,9 +248,21 @@ test("03 Venda Completa — cliente obrigatório, unidade pelo IMEI, garantia 6 
   await page.goto("/dashboard/vendas/venda-completa")
   const customerInput = page.getByPlaceholder("Nome, CPF ou telefone… [F2]")
   await expect(customerInput).toBeVisible({ timeout: 60_000 })
+  await abrirCaixaSeFechado(page)
   await customerInput.fill("Cliente Aparelho")
   await page.getByRole("button", { name: new RegExp(CLIENTE) }).first().click()
   await expect(page.getByText(CLIENTE, { exact: true }).first()).toBeVisible()
+
+  // HOTFIX PDV-APARELHO-IMEI-VENDA-001 — buscar o MODELO pelo nome na busca de produtos abre a
+  // escolha da unidade pelo IMEI; nunca entra como item genérico (o servidor recusaria no fim).
+  const busca = page.getByPlaceholder("Adicionar: nome, SKU ou código de barras… [F3]")
+  await busca.fill("iPhone 14")
+  await page.getByRole("button", { name: /iPhone 14/ }).first().click()
+  const dlgBusca = page.getByRole("dialog", { name: "Adicionar aparelho" })
+  await expect(dlgBusca).toBeVisible()
+  await expect(page.getByText("Garantia dos aparelhos")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(dlgBusca).toHaveCount(0)
 
   await page.getByRole("button", { name: "Adicionar aparelho" }).click()
   const dlg = page.getByRole("dialog", { name: "Adicionar aparelho" })
@@ -280,7 +298,8 @@ test("03 Venda Completa — cliente obrigatório, unidade pelo IMEI, garantia 6 
   await expect(docs.getByText(/GAR-\d{4}-\d{5}/)).toBeVisible()
   const [termo] = await Promise.all([page.waitForEvent("popup"), docs.getByRole("button", { name: "Garantia A4" }).click()])
   await expect(termo.getByRole("heading", { name: /Termo de garantia GAR-/ })).toBeVisible()
-  await expect(termo.getByText("Cobertura total até")).toBeVisible()
+  await expect(termo.getByText("Garantia total")).toBeVisible()
+  await expect(termo.getByText("Garantia legal (inclusa)")).toBeVisible()
   await termo.screenshot({ path: shot("10-termo-garantia-a4.png"), fullPage: true })
   await termo.close()
   const [cupom] = await Promise.all([page.waitForEvent("popup"), docs.getByRole("button", { name: "Comprovante 80 mm" }).click()])
@@ -383,5 +402,159 @@ test("05 Isolamento — loja sem o recurso não mostra a aba nem responde a API"
   expect(r.json).toMatchObject({ code: "RECURSO_DESATIVADO" })
   const unitA = await (await readDb()).aparelhoFisico.findFirstOrThrow({ where: { storeId: STORE, imei1: IMEI_A } })
   expect((await api(page, "GET", `/${unitA.id}`, undefined, STORE_OFF)).status).toBe(403)
+  await page.context().close()
+})
+
+// ─── PDV-APARELHO-IMEI-OPCIONAL-001 — IMEI opcional, espera/retomada e identificação posterior ───
+const IMEI_C = luhn("35467812345604")
+const IMEI_D = luhn("35467812345605")
+const IMEI_E = luhn("35467812345606")
+
+async function finalizarPix(page: Page) {
+  const modal = page.getByRole("dialog", { name: "Finalizar Pagamento" })
+  await expect(modal).toBeVisible()
+  await modal.getByRole("button", { name: /^PIX$/i }).click()
+  await modal.getByRole("button", { name: "Confirmar Pagamento", exact: true }).click()
+  await page.getByRole("alertdialog").getByRole("button", { name: "Sim, finalizar" }).click()
+  await fecharComprovante(page)
+}
+
+test("06 Venda Completa — sem IMEI: aviso não bloqueia, espera/retomada, baixa 1x, identificação posterior", async ({ browser }) => {
+  const dono = await newPage(browser)
+  await login(dono, "dono")
+  for (const imei1 of [IMEI_C, IMEI_D, IMEI_E]) {
+    const r = await api(dono, "POST", "", { marca: "Samsung", modelo: "Galaxy A07", armazenamento: "128 GB", cor: "Preto", condicao: "usado", imei1, custoAquisicao: 300, precoVenda: 550, garantiaContratualDias: 0 })
+    expect(r.status).toBe(200)
+    const id = (r.json!.aparelho as { id: string }).id
+    expect((await api(dono, "POST", `/${id}/acao`, { acao: "conferencia", resultado: "sem_restricao", fonte: "QA" })).status).toBe(200)
+    expect((await api(dono, "POST", `/${id}/acao`, { acao: "liberar" })).status).toBe(200)
+  }
+  const d = await readDb()
+  const unitC = await d.aparelhoFisico.findFirstOrThrow({ where: { storeId: STORE, imei1: IMEI_C } })
+  expect((await d.produto.findUniqueOrThrow({ where: { id: unitC.produtoId } })).stock).toBe(3)
+
+  const page = await newPage(browser)
+  await login(page, "caixa")
+  await abrirPdvComCaixa(page)
+  await page.goto("/dashboard/vendas/venda-completa")
+  const customerInput = page.getByPlaceholder("Nome, CPF ou telefone… [F2]")
+  await expect(customerInput).toBeVisible({ timeout: 60_000 })
+  await abrirCaixaSeFechado(page)
+  await customerInput.fill("Cliente Aparelho")
+  await page.getByRole("button", { name: new RegExp(CLIENTE) }).first().click()
+
+  await page.getByPlaceholder("Adicionar: nome, SKU ou código de barras… [F3]").fill("Galaxy A07")
+  await page.getByRole("button", { name: /Galaxy A07/ }).first().click()
+  const dlg = page.getByRole("dialog", { name: "Adicionar aparelho" })
+  await expect(dlg).toBeVisible()
+  await dlg.getByRole("button", { name: "Vender sem IMEI" }).click()
+  await expect(dlg).toHaveCount(0)
+  await expect(page.getByText("Aparelho sem IMEI").first()).toBeVisible()
+  await page.screenshot({ path: shot("15-venda-completa-sem-imei.png"), fullPage: true })
+
+  // Espera → retomada preserva a linha pendente.
+  await page.getByRole("button", { name: /Em espera/ }).first().click()
+  const espera = page.getByRole("dialog", { name: "Vendas em espera" })
+  await espera.getByRole("button", { name: "Colocar venda atual em espera" }).click()
+  await expect(espera).toHaveCount(0)
+  await page.getByRole("button", { name: /Em espera/ }).first().click()
+  await espera.getByRole("button", { name: "Retomar" }).first().click()
+  await expect(espera).toHaveCount(0)
+
+  await page.getByRole("button", { name: /Finalizar Venda/i }).click()
+  await finalizarPix(page)
+
+  // Termo provisório na hora, mesmo sem IMEI (identificação pendente).
+  const docsPend = page.getByRole("dialog", { name: "Documentos do aparelho" })
+  await expect(docsPend).toBeVisible({ timeout: 60_000 })
+  await expect(docsPend.getByText("IMEI pendente").first()).toBeVisible()
+  const [termoPend] = await Promise.all([page.waitForEvent("popup"), docsPend.getByRole("button", { name: "Garantia A4" }).first().click()])
+  await expect(termoPend.getByText("Pendente de identificação").first()).toBeVisible()
+  await termoPend.screenshot({ path: shot("17-termo-pendente-a4.png"), fullPage: true })
+  await termoPend.close()
+
+  const v = await d.venda.findFirstOrThrow({ where: { storeId: STORE }, orderBy: { at: "desc" } })
+  const linhas = (v.payload as { lines: Array<Record<string, unknown>> }).lines
+  expect(linhas).toHaveLength(1)
+  const garantiaReservada = (linhas[0]!.aparelhoPendente as { garantia?: { numeroGarantia: string } }).garantia
+  expect(garantiaReservada?.numeroGarantia).toMatch(/^GAR-\d{4}-\d{5}$/)
+  expect(linhas[0]).toMatchObject({ produtoId: unitC.produtoId, aparelhoPendente: { version: 1 } })
+  expect(String((linhas[0]!.aparelhoPendente as { operador: string }).operador).length).toBeGreaterThan(0)
+  expect((await d.produto.findUniqueOrThrow({ where: { id: unitC.produtoId } })).stock).toBe(2)
+  expect(await d.aparelhoFisico.count({ where: { storeId: STORE, produtoId: unitC.produtoId, status: "disponivel" } })).toBe(3)
+  await page.context().close()
+
+  // Identificação posterior no HUB → unidade C vendida, garantia emitida, estoque inalterado.
+  await abrirHub(dono)
+  await dono.getByRole("button", { name: /Vendas sem IMEI/ }).click()
+  await dono.getByRole("button", { name: "Identificar IMEI" }).first().click()
+  const ident = dono.getByRole("dialog", { name: "Identificar IMEI" })
+  await expect(ident.locator("#ident-unidade")).toBeVisible()
+  const opt = await ident.locator("#ident-unidade option", { hasText: IMEI_C.slice(-4) }).getAttribute("value")
+  await ident.locator("#ident-unidade").selectOption(opt!)
+  await dono.screenshot({ path: shot("16-hub-identificar-imei.png") })
+  await ident.getByRole("button", { name: "Vincular IMEI" }).click()
+  await expect(dono.getByText(/IMEI vinculado/)).toBeVisible()
+  expect((await d.aparelhoFisico.findUniqueOrThrow({ where: { id: unitC.id } })).status).toBe("vendido")
+  const avC = await d.aparelhoVenda.findFirstOrThrow({ where: { aparelhoId: unitC.id } })
+  expect(avC.vendaId).toBe(v.id)
+  expect(avC.numeroGarantia).toBe(garantiaReservada!.numeroGarantia)
+  expect((await d.produto.findUniqueOrThrow({ where: { id: unitC.produtoId } })).stock).toBe(2)
+  await dono.context().close()
+})
+
+test("07 PDV Clássico — com IMEI + sem IMEI na mesma venda, espera/retomada preserva o vínculo", async ({ browser }) => {
+  const page = await newPage(browser)
+  await login(page, "caixa")
+  const bipe = await abrirPdvComCaixa(page)
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
+  await page.keyboard.press("F2")
+  const picker = page.getByRole("dialog", { name: /(Selecionar|Pesquisar) Cliente/i })
+  await picker.getByPlaceholder("Nome, CPF/CNPJ ou telefone…").fill("Cliente Aparelho")
+  await picker.getByRole("button", { name: new RegExp(CLIENTE) }).click()
+  await expect(picker).toHaveCount(0)
+
+  const dlg = page.getByRole("dialog", { name: "Adicionar aparelho" })
+  // Linha sem IMEI: o MODELO digitado pelo nome abre a escolha, que oferece seguir sem a unidade
+  // (bipar o IMEI já identifica a unidade, então ali o "sem IMEI" não é oferecido).
+  await bipe.fill("Galaxy A07")
+  await bipe.press("Enter")
+  await expect(dlg).toBeVisible()
+  await dlg.getByRole("button", { name: "Vender sem IMEI" }).click()
+  await expect(dlg).toHaveCount(0)
+  await expect(page.getByText("Aparelho sem IMEI").first()).toBeVisible()
+  // Linha com IMEI D.
+  await bipe.fill(IMEI_D)
+  await bipe.press("Enter")
+  await expect(dlg).toBeVisible()
+  await dlg.getByRole("button", { name: "Incluir na venda" }).click()
+  await expect(dlg).toHaveCount(0)
+  const d = await readDb()
+  const unitD = await d.aparelhoFisico.findFirstOrThrow({ where: { storeId: STORE, imei1: IMEI_D } })
+  expect(unitD.status).toBe("reservado")
+
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
+  await page.keyboard.press("F7")
+  const espera = page.getByRole("dialog", { name: "Vendas em espera" })
+  await espera.getByRole("button", { name: "Colocar venda atual em espera" }).click()
+  await expect(espera).toHaveCount(0)
+  await page.keyboard.press("F7")
+  await espera.getByRole("button", { name: "Retomar" }).first().click()
+  await expect(espera).toHaveCount(0)
+
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
+  await page.keyboard.press("F12")
+  await finalizarPix(page)
+  await expect(page.getByRole("dialog", { name: "Documentos do aparelho" })).toBeVisible({ timeout: 60_000 })
+
+  const v = await d.venda.findFirstOrThrow({ where: { storeId: STORE }, orderBy: { at: "desc" } })
+  const linhas = (v.payload as { lines: Array<Record<string, unknown>> }).lines
+  expect(linhas).toHaveLength(2)
+  expect(linhas.filter((l) => l.aparelhoPendente)).toHaveLength(1)
+  expect(linhas.filter((l) => (l.deviceSale as { aparelhoId?: string } | undefined)?.aparelhoId === unitD.id)).toHaveLength(1)
+  expect((await d.aparelhoFisico.findUniqueOrThrow({ where: { id: unitD.id } })).status).toBe("vendido")
+  expect(await d.aparelhoVenda.count({ where: { aparelhoId: unitD.id, vendaId: v.id } })).toBe(1)
+  expect((await d.aparelhoFisico.findFirstOrThrow({ where: { storeId: STORE, imei1: IMEI_E } })).status).toBe("disponivel")
+  expect((await d.produto.findUniqueOrThrow({ where: { id: unitD.produtoId } })).stock).toBe(0)
   await page.context().close()
 })

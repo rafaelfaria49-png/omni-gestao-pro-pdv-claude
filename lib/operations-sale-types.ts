@@ -69,6 +69,8 @@ export interface SaleLineRecord {
    * O servidor revalida tudo dentro da transação da venda (lib/aparelhos/sale-hook.ts).
    */
   deviceSale?: DeviceSaleLineV1
+  /** Aparelho por IMEI SEM a unidade (PDV-APARELHO-IMEI-OPCIONAL-001): prazo contratual pedido. */
+  imeiPendente?: { contratualDias?: number }
 }
 
 export interface SaleRecord {
