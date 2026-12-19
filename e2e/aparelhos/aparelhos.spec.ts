@@ -79,6 +79,13 @@ async function abrirPdvComCaixa(page: Page) {
   if (await usar.isVisible()) await usar.click()
   else if (await semTerminal.isVisible()) await semTerminal.click()
   await expect(bipe).toBeVisible({ timeout: 60_000 })
+  await abrirCaixaSeFechado(page)
+  return bipe
+}
+
+/** Abre o caixa do terminal desta tela quando ele aparece fechado (status carrega depois da tela). */
+async function abrirCaixaSeFechado(page: Page) {
+  await page.waitForLoadState("networkidle").catch(() => {})
   const abrir = page.getByRole("button", { name: "Abrir Caixa", exact: true }).first()
   if (await abrir.isVisible().catch(() => false)) {
     await abrir.click()
@@ -89,7 +96,6 @@ async function abrirPdvComCaixa(page: Page) {
     await expect(page.getByRole("button", { name: "Abrir Caixa", exact: true })).toHaveCount(0, { timeout: 30_000 })
     if (await page.getByRole("dialog").count()) await page.keyboard.press("Escape")
   }
-  return bipe
 }
 
 async function semRolagemHorizontal(page: Page) {
@@ -242,6 +248,7 @@ test("03 Venda Completa — cliente obrigatório, unidade pelo IMEI, garantia 6 
   await page.goto("/dashboard/vendas/venda-completa")
   const customerInput = page.getByPlaceholder("Nome, CPF ou telefone… [F2]")
   await expect(customerInput).toBeVisible({ timeout: 60_000 })
+  await abrirCaixaSeFechado(page)
   await customerInput.fill("Cliente Aparelho")
   await page.getByRole("button", { name: new RegExp(CLIENTE) }).first().click()
   await expect(page.getByText(CLIENTE, { exact: true }).first()).toBeVisible()
@@ -432,6 +439,7 @@ test("06 Venda Completa — sem IMEI: aviso não bloqueia, espera/retomada, baix
   await page.goto("/dashboard/vendas/venda-completa")
   const customerInput = page.getByPlaceholder("Nome, CPF ou telefone… [F2]")
   await expect(customerInput).toBeVisible({ timeout: 60_000 })
+  await abrirCaixaSeFechado(page)
   await customerInput.fill("Cliente Aparelho")
   await page.getByRole("button", { name: new RegExp(CLIENTE) }).first().click()
 
@@ -507,8 +515,9 @@ test("07 PDV Clássico — com IMEI + sem IMEI na mesma venda, espera/retomada p
   await expect(picker).toHaveCount(0)
 
   const dlg = page.getByRole("dialog", { name: "Adicionar aparelho" })
-  // Linha sem IMEI (o diálogo aberto pelo bipe oferece seguir sem a unidade).
-  await bipe.fill(IMEI_E)
+  // Linha sem IMEI: o MODELO digitado pelo nome abre a escolha, que oferece seguir sem a unidade
+  // (bipar o IMEI já identifica a unidade, então ali o "sem IMEI" não é oferecido).
+  await bipe.fill("Galaxy A07")
   await bipe.press("Enter")
   await expect(dlg).toBeVisible()
   await dlg.getByRole("button", { name: "Vender sem IMEI" }).click()

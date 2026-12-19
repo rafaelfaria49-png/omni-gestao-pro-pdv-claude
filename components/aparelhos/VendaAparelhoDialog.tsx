@@ -82,7 +82,9 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
   } : undefined
 
   useEffect(() => {
-    if (!open) return
+    // Busca da abertura anterior não pode consumir a seleção automática do IMEI bipado na próxima
+    // (o efeito de seleção roda no mesmo ciclo da abertura, antes do novo estado).
+    if (!open) { setBusca(null); return }
     setQ(consultaInicial ?? ""); setSel(null); setErro(null); setCustom(""); setObs(""); setEntrega(localDateKey(new Date()))
     setModo("selecionar"); setCadKey((k) => k + 1)
     operationId.current = novoOperationIdCadastro()
