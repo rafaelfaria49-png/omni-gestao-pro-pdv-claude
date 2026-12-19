@@ -16,7 +16,7 @@ import { resolveSaleLineItemType, type SaleLineItemType } from "@/lib/sale-line-
 import { saleLineRecordFromFinalizeInput } from "@/lib/operations-sale-line"
 import { readSelectedTerminal } from "@/lib/pdv-terminal"
 import { emitEvent } from "@/lib/events/event-bus"
-import { initAutomationEngineClient } from "@/lib/automation/automation-engine"
+import { initAutomationEngineClient } from "@/lib/automation/automation-engine-client"
 import { useEnterprisePermissions } from "@/lib/auth/use-enterprise-permissions"
 import { useSession } from "next-auth/react"
 import { isStoreExperienceSession } from "@/lib/auth/store-admin-reauth"

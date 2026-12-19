@@ -6,7 +6,7 @@ test.describe("WhatsApp — Fase 2 (inbox, loja, respostas e etiquetas)", () => 
     await page.goto("/dashboard/whatsapp")
     await dismissFirstAccessWizardIfPresent(page)
 
-    await expect(page.getByRole("heading", { name: /^WhatsApp$/ })).toBeVisible({ timeout: 45_000 })
+    await expect(page.getByRole("heading", { name: /^WhatsApp HUB$/ })).toBeVisible({ timeout: 45_000 })
 
     const loading = page.getByText("Carregando conversas da loja ativa", { exact: false })
     await loading.waitFor({ state: "hidden", timeout: 45_000 }).catch(() => {})

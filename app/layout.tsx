@@ -8,6 +8,7 @@ import './globals.css'
 import { APP_DISPLAY_NAME } from '@/lib/app-brand'
 import { SessionProvider } from '@/components/auth/SessionProvider'
 import { auth } from '@/auth'
+import { isSelfhostRequested, resolvePublicUrl } from '@/lib/deploy/deployment-runtime.mjs'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { canAccessPage } from '@/lib/auth/page-access'
@@ -33,10 +34,7 @@ const spaceGrotesk = localFont({
   fallback: ['system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
 })
 
-const appUrl =
-  process.env.VERCEL_URL != null
-    ? `https://${process.env.VERCEL_URL}`
-    : process.env.NEXT_PUBLIC_APP_URL?.trim() || undefined
+const appUrl = resolvePublicUrl(process.env)
 
 export const metadata: Metadata = {
   metadataBase: appUrl ? new URL(appUrl) : undefined,
@@ -116,7 +114,7 @@ export default async function RootLayout({
           </LegibilityProvider>
           <Toaster />
         </ThemeProvider>
-        {process.env.NODE_ENV === 'production' && <Analytics />}
+        {process.env.NODE_ENV === 'production' && !isSelfhostRequested(process.env) && <Analytics />}
       </body>
     </html>
   )

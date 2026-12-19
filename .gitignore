@@ -31,6 +31,8 @@ e2e/.auth/storage.json
 # Common ignores
 node_modules
 .next/
+# Releases self-host geradas por scripts/selfhost/build-release.mjs
+/dist/selfhost/
 .DS_Store
 tsconfig.tsbuildinfo
 
