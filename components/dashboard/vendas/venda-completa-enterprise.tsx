@@ -2231,6 +2231,11 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
                                     {" · "}90 d legais{line.device.deviceSale.contratualDias > 0 ? ` + ${line.device.deviceSale.contratualDias} d contratuais` : ""}
                                   </p>
                                 )}
+                                {line.imeiPendente && (
+                                  <p className="mt-0.5 text-[10px] text-muted-foreground">
+                                    IMEI pendente{" · "}90 d legais{line.imeiPendente.contratualDias ? ` + ${line.imeiPendente.contratualDias} d contratuais` : line.imeiPendente.contratualDias === 0 ? "" : " + padrão da loja"}
+                                  </p>
+                                )}
                                 {!line.device && hasDetail && (
                                   <p className="mt-0.5 text-[10px] text-muted-foreground">
                                     {[

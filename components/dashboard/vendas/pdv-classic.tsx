@@ -948,7 +948,11 @@ export function PdvClassic({
     }
     if (serializado) {
       // Uma linha por aparelho (quantidade 1): cada um é identificado depois pelo seu IMEI.
-      pushCartLine({ inventoryId: product.id, name: product.name, price: product.price, quantity: 1, imeiPendente: opts?.contratualDias !== undefined ? { contratualDias: opts.contratualDias } : {} })
+      pushCartLine({
+        inventoryId: product.id, name: product.name, price: product.price, quantity: 1,
+        imeiPendente: opts?.contratualDias !== undefined ? { contratualDias: opts.contratualDias } : {},
+        lineDetail: `IMEI pendente · 90 d legais${opts?.contratualDias ? ` + ${opts.contratualDias} d contratuais` : opts?.contratualDias === 0 ? "" : " + padrão da loja"}`,
+      })
       setSelectedProduct(product)
       toast({ title: AVISO_VENDA_SEM_IMEI.title, description: AVISO_VENDA_SEM_IMEI.description, duration: 6000 })
       return true

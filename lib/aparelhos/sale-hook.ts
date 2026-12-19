@@ -373,7 +373,9 @@ export async function prepararGarantiasSemImeiTx(
     const snapshot = buildGarantiaSnapshot({
       numeroGarantia, store, settings, cliente,
       unit: {
-        codigoInterno: "A identificar", marca: produto.brand ?? "", modelo: produto.name, variante: "", armazenamento: "", memoriaRam: "", cor: "",
+        codigoInterno: "A identificar",
+        // O nome do produto já traz a marca ("Motorola Moto E22…"): não repetir no termo.
+        marca: produto.brand && !produto.name.toLowerCase().startsWith(produto.brand.toLowerCase()) ? produto.brand : "", modelo: produto.name, variante: "", armazenamento: "", memoriaRam: "", cor: "",
         condicao: grupo, imei1: null, imei2: null, serial: null, estadoFisico: "", bateriaSaude: null,
       },
       pedidoId: ctx.pedidoId, dataVendaKey, preco: l.unitPrice, operador: ctx.operador, garantia, politica,
