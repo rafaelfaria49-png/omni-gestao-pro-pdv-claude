@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { CANONICAL_VERCEL_PROJECT_ID } from "@/lib/deploy/canonical-deployment"
-import { CANONICAL_SELFHOST_DEPLOYMENT_ID } from "@/lib/deploy/deployment-runtime.mjs"
+import { CANONICAL_SELFHOST_DEPLOYMENT_ID, SELFHOST_STAGING_DEPLOYMENT_ID } from "@/lib/deploy/deployment-runtime.mjs"
 import {
   evaluateWsdlCanonicalProductionSurface,
   WSDL_CANONICAL_PRODUCTION_HOST,
@@ -49,6 +49,23 @@ describe("numeração de vendas (writer v2)", () => {
     for (const [env, reason] of casos) {
       expect(evaluateSaleNumberingWriter(env)).toEqual({ writer: SALE_WRITER_FLOW.V1, reason })
     }
+  })
+
+  it("staging self-host homologa v2 só com o ID exato do staging, em preview e com a flag exata", () => {
+    const STAGING = { OMNI_DEPLOY_PLATFORM: "selfhost", OMNI_DEPLOY_ENV: "preview", OMNI_DEPLOYMENT_ID: SELFHOST_STAGING_DEPLOYMENT_ID }
+    expect(evaluateSaleNumberingWriter({ ...STAGING, ...flag })).toEqual({ writer: SALE_WRITER_FLOW.V2, reason: SALE_NUMBERING_GATE_REASON.ENABLED })
+    const v1: Array<Record<string, string | undefined>> = [
+      { ...STAGING },
+      { ...STAGING, SALE_SERVER_NUMBERING_ENABLED: "TRUE" },
+      { ...STAGING, ...flag, OMNI_DEPLOYMENT_ID: "omni-staging" },
+      { ...STAGING, ...flag, OMNI_DEPLOY_ENV: "development" },
+      { ...STAGING, ...flag, VERCEL: "1" },
+      // Sem a plataforma selfhost, OMNI_* é ignorado; preview da Vercel continua v1.
+      { OMNI_DEPLOY_ENV: "preview", OMNI_DEPLOYMENT_ID: SELFHOST_STAGING_DEPLOYMENT_ID, ...flag },
+      { VERCEL_ENV: "preview", VERCEL_PROJECT_ID: CANONICAL_VERCEL_PROJECT_ID, ...flag },
+      { VERCEL_ENV: "preview", VERCEL_PROJECT_ID: SELFHOST_STAGING_DEPLOYMENT_ID, ...flag },
+    ]
+    for (const env of v1) expect(evaluateSaleNumberingWriter(env).writer).toBe(SALE_WRITER_FLOW.V1)
   })
 
   it("OMNI_* sem a plataforma selfhost não altera a Vercel", () => {

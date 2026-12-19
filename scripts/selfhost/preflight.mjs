@@ -71,6 +71,9 @@ export function evaluatePreflight(env, { release = null } = {}) {
       errors.push('PRODUCTION_DEPLOYMENT_ID_NOT_CANONICAL')
     }
     if (origin && !origin.startsWith('https://')) errors.push('PRODUCTION_PUBLIC_URL_NOT_HTTPS')
+    // A produção (Vercel) numera 100% das vendas no servidor (writer v2). Subir o self-host sem a
+    // flag faria o PDV voltar ao número gerado no cliente, que colide entre terminais (GOAL 007).
+    if (env.SALE_SERVER_NUMBERING_ENABLED !== 'true') errors.push('PRODUCTION_SALE_SERVER_NUMBERING_DISABLED')
   } else if (env.OMNI_DEPLOYMENT_ID === CANONICAL_SELFHOST_DEPLOYMENT_ID) {
     errors.push('NONPRODUCTION_USES_CANONICAL_DEPLOYMENT_ID')
   }

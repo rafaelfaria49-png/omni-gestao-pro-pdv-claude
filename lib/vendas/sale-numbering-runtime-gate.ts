@@ -4,7 +4,11 @@ import {
   isKnownVercelEnvironment,
   isProductionVercelEnvironment,
 } from "@/lib/deploy/canonical-deployment"
-import { resolveDeploymentIdentity } from "@/lib/deploy/deployment-runtime.mjs"
+import {
+  DEPLOY_PLATFORM,
+  resolveDeploymentIdentity,
+  SELFHOST_STAGING_DEPLOYMENT_ID,
+} from "@/lib/deploy/deployment-runtime.mjs"
 
 import { SALE_WRITER_FLOW, type SaleWriterFlow } from "./sale-identity-contracts"
 
@@ -109,6 +113,17 @@ export function evaluateSaleNumberingWriter(
     return decision(SALE_WRITER_FLOW.V1, SALE_NUMBERING_GATE_REASON.UNKNOWN_ENVIRONMENT)
   }
   if (!isProductionVercelEnvironment(vercelEnvironment)) {
+    // Homologação do writer v2 no staging self-host (INFRA-OMNI-PRODUCTION-CUTOVER-007):
+    // só a plataforma selfhost, em preview, com o ID exato do staging e a flag exata.
+    // Preview da Vercel, development e qualquer outro ID continuam v1.
+    if (
+      deployment.platform === DEPLOY_PLATFORM.SELFHOST &&
+      vercelEnvironment === "preview" &&
+      projectId === SELFHOST_STAGING_DEPLOYMENT_ID &&
+      flag === SALE_SERVER_NUMBERING_FLAG_ENABLED_VALUE
+    ) {
+      return decision(SALE_WRITER_FLOW.V2, SALE_NUMBERING_GATE_REASON.ENABLED)
+    }
     return decision(SALE_WRITER_FLOW.V1, SALE_NUMBERING_GATE_REASON.NON_PRODUCTION)
   }
 

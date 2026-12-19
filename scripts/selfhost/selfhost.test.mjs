@@ -84,6 +84,7 @@ const runtime = {
   OMNI_DEPLOYMENT_ID: CANONICAL_SELFHOST_DEPLOYMENT_ID, OMNI_PUBLIC_URL: 'https://app.example.test',
   OMNI_GIT_COMMIT_SHA: SHA, AUTH_SECRET: 's', NEXTAUTH_URL: 'https://app.example.test', AUTH_TRUST_HOST: 'true',
   DATABASE_URL: 'postgresql://u:p@db.example.test/db?sslmode=require', HOSTNAME: '127.0.0.1', PORT: '3000', TZ: 'UTC',
+  SALE_SERVER_NUMBERING_ENABLED: 'true',
 }
 
 test('preflight: produção completa passa sem tocar banco', () => {
@@ -96,6 +97,9 @@ test('preflight: recusa VERCEL*, ID não canônico, URL divergente, release dife
   const has = (env, code, opts) => evaluatePreflight(env, opts).errors.some((e) => e.startsWith(code))
   assert.ok(has({ ...runtime, VERCEL: '1' }, 'VERCEL_VARIABLES_PRESENT'))
   assert.ok(has({ ...runtime, OMNI_DEPLOYMENT_ID: 'x' }, 'PRODUCTION_DEPLOYMENT_ID_NOT_CANONICAL'))
+  for (const v of [undefined, '', 'TRUE', '1']) {
+    assert.ok(has({ ...runtime, SALE_SERVER_NUMBERING_ENABLED: v }, 'PRODUCTION_SALE_SERVER_NUMBERING_DISABLED'))
+  }
   assert.ok(has({ ...runtime, NEXTAUTH_URL: 'https://other.test' }, 'AUTH_URL_MISMATCH'))
   assert.ok(has({ ...runtime, HOSTNAME: '0.0.0.0' }, 'HOSTNAME_NOT_LOOPBACK'))
   assert.ok(has({ ...runtime, AUTH_TRUST_HOST: '1' }, 'AUTH_TRUST_HOST_NOT_TRUE'))

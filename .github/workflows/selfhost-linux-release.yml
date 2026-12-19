@@ -103,6 +103,7 @@ jobs:
             OMNI_DEPLOY_PLATFORM=selfhost OMNI_DEPLOY_ENV="$OMNI_DEPLOY_ENV"
             OMNI_DEPLOYMENT_ID="$DEP_ID" OMNI_GIT_COMMIT_SHA="$OMNI_GIT_COMMIT_SHA"
             OMNI_PUBLIC_URL=https://omni-selfhost-smoke.test NEXTAUTH_URL=https://omni-selfhost-smoke.test
+            SALE_SERVER_NUMBERING_ENABLED=true
             AUTH_TRUST_HOST=true AUTH_SECRET="$(openssl rand -base64 32)"
             HOSTNAME=127.0.0.1 PORT=3100
             DATABASE_URL="postgresql://smoke:smoke@127.0.0.1:1/omni_smoke?schema=public"
