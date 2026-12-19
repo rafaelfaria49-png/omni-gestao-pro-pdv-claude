@@ -32,6 +32,9 @@ export function isPublicPath(pathname: string): boolean {
   if (pathname === "/manifest.webmanifest" || pathname === "/manifest.json") return true
   if (pathname === "/sw.js" || pathname === "/client-privacy-cache.js") return true
   if (pathname === "/privacy" || pathname === "/privacy/") return true
+  // Documentos legais exigidos pela Meta (App Review): só estas rotas exatas, nada abaixo delas.
+  if (pathname === "/terms" || pathname === "/terms/") return true
+  if (pathname === "/data-deletion" || pathname === "/data-deletion/") return true
   // Página pública de download do programa Windows (só informação; o instalador vem da CDN).
   if (pathname === "/baixar" || pathname === "/baixar/") return true
   // Página comercial pública "Vendas e Estoque" e a sua imagem de compartilhamento.
