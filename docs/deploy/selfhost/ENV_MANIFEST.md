@@ -21,6 +21,10 @@ Legenda: **B** = lida no build (inlined ou decide config) · **R** = lida em run
 | `NODE_ENV` | B,R | sim | `production` |
 | `HOSTNAME` / `PORT` | R | sim | `127.0.0.1` / `3000` (Nginx na frente) |
 | `TZ` | R | sim | `UTC` (paridade com a Vercel) |
+| `OMNI_MIGRATIONS_ALLOWED_PENDING` | deploy | não | migrations toleradas como pendentes pela trava de schema (separadas por vírgula). Produção (2026-12): `20261116090000_identificadores_etiquetas_p03`. O preflight recusa se a flag da feature estiver ligada (`VESTUARIO_P03_ENABLED=1`) |
+| `SALE_SERVER_NUMBERING_ENABLED` | R | **produção** | `true`: o preflight de produção recusa outro valor (writer v2, numeração no servidor, sem colisão entre terminais) |
+
+Transferência de segredos: `scripts/selfhost/transfer-runtime-env.sh` (`PRODUCTION_RUNBOOK.md` §7.1).
 
 **Proibido no self-host:** qualquer `VERCEL*` / `NEXT_PUBLIC_VERCEL_*` (inclusive `VERCEL=0`). Com
 `OMNI_DEPLOY_PLATFORM=selfhost`, a presença de uma delas torna a identidade `conflict`: nenhum gate
