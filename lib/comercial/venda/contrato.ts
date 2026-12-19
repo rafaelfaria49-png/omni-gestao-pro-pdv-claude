@@ -45,7 +45,11 @@ export type RetroativaV1 = {
   pagamentoExistente?: { tipo: "movimentacao_financeira"; id: string }
 }
 
-export type BrindeV1 = { lineIndex: number; motivo: string; produtoRef: string; quantidade: number }
+/**
+ * `aparelhoLineIndex` (PDV-APARELHO-IMEI-OPCIONAL-001): cortesia vinculada ao aparelho daquela
+ * linha (com IMEI ou com identificação pendente). Aparece no termo e no comprovante do aparelho.
+ */
+export type BrindeV1 = { lineIndex: number; motivo: string; produtoRef: string; quantidade: number; aparelhoLineIndex?: number }
 
 export type CaracteristicasV1 = {
   aPrazo: boolean
@@ -103,6 +107,7 @@ type LinhaLike = {
   unitPrice?: unknown
   isAvulso?: unknown
   deviceSale?: unknown
+  imeiPendente?: unknown
   warrantyDays?: unknown
   name?: unknown
   itemType?: unknown
@@ -182,11 +187,19 @@ export function validarComercialVenda(sale: SaleLike, ctx: ContextoComercial):
       const motivo = texto(o.motivo, 160)
       if (motivo.length < 3) return nope(400, "BRINDE_MOTIVO_OBRIGATORIO", "Informe o motivo do brinde.", "comercial.brindes")
       if (num(line.unitPrice) !== 0) return nope(422, "BRINDE_COM_PRECO", "Brinde é entregue sem cobrança: o preço da linha deve ser zero.", "comercial.brindes")
+      let aparelhoLineIndex: number | undefined
+      if (o.aparelhoLineIndex !== undefined && o.aparelhoLineIndex !== null) {
+        const ai = o.aparelhoLineIndex
+        const alvo = typeof ai === "number" && Number.isInteger(ai) && ai >= 0 && ai < lines.length && ai !== idx ? lines[ai] : undefined
+        const ehAparelho = !!alvo && ((alvo.deviceSale !== undefined && alvo.deviceSale !== null) || (!!alvo.imeiPendente && typeof alvo.imeiPendente === "object"))
+        if (!ehAparelho) return nope(400, "BRINDE_APARELHO_INVALIDO", "A cortesia deve ficar vinculada a um aparelho desta venda.", "comercial.brindes")
+        aparelhoLineIndex = ai as number
+      }
       if (line.isAvulso === true) return nope(422, "BRINDE_AVULSO", "Brinde precisa ser um produto do estoque (custo e baixa rastreáveis).", "comercial.brindes")
       if (line.deviceSale !== undefined && line.deviceSale !== null) return nope(422, "BRINDE_APARELHO", "Aparelho por IMEI não pode ser brinde.", "comercial.brindes")
       const produtoRef = texto(line.produtoId, 64) || texto(line.inventoryId, 64)
       if (!produtoRef) return nope(422, "BRINDE_SEM_PRODUTO", "Brinde sem produto identificado.", "comercial.brindes")
-      brindes.push({ lineIndex: idx, motivo, produtoRef, quantidade: Math.max(1, Math.trunc(num(line.quantity))) })
+      brindes.push({ lineIndex: idx, motivo, produtoRef, quantidade: Math.max(1, Math.trunc(num(line.quantity))), ...(aparelhoLineIndex !== undefined ? { aparelhoLineIndex } : {}) })
     }
   }
 

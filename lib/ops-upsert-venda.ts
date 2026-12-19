@@ -19,6 +19,8 @@ import {
 
 import { stripClientSyncFlags } from "@/lib/vendas/sale-sync-flags"
 import { isSerializedDeviceProduct, lineHasDeviceSale } from "@/lib/aparelhos/serialized-product"
+import { APARELHO_PENDENTE_KEY, IMEI_PENDENTE_PEDIDO_KEY, dataVendaParaGarantia, parseImeiPendentePedido, semPendenciaDoCliente, type AparelhoPendenteV1 } from "@/lib/aparelhos/pendencia-imei"
+import { saldoLivreDoModeloTx } from "@/lib/aparelhos/saldo-livre"
 import { buildLegacySaleFingerprint, isLegacySaleFactsComparable } from "@/lib/vendas/legacy-sale-fingerprint"
 import {
   parseClientSaleId,
@@ -814,7 +816,8 @@ export async function upsertVendaInTransaction(
       JSON.stringify({ code: warning.code, pedidoId, lojaId, index: warning.index }),
     )
   }
-  const lines = sanitizedLines as SalePayloadLine[]
+  // PDV-APARELHO-IMEI-OPCIONAL-001: a pendência de identificação é carimbada só pelo servidor.
+  const lines = (sanitizedLines as SalePayloadLine[]).map((line) => semPendenciaDoCliente(line))
 
   // ── Aparelho serializado (OMNI-APARELHOS-ENDTOEND-001) — pré-validação SEM escrita ──
   // Import dinâmico: o módulo de aparelhos só carrega quando a venda tem unidade física
@@ -1136,18 +1139,23 @@ export async function upsertVendaInTransaction(
   // decremento de qty=2, e que retry da mesma venda seja bloqueado pelo guard.
   const qtyByProdutoId = new Map<string, number>()
   const unresolvedInventoryIds: string[] = []
-  for (const line of lines) {
+  const linhasSemImei: Array<{ index: number; produtoId: string; unitPrice: number; contratualDias?: number }> = []
+  for (const [lineIndex, line] of lines.entries()) {
     const rawInvId = typeof line.inventoryId === "string" ? line.inventoryId.trim() : ""
     if (!rawInvId || isVirtualSaleLine(rawInvId)) continue
     const resolved = resolvedProductMap.get(productResolutionKey(line).key)
-    // Modelo serializado nunca sai sem a unidade (IMEI) — em QUALQUER escritor (ao vivo ou sync
-    // legado), senão Produto.stock deixa de casar com as unidades disponíveis. Fail-closed.
+    // PDV-APARELHO-IMEI-OPCIONAL-001: modelo por IMEI vendido SEM a unidade finaliza normalmente.
+    // O saldo comercial sai uma vez pela baixa canônica abaixo; nenhuma unidade é vinculada e a
+    // linha fica com pendência de identificação (operador + momento carimbados aqui).
     if (resolved?.serialized && !lineHasDeviceSale(line)) {
-      const mod = deviceSaleModule ?? (await import("@/lib/aparelhos/sale-hook"))
-      throw new mod.DeviceSaleError(
-        "APARELHO_IMEI_OBRIGATORIO",
-        `"${resolved.name}" é aparelho individualizado: selecione a unidade pelo IMEI antes de finalizar.`,
-      )
+      if (enforceStock && line.quantity !== 1) {
+        const mod = deviceSaleModule ?? (await import("@/lib/aparelhos/sale-hook"))
+        throw new mod.DeviceSaleError(
+          "APARELHO_PENDENTE_QUANTIDADE",
+          `"${resolved.name}": lance um aparelho por linha (quantidade 1) para identificar cada IMEI depois.`,
+        )
+      }
+      linhasSemImei.push({ index: lineIndex, produtoId: resolved.dbId, unitPrice: Number(line.unitPrice) || 0, ...parseImeiPendentePedido(line) })
     }
     if (!resolved) {
       // Item vendido referencia inventoryId sem casamento por id/sku/barcode.
@@ -1159,6 +1167,31 @@ export async function upsertVendaInTransaction(
     const qty = Math.max(0, typeof line.quantity === "number" ? line.quantity : 0)
     if (qty === 0) continue
     qtyByProdutoId.set(resolved.dbId, (qtyByProdutoId.get(resolved.dbId) ?? 0) + qty)
+  }
+  if (linhasSemImei.length > 0) {
+    const registradoEm = new Date().toISOString()
+    const operadorPendencia = (operadorLabel ?? "").trim() || operador || ""
+    const linhasPersistidas = [...(salePayloadForStorage.lines ?? lines)]
+    // Garantia nasce NA venda (número, prazo e datas): o termo sai na hora com o IMEI pendente.
+    const mod = deviceSaleModule ?? (await import("@/lib/aparelhos/sale-hook"))
+    const garantias = await mod.prepararGarantiasSemImeiTx(
+      tx,
+      { storeId: lojaId, pedidoId, clienteId: clienteId ?? null, operador: operadorPendencia, dataVenda: dataVendaParaGarantia(at, registradoEm), estrito: enforceStock },
+      linhasSemImei,
+    )
+    for (const { index, produtoId } of linhasSemImei) {
+      const garantia = garantias.get(index)
+      const pendencia: AparelhoPendenteV1 = { version: 1, operador: operadorPendencia, registradoEm, ...(garantia ? { garantia } : {}) }
+      // `produtoId` resolvido (cuid): a identificação posterior casa a unidade pelo produto real.
+      const { [IMEI_PENDENTE_PEDIDO_KEY]: _pedido, ...base } = linhasPersistidas[index]! as Record<string, unknown>
+      linhasPersistidas[index] = { ...base, produtoId, [APARELHO_PENDENTE_KEY]: pendencia } as unknown as SalePayloadLine
+    }
+    salePayloadForStorage.lines = linhasPersistidas
+    await tx.venda.update({ where: { id: v.id }, data: { payload: asJsonPayload(salePayloadForStorage) } })
+    console.info(
+      "[upsert-venda] aparelho-sem-imei",
+      JSON.stringify({ pedidoId, lojaId, linhas: linhasSemImei.map((l) => l.index), operador: operadorPendencia }),
+    )
   }
   if (unresolvedInventoryIds.length > 0) {
     if (enforceStock) {
@@ -1212,6 +1245,20 @@ export async function upsertVendaInTransaction(
     })
     if (jaExiste) continue
 
+    // PDV-APARELHO-IMEI-OPCIONAL-001: aparelho vendido sem IMEI NUNCA vende acima do saldo livre —
+    // nem no sync legado/offline (sem saldo negativo) — e não toma a unidade reservada por outro
+    // atendimento. As unidades desta mesma venda (linhas com IMEI) contam como desta venda.
+    const semImeiDoProduto = linhasSemImei.some((l) => l.produtoId === produtoId)
+    if (semImeiDoProduto && !historicalRecovery) {
+      const desta = lines
+        .map((l) => (lineHasDeviceSale(l) ? (l.deviceSale as { aparelhoId?: unknown }).aparelhoId : null))
+        .filter((id): id is string => typeof id === "string")
+      const saldo = await saldoLivreDoModeloTx(tx, lojaId, produtoId, desta)
+      if (qty > saldo.livre) {
+        throw new InsufficientStockError(produtoId, resolved.name, Math.max(0, saldo.livre), qty)
+      }
+    }
+
     // Venda histórica: um AJUSTE absoluto de saldo (contagem/inventário) DEPOIS da venda
     // já refletiu esta saída física — baixar agora seria a segunda baixa da mesma venda.
     if (historicalRecovery) {
@@ -1256,7 +1303,7 @@ export async function upsertVendaInTransaction(
         documento: pedidoId,
         motivo: pedidoId,
         idempotencyKey: StockIdempotency.venda(pedidoId, produtoId),
-        permitirNegativo: !enforceStock,
+        permitirNegativo: !enforceStock && !semImeiDoProduto,
         realinharDepositoAoStock: enforceStock === true,
         // A baixa acontece no saldo AGORA (a conciliação de inventário lê
         // `createdAt` como o instante da mudança de saldo); a data real da venda

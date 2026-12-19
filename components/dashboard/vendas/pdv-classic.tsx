@@ -41,6 +41,7 @@ import { VendaAparelhoDialog, DocumentosAparelhoDialog, liberarReservaAparelho, 
 import { useDestinoCadastroRapido } from "@/components/aparelhos/DestinoCadastroRapidoDialog"
 import { useAparelhosVendaHabilitado } from "@/components/aparelhos/use-aparelhos-venda"
 import { validateImei } from "@/lib/aparelhos/imei"
+import { AVISO_VENDA_SEM_IMEI, normalizarImeiPendente, type ImeiPendentePedido } from "@/lib/aparelhos/pendencia-imei"
 import { PdvRecebimentoModal } from "./pdv-recebimento-modal"
 import { useCaixa } from "@/components/dashboard/caixa/caixa-provider"
 import { TrocasDevolucao } from "./trocas-devolucao"
@@ -204,6 +205,8 @@ type CartItem = {
   catalogUnitPrice?: number
   /** Aparelho individualizado (IMEI + garantia). Quantidade fixa em 1. */
   device?: LinhaAparelho
+  /** Modelo por IMEI vendido SEM a unidade: identificação pendente (quantidade fixa em 1) + prazo contratual escolhido. */
+  imeiPendente?: ImeiPendentePedido
 }
 
 type Product = PdvCatalogProduct
@@ -870,6 +873,7 @@ export function PdvClassic({
     lineDetail?: string
     accessorySelection?: AccessorySelectionV1
     cartLineKey?: string
+    imeiPendente?: ImeiPendentePedido
   }) => {
     const catalogProduct = products.find((p) => p.id === params.inventoryId)
     if (blockWeightSale(params, catalogProduct)) return
@@ -889,6 +893,7 @@ export function PdvClassic({
         lineDetail: params.lineDetail,
         accessorySelection: params.accessorySelection,
         cartLineKey: params.cartLineKey,
+        ...(params.imeiPendente ? { imeiPendente: params.imeiPendente } : {}),
       },
     ])
     setSelectedCartLineId(lineId)
@@ -915,18 +920,16 @@ export function PdvClassic({
     // removida no Lote 4. omni-smart usa shellBipeRef como único campo de bipagem.
   }
 
-  const addToCart = (product: Product, presetQty?: number) => {
+  const addToCart = (product: Product, presetQty?: number, opts?: { semImei?: boolean; contratualDias?: number }) => {
     if (blockWeightSale(product, products.find((p) => p.id === product.id))) return false
-    // Modelo de aparelho por IMEI: nunca entra como item genérico — escolher a unidade.
-    if (product.serializedDevice ?? products.find((p) => p.id === product.id)?.serializedDevice) {
-      if (!aparelhosHabilitado) {
-        toast({ variant: "destructive", title: "Aparelho por IMEI", description: "Venda de aparelhos individualizados não está liberada para este usuário ou loja." })
-        return false
-      }
+    // Modelo de aparelho por IMEI: oferece escolher a unidade; o IMEI é OPCIONAL
+    // (PDV-APARELHO-IMEI-OPCIONAL-001) — sem ele, entra como linha com identificação pendente.
+    const serializado = !!(product.serializedDevice ?? products.find((p) => p.id === product.id)?.serializedDevice)
+    if (serializado && !opts?.semImei && aparelhosHabilitado) {
       setAparelhoDialog({ open: true, produtoId: product.dbId ?? products.find((p) => p.id === product.id)?.dbId ?? null })
       return true
     }
-    const baseQty = presetQty ?? 1
+    const baseQty = serializado ? 1 : (presetQty ?? 1)
     const controlledStock = hasControlledPdvStock(product.stock, product.category)
     if (controlledStock && product.stock <= 0) {
       toast({ title: "Sem estoque", description: `${product.name} está sem saldo no estoque.` })
@@ -942,6 +945,13 @@ export function PdvClassic({
     }
     if (!product.vendaPorPeso && !validateAggregatedStockForProduct(product, baseQty)) {
       return false
+    }
+    if (serializado) {
+      // Uma linha por aparelho (quantidade 1): cada um é identificado depois pelo seu IMEI.
+      pushCartLine({ inventoryId: product.id, name: product.name, price: product.price, quantity: 1, imeiPendente: opts?.contratualDias !== undefined ? { contratualDias: opts.contratualDias } : {} })
+      setSelectedProduct(product)
+      toast({ title: AVISO_VENDA_SEM_IMEI.title, description: AVISO_VENDA_SEM_IMEI.description, duration: 6000 })
+      return true
     }
     // Acessório configurado (modelo/cor): intercepta ANTES da mutação do carrinho.
     // Atalhos/entradas sem `accessoryConfig` resolvem a config pelo catálogo real.
@@ -1218,7 +1228,7 @@ export function PdvClassic({
   const updateQuantity = (lineId: string, delta: number) => {
     const current = cart.find((item) => item.lineId === lineId)
     if (!current) return
-    if (current.device) {
+    if (current.device || current.imeiPendente) {
       if (delta < 0 && current.quantity + delta <= 0) removeFromCart(lineId)
       return // aparelho individualizado: sempre 1 unidade
     }
@@ -1900,7 +1910,9 @@ export function PdvClassic({
         cartLineKey: i.cartLineKey,
         produtoId: i.produtoId,
         catalogUnitPrice: i.catalogUnitPrice,
-        ...(i.device?.cadastroRapido ? { device: i.device } : {}),
+        // PDV-APARELHO-IMEI-OPCIONAL-001: o vínculo do IMEI (e a pendência) atravessa a espera.
+        ...(i.device ? { device: i.device } : {}),
+        ...(i.imeiPendente ? { imeiPendente: normalizarImeiPendente(i.imeiPendente) } : {}),
       })),
       customer: selectedCustomer
         ? { id: selectedCustomer.id, name: selectedCustomer.name, cpf: selectedCustomer.cpf, phone: selectedCustomer.phone }
@@ -1955,7 +1967,9 @@ export function PdvClassic({
         cartLineKey: i.cartLineKey,
         produtoId: i.produtoId,
         catalogUnitPrice: i.catalogUnitPrice,
-        ...(i.device?.cadastroRapido ? { device: i.device } : {}),
+        // PDV-APARELHO-IMEI-OPCIONAL-001: o vínculo do IMEI (e a pendência) atravessa a espera.
+        ...(i.device ? { device: i.device } : {}),
+        ...(i.imeiPendente ? { imeiPendente: normalizarImeiPendente(i.imeiPendente) } : {}),
       })),
     )
     if (sale.customer) {
@@ -1984,6 +1998,10 @@ export function PdvClassic({
       if (!held) return
       held.items = held.items.filter((i) => i.device?.aparelho.id !== aparelhoId)
       saveHeldSale(lojaKey, terminalIdForHold, held)
+    }
+    // Unidade escolhida (sem cadastro rápido) guardada na espera: descartar solta a reserva.
+    if (held && lojaKey) {
+      for (const i of held.items) if (i.device && !i.device.cadastroRapido) liberarReservaAparelho(lojaKey, i.device)
     }
     if (!held || !pedirDestino(held.items.flatMap((i) => i.device ? [i.device] : []), remover, descartar)) descartar()
   }
@@ -2178,7 +2196,7 @@ export function PdvClassic({
                 if (!id) return false
                 const item = cart.find((i) => i.lineId === id)
                 if (!item) return false
-                if (item.device?.cadastroRapido && v !== 1) {
+                if ((item.device || item.imeiPendente) && v !== 1) {
                   toast({ title: "Aparelho individualizado", description: "A quantidade desta unidade é sempre 1.", variant: "destructive" })
                   return false
                 }
@@ -2324,6 +2342,10 @@ export function PdvClassic({
           storeId={lojaKey}
           produtoId={aparelhoDialog.produtoId}
           consultaInicial={aparelhoDialog.consulta}
+          onVenderSemImei={(contratualDias) => {
+            const modelo = products.find((p) => p.dbId === aparelhoDialog.produtoId)
+            if (modelo) addToCart(modelo, 1, { semImei: true, contratualDias })
+          }}
           cliente={selectedCustomer ? { id: selectedCustomer.id, name: selectedCustomer.name } : null}
           jaNoCarrinho={cart.flatMap((item) => (item.device ? [item.device.deviceSale.aparelhoId] : []))}
           onConfirm={(linha) => {
@@ -2448,6 +2470,7 @@ export function PdvClassic({
               ...(item.accessorySelection ? { accessorySelection: item.accessorySelection } : {}),
               ...(item.produtoId ? { produtoId: item.produtoId } : {}),
               ...(item.device ? { produtoId: item.device.produtoId, deviceSale: item.device.deviceSale } : {}),
+              ...(item.imeiPendente ? { imeiPendente: item.imeiPendente } : {}),
             }))
           // Aparelho: garantia e documentos exigem o cliente da venda como titular.
           if (cart.some((item) => item.device) && (!selectedCustomer || !resolveCreditAttribution({
@@ -2637,7 +2660,7 @@ export function PdvClassic({
             }
           }
           setLastSaleTotal(total)
-          if (cart.some((item) => item.device)) setDocsAparelhoPedido(result.saleId)
+          if (cart.some((item) => item.device || item.imeiPendente)) setDocsAparelhoPedido(result.saleId)
           // CONFIRMED: venda concluída — limpa carrinho e conclui pós-venda.
           setCart([])
           setDiscountReais(0)

@@ -103,6 +103,7 @@ import { usePdvCapabilities } from "@/lib/pdv/use-pdv-capabilities"
 import { VendaAparelhoDialog, DocumentosAparelhoDialog, liberarReservaAparelho, nomeLinhaAparelho, type LinhaAparelho } from "@/components/aparelhos/VendaAparelhoDialog"
 import { useDestinoCadastroRapido } from "@/components/aparelhos/DestinoCadastroRapidoDialog"
 import { useAparelhosVendaHabilitado } from "@/components/aparelhos/use-aparelhos-venda"
+import { AVISO_VENDA_SEM_IMEI, normalizarImeiPendente, type ImeiPendentePedido } from "@/lib/aparelhos/pendencia-imei"
 import { CoberturaRegua } from "@/components/aparelhos/parts"
 import { Smartphone } from "lucide-react"
 import {
@@ -217,6 +218,8 @@ type CartLine = {
   cartLineKey?: string
   /** Aparelho individualizado (IMEI + garantia). Quantidade fixa em 1. */
   device?: LinhaAparelho
+  /** Modelo por IMEI vendido SEM a unidade: identificação pendente (quantidade fixa em 1) + prazo contratual escolhido. */
+  imeiPendente?: ImeiPendentePedido
   /** Brinde (recurso `sales.gifts`): preço 0 nesta venda; original guardado para desfazer. */
   brinde?: BrindeLinha
   /** Garantia detalhada (recurso `sales.detailedWarranty`); nunca em aparelho por IMEI. */
@@ -507,6 +510,9 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         // Mesmo contrato das demais superfícies (PDV-MOTOR-INTEGRITY-N1): sem
         // isto, o acessório nunca chega à seleção nem à persistência.
         ...(inv.accessoryConfig ? { accessoryConfig: inv.accessoryConfig } : {}),
+        // Modelo de aparelho por IMEI: sem este marcador o carrinho aceita o modelo como item genérico
+        // e o servidor recusa na finalização (APARELHO_IMEI_OBRIGATORIO / LINHAS_VENDA_INVALIDAS).
+        ...(inv.serializedDevice ? { serializedDevice: true } : {}),
       }
     })
   }, [inventory])
@@ -701,13 +707,10 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
 
   // ── Cart helpers ──────────────────────────────────────────────────────────
   const addToCart = useCallback(
-    (product: PdvCatalogProduct) => {
-      // Modelo de aparelho por IMEI: escolher a unidade física (nunca entra como item genérico).
-      if (product.serializedDevice) {
-        if (!aparelhosHabilitado) {
-          toast({ title: "Aparelho por IMEI", description: "Venda de aparelhos individualizados não está liberada para este usuário ou loja.", variant: "destructive" })
-          return
-        }
+    (product: PdvCatalogProduct, opts?: { semImei?: boolean; contratualDias?: number }) => {
+      // Modelo de aparelho por IMEI: oferece escolher a unidade física; o IMEI é OPCIONAL
+      // (PDV-APARELHO-IMEI-OPCIONAL-001) — sem ele, a linha entra com identificação pendente.
+      if (product.serializedDevice && !opts?.semImei && aparelhosHabilitado) {
         setAparelhoDialog({ open: true, produtoId: product.dbId ?? null })
         setProductQuery("")
         setShowProductDropdown(false)
@@ -716,6 +719,32 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       const isService = product.category === "Servicos"
       if (!isService && product.stock <= 0) {
         toast({ title: "Sem estoque", description: `${product.name} está sem estoque.`, variant: "destructive" })
+        return
+      }
+      if (product.serializedDevice) {
+        // Uma linha por aparelho (quantidade 1): cada um é identificado depois pelo seu IMEI.
+        const emCarrinho = cart.filter((l) => l.inventoryId === product.id).reduce((n, l) => n + l.qty, 0)
+        if (emCarrinho + 1 > product.stock) {
+          toast({ title: "Sem estoque", description: `${product.name}: disponível ${product.stock}.`, variant: "destructive" })
+          return
+        }
+        setCart((prev) => [
+          ...prev,
+          {
+            lineId: newPdvLineId(product.id),
+            inventoryId: product.id,
+            codigo: product.codigo ?? product.sku ?? "",
+            name: product.name,
+            unid: "UN",
+            price: product.price,
+            qty: 1,
+            discountPct: 0,
+            imeiPendente: opts?.contratualDias !== undefined ? { contratualDias: opts.contratualDias } : {},
+          },
+        ])
+        setProductQuery("")
+        setShowProductDropdown(false)
+        toast({ title: AVISO_VENDA_SEM_IMEI.title, description: AVISO_VENDA_SEM_IMEI.description, duration: 6000 })
         return
       }
       // Acessório configurado (modelo/cor): intercepta ANTES da mutação do
@@ -729,9 +758,9 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       }
       setCart((prev) => {
         // Linha marcada como brinde não absorve unidade nova (a nova é cobrada).
-        const existing = prev.find((l) => l.inventoryId === product.id && !l.brinde)
+        const existing = prev.find((l) => l.inventoryId === product.id && !l.brinde && !l.imeiPendente && !l.device)
         if (existing) {
-          return prev.map((l) => l.inventoryId === product.id && !l.brinde ? { ...l, qty: l.qty + 1 } : l)
+          return prev.map((l) => l.lineId === existing.lineId ? { ...l, qty: l.qty + 1 } : l)
         }
         const garantiaDias = pdvParams.garantiaPadraoDias ?? 0
         return [
@@ -752,14 +781,14 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       setProductQuery("")
       setShowProductDropdown(false)
     },
-    [pdvParams.garantiaPadraoDias, toast, accessoryModelColorEnabled, aparelhosHabilitado],
+    [pdvParams.garantiaPadraoDias, toast, accessoryModelColorEnabled, aparelhosHabilitado, cart],
   )
 
   function updateQtyDirect(lineId: string, rawQty: number) {
     let qty = rawQty
     if (qty <= 0) { removeFromCart(lineId); return }
     const line = cart.find((l) => l.lineId === lineId)
-    if (line?.device) return // aparelho individualizado: sempre 1 unidade
+    if (line?.device || line?.imeiPendente) return // aparelho individualizado: sempre 1 unidade
     if (line) {
       const invItem = inventory.find((i) => i.id === line.inventoryId)
       const isService = invItem?.category === "Servicos"
@@ -816,8 +845,17 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       if (l.lineId !== lineId) return l
       if (l.brinde) return removerBrinde(l)
       if (!brindesOperacional || !linhaPodeSerBrinde(comercialLine(l))) return l
-      return aplicarBrinde(l)
+      // Cortesia nasce vinculada ao aparelho quando a venda tem um só (o operador pode trocar).
+      const aparelhos = prev.filter((x) => x.device || x.imeiPendente)
+      const comBrinde = aplicarBrinde(l)
+      return aparelhos.length === 1 && comBrinde.brinde ? { ...comBrinde, brinde: { ...comBrinde.brinde, aparelhoLineId: aparelhos[0]!.lineId } } : comBrinde
     }))
+  }
+
+  function updateBrindeAparelho(lineId: string, aparelhoLineId: string) {
+    setCart((prev) => prev.map((l) =>
+      l.lineId === lineId && l.brinde ? { ...l, brinde: { ...l.brinde, ...(aparelhoLineId ? { aparelhoLineId } : { aparelhoLineId: undefined }) } } : l,
+    ))
   }
 
   function updateBrindeMotivo(lineId: string, motivo: string) {
@@ -869,6 +907,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         ...(l.custoUnitario !== undefined ? { custoUnitario: l.custoUnitario } : {}),
         ...(l.accessorySelection ? { accessorySelection: l.accessorySelection } : {}),
         ...(l.device ? { produtoId: l.device.produtoId, deviceSale: l.device.deviceSale } : {}),
+        ...(l.imeiPendente ? { imeiPendente: l.imeiPendente } : {}),
       }
       const item = l.isAvulso ? undefined : inventory.find((i) => i.id === l.inventoryId)
       const record = saleLineRecordFromFinalizeInput(input, item ? { name: item.name, price: item.price } : undefined)
@@ -994,7 +1033,9 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         detail: l.detail,
         accessorySelection: l.accessorySelection,
         cartLineKey: l.cartLineKey,
-        ...(l.device?.cadastroRapido ? { device: l.device } : {}),
+        // PDV-APARELHO-IMEI-OPCIONAL-001: o vínculo do IMEI (e a pendência) atravessa a espera.
+        ...(l.device ? { device: l.device } : {}),
+        ...(l.imeiPendente ? { imeiPendente: l.imeiPendente } : {}),
       })),
       customer: selectedCliente
         ? {
@@ -1065,7 +1106,8 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
           codigoAvulso: i.codigoAvulso,
           accessorySelection: i.accessorySelection,
           cartLineKey: i.cartLineKey,
-          ...(i.device?.cadastroRapido ? { device: i.device } : {}),
+          ...(i.device ? { device: i.device } : {}),
+          ...(i.imeiPendente ? { imeiPendente: normalizarImeiPendente(i.imeiPendente) } : {}),
         }
       }),
     )
@@ -1098,6 +1140,8 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       saveHeldSale(storeId, terminalIdForHold, held)
       setHeldRefresh((n) => n + 1)
     }
+    // Unidade escolhida (sem cadastro rápido) guardada na espera: descartar solta a reserva.
+    if (held) for (const i of held.items) if (i.device && !i.device.cadastroRapido) liberarReservaAparelho(storeId, i.device)
     if (held && destinoCadastro.pedirDestino(held.items.flatMap((i) => i.device ? [i.device] : []), remover, descartar)) {
       setShowVendaEsperaModal(false)
       return
@@ -1300,6 +1344,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
           ...(l.custoUnitario !== undefined ? { custoUnitario: l.custoUnitario } : {}),
           ...(l.accessorySelection ? { accessorySelection: l.accessorySelection } : {}),
           ...(l.device ? { produtoId: l.device.produtoId, deviceSale: l.device.deviceSale } : {}),
+          ...(l.imeiPendente ? { imeiPendente: l.imeiPendente } : {}),
         }))
       // `comercial.brindes[].lineIndex` = índice em `saleLines` (mesma ordem do carrinho acima).
       const comercialBuild = buildComercialAtual({
@@ -1555,7 +1600,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       // CONFIRMED: cupom definitivo, limpeza de rascunho/carrinho e pós-venda.
       // (PENDING já retornou acima — nunca abre cupom pendente.)
       setCupomData(cupom)
-      if (cart.some((l) => l.device)) setDocsAparelhoPedido(result.saleId)
+      if (cart.some((l) => l.device || l.imeiPendente)) setDocsAparelhoPedido(result.saleId)
       setIsPaymentOpen(false)
       setCupomOpen(true)
 
@@ -1642,7 +1687,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       taxes: impostoEstimado,
       desconto: totalPerLineDiscount + discountReais > 0 ? totalPerLineDiscount + discountReais : undefined,
     })
-    if (cart.some((l) => l.device)) setDocsAparelhoPedido(pedidoId)
+    if (cart.some((l) => l.device || l.imeiPendente)) setDocsAparelhoPedido(pedidoId)
     setCupomOpen(true)
     toast({
       title: r.resultado.replay ? "Negociação já estava registrada" : "Negociação registrada",
@@ -2299,6 +2344,22 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
                                       aria-invalid={line.brinde.motivo.trim().length < 3 || undefined}
                                       className="h-7 min-w-0 flex-1 border-border bg-background text-xs"
                                     />
+                                    {cart.some((x) => x.device || x.imeiPendente) && (
+                                      <>
+                                        <Label htmlFor={`brinde-aparelho-${line.lineId}`} className="shrink-0 text-[11px] text-muted-foreground">Cortesia do aparelho</Label>
+                                        <select
+                                          id={`brinde-aparelho-${line.lineId}`}
+                                          value={line.brinde.aparelhoLineId ?? ""}
+                                          onChange={(e) => updateBrindeAparelho(line.lineId, e.target.value)}
+                                          className="h-7 min-w-0 max-w-56 rounded-md border border-border bg-background px-2 text-xs"
+                                        >
+                                          <option value="">Da venda (sem aparelho)</option>
+                                          {cart.filter((x) => x.device || x.imeiPendente).map((x, n) => (
+                                            <option key={x.lineId} value={x.lineId}>{`#${n + 1} ${x.name}${x.imeiPendente ? " · IMEI pendente" : ""}`}</option>
+                                          ))}
+                                        </select>
+                                      </>
+                                    )}
                                     <span className="text-[10px] text-muted-foreground">Sai do estoque pelo custo, sem receita.</span>
                                   </div>
                                 </td>
@@ -2940,6 +3001,10 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
           onOpenChange={(v) => setAparelhoDialog((d) => ({ ...d, open: v }))}
           storeId={storeId}
           produtoId={aparelhoDialog.produtoId}
+          onVenderSemImei={(contratualDias) => {
+            const modelo = products.find((p) => p.dbId === aparelhoDialog.produtoId)
+            if (modelo) addToCart(modelo, { semImei: true, contratualDias })
+          }}
           cliente={selectedCliente ? { id: selectedCliente.id, name: selectedCliente.name } : null}
           jaNoCarrinho={cart.flatMap((l) => (l.device ? [l.device.deviceSale.aparelhoId] : []))}
           onConfirm={(linha) => {

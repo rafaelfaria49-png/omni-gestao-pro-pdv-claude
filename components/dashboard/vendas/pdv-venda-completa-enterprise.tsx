@@ -237,6 +237,9 @@ export function PdvVendaCompletaEnterprise({
         vendaPorPeso: inv.vendaPorPeso,
         precoPorKg: inv.precoPorKg,
         atributos: inv.atributos,
+        // Modelo de aparelho por IMEI: sem este marcador o carrinho aceita o modelo como item genérico
+        // e o servidor recusa na finalização (APARELHO_IMEI_OBRIGATORIO / LINHAS_VENDA_INVALIDAS).
+        ...(inv.serializedDevice ? { serializedDevice: true } : {}),
       }
     })
   }, [inventory])

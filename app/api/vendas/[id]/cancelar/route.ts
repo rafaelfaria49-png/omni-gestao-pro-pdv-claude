@@ -35,7 +35,8 @@ import { assertVendaFiscalCancelavel } from "@/lib/fiscal/venda-fiscal-state-mac
 // Boundary canônico de estoque (CAD-R2-009, da main): reposição compensatória com
 // lock + ownership + ledger na mesma transação, e idempotência por chave estável.
 import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract"
-import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
+import { applyStockMutationTx, STOCK_SOURCE_CANCELAR_SEM_IMEI, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
+import { linhasPendentesDoPayload } from "@/lib/aparelhos/pendencia-imei"
 // Guards de autorização e elegibilidade do estorno (pacote 007A/007B).
 import { requireEstornoStepUp } from "@/lib/vendas/guard-estorno-venda"
 import { avaliarRecebiveisParaEstorno } from "@/lib/vendas/estorno-recebivel-guard"
@@ -382,7 +383,11 @@ export async function POST(
       const bloqueioD = await bloqueioReversaoCenarioDTx(tx, { storeId, vendaId: venda.id, aparelhoIdsNoPayload: linhasAparelhoDoPayload(venda.payload).map((l) => l.aparelhoId) }, "cancelamento")
       if (bloqueioD) throw new AparelhoCancelamentoBloqueadoError(bloqueioD)
       await cancelarAparelhosDaVendaTx(tx, { storeId, vendaId: venda.id, pedidoId, operador: operadorLedger, payload: venda.payload })
-      const produtosEmRevisao = new Set(linhasAparelhoDoPayload(venda.payload).map((l) => l.produtoId))
+      // Unidades identificadas voltam pela revisão do módulo (nunca pela reposição comercial).
+      const unidadesEmRevisao = new Map<string, number>()
+      for (const l of linhasAparelhoDoPayload(venda.payload)) unidadesEmRevisao.set(l.produtoId, (unidadesEmRevisao.get(l.produtoId) ?? 0) + 1)
+      // PDV-APARELHO-IMEI-OPCIONAL-001: linha vendida sem IMEI só tirou saldo comercial — repõe.
+      const produtosSemImei = new Set(linhasPendentesDoPayload(venda.payload).map((l) => l.produtoId))
 
       // Resolução de produto (id|sku|barcode) com cache por inventoryId.
       const resolveCache = new Map<string, string | null>()
@@ -407,8 +412,6 @@ export async function POST(
         if (q <= 0) continue
         const pid = await resolveProdutoId(raw)
         if (!pid) continue
-        // Unidade por IMEI só retorna ao saldo após conferência e liberação no módulo.
-        if (produtosEmRevisao.has(pid)) continue
         soldByProdutoId.set(pid, (soldByProdutoId.get(pid) ?? 0) + q)
       }
       const returnedByProdutoId = new Map<string, number>()
@@ -424,7 +427,8 @@ export async function POST(
         }
       }
       for (const [produtoId, sold] of soldByProdutoId) {
-        const net = sold - (returnedByProdutoId.get(produtoId) ?? 0)
+        // Unidade por IMEI identificada só retorna ao saldo após conferência e liberação no módulo.
+        const net = sold - (returnedByProdutoId.get(produtoId) ?? 0) - (unidadesEmRevisao.get(produtoId) ?? 0)
         if (net <= 0) continue
         // Idempotência era dupla (CAD-R2-009): guarda legado por
         // (documento, produto, origem) cobre reposições pré-009 sem chave;
@@ -442,7 +446,7 @@ export async function POST(
         const ledgerOperator = (session?.user ? getOperatorLabelFromSession(session) : "").trim() || null
         const repo = await applyStockMutationTx(
           tx as unknown as StockLedgerTx,
-          { storeId, principal: null, source: "vendas-cancelar", operatorLabel: ledgerOperator },
+          { storeId, principal: null, source: produtosSemImei.has(produtoId) ? STOCK_SOURCE_CANCELAR_SEM_IMEI : "vendas-cancelar", operatorLabel: ledgerOperator },
           {
             kind: "entrada",
             produtoId,
