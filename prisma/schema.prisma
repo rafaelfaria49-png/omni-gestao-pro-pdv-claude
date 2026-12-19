@@ -31,6 +31,8 @@ enum MarketingMediaJobKind {
 }
 
 model Store {
+  /// OMNI LOYALTY (GOAL 003 · C1): programa do Clube desta loja (nasce só por ação explícita).
+  loyaltyProgram LoyaltyProgram?
   /// SECURITY-004: supervisores individuais com vínculo nesta loja + política de transição do PIN global.
   supervisorGrants SupervisorStoreGrant[]
   supervisorPolicy SupervisorStorePolicy?
@@ -720,6 +722,8 @@ model Cliente {
   omniAgentMemories     OmniAgentMemory[]
   aparelhosVendas       AparelhoVenda[]
   aparelhosAquisicoes   AparelhoAquisicao[]
+  /// OMNI LOYALTY (GOAL 003 · C1): adesão ao Clube (no máximo uma por programa).
+  loyaltyMembers        LoyaltyMember[]
 
   @@index([storeId])
   @@index([storeId, documentKey])
@@ -5446,4 +5450,437 @@ model SupervisorStorePolicy {
   updatedAt              DateTime @updatedAt @map("updatedAt")
 
   @@map("supervisor_store_policies")
+}
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// OMNI LOYALTY (Clube de fidelização) — GOAL 003 · C1. Tabelas NOVAS, todas `loyalty_*`.
+// - Isolamento: toda linha carrega storeId + programId; FKs compostas amarram membro/lote/lançamento
+//   ao mesmo programa e à mesma loja (não dá para gravar lote de uma loja em membro de outra).
+// - Carteira PROMOCIONAL, independente de ClienteCredito/vale-troca; dinheiro em centavos inteiros.
+// - Ledger e históricos são append-only (gatilho na migration). Versão de regras publicada é imutável.
+// - CHECKs e gatilhos ficam só na migration (o Prisma não os representa). Nada é criado para lojas
+//   existentes: programa só nasce por ação explícita, `enabled=false`.
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+
+/// Um programa por loja (V1). `enabled=false` até a ativação explícita (flag + versão vigente).
+model LoyaltyProgram {
+  id                 String    @id @default(cuid())
+  storeId            String    @unique
+  store              Store     @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  name               String
+  /// ATIVO | ACUMULO_PAUSADO | ENCERRANDO | ENCERRADO (contrato LoyaltyProgramStatus)
+  status             String    @default("ATIVO")
+  enabled            Boolean   @default(false)
+  timezone           String    @default("America/Sao_Paulo")
+  /// Versão do regulamento em vigor (consentimento versionado).
+  regulamentoVersion String?
+  closingAt          DateTime?
+  createdById        String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  versions      LoyaltyRulesVersion[]
+  members       LoyaltyMember[]
+  campaigns     LoyaltyCampaign[]
+  accrualQueue  LoyaltyAccrualRequest[]
+  events        LoyaltyEvent[]
+  auditLogs     LoyaltyAuditLog[]
+  alerts        LoyaltyAlert[]
+  reconcileRuns LoyaltyReconciliationRun[]
+
+  @@unique([id, storeId])
+  @@map("loyalty_programs")
+}
+
+/// Regras versionadas. RASCUNHO é editável; PUBLICADA é imutável (gatilho). A situação AGENDADA /
+/// VIGENTE / SUPERADA do contrato é DERIVADA de effectiveFrom no momento da leitura (sem job).
+model LoyaltyRulesVersion {
+  id                 String         @id @default(cuid())
+  storeId            String
+  programId          String
+  program            LoyaltyProgram @relation(fields: [programId, storeId], references: [id, storeId], onDelete: Restrict)
+  number             Int
+  /// RASCUNHO | PUBLICADA | CANCELADA
+  state              String         @default("RASCUNHO")
+  rules              Json           @db.JsonB
+  checksum           String
+  /// Simulação obrigatória antes de publicar: checksum das regras simuladas + resumo.
+  simulatedChecksum  String?
+  simulatedAt        DateTime?
+  simulationSummary  Json?          @db.JsonB
+  effectiveFrom      DateTime?
+  publishedAt        DateTime?
+  publishedById      String?
+  createdById        String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  lots          LoyaltyLot[]
+  ledgerEntries LoyaltyLedgerEntry[]
+
+  @@unique([programId, number])
+  @@index([programId, state, effectiveFrom])
+  @@map("loyalty_rules_versions")
+}
+
+/// Membro do Clube sobre um Cliente EXISTENTE da mesma loja. Saldo = soma dos lotes (derivado).
+model LoyaltyMember {
+  id                 String         @id @default(cuid())
+  storeId            String
+  programId          String
+  program            LoyaltyProgram @relation(fields: [programId, storeId], references: [id, storeId], onDelete: Restrict)
+  clienteId          String
+  cliente            Cliente        @relation(fields: [clienteId], references: [id], onDelete: Restrict)
+  /// ATIVO | BLOQUEADO | ENCERRADO
+  status             String         @default("ATIVO")
+  tierCode           String
+  tierSince          DateTime       @default(now())
+  tierExpiresAt      DateTime?
+  staffUserId        String?
+  enrolledVia        String
+  enrolledById       String?
+  referralCode       String
+  referredByMemberId String?
+  blockedReason      String?
+  enrolledAt         DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  consents     LoyaltyConsent[]
+  lots         LoyaltyLot[]
+  ledger       LoyaltyLedgerEntry[]
+  tierHistory  LoyaltyTierHistory[]
+  benefitUses  LoyaltyBenefitUse[]
+  referralsOut LoyaltyReferral[]   @relation("LoyaltyReferrer")
+  referralIn   LoyaltyReferral?    @relation("LoyaltyReferee")
+  portalCodes  LoyaltyPortalCode[]
+  portalSessions LoyaltyPortalSession[]
+
+  @@unique([id, programId, storeId])
+  @@unique([programId, clienteId])
+  @@unique([storeId, referralCode])
+  @@index([storeId, status])
+  @@map("loyalty_members")
+}
+
+/// Consentimento versionado, só inserção (aceite e revogação são linhas novas).
+model LoyaltyConsent {
+  id          String        @id @default(cuid())
+  storeId     String
+  programId   String
+  memberId    String
+  member      LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  /// REGULAMENTO | WHATSAPP_PROMOCIONAL
+  kind        String
+  granted     Boolean
+  textVersion String
+  channel     String
+  actorUserId String?
+  at          DateTime      @default(now())
+
+  @@index([memberId, kind, at])
+  @@map("loyalty_consents")
+}
+
+/// Lote de saldo promocional. `remainingCentavos` só muda sob trava do membro e sempre com um
+/// lançamento no ledger (alocação). Estado (pendente/disponível/vencido) é derivado das datas.
+model LoyaltyLot {
+  id                String               @id @default(cuid())
+  storeId           String
+  programId         String
+  memberId          String
+  member            LoyaltyMember        @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  /// CASHBACK | CAMPANHA
+  kind              String
+  /// VENDA | OS | INDICACAO | CAMPANHA | AJUSTE | RESTAURACAO
+  origin            String
+  sourceKey         String
+  amountCentavos    Int
+  remainingCentavos Int
+  releaseAt         DateTime
+  expiresAt         DateTime
+  rulesVersionId    String?
+  rulesVersion      LoyaltyRulesVersion? @relation(fields: [rulesVersionId], references: [id], onDelete: Restrict)
+  reversedAt        DateTime?
+  createdAt         DateTime             @default(now())
+
+  @@unique([programId, sourceKey])
+  @@index([memberId, expiresAt])
+  @@index([storeId, expiresAt])
+  @@map("loyalty_lots")
+}
+
+/// Ledger APPEND-ONLY (gatilho bloqueia UPDATE/DELETE). Chave idempotente única por loja+programa.
+model LoyaltyLedgerEntry {
+  id             String               @id @default(cuid())
+  storeId        String
+  programId      String
+  memberId       String
+  member         LoyaltyMember        @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  /// CREDITO | RESGATE | ESTORNO_CREDITO | ESTORNO_RESGATE | AJUSTE | PERDA_ABSORVIDA
+  kind           String
+  /// Soma das alocações nos lotes (positivo entra, negativo sai).
+  centavos       Int
+  points         Int                  @default(0)
+  /// Valor que não pôde ser estornado (carteira nunca fica negativa).
+  lossCentavos   Int                  @default(0)
+  /// Dia civil (AAAA-MM-DD) no fuso do programa, pela hora do servidor: teto diário de pontos.
+  dayKey         String
+  idempotencyKey String
+  payloadHash    String
+  sourceKey      String
+  rulesVersionId String?
+  rulesVersion   LoyaltyRulesVersion? @relation(fields: [rulesVersionId], references: [id], onDelete: Restrict)
+  /// [{ lotId, centavos }] — o reconciliador confere soma por lote e por lançamento.
+  lotAllocations Json                 @db.JsonB
+  actorUserId    String?
+  approverUserId String?
+  reason         String?
+  createdAt      DateTime             @default(now())
+
+  @@unique([storeId, programId, idempotencyKey])
+  @@index([memberId, createdAt])
+  @@index([memberId, dayKey])
+  @@index([storeId, sourceKey])
+  @@map("loyalty_ledger_entries")
+}
+
+/// Histórico de nível, append-only.
+model LoyaltyTierHistory {
+  id             String        @id @default(cuid())
+  storeId        String
+  programId      String
+  memberId       String
+  member         LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  fromTier       String?
+  toTier         String
+  /// ADESAO | PROMOCAO | RENOVACAO | REBAIXAMENTO | AJUSTE
+  reason         String
+  pointsInWindow Int
+  purchaseDays   Int
+  idempotencyKey String
+  rulesVersionId String?
+  actorUserId    String?
+  at             DateTime      @default(now())
+
+  @@unique([programId, idempotencyKey])
+  @@index([memberId, at])
+  @@map("loyalty_tier_history")
+}
+
+/// Campanha do motor único (5 tipos). Contadores atualizados com UPDATE condicional (orçamento
+/// nunca estoura sob concorrência; CHECK reforça).
+model LoyaltyCampaign {
+  id             String         @id @default(cuid())
+  storeId        String
+  programId      String
+  program        LoyaltyProgram @relation(fields: [programId, storeId], references: [id, storeId], onDelete: Restrict)
+  /// TROCA_CAPINHA | BOAS_VINDAS_OS | CASHBACK_ESPECIAL | CUPOM | INDICACAO
+  kind           String
+  label          String
+  /// RASCUNHO | AGENDADA | ATIVA | PAUSADA | ESGOTADA | ENCERRADA
+  status         String         @default("RASCUNHO")
+  def            Json           @db.JsonB
+  couponCode     String?
+  startsAt       DateTime
+  endsAt         DateTime?
+  budgetCentavos Int
+  grantedCentavos Int           @default(0)
+  usedCentavos   Int            @default(0)
+  uses           Int            @default(0)
+  maxUses        Int?
+  createdById    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  benefitUses LoyaltyBenefitUse[]
+
+  @@unique([id, programId, storeId])
+  @@unique([programId, couponCode])
+  @@index([programId, status, kind])
+  @@map("loyalty_campaigns")
+}
+
+/// Uso de benefício que NÃO é saldo: cupom, troca de capinha, benefício do nível. Idempotente.
+/// Relações opcionais por id; loja/programa iguais são garantidos por gatilho na migration.
+model LoyaltyBenefitUse {
+  id             String           @id @default(cuid())
+  storeId        String
+  programId      String
+  memberId       String?
+  member         LoyaltyMember?   @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  campaignId     String?
+  campaign       LoyaltyCampaign? @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  /// COUPON | TRADE_IN | PERK
+  kind           String
+  perkCode       String?
+  centavos       Int              @default(0)
+  sourceKey      String
+  idempotencyKey String
+  actorUserId    String?
+  at             DateTime         @default(now())
+  reversedAt     DateTime?
+
+  @@unique([storeId, programId, idempotencyKey])
+  @@index([memberId, kind, at])
+  @@index([campaignId])
+  @@map("loyalty_benefit_uses")
+}
+
+/// Indicação. Indicado por id (relação opcional); loja/programa iguais garantidos por gatilho.
+model LoyaltyReferral {
+  id               String         @id @default(cuid())
+  storeId          String
+  programId        String
+  referrerMemberId String
+  referrer         LoyaltyMember  @relation("LoyaltyReferrer", fields: [referrerMemberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  refereeMemberId  String?        @unique
+  referee          LoyaltyMember? @relation("LoyaltyReferee", fields: [refereeMemberId], references: [id], onDelete: Restrict)
+  code             String
+  /// CONVIDADO | ADERIU | COMPRA_PENDENTE | CONVERTIDA | CANCELADA | BLOQUEADA_FRAUDE
+  status           String
+  blockedReason    String?
+  convertedAt      DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([referrerMemberId, createdAt])
+  @@map("loyalty_referrals")
+}
+
+/// Código de ativação do portal (uso único, guardado só como hash).
+model LoyaltyPortalCode {
+  id          String        @id @default(cuid())
+  storeId     String
+  programId   String
+  memberId    String
+  member      LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  codeHash    String        @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  attempts    Int           @default(0)
+  createdById String?
+  createdAt   DateTime      @default(now())
+
+  @@index([memberId, createdAt])
+  @@map("loyalty_portal_codes")
+}
+
+/// Sessão do portal (token guardado só como hash; só leitura; expira).
+model LoyaltyPortalSession {
+  id         String        @id @default(cuid())
+  storeId    String
+  programId  String
+  memberId   String
+  member     LoyaltyMember @relation(fields: [memberId, programId, storeId], references: [id, programId, storeId], onDelete: Restrict)
+  tokenHash  String        @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  lastSeenAt DateTime?
+  createdAt  DateTime      @default(now())
+
+  @@index([memberId])
+  @@map("loyalty_portal_sessions")
+}
+
+/// Pedido persistido de acúmulo/estorno (fila de domínio). `sourceKey` único por loja = OS recebida por
+/// vários caminhos vira UM pedido. Processado depois do commit, idempotente, sem depender de cron.
+model LoyaltyAccrualRequest {
+  id          String         @id @default(cuid())
+  storeId     String
+  programId   String
+  program     LoyaltyProgram @relation(fields: [programId, storeId], references: [id, storeId], onDelete: Restrict)
+  /// VENDA | OS | CANCELAMENTO | DEVOLUCAO | INDICACAO
+  kind        String
+  sourceKey   String
+  payload     Json           @db.JsonB
+  payloadHash String
+  /// PENDENTE | PROCESSANDO | PROCESSADO | ERRO | IGNORADO
+  status      String         @default("PENDENTE")
+  attempts    Int            @default(0)
+  lastError   String?
+  availableAt DateTime       @default(now())
+  lockedAt    DateTime?
+  lockedBy    String?
+  processedAt DateTime?
+  result      Json?          @db.JsonB
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([storeId, sourceKey])
+  @@index([status, availableAt])
+  @@index([programId, status])
+  @@map("loyalty_accrual_requests")
+}
+
+/// Eventos de domínio (outbox) gravados na transação do lançamento. Sem consumidor na V1.
+model LoyaltyEvent {
+  id         String         @id @default(cuid())
+  storeId    String
+  programId  String
+  program    LoyaltyProgram @relation(fields: [programId, storeId], references: [id, storeId], onDelete: Restrict)
+  memberId   String?
+  event      String
+  eventKey   String
+  sourceKey  String
+  payload    Json           @db.JsonB
+  occurredAt DateTime       @default(now())
+  consumedAt DateTime?
+  consumer   String?
+
+  @@unique([storeId, eventKey])
+  @@index([programId, consumedAt, occurredAt])
+  @@map("loyalty_events")
+}
+
+/// Auditoria de ações fora do ledger (publicar regras, bloquear membro, campanhas, reprocessar).
+model LoyaltyAuditLog {
+  id             String         @id @default(cuid())
+  storeId        String
+  programId      String
+  program        LoyaltyProgram @relation(fields: [programId, storeId], references: [id, storeId], onDelete: Restrict)
+  action         String
+  targetId       String?
+  actorUserId    String?
+  approverUserId String?
+  reason         String?
+  details        Json?          @db.JsonB
+  at             DateTime       @default(now())
+
+  @@index([programId, at])
+  @@map("loyalty_audit_logs")
+}
+
+/// Alerta de inconsistência (deduplicado por fingerprint; resolvido, não apagado).
+model LoyaltyAlert {
+  id          String         @id @default(cuid())
+  storeId     String
+  programId   String
+  program     LoyaltyProgram @relation(fields: [programId, storeId], references: [id, storeId], onDelete: Restrict)
+  kind        String
+  severity    String
+  fingerprint String
+  details     Json           @db.JsonB
+  detectedAt  DateTime       @default(now())
+  lastSeenAt  DateTime       @default(now())
+  resolvedAt  DateTime?
+
+  @@unique([programId, fingerprint])
+  @@index([programId, resolvedAt])
+  @@map("loyalty_alerts")
+}
+
+/// Execução do reconciliador (observabilidade: quantos itens conferidos, quantos problemas).
+model LoyaltyReconciliationRun {
+  id         String         @id @default(cuid())
+  storeId    String
+  programId  String
+  program    LoyaltyProgram @relation(fields: [programId, storeId], references: [id, storeId], onDelete: Restrict)
+  startedAt  DateTime       @default(now())
+  finishedAt DateTime?
+  checked    Json           @db.JsonB
+  issues     Int            @default(0)
+  status     String
+
+  @@index([programId, startedAt])
+  @@map("loyalty_reconciliation_runs")
 }
