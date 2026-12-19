@@ -18,6 +18,7 @@ import { podeAprovarAquisicao } from "./permissions"
 import { comercialInstalado } from "@/lib/comercial/instalacao"
 import { bloqueiaLiberacao } from "@/lib/comercial/custos/contracts"
 import { temReservaCadastroRapido } from "@/lib/comercial/cadastro-rapido-contract"
+import { saldoLivreDoModeloTx } from "./saldo-livre"
 import { validateImei, normalizeSerial, maskImei, maskSerial, looksLikeImeiQuery, normalizeImei } from "./imei"
 import {
   APARELHO_CONDICOES, APARELHO_ORIGENS, canTransition, contaNoEstoque, isAparelhoStatus, isNovo,
@@ -590,6 +591,10 @@ export async function reservarAparelho(ctx: AparelhoCtx, id: string, raw: unknow
       return { ok: true as const, reserva: { token, ate: u.reservadoAte } }
     }
     if (unit.status !== "disponivel") stop(409, "APARELHO_INDISPONIVEL", "Aparelho indisponível para reserva.")
+    // PDV-APARELHO-IMEI-OPCIONAL-001: o saldo do modelo pode já ter saído por venda sem IMEI.
+    if ((await saldoLivreDoModeloTx(tx, ctx.storeId, unit.produtoId, [unit.id])).livre < 1) {
+      stop(409, "APARELHO_SEM_SALDO", "Sem saldo deste modelo: a unidade já foi vendida sem IMEI. Identifique-a em Aparelhos → Vendas sem IMEI.")
+    }
     const u = await transicionarTx(tx, ctx, unit, "reservado", "reserva", { minutos }, { reservaToken: token, reservadoAte: new Date(now + minutos * 60_000), reservadoPor: ctx.actorLabel })
     return { ok: true as const, reserva: { token, ate: u.reservadoAte } }
   }, db)

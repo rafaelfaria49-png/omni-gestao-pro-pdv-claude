@@ -34,7 +34,7 @@ function novoToken(): string {
  * Seleção da unidade física + garantia. Não grava venda: reserva a unidade no servidor
  * (bloqueio contra outro caixa) e devolve a linha para o carrinho da superfície.
  */
-export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cliente, jaNoCarrinho, onConfirm, consultaInicial }: {
+export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cliente, jaNoCarrinho, onConfirm, consultaInicial, onVenderSemImei }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   storeId: string
@@ -45,6 +45,11 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
   onConfirm: (linha: LinhaAparelho) => void
   /** IMEI bipado no PDV: abre já filtrado e seleciona a unidade quando houver uma só. */
   consultaInicial?: string
+  /**
+   * PDV-APARELHO-IMEI-OPCIONAL-001: o IMEI é opcional. Com um modelo escolhido, o operador pode
+   * incluir o aparelho sem a unidade — a linha fica com identificação pendente (sem garantia).
+   */
+  onVenderSemImei?: (contratualDias: number) => void
 }) {
   const [q, setQ] = useState("")
   const [busca, setBusca] = useState<(VendaBusca & { consulta: string }) | null>(null)
@@ -165,6 +170,27 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
   const diasValidos = Number.isInteger(diasEfetivos) && diasEfetivos >= 0 && diasEfetivos <= maxDias
   const hoje = localDateKey(new Date())
 
+  const garantiaChips = (
+    <>
+                    <p className="text-xs text-muted-foreground"><b className="text-foreground">90 dias de garantia legal</b> estão sempre incluídos (não são adicionais). A garantia contratual abaixo é <b className="text-foreground">adicional</b> e soma-se aos 90 dias:</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(politica?.presetsContratuaisDias ?? [0]).map((d) => (
+                        <button key={d} type="button" aria-pressed={customNum === null && contratual === d} onClick={() => { setContratual(d); setCustom("") }}
+                          className={cn("h-9 rounded-lg border px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring", customNum === null && contratual === d ? "border-primary bg-primary/10 font-semibold text-primary" : "border-border hover:bg-muted")}>
+                          {d === 0 ? "Só a legal" : `+ ${rotuloPrazo(d)}`}
+                        </button>
+                      ))}
+                      <div className="flex items-center gap-1.5">
+                        <label htmlFor="va-custom" className="text-xs text-muted-foreground">Personalizada</label>
+                        <input id="va-custom" inputMode="numeric" value={custom} onChange={(e) => setCustom(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="dias" aria-invalid={!diasValidos}
+                          className={cn("h-9 w-20 rounded-lg border bg-background px-2 text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring", !diasValidos ? "border-destructive" : "border-input")} />
+                      </div>
+                    </div>
+                    {!diasValidos && <p className="text-xs text-destructive">Máximo da loja: {maxDias} dias.</p>}
+                    {diasValidos && <p className="text-xs text-foreground">Garantia total: <b>{90 + diasEfetivos} dias</b> <span className="text-muted-foreground">({diasEfetivos > 0 ? `90 legais + ${diasEfetivos} contratuais adicionais` : "somente os 90 legais"})</span></p>}
+    </>
+  )
+
   async function confirmar() {
     if (!sel) return
     if (!online) { toast.error("Sem conexão: a venda de aparelho precisa confirmar a unidade no servidor."); return }
@@ -251,7 +277,16 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
 
             <section aria-label="Aparelho selecionado" className="min-w-0">
               {!sel ? (
-                <EmptyState icon={<Smartphone className="h-5 w-5" />} title="Selecione a unidade">A garantia e os documentos usam exatamente o aparelho escolhido.</EmptyState>
+                <div className="min-w-0 space-y-4">
+                  <EmptyState icon={<Smartphone className="h-5 w-5" />} title="Selecione a unidade">A garantia e os documentos usam exatamente o aparelho escolhido.</EmptyState>
+                  {produtoId && onVenderSemImei && (
+                    <fieldset className="min-w-0 space-y-2 rounded-xl border border-border p-4">
+                      <legend className="flex items-center gap-1.5 px-1 text-sm font-semibold"><ShieldCheck className="h-4 w-4 text-primary" aria-hidden />Garantia se vender sem IMEI</legend>
+                      {garantiaChips}
+                      <p className="text-xs text-muted-foreground">O termo sai na hora com o IMEI pendente; ao vincular o IMEI depois, número, prazo e datas não mudam.</p>
+                    </fieldset>
+                  )}
+                </div>
               ) : (
                 <div className="min-w-0 space-y-4">
                   <div className="min-w-0 space-y-1.5 rounded-xl border border-border p-4">
@@ -267,21 +302,7 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
 
                   <fieldset className="min-w-0 space-y-2 rounded-xl border border-border p-4">
                     <legend className="flex items-center gap-1.5 px-1 text-sm font-semibold"><ShieldCheck className="h-4 w-4 text-primary" aria-hidden />Garantia</legend>
-                    <p className="text-xs text-muted-foreground">90 dias de garantia legal são sempre garantidos. Escolha o adicional contratual:</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(politica?.presetsContratuaisDias ?? [0]).map((d) => (
-                        <button key={d} type="button" aria-pressed={customNum === null && contratual === d} onClick={() => { setContratual(d); setCustom("") }}
-                          className={cn("h-9 rounded-lg border px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring", customNum === null && contratual === d ? "border-primary bg-primary/10 font-semibold text-primary" : "border-border hover:bg-muted")}>
-                          {d === 0 ? "Só a legal" : `+ ${rotuloPrazo(d)}`}
-                        </button>
-                      ))}
-                      <div className="flex items-center gap-1.5">
-                        <label htmlFor="va-custom" className="text-xs text-muted-foreground">Personalizada</label>
-                        <input id="va-custom" inputMode="numeric" value={custom} onChange={(e) => setCustom(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="dias" aria-invalid={!diasValidos}
-                          className={cn("h-9 w-20 rounded-lg border bg-background px-2 text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring", !diasValidos ? "border-destructive" : "border-input")} />
-                      </div>
-                    </div>
-                    {!diasValidos && <p className="text-xs text-destructive">Máximo da loja: {maxDias} dias.</p>}
+                    {garantiaChips}
                     <div className="grid min-w-0 grid-cols-1 gap-3 pt-1 sm:grid-cols-[12rem_minmax(0,1fr)] sm:items-end">
                       <div className="min-w-0 space-y-1.5"><FieldLabel htmlFor="va-entrega">Data de entrega</FieldLabel><input id="va-entrega" type="date" min={hoje} value={entrega} onChange={(e) => setEntrega(e.target.value || hoje)} className={inputCls} /></div>
                       {diasValidos && <CoberturaRegua dataEntrega={entrega >= hoje ? entrega : hoje} contratualDias={diasEfetivos} compact />}
@@ -308,6 +329,11 @@ export function VendaAparelhoDialog({ open, onOpenChange, storeId, produtoId, cl
           </Button>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => fechar(false)} disabled={reservando || enviandoCadastro}>Cancelar</Button>
+            {produtoId && onVenderSemImei && (
+              <Button variant="secondary" disabled={reservando || enviandoCadastro || !diasValidos} onClick={() => { onVenderSemImei(diasEfetivos); fechar(false) }} title="Inclui o aparelho sem escolher o IMEI agora; a identificação fica pendente">
+                Vender sem IMEI
+              </Button>
+            )}
             <Button onClick={() => void confirmar()} disabled={!sel || !cliente || !online || !diasValidos || reservando}>{reservando && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Incluir na venda</Button>
           </div>
         </DialogFooter>
@@ -484,36 +510,61 @@ export function liberarReservaAparelho(storeId: string, linha: Pick<LinhaAparelh
   void apiAparelhos(storeId, `/${linha.deviceSale.aparelhoId}/acao?canal=venda`, { method: "POST", body: { acao: "cancelar_reserva", token: linha.deviceSale.reservaToken } }).catch(() => {})
 }
 
-/** Pós-venda: documentos dos aparelhos de uma venda CONFIRMADA (reimpressão não cria nada). */
+/** Pós-venda: documentos de uma venda CONFIRMADA (reimpressão não cria nada). */
+type DocsVenda = {
+  itens: Array<{ id: string; numeroGarantia: string; contratualDias: number; aparelho: { marca: string; modelo: string; armazenamento: string } }>
+  pendentes: Array<{ lineIndex: number; nome: string; numeroGarantia: string | null; contratualDias: number | null }>
+}
 export function DocumentosAparelhoDialog({ open, onOpenChange, storeId, pedidoId }: { open: boolean; onOpenChange: (v: boolean) => void; storeId: string; pedidoId: string | null }) {
-  const [itens, setItens] = useState<Array<{ id: string; numeroGarantia: string; aparelho: { marca: string; modelo: string; armazenamento: string } }> | null>(null)
+  const [docs, setDocs] = useState<DocsVenda | null>(null)
   useEffect(() => {
     if (!open || !pedidoId) return
-    setItens(null)
+    setDocs(null)
     let tentativas = 0
-    const buscar = () => apiAparelhos<{ itens: NonNullable<typeof itens> }>(storeId, `/documentos?canal=venda&pedidoId=${encodeURIComponent(pedidoId)}`)
-      .then((r) => { if (r.itens.length === 0 && tentativas++ < 3) setTimeout(buscar, 800); else setItens(r.itens) })
-      .catch((e) => { toast.error(e.message); setItens([]) })
+    const buscar = () => apiAparelhos<DocsVenda>(storeId, `/documentos?canal=venda&pedidoId=${encodeURIComponent(pedidoId)}`)
+      .then((r) => { const vazio = r.itens.length === 0 && (r.pendentes ?? []).length === 0; if (vazio && tentativas++ < 3) setTimeout(buscar, 800); else setDocs({ itens: r.itens, pendentes: r.pendentes ?? [] }) })
+      .catch((e) => { toast.error(e.message); setDocs({ itens: [], pendentes: [] }) })
     buscar()
   }, [open, pedidoId, storeId])
-  const doc = (tipo: string, formato: string, id: string) => abrirDocumento(storeId, { tipo, formato, aparelhoVendaId: id }, "venda").catch((e) => toast.error(e.message))
+  const abrir = (params: Record<string, string>) => abrirDocumento(storeId, params, "venda").catch((e) => toast.error(e.message))
+  const total = docs ? docs.itens.length + docs.pendentes.length : 0
+  const prazo = (dias: number | null) => dias === null ? "" : dias > 0 ? ` · 90 dias legais + ${dias} contratuais = ${90 + dias} dias` : " · 90 dias legais"
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[calc(100vw-2rem)] max-w-xl sm:max-w-xl">
-        <DialogHeader><DialogTitle>Documentos do aparelho</DialogTitle><DialogDescription>Venda {pedidoId} confirmada. Imprima o termo para o cliente assinar.</DialogDescription></DialogHeader>
-        {!itens ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Carregando…</div>
-          : itens.length === 0 ? <p className="text-sm text-muted-foreground">Nenhuma garantia encontrada para esta venda. Consulte em Cadastros → Aparelhos → Garantias.</p>
-            : itens.map((g) => (
-              <div key={g.id} className="min-w-0 space-y-2 rounded-xl border border-border p-3">
-                <p className="text-sm font-semibold">{g.numeroGarantia} · {[g.aparelho.marca, g.aparelho.modelo, g.aparelho.armazenamento].filter(Boolean).join(" ")}</p>
+        <DialogHeader><DialogTitle>Documentos do aparelho</DialogTitle><DialogDescription>Venda {pedidoId} confirmada. Um comprovante da venda e um termo de garantia por aparelho.</DialogDescription></DialogHeader>
+        {!docs ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Carregando…</div>
+          : total === 0 ? <p className="text-sm text-muted-foreground">Nenhuma garantia encontrada para esta venda. Consulte em Cadastros → Aparelhos → Garantias.</p>
+            : (<div className="min-w-0 space-y-2">
+              <div className="min-w-0 space-y-2 rounded-xl border border-border bg-muted/30 p-3">
+                <p className="text-sm font-semibold">Comprovante da venda (pagamento único)</p>
                 <div className="flex flex-wrap gap-1.5">
-                  <Button size="sm" onClick={() => void doc("termo_garantia", "a4", g.id)}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia A4</Button>
-                  <Button size="sm" variant="outline" onClick={() => void doc("termo_garantia", "80mm", g.id)}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia 80 mm</Button>
-                  <Button size="sm" variant="outline" onClick={() => void doc("comprovante_venda", "80mm", g.id)}><Printer className="mr-1.5 h-3.5 w-3.5" />Comprovante 80 mm</Button>
-                  <Button size="sm" variant="outline" onClick={() => void doc("termo_entrega", "a4", g.id)}><FileText className="mr-1.5 h-3.5 w-3.5" />Termo de entrega</Button>
+                  <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "comprovante_venda", formato: "a4", pedidoId: pedidoId! })}><Printer className="mr-1.5 h-3.5 w-3.5" />Comprovante A4</Button>
+                  <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "comprovante_venda", formato: "80mm", pedidoId: pedidoId! })}><Printer className="mr-1.5 h-3.5 w-3.5" />Comprovante 80 mm</Button>
                 </div>
               </div>
-            ))}
+              {docs.itens.map((g) => (
+                <div key={g.id} className="min-w-0 space-y-2 rounded-xl border border-border p-3">
+                  <p className="text-sm font-semibold">{g.numeroGarantia} · {[g.aparelho.marca, g.aparelho.modelo, g.aparelho.armazenamento].filter(Boolean).join(" ")}<span className="font-normal text-muted-foreground">{prazo(g.contratualDias)}</span></p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button size="sm" onClick={() => void abrir({ tipo: "termo_garantia", formato: "a4", aparelhoVendaId: g.id })}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia A4</Button>
+                    <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "termo_garantia", formato: "80mm", aparelhoVendaId: g.id })}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia 80 mm</Button>
+                    <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "termo_entrega", formato: "a4", aparelhoVendaId: g.id })}><FileText className="mr-1.5 h-3.5 w-3.5" />Termo de entrega</Button>
+                  </div>
+                </div>
+              ))}
+              {docs.pendentes.map((p) => (
+                <div key={`p-${p.lineIndex}`} className="min-w-0 space-y-2 rounded-xl border border-border p-3">
+                  <p className="text-sm font-semibold">{p.numeroGarantia ?? "Garantia na identificação"} · {p.nome}<span className="font-normal text-muted-foreground">{prazo(p.contratualDias)}</span></p>
+                  <p className="text-xs text-muted-foreground">IMEI pendente — vincule depois em Cadastros HUB → Aparelhos → Vendas sem IMEI. Número, prazo e datas da garantia não mudam.</p>
+                  {p.numeroGarantia && <div className="flex flex-wrap gap-1.5">
+                    <Button size="sm" onClick={() => void abrir({ tipo: "termo_garantia", formato: "a4", pedidoId: pedidoId!, linha: String(p.lineIndex) })}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia A4</Button>
+                    <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "termo_garantia", formato: "80mm", pedidoId: pedidoId!, linha: String(p.lineIndex) })}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia 80 mm</Button>
+                    <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "termo_entrega", formato: "a4", pedidoId: pedidoId!, linha: String(p.lineIndex) })}><FileText className="mr-1.5 h-3.5 w-3.5" />Termo de entrega</Button>
+                  </div>}
+                </div>
+              ))}
+            </div>)}
         <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Fechar</Button></DialogFooter>
       </DialogContent>
     </Dialog>

@@ -26,6 +26,8 @@ export type FinalizeSaleLineInput = {
   serviceTerms?: string
   /** Aparelho individualizado: unidade + garantia (revalidado no servidor). */
   deviceSale?: DeviceSaleLineV1
+  /** Aparelho por IMEI vendido SEM a unidade: prazo contratual pedido (o servidor valida). */
+  imeiPendente?: { contratualDias?: number }
 }
 
 export type SaleLineInventorySnapshot = { name: string; price: number }
@@ -63,6 +65,7 @@ export function saleLineRecordFromFinalizeInput(
     ...(custoUnitario !== undefined ? { custoUnitario } : {}),
     ...(line.accessorySelection ? { accessorySelection: line.accessorySelection } : {}),
     ...(itemType === "produto" && line.deviceSale ? { deviceSale: line.deviceSale } : {}),
+    ...(itemType === "produto" && !line.deviceSale && line.imeiPendente ? { imeiPendente: line.imeiPendente } : {}),
     ...(itemType === "servico"
       ? {
           serviceId: line.serviceId ?? serviceIdFromVirtualInventoryId(line.inventoryId) ?? undefined,

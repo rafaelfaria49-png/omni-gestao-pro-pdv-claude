@@ -337,11 +337,14 @@ describe("Venda pelo motor canônico (17–24)", () => {
     await vender(LOJA_A, { id: pid, at: new Date().toISOString(), total: 30, sessaoId: sessaoA, paymentBreakdown: { dinheiro: 30 }, lines: [{ inventoryId: comum.id, produtoId: comum.id, name: "Capinha", quantity: 1, unitPrice: 30, lineTotal: 30 }] } as SalePayload)
     expect(await db.venda.count({ where: { pedidoId: pid, clienteId: null } })).toBe(1)
   })
-  it("modelo serializado nunca sai sem IMEI (PDV ao vivo)", async () => {
+  it("modelo serializado sem IMEI finaliza com pendência (PDV ao vivo) — regra PDV-APARELHO-IMEI-OPCIONAL-001", async () => {
     const u = await cadastrarLiberado(ADMIN_A, { modelo: "Galaxy A54", marca: "Samsung" })
     const sale = saleFor(u)
     delete (sale.lines![0] as { deviceSale?: unknown }).deviceSale
-    expect(await erroDe(vender(LOJA_A, sale))).toBe("APARELHO_IMEI_OBRIGATORIO")
+    await vender(LOJA_A, sale)
+    const v = await db.venda.findUniqueOrThrow({ where: { pedidoId: sale.id } })
+    expect((v.payload as { lines: Array<Record<string, unknown>> }).lines[0]!.aparelhoPendente).toMatchObject({ version: 1, operador: "Operador QA" })
+    expect((await db.aparelhoFisico.findUniqueOrThrow({ where: { id: u.id } })).status).toBe("disponivel")
   })
   it("21: duas vendas concorrentes do mesmo IMEI → exatamente uma", async () => {
     const u = await cadastrarLiberado(ADMIN_A, { modelo: "iPhone 15" })
@@ -435,12 +438,20 @@ describe("Garantias e documentos (25–37)", () => {
     expect(g.total).toBeGreaterThan(3)
     expect(g.itens.every((x) => x.cliente === "João QA")).toBe(true)
   })
-  it("invariante: Produto.stock == unidades disponíveis+reservadas por modelo", async () => {
+  it("invariante: Produto.stock == unidades disponíveis+reservadas − vendas sem IMEI pendentes, por modelo", async () => {
+    // PDV-APARELHO-IMEI-OPCIONAL-001: a venda sem IMEI já tirou o saldo, mas a unidade só deixa de
+    // ser "disponível" quando identificada — a diferença é exatamente o número de linhas pendentes.
+    const { linhasPendentesDoPayload } = await import("@/lib/aparelhos/pendencia-imei")
+    const pendentes = new Map<string, number>()
+    for (const v of await db.venda.findMany({ where: { storeId: LOJA_A, status: { notIn: ["cancelada", "devolvida"] } }, select: { payload: true } })) {
+      for (const l of linhasPendentesDoPayload(v.payload)) pendentes.set(l.produtoId, (pendentes.get(l.produtoId) ?? 0) + 1)
+    }
     const rows = await db.$queryRaw<Array<{ produtoId: string; stock: number; unidades: bigint }>>`
       SELECT p."id" AS "produtoId", p."stock", COUNT(a."id") FILTER (WHERE a."status" IN ('disponivel','reservado')) AS unidades
       FROM "estoque_produtos" p JOIN "aparelhos_fisicos" a ON a."produtoId" = p."id"
       WHERE p."storeId" = ${LOJA_A} GROUP BY p."id", p."stock"`
-    for (const r of rows) expect(r.stock).toBe(Number(r.unidades))
+    expect([...pendentes.values()].reduce((a, b) => a + b, 0)).toBeGreaterThan(0)
+    for (const r of rows) expect(r.stock).toBe(Number(r.unidades) - (pendentes.get(r.produtoId) ?? 0))
   })
 })
 
@@ -700,14 +711,16 @@ describe("Venda mista e compatibilidade (GOAL 002)", () => {
 })
 
 describe("Revisão pré-merge (GOAL 002)", () => {
-  it("modelo serializado sem IMEI é recusado também sem enforceStock (sync legado)", async () => {
+  it("modelo serializado sem IMEI no sync legado também grava a pendência (sem unidade vinculada)", async () => {
     const u = await cadastrarLiberado(ADMIN_A, { modelo: "iPhone Sync Legado" })
     const base = saleFor(u)
     const semUnidade = { ...base, lines: [{ ...base.lines![0]!, deviceSale: undefined }] } as SalePayload
     const stockAntes = (await db.produto.findUniqueOrThrow({ where: { id: u.produtoId } })).stock
-    expect(await erroDe(db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, semUnidade, "Sync QA", {}), { timeout: 20_000 }))).toBe("APARELHO_IMEI_OBRIGATORIO")
-    expect((await db.produto.findUniqueOrThrow({ where: { id: u.produtoId } })).stock).toBe(stockAntes)
-    expect(await db.venda.count({ where: { pedidoId: semUnidade.id } })).toBe(0)
+    await db.$transaction((tx) => upsertVendaInTransaction(tx, LOJA_A, semUnidade, "Sync QA", {}), { timeout: 20_000 })
+    expect((await db.produto.findUniqueOrThrow({ where: { id: u.produtoId } })).stock).toBe(stockAntes - 1)
+    expect(await db.aparelhoVenda.count({ where: { aparelhoId: u.id } })).toBe(0)
+    const v = await db.venda.findUniqueOrThrow({ where: { pedidoId: semUnidade.id } })
+    expect((v.payload as { lines: Array<Record<string, unknown>> }).lines[0]!.aparelhoPendente).toMatchObject({ version: 1 })
   })
   it("quem não pode decidir não recebe replay da decisão; valor acima do teto é recusado", async () => {
     const aq = ok(await svc.criarAquisicao(VENDEDOR_A, {

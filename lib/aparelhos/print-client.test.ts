@@ -83,9 +83,9 @@ describe("Documentos de aparelhos na ponte Windows existente", () => {
     // Mesmo sem CSS o texto nunca cola (bug da POS-80: "Garantia legal90 diasCDC art. 26", "até18/02/2027contratual").
     const texto = blocos.map((d) => d.textContent)
     expect(texto).toEqual([
-      "Garantia legal 90 dias CDC art. 26, II — sempre garantida",
+      "Garantia legal (inclusa) 90 dias CDC art. 26, II — sempre garantida, não é adicional",
       "Garantia contratual adicional Sem adicional —",
-      "Cobertura total até 18/02/2027 contratual + legal, a partir da entrega em 20/11/2026",
+      "Garantia total 90 dias — até 18/02/2027 somente os 90 legais, a partir da entrega em 20/11/2026",
     ])
     const css = frag.querySelector("style")?.textContent ?? ""
     expect(css).toMatch(/\.cover \.rot, \.cover b, \.cover \.muted \{ display: block; \}/)

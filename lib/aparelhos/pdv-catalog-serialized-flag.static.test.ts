@@ -18,8 +18,9 @@ const MARCADOR = "...(inv.serializedDevice ? { serializedDevice: true } : {}),"
 const SUPERFICIES = [
   // Vende aparelho: o marcador abre o diálogo da unidade pelo IMEI.
   "components/dashboard/vendas/venda-completa-enterprise.tsx",
-  // Não vendem aparelho: o marcador aciona o bloqueio explícito (APARELHO_FORA_DO_FLUXO).
+  // Assistência: o marcador faz a linha entrar como aparelho sem IMEI (pendência + aviso).
   "components/dashboard/vendas/pdv-assistencia-enterprise.tsx",
+  // Não vendem aparelho: o marcador aciona o bloqueio explícito (APARELHO_FORA_DO_FLUXO).
   "components/dashboard/vendas/pdv-supermercado.tsx",
   "components/dashboard/vendas/pdv-venda-completa-enterprise.tsx",
 ]
