@@ -71,6 +71,10 @@ export const MANIFESTO = [
   // OPS-V3-PRODUCT-CLOSURE-A3-001: corrida recusa do orçamento (HUB) × recebimento em lote do PDV no mesmo título.
   { db: "ops_v3_a3_qa_ci", envs: ["OPS_V3_A3_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-product-closure-a3-001/recusa-x-recebimento-lote.pg.test.ts"] },
   { db: "aparelhos_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/aparelhos/aparelhos.pg.test.ts"] },
+  // OMNI-SAAS-001A: baseline da base + dados legados + migration real + drift zero (scripts/saas/prepare-pg.mjs).
+  { db: "saas_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/saas.pg.test.ts"] },
+  // OMNI-SAAS-001B: cadastro self-service em banco próprio (a suíte 001A exige zero organizações).
+  { db: "saas_cadastro_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/cadastro/cadastro.pg.test.ts"] },
   // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: custos comerciais, preparação, implantação, brindes e retroativa.
   { db: "comercial_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/comercial.pg.test.ts", "test/comercial/negociacao.pg.test.ts", "test/comercial/cadastro-rapido.pg.test.ts", "test/comercial/os-aquisicao.pg.test.ts", "test/comercial/os-custos.pg.test.ts"] },
   // Compatibilidade com o banco ANTERIOR à migration comercial (o teste aplica o down.sql no banco próprio).
@@ -168,6 +172,8 @@ function main() {
       const env = { DATABASE_URL: url, DIRECT_URL: url, ...Object.fromEntries(grupo.envs.map((k) => [k, url])) }
       if (grupo.preparo === "aparelhos") {
         execFileSync(process.execPath, ["scripts/aparelhos/prepare-pg.mjs"], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] })
+      } else if (grupo.preparo === "saas") {
+        execFileSync(process.execPath, ["scripts/saas/prepare-pg.mjs"], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] })
       } else {
         prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", datamodel], env)
       }
