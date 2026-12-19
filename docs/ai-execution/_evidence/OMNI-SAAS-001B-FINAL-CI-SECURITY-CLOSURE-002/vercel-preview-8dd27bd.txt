@@ -1,0 +1,3 @@
+Preview https://omni-gestao-2pbotcwsl-rafaelfaria49-4373s-projects.vercel.app (deployment success)
+GET /cadastro -> 200, renderiza estado 'indisponivel'
+POST /api/saas/cadastro -> 503 {"codigo":"INDISPONIVEL"}

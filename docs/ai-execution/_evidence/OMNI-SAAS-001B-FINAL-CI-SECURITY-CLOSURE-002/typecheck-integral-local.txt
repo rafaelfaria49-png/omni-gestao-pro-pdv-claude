@@ -1,0 +1,20 @@
+npm notice run omni-gestao-pro@0.1.0 typecheck
+npm notice run node scripts/ci/typecheck-serial.mjs --incremental false
+TypeScript integral: 6708 arquivos (4105 de implementação, 2603 declarações) | lotes de 360 | heap 4608 MB por lote
+TypeScript lote 1–360 | 2963 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 361–720 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 721–1080 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 1081–1440 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 1441–1800 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 1801–2160 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 2161–2520 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 2521–2880 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 2881–3240 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 3241–3600 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 3601–3960 | 360 arquivo(s) | 0 diagnóstico(s)
+TypeScript lote 3961–4105 | 145 arquivo(s) | 0 diagnóstico(s)
+TYPECHECK_INTEGRAL_OK | 6708/6708 arquivos | 0 diagnósticos
+
+real	39m23.540s
+user	0m0.213s
+sys	0m0.168s

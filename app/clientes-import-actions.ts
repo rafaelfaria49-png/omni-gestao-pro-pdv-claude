@@ -1,6 +1,7 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { AcessoRecusadoPorAssinatura, exigirEntitlementLojas } from "@/lib/saas/enforcement.server"
 import {
   importClientesItems,
   listClientesForLoja,
@@ -15,7 +16,9 @@ export async function listarClientesParaCadastro(lojaId: string | null | undefin
   | { ok: false; error: string }
 > {
   try {
-    const lid = (await requireCadastrosActionAccess(lojaId ?? "", "hub")).storeId
+    const acesso = await requireCadastrosActionAccess(lojaId ?? "", "hub")
+    await exigirEntitlementLojas(acesso.session, [acesso.storeId], "leitura", "action:clientes-import:listar")
+    const lid = acesso.storeId
     const clientes = await listClientesForLoja(lid)
     return { ok: true, clientes }
   } catch {
@@ -38,6 +41,7 @@ export async function importarClientesLote(
     }
 
     const gate = await requireCadastrosActionAccess(lojaId ?? "", "admin")
+    await exigirEntitlementLojas(gate.session, [gate.storeId], "escrita_operacional", "action:clientes-import:importar")
     const lid = gate.storeId
     const { created, updated, skippedDuplicate } = await importClientesItems(
       lid,
@@ -48,7 +52,9 @@ export async function importarClientesLote(
     revalidatePath("/")
 
     return { ok: true, created, updated, skippedDuplicate }
-  } catch {
+  } catch (e) {
+    // SAAS-002: recusa por assinatura tem mensagem própria (motivo + próximo passo), sem dados.
+    if (e instanceof AcessoRecusadoPorAssinatura) return { ok: false, error: e.message }
     console.error("[clientes-import-actions] operation_failed")
     return { ok: false, error: "Não foi possível concluir a operação de clientes." }
   }

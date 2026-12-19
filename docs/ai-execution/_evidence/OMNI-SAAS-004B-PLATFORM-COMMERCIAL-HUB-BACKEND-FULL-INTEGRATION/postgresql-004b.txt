@@ -1,0 +1,30 @@
+BASELINE_OK (origin/main)
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+MIGRATION_OK 20261214120000_saas_billing_asaas
+MIGRATION_OK 20261216120000_saas_platform_rbac_d12
+INTEGRIDADE_004B_OK checks=2
+INTEGRIDADE_003_OK checks=15 gatilhos=4
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+ROLLBACK_003_OK
+REAPLICACAO_003_OK
+ROLLBACK_004B_OK
+REAPLICACAO_004B_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"a2d395234012348e50e09dfdc512bf19"},"store_settings":{"n":3,"h":"9529b6ef48115140671c447349e41d8b"},"admin_users":{"n":3,"h":"38ea7ef40eb77629481a12462eaab163"},"admin_user_stores":{"n":3,"h":"d2f0c2ccc91b9ebe1f8ed198b5cbc99d"},"estoque_produtos":{"n":3,"h":"89610423a636e0e875f25305a259416f"}}
+INTEGRIDADE_OK checks=34 gatilhos=4
+DRIFT_ZERO
+
+
+
+=== VITEST ===
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.4 [39m[90mC:/Projetos/omni-gestao/.worktrees/omni-saas-001a[39m
+
+ [32m✓[39m lib/saas/plataforma/plataforma.pg.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 2245[2mms[22m[39m
+     [33m[2m✓[22m[39m cria base sintetica heterogenea e confere 100% de paridade entre consultarResumoComercial e SQL independente [33m 1358[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m13 passed[39m[22m[90m (13)[39m
+[2m   Start at [22m 07:59:59
+[2m   Duration [22m 3.19s[2m (transform 574ms, setup 0ms, import 789ms, tests 2.24s, environment 0ms)[22m

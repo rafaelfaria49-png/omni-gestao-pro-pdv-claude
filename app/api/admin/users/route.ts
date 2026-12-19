@@ -11,6 +11,9 @@ import { adminUserSelect as userSelect } from "@/lib/auth/admin-user-select"
 import { canUseModule } from "@/lib/auth/enterprise-permissions"
 import { buildAdminUserCreateChanges, resolveAuditStoreIdForUser } from "@/lib/config-audit/admin-user"
 import { recordConfigAuditFromSession } from "@/lib/config-audit/record"
+import { ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
+import { resolverOperadorPlataforma } from "@/lib/saas/plataforma/rbac-core"
+import { assertVagaUsuario } from "@/lib/saas/vagas"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -52,7 +55,11 @@ export async function POST(req: Request) {
   const body = parsed.data
   try {
     assertActorMayAssignRole(session, body.role)
-    if ((body.accessScope === "PLATFORM" || body.role === "SUPER_ADMIN") && !isPlatformSession(session)) return error("Autoridade da plataforma obrigatória.", 403)
+    if (body.accessScope === "PLATFORM" || body.role === "SUPER_ADMIN") {
+      if (!isPlatformSession(session)) return error("Autoridade da plataforma obrigatória.", 403)
+      const op = await resolverOperadorPlataforma(prisma, session, { falharSeTabelaAusente: false })
+      if (!op.ok || op.operador.papel !== "PLATFORM_ADMIN") return error("Autoridade PLATFORM_ADMIN obrigatória.", 403)
+    }
     if (body.role === "SUPER_ADMIN" && body.accessScope !== "PLATFORM") return error("SUPER_ADMIN exige concessão explícita de plataforma.", 400)
     const ids = normalizeAllowedStoreIdsForActor(session, [...body.allowedStoreIds, ...(body.lojaId ? [body.lojaId] : [])])
     if (ids.some((sid) => !canUseModule(session, "settings", sid))) return error("Gestão de equipe não liberada nesta unidade.", 403)
@@ -60,11 +67,16 @@ export async function POST(req: Request) {
     if (await prisma.store.count({ where: { id: { in: ids } } }) !== ids.length) return error("Unidade inválida.", 400)
     const plain = body.password ?? generateTemporaryPassword()
     const hash = await bcrypt.hash(plain, 12)
-    const created = await prisma.adminUser.create({ data: {
-      name: body.name, email: body.email.toLowerCase(), role: body.role, password: hash,
-      accessScope: body.accessScope, lojaId: body.lojaId || ids[0] || null,
-      mustChangePassword: true, adminUserStores: { create: ids.map((storeId) => ({ storeId })) },
-    }, select: userSelect })
+    // SAAS-002: vaga por loja conferida na MESMA transação da criação (trava por loja). Autoridade de
+    // plataforma não ocupa vaga de loja.
+    const created = await prisma.$transaction(async (tx) => {
+      if (body.accessScope !== "PLATFORM") await assertVagaUsuario(tx, ids.length ? ids : [body.lojaId || ""], { adminUserId: null })
+      return tx.adminUser.create({ data: {
+        name: body.name, email: body.email.toLowerCase(), role: body.role, password: hash,
+        accessScope: body.accessScope, lojaId: body.lojaId || ids[0] || null,
+        mustChangePassword: true, adminUserStores: { create: ids.map((storeId) => ({ storeId })) },
+      }, select: userSelect })
+    })
     try {
       await recordConfigAuditFromSession(req, session, {
         storeId: resolveAuditStoreIdForUser(created.lojaId, ids), section: "usuarios",
@@ -73,6 +85,7 @@ export async function POST(req: Request) {
     } catch { /* auditoria preserva o contrato de save; nenhuma credencial é registrada */ }
     return NextResponse.json({ ok: true, user: { ...created, storeIds: ids }, temporaryPassword: body.password ? undefined : plain }, { status: 201, headers: { "Cache-Control": "no-store" } })
   } catch (e) {
+    if (ehRecusaPorAssinatura(e)) return NextResponse.json({ ok: false, error: e.message, code: e.codigo }, { status: 403, headers: { "Cache-Control": "no-store" } })
     if (e instanceof Error && /permissão|Unidade/.test(e.message)) return error(e.message, 403)
     return error("Não foi possível criar o usuário. Confira email e unidades.", 400)
   }

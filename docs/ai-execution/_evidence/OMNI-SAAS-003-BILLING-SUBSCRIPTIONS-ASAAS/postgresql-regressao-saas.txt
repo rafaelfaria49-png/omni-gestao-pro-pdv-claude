@@ -1,0 +1,13 @@
+# Regressão SaaS em PG descartável (clones de banco preparado do zero, após as correções da revisão)
+
+## saas_r3a
+ Test Files  1 passed (1)
+      Tests  20 passed (20)
+
+## saas_r3b
+ Test Files  1 passed (1)
+      Tests  44 passed (44)
+
+## saas_r3c
+ Test Files  1 passed (1)
+      Tests  20 passed (20)

@@ -19,6 +19,7 @@ import { linhasComDisponibilidade, linhasDaVenda } from "@/lib/pdv/trocas/troca-
 import { recebimentoDaVenda } from "@/lib/pdv/trocas/troca-recebimento"
 import { consultarTitulosDaVenda, VinculoTituloVendaInvalido } from "@/lib/vendas/titulos-da-venda"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
+import { assertEscritaPermitida, ehRecusaPorAssinatura, type TxEscrita } from "@/lib/saas/escrita-permitida"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -188,6 +189,9 @@ export async function POST(req: Request) {
     }
 
     const devolucao = await prisma.$transaction(async (tx) => {
+      // SAAS-002 (§6.3): PRIMEIRA coisa da transação (replay por localId já respondeu acima).
+      // Modo limitado: só na sessão aberta antes do limite, dentro de 24 h; nada gravado se recusar.
+      await assertEscritaPermitida(tx as unknown as TxEscrita, lojaId, { tipo: "movimento_caixa", acao: "devolucao", sessaoId: data.sessaoId ?? null })
       // 0. Valor autoritativo — quando a venda de origem existe no banco, o valor
       // devolvido e o crédito emitido são RECALCULADOS dos itens persistidos
       // (unitário = lineTotal/quantidade da venda original × qtd devolvida) e o
@@ -430,6 +434,9 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ ok: true, devolucaoId: devolucao.id, devolucao })
   } catch (e) {
+    if (ehRecusaPorAssinatura(e)) {
+      return NextResponse.json({ error: e.message, code: e.codigo, regularizavel: e.regularizavel }, { status: 403, headers: { "Cache-Control": "no-store" } })
+    }
     if (e instanceof AparelhoDevolucaoBloqueadaError || e instanceof DevolucaoAcimaDoDisponivelError || e instanceof VendaComSaldoEmAbertoError || e instanceof VinculoTituloVendaInvalido) {
       return NextResponse.json({ error: e.message, code: e.code }, { status: 409 })
     }

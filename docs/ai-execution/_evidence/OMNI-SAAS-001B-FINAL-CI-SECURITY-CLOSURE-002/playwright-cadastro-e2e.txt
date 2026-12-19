@@ -1,0 +1,57 @@
+# E2E Playwright cadastro SaaS — next start sobre build local de 8dd27bd + correção do runner (VERCEL* removidas do env)
+# Banco descartável saas_e2e_final (PG 17 loopback :55497), sem produção. E2E_EXIT=0
+
+BASELINE_OK (origin/main)
+(node:11548) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+MARCA_LABORATORIO_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"9ce2496e3ecb3ecf2cad07ceb78b9989"},"store_settings":{"n":3,"h":"b84bfa33bc44d0627c885d2ed040a5f4"},"admin_users":{"n":3,"h":"384bd53f8203c5d475b6ffd7efb9346f"},"admin_user_stores":{"n":3,"h":"d682dc23ff7e1c8e7d79b0e40bca3bdb"},"estoque_produtos":{"n":3,"h":"629bb81121563747b40fafa6e2e82aac"}}
+INTEGRIDADE_OK checks=25 gatilhos=4
+DRIFT_ZERO
+▲ Next.js 16.2.0
+- Local:         http://localhost:3005
+- Network:       http://localhost:3005
+✓ Ready in 177ms
+Running 5 tests using 1 worker
+[saas] email_registrado_sem_envio chave=outbox:cmxmmmsjg0001h2osp1d8ywzb
+[saas] email_registrado_sem_envio chave=outbox:cmxmmmw7q000hh2oswjcph2ba
+[ops/inventory GET] lojaId recebido=cliente-424e2819-4c19-4b22-a6cb-10f9b649fb76
+Dados encontrados no banco (por loja): 0
+  ok 1 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:59:7 › @laboratorio cadastro self-service › cadastro → verificação (duplo clique concorrente) → login próprio → loja isolada (12.6s)
+[saas] email_registrado_sem_envio chave=outbox:cmxmmn0ki000ih2osoezqgjh1
+  ok 2 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:127:7 › @laboratorio cadastro self-service › email já cadastrado: mesma resposta pública, nenhuma conta nova (1.5s)
+[saas] email_registrado_sem_envio chave=outbox:cmxmmn22p000kh2os6qo7b667
+  ok 3 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:134:7 › @laboratorio cadastro self-service › link expirado mostra expiração e oferece reenvio (2.1s)
+[ops/inventory GET] lojaId recebido=cliente-424e2819-4c19-4b22-a6cb-10f9b649fb76
+Dados encontrados no banco (por loja): 0
+[saas] email_registrado_sem_envio chave=outbox:cmxmmn63b000nh2os618lt5qi
+[saas] email_registrado_sem_envio chave=outbox:cmxmmn7dm000oh2osadlyp2pr
+[auth] authentication_failed
+  ok 4 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:145:7 › @laboratorio cadastro self-service › recuperação de senha: sem enumeração, token de uso único, sessão antiga revogada (9.1s)
+[ops/inventory GET] lojaId recebido=cliente-00000000-0000-4000-8000-000000000001
+Dados encontrados no banco (por loja): 1
+  ok 5 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:191:7 › @laboratorio cadastro self-service › login legado (sem organização) continua funcionando (1.4s)
+  5 passed (29.5s)
+▲ Next.js 16.2.0
+- Local:         http://localhost:3005
+- Network:       http://localhost:3005
+✓ Ready in 135ms
+Running 1 test using 1 worker
+  ok 1 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:200:7 › @indisponivel flag pública sem enforcement efetivo › cadastro público continua fechado mesmo com SAAS_CADASTRO_PUBLICO=on (1.2s)
+  1 passed (2.5s)
+▲ Next.js 16.2.0
+- Local:         http://localhost:3005
+- Network:       http://localhost:3005
+✓ Ready in 120ms
+Running 1 test using 1 worker
+{"event":"saas_laboratorio_atestacao_recusada","v":1}
+{"event":"saas_laboratorio_atestacao_recusada","v":1}
+{"event":"saas_laboratorio_atestacao_recusada","v":1}
+{"event":"saas_laboratorio_atestacao_recusada","v":1}
+{"event":"saas_laboratorio_atestacao_recusada","v":1}
+  ok 1 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:211:7 › @atestacao laboratório com identidade que não bate com a marca do banco › todas as rotas que gravam respondem 503 e nada é gravado (1.0s)
+  1 passed (3.4s)
