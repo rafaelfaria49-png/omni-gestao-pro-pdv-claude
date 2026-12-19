@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import type { MarketplaceReadConnection, MarketplaceReadListing, MarketplaceReadPage } from "@/lib/marketplace/read-only-types"
 import { MELI_NUMERIC_ID_PATTERN } from "@/lib/marketplace/read-only-types"
+import { MercadoLivreImportPanel } from "./MercadoLivreImportPanel"
 import { StatusPill } from "./lovable/StatusPill"
 
 const endpoint = "/api/marketplace/mercado-livre"
@@ -271,6 +272,7 @@ export function MercadoLivreConnection({ storeId, connection, refetch }: {
           </Button>}
         </section>
       )}
+      {connection.enabled && connection.seller && <MercadoLivreImportPanel storeId={storeId} canRead={connection.canRead} />}
     </div>
   )
 }

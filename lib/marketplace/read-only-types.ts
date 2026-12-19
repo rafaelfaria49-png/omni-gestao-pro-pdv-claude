@@ -31,6 +31,8 @@ type MarketplaceListingAttributes = {
   sellerCustomField: string | null
   color: string | null
   size: string | null
+  /** Atributo GTIN (EAN/UPC) informado pelo vendedor. */
+  gtin: string | null
 }
 
 export type MarketplaceReadVariation = MarketplaceListingAttributes & {
@@ -59,4 +61,6 @@ export type MarketplaceReadPage = {
   listings: MarketplaceReadListing[]
   nextCursor: string | null
   unavailable: number
+  /** `paging.total` informado pelo provedor, quando presente. */
+  total?: number
 }
