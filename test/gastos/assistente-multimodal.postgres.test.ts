@@ -32,6 +32,7 @@ import {
   vendasComerciaisGestorMoney,
 } from "@/lib/gestor-money-assistente/adaptador-servidor"
 import { diaCivil, somarDias } from "@/lib/gestor-money-assistente/datas"
+import { ciclosMensaisConsecutivos } from "./ciclos-mensais-fixture"
 import { processarMensagem } from "@/lib/gestor-money-assistente/motor"
 import { criarProviderTranscricaoSimulado } from "@/lib/gestor-money-assistente/multimodal/audio-g009"
 import type {
@@ -225,8 +226,7 @@ suite("G009 áudio + G010 documentos multimodais (PostgreSQL 17 + worker oficial
     const ctx = await ctxDe(c.U1, { tipo: "PESSOAL", perfilId: c.P1 })
     const cartao = await cadastrarCartaoGasto(ctx, { nome: "Nubank Crédito", limiteCentavos: "300000" })
     const hoje = diaCivil(new Date())
-    for (const dias of [15, 45, 75]) {
-      const d = somarDias(hoje, dias)
+    for (const { vencimento: d } of ciclosMensaisConsecutivos(hoje, 3)) {
       await cadastrarCicloGasto(ctx, {
         cartaoId: cartao.id,
         identificador: d.slice(0, 7),
