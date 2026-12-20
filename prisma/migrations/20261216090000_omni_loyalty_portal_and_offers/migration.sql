@@ -211,8 +211,8 @@ CREATE TRIGGER "loyalty_audit_logs_no_truncate"
 -- 9. Hardening PostgreSQL/Neon (RLS + menor privilégio para roles de runtime não-owner):
 --    - Habilita RLS e revoga privilégios de PUBLIC/anon/authenticated em todas as tabelas loyalty_* e stock_*.
 --    - Cria policy estrita `omni_runtime_access` permitindo acesso somente aos papéis de runtime canônicos
---      (`omni_runtime_v2` em produção Neon e `preview_runtime` em preview QA), além do owner da migration.
---    - Quando `omni_runtime_v2` ou `preview_runtime` existirem no cluster, aplica GRANTs mínimos
+--      (`omni_runtime_v2` em produção Neon, `preview_runtime` em preview QA e `staging_runtime` no staging self-host AWS), além do owner da migration.
+--    - Quando `omni_runtime_v2`, `preview_runtime` ou `staging_runtime` existirem no cluster, aplica GRANTs mínimos
 --      (somente SELECT, INSERT em tabelas append-only; SELECT, INSERT, UPDATE em members/lots;
 --      SELECT, INSERT, UPDATE, DELETE nas demais operacionais — nunca TRUNCATE/DDL/SUPERUSER/BYPASSRLS).
 --    - Fixa search_path e revoga EXECUTE de PUBLIC nas funções do Clube.
@@ -265,11 +265,11 @@ BEGIN
 
     EXECUTE format('DROP POLICY IF EXISTS "omni_runtime_access" ON public.%I', tbl.tablename);
     EXECUTE format(
-      'CREATE POLICY "omni_runtime_access" ON public.%I FOR ALL USING (current_user IN (''omni_runtime_v2'', ''preview_runtime'')) WITH CHECK (current_user IN (''omni_runtime_v2'', ''preview_runtime''))',
+      'CREATE POLICY "omni_runtime_access" ON public.%I FOR ALL USING (current_user IN (''omni_runtime_v2'', ''preview_runtime'', ''staging_runtime'')) WITH CHECK (current_user IN (''omni_runtime_v2'', ''preview_runtime'', ''staging_runtime''))',
       tbl.tablename
     );
 
-    FOREACH rt_role IN ARRAY ARRAY['omni_runtime_v2', 'preview_runtime'] LOOP
+    FOREACH rt_role IN ARRAY ARRAY['omni_runtime_v2', 'preview_runtime', 'staging_runtime'] LOOP
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = rt_role) THEN
         -- Determinístico: descarta qualquer privilégio herdado (ex.: default privileges) antes do GRANT mínimo.
         EXECUTE format('REVOKE ALL ON TABLE public.%I FROM %I', tbl.tablename, rt_role);
@@ -285,7 +285,7 @@ BEGIN
   END LOOP;
 
   -- Funções auxiliares de estoque (chamadas pelos gatilhos em estoque_produtos/vendas)
-  FOREACH rt_role IN ARRAY ARRAY['omni_runtime_v2', 'preview_runtime'] LOOP
+  FOREACH rt_role IN ARRAY ARRAY['omni_runtime_v2', 'preview_runtime', 'staging_runtime'] LOOP
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = rt_role) THEN
       IF to_regprocedure('public.stock_atomic_lab()') IS NOT NULL THEN
         EXECUTE format('GRANT EXECUTE ON FUNCTION public.stock_atomic_lab() TO %I', rt_role);

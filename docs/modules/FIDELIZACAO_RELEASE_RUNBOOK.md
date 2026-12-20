@@ -122,7 +122,7 @@ dano ao dado de core, nunca por causa de código. `down.sql` é proibido em banc
 1. `20261213103000_omni_stock_position_foundation` — 5 tabelas `stock_*`, enums, CHECKs, 2 gatilhos append-only (`lock_timeout = 5s`).
 2. `20261213113000_omni_stock_atomic_holds` — 3 tabelas `stock_atomic_*`, funções e gatilhos de proteção condicional (`lock_timeout = 5s`).
 3. `20261214090000_omni_loyalty_foundation` — 17 tabelas `loyalty_*`, CHECKs e 11 gatilhos de integridade (`lock_timeout = 500ms`).
-4. `20261216090000_omni_loyalty_portal_and_offers` — 5 tabelas C1-B (`loyalty_portal_*` + `loyalty_pending_offers`), consentimento `AVISOS_SALDO`, 3 gatilhos `BEFORE TRUNCATE` complementares (15 gatilhos `loyalty_*` no total), `SET search_path = public, pg_temp` nas funções, `ENABLE ROW LEVEL SECURITY` + `REVOKE ALL FROM PUBLIC` + policy estrita `omni_runtime_access` (`current_user IN ('omni_runtime_v2', 'preview_runtime')`) + `REVOKE ALL` da role de runtime seguido de `GRANT`s mínimos automáticos quando as roles existirem — determinístico mesmo com `ALTER DEFAULT PRIVILEGES` (`lock_timeout = 500ms`).
+4. `20261216090000_omni_loyalty_portal_and_offers` — 5 tabelas C1-B (`loyalty_portal_*` + `loyalty_pending_offers`), consentimento `AVISOS_SALDO`, 3 gatilhos `BEFORE TRUNCATE` complementares (15 gatilhos `loyalty_*` no total), `SET search_path = public, pg_temp` nas funções, `ENABLE ROW LEVEL SECURITY` + `REVOKE ALL FROM PUBLIC` + policy estrita `omni_runtime_access` (`current_user IN ('omni_runtime_v2', 'preview_runtime', 'staging_runtime')`) + `REVOKE ALL` da role de runtime seguido de `GRANT`s mínimos automáticos quando as roles existirem — determinístico mesmo com `ALTER DEFAULT PRIVILEGES` (`lock_timeout = 500ms`).
 
 ### 2.1.1 Autoridade de migrations (confirmada em 2026-12-17, sem ler o valor)
 - `MIGRATION_AUTHORITY_ENABLED` existe em Production do `omni-gestao-pro` (criptografada, criada há ~135 dias).
@@ -139,7 +139,7 @@ SELECT current_database() AS banco, current_user AS usuario, inet_server_addr() 
 -- esperado: omnigestao_prod
 -- 2. Role de runtime existe, sem superpoderes
 SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolcanlogin
-FROM pg_roles WHERE rolname IN ('omni_runtime_v2', 'preview_runtime');
+FROM pg_roles WHERE rolname IN ('omni_runtime_v2', 'preview_runtime', 'staging_runtime');
 -- esperado: omni_runtime_v2 | f | f | f | f | t
 -- 3. Migrations pendentes: nenhuma das 4 aplicada e nenhuma migration falha
 SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations
