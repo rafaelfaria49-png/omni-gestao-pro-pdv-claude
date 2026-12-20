@@ -19,12 +19,14 @@ import {
   ScanSearch,
   Package,
   WalletCards,
+  HeartHandshake,
   type LucideIcon,
 } from "lucide-react"
 import { usesClientExperience } from "@/lib/navigation/client-experience"
 import { financeiroV2Enabled, roadmapHubsEnabled } from "@/lib/feature-flags"
 import type { EnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import { canAccessPage } from "@/lib/auth/page-access"
+import { loyaltyHubNavEnabled } from "@/lib/loyalty/flags"
 
 export type DashboardNavItem = {
   to: string
@@ -166,6 +168,20 @@ export const hubsNavItems: DashboardNavItem[] = [
     // o portal externo antigo /contador.
     visible: (p) => p.hubs.financeiro,
   },
+  // OMNI-LOYALTY C0 — atalho OCULTO por padrão (NEXT_PUBLIC_LOYALTY_HUB_NAV=1 para mostrar). A rota
+  // segue fechada por `canAccessPage` até a regra de acesso ser autorizada; as APIs revalidam a loja.
+  ...(loyaltyHubNavEnabled
+    ? [
+        {
+          to: "/dashboard/fidelizacao",
+          label: "Fidelização",
+          subtitle: "Clube de vantagens",
+          icon: HeartHandshake,
+          badge: "Piloto",
+          visible: (p: EnterprisePermissions) => p.admin.configuracoes,
+        } satisfies DashboardNavItem,
+      ]
+    : []),
   {
     to: "/dashboard/relatorios",
     label: "Relatórios",

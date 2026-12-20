@@ -53,10 +53,16 @@ export const COMMERCIAL_CAPABILITY_KEYS_V1 = [
 export const RETROACTIVE_SALE_LIMIT_DEFAULT_DAYS = 30
 export const RETROACTIVE_SALE_LIMIT_MAX_DAYS = 365
 
+/** OMNI-LOYALTY — opt-in manual por loja (nunca ativado por ramo ou legado). */
+export const LOYALTY_CAPABILITY_KEYS_V1 = [
+  "loyalty.hub",
+] as const
+
 export const KNOWN_CAPABILITY_KEYS_V1 = [
   ...KNOWN_PDV_CAPABILITY_KEYS_V1,
   ...CATALOG_CAPABILITY_KEYS_V1,
   ...COMMERCIAL_CAPABILITY_KEYS_V1,
+  ...LOYALTY_CAPABILITY_KEYS_V1,
 ] as const
 
 export type KnownCapabilityKeyV1 = (typeof KNOWN_CAPABILITY_KEYS_V1)[number]

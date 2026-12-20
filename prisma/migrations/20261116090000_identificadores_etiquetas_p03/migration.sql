@@ -102,7 +102,7 @@ CREATE UNIQUE INDEX "etiqueta_tentativas_id_storeId_key" ON "etiqueta_tentativas
 CREATE UNIQUE INDEX "identificacao_solicitacoes_storeId_operacao_chave_key" ON "identificacao_solicitacoes"("storeId", "operacao", "chave");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "vestuario_variantes_id_storeId_produtoId_key" ON "vestuario_variantes"("id", "storeId", "produtoId");
+CREATE UNIQUE INDEX IF NOT EXISTS "vestuario_variantes_id_storeId_produtoId_key" ON "vestuario_variantes"("id", "storeId", "produtoId");
 
 -- AddForeignKey
 ALTER TABLE "identificadores_produto" ADD CONSTRAINT "identificadores_produto_storeId_fkey" FOREIGN KEY ("storeId") REFERENCES "stores"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;

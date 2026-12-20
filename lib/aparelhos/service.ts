@@ -11,6 +11,7 @@
 import type { Prisma, AparelhoFisico } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
+import { openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { buildIdempotencyKey } from "@/lib/estoque/stock-ledger-contract"
 import type { AparelhoPermissions } from "./permissions"
@@ -271,7 +272,8 @@ async function syncIdentificadoresTx(tx: Prisma.TransactionClient, storeId: stri
 async function moverEstoqueTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: Pick<AparelhoFisico, "id" | "produtoId" | "version" | "custoTotal" | "codigoInterno">, kind: "entrada" | "saida", motivo: string) {
   const res = await applyStockMutationTx(
     tx as unknown as StockLedgerTx,
-    { storeId: ctx.storeId, principal: null, source: "aparelhos", operatorLabel: ctx.actorLabel },
+    { storeId: ctx.storeId, principal: null, source: "aparelhos", operatorLabel: ctx.actorLabel,
+      atomicStock: { allocations: [{ apparatusId: unit.id, quantity: 1 }] } },
     kind === "entrada"
       ? { kind: "entrada", produtoId: unit.produtoId, quantidade: 1, custoUnitario: unit.custoTotal, origem: "aparelho", documento: unit.codigoInterno, motivo, idempotencyKey: buildIdempotencyKey("aparelho", "entrada", unit.id, unit.version) }
       : { kind: "saida", produtoId: unit.produtoId, quantidade: 1, origem: "aparelho", documento: unit.codigoInterno, motivo, idempotencyKey: buildIdempotencyKey("aparelho", "saida", unit.id, unit.version) },
@@ -290,6 +292,7 @@ export async function eventoTx(tx: Prisma.TransactionClient, ctx: AparelhoMutati
 }
 
 export async function lockUnitTx(tx: Prisma.TransactionClient, storeId: string, id: string): Promise<AparelhoFisico> {
+  await openOptionalAtomicStockTx(tx, storeId)
   const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "aparelhos_fisicos" WHERE "id" = ${id} AND "storeId" = ${storeId} FOR UPDATE`
   if (!rows[0]) stop(404, "NAO_ENCONTRADO", "Aparelho não encontrado nesta loja.")
   return tx.aparelhoFisico.findUniqueOrThrow({ where: { id } })

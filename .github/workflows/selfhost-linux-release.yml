@@ -25,6 +25,10 @@ on:
         type: choice
         options: [preview, production]
         default: preview
+      loyalty_hub_nav:
+        description: "Incluir atalho do Clube no bundle (não ativa loja; produção requer gate autorizado)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,6 +45,7 @@ jobs:
     env:
       OMNI_DEPLOY_PLATFORM: selfhost
       OMNI_DEPLOY_ENV: ${{ inputs.deploy_env || 'preview' }}
+      NEXT_PUBLIC_LOYALTY_HUB_NAV: ${{ inputs.loyalty_hub_nav && '1' || '0' }}
       OMNI_GIT_COMMIT_SHA: ${{ github.sha }}
       OMNI_GIT_COMMIT_REF: ${{ github.ref_name }}
       NEXT_TELEMETRY_DISABLED: "1"

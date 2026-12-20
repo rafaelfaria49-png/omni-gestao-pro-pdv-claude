@@ -7,6 +7,8 @@ import { auth } from "@/auth"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { apiGuardFinanceiroEditEnterpriseOrLegacy } from "@/lib/auth/api-enterprise-guard"
 import { registrarPagamentoParcial, buildContaReceberAuditTrail } from "@/lib/financeiro/services"
+import { syncOsLoyaltyFromSettledTituloInTx } from "@/lib/loyalty/server/os-hook"
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 
 export const runtime = "nodejs"
 
@@ -59,7 +61,8 @@ export async function POST(request: Request) {
   const denied = await apiGuardFinanceiroEditEnterpriseOrLegacy(storeId)
   if (denied) return denied
 
-  const userLabel = getOperatorLabelFromSession(await auth())
+  const session = await auth()
+  const userLabel = getOperatorLabelFromSession(session)
 
   const ref = pickTituloRef(parsed.data)
   if (!ref.id && !ref.localKey) {
@@ -100,6 +103,23 @@ export async function POST(request: Request) {
     })
   } catch (e) {
     if (process.env.NODE_ENV === "development") console.error("[contas-receber/pagamento-parcial] audit", e)
+  }
+
+  if (res.data.status === "pago") {
+    try {
+      const loyOs = await prisma.$transaction((tx) =>
+        syncOsLoyaltyFromSettledTituloInTx(tx, {
+          storeId,
+          titulo: res.data,
+          actorUserId: session?.user?.id || userLabel,
+        }),
+      )
+      if (loyOs.enqueued) {
+        await triggerLoyaltyQueueBestEffort(storeId, { workerTag: "cr-parcial-quitacao" })
+      }
+    } catch {
+      // Melhor esforço: nunca bloqueia o recebimento já persistido
+    }
   }
 
   const audit = buildContaReceberAuditTrail([res.data])[0] ?? null

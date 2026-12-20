@@ -32,6 +32,8 @@ import "server-only"
 
 import type { Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
+import { AtomicStockError, finishAtomicMovement, hasAtomicCohort, openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
+import { prepareLegacyAtomic, replayLegacyAtomic, resolveCompensationWarehouse } from "@/lib/estoque/position/atomic-legacy"
 import { ensureDepositoPrincipal } from "@/lib/estoque/deposito-core"
 import { isSerializedDeviceProduct } from "@/lib/aparelhos/serialized-product"
 import { isRecord, productVariantIssue, unsupportedVariantLineIssue } from "@/lib/vestuario/guard-contract"
@@ -44,6 +46,7 @@ import {
   type StockLedgerCommand,
   type StockLedgerContext,
   type StockLedgerResult,
+  type StockLedgerSuccess,
 } from "@/lib/estoque/stock-ledger-contract"
 import {
   classifyStockDrift,
@@ -219,6 +222,25 @@ export async function applyStockMutationTx(
     return stockFail("VALIDATION", "Custo unitário inválido.")
   }
   const pid = cmd.produtoId
+  const atomicScope = await openOptionalAtomicStockTx(tx as unknown as Prisma.TransactionClient, sid)
+  const protectedScope = atomicScope && await hasAtomicCohort(atomicScope, pid) ? atomicScope : null
+  const atomicError = (error: unknown, estoqueAntes?: number) => {
+    if (!(error instanceof AtomicStockError)) throw error
+    if (error.reason === "ATOMIC_INSUFFICIENT") return stockFail("INSUFFICIENT_STOCK", "A saída ultrapassa o saldo físico livre da posição.", { estoqueAntes })
+    if (error.reason === "ATOMIC_IDEMPOTENCY_CONFLICT") return stockFail("IDEMPOTENCY_CONFLICT", error.reason)
+    return stockFail("ATOMIC_STOCK_CONFLICT", error.reason)
+  }
+  if (protectedScope) {
+    try {
+      const recorded = await replayLegacyAtomic(protectedScope, context, cmd)
+      if (recorded) return recorded
+    } catch (error) { return atomicError(error) }
+    cmd.permitirNegativo = false
+    cmd.realinharDepositoAoStock = false
+    try {
+      cmd.depositoId = await resolveCompensationWarehouse(protectedScope, context, cmd)
+    } catch (error) { return atomicError(error) }
+  }
 
   // ── 1. Lock de linha por produto (serializa mutations concorrentes) ──────
   // O predicado inclui storeId: produto de outra loja nunca é travado/lido aqui.
@@ -275,7 +297,7 @@ export async function applyStockMutationTx(
   }
   // No mesmo lock/consulta: não transfere todo o JSON nem cria uma leitura adicional.
   const variantIssue = productVariantIssue(variantMetadata)
-  if (variantIssue) return stockFail(variantIssue.code, variantIssue.message)
+  if (variantIssue && !protectedScope) return stockFail(variantIssue.code, variantIssue.message)
 
   // ── 3. Depósito alvo (explícito validado ou principal) ────────────────────
   let depositoId: string
@@ -323,7 +345,7 @@ export async function applyStockMutationTx(
       custoMedioDepois: number
     } | null
     if (existing) {
-      if (!storedMatchesExpected(existing, cmd, pid)) {
+      if (protectedScope || !storedMatchesExpected(existing, cmd, pid)) {
         return stockFail("IDEMPOTENCY_CONFLICT", "Idempotency key já usada com conteúdo diferente.")
       }
       // Retry deduplicado: saldo NÃO reaplicado. Depósito atual para referência.
@@ -369,6 +391,7 @@ export async function applyStockMutationTx(
   let ajusteOthersSum = 0
 
   if (depRows.length === 0) {
+    if (protectedScope) return stockFail("ATOMIC_STOCK_CONFLICT", "ATOMIC_MIRROR_DRIFT")
     // Bootstrap estrutural legado (UMA vez, na mesma tx): materializa a linha do
     // depósito alvo com o saldo atual. NÃO é movimentação — não gera ledger.
     await tx.produtoDeposito.upsert({
@@ -481,6 +504,16 @@ export async function applyStockMutationTx(
   }
 
   // ── 7. Custo (preserva regra de entrada ponderada; saída/ajuste preservam) ─
+  let atomicMovement: Awaited<ReturnType<typeof prepareLegacyAtomic>> | null = null
+  if (protectedScope) {
+    if (structuralRepair || ajusteCloseOnTarget) return stockFail("ATOMIC_STOCK_CONFLICT", "ATOMIC_MIRROR_DRIFT")
+    try {
+      atomicMovement = await prepareLegacyAtomic(protectedScope, context, normalizeStockCommand(command), {
+        warehouseId: depositoId, delta, stock: estoqueAntes, depositQuantity: depositoAntes,
+      })
+    } catch (error) { return atomicError(error, estoqueAntes) }
+  }
+
   let custoMedioDepois = custoMedioAntes
   let custoUnitarioGravado = 0
   if (cmd.kind === "entrada") {
@@ -570,15 +603,21 @@ export async function applyStockMutationTx(
         ...(cmd.kind === "entrada" && cmd.custoUnitario > 0 ? { precoCusto: custoMedioDepois } : {}),
       },
     } as never)
-    await tx.produtoDeposito.upsert({
-      where: { produtoId_depositoId: { produtoId: pid, depositoId } },
-      create: { storeId: sid, produtoId: pid, depositoId, quantidade: depositoDepois },
-      update: { quantidade: depositoDepois },
-    } as never)
+    const depotKey = { produtoId_depositoId: { produtoId: pid, depositoId } }
+    if (protectedScope) {
+      // A matrícula prova a existência do espelho. UPDATE evita o trigger de INSERT do UPSERT.
+      await protectedScope.tx.produtoDeposito.update({ where: depotKey, data: { quantidade: depositoDepois } })
+    } else {
+      await tx.produtoDeposito.upsert({
+        where: depotKey,
+        create: { storeId: sid, produtoId: pid, depositoId, quantidade: depositoDepois },
+        update: { quantidade: depositoDepois },
+      } as never)
+    }
     const mov = await tx.movimentacaoEstoque.create({ data: ledgerData } as never) as { id: string }
     const movimentacaoId = mov.id
 
-    return {
+    const result: StockLedgerSuccess = {
       ok: true,
       movimentacaoId,
       produtoId: pid,
@@ -594,6 +633,8 @@ export async function applyStockMutationTx(
       idempotente: false,
       structuralRepairApplied: structuralRepair != null,
     }
+    if (protectedScope && atomicMovement) await finishAtomicMovement(protectedScope, atomicMovement, { movementId: movimentacaoId, result })
+    return result
 }
 
 /**

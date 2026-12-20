@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
-import { CUSTOMER, ORIGIN, OPS_KEY, STORE, SURFACES, SyntheticBackend, seedStorage, type Surface } from "../fixtures/pdv-core"
+import { CUSTOMER, INVENTORY, ORIGIN, OPS_KEY, STORE, SURFACES, SyntheticBackend, seedStorage, type Surface } from "../fixtures/pdv-core"
 import type { SaleRecord } from "../../lib/operations-sale-types"
 import type { useOperationsStore } from "../../lib/operations-store"
 
@@ -8,14 +8,30 @@ declare global {
 }
 let backend: SyntheticBackend
 let errors: string[]
+let atomicSurface: string | undefined
+const atomicFixtureUrl = process.env.STOCK_ATOMIC_WRITER_FIXTURE_URL
 test.beforeEach(async ({ context, page }) => {
-  backend = new SyntheticBackend(); errors = []
+  backend = new SyntheticBackend(); errors = []; atomicSurface = undefined
   page.on("pageerror", (error) => errors.push(error.message))
   await context.route("**/*", async (route) => {
     const request = route.request(), url = new URL(request.url())
     if (url.origin !== ORIGIN) { backend.unexpected.push(request.url()); await route.abort(); return }
     if (request.method() === "GET" && ["/", "/fixture.js", "/favicon.ico"].includes(url.pathname)) { await route.continue(); return }
     try {
+      if (atomicSurface && atomicFixtureUrl && request.method() === "POST" && url.pathname === "/api/ops/venda-persist/v2") {
+        const fixture = new URL(atomicFixtureUrl)
+        if (fixture.protocol !== "http:" || fixture.hostname !== "127.0.0.1" || !fixture.port || fixture.pathname !== "/" ||
+          fixture.username || fixture.password || fixture.search || fixture.hash) throw new Error("Destino da fixture inválido")
+        const wire = request.postDataJSON() as { sale: SaleRecord; clientSaleId: string }
+        backend.posts.push(wire)
+        const persisted = await fetch(new URL("/" + atomicSurface, fixture), {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(wire), redirect: "error",
+        })
+        const body = await persisted.json()
+        if (persisted.ok) backend.confirmed.set(wire.clientSaleId, { ...wire.sale, id: body.venda.pedidoId, syncPending: false })
+        await route.fulfill({ status: persisted.status, json: body })
+        return
+      }
       const response = await backend.respond(request.url(), request.method(), request.postData())
       await route.fulfill({ status: response.status, json: response.body })
     } catch { await route.abort("failed") }
@@ -31,12 +47,16 @@ async function state(page: Page) {
     events: window.__n5.events.filter((event) => event.event === "venda_finalizada"),
   }), CUSTOMER.document)
 }
-async function mount(page: Page, surface: Surface) {
+async function boot(page: Page, surface: Surface | "next") {
   const storage: Record<string, string> = {}
   seedStorage({ setItem: (key, value) => { storage[key] = value } }, surface)
   await page.addInitScript((entries) => { for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value) }, storage)
   await page.goto(`/?surface=${surface}`)
   await expect.poll(async () => page.evaluate(() => window.__n5?.ops.caixa.isOpen)).toBe(true)
+}
+
+async function mount(page: Page, surface: Surface) {
+  await boot(page, surface)
   await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
   await page.keyboard.press("Insert")
   const avulso = page.getByRole("dialog", { name: /Item Avulso/i })
@@ -193,4 +213,63 @@ for (const surface of SURFACES) test.describe(surface, () => {
     expect(audits()[0].detail).toContain("100,00")
     expect(sale.paymentBreakdown?.pix).toBe(100)
   })
+})
+
+const scanInputFor = {
+  classic: "Bipe ou digite o código do produto",
+  assistencia: "Bipe o produto ou busque por nome / código  [F3]",
+  supermercado: "Digite produto, categoria ou escaneie o código…",
+  "venda-completa": "Adicionar: nome, SKU ou código de barras… [F3]",
+  next: "Bipe o código de barras ou digite o produto",
+} as const
+
+for (const surface of [...SURFACES, "next"] as const) {
+  test(surface + " holds PG — recusa 4 e confirma 3 com 2 unidades reservadas", async ({ page }) => {
+    test.skip(!atomicFixtureUrl, "A fixture PostgreSQL fornece a fronteira real do writer.")
+    atomicSurface = surface
+    for (const qty of [4, 3]) {
+      await boot(page, surface)
+      const scan = page.getByPlaceholder(scanInputFor[surface], { exact: true })
+      await scan.fill(surface === "venda-completa" ? INVENTORY[0].sku : String(qty) + "*" + INVENTORY[0].sku)
+      await scan.press("Enter")
+      if (surface === "venda-completa") {
+        // O checkout agenda o foco do produto 50 ms após incluí-lo.
+        await page.waitForTimeout(50)
+        const quantity = page.getByRole("spinbutton", { name: "Quantidade de " + INVENTORY[0].name })
+        await quantity.fill(String(qty))
+        await quantity.press("Tab")
+        const customer = page.getByPlaceholder("Nome, CPF ou telefone… [F2]")
+        await customer.fill("Cliente")
+        await page.getByRole("button", { name: /Cliente sintético/ }).click()
+      }
+      if (surface === "next") await page.getByRole("button", { name: "Finalizar Venda (F12)" }).click()
+      else await open(page, surface)
+      await pix(page)
+      const persisted = page.waitForResponse((response) => response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/ops/venda-persist/v2")
+      await finish(page)
+      expect((await persisted).status()).toBe(qty === 4 ? 409 : 200)
+      expect(backend.posts.at(-1)?.sale.lines).toMatchObject([{ inventoryId: INVENTORY[0].id, quantity: qty }])
+      if (qty === 4) {
+        await expect.poll(async () => (await state(page)).sales.filter((sale) => sale.syncPending === false)).toHaveLength(0)
+      } else {
+        await expect.poll(async () => (await state(page)).sales.filter((sale) => sale.syncPending === false)).toHaveLength(1)
+      }
+    }
+  })
+}
+
+test("Next — SKU do estoque passa pela finalização do PDV", async ({ page }) => {
+  await boot(page, "next")
+  const sku = INVENTORY[0]
+  const scan = page.getByPlaceholder("Bipe o código de barras ou digite o produto")
+  await scan.fill(sku.sku)
+  await scan.press("Enter")
+  await page.getByRole("button", { name: "Finalizar Venda (F12)" }).click()
+  await pix(page)
+  await finish(page)
+  const sale = await confirmed(page)
+  expect(backend.posts).toHaveLength(1)
+  expect(sale.lines).toMatchObject([{ inventoryId: sku.id, quantity: 1 }])
+  expect(backend.posts[0].sale.lines).toEqual(sale.lines)
 })

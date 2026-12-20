@@ -43,6 +43,7 @@ jobs:
       VERCEL: "0"
       VERCEL_ENV: development
       MIGRATION_AUTHORITY_ENABLED: "false"
+      STOCK_ATOMIC_PLAYWRIGHT: "1"
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v4
@@ -54,5 +55,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Chromium para regressões de estoque com writer real
+        run: npx playwright install --with-deps chromium
       - name: Suítes PostgreSQL da raiz (manifesto + cobertura)
         run: npm run test:root:pg
