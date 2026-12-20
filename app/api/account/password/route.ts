@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { newPasswordSchema } from "@/lib/auth/password-policy"
+import { validarOrigemMutacao } from "@/lib/saas/plataforma/rbac-core"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -12,8 +13,8 @@ const schema = z.object({ currentPassword: z.string().min(1).max(128), newPasswo
 export async function POST(req: Request) {
   const session = await auth()
   if (!session?.user?.id) return NextResponse.json({ ok: false, error: "Não autenticado." }, { status: 401 })
-  const origin = req.headers.get("origin")
-  if (origin && origin !== new URL(req.url).origin) return NextResponse.json({ ok: false, error: "Origem inválida." }, { status: 403 })
+  // Atrás de proxy TLS (nginx do self-host) `req.url` chega como http://; a origem esperada vem de X-Forwarded-*.
+  if (!validarOrigemMutacao(req).ok) return NextResponse.json({ ok: false, error: "Origem inválida." }, { status: 403 })
   const parsed = schema.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ ok: false, error: "Use ao menos 12 caracteres, com maiúsculas, minúsculas e números (até 72 bytes)." }, { status: 400 })
   const user = await prisma.adminUser.findUnique({ where: { id: session.user.id } })

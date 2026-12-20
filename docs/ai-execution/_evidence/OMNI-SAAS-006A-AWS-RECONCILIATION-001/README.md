@@ -130,16 +130,22 @@ Flags ligadas **temporariamente** em `/etc/omni-gestao/runtime.env` (backup
 Rodada principal: 77/83 (as 6 linhas restantes são G03/G05/G06, inaplicáveis ao plano comercial,
 e as 3 sondas do achado F-01). Rodada Gestor Money: 20/20.
 
-### Achado F-01 (P2, não corrigido, fora do escopo autorizado)
+### Achado F-01 (P2) — CORRIGIDO com autorização do Founder
 
-`app/api/account/password/route.ts:16` compara `Origin` com `new URL(req.url).origin`. Atrás de
-proxy TLS (nginx do self-host) `req.url` é `http://…`, enquanto o navegador envia
-`Origin: https://…`, e a troca de senha responde **403 "Origem inválida."** no caminho real do
-navegador. Logo, o primeiro acesso (senha temporária obrigatória) fica **bloqueado na AWS**.
-O código vem da `main` (`52c01c3`), não desta PR. A troca funciona sem `Origin`: o teste usou esse
-caminho só para seguir adiante. Correção sugerida: usar `validarOrigemMutacao` (já usada na
-plataforma, considera `X-Forwarded-*`). O arquivo é de **auth**, então a correção depende de
-autorização explícita. Bloqueia a abertura comercial na AWS.
+`app/api/account/password/route.ts` comparava `Origin` com `new URL(req.url).origin`. Atrás do proxy TLS
+(nginx do self-host) `req.url` chega como `http://…` e o navegador envia `Origin: https://…`: a troca de
+senha respondia **403 "Origem inválida."**, bloqueando o primeiro acesso (senha temporária) na AWS. O
+código veio da `main` (`52c01c3`).
+
+Correção (autorizada pelo Founder em 2026-12-20, arquivo de auth): a rota passa a usar
+`validarOrigemMutacao` (`lib/saas/plataforma/rbac-core.ts`), já usada pela plataforma, que deriva a
+origem esperada de `X-Forwarded-Proto`/`X-Forwarded-Host`. Ela é **mais estrita** que a checagem
+anterior: também recusa `Sec-Fetch-Site: cross-site` e `same-site` sem `Origin`/`Referer`. Sessão,
+senha atual, política de senha e compare-and-swap permanecem iguais.
+
+Teste novo `app/api/account/password/route.test.ts` (7 casos): 7/7 com a correção; contra o código
+anterior falham 3 (proxy TLS aceito, cross-site e same-site sem origem recusados). Lint limpo.
+A homologação no staging exige um novo artefato da CI (push), que não foi feito.
 
 ### Registros criados (todos no Neon de teste; nada apagado)
 
