@@ -135,6 +135,7 @@ import {
   acharProdutoPorCodigoExato,
 } from "@/lib/pdv-produtos-a-cadastrar"
 import { PdvPostSaleDialog } from "./pdv-post-sale-dialog"
+import { CentralDocumentosVenda } from "./documentos-venda/central-documentos-venda"
 import { PdvAutoPrintFeedback } from "./pdv-auto-print-feedback"
 import { filterPdvCatalogBySearch } from "@/lib/pdv-product-search"
 import { useClienteSearch } from "@/lib/hooks/use-cliente-search"
@@ -420,6 +421,9 @@ export function PdvClassic({
   aparelhosHabilitadoRef.current = aparelhosHabilitado
   const [aparelhoDialog, setAparelhoDialog] = useState<{ open: boolean; produtoId: string | null; consulta?: string }>({ open: false, produtoId: null })
   const [docsAparelhoPedido, setDocsAparelhoPedido] = useState<string | null>(null)
+  // OMNI-PDV-DOCUMENTOS-WHATSAPP-001: central de documentos (PDF/WhatsApp) a partir do pós-venda.
+  const [docsVendaPedido, setDocsVendaPedido] = useState<string | null>(null)
+  const [postSalePedidoId, setPostSalePedidoId] = useState<string | null>(null)
   const [emitirNota, setEmitirNota] = useState(false)
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false)
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false)
@@ -2375,6 +2379,7 @@ export function PdvClassic({
         />
       )}
       {lojaKey && <DocumentosAparelhoDialog open={!!docsAparelhoPedido && !postSalePrintOpen} onOpenChange={(v) => !v && setDocsAparelhoPedido(null)} storeId={lojaKey} pedidoId={docsAparelhoPedido} />}
+      {lojaKey && <CentralDocumentosVenda open={!!docsVendaPedido && !postSalePrintOpen} onOpenChange={(v) => !v && setDocsVendaPedido(null)} storeId={lojaKey} pedidoId={docsVendaPedido} />}
 
       <PdvClientePicker
         open={customerSearchEnabled && aPrazoClientePickerOpen}
@@ -2642,6 +2647,7 @@ export function PdvClassic({
             setAutoPrintInput(_printInput)
           } else if (_hadItems) {
             setPostSalePrintInput(_printInput)
+            setPostSalePedidoId(result.saleId)
             setPostSalePrintOpen(true)
           }
           if (aPrazo > 0.02 && selectedCustomer && !result.pending) {
@@ -2819,6 +2825,7 @@ export function PdvClassic({
         impressaoConfig={impressaoConfig}
         logoUrl={storeLogoUrl}
         onAfterClose={focusShellBipe}
+        onAbrirDocumentos={postSalePedidoId && lojaKey && !docsAparelhoPedido ? () => setDocsVendaPedido(postSalePedidoId) : undefined}
       />
 
       <PdvAutoPrintFeedback

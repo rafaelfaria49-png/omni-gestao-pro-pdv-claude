@@ -258,6 +258,8 @@ const nextConfig = {
     "/api/internal/fiscal/**": ["./lib/fiscal/provider/sefaz/trust/icp-brasil-v10.pem"],
     "/api/vendas/**": ["./lib/fiscal/provider/sefaz/trust/icp-brasil-v10.pem"],
     "/api/identificacao/etiquetas/**": ["./lib/identificacao/assets/NotoSans-Regular.ttf"],
+    // OMNI-PDV-DOCUMENTOS-WHATSAPP-001: PDF da central de documentos usa a mesma fonte.
+    "/api/vendas/documentos/**": ["./lib/identificacao/assets/NotoSans-Regular.ttf"],
   },
   typescript: {
     ignoreBuildErrors: true,
