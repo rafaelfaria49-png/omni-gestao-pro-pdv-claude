@@ -7,6 +7,14 @@ import {
   logWebhookPayload,
   resolveStoreIdByPhoneNumberId,
 } from "@/lib/whatsapp/whatsapp-service"
+import {
+  normalizeMetaStatusEvent,
+  readDeliveryRecord,
+  shouldApplyDeliveryStatus,
+  withDeliveryRecord,
+  type MetaStatusEvent,
+} from "@/lib/whatsapp/delivery-status"
+import { handleCoexistenceChange } from "@/lib/whatsapp/coexistence-webhook"
 
 const MAX_AUDIT = 4000
 
@@ -120,10 +128,13 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
         continue
       }
 
+      const field = String((ch as { field?: unknown }).field ?? "")
+
       // O lote pode conter números de outras lojas ou do canal financeiro.
       // Persiste no log da loja somente a mudança que foi roteada para ela.
+      // `history`/`smb_app_state_sync` (sync único, grande, com PII) não vão inteiros para o log bruto.
       try {
-        await logWebhookPayload(storeId, {
+        if (field !== "history" && field !== "smb_app_state_sync") await logWebhookPayload(storeId, {
           object: (raw as { object?: unknown }).object ?? "whatsapp_business_account",
           entry: [{ id: wabaId, changes: [ch] }],
         })
@@ -137,6 +148,14 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
             source: "webhook",
           },
         }).catch(() => { /* best-effort */ })
+      }
+
+      // Coexistence: eco do celular, histórico e contatos (idempotente, sem automação).
+      try {
+        if (await handleCoexistenceChange(storeId, field, value)) continue
+      } catch (e) {
+        console.error("[whatsapp-webhook:COEX_FAIL]", JSON.stringify({ field, storeId, error: String(e instanceof Error ? e.message : e).slice(0, 200) }))
+        continue
       }
 
       const contacts = Array.isArray((value as { contacts?: unknown[] }).contacts)
@@ -240,6 +259,48 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
           })
         }
       }
+
+      const statuses = Array.isArray((value as { statuses?: unknown[] }).statuses)
+        ? ((value as { statuses: unknown[] }).statuses as MetaStatusEvent[])
+        : []
+      for (const ev of statuses) {
+        await applyOutboundDeliveryStatus(storeId, ev).catch((e) => {
+          console.error("[whatsapp-webhook:STATUS_FAIL]", String(e instanceof Error ? e.message : e).slice(0, 200))
+        })
+      }
     }
+  }
+}
+
+/**
+ * Aplica `sent/delivered/read/failed` à mensagem de saída da MESMA loja (por wamid).
+ * Status de wamid desconhecido (ex.: enviado pelo celular no Coexistence) é ignorado.
+ */
+async function applyOutboundDeliveryStatus(storeId: string, ev: MetaStatusEvent): Promise<void> {
+  const n = normalizeMetaStatusEvent(ev)
+  if (!n) return
+  const msg = await prisma.whatsAppMessage.findFirst({
+    where: { storeId, externalMessageId: n.wamid, direction: "outbound" },
+    select: { id: true, payload: true },
+  })
+  if (!msg) return
+  const current = readDeliveryRecord(msg.payload)?.status ?? null
+  if (!shouldApplyDeliveryStatus(current, n.record.status)) return
+  await prisma.whatsAppMessage.update({
+    where: { id: msg.id },
+    data: { payload: withDeliveryRecord(msg.payload, n.record) as Prisma.InputJsonValue },
+  })
+  if (n.record.status === "failed") {
+    const err = n.record.errors?.[0]
+    await prisma.logsAuditoria
+      .create({
+        data: {
+          action: "whatsapp_meta_outbound_failed",
+          userLabel: `store:${storeId}`,
+          detail: `wamid ${maskId(n.wamid)} falhou na Meta: ${err?.code ?? "?"} ${err?.title ?? ""}`.slice(0, MAX_AUDIT),
+          source: "webhook",
+        },
+      })
+      .catch(() => { /* best-effort */ })
   }
 }
