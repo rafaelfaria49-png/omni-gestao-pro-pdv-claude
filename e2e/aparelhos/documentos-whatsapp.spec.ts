@@ -88,8 +88,14 @@ test("08 Central de documentos no histórico: PDF privado, WhatsApp unificado e 
   await page.getByPlaceholder("Buscar por cupom, cliente, produto/SKU ou ID da venda…").fill(pedido)
   const linha = page.getByRole("row").filter({ hasText: pedido }).first()
   await expect(linha).toBeVisible({ timeout: 60_000 })
-  await linha.getByRole("button", { name: "Mais ações da venda" }).click()
-  await page.getByRole("menuitem", { name: /Documentos · PDF \/ WhatsApp/ }).click()
+  // O histórico revalida a lista em segundo plano; um re-render logo após o clique
+  // pode fechar o menu antes do item aparecer. Reabre até o item estar visível.
+  const itemDocs = page.getByRole("menuitem", { name: /Documentos · PDF \/ WhatsApp/ })
+  await expect(async () => {
+    if (!(await itemDocs.isVisible())) await linha.getByRole("button", { name: "Mais ações da venda" }).click()
+    await expect(itemDocs).toBeVisible({ timeout: 3_000 })
+  }).toPass({ timeout: 45_000 })
+  await itemDocs.click()
 
   const central = page.getByRole("dialog", { name: "Documentos do aparelho" })
   await expect(central).toBeVisible({ timeout: 30_000 })
