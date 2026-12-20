@@ -42,7 +42,8 @@ export default function DataDeletionPage() {
               Facebook/Meta Business Suite, acesse <em>Configurações → Integrações empresariais</em> (ou{" "}
               <em>Configurações do negócio → Integrações</em>), selecione o {LEGAL.produto} e remova. Depois disso não
               recebemos novas mensagens nem enviamos em nome da empresa. Para apagar também o histórico já recebido, faça
-              o pedido do item 1.
+              o pedido do item 1. A exclusão no {LEGAL.produto} não apaga as conversas guardadas no aplicativo WhatsApp
+              Business do celular da empresa, que continuam sob controle dela.
             </p>
           </Secao>
           <Secao titulo="3. O que acontece com os dados">
@@ -86,7 +87,9 @@ export default function DataDeletionPage() {
               A business can remove {LEGAL.produto}&apos;s access to its WhatsApp Business account at any time: in Facebook/Meta
               Business Suite, open <em>Settings → Business integrations</em> (or <em>Business settings → Integrations</em>),
               select {LEGAL.produto} and remove it. After that we no longer receive new messages or send on the business&apos;s
-              behalf. To also erase the history already received, make the request in section 1.
+              behalf. To also erase the history already received, make the request in section 1. Deleting data in{" "}
+              {LEGAL.produto} does not delete the chats stored in the business&apos;s WhatsApp Business app on its phone,
+              which remain under the business&apos;s control.
             </p>
           </Secao>
           <Secao nivel={3} titulo="3. What happens to the data">

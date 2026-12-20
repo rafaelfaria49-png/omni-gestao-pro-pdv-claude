@@ -14,7 +14,7 @@ const OPERADORES_PT = [
   ["Vercel Inc.", "Hospedagem alternativa da aplicação (endereço omni-gestao-pro.vercel.app) e métricas de acesso agregadas desse endereço (Vercel Web Analytics).", "Funções em São Paulo, Brasil (região gru1); rede de entrega global; registros e instalações principais do fornecedor nos EUA."],
   ["Neon (Databricks, Inc.) — banco de dados PostgreSQL", "Banco de dados principal da aplicação.", "AWS São Paulo, Brasil (sa-east-1); acesso administrativo do fornecedor a partir de outros países conforme seus termos."],
   ["Cloudflare, Inc. (R2)", "Armazenamento privado de documentos, comprovantes e mídias enviados pelos usuários.", "Estados Unidos (bucket privado na região leste da América do Norte — ENAM); empresa sediada nos EUA."],
-  ["OpenAI OpCo, LLC", "Recursos de IA: análise de conversa e sugestão de resposta no HUB WhatsApp (geradas ao abrir a conversa, desligáveis pela empresa; o atendente revisa antes de enviar), transcrição de áudio e leitura de comprovantes do Gestor Money e assistentes de cadastro.", "Estados Unidos."],
+  ["OpenAI OpCo, LLC", "Recursos de IA: análise de conversa e sugestão de resposta no HUB WhatsApp (geradas ao abrir a conversa, desligáveis pela empresa; o atendente revisa antes de enviar), transcrição de áudio e leitura de comprovantes do Gestor Money, assistente IA Mestre, Marketing IA, consultoria técnica de ordens de serviço e assistentes de cadastro de produtos.", "Estados Unidos."],
   ["Meta Platforms (WhatsApp Business Platform)", "Envio e recebimento de mensagens do WhatsApp em nome da empresa cliente. A Meta atua conforme os próprios termos.", "Conforme os termos da Meta."],
 ] as const
 
@@ -23,7 +23,7 @@ const OPERADORES_EN = [
   ["Vercel Inc.", "Alternate application hosting (omni-gestao-pro.vercel.app address) and aggregated visit metrics for that address (Vercel Web Analytics).", "Functions in São Paulo, Brazil (gru1 region); global delivery network; vendor logs and primary facilities in the US."],
   ["Neon (Databricks, Inc.) — PostgreSQL database", "Main application database.", "AWS São Paulo, Brazil (sa-east-1); vendor administrative access from other countries under its terms."],
   ["Cloudflare, Inc. (R2)", "Private storage of documents, receipts and media uploaded by users.", "United States (private bucket in the Eastern North America region — ENAM); US-headquartered company."],
-  ["OpenAI OpCo, LLC", "AI features: conversation analysis and reply suggestions in the WhatsApp HUB (generated when a conversation is opened, can be turned off by the business; the agent reviews before sending), Gestor Money audio transcription and receipt reading, and data-entry assistants.", "United States."],
+  ["OpenAI OpCo, LLC", "AI features: conversation analysis and reply suggestions in the WhatsApp HUB (generated when a conversation is opened, can be turned off by the business; the agent reviews before sending), Gestor Money audio transcription and receipt reading, the IA Mestre assistant, Marketing AI, service-order technical consulting and product data-entry assistants.", "United States."],
   ["Meta Platforms (WhatsApp Business Platform)", "Sending and receiving WhatsApp messages on behalf of the client business. Meta acts under its own terms.", "Under Meta's terms."],
 ] as const
 
@@ -118,6 +118,15 @@ export default function PrivacyPage() {
               modelos e pode manter registros de monitoramento de abuso por até 30 dias (a transcrição de áudio não é
               retida). Os dados recebidos pela plataforma da Meta não são usados por nós nem pelos nossos fornecedores
               para criar, treinar ou melhorar modelos de inteligência artificial.
+            </p>
+            <p>
+              Outros recursos de IA, usados só quando o usuário os aciona, também enviam à OpenAI apenas o conteúdo
+              necessário: o assistente <strong>IA Mestre</strong> (as perguntas digitadas e o histórico da conversa com
+              ele); o <strong>Marketing IA</strong> (textos e imagens de referência para gerar sugestões e imagens); a{" "}
+              <strong>consultoria técnica</strong> da ordem de serviço (áudio ou resumo do atendimento informado pelo
+              técnico, para sugerir diagnóstico, peças e mensagem de status); e os assistentes de{" "}
+              <strong>cadastro de produtos</strong> (texto, áudio ou foto do produto e sugestão de classificação fiscal).
+              Hoje a OpenAI é o único provedor de IA ativo; se outro for ativado, esta política será atualizada antes.
             </p>
           </Secao>
 
@@ -245,6 +254,15 @@ export default function PrivacyPage() {
               approves it. OpenAI does not use API data to train models and may keep abuse-monitoring logs for up
               to 30 days (audio transcription is not retained). Data received through Meta&apos;s platform is not used by us
               or our vendors to create, train or improve artificial intelligence models.
+            </p>
+            <p>
+              Other AI features, used only when a user triggers them, also send OpenAI only the content they need: the{" "}
+              <strong>IA Mestre</strong> assistant (the questions typed and the chat history with it);{" "}
+              <strong>Marketing AI</strong> (texts and reference images to generate suggestions and images); the
+              service-order <strong>technical consulting</strong> (audio or summary of the service provided by the
+              technician, to suggest diagnosis, parts and a status message); and the <strong>product data-entry</strong>{" "}
+              assistants (product text, audio or photo and a tax-classification suggestion). OpenAI is currently the only
+              active AI provider; if another is enabled, this policy will be updated first.
             </p>
           </Secao>
           <Secao nivel={3} titulo="5. Who we share data with (processors)">
