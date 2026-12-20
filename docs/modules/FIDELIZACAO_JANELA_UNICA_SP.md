@@ -9,11 +9,13 @@
 
 | Item | Valor |
 |---|---|
-| AWS `app.omnigestaopro.tech` e Vercel `/api/version` | ambos `7aa49b396afa` |
+| AWS `app.omnigestaopro.tech` e Vercel `/api/version` | ambos `39cc3cf77b81` (#476 publicada por outra sessão às 21:50 UTC; sem migration) |
+| Vercel — Ignored Build Step | **configurado 20/12 22:35 UTC**: push na `main` não constrói mais; `preview/*` e deploy manual continuam; produção Vercel fica em `39cc3cf` (backup do valor anterior em `C:\Projetos\secrets\vercel-config-backup\`) |
 | Pendentes em produção (`_prisma_migrations`) | exatamente P03 + as 5 do Clube; 0 falhas abertas; 0 transações longas |
 | `OMNI_MIGRATIONS_ALLOWED_PENDING` (runtime SP) | só a P03 |
 | Flags `LOYALTY_*` / `STOCK_*` no runtime SP | nenhuma (o passo 6 acrescenta o kill switch) |
 | Coortes de estoque atômico | 0 (o código novo não escreve `stock_*` em nenhuma loja) |
+| Homologação física (staging) | **não iniciada** em 20/12 22:40 UTC: 0 vendas, 0 cancelamentos, 0 lançamentos do Clube, 0 sessões de portal, 0 Passkeys desde 19:00 UTC — bloqueia a janela |
 | Checksum da P03 alterada | staging: `prisma migrate status` = *up to date*; guardas de deploy comparam só nomes (ver abaixo) |
 
 ## Duração estimada: ~60 min com caixas fechados (≈ 25 min de banco + código)
@@ -22,9 +24,9 @@
 |---|---|---|---|
 | −1 dia | CI | todos os checks da #474 verdes no SHA final | 0 falhas |
 | −1 dia | Homologação física | roteiro §6 do piloto, resultado registrado | 8/8 itens aplicáveis ok |
-| T0 | Caixas fechados | Founder confirma; conferir no HUB Caixa que não há sessão aberta | 0 sessões abertas |
+| T0 | Caixas fechados | Founder confirma **todas as lojas que escrevem no banco** — inclusive a `loja-2` (RAFA BRINQUEDOS), que opera pela Vercel; conferir `sessoes_caixa` com `status='ABERTA'` | 0 sessões abertas em qualquer loja |
 | T0 | Estação pronta | fechar outras sessões/apps; abrir Docker Desktop (o script usa `postgres:17`); checkout limpo no SHA da main | `docker info` ok |
-| T0+5 | Merge | merge da #474 na `main` (decisão Vercel abaixo) | merge sem conflito |
+| T0+5 | Merge | merge da #474 na `main` (a Vercel **não** constrói: Ignored Build Step) | merge sem conflito; Vercel continua em `39cc3cf` |
 | T0+5 | Artefato | `gh workflow run selfhost-linux-release.yml --ref main -f deploy_env=production` (~3 min) | run `success`, SHA = main |
 | T0+10 | Preflight | `loyalty-migrations.sh check` | exatamente P03 + 5 pendentes |
 | T0+12 | Backup | branch Neon `backup-pre-loyalty-AAAAMMDD-HHMM` **e** `loyalty-migrations.sh backup D:\omni-backups\…dump` | `pg_restore -l` ok + SHA-256 anotado |
@@ -33,6 +35,7 @@
 | T0+25 | Runtime env | acrescentar `LOYALTY_KILL_SWITCH=1` (backup do `runtime.env` antes); nada de `LOYALTY_ENABLED_STORE_IDS` ainda | preflight do candidato ok |
 | T0+28 | Código | `publish-production.sh applied` → `OMNI_CONFIRM_PRODUCTION=<sha12> publish-production.sh <run-id>` | `/api/version` = SHA novo; 0 erros no journal |
 | T0+35 | Smoke | login, PIN supervisor, venda com e sem IMEI, OS, abrir/fechar caixa | tudo como antes |
+| T0+44 | Gate de origem | `loja-1` precisa operar pela AWS: no `PDV 1` da loja abrir `https://app.omnigestaopro.tech` (app Windows 1.1.x) e conferir que o caixa abre ali; na AWS, `sudo grep -c 'venda-persist' /var/log/nginx/access.log` cresce com a venda teste | venda da `loja-1` chega na AWS |
 | T0+45 | Ativação `loja-1` (gate próprio) | tirar `LOYALTY_KILL_SWITCH`, `LOYALTY_ENABLED_STORE_IDS=loja-1`, restart; HUB → publicar regras de `fidelizacao-piloto-loja-1.rules.json` | cotação do PDV aplica %; resgate recusado (409) |
 | T0+55 | Encerramento | 1 venda real teste da `loja-1` no app Windows 1.1.x | pendente aparece no membro |
 
@@ -62,23 +65,33 @@ danificado.
   gravará o checksum do arquivo novo.
 - CI: bancos descartáveis criados do zero a cada run → sem histórico a divergir.
 
-## Vercel e caixas Windows (medido 20/12/2026)
+## Compatibilidade da transição (Vercel em `39cc3cf` × banco com as 5 migrations)
 
-- App Windows **1.1.x** abre `https://app.omnigestaopro.tech` (AWS SP). O 1.0.x abria a Vercel,
-  e o 1.1.x volta a abrir a Vercel se o perfil ainda tiver venda offline pendente de lá.
-- AWS SP: em 19/12 o IP da loja fez ~3.500 requisições de navegador + o app desktop; em 20/12
-  houve heartbeat do `PDV 1` da `loja-1` pela AWS.
-- **Vercel ainda em uso:** heartbeat de terminal em 18/12 07:35–07:42 (BRT) e
-  `POST /api/ops/caixa/fechar` em **20/12 13:07** pela Vercel. O log da Vercel não traz
-  user-agent nem IP; a CLI devolve no máximo 50 eventos por consulta, então os números da Vercel
-  são amostra, não total.
-- **Não desligar a Vercel agora.** Antes: identificar o computador/navegador que ainda abre
-  `omni-gestao-pro.vercel.app` (favorito, PWA instalado ou app 1.0.x), passar para
+Provado em 20/12/2026 no banco do staging (já migrado), numa transação desfeita no fim
+(ROLLBACK), com `SET CONSTRAINTS ALL IMMEDIATE` para disparar os gatilhos adiados:
+UPDATE/INSERT/DELETE em `vendas`, `estoque_produtos`, `produto_depositos`,
+`movimentacoes_estoque`, `depositos`, `aparelhos_fisicos`, `aparelhos_identificadores` → **todos
+OK**. Os gatilhos novos em tabelas legadas só recusam escrita quando há coorte de estoque
+atômico, saldo atômico ou banco de laboratório — 0/0/não em produção e no staging. As
+migrations não alteram coluna de tabela legada; o índice único novo em
+`vestuario_variantes(id, storeId, produtoId)` contém a chave primária (nunca colide). O
+código `39cc3cf` não referencia nenhuma tabela nova. Logo, a Vercel pode seguir servindo a
+`loja-2` durante e depois da janela.
+
+## Vercel e caixas (medido 20/12/2026)
+
+- **RafaCell Assistec (`loja-1`) já opera pela AWS:** desde a virada (19/12 02:41 UTC) as **12**
+  vendas da `loja-1` chegaram na AWS, todas do IP da loja; 0 sem correspondência na AWS. Só o
+  `PDV 1` é usado. A sessão de caixa aberta em 18/12 15:55 (BRT) ainda tinha sido aberta pela
+  Vercel, antes da virada.
+- **`loja-2` (RAFA BRINQUEDOS E VARIEDADES) opera pela Vercel:** 43 vendas desde a virada sem
+  passagem pela AWS; abriu/fechou caixa pela Vercel em 17, 18, 19 e 20/12 (inclusive o
+  `caixa/fechar` de 20/12 13:07 BRT). É o motivo de **não desligar a Vercel**.
+- Com o Ignored Build Step, a `loja-2` fica em `39cc3cf` e não recebe correções futuras da
+  `main` enquanto não passar para `app.omnigestaopro.tech`. O Clube não é ativado para ela.
+- Antes de desligar a Vercel (fora desta janela): mover o caixa da `loja-2` para
   `app.omnigestaopro.tech`/app 1.1.x e observar ≥ 7 dias sem `/api/ops/*` na Vercel.
-- **Merge sem custo de build:** o merge na `main` dispara build de produção na Vercel. Funcionalmente
-  ele não é necessário: o código `7aa49b3` que fica na Vercel convive com as tabelas novas, e o
-  Clube não liga lá (sem `LOYALTY_ENABLED_STORE_IDS`). Para evitar o build, configurar antes no
-  projeto Vercel o *Ignored Build Step* (`exit 0`) — mudança de configuração da conta, decisão
-  do Founder.
-- **Consequência para o piloto:** venda da `loja-1` feita pela Vercel **não acumula** no Clube.
-  Por isso o passo "Encerramento" confirma o caixa da `loja-1` na AWS.
+- Método: horários de `caixa/abrir`/`caixa/fechar` na Vercel (`vercel logs --query`) batem com
+  `sessoes_caixa` por loja; cada venda do banco foi cruzada, minuto a minuto (±2 min), com o
+  `access.log` da AWS. O log da Vercel não traz IP nem user-agent e devolve no máximo 50
+  eventos por consulta.
