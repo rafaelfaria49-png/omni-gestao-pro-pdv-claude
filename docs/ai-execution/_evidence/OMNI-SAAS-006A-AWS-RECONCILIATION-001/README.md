@@ -98,6 +98,69 @@ configurar `real_ip_header CF-Connecting-IP` e `set_real_ip_from` com as faixas 
 - **Pendente:** script `homologate-staging.mjs` não envia basic auth (checagens públicas dão 401) e não acha
   `generated/prisma` no pacote standalone (checagem de banco falha); limitação do script, não da release.
 
+## 6B. Homologação autenticada com contas sintéticas novas (2026-12-20, executada)
+
+Autorização do Founder: organizações, lojas e usuários sintéticos novos, **somente no Neon de
+teste da AWS Ohio** (`omni-staging-selfhost-ohio-005`). Release servida: `9ee406f0f3bb`. Acesso
+pelo túnel SSH (`localhost:13000 → 127.0.0.1:3000`) com os mesmos cabeçalhos que o nginx do
+staging repassa (`Host`, `X-Forwarded-Proto: https`, `X-Forwarded-Host`). Senhas geradas no
+script, nunca impressas nem gravadas. Sem cobrança, sem envio (0 `whatsapp_phone_numbers`,
+0 `billing_charges`).
+
+Flags ligadas **temporariamente** em `/etc/omni-gestao/runtime.env` (backup
+`runtime.env.bak-homolog-006a-20261220T140356Z`): `SAAS_PROVISIONAMENTO_COMERCIAL=on`,
+`SAAS_ENTITLEMENT_ENFORCE=on`, `GESTOR_MONEY_ENABLED=true`, `GESTOR_MONEY_PILOT_STORE_IDS=<lojas sintéticas>`.
+**Restaurado** ao fim: arquivo idêntico ao backup (`cmp`), 0 flags restantes, serviço ativo em
+`9ee406f0f3bb`, `provision` volta a 403 e o cadastro público a 503, 0 erros no journal.
+
+### Resultado
+
+| Bloco | Rodada final | Cobertura |
+|---|---|---|
+| Plataforma (T01–T18, T39) | PASS | login por papel; só PLATFORM_ADMIN provisiona; SUPORTE lista, estende ≤7 dias com motivo (auditado), não altera preço nem concilia; dono de loja não acessa API nem painel da plataforma |
+| Senha temporária (T05–T07) | PASS* | conta temporária não lê dados; troca derruba a sessão; nova senha entra — *ver achado F-01 |
+| Usuários (T19–T28) | PASS | dono cria operador; 3º usuário recusado (limite 2, D-04); não cria em outra loja nem SUPER_ADMIN/PLATFORM; operador não lista/cria usuários nem lê loja B |
+| PDV (T29–T33) | PASS | produto, abertura de caixa, venda, estoque 5 → 3, comprovante |
+| Escrita cruzada (W01–W04) | PASS | B não cria produto, não abre caixa, não grava venda na loja A (nem disfarçada na própria) |
+| Leitura cruzada (R01–R14) | PASS | venda, lista, estoque, produtos, relatórios (header e query), assinatura, notificações; nenhum rastro gravado |
+| Documentos (T35–T38, R10–R13) | PASS | PDF por link privado (sem sessão = 401); link adulterado para B = 403; B não gera PDF nem aciona WhatsApp de A; WhatsApp não configurado = sem envio real |
+| Gestor Money, plano comercial (G01–G12) | PASS nas negativas | plano comercial não inclui `finance` ⇒ sem perfil EMPRESA (G02, comportamento correto); positivos G03/G05/G06 não se aplicam a esse plano |
+| Gestor Money, loja piloto com `finance` (G20–G34) | **20/20 PASS** | C vê só o próprio perfil; cria conta, categoria e receita; D recebe 403/404 em leitura (movimentações, snapshot) e escrita (receita, conta, seletor com loja trocada, conta de C no próprio perfil); contagens intactas |
+
+Rodada principal: 77/83 (as 6 linhas restantes são G03/G05/G06, inaplicáveis ao plano comercial,
+e as 3 sondas do achado F-01). Rodada Gestor Money: 20/20.
+
+### Achado F-01 (P2, não corrigido, fora do escopo autorizado)
+
+`app/api/account/password/route.ts:16` compara `Origin` com `new URL(req.url).origin`. Atrás de
+proxy TLS (nginx do self-host) `req.url` é `http://…`, enquanto o navegador envia
+`Origin: https://…`, e a troca de senha responde **403 "Origem inválida."** no caminho real do
+navegador. Logo, o primeiro acesso (senha temporária obrigatória) fica **bloqueado na AWS**.
+O código vem da `main` (`52c01c3`), não desta PR. A troca funciona sem `Origin`: o teste usou esse
+caminho só para seguir adiante. Correção sugerida: usar `validarOrigemMutacao` (já usada na
+plataforma, considera `X-Forwarded-*`). O arquivo é de **auth**, então a correção depende de
+autorização explícita. Bloqueia a abertura comercial na AWS.
+
+### Registros criados (todos no Neon de teste; nada apagado)
+
+- Prefixo de e-mail `homolog006a-<tag>-*@staging.invalid`; lojas `Homolog 006A Loja …` (comerciais) e
+  `Homolog 006A Piloto …` (sem organização, para o Gestor Money).
+- Total acumulado das rodadas: 26 contas, 8 organizações em `trialing` (8 `trial_grants`),
+  12 lojas (8 comerciais, 4 pilotos), 2 vendas, 2 produtos, 2 sessões de caixa, 11 perfis
+  financeiros, 10 membros, 1 operação financeira, 12 eventos em `platform_audit_logs`, 0 cobranças.
+- Rodada final principal (`c85644`): orgs `cmxvxf9wq001jo2xkzwr2qisr` (A) e `cmxvxfajp001xo2xkhn5q2rf8` (B);
+  lojas `cliente-f5cea8eb-…` e `cliente-1122e3f9-…`; venda `VDA-HMLG-C85644-293C93`, SKU `HMLG-C85644`.
+- Rodada final Gestor Money (`d8f57c`): lojas `cliente-7af3e14c-…` (C) e `cliente-d12cc447-…` (D),
+  perfis `homolog006a-d8f57c-perfilC|D`.
+- JSONs completos (sem senhas) no scratchpad da sessão: `homolog-006a-c85644.json` e `homolog-006a-gm-d8f57c.json`.
+
+### Desativação
+
+- `admin_users` do prefixo: **0 ativas / 26**, com `sessionVersion` incrementado (sessões abertas caem).
+- `platform_operator_roles` sintéticos: todos com `revogadoEm`.
+- `finance` removido do `moduleAccess` das lojas comerciais sintéticas (estavam com o módulo só para o teste).
+- Preservados: `preview-loja-1` e os 2 usuários anteriores (ativos, intocados).
+
 ## 7. Travas (inalteradas)
 
 `ATIVACAO_COMERCIAL_LIBERADA`, `COBRANCA_PRODUCAO_LIBERADA`, `REGUA_ENVIO_REAL_AUTORIZADO`,
