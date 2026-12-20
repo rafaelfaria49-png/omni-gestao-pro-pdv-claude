@@ -2,6 +2,11 @@
 
 > PR #474 · 20/12/2026. Complementa o [runbook](./FIDELIZACAO_RELEASE_RUNBOOK.md) (§0.1 publicação, §3 piloto).
 > Nada aqui foi aplicado em produção. Dados de produção lidos só com `BEGIN READ ONLY`.
+>
+> **Aprovado pelo Founder em 20/12/2026:** mapeamento de categorias, níveis
+> Essencial/Plus/Premium/VIP e orçamento mensal de R$ 500, como em
+> `fidelizacao-piloto-loja-1.rules.json`. Publicação em produção continua dependendo da
+> autorização final e dos caixas fechados.
 
 ## 1. Escopo do piloto
 

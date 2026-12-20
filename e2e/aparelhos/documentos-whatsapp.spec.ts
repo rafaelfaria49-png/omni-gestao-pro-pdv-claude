@@ -88,17 +88,17 @@ test("08 Central de documentos no histórico: PDF privado, WhatsApp unificado e 
   await page.getByPlaceholder("Buscar por cupom, cliente, produto/SKU ou ID da venda…").fill(pedido)
   const linha = page.getByRole("row").filter({ hasText: pedido }).first()
   await expect(linha).toBeVisible({ timeout: 60_000 })
-  // O histórico revalida a lista em segundo plano; um re-render logo após o clique
-  // pode fechar o menu antes do item aparecer. Reabre até o item estar visível.
+  // O histórico revalida a lista em segundo plano; um re-render pode fechar o menu
+  // antes do item aparecer ou entre o item aparecer e o clique (item "detached").
+  // Reabre e reclica até a central abrir.
   const itemDocs = page.getByRole("menuitem", { name: /Documentos · PDF \/ WhatsApp/ })
-  await expect(async () => {
-    if (!(await itemDocs.isVisible())) await linha.getByRole("button", { name: "Mais ações da venda" }).click()
-    await expect(itemDocs).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 45_000 })
-  await itemDocs.click()
-
   const central = page.getByRole("dialog", { name: "Documentos do aparelho" })
-  await expect(central).toBeVisible({ timeout: 30_000 })
+  await expect(async () => {
+    if (await central.isVisible()) return
+    if (!(await itemDocs.isVisible())) await linha.getByRole("button", { name: "Mais ações da venda" }).click()
+    await itemDocs.click({ timeout: 3_000 })
+    await expect(central).toBeVisible({ timeout: 5_000 })
+  }).toPass({ timeout: 60_000 })
   await expect(central.getByText(`Termo de garantia ${av.numeroGarantia}`)).toBeVisible()
   await expect(central.getByLabel(/Telefone do cliente/)).toHaveValue("+55 (11) 99999-0000")
   await central.screenshot({ path: shot("20-central-documentos.png") })
