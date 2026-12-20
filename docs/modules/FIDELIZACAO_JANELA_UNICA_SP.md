@@ -25,7 +25,7 @@
 | −1 dia | CI | todos os checks da #474 verdes no SHA final | 0 falhas |
 | −1 dia | Homologação física | roteiro §6 do piloto, resultado registrado | 8/8 itens aplicáveis ok |
 | T0 | Caixas fechados | Founder confirma **todas as lojas que escrevem no banco** — inclusive a `loja-2` (RAFA BRINQUEDOS), que opera pela Vercel; conferir `sessoes_caixa` com `status='ABERTA'` | 0 sessões abertas em qualquer loja |
-| T0 | Estação pronta | fechar outras sessões/apps; abrir Docker Desktop (o script usa `postgres:17`); checkout limpo no SHA da main | `docker info` ok |
+| T0 | Estação pronta | checkout limpo no SHA da main; `OMNI_PG_NATIVE_BIN="/c/Program Files/PostgreSQL/17/bin"` (psql/pg_dump 17 locais, sem Docker) ou Docker Desktop | `psql --version` 17 |
 | T0+5 | Merge | merge da #474 na `main` (a Vercel **não** constrói: Ignored Build Step) | merge sem conflito; Vercel continua em `39cc3cf` |
 | T0+5 | Artefato | `gh workflow run selfhost-linux-release.yml --ref main -f deploy_env=production` (~3 min) | run `success`, SHA = main |
 | T0+10 | Preflight | `loyalty-migrations.sh check` | exatamente P03 + 5 pendentes |

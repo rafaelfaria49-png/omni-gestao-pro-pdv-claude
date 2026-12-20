@@ -35,6 +35,19 @@ log() { printf '[loyalty-migrations] %s\n' "$*"; }
 die() { printf '[loyalty-migrations] ERRO: %s\n' "$*" >&2; exit 1; }
 
 pg() { # pg <comando...> — roda psql/pg_dump da imagem postgres:17 com o repo montado só-leitura
+  # OMNI_PG_NATIVE_BIN=<pasta com psql/pg_dump 17>: mesmos comandos com os binários locais (sem Docker);
+  # /migrations e /out viram as pastas reais do checkout e do backup.
+  if [ -n "${OMNI_PG_NATIVE_BIN:-}" ]; then
+    local args=() a
+    for a in "$@"; do
+      a=${a//\/migrations\//$ROOT/prisma/migrations/}
+      a=${a//\/out\//${OUT_DIR:-$ROOT}/}
+      args+=("$a")
+    done
+    PGURL="$PGURL" PGOPTIONS='-c lock_timeout=5s -c statement_timeout=180s' \
+      PATH="$OMNI_PG_NATIVE_BIN:$PATH" "${args[@]}"
+    return
+  fi
   MSYS_NO_PATHCONV=1 docker run --rm -i -e PGURL="${OMNI_MIGRATION_DOCKER_URL:-$PGURL}" \
     -e PGOPTIONS='-c lock_timeout=5s -c statement_timeout=180s' \
     -v "$HOST_ROOT/prisma/migrations:/migrations:ro" -v "${OUT_DIR:-$HOST_ROOT}:/out" postgres:17 "$@"
