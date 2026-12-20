@@ -38,6 +38,8 @@ const GATES: Record<string, { arquivos: string[]; padrao: RegExp }> = {
   "gate:identificacao": { arquivos: ["lib/identificacao/access.server.ts"], padrao: /requireModuleAction\(sid, "catalog", classe\)/ },
   "gate:vestuario": { arquivos: ["app/actions/vestuario-catalogo.ts"], padrao: /requireModuleAction\(sid, "catalog", classe\)/ },
   "gate:cadastros-import": { arquivos: ["app/clientes-import-actions.ts"], padrao: /exigirEntitlementLojas\(/ },
+  // #473: resolveDocumentosApi chama o gate central (que lê a classe deste manifesto pela URL).
+  "gate:vendas-documentos": { arquivos: ["lib/vendas-documentos/api-gate.ts"], padrao: /requireModuleApi\(req, "pdv"\)/ },
 }
 
 /**
