@@ -9,6 +9,7 @@
  * `subscribed_apps` POST (inscrição é passo de operador, fora desta função), envio de mensagem ou escrita em canal.
  */
 import { DESTINO_COMERCIAL_FOUNDER } from "../piloto-founder"
+import { deploymentEnvironment } from "@/lib/deploy/deployment-runtime.mjs"
 import type { EventoSignupCoexistencia } from "./evento-signup"
 import { hashAuditoria, type SessaoCoex } from "./sessao"
 
@@ -38,7 +39,7 @@ export function configuracaoCoex(env: Env): ConfigCoex | null {
   const configId = env.GESTOR_MONEY_COEX_CONFIG_ID?.trim() ?? ""
   const appSecret = env.GESTOR_MONEY_WHATSAPP_APP_SECRET?.trim() ?? ""
   const graphVersion = env.GESTOR_MONEY_COEX_GRAPH_VERSION?.trim() || "v25.0"
-  const producao = env.VERCEL_ENV === "production" || env.NODE_ENV === "production"
+  const producao = deploymentEnvironment(env) === "production" || env.NODE_ENV === "production"
   // Em produção o destino é fixo (piloto Founder). Fora dela, testes podem apontar outro E.164.
   const destinoE164 = producao ? DESTINO_COMERCIAL_FOUNDER : (env.GESTOR_MONEY_COEX_DESTINO_E164?.trim() || DESTINO_COMERCIAL_FOUNDER)
   if (![appId, configId].every(v => /^\d{1,64}$/.test(v)) || appSecret.length < 16 || !/^v\d{1,2}\.\d$/.test(graphVersion) ||

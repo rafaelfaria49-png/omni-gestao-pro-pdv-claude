@@ -2,6 +2,23 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, it, expect, beforeEach, vi } from "vitest"
 
+// B-2 (SECURITY-004): a POSSE da sessão de caixa (própria × compartilhada com supervisor) é provada com
+// PostgreSQL real em `test/caixa-sessao-b2/`. Este arquivo prova atomicidade/idempotência com um banco
+// fake que não modela autoria — aqui a posse é liberada explicitamente; nada mais muda.
+vi.mock("@/lib/caixa/sessao-caixa-autorizada", () => {
+  class SessaoCaixaNaoAutorizadaV3 extends Error {}
+  return {
+    SessaoCaixaNaoAutorizadaV3,
+    CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA: "sessao_caixa_nao_autorizada",
+    supervisorDoTokenParaSessaoCaixa: async () => null,
+    autorizarSessaoCaixaNaTx: async (_tx: unknown, p: { sessaoId: string }) => ({ tipo: "propria", sessaoId: p.sessaoId }),
+    // Sem autoria no banco fake: "própria" = a sessão aberta da loja (contrato anterior deste teste).
+    sessaoCaixaPropriaAberta: async (storeId: string, _usuarioId: unknown, terminalId?: string | null) =>
+      (await import("@/lib/caixa/recebimento-cr-caixa")).resolveSessaoCaixaAberta(storeId, { terminalId: terminalId ?? undefined }),
+  }
+})
+
+
 // ============================================================================
 // GOAL PDV-RECEBIMENTO-MULTITITULO-BACKEND-003 (G2) — recebimento em lote.
 // ----------------------------------------------------------------------------

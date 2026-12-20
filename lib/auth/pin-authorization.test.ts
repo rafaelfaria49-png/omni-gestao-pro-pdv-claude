@@ -229,6 +229,33 @@ describe("rate limit — chave (R1: sem ipHash · R1-bis: sem storeId)", () => {
   })
 })
 
+describe("genericOnly — consumidor genérico recusa token escopado (SECURITY-CLOSURE-003)", () => {
+  const escopado = (escopo: { action?: string; resource?: string }) =>
+    createPinAuthorizationToken({ userId: USER_A, storeId: LOJA_A, supervisorId: SUPERVISOR, ...escopo }, SECRET, T0)
+
+  it("token genérico: aceite pelo consumidor genérico", async () => {
+    const r = await verifyPinAuthorizationToken(await tokenFor(), SECRET, { userId: USER_A, genericOnly: true }, T0 + 1000)
+    expect(r.ok).toBe(true)
+  })
+
+  it("token com ação (com ou sem recurso): recusado com scope_not_allowed", async () => {
+    for (const escopo of [{ action: "estornar_venda", resource: "VDA-1" }, { action: "caixa_os_sessao_compartilhada" }]) {
+      const r = await verifyPinAuthorizationToken(await escopado(escopo), SECRET, { userId: USER_A, storeId: LOJA_A, genericOnly: true }, T0 + 1000)
+      expect(r).toEqual({ ok: false, reason: "scope_not_allowed" })
+    }
+  })
+
+  it("sem genericOnly o comportamento anterior é mantido (consumidor que não pede escopo aceita ambos)", async () => {
+    const r = await verifyPinAuthorizationToken(await escopado({ action: "estornar_venda", resource: "VDA-1" }), SECRET, { userId: USER_A }, T0 + 1000)
+    expect(r.ok).toBe(true)
+  })
+
+  it("genericOnly não afrouxa os vínculos: outro usuário segue recusado antes do escopo", async () => {
+    const r = await verifyPinAuthorizationToken(await tokenFor("outro"), SECRET, { userId: USER_A, genericOnly: true }, T0 + 1000)
+    expect(r).toEqual({ ok: false, reason: "user_mismatch" })
+  })
+})
+
 describe("log estruturado", () => {
   it("não emite segredo, token nem campos não declarados", () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {})

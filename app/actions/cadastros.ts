@@ -1,7 +1,7 @@
 "use server";
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
 import { clientEditorTags, canReadClientRegister, CLIENT_LOOKUP_SELECT, CLIENT_REGISTER_SELECT } from "@/lib/cadastros/client-privacy";
-import { getEnterprisePermissions } from "@/lib/auth/enterprise-permissions";
+import { getEnterprisePermissions, getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 
 
 import { Prisma, StatusOrdemServico } from "@/generated/prisma";
@@ -1126,12 +1126,18 @@ export async function createCliente(
     /** Array legado de labels OU objeto estruturado (`{labels, address, ...}`). */
     tags?: string[] | Record<string, unknown>;
     active?: boolean;
-  }
+  },
+  /**
+   * OPS-V3-A3 · D-AR-CLIENTE — chave de idempotência do fluxo chamador (Atendimento
+   * Rápido: loja + operacaoId). Reenvio da mesma operação devolve o mesmo cliente.
+   */
+  opcoes?: { idempotencyKey?: string },
 ): Promise<{ id: string }> {
   await requireModuleAction(storeId, "sharedCatalog")
 
   const gate = await requireCadastrosActionAccess(storeId, "shared");
   const principal = cadastrosAuditPrincipalFromSession(gate.session);
+  const idempotencyKey = typeof opcoes?.idempotencyKey === "string" ? opcoes.idempotencyKey : undefined;
   try {
     const result = await createClient(
       { storeId: gate.storeId, principal },
@@ -1145,6 +1151,7 @@ export async function createCliente(
         ...(input.tags !== undefined ? { tags: input.tags } : {}),
         ...(input.active !== undefined ? { active: input.active } : {}),
       } as ClientWriteInput,
+      idempotencyKey !== undefined ? { idempotencyKey } : undefined,
     );
     if (!result.ok) throw mapClientWriteFailureToActionError(result);
     revalidatePath("/dashboard/cadastros-v2");
@@ -1207,7 +1214,11 @@ function produtoMetadataRecord(v: unknown): Record<string, unknown> | null {
 export async function listProdutos(storeId: string, opts?: { q?: string }): Promise<ProdutoDTO[]> {
   await requireModuleAction(storeId, "sharedCatalog")
 
-  storeId = (await requireCadastrosActionAccess(storeId, "shared")).storeId;
+  const acesso = await requireCadastrosActionAccess(storeId, "shared");
+  storeId = acesso.storeId;
+  // SEC-02 (C6): catálogo compartilhado (Operações) sem custo/margem para quem não tem `verCustos`.
+  // O custo continua gravado certo: os writers da OS completam o custo da peça pelo cadastro.
+  const verCustos = getPermissionsFromSession(acesso.session, storeId).operacoes.verCustos;
   const q = opts?.q?.trim();
   try {
     const rows = await prisma.produto.findMany({
@@ -1263,9 +1274,9 @@ export async function listProdutos(storeId: string, opts?: { q?: string }): Prom
         marca: p.brand || "—",
         fornecedor: p.supplierName || "—",
         estoque: p.stock ?? 0,
-        custo,
+        custo: verCustos ? custo : 0,
         preco,
-        margem: Number.isFinite(margem) ? Number(margem.toFixed(1)) : 0,
+        margem: verCustos && Number.isFinite(margem) ? Number(margem.toFixed(1)) : 0,
         garantia: p.warrantyDays ?? 0,
         status,
         metadata: produtoMetadataRecord(p.metadata),
@@ -1324,9 +1335,9 @@ export async function listProdutos(storeId: string, opts?: { q?: string }): Prom
         marca: "—",
         fornecedor: "—",
         estoque: p.stock ?? 0,
-        custo,
+        custo: verCustos ? custo : 0,
         preco,
-        margem: Number.isFinite(margem) ? Number(margem.toFixed(1)) : 0,
+        margem: verCustos && Number.isFinite(margem) ? Number(margem.toFixed(1)) : 0,
         garantia: 0,
         status,
         metadata: null,

@@ -31,6 +31,24 @@ export type GarantiaSnapshot = {
 
 export type PagamentoResumo = { label: string; valor: number }[]
 
+/** Extras do termo lidos da venda (não do snapshot): cortesias do aparelho e IMEI pendente. */
+export type TermoExtras = { cortesias?: string[]; imeiPendente?: boolean }
+
+/** Comprovante ÚNICO da venda (PDV-APARELHO-IMEI-OPCIONAL-001): pagamentos aparecem uma vez só. */
+export type ComprovanteVendaDoc = {
+  loja: { nome: string; cnpj: string; telefone: string; endereco?: unknown }
+  cliente: { nome: string; documentoMascarado: string }
+  pedidoId: string
+  dataVenda: string
+  operador: string
+  itens: Array<{
+    nome: string; quantidade: number; valor: number; brinde?: boolean
+    aparelho?: { numeroGarantia: string | null; imei: string; legalDias: number; contratualDias: number; coberturaFim: string | null; cortesias: string[] }
+  }>
+  total: number
+  pagamentos: PagamentoResumo
+}
+
 export type AquisicaoDoc = {
   protocolo: string
   tipo: string
@@ -142,10 +160,11 @@ function cabecalhoLoja(loja: { nome: string; cnpj: string; telefone: string; end
   return `<p class="muted">${esc(loja.nome || "Loja")}${loja.cnpj ? ` — CNPJ ${esc(loja.cnpj)}` : ""}${loja.telefone ? ` — ${esc(loja.telefone)}` : ""}${end ? `<br />${esc(end)}` : ""}</p>`
 }
 
-function tabelaAparelho(s: GarantiaSnapshot): string {
+function tabelaAparelho(s: GarantiaSnapshot, extras: TermoExtras = {}): string {
   const a = s.aparelho
   return `<table>
 <tr><th>Aparelho</th><td>${esc(descricaoAparelho(a))}</td></tr>
+${extras.imeiPendente ? `<tr><th>IMEI</th><td><b>Pendente de identificação</b> — a loja vincula o IMEI depois; número, prazo e datas desta garantia não mudam.</td></tr>` : ""}
 <tr><th>Condição</th><td>${esc(a.condicaoLabel)}</td></tr>
 ${a.imei1 ? `<tr><th>IMEI 1</th><td>${nw(a.imei1)}</td></tr>` : ""}
 ${a.imei2 ? `<tr><th>IMEI 2</th><td>${nw(a.imei2)}</td></tr>` : ""}
@@ -154,6 +173,7 @@ ${a.serial ? `<tr><th>Série</th><td>${nw(a.serial)}</td></tr>` : ""}
 ${a.estadoFisico ? `<tr><th>Estado</th><td>${esc(a.estadoFisico)}</td></tr>` : ""}
 ${a.bateriaSaude !== null && a.bateriaSaude !== undefined ? `<tr><th>Bateria</th><td>${esc(a.bateriaSaude)}% de saúde (informada na conferência)</td></tr>` : ""}
 <tr><th>Acessórios</th><td>${esc(a.acessoriosEntregues)}</td></tr>
+${extras.cortesias?.length ? `<tr><th>Cortesias</th><td>${extras.cortesias.map(esc).join("; ")} (sem cobrança)</td></tr>` : ""}
 </table>`
 }
 
@@ -162,19 +182,19 @@ function blocoCobertura(s: GarantiaSnapshot): string {
   // Rótulo, valor e nota em elementos próprios e separados por espaço: nunca colam no texto,
   // mesmo sem CSS (80 mm empilha os três; A4 mantém o rótulo inline e o valor em bloco).
   return `<div class="cover">
-<div><span class="rot">Garantia legal</span> <b>${g.legalDias} dias</b> <span class="muted">CDC art. 26, II — sempre garantida</span></div>
+<div><span class="rot">Garantia legal (inclusa)</span> <b>${g.legalDias} dias</b> <span class="muted">CDC art. 26, II — sempre garantida, não é adicional</span></div>
 <div><span class="rot">Garantia contratual adicional</span> <b>${g.contratualDias > 0 ? `${esc(rotuloPrazo(g.contratualDias))} (${g.contratualDias} dias)` : "Sem adicional"}</b> <span class="muted">${g.contratualFim ? `de ${formatDateKeyBr(g.dataEntrega)} a ${formatDateKeyBr(g.contratualFim)}` : "—"}</span></div>
-<div><span class="rot">Cobertura total até</span> <b>${formatDateKeyBr(g.coberturaFim)}</b> <span class="muted">contratual + legal, a partir da entrega em ${formatDateKeyBr(g.dataEntrega)}</span></div>
+<div><span class="rot">Garantia total</span> <b>${g.legalDias + g.contratualDias} dias — até ${formatDateKeyBr(g.coberturaFim)}</b> <span class="muted">${g.contratualDias > 0 ? `${g.contratualDias} contratuais adicionais + ${g.legalDias} legais` : `somente os ${g.legalDias} legais`}, a partir da entrega em ${formatDateKeyBr(g.dataEntrega)}</span></div>
 </div>`
 }
 
-export function renderTermoGarantia(s: GarantiaSnapshot, formato: DocFormato, rascunho: boolean | string = false): string {
+export function renderTermoGarantia(s: GarantiaSnapshot, formato: DocFormato, rascunho: boolean | string = false, extras: TermoExtras = {}): string {
   const body = `<h1>Termo de garantia ${nw(s.numeroGarantia)}</h1>
 ${cabecalhoLoja(s.loja)}
 <h2>Cliente</h2>
 <table><tr><th>Nome</th><td>${esc(s.cliente.nome)}</td></tr>${s.cliente.documentoMascarado ? `<tr><th>CPF/CNPJ</th><td>${nw(s.cliente.documentoMascarado)}</td></tr>` : ""}</table>
 <h2>Produto</h2>
-${tabelaAparelho(s)}
+${tabelaAparelho(s, extras)}
 <h2>Venda e entrega</h2>
 <table><tr><th>Venda</th><td>${nw(s.venda.pedidoId)} — ${formatDateKeyBr(s.venda.dataVenda)}</td></tr>
 <tr><th>Valor</th><td>${brl(s.venda.preco)}</td></tr>
@@ -207,14 +227,40 @@ ${formato === "80mm" ? `<p class="muted">Termo completo em A4: ${nw(s.numeroGara
   return shell(`Comprovante ${s.venda.pedidoId}`, body, formato, rascunho)
 }
 
-export function renderTermoEntrega(s: GarantiaSnapshot, formato: DocFormato, rascunho: boolean | string = false): string {
+export function renderTermoEntrega(s: GarantiaSnapshot, formato: DocFormato, rascunho: boolean | string = false, extras: TermoExtras = {}): string {
   const body = `<h1>Termo de entrega e recebimento</h1>
 ${cabecalhoLoja(s.loja)}
 <p>Eu, <b>${esc(s.cliente.nome)}</b>${s.cliente.documentoMascarado ? `, ${nw(s.cliente.documentoMascarado)}` : ""}, declaro que recebi em ${formatDateKeyBr(s.garantia.dataEntrega)} o aparelho abaixo, referente à venda ${nw(s.venda.pedidoId)}, e que conferi o estado e os acessórios descritos.</p>
-${tabelaAparelho(s)}
+${tabelaAparelho(s, extras)}
 <p>Recebi também o termo de garantia ${nw(s.numeroGarantia)}, com garantia legal de ${s.garantia.legalDias} dias${s.garantia.contratualDias > 0 ? ` e garantia contratual adicional de ${s.garantia.contratualDias} dias` : ""}. Este termo não reduz nenhum direito previsto no Código de Defesa do Consumidor.</p>
 <div class="sign"><div>${esc(s.cliente.nome)}<br />Cliente</div><div>${esc(s.venda.operador || s.loja.nome)}<br />Responsável pela entrega</div></div>`
   return shell(`Entrega ${s.venda.pedidoId}`, body, formato, rascunho)
+}
+
+/** Comprovante único da venda: todos os itens, cortesias por aparelho, pagamentos UMA vez. */
+export function renderComprovanteVendaUnico(d: ComprovanteVendaDoc, formato: DocFormato, aviso: boolean | string = false): string {
+  const itens = d.itens.map((i) => {
+    const ap = i.aparelho
+    const garantia = ap
+      ? `<tr><th>Garantia</th><td>${ap.numeroGarantia ? nw(ap.numeroGarantia) + " — " : ""}${ap.legalDias} dias legais${ap.contratualDias > 0 ? ` + ${ap.contratualDias} contratuais = ${ap.legalDias + ap.contratualDias} dias` : ""}${ap.coberturaFim ? `, até ${formatDateKeyBr(ap.coberturaFim)}` : " (emitida ao identificar o IMEI)"}</td></tr>
+<tr><th>IMEI</th><td>${ap.imei ? nw(ap.imei) : "Pendente de identificação"}</td></tr>
+${ap.cortesias.length ? `<tr><th>Cortesias</th><td>${ap.cortesias.map(esc).join("; ")}</td></tr>` : ""}`
+      : ""
+    return `<table><tr><th>${i.quantidade > 1 ? `${i.quantidade}× ` : ""}${esc(i.nome)}${i.brinde ? " (cortesia)" : ""}</th><td>${i.brinde ? "sem cobrança" : brl(i.valor)}</td></tr>${garantia}</table>`
+  }).join("")
+  const body = `<h1>Comprovante de venda</h1>
+${cabecalhoLoja(d.loja)}
+<p><b>${nw(d.pedidoId)}</b> — ${formatDateKeyBr(d.dataVenda)}${d.operador ? ` — atendido por ${esc(d.operador)}` : ""}</p>
+<p>Documento comercial sem valor fiscal. Não substitui <span class="nw">NFC-e/NF-e</span>.</p>
+<h2>Cliente</h2><p>${esc(d.cliente.nome)}${d.cliente.documentoMascarado ? ` — ${nw(d.cliente.documentoMascarado)}` : ""}</p>
+<h2>Itens</h2>
+${itens}
+<h2>Pagamento</h2>
+<table><tr><th>Total da venda</th><td><b>${brl(d.total)}</b></td></tr>
+${d.pagamentos.map((p) => `<tr><th>${esc(p.label)}</th><td>${brl(p.valor)}</td></tr>`).join("")}</table>
+<p class="muted">Cada aparelho tem o seu termo de garantia individual. A garantia legal de 90 dias está sempre incluída; a contratual, quando houver, é adicional a ela.</p>
+<div class="sign"><div>${esc(d.cliente.nome)}</div></div>`
+  return shell(`Comprovante ${d.pedidoId}`, body, formato, aviso)
 }
 
 const TIPO_AQ: Record<string, string> = { compra_cliente: "Compra de cliente", fornecedor: "Compra de fornecedor", lote: "Entrada por lote", negociacao: "Recebido em negociação" }

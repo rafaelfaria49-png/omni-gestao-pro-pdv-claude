@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { validarNovaOSDraftV3, computeTotaisNovaOSV3 } from "./nova-os-model";
 import {
   SERVICOS_RAPIDOS_V3,
+  chavePedidoAtendimentoRapidoV3,
+  operacaoParaEnvioAtendimentoRapidoV3,
   formaPrevistaDeRecebimentoV3,
   formatDuracaoV3,
   montarDraftAtendimentoRapidoV3,
@@ -114,5 +116,42 @@ describe("montarDraftAtendimentoRapidoV3", () => {
     const draft = montarDraftAtendimentoRapidoV3(baseInput(), cliente);
     expect(typeof draft.recepcao.dataEntrada).toBe("string");
     expect(draft.recepcao.dataEntrada.length).toBeGreaterThan(0);
+  });
+});
+
+// OPS-V3-CRITICAL-INTEGRITY-HARDENING-A1-001 (revisão P2-1): a tela só reaproveita a operação
+// para o MESMO pedido; qualquer diferença de cliente/serviço/valor/forma = atendimento novo.
+
+describe("A1-001 · operação do atendimento rápido por pedido", () => {
+  const base = { cliente: { modo: "balcao" as const }, servico: { nome: "Película", valor: 35 }, formaPagamento: "pix" as const };
+  let n = 0;
+  const gerar = () => `op-${++n}`;
+
+  it("mesmo pedido (espaços/caixa normalizados) reaproveita a operação pendente", () => {
+    const p = operacaoParaEnvioAtendimentoRapidoV3(null, base, gerar);
+    const again = operacaoParaEnvioAtendimentoRapidoV3(p, { ...base, servico: { nome: "  película ", valor: 35.0 } }, gerar);
+    expect(again.operacaoId).toBe(p.operacaoId);
+  });
+
+  it("serviço, valor, forma ou cliente diferente gera operação nova", () => {
+    const p = operacaoParaEnvioAtendimentoRapidoV3(null, base, gerar);
+    for (const outro of [
+      { ...base, servico: { nome: "Conector", valor: 35 } },
+      { ...base, servico: { nome: "Película", valor: 36 } },
+      { ...base, formaPagamento: "dinheiro" as const },
+      { ...base, cliente: { modo: "existente" as const, clienteId: "c1" } },
+      { ...base, cliente: { modo: "novo" as const, nome: "Ana" } },
+    ]) {
+      expect(operacaoParaEnvioAtendimentoRapidoV3(p, outro, gerar).operacaoId, JSON.stringify(outro)).not.toBe(p.operacaoId);
+    }
+  });
+
+  it("chave distingue clientes existentes e novos", () => {
+    expect(chavePedidoAtendimentoRapidoV3({ ...base, cliente: { modo: "existente", clienteId: "a" } })).not.toBe(
+      chavePedidoAtendimentoRapidoV3({ ...base, cliente: { modo: "existente", clienteId: "b" } }),
+    );
+    expect(chavePedidoAtendimentoRapidoV3({ ...base, cliente: { modo: "novo", nome: "Ana" } })).not.toBe(
+      chavePedidoAtendimentoRapidoV3({ ...base, cliente: { modo: "novo", nome: "Bia" } }),
+    );
   });
 });

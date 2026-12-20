@@ -29,7 +29,11 @@ import {
   Inbox,
   Bot,
   Link2,
+  AlertCircle,
+  Clock,
+  Info,
 } from "lucide-react"
+import { outboundDisplayStatus, readDeliveryRecord } from "@/lib/whatsapp/delivery-status"
 import { scanSuggestedLinkConversationIds } from "@/components/whatsapp/use-whatsapp-cliente-context"
 import {
   AlertDialog,
@@ -97,6 +101,7 @@ type WaMessage = {
   messageType: string
   externalMessageId: string
   createdAt: string
+  payload?: unknown
 }
 
 type WaQuickReply = {
@@ -281,6 +286,47 @@ function ConvItem({
   )
 }
 
+// ─── Outbound delivery status ─────────────────────────────────────────────────
+
+/** Só exibe ✓✓ quando a Meta confirmou entrega; registro interno nunca parece enviado. */
+function OutboundStatusIcon({ msg }: { msg: WaMessage }) {
+  const st = outboundDisplayStatus(msg)
+  const err = readDeliveryRecord(msg.payload)?.errors?.[0]
+  const base = "h-3 w-3"
+  if (st === "internal")
+    return (
+      <span title="Registro interno — não enviado ao cliente pelo WhatsApp" className="inline-flex">
+        <Info className={cn(base, "text-primary-foreground/60")} />
+      </span>
+    )
+  if (st === "failed")
+    return (
+      <span
+        title={`Não entregue${err ? ` (${err.code ?? "?"} ${err.title ?? ""})` : ""}`}
+        className="inline-flex rounded-full bg-destructive px-0.5"
+      >
+        <AlertCircle className={cn(base, "text-destructive-foreground")} />
+      </span>
+    )
+  if (st === "accepted")
+    return (
+      <span title="Aceita pela Meta — aguardando confirmação de envio" className="inline-flex">
+        <Clock className={cn(base, "text-primary-foreground/60")} />
+      </span>
+    )
+  if (st === "sent")
+    return (
+      <span title="Enviada" className="inline-flex">
+        <Check className={cn(base, "text-primary-foreground/70")} />
+      </span>
+    )
+  return (
+    <span title={st === "read" ? "Lida" : "Entregue"} className="inline-flex">
+      <CheckCheck className={cn(base, st === "read" ? "text-primary-foreground" : "text-primary-foreground/70")} />
+    </span>
+  )
+}
+
 // ─── Message bubble ───────────────────────────────────────────────────────────
 
 function MessageBubble({ msg }: { msg: WaMessage }) {
@@ -300,7 +346,7 @@ function MessageBubble({ msg }: { msg: WaMessage }) {
           <span className={cn("text-[10px]", out ? "text-primary-foreground/75" : "text-muted-foreground")}>
             {formatTime(msg.createdAt)}
           </span>
-          {out && <CheckCheck className="h-3 w-3 text-primary-foreground/70" />}
+          {out && <OutboundStatusIcon msg={msg} />}
         </div>
       </div>
     </div>
@@ -1048,13 +1094,14 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
         setInputText(text)
         return
       }
+      const sent = (await res.json().catch(() => ({}))) as { wamid?: string }
       const optimistic: WaMessage = {
         id: `opt-${Date.now()}`,
         conversationId: selectedId,
         direction: "outbound",
         body: text,
         messageType: "text",
-        externalMessageId: "",
+        externalMessageId: typeof sent.wamid === "string" ? sent.wamid : "",
         createdAt: new Date().toISOString(),
       }
       setMessages((prev) => [...prev, optimistic])

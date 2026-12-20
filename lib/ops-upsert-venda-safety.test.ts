@@ -136,6 +136,7 @@ function makeFakeTx(opts?: { products?: FakeProduct[]; sessoes?: FakeSessao[] })
       },
     },
     contaReceberTitulo: {
+      findMany: async () => [],
       upsert: async ({ create }: any) => {
         titulos.push(create)
         return { id: `tit-${titulos.length}` }

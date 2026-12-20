@@ -1,10 +1,12 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { StudioThemeContext } from "@/components/theme/ThemeProvider"
 import {
   BarChart3,
   ArrowLeftRight,
+  ArrowLeft,
   Bot,
   CheckCircle2,
   CreditCard,
@@ -393,6 +395,14 @@ export function GestorMoneyApp({
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
+                {mode === "real" && (
+                  <Button asChild variant="ghost" size="sm" className="h-9 rounded-xl px-2.5 text-muted-foreground hover:text-foreground">
+                    <Link href="/dashboard" data-testid="gm-voltar-erp" aria-label="Voltar ao OmniGestão Pro" title="Voltar ao OmniGestão Pro">
+                      <ArrowLeft className="h-4 w-4" />
+                      <span className="hidden sm:inline">OmniGestão Pro</span>
+                    </Link>
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="outline"

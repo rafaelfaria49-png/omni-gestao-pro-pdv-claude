@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { Plus, Wrench } from "lucide-react";
 import type { OrdemServico } from "@/types/os";
 import { SectionShellV3 } from "../components/SectionShellV3";
+import { PosVendaSubNavV3 } from "../components/PosVendaSubNavV3";
 import { ConstructionBadgeV3 } from "../components/ConstructionBadgeV3";
 import { EmptyStateV3 } from "../components/EmptyStateV3";
 import { ButtonV3 } from "../components/UiV3";
@@ -62,6 +63,7 @@ export function ServicosV3() {
       badge={<ConstructionBadgeV3 variant="conectar" label="Catálogo a conectar" />}
       actions={actions}
     >
+      <PosVendaSubNavV3 active="servicos" />
       <p className="mb-3 text-xs text-muted-foreground">
         Lista <strong>real</strong> de serviços observados nas OS desta unidade. O catálogo oficial e o CRUD
         (criar/editar/excluir) ficam <strong>a conectar</strong> — o botão acima é um placeholder honesto.

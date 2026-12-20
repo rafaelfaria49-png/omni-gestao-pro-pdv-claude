@@ -23,7 +23,9 @@ function os(over: Record<string, unknown>): OrdemServico {
   return { id: "os1", codigo: "OS-1", cliente: { nome: "Cliente" }, timeline: [], ...over } as unknown as OrdemServico;
 }
 function comGarantia(modelo: string, prazoDias?: number, extra: Record<string, unknown> = {}): OrdemServico {
-  return os({ aberturaV3: { garantiaPrevista: { modelo, label: `Garantia ${modelo}`, prazoDias } }, ...extra });
+  // "sem_garantia" explícito traz termo: o estado inicial silencioso (0 dias, sem termo) não é renúncia (POLISH-001).
+  const termo = modelo === "sem_garantia" ? { termo: "Sem garantia, combinada na abertura." } : {};
+  return os({ aberturaV3: { garantiaPrevista: { modelo, label: `Garantia ${modelo}`, prazoDias, ...termo } }, ...extra });
 }
 function entregueEm(iso: string) {
   return { entregaV3: { entregueEm: iso, entreguePor: "Op", recebidoPor: "Cliente" } };

@@ -65,6 +65,42 @@ export interface AtendimentoRapidoInputV3 {
   /** Data/hora de conclusão (ISO). Default = agora. Editável p/ registro retroativo. */
   dataConclusao?: string;
   dataConclusaoMeta?: DataOperacionalMetaV3;
+  /**
+   * Identificador do atendimento (aditivo), gerado pela tela UMA vez por atendimento e
+   * mantido nas novas tentativas: reenviar retoma a mesma OS/recebimento, nunca cobra de novo.
+   */
+  operacaoId?: string;
+}
+
+/**
+ * A1-001 (revisão P2-1): chave do PEDIDO do atendimento (cliente, serviço, valor e forma).
+ * A tela só reaproveita a `operacaoId` para o MESMO pedido (retry); pedido diferente = novo
+ * atendimento. O servidor grava a chave na OS ao reivindicar a operação e recusa retomar um
+ * recebimento para um pedido diferente — nunca atribui o pagamento de um cliente a outro.
+ */
+export function chavePedidoAtendimentoRapidoV3(input: Pick<AtendimentoRapidoInputV3, "cliente" | "servico" | "formaPagamento">): string {
+  const norm = (s: unknown) => (typeof s === "string" ? s.trim().toLowerCase().replace(/\s+/g, " ") : "");
+  const c = input.cliente ?? ({} as AtendimentoRapidoInputV3["cliente"]);
+  const cliente = c.modo === "existente" ? `existente:${norm(c.clienteId)}` : c.modo === "novo" ? `novo:${norm(c.nome)}:${norm(c.telefone)}` : "balcao";
+  const valor = Math.round(Number(input.servico?.valor) * 100);
+  return [cliente, norm(input.servico?.nome), Number.isFinite(valor) ? valor : "?", norm(input.formaPagamento)].join("|");
+}
+
+/** Identificador em uso por uma tela: reaproveitado só enquanto o pedido for o mesmo. */
+export interface OperacaoAtendimentoPendenteV3 {
+  operacaoId: string;
+  chave: string;
+}
+
+/** Devolve a operação a usar no envio: a pendente se o pedido é o mesmo; senão uma nova. */
+export function operacaoParaEnvioAtendimentoRapidoV3(
+  pendente: OperacaoAtendimentoPendenteV3 | null | undefined,
+  input: Pick<AtendimentoRapidoInputV3, "cliente" | "servico" | "formaPagamento">,
+  gerar: () => string,
+): OperacaoAtendimentoPendenteV3 {
+  const chave = chavePedidoAtendimentoRapidoV3(input);
+  if (pendente && pendente.operacaoId && pendente.chave === chave) return pendente;
+  return { operacaoId: gerar(), chave };
 }
 
 /** Datas do atendimento validadas (metadata `null` = chamada antiga / padrão "agora"). */

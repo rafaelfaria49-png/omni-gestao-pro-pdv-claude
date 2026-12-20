@@ -279,8 +279,8 @@ function ConsumoEstoqueCard({ v }: { v: V4Vals }) {
         id: p.id,
         label: p.nome,
         qty: `${p.quantidade}×`,
-        extra: p.vinculada ? "" : "sem vínculo no catálogo",
-        ok: p.vinculada,
+        extra: p.semMovimento ? "não movimenta estoque" : p.vinculada ? "" : "sem vínculo no catálogo",
+        ok: p.vinculada || p.semMovimento === true,
       }));
 
   const run = async () => {

@@ -18,6 +18,7 @@
 // ============================================================================
 
 import type { OSPrioridade } from "@/types/os";
+import type { MovimentaEstoqueV3 } from "./movimenta-estoque-model";
 import type { OrcamentoLinhaKindV3 } from "./orcamento-model";
 import {
   limitarFatoAoAgoraV3,
@@ -115,13 +116,22 @@ export interface NovaOSItemV3 {
   /** Valor ao cliente por unidade (ignorado quando kind ≠ cobrado). */
   valorUnitario: number;
   kind: OrcamentoLinhaKindV3;
-  /** Marcação para baixa de estoque (NÃO executada nesta fase). */
+  /** Marcação legada do checkbox (NÃO é escolha explícita; o adapter a ignora). */
   baixaEstoque: boolean;
+  /** A3 · D-ESTOQUE: escolha explícita do operador; ausente = comportamento legado. */
+  movimentaEstoque?: MovimentaEstoqueV3;
   /** Garantia em dias (apenas serviços). */
   garantiaDias?: number;
   garantiaModeloId?: string;
+  /** Natureza do reparo declarada (só decide quando descrição/modelo não a definem). */
+  garantiaNatureza?: "duravel" | "nao_duravel";
   garantiaMotivo?: string;
   garantiaTermo?: string;
+  /** Prazo cru do cadastro do serviço (`Servico.warrantyDays`, 0 = não configurado). Só para o
+   *  cliente calcular o MESMO padrão do servidor; o servidor relê o cadastro e ignora este campo. */
+  garantiaCatalogoDias?: number;
+  /** Nome do serviço no cadastro (o servidor classifica por ele, mesmo se a descrição da linha for editada). */
+  garantiaCatalogoNome?: string;
   /** Snapshot textual do prazo/tempo estimado do serviço (ex.: "2 horas").
    *  Apenas informativo — NUNCA vira SLA (o SLA vem de `recepcao.previsaoEntrega`).
    *  Ausente em drafts/payloads legados. */
@@ -281,6 +291,8 @@ export interface ServicoCatalogoLinhaV3 {
   valorVenda: number;
   prazoGarantiaDias: number;
   garantiaModeloId?: string;
+  /** Natureza efetiva do reparo para a garantia legal (gravada na abertura). */
+  garantiaNaturezaV3?: "duravel" | "nao_duravel";
   termoGarantia: string;
   /** Classificação da linha (cobrado | brinde | interno) — mesmo nome usado no payload histórico. */
   kindV3: OrcamentoLinhaKindV3;
@@ -319,6 +331,7 @@ export function mapItensParaServicosCatalogoV3(
         prazoGarantiaDias: Math.max(0, Math.trunc(it.garantiaDias ?? garantiaFallbackDias ?? 0)),
         termoGarantia: it.garantiaTermo?.trim() || "",
         ...(it.garantiaModeloId ? { garantiaModeloId: it.garantiaModeloId } : {}),
+        ...(it.garantiaNatureza ? { garantiaNaturezaV3: it.garantiaNatureza } : {}),
         kindV3: it.kind,
         ...(prazoTexto ? { prazoTexto } : {}),
         ...(catalogoServicoId ? { catalogoServicoId } : {}),
@@ -453,6 +466,7 @@ export function novaOSDraftVazioV3(now = new Date()): NovaOSDraftV3 {
     itens: [],
     desconto: 0,
     pagamento: { forma: "a_combinar" },
-    garantia: { modelo: "sem_garantia", label: "Sem garantia", prazoDias: 0 },
+    // Sem reparo executado ainda: garantia a definir pelos serviços (nada presumido).
+    garantia: { modelo: "nao_definida", label: "Garantia a definir", prazoDias: 0 },
   };
 }

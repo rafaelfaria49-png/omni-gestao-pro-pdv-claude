@@ -18,6 +18,7 @@ import {
   Calculator,
   ScanSearch,
   Package,
+  WalletCards,
   type LucideIcon,
 } from "lucide-react"
 import { usesClientExperience } from "@/lib/navigation/client-experience"
@@ -145,6 +146,16 @@ export const hubsNavItems: DashboardNavItem[] = [
           visible: (p: EnterprisePermissions) => p.hubs.financeiro,
         } satisfies DashboardNavItem,
       ]),
+  {
+    to: "/dashboard/gestor-money",
+    label: "Gestor Money",
+    icon: WalletCards,
+    subtitle: "Finanças pessoais e empresariais",
+    // Atalho apenas: mesma permissão que `canAccessPage` já exige da rota. A autorização real
+    // (dono do perfil PESSOAL; membro/loja/módulo/piloto do perfil EMPRESA) é server-side em
+    // `lib/gastos/access.ts`; com GESTOR_MONEY_ENABLED desligado as APIs respondem 404.
+    visible: (p) => p.hubs.financeiro,
+  },
   {
     to: "/dashboard/contador",
     label: "Contador HUB",

@@ -45,7 +45,7 @@ const expectVersion = String(
 const isQa = channel === "qa"
 const squirrelId = isQa ? "OmniGestaoProQA" : "OmniGestaoPro"
 const productName = isQa ? "OmniGestão Pro QA" : "OmniGestão Pro"
-const expectedOrigin = isQa ? null : "https://omni-gestao-pro.vercel.app"
+const expectedOrigin = isQa ? null : "https://app.omnigestaopro.tech"
 const localAppData = process.env.LOCALAPPDATA
 const appData = process.env.APPDATA
 const installDir = path.join(localAppData, squirrelId)
@@ -159,7 +159,7 @@ async function launchFromShortcut(label, expectedVersion) {
   if (started) {
     check(`${label}: canal ${channel}`, started[1] === channel)
     if (expectedOrigin) check(`${label}: origem fixa de Produção`, started[2] === expectedOrigin, started[2])
-    else check(`${label}: origem QA não é Produção`, started[2] !== "https://omni-gestao-pro.vercel.app", started[2])
+    else check(`${label}: origem QA não é Produção`, started[2] !== "https://app.omnigestaopro.tech" && started[2] !== "https://omni-gestao-pro.vercel.app", started[2])
     if (expectedVersion) check(`${label}: versão ${expectedVersion} em execução`, started[3] === expectedVersion, started[3])
   }
   const loaded = await waitFor(() => /first-load (\d+)ms/.exec(readLog().slice(before)), 45_000)

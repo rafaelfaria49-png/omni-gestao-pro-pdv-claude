@@ -590,12 +590,13 @@ export async function estornarMovimentacaoPorReferencia(
   storeId: string,
   referenciaId: string,
   origemOriginal: "receber" | "pagar",
+  lote?: { db: MovimentacoesDbClient; carteirasParaRecalcular: Set<string> },
 ): Promise<MovimentacaoResult> {
   const sid = assertStoreId(storeId)
   const rid = safeStr(referenciaId)
   if (!rid) return { ok: false, reason: "referenciaId_invalida" }
 
-  return emTransacaoFinanceira<MovimentacaoResult>(undefined, async (tx) => {
+  return emTransacaoFinanceira<MovimentacaoResult>(lote?.db, async (tx) => {
     const origemEstorno = origemOriginal === "receber" ? "estorno_receber" : "estorno_pagar"
     const tipoEstorno: MovTipo = origemOriginal === "receber" ? "saida" : "entrada"
     const tipoOriginal: MovTipo = origemOriginal === "receber" ? "entrada" : "saida"
@@ -660,7 +661,8 @@ export async function estornarMovimentacaoPorReferencia(
         data: { ...scope, storeId: sid, tipo: tipoEstorno, valor: valorOriginal, descricao, origem: origemEstorno, referenciaId: rid, carteiraId },
       })
       primeira ??= row
-      if (carteiraId) await recalcularSaldoCarteira(carteiraId, sid, tx)
+      if (carteiraId && lote) lote.carteirasParaRecalcular.add(carteiraId)
+      else if (carteiraId) await recalcularSaldoCarteira(carteiraId, sid, tx)
     }
     return primeira ? { ok: true, action: "created", movimentacao: primeira } : { ok: true, action: "skipped_idempotent" }
   })

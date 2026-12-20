@@ -103,7 +103,12 @@ const outroProcesso = new PrismaClient({ datasources: { db: { url: URL_BANCO } }
 
 // ─── massa sintética ─────────────────────────────────────────────────────────
 const SUFIXO = Date.now().toString(36);
-const ENTRADA = "2026-08-01T12:00:00.000Z";
+// Datas RELATIVAS a hoje: com data fixa a OS "coberta" (90 dias) vencia sozinha com o calendário
+// (2026-09-20 + 90 dias venceu em 2026-12-19 e derrubou T53/T57 sem mudança de código).
+const diasAtras = (dias: number) => new Date(Date.now() - dias * 86_400_000).toISOString();
+const ENTRADA = diasAtras(40);
+/** Entrega da OS coberta: dentro dos 90 dias da garantia prevista em qualquer dia em que o teste rodar. */
+const ENTREGA_COBERTA = diasAtras(10);
 let seq = 0;
 type Payload = Record<string, any>;
 
@@ -144,7 +149,7 @@ async function novaOS(storeId: string, o: OpcoesOS = {}): Promise<string> {
   const id = `os-qa-007-${SUFIXO}-${n}`;
   const codigo = `OS-QA-007-${SUFIXO}-${n}`;
   const clienteId = o.clienteId === undefined ? await novoCliente(storeId, `Cliente QA 007 ${n}`) : o.clienteId;
-  const entregueEm = o.entregueEm === undefined ? "2026-09-20T12:00:00.000Z" : o.entregueEm;
+  const entregueEm = o.entregueEm === undefined ? ENTREGA_COBERTA : o.entregueEm;
   const status = o.status ?? (entregueEm ? "entregue" : "em_execucao");
   await prisma.ordemServico.create({
     data: {
@@ -266,7 +271,8 @@ describe("OPS-V4-FLUXO-CURTO-007 — PostgreSQL real", () => {
     expect(lerVinculoRetornoV3(fp as OrdemServico)).toMatchObject({ osOrigemId: original, retornoId: ret!.id, operacaoId: `op-t53-${SUFIXO}` });
     expect(fp.equipamento).toMatchObject({ marca: "Samsung", modelo: o.equipamento.modelo, numeroSerie: o.equipamento.numeroSerie, acessorios: ["Carregador"] });
     expect(fp.senhaEquipamento).toBe("2580");
-    expect(lerGarantiaV3(fp as OrdemServico).situacao).toBe("sem_garantia");
+    // Atendimento de retorno nasce sem reparo executado: garantia própria "a definir" (POLISH-001), não "sem cobertura".
+    expect(lerGarantiaV3(fp as OrdemServico).situacao).toBe("nenhuma");
     expect(fp.aberturaV3.recepcao.origem).toBe("garantia");
     expect((fp.timeline as Payload[]).filter((e) => e.metadata?.evento === "retorno_atendimento_aberto")).toHaveLength(1);
     expect((o.timeline as Payload[]).filter((e) => e.metadata?.evento === "retorno_aberto")).toHaveLength(1);
@@ -528,7 +534,7 @@ describe("OPS-V4-FLUXO-CURTO-007 — PostgreSQL real", () => {
     for (const r of abertos) {
       const f = await prisma.ordemServico.findUniqueOrThrow({ where: { id: r.atendimento!.id } });
       expect(f.valorTotal).toBe(0);
-      expect(lerGarantiaV3(f.payload as unknown as OrdemServico).situacao).toBe("sem_garantia");
+      expect(lerGarantiaV3(f.payload as unknown as OrdemServico).situacao).toBe("nenhuma");
     }
   });
 

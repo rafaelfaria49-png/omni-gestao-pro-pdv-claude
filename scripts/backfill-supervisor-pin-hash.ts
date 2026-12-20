@@ -13,6 +13,7 @@
  */
 
 import { PrismaClient } from "../generated/prisma"
+import { deploymentEnvironment } from "../lib/deploy/deployment-runtime.mjs"
 import { scriptDatasource } from "./prisma-datasource.mjs"
 import * as dotenv from "dotenv"
 import { resolve } from "path"
@@ -25,7 +26,7 @@ const PIN_REGEX = /^\d{4,12}$/
 type BackfillEnv = Record<string, string | undefined>
 
 export function isProductionBackfillForbidden(env: BackfillEnv = process.env): boolean {
-  return env.VERCEL_ENV === "production"
+  return env.VERCEL_ENV === "production" || deploymentEnvironment(env) === "production"
 }
 
 export function shouldBackfillSupervisorPin(row: { pin: string; pinHash: string | null }): boolean {

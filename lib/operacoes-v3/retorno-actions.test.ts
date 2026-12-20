@@ -149,7 +149,7 @@ describe("abrirRetornoV3 — abertura canônica", () => {
     expect(draft.equipamento.senha).not.toBe("1478");
     expect(draft.recepcao).toMatchObject({ origem: "garantia", prioridade: "alta" });
     expect(draft.problema).toMatchObject({ defeitoRelatado: "Touch voltou a falhar" });
-    expect(draft.garantia).toMatchObject({ modelo: "sem_garantia", prazoDias: 0 });
+    expect(draft.garantia).toMatchObject({ modelo: "nao_definida", prazoDias: 0 });
     expect(extras).toMatchObject({
       tags: ["retorno-garantia", "origem:OS-1042"],
       vinculoRetornoV3: { osOrigemId: osId, osOrigemCodigo: "OS-1042", retornoId: `ret-${OP}`, operacaoId: OP, garantiaAtivaNaAbertura: true, garantiaSituacaoNaAbertura: "ativa" },

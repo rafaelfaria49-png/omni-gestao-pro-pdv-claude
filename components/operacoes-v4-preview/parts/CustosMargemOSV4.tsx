@@ -170,7 +170,7 @@ function PainelCustos({ dados, storeId, chamar, recarregar }: {
           <div key={`m-${i}`} style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", minWidth: 0, fontSize: 12 }}>
             <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
               {x.quantidade}× {x.descricao}
-              <span style={{ color: C.subtle }}> · {x.fonte === "previsto_os" ? "peça do orçamento (a baixar)" : x.fonte === "consumo_legado" ? "baixa antiga" : "baixada pela OS"} · {CUSTO_STATUS_LABEL[x.custoStatus]}</span>
+              <span style={{ color: C.subtle }}> · {x.fonte === "previsto_os" ? "peça do orçamento (a baixar)" : x.fonte === "consumo_legado" ? "baixa antiga" : x.fonte === "sem_movimento_os" ? "peça sem movimento de estoque" : "baixada pela OS"} · {CUSTO_STATUS_LABEL[x.custoStatus]}</span>
             </span>
             <span style={{ flex: "none", fontWeight: 600 }}>{cents(x.valorCentavos)}</span>
           </div>

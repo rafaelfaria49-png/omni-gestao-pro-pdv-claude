@@ -31,6 +31,9 @@ enum MarketingMediaJobKind {
 }
 
 model Store {
+  /// SECURITY-004: supervisores individuais com vínculo nesta loja + política de transição do PIN global.
+  supervisorGrants SupervisorStoreGrant[]
+  supervisorPolicy SupervisorStorePolicy?
   gastosCanais WhatsAppCanal[]
   gastosOrigensCanal GastoOrigemCanal[]
   /**
@@ -729,6 +732,9 @@ enum StatusOrdemServico {
   EmAnalise
   Pronto
   Entregue
+  /// OPS-V3-A3 · D-ENUM: OS cancelada na coluna (antes colapsava em `Aberto`). Escrita só com a
+  /// flag `OS_STATUS_CANCELADA_COLUNA=1`; histórico via scripts/ops/backfill-os-status-cancelada.mjs.
+  Cancelada
 }
 
 model OrdemServico {
@@ -2358,6 +2364,8 @@ model AdminUser {
   updatedAt DateTime @updatedAt
 
   adminUserStores AdminUserStore[]
+  /// SECURITY-004: PIN INDIVIDUAL de supervisor desta conta (nulo = não é supervisor por PIN).
+  supervisorCredential SupervisorCredential?
   /** Sessões de login (revogação por sessão no servidor). */
   adminSessions AdminSession[]
   perfilFinanceiroPessoal FinanceiroPerfil? @relation("FinanceiroPerfilOwner")
@@ -5370,4 +5378,72 @@ model GmAssistResposta {
   @@index([estado, runAfter])
   @@index([respostaId])
   @@map("gm_assist_respostas")
+}
+
+// ============================================================================
+// OMNI-SUPERVISOR-PIN-STRUCTURAL-SECURITY-004 — supervisor INDIVIDUAL por PIN.
+// Substitui, loja a loja, o PIN GLOBAL (`User`, sem vínculo com loja — achado F-3).
+// Migration ADITIVA: três tabelas novas; nada existente é alterado ou copiado.
+// ============================================================================
+
+/// Credencial de supervisor de UMA pessoa real (`AdminUser`). PIN só em hash (HMAC+bcrypt).
+model SupervisorCredential {
+  id                String    @id @default(cuid())
+  adminUserId       String    @unique @map("adminUserId")
+  adminUser         AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  /// HMAC-SHA256(pepper) + bcrypt — `lib/auth/pin-hash.ts`. O PIN nunca é gravado.
+  pinHash           String    @map("pinHash")
+  /// Sobe a cada rotação/revogação: autorizações (tokens) emitidas antes deixam de valer.
+  credentialVersion Int       @default(1) @map("credentialVersion")
+  active            Boolean   @default(true) @map("active")
+  /// Validade do PIN (rotação obrigatória). Nulo = sem validade.
+  expiresAt         DateTime? @map("expiresAt")
+  /// Tentativas erradas DIRIGIDAS a este supervisor (persistente, vale entre instâncias).
+  failedAttempts    Int       @default(0) @map("failedAttempts")
+  lockedUntil       DateTime? @map("lockedUntil")
+  pinRotatedAt      DateTime  @default(now()) @map("pinRotatedAt")
+  revokedAt         DateTime? @map("revokedAt")
+  revokedById       String?   @map("revokedById")
+  createdById       String?   @map("createdById")
+  createdAt         DateTime  @default(now()) @map("createdAt")
+  updatedAt         DateTime  @updatedAt @map("updatedAt")
+  grants            SupervisorStoreGrant[]
+
+  @@map("supervisor_credentials")
+}
+
+/// Vínculo supervisor ↔ loja (e ações). Sem vínculo ativo, o PIN não vale na loja.
+model SupervisorStoreGrant {
+  id           String               @id @default(cuid())
+  credentialId String               @map("credentialId")
+  credential   SupervisorCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+  storeId      String               @map("storeId")
+  store        Store                @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  /// Ações de supervisor permitidas nesta loja. Vazio = todas (inclusive autorização genérica).
+  actions      String[]             @default([]) @map("actions")
+  /// Invalida autorizações emitidas antes de revogar ou alterar este vínculo.
+  grantVersion Int                  @default(1)
+  active       Boolean              @default(true) @map("active")
+  expiresAt    DateTime?            @map("expiresAt")
+  grantedById  String               @map("grantedById")
+  grantedAt    DateTime             @default(now()) @map("grantedAt")
+  revokedAt    DateTime?            @map("revokedAt")
+  revokedById  String?              @map("revokedById")
+  updatedAt    DateTime             @updatedAt @map("updatedAt")
+
+  @@unique([credentialId, storeId])
+  @@index([storeId, active])
+  @@map("supervisor_store_grants")
+}
+
+/// Transição por loja. Sem linha = PIN global segue as regras anteriores (SUPERVISOR_PIN_STORE_IDS).
+/// `legacyGlobalPinAllowed = false` desliga o PIN global NESTA loja (cutover para os individuais).
+model SupervisorStorePolicy {
+  storeId                String   @id @map("storeId")
+  store                  Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  legacyGlobalPinAllowed Boolean  @default(true) @map("legacyGlobalPinAllowed")
+  updatedById            String?  @map("updatedById")
+  updatedAt              DateTime @updatedAt @map("updatedAt")
+
+  @@map("supervisor_store_policies")
 }

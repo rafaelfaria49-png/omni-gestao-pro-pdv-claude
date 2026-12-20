@@ -41,7 +41,7 @@ try {
   const openMs = Date.now() - t0
   const origin = new URL(app.url()).origin
   check("abre na origem fixa em /login", new URL(app.url()).pathname.startsWith("/login"), app.url())
-  check("origem QA não é Produção", origin !== "https://omni-gestao-pro.vercel.app", origin)
+  check("origem QA não é Produção", origin !== "https://app.omnigestaopro.tech" && origin !== "https://omni-gestao-pro.vercel.app", origin)
   check("tempo até a tela de login", openMs < 15000, `${openMs} ms`)
   // A URL /login sozinha não prova nada: uma página de erro da hospedagem (ex.: 402) também fica em /login.
   const doc = await app.evaluate(async () => {

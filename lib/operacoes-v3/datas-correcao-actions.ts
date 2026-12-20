@@ -17,11 +17,13 @@
 // ============================================================================
 
 import { adicionarVersaoTermoGarantiaV3, lerVersoesTermoGarantiaV3 } from "./garantia-termos-model";
+import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy";
 import { revalidatePath } from "next/cache";
 import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
+import { expirarGarantiasVencidas } from "@/lib/operacoes/services/garantia-operacional-service";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
@@ -109,6 +111,9 @@ export async function corrigirDatasOSV3(
         await tx.$queryRaw`
           SELECT "id" FROM "garantia_ordem_servico" WHERE "storeId" = ${sid} AND "ordemServicoId" = ${id} FOR UPDATE
         `;
+        // A3 · P-4: a leitura da OS não persiste mais a expiração; este writer a persiste
+        // (sob a trava) antes de planejar, para nunca deslocar uma garantia já vencida.
+        await expirarGarantiasVencidas(tx, { storeId: sid, ordemServicoId: id });
       }
       const garantias = mexeEntrega
         ? (
@@ -172,7 +177,7 @@ export async function corrigirDatasOSV3(
     } catch (e) {
       console.error("[corrigirDatasOSV3 revalidatePath]", e);
     }
-    return { ok: true, diff: resultado.diff, garantia: resultado.garantia, os: resultado.next as unknown as OrdemServico };
+    return { ok: true, diff: resultado.diff, garantia: resultado.garantia, os: redigirCustosOSV3(resultado.next as unknown as OrdemServico, guard.permissions?.operacoes?.verCustos === true) };
   } catch (e) {
     if (e instanceof RecusaCorrecaoV3) return e.falha;
     throw e;

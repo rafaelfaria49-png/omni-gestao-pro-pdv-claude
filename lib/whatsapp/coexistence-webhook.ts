@@ -1,0 +1,208 @@
+/**
+ * Coexistence (WhatsApp Business app + Cloud API no mesmo número) — campos de webhook extras:
+ *
+ * - `smb_message_echoes`: mensagem que a loja mandou PELO CELULAR → aparece no HUB como saída.
+ * - `history`: histórico de até 180 dias, enviado UMA vez após `smb_app_data` (sync_type=history).
+ * - `smb_app_state_sync`: contatos do app (nome salvo no celular), enviado UMA vez.
+ *
+ * Tudo idempotente por wamid; nada aqui dispara automação, IA ou envio.
+ */
+import { prisma } from "@/lib/prisma"
+import type { Prisma } from "@/generated/prisma"
+
+type MetaMsgLike = {
+  from?: string
+  to?: string
+  id?: string
+  timestamp?: string
+  type?: string
+  text?: { body?: string }
+  image?: { caption?: string }
+  video?: { caption?: string }
+  document?: { caption?: string; filename?: string }
+  history_context?: { status?: string }
+}
+
+export type CoexMessage = {
+  wamid: string
+  direction: "inbound" | "outbound"
+  peerDigits: string
+  body: string
+  messageType: string
+  at: Date
+}
+
+const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "")
+
+export function coexBody(m: MetaMsgLike): { body: string; messageType: string } {
+  const t = (m.type ?? "unknown").trim() || "unknown"
+  if (t === "text") return { body: String(m.text?.body ?? "").trim() || "[Mensagem]", messageType: "text" }
+  if (t === "image") return { body: m.image?.caption?.trim() || "[Imagem]", messageType: "image" }
+  if (t === "video") return { body: m.video?.caption?.trim() || "[Vídeo]", messageType: "video" }
+  if (t === "audio") return { body: "[Áudio]", messageType: "audio" }
+  if (t === "sticker") return { body: "[Figurinha]", messageType: "sticker" }
+  if (t === "document") {
+    const fn = m.document?.filename?.trim()
+    return { body: m.document?.caption?.trim() || (fn ? `[Documento: ${fn}]` : "[Documento]"), messageType: "document" }
+  }
+  return { body: `[${t}]`, messageType: t }
+}
+
+function toDate(ts: unknown): Date {
+  const n = Number(ts)
+  return Number.isFinite(n) && n > 0 ? new Date(n * 1000) : new Date()
+}
+
+/** `smb_message_echoes` → mensagens de saída enviadas pelo app do celular. */
+export function parseMessageEchoes(value: Record<string, unknown>): CoexMessage[] {
+  const list = Array.isArray(value.message_echoes) ? (value.message_echoes as MetaMsgLike[]) : []
+  const out: CoexMessage[] = []
+  for (const m of list) {
+    const wamid = String(m.id ?? "").trim()
+    const peerDigits = digits(m.to)
+    if (!wamid || !peerDigits) continue
+    out.push({ wamid, direction: "outbound", peerDigits, ...coexBody(m), at: toDate(m.timestamp) })
+  }
+  return out
+}
+
+/**
+ * `history` → mensagens dos dois sentidos. Em cada thread, `thread.id` é o wa_id do cliente;
+ * mensagem cujo `from` é o cliente é entrada, o resto é saída da loja.
+ */
+export function parseHistory(value: Record<string, unknown>): { messages: CoexMessage[]; errorCodes: number[] } {
+  const history = Array.isArray(value.history) ? (value.history as Array<Record<string, unknown>>) : []
+  const messages: CoexMessage[] = []
+  const errorCodes: number[] = []
+  for (const h of history) {
+    if (Array.isArray(h.errors)) for (const e of h.errors as Array<{ code?: number }>) if (typeof e?.code === "number") errorCodes.push(e.code)
+    const threads = Array.isArray(h.threads) ? (h.threads as Array<{ id?: string; messages?: MetaMsgLike[] }>) : []
+    for (const th of threads) {
+      const peer = digits(th.id)
+      if (!peer) continue
+      for (const m of Array.isArray(th.messages) ? th.messages : []) {
+        const wamid = String(m.id ?? "").trim()
+        if (!wamid) continue
+        const inbound = digits(m.from) === peer
+        messages.push({ wamid, direction: inbound ? "inbound" : "outbound", peerDigits: peer, ...coexBody(m), at: toDate(m.timestamp) })
+      }
+    }
+  }
+  return { messages, errorCodes }
+}
+
+/** `smb_app_state_sync` → contatos (nome salvo no celular). */
+export function parseStateSync(value: Record<string, unknown>): Array<{ phoneDigits: string; name: string; remove: boolean }> {
+  const list = Array.isArray(value.state_sync) ? (value.state_sync as Array<Record<string, unknown>>) : []
+  const out: Array<{ phoneDigits: string; name: string; remove: boolean }> = []
+  for (const s of list) {
+    if (s.type !== "contact") continue
+    const c = (s.contact ?? {}) as { full_name?: string; first_name?: string; phone_number?: string }
+    const phoneDigits = digits(c.phone_number)
+    if (!phoneDigits) continue
+    out.push({ phoneDigits, name: String(c.full_name ?? c.first_name ?? "").trim(), remove: s.action === "remove" })
+  }
+  return out
+}
+
+/** Contato sem sobrescrever nome existente com placeholder. */
+async function ensureContact(storeId: string, phoneDigits: string, name?: string) {
+  const existing = await prisma.whatsAppContact.findFirst({ where: { storeId, phoneDigits }, select: { id: true, displayName: true } })
+  if (existing) {
+    const placeholder = !existing.displayName || existing.displayName === `WhatsApp ${phoneDigits}`
+    if (name && placeholder) await prisma.whatsAppContact.update({ where: { id: existing.id }, data: { displayName: name } })
+    return existing.id
+  }
+  const c = await prisma.whatsAppContact.create({
+    data: { storeId, phoneDigits, displayName: name || `WhatsApp ${phoneDigits}`, waExternalId: phoneDigits },
+    select: { id: true },
+  })
+  return c.id
+}
+
+async function ensureConversation(storeId: string, contactId: string) {
+  const open = await prisma.whatsAppConversation.findFirst({
+    where: { storeId, contactId, status: "open" },
+    orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
+    select: { id: true, lastMessageAt: true },
+  })
+  if (open) return open
+  return prisma.whatsAppConversation.create({
+    data: { storeId, contactId, status: "open", unreadCount: 0 },
+    select: { id: true, lastMessageAt: true },
+  })
+}
+
+/**
+ * Grava mensagens de coexistence com a data ORIGINAL, sem incrementar não lidas e sem
+ * disparar nada. Retorna quantas foram gravadas (duplicadas por wamid são ignoradas).
+ */
+export async function persistCoexMessages(storeId: string, msgs: CoexMessage[], source: "business_app_echo" | "history"): Promise<number> {
+  let saved = 0
+  for (const m of msgs) {
+    const dup = await prisma.whatsAppMessage.findFirst({ where: { storeId, externalMessageId: m.wamid }, select: { id: true } })
+    if (dup) continue
+    const contactId = await ensureContact(storeId, m.peerDigits)
+    const conv = await ensureConversation(storeId, contactId)
+    const payload = {
+      cloud: {
+        kind: m.messageType,
+        wamid: m.wamid,
+        source,
+        // Eco do celular: a Meta já confirmou que saiu do app. Histórico: estado desconhecido.
+        ...(m.direction === "outbound" && source === "business_app_echo" ? { delivery: { status: "sent", at: m.at.toISOString() } } : {}),
+      },
+    } as Prisma.InputJsonValue
+    await prisma.$transaction(async (tx) => {
+      await tx.whatsAppMessage.create({
+        data: { storeId, conversationId: conv.id, direction: m.direction, body: m.body, messageType: m.messageType, externalMessageId: m.wamid, payload, createdAt: m.at },
+      })
+      if (!conv.lastMessageAt || conv.lastMessageAt < m.at) {
+        await tx.whatsAppConversation.update({
+          where: { id: conv.id },
+          data: { lastMessagePreview: m.body.length > 140 ? `${m.body.slice(0, 137)}…` : m.body, lastMessageAt: m.at },
+        })
+      }
+    })
+    saved++
+  }
+  return saved
+}
+
+export async function persistStateSync(storeId: string, contacts: ReturnType<typeof parseStateSync>): Promise<number> {
+  let n = 0
+  for (const c of contacts) {
+    if (c.remove || !c.name) continue
+    await ensureContact(storeId, c.phoneDigits, c.name)
+    n++
+  }
+  return n
+}
+
+/** Despacha um `change` de coexistence. Retorna false se o campo não é de coexistence. */
+export async function handleCoexistenceChange(storeId: string, field: string, value: Record<string, unknown>): Promise<boolean> {
+  if (field === "smb_message_echoes") {
+    await persistCoexMessages(storeId, parseMessageEchoes(value), "business_app_echo")
+    return true
+  }
+  if (field === "history") {
+    const { messages, errorCodes } = parseHistory(value)
+    const saved = await persistCoexMessages(storeId, messages, "history")
+    await prisma.logsAuditoria
+      .create({
+        data: {
+          action: "whatsapp_coexistence_history",
+          userLabel: `store:${storeId}`,
+          detail: `history: ${saved}/${messages.length} mensagens gravadas${errorCodes.length ? `; erros ${errorCodes.join(",")}` : ""}`,
+          source: "webhook",
+        },
+      })
+      .catch(() => {})
+    return true
+  }
+  if (field === "smb_app_state_sync") {
+    await persistStateSync(storeId, parseStateSync(value))
+    return true
+  }
+  return false
+}

@@ -32,6 +32,8 @@ export async function getCliente(id: string): Promise<ClienteRecord | undefined>
 export async function criarCliente(
   storeId: string,
   input: { nome: string; telefone?: string; documento?: string; tipo?: ClienteKind },
+  /** D-AR-CLIENTE: chave de idempotência do fluxo chamador (repassada ao Cadastros). */
+  opcoes?: { idempotencyKey?: string },
 ): Promise<ClienteRecord> {
   const sid = storeId?.trim();
   if (!sid) throw new Error("Selecione uma unidade ativa para cadastrar o cliente.");
@@ -39,7 +41,10 @@ export async function criarCliente(
   if (!nome) throw new Error("Informe o nome do cliente.");
   const telefone = input.telefone?.trim() || undefined;
   const documento = input.documento?.trim() || undefined;
-  const { id } = await createCliente(sid, { nome, tipo: input.tipo ?? "PF", telefone, documento });
+  const dados = { nome, tipo: input.tipo ?? "PF", telefone, documento };
+  const { id } = opcoes?.idempotencyKey
+    ? await createCliente(sid, dados, { idempotencyKey: opcoes.idempotencyKey })
+    : await createCliente(sid, dados);
   return {
     id,
     storeId: sid,

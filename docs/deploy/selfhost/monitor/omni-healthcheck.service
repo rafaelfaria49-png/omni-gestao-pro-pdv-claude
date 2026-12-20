@@ -1,0 +1,6 @@
+[Unit]
+Description=OmniGestão Pro — health check leve
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/omni-healthcheck

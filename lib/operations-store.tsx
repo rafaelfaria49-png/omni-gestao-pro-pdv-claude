@@ -16,7 +16,7 @@ import { resolveSaleLineItemType, type SaleLineItemType } from "@/lib/sale-line-
 import { saleLineRecordFromFinalizeInput } from "@/lib/operations-sale-line"
 import { readSelectedTerminal } from "@/lib/pdv-terminal"
 import { emitEvent } from "@/lib/events/event-bus"
-import { initAutomationEngineClient } from "@/lib/automation/automation-engine"
+import { initAutomationEngineClient } from "@/lib/automation/automation-engine-client"
 import { useEnterprisePermissions } from "@/lib/auth/use-enterprise-permissions"
 import { useSession } from "next-auth/react"
 import { isStoreExperienceSession } from "@/lib/auth/store-admin-reauth"
@@ -182,7 +182,8 @@ export type SaleComercialRequest = {
     /** Só em `pagamento_existente` (cenário C): entrada financeira já registrada a vincular. */
     pagamentoExistente?: { tipo: "movimentacao_financeira"; id: string }
   }
-  brindes?: Array<{ lineIndex: number; motivo: string }>
+  /** `aparelhoLineIndex`: cortesia vinculada ao aparelho daquela linha (PDV-APARELHO-IMEI-OPCIONAL-001). */
+  brindes?: Array<{ lineIndex: number; motivo: string; aparelhoLineIndex?: number }>
   /** Garantias detalhadas por item (recurso `sales.detailedWarranty`); datas calculadas pelo servidor. */
   garantias?: GarantiaItemPedido[]
 }
@@ -680,6 +681,7 @@ interface OperationsContextType {
         accessorySelection?: AccessorySelectionV1
         /** Aparelho individualizado (unidade + garantia) — ver SaleLineRecord. */
         deviceSale?: SaleLineRecord["deviceSale"]
+        imeiPendente?: SaleLineRecord["imeiPendente"]
         serviceId?: string
         serviceCategory?: string
         warrantyDays?: number
