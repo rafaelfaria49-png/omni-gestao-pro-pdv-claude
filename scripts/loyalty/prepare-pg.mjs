@@ -20,6 +20,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const PRE_MIGRATIONS = [
+  "20261213100000_stock_variant_scope_key",
   "20261213103000_omni_stock_position_foundation",
   "20261213113000_omni_stock_atomic_holds",
 ]

@@ -75,15 +75,29 @@ Ordem obrigatória. Cada passo só começa com o anterior verificado; nada disto
    `pg_dump --format=custom` verificado (`pg_restore --list` + SHA-256), fora do repositório.
    O backup de 18/12 não serve.
 4. **Migrations antes do código.** O `schema_guard` do `omni-deploy` recusa release que conhece
-   migration não aplicada; as 4 do Clube **não** entram em `OMNI_MIGRATIONS_ALLOWED_PENDING`
-   (só a P03 continua lá). Aplicar pelo `neondb_owner`, na ordem de §2.1, com caixas fechados:
-   enquanto a P03 estiver pendente, `prisma migrate deploy` a aplicaria junto, então usar
-   `prisma db execute --file <pasta>/migration.sql` uma a uma seguido de
-   `prisma migrate resolve --applied <nome>` (ensaiado antes num branch Neon clonado, conforme
-   `docs/deploy/selfhost/MIGRATIONS.md` §3.4). `migrate deploy` só se `migrate status` listar
-   exatamente estas 4. São aditivas e nenhuma tem marcador `CONTRACT`.
-5. **Verificação pós-DDL (§2.3):** 22 `loyalty_*` + 8 `stock_*` com 0 linhas, 15 gatilhos,
-   RLS + policy `omni_runtime_access`, matriz de GRANT mínima de `omni_runtime_v2`.
+   migration não aplicada; as 5 do Clube **não** entram em `OMNI_MIGRATIONS_ALLOWED_PENDING`
+   (só a P03 continua lá). Com caixas fechados, da estação de operação, no checkout do SHA da
+   release, usar **`scripts/selfhost/loyalty-migrations.sh`** com `OMNI_MIGRATION_DIRECT_URL`
+   (owner, conexão direta):
+   `check` (só leitura; exige exatamente P03 + as 5 pendentes) → `backup <arquivo>` →
+   `OMNI_CONFIRM_LOYALTY_MIGRATIONS=apply-5 … apply` (cada migration em transação própria via
+   psql, `lock_timeout=5s`, seguida de `prisma migrate resolve --applied`; ao fim exige que só a
+   P03 reste) → `verify`. **Nunca `prisma migrate deploy`**: com a P03 pendente ele a aplicaria
+   junto. Os avisos `there is already a transaction in progress` são esperados (os arquivos têm
+   `BEGIN/COMMIT` próprios). São aditivas e nenhuma tem marcador `CONTRACT`.
+   **Ensaio 20/12/2026** sobre `pg_dump` somente leitura da produção restaurado em PG 17.12
+   descartável (`neondb_owner` com `BYPASSRLS`, como no Neon): o plano antigo de 4 migrations
+   **falhava** — a FK de `stock_positions` exige o índice único
+   `vestuario_variantes_id_storeId_produtoId_key`, criado só pela P03. Corrigido com a migration
+   `20261213100000_stock_variant_scope_key` (índice `IF NOT EXISTS`, no-op onde a P03 existe) e
+   `IF NOT EXISTS` no mesmo índice da P03 (que continua aplicável depois; provado). Resultado do
+   ensaio: SQL das 5 em < 1,2 s, `verify` = 30 tabelas com RLS, 30 policies, 3 cercas legadas,
+   0 coortes; `UPDATE` legado de estoque passou; o `prisma migrate deploy` tolera o checksum
+   novo da P03 onde ela já estava aplicada.
+5. **Verificação pós-DDL (§2.3):** `loyalty-migrations.sh verify` — 22 `loyalty_*` + 8 `stock_*`
+   com 0 linhas, RLS + policy `omni_runtime_access`. Na AWS São Paulo o runtime conecta como
+   `neondb_owner` (dono das tabelas, `BYPASSRLS`; o RLS não tem `FORCE`), então a policy não
+   restringe o app; a matriz de GRANT de `omni_runtime_v2` vale para quem usar esse papel.
 6. **Publicação do código:** `publish-production.sh applied` → `OMNI_CONFIRM_PRODUCTION=<sha12>
    publish-production.sh <run-id>`. `runtime.env` com o Clube **desligado**: sem
    `LOYALTY_ENABLED_STORE_IDS`, `LOYALTY_KILL_SWITCH=1`, sem `LOYALTY_REDEEM_FISCAL_APPROVED`,
@@ -118,7 +132,8 @@ dano ao dado de core, nunca por causa de código. `down.sql` é proibido em banc
 
 ## 2. Sequência de Migrations, Backup, Locks, RLS e GRANTs Mínimos
 
-### 2.1 Ordem Exata das 4 Migrations Aditivas
+### 2.1 Ordem Exata das 5 Migrations Aditivas
+0. `20261213100000_stock_variant_scope_key` — índice único `vestuario_variantes(id, storeId, produtoId)` `IF NOT EXISTS`, pré-requisito da FK de `stock_positions` enquanto a P03 estiver pendente.
 1. `20261213103000_omni_stock_position_foundation` — 5 tabelas `stock_*`, enums, CHECKs, 2 gatilhos append-only (`lock_timeout = 5s`).
 2. `20261213113000_omni_stock_atomic_holds` — 3 tabelas `stock_atomic_*`, funções e gatilhos de proteção condicional (`lock_timeout = 5s`).
 3. `20261214090000_omni_loyalty_foundation` — 17 tabelas `loyalty_*`, CHECKs e 11 gatilhos de integridade (`lock_timeout = 500ms`).
