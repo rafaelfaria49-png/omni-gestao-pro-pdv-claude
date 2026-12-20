@@ -77,7 +77,12 @@ describe("Central de documentos da venda", () => {
     const dlg = await abrir()
     fireEvent.click(within(dlg).getByRole("button", { name: "Baixar PDF — Termo de garantia GAR-2026-00001" }))
     await waitFor(() => expect(chamadas.filter((c) => c.url.endsWith("/pdf"))).toHaveLength(1))
-    fireEvent.click(within(dlg).getByRole("button", { name: "Baixar selecionados em um PDF" }))
+    // O mock registra a chamada quando o fetch é disparado, antes da resposta: enquanto o 1º PDF
+    // não termina, `ocupado` mantém todos os botões desabilitados (trava contra operações
+    // simultâneas) e um clique ali é ignorado. Espera a conclusão antes do 2º clique.
+    const selecionados = within(dlg).getByRole("button", { name: "Baixar selecionados em um PDF" })
+    await waitFor(() => expect(selecionados).toHaveProperty("disabled", false))
+    fireEvent.click(selecionados)
     await waitFor(() => expect(chamadas.filter((c) => c.url.endsWith("/pdf"))).toHaveLength(2))
     const [um, todos] = chamadas.filter((c) => c.url.endsWith("/pdf"))
     expect(um!.body).toEqual({ pedidoId: "VDA-2026-0042", documentos: [{ t: "garantia", av: "av1" }] })
