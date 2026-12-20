@@ -11,6 +11,14 @@ const DEFAULT_API_VERSION = "v21.0"
 
 function graphBase(): string {
   const v = (process.env.WHATSAPP_API_VERSION ?? DEFAULT_API_VERSION).replace(/^v/, "v")
+  // Dublê local da Graph API para E2E isolado. Só aceita loopback: nunca desvia o token da loja
+  // para outro host.
+  const local = (process.env.WHATSAPP_GRAPH_BASE_URL_LOOPBACK ?? "").trim()
+  if (local) {
+    const u = new URL(local)
+    if (u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)) return `${u.origin}/${v}`
+    throw new Error("WHATSAPP_GRAPH_BASE_URL_LOOPBACK aceita somente http://127.0.0.1.")
+  }
   return `https://graph.facebook.com/${v}`
 }
 
@@ -203,6 +211,63 @@ export async function sendMediaMessage(
     },
   }
   return postMessages(creds, payload)
+}
+
+/**
+ * Sobe um arquivo para a Meta (`/{phone_number_id}/media`) e devolve o `media id`. O arquivo fica
+ * PRIVADO na Meta (só acessível com o token da loja) e expira pela política dela — nenhum link
+ * público é criado (OMNI-PDV-DOCUMENTOS-WHATSAPP-001).
+ */
+export async function uploadMedia(
+  creds: WhatsAppCloudCredentials,
+  input: { bytes: Uint8Array; mimeType: string; filename: string },
+  signal?: AbortSignal
+): Promise<string> {
+  const pnid = (creds?.phoneNumberId ?? "").trim()
+  const token = (creds?.accessToken ?? "").trim()
+  if (!pnid) throw new Error("WhatsApp Cloud API: phoneNumberId da loja ausente")
+  if (!token) throw new Error("WhatsApp Cloud API: accessToken da loja ausente")
+  const form = new FormData()
+  form.append("messaging_product", "whatsapp")
+  form.append("type", input.mimeType)
+  form.append("file", new Blob([input.bytes as BlobPart], { type: input.mimeType }), input.filename)
+  const res = await fetch(`${graphBase()}/${encodeURIComponent(pnid)}/media`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+    ...(signal ? { signal } : {}),
+  })
+  const json = (await res.json().catch(() => ({}))) as { id?: string; error?: GraphSendResponse["error"] }
+  if (!res.ok || typeof json.id !== "string" || !json.id) {
+    throw new WhatsAppCloudApiError(`WhatsApp Cloud API: falha ao subir o arquivo (${res.status}) — ${json.error?.message ?? res.statusText}`, {
+      status: res.status,
+      metaCode: typeof json.error?.code === "number" ? json.error.code : undefined,
+      metaSubcode: typeof json.error?.error_subcode === "number" ? json.error.error_subcode : undefined,
+    })
+  }
+  return json.id
+}
+
+/** Documento já enviado à Meta por `uploadMedia` (por id, nunca por link). */
+export async function sendDocumentByMediaId(
+  creds: WhatsAppCloudCredentials,
+  input: { toDigits: string; mediaId: string; filename: string; caption?: string },
+  signal?: AbortSignal
+): Promise<GraphSendResponse> {
+  const to = assertValidWhatsAppRecipientDigits(input.toDigits)
+  const id = (input.mediaId ?? "").trim()
+  if (!id) throw new Error("mediaId obrigatório")
+  const cap = (input.caption ?? "").trim()
+  return postMessages(
+    creds,
+    {
+      messaging_product: "whatsapp",
+      to,
+      type: "document",
+      document: { id, filename: input.filename, ...(cap ? { caption: cap } : {}) },
+    },
+    signal
+  )
 }
 
 export function firstOutboundWamid(res: GraphSendResponse): string {

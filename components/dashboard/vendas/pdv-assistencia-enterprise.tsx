@@ -125,6 +125,7 @@ import { resolveCupomRodape } from "@/lib/pdv-impressao-config"
 import { buildPagamentosResumo, type PdvReceiptInput } from "@/lib/escpos"
 import { PdvLoyaltyPanel, type PdvLoyaltySelection } from "@/components/fidelizacao/pdv/PdvLoyaltyPanel"
 import { PdvPostSaleDialog } from "./pdv-post-sale-dialog"
+import { CentralDocumentosVenda } from "./documentos-venda/central-documentos-venda"
 import { PdvAutoPrintFeedback } from "./pdv-auto-print-feedback"
 import { VendaEsperaModal } from "./venda-espera-modal"
 import {
@@ -1001,6 +1002,9 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
   const cartPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [postSalePrintOpen, setPostSalePrintOpen] = useState(false)
   const [postSalePrintInput, setPostSalePrintInput] = useState<PdvReceiptInput | null>(null)
+  // OMNI-PDV-DOCUMENTOS-WHATSAPP-001: central de documentos (PDF/WhatsApp) a partir do pós-venda.
+  const [postSalePedidoId, setPostSalePedidoId] = useState<string | null>(null)
+  const [docsVendaPedido, setDocsVendaPedido] = useState<string | null>(null)
   const [autoPrintInput, setAutoPrintInput] = useState<PdvReceiptInput | null>(null)
 
   // Somente itens reais do estoque — única fonte de catálogo no PDV Assistência
@@ -2311,6 +2315,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       setAutoPrintInput(_printInput)
     } else if (_hadItems) {
       setPostSalePrintInput(_printInput)
+      setPostSalePedidoId(result.saleId)
       setPostSalePrintOpen(true)
     }
 
@@ -3481,7 +3486,9 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         printInput={postSalePrintInput}
         impressaoConfig={impressaoConfig}
         onAfterClose={() => queueMicrotask(() => inputRef.current?.focus())}
+        onAbrirDocumentos={postSalePedidoId && storeIdKey ? () => setDocsVendaPedido(postSalePedidoId) : undefined}
       />
+      {storeIdKey && <CentralDocumentosVenda open={!!docsVendaPedido && !postSalePrintOpen} onOpenChange={(v) => !v && setDocsVendaPedido(null)} storeId={storeIdKey} pedidoId={docsVendaPedido} />}
 
       <PdvAutoPrintFeedback
         printInput={autoPrintInput}

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Printer, Copy, X, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react"
+import { Printer, Copy, X, AlertTriangle, CheckCircle2, Loader2, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -69,6 +69,8 @@ interface CupomNaoFiscalProps {
   data: CupomData
   /** Usado pelo pós-venda da Venda Completa; histórico mantém ação manual. */
   autoPrint?: boolean
+  /** Abre a central de documentos da venda (PDF / WhatsApp). Ausente = botão oculto. */
+  onAbrirDocumentos?: () => void
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -260,7 +262,7 @@ function toPdvReceiptInput(d: CupomData): PdvReceiptInput {
 
 // ── Component ──────────────────────────────────────────────────────────────────
 
-export function CupomNaoFiscal({ isOpen, onClose, data, autoPrint = false }: CupomNaoFiscalProps) {
+export function CupomNaoFiscal({ isOpen, onClose, data, autoPrint = false, onAbrirDocumentos }: CupomNaoFiscalProps) {
   const { toast } = useToast()
   const { impressaoConfig } = useStoreSettings()
   const isCancelada = data.status === "cancelada"
@@ -561,6 +563,17 @@ export function CupomNaoFiscal({ isOpen, onClose, data, autoPrint = false }: Cup
                 Copiar resumo
               </Button>
             </div>
+            {onAbrirDocumentos && (
+              <Button
+                variant="outline"
+                className="mt-2 h-10 w-full gap-2 border-border text-sm"
+                disabled={printing}
+                onClick={() => { onClose(); onAbrirDocumentos() }}
+              >
+                <FileText className="h-4 w-4" />
+                Documentos da venda: PDF e WhatsApp
+              </Button>
+            )}
             <Button
               variant="ghost"
               className="mt-2 h-9 w-full text-sm text-muted-foreground"
