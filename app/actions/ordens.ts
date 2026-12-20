@@ -97,7 +97,7 @@ function mapRows(rows: DbOrdemRow[]): PrismaOSRow[] {
  * Não lança: em falha de DB retorna array vazio.
  */
 export async function listOrdens(lojaId: string, filters?: ListOrdensFilters): Promise<OrdemServicoLeitura[]> {
-  await requireModuleAction(lojaId, "service")
+  await requireModuleAction(lojaId, "service", "leitura")
 
   const storeId = normalizeLojaId(lojaId)
   if (!storeId) return []
@@ -149,7 +149,7 @@ export async function getOrdem(
   osId: string,
   _opts?: { readOnly?: boolean },
 ): Promise<OrdemServicoLeitura | null> {
-  await requireModuleAction(lojaId, "service")
+  await requireModuleAction(lojaId, "service", "leitura")
 
   const storeId = normalizeLojaId(lojaId)
   const id = (osId ?? "").trim()

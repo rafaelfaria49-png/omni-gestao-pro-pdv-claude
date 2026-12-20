@@ -31,6 +31,7 @@ import { auth } from "@/auth"
 import { getOperatorLabelFromSession } from "@/lib/auth/session-operator"
 import { apiGuardFinanceiroEditEnterpriseOrLegacy } from "@/lib/auth/api-enterprise-guard"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
+import { assertEscritaPermitida, ehRecusaPorAssinatura, type TxEscrita } from "@/lib/saas/escrita-permitida"
 import {
   autorizarSessaoCaixaNaTx,
   CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA,
@@ -160,6 +161,9 @@ export async function POST(request: Request) {
                 if (e instanceof SessaoCaixaNaoAutorizadaV3) throw new RecebimentoLoteError(CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA, 403, e.message)
                 throw e
               }
+              // SAAS-002 (§6.3): depois do replay e da trava da sessão, antes de gravar.
+              // A recusa (EscritaRecusadaPorAssinatura) aborta a transação; o catch da rota a converte.
+              await assertEscritaPermitida(t as unknown as TxEscrita, storeId, { tipo: "movimento_caixa", acao: "recebimento", sessaoId: parsed.data.sessaoId })
             },
           },
         ),
@@ -207,6 +211,9 @@ export async function POST(request: Request) {
       itens: outcome.itens,
     })
   } catch (e) {
+    if (ehRecusaPorAssinatura(e)) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.codigo }, { status: 403, headers: { "Cache-Control": "no-store" } })
+    }
     if (isRecebimentoLoteError(e)) {
       return NextResponse.json(
         { ok: false, error: e.message, code: e.code, detalhes: e.detalhes },

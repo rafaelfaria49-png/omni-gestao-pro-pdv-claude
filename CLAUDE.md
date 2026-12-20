@@ -42,7 +42,7 @@ npm run dev          # Start dev server on 0.0.0.0:3000
 npm run dev:clean    # Kill port 3000 then start dev
 npm run build        # prisma generate + Next.js build (webpack)
 npm run lint         # ESLint
-npm run typecheck    # tsc --noEmit com heap de 4 GB (gate canônico de tipos)
+npm run typecheck    # tsc integral em lotes sequenciais, 4,5 GB por lote (gate canônico de tipos)
 npm run test         # Vitest
 
 # Database
@@ -56,8 +56,12 @@ Type-check without building: **`npm run typecheck`**.
 > Use o script, não `npx tsc --noEmit` cru. Desde a entrada do `@aws-sdk/client-s3`
 > (Contador HUB · storage R2), o grafo de tipos não cabe no heap default do Node
 > (~2 GB) e o `tsc` morre com *JavaScript heap out of memory* — sem relação com erro
-> de tipo. O script sobe o heap para 4 GB, o que basta para rodar a frio. `skipLibCheck`
-> já está ligado e os imports do SDK já são mínimos; o tamanho é inerente ao pacote.
+> de tipo. Com os modelos do SaaS nem 6 GB bastaram nos runners. O script
+> (`scripts/ci/typecheck-serial.mjs`, mesma base da PR #453) carrega o programa INTEIRO em cada
+> processo-filho e calcula diagnósticos de um lote de arquivos por vez (4,5 GB de heap por lote,
+> lote morto por memória é repetido em metades). Diagnósticos globais vêm de todos os lotes e a
+> soma de arquivos checados tem de bater com o inventário — cobertura integral, sem exclusões.
+> Ajuste: `TYPECHECK_BATCH_HEAP_MB`, `TYPECHECK_BATCH_SIZE`. `skipLibCheck` já está ligado.
 
 ## Architecture
 

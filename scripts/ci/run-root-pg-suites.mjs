@@ -71,6 +71,20 @@ export const MANIFESTO = [
   // OPS-V3-PRODUCT-CLOSURE-A3-001: corrida recusa do orçamento (HUB) × recebimento em lote do PDV no mesmo título.
   { db: "ops_v3_a3_qa_ci", envs: ["OPS_V3_A3_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-product-closure-a3-001/recusa-x-recebimento-lote.pg.test.ts"] },
   { db: "aparelhos_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/aparelhos/aparelhos.pg.test.ts", "test/aparelhos/imei-opcional.pg.test.ts"] },
+  // OMNI-SAAS-001A: baseline da base + dados legados + migration real + drift zero (scripts/saas/prepare-pg.mjs).
+  { db: "saas_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/saas.pg.test.ts"] },
+  // OMNI-SAAS-001B: cadastro self-service em banco próprio (a suíte 001A exige zero organizações).
+  { db: "saas_cadastro_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/cadastro/cadastro.pg.test.ts"] },
+  // OMNI-SAAS-002: enforcement, teste/vencimento, caixa aberto, replay, vagas, cron, plataforma (banco próprio).
+  { db: "saas_002_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/entitlement-002.pg.test.ts"] },
+  // OMNI-SAAS-003: cobrança recorrente com provedor SINTÉTICO (contratar, pagar, webhook, conciliar, cancelar, suspender, R-06).
+  { db: "saas_003_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/billing/billing.pg.test.ts"] },
+  // OMNI-SAAS-004B: Painel Comercial SaaS backend real (RBAC D-12, KPIs SQL, preço/desconto, auditoria, piloto, isolamento financeiro).
+  { db: "saas_004b_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/plataforma/plataforma.pg.test.ts"] },
+  // OMNI-SAAS-005: Comunicação automática, régua, elegibilidade dinâmica, descadastro, avisos internos e orçamento global do cron.
+  { db: "saas_005_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/comunicacao/comunicacao.pg.test.ts"] },
+  // OMNI-SAAS-006A: Prontidão integrada (F-01 anti-griefing, compatibilidade código antigo 5 migrations, rollout diário, capacidade do cron).
+  { db: "saas_006a_pg_ci", envs: ["SAAS_TEST_DATABASE_URL"], preparo: "saas", arquivos: ["lib/saas/release-readiness-006a.pg.test.ts"] },
   // OMNI-PDV-DOCUMENTOS-WHATSAPP-001: central de documentos (PDF/WhatsApp) sem efeito em estoque/caixa/financeiro/garantia.
   { db: "vendas_documentos_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/vendas-documentos/documentos-whatsapp.pg.test.ts"] },
   // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: custos comerciais, preparação, implantação, brindes e retroativa.
@@ -170,6 +184,8 @@ function main() {
       const env = { DATABASE_URL: url, DIRECT_URL: url, ...Object.fromEntries(grupo.envs.map((k) => [k, url])) }
       if (grupo.preparo === "aparelhos") {
         execFileSync(process.execPath, ["scripts/aparelhos/prepare-pg.mjs"], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] })
+      } else if (grupo.preparo === "saas") {
+        execFileSync(process.execPath, ["scripts/saas/prepare-pg.mjs"], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] })
       } else {
         prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", datamodel], env)
       }

@@ -1,0 +1,11 @@
+# Paridade com vercel.json ("0 9 * * *" = 09:00 UTC = 06:00 BRT, 1x/dia).
+[Unit]
+Description=OmniGestão Pro — cron comercial do SaaS 1x/dia (09:00 UTC)
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 UTC
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

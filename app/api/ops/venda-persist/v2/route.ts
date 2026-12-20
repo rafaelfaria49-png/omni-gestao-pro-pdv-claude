@@ -34,6 +34,7 @@ import {
 } from "@/lib/vendas/server-sale-numbering"
 import { resolveSaleNumberingWriter } from "@/lib/vendas/sale-numbering-runtime-gate"
 import { parseClientSaleId, SALE_WRITER_FLOW } from "@/lib/vendas/sale-identity-contracts"
+import { ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -187,6 +188,9 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ ok: true, replayed: result.replayed, venda: result.venda })
   } catch (e) {
+    // SAAS-002: recusa pelo modo comercial — nada foi gravado (nem número alocado); o PDV mantém a
+    // venda pendente no aparelho (ACTION_REQUIRED), nunca a descarta.
+    if (ehRecusaPorAssinatura(e)) return jsonError(e.message, e.codigo, 403, { regularizavel: e.regularizavel })
     if (e instanceof VinculoTituloVendaInvalido || e instanceof TituloReceberAlteradoError) {
       return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
     }

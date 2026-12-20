@@ -35,7 +35,7 @@ import type { Session } from "next-auth";
 import type { EventoTimeline, OrdemServico } from "@/types/os";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { recebimentoLoteAdvisoryLock } from "@/lib/financeiro/services/recebimento-lote-service";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { operacaoStatusToPrismaStatus } from "@/components/operacoes/lovable/utils/os-status";
@@ -93,7 +93,7 @@ export async function finalizarAtendimentoRapidoV3(
   storeId: string,
   input: AtendimentoRapidoInputV3,
 ): Promise<FinalizarAtendimentoRapidoResultV3> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
   const sid = (storeId ?? "").trim();
   assertActiveStoreId(sid, "Operações V3");
 

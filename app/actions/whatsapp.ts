@@ -19,7 +19,7 @@ type SendTextInput = {
 
 /** Server Action: envia texto via Cloud API e grava outbound (requer sessão). */
 export async function sendWhatsAppTextAction(input: SendTextInput) {
-  await requireModuleAction(input.storeId, "whatsapp")
+  await requireModuleAction(input.storeId, "whatsapp", "escrita_operacional")
 
   const session = await auth()
   if (!session?.user) return { ok: false as const, error: "Não autenticado" }
@@ -46,7 +46,7 @@ export async function sendWhatsAppTextFromRequestContext(
   conversationId: string,
   text: string
 ) {
-  await requireModuleAction(storeIdFromAssistecRequestForWrite(reqLike as unknown as Request) || "", "whatsapp")
+  await requireModuleAction(storeIdFromAssistecRequestForWrite(reqLike as unknown as Request) || "", "whatsapp", "escrita_operacional")
 
   const session = await auth()
   if (!session?.user) return { ok: false as const, error: "Não autenticado" }
@@ -70,7 +70,7 @@ export async function sendWhatsAppTemplateAction(input: {
   templateLanguage?: string
   templateComponents?: TemplateComponent[]
 }) {
-  await requireModuleAction(input.storeId, "whatsapp")
+  await requireModuleAction(input.storeId, "whatsapp", "escrita_operacional")
 
   const session = await auth()
   if (!session?.user) return { ok: false as const, error: "Não autenticado" }
@@ -98,7 +98,7 @@ export async function sendWhatsAppMediaAction(input: {
   caption?: string
   filename?: string
 }) {
-  await requireModuleAction(input.storeId, "whatsapp")
+  await requireModuleAction(input.storeId, "whatsapp", "escrita_operacional")
 
   const session = await auth()
   if (!session?.user) return { ok: false as const, error: "Não autenticado" }

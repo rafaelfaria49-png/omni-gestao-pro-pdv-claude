@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { Prisma, ContaReceberTitulo } from "@/generated/prisma";
 import type { OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { getSessionEntitlement } from "@/lib/auth/session-entitlement";
 import { verifyScopedSupervisorAuthorization } from "@/lib/auth/supervisor-authorization";
 import { revalidarSupervisor } from "@/lib/auth/supervisor-credentials";

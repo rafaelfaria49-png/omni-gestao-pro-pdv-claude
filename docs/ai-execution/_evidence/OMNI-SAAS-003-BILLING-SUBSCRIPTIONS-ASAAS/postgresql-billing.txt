@@ -1,0 +1,87 @@
+# OMNI-SAAS-003 · PostgreSQL 17 descartável (loopback 127.0.0.1:55497)
+
+## Preparo do zero (scripts/saas/prepare-pg.mjs · base origin/feat/omni-saas-002-entitlement-trial-user-limit)
+BASELINE_OK (origin/feat/omni-saas-002-entitlement-trial-user-limit antes de 20261124120000_saas_fundacao_comercial)
+DEPENDENCIAS_SQL_OK (travas de identificação da P02)
+MIGRATION_OK 20261116090000_identificadores_etiquetas_p03
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261126100000_gastos_perfis_autorizacao
+MIGRATION_OK 20261126110000_gastos_contas_writers
+MIGRATION_OK 20261126120000_gastos_readers_documentos
+MIGRATION_OK 20261126130000_gastos_operacoes_atomicas
+MIGRATION_OK 20261126140000_gastos_canais_fila_worker
+MIGRATION_OK 20261127100000_gastos_transferencia_interna
+MIGRATION_OK 20261127120000_gastos_cartoes_limites
+MIGRATION_OK 20261127140000_gastos_receitas_recebimentos_acessos
+MIGRATION_OK 20261128100000_gestor_money_assistente_vinculo_conversa
+MIGRATION_OK 20261129100000_gestor_money_conversa_web
+MIGRATION_OK 20261129120000_comercial_custos_preparacao
+MIGRATION_OK 20261130120000_comercial_custos_os
+MIGRATION_OK 20261207120000_ops_v3_os_status_cancelada
+MIGRATION_OK 20261208120000_supervisor_pin_individual
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+MIGRATION_OK 20261214120000_saas_billing_asaas
+INTEGRIDADE_003_OK checks=15 gatilhos=4
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+ROLLBACK_003_OK
+REAPLICACAO_003_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"ec1036fa323d768e19836085365f70d0"},"store_settings":{"n":3,"h":"9fdd2b57bf487c7ae56cd04db50b2c3d"},"admin_users":{"n":3,"h":"ed34c5de5ae6e07e140fa9b5f3d6bbf4"},"admin_user_stores":{"n":3,"h":"a18d74cb0b58fc93e0a1c4c58ed95f52"},"estoque_produtos":{"n":3,"h":"cb295c216c57dab5c303ba131a9cb890"}}
+INTEGRIDADE_OK checks=29 gatilhos=4
+DRIFT_ZERO
+
+## Rollback recusado com dados (down.sql em banco com cobranças)
+ERRO: ROLLBACK_RECUSADO: existem registros de cobrança do SAAS-003  → 209 cobranças e 440 operações preservadas
+
+## lib/saas/billing/billing.pg.test.ts (reporter verbose)
+ ✓ ambiente de cobrança > laboratório só com o banco atestado; produção literal-off; sandbox exige chave de homologação 10ms
+ ✓ contratação no teste (D-13: mantém os dias grátis) > dia 3 do teste: Pix contratado vence no fim do teste, status segue trialing e o acesso continua pleno 195ms
+ ✓ contratação no teste (D-13: mantém os dias grátis) > cartão durante o teste é recusado (o checkout não prova que preserva o início futuro) 32ms
+ ✓ contratação no teste (D-13: mantém os dias grátis) > Pix pago no teste: vira active com período a partir do fim do teste; webhook repetido não duplica efeito 127ms
+ ✓ teste vencido / limitado > cliente com teste vencido contrata em modo limitado: pending_payment, segue limitado até o pagamento 156ms
+ ✓ teste vencido / limitado > cartão aprovado no checkout hospedado (sem formulário próprio): vincula a assinatura e libera 102ms
+ ✓ teste vencido / limitado > cartão recusado: nenhuma assinatura, segue limitado; novo checkout só depois da expiração 152ms
+ ✓ idempotência externa e incerteza > duplo clique / duas abas / duas instâncias ao mesmo tempo: um cliente e uma assinatura no provedor 236ms
+ ✓ idempotência externa e incerteza > timeout DEPOIS do efeito (resposta perdida): a próxima tentativa concilia pela busca e não duplica 187ms
+ ✓ idempotência externa e incerteza > timeout ANTES do efeito: sem prova, nunca recria — após 3 conciliações vai para revisão e bloqueia novos efeitos 141ms
+ ✓ idempotência externa e incerteza > cron recupera operação de resultado desconhecido pela busca (sem criar) 104ms
+ ✓ webhook — rota real > sem token / token errado → 401; corpo inválido → 400; grande → 413; tipo desconhecido → 200 ignorado; desligado → 503 43ms
+ ✓ webhook — rota real > evento forjado com token válido: o corpo diz RECEIVED, a reconsulta diz pendente → nenhum acesso 268ms
+ ✓ webhook — rota real > fora de ordem: PAYMENT_CREATED/OVERDUE antigos chegando depois do pagamento não regridem o estado 151ms
+ ✓ webhook — rota real > Pix Automático: evento registrado e ignorado (gate próprio, não homologado) 16ms
+ ✓ worker de eventos — falha depois do registro, lease e recuperação > falha do provedor na reconsulta: evento fica pendente e o cron reprocessa 101ms
+ ✓ worker de eventos — falha depois do registro, lease e recuperação > worker que morreu no meio (processando com lease vencido) é retomado; cerca impede o antigo de concluir 87ms
+ ✓ worker de eventos — falha depois do registro, lease e recuperação > webhook perdido: pagamento no provedor sem evento é conciliado pelo cron 61ms
+ ✓ valor, pertencimento e estornos nunca liberam acesso > valor divergente (inclui pagamento parcial): cobrança marcada divergente, sem acesso 78ms
+ ✓ valor, pertencimento e estornos nunca liberam acesso > cobrança de assinatura que não pertence à organização: revisão, sem efeito em nenhuma org 55ms
+ ✓ valor, pertencimento e estornos nunca liberam acesso > estorno, estorno parcial e chargeback do período atual retiram o acesso pago sem nova carência 319ms
+ ✓ carência (D-07), vencimento, cancelamento e reativação > renovação vencida: pleno durante a carência, limitado depois; nunca cancela sozinho 153ms
+ ✓ carência (D-07), vencimento, cancelamento e reativação > active sem pagamento depois da carência é materializado em past_due pelo cron 128ms
+ ✓ carência (D-07), vencimento, cancelamento e reativação > cancelar renovação: acesso até o fim do período pago, sem apagar dados; depois limitado; reativar no período não cobra de novo 200ms
+ ✓ carência (D-07), vencimento, cancelamento e reativação > cancelada com período vencido: limitada; nova contratação cobra hoje (pending_payment) 188ms
+ ✓ carência (D-07), vencimento, cancelamento e reativação > cancelamento com DELETE de resultado incerto: reconsulta antes de concluir 144ms
+ ✓ carência (D-07), vencimento, cancelamento e reativação > preço por loja (D-03): 2 lojas = 2 × mensalidade, resolvido no servidor 89ms
+ ✓ suspensão administrativa tem precedência > suspender assinatura paga; pagamento durante a suspensão não levanta; reativação recalcula sem novo teste 195ms
+ ✓ suspensão administrativa tem precedência > contratar durante a suspensão: o efeito vai para statusAntesSuspensao 107ms
+ ✓ autorização, troca de administrador, vagas e isolamento > ADMIN+OWNER/BILLING gerencia; funcionário e ADMIN sem papel só veem; outra loja/org recusada 79ms
+ ✓ autorização, troca de administrador, vagas e isolamento > troca de administrador não duplica, não cancela nem transfere a assinatura 131ms
+ ✓ autorização, troca de administrador, vagas e isolamento > vagas contratadas = 2 por loja (proteção concorrente do SAAS-002 reaproveitada); nenhum usuário é desativado 151ms
+ ✓ autorização, troca de administrador, vagas e isolamento > isolamento multi-organização: pagar/cancelar A não toca B 244ms
+ ✓ autorização, troca de administrador, vagas e isolamento > Stripe legado: membro de organização comercial é contido; usuário legado não 44ms
+ ✓ R-06: venda pendente de caixa FECHADO dentro da janela > recusa vira CAIXA_ORIGINAL_FECHADO (leva ao retroativo); fora da janela continua recusa de assinatura; nada é gravado 406ms
+ ✓ revisão independente — correções (P1/P2) > P1-1: estorno conciliado de novo não reaplica a revogação nem empurra limitedSince 194ms
+ ✓ revisão independente — correções (P1/P2) > P1-2: Pix incerto bloqueia o cartão da mesma geração (nunca duas recorrências) 169ms
+ ✓ revisão independente — correções (P1/P2) > P1-2: Pix e cartão ao mesmo tempo (duas instâncias): uma única operação de contrato, um único efeito 218ms
+ ✓ revisão independente — correções (P1/P2) > P2-3: assinatura conciliada que não confere com o contrato vai para revisão e nunca é vinculada 174ms
+ ✓ revisão independente — correções (P1/P2) > P1-3: cancelamento sem prova — a tela mantém o Cancelar e o cron retoma até concluir 241ms
+ ✓ revisão independente — correções (P1/P2) > P1-3: checkout de resultado incerto (sem busca) vai para revisão depois da validade, sem recriar 132ms
+ ✓ revisão independente — correções (P1/P2) > P2-1: snapshot reconsultado antes de outro (worker lento) não regride a cobrança nem devolve acesso 313ms
+ ✓ revisão independente — correções (P1/P2) > P2-4: pagar a cobrança mais nova com a anterior em aberto não pula o mês; a tela mostra a mais antiga 211ms
+ ✓ revisão independente — correções (P1/P2) > P2-2: organização que não progride não trava o cron (toda tentativa é registrada) 50ms
+ ✓ revisão independente — correções (P1/P2) > P2-A (re-revisão): geração superada durante a chamada ao provedor — nada é vinculado, operação em revisão 125ms
+ ✓ revisão independente — correções (P1/P2) > cron: cancelamento incerto que não se aplica mais à assinatura vinculada vai para revisão (não trava a fila) 139ms
+ ✓ revisão independente — correções (P1/P2) > nits: cartão no último dia do teste é recusado; teste já contratado não pode ser estendido 105ms
+ ✓ separação financeira (§14) > a mensalidade é receita da plataforma: nenhuma tabela financeira/transacional do lojista mudou fora do cenário R-06 39ms
+ ✓ separação financeira (§14) > cobranças e eventos não podem ser apagados (gatilho) 77ms
+ Test Files  1 passed (1)
+      Tests  49 passed (49)

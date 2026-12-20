@@ -16,7 +16,7 @@ import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy";
 import type { Session } from "next-auth";
 import type { EventoTimeline, ObservacaoTecnica, OrdemServico, Tecnico } from "@/types/os";
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import {
   LOCAL_FISICO_LABEL_V3,

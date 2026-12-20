@@ -4,6 +4,7 @@ import { desktopVersionFromUserAgent } from "@/lib/desktop-distribution/platform
 import { auth } from "@/auth"
 import { destinoAposLogin, GESTOR_MONEY_DASHBOARD_PATH } from "@/lib/gestor-money/entrada-web"
 import { LoginForm } from "./login-form"
+import { resolverDisponibilidadeCadastro } from "@/lib/saas/cadastro/disponibilidade"
 
 /**
  * Rota canônica de entrada operacional do sistema — é o `start_url` do PWA
@@ -16,9 +17,10 @@ import { LoginForm } from "./login-form"
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ callbackUrl?: string | string[] }>
+  searchParams: Promise<{ callbackUrl?: string | string[]; email?: string | string[] }>
 }) {
-  const destino = destinoAposLogin((await searchParams).callbackUrl)
+  const params = await searchParams
+  const destino = destinoAposLogin(params.callbackUrl)
   const session = await auth()
   if (session?.user) {
     redirect(destino)
@@ -30,6 +32,13 @@ export default async function LoginPage({
     <LoginForm
       showDesktopDownload={!desktopVersionFromUserAgent(ua)}
       continuarGestorMoney={destino === GESTOR_MONEY_DASHBOARD_PATH}
+      emailInicial={emailInicial(params.email)}
+      mostrarRecuperacaoSenha={resolverDisponibilidadeCadastro().habilitado}
     />
   )
+}
+
+function emailInicial(v: string | string[] | undefined): string | undefined {
+  const e = (Array.isArray(v) ? v[0] : v)?.trim().toLowerCase()
+  return e && e.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(e) ? e : undefined
 }

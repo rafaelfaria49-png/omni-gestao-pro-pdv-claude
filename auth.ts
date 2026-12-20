@@ -6,6 +6,9 @@ import { prisma } from "@/lib/prisma"
 import bcrypt from "bcryptjs"
 import { isPlatformAuthority, resolveStoreModules } from "@/lib/auth/access-policy"
 import { isSessionRevocationEnabled, prismaAdminSessionStore, resolveAdminSession } from "@/lib/auth/admin-session"
+import { calcularEntitlementsSombra } from "@/lib/saas/entitlement-sombra"
+import { modulosDoPlano } from "@/lib/saas/enforcement"
+import { lerSaasFlags } from "@/lib/saas/flags"
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -13,6 +16,22 @@ const loginSchema = z.object({
 })
 
 const sessionStore = prismaAdminSessionStore(prisma)
+
+/**
+ * Lojas do token. Com enforcement efetivo traz também `organizationId` (recorte de módulos falha
+ * fechado). Coluna ausente (migration do SaaS não aplicada, Prisma P2022) ⇒ não existe loja comercial:
+ * cai na consulta de sempre. Flag desligada ⇒ consulta idêntica à anterior.
+ */
+async function lerLojasDoToken(ids: string[], enforceEfetivo: boolean): Promise<{ id: string; moduleAccess: unknown; organizationId?: string | null }[]> {
+  if (enforceEfetivo) {
+    try {
+      return await prisma.store.findMany({ where: { id: { in: ids } }, select: { id: true, moduleAccess: true, organizationId: true } })
+    } catch (e) {
+      if ((e as { code?: string })?.code !== "P2022") throw e
+    }
+  }
+  return prisma.store.findMany({ where: { id: { in: ids } }, select: { id: true, moduleAccess: true } })
+}
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
@@ -66,23 +85,69 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         if (!session.ok) return null
         token.sid = session.sid
       }
-      const platform = isPlatformAuthority(current)
+      // OMNI-SAAS-004B (D-12 / P0-1): relê `platform_operator_roles` no banco para impedir que
+      // PLATFORM_SUPORTE ou operadores REVOGADOS herdem `platformAuthority=true` ou `storeAccess="all"`.
+      let registroD12: { papel: string; revogadoEm: Date | null } | null = null
+      if (current.accessScope !== "STORE") {
+        try {
+          const linhas = await prisma.$queryRaw<{ papel: string; revogadoEm: Date | null }[]>`
+            SELECT "papel", "revogadoEm" FROM "platform_operator_roles" WHERE "adminUserId" = ${current.id} LIMIT 1`
+          registroD12 = linhas[0] ?? null
+        } catch (e) {
+          const err = e as { code?: string; meta?: { code?: string }; message?: string } | null
+          const tabelaAusente =
+            err?.code === "P2021" ||
+            err?.code === "P2022" ||
+            err?.meta?.code === "42P01" ||
+            /platform_operator_roles.*does not exist/i.test(String(err?.message ?? ""))
+          if (!tabelaAusente) throw e
+        }
+      }
+      const revogadoD12 = registroD12 !== null && registroD12.revogadoEm !== null
+      const suporteD12 = !revogadoD12 && registroD12?.papel === "PLATFORM_SUPORTE" && current.accessScope !== "STORE"
+      const platform =
+        !revogadoD12 &&
+        !suporteD12 &&
+        isPlatformAuthority(current) &&
+        (!registroD12 || registroD12.papel === "PLATFORM_ADMIN")
+      const platformOperatorRole: "PLATFORM_ADMIN" | "PLATFORM_SUPORTE" | null =
+        platform ? "PLATFORM_ADMIN" : suporteD12 ? "PLATFORM_SUPORTE" : null
+
       const memberships = current.adminUserStores.map((s) => s.storeId)
       const ids = memberships.length ? memberships : current.lojaId ? [current.lojaId] : []
-      const stores = platform ? [] : await prisma.store.findMany({
-        where: { id: { in: ids } }, select: { id: true, moduleAccess: true },
-      })
+      const enforceEfetivo = lerSaasFlags().entitlementEnforceEfetivo
+      const semLojasPorPapel = platform || suporteD12 || (revogadoD12 && current.accessScope === "PLATFORM")
+      const stores: { id: string; moduleAccess: unknown; organizationId?: string | null }[] = semLojasPorPapel ? [] : await lerLojasDoToken(ids, enforceEfetivo)
       token.name = current.name
       token.email = current.email
       token.role = current.role
       token.accessScope = current.accessScope
       token.platformAuthority = platform
+      token.platformOperatorRole = platformOperatorRole
       token.billingAccess = Boolean(current.stripeCustomerId && current.stripeSubscriptionId)
       token.lojaId = current.lojaId
       token.storeAccess = platform ? "all" : "restricted"
       token.allowedStoreIdsJson = JSON.stringify(stores.map((s) => s.id))
       token.storeModules = Object.fromEntries(stores.map((s) => [s.id, resolveStoreModules(s.moduleAccess)]))
       token.mustChangePassword = current.mustChangePassword
+      // OMNI-SAAS-001A/002 — entitlement comercial por loja, recalculado a cada resolução. Nunca
+      // derruba o login (falha = claim ausente; os gates consultam o banco nesse caso).
+      // SAAS-002 com `SAAS_ENTITLEMENT_ENFORCE=on`: o claim é APLICADO pelos gates e, nas lojas com
+      // organização, os módulos ficam restritos aos do plano contratado (o plano nunca concede módulo
+      // fora dele, mesmo que `Store.moduleAccess` tenha sido ampliado). Lojas legadas: inalteradas.
+      const planos: Record<string, string | null> = {}
+      const storeEntitlements = platform ? undefined : await calcularEntitlementsSombra(prisma, stores.map((s) => s.id), { planos })
+      if (storeEntitlements) token.storeEntitlements = storeEntitlements
+      else delete token.storeEntitlements
+      if (enforceEfetivo && token.storeModules) {
+        for (const s of stores) {
+          const comercial = Boolean(s.organizationId) || s.id in planos
+          if (!comercial || !token.storeModules[s.id]) continue
+          // Falha fechada (P2-02): sem o claim calculado, loja comercial fica sem módulos neste token
+          // (o próximo `auth()` recalcula); nunca herda `Store.moduleAccess` sem o recorte do plano.
+          token.storeModules[s.id] = storeEntitlements && s.id in planos ? modulosDoPlano(planos[s.id], token.storeModules[s.id]) : []
+        }
+      }
       return token
     },
   },

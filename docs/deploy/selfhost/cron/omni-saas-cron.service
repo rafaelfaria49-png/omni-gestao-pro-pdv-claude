@@ -1,0 +1,17 @@
+# Modelo: revisar antes de instalar. NÃO instalar em produção sem autorização do Founder.
+# /etc/systemd/system/omni-saas-cron.service + /usr/local/sbin/omni-saas-cron (omni-saas-cron.sh)
+[Unit]
+Description=OmniGestão Pro — cron comercial do SaaS (/api/cron/saas)
+After=omni-gestao.service
+Requires=omni-gestao.service
+
+[Service]
+Type=oneshot
+User=omni
+Group=omni
+EnvironmentFile=/etc/omni-gestao/runtime.env
+ExecStart=/usr/local/sbin/omni-saas-cron
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

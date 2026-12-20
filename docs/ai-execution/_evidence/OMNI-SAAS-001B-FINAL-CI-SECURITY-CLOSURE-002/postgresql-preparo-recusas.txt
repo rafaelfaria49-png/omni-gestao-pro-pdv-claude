@@ -1,0 +1,4 @@
+=== reexecutar sobre banco POPULADO (deve recusar sem DDL)
+BLOQUEIO_EXPLICITO_PG: o banco precisa estar VAZIO (nunca reseta banco populado).
+=== banco fora do padrão saas_*
+BLOQUEIO_EXPLICITO_PG: somente banco saas_* descartável.

@@ -29,6 +29,7 @@ import {
 } from "@/lib/financeiro/services"
 import { createMovimentacaoEntradaFromReceber } from "@/lib/financeiro/services/movimentacoes-service"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
+import { assertEscritaPermitida, ehRecusaPorAssinatura } from "@/lib/saas/escrita-permitida"
 import { logAuditoriaFinanceira, extractAuditoriaActor } from "@/lib/financeiro/services/auditoria-actor"
 import { PAY_EPS } from "@/lib/financeiro/contracts/valores"
 import { momentoDaOperacao, operacaoEstornadaNoLedger } from "@/lib/financeiro/recibo-recebimento"
@@ -239,6 +240,14 @@ export async function POST(request: Request) {
         if (e instanceof SessaoCaixaNaoAutorizadaV3) {
           return { kind: "erro" as const, code: CODIGO_SESSAO_CAIXA_NAO_AUTORIZADA, status: 403, mensagem: e.message }
         }
+        throw e
+      }
+      // SAAS-002 (§6.3): recebimento NOVO em modo limitado só na sessão aberta antes do limite e
+      // dentro de 24 h. O replay acima já devolveu o original sem passar por aqui. Nada foi gravado.
+      try {
+        await assertEscritaPermitida(tx, storeId, { tipo: "movimento_caixa", acao: "recebimento", sessaoId: sessao.id })
+      } catch (e) {
+        if (ehRecusaPorAssinatura(e)) return { kind: "erro" as const, code: e.codigo, status: 403, mensagem: e.message }
         throw e
       }
 

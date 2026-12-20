@@ -3,7 +3,7 @@
 import { leituraEmpresaWhere, requireLeituraOperacionalEmpresa } from "@/lib/gastos/read-scope"
 import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { localKeyContaReceberOSV3 } from "@/lib/operacoes-v3/payment-model";
 import { prisma } from "@/lib/prisma";

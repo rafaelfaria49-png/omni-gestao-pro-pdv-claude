@@ -137,6 +137,15 @@ const withPWA = withPWAInit({
 })
 
 const isVercel = process.env.VERCEL === "1"
+/**
+ * SAAS-001B-FINAL-CI-SECURITY-CLOSURE-002 — orçamento de memória do build na Vercel.
+ * A máquina padrão de build (8 GB) matou o worker do Webpack por OOM (SIGKILL) no Preview da #454.
+ * Mesma solução de infraestrutura da PR #453 (somente config de build, sem efeito no bundle):
+ * 2 CPUs de build, sem cache persistente do Webpack e paralelismo limitado. Vale para TODO build
+ * na Vercel (Preview e Production): o Production usa a mesma máquina e herdaria o mesmo OOM no merge.
+ * Local e CI (GitHub Actions) não mudam.
+ */
+const limitarMemoriaBuild = isVercel
 
 /**
  * Build portátil self-host (INFRA-OMNI-SELF-HOSTING-003). Só `scripts/selfhost/build-release.mjs`
@@ -217,7 +226,17 @@ const nextConfig = {
     // dos workers. Isole as compilações sequenciais para liberar memória entre elas.
     webpackBuildWorker: true,
     webpackMemoryOptimizations: true,
+    ...(limitarMemoriaBuild && { cpus: 2 }),
   },
+  ...(limitarMemoriaBuild && {
+    webpack(config, { dev }) {
+      if (!dev) {
+        config.cache = false
+        config.parallelism = 8
+      }
+      return config
+    },
+  }),
   env,
   /**
    * CATALOGO-APARELHOS-SEEDS-TRACING-002 — o loader server-only (`lib/catalogo-aparelhos/

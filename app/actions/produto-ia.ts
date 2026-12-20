@@ -34,7 +34,7 @@ export async function salvarProdutoIAMetadata(
   productId: string,
   meta: ProdutoIAMetadata,
 ): Promise<{ ok: true }> {
-  await requireModuleAction(storeId, "ai")
+  await requireModuleAction(storeId, "ai", "leitura")
 
   const gate = await requireCadastrosActionAccess(storeId, "hub");
   const sid = gate.storeId;

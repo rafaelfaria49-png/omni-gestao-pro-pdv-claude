@@ -133,7 +133,7 @@ function pct(part: number, total: number): number {
  * Importante: se alguma tabela/model não existir no banco em produção, `withPrismaSafe` retorna 0 sem quebrar UI.
  */
 export async function getCadastrosDashboardStats(storeId: string): Promise<CadastrosDashboardStats> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   const { storeId: sid } = await requireCadastrosActionAccess(storeId, "hub");
   storeId = sid;
@@ -360,7 +360,7 @@ export type FornecedorDTO = {
 };
 
 export async function listFornecedores(storeId: string): Promise<FornecedorDTO[]> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   const { storeId: sid } = await requireCadastrosActionAccess(storeId, "hub");
   const rows = await prisma.fornecedor.findMany({
@@ -404,7 +404,7 @@ export async function upsertFornecedor(
     active?: boolean;
   }
 ): Promise<{ id: string }> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "escrita_operacional")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   const atual = input.id
@@ -473,7 +473,7 @@ export type CategoriaCadastroDTO = {
 };
 
 export async function listCategorias(storeId: string): Promise<CategoriaCadastroDTO[]> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   const sid = await requireCadastrosStoreAccess(storeId);
   const rows = await prisma.categoriaCadastro.findMany({
@@ -493,7 +493,7 @@ export async function upsertCategoria(
   storeId: string,
   input: { id?: string; name: string; type: CategoriaCadastroType; active?: boolean }
 ): Promise<{ id: string; name: string }> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "escrita_operacional")
 
   const sid = await requireCadastrosStoreAccess(storeId);
   const type = input.type || "geral";
@@ -549,7 +549,7 @@ export type MarcaCadastroDTO = {
 };
 
 export async function listMarcas(storeId: string): Promise<MarcaCadastroDTO[]> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   const rows = await prisma.marcaCadastro.findMany({
@@ -569,7 +569,7 @@ export async function upsertMarca(
   storeId: string,
   input: { id?: string; name: string; type?: string; active?: boolean }
 ): Promise<{ id: string; name: string }> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "escrita_operacional")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   // Marca é nome próprio de fabricante: grafia preservada ("LG", "iPhone", "Xiaomi").
@@ -625,7 +625,7 @@ export async function upsertMarca(
 export async function listCategoriasMarcasUsadasEmProduto(
   storeId: string
 ): Promise<{ categorias: string[]; marcas: string[] }> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   try {
@@ -667,7 +667,7 @@ export type TecnicoDTO = {
 };
 
 export async function listTecnicos(storeId: string): Promise<TecnicoDTO[]> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "leitura")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   const rows = await prisma.tecnico.findMany({
@@ -700,7 +700,7 @@ export async function upsertTecnico(
     active?: boolean;
   }
 ): Promise<{ id: string }> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   const atual = input.id
@@ -758,7 +758,7 @@ function jsonStringArray(v: unknown): string[] {
 }
 
 export async function listEquipamentosModelos(storeId: string): Promise<EquipamentoModeloDTO[]> {
-  await requireModuleAction(storeId, "deviceCatalog")
+  await requireModuleAction(storeId, "deviceCatalog", "leitura")
 
   storeId = (await requireCadastrosActionAccess(storeId, "shared")).storeId;
   const rows = await prisma.equipamentoModelo.findMany({
@@ -795,7 +795,7 @@ export async function upsertEquipamentoModelo(
     active?: boolean;
   }
 ): Promise<{ id: string }> {
-  await requireModuleAction(storeId, "deviceCatalog")
+  await requireModuleAction(storeId, "deviceCatalog", "escrita_operacional")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   // Modelo e marca são grafias de fabricante ("iPhone 11", "Galaxy A15"): só limpeza de espaços.
@@ -840,7 +840,7 @@ export async function upsertEquipamentoModelo(
 }
 
 export async function countProdutoImagens(storeId: string): Promise<{ total: number; distinctProducts: number }> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   const total = await withPrismaSafe((db) => db.productMedia.count({ where: { storeId } }), 0);
@@ -859,7 +859,7 @@ export async function countProdutoImagens(storeId: string): Promise<{ total: num
 }
 
 export async function countMarketplaceListings(storeId: string): Promise<{ total: number; pending: number }> {
-  await requireModuleAction(storeId, "marketplace")
+  await requireModuleAction(storeId, "marketplace", "leitura")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   const total = await withPrismaSafe((db) => db.marketplaceListing.count({ where: { storeId } }), 0);
@@ -1023,7 +1023,7 @@ function fmtDateISO(d: Date | null | undefined): string {
 }
 
 export async function listClientes(storeId: string): Promise<ClienteDTO[]> {
-  await requireModuleAction(storeId, "sharedCatalog")
+  await requireModuleAction(storeId, "sharedCatalog", "leitura")
 
   const gate = await requireCadastrosActionAccess(storeId, "shared");
   storeId = gate.storeId;
@@ -1133,7 +1133,7 @@ export async function createCliente(
    */
   opcoes?: { idempotencyKey?: string },
 ): Promise<{ id: string }> {
-  await requireModuleAction(storeId, "sharedCatalog")
+  await requireModuleAction(storeId, "sharedCatalog", "escrita_operacional")
 
   const gate = await requireCadastrosActionAccess(storeId, "shared");
   const principal = cadastrosAuditPrincipalFromSession(gate.session);
@@ -1182,7 +1182,7 @@ export async function updateCliente(
     active: boolean;
   }>
 ): Promise<void> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "escrita_operacional")
 
   const gate = await requireCadastrosActionAccess(storeId, "hub");
   const principal = cadastrosAuditPrincipalFromSession(gate.session);
@@ -1212,7 +1212,7 @@ function produtoMetadataRecord(v: unknown): Record<string, unknown> | null {
 }
 
 export async function listProdutos(storeId: string, opts?: { q?: string }): Promise<ProdutoDTO[]> {
-  await requireModuleAction(storeId, "sharedCatalog")
+  await requireModuleAction(storeId, "sharedCatalog", "leitura")
 
   const acesso = await requireCadastrosActionAccess(storeId, "shared");
   storeId = acesso.storeId;
@@ -1356,7 +1356,7 @@ export async function listProdutos(storeId: string, opts?: { q?: string }): Prom
  * propagada para o chamador decidir — ver `listProdutosPaginado`.
  */
 export async function getUltimoBatchProdutos(storeId: string): Promise<string | null> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   return resolverUltimoBatchProdutos(storeId);
@@ -1412,7 +1412,7 @@ export async function listProdutosPaginado(
     };
   },
 ): Promise<ListagemProdutosResultado> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   const filtros: ProdutosListagemFiltros = opts?.filters ?? {};
@@ -1536,7 +1536,7 @@ export async function lookupProdutoPorBarcodeLocal(
   storeId: string,
   rawBarcode: string,
 ): Promise<BarcodeLocalLookupResult> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   const validation = validarGtin(rawBarcode);
@@ -1635,7 +1635,7 @@ export async function upsertProduto(
     [key: string]: unknown;
   }
 ): Promise<UpsertProdutoResult> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "escrita_operacional")
 
   // CAD-R2-006: esta action é adapter fino. Autoridade real = gate (store) +
   // principal da sessão. Duplicate/metadata/fiscal/normalização/audit pertencem
@@ -1912,7 +1912,7 @@ export async function getConferenciaLote(
   storeId: string,
   batchId: string,
 ): Promise<ConferenciaLoteDTO | null> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   const sid = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   const bid = (batchId ?? "").trim();
@@ -2009,7 +2009,7 @@ export async function aplicarConferenciaLote(
   }>,
   opts?: { revisadoPor?: string },
 ): Promise<AplicarConferenciaResult> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "escrita_operacional")
 
   const gate = await requireCadastrosActionAccess(storeId, "hub");
   const sid = gate.storeId;
@@ -2148,7 +2148,7 @@ export async function deleteProduto(
 ): Promise<DeleteProdutoResult> {
   let sid: string;
   try {
-    await requireModuleAction(storeId, "catalog")
+    await requireModuleAction(storeId, "catalog", "escrita_operacional")
     sid = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : "Não autorizado" };
@@ -2202,7 +2202,7 @@ export async function deleteProduto(
 }
 
 export async function listServicos(storeId: string): Promise<ServicoDTO[]> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "leitura")
 
   const sid = await requireCadastrosStoreAccess(storeId);
   const rows = await prisma.servico.findMany({
@@ -2239,7 +2239,7 @@ export async function upsertServico(
     active?: boolean;
   }
 ): Promise<{ id: string }> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   const sid = await requireCadastrosStoreAccess(storeId);
   const atualServico = input.id
@@ -2558,7 +2558,7 @@ export async function resolverCodigoBarras(
   _storeId: string,
   rawBarcode: string,
 ): Promise<ResolverCodigoBarrasResult> {
-  await requireModuleAction(_storeId, "catalog")
+  await requireModuleAction(_storeId, "catalog", "leitura")
 
   await requireCadastrosActionAccess(_storeId, "hub");
   const classificacao = classificarBarcode(rawBarcode);

@@ -55,7 +55,8 @@ describe("actions P03: sessão, módulo, loja e gate antes de serviço", () => {
   })
   it("serviço recebe só contexto derivado do servidor", async () => {
     expect(await listIdentificacaoTargets("a", "camiseta")).toMatchObject({ ok: true })
-    expect(h.module).toHaveBeenCalledWith("a", "catalog")
+    // SAAS-002: a classe do inventário de escritas vai junto (listar alvos é leitura).
+    expect(h.module).toHaveBeenCalledWith("a", "catalog", "leitura")
     expect(h.access).toHaveBeenCalledWith("a", "hub")
     expect(h.list).toHaveBeenCalledWith({}, { storeId: "a", principal: { userId: "user-a", displayLabel: "QA" } }, "camiseta")
   })

@@ -1,0 +1,86 @@
+name: SaaS - jornada Playwright (laboratório)
+
+# OMNI-SAAS-006A-AWS-RECONCILIATION-001: a jornada SaaS (fases A–F de
+# scripts/saas/run-cadastro-e2e.mjs) só rodava na máquina local. Aqui roda em PostgreSQL
+# descartável do runner, com build de produção e `next start` em loopback. Nada sai da máquina:
+# email em modo registro, Turnstile em modo laboratório, cobrança com provedor sintético,
+# sem VERCEL* e sem credencial produtiva. Nenhum deploy.
+
+on:
+  pull_request:
+    paths:
+      - "lib/saas/**"
+      - "app/api/saas/**"
+      - "app/api/platform/saas/**"
+      - "app/api/webhooks/billing/**"
+      - "app/api/cron/saas/**"
+      - "app/(saas)/**"
+      - "app/cadastro/**"
+      - "components/platform/**"
+      - "scripts/saas/**"
+      - "e2e/saas-cadastro/**"
+      - "e2e/saas-cadastro.playwright.config.ts"
+      - "prisma/migrations/*saas*/**"
+      - ".github/workflows/saas-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: saas-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  saas-journey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: saas_e2e
+          POSTGRES_PASSWORD: isolated_ci_only
+          POSTGRES_DB: saas_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U saas_e2e -d saas_e2e"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      MIGRATION_AUTHORITY_ENABLED: "false"
+      NODE_OPTIONS: --max-old-space-size=6144
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Base da PR para o baseline do prepare-pg
+        run: git fetch --no-tags origin "${{ github.base_ref || 'main' }}:refs/remotes/origin/${{ github.base_ref || 'main' }}"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build de produção sem migrations e sem banco
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee /tmp/saas-e2e-build.log
+          grep -q MIGRATION_SKIPPED /tmp/saas-e2e-build.log
+        env:
+          AUTH_SECRET: isolated-saas-e2e-build-only
+          AUTH_TRUST_HOST: "true"
+          NEXTAUTH_URL: http://localhost:3005
+      - run: npx playwright install --with-deps chromium
+      - name: Jornada SaaS A–F (laboratório isolado)
+        run: node scripts/saas/run-cadastro-e2e.mjs
+        env:
+          SAAS_TEST_DATABASE_URL: postgresql://saas_e2e:isolated_ci_only@127.0.0.1:5432/saas_e2e
+          SAAS_BASE_REF: origin/${{ github.base_ref || 'main' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: saas-e2e
+          path: test-results/saas-cadastro/
+          retention-days: 7
