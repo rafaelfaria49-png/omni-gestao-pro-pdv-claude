@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Receipt, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react"
+import { Receipt, Loader2, AlertTriangle, CheckCircle2, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -21,6 +21,8 @@ export interface PdvPostSaleDialogProps {
   impressaoConfig: PdvImpressaoConfig
   logoUrl?: string
   onAfterClose?: () => void
+  /** Abre a central de documentos da venda (PDF / WhatsApp). Ausente = botão oculto. */
+  onAbrirDocumentos?: () => void
 }
 
 export function PdvPostSaleDialog({
@@ -30,6 +32,7 @@ export function PdvPostSaleDialog({
   impressaoConfig,
   logoUrl,
   onAfterClose,
+  onAbrirDocumentos,
 }: PdvPostSaleDialogProps) {
   const { toast } = useToast()
   const [printing, setPrinting] = useState(false)
@@ -212,6 +215,18 @@ export function PdvPostSaleDialog({
             </Button>
           )}
         </div>
+        {onAbrirDocumentos && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-9 w-full gap-2 text-xs text-muted-foreground"
+            disabled={printing}
+            onClick={() => { close(); onAbrirDocumentos() }}
+          >
+            <FileText className="h-4 w-4" />
+            Documentos da venda: PDF e WhatsApp
+          </Button>
+        )}
       </DialogContent>
     </Dialog>
   )

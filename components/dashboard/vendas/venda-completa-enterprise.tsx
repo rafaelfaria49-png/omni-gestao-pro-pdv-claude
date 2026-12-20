@@ -101,6 +101,7 @@ import {
 } from "@/lib/pdv-hold"
 import { usePdvCapabilities } from "@/lib/pdv/use-pdv-capabilities"
 import { VendaAparelhoDialog, DocumentosAparelhoDialog, liberarReservaAparelho, nomeLinhaAparelho, type LinhaAparelho } from "@/components/aparelhos/VendaAparelhoDialog"
+import { CentralDocumentosVenda } from "./documentos-venda/central-documentos-venda"
 import { useDestinoCadastroRapido } from "@/components/aparelhos/DestinoCadastroRapidoDialog"
 import { useAparelhosVendaHabilitado } from "@/components/aparelhos/use-aparelhos-venda"
 import { AVISO_VENDA_SEM_IMEI, normalizarImeiPendente, type ImeiPendentePedido } from "@/lib/aparelhos/pendencia-imei"
@@ -327,6 +328,9 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
   const aparelhosHabilitado = useAparelhosVendaHabilitado()
   const [aparelhoDialog, setAparelhoDialog] = useState<{ open: boolean; produtoId: string | null }>({ open: false, produtoId: null })
   const [docsAparelhoPedido, setDocsAparelhoPedido] = useState<string | null>(null)
+  // OMNI-PDV-DOCUMENTOS-WHATSAPP-001: central de documentos (PDF/WhatsApp) a partir do cupom.
+  const [cupomPedidoId, setCupomPedidoId] = useState<string | null>(null)
+  const [docsVendaPedido, setDocsVendaPedido] = useState<string | null>(null)
   const [expandedLineId, setExpandedLineId] = useState<string | null>(null)
 
   // ── Desconto global ───────────────────────────────────────────────────────
@@ -1601,6 +1605,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       // (PENDING já retornou acima — nunca abre cupom pendente.)
       setCupomData(cupom)
       if (cart.some((l) => l.device || l.imeiPendente)) setDocsAparelhoPedido(result.saleId)
+      setCupomPedidoId(result.saleId)
       setIsPaymentOpen(false)
       setCupomOpen(true)
 
@@ -1688,6 +1693,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       desconto: totalPerLineDiscount + discountReais > 0 ? totalPerLineDiscount + discountReais : undefined,
     })
     if (cart.some((l) => l.device || l.imeiPendente)) setDocsAparelhoPedido(pedidoId)
+    setCupomPedidoId(pedidoId)
     setCupomOpen(true)
     toast({
       title: r.resultado.replay ? "Negociação já estava registrada" : "Negociação registrada",
@@ -3049,6 +3055,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         />
       )}
       <DocumentosAparelhoDialog open={!!docsAparelhoPedido && !cupomOpen} onOpenChange={(v) => !v && setDocsAparelhoPedido(null)} storeId={storeId} pedidoId={docsAparelhoPedido} />
+      <CentralDocumentosVenda open={!!docsVendaPedido && !cupomOpen} onOpenChange={(v) => !v && setDocsVendaPedido(null)} storeId={storeId} pedidoId={docsVendaPedido} />
 
       {/* ── Cupom não fiscal ── */}
       {cupomData && (
@@ -3057,6 +3064,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
           onClose={() => setCupomOpen(false)}
           data={cupomData}
           autoPrint={impressaoConfig.imprimirAutomatico}
+          onAbrirDocumentos={cupomPedidoId && storeId && !docsAparelhoPedido ? () => setDocsVendaPedido(cupomPedidoId) : undefined}
         />
       )}
     </div>
