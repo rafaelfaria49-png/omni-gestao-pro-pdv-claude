@@ -1,4 +1,5 @@
 import { flagLigada, lerSaasFlags } from "@/lib/saas/flags"
+import { ambienteDeploySaas } from "@/lib/saas/ambiente-deploy"
 
 /**
  * Quando o cadastro self-service (e a recuperação de senha do SaaS) aceita pedidos — SAAS-001B.
@@ -11,8 +12,9 @@ import { flagLigada, lerSaasFlags } from "@/lib/saas/flags"
  * Laboratório (`SAAS_CADASTRO_LABORATORIO=on`): homologação sintética. "Loopback + não-Production"
  * NÃO basta (um túnel SSH para um banco real também é loopback). Exige TODOS:
  *  1. identidade explícita do laboratório em `SAAS_LABORATORIO_ID`;
- *  2. processo fora de qualquer ambiente hospedado da Vercel (`VERCEL`, `VERCEL_ENV` de
- *     production/preview ou `VERCEL_URL` presentes = recusa);
+ *  2. processo fora de qualquer ambiente hospedado — Vercel (`VERCEL`, `VERCEL_ENV` de
+ *     production/preview ou `VERCEL_URL` presentes) OU self-host AWS (`OMNI_DEPLOY_PLATFORM`
+ *     = selfhost, inclusive staging) = recusa;
  *  3. `DATABASE_URL` E `DIRECT_URL` válidas, loopback, porta explícita, banco `saas_*`, sem
  *     parâmetros que redirecionem a conexão (`host=`, `options=`…) e apontando para o MESMO
  *     host/porta/banco/usuário;
@@ -81,10 +83,9 @@ export function bancoLaboratorio(env: Env): BancoLaboratorio | null {
   return a.host === b.host && a.porta === b.porta && a.banco === b.banco && a.usuario === b.usuario ? a : null
 }
 
+/** Vercel (marcadores VERCEL*) ou self-host AWS — ver `lib/saas/ambiente-deploy.ts`. */
 export function ambienteHospedado(env: Env): boolean {
-  const vercel = (env.VERCEL ?? "").trim()
-  const vercelEnv = (env.VERCEL_ENV ?? "").trim().toLowerCase()
-  return (vercel !== "" && vercel !== "0") || vercelEnv === "production" || vercelEnv === "preview" || (env.VERCEL_URL ?? "").trim() !== ""
+  return ambienteDeploySaas(env).hospedado
 }
 
 /** Itens 1–3 do laboratório (sem rede). */

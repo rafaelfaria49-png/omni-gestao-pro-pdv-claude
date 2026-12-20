@@ -62,6 +62,7 @@ vira produção, a política de datasource recusa o banco e o preflight impede o
 - **IA:** `OPENAI_API_KEY`(S), `OPENROUTER_API_KEY`(S), `GEMINI_API_KEY`/`GOOGLE_*`(S), modelos `*_MODEL`.
 - **Fiscal (dormente):** `FISCAL_A1_PFX_B64_LOJA_1`(S), `FISCAL_A1_SENHA_LOJA_1`(S), demais `FISCAL_*`. A execução WSDL externa continua **recusada** fora da Vercel canônica (ver README).
 - **Contador:** `CONTADOR_*`(S para secrets/PIN).
+- **SaaS comercial (OMNI-SAAS-006A, candidata #468 — nenhuma definida em produção hoje):** todos os gates leem a identidade de `lib/deploy/deployment-runtime.mjs` via `lib/saas/ambiente-deploy.ts` (self-host = hospedado; `OMNI_DEPLOY_ENV` ≠ `preview`/`development` = produção). Na produção AWS: sandbox Asaas, laboratório, modo demo e vínculo de piloto são recusados; cobrança real, cadastro público e envio real seguem travados por literais no código. `SAAS_PROXY_CONFIAVEL=nginx` só com Cloudflare em DNS only (ou `real_ip_header CF-Connecting-IP` + faixas da Cloudflare no Nginx); sem ele o limite por IP é um balde único. `CRON_SECRET`(S) só com o timer `cron/omni-saas-cron.*` instalado (vercel.json não roda fora da Vercel). Demais: `SAAS_*`, `ASAAS_*`(S), `RESEND_API_KEY`(S), `TURNSTILE_*`(S).
 - **Flags de produto (copiar exatamente):** `SALE_SERVER_NUMBERING_ENABLED`, `VESTUARIO_*`, `GESTAO_LOJAS_CONTATO_*`, `BARCODE_LOOKUP_PROVIDERS`, `COSMOS_API_KEY`(S), `DESKTOP_*`.
 
 Nomes de produção na Vercel em 2026-12-17 (41): ADMIN_DEFAULT_PASSWORD, ASSISTEC_SUBSCRIPTION_SECRET,

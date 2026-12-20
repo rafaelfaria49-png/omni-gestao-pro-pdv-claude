@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma"
 import { resolverOperadorPlataforma } from "@/lib/saas/plataforma/rbac"
 import { PlataformaComercial, type AbaPlataforma } from "@/components/platform/SolicitacoesTeste"
 import { resolverDemoPlataformaPermitido } from "@/components/platform/comercial/contratos"
+import { ambienteDeploySaas } from "@/lib/saas/ambiente-deploy"
 
 export const dynamic = "force-dynamic"
 
@@ -18,7 +19,8 @@ export default async function PlatformPage({
 
   const params = searchParams ? await searchParams : undefined
   const abaInicial: AbaPlataforma = params?.aba === "comercial" ? "comercial" : "pilotos"
-  const demoPermitido = resolverDemoPlataformaPermitido()
+  // AWS self-host não tem VERCEL_ENV: a recusa em produção vem da identidade canônica.
+  const demoPermitido = !ambienteDeploySaas().producao && resolverDemoPlataformaPermitido()
 
   return (
     <PlataformaComercial

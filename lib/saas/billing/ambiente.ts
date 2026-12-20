@@ -1,4 +1,5 @@
 import { laboratorioPermitidoPorAmbiente } from "@/lib/saas/cadastro/disponibilidade"
+import { ambienteDeploySaas } from "@/lib/saas/ambiente-deploy"
 import { flagLigada } from "@/lib/saas/flags"
 
 /**
@@ -9,7 +10,7 @@ import { flagLigada } from "@/lib/saas/flags"
  *    loopback `saas_*` (itens 1–3) e, nas rotas que gravam, a atestação do banco (`laboratorio.ts`).
  *  · `sandbox` — Asaas Sandbox OFICIAL. Origem fixa `https://api-sandbox.asaas.com` (allowlist no
  *    código, sem override por variável ou por requisição); só chave de homologação (`$aact_hmlg_`);
- *    recusado em `VERCEL_ENV=production`.
+ *    recusado em produção (`VERCEL_ENV=production` ou self-host AWS de produção/conflito).
  *  · `producao` — DESLIGADO PERMANENTEMENTE nesta etapa: `COBRANCA_PRODUCAO_LIBERADA` é um literal
  *    `false`. Nenhuma variável liga produção; isso exige mudança de código revisada (SAAS-006).
  *
@@ -68,7 +69,7 @@ export function resolverAmbienteCobranca(env: Env = process.env): ResolucaoAmbie
     return { ok: true, ambiente: { modo: "laboratorio", webhookToken } }
   }
   if (pedido === "sandbox") {
-    if ((env.VERCEL_ENV ?? "").trim().toLowerCase() === "production") return { ok: false, motivo: "sandbox_em_producao" }
+    if (ambienteDeploySaas(env).producao) return { ok: false, motivo: "sandbox_em_producao" }
     const apiKey = (env.ASAAS_API_KEY ?? "").trim()
     if (!/^\$aact_hmlg_[A-Za-z0-9_+/=:.-]{10,400}$/.test(apiKey)) return { ok: false, motivo: "chave_sandbox_invalida" }
     if (!tokenWebhookValido(webhookToken)) return { ok: false, motivo: "token_webhook_ausente" }

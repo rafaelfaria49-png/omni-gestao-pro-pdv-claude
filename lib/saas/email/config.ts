@@ -4,7 +4,7 @@ import { criarAdaptadorResend } from "@/lib/saas/email/resend"
 import type { AdaptadorEmail } from "@/lib/saas/email/tipos"
 import { modeloAutorizadoParaEnvioReal } from "@/lib/saas/comunicacao/politica"
 import { resolverAmbienteComunicacao } from "@/lib/saas/comunicacao/elegibilidade"
-import { ambienteHospedado } from "@/lib/saas/cadastro/disponibilidade"
+import { ambienteDeploySaas } from "@/lib/saas/ambiente-deploy"
 
 /**
  * Escolha do adaptador de email (falha FECHADA para envio real).
@@ -66,7 +66,8 @@ export function resolverConfiguracaoEmail(env: Env = process.env, deps: { fetchI
   if (ambienteCom === "bloqueado_contradicao") {
     // Revisão independente 006A: em ambiente hospedado isto derruba também os transacionais (que
     // ficam `registrado`, terminal) — nunca em silêncio: evento estruturado, sem PII.
-    if (ambienteHospedado(env)) console.error(JSON.stringify({ event: "saas_email_ambiente_contraditorio", v: 1, vercelEnv: (env.VERCEL_ENV ?? "").trim() || null }))
+    const amb = ambienteDeploySaas(env)
+    if (amb.hospedado) console.error(JSON.stringify({ event: "saas_email_ambiente_contraditorio", v: 1, plataforma: amb.plataforma, producao: amb.producao }))
     return { modo: "registro", motivo: "ambiente_contraditorio", adaptador: registro }
   }
   const temSinalLaboratorioExplicito =

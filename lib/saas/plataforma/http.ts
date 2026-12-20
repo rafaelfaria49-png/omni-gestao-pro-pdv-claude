@@ -1,6 +1,7 @@
 import "server-only"
 import { z } from "zod"
 import { OperacaoAssinaturaRecusada } from "@/lib/saas/assinatura-admin"
+import { ORIGEM_SEM_PROXY_CONFIAVEL, ipDaRequisicao } from "@/lib/saas/cadastro/http"
 import { AcaoPlataformaRecusada, MOTIVO_MAX, MOTIVO_MIN } from "@/lib/saas/plataforma/acoes"
 import { respostaJsonPlataforma } from "@/lib/saas/plataforma/rbac"
 import { hmacIdentificador, segredoAplicacao } from "@/lib/saas/tokens"
@@ -39,8 +40,10 @@ export const schemaVersaoEsperada = z
   .min(0, "Versão esperada inválida.")
 
 export function calcularIpHashRequisicao(req: Request): string | null {
-  const ip = (req.headers.get("x-forwarded-for") ?? req.headers.get("x-real-ip") ?? "").split(",")[0]?.trim()
-  if (!ip) return null
+  // Mesma regra do limite por origem: sem proxy confiável (ou X-Forwarded-For forjável no
+  // self-host) não há IP para registrar.
+  const ip = ipDaRequisicao(req.headers)
+  if (ip === ORIGEM_SEM_PROXY_CONFIAVEL || ip === "desconhecido") return null
   const segredo = segredoAplicacao()
   if (!segredo) return null
   return hmacIdentificador(segredo, "platform-audit-ip", ip)

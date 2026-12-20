@@ -23,8 +23,11 @@
  * PRÉ-REQUISITOS DE ABERTURA (`pendenciasAberturaPublica`) — todos obrigatórios, além do literal:
  *   · enforcement efetivo;
  *   · proxy confiável DECLARADO (F-07 da revisão do 001B): `SAAS_PROXY_CONFIAVEL=vercel` E ambiente
- *     hospedado na Vercel (`VERCEL=1`). Sem isso o limite por IP cai num balde único (restritivo).
+ *     hospedado na Vercel (`VERCEL=1`), OU `SAAS_PROXY_CONFIAVEL=nginx` no self-host AWS (Nginx
+ *     sobrescreve X-Real-IP). Sem isso o limite por IP cai num balde único (restritivo).
  */
+
+import { proxyConfiavel } from "@/lib/saas/ambiente-deploy"
 
 type Env = Record<string, string | undefined>
 
@@ -41,7 +44,11 @@ export function pendenciasAberturaPublica(env: Env = process.env): PendenciaAber
   const p: PendenciaAbertura[] = []
   if (!ATIVACAO_COMERCIAL_LIBERADA) p.push("ativacao_comercial")
   if (!flagLigada(env.SAAS_ENTITLEMENT_ENFORCE)) p.push("enforcement")
-  if ((env.SAAS_PROXY_CONFIAVEL ?? "").trim().toLowerCase() !== "vercel" || env.VERCEL !== "1") p.push("proxy_confiavel")
+  const declarado = (env.SAAS_PROXY_CONFIAVEL ?? "").trim().toLowerCase()
+  const proxy = proxyConfiavel(env)
+  const vercelOk = declarado === "vercel" && env.VERCEL === "1" && proxy === "vercel"
+  const nginxOk = declarado === "nginx" && proxy === "nginx"
+  if (!vercelOk && !nginxOk) p.push("proxy_confiavel")
   return p
 }
 

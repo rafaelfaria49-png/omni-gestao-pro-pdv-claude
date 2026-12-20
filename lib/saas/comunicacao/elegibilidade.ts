@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma"
 import { resolverEntitlement, type AssinaturaEntitlementInput } from "@/lib/saas/entitlement"
-import { ambienteHospedado } from "@/lib/saas/cadastro/disponibilidade"
+import { ambienteDeploySaas } from "@/lib/saas/ambiente-deploy"
 import { flagLigada } from "@/lib/saas/flags"
 import { categoriaOpcionalDoModelo } from "@/lib/saas/comunicacao/politica"
 import { categoriaOpcionalHabilitada } from "@/lib/saas/comunicacao/descadastro"
@@ -263,18 +263,19 @@ export function avaliarElegibilidadePura(ctx: ContextoElegibilidadePuro): Decisa
  * - `VERCEL_ENV=production` NUNCA pode ser sobrescrito por `SAAS_COBRANCA_AMBIENTE=sandbox|laboratorio`,
  *   `SAAS_LABORATORIO_ID` ou `SAAS_CADASTRO_LABORATORIO=on` → retorna `"bloqueado_contradicao"` (fail-closed).
  * - Qualquer ambiente hospedado Vercel (Preview/Prod) recusa sinais de laboratório → `"bloqueado_contradicao"`.
- * - Fora da Vercel, `SAAS_COBRANCA_AMBIENTE=producao` é contraditório → `"bloqueado_contradicao"`.
+ * - Self-host AWS segue a mesma regra (OMNI_DEPLOY_ENV via `lib/deploy/deployment-runtime.mjs`).
+ * - Fora de ambiente hospedado, `SAAS_COBRANCA_AMBIENTE=producao` é contraditório → `"bloqueado_contradicao"`.
  */
 export function resolverAmbienteComunicacao(env: Record<string, string | undefined> = process.env): AmbienteComunicacao {
-  const vercelEnv = (env.VERCEL_ENV ?? "").trim().toLowerCase()
-  const hospedado = ambienteHospedado(env)
+  // Produção = VERCEL_ENV=production OU self-host AWS de produção (ou conflito, fail-closed).
+  const { producao, hospedado } = ambienteDeploySaas(env)
   const amb = (env.SAAS_COBRANCA_AMBIENTE ?? "").trim().toLowerCase()
   const temSinalLab =
     amb === "laboratorio" ||
     Boolean((env.SAAS_LABORATORIO_ID ?? "").trim()) ||
     flagLigada(env.SAAS_CADASTRO_LABORATORIO)
 
-  if (vercelEnv === "production") {
+  if (producao) {
     if (temSinalLab || amb === "sandbox") return "bloqueado_contradicao"
     return "producao"
   }

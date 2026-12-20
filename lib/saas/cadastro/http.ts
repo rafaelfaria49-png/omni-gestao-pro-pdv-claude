@@ -7,7 +7,8 @@ import { processarOutbox } from "@/lib/saas/outbox"
 import { MODELOS_TRANSACIONAIS_IMEDIATOS } from "@/lib/saas/comunicacao/politica"
 import { segredoAplicacao, urlBaseAplicacao } from "@/lib/saas/tokens"
 import { modoTurnstile, verificarTurnstile } from "@/lib/saas/turnstile"
-import { ambienteHospedado, resolverDisponibilidadeCadastro, type DisponibilidadeCadastro } from "./disponibilidade"
+import { proxyConfiavel } from "@/lib/saas/ambiente-deploy"
+import { resolverDisponibilidadeCadastro, type DisponibilidadeCadastro } from "./disponibilidade"
 import { atestarBancoLaboratorio } from "./laboratorio"
 import { ErroProvedorCaptcha, type Contexto } from "./servico"
 
@@ -35,11 +36,17 @@ export function indisponivel() {
  * - Fora dela (`next start` local, laboratório) o `next start` só preenche `x-forwarded-for` se o
  *   cliente não mandou um (`??=`) — o valor é forjável. Então nenhum cabeçalho é aceito: todas as
  *   requisições caem num balde único (mais restritivo, nunca mais permissivo).
+ * - AWS self-host: só com `SAAS_PROXY_CONFIAVEL=nginx`, e só `x-real-ip` (o Nginx o sobrescreve com
+ *   `$remote_addr`; `x-forwarded-for` é acrescido e o 1º valor é do cliente — nunca lido).
  * Valor que não seja um IP literal vira "desconhecido" (balde único também).
  */
 export function ipDaRequisicao(headers: Headers, env: Env = process.env): string {
-  if (!ambienteHospedado(env)) return ORIGEM_SEM_PROXY_CONFIAVEL
-  const candidato = headers.get("x-real-ip")?.trim() || headers.get("x-forwarded-for")?.split(",")[0]?.trim() || ""
+  const proxy = proxyConfiavel(env)
+  if (!proxy) return ORIGEM_SEM_PROXY_CONFIAVEL
+  const candidato =
+    proxy === "nginx"
+      ? headers.get("x-real-ip")?.trim() || ""
+      : headers.get("x-real-ip")?.trim() || headers.get("x-forwarded-for")?.split(",")[0]?.trim() || ""
   const v = isIP(candidato)
   if (v === 4) return candidato
   // F-05: um cliente IPv6 controla ao menos um /64 inteiro — o balde por origem é o /64.

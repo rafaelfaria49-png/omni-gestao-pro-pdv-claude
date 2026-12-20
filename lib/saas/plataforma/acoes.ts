@@ -11,6 +11,7 @@ import { VALIDADE_VERIFICACAO_HORAS, normalizarEmail, normalizarWhatsapp } from 
 import { atestarBancoLaboratorio } from "@/lib/saas/cadastro/laboratorio"
 import { lerRelogioBanco } from "@/lib/saas/cadastro/provisionar"
 import { lerSaasFlags } from "@/lib/saas/flags"
+import { ambienteDeploySaas } from "@/lib/saas/ambiente-deploy"
 import { enfileirarNotificacao, type OutboxDb } from "@/lib/saas/outbox"
 import { condicoesContratadas, PLANO_VENDAS_E_ESTOQUE } from "@/lib/saas/planos"
 import { registrarAuditoriaPlataforma } from "@/lib/saas/platform-audit"
@@ -146,7 +147,7 @@ export type PreviaVinculacaoPiloto = {
 const LOJAS_LEGADAS_PROTEGIDAS = new Set(["loja-1", "loja-2"])
 
 export function vinculacaoPilotoPermitidaNoAmbiente(env: Record<string, string | undefined> = process.env): boolean {
-  if ((env.VERCEL_ENV ?? "").trim().toLowerCase() === "production") return false
+  if (ambienteDeploySaas(env).producao) return false
   return (env.SAAS_VINCULAR_PILOTO_LABORATORIO ?? "").trim().toLowerCase() === "on"
 }
 
