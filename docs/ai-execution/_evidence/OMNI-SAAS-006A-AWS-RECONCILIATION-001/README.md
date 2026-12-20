@@ -63,29 +63,42 @@ configurar `real_ip_header CF-Connecting-IP` e `set_real_ip_from` com as faixas 
 
 ## 5. CI (GitHub Actions)
 
-Preencher ao fim: PR #475 e `selfhost-linux-release` run 50579701240 (x64, `deploy_env=preview`, só artefato).
-Vercel no commit enviado: **"Canceled by Ignored Build Step"**.
+- HEAD final `9ee406f` (GOAL 002): PR #475 com **26 checks verdes, 1 skipped, 0 falhas**, incluindo typecheck integral
+  (6836/6836), Gestor Money PG, Real Integration, SaaS Playwright (`saas-e2e.yml`), suítes PG e Fiscal XSD Worker B2.
+- Única falha da rodada anterior (B2, run 50579702860): corrida **no teste** `central-documentos-venda.component.test.ts`.
+  O mock registra o fetch ao disparar; o `waitFor(length 1)` passava com `ocupado` ainda setado e o 2º clique caía em
+  botão desabilitado. Prova: com 30 ms de atraso no mock, o teste antigo reproduz o erro da CI e o novo passa. Correção
+  só no teste (espera o botão habilitar); assertions e trava de operações simultâneas preservadas; componente intacto.
+- Linux: `selfhost-linux-release` run **50626923869** (x64, preview) sobre `9ee406f`, artefato
+  `omni-selfhost-9ee406f0f3bb-linux-x64-preview` (43,4 MB). Vercel: "Canceled by Ignored Build Step".
 
-## 6. Homologação privada AWS Ohio — preparo (nada executado)
+## 6. Homologação privada AWS Ohio (GOAL 002, 2026-12-20, executada)
 
-- **Capacidade:** cabe. 3 GB livres e pico medido do app de 550–650 MB; uma 2ª instância caberia, mas exigiria um
-  hostname novo (DNS, não autorizado). Caminho sem DNS: reutilizar o slot do staging.
-- **Compatibilidade com a #473:** o staging serve `187930f` (#473). A #473 já está na main, então a candidata
-  contém a #473 e a homologação dela fica preservada. Trocar a release do staging **substitui** o ambiente
-  atual e exige autorização.
-- **Banco:** a candidata traz 5 migrations SaaS, todas aditivas (sem DROP/RENAME/troca de tipo) e nenhuma
-  CONTRACT; `001A` não tem `down.sql`. O `omni-deploy` recusa código à frente do schema. Antes de publicar, então,
-  é preciso aplicar as 5 no banco de teste de Ohio (`omni-staging-selfhost-ohio-005`), de preferência num
-  **branch Neon** desse projeto, para não alterar o banco que a #473 usa. Criar branch Neon e aplicar
-  migration exigem autorização.
-- **Backup/rollback:** branch/snapshot Neon antes de migrar (MIGRATIONS.md §3). Código: `omni-deploy rollback`
-  (sem migration CONTRACT, a volta é livre). Produção não é tocada.
-- **Envs do staging para homologar:** nenhuma é obrigatória (tudo desligado). Para exercitar o fluxo:
-  `SAAS_COBRANCA=on` + `SAAS_COBRANCA_AMBIENTE=sandbox` + chave `$aact_hmlg_` (aceito só porque o staging é preview),
-  `SAAS_PROXY_CONFIAVEL=nginx`, `CRON_SECRET` + timer. Email continua em modo registro sem `SAAS_EMAIL_ENVIO`.
+- **Acesso:** IP do operador mudou; regra 22 do Lightsail `omni-gestao-staging` passou a aceitar
+  `177.223.105.89/32` e `177.223.108.7/32` (80/443 inalteradas; estado anterior salvo no CloudShell). São Paulo intocado.
+- **Concorrência:** nenhuma homologação em curso (só scanners barrados com 401 nas 2 h anteriores).
+- **Restauração do dado:** branch Neon `pre-saas-006a-20261220` (`br-mute-rain-bnnmr7yh`, expira 2026-12-27) no projeto
+  de teste `omni-staging-selfhost-ohio-005` (org QA, plano Free, US$ 0) + `pg_dump -Fc` no servidor
+  (`~/backups/omni_staging-pre-saas-006a-20261220T132429Z.dump`, 1,1 MB, modo 600, 175 tabelas com dados).
+- **Ensaio:** branch descartável `ensaio-saas-006a-20261220` (expira em 1 dia): `migrate deploy` das 5, `migrate diff`
+  contra `schema.prisma` vazio, default ACL dá DML ao `staging_runtime` (sem DDL), sem GRANT manual.
+- **Aplicação:** as 5 migrations SaaS no Neon de **teste** de Ohio (`ep-aged-fire…us-east-2`), papel owner, `lock_timeout=5s`.
+  Depois: `migrate status` em dia, `migrate diff` vazio, runtime com DML em todas as 192 tabelas, release antiga seguiu 200.
+- **Publicação:** `publish-staging.sh 50626923869` → schema guard OK (50 migrations), `9ee406f0f3bb` no ar 13:27:24Z;
+  `ced2e79` saiu pela regra de 5 releases.
+- **Rollback validado:** `9ee406f → 187930f` e `187930f → 9ee406f`, ~3 s cada, schema guard OK nos dois sentidos, `NRestarts=0`.
+- **Sondas no servidor (127.0.0.1:3000, sem login):** cadastro e reenvio 503 `INDISPONIVEL` (também com XFF/X-Real-IP
+  forjados); `/cadastro` mostra "Cadastro automático ainda não está aberto"; webhook Asaas 503 `cobranca_indisponivel`
+  (também com token forjado); cron 503 `cron_nao_configurado`; status/notificações/PDF/IMEI 401; painel, Gestor Money,
+  Operações, Financeiro, Vendas, Aparelhos e Configurações → 307 /login; 0 erros no journal. Tabelas SaaS vazias.
+- **Não executado por mim:** fluxos autenticados no navegador (login com usuário sintético). Cobertos no CI pelo mesmo HEAD
+  e entregues ao Founder para teste manual. Billing simulado não roda em ambiente hospedado por desenho (laboratório
+  exige banco loopback; sandbox exige chave Asaas `$aact_hmlg_`, inexistente) — envs SaaS do staging não foram alteradas.
+- **Recursos:** RAM do serviço ~170 MB, 3 GB livres, load 0,00, disco 7 %.
+- **Pendente:** script `homologate-staging.mjs` não envia basic auth (checagens públicas dão 401) e não acha
+  `generated/prisma` no pacote standalone (checagem de banco falha); limitação do script, não da release.
 
 ## 7. Travas (inalteradas)
 
 `ATIVACAO_COMERCIAL_LIBERADA`, `COBRANCA_PRODUCAO_LIBERADA`, `REGUA_ENVIO_REAL_AUTORIZADO`,
-`WHATSAPP_PLATAFORMA_ATIVO`, `TEXTOS_JURIDICOS_APROVADOS` = literais `false`. Nenhuma migration aplicada, nenhum
-deploy, nenhum DNS, nenhuma cobrança ou mensagem real. Auth/proxy/schema: nada novo (o que existe veio da #468).
+`WHATSAPP_PLATAFORMA_ATIVO`, `TEXTOS_JURIDICOS_APROVADOS` = literais `false`. Migrations só no Neon de teste de Ohio; deploy só no staging; nenhum DNS, nenhuma cobrança ou mensagem real. Auth/proxy/schema: nada novo (o que existe veio da #468).
