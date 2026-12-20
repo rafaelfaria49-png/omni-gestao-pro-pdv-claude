@@ -74,10 +74,12 @@ export function HubTabs() {
   )
 }
 
-export function ProgramStatusPill({ status }: { status: LoyaltyProgramStatus }) {
+export function ProgramStatusPill({ status, redeemEnabled = true }: { status: LoyaltyProgramStatus; redeemEnabled?: boolean }) {
   switch (status) {
     case "ATIVO":
-      return <StatusPill tone="success">Ativo · acúmulo e resgate ligados</StatusPill>
+      return redeemEnabled
+        ? <StatusPill tone="success">Ativo · acúmulo e resgate ligados</StatusPill>
+        : <StatusPill tone="success">Ativo · acúmulo ligado · resgate aguarda parecer fiscal</StatusPill>
     case "ACUMULO_PAUSADO":
       return <StatusPill tone="warning">Acúmulo pausado · resgate continua</StatusPill>
     case "ENCERRANDO":

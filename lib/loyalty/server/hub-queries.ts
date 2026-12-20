@@ -765,10 +765,11 @@ export async function queryAuditAndIntegrations(db: Db | Tx, storeId: string, no
     {
       key: "pdvs",
       title: "PDVs",
-      status: "Gate C4 pendente (#431/#455)",
+      status: "Acúmulo em todos os PDVs",
       tone: "info",
       lines: [
-        "Adaptador isolado pronto; montagem no core do PDV aguarda reconciliação das PRs #431 e #455.",
+        "Venda com cliente membro identificado acumula no servidor em qualquer PDV.",
+        "Painel do Clube no caixa (consulta e uso de cashback): somente no PDV Assistência.",
       ],
       action: null,
     },

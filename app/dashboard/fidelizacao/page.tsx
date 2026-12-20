@@ -24,7 +24,7 @@ export default async function FidelizacaoOverviewPage({ searchParams }: { search
         title="Fidelização"
         subtitle={
           <>
-            <ProgramStatusPill status={read.data.dashboard.programStatus} />
+            <ProgramStatusPill status={read.data.dashboard.programStatus} redeemEnabled={!isReal || process.env.LOYALTY_REDEEM_FISCAL_APPROVED === "1"} />
             <span className="min-w-0">
               {header.data.clubName} · regras v{v.number} vigentes desde {v.effectiveFrom ? dateBR(v.effectiveFrom) : "—"} · {header.data.storeName} · {read.data.dashboard.periodLabel}
             </span>
