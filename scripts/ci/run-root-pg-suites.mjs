@@ -201,9 +201,16 @@ function main() {
           console.log("STOCK_POSITION_MIGRATION_DRIFT_ZERO")
         }
       }
+      const childEnv = { ...process.env, ...env }
+      if (grupo.preparo === "stock-position" || grupo.preparo === "stock-atomic") {
+        // O laboratório de estoque recusa QUALQUER marcador VERCEL* (lab-env.mjs). O workflow
+        // declara VERCEL=0/VERCEL_ENV=development para as demais suítes; aqui o banco é
+        // descartável no loopback, então os marcadores saem só do processo destas suítes.
+        for (const k of Object.keys(childEnv)) if (/^(NEXT_PUBLIC_)?VERCEL(_|$)/.test(k)) delete childEnv[k]
+      }
       const r = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...grupo.arquivos, "--maxWorkers=1",
           "--testTimeout=" + (grupo.preparo === "stock-atomic" ? "180000" : "120000"), "--hookTimeout=120000"], {
-        env: { ...process.env, ...env },
+        env: childEnv,
         stdio: "inherit",
       })
       if (r.status !== 0) falhas.push(grupo.db)
