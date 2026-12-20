@@ -10,7 +10,8 @@ export const metadata: Metadata = {
 }
 
 const OPERADORES_PT = [
-  ["Vercel Inc.", "Hospedagem da aplicação e das funções de servidor; métricas de acesso agregadas (Vercel Web Analytics).", "Funções em São Paulo, Brasil (região gru1); rede de entrega global; registros e instalações principais do fornecedor nos EUA."],
+  ["Amazon Web Services (Amazon AWS Serviços Brasil Ltda.)", "Hospedagem principal da aplicação (servidor em app.omnigestaopro.tech).", "São Paulo, Brasil (região sa-east-1); acesso administrativo do fornecedor a partir de outros países conforme seus termos."],
+  ["Vercel Inc.", "Hospedagem alternativa da aplicação (endereço omni-gestao-pro.vercel.app) e métricas de acesso agregadas desse endereço (Vercel Web Analytics).", "Funções em São Paulo, Brasil (região gru1); rede de entrega global; registros e instalações principais do fornecedor nos EUA."],
   ["Neon (Databricks, Inc.) — banco de dados PostgreSQL", "Banco de dados principal da aplicação.", "AWS São Paulo, Brasil (sa-east-1); acesso administrativo do fornecedor a partir de outros países conforme seus termos."],
   ["Cloudflare, Inc. (R2)", "Armazenamento privado de documentos, comprovantes e mídias enviados pelos usuários.", "Estados Unidos (bucket privado na região leste da América do Norte — ENAM); empresa sediada nos EUA."],
   ["OpenAI OpCo, LLC", "Recursos de IA: análise de conversa e sugestão de resposta no HUB WhatsApp (geradas ao abrir a conversa, desligáveis pela empresa; o atendente revisa antes de enviar), transcrição de áudio e leitura de comprovantes do Gestor Money e assistentes de cadastro.", "Estados Unidos."],
@@ -18,7 +19,8 @@ const OPERADORES_PT = [
 ] as const
 
 const OPERADORES_EN = [
-  ["Vercel Inc.", "Application hosting and server functions; aggregated visit metrics (Vercel Web Analytics).", "Functions in São Paulo, Brazil (gru1 region); global delivery network; vendor logs and primary facilities in the US."],
+  ["Amazon Web Services (Amazon AWS Serviços Brasil Ltda.)", "Primary application hosting (server at app.omnigestaopro.tech).", "São Paulo, Brazil (sa-east-1 region); vendor administrative access from other countries under its terms."],
+  ["Vercel Inc.", "Alternate application hosting (omni-gestao-pro.vercel.app address) and aggregated visit metrics for that address (Vercel Web Analytics).", "Functions in São Paulo, Brazil (gru1 region); global delivery network; vendor logs and primary facilities in the US."],
   ["Neon (Databricks, Inc.) — PostgreSQL database", "Main application database.", "AWS São Paulo, Brazil (sa-east-1); vendor administrative access from other countries under its terms."],
   ["Cloudflare, Inc. (R2)", "Private storage of documents, receipts and media uploaded by users.", "United States (private bucket in the Eastern North America region — ENAM); US-headquartered company."],
   ["OpenAI OpCo, LLC", "AI features: conversation analysis and reply suggestions in the WhatsApp HUB (generated when a conversation is opened, can be turned off by the business; the agent reviews before sending), Gestor Money audio transcription and receipt reading, and data-entry assistants.", "United States."],
@@ -92,6 +94,12 @@ export default function PrivacyPage() {
               Quando a empresa conecta a própria conta do WhatsApp Business Platform, enviamos e recebemos mensagens em
               nome dela pela API oficial da Meta. Os dados recebidos da Meta são usados somente para prestar esse serviço
               à empresa que os recebeu e nunca são compartilhados com outra empresa cliente.
+            </p>
+            <p>
+              Se a empresa conectar um número que continua em uso no aplicativo WhatsApp Business do celular
+              (coexistência), a Meta também nos envia, uma única vez e por iniciativa da empresa, os contatos do
+              aplicativo e o histórico de conversas dos últimos até 6 meses, além de cópias das mensagens que a empresa
+              passar a enviar pelo celular. Esses dados recebem o mesmo tratamento das demais conversas da empresa.
             </p>
             <p>
               <strong>Gestor Money pelo WhatsApp</strong> é o assistente de gestão financeira da empresa: registra e
@@ -214,6 +222,12 @@ export default function PrivacyPage() {
               When a business connects its own WhatsApp Business Platform account, we send and receive messages on its
               behalf through Meta&apos;s official API. Data received from Meta is used only to provide this service to the
               business that received it and is never shared with another client business.
+            </p>
+            <p>
+              If the business connects a number that it keeps using in the WhatsApp Business app on its phone
+              (coexistence), Meta also sends us, once and at the business&apos;s request, the app contacts and up to the
+              last 6 months of chat history, plus copies of messages the business later sends from the phone. This data
+              is handled like the business&apos;s other conversations.
             </p>
             <p>
               <strong>Gestor Money on WhatsApp</strong> is the business financial-management assistant: it records and

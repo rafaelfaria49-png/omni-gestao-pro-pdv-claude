@@ -13,6 +13,6 @@ export const LEGAL = {
   pais: "Brasil",
   /** Canal de contato já publicado em /privacy antes do GOAL 008. */
   email: "rafacellassistec49@gmail.com",
-  site: "https://omni-gestao-pro.vercel.app",
-  vigencia: { iso: "2026-12-06", pt: "6 de dezembro de 2026", en: "December 6, 2026" },
+  site: "https://app.omnigestaopro.tech",
+  vigencia: { iso: "2026-12-20", pt: "20 de dezembro de 2026", en: "December 20, 2026" },
 } as const

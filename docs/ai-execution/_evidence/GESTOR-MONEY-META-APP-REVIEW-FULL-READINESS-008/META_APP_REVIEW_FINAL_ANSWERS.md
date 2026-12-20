@@ -86,13 +86,19 @@ mensagens recebidas chegam por webhook. Os dados servem só para prestar o servi
 **EN —** After a client business completes Embedded Signup, OmniGestão uses this permission to access
 only that business's WhatsApp assets: we validate the granted scopes and the target WABA
 (`debug_token`), read its phone numbers and status (`/<WABA_ID>/phone_numbers`), and subscribe our app
-to the WABA webhooks (`/<WABA_ID>/subscribed_apps`) so messages reach the right business. Message
+to the WABA webhooks (`/<WABA_ID>/subscribed_apps`) so messages reach the right business. When the business keeps
+using its number in the WhatsApp Business app (coexistence onboarding), we also request the one-time
+contacts and chat-history sync the business authorized (`/<PHONE_NUMBER_ID>/smb_app_data`) and receive
+the `history`, `smb_app_state_sync` and `smb_message_echoes` webhooks for that business only. Message
 templates are created and managed by the business for its use case (service-order notifications); the
 video shows a message template being created in WhatsApp Manager for the business test account. We
 never access WABAs of businesses that did not onboard with us.
 
 **PT —** Depois do Embedded Signup, usamos a permissão só nos ativos da empresa que se conectou:
-validar escopos e a WABA, ler números e status e inscrever o app nos webhooks da WABA. Modelos de
+validar escopos e a WABA, ler números e status e inscrever o app nos webhooks da WABA. Na conexão
+de número que continua no app WhatsApp Business (coexistência), pedimos uma única vez a sincronização de
+contatos e histórico autorizada pela empresa e recebemos os webhooks de histórico e de mensagens enviadas
+pelo celular, só dessa empresa. Modelos de
 mensagem são criados pela empresa para o caso de uso dela; o vídeo mostra a criação de um modelo no
 WhatsApp Manager da conta de teste.
 
@@ -124,25 +130,32 @@ WhatsApp Manager da conta de teste.
 | URL dos Termos de Serviço | `https://omni-gestao-pro.vercel.app/terms` (**nova**; hoje o painel aponta para /privacy — trocar após publicar) |
 | URL de instruções de exclusão de dados | `https://omni-gestao-pro.vercel.app/data-deletion` (**nova**; preencher após publicar) |
 
-## 7. Instruções para o analista (colar no App Review)
+## 7. Instruções para o analista (colar no App Review) — versão GOAL 013 (demo local, sem host público)
 
-**EN —**
-1. Open `https://<demo-host>/login` (demo environment with fictitious data only).
-2. Sign in with the reviewer credentials provided in this field (email + password).
-3. You land on "Aurora Assistência Técnica (Demonstração)". Open **WhatsApp HUB** in the left menu.
-4. Open **Caixa de Entrada** (Inbox) and the conversation "Destinatário de teste (demonstração)". Type a
-   reply at the bottom and press send; the message is sent through the WhatsApp Cloud API from a Meta test
-   number. Meta test numbers only deliver to registered test recipients and only within the customer's
-   24-hour service window, so a send from your session may be rejected by Meta — video A shows the full
-   flow with a registered recipient. This demo environment sends only; it does not receive webhooks.
-5. Message templates for the business are managed in WhatsApp Manager (video B).
-No payment or subscription is required. The account only sees this fictitious business.
+**EN (paste) —**
+OmniGestão Pro is a B2B ERP: each business signs in to its own account; there is no consumer-facing login.
+The two screencasts show the complete flows with a fictitious business ("Aurora Assistência Técnica
+(Demonstração)") and a Meta-provided test number (Test WhatsApp Business Account), never real customer data:
 
-**PT —** Mesmo roteiro em português, para conferência do Founder.
+1. Video A (whatsapp_business_messaging): a customer phone sends a WhatsApp message to the business test
+   number, which opens the 24-hour customer service window; in OmniGestão Pro the user opens WhatsApp HUB >
+   Inbox, opens the conversation, types a reply and sends it through the Cloud API; the reply is shown
+   arriving on the customer's phone.
+2. Video B (whatsapp_business_management): message template creation for the business test account
+   (utility template used for service-order notifications) and submission for review.
 
-Local seguro das credenciais: **somente** no campo "Instruções para o analista" do App Review (visível
-apenas à equipe da Meta), copiadas do arquivo gerado fora do repositório
-(`META_REVIEW_CREDENTIALS_OUT`). Nunca em e-mail, chat, commit ou PR.
+Our production onboarding uses Embedded Signup (configuration for WhatsApp Cloud API, coexistence with the
+WhatsApp Business app enabled) and only accesses the WABA and phone numbers each business grants during
+signup. If you need hands-on access, reply to this submission and we will provide a test business account
+with fictitious data.
+
+**PT (conferência) —** O OmniGestão Pro é um ERP B2B; os dois vídeos mostram os fluxos completos com empresa
+fictícia e número de teste da Meta, sem dados reais. Acesso prático a uma conta de teste é oferecido se a
+Meta pedir (só então se avalia publicar um ambiente demo — decisão do Founder; GOAL 013 proíbe deploy novo
+na Vercel sem exigência comprovada).
+
+Credenciais do revisor local: só em `C:\ProgramData\OmniGestao\meta-review-credenciais.env` (ACL do usuário);
+não vão no formulário enquanto não houver host acessível pela Meta.
 
 ## 8. Campos que o Founder precisa revisar/modificar no painel
 
