@@ -226,6 +226,11 @@ Procedimento exato, **antes do merge** e com autorização do Founder (nada diss
 
 ## 3. Configuração Inicial do Piloto — Clube RafaCell (Aguardando Confirmação do Founder)
 
+> **Atualização 20/12/2026:** configuração recomendada, mapeamento das categorias reais da `loja-1`,
+> nomes dos níveis em português e roteiro de homologação física em
+> [FIDELIZACAO_PILOTO_LOJA1.md](./FIDELIZACAO_PILOTO_LOJA1.md); regras prontas em
+> [fidelizacao-piloto-loja-1.rules.json](./fidelizacao-piloto-loja-1.rules.json) (prevalecem sobre §3.1).
+
 ### 3.1 Parâmetros Iniciais Padrão (`PILOT_DEFAULT_RULES`)
 - **Nome / Identidade:** `Clube RafaCell` (nome curto recibo: `Clube RafaCell`, cor de destaque: token `primary`, fuso `America/Sao_Paulo`).
 > Conferido contra `lib/loyalty/contracts/rules.ts` (`PILOT_DEFAULT_RULES`) em 20/12/2026: é o que o
