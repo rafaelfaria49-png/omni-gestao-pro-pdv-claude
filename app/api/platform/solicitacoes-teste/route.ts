@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
 import { auth } from "@/auth"
-import { isPlatformSession } from "@/lib/auth/access-policy"
+import { resolverOperadorPlataforma, validarOrigemMutacao } from "@/lib/saas/plataforma/rbac"
 import { prisma } from "@/lib/prisma"
 import { STATUS_SOLICITACAO, atualizarStatusSolicitacao, type SolicitacaoDb } from "@/lib/comercial/solicitacao-teste"
 
@@ -14,7 +14,8 @@ const NEGADO = () => NextResponse.json({ ok: false, error: "Somente a plataforma
 /** Caixa de entrada da equipe: solicitações da página `/gestao-lojas`. Só sessão da plataforma. */
 export async function GET() {
   const session = await auth()
-  if (!isPlatformSession(session) || session?.user.mustChangePassword) return NEGADO()
+  const authRes = await resolverOperadorPlataforma(prisma, session, { falharSeTabelaAusente: false })
+  if (!authRes.ok) return NEGADO()
   // Só as abertas (a caixa de entrada mostra apenas estas): pedidos antigos ainda abertos
   // não somem atrás de 200 encerrados.
   const solicitacoes = await prisma.solicitacaoTesteComercial.findMany({
@@ -28,8 +29,10 @@ export async function GET() {
 const patchSchema = z.object({ id: z.string().min(1).max(64), status: z.enum(STATUS_SOLICITACAO) }).strict()
 
 export async function PATCH(req: Request) {
+  if (!validarOrigemMutacao(req).ok) return NextResponse.json({ ok: false, error: "Requisição recusada por política de origem (CSRF)." }, { status: 403, headers: SEM_CACHE })
   const session = await auth()
-  if (!isPlatformSession(session) || session?.user.mustChangePassword) return NEGADO()
+  const authRes = await resolverOperadorPlataforma(prisma, session, { falharSeTabelaAusente: false })
+  if (!authRes.ok || authRes.operador.papel !== "PLATFORM_ADMIN") return NEGADO()
   const parsed = patchSchema.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ ok: false, error: "Dados inválidos." }, { status: 400, headers: SEM_CACHE })
   const r = await atualizarStatusSolicitacao(prisma as unknown as SolicitacaoDb, { ...parsed.data, por: session?.user?.email ?? "plataforma" })

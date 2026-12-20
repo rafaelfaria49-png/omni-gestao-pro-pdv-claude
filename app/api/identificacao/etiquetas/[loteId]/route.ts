@@ -4,7 +4,7 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 export async function GET(request: Request, route: { params: Promise<{ loteId: string }> }) {
   const url = new URL(request.url)
-  const gate = await identificationAccess(url.searchParams.get("storeId"))
+  const gate = await identificationAccess(url.searchParams.get("storeId"), "leitura")
   const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" }
   if (!gate.ok) return Response.json(gate, { status: 403, headers })
   const [{ prisma }, { getJob }] = await Promise.all([import("@/lib/prisma"), import("@/lib/identificacao/service")])

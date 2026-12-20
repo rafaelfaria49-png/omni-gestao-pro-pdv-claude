@@ -1,0 +1,38 @@
+BASELINE_OK (origin/main)
+MIGRATION_OK 20261124120000_saas_fundacao_comercial
+MIGRATION_OK 20261213120000_saas_cadastro_self_service
+MIGRATION_OK 20261214120000_saas_billing_asaas
+MIGRATION_OK 20261216120000_saas_platform_rbac_d12
+MIGRATION_OK 20261217120000_saas_comunicacao_regua_005
+INTEGRIDADE_005_OK checks=8 gatilhos=2
+INTEGRIDADE_004B_OK checks=2
+INTEGRIDADE_003_OK checks=15 gatilhos=4
+ROLLBACK_001B_OK
+REAPLICACAO_001B_OK
+ROLLBACK_003_OK
+REAPLICACAO_003_OK
+ROLLBACK_004B_OK
+REAPLICACAO_004B_OK
+ROLLBACK_005_OK
+REAPLICACAO_005_OK
+LEGADO_PRESERVADO {"stores":{"n":3,"h":"0256b4454e6b15b050927d2452fbf090"},"store_settings":{"n":3,"h":"6682ea8342c8024c2e3d352dbeee7491"},"admin_users":{"n":3,"h":"367f23e7a75cb648bcc174b837487182"},"admin_user_stores":{"n":3,"h":"e58f588eeabcdc45a5f925832df200f8"},"estoque_produtos":{"n":3,"h":"b7d7eca387f1719aa8c7a992a390cc2a"}}
+INTEGRIDADE_OK checks=35 gatilhos=4
+DRIFT_ZERO
+
+
+
+=== VITEST ===
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.4 [39m[90mC:/Projetos/omni-gestao/.worktrees/omni-saas-001a[39m
+
+[90mstdout[2m | lib/saas/entitlement-002.pg.test.ts[2m > [22m[2mteste de 7 dias e vencimento (relógio do banco)[2m > [22m[2mJWT/claim: recalculado do banco a cada resolução — assinatura muda, claim muda sem novo login
+[22m[39m{"event":"saas_entitlement_shadow","v":1,"storeId":"loja-claim-mxqjsh5i","modo":"limitado","motivo":"teste_vencido","applied":true,"suppressed":0}
+
+ [32m✓[39m lib/saas/entitlement-002.pg.test.ts [2m([22m[2m20 tests[22m[2m)[22m[33m 2012[2mms[22m[39m
+     [33m[2m✓[22m[39m escrita × mudança de assinatura concorrentes: a suspensão espera a venda em curso; depois dela, nova venda é recusada [33m 688[2mms[22m[39m
+     [33m[2m✓[22m[39m multiloja: ocupa vaga em CADA loja; travas em ordem determinística (sem deadlock em ordens cruzadas) [33m 411[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m20 passed[39m[22m[90m (20)[39m
+[2m   Start at [22m 16:53:07
+[2m   Duration [22m 3.59s[2m (transform 947ms, setup 0ms, import 1.38s, tests 2.01s, environment 0ms)[22m

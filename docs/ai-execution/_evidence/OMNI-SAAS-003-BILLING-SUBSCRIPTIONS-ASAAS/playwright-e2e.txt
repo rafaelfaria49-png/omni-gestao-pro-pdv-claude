@@ -1,0 +1,36 @@
+# OMNI-SAAS-003 · Playwright E2E real (next start + NextAuth real + PG descartável atestado) — scripts/saas/run-cadastro-e2e.mjs
+# Fases A–D (SAAS-001B/002, regressão) + Fase E (SAAS-003: SAAS_COBRANCA=on, laboratório sintético, webhook real com token)
+  ok 1 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:59:7 › @laboratorio cadastro self-service › cadastro → verificação (duplo clique concorrente) → login próprio → loja isolada (5.5s)
+  ok 2 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:127:7 › @laboratorio cadastro self-service › email já cadastrado: mesma resposta pública, nenhuma conta nova (982ms)
+  ok 3 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:134:7 › @laboratorio cadastro self-service › link expirado mostra expiração e oferece reenvio (1.0s)
+[auth] authentication_failed
+  ok 4 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:145:7 › @laboratorio cadastro self-service › recuperação de senha: sem enumeração, token de uso único, sessão antiga revogada (5.9s)
+  ok 5 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:191:7 › @laboratorio cadastro self-service › login legado (sem organização) continua funcionando (781ms)
+  5 passed (15.7s)
+  ok 1 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:200:7 › @indisponivel flag pública sem enforcement efetivo › cadastro público continua fechado mesmo com SAAS_CADASTRO_PUBLICO=on (496ms)
+  1 passed (1.6s)
+  ok 1 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:211:7 › @atestacao laboratório com identidade que não bate com a marca do banco › todas as rotas que gravam respondem 503 e nada é gravado (510ms)
+  1 passed (1.6s)
+  ok 1 [chromium] › e2e\saas-cadastro\cadastro.spec.ts:200:7 › @indisponivel flag pública sem enforcement efetivo › cadastro público continua fechado mesmo com SAAS_CADASTRO_PUBLICO=on (557ms)
+  ok 2 [chromium] › e2e\saas-cadastro\saas-002.spec.ts:49:7 › @saas002 entitlement efetivo › teste com menos de 48 h: faixa de aviso em horas, usuários 1/2; 2º usuário entra, 3º é recusado (3.4s)
+  ok 3 [chromium] › e2e\saas-cadastro\saas-002.spec.ts:80:7 › @saas002 entitlement efetivo › vencido SEM cron: modo limitado imediato — faixa, caixa novo recusado, leitura segue; nada apagado (1.3s)
+  ok 4 [chromium] › e2e\saas-cadastro\saas-002.spec.ts:100:7 › @saas002 entitlement efetivo › suspensão administrativa (bloqueado) prevalece sobre cortesia vigente (848ms)
+  ok 5 [chromium] › e2e\saas-cadastro\saas-002.spec.ts:112:7 › @saas002 entitlement efetivo › loja legada com a flag ligada: sem faixa, status não comercial, login intacto (957ms)
+  5 passed (8.5s)
+  ok 1 [chromium] › e2e\saas-cadastro\saas-003.spec.ts:61:7 › @saas003 minha assinatura (laboratório sintético) › dia 3 do teste: tela mostra ambiente sintético, plano e dias; contratar Pix mantém o teste e não usa formulário de cartão (3.3s)
+  ok 2 [chromium] › e2e\saas-cadastro\saas-003.spec.ts:91:7 › @saas003 minha assinatura (laboratório sintético) › pagamento pelo webhook real (token obrigatório): assinatura ativa; repetição não duplica (1.6s)
+  ok 3 [chromium] › e2e\saas-cadastro\saas-003.spec.ts:112:7 › @saas003 minha assinatura (laboratório sintético) › funcionário vê a assinatura mas não age; a API recusa (403) (10.1s)
+  ok 4 [chromium] › e2e\saas-cadastro\saas-003.spec.ts:133:7 › @saas003 minha assinatura (laboratório sintético) › cancelar renovação: acesso continua até o fim do período pago, nada apagado (2.0s)
+  4 passed (18.5s)
+EXIT=0
+
+## isolation.json
+{
+  "status": "PASS",
+  "database": "PostgreSQL descartável em loopback, criado vazio, com marca de laboratório atestada na conexão",
+  "emailsReais": 0,
+  "cobrancasReais": 0,
+  "chamadasExternasDeCobranca": 0,
+  "productionWrites": 0,
+  "publicSignup": "OFF"
+}

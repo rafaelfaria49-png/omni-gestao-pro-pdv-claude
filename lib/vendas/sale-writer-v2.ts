@@ -72,6 +72,9 @@ export async function persistSaleV2(input: PersistSaleV2Input): Promise<UpsertVe
     requireCaixaSession: options?.requireCaixaSession ?? true,
     allowClosedOriginalSession: options?.allowClosedOriginalSession === true,
     ...(options?.historicalRecovery === true ? { historicalRecovery: true } : {}),
+    // SAAS-002: recuperação histórica é regularização da PLATAFORMA (rota restrita a ela); o PDV ao
+    // vivo sempre passa pela checagem do modo comercial dentro da transação.
+    entitlement: options?.historicalRecovery === true ? "plataforma" : "aplicar",
     // COMPAT-PROFISSIONAL-001: sinal de finalização ao vivo (guard de cor desativada).
     ...(options?.finalizacaoAoVivo === true ? { finalizacaoAoVivo: true } : {}),
     // ADR-0026: `payload.comercial` validado pela rota (nunca o cru do cliente).

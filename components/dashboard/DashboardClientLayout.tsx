@@ -5,6 +5,7 @@ import { AppOpsProviders } from "@/components/dashboard/app-ops-providers"
 import { FirstAccessWizard } from "@/components/onboarding/first-access-wizard"
 import { AppShell } from "@/components/painel-inicial/AppShell"
 import { PwaUpdatePrompt } from "@/components/pwa/pwa-update-prompt"
+import { SaasTrialNotice } from "@/components/saas/saas-trial-notice"
 import { WorkspaceAccessBoundary } from "@/components/auth/WorkspaceAccessBoundary"
 import { ReportProviders } from "@/components/dashboard/relatorios/report-providers"
 
@@ -45,7 +46,8 @@ export default function DashboardSegmentLayout({ children }: { children: React.R
   const shell = (
     // Aviso de atualização (PWA) vai na faixa superior (abaixo da Topbar global),
     // no fluxo — nunca como overlay sobre carrinho/pagamento/workspace.
-    <AppShell noPadding={isFixedScreen} topNotice={<PwaUpdatePrompt />}>
+    // SAAS-002: faixa da assinatura (teste/limitado) no mesmo slot, também no fluxo.
+    <AppShell noPadding={isFixedScreen} topNotice={<><SaasTrialNotice /><PwaUpdatePrompt /></>}>
       <FirstAccessWizard />
       <div
         className={

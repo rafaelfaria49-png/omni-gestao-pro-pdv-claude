@@ -1,0 +1,11 @@
+
+Running 6 tests using 1 worker
+
+  ok 1 [chromium] › e2e\saas-cadastro\saas-004b-real.spec.ts:181:7 › OMNI-SAAS-004B — Painel Comercial Real E2E › 1. Lojista ADMIN e bloqueado em /dashboard/plataforma e nas APIs /api/platform/saas/* (2.0s)
+  ok 2 [chromium] › e2e\saas-cadastro\saas-004b-real.spec.ts:192:7 › OMNI-SAAS-004B — Painel Comercial Real E2E › 2. PLATFORM_ADMIN opera painel REAL (sem DEMO), executa acoes em v0 com auditoria e trata erro 503 sem fallback DEMO (9.1s)
+  ok 3 [chromium] › e2e\saas-cadastro\saas-004b-real.spec.ts:270:7 › OMNI-SAAS-004B — Painel Comercial Real E2E › 3. PLATFORM_SUPORTE respeita D-12 (<=7d ok, >7d/suspender/conciliar/admin-users 403) e revogacao e imediata (1.4s)
+  ok 4 [chromium] › e2e\saas-cadastro\saas-005-comunicacao.spec.ts:24:7 › SAAS-005 · Comunicação, Descadastro e Avisos Internos (Laboratório) › descadastro sem login via fragmento #descadastrar= remove token da URL e devolve resposta genérica (953ms)
+  ok 5 [chromium] › e2e\saas-cadastro\saas-005-comunicacao.spec.ts:52:7 › SAAS-005 · Comunicação, Descadastro e Avisos Internos (Laboratório) › API de descadastro recusa token adulterado silenciosamente com resposta genérica (sem enumeração) (25ms)
+  ok 6 [chromium] › e2e\saas-cadastro\saas-005-comunicacao.spec.ts:63:7 › SAAS-005 · Comunicação, Descadastro e Avisos Internos (Laboratório) › rotas autenticadas de notificações e preferências recusam sessão anônima com 401 e no-store (28ms)
+
+  6 passed (16.6s)

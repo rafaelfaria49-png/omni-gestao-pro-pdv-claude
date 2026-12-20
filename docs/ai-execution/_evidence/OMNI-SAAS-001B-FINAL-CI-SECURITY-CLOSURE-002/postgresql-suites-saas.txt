@@ -1,0 +1,9 @@
+=== lib/saas/saas.pg.test.ts
+ Test Files  1 passed (1)
+      Tests  20 passed (20)
+=== lib/saas/cadastro/cadastro.pg.test.ts
+ FAIL  lib/saas/cadastro/cadastro.pg.test.ts [ lib/saas/cadastro/cadastro.pg.test.ts ]
+Error: Transform failed with 1 error:
+[31m[PARSE_ERROR] Error:[0m Identifier `redefinirSenha` has already been declared
+ Test Files  1 failed (1)
+      Tests  no tests

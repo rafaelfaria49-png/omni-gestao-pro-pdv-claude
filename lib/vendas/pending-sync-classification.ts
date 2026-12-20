@@ -39,11 +39,28 @@ export const INCONCLUSIVE_RESPONSE = "RESPOSTA_INCONCLUSIVA"
 export const OFFLINE_CODE = "SEM_CONEXAO"
 
 /** Transitórios por natureza: mesma identidade, reenvio automático com backoff. */
-const AUTO_RETRY_CODES = new Set([AUTH_REQUIRED, INCONCLUSIVE_RESPONSE, OFFLINE_CODE])
+// `ASSINATURA_NAO_VERIFICADA` (503, SAAS-002): o servidor não conseguiu ler a assinatura agora — transitório.
+const AUTO_RETRY_CODES = new Set([AUTH_REQUIRED, INCONCLUSIVE_RESPONSE, OFFLINE_CODE, "ASSINATURA_NAO_VERIFICADA"])
 
 const QUARANTINE_CODES = new Set(["PEDIDO_ID_DE_OUTRA_LOJA", "PEDIDO_ID_CONFLITO_MESMA_LOJA"])
 
+/**
+ * SAAS-002: recusa pelo modo comercial da assinatura. Determinística (não é retry automático), a
+ * venda NUNCA é descartada: fica pendente no aparelho até a assinatura ser regularizada (contratação
+ * ou cortesia auditada da plataforma) — então "Reenviar" grava a mesma venda, sem duplicar.
+ * Literais aqui (e não import de `lib/saas`) para o bundle do PDV não puxar código do servidor.
+ */
+export const ASSINATURA_PENDING_CODES: ReadonlySet<string> = new Set([
+  "ASSINATURA_MODO_LIMITADO",
+  "ASSINATURA_BLOQUEADA",
+  "ASSINATURA_CAIXA_NOVO_BLOQUEADO",
+  "ASSINATURA_CAIXA_ABERTO_APOS_LIMITE",
+  "ASSINATURA_JANELA_CAIXA_ENCERRADA",
+  "ASSINATURA_SEM_CAIXA_ANTERIOR",
+])
+
 const ACTION_REQUIRED_CODES = new Set([
+  ...ASSINATURA_PENDING_CODES,
   STOCK_INVARIANT_DRIFT,
   "ESTOQUE_INSUFICIENTE",
   "CAIXA_FECHADO",
@@ -281,6 +298,14 @@ export function pendingReasonView(input: PendingSyncFailureInput & { pending?: b
         recommendedAction: "Não finalize de novo. Peça ao administrador para revisar esta venda em Vendas.",
       }
     default:
+      if (code && ASSINATURA_PENDING_CODES.has(code)) {
+        return {
+          class: classified,
+          title: "Assinatura — venda guardada neste aparelho",
+          description: "O acesso pleno da loja terminou e o servidor não gravou esta venda. Ela continua guardada aqui, sem perda.",
+          recommendedAction: "Fale com a equipe OmniGestão para regularizar a assinatura. Depois use Reenviar da mesma venda. Não finalize de novo.",
+        }
+      }
       break
   }
   if (classified === PENDING_SYNC_CLASS.AUTO_RETRY) {

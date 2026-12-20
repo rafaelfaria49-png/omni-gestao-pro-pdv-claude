@@ -37,7 +37,7 @@ export async function interpretarProdutoTextoLivre(
   texto: string,
   opts?: InterpretarTextoLivreOpts,
 ): Promise<InterpretarTextoLivreResult> {
-  await requireModuleAction(storeId, "catalog")
+  await requireModuleAction(storeId, "catalog", "leitura")
 
   await requireCadastrosActionAccess(storeId, "hub");
   try {

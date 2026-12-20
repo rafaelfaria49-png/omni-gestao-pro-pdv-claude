@@ -261,7 +261,7 @@ async function auditOS(params: {
 }
 
 async function listOSSemRedacaoV3(storeId: string): Promise<OperacoesOSPayload[]> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "leitura")
 
   await requireOperacaoAuth(
     storeId,
@@ -276,7 +276,7 @@ export async function createOS(
   storeId: string,
   input: Omit<OperacoesOSPayload, "id" | "codigo" | "criadoEm" | "atualizadoEm">
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   const permissoes = await requireOperacaoAuth(storeId, (p) => p.operacoes.criarOs, "Sem permissão para criar OS.");
   // C6 (revisão P1-3b): estado posterior à abertura nunca vem de fora na criação — entrega,
@@ -374,7 +374,7 @@ async function updateOSStatusSemRedacaoV3(
   status: OSStatus,
   options?: OperacaoTransitionOptions & { appendTimeline?: EventoTimeline[] },
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   const effective = normalizeOperacaoStatus(status);
   let statusPerm: (p: EnterprisePermissions) => boolean;
@@ -573,7 +573,7 @@ export async function updateOSPayload(
   patch: Partial<OperacoesOSPayload>,
   transitionOpts?: OperacaoTransitionOptions,
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   const permissoes = await requireOperacaoAuth(storeId, (p) => p.operacoes.editarOs, "Sem permissão para editar a OS.");
   // A1-001: status pelo patch genérico exige a MESMA permissão de `updateOSStatus`
@@ -811,7 +811,7 @@ async function applyOperacaoHubAcaoSemRedacaoV3(
   acao: OperacaoHubAcaoInput,
   autor = "Operador",
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   const permForAcao = (): ((p: EnterprisePermissions) => boolean) => {
     switch (acao.kind) {
@@ -1124,7 +1124,7 @@ async function aplicarIntencaoOrcamentoOSSemRedacaoV3(
   intencao: IntencaoOrcamentoOS,
   autor = "Você",
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   await requireOperacaoAuth(storeId, (p) => p.operacoes.editarOs, "Sem permissão para editar a OS.");
   return aplicarPatchOSPayloadSobTrava(storeId, osId, async (_latest, tx) => {
@@ -1235,7 +1235,7 @@ function montarPatchIntencaoOrcamento(atual: OperacoesOSPayload, intencao: Inten
 }
 
 export async function syncOperacaoItensComOrcamento(storeId: string, osId: string): Promise<void> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   await requireOperacaoAuth(storeId, (p) => p.operacoes.editarOs, "Sem permissão para sincronizar itens da OS.");
   // Orçamento e `estoqueConsumido` relidos sob a trava da OS, dentro do serviço.
@@ -1253,7 +1253,7 @@ export async function validateOrcamentoEstoqueAction(
   storeId: string,
   osId: string,
 ): Promise<{ ok: boolean; issues: EstoqueOrcamentoIssue[] }> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "leitura")
 
   await requireOperacaoAuth(storeId, (p) => p.hubs.operacoes, "Sem permissão para validar estoque do orçamento.");
   const row = await prisma.ordemServico.findFirst({ where: { id: osId, storeId }, select: { payload: true } });
@@ -1311,7 +1311,7 @@ async function gerarCobrancaOSActionSemRedacaoV3(
   input: { modo: GerarCobrancaModo; numParcelas?: number },
   autor = "Operador",
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   await requireOperacaoAuth(storeId, (p) => p.operacoes.gerarCobranca, "Sem permissão para gerar cobrança.");
   // Mesma exigência do `updateOSPayload` que esta action usava para gravar.
@@ -1428,7 +1428,7 @@ async function salvarChecklistTecnicoOperacaoActionSemRedacaoV3(
   checklistTecnico: ChecklistTecnicoItem[],
   autor = "Operador",
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   await requireOperacaoAuth(storeId, (p) => p.operacoes.checklist, "Sem permissão para editar o checklist técnico.");
   const autorCh = await resolveOperador(autor);
@@ -1457,7 +1457,7 @@ async function confirmarRetiradaOperacaoActionSemRedacaoV3(
   input: RetiradaCliente,
   autor = "Operador",
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   await requireOperacaoAuth(storeId, (p) => p.operacoes.retirada, "Sem permissão para registrar retirada.");
   const autorRt = await resolveOperador(autor);
@@ -1491,7 +1491,7 @@ export async function registrarDocumentoImpressoAction(
   osId: string,
   autor = "Operador",
 ): Promise<void> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "leitura")
 
   await requireOperacaoAuth(
     storeId,
@@ -1512,7 +1512,7 @@ async function salvarPreferenciaGarantiaOperacionalActionSemRedacaoV3(
   osId: string,
   input: { modo: GarantiaOperacionalModo; prazoCustom?: number },
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   await requireOperacaoAuth(
     storeId,
@@ -1531,7 +1531,7 @@ async function criarGarantiaOperacionalManualActionSemRedacaoV3(
   input: { prazoDias: number; observacoes?: string },
   autor = "Operador",
 ): Promise<OperacoesOSPayload> {
-  await requireModuleAction(storeId, "service")
+  await requireModuleAction(storeId, "service", "escrita_operacional")
 
   await requireOperacaoAuth(storeId, (p) => p.operacoes.garantia, "Sem permissão para registrar garantia operacional.");
   const autorG = await resolveOperador(autor);
@@ -1591,7 +1591,7 @@ function safePayloadObj(v: unknown): Record<string, unknown> | null {
 }
 
 export async function listVendasHub(storeId: string): Promise<Venda[]> {
-  await requireModuleAction(storeId, "sales")
+  await requireModuleAction(storeId, "sales", "leitura")
 
   await requireOperacaoAuth(storeId, (p) => p.hubs.vendas, "Sem permissão para listar vendas.");
   const rows = await prisma.venda.findMany({
@@ -1630,7 +1630,7 @@ export async function listVendasHub(storeId: string): Promise<Venda[]> {
 }
 
 export async function criarVendaDeOSAction(os: OrdemServico): Promise<Venda> {
-  await requireModuleAction(os.storeId, "service")
+  await requireModuleAction(os.storeId, "service", "escrita_operacional")
 
   if (!os.orcamento) throw new Error("OS sem orçamento — impossível faturar");
   const orcamento = os.orcamento

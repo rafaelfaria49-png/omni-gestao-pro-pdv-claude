@@ -36,7 +36,7 @@ jobs:
         run: node node_modules/tsx/dist/cli.mjs test/pesagem/harness.ts all
       - name: TypeScript do núcleo e testes
         run: node node_modules/typescript/lib/tsc.js --project test/pesagem/tsconfig.json --noEmit
-      - name: TypeScript do repositório
-        run: node node_modules/typescript/lib/tsc.js --noEmit --incremental false
+      - name: TypeScript do repositório (integral, lotes sequenciais)
+        run: npm run typecheck -- --incremental false
       - name: ESLint do escopo
         run: node node_modules/eslint/bin/eslint.js lib/pesagem services/pesagem test/pesagem --no-cache

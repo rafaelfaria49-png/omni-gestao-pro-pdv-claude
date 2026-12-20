@@ -20,7 +20,7 @@ import type { Prisma } from "@/generated/prisma";
 import type { OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
-import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
+import { requireEnterpriseWith } from "@/lib/operacoes-v3/guard-os-comercial";
 import { enterpriseRoleFromUserRole } from "@/lib/auth/enterprise-permissions";
 import { getContaReceberByLocalKey } from "@/lib/financeiro/services/contas-receber-service";
 import { recebimentoLoteAdvisoryLock } from "@/lib/financeiro/services/recebimento-lote-service";
