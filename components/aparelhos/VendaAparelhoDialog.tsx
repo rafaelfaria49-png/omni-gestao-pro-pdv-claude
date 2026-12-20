@@ -17,6 +17,7 @@ import { abrirDocumento, abrirPrevia, apiAparelhos, type AparelhoDTO, type Polit
 import { cadastrarEVenderAgora, novoOperationIdCadastro, type CadastroRapidoResposta } from "./comercial/api"
 import { CoberturaRegua, CondicaoPill, EmptyState, FieldLabel, ImeiInput, ImeiStrip, StatusPill, brl, inputCls } from "./parts"
 import { useDestinoCadastroRapido } from "./DestinoCadastroRapidoDialog"
+import { CentralDocumentosVenda } from "@/components/dashboard/vendas/documentos-venda/central-documentos-venda"
 
 export type { LinhaAparelho }
 
@@ -512,63 +513,10 @@ export function liberarReservaAparelho(storeId: string, linha: Pick<LinhaAparelh
   void apiAparelhos(storeId, `/${linha.deviceSale.aparelhoId}/acao?canal=venda`, { method: "POST", body: { acao: "cancelar_reserva", token: linha.deviceSale.reservaToken } }).catch(() => {})
 }
 
-/** Pós-venda: documentos de uma venda CONFIRMADA (reimpressão não cria nada). */
-type DocsVenda = {
-  itens: Array<{ id: string; numeroGarantia: string; contratualDias: number; aparelho: { marca: string; modelo: string; armazenamento: string } }>
-  pendentes: Array<{ lineIndex: number; nome: string; numeroGarantia: string | null; contratualDias: number | null }>
-}
+/**
+ * Pós-venda de aparelho: abre a central única de documentos da venda
+ * (OMNI-PDV-DOCUMENTOS-WHATSAPP-001) — impressão A4/80 mm, PDF e WhatsApp.
+ */
 export function DocumentosAparelhoDialog({ open, onOpenChange, storeId, pedidoId }: { open: boolean; onOpenChange: (v: boolean) => void; storeId: string; pedidoId: string | null }) {
-  const [docs, setDocs] = useState<DocsVenda | null>(null)
-  useEffect(() => {
-    if (!open || !pedidoId) return
-    setDocs(null)
-    let tentativas = 0
-    const buscar = () => apiAparelhos<DocsVenda>(storeId, `/documentos?canal=venda&pedidoId=${encodeURIComponent(pedidoId)}`)
-      .then((r) => { const vazio = r.itens.length === 0 && (r.pendentes ?? []).length === 0; if (vazio && tentativas++ < 3) setTimeout(buscar, 800); else setDocs({ itens: r.itens, pendentes: r.pendentes ?? [] }) })
-      .catch((e) => { toast.error(e.message); setDocs({ itens: [], pendentes: [] }) })
-    buscar()
-  }, [open, pedidoId, storeId])
-  const abrir = (params: Record<string, string>) => abrirDocumento(storeId, params, "venda").catch((e) => toast.error(e.message))
-  const total = docs ? docs.itens.length + docs.pendentes.length : 0
-  const prazo = (dias: number | null) => dias === null ? "" : dias > 0 ? ` · 90 dias legais + ${dias} contratuais = ${90 + dias} dias` : " · 90 dias legais"
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[calc(100vw-2rem)] max-w-xl sm:max-w-xl">
-        <DialogHeader><DialogTitle>Documentos do aparelho</DialogTitle><DialogDescription>Venda {pedidoId} confirmada. Um comprovante da venda e um termo de garantia por aparelho.</DialogDescription></DialogHeader>
-        {!docs ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Carregando…</div>
-          : total === 0 ? <p className="text-sm text-muted-foreground">Nenhuma garantia encontrada para esta venda. Consulte em Cadastros → Aparelhos → Garantias.</p>
-            : (<div className="min-w-0 space-y-2">
-              <div className="min-w-0 space-y-2 rounded-xl border border-border bg-muted/30 p-3">
-                <p className="text-sm font-semibold">Comprovante da venda (pagamento único)</p>
-                <div className="flex flex-wrap gap-1.5">
-                  <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "comprovante_venda", formato: "a4", pedidoId: pedidoId! })}><Printer className="mr-1.5 h-3.5 w-3.5" />Comprovante A4</Button>
-                  <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "comprovante_venda", formato: "80mm", pedidoId: pedidoId! })}><Printer className="mr-1.5 h-3.5 w-3.5" />Comprovante 80 mm</Button>
-                </div>
-              </div>
-              {docs.itens.map((g) => (
-                <div key={g.id} className="min-w-0 space-y-2 rounded-xl border border-border p-3">
-                  <p className="text-sm font-semibold">{g.numeroGarantia} · {[g.aparelho.marca, g.aparelho.modelo, g.aparelho.armazenamento].filter(Boolean).join(" ")}<span className="font-normal text-muted-foreground">{prazo(g.contratualDias)}</span></p>
-                  <div className="flex flex-wrap gap-1.5">
-                    <Button size="sm" onClick={() => void abrir({ tipo: "termo_garantia", formato: "a4", aparelhoVendaId: g.id })}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia A4</Button>
-                    <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "termo_garantia", formato: "80mm", aparelhoVendaId: g.id })}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia 80 mm</Button>
-                    <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "termo_entrega", formato: "a4", aparelhoVendaId: g.id })}><FileText className="mr-1.5 h-3.5 w-3.5" />Termo de entrega</Button>
-                  </div>
-                </div>
-              ))}
-              {docs.pendentes.map((p) => (
-                <div key={`p-${p.lineIndex}`} className="min-w-0 space-y-2 rounded-xl border border-border p-3">
-                  <p className="text-sm font-semibold">{p.numeroGarantia ?? "Garantia na identificação"} · {p.nome}<span className="font-normal text-muted-foreground">{prazo(p.contratualDias)}</span></p>
-                  <p className="text-xs text-muted-foreground">IMEI pendente — vincule depois em Cadastros HUB → Aparelhos → Vendas sem IMEI. Número, prazo e datas da garantia não mudam.</p>
-                  {p.numeroGarantia && <div className="flex flex-wrap gap-1.5">
-                    <Button size="sm" onClick={() => void abrir({ tipo: "termo_garantia", formato: "a4", pedidoId: pedidoId!, linha: String(p.lineIndex) })}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia A4</Button>
-                    <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "termo_garantia", formato: "80mm", pedidoId: pedidoId!, linha: String(p.lineIndex) })}><Printer className="mr-1.5 h-3.5 w-3.5" />Garantia 80 mm</Button>
-                    <Button size="sm" variant="outline" onClick={() => void abrir({ tipo: "termo_entrega", formato: "a4", pedidoId: pedidoId!, linha: String(p.lineIndex) })}><FileText className="mr-1.5 h-3.5 w-3.5" />Termo de entrega</Button>
-                  </div>}
-                </div>
-              ))}
-            </div>)}
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Fechar</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
+  return <CentralDocumentosVenda open={open} onOpenChange={onOpenChange} storeId={storeId} pedidoId={pedidoId} aparelho />
 }
