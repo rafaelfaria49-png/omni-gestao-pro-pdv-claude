@@ -9,6 +9,7 @@
  * - Exige `isLoyaltyEnabledForStore(storeId)` (flag allowlist + kill switch).
  * - Mapeia `LoyaltyError` e `ZodError` sem vazar PII ou stack traces.
  */
+import { normalizePublicOrigin, resolveDeploymentIdentity } from "@/lib/deploy/deployment-runtime.mjs"
 import { NextResponse } from "next/server"
 import { ZodError } from "zod"
 import { auth } from "@/auth"
@@ -86,6 +87,15 @@ export function assertSameOriginRequest(
     )
   }
 
+  const deployment = resolveDeploymentIdentity(env)
+  const canonicalOrigin = deployment.platform === "selfhost" ? normalizePublicOrigin(env.OMNI_PUBLIC_URL) : undefined
+  if (deployment.platform === "conflict" || (deployment.platform === "selfhost" && !canonicalOrigin)) {
+    return NextResponse.json(
+      { ok: false, code: "PORTAL_ACCESS_DENIED", error: "Origem não autorizada para esta operação." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    )
+  }
+
   const originHeader = req.headers.get("origin")?.trim()
   if (!originHeader) return null
 
@@ -95,6 +105,16 @@ export function assertSameOriginRequest(
   } catch {
     return NextResponse.json(
       { ok: false, code: "PORTAL_ACCESS_DENIED", error: "Cabeçalho Origin inválido." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    )
+  }
+
+  // Na AWS o domínio configurado é a autoridade; cabeçalhos encaminhados não
+  // podem acrescentar uma origem. O comportamento Vercel/legado segue intacto.
+  if (canonicalOrigin) {
+    if (parsedOrigin.origin === canonicalOrigin) return null
+    return NextResponse.json(
+      { ok: false, code: "PORTAL_ACCESS_DENIED", error: "Origem não autorizada para esta operação." },
       { status: 403, headers: NO_STORE_HEADERS },
     )
   }

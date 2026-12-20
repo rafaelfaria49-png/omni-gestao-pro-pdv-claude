@@ -15,10 +15,8 @@ import type {
   DadoNumerico,
   DisponibilidadeDado,
 } from "@/lib/contador/readers/tipos"
-import {
-  mensagemFiscalIndisponivel,
-  type LeituraFiscalContador,
-} from "@/lib/contador/readers/fiscal"
+import type { LeituraFiscalContador } from "@/lib/contador/readers/fiscal"
+import { mensagemFiscalIndisponivel } from "@/lib/contador/readers/fiscal-mensagens"
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" })
 

@@ -5,7 +5,62 @@
 
 ---
 
-## 1. Infraestrutura Confirmada (Evidência do Repositório)
+## 0. Gate AWS / self-host (atualização de 20/12/2026)
+
+**Esta seção prevalece sobre instruções históricas de deploy Vercel abaixo.** A PR #467 original
+(HEAD `962709e`) é preservada. A reconciliação local parte da main `b8627c7f728e` (correção
+de venda sem IMEI, infraestrutura self-host). Nenhum merge na main, deploy, ativação ou DDL
+de produção está autorizado por esta atualização.
+
+- **Hospedagem:** produção AWS São Paulo (`https://app.omnigestaopro.tech`); staging separado
+  em Ohio. Node + Nginx + systemd, banco Neon; compilação GitHub Actions.
+  A leitura de `/api/version` confirmou `b8627c7f728e` na AWS. Staging respondeu 401
+  (protegido); versão e capacidade do host ainda precisam de conferência autorizada.
+  Os relatos de operações indicam coexistência AWS/Vercel enquanto os caixas são transferidos.
+  Não presumir que o cutover está encerrado; conferir antes da publicação.
+- **Pipeline:** seguir [runbook self-host](../deploy/selfhost/PRODUCTION_RUNBOOK.md) e
+  [migrations self-host](../deploy/selfhost/MIGRATIONS.md). Build/release nunca executa migrations.
+  Não disparar preview Vercel, não mudar domínio ou contratar serviços. Verificar todos os
+  projetos Git-linked e suas regras antes do push/PR. A branch
+  `work/omni-loyalty-aws-reconcile-001` tem deploy automático desabilitado por
+  `git.deploymentEnabled` em `vercel.json` (somente essa branch; main inalterada).
+  Conferir que não houve build Vercel no push. Não contornar se surgir cobrança.
+- **Bloqueio de banco:** `DB-MIGRATION-RECONCILIATION-001` permanece bloqueado no baseline.
+  Não executar `prisma migrate deploy` indiscriminadamente, nem resolver histórico à força.
+  A migration P03 anteriormente tolerada só pode continuar pendente com feature desligada;
+  não adicionar as quatro migrations do Clube à lista de exceções para contornar o guard.
+  Reconciliar histórico e checksums em ambiente descartável; ensaiar a aplicação seletiva
+  das quatro migrations (§2.1) e o registro consistente no histórico. Obter autorização
+  específica, janela dos caixas fechados, backup novo Neon + pg_dump verificado e ensaio
+  de restauração antes de tocar produção. A leitura do Neon em 20/12 constatou ausência
+  das tabelas `loyalty_*` e `stock_*`; o backup de 18/12 não substitui o backup da janela.
+- **Runtime:** `OMNI_DEPLOY_PLATFORM=selfhost`, `OMNI_DEPLOY_ENV=preview|production`,
+  `OMNI_PUBLIC_URL` oficial de cada ambiente (WebAuthn/CSRF). Nunca misturar marcadores Vercel.
+  DEMO só por opt-in em ambiente não produtivo; proibida em produção. O laboratório atômico
+  de estoque é recusado em todo self-host, mesmo com flag ou URL local.
+- **Navegação:** `NEXT_PUBLIC_LOYALTY_HUB_NAV` é flag de compilação, não runtime. A opção
+  manual `loyalty_hub_nav` do workflow `selfhost-linux-release` é false por padrão, e
+  `RELEASE.json` registra `loyaltyHubNavEnabledAtBuild`. Em staging, solicitar true para
+  homologar atalho; nunca reutilizar uma release de mesmo SHA com outra variante sem
+  identificar o run e validar o checksum. Em produção, coordenar com a Vercel **somente
+  enquanto houver caixas dependentes dela**; optar pela ativação real só após autorização.
+- **Flags/restart:** inicialmente allowlist vazia, kill switch 1, resgate fiscal desligado,
+  DEMO ausente e laboratório ausente. Alterações runtime só após reinício controlado do
+  serviço systemd (não requerem rebuild). Confirmar rollback de release e flags, e capacidade
+  (memória, disco, swap, carga, systemd, Nginx, espaço para release anterior) antes de instalar.
+- **Homologação:** CI integral no novo SHA, release Linux GitHub Actions e staging com banco
+  isolado; testar venda com/sem IMEI, cancelamento/devolução, PDV/OS, três temas/resoluções e
+  teclado da matriz, autenticação habitual em conta autorizada de staging, portal/PIN/Passkey,
+  RLS e rollback. Não utilizar credenciais da produção em staging nem publicar rotas sem login.
+  Homologação física, parâmetros comerciais do piloto e D1 (resgate fiscal) permanecem pendentes.
+- **Publicação:** só após CI, staging, capacidade, reconciliação do banco, backup, estado do
+  cutover e autorização explícita. Não fazer merge da #467 original desatualizada. Na janela
+  seguir estratégia atual de publicação, preservar versão dos caixas e validar `/api/version`,
+  vendas, login, PIN e permissões. Ativação é gate separado do deploy (somente loja confirmada).
+
+---
+
+## 1. Infraestrutura Confirmada (Evidência do Repositório — histórico anterior ao self-host)
 
 | Componente | Configuração Confirmada | Evidência |
 |---|---|---|

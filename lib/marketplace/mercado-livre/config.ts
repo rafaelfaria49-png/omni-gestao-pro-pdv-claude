@@ -1,5 +1,7 @@
 import "server-only"
 
+import { deploymentEnvironment } from "@/lib/deploy/deployment-runtime.mjs"
+
 export const MELI_CALLBACK_PATH = "/api/marketplace/mercado-livre/callback"
 export const MELI_CONNECTION_PREFIX = "meli-oauth-v1-"
 export const MELI_OAUTH_COOKIE = "__Host-omni-meli-oauth"
@@ -29,7 +31,7 @@ export function mercadoLivreConfig(env: Readonly<Record<string, string | undefin
   try {
     const url = new URL(redirectUri)
     if (url.protocol !== "https:" || redirectUri !== url.origin + MELI_CALLBACK_PATH) return null
-    return { clientId, clientSecret, redirectUri, origin: url.origin, key, storeIds, testSellersOnly: env.VERCEL_ENV !== "production" }
+    return { clientId, clientSecret, redirectUri, origin: url.origin, key, storeIds, testSellersOnly: deploymentEnvironment(env) !== "production" }
   } catch {
     return null
   }

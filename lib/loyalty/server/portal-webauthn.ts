@@ -10,6 +10,7 @@
  *   monotonicidade de `signCount` (proteção contra replay/clonagem).
  */
 import { createHash, createPublicKey, timingSafeEqual, verify } from "node:crypto"
+import { normalizePublicOrigin, resolveDeploymentIdentity } from "@/lib/deploy/deployment-runtime.mjs"
 import { LoyaltyError } from "../contracts/errors"
 
 export type CborValue =
@@ -335,13 +336,21 @@ export function verifyWebAuthnAssertion(args: {
  * NUNCA aceita um header `Origin` arbitrário fora da allowlist (evita phishing/RP spoofing).
  */
 export function resolveWebAuthnRp(req: Request, env: Record<string, string | undefined> = process.env): { rpId: string; origin: string } {
-  const candidates = [
+  const deployment = resolveDeploymentIdentity(env)
+  if (deployment.platform === "conflict") {
+    throw new LoyaltyError("PORTAL_ACCESS_DENIED", { reason: "ORIGEM_INVALIDA" })
+  }
+  const selfhostOrigin = deployment.platform === "selfhost" ? normalizePublicOrigin(env.OMNI_PUBLIC_URL) : undefined
+  if (deployment.platform === "selfhost" && !selfhostOrigin) {
+    throw new LoyaltyError("PORTAL_ACCESS_DENIED", { reason: "ORIGEM_INVALIDA" })
+  }
+  const candidates = (selfhostOrigin ? [selfhostOrigin] : [
     env.NEXT_PUBLIC_APP_URL,
     env.NEXTAUTH_URL,
     env.AUTH_URL,
     ...(env.LOYALTY_PORTAL_ALLOWED_ORIGINS?.split(",") ?? []),
     env.VERCEL_URL ? `https://${env.VERCEL_URL}` : undefined,
-  ]
+  ])
     .map((v) => v?.trim())
     .filter((v): v is string => Boolean(v))
 

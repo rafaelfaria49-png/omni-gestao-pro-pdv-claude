@@ -218,6 +218,22 @@ describe("WebAuthn Passkey L2/L3 verification (CBOR + COSE + replay + origin/rpI
     ).toThrow("WEBAUTHN_USER_NOT_VERIFIED")
   })
 
+  it("self-host usa exclusivamente OMNI_PUBLIC_URL e recusa origem ausente, inválida ou conflito", () => {
+    const canonical = "https://app.example.test"
+    const req = (origin: string) => new Request("http://127.0.0.1:3000/api/loyalty", {
+      headers: { origin, "x-forwarded-host": "spoof.example.test" },
+    })
+    const env = {
+      OMNI_DEPLOY_PLATFORM: "selfhost", OMNI_DEPLOY_ENV: "production", OMNI_PUBLIC_URL: canonical,
+      NEXT_PUBLIC_APP_URL: "https://old.example.test",
+    }
+    expect(resolveWebAuthnRp(req(canonical), env)).toEqual({ rpId: "app.example.test", origin: canonical })
+    expect(() => resolveWebAuthnRp(req("https://old.example.test"), env)).toThrow()
+    expect(() => resolveWebAuthnRp(req("https://spoof.example.test"), env)).toThrow()
+    expect(() => resolveWebAuthnRp(req(canonical), { ...env, OMNI_PUBLIC_URL: "" })).toThrow()
+    expect(() => resolveWebAuthnRp(req(canonical), { ...env, VERCEL_ENV: "preview" })).toThrow()
+  })
+
   it("GOAL 004 P0-1: resolveWebAuthnRp rejeita Origin não confiável e nunca aceita spoofing de RP ID", () => {
     const reqSpoof = new Request("https://clube.rafacell.com.br/api/loyalty/portal/passkey/auth/options", {
       headers: {

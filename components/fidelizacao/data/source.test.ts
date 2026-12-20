@@ -23,6 +23,23 @@ describe("camada de leitura do Clube (fail-closed e honestidade DEMO × REAL)", 
   it("nunca entrega demonstração em produção da Vercel, mesmo com LOYALTY_UI_DEMO=1", () => {
     expect(loyaltyUiDemoAllowed({ VERCEL_ENV: "production", NODE_ENV: "production", LOYALTY_UI_DEMO: "1" })).toBe(false)
   })
+  it("self-host só permite DEMO por opt-in em preview/development; produção e conflito recusam", async () => {
+    const env = { OMNI_DEPLOY_PLATFORM: "selfhost", NODE_ENV: "production", LOYALTY_UI_DEMO: "1" }
+    for (const bad of [
+      { ...env, OMNI_DEPLOY_ENV: "production" },
+      { ...env, OMNI_DEPLOY_ENV: "preview", VERCEL_ENV: "preview" },
+      { ...env, OMNI_DEPLOY_ENV: "invalid" },
+      env,
+    ]) {
+      expect(loyaltyUiDemoAllowed(bad)).toBe(false)
+      expect((await loadHubDashboard(bad)).status).toBe("INDISPONIVEL")
+      expect((await loadPortal(bad)).status).toBe("INDISPONIVEL")
+    }
+    const preview = { ...env, OMNI_DEPLOY_ENV: "preview" }
+    expect(loyaltyUiDemoAllowed(preview)).toBe(true)
+    expect(loyaltyUiDemoAllowed({ ...preview, LOYALTY_UI_DEMO: "" })).toBe(false)
+    expect(loyaltyUiDemoAllowed({ ...preview, LOYALTY_KILL_SWITCH: "1" })).toBe(false)
+  })
   it("kill switch desliga a demonstração inclusive em dev", () => {
     expect(loyaltyUiDemoAllowed({ NODE_ENV: "development", LOYALTY_KILL_SWITCH: "1" })).toBe(false)
   })

@@ -6,8 +6,8 @@
  *   Clube habilitado (`LOYALTY_ENABLED_STORE_IDS`, sem kill switch), consulta o PostgreSQL real e
  *   devolve `{ status: "REAL", data }`. Nunca mistura fixture com dado real.
  * - Sem contexto REAL ativo, só entrega `{ status: "DEMO", data }` em `NODE_ENV=development` ou com
- *   opt-in explícito `LOYALTY_UI_DEMO=1` fora de `VERCEL_ENV=production` e sem `LOYALTY_KILL_SWITCH=1`.
- * - Em produção da Vercel (ou com kill switch), nunca há fallback DEMO: sem dado real, devolve
+ *   opt-in explícito `LOYALTY_UI_DEMO=1` fora de produção e sem `LOYALTY_KILL_SWITCH=1`.
+ * - Em produção (ou com kill switch), nunca há fallback DEMO: sem dado real, devolve
  *   `{ status: "INDISPONIVEL" }`.
  *
  * Só para Server Components (lê `process.env` e cookies no servidor).
@@ -30,6 +30,7 @@ import type {
   ReportsDTO,
 } from "@/lib/loyalty/contracts"
 import { DEMO_MEMBERS, DEMO_RULES_V3, DEMO_VERSIONS } from "@/lib/loyalty/fixtures/demo"
+import { resolveDeploymentIdentity } from "@/lib/deploy/deployment-runtime.mjs"
 import { parseStoreAllowlist } from "@/lib/loyalty/flags"
 import {
   DEMO_AUDIT,
@@ -66,7 +67,12 @@ export type LoyaltyRead<T> =
 
 export function loyaltyUiDemoAllowed(env: Record<string, string | undefined> = process.env): boolean {
   if (env.LOYALTY_KILL_SWITCH === "1") return false
-  if (env.VERCEL_ENV === "production") return false
+  const deployment = resolveDeploymentIdentity(env)
+  if (deployment.platform === "conflict" || deployment.environment === "production") return false
+  if (deployment.platform === "selfhost") {
+    if (deployment.environment !== "preview" && deployment.environment !== "development") return false
+    return env.LOYALTY_UI_DEMO === "1"
+  }
   if (env.NODE_ENV === "development") return true
   return env.LOYALTY_UI_DEMO === "1"
 }

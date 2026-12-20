@@ -132,6 +132,17 @@ export type DeviceSaleContext = {
   clienteId: string | null
   operador: string | null
   permitirCadastroRapido: boolean
+  /**
+   * PDV-APARELHO-IMEI-OPCIONAL-001: identificação posterior de um aparelho vendido sem IMEI.
+   * Data da venda JÁ gravada no banco (fonte do servidor, nunca do terminal): a garantia conta
+   * desde ela — entrega no dia da venda — e não do dia em que o IMEI foi vinculado.
+   */
+  dataVendaOriginal?: Date
+  /**
+   * Garantia reservada na venda sem IMEI: a identificação reusa o MESMO número e o MESMO prazo
+   * contratual (a garantia original é preservada; nada é renumerado nem recalculado).
+   */
+  garantiaReservada?: { numeroGarantia: string; contratualDias: number }
 }
 
 /**
@@ -167,10 +178,11 @@ export async function applyDeviceSaleLinesTx(
   }
   // Relógio do servidor é a autoridade da garantia: terminal adiantado/atrasado não muda o prazo.
   const agora = new Date()
-  if (Math.abs(ctx.at.getTime() - agora.getTime()) > 36 * 3_600_000) {
+  const original = ctx.dataVendaOriginal && ctx.dataVendaOriginal.getTime() < agora.getTime() ? ctx.dataVendaOriginal : ctx.dataVendaOriginal ? agora : null
+  if (!original && Math.abs(ctx.at.getTime() - agora.getTime()) > 36 * 3_600_000) {
     throw new DeviceSaleError("APARELHO_DATA_VENDA", "Data/hora do terminal fora do padrão. Acerte o relógio antes de vender aparelho.")
   }
-  const dataVendaKey = localDateKey(agora)
+  const dataVendaKey = localDateKey(original ?? agora)
   const entregaMax = addDaysKey(dataVendaKey, 30)
   const results: Array<{ aparelhoId: string; aparelhoVendaId: string; numeroGarantia: string }> = []
 
@@ -217,10 +229,13 @@ export async function applyDeviceSaleLinesTx(
       )
     }
 
-    const contratual = validateContratualDias(ds.contratualDias, politica.contratualMaxDias)
+    const contratual = ctx.garantiaReservada
+      ? { ok: true as const, dias: ctx.garantiaReservada.contratualDias }
+      : validateContratualDias(ds.contratualDias, politica.contratualMaxDias)
     if (!contratual.ok) throw new DeviceSaleError(contratual.code, contratual.message)
     const dataVendaClienteKey = localDateKey(ctx.at)
-    let dataEntrega = ds.dataEntrega ?? dataVendaKey
+    // Identificação posterior: o aparelho foi entregue na venda original.
+    let dataEntrega = original ? dataVendaKey : ds.dataEntrega ?? dataVendaKey
     if (isDateKey(dataEntrega) && dataEntrega < dataVendaKey && dataEntrega >= dataVendaClienteKey) dataEntrega = dataVendaKey
     if (!isDateKey(dataEntrega) || dataEntrega < dataVendaKey || dataEntrega > entregaMax) {
       throw new DeviceSaleError("APARELHO_DATA_ENTREGA", "Data de entrega inválida (entre hoje e 30 dias).")
@@ -233,8 +248,8 @@ export async function applyDeviceSaleLinesTx(
       throw new DeviceSaleError("APARELHO_PRODUTO_DIVERGENTE", "Produto do aparelho não é um modelo por IMEI.")
     }
     const ano = Number(dataVendaKey.slice(0, 4))
-    const seq = await nextSequenceTx(tx, ctx.storeId, "GAR", ano)
-    const numeroGarantia = `GAR-${ano}-${String(seq).padStart(5, "0")}`
+    const numeroGarantia = ctx.garantiaReservada?.numeroGarantia
+      ?? `GAR-${ano}-${String(await nextSequenceTx(tx, ctx.storeId, "GAR", ano)).padStart(5, "0")}`
     let statusAntesVenda = locked.status
     if (reservaCadastro) {
       try {
@@ -314,4 +329,63 @@ export async function applyDeviceSaleLinesTx(
     results.push({ aparelhoId: unit.id, aparelhoVendaId: av.id, numeroGarantia })
   }
   return results
+}
+
+// ─── PDV-APARELHO-IMEI-OPCIONAL-001: garantia da venda sem IMEI ──────────────────────────────
+
+export type LinhaSemImeiGarantia = { index: number; produtoId: string; unitPrice: number; contratualDias?: number }
+
+/**
+ * Reserva, NA venda, a garantia de cada aparelho vendido sem IMEI: número GAR, prazo contratual
+ * (escolhido no PDV ou o padrão da política) e datas contadas da venda. Devolve o termo provisório
+ * (snapshot sem IMEI) por linha. Sem cliente cadastrado ou com o recurso desligado não reserva nada
+ * — a garantia nasce na identificação. Prazo inválido: recusa no PDV ao vivo; no sync legado usa o padrão.
+ */
+export async function prepararGarantiasSemImeiTx(
+  tx: Prisma.TransactionClient,
+  ctx: { storeId: string; pedidoId: string; clienteId: string | null; operador: string; dataVenda: Date; estrito: boolean },
+  linhas: readonly LinhaSemImeiGarantia[],
+): Promise<Map<number, import("./pendencia-imei").GarantiaPendenteV1>> {
+  const out = new Map<number, import("./pendencia-imei").GarantiaPendenteV1>()
+  if (linhas.length === 0 || !ctx.clienteId) return out
+  const store = await tx.store.findUnique({ where: { id: ctx.storeId }, select: { name: true, cnpj: true, phone: true, address: true, moduleAccess: true } })
+  const settings = await tx.storeSettings.findUnique({ where: { storeId: ctx.storeId }, select: { contactEmail: true, contactWhatsapp: true, printerConfig: true } })
+  const config = settings?.printerConfig as { capabilities?: StoreCapabilitiesV1 } | null
+  if (!store || !resolveStoreModules(store.moduleAccess).includes("deviceCatalog")) return out
+  if (!resolveBusinessResource(config?.capabilities ?? null, "catalog.serializedDevices").requested) return out
+  const cliente = await tx.cliente.findFirst({ where: { id: ctx.clienteId, storeId: ctx.storeId }, select: { name: true, document: true, phone: true } })
+  if (!cliente) return out
+  const politica = await getPoliticaTx(tx, ctx.storeId)
+  const dataVendaKey = localDateKey(ctx.dataVenda)
+  for (const l of linhas) {
+    let dias = politica.contratualPadraoDias
+    if (l.contratualDias !== undefined) {
+      const v = validateContratualDias(l.contratualDias, politica.contratualMaxDias)
+      if (v.ok) dias = v.dias
+      else if (ctx.estrito) throw new DeviceSaleError(v.code, v.message)
+    }
+    const produto = await tx.produto.findFirst({ where: { id: l.produtoId, storeId: ctx.storeId }, select: { name: true, brand: true, metadata: true } })
+    if (!produto || !isSerializedDeviceProduct(produto.metadata)) continue
+    const grupo = ((produto.metadata as { serializedDevice?: { grupo?: unknown } }).serializedDevice?.grupo) === "novo" ? "novo" : "usado"
+    const garantia = calcularGarantia(dataVendaKey, dias)
+    const ano = Number(dataVendaKey.slice(0, 4))
+    const numeroGarantia = `GAR-${ano}-${String(await nextSequenceTx(tx, ctx.storeId, "GAR", ano)).padStart(5, "0")}`
+    const snapshot = buildGarantiaSnapshot({
+      numeroGarantia, store, settings, cliente,
+      unit: {
+        codigoInterno: "A identificar",
+        // O nome do produto já traz a marca ("Motorola Moto E22…"): não repetir no termo.
+        marca: produto.brand && !produto.name.toLowerCase().startsWith(produto.brand.toLowerCase()) ? produto.brand : "", modelo: produto.name, variante: "", armazenamento: "", memoriaRam: "", cor: "",
+        condicao: grupo, imei1: null, imei2: null, serial: null, estadoFisico: "", bateriaSaude: null,
+      },
+      pedidoId: ctx.pedidoId, dataVendaKey, preco: l.unitPrice, operador: ctx.operador, garantia, politica,
+      acessoriosEntregues: {}, observacoes: "",
+    })
+    out.set(l.index, {
+      numeroGarantia, contratualDias: garantia.contratualDias, dataVenda: dataVendaKey, dataEntrega: garantia.dataEntrega,
+      contratualFim: garantia.contratualFim, legalFim: garantia.legalFim, coberturaFim: garantia.coberturaFim,
+      politicaVersao: politica.versao, snapshot,
+    })
+  }
+  return out
 }

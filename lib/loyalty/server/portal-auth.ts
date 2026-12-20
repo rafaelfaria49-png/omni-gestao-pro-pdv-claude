@@ -17,6 +17,7 @@
  *   e cookie de dispositivo assinado com HMAC-SHA256 para reautenticação por PIN/Passkey no mesmo aparelho.
  */
 import { createHash, createHmac, createPublicKey, randomBytes, randomInt, scryptSync, timingSafeEqual, verify } from "node:crypto"
+import { resolveDeploymentIdentity } from "@/lib/deploy/deployment-runtime.mjs"
 import { Prisma } from "@/generated/prisma"
 import type {
   CampaignParams,
@@ -84,7 +85,7 @@ export function portalCookieOptions(maxAgeSeconds: number, env: Record<string, s
   return {
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: env.NODE_ENV === "production",
+    secure: env.NODE_ENV === "production" || resolveDeploymentIdentity(env).platform !== "vercel" || env.VERCEL_ENV === "production",
     path: "/",
     maxAge: maxAgeSeconds,
   }
@@ -93,7 +94,7 @@ export function portalCookieOptions(maxAgeSeconds: number, env: Record<string, s
 function resolveDeviceSigningSecret(env: Record<string, string | undefined> = process.env): string {
   const s = (env.LOYALTY_PORTAL_DEVICE_SECRET || env.AUTH_SECRET || env.NEXTAUTH_SECRET || "").trim()
   if (s.length >= 16) return s
-  if (env.NODE_ENV === "production" || env.VERCEL_ENV === "production") {
+  if (env.NODE_ENV === "production" || resolveDeploymentIdentity(env).platform !== "vercel" || env.VERCEL_ENV === "production") {
     throw new LoyaltyError("PORTAL_ACCESS_DENIED", { reason: "PORTAL_SECRET_MISSING" })
   }
   return "omni-loyalty-portal-dev-device-secret-do-not-use-in-prod"

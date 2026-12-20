@@ -11,7 +11,7 @@ import { LEGACY_PRIMARY_STORE_ID } from "@/lib/store-defaults"
 import type { DevolucaoRecord, PaymentBreakdownFull, SaleLineRecord, SaleRecord } from "@/lib/operations-sale-types"
 import { isOsVirtualSaleLine } from "@/lib/os-pdv-virtual-lines"
 import { emitEvent } from "@/lib/events/event-bus"
-import { initAutomationEngineClient } from "@/lib/automation/automation-engine"
+import { initAutomationEngineClient } from "@/lib/automation/automation-engine-client"
 
 export type { DevolucaoRecord, PaymentBreakdownFull, SaleLineRecord, SaleRecord } from "@/lib/operations-sale-types"
 

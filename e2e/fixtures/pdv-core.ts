@@ -105,7 +105,7 @@ async function serve() {
     "components/dashboard/caixa/caixa-provider.tsx": `import {useOperationsStore} from '@/lib/operations-store';export function useCaixa(){const s=useOperationsStore();return {caixa:s.caixa,sessaoId:'n5-c-caixa'}}`,
     "components/dashboard/caixa/use-atualizar-caixa.ts": `export const useGarantirSessaoCaixa=()=>({garantirSessao:async()=>true})`,
     "components/dashboard/caixa/caixa-status-bar.tsx": `export const CaixaStatusBar=()=>null`,
-    "lib/automation/automation-engine.ts": `export const initAutomationEngineClient=()=>{}`,
+    "lib/automation/automation-engine-client.ts": `export const initAutomationEngineClient=()=>{}`,
     "app/actions/vendas-enterprise.ts": `export async function enrichVendaEnterprise(data){return fetch('/__fixture/enrich',{method:'POST',body:JSON.stringify(data)}).then(r=>r.json())}`,
     "components/dashboard/vendas/trocas-devolucao.tsx": `export const TrocasDevolucao=()=>null`,
     "components/dashboard/vendas/pdv-recebimento-modal.tsx": `export const PdvRecebimentoModal=()=>null`,

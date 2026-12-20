@@ -1,6 +1,7 @@
 "use client"
 
-import { APARELHO_FORA_DO_FLUXO, isAparelhoSerializado } from "@/components/aparelhos/bloqueio-layout"
+import { isAparelhoSerializado } from "@/components/aparelhos/bloqueio-layout"
+import { AVISO_VENDA_SEM_IMEI, normalizarImeiPendente, type ImeiPendentePedido } from "@/lib/aparelhos/pendencia-imei"
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Barcode,
@@ -232,6 +233,8 @@ type CartLine = {
   accessorySelection?: AccessorySelectionV1
   /** Chave determinística produto+modelo+cor para agrupar linhas iguais. */
   cartLineKey?: string
+  /** Modelo por IMEI vendido sem a unidade: identificação pendente (quantidade fixa em 1). Prazo = padrão da loja. */
+  imeiPendente?: ImeiPendentePedido
 }
 
 type PayMethod = "dinheiro" | "pix" | "credito" | "debito" | "a_prazo" | "multiplo"
@@ -1021,6 +1024,9 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         precoPorKg: inv.precoPorKg,
         atributos: inv.atributos,
         ...(inv.accessoryConfig ? { accessoryConfig: inv.accessoryConfig } : {}),
+        // Modelo de aparelho por IMEI: sem este marcador o carrinho aceita o modelo como item genérico
+        // e o servidor recusa na finalização (APARELHO_IMEI_OBRIGATORIO / LINHAS_VENDA_INVALIDAS).
+        ...(inv.serializedDevice ? { serializedDevice: true } : {}),
       }
     })
   }, [inventory])
@@ -1787,11 +1793,10 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
 
   // ── Cart actions ────────────────────────────────────────────────────────────────
   const addItem = (item: PdvCatalogProduct, priceOverride?: number, qtyToAdd: number = 1) => {
-    // OMNI-APARELHOS-ENDTOEND-001: este layout não vende unidade por IMEI — bloqueio explícito.
-    if (isAparelhoSerializado(item)) {
-      toast({ variant: "destructive", ...APARELHO_FORA_DO_FLUXO })
-      return
-    }
+    // PDV-APARELHO-IMEI-OPCIONAL-001: aparelho por IMEI é vendido aqui SEM escolher a unidade —
+    // uma linha por aparelho, identificação pendente (aviso não bloqueante; IMEI vinculado depois).
+    const semImei = isAparelhoSerializado(item)
+    if (semImei) qtyToAdd = 1
     const svcMeta = servicoMetaById.get(item.id)
     // Atalhos entram com o preço atual do catálogo; override só existe ao editar a linha.
     const effectivePrice = priceOverride !== undefined ? priceOverride : item.price
@@ -1839,7 +1844,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     let flashId: string | null = null
     setCart((prev) => {
       // `!l.cartLineKey`: linha de acessório (modelo/cor) nunca é alvo do merge legado.
-      const hit = prev.find((l) => l.inventoryId === item.id && Math.abs(l.price - effectivePrice) < 0.001 && !l.cartLineKey)
+      const hit = semImei ? undefined : prev.find((l) => l.inventoryId === item.id && Math.abs(l.price - effectivePrice) < 0.001 && !l.cartLineKey && !l.imeiPendente)
       if (hit) {
         flashId = hit.lineId
         return prev.map((l) => (l.lineId === hit.lineId ? { ...l, qty: l.qty + qtyToAdd } : l))
@@ -1857,9 +1862,11 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
               price: effectivePrice,
               qty: qtyToAdd,
               itemType: "produto" as const,
+              ...(semImei ? { imeiPendente: {} } : {}),
             },
       ]
     })
+    if (semImei) toast({ title: AVISO_VENDA_SEM_IMEI.title, description: AVISO_VENDA_SEM_IMEI.description, duration: 6000 })
     if (isModoRapido && flashId) {
       setRapidoFlashLineId(flashId)
       window.setTimeout(() => setRapidoFlashLineId((h) => (h === flashId ? null : h)), 150)
@@ -1983,6 +1990,8 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
   }
 
   const changeQty = (id: string, delta: number) => {
+    // Aparelho sem IMEI: sempre 1 por linha (só remover).
+    if (delta > 0 && cart.find((l) => l.lineId === id)?.imeiPendente) return
     if (delta > 0) {
       const line = cart.find((l) => l.lineId === id)
       if (line) {
@@ -2151,6 +2160,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         ...(l.itemType === "avulso" ? { isAvulso: true as const } : {}),
         ...(l.custoUnitario !== undefined ? { custoUnitario: l.custoUnitario } : {}),
         ...(l.accessorySelection ? { accessorySelection: l.accessorySelection } : {}),
+        ...(l.imeiPendente ? { imeiPendente: l.imeiPendente } : {}),
         ...(l.itemType === "servico"
           ? {
               serviceId: l.serviceId,
@@ -2341,6 +2351,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         serviceCategory: l.serviceCategory,
         warrantyDays: l.warrantyDays,
         serviceTerms: l.serviceTerms,
+        ...(l.imeiPendente ? { imeiPendente: l.imeiPendente } : {}),
       })),
       customer: selectedClienteId
         ? { id: selectedClienteId, name: customerName, cpf: selectedClienteDoc ?? undefined }
@@ -2396,6 +2407,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         serviceCategory: i.serviceCategory,
         warrantyDays: i.warrantyDays,
         serviceTerms: i.serviceTerms,
+        ...(i.imeiPendente ? { imeiPendente: normalizarImeiPendente(i.imeiPendente) } : {}),
       })),
     )
     if (sale.customer) {
