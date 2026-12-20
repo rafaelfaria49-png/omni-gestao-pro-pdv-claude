@@ -9,7 +9,8 @@
 # Por que não `prisma migrate deploy`: em produção a P03 (20261116090000_identificadores_etiquetas_p03)
 # continua pendente de propósito (feature desligada) e o deploy a aplicaria junto. Aqui cada uma das 5
 # migrations roda em transação própria via psql (owner, lock_timeout curto) e depois é registrada com
-# `prisma migrate resolve --applied` (mesmo checksum que o deploy gravaria).
+# `prisma migrate resolve --applied` (checksum do arquivo no checkout; CRLF no Windows — nenhuma ferramenta
+# de deploy compara checksum de migration aplicada, ver FIDELIZACAO_JANELA_UNICA_SP.md).
 #
 # Requisitos: checkout no SHA da release, Docker (imagem postgres:17 para psql/pg_dump) e node/npx.
 # OMNI_MIGRATION_DOCKER_URL (opcional): mesma base vista de dentro do container (ensaio local).
