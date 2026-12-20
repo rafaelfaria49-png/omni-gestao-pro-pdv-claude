@@ -58,6 +58,48 @@ de produção está autorizado por esta atualização.
   seguir estratégia atual de publicação, preservar versão dos caixas e validar `/api/version`,
   vendas, login, PIN e permissões. Ativação é gate separado do deploy (somente loja confirmada).
 
+### 0.1 Plano final de publicação AWS (candidata da PR #474, 20/12/2026)
+
+Ordem obrigatória. Cada passo só começa com o anterior verificado; nada disto foi executado.
+
+1. **Pré-janela (sem tocar produção):** CI integral verde no SHA candidato; artefato
+   `selfhost-linux-release` (production) do **mesmo SHA** após o merge; homologação em staging
+   Ohio com branch Neon isolada (§0, Homologação); conferir em `/api/version` da AWS e da Vercel
+   qual SHA atende os caixas e se a Vercel ainda serve algum caixa (o merge na `main` dispara o
+   build Vercel de produção enquanto o projeto estiver ligado ao Git; decidir antes se ele deve
+   acontecer).
+2. **Preflight read-only (§2.1.2)** como `neondb_owner`, conexão direta: banco `omnigestao_prod`,
+   `omni_runtime_v2` existente `f|f`, 0 linhas `loyalty_*`/`stock_*`, nenhuma migration com
+   `finished_at` nulo, sem transação longa. Divergência = aborta.
+3. **Backup da janela (§2.2):** branch Neon `backup-pre-loyalty-AAAAMMDD-HHMM` sem compute **e**
+   `pg_dump --format=custom` verificado (`pg_restore --list` + SHA-256), fora do repositório.
+   O backup de 18/12 não serve.
+4. **Migrations antes do código.** O `schema_guard` do `omni-deploy` recusa release que conhece
+   migration não aplicada; as 4 do Clube **não** entram em `OMNI_MIGRATIONS_ALLOWED_PENDING`
+   (só a P03 continua lá). Aplicar pelo `neondb_owner`, na ordem de §2.1, com caixas fechados:
+   enquanto a P03 estiver pendente, `prisma migrate deploy` a aplicaria junto, então usar
+   `prisma db execute --file <pasta>/migration.sql` uma a uma seguido de
+   `prisma migrate resolve --applied <nome>` (ensaiado antes num branch Neon clonado, conforme
+   `docs/deploy/selfhost/MIGRATIONS.md` §3.4). `migrate deploy` só se `migrate status` listar
+   exatamente estas 4. São aditivas e nenhuma tem marcador `CONTRACT`.
+5. **Verificação pós-DDL (§2.3):** 22 `loyalty_*` + 8 `stock_*` com 0 linhas, 15 gatilhos,
+   RLS + policy `omni_runtime_access`, matriz de GRANT mínima de `omni_runtime_v2`.
+6. **Publicação do código:** `publish-production.sh applied` → `OMNI_CONFIRM_PRODUCTION=<sha12>
+   publish-production.sh <run-id>`. `runtime.env` com o Clube **desligado**: sem
+   `LOYALTY_ENABLED_STORE_IDS`, `LOYALTY_KILL_SWITCH=1`, sem `LOYALTY_REDEEM_FISCAL_APPROVED`,
+   sem `LOYALTY_UI_DEMO`, sem `STOCK_ATOMIC_HOLDS_LAB`, `PIN_HASH_PEPPER` preservado.
+   Validar `/api/version`, login, PIN de supervisor, venda com e sem IMEI, OS e Caixa.
+7. **Ativação (gate separado, autorização própria):** só a loja confirmada em §3.2, retirando o
+   kill switch e incluindo o `storeId` na allowlist; reinício controlado do systemd (flag de
+   runtime não exige rebuild; a navegação do HUB é flag de build, ver §0). Resgate em dinheiro só
+   após D1.
+
+**Rollback (do mais leve ao mais pesado):** (a) programa em `ACUMULO_PAUSADO`/`ENCERRANDO` no
+HUB, sem deploy; (b) `LOYALTY_KILL_SWITCH=1` + `systemctl restart`, sem rebuild; (c)
+`publish-production.sh rollback` para a release anterior: permitido porque as 4 migrations são
+aditivas e o código anterior ignora as tabelas novas; (d) restaurar a branch Neon só em caso de
+dano ao dado de core, nunca por causa de código. `down.sql` é proibido em banco com dados reais.
+
 ---
 
 ## 1. Infraestrutura Confirmada (Evidência do Repositório — histórico anterior ao self-host)
@@ -171,8 +213,12 @@ Procedimento exato, **antes do merge** e com autorização do Founder (nada diss
 
 ### 3.1 Parâmetros Iniciais Padrão (`PILOT_DEFAULT_RULES`)
 - **Nome / Identidade:** `Clube RafaCell` (nome curto recibo: `Clube RafaCell`, cor de destaque: token `primary`, fuso `America/Sao_Paulo`).
-- **Níveis (12 meses):** `Bronze` (0 pts), `Prata` (300 pts / 2 dias de compra), `Ouro` (800 pts / 4 dias de compra).
-- **Cashback normal por categoria:** Capinhas e Películas (5% / 7% / 10%), Cabos e Carregadores (3% / 5% / 6%), Áudio e Acessórios (3% / 4% / 5%), Serviços de Assistência (0% cashback — gera pontos e bônus pós-OS), Aparelhos/Liquidação (0%).
+> Conferido contra `lib/loyalty/contracts/rules.ts` (`PILOT_DEFAULT_RULES`) em 20/12/2026: é o que o
+> botão "Criar programa inicial (v1)" grava. Rótulos e taxas são editáveis no HUB antes da ativação;
+> os rótulos em inglês (`Member`, `Silver`, `Gold VIP`) precisam de decisão do Founder.
+- **Níveis (12 meses):** `Member` T0 (0 pts), `Bronze` T1 (100 pts), `Silver` T2 (300 pts / 2 dias de compra), `Gold VIP` T3 (500 pts / 3 dias de compra); queda de no máximo 1 nível por revisão.
+- **Cashback normal por categoria (T0 / T1 / T2 / T3):** Capinhas, películas e hidrogel (5% / 10% / 12% / 15%), Cabos (3% / 4% / 5% / 7%), Carregadores e fones (2% / 3% / 4% / 5%), Caixas de som (1% / 2% / 3% / 4%), Assistência técnica (0% — 0,5 pt/R$ e bônus pós-OS), Celulares novos/seminovos e Liquidação (0%).
+- **Orçamento promocional:** R$ 2.500,00/mês, alerta em 80%, ao esgotar pausa as campanhas.
 - **Tetos rígidos (contrato + motor):** resgate normal ≤ **25%**, resgate promocional/combinado ≤ **50%** (nunca soma limites), taxa especial de campanha ≤ **20%**, Margin Guard ≥ **35%** (piso contratual 5%), sem custo = inelegível (`SEM_CUSTO`).
 - **Carência & Validade:** liberação após **7 dias**, validade de **90 dias** (FEFO), teto diário de **150 pontos/dia**, 1 ponto por R$ 1,00 em mercadorias (0,5 pt/R$ em serviços).
 - **Gate Fiscal D1:** `LOYALTY_REDEEM_FISCAL_APPROVED` **desligado** na ativação inicial (piloto inicia em modo acúmulo + pontos + níveis + benefícios/cupons; resgate de cashback só liga após parecer contábil/fiscal formal).
