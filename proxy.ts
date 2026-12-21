@@ -14,7 +14,13 @@ import {
 } from "@/lib/contador/auth/legacy-session"
 import { isSegmentoContadorExterno } from "@/lib/contador/auth-externa/proxy-publico"
 import { isRotaLegadaContador, PORTAL_V2_LOGIN } from "@/lib/contador/legado/rota-legada"
-import { isIsolatedGestorMoneyPreview, isPublicPath, resolveProxyEntry } from "@/lib/auth/proxy-session-gate"
+import {
+  isIsolatedGestorMoneyPreview,
+  isLoyaltyPortalPath,
+  isLoyaltyPortalPublicApiPath,
+  isPublicPath,
+  resolveProxyEntry,
+} from "@/lib/auth/proxy-session-gate"
 import { stripSessionCookies } from "@/lib/auth/signout-race-guard"
 import { MELI_CALLBACK_PATH } from "@/lib/marketplace/mercado-livre/config"
 
@@ -57,6 +63,35 @@ const authProxy = auth(async (req) => {
       return NextResponse.json({ ok: false, error: "Altere sua senha antes de continuar." }, { status: 403 })
     }
     return NextResponse.redirect(new URL("/conta/seguranca", req.url))
+  }
+
+  // Omni Loyalty — defesa em profundidade no proxy:
+  // - `/api/loyalty/**` NUNCA entra em allowlist pública genérica: APIs administrativas exigem sessão ERP.
+  // - `/api/loyalty/portal/**` só libera a allowlist estrita de entrada; demais exigem cookie de sessão do portal.
+  // - `/clube/**` usa `Referrer-Policy: no-referrer` para nunca vazar código de ativação via Referer.
+  if (pathname === "/api/loyalty" || pathname.startsWith("/api/loyalty/")) {
+    if (pathname.startsWith("/api/loyalty/portal/")) {
+      if (!isLoyaltyPortalPublicApiPath(pathname)) {
+        const portalCookie = req.cookies.get("omni_loyalty_portal_session")?.value?.trim()
+        if (!portalCookie) {
+          return NextResponse.json({ ok: false, code: "PORTAL_ACCESS_DENIED", error: "Sessão do portal ausente." }, { status: 401 })
+        }
+      }
+      return nextWithPath()
+    }
+    if (!session?.user) {
+      return NextResponse.json({ ok: false, error: "Não autenticado." }, { status: 401 })
+    }
+    return nextWithPath()
+  }
+
+  if (isLoyaltyPortalPath(pathname)) {
+    const res = nextWithPath()
+    res.headers.set("Referrer-Policy", "no-referrer")
+    if (pathname.startsWith("/clube/carteira") || pathname.startsWith("/clube/ativar")) {
+      res.headers.set("Cache-Control", "private, no-store, max-age=0, must-revalidate")
+    }
+    return res
   }
 
   if (isPublicPath(pathname)) {

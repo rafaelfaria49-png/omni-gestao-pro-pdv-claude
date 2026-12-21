@@ -26,6 +26,9 @@ import {
 } from "@/lib/ops-upsert-venda"
 import { persistSaleV2 } from "@/lib/vendas/sale-writer-v2"
 import { prepararComercialDaVenda } from "@/lib/comercial/venda/servidor"
+import { isLoyaltyError } from "@/lib/loyalty/contracts"
+import { prepareSaleLoyaltyContext } from "@/lib/loyalty/server/sale-hook"
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 import { handleEvent } from "@/lib/automation/automation-engine"
 import { dispatchSaleAutomationIfCreated } from "@/lib/vendas/sale-automation-dispatch"
 import {
@@ -137,6 +140,25 @@ export async function POST(req: Request) {
     return jsonError(comercial.error, comercial.code, comercial.status, comercial.field ? { field: comercial.field } : undefined)
   }
 
+  let loyaltyContext: Awaited<ReturnType<typeof prepareSaleLoyaltyContext>> = null
+  try {
+    loyaltyContext = await prepareSaleLoyaltyContext({
+      storeId: lojaId,
+      rawLoyaltyRequest: sale.loyaltyRequest,
+      actorUserId: session?.user?.id,
+    })
+  } catch (loyaltyPrepError) {
+    if (isLoyaltyError(loyaltyPrepError)) {
+      return jsonError(
+        loyaltyPrepError.message,
+        loyaltyPrepError.code,
+        409,
+        loyaltyPrepError.details ? { details: loyaltyPrepError.details } : undefined,
+      )
+    }
+    throw loyaltyPrepError
+  }
+
   try {
     await prismaEnsureConnected()
     const result = await persistSaleV2({
@@ -150,6 +172,7 @@ export async function POST(req: Request) {
         allowClosedOriginalSession: allowClosedOriginalSession || comercial.allowClosedOriginalSession,
         finalizacaoAoVivo,
         comercial: comercial.comercial,
+        loyaltyContext,
       },
     })
     // Automação definitiva nasce SOMENTE do create durável (CORREÇÃO-01):
@@ -185,8 +208,19 @@ export async function POST(req: Request) {
         )
       }
     }
-    return NextResponse.json({ ok: true, replayed: result.replayed, venda: result.venda })
+    if (!result.replayed && result.loyalty?.accrualStatus === "ENFILEIRADO") {
+      await triggerLoyaltyQueueBestEffort(lojaId, { workerTag: "venda-persist-v2" })
+    }
+    return NextResponse.json({
+      ok: true,
+      replayed: result.replayed,
+      venda: result.venda,
+      ...(result.loyalty ? { loyalty: result.loyalty } : {}),
+    })
   } catch (e) {
+    if (isLoyaltyError(e)) {
+      return jsonError(e.message, e.code, 409, e.details ? { details: e.details } : undefined)
+    }
     if (e instanceof VinculoTituloVendaInvalido || e instanceof TituloReceberAlteradoError) {
       return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 409 })
     }

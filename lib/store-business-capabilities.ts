@@ -89,6 +89,9 @@ export const BUSINESS_RESOURCES = [
     description: "Aquisição formal do usado + crédito canônico + venda numa única transação: só a diferença entra no caixa." },
   { key: "sales.detailedWarranty", label: "Garantias detalhadas por item", stage: "operational", group: "posVenda",
     description: "Por item da venda: legal (CDC art. 26 — 90 ou 30 dias da entrega efetiva), contratual somada, fabricante e fornecedor informativos. Aparelho por IMEI mantém termo próprio." },
+  // ── OMNI-LOYALTY — somente por escolha explícita (MANUAL_ONLY; nunca ativado automaticamente). ──
+  { key: "loyalty.hub", label: "Fidelização HUB (Clube)", stage: "operational", group: "posVenda",
+    description: "Programa de fidelidade com cashback, pontos, níveis, campanhas, auditoria e portal do cliente." },
 ] as const satisfies readonly BusinessResourceDefinition[]
 export type BusinessResourceKey = (typeof BUSINESS_RESOURCES)[number]["key"]
 
@@ -117,6 +120,7 @@ export const MANUAL_ONLY_RESOURCES: ReadonlySet<BusinessResourceKey> = new Set<B
   "sales.quickDeviceRegistration",
   "sales.tradeIn",
   "sales.detailedWarranty",
+  "loyalty.hub",
 ])
 /** explicit = escolha da loja · preset = sugestão do ramo · legacy = loja sem ramo · manual = só por escolha explícita. */
 export type BusinessResourceSource = "explicit" | "preset" | "legacy" | "manual"

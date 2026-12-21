@@ -1,0 +1,11 @@
+-- OMNI LOYALTY / ESTOQUE — pré-requisito da 20261213103000_omni_stock_position_foundation.
+--
+-- A FK stock_positions(variantId, storeId, productId) → vestuario_variantes(id, storeId, produtoId)
+-- exige este índice único, criado originalmente pela 20261116090000_identificadores_etiquetas_p03.
+-- Em produção a P03 continua pendente (feature desligada), então a fundação de estoque falhava
+-- sem ele (ensaio sobre cópia de produção, 20/12/2026).
+--
+-- Idempotente: onde a P03 já foi aplicada (staging, CI, bancos de teste) não faz nada; a P03 usa
+-- o mesmo nome com IF NOT EXISTS e continua aplicável depois. `id` é a PK, então a unicidade é
+-- trivial e não falha com dados existentes. Aditiva, sem marcador CONTRACT.
+CREATE UNIQUE INDEX IF NOT EXISTS "vestuario_variantes_id_storeId_produtoId_key" ON "vestuario_variantes"("id", "storeId", "produtoId");

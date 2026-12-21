@@ -70,7 +70,9 @@ export function evaluatePreflight(env, { release = null } = {}) {
   // A Vercel executa em UTC; datas/relatórios assumem isso (ver notas de fuso do PDV).
   if (env.TZ && env.TZ !== 'UTC') errors.push('TZ_NOT_UTC')
 
+  if (env.STOCK_ATOMIC_HOLDS_LAB === '1') errors.push('SELFHOST_STOCK_ATOMIC_LAB_FORBIDDEN')
   if (env.OMNI_DEPLOY_ENV === 'production') {
+    if (env.LOYALTY_UI_DEMO === '1') errors.push('PRODUCTION_LOYALTY_DEMO_FORBIDDEN')
     if (env.OMNI_DEPLOYMENT_ID !== CANONICAL_SELFHOST_DEPLOYMENT_ID) {
       errors.push('PRODUCTION_DEPLOYMENT_ID_NOT_CANONICAL')
     }

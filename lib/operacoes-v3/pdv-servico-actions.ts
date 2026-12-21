@@ -113,6 +113,8 @@ import {
   type ResultadoRecebimentoMistoV3,
 } from "./recebimento-misto-service";
 import { avaliarElegibilidadeComercialV3, lerMotivoRecusaComercialV3, RecebimentoInelegivelErroV3, type MotivoRecusaComercialV3 } from "./elegibilidade-comercial";
+import { enqueueOsLoyaltyReversalInTx, syncOsLoyaltyAccrualInTx } from "@/lib/loyalty/server/os-hook";
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger";
 
 type OSPayloadFull = OrdemServico & Record<string, unknown>;
 
@@ -802,6 +804,16 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
     } as OSPayloadFull;
     await tx.ordemServico.update({ where: { id: rowId }, data: { payload: nextPayload as unknown as Prisma.InputJsonValue } });
 
+    if (mirror.saldo <= 0.009) {
+      await syncOsLoyaltyAccrualInTx(tx, {
+        storeId: sid,
+        osId: id,
+        osPayload: nextPayload,
+        titulo: tituloRow,
+        actorUserId: operadorId,
+      });
+    }
+
     if (input.confirmacaoClienteV3) {
       await gravarPendenciaFinanceiraV3(tx, { versao: 1, key: JSON.stringify([sid, id]), storeId: sid, osId: id, operacaoId, tipo: "imediato", input: { ...input, operacaoId } }, fingerprintCompleto);
     }
@@ -822,6 +834,9 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
     }
   }, TX_PAGAMENTO_OS_V3);
 
+  if (!("estado" in resultado) && !resultado.jaRegistrado && resultado.pagamento.saldo <= 0.009) {
+    await triggerLoyaltyQueueBestEffort(sid, { workerTag: "os-recebimento-pdv" });
+  }
   revalidarOperacoesV3("receberOSV3");
   return resultado;
 }
@@ -980,9 +995,15 @@ export async function estornarRecebimentoOSV3(storeId: string, osId: string, inp
     const timeline = Array.isArray(payload.timeline) ? (payload.timeline as EventoTimeline[]) : [];
     const nextPayload = { ...payload, pagamentoV3: mirror, timeline: [...timeline, evento], atualizadoEm: dataHora } as OSPayloadFull;
     await tx.ordemServico.update({ where: { id: rowId }, data: { payload: nextPayload as unknown as Prisma.InputJsonValue } });
+    await enqueueOsLoyaltyReversalInTx(tx, {
+      storeId: sid,
+      osId: id,
+      reversalId: `estorno:${alvo.index}`,
+    });
     return { os: nextPayload as unknown as OrdemServico, pagamento: mirror, estornado };
   }, TX_PAGAMENTO_OS_V3);
 
+  await triggerLoyaltyQueueBestEffort(sid, { workerTag: "os-estorno" });
   revalidarOperacoesV3("estornarRecebimentoOSV3");
   return redigirOSDoResultadoV3(resultado, await podeVerCustosV3(storeId));
 }

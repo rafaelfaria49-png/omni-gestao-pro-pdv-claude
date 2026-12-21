@@ -36,7 +36,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: TypeScript completo
-        run: node --max-old-space-size=6144 node_modules/typescript/lib/tsc.js --noEmit
+        run: npm run typecheck -- --incremental false
       - name: ESLint fontes ativas
         # Generated Prisma plus original raw exports/copied components are not application sources.
         # The live reference wrapper at components/pdv-github-original/*.tsx remains checked.
