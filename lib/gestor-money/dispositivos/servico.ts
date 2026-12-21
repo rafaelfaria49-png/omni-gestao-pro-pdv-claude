@@ -10,7 +10,8 @@
  * - Revogação é definitiva: o token deixa de autenticar no mesmo instante.
  */
 import { randomUUID } from "node:crypto"
-import type { PrismaClient } from "@/generated/prisma"
+import { Prisma, type PrismaClient } from "@/generated/prisma"
+import { declararDonoPessoalRls } from "@/lib/gastos/rls-contexto"
 import {
   formatarCodigo,
   gerarCodigoPareamento,
@@ -33,7 +34,7 @@ import {
 export type GmDispositivosDb = PrismaClient
 
 export class DispositivoError extends Error {
-  constructor(public readonly codigo: "LIMITE_CODIGOS" | "USUARIO_INATIVO" | "NAO_ENCONTRADO" | "JA_DECIDIDA") {
+  constructor(public readonly codigo: "LIMITE_CODIGOS" | "USUARIO_INATIVO" | "NAO_ENCONTRADO" | "JA_DECIDIDA" | "OPERACAO_INVALIDA" | "OPERACAO_JA_VINCULADA") {
     super(codigo)
     this.name = "DispositivoError"
   }
@@ -341,6 +342,23 @@ export async function listarCapturas(db: GmDispositivosDb, userId: string, estad
   return itens.map((i) => ({ ...i, valorCentavos: i.valorCentavos.toString(), dispositivoNome: i.dispositivo.nome, dispositivo: undefined }))
 }
 
+/**
+ * A referência confirmada precisa ser um lançamento REAL e deste usuário: operação G004 aplicada de
+ * que ele é autor, ou título a receber ativo; e em ambos o perfil precisa ser dele (Pessoal) ou de uma
+ * loja em que ele é membro ativo. Lê sob o contexto RLS do dono (perfil Pessoal).
+ */
+async function operacaoDoUsuario(tx: Prisma.TransactionClient, userId: string, ref: string): Promise<boolean> {
+  await declararDonoPessoalRls(tx, userId)
+  const op = await tx.financeiroOperacao.findFirst({ where: { id: ref, autorAdminUserId: userId, estado: "APLICADA" }, select: { perfilId: true } })
+  const perfilId = op?.perfilId
+    ?? (await tx.contaReceberTitulo.findFirst({ where: { id: ref, ativo: true }, select: { perfilId: true } }))?.perfilId
+  if (!perfilId) return false
+  const perfil = await tx.financeiroPerfil.findFirst({ where: { id: perfilId, ativo: true }, select: { tipo: true, ownerAdminUserId: true } })
+  if (!perfil) return false
+  if (perfil.tipo === "PESSOAL") return perfil.ownerAdminUserId === userId
+  return (await tx.perfilMembro.count({ where: { perfilId, adminUserId: userId, revogadoEm: null } })) === 1
+}
+
 export async function decidirCaptura(
   db: GmDispositivosDb,
   userId: string,
@@ -348,16 +366,34 @@ export async function decidirCaptura(
   decisao: { acao: "CONFIRMAR"; operacaoRef: string } | { acao: "REJEITAR" },
   agora = new Date(),
 ) {
+  if (decisao.acao === "CONFIRMAR") {
+    try {
+      return await db.$transaction(async (tx) => {
+        if (!await operacaoDoUsuario(tx, userId, decisao.operacaoRef)) throw new DispositivoError("OPERACAO_INVALIDA")
+        // Índice único em operacaoRef: um lançamento confirma no máximo uma captura (também sob corrida).
+        const r = await tx.gmCapturaNotificacao.updateMany({
+          where: { id: capturaId, adminUserId: userId, estado: "PENDENTE" },
+          data: { estado: "CONFIRMADA", operacaoRef: decisao.operacaoRef, decididoEm: agora },
+        })
+        if (r.count !== 1) {
+          const existe = await tx.gmCapturaNotificacao.findFirst({ where: { id: capturaId, adminUserId: userId }, select: { id: true } })
+          throw new DispositivoError(existe ? "JA_DECIDIDA" : "NAO_ENCONTRADO")
+        }
+        return { estado: "CONFIRMADA" as const }
+      })
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new DispositivoError("OPERACAO_JA_VINCULADA")
+      throw e
+    }
+  }
   const r = await db.gmCapturaNotificacao.updateMany({
     where: { id: capturaId, adminUserId: userId, estado: "PENDENTE" },
-    data: decisao.acao === "CONFIRMAR"
-      ? { estado: "CONFIRMADA", operacaoRef: decisao.operacaoRef, decididoEm: agora }
-      : { estado: "REJEITADA", decididoEm: agora },
+    data: { estado: "REJEITADA", decididoEm: agora },
   })
   if (r.count !== 1) {
     const existe = await db.gmCapturaNotificacao.findFirst({ where: { id: capturaId, adminUserId: userId }, select: { id: true } })
     throw new DispositivoError(existe ? "JA_DECIDIDA" : "NAO_ENCONTRADO")
   }
-  return { estado: decisao.acao === "CONFIRMAR" ? "CONFIRMADA" : "REJEITADA" }
+  return { estado: "REJEITADA" as const }
 }
 

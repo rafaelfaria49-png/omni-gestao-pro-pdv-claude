@@ -16,7 +16,8 @@ const corpo = z.discriminatedUnion("acao", [
 
 /**
  * Decide uma captura. CONFIRMAR só registra a ligação com a operação que o usuário JÁ criou pelo
- * lançamento rápido (fronteira G001/G004); esta rota não lança nada no financeiro.
+ * lançamento rápido (fronteira G001/G004); esta rota não lança nada no financeiro. A operação precisa
+ * existir, ser do usuário (autor/perfil autorizado) e não ter confirmado outra captura.
  */
 export async function POST(req: NextRequest, ctx: { params: Promise<{ capturaId: string }> }) {
   const u = await exigirUsuarioWeb()
@@ -30,6 +31,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ capturaId:
   } catch (e) {
     if (e instanceof DispositivoError && e.codigo === "JA_DECIDIDA") return erro(409, "ja_decidida", "Esta movimentação já foi decidida.")
     if (e instanceof DispositivoError && e.codigo === "NAO_ENCONTRADO") return erro(404, "nao_encontrado", "Movimentação não encontrada.")
+    if (e instanceof DispositivoError && e.codigo === "OPERACAO_INVALIDA") return erro(422, "operacao_invalida", "Lançamento não encontrado ou sem acesso.")
+    if (e instanceof DispositivoError && e.codigo === "OPERACAO_JA_VINCULADA") return erro(409, "operacao_ja_vinculada", "Este lançamento já confirmou outra movimentação.")
     return erro(503, "indisponivel", "Não foi possível concluir agora.")
   }
 }

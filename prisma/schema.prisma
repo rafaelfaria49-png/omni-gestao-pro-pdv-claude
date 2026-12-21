@@ -6294,6 +6294,7 @@ model GmCapturaNotificacao {
   decididoEm          DateTime?     @db.Timestamptz(3)
 
   @@unique([adminUserId, chaveIdempotencia])
+  @@unique([operacaoRef])
   @@index([adminUserId, estado, ocorridoEm])
   @@index([dispositivoId])
   @@map("gm_capturas_notificacao")

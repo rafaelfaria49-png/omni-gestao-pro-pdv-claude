@@ -42,6 +42,17 @@ async function criarUsuario(u: string) {
   })
 }
 
+/** Título a receber real no perfil Pessoal de `u` (o mesmo formato que gravarTituloFinanceiro grava). */
+async function tituloPessoal(u: string): Promise<string> {
+  return prisma.$transaction(async (tx) => {
+    await declararDonoPessoalRls(tx, u)
+    const perfil = await tx.financeiroPerfil.findFirstOrThrow({ where: { ownerAdminUserId: u }, select: { id: true } })
+    const t = await tx.contaReceberTitulo.create({ data: { perfilId: perfil.id, identidadePessoal: `gastos:pessoal:${perfil.id}:${randomUUID()}`, descricao: "Pix sintético",
+      valor: 150, valorCentavos: "15000", precisaoStatus: "CENTAVOS", vencimento: "2026-12-20", vencimentoEm: new Date("2026-12-20T00:00:00Z") } })
+    return t.id
+  })
+}
+
 const BASE = "http://localhost/api/gestor-money"
 let seq = 0
 function ipNovo() {
@@ -248,11 +259,22 @@ describe.skipIf(!dbUrl)("Central de Conexões com PostgreSQL descartável", () =
     expect((await capturaDecidir(req(`${BASE}/conexoes/capturas/${pix.id}`, { method: "POST", body: { acao: "REJEITAR" } }),
       params("capturaId", pix.id))).status).toBe(404)
 
-    // Dono confirma (ligando à operação) e rejeita; segunda decisão = 409.
+    // Dono confirma (ligando a um lançamento REAL dele) e rejeita; segunda decisão = 409.
     logar(ana)
-    const ok = await json(await capturaDecidir(req(`${BASE}/conexoes/capturas/${pix.id}`, { method: "POST",
-      body: { acao: "CONFIRMAR", operacaoRef: "op-sintetica-1" } }), params("capturaId", pix.id)))
+    const confirmar = (capturaId: string, operacaoRef: string) => capturaDecidir(req(`${BASE}/conexoes/capturas/${capturaId}`,
+      { method: "POST", body: { acao: "CONFIRMAR", operacaoRef } }), params("capturaId", capturaId))
+    const daAna = await tituloPessoal(ana)
+    const outroDaBia = await tituloPessoal(bia)
+    // Referência inexistente ou de outro usuário: recusada, captura segue pendente.
+    expect((await json(await confirmar(pix.id, "op-sintetica-1"))).body.code).toBe("operacao_invalida")
+    expect((await json(await confirmar(pix.id, outroDaBia))).body.code).toBe("operacao_invalida")
+    const ok = await json(await confirmar(pix.id, daAna))
+    expect(ok.status).toBe(200)
     expect(ok.body.estado).toBe("CONFIRMADA")
+    // O mesmo lançamento não confirma uma segunda captura.
+    const dup = await json(await confirmar(cartao.id, daAna))
+    expect(dup.status).toBe(409)
+    expect(dup.body.code).toBe("operacao_ja_vinculada")
     expect((await capturaDecidir(req(`${BASE}/conexoes/capturas/${pix.id}`, { method: "POST", body: { acao: "REJEITAR" } }),
       params("capturaId", pix.id))).status).toBe(409)
     const rej = await json(await capturaDecidir(req(`${BASE}/conexoes/capturas/${cartao.id}`, { method: "POST",

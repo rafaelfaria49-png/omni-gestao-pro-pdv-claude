@@ -15,17 +15,17 @@ Base: `docs/deploy/selfhost/PRODUCTION_RUNBOOK.md` e `MIGRATIONS.md` (fluxo ofic
 ## 1. Pré-janela (sem tocar produção)
 1. CI da #477 toda verde (Auto-fix ligado).
 2. Homologação no S22 concluída no staging (checklist do README §8), com evidências.
-3. Cláusula de privacidade do app Android (`PRIVACIDADE_APP_ANDROID_PROPOSTA.md`) aplicada em `app/privacy/page.tsx`
-   **nesta PR**, rebaseada sobre a `main` que já contém a #433 (combinado com a sessão da #433: as PRs seguem
-   independentes), com aceite do Founder. A flag não é ligada sem essa cláusula publicada.
+3. ✅ Cláusula de privacidade do app Android em `app/privacy/page.tsx` (PT + EN) **nesta PR**, sobre a `main` com a
+   #433 (publicada em 2026-12-21, `4a7b80a`). Textos aprovados pelo Founder na GOAL 015. Ao publicar, atualizar a
+   vigência em `lib/legal/entidade.ts` para a data da janela. A flag não é ligada sem essa cláusula no ar.
 4. Founder lê este plano e diz **"pode publicar"** (uma vez, para a janela inteira).
 
 ## 2. Sequência da janela (≈ 20 min)
 | # | Passo | Comando / ação | Volta atrás |
 |---|---|---|---|
 | 1 🔒 | Snapshot do banco | Neon › projeto de produção › Branches › *Create branch* (`pre-gm-dispositivos-AAAAMMDD`) a partir de `main` agora. Anotar o ID | — |
-| 2 🔒 | Prova somente leitura | `npx prisma migrate status` (owner, 5432): pendentes = P03 + `20261221100000_gestor_money_dispositivos_capturas` | — |
-| 3 🔒 | Aplicar **só** esta migration | `npx prisma db execute --file prisma/migrations/20261221100000_gestor_money_dispositivos_capturas/migration.sql` (owner, 5432) e depois `npx prisma migrate resolve --applied 20261221100000_gestor_money_dispositivos_capturas` | `down.sql` (recusa se houver dados) + `migrate resolve --rolled-back` |
+| 2 🔒 | Prova somente leitura | `npx prisma migrate status` (owner, 5432): pendentes = P03 + `20261221100000_gestor_money_dispositivos_capturas` + `20261221110000_gestor_money_capturas_operacao_unica` | — |
+| 3 🔒 | Aplicar **só** estas 2 migrations, nesta ordem | Para cada uma (`…100000_gestor_money_dispositivos_capturas`, depois `…110000_gestor_money_capturas_operacao_unica`): `npx prisma db execute --file prisma/migrations/<nome>/migration.sql` (owner, 5432) e `npx prisma migrate resolve --applied <nome>` | `down.sql` (recusa se houver dados) + `migrate resolve --rolled-back` |
 | 4 🔒 | Conferir permissões | A migration já faz `REVOKE ALL FROM PUBLIC` e o GRANT mínimo a `omni_runtime_v2` (sem DELETE). Conferir em `information_schema.role_table_grants` | — |
 | 5 🔒 | Merge da #477 na `main` | Merge manual pelo Founder (sem auto-merge). A Vercel ignora o build (Ignored Build Step) | `git revert` do merge |
 | 6 🔒 | Pacote de produção | `gh workflow run selfhost-linux-release.yml --ref main -f arch=x64 -f deploy_env=production` | — |
