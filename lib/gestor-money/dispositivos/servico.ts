@@ -15,8 +15,10 @@ import {
   formatarCodigo,
   gerarCodigoPareamento,
   gerarTokenDispositivo,
+  hashAparelho,
   hashCodigoPareamento,
   hashTokenDispositivo,
+  idAparelhoTemFormato,
   LIMITE_CODIGOS_HORA,
   normalizarCodigo,
   tokenTemFormato,
@@ -85,7 +87,7 @@ export async function cancelarPareamentoPendente(db: GmDispositivosDb, userId: s
 
 // ─────────────────────────── Pareamento (aparelho) ──────────────────────────
 
-export type DadosAparelho = { nome: string; plataforma: string; modelo?: string | null; appVersao?: string | null }
+export type DadosAparelho = { nome: string; plataforma: string; modelo?: string | null; appVersao?: string | null; idAparelho?: string | null }
 
 function limpar(s: unknown, max: number): string | null {
   if (typeof s !== "string") return null
@@ -124,12 +126,29 @@ export async function concluirPareamento(
   const dispositivoId = randomUUID()
   const nome = limpar(input.nome, 60) ?? "Celular"
   const plataforma = limpar(input.plataforma, 20)?.toUpperCase() === "ANDROID" ? "ANDROID" : "OUTRO"
+  // Formato inválido = ignorado (pareia normalmente, só não substitui nada).
+  const aparelhoHash = idAparelhoTemFormato(input.idAparelho) ? hashAparelho(p.adminUserId, input.idAparelho) : null
   const ok = await db.$transaction(async (tx) => {
     const r = await tx.gmDispositivoPareamento.updateMany({
       where: { id: p.id, estado: "PENDENTE", expiraEm: { gt: agora } },
       data: { estado: "CONFIRMADO", pendenteUsuario: null, decididoEm: agora },
     })
     if (r.count !== 1) return false
+    // Reinstalação do app no mesmo celular: o registro antigo (token perdido junto com os dados do app)
+    // é revogado. Só alcança aparelhos do MESMO usuário, e só com um código válido gerado na sessão dele.
+    if (aparelhoHash) {
+      const antigos = await tx.gmDispositivo.findMany({
+        where: { adminUserId: p.adminUserId, aparelhoHash, estado: "ATIVO" },
+        select: { id: true },
+      })
+      for (const a of antigos) {
+        const rv = await tx.gmDispositivo.updateMany({
+          where: { id: a.id, adminUserId: p.adminUserId, estado: "ATIVO" },
+          data: { estado: "REVOGADO", revogadoEm: agora, revogacaoMotivo: "SUBSTITUIDO" },
+        })
+        if (rv.count) await evento(tx, p.adminUserId, "REVOGADO", a.id, "SUBSTITUIDO")
+      }
+    }
     await tx.gmDispositivo.create({
       data: {
         id: dispositivoId,
@@ -140,6 +159,7 @@ export async function concluirPareamento(
         plataforma,
         modelo: limpar(input.modelo, 60),
         appVersao: limpar(input.appVersao, 20),
+        aparelhoHash,
         ultimoAcessoEm: agora,
       },
     })

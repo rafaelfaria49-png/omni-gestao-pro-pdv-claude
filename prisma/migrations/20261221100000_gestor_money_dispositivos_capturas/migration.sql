@@ -35,6 +35,7 @@ CREATE TABLE "gm_dispositivos" (
     "ultimaSincronizacaoEm" TIMESTAMPTZ(3),
     "revogadoEm" TIMESTAMPTZ(3),
     "revogacaoMotivo" TEXT,
+    "aparelhoHash" CHAR(64),
 
     CONSTRAINT "gm_dispositivos_pkey" PRIMARY KEY ("id")
 );
@@ -90,6 +91,9 @@ CREATE UNIQUE INDEX "gm_dispositivos_tokenHash_key" ON "gm_dispositivos"("tokenH
 
 -- CreateIndex
 CREATE INDEX "gm_dispositivos_adminUserId_estado_idx" ON "gm_dispositivos"("adminUserId", "estado");
+
+-- CreateIndex
+CREATE INDEX "gm_dispositivos_adminUserId_aparelhoHash_idx" ON "gm_dispositivos"("adminUserId", "aparelhoHash");
 
 -- CreateIndex
 CREATE INDEX "gm_dispositivo_eventos_adminUserId_criadoEm_idx" ON "gm_dispositivo_eventos"("adminUserId", "criadoEm");

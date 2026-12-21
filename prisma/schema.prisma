@@ -6248,9 +6248,12 @@ model GmDispositivo {
   ultimaSincronizacaoEm DateTime?               @db.Timestamptz(3)
   revogadoEm            DateTime?               @db.Timestamptz(3)
   revogacaoMotivo       String?
+  /// Hash (por usuário) do identificador de instalação do app; permite substituir o registro após reinstalação.
+  aparelhoHash          String?                 @db.Char(64)
   capturas              GmCapturaNotificacao[]
 
   @@index([adminUserId, estado])
+  @@index([adminUserId, aparelhoHash])
   @@map("gm_dispositivos")
 }
 

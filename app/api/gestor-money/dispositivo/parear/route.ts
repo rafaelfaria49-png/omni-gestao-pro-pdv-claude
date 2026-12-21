@@ -21,6 +21,7 @@ export async function POST(req: NextRequest) {
   try {
     const r = await concluirPareamento(prisma, {
       codigo: b.codigo, nome: b.nome, plataforma: b.plataforma, modelo: b.modelo, appVersao: b.appVersao,
+      idAparelho: b.idAparelho,
     })
     if (!r.ok) {
       return r.motivo === "EXPIRADO"

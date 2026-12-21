@@ -1,6 +1,9 @@
 package tech.omnigestaopro.money
 
+import android.annotation.SuppressLint
+import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -57,8 +60,9 @@ class Api(private val servidor: String = BuildConfig.SERVER_URL) {
         }
     }
 
-    fun parear(codigo: String): Resultado = chamar("POST", "/api/gestor-money/dispositivo/parear", null, JSONObject().apply {
+    fun parear(codigo: String, idAparelho: String?): Resultado = chamar("POST", "/api/gestor-money/dispositivo/parear", null, JSONObject().apply {
         put("codigo", codigo)
+        if (idAparelho != null) put("idAparelho", idAparelho)
         put("nome", nomeAparelho())
         put("plataforma", "ANDROID")
         put("modelo", Build.MODEL)
@@ -79,6 +83,27 @@ class Api(private val servidor: String = BuildConfig.SERVER_URL) {
         chamar("POST", "/api/gestor-money/dispositivo/capturas", token, JSONObject().put("itens", JSONArray(itens)))
 
     companion object {
+        /**
+         * Identificador da instalação para o servidor substituir o registro antigo quando o app é reinstalado.
+         * ANDROID_ID (Android 8+) é próprio deste app assinado neste celular e sobrevive à reinstalação;
+         * só o hash sai do aparelho. Sem valor = pareia normalmente, sem substituição.
+         */
+        @SuppressLint("HardwareIds")
+        fun idAparelho(ctx: Context): String? {
+            val bruto = try {
+                Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID)
+            } catch (_: Exception) {
+                null
+            }
+            return idAparelhoDe(bruto)
+        }
+
+        fun idAparelhoDe(bruto: String?): String? {
+            if (bruto.isNullOrBlank()) return null
+            val d = java.security.MessageDigest.getInstance("SHA-256").digest("gm-aparelho:v1:$bruto".toByteArray())
+            return d.joinToString("") { "%02x".format(it) }
+        }
+
         fun nomeAparelho(): String {
             val fab = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
             return if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL else "$fab ${Build.MODEL}"

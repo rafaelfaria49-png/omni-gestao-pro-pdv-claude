@@ -105,6 +105,7 @@ const MOTIVO_REVOGACAO: Record<string, string> = {
   USUARIO: "pelo painel",
   APARELHO: "pelo próprio celular",
   CONTA_INATIVA: "conta desativada",
+  SUBSTITUIDO: "app reinstalado neste celular",
 }
 
 function dataHora(iso: string | null): string {

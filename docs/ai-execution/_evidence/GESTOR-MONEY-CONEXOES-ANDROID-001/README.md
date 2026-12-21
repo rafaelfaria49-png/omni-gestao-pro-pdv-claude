@@ -28,6 +28,7 @@
 - Rotas do aparelho (Bearer): `POST …/dispositivo/parear`, `GET|DELETE …/dispositivo/sessao`, `PUT …/dispositivo/permissoes`, `POST …/dispositivo/capturas`.
 
 ### 2.2 Garantias de segurança
+- **Reinstalação (GOAL 002):** o app envia `sha256("gm-aparelho:v1:" + ANDROID_ID)`. No Android 8+, o ANDROID_ID é próprio do app assinado naquele celular e sobrevive à reinstalação. O servidor guarda outro hash, amarrado ao usuário. Ao concluir um pareamento válido, os registros ATIVOS do **mesmo usuário** com o mesmo hash são revogados com motivo `SUBSTITUIDO` (evento visível no histórico). Não alcança outro usuário nem outro celular; id ausente ou malformado = pareia sem substituir; o hash nunca sai na API.
 - Código: 10 min, uso único (UPDATE condicional), um aberto por usuário, 6 por hora, 10 tentativas por IP / 15 min, erro genérico.
 - Token: só hash SHA-256 no banco; revogação imediata e definitiva; conta desativada revoga o aparelho no próximo contato.
 - Isolamento: toda leitura/decisão filtra `adminUserId` da sessão; outro usuário recebe 404.
@@ -51,10 +52,10 @@ Kotlin, minSdk 26, targetSdk 35 (Galaxy S22 ok). Sem bibliotecas além de Androi
 | Suíte | Resultado |
 |---|---|
 | `lib/gestor-money/dispositivos/captura.test.ts` (unit) | 19/19 |
-| `test/gestor-money/dispositivos.pg.test.ts` (rotas reais, PG 17 descartável, runtime NOBYPASSRLS) | 10/10 |
+| `test/gestor-money/dispositivos.pg.test.ts` (rotas reais, PG 17 descartável, runtime NOBYPASSRLS) | 11/11 |
 | Suítes Gestor Money existentes junto (App, gateway, money, real-integration.pg) | 66/66 (6 arquivos); `conversa-web.pg` não carrega localmente por `pdf-lib` ausente no `node_modules` compartilhado (ambiental, fora desta entrega) |
 | `scripts/aparelhos/prepare-pg.mjs` (baseline + todas as migrations + nova) | MIGRATION_OK + **DRIFT_ZERO** |
-| Kotlin `NotificationParserTest` (JVM) | 15/15 |
+| Kotlin `NotificationParserTest` (JVM) | 16/16 |
 | Typecheck focado Gestor Money (mesmo tsconfig do CI) | limpo, exceto o mesmo `pdf-lib` ambiental; `npm run typecheck` do repo inteiro não coube na memória desta máquina (8 GB com outros servidores ativos) — fica para o CI |
 | APK release (`apksigner verify`) | assinatura v2 válida |
 

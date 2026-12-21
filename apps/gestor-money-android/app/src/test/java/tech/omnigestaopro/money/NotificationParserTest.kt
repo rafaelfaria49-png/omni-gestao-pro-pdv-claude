@@ -34,6 +34,15 @@ class NotificationParserTest {
         assertNull(NotificationParser.interpretar("com.nu.production", "Nubank", "Nubank", "Sensitive notification content hidden", t))
     }
 
+    @Test fun idAparelhoEhHashHexEstavelESemValorBruto() {
+        val a = Api.idAparelhoDe("9774d56d682e549c")!!
+        assertEquals(64, a.length)
+        assertEquals(a, Api.idAparelhoDe("9774d56d682e549c"))
+        assertEquals(false, a.contains("9774d56d682e549c"))
+        assertNull(Api.idAparelhoDe(""))
+        assertNull(Api.idAparelhoDe(null))
+    }
+
     @Test fun pixRecebido() {
         val m = p("Você recebeu um Pix de R$ 350,00 de Maria Souza.", "Pix recebido")!!
         assertEquals(Tipo.PIX_RECEBIDO, m.tipo)

@@ -41,6 +41,19 @@ export function hashCodigoPareamento(codigo: string): string {
   return createHash("sha256").update(`gm-dispositivo-pareamento:v1:${codigo}`).digest("hex")
 }
 
+/**
+ * Identificador de instalação enviado pelo app: sha256 (hex) de um valor que o Android mantém
+ * entre reinstalações do mesmo app assinado (ANDROID_ID). O valor bruto nunca sai do celular.
+ * O servidor guarda outro hash, amarrado ao usuário: o mesmo celular em contas diferentes não se correlaciona.
+ */
+export function idAparelhoTemFormato(v: unknown): v is string {
+  return typeof v === "string" && /^[0-9a-f]{64}$/.test(v)
+}
+
+export function hashAparelho(adminUserId: string, idAparelho: string): string {
+  return createHash("sha256").update(`gm-dispositivo-aparelho:v1:${adminUserId}:${idAparelho}`).digest("hex")
+}
+
 export function gerarTokenDispositivo(): string {
   return PREFIXO_TOKEN + randomBytes(32).toString("base64url")
 }

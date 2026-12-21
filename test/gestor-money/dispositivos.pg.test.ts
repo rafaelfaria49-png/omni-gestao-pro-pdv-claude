@@ -80,9 +80,9 @@ async function gerarCodigo(userId: string): Promise<string> {
   return r.body.codigo as string
 }
 
-async function parear(codigo: string, nome = "Galaxy S22") {
+async function parear(codigo: string, nome = "Galaxy S22", idAparelho?: unknown) {
   return json(await parearPOST(req(`${BASE}/dispositivo/parear`, { method: "POST",
-    body: { codigo, nome, plataforma: "android", modelo: "SM-S901E", appVersao: "1.0.0" } })))
+    body: { codigo, nome, plataforma: "android", modelo: "SM-S901E", appVersao: "1.0.0", idAparelho } })))
 }
 
 function captura(over: Partial<{ tipo: string; valorCentavos: number; postTime: number; ocorridoEm: string; descricao: string }> = {}) {
@@ -301,4 +301,48 @@ describe.skipIf(!dbUrl)("Central de Conexões com PostgreSQL descartável", () =
     expect(d?.estado).toBe("REVOGADO")
     expect(d?.revogacaoMotivo).toBe("CONTA_INATIVA")
   })
+  it("reinstalação no mesmo celular substitui o registro antigo; não alcança outro usuário nem outro celular", async () => {
+    // Usuários próprios: o limite é de 6 códigos por hora por usuário.
+    const ra = `gm-disp-reinst-a-${id}`
+    const rb = `gm-disp-reinst-b-${id}`
+    await criarUsuario(ra)
+    await criarUsuario(rb)
+    const s22 = "a".repeat(64)
+    const outro = "b".repeat(64)
+    const u1 = (await parear(await gerarCodigo(ra), "S22 antes", s22)).body
+    const u2 = (await parear(await gerarCodigo(ra), "Outro celular", outro)).body
+    const b1 = (await parear(await gerarCodigo(rb), "S22 da Bia", s22)).body
+    const semId = (await parear(await gerarCodigo(ra), "Sem identificador")).body
+    const lixo = (await parear(await gerarCodigo(ra), "Id malformado", "ANDROID_ID_BRUTO")).body
+
+    // Reinstalou o app no mesmo S22 e pareou de novo.
+    const novoS22 = await parear(await gerarCodigo(ra), "S22 depois", s22)
+    expect(novoS22.status).toBe(201)
+
+    const estado = async (dispId: string) => prisma.gmDispositivo.findUnique({ where: { id: dispId },
+      select: { estado: true, revogacaoMotivo: true, aparelhoHash: true } })
+    const antigo = await estado(u1.dispositivoId as string)
+    expect(antigo?.estado).toBe("REVOGADO")
+    expect(antigo?.revogacaoMotivo).toBe("SUBSTITUIDO")
+    expect((await sessaoGET(req(`${BASE}/dispositivo/sessao`, { token: u1.token as string }))).status).toBe(401)
+    expect((await sessaoGET(req(`${BASE}/dispositivo/sessao`, { token: novoS22.body.token as string }))).status).toBe(200)
+
+    // Outro celular da Ana, o mesmo S22 na conta da Bia e pareamentos sem id válido continuam ativos.
+    for (const d of [u2, b1, semId, lixo]) expect((await estado(d.dispositivoId as string))?.estado).toBe("ATIVO")
+    expect((await estado(semId.dispositivoId as string))?.aparelhoHash).toBeNull()
+    expect((await estado(lixo.dispositivoId as string))?.aparelhoHash).toBeNull()
+
+    // O banco guarda só o hash por usuário: o identificador enviado não aparece, e Ana ≠ Bia.
+    const hAna = (await estado(novoS22.body.dispositivoId as string))?.aparelhoHash
+    const hBia = (await estado(b1.dispositivoId as string))?.aparelhoHash
+    expect(hAna).toMatch(/^[0-9a-f]{64}$/)
+    expect(hAna).not.toBe(s22)
+    expect(hAna).not.toBe(hBia)
+
+    logar(ra)
+    const c = await json(await conexoesGET())
+    expect(JSON.stringify(c.body)).not.toContain("aparelhoHash")
+    expect(c.body.eventos.some((e: { tipo: string; detalhe: string | null }) => e.tipo === "REVOGADO" && e.detalhe === "SUBSTITUIDO")).toBe(true)
+  })
+
 })

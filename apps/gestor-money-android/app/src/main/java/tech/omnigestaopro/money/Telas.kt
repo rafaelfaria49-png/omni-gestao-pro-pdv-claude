@@ -145,7 +145,7 @@ class PairingActivity : AppCompatActivity() {
         btn.isEnabled = false
         status.text = "Conectando…"
         io.execute {
-            val r = Api().parear(codigo)
+            val r = Api().parear(codigo, Api.idAparelho(applicationContext))
             runOnUiThread {
                 btn.isEnabled = true
                 when (r) {
