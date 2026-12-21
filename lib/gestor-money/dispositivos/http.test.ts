@@ -1,17 +1,16 @@
 import { describe, expect, it, vi } from "vitest"
+import { extrairTokenDispositivo } from "./codigo"
+import { ipDaRequisicao, tentativaPermitida } from "./http"
 
-// Só as funções puras de IP/limite são exercitadas; sessão, banco e fronteira não entram.
+// vi.mock é içado acima dos imports. Só as funções puras de IP/limite são exercitadas; sessão, banco e fronteira não entram.
 vi.mock("server-only", () => ({}))
 vi.mock("@/lib/prisma", () => ({ prisma: {} }))
 vi.mock("@/lib/auth/guard-enterprise", () => ({ requireEnterpriseSession: vi.fn() }))
 vi.mock("@/lib/gestor-money/server/auth-boundary", () => ({ listarPerfisAutorizadosServidor: vi.fn(), respostaPrivadaJson: vi.fn() }))
 
-const { ipDaRequisicao, tentativaPermitida } = await import("./http")
-
 const req = (h: Record<string, string>) => ({ headers: new Headers(h) })
 
-describe("token do aparelho", async () => {
-  const { extrairTokenDispositivo } = await import("./codigo")
+describe("token do aparelho", () => {
   const t = "gmd_" + "A".repeat(43)
   it("lê X-Gm-Dispositivo e deixa o Authorization para o basic auth do staging", () => {
     expect(extrairTokenDispositivo(new Headers({ "x-gm-dispositivo": t, authorization: "Basic dXNlcjpwYXNz" }))).toBe(t)
