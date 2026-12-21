@@ -54,6 +54,14 @@ export type StockLedgerContext = {
    * `usuario` do ledger quando não houver principal humano. Nunca browser-input.
    */
   operatorLabel?: string | null
+  /** Alocações resolvidas pelo servidor para a coorte atestada. */
+  atomicStock?: {
+    allocations?: ReadonlyArray<{ positionId?: string; variantId?: string; apparatusId?: string; quantity: number; expectedRevision?: number; originalId?: string }>
+    holdId?: string
+    holdRevision?: number
+    reversalSaleRef?: string
+    reversalOrigin?: "os"
+  }
 }
 
 type StockLedgerCommandBase = {
@@ -121,6 +129,7 @@ export type StockLedgerErrorCode =
   | "STOCK_INVARIANT_DRIFT"
   | "IDEMPOTENCY_CONFLICT"
   | "PERSISTENCE"
+  | "ATOMIC_STOCK_CONFLICT"
 
 export type StockLedgerSuccess = {
   ok: true

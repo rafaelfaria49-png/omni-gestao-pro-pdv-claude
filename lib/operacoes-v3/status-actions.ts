@@ -38,6 +38,8 @@ import { localKeyContaReceberOSV3 } from "./payment-model";
 import { emitirEventoOperacaoV3 } from "./event-publisher";
 import { statusV3ParaEvento } from "./event-model";
 import { restaurarEstoqueOSV3 } from "./estoque-sync";
+import { restoreEstoqueFromOSTx } from "@/lib/operacoes/adapters/os-estoque";
+import { atomicFixtureConfigured } from "@/lib/estoque/position/atomic-stock";
 import { registrarEntregaV3 } from "./entrega-actions";
 import { mutarPayloadOSV3 } from "./os-payload-lock";
 import { operacaoStatusToPrismaStatus } from "@/components/operacoes/lovable/utils/os-status";
@@ -48,6 +50,8 @@ import {
   statusMetaV3,
   statusV3FromOS,
 } from "./status-machine";
+import { enqueueOsLoyaltyReversalInTx } from "@/lib/loyalty/server/os-hook";
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger";
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -119,10 +123,11 @@ export async function aplicarTransicaoStatusV3(
   // Transição decidida e gravada sobre o payload MAIS RECENTE, sob a trava da linha da OS:
   // nenhum writer de payload (recebimento, recusa terminal, operacional) grava no meio, e
   // nenhum recebimento da V3 desta OS commita entre a checagem de pagamento e o status.
-  const { nextPayload, from } = await mutarPayloadOSV3({
+  const { nextPayload, from, protectedStock, loyaltyReversed } = await mutarPayloadOSV3({
     storeId: sid,
     osId: id,
-    mutate: async ({ payload }, tx) => {
+    mutate: async ({ payload: snapshot }, tx) => {
+      let payload = snapshot;
       const from = statusV3FromOS(payload);
       const veredito = podeTransicionarV3(from, to);
       if (!veredito.ok) throw new Error(veredito.motivo ?? "Transição de status não permitida.");
@@ -153,6 +158,13 @@ export async function aplicarTransicaoStatusV3(
         }
       }
 
+      const protectedStock = to === "cancelada" && atomicFixtureConfigured();
+      if (protectedStock) {
+        await restoreEstoqueFromOSTx(tx, { storeId: sid, osId: id, motivo: "automatico", operador: operadorLabel(session) });
+        const current = await tx.ordemServico.findUniqueOrThrow({ where: { id }, select: { payload: true } });
+        payload = current.payload as unknown as typeof snapshot;
+      }
+
       const statusV2 = projetarStatusV2(to);
       const evento: EventoTimeline = {
         id: eventId(),
@@ -176,7 +188,17 @@ export async function aplicarTransicaoStatusV3(
         timeline: [...timeline, evento],
         atualizadoEm: nowIso(),
       };
-      return { payload: nextPayload, colunas: { status: operacaoStatusToPrismaStatus(statusV2) }, resultado: { nextPayload, from } };
+      // Omni Loyalty (C8): cancelamento ou reabertura após entrega enfileira estorno idempotente.
+      let loyaltyReversed = false;
+      if (to === "cancelada" || from === "entregue") {
+        const rev = await enqueueOsLoyaltyReversalInTx(tx, {
+          storeId: sid,
+          osId: id,
+          reversalId: `${to}:${evento.id}`,
+        });
+        loyaltyReversed = rev.enqueued;
+      }
+      return { payload: nextPayload, colunas: { status: operacaoStatusToPrismaStatus(statusV2) }, resultado: { nextPayload, from, protectedStock, loyaltyReversed } };
     },
   });
 
@@ -185,8 +207,8 @@ export async function aplicarTransicaoStatusV3(
   // `estoque_sync_erro` na timeline). Quando a OS não chegou a consumir, é no-op
   // no adapter. (A BAIXA em "entregue" vive só no fluxo canônico `registrarEntregaV3`,
   // para onde a transição "entregue" é delegada acima — sem duplicar efeitos.)
-  let estoqueStatus: string | undefined;
-  if (to === "cancelada") {
+  let estoqueStatus: string | undefined = protectedStock ? "restored" : undefined;
+  if (to === "cancelada" && !protectedStock) {
     const r = await restaurarEstoqueOSV3({ storeId: sid, osId: id, operador: operadorLabel(session) });
     estoqueStatus = r.status;
   }
@@ -203,6 +225,10 @@ export async function aplicarTransicaoStatusV3(
       origem: "status-machine",
       metadata: { de: from, para: to, ...(estoqueStatus ? { estoque: estoqueStatus } : {}) },
     });
+  }
+
+  if (loyaltyReversed) {
+    await triggerLoyaltyQueueBestEffort(sid, { workerTag: "os-status-reversal" });
   }
 
   revalidatePath("/dashboard/operacoes-v3");

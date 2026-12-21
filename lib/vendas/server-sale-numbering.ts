@@ -190,11 +190,12 @@ function prismaErrorCode(error: unknown): string | undefined {
 }
 
 /**
- * Só P2034 autoriza o futuro caller a repetir a transação inteira, com limite.
+ * Conflitos de escrita e travas PostgreSQL permitem repetir a transação inteira, com limite.
  * P2002 não é retry genérico: pode significar reuso real de clientSaleId/pedidoId.
  */
 export function isRetryableSaleNumberingTransactionError(error: unknown): boolean {
-  return prismaErrorCode(error) === "P2034"
+  const code = prismaErrorCode(error)
+  return code === "P2034" || (error instanceof Error && /(?:40P01|40001|deadlock detected|could not serialize access|stock_atomic_legacy_concurrent)/i.test(error.message))
 }
 
 function normalizeStoreId(storeId: unknown): string {

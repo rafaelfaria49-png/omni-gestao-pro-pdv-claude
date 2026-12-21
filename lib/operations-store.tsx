@@ -721,8 +721,17 @@ interface OperationsContextType {
      * reenvio como o resto do registro. Ignorado sem `comercial.retroativa.modo = "regularizacao"`.
      */
     regularizacao?: SaleRegularizacaoOverrides
+    /** OMNI-LOYALTY (C4 / ADR-0027): intenção de fidelidade enviada pelo painel do Clube no PDV. */
+    loyaltyRequest?: import("@/lib/loyalty/contracts").SaleLoyaltyRequest | null
   }) => Promise<
-    | { ok: true; saleId: string; pending?: boolean; clientSaleId?: string; serverId?: string }
+    | {
+        ok: true
+        saleId: string
+        pending?: boolean
+        clientSaleId?: string
+        serverId?: string
+        loyalty?: import("@/lib/loyalty/contracts").SaleLoyaltyCommittedSnapshot | null
+      }
     /** \`code: UNKNOWN_TWIN_CODE\` = aguardando a decisão explícita do operador (\`resolveUnknownTwin\`). */
     | { ok: false; reason: string; code?: string }
   >
@@ -911,7 +920,13 @@ export type ManualSyncResult =
 export { SALE_ALREADY_CONFIRMED_CODE }
 
 type PersistPendingSaleResult =
-  | { ok: true; pedidoId?: string; serverId?: string; clientSaleId?: string }
+  | {
+      ok: true
+      pedidoId?: string
+      serverId?: string
+      clientSaleId?: string
+      loyalty?: import("@/lib/loyalty/contracts").SaleLoyaltyCommittedSnapshot | null
+    }
   | {
       ok: false
       reason: string
@@ -2147,11 +2162,19 @@ export function OperationsProvider({
           { id: confirmed.pedidoId, clientSaleId: sale.clientSaleId ?? confirmed.clientSaleId },
           { ...sale, id: confirmed.pedidoId, serverId: confirmed.id, syncPending: false },
         )
+        let committedLoyalty: import("@/lib/loyalty/contracts").SaleLoyaltyCommittedSnapshot | null = null
+        try {
+          const bodyJson = JSON.parse(res.text) as { loyalty?: import("@/lib/loyalty/contracts").SaleLoyaltyCommittedSnapshot | null }
+          if (bodyJson?.loyalty && bodyJson.loyalty.version === 1) committedLoyalty = bodyJson.loyalty
+        } catch {
+          // resposta não-JSON ou sem bloco loyalty
+        }
         return {
           ok: true,
           pedidoId: confirmed.pedidoId,
           serverId: confirmed.id,
           clientSaleId: sale.clientSaleId ?? confirmed.clientSaleId ?? undefined,
+          ...(committedLoyalty ? { loyalty: committedLoyalty } : {}),
         }
       }
       const parsed = parseSalePersistError(res.text)
@@ -3382,6 +3405,7 @@ export function OperationsProvider({
       cashTendered,
       comercial,
       regularizacao,
+      loyaltyRequest,
     }) => {
       // Sem loja resolvida: recusa antes de qualquer mutação local (carrinho preservado na tela).
       if (!lojaResolvida) return { ok: false, reason: LOJA_NAO_RESOLVIDA_MOTIVO, code: LOJA_NAO_RESOLVIDA_CODE }
@@ -3633,7 +3657,10 @@ export function OperationsProvider({
         regularizacao.sessaoId.trim() !== ""
           ? { at: new Date(regularizacao.at).toISOString(), sessaoId: regularizacao.sessaoId.trim() }
           : null
-      const saleRow: SaleRecord & { comercial?: SaleComercialRequest } = {
+      const saleRow: SaleRecord & {
+        comercial?: SaleComercialRequest
+        loyaltyRequest?: import("@/lib/loyalty/contracts").SaleLoyaltyRequest
+      } = {
         id: saleId,
         ...(clientSaleId ? { clientSaleId } : {}),
         at: overrideB?.at ?? new Date().toISOString(),
@@ -3664,6 +3691,7 @@ export function OperationsProvider({
         discountPercent: auditMeta?.discountPercent,
         ...(aPrazoConfig ? { aPrazoConfig } : {}),
         ...(comercial ? { comercial } : {}),
+        ...(loyaltyRequest ? { loyaltyRequest } : {}),
         ...(offlineNow ? { registeredOffline: true } : {}),
         syncPending: true,
         localEffectsApplied: false,
@@ -3709,6 +3737,7 @@ export function OperationsProvider({
           pending,
           clientSaleId: persistResult.clientSaleId ?? saleRow.clientSaleId,
           serverId: persistResult.serverId,
+          ...(persistResult.loyalty ? { loyalty: persistResult.loyalty } : {}),
         }
       }
       const code = persistResult.code
@@ -3744,6 +3773,7 @@ export function OperationsProvider({
         console.warn("[venda-persist] recusa definitiva — tentativa descartada", code, saleRow.id, "lojaId:", lj)
         return {
           ok: false,
+          code,
           reason: definitiveRejectionFinalizeReason(
             code,
             unresolvedSaleLineLabels(saleRow.lines, persistResult.unresolvedInventoryIds),

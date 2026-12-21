@@ -17,6 +17,7 @@ import { computeVendaStatusFinanceiro, sumPagamentosHistorico } from "@/lib/vend
 import { readAccessorySelectionForDisplay } from "@/lib/vendas/accessory-selection-readback"
 import { auth } from "@/auth"
 import { canReadClientRegister, CLIENT_LOOKUP_SELECT } from "@/lib/cadastros/client-privacy"
+import { extractLoyaltySnapshotFromPayload, toReceiptLoyaltySummary } from "@/lib/loyalty/server/sale-hook"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -296,6 +297,7 @@ export async function GET(
           : null,
         correcoes,
         pagamentos: extractPayments(venda.payload),
+        loyalty: toReceiptLoyaltySummary(extractLoyaltySnapshotFromPayload(venda.payload)),
         itens: venda.itens.map((it, i) => {
           // Metadados do item (serial/IMEI/lote/garantia/observação) vivem em
           // payload.lines[i].metadata (F4). Casamento por posição (ordem de criação).

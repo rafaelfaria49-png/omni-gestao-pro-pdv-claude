@@ -24,6 +24,7 @@ test('build: inventário de migrations lista pastas com migration.sql e marca CO
   assert.deepEqual(real.contract, [])
 })
 import { evaluatePreflight } from './preflight.mjs'
+import { stockLaboratoryEnvironmentAllowed } from '../../lib/estoque/position/lab-env.mjs'
 import { verifyClientBundle } from './verify-client-bundle.mjs'
 import { stagingRefusals } from './homologate-staging.mjs'
 
@@ -113,6 +114,18 @@ test('preflight: recusa VERCEL*, ID não canônico, URL divergente, release dife
   assert.ok(has({ ...runtime, TZ: 'America/Sao_Paulo' }, 'TZ_NOT_UTC'))
   // Staging com banco de produção é barrado pela política de datasource.
   assert.ok(has({ ...runtime, OMNI_DEPLOY_ENV: 'preview', OMNI_DEPLOYMENT_ID: 'omni-staging' }, 'DATASOURCE_POLICY_REFUSED'))
+})
+
+test('preflight: veda laboratório de estoque em qualquer self-host e DEMO em produção', () => {
+  assert.ok(evaluatePreflight({ ...runtime, LOYALTY_UI_DEMO: '1' }).errors.includes('PRODUCTION_LOYALTY_DEMO_FORBIDDEN'))
+  for (const deployment of ['production', 'preview', 'development']) {
+    const env = { ...runtime, OMNI_DEPLOY_ENV: deployment, STOCK_ATOMIC_HOLDS_LAB: '1' }
+    assert.ok(evaluatePreflight(env).errors.includes('SELFHOST_STOCK_ATOMIC_LAB_FORBIDDEN'))
+    assert.equal(stockLaboratoryEnvironmentAllowed(env), false)
+  }
+  assert.equal(stockLaboratoryEnvironmentAllowed({ VERCEL_ENV: 'preview' }), false)
+  assert.equal(stockLaboratoryEnvironmentAllowed({ VERCEL: '1' }), false)
+  assert.equal(stockLaboratoryEnvironmentAllowed({ NODE_ENV: 'test' }), true)
 })
 
 test('preflight: mensagens nunca contêm valores', () => {

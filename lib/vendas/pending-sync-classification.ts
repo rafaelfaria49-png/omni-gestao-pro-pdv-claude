@@ -378,6 +378,24 @@ export const DEFINITIVE_REJECTION_CODES: ReadonlySet<string> = new Set([
   "SESSAO_INVALIDA",
   // ADR-0026: recusas do contrato comercial (retroativa/brindes) — validadas antes da transação.
   ...COMERCIAL_REJECTION_CODES,
+  // OMNI-LOYALTY (C4 / ADR-0027): recusas fail-closed do Clube antes do commit (carrinho volta ao operador).
+  "LOYALTY_DISABLED",
+  "PROGRAM_NOT_ACTIVE",
+  "MEMBER_NOT_FOUND",
+  "MEMBER_BLOCKED",
+  "CONSENT_REQUIRED",
+  "OFFLINE_BLOCKED",
+  "QUOTE_STALE",
+  "QUOTE_EXPIRED",
+  "INSUFFICIENT_BALANCE",
+  "REDEEM_CAP_EXCEEDED",
+  "BENEFIT_NOT_COMBINABLE",
+  "SELF_BENEFIT_FORBIDDEN",
+  "SUPERVISOR_REQUIRED",
+  "COUPON_INVALID",
+  "COUPON_EXHAUSTED",
+  "CAMPAIGN_BUDGET_EXHAUSTED",
+  "RULES_INVALID",
 ])
 
 export type SaleAttemptOutcome = "CONFIRMED" | "REJECTED" | "UNKNOWN" | "ACTION_REQUIRED" | "QUARANTINED"

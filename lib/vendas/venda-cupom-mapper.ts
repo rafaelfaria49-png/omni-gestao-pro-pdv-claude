@@ -11,6 +11,7 @@
  */
 
 import type { VendaDetalhe } from "@/lib/vendas/venda-detalhe-contract"
+import type { PdvReceiptLoyaltySummary } from "@/lib/loyalty/contracts"
 
 /** Identificação da loja impressa no cabeçalho do cupom. */
 export type CupomLojaInfo = {
@@ -43,6 +44,7 @@ export type CupomDataMapeado = {
   cashTendered?: number
   troco?: number
   status?: string
+  loyalty?: PdvReceiptLoyaltySummary | null
 }
 
 function round2(n: number): number {
@@ -88,5 +90,6 @@ export function mapVendaDetalheToCupom(d: VendaDetalhe, loja: CupomLojaInfo): Cu
     cashTendered: d.cashTendered ?? undefined,
     troco,
     status: d.status,
+    ...(d.loyalty ? { loyalty: d.loyalty } : {}),
   }
 }

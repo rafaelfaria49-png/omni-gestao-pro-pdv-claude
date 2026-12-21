@@ -192,6 +192,7 @@ export function main({ env = process.env, root = process.cwd(), log = console.lo
     commit: sha,
     ref: env.OMNI_GIT_COMMIT_REF ?? null,
     deployEnvAtBuild: env.OMNI_DEPLOY_ENV,
+    loyaltyHubNavEnabledAtBuild: env.NEXT_PUBLIC_LOYALTY_HUB_NAV === '1',
     builtAt: new Date().toISOString(),
     node: process.version,
     platform: `${process.platform}-${process.arch}`,
