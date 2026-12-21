@@ -72,11 +72,33 @@ Kotlin, minSdk 26, targetSdk 35 (Galaxy S22 ok). Sem bibliotecas além de Androi
 
 **Achado de plataforma (Android 15+):** o sistema entrega a listeners de terceiros o texto de notificações "parecidas com OTP" já ocultado ("Sensitive notification content hidden"). Qualquer sequência de 4+ dígitos (ex.: "cartão final 4321", "conta 12345678") pode disparar isso. Nesses casos o app **não recebe** valor nem tipo e descarta a notificação (teste `conteudoOcultadoPeloSistemaEhDescartado`). Consequência: no S22 (One UI 7 / Android 15) algumas notificações de banco não serão capturadas. Isso é proteção do próprio Android; não há contorno legítimo e não deve haver.
 
-### 3.2 APK privado
-- `C:\Projetos\builds\gestor-money-android\GestorMoney-1.0.0.apk` (fora do repositório) — `tech.omnigestaopro.money` 1.0.0 (1), targetSdk 35.
-- SHA-256 do APK: `188e610ee65113ab3f1465418e21e78772f1b674f7368b5c525376ef3a1b35e6`
-- SHA-256 do certificado: `449158354c73e519599987d7b614f5032a4dbb5b2c1226b7bdda1e6f5939ea27`
-- Keystore e senha ficam só em `C:\Projetos\secrets\gestor-money-android\` (ACL do usuário); `.gitignore` do app bloqueia `*.jks`, `*.apk`, `keystore.properties`. **Perder a keystore = não dá para atualizar o app instalado** (seria preciso desinstalar e reinstalar).
+### 3.2 APKs privados (2026-12-21, commit e6c1a5a, fora do repositório em `C:\Projetos\builds\gestor-money-android\`)
+| Arquivo | Pacote / rótulo | Servidor | SHA-256 do APK |
+|---|---|---|---|
+| `GestorMoney-1.0.0-staging.apk` | `tech.omnigestaopro.money.staging` · "Gestor Money (staging)" | só `staging.omnigestaopro.tech` | `66ad69a598def5f46572d81042c18b84521c02eaf2570c9348946adddbf3a10b` |
+| `GestorMoney-1.0.0.apk` | `tech.omnigestaopro.money` · "Gestor Money" | só `app.omnigestaopro.tech` | `c50ce3a0d1979a1dd82b331b0110f717bca0a2bba6551145b9599b2513fccbf4` |
+- Os dois: `apksigner verify` OK (esquema v2), certificado SHA-256 `449158354c73e519599987d7b614f5032a4dbb5b2c1226b7bdda1e6f5939ea27`. Pacotes distintos: instalam lado a lado.
+- O APK anterior (`188e610e…`) foi substituído: não tinha a correção da reinstalação nem o cabeçalho próprio.
+- Keystore e senha ficam só em `C:\Projetos\secrets\gestor-money-android\` (ACL do usuário); `.gitignore` do app bloqueia `*.jks`, `*.apk`, `keystore.properties`. **Perder a keystore = não dá para atualizar o app instalado.**
+- O APK de staging **não embute** a senha do ambiente: o usuário digita uma vez e ela fica cifrada no Keystore do Android.
+
+### 3.3 Staging real (GOAL 002, 2026-12-21)
+Release `e6c1a5a0f253` publicada por `publish-staging.sh` (trava código×schema OK, 51 migrations); migration desta PR aplicada no banco de staging com GRANT mínimo a `staging_runtime`; flags `GESTOR_MONEY_ENABLED=true`, `GESTOR_MONEY_DISPOSITIVOS=ligado`, `GESTOR_MONEY_PILOT_STORE_IDS=preview-loja-1` (backup `runtime.env.bak-gm002-20261221T005517Z`). Conta de teste `stg-founder-s22` (ADMIN, loja sintética `preview-loja-1`, perfis Pessoal + Empresa); credencial só em `C:\Projetos\secrets\omni-staging-005\founder-s22.env`.
+
+| Verificação (HTTP real contra staging) | Resultado |
+|---|---|
+| `/api/version` / `/api/gestor-money/status` | `e6c1a5a0f253` / READY |
+| Sem basic auth · sem sessão · código inválido | 401 · 401 · 400 |
+| Gerar código → parear → reusar o mesmo código | OK → token → 400 |
+| Lote de 3 capturas (Pix, cartão, Pix igual) · reenvio | 3 CRIADA, 2º Pix marcado "possível duplicata" · JA_RECEBIDA |
+| Descartar · descartar de novo | 200 · 409 |
+| Reinstalar (mesmo id de instalação) | antigo → REVOGADO/SUBSTITUIDO (`dispositivo_revogado`), novo 200 |
+| Revogar no painel | token 401 na hora, evento REVOGADO(USUARIO) |
+| **APK de staging no emulador** (Android 15): senha do ambiente errada | "Acesso ao servidor recusado…", código preservado, nada apagado |
+| APK de staging: senha certa + código | pareado (ATIVO no painel, v1.0.0-staging); WebView passa o basic auth e abre o login do staging |
+| APK de staging: revogar no painel | app volta ao pareamento; acesso do ambiente continua salvo |
+
+**Limitação conhecida (P3):** ao confirmar uma captura, o servidor grava o `operacaoRef` enviado sem conferir se a operação existe; o painel sempre envia o id real da operação criada. Afeta só a lista do próprio usuário. Corrigir antes de ampliar o piloto.
 
 ## 4. Como ativar (somente com autorização do Founder)
 1. Janela própria: backup/snapshot Neon; aplicar **só** esta migration (diretório curado, como nas anteriores); conferir GRANT em `omni_runtime_v2`.
@@ -85,18 +107,39 @@ Kotlin, minSdk 26, targetSdk 35 (Galaxy S22 ok). Sem bibliotecas além de Androi
 4. Instalar o APK no celular do Founder, parear, ligar a captura só para 1 banco, observar 48 h antes de ampliar.
 **Rollback:** desligar a flag (efeito imediato, 404); se preciso, `down.sql` (recusa havendo dados).
 
-## 5. Instalação no Galaxy S22
-1. Copiar `GestorMoney-1.0.0.apk` para o celular (cabo USB ou Drive pessoal) e conferir o SHA-256 acima.
+## 5. Instalação no Galaxy S22 (staging primeiro)
+1. Copiar `GestorMoney-1.0.0-staging.apk` para o celular (cabo USB ou Drive pessoal) e conferir o SHA-256 (§3.2).
 2. Abrir o arquivo → permitir "Instalar apps desconhecidos" **só para o app usado para abrir** → Instalar → depois desligar essa permissão.
-3. Play Protect pode avisar "app desconhecido" (APK privado, fora da loja): escolher "Instalar assim mesmo".
-4. A captura de notificações é opcional e começa desligada: Captura → ler o aviso → ligar → o Android abre "Acesso a notificações" → permitir "Gestor Money" → marcar só os bancos desejados.
-5. Samsung: em Configurações › Bateria › Limites de uso em segundo plano, deixar o Gestor Money como "Nunca em suspensão" (senão a One UI pode matar o listener).
+3. Play Protect pode avisar "app desconhecido" (APK privado): "Mais detalhes" → "Instalar assim mesmo".
+4. Samsung: Configurações › Bateria › Limites de uso em segundo plano → "Gestor Money (staging)" em "Nunca em suspensão".
 
-## 6. Pareamento (usuário)
-Gestor Money › Conexões › **Gerar código** → no celular, abrir o app → digitar o código (ou escanear o QR com a câmera) → pronto. Desconectar: no painel (Conexões) ou no app (Captura › Desconectar).
+## 6. Pareamento (staging)
+1. No computador: `https://staging.omnigestaopro.tech` → acesso do ambiente (`basic-auth.txt`) → login com a conta de `founder-s22.env` → Gestor Money › **Conexões** › **Gerar código** (QR + código).
+2. No celular, abrir "Gestor Money (staging)" → usuário e senha do **ambiente** (as mesmas do passo 1, linha 1 e 2 do `basic-auth.txt`) → digitar o código **ou** ler o QR com a câmera → "Conectar este celular".
+3. Desconectar: no painel (Conexões) ou no app (Captura › Desconectar).
+
+## 8. Homologação assistida no S22 — roteiro e evidências
+Nada abaixo está homologado até o Founder executar no aparelho. Para cada item: print do celular + print do painel (sem valores reais de conta/cartão visíveis).
+
+| # | Item | Como | Esperado | Resultado |
+|---|---|---|---|---|
+| H1 | Login | Abrir o app pareado → login da conta de teste no WebView | Painel do Gestor Money | ☐ |
+| H2 | Pareamento por QR | Gerar código → câmera do S22 no QR → abrir com o app | Celular aparece ATIVO em Conexões (modelo SM-S901…) | ☐ |
+| H3 | Pareamento por código | Desconectar → gerar outro → digitar | ATIVO; o anterior fica REVOGADO | ☐ |
+| H4 | Consentimento | App › Captura → ler aviso → ligar → Android "Acesso a notificações" → permitir → marcar **1** banco | Painel mostra captura ligada + o banco escolhido | ☐ |
+| H5 | Pix recebido | Receber um Pix pequeno (ex.: R$ 1,00 de outra conta sua) | Pendente em Conexões › Capturas com valor e instituição, sem chave/conta | ☐ |
+| H6 | Compra no cartão | Uma compra pequena no cartão do banco marcado | Pendente "Compra no cartão" | ☐ |
+| H7 | Confirmação | Confirmar a captura do H5 → escolher conta/categoria | Lançamento criado no Gestor Money; captura CONFIRMADA | ☐ |
+| H8 | Sincronização offline | Modo avião → gerar notificação → tirar do modo avião | Chega em até ~15 min (WorkManager) | ☐ |
+| H9 | Sem duplicar | Dois Pix iguais em sequência | 2º marcado "possível duplicata"; nada é lançado sozinho | ☐ |
+| H10 | Código/OTP descartado | Receber um código de verificação do banco | **Não** aparece no painel | ☐ |
+| H11 | Revogação | Painel › Conexões › Desconectar | App volta à tela de pareamento; fila e token apagados | ☐ |
+| H12 | Reinstalação | Desinstalar → instalar → parear de novo | Registro antigo REVOGADO "app reinstalado neste celular" | ☐ |
+
+Risco a observar no H5/H6: o Android 15 / One UI 7 entrega como "conteúdo sensível oculto" notificações que o sistema classifica como OTP; o app descarta essas (comportamento correto). Se um banco cair nessa regra para Pix, registrar o banco: é proteção nativa e não deve ser contornada.
 
 ## 7. Pendências externas reais
 - **Meta:** App Review **Não enviado** (rascunho com `whatsapp_business_messaging`, `whatsapp_business_management`, `public_profile`); empresa **Verificada**; app **Publicado**. Faltam: aceite dos textos legais e publicação de `/terms` + `/data-deletion` (PR #433), vídeos de demonstração, instruções ao revisor e o **envio pelo Founder**. #3441107 só some após acesso avançado aprovado.
 - **Banco:** autorização para aplicar a migration desta entrega em produção.
-- **Celular:** instalação e homologação assistida no aparelho do Founder (nenhum dispositivo conectado por USB nesta sessão).
+- **Celular:** homologação H1–H12 (§8) no S22 do Founder — staging pronto desde 2026-12-21.
 - **Distribuição futura:** Play Store exige declaração de uso de `NotificationListenerService` e política de dados financeiros; até lá, APK privado assinado (chave fora do repositório).
