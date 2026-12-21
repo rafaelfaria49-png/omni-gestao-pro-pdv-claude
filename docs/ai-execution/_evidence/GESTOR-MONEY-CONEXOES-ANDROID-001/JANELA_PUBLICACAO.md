@@ -15,7 +15,10 @@ Base: `docs/deploy/selfhost/PRODUCTION_RUNBOOK.md` e `MIGRATIONS.md` (fluxo ofic
 ## 1. Pré-janela (sem tocar produção)
 1. CI da #477 toda verde (Auto-fix ligado).
 2. Homologação no S22 concluída no staging (checklist do README §8), com evidências.
-3. Founder lê este plano e diz **"pode publicar"** (uma vez, para a janela inteira).
+3. Cláusula de privacidade do app Android (`PRIVACIDADE_APP_ANDROID_PROPOSTA.md`) aplicada em `app/privacy/page.tsx`
+   **nesta PR**, rebaseada sobre a `main` que já contém a #433 (combinado com a sessão da #433: as PRs seguem
+   independentes), com aceite do Founder. A flag não é ligada sem essa cláusula publicada.
+4. Founder lê este plano e diz **"pode publicar"** (uma vez, para a janela inteira).
 
 ## 2. Sequência da janela (≈ 20 min)
 | # | Passo | Comando / ação | Volta atrás |
