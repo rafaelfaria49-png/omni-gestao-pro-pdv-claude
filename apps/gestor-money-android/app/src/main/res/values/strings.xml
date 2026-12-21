@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gestor Money</string>
+    <string name="captura_titulo">Captura de notificações</string>
+    <string name="captura_servico">Gestor Money · movimentações bancárias</string>
+    <string name="canal_avisos">Movimentações para confirmar</string>
+</resources>

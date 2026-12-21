@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Scale,
   ShieldAlert,
+  Smartphone,
   Sun,
   Tag,
   Wallet,
@@ -48,7 +49,8 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { ProfileSwitcher } from "./ProfileSwitcher"
 import { DashboardView } from "./DashboardView"
-import { QuickEntrySheet, type QuickEntryTab } from "./QuickEntrySheet"
+import { QuickEntrySheet, type QuickEntryPreset, type QuickEntryTab } from "./QuickEntrySheet"
+import { ConnectionsView, type CapturaPendente } from "./ConnectionsView"
 import { DebtsView } from "./DebtsView"
 import { CreditCardsView } from "./CreditCardsView"
 import { AccountsWalletsView } from "./AccountsWalletsView"
@@ -70,6 +72,7 @@ export type GestorMoneySection =
   | "comprovantes"
   | "relatorios"
   | "assistente"
+  | "conexoes"
 
 const NAV_ITEMS: Array<{
   id: GestorMoneySection
@@ -86,7 +89,22 @@ const NAV_ITEMS: Array<{
   { id: "comprovantes", label: "Comprovantes", shortLabel: "Anexos", icon: Paperclip },
   { id: "relatorios", label: "Relatórios", shortLabel: "Relatórios", icon: BarChart3 },
   { id: "assistente", label: "Assistente", shortLabel: "Assistente", icon: Bot },
+  { id: "conexoes", label: "Conexões", shortLabel: "Conexões", icon: Smartphone },
 ]
+
+const MOBILE_MAIS: GestorMoneySection[] = ["dividas", "contas", "categorias", "comprovantes", "relatorios", "assistente", "conexoes"]
+
+function dataSaoPaulo(iso: string): string | undefined {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return undefined
+  return d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })
+}
+
+const TIPO_PARA_FORMA: Record<string, QuickEntryPreset["formaPagamento"]> = {
+  PIX_RECEBIDO: "pix",
+  PIX_ENVIADO: "pix",
+  COMPRA_CARTAO: "debito",
+}
 
 export function GestorMoneyApp({
   mode = "real",
@@ -160,9 +178,14 @@ export function GestorMoneyApp({
   const [quickEntryTab, setQuickEntryTab] = React.useState<QuickEntryTab>("despesa")
   const [quickEntryDividaId, setQuickEntryDividaId] = React.useState<string | undefined>(undefined)
   const [mobileMoreOpen, setMobileMoreOpen] = React.useState(false)
+  const [quickEntryPreset, setQuickEntryPreset] = React.useState<QuickEntryPreset | undefined>(undefined)
+  const [capturaEmLancamento, setCapturaEmLancamento] = React.useState<string | null>(null)
+  const [versaoCapturas, setVersaoCapturas] = React.useState(0)
 
   React.useEffect(() => {
     setMounted(true)
+    // Atalho vindo do app Android ("movimentações aguardando confirmação"): abre a central direto.
+    if (new URLSearchParams(window.location.search).get("secao") === "conexoes") setSection("conexoes")
   }, [])
 
   const seletorFromPerfil = React.useCallback((p: PerfilResumo): FinanceiroPerfilSeletor => {
@@ -241,7 +264,40 @@ export function GestorMoneyApp({
   ) => {
     setQuickEntryTab(tab)
     setQuickEntryDividaId(preset?.dividaId)
+    setQuickEntryPreset(undefined)
+    setCapturaEmLancamento(null)
     setQuickEntryOpen(true)
+  }
+
+  /** Abre o lançamento rápido preenchido com a movimentação capturada; nada é gravado até o usuário salvar. */
+  const handleLancarCaptura = (c: CapturaPendente) => {
+    setQuickEntryTab(c.direcao === "ENTRADA" ? "receita" : "despesa")
+    setQuickEntryDividaId(undefined)
+    setQuickEntryPreset({
+      descricao: c.descricao ?? `${c.instituicao} · ${c.direcao === "ENTRADA" ? "entrada" : "saída"}`,
+      valorCentavos: c.valorCentavos,
+      data: dataSaoPaulo(c.ocorridoEm),
+      formaPagamento: TIPO_PARA_FORMA[c.tipo],
+    })
+    setCapturaEmLancamento(c.id)
+    setQuickEntryOpen(true)
+  }
+
+  const handleQuickEntrySuccess = async (feedback: OperacaoFeedback) => {
+    const capturaId = capturaEmLancamento
+    setCapturaEmLancamento(null)
+    setQuickEntryPreset(undefined)
+    if (capturaId) {
+      // O lançamento já existe (G004). Ligar a captura a ele; se falhar, ela segue pendente e o usuário vê.
+      await fetch(`/api/gestor-money/conexoes/capturas/${capturaId}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "CONFIRMAR", operacaoRef: feedback.operacaoId }),
+      }).catch(() => undefined)
+      setVersaoCapturas((v) => v + 1)
+    }
+    await handleOperationSuccess(feedback)
   }
 
   const handleOperationSuccess = async (feedback: OperacaoFeedback) => {
@@ -538,6 +594,18 @@ export function GestorMoneyApp({
                   />
                 )}
                 {section === "relatorios" && <ReportsView snapshot={snapshot} />}
+                {section === "conexoes" && (
+                  <ConnectionsView
+                    demonstracao={gateway.mode === "synthetic"}
+                    perfilNome={snapshot.perfil.nomeExibicao}
+                    versaoCapturas={versaoCapturas}
+                    onAbrirWhatsApp={() => {
+                      setAssistantTab("whatsapp")
+                      setSection("assistente")
+                    }}
+                    onLancarCaptura={handleLancarCaptura}
+                  />
+                )}
                 {section === "movimentacoes" && (
                   <TransactionsView key={snapshot.perfil.perfilId} snapshot={snapshot} gateway={gateway} onChanged={handleOperationSuccess} />
                 )}
@@ -644,7 +712,7 @@ export function GestorMoneyApp({
             onClick={() => setMobileMoreOpen(true)}
             className={cn(
               "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium",
-              ["dividas", "contas", "categorias", "comprovantes", "relatorios", "assistente"].includes(section)
+              MOBILE_MAIS.includes(section)
                 ? "text-primary"
                 : "text-muted-foreground"
             )}
@@ -664,7 +732,7 @@ export function GestorMoneyApp({
           </SheetHeader>
           <div className="mt-4 grid grid-cols-2 gap-2.5">
             {NAV_ITEMS.filter((n) =>
-              ["dividas", "contas", "categorias", "comprovantes", "relatorios", "assistente"].includes(n.id)
+              MOBILE_MAIS.includes(n.id)
             ).map(
               (item) => {
                 const Icon = item.icon
@@ -702,9 +770,10 @@ export function GestorMoneyApp({
           onOpenChange={setQuickEntryOpen}
           initialTab={quickEntryTab}
           presetDividaId={quickEntryDividaId}
+          preset={quickEntryPreset}
           snapshot={snapshot}
           gateway={gateway}
-          onSuccess={handleOperationSuccess}
+          onSuccess={handleQuickEntrySuccess}
         />
       )}
     </div>

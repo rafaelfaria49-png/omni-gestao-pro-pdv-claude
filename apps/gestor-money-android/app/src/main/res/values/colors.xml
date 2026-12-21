@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="gm_primary">#0F766E</color>
+    <color name="gm_primary_dark">#115E59</color>
+    <color name="gm_surface">#0B1220</color>
+    <color name="gm_on_surface">#E5E7EB</color>
+    <color name="gm_muted">#9CA3AF</color>
+    <color name="gm_card">#111827</color>
+    <color name="gm_danger">#DC2626</color>
+</resources>

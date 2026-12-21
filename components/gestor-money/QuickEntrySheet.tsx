@@ -47,11 +47,27 @@ import { ReceiptAttachmentInput } from "./shared"
 
 export type QuickEntryTab = "despesa" | "receita" | "divida" | "pagamento" | "transferencia"
 
+/** Campos pré-preenchidos (ex.: movimentação capturada no celular). O usuário ainda revisa e confirma. */
+export type QuickEntryPreset = {
+  descricao?: string
+  valorCentavos?: string
+  data?: string
+  formaPagamento?: MeioPagamentoGasto
+}
+
+function centavosParaTexto(c: string): string {
+  const n = BigInt(c)
+  const reais = n / BigInt(100)
+  const resto = (n % BigInt(100)).toString().padStart(2, "0")
+  return `${reais.toString()},${resto}`
+}
+
 export function QuickEntrySheet({
   open,
   onOpenChange,
   initialTab = "despesa",
   presetDividaId,
+  preset,
   snapshot,
   gateway,
   onSuccess,
@@ -60,6 +76,7 @@ export function QuickEntrySheet({
   onOpenChange: (open: boolean) => void
   initialTab?: QuickEntryTab
   presetDividaId?: string
+  preset?: QuickEntryPreset
   snapshot: ConsultaFinanceiraSnapshot
   gateway: GestorMoneyGateway
   onSuccess: (feedback: OperacaoFeedback) => Promise<void> | void
@@ -104,9 +121,10 @@ export function QuickEntrySheet({
     if (!open) return
     setTab(initialTab)
     setError(null)
-    setDescricao("")
-    setValorTexto("")
-    setData(hoje)
+    setDescricao(preset?.descricao ?? "")
+    setValorTexto(preset?.valorCentavos && /^[1-9][0-9]*$/.test(preset.valorCentavos) ? centavosParaTexto(preset.valorCentavos) : "")
+    setData(preset?.data && /^\d{4}-\d{2}-\d{2}$/.test(preset.data) ? preset.data : hoje)
+    if (preset?.formaPagamento) setFormaPagamento(preset.formaPagamento)
     setVencimento(hoje)
     setLiquidadoAgora(true)
     setContraparte("")
@@ -118,7 +136,7 @@ export function QuickEntrySheet({
     setDividaId(presetDividaId || dividasAbertas[0]?.id || "")
     const cats = initialTab === "receita" ? categoriasReceita : categoriasDespesa
     setCategoriaId(cats[0]?.id ?? "")
-  }, [open, initialTab, presetDividaId, hoje, contasAtivas, categoriasDespesa, categoriasReceita, dividasAbertas])
+  }, [open, initialTab, presetDividaId, preset, hoje, contasAtivas, categoriasDespesa, categoriasReceita, dividasAbertas])
 
   React.useEffect(() => {
     if (!open) return
