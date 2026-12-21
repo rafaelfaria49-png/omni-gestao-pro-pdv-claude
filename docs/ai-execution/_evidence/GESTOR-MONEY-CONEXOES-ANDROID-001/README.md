@@ -98,7 +98,7 @@ Release `e6c1a5a0f253` publicada por `publish-staging.sh` (trava código×schema
 | APK de staging: senha certa + código | pareado (ATIVO no painel, v1.0.0-staging); WebView passa o basic auth e abre o login do staging |
 | APK de staging: revogar no painel | app volta ao pareamento; acesso do ambiente continua salvo |
 
-**Limitação conhecida (P3):** ao confirmar uma captura, o servidor grava o `operacaoRef` enviado sem conferir se a operação existe; o painel sempre envia o id real da operação criada. Afeta só a lista do próprio usuário. Corrigir antes de ampliar o piloto.
+**GOAL 015 (2026-12-21):** a limitação P3 foi corrigida. Confirmar agora exige um lançamento real do usuário (operação G004 aplicada de que ele é autor, ou título a receber ativo, em perfil dele ou de loja em que é membro ativo), e um índice único (`20261221110000`) impede o mesmo lançamento de confirmar duas capturas. PG 37/37. Staging `009f48c0ffc0` com as duas migrations: ref inexistente → 422 `operacao_invalida`. `/privacy` traz a cláusula do app Android (PT/EN). APKs inalterados (app sem mudança desde `e6c1a5a`).
 
 ## 4. Como ativar (somente com autorização do Founder)
 1. Janela própria: backup/snapshot Neon; aplicar **só** esta migration (diretório curado, como nas anteriores); conferir GRANT em `omni_runtime_v2`.
