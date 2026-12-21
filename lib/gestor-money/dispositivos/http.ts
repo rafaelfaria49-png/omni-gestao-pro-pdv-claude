@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma"
 import { requireEnterpriseSession } from "@/lib/auth/guard-enterprise"
 import { gestorMoneyAtivo } from "@/lib/gastos/ativacao"
 import { listarPerfisAutorizadosServidor, respostaPrivadaJson } from "@/lib/gestor-money/server/auth-boundary"
-import { extrairTokenBearer } from "./codigo"
+import { extrairTokenDispositivo } from "./codigo"
 import { autenticarDispositivo, type DispositivoAutenticado } from "./servico"
 
 export function dispositivosLigados(env: Record<string, string | undefined> = process.env): boolean {
@@ -43,7 +43,7 @@ export async function exigirDispositivo(
   req: NextRequest,
 ): Promise<{ ok: true; dispositivo: DispositivoAutenticado } | { ok: false; response: NextResponse }> {
   if (!dispositivosLigados()) return { ok: false, response: respostaDesligado() }
-  const d = await autenticarDispositivo(prisma, extrairTokenBearer(req.headers.get("authorization")))
+  const d = await autenticarDispositivo(prisma, extrairTokenDispositivo(req.headers))
   if (!d) return { ok: false, response: erro(401, "dispositivo_revogado", "Este celular não está mais conectado.") }
   return { ok: true, dispositivo: d }
 }
@@ -68,8 +68,16 @@ const tentativas = new Map<string, { n: number; desde: number }>()
 export const LIMITE_TENTATIVAS_IP = 10
 const JANELA_IP_MS = 15 * 60_000
 
-export function ipDaRequisicao(req: NextRequest): string {
-  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "desconhecido"
+/**
+ * IP para o limite de tentativas. O 1º item de X-Forwarded-For vem do cliente (falsificável); por isso valem,
+ * nesta ordem: o cabeçalho da Vercel, o `X-Real-IP` que o Nginx do self-host grava com `$remote_addr` e,
+ * por último, o item que o proxy ACRESCENTOU (o último de X-Forwarded-For).
+ */
+export function ipDaRequisicao(req: Pick<NextRequest, "headers">): string {
+  const vercel = req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim()
+  const real = req.headers.get("x-real-ip")?.trim()
+  const ultimoSalto = req.headers.get("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean).at(-1)
+  return vercel || real || ultimoSalto || "desconhecido"
 }
 
 export function tentativaPermitida(ip: string, agora = Date.now()): boolean {

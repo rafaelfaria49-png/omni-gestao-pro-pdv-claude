@@ -83,6 +83,8 @@ private fun respeitarBarras(v: View) {
 
 /** Tela de pareamento: código digitado ou recebido pelo QR Code (deep link). */
 class PairingActivity : AppCompatActivity() {
+    private var usuarioStaging: EditText? = null
+    private var senhaStaging: EditText? = null
     private lateinit var campo: EditText
     private lateinit var status: TextView
     private lateinit var btn: Button
@@ -96,6 +98,22 @@ class PairingActivity : AppCompatActivity() {
                 "2. Toque em Gerar código.\n3. Digite o código abaixo ou aponte a câmera do celular para o QR Code.",
             15f, cor = R.color.gm_muted,
         ))
+        if (BuildConfig.STAGING_BASIC) {
+            c.addView(texto("Ambiente de HOMOLOGAÇÃO (staging). Informe o acesso do ambiente" +
+                (if (Store(this).temAcessoStaging) " (já salvo; preencha só para trocar)." else "."), 13f, cor = R.color.gm_muted))
+            usuarioStaging = EditText(this).apply {
+                hint = "Usuário do staging"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                setTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_on_surface))
+                setHintTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_muted))
+            }.also { c.addView(it) }
+            senhaStaging = EditText(this).apply {
+                hint = "Senha do staging"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_on_surface))
+                setHintTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_muted))
+            }.also { c.addView(it) }
+        }
         campo = EditText(this).apply {
             hint = "Código (ex.: K7QM-3XPA)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -142,10 +160,17 @@ class PairingActivity : AppCompatActivity() {
             status.text = "O código tem 8 caracteres."
             return
         }
+        val u = usuarioStaging?.text?.toString()?.trim().orEmpty()
+        val p = senhaStaging?.text?.toString().orEmpty()
+        if (BuildConfig.STAGING_BASIC && (u.isEmpty() || p.isEmpty()) && !Store(this).temAcessoStaging) {
+            status.text = "Informe o usuário e a senha de acesso do staging."
+            return
+        }
         btn.isEnabled = false
         status.text = "Conectando…"
         io.execute {
-            val r = Api().parear(codigo, Api.idAparelho(applicationContext))
+            if (BuildConfig.STAGING_BASIC && u.isNotEmpty() && p.isNotEmpty()) Store(this).acessoStaging = "$u:$p"
+            val r = Api.de(applicationContext).parear(codigo, Api.idAparelho(applicationContext))
             runOnUiThread {
                 btn.isEnabled = true
                 when (r) {
@@ -175,6 +200,8 @@ class PairingActivity : AppCompatActivity() {
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
+    @Volatile private var acessoStaging: String? = null
+    private var tentativasAcesso = 0
     private var arquivos: ValueCallback<Array<Uri>>? = null
     private var pedidoMidia: PermissionRequest? = null
 
@@ -241,6 +268,17 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
 
+            /** Só no APK de staging e só para o host do próprio staging; 2 tentativas no máximo (sem laço). */
+            override fun onReceivedHttpAuthRequest(view: WebView, handler: android.webkit.HttpAuthHandler, host: String, realm: String) {
+                val a = acessoStaging
+                val i = a?.indexOf(':') ?: -1
+                if (BuildConfig.STAGING_BASIC && a != null && i > 0 && Api.servidorPermitido("https://$host") && tentativasAcesso++ < 2) {
+                    handler.proceed(a.substring(0, i), a.substring(i + 1))
+                } else {
+                    handler.cancel()
+                }
+            }
+
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
                 if (req.isForMainFrame) {
                     view.loadDataWithBaseURL(null, PAGINA_OFFLINE, "text/html", "utf-8", null)
@@ -285,7 +323,15 @@ class MainActivity : AppCompatActivity() {
         raiz.addView(web)
         respeitarBarras(raiz)
         setContentView(raiz)
-        web.loadUrl(urlPainel(intent))
+        if (BuildConfig.STAGING_BASIC) {
+            // Decifra o acesso do ambiente fora da thread principal e só então abre o painel.
+            io.execute {
+                acessoStaging = Store(this).acessoStaging
+                runOnUiThread { web.loadUrl(urlPainel(intent)) }
+            }
+        } else {
+            web.loadUrl(urlPainel(intent))
+        }
 
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -451,7 +497,7 @@ class CaptureSettingsActivity : AppCompatActivity() {
         val apps = s.appsMonitorados
         io.execute {
             val token = s.token ?: return@execute
-            if (Api().permissoes(token, ligada, apps) is Api.Resultado.Revogado) {
+            if (Api.de(applicationContext).permissoes(token, ligada, apps) is Api.Resultado.Revogado) {
                 runOnUiThread { Avisos.revogado(this, s); finish() }
             }
         }
@@ -464,7 +510,7 @@ class CaptureSettingsActivity : AppCompatActivity() {
             .setPositiveButton("Desconectar") { _, _ ->
                 val s = Store(this)
                 io.execute {
-                    s.token?.let { Api().sair(it) }
+                    s.token?.let { Api.de(applicationContext).sair(it) }
                     runOnUiThread {
                         s.desconectar(null)
                         Sincronizacao.cancelarTudo(this)

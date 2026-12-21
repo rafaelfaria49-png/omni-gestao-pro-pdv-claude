@@ -74,6 +74,20 @@ export function extrairTokenBearer(header: string | null | undefined): string | 
 }
 
 /**
+ * Token do aparelho. O app envia em `X-Gm-Dispositivo`, que deixa o `Authorization` livre para a
+ * proteção do ambiente (basic auth do staging). `Authorization: Bearer` continua aceito.
+ * Cabeçalho próprio presente e malformado = ausente (não cai para o Bearer).
+ */
+export function extrairTokenDispositivo(headers: { get(nome: string): string | null }): string | null {
+  const proprio = headers.get("x-gm-dispositivo")
+  if (proprio !== null) {
+    const t = proprio.trim()
+    return tokenTemFormato(t) ? t : null
+  }
+  return extrairTokenBearer(headers.get("authorization"))
+}
+
+/**
  * Conteúdo do QR Code exibido na web. O app Android lê com a câmera do sistema (deep link)
  * e só aceita o servidor se ele estiver na sua lista fixa de servidores permitidos.
  */

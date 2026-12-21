@@ -70,7 +70,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val store = Store(applicationContext)
         val token = store.token ?: return Result.success()
-        val api = Api()
+        val api = Api.de(applicationContext)
         // Confere a sessão também quando a fila está vazia: revogação remota desliga a captura.
         if (store.fila.tamanho() == 0) {
             return when (api.sessao(token)) {

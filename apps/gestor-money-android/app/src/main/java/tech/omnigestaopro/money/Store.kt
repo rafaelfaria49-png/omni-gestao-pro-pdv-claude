@@ -36,28 +36,43 @@ class Store(context: Context) {
         return gen.generateKey()
     }
 
-    var token: String?
-        get() {
-            val enc = prefs.getString("token", null) ?: return null
-            return try {
-                val raw = Base64.decode(enc, Base64.NO_WRAP)
-                val c = Cipher.getInstance("AES/GCM/NoPadding")
-                c.init(Cipher.DECRYPT_MODE, chave(), GCMParameterSpec(128, raw, 0, 12))
-                String(c.doFinal(raw, 12, raw.size - 12))
-            } catch (_: Exception) {
-                null
-            }
-        }
-        set(value) {
-            if (value == null) {
-                prefs.edit().remove("token").apply()
-                return
-            }
+    private fun ler(nome: String): String? {
+        val enc = prefs.getString(nome, null) ?: return null
+        return try {
+            val raw = Base64.decode(enc, Base64.NO_WRAP)
             val c = Cipher.getInstance("AES/GCM/NoPadding")
-            c.init(Cipher.ENCRYPT_MODE, chave())
-            val out = c.iv + c.doFinal(value.toByteArray())
-            prefs.edit().putString("token", Base64.encodeToString(out, Base64.NO_WRAP)).apply()
+            c.init(Cipher.DECRYPT_MODE, chave(), GCMParameterSpec(128, raw, 0, 12))
+            String(c.doFinal(raw, 12, raw.size - 12))
+        } catch (_: Exception) {
+            null
         }
+    }
+
+    private fun gravar(nome: String, value: String?) {
+        if (value == null) {
+            prefs.edit().remove(nome).apply()
+            return
+        }
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, chave())
+        val out = c.iv + c.doFinal(value.toByteArray())
+        prefs.edit().putString(nome, Base64.encodeToString(out, Base64.NO_WRAP)).apply()
+    }
+
+    /** Decifra no Keystore: chamar fora da thread principal. */
+    var token: String?
+        get() = ler("token")
+        set(value) = gravar("token", value)
+
+    /**
+     * Só no APK de staging: "usuário:senha" do basic auth do ambiente, digitado pelo usuário e cifrado
+     * como o token. Fica no aparelho mesmo após desconectar (é acesso ao ambiente, não ao Gestor Money).
+     */
+    var acessoStaging: String?
+        get() = if (BuildConfig.STAGING_BASIC) ler("acesso_staging") else null
+        set(value) = gravar("acesso_staging", value)
+
+    val temAcessoStaging: Boolean get() = prefs.contains("acesso_staging")
 
     /** Barato (sem Keystore): seguro para a thread principal. O token só é decifrado na hora de usar. */
     val conectado: Boolean get() = prefs.contains("token")

@@ -15,7 +15,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /** Cliente HTTP mínimo das rotas do aparelho (rotas /api/gestor-money/dispositivo/...). Só HTTPS em release. */
-class Api(private val servidor: String = BuildConfig.SERVER_URL) {
+class Api(private val servidor: String = BuildConfig.SERVER_URL, private val acessoAmbiente: String? = null) {
 
     sealed class Resultado {
         data class Ok(val corpo: JSONObject) : Resultado()
@@ -39,7 +39,11 @@ class Api(private val servidor: String = BuildConfig.SERVER_URL) {
             con.instanceFollowRedirects = false
             con.setRequestProperty("Accept", "application/json")
             con.setRequestProperty("User-Agent", "GestorMoneyAndroid/${BuildConfig.VERSION_NAME}")
-            token?.let { con.setRequestProperty("Authorization", "Bearer $it") }
+            // Token em cabeçalho próprio: o Authorization fica para o basic auth do staging.
+            token?.let { con.setRequestProperty("X-Gm-Dispositivo", it) }
+            acessoAmbiente?.let {
+                con.setRequestProperty("Authorization", "Basic " + android.util.Base64.encodeToString(it.toByteArray(), android.util.Base64.NO_WRAP))
+            }
             if (corpo != null) {
                 con.doOutput = true
                 con.setRequestProperty("Content-Type", "application/json")
@@ -50,7 +54,9 @@ class Api(private val servidor: String = BuildConfig.SERVER_URL) {
             val json = try { JSONObject(txt) } catch (_: Exception) { JSONObject() }
             when {
                 status in 200..299 -> Resultado.Ok(json)
-                status == 401 && token != null -> Resultado.Revogado
+                // Só o servidor do Gestor Money revoga; 401 de proxy (ex.: senha do staging errada) não apaga nada.
+                status == 401 && token != null && json.optString("code") == "dispositivo_revogado" -> Resultado.Revogado
+                status == 401 && json.optString("code").isEmpty() -> Resultado.Falha(401, "Acesso ao servidor recusado. Confira o usuário e a senha de acesso.")
                 else -> Resultado.Falha(status, json.optString("error", "Erro $status"))
             }
         } catch (_: IOException) {
@@ -83,6 +89,9 @@ class Api(private val servidor: String = BuildConfig.SERVER_URL) {
         chamar("POST", "/api/gestor-money/dispositivo/capturas", token, JSONObject().put("itens", JSONArray(itens)))
 
     companion object {
+        /** Cliente do servidor deste APK; no staging inclui o acesso do ambiente. Decifra no Keystore: fora da thread principal. */
+        fun de(ctx: Context): Api = Api(acessoAmbiente = Store(ctx).acessoStaging)
+
         /**
          * Identificador da instalação para o servidor substituir o registro antigo quando o app é reinstalado.
          * ANDROID_ID (Android 8+) é próprio deste app assinado neste celular e sobrevive à reinstalação;

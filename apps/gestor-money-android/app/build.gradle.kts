@@ -29,6 +29,9 @@ android {
         // Servidor oficial. O app recusa qualquer outro host (inclusive vindo de QR Code).
         buildConfigField("String", "SERVER_URL", "\"https://app.omnigestaopro.tech\"")
         buildConfigField("String", "ALLOWED_HOSTS", "\"app.omnigestaopro.tech\"")
+        // Só o tipo staging envia o basic auth do ambiente (digitado pelo usuário, nunca embutido no APK).
+        buildConfigField("boolean", "STAGING_BASIC", "false")
+        manifestPlaceholders["appLabel"] = "Gestor Money"
     }
 
     signingConfigs {
@@ -55,6 +58,17 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
+        // Homologação: mesmo código do release, outro pacote (instala ao lado do oficial) e só o servidor de staging.
+        create("staging") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".staging"
+            versionNameSuffix = "-staging"
+            matchingFallbacks += listOf("release")
+            buildConfigField("String", "SERVER_URL", "\"https://staging.omnigestaopro.tech\"")
+            buildConfigField("String", "ALLOWED_HOSTS", "\"staging.omnigestaopro.tech\"")
+            buildConfigField("boolean", "STAGING_BASIC", "true")
+            manifestPlaceholders["appLabel"] = "Gestor Money (staging)"
         }
     }
 

@@ -61,7 +61,11 @@ function logar(userId: string | null, storeId = "loja-x") {
 function req(url: string, init?: { method?: string; body?: unknown; token?: string; ip?: string }) {
   const headers: Record<string, string> = { "x-forwarded-for": init?.ip ?? ipNovo() }
   if (init?.body !== undefined) headers["content-type"] = "application/json"
-  if (init?.token) headers.authorization = `Bearer ${init.token}`
+  // Como o app envia (cabeçalho próprio + basic auth do ambiente no Authorization); Bearer fica no teste unitário.
+  if (init?.token) {
+    headers["x-gm-dispositivo"] = init.token
+    headers.authorization = "Basic c3RhZ2luZzpzZW5oYQ=="
+  }
   return new NextRequest(url, { method: init?.method ?? "GET", headers,
     body: init?.body === undefined ? undefined : JSON.stringify(init.body) })
 }
