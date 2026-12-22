@@ -219,6 +219,8 @@ export function ConnectionsView({
       setErro(r.erro)
       return
     }
+    // Atualiza junto: com o valor antigo (null), o efeito acima apagaria o código recém-gerado.
+    setConexoes((c) => (c ? { ...c, pareamentoPendente: { expiraEm: r.dados.expiraEm } } : c))
     setCodigo({ codigo: r.dados.codigo, expiraEm: r.dados.expiraEm, qr: r.dados.qr })
     setAgora(Date.now())
     void carregar()
