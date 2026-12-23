@@ -6,5 +6,6 @@
     <color name="gm_on_surface">#E5E7EB</color>
     <color name="gm_muted">#9CA3AF</color>
     <color name="gm_card">#111827</color>
+    <color name="gm_alerta">#FBBF24</color>
     <color name="gm_danger">#DC2626</color>
 </resources>

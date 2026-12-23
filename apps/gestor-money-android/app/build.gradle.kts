@@ -32,6 +32,8 @@ android {
         // Só o tipo staging envia o basic auth do ambiente (digitado pelo usuário, nunca embutido no APK).
         buildConfigField("boolean", "STAGING_BASIC", "false")
         manifestPlaceholders["appLabel"] = "Gestor Money"
+        // O leitor de comprovantes tem código nativo: só celulares reais (o emulador entra no debug).
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -47,6 +49,7 @@ android {
 
     buildTypes {
         debug {
+            ndk { abiFilters += "x86_64" }
             applicationIdSuffix = ".debug"
             // Testes no emulador contra servidor local: ./gradlew assembleDebug -PgmServer=http://10.0.2.2:PORTA
             (project.findProperty("gmServer") as String?)?.let { buildConfigField("String", "SERVER_URL", "\"$it\"") }
@@ -87,6 +90,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.work:work-runtime:2.9.1")
+    // Leitura de comprovantes no aparelho: modelo embutido, sem internet e sem custo por uso.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

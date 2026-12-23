@@ -40,17 +40,17 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
 
-private val io = Executors.newSingleThreadExecutor()
+internal val io = Executors.newSingleThreadExecutor()
 
 /** Pequenos construtores de tela (sem XML) com as cores do tema. */
-private fun Activity.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+internal fun Activity.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-private fun Activity.coluna(): LinearLayout = LinearLayout(this).apply {
+internal fun Activity.coluna(): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
     setPadding(dp(20), dp(24), dp(20), dp(24))
 }
 
-private fun Activity.texto(t: String, tamanho: Float = 15f, negrito: Boolean = false, cor: Int = R.color.gm_on_surface) =
+internal fun Activity.texto(t: String, tamanho: Float = 15f, negrito: Boolean = false, cor: Int = R.color.gm_on_surface) =
     TextView(this).apply {
         text = t
         textSize = tamanho
@@ -59,7 +59,7 @@ private fun Activity.texto(t: String, tamanho: Float = 15f, negrito: Boolean = f
         setPadding(0, dp(6), 0, dp(6))
     }
 
-private fun Activity.botao(t: String, perigo: Boolean = false, onClick: () -> Unit) = Button(this).apply {
+internal fun Activity.botao(t: String, perigo: Boolean = false, onClick: () -> Unit) = Button(this).apply {
     text = t
     isAllCaps = false
     setTextColor(ContextCompat.getColor(this@botao, android.R.color.white))
@@ -72,7 +72,7 @@ private fun Activity.botao(t: String, perigo: Boolean = false, onClick: () -> Un
 }
 
 /** Android 15 desenha atrás das barras do sistema: respeita status bar, navegação e teclado. */
-private fun respeitarBarras(v: View) {
+internal fun respeitarBarras(v: View) {
     val base = intArrayOf(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
     ViewCompat.setOnApplyWindowInsetsListener(v) { view, insets ->
         val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
