@@ -79,6 +79,16 @@ class NotificationParserTest {
         assertEquals("LOJA EXEMPLO CENTRO SAO PAULO", m.descricao)
     }
 
+    @Test fun pagBankPixRecebidoDeMei() {
+        val m = p(
+            "Você recebeu um Pix de R$1,00 de 12.345.678 Maria Souza Lima, CNPJ 12.345.678/0001-99.",
+            "💵Chegou dinheiro na sua conta", "br.com.uol.ps.myaccount",
+        )!!
+        assertEquals(Tipo.PIX_RECEBIDO, m.tipo)
+        assertEquals(100L, m.valorCentavos)
+        assertEquals("Maria Souza Lima", m.descricao)
+    }
+
     @Test fun operacaoNaoConcluidaNaoEhMovimentacao() {
         assertNull(p("Compra NEGADA de R$ 45,90 em LOJA EXEMPLO no cartão final 1234 em 23/12 às 10:15. Verifique seu limite.", "❌ Compra NEGADA - Limite insuficiente", "br.com.uol.ps.myaccount"))
         assertNull(p("Compra não autorizada de R$ 45,90 no cartão final 1234"))

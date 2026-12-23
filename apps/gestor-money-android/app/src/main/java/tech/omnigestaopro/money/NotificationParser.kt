@@ -108,7 +108,7 @@ object NotificationParser {
 
     /** Contraparte/estabelecimento: trecho depois de " em ", " para " ou " de " (o que vier depois do valor). */
     fun contraparte(original: String): String? {
-        val m = Regex("(?i)\\b(?:em|para|pra|de|no|na)\\s+([\\p{L}][\\p{L}0-9&'. \\-]{1,60}?)(?=\\s*(?:[.,;!]|$|\\sfoi\\s|\\scom\\s|\\sno\\s|\\sna\\s|\\svia\\s|\\sno valor|\\sem\\s\\d|\\sàs\\s|\\sas\\s\\d|\\(|\\n))")
+        val m = Regex("(?i)\\b(?:em|para|pra|de|no|na)\\s+(?:\\d{2}\\.\\d{3}\\.\\d{3}\\s+)?([\\p{L}][\\p{L}0-9&'. \\-]{1,60}?)(?=\\s*(?:[.,;!]|$|\\sfoi\\s|\\scom\\s|\\sno\\s|\\sna\\s|\\svia\\s|\\sno valor|\\sem\\s\\d|\\sàs\\s|\\sas\\s\\d|\\(|\\n))")
         val candidatos = m.findAll(original).map { it.groupValues[1].trim() }
             .filterNot { c ->
                 val n = semAcento(c).lowercase()

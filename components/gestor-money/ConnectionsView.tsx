@@ -378,11 +378,12 @@ export function ConnectionsView({
                 ) : (
                   <ArrowUpCircle className="h-5 w-5 shrink-0 text-destructive" aria-label="Saída" />
                 )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-foreground">
+                {/* basis: em tela estreita os botões descem de linha em vez de cortar tipo e valor. */}
+                <div className="min-w-0 flex-1 basis-48">
+                  <p className="break-words text-sm font-semibold text-foreground">
                     {ROTULO_TIPO[c.tipo] ?? c.tipo} · {formatarCentavosBRL(c.valorCentavos)}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
+                  <p className="break-words text-xs text-muted-foreground">
                     {c.instituicao}{c.descricao ? ` · ${c.descricao}` : ""} · {dataHora(c.ocorridoEm)} · {c.dispositivoNome}
                   </p>
                   {c.possivelDuplicataDe && (
