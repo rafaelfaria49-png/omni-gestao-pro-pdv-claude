@@ -93,7 +93,7 @@ describe.skipIf(!dbUrl)("conversa web com PostgreSQL descartável", () => {
     expect(conta.status, await conta.text()).toBe(201)
 
     const entradaInicial = {
-      tipo: "texto", id: randomUUID(), texto: "Gastei 42 reais no mercado no Pix no Nubank",
+      tipo: "texto", id: randomUUID(), texto: "Gasto pessoal: gastei 42 reais no mercado no Pix no Nubank",
     }
     const recebidos = await Promise.all([
       POST(request(pessoalUrl, entradaInicial)),
@@ -130,9 +130,32 @@ describe.skipIf(!dbUrl)("conversa web com PostgreSQL descartável", () => {
       SELECT count(*) AS total FROM "gm_assist_web_conversas" WHERE "perfilId" = ${empresa.id}`
     expect(rls.total).toBe(BigInt(0))
     logar(ana, loja.id)
+
+    // Da aba Pessoal dá para lançar na Empresa dizendo "da loja"; grava só no perfil dito e só após confirmar.
+    const contaLoja = await cadastrarConta(request("http://localhost/api/gestor-money/contas", {
+      seletor: { tipo: "EMPRESA", perfilId: empresa.id, storeId: loja.id },
+      payload: { nome: "Caixa Loja", tipo: "caixa", saldoInicialCentavos: "50000" },
+    }))
+    expect(contaLoja.status, await contaLoja.text()).toBe(201)
+    const contarLoja = () => prisma.movimentacaoFinanceira.count({ where: { storeId: loja.id, valorCentavos: "12000" } })
+    const daLoja = await snapshot(await POST(request(pessoalUrl, { tipo: "texto", id: randomUUID(), texto: "paguei 120 de luz da loja no pix" })))
+    expect(daLoja.historico.at(-1)?.resposta.join(" ")).toContain("Empresa · Loja teste conversa")
+    expect(daLoja.rascunho?.confirmacao).toBeDefined()
+    expect(await contarLoja()).toBe(0)
+    expect((await snapshot(await POST(request(pessoalUrl, {
+      tipo: "confirmar", id: randomUUID(), ...daLoja.rascunho?.confirmacao,
+    })))).atualizouFinanceiro).toBe(true)
+    expect(await contarLoja()).toBe(1)
+    expect(await contarMovimentos()).toBe(1)
+
+    const pendente = await snapshot(await POST(request(pessoalUrl, { tipo: "texto", id: randomUUID(), texto: "paguei 130 de luz da loja no pix" })))
     await prisma.perfilMembro.updateMany({
       where: { perfilId: empresa.id, adminUserId: ana }, data: { revogadoEm: new Date() },
     })
+    // Vínculo revogado com proposta aberta: a aba Pessoal continua, mas nada mais entra na Empresa.
+    const negado = await snapshot(await POST(request(pessoalUrl, { tipo: "confirmar", id: randomUUID(), ...pendente.rascunho?.confirmacao })))
+    expect(negado.atualizouFinanceiro).toBe(false)
+    expect(await prisma.movimentacaoFinanceira.count({ where: { storeId: loja.id, valorCentavos: "13000" } })).toBe(0)
     expect((await GET(request(empresaUrl))).status).toBe(403)
     expect((await POST(request(empresaUrl, confirmar))).status).toBe(403)
   })

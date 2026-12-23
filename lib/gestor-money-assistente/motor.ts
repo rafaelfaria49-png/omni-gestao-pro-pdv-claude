@@ -299,7 +299,7 @@ async function iniciarRascunho(t: Turno, intencao: IntencaoEscrita, extracao: Ex
     expiraEm: new Date(t.agora.getTime() + (t.deps.ttlRascunhoMs ?? TTL_PADRAO_MS)).toISOString(),
     mensagemOrigemId: t.entrada.mensagemId,
   }
-  const escolhido = escolherPerfil(perfis, extracao, t.estado.ultimoPerfil)
+  const escolhido = escolherPerfil(perfis, extracao, t.deps.perfilDaTela ? undefined : t.estado.ultimoPerfil)
   if (escolhido === "INDISPONIVEL") {
     t.codigo = "perfil_indisponivel"
     t.mensagens.push("Não encontrei esse perfil entre os que você pode usar. Nada foi registrado.")
@@ -1223,7 +1223,7 @@ async function responderConsulta(t: Turno, interp: Interpretacao, texto: string)
   const perfis = await t.deps.autorizacao.listarPerfis(t.principal)
   if (!perfis.length) { t.codigo = "sem_perfil"; t.mensagens.push("Você não tem um perfil financeiro autorizado para consultar."); return }
   const e = extrairCampos(texto, t.hoje)
-  const escolhido = escolherPerfil(perfis, e, t.estado.ultimoPerfil)
+  const escolhido = escolherPerfil(perfis, e, t.deps.perfilDaTela ?? t.estado.ultimoPerfil)
   if (escolhido === "INDISPONIVEL") { t.codigo = "perfil_indisponivel"; t.mensagens.push("Não encontrei esse perfil entre os que você pode consultar."); return }
   if (!escolhido) {
     t.codigo = "consulta_perfil_ambiguo"

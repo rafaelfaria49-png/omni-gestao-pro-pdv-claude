@@ -306,6 +306,11 @@ export type DependenciasMotor = {
   /** O navegador confirma por ação vinculada ao resumo exibido. */
   exigirTokenConfirmacao?: boolean
   exigirRespostaConfirmacao?: boolean
+  /**
+   * Aba aberta no app. Serve só de padrão para CONSULTAS sem perfil; lançamento sem perfil dito
+   * sempre pergunta (nem a aba nem o último perfil usado decidem onde gravar).
+   */
+  perfilDaTela?: PerfilRef
   /** G009/G010: detecção de duplicidade isolada ao perfil/loja autorizado (`ctx`). */
   duplicidade?: PortaDuplicidadeFinanceira
   vendasComerciais?: PortaVendasComerciais

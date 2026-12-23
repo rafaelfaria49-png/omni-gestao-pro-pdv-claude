@@ -8,7 +8,7 @@ import { processarAudioG009 } from "../multimodal/audio-g009"
 import type { MimeAudioAceito, MimeDocumentoAceito, PortaExtracaoDocumento, PortaTranscricaoAudio } from "../multimodal/contratos"
 import { processarDocumentoG010 } from "../multimodal/documento-g010"
 import { validarBufferMidia } from "../multimodal/midia-seguranca"
-import type { DependenciasMotor, PerfilAutorizado, PortaAutorizacao, Principal } from "../tipos"
+import type { DependenciasMotor, PerfilAutorizado, PerfilRef, PortaAutorizacao, Principal } from "../tipos"
 
 const idSchema = z.string().uuid()
 const textoSchema = z.string().trim().min(1).max(MAX_TEXTO_CONVERSA)
@@ -80,18 +80,20 @@ export function rotuloTurnoWeb(turno: TurnoWeb) {
   return turno.tipo === "audio" ? "Áudio enviado" : "Documento enviado"
 }
 
-export function restringirAoPerfil(autorizacao: PortaAutorizacao, perfil: PerfilAutorizado): PortaAutorizacao {
+function mesmoPerfil(a: PerfilRef, b: PerfilRef) {
+  return a.perfilId === b.perfilId && a.tipo === b.tipo &&
+    (a.tipo !== "EMPRESA" || (b.tipo === "EMPRESA" && a.storeId === b.storeId))
+}
+
+/** A conversa só enxerga os perfis já oferecidos a este usuário no app, e cada uso é autorizado de novo. */
+export function restringirAosPerfis(autorizacao: PortaAutorizacao, perfis: readonly PerfilAutorizado[]): PortaAutorizacao {
   return {
     async listarPerfis(principal) {
-      const acesso = await autorizacao.contexto(principal, perfil.ref, "view")
-      return acesso.ok ? [perfil] : []
+      const acessos = await Promise.all(perfis.map(p => autorizacao.contexto(principal, p.ref, "view")))
+      return perfis.filter((_, i) => acessos[i].ok)
     },
     async contexto(principal, ref, acao) {
-      const fixo = perfil.ref
-      if (ref.perfilId !== fixo.perfilId || ref.tipo !== fixo.tipo ||
-        (ref.tipo === "EMPRESA" && (fixo.tipo !== "EMPRESA" || ref.storeId !== fixo.storeId))) {
-        return { ok: false }
-      }
+      if (!perfis.some(p => mesmoPerfil(p.ref, ref))) return { ok: false }
       return autorizacao.contexto(principal, ref, acao)
     },
   }
@@ -164,7 +166,9 @@ export function processarTurnoWeb(
   perfil: PerfilAutorizado,
   turno: TurnoWeb,
   deps: DependenciasMotor,
-  midia?: EntradaConversa["conteudo"]
+  midia?: EntradaConversa["conteudo"],
+  /** Perfis em que o usuário pode lançar por esta conversa; padrão: só o da aba. */
+  perfis: readonly PerfilAutorizado[] = [perfil]
 ) {
   if ("arquivo" in turno && !midia) throw new ErroConversaWeb(422, "Não consegui ler o arquivo.")
   const conteudo = midia ?? (
@@ -179,7 +183,8 @@ export function processarTurnoWeb(
     ...(turno.tipo === "confirmar" ? { confirmacaoToken: turno.token, respondendoA: turno.respondendoA } : {}),
   }, {
     ...deps,
-    autorizacao: restringirAoPerfil(deps.autorizacao, perfil),
+    autorizacao: restringirAosPerfis(deps.autorizacao, perfis),
+    perfilDaTela: perfil.ref,
     exigirTokenConfirmacao: true,
   })
 }
