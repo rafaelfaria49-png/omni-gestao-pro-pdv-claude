@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Só quando o usuário grava um áudio para o assistente dentro do painel. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Sem ela o WebView recusa getUserMedia de áudio mesmo com o microfone permitido. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- Lista de apps para o usuário escolher quais bancos monitorar (só apps com ícone na tela inicial). -->

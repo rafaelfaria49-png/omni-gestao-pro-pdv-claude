@@ -77,7 +77,8 @@ internal fun respeitarBarras(v: View) {
     ViewCompat.setOnApplyWindowInsetsListener(v) { view, insets ->
         val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
         view.setPadding(base[0] + b.left, base[1] + b.top, base[2] + b.right, base[3] + b.bottom)
-        insets
+        // Consumido: senão o WebView soma o mesmo recuo de novo e sobra uma faixa vazia sob o menu.
+        WindowInsetsCompat.CONSUMED
     }
 }
 

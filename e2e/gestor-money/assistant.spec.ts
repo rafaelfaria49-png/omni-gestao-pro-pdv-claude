@@ -16,6 +16,14 @@ async function abrirAssistente(page: Page, mobile: boolean, multimodal = true) {
   }
   const conversa = page.getByTestId("assistant-conversation")
   await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled({ timeout: 45_000 })
+  if (mobile) {
+    // Microfone e câmera ficam acima do menu inferior, sem precisar rolar.
+    const menu = await page.getByTestId("mobile-bottom-nav").boundingBox()
+    for (const name of ["Gravar áudio", "Abrir câmera"]) {
+      const botao = await conversa.getByRole("button", { name }).boundingBox()
+      expect(botao!.y + botao!.height).toBeLessThanOrEqual(menu!.y)
+    }
+  }
   return conversa
 }
 

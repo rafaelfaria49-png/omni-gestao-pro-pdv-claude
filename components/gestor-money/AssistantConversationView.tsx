@@ -40,6 +40,7 @@ export function AssistantConversationView({
   const video = React.useRef<HTMLVideoElement>(null)
   const composer = React.useRef<HTMLTextAreaElement>(null)
   const log = React.useRef<HTMLOListElement>(null)
+  const formulario = React.useRef<HTMLFormElement>(null)
   const [conversa, setConversa] = React.useState<ConversaWebSnapshot | null>(null)
   const [texto, setTexto] = React.useState("")
   const [anexo, setAnexo] = React.useState<Anexo | null>(null)
@@ -169,6 +170,13 @@ export function AssistantConversationView({
   }
 
   const rascunho = conversa?.rascunho
+  const etapa = `${captura.estado}:${Boolean(anexo)}:${rascunho?.estado}`
+
+  // No celular o menu inferior cobre a página: mantém Falar, Foto e Enviar à vista a cada etapa.
+  React.useEffect(() => {
+    formulario.current?.scrollIntoView?.({ block: "nearest" })
+  }, [etapa])
+
   const confirmacao = rascunho?.confirmacao
   const verificando = rascunho?.estado === "EM_EXECUCAO" || rascunho?.estado === "INCERTO"
   const podeEnviar = Boolean(conversa && !ocupado && !captura.estado)
@@ -179,7 +187,7 @@ export function AssistantConversationView({
 
   return (
     <section aria-labelledby="conversa-titulo" className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card shadow-sm" data-testid="assistant-conversation">
-      <header className="flex items-center gap-3 border-b border-border px-4 py-3 sm:px-6 sm:py-4">
+      <header className="hidden items-center gap-3 border-b border-border px-4 py-3 sm:flex sm:px-6 sm:py-4">
         <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-500/12 text-foreground">
           <Bot aria-hidden="true" className="h-5 w-5" />
         </div>
@@ -190,7 +198,7 @@ export function AssistantConversationView({
       </header>
 
       {demonstracao && <p className="border-b border-border px-4 py-2 text-sm text-muted-foreground sm:px-6">Conversa de demonstração com dados fictícios.</p>}
-      <ol ref={log} role="log" aria-label="Histórico da conversa" className="max-h-[40dvh] min-h-32 space-y-4 overflow-y-auto overscroll-contain bg-muted/15 px-4 py-4 text-sm sm:max-h-[52dvh] sm:min-h-44 sm:px-6">
+      <ol ref={log} role="log" aria-label="Histórico da conversa" className="max-h-[max(6rem,calc(100dvh-28.5rem-env(safe-area-inset-bottom)))] min-h-24 space-y-4 overflow-y-auto overscroll-contain bg-muted/15 px-4 py-4 text-sm sm:max-h-[52dvh] sm:min-h-44 sm:px-6">
         {conversa && conversa.historico.length === 0 && (
           <li className="max-w-md text-muted-foreground">
             Pergunte pelo seu saldo, descreva um gasto ou envie um comprovante. Diga se é pessoal ou da empresa; se não disser, eu pergunto. Você poderá revisar a proposta antes de confirmar.
@@ -230,7 +238,7 @@ export function AssistantConversationView({
       )}
       {verificando && <div className="border-t border-border px-4 py-3 sm:px-6"><Button type="button" variant="outline" disabled={!podeEnviar} onClick={() => void enviar({ tipo: "texto", texto: "sim" })}>Verificar lançamento pendente</Button></div>}
 
-      <div className="space-y-3 border-t border-border px-4 py-4 sm:px-6">
+      <div className="space-y-3 border-t border-border px-3 py-3 sm:px-6 sm:py-4">
         {erro && <p role="alert" className="rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-2 text-sm font-medium text-foreground">{erro}</p>}
         {status && <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />{status}{ocupado === "lendo" && <Button type="button" size="sm" variant="outline" onClick={cancelarLeitura}>Cancelar leitura</Button>}</div>}
         {falhou && <Button type="button" size="sm" variant="outline" disabled={Boolean(ocupado)} onClick={() => void enviar(falhou.entrada, falhou.id)}>Tentar novamente</Button>}
@@ -269,23 +277,25 @@ export function AssistantConversationView({
           </div>
         )}
 
-        <form className="space-y-2" onSubmit={event => {
+        <form ref={formulario} className="scroll-mb-[calc(6rem+env(safe-area-inset-bottom))] space-y-2 lg:scroll-mb-4" onSubmit={event => {
           event.preventDefault()
           if (!podeEnviar) return
           if (anexo) void enviar({ tipo: anexo.tipo, arquivo: anexo.arquivo })
           else if (texto.trim()) void enviar({ tipo: "texto", texto: texto.trim() })
         }}>
           <label className="sr-only" htmlFor="assistant-message">Mensagem ao assistente</label>
-          <Textarea ref={composer} id="assistant-message" value={texto} maxLength={MAX_TEXTO_CONVERSA} onChange={event => setTexto(event.target.value)} disabled={!conversa || Boolean(ocupado) || Boolean(anexo)} placeholder={anexo ? "Envie o anexo para leitura" : "Escreva sua mensagem"} className="min-h-16 resize-y text-base sm:text-sm" />
-          <div className="flex flex-wrap items-center gap-2">
-            <input type="file" hidden ref={audio} accept={FORMATOS_AUDIO} onChange={event => arquivoSelecionado("audio", event)} />
-            <input type="file" hidden ref={documento} accept={FORMATOS_DOCUMENTO} onChange={event => arquivoSelecionado("documento", event)} />
-            <Button type="button" size="sm" variant="outline" disabled={!podeEnviar} onClick={() => audio.current?.click()}><Paperclip className="h-4 w-4" /> Áudio</Button>
-            <Button type="button" size="sm" variant="outline" disabled={!podeEnviar} onClick={() => documento.current?.click()}><FileText className="h-4 w-4" /> Imagem ou PDF</Button>
-            <Button type="button" size="icon" variant="outline" className="size-11 sm:size-9" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("audio") }} aria-label="Gravar áudio"><Mic className="h-4 w-4" /></Button>
-            <Button type="button" size="icon" variant="outline" className="size-11 sm:size-9" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("documento") }} aria-label="Abrir câmera"><Camera className="h-4 w-4" /></Button>
-            <Button type="submit" className="ml-auto min-h-10 bg-emerald-700 text-white hover:bg-emerald-800" disabled={!podeEnviar || (!anexo && !texto.trim())}><Send className="h-4 w-4" /> Enviar</Button>
+          <div className="flex items-end gap-2">
+            <Textarea ref={composer} id="assistant-message" rows={1} value={texto} maxLength={MAX_TEXTO_CONVERSA} onChange={event => setTexto(event.target.value)} disabled={!conversa || Boolean(ocupado) || Boolean(anexo)} placeholder={anexo ? "Envie o anexo para leitura" : "Escreva sua mensagem"} className="min-h-11 min-w-0 flex-1 resize-y text-base sm:min-h-16 sm:text-sm" />
+            <Button type="submit" className="h-11 shrink-0 bg-emerald-700 text-white hover:bg-emerald-800" disabled={!podeEnviar || (!anexo && !texto.trim())}><Send className="h-4 w-4" /> Enviar</Button>
           </div>
+          <input type="file" hidden ref={audio} accept={FORMATOS_AUDIO} onChange={event => arquivoSelecionado("audio", event)} />
+          <input type="file" hidden ref={documento} accept={FORMATOS_DOCUMENTO} onChange={event => arquivoSelecionado("documento", event)} />
+          <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
+            <Button type="button" variant="outline" className="h-12 min-w-0 px-2 sm:h-10 sm:px-4" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("audio") }} aria-label="Gravar áudio"><Mic className="h-5 w-5" /> Falar</Button>
+            <Button type="button" variant="outline" className="h-12 min-w-0 px-2 sm:h-10 sm:px-4" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("documento") }} aria-label="Abrir câmera"><Camera className="h-5 w-5" /> Foto</Button>
+            <Button type="button" variant="outline" className="h-12 min-w-0 px-2 sm:h-10 sm:px-4" disabled={!podeEnviar} onClick={() => documento.current?.click()} aria-label="Imagem ou PDF"><FileText className="h-5 w-5" /> Arquivo</Button>
+          </div>
+          <button type="button" className="min-h-8 text-sm text-muted-foreground underline underline-offset-4 disabled:opacity-50" disabled={!podeEnviar} onClick={() => audio.current?.click()}><Paperclip aria-hidden="true" className="mr-1 inline h-3.5 w-3.5" />Enviar um áudio já gravado</button>
         </form>
         <p className="text-sm text-muted-foreground">Os anexos enviados aqui são usados para leitura. Para guardar um arquivo, acesse Comprovantes.</p>
       </div>
