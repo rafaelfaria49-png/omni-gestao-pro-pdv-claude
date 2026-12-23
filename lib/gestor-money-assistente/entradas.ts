@@ -15,6 +15,7 @@ import { analisarSinaisAudioPtBr } from "./multimodal/audio-g009"
 import { resolverContraparteDocumento } from "./multimodal/documento-g010"
 import {
   efeitoFinanceiroDoDocumento,
+  SITUACOES_PAGAMENTO_DOCUMENTO,
   TIPOS_DOCUMENTO_FINANCEIRO,
   type EfeitoFinanceiroDocumento,
 } from "./multimodal/contratos"
@@ -48,6 +49,7 @@ const documentoExtraidoSchema = z
   .object({
     legibilidade: z.enum(["LEGIVEL", "PARCIAL", "ILEGIVEL", "CORTADA"]),
     tipoDocumento: z.enum(TIPOS_DOCUMENTO_FINANCEIRO),
+    situacaoPagamento: z.enum(SITUACOES_PAGAMENTO_DOCUMENTO).optional(),
     efeitoFinanceiro: z.enum([
       "COMPRA_A_CONFIRMAR_PAGAMENTO",
       "PERSPECTIVA_COMERCIAL_A_CONFIRMAR",
@@ -192,6 +194,8 @@ export type EntradaNormalizada = {
   /** Para documentos G010 sem efeito financeiro ou que exigem confirmar se já foi pago. */
   efeitoDocumento?: EfeitoFinanceiroDocumento
   aguardandoConfirmacaoPagamento?: boolean
+  /** O texto veio do papel, não da pessoa: não escolhe perfil nem muda o sentido (entrada/saída) do documento. */
+  textoDoDocumento?: boolean
 }
 
 export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
@@ -261,7 +265,7 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
     }
     case "DOCUMENTO_EXTRAIDO": {
       const doc = c.documento
-      const efeito = efeitoFinanceiroDoDocumento(doc.tipoDocumento, doc.numeroVenda)
+      const efeito = efeitoFinanceiroDoDocumento(doc.tipoDocumento, doc.numeroVenda, doc.situacaoPagamento)
       const contraparteDoc = resolverContraparteDocumento(doc)
       const campos: Extracao = {
         documentoHash: c.sha256,
@@ -355,6 +359,7 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
           exigeRevisaoExplicita: true,
           avisos,
           efeitoDocumento: efeito,
+          textoDoDocumento: !legenda,
         }
       }
 
@@ -373,6 +378,7 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
           efeitoDocumento: efeito,
           // Nota fiscal/cupom fiscal nunca comprova pagamento sozinho, mesmo quando imprime forma de pagamento (ex.: boleto/pix).
           aguardandoConfirmacaoPagamento: !legendaIndicaPago,
+          textoDoDocumento: !legenda,
         }
       }
 
@@ -386,6 +392,7 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
         exigeRevisaoExplicita: true,
         avisos,
         efeitoDocumento: efeito,
+        textoDoDocumento: !legenda,
       }
     }
   }

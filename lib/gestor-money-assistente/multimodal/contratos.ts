@@ -222,9 +222,15 @@ export type ItemDocumentoExtraido = {
  * Campos estruturados extraídos de imagem/PDF.
  * Regra estrita: campos desconhecidos ficam `undefined` — NUNCA inventados.
  */
+/** O que o documento declara ter acontecido com o dinheiro, do ponto de vista de quem o enviou. */
+export const SITUACOES_PAGAMENTO_DOCUMENTO = ["PAGO", "RECEBIDO", "AGENDADO", "PENDENTE"] as const
+export type SituacaoPagamentoDocumento = (typeof SITUACOES_PAGAMENTO_DOCUMENTO)[number]
+
 export type DocumentoExtraido = {
   legibilidade: LegibilidadeDocumento
   tipoDocumento: TipoDocumentoFinanceiro
+  /** Ausente quando o documento não deixa claro. */
+  situacaoPagamento?: SituacaoPagamentoDocumento
   efeitoFinanceiro: EfeitoFinanceiroDocumento
   emitente?: string
   destinatario?: string
@@ -433,8 +439,19 @@ export function inspecionarPromptInjectionMidia(bruto: string | null | undefined
  * - Boleto / conta a pagar / fatura são obrigações ainda não pagas.
  * - Comprovante Pix / recibo / bancário são declarações de pagamento (Pix não comprova liquidação bancária autenticada).
  * - Extrato e não financeiro nunca geram lançamento automático.
+ * - A situação declarada só refina comprovantes e obrigações: Pix recebido é entrada, agendamento ainda não saiu
+ *   da conta e boleto com pagamento efetuado é pagamento declarado.
  */
-export function efeitoFinanceiroDoDocumento(tipo: TipoDocumentoFinanceiro, numeroVenda?: string): EfeitoFinanceiroDocumento {
+export function efeitoFinanceiroDoDocumento(
+  tipo: TipoDocumentoFinanceiro,
+  numeroVenda?: string,
+  situacao?: SituacaoPagamentoDocumento
+): EfeitoFinanceiroDocumento {
+  const ehComprovante = tipo === "COMPROVANTE_PIX" || tipo === "COMPROVANTE_BANCARIO"
+  const ehObrigacao = tipo === "BOLETO" || tipo === "CONTA_A_PAGAR" || tipo === "FATURA"
+  if (ehComprovante && situacao === "RECEBIDO") return "RECEBIMENTO_DECLARADO"
+  if (ehComprovante && (situacao === "AGENDADO" || situacao === "PENDENTE")) return "OBRIGACAO_NAO_PAGA"
+  if (ehObrigacao && situacao === "PAGO") return "COMPROVANTE_PAGAMENTO_DECLARADO"
   if (tipo === "RECIBO" && numeroVenda) {
     return "PERSPECTIVA_COMERCIAL_A_CONFIRMAR"
   }

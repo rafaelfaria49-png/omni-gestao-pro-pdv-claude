@@ -131,6 +131,7 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
     return
   }
   const interp = interpretar(norm.texto, t.hoje)
+  if (norm.textoDoDocumento) respeitarDocumento(interp, norm)
   combinarCampos(interp, norm)
   if (interp.sinaisSuspeitos.length) {
     t.codigo = "comando_recusado"
@@ -232,6 +233,19 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
     return
   }
   return iniciarRascunho(t, intencao, interp.extracao, norm)
+}
+
+/** Texto lido do papel é dado: não escolhe o perfil ("Loja X" é o vendedor) nem inverte entrada e saída. */
+function respeitarDocumento(interp: Interpretacao, norm: EntradaNormalizada) {
+  delete interp.extracao.perfil
+  delete interp.extracao.perfilTexto
+  if (interp.intencao === "CONFIRMACAO" || interp.intencao === "CANCELAMENTO") return
+  if (norm.efeitoDocumento === "RECEBIMENTO_DECLARADO") {
+    interp.intencao = "RECEITA"
+    delete interp.extracao.categoria
+  } else if (norm.efeitoDocumento === "OBRIGACAO_NAO_PAGA") interp.intencao = "DIVIDA"
+  else if (norm.efeitoDocumento === "COMPROVANTE_PAGAMENTO_DECLARADO"
+    && !["DESPESA", "PAGAMENTO", "PAGAMENTO_FATURA"].includes(interp.intencao)) interp.intencao = "DESPESA"
 }
 
 function combinarCampos(interp: Interpretacao, norm: EntradaNormalizada) {
@@ -762,7 +776,7 @@ function resumo(r: Rascunho, hoje: string): string[] {
   const perfil = `Perfil: ${r.perfilRotulo ?? "—"}`
   const semCategoria = d.categoria && !d.categoriaId ? ` · Categoria “${d.categoria}” não cadastrada: ficará sem categoria` : ""
   const notasExtras: string[] = []
-  if (d.naturezaMercadoria) {
+  if (d.naturezaMercadoria && r.intencao !== "RECEITA" && r.intencao !== "RECEBIMENTO") {
     notasExtras.push("Classificação: compra de mercadoria/peça (referência preparada para integração futura de compras/estoque; nenhuma entrada de estoque fictícia foi criada).")
   }
   if (d.documentoHash && !d.documentoId) {
@@ -1223,6 +1237,8 @@ async function responderConsulta(t: Turno, interp: Interpretacao, texto: string)
   const perfis = await t.deps.autorizacao.listarPerfis(t.principal)
   if (!perfis.length) { t.codigo = "sem_perfil"; t.mensagens.push("Você não tem um perfil financeiro autorizado para consultar."); return }
   const e = extrairCampos(texto, t.hoje)
+  // Em pergunta, "na loja" é a própria loja ("quanto gastei na loja?"); "na loja de roupas" continua sendo lugar.
+  if (!e.perfil && /\b(?:na|a|minha) loja\b(?! de\b)/.test(normalizarTexto(texto)) && !/\bpessoal\b/.test(normalizarTexto(texto))) e.perfil = "EMPRESA"
   const escolhido = escolherPerfil(perfis, e, t.deps.perfilDaTela ?? t.estado.ultimoPerfil)
   if (escolhido === "INDISPONIVEL") { t.codigo = "perfil_indisponivel"; t.mensagens.push("Não encontrei esse perfil entre os que você pode consultar."); return }
   if (!escolhido) {
