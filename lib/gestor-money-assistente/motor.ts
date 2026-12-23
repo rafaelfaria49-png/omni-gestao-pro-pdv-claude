@@ -15,7 +15,7 @@ import { mesmaCategoria } from "./categorias"
 import { executarConsulta } from "./consultas"
 import { diaCivil } from "./datas"
 import { entradaSchema, normalizarEntrada, type EntradaNormalizada } from "./entradas"
-import { extrairCampos, interpretar } from "./interpretacao"
+import { extrairCampos, interpretar, pareceGastoSemVerbo, pedeParaApagar } from "./interpretacao"
 import { propostaDoRascunho, rotuloIntencao, dividirParcelas } from "./mapeamento-g004"
 import { detectarCandidatosDuplicidade, rotuloMotivoDuplicidade } from "./multimodal/duplicidade"
 import { formatarCentavos, formatarDataCivil, normalizarTexto } from "./texto"
@@ -219,6 +219,12 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
     t.mensagens.push("Não há operação pendente para corrigir. Lançamentos já registrados são corrigidos por estorno no HUB Financeiro — nada foi alterado.")
     return
   }
+  if (interp.intencao === "DESCONHECIDO" && pedeParaApagar(norm.texto)) {
+    t.codigo = "apagar_nao_suportado"
+    t.mensagens.push("Por aqui eu não apago lançamentos já registrados: a correção é por estorno, em Gestor Money › Movimentos. Nada foi alterado.")
+    return
+  }
+  if (interp.intencao === "DESCONHECIDO" && pareceGastoSemVerbo(norm.texto, interp.extracao)) interp.intencao = "DESPESA"
   const intencao = norm.aguardandoConfirmacaoPagamento ? "DESPESA" : intencaoEscrita(interp)
   if (!intencao) {
     t.codigo = "nao_entendi"
@@ -395,7 +401,8 @@ async function resolverDados(t: Turno, r: Rascunho) {
       const alvo = d.conta ? normalizarTexto(d.conta) : null
       const candidatas = alvo ? contas.filter(c => normalizarTexto(c.nome).includes(alvo))
         : d.formaPagamento === "dinheiro" ? contas.filter(c => ["dinheiro", "caixa"].includes(c.tipo)) : contas
-      const escolha = candidatas.length === 1 ? candidatas[0] : !alvo && contas.length === 1 ? contas[0] : null
+      // Dinheiro vivo nunca é atribuído sozinho a uma conta de banco: sem caixa cadastrado, pergunta.
+      const escolha = candidatas.length === 1 ? candidatas[0] : !alvo && contas.length === 1 && d.formaPagamento !== "dinheiro" ? contas[0] : null
       if (escolha) { d.carteiraId = escolha.id; d.carteiraNome = escolha.nome }
       else if (alvo && !candidatas.length) {
         t.mensagens.push(`Não encontrei a conta “${d.conta}” neste perfil.`)
@@ -674,6 +681,9 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
         t.codigo = "sem_conta"
         t.mensagens.push("Não há conta ativa cadastrada neste perfil para registrar o pagamento. Nada foi registrado.")
         return
+      }
+      if (d.formaPagamento === "dinheiro" && !contas.some(c => ["dinheiro", "caixa"].includes(c.tipo))) {
+        t.mensagens.push("Este perfil não tem uma conta de dinheiro (caixa) cadastrada.")
       }
       t.mensagens.push(`${r.intencao === "RECEITA" || r.intencao === "RECEBIMENTO" ? "Em qual conta entrou o dinheiro?" : "De qual conta saiu o dinheiro?"}\n${opcoes(contas.map(c => ({ id: c.id, rotulo: c.nome })))}`)
       return

@@ -81,14 +81,28 @@ function bancos(texto: string): string[] {
   return achados.sort((a, b) => a.pos - b.pos).map(a => a.nome)
 }
 
-function perfil(texto: string): { perfil?: "PESSOAL" | "EMPRESA"; perfilTexto?: string } {
+/** Depois de "loja", estas palavras continuam a frase ("luz da loja no pix"); nunca são o nome dela. */
+const NAO_E_NOME_DE_LOJA = "(?:de|do|da|dos|das|no|na|nos|nas|em|com|pelo|pela|por|pra|pro|para|e|a|o|as|os|que|foi|era|deu|custou|r|pix|dinheiro|especie|debito|credito|cartao|boleto|transferencia|ted|hoje|ontem|anteontem|amanha|dia|agora|mesmo|tambem|vence|parcelad[oa]|um|uma|valor|reais)"
+
+/**
+ * Nome depois de "loja/filial/unidade". Número de até 2 dígitos é nome ("loja 2"); maior só quando há outro
+ * número na mensagem ("gastei 50 na loja 101") — sozinho é o valor ("aluguel da loja 2500").
+ */
+function nomeDaLoja(texto: string): { nome: string; trecho: string } | null {
+  const m = texto.match(new RegExp(`\\b(?:loja|filial|unidade)\\s+(?!${NAO_E_NOME_DE_LOJA}\\b)([a-z0-9]+)\\b(?![.,]\\d|\\s*(?:reais|real|mil)\\b)`))
+  if (!m) return null
+  if (/^\d{3,}$/.test(m[1]) && !/\d/.test(texto.replace(m[0], " "))) return null
+  return { nome: m[1], trecho: m[0] }
+}
+
+function perfil(texto: string): { perfil?: "PESSOAL" | "EMPRESA"; perfilTexto?: string; trecho?: string } {
   const pessoal = /\b(pessoal|particular|minha casa|pra casa|para casa|da casa|pessoa fisica|meu bolso|vida pessoal)\b/.test(texto)
-  const lojaNomeada = texto.match(/\b(?:loja|filial|unidade)\s+(?!de\b|do\b|da\b)([a-z0-9]+)\b/)
+  const lojaNomeada = nomeDaLoja(texto)
   // "loja" sozinho é ambíguo ("na loja de roupas"): só conta como perfil quando nomeada ou possessiva.
   const empresa = Boolean(lojaNomeada) || /\b(empresa|firma|negocio|cnpj|pj|minha loja|nossa loja|da loja|pra loja|para a loja)\b/.test(texto)
   if (pessoal && empresa) return {}
   if (pessoal) return { perfil: "PESSOAL" }
-  if (empresa) return { perfil: "EMPRESA", perfilTexto: lojaNomeada ? `loja ${lojaNomeada[1]}` : undefined }
+  if (empresa) return { perfil: "EMPRESA", perfilTexto: lojaNomeada ? `loja ${lojaNomeada.nome}` : undefined, trecho: lojaNomeada?.trecho }
   return {}
 }
 
@@ -156,7 +170,11 @@ function consulta(texto: string, original: string, hoje: string): PlanoConsulta 
   return null
 }
 
+/** Dono tirando dinheiro da empresa para si: sai de um domínio e entra em outro. */
+const RETIRADA_DO_DONO = /\b(tirei|retirei|saquei|peguei)\b(?=.*\b(loja|empresa|firma|caixa)\b)(?=.*\b(pra mim|para mim|meu bolso|pessoal)\b)/
+
 function classificar(texto: string, e: Extracao): Intencao {
+  if (e.transferenciaEntreDominios && RETIRADA_DO_DONO.test(texto)) return "TRANSFERENCIA"
   if (/\b(paguei|quitei|pago|abati)\b/.test(texto) && /\bfaturas?\b/.test(texto)) return "PAGAMENTO_FATURA"
   if (/\btransferi\b|\bpassei\b.*\bpara\b|\bmovi\b/.test(texto)
     && (e.contaDestino || /\bpara (a |o )?(minha |outra )?(conta|poupanca|carteira)\b/.test(texto))) return "TRANSFERENCIA"
@@ -194,7 +212,7 @@ export function extrairCampos(original: string, hoje: string, opcoes: { sentidoD
   }
   const p = perfil(texto)
   if (p.perfil) e.perfil = p.perfil
-  if (p.perfilTexto) { e.perfilTexto = p.perfilTexto; texto = texto.replace(/\b(loja|filial|unidade)\s+(?!de\b|do\b|da\b)[a-z0-9]+\b/, " ") }
+  if (p.perfilTexto) { e.perfilTexto = p.perfilTexto; if (p.trecho) texto = texto.replace(p.trecho, " ") }
   // Remove quantidades explícitas antes de substantivos de itens (ex.: "2 telas", "1 peça") para não colidirem como segundo valor monetário.
   const textoValores = texto
     .replace(/\bc6\b/g, " ")
@@ -227,7 +245,7 @@ export function extrairCampos(original: string, hoje: string, opcoes: { sentidoD
   if (/\b(daquela|dessa|desta|aquela) (divida|conta|boleto|parcela)\b|\bque (eu )?devia\b|\bdo que devo\b/.test(texto)
     || (/\bda conta\b/.test(texto) && !cat)) e.referenciaTitulo = true
   // Transferência mencionando explicitamente origem de conta/empresa + destino "minha conta pessoal" (ou vice-versa)
-  if (/\b(transferi|passei|movi)\b/.test(texto) && (
+  if (RETIRADA_DO_DONO.test(texto) || /\b(transferi|passei|movi)\b/.test(texto) && (
     (/\b(empresa|loja|cnpj|pj|pagbank|itau pj|bradesco pj)\b/.test(texto) && /\bpara (a |o )?(minha )?conta pessoal\b/.test(texto)) ||
     (/\b(pessoal|particular)\b/.test(texto) && /\bpara (a |o )?(empresa|loja|conta da empresa|conta da loja)\b/.test(texto))
   )) {
@@ -254,5 +272,30 @@ export function interpretar(original: string, hoje: string): Interpretacao {
   if (plano) return { intencao: "CONSULTA", consulta: plano, ...base }
   const extracao = extrairCampos(bruto, hoje)
   if (CORRECAO.test(curto) || contemPalavra(curto, ["na verdade"])) return { intencao: "CORRECAO", extracao, sinaisSuspeitos }
-  return { intencao: classificar(extensoParaDigitos(texto), extracao), extracao, sinaisSuspeitos }
+  const intencao = classificar(extensoParaDigitos(texto), extracao)
+  if (intencao === "RECEITA" && extracao.categoria) {
+    // O mapa de categorias é de gastos: "vendi um celular" não é "Internet e telefone".
+    if (extracao.descricao === extracao.categoria) delete extracao.descricao
+    delete extracao.categoria
+  }
+  const vendido = intencao === "RECEITA" && !extracao.descricao
+    ? texto.match(/\bvendi\s+(?:(?:um|uma|o|a|meu|minha)\s+)?([a-z][a-z ]{2,40}?)\s+(?:por|a|no|na|pra|para|pro)\b/) : null
+  if (vendido) extracao.descricao = `Venda de ${vendido[1]}`
+  return { intencao, extracao, sinaisSuspeitos }
+}
+
+/**
+ * Mensagem curta sem verbo ("uber 23,50", "mercado 85,40 débito", "gasto da empresa: 80 de almoço"): vale como gasto
+ * quando há UM ou mais valores e um sinal de gasto. Só é usada sem operação pendente, e sempre passa pela confirmação.
+ */
+export function pareceGastoSemVerbo(original: string, e: Extracao): boolean {
+  if (/\?/.test(original) || !(e.valorCentavos || e.valoresAmbiguos?.length)) return false
+  const texto = normalizarTexto(original)
+  if (/\b(vend\w*|receb\w*|entrada|salario|orcamento|preco|custa\w*|quero|queria|meta|limite|saldo|vou|nao|tir(?:ar|ei)|retir\w*|saqu\w*|peguei)\b/.test(texto)) return false
+  return Boolean(e.categoria || e.formaPagamento || /\b(gastos?|despesas?|compras?)\b/.test(texto))
+}
+
+/** Pedido para apagar algo já registrado (não existe pelo assistente: a correção é por estorno). */
+export function pedeParaApagar(original: string): boolean {
+  return /^(apag|exclu|remov|delet|desfa|estorn)\w*\b/.test(normalizarTexto(original))
 }
