@@ -67,6 +67,28 @@ class NotificationParserTest {
         assertEquals(false, m.descricao!!.contains("1234"))
     }
 
+    /** Formato observado no app PagBank 5.60 (valores, loja e cartão fictícios). */
+    @Test fun pagBankCompraAprovada() {
+        val m = p(
+            "Compra APROVADA de R$ 45,90 em LOJA EXEMPLO CENTRO SAO PAULO no cartão final 1234 em 23/12 às 10:15. Para mais detalhes, acesse seu app.",
+            "✅ Compra APROVADA", "br.com.uol.ps.myaccount",
+        )!!
+        assertEquals(Tipo.COMPRA_CARTAO, m.tipo)
+        assertEquals(4590L, m.valorCentavos)
+        assertEquals("PagBank", m.instituicao)
+        assertEquals("LOJA EXEMPLO CENTRO SAO PAULO", m.descricao)
+    }
+
+    @Test fun operacaoNaoConcluidaNaoEhMovimentacao() {
+        assertNull(p("Compra NEGADA de R$ 45,90 em LOJA EXEMPLO no cartão final 1234 em 23/12 às 10:15. Verifique seu limite.", "❌ Compra NEGADA - Limite insuficiente", "br.com.uol.ps.myaccount"))
+        assertNull(p("Compra não autorizada de R$ 45,90 no cartão final 1234"))
+        assertNull(p("Compra de R$ 45,90 no cartão final 1234 foi cancelada"))
+        assertNull(p("Estorno de compra de R$ 45,90 no cartão final 1234"))
+        assertNull(p("Pix não realizado: R$ 20,00 para Maria Souza"))
+        // Aviso comum no rodapé não derruba uma compra válida.
+        assertNotNull(p("Compra aprovada de R$ 45,90 em LOJA EXEMPLO. Se não foi você, bloqueie o cartão."))
+    }
+
     @Test fun pagamentoBoleto() {
         val m = p("Pagamento realizado: boleto de R$ 200,00 para Energia Elétrica SA")!!
         assertEquals(Tipo.PAGAMENTO, m.tipo)

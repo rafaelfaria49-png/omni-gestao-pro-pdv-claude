@@ -58,6 +58,10 @@ object NotificationParser {
     private val SENSIVEL = Regex(
         "(codigo|senha|token|otp|verificacao|autenticacao|nao compartilhe|seguranca|\\bpin\\b|chave de acesso|login|acesso ao app|dispositivo novo|novo dispositivo)",
     )
+    /** Operação que não aconteceu ou foi desfeita ("Compra NEGADA", "Pix não realizado", "estornada"): nunca é movimentação. */
+    private val NAO_CONCLUIDA = Regex(
+        "\\b(negad[oa]|recusad[oa]|cancelad[oa]|estorn(o|ad[oa])|falhou|nao (foi )?(aprovad|autorizad|realizad|efetuad|concluid|processad)[oa])\\b",
+    )
     private val VALOR = Regex("r\\$\\s*(-?)\\s*((?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,\\d{2})?)")
 
     fun semAcento(s: String): String =
@@ -125,6 +129,7 @@ object NotificationParser {
         if (bruto.isBlank()) return null
         val norm = semAcento(bruto).lowercase()
         if (SENSIVEL.containsMatchIn(norm)) return null
+        if (NAO_CONCLUIDA.containsMatchIn(norm)) return null
         val tipo = tipoDe(norm) ?: return null
         val valor = VALOR.find(norm) ?: return null
         if (valor.groupValues[1] == "-" && tipo in setOf(Tipo.PIX_RECEBIDO, Tipo.TRANSFERENCIA_RECEBIDA, Tipo.RECEBIMENTO)) return null
