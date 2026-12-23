@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Só a foto do comprovante que a câmera do aparelho está gravando agora. -->
+    <cache-path name="fotos" path="fotos/" />
+</paths>

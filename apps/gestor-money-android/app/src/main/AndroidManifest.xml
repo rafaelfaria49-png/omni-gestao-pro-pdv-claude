@@ -59,6 +59,17 @@
             android:exported="false"
             android:label="@string/captura_titulo" />
 
+        <!-- Destino privado da foto tirada pela câmera do aparelho (apagada na próxima captura/abertura). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fotos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/fotos_paths" />
+        </provider>
+
         <!-- Compartilhar → Gestor Money: comprovante em imagem ou PDF, lido no próprio celular. -->
         <activity
             android:name=".ShareReceiptActivity"

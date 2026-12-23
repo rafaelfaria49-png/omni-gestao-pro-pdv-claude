@@ -113,3 +113,28 @@ test("permite upload após negar captura e mostra leitura indisponível", async 
   await expect(conversa.getByAltText("Prévia do comprovante")).toHaveCount(0)
   await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled()
 })
+
+test("no app Android, Foto usa a câmera do aparelho e reduz a imagem", async ({ page, isMobile }) => {
+  await page.addInitScript(() => {
+    const ua = navigator.userAgent
+    Object.defineProperty(navigator, "userAgent", { get: () => `${ua} GestorMoneyAndroid/1.0.0` })
+  })
+  const conversa = await abrirAssistente(page, isMobile)
+  const seletor = page.waitForEvent("filechooser")
+  await conversa.getByRole("button", { name: "Abrir câmera" }).click()
+  const grande = Buffer.from(await page.evaluate(async () => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 3000
+    canvas.height = 4000
+    const ctx = canvas.getContext("2d")!
+    const pixels = ctx.createImageData(3000, 4000)
+    for (let i = 0; i < pixels.data.length; i += 1) pixels.data[i] = i % 4 === 3 ? 255 : Math.random() * 256
+    ctx.putImageData(pixels, 0, 0)
+    return canvas.toDataURL("image/jpeg", 0.6).split(",")[1]
+  }), "base64")
+  expect(grande.length).toBeGreaterThan(2 * 1024 * 1024)
+  await (await seletor).setFiles({ name: "foto.jpg", mimeType: "image/jpeg", buffer: grande })
+  const previa = conversa.getByAltText("Prévia do comprovante")
+  await expect(previa).toBeVisible()
+  expect(await previa.evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalHeight))).toBe(2400)
+})

@@ -15,6 +15,24 @@ import { useMediaCapture } from "./useMediaCapture"
 const FORMATOS_AUDIO = "audio/*,.ogg,.mp3,.m4a,.wav,.webm,.amr"
 const FORMATOS_DOCUMENTO = "image/jpeg,image/png,image/webp,application/pdf,.pdf"
 
+/** Fotos da câmera passam de 4 MB: reduz mantendo o texto legível (a orientação da foto é respeitada). */
+async function reduzirImagem(arquivo: File): Promise<File> {
+  if (!arquivo.type.startsWith("image/") || arquivo.size <= 2 * 1024 * 1024) return arquivo
+  try {
+    const imagem = await createImageBitmap(arquivo)
+    const escala = Math.min(1, 2400 / Math.max(imagem.width, imagem.height))
+    const canvas = document.createElement("canvas")
+    canvas.width = Math.round(imagem.width * escala)
+    canvas.height = Math.round(imagem.height * escala)
+    canvas.getContext("2d")?.drawImage(imagem, 0, 0, canvas.width, canvas.height)
+    imagem.close()
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.88))
+    return blob ? new File([blob], "comprovante.jpg", { type: "image/jpeg" }) : arquivo
+  } catch {
+    return arquivo
+  }
+}
+
 type Anexo = { tipo: "audio" | "documento"; arquivo: File; url: string }
 type Envio = { id: string; entrada: EntradaConversaWeb }
 
@@ -37,6 +55,7 @@ export function AssistantConversationView({
   const pedido = React.useRef<AbortController | null>(null)
   const audio = React.useRef<HTMLInputElement>(null)
   const documento = React.useRef<HTMLInputElement>(null)
+  const foto = React.useRef<HTMLInputElement>(null)
   const video = React.useRef<HTMLVideoElement>(null)
   const composer = React.useRef<HTMLTextAreaElement>(null)
   const log = React.useRef<HTMLOListElement>(null)
@@ -154,8 +173,15 @@ export function AssistantConversationView({
 
   function arquivoSelecionado(tipo: Anexo["tipo"], event: React.ChangeEvent<HTMLInputElement>) {
     const arquivo = event.currentTarget.files?.[0]
-    if (arquivo) prepararAnexo(tipo, arquivo)
     event.currentTarget.value = ""
+    if (arquivo) void reduzirImagem(arquivo).then(pronto => prepararAnexo(tipo, pronto))
+  }
+
+  function abrirCamera() {
+    setErro("")
+    // No app Android, usa a câmera do aparelho; no navegador, a captura dentro da página.
+    if (navigator.userAgent.includes("GestorMoneyAndroid/")) foto.current?.click()
+    else void captura.iniciar("documento")
   }
 
   function corrigirValor(event: React.FormEvent) {
@@ -253,7 +279,7 @@ export function AssistantConversationView({
               }} aria-label="Prévia da câmera" autoPlay muted playsInline className="max-h-60 w-full rounded-lg bg-black object-contain" />
             )}
             <div className="flex flex-wrap items-center gap-2">
-              <p role="status" className="text-sm">{captura.estado === "permissao" ? "Aguardando sua permissão…" : captura.estado === "gravando" ? "Gravando áudio…" : captura.estado === "camera" ? "Posicione o comprovante na câmera." : "Preparando o arquivo…"}</p>
+              <p role="status" className="text-sm">{captura.estado === "permissao" ? "Abrindo… Se o aparelho pedir, permita o uso." : captura.estado === "gravando" ? "Gravando áudio…" : captura.estado === "camera" ? "Posicione o comprovante na câmera." : "Preparando o arquivo…"}</p>
               {captura.estado === "gravando" && <Button type="button" size="sm" onClick={captura.concluirAudio}>Concluir gravação</Button>}
               {captura.estado === "camera" && <Button type="button" size="sm" onClick={() => captura.fotografar(video.current)}>Tirar foto</Button>}
               <Button type="button" size="sm" variant="outline" onClick={captura.cancelar}>Cancelar captura</Button>
@@ -285,14 +311,15 @@ export function AssistantConversationView({
         }}>
           <label className="sr-only" htmlFor="assistant-message">Mensagem ao assistente</label>
           <div className="flex items-end gap-2">
-            <Textarea ref={composer} id="assistant-message" rows={1} value={texto} maxLength={MAX_TEXTO_CONVERSA} onChange={event => setTexto(event.target.value)} disabled={!conversa || Boolean(ocupado) || Boolean(anexo)} placeholder={anexo ? "Envie o anexo para leitura" : "Escreva sua mensagem"} className="min-h-11 min-w-0 flex-1 resize-y text-base sm:min-h-16 sm:text-sm" />
+            <Textarea ref={composer} id="assistant-message" rows={1} value={texto} maxLength={MAX_TEXTO_CONVERSA} onChange={event => setTexto(event.target.value)} disabled={!conversa || Boolean(ocupado) || Boolean(anexo)} placeholder={anexo ? "Envie o anexo para leitura" : "Escreva sua mensagem"} className="min-h-11 min-w-0 flex-1 resize-none text-base sm:resize-y sm:min-h-16 sm:text-sm" />
             <Button type="submit" className="h-11 shrink-0 bg-emerald-700 text-white hover:bg-emerald-800" disabled={!podeEnviar || (!anexo && !texto.trim())}><Send className="h-4 w-4" /> Enviar</Button>
           </div>
           <input type="file" hidden ref={audio} accept={FORMATOS_AUDIO} onChange={event => arquivoSelecionado("audio", event)} />
           <input type="file" hidden ref={documento} accept={FORMATOS_DOCUMENTO} onChange={event => arquivoSelecionado("documento", event)} />
+          <input type="file" hidden ref={foto} accept="image/*" capture="environment" onChange={event => arquivoSelecionado("documento", event)} />
           <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
             <Button type="button" variant="outline" className="h-12 min-w-0 px-2 sm:h-10 sm:px-4" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("audio") }} aria-label="Gravar áudio"><Mic className="h-5 w-5" /> Falar</Button>
-            <Button type="button" variant="outline" className="h-12 min-w-0 px-2 sm:h-10 sm:px-4" disabled={!podeEnviar} onClick={() => { setErro(""); void captura.iniciar("documento") }} aria-label="Abrir câmera"><Camera className="h-5 w-5" /> Foto</Button>
+            <Button type="button" variant="outline" className="h-12 min-w-0 px-2 sm:h-10 sm:px-4" disabled={!podeEnviar} onClick={abrirCamera} aria-label="Abrir câmera"><Camera className="h-5 w-5" /> Foto</Button>
             <Button type="button" variant="outline" className="h-12 min-w-0 px-2 sm:h-10 sm:px-4" disabled={!podeEnviar} onClick={() => documento.current?.click()} aria-label="Imagem ou PDF"><FileText className="h-5 w-5" /> Arquivo</Button>
           </div>
           <button type="button" className="min-h-8 text-sm text-muted-foreground underline underline-offset-4 disabled:opacity-50" disabled={!podeEnviar} onClick={() => audio.current?.click()}><Paperclip aria-hidden="true" className="mr-1 inline h-3.5 w-3.5" />Enviar um áudio já gravado</button>

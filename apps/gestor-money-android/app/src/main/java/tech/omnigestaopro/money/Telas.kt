@@ -34,8 +34,10 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
@@ -211,6 +213,40 @@ class MainActivity : AppCompatActivity() {
         arquivos = null
     }
 
+    private var fotoUri: Uri? = null
+
+    /** Câmera do próprio aparelho: a captura dentro do WebView falha em modelos Samsung com várias lentes. */
+    private val tirarFoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        arquivos?.onReceiveValue(fotoUri?.takeIf { ok }?.let { arrayOf(it) })
+        arquivos = null
+        fotoUri = null
+    }
+
+    private val pedirCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) abrirCamera() else cancelarFoto("Permita a câmera nas configurações do celular ou use Arquivo.")
+    }
+
+    private fun pastaFotos() = File(cacheDir, "fotos")
+
+    private fun abrirCamera() {
+        try {
+            pastaFotos().deleteRecursively()
+            pastaFotos().mkdirs()
+            val uri = FileProvider.getUriForFile(this, "$packageName.fotos", File(pastaFotos(), "${System.currentTimeMillis()}.jpg"))
+            fotoUri = uri
+            tirarFoto.launch(uri)
+        } catch (_: Exception) {
+            cancelarFoto("Não foi possível abrir a câmera. Use Arquivo para escolher uma foto.")
+        }
+    }
+
+    private fun cancelarFoto(aviso: String) {
+        arquivos?.onReceiveValue(null)
+        arquivos = null
+        fotoUri = null
+        Toast.makeText(this, aviso, Toast.LENGTH_LONG).show()
+    }
+
     private val pedirPermissoes = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         val p = pedidoMidia ?: return@registerForActivityResult
         pedidoMidia = null
@@ -249,6 +285,7 @@ class MainActivity : AppCompatActivity() {
         })
         raiz.addView(barra)
 
+        pastaFotos().deleteRecursively()
         web = WebView(this)
         web.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         CookieManager.getInstance().setAcceptCookie(true)
@@ -290,6 +327,12 @@ class MainActivity : AppCompatActivity() {
             override fun onShowFileChooser(w: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
                 arquivos?.onReceiveValue(null)
                 arquivos = cb
+                if (p.isCaptureEnabled && p.acceptTypes.any { it.startsWith("image/") }) {
+                    val permitida = ContextCompat.checkSelfPermission(this@MainActivity, android.Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    if (permitida) abrirCamera() else pedirCamera.launch(android.Manifest.permission.CAMERA)
+                    return true
+                }
                 return try {
                     escolherArquivo.launch(p.createIntent())
                     true
