@@ -50,6 +50,8 @@ test("corrige e confirma a proposta, e recupera o histórico do perfil", async (
   await expect(confirmar).toBeEnabled()
   await confirmar.click()
   await expect(conversa.getByRole("log")).toContainText(/Registrado ✅.*45,00/)
+  // A página termina junto com o conteúdo: mensagens antigas não criam rolagem em branco.
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - document.querySelector("main")!.getBoundingClientRect().bottom - window.scrollY)).toBeLessThanOrEqual(1)
   await expect(confirmar).toHaveCount(0)
 
   conversa = await abrirAssistente(page, isMobile)

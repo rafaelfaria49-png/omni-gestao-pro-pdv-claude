@@ -224,7 +224,8 @@ export function AssistantConversationView({
       </header>
 
       {demonstracao && <p className="border-b border-border px-4 py-2 text-sm text-muted-foreground sm:px-6">Conversa de demonstração com dados fictícios.</p>}
-      <ol ref={log} role="log" aria-label="Histórico da conversa" className="max-h-[max(6rem,calc(100dvh-28.5rem-env(safe-area-inset-bottom)))] min-h-24 space-y-4 overflow-y-auto overscroll-contain bg-muted/15 px-4 py-4 text-sm sm:max-h-[52dvh] sm:min-h-44 sm:px-6">
+      {/* relative: os rótulos sr-only são absolutos e, sem isto, esticam a página a cada mensagem antiga. */}
+      <ol ref={log} role="log" aria-label="Histórico da conversa" className="relative max-h-[max(6rem,calc(100dvh-28.5rem-env(safe-area-inset-bottom)))] min-h-24 space-y-4 overflow-y-auto overscroll-contain bg-muted/15 px-4 py-4 text-sm sm:max-h-[52dvh] sm:min-h-44 sm:px-6">
         {conversa && conversa.historico.length === 0 && (
           <li className="max-w-md text-muted-foreground">
             Pergunte pelo seu saldo, descreva um gasto ou envie um comprovante. Diga se é pessoal ou da empresa; se não disser, eu pergunto. Você poderá revisar a proposta antes de confirmar.
