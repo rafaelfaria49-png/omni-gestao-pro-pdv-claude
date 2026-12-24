@@ -67,7 +67,8 @@ export async function gravarFoto(config: FotosConfig, chave: string, bytes: Uint
     Key: chave,
     Body: bytes,
     ContentType: "image/jpeg",
-    CacheControl: "public, max-age=31536000, immutable", // nome único por arquivo
+    // Uma hora: a Cloudflare serve a cópia guardada mesmo depois de a foto ser apagada.
+    CacheControl: "public, max-age=3600",
   }))
   return `${config.publicBaseUrl}/${chave}`
 }

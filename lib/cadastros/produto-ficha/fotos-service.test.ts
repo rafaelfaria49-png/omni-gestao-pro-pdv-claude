@@ -86,7 +86,7 @@ describe("Fotos do produto", () => {
     await adicionarFoto("loja-a", "p1", await jpeg())
     const r = await adicionarFoto("loja-a", "p1", await jpeg())
     expect(r).toMatchObject({ ok: true, fotos: [{ id: "f1", capa: true }, { id: "f2", capa: false }] })
-    expect(h.enviados[0].input).toMatchObject({ Bucket: "fotos", ContentType: "image/jpeg" })
+    expect(h.enviados[0].input).toMatchObject({ Bucket: "fotos", ContentType: "image/jpeg", CacheControl: "public, max-age=3600" })
     expect(String(h.enviados[0].input.Key)).toMatch(/^produtos\/loja-a\/p1\/[0-9a-f-]{36}\.jpg$/)
     expect(await definirCapa("loja-a", "p1", "f2")).toMatchObject({ ok: true, fotos: [{ id: "f2", capa: true }, { id: "f1", capa: false }] })
     expect(h.fotos.filter((f) => f.isPrimary)).toHaveLength(1)
