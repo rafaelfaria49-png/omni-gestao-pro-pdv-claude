@@ -91,8 +91,9 @@ Responda APENAS um objeto JSON válido com estas chaves (use null quando desconh
 - "data": "YYYY-MM-DD" | null
 - "hora": "HH:mm:ss", ou "HH:mm" quando não constarem segundos | null
 - "vencimento": "YYYY-MM-DD" | null (em pagamento agendado, a data em que ele será feito)
-- "valorTotalCentavos": o valor final a pagar ou pago, já com descontos e acréscimos (em cupom, "valor a pagar" ou "valor pago", não o subtotal); string inteira positiva em centavos (ex.: "15000" para R$ 150,00) | null
-- "valorPagoCentavos": string inteira positiva em centavos | null (copie a linha "valor a pagar", "valor pago" ou a do meio de pagamento, quando for diferente do total por causa de desconto; ignore troco)
+- "valorTotalCentavos": o valor final da compra ou do pagamento, já com descontos e acréscimos (em cupom, a linha "valor a pagar" ou "total"; não o subtotal). O dinheiro entregue pelo cliente (linha "dinheiro", "valor pago" ou "valor recebido" acima do troco) NÃO é o total. String inteira positiva em centavos (ex.: "15000" para R$ 150,00) | null
+- "valoresPagosCentavos": array de strings inteiras positivas em centavos | null (copie o valor de cada meio de pagamento impresso, um item por linha: dinheiro, débito, crédito, Pix; não some, não desconte o troco e não repita a mesma quantia impressa como "valor pago" e como "dinheiro")
+- "trocoCentavos": string inteira positiva em centavos | null (a linha "troco"; null se for zero ou não existir)
 - "viaMaquininha": "CLIENTE" | "ESTABELECIMENTO" | null (só para comprovante de maquininha de cartão, conforme impresso "via do cliente" ou "via do estabelecimento")
 - "valoresCandidatosCentavos": array de strings inteiras positivas em centavos | null
 - "descontoCentavos": string inteira positiva em centavos | null
@@ -107,6 +108,34 @@ Responda APENAS um objeto JSON válido com estas chaves (use null quando desconh
 - "textoResumo": resumo curto e factual em pt-BR (máx. 300 chars) | null`
 
 // ─── Sanitizadores puros ───────────────────────────────────────────────────
+
+/**
+ * O gasto é o que saiu do bolso: pagamentos menos o troco. O leitor só copia as linhas; a conta é feita
+ * aqui. Quando ela não fecha com o total impresso, o valor fica em aberto e o assistente pergunta.
+ */
+function conferirValorPago(
+  total: string | undefined,
+  pagamentos: Array<string | undefined>,
+  troco: string | undefined,
+  desconto: string | undefined,
+): { total?: string; candidatos?: string[] } {
+  const somar = (valores: Array<string | undefined>) => valores.reduce((soma, valor) => soma + BigInt(valor ?? 0), BigInt(0))
+  const pago = somar(pagamentos)
+  const t = BigInt(total ?? 0)
+  const d = BigInt(desconto ?? 0)
+  const zero = BigInt(0)
+  if (!troco) return { total: d > zero && pago > zero && pago < t ? String(pago) : total }
+
+  const c = BigInt(troco)
+  const liquido = pago - c
+  if (liquido > zero && (t === zero || t === liquido || t === pago || t - d === liquido)) return { total: String(liquido) }
+  // Trocas comuns do leitor: "pago" já veio sem o troco, ou o troco veio repetido na lista de pagamentos.
+  if (pago > zero && (pago === t - c || (d > zero && pago === t - d))) return { total: String(pago) }
+  const semTroco = pagamentos.indexOf(troco)
+  if (t > zero && semTroco >= 0 && somar(pagamentos.filter((_, i) => i !== semTroco)) - c === t) return { total }
+  const candidatos = [t, liquido > zero ? liquido : t - c].filter(v => v > zero).map(String)
+  return candidatos.length ? { candidatos } : {}
+}
 
 function sanitizarCentavos(valor: unknown): string | undefined {
   if (valor === null || valor === undefined) return undefined
@@ -274,12 +303,14 @@ export function sanitizarDocumentoExtraido(
   const hora = HORA_CIVIL_RE.test(horaDeclarada) ? horaDeclarada : undefined
   const vencimento = sanitizarDataCivil(obj.vencimento)
 
-  // Com desconto, o que saiu do bolso é o valor pago. Maior que o total é dinheiro entregue (troco): ignorado.
-  const totalImpresso = sanitizarCentavos(obj.valorTotalCentavos)
-  const valorPago = sanitizarCentavos(obj.valorPagoCentavos)
-  const valorTotalCentavos = totalImpresso && valorPago && sanitizarCentavos(obj.descontoCentavos)
-    && BigInt(valorPago) < BigInt(totalImpresso) ? valorPago : totalImpresso
   const descontoCentavos = sanitizarCentavos(obj.descontoCentavos)
+  const valorLido = conferirValorPago(
+    sanitizarCentavos(obj.valorTotalCentavos),
+    Array.isArray(obj.valoresPagosCentavos) ? obj.valoresPagosCentavos.slice(0, 10).map(sanitizarCentavos) : [],
+    sanitizarCentavos(obj.trocoCentavos),
+    descontoCentavos,
+  )
+  const valorTotalCentavos = valorLido.total
   const jurosCentavos = sanitizarCentavos(obj.jurosCentavos)
   const multaCentavos = sanitizarCentavos(obj.multaCentavos)
 
@@ -297,6 +328,7 @@ export function sanitizarDocumentoExtraido(
     }
     if (lista.length > 0) valoresCandidatosCentavos = lista
   }
+  if (valorLido.candidatos) valoresCandidatosCentavos = valorLido.candidatos
 
   const formaPagamento = sanitizarFormaPagamento(obj.formaPagamento)
   const identificadorTransacao = sanitizarTextoCampo(
