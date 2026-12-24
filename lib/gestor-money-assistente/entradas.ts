@@ -67,6 +67,7 @@ const documentoExtraidoSchema = z
     vencimento: dia.optional(),
     valorTotalCentavos: centavos.optional(),
     valoresCandidatosCentavos: z.array(centavos).max(10).optional(),
+    pagoComTroco: z.object({ entregueCentavos: centavos, trocoCentavos: centavos }).strict().optional(),
     descontoCentavos: centavos.optional(),
     jurosCentavos: centavos.optional(),
     multaCentavos: centavos.optional(),
@@ -283,6 +284,7 @@ export function normalizarEntrada(e: EntradaConversa): EntradaNormalizada {
         ...(doc.numeroDocumento || doc.numeroVenda ? { numeroDocumento: doc.numeroDocumento ?? doc.numeroVenda } : {}),
         ...(doc.itens?.length ? { itensDocumento: doc.itens } : {}),
         ...(doc.naturezaMercadoria ? { naturezaMercadoria: true } : {}),
+        ...(doc.pagoComTroco ? { pagoComTroco: doc.pagoComTroco } : {}),
         ...(c.referenciaIntegracaoFutura ? { referenciaIntegracaoFutura: c.referenciaIntegracaoFutura } : {}),
       }
       if (doc.itens?.length && !campos.descricao) {

@@ -9,6 +9,7 @@ import type { MimeAudioAceito, MimeDocumentoAceito, PortaExtracaoDocumento, Port
 import { processarDocumentoG010 } from "../multimodal/documento-g010"
 import { validarBufferMidia } from "../multimodal/midia-seguranca"
 import type { DependenciasMotor, PerfilAutorizado, PerfilRef, PortaAutorizacao, Principal } from "../tipos"
+import { ROTULO_TURNO } from "./rotulos"
 
 const idSchema = z.string().uuid()
 const textoSchema = z.string().trim().min(1).max(MAX_TEXTO_CONVERSA)
@@ -76,8 +77,7 @@ export async function lerTurnoWeb(req: Request): Promise<TurnoWeb> {
 
 export function rotuloTurnoWeb(turno: TurnoWeb) {
   if (turno.tipo === "texto") return turno.texto
-  if (turno.tipo === "confirmar") return "Confirmar lançamento"
-  return turno.tipo === "audio" ? "Áudio enviado" : "Documento enviado"
+  return ROTULO_TURNO[turno.tipo]
 }
 
 function mesmoPerfil(a: PerfilRef, b: PerfilRef) {

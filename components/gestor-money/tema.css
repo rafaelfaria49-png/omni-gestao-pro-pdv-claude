@@ -1,0 +1,60 @@
+/*
+ * Identidade do Gestor Money. As telas só usam os tokens semânticos (primary, card, border…);
+ * trocar a marca — por exemplo, numa revenda — é trocar os valores deste arquivo.
+ * :has() alcança também o que abre fora da árvore (menus, folhas e diálogos).
+ */
+html:has(.gm-tema) {
+  --background: #0c1412;
+  --foreground: #eaf3ef;
+  --card: #14201c;
+  --card-foreground: #eaf3ef;
+  --popover: #182620;
+  --popover-foreground: #eaf3ef;
+  --primary: #34d399;
+  --primary-foreground: #04231b;
+  --secondary: #1b2a25;
+  --secondary-foreground: #eaf3ef;
+  --muted: #1b2a25;
+  --muted-foreground: #9db3aa;
+  --accent: #143a2e;
+  --accent-foreground: #a7f3d0;
+  --border: #283a34;
+  --input: #283a34;
+  --ring: #34d399;
+}
+
+/*
+ * Áreas de toque do celular. styles/operational-density.css fixa os controles em 36px com !important,
+ * mas a partir destas variáveis: redefinidas aqui, a exceção vale só para o Gestor Money.
+ */
+.gm-toque {
+  --density-control-h: 3rem;
+  --density-control-text: 0.9375rem;
+  --density-control-py: 0.75rem;
+  --density-textarea-min-h: 3rem;
+  --radius-md: 1rem;
+}
+.gm-toque-principal { --density-control-h: 3.25rem; --density-control-text: 1rem; }
+.gm-toque-menor { --density-control-h: 2.75rem; }
+.gm-toque-bloco { --density-control-h: 6rem; }
+.gm-toque-pilula { --radius-md: 9999px; }
+
+html:is(.light, .soft-ice, .neon-ice, .violet-ice, .coffee-cream):has(.gm-tema) {
+  --background: #f6f8f7;
+  --foreground: #10201b;
+  --card: #ffffff;
+  --card-foreground: #10201b;
+  --popover: #ffffff;
+  --popover-foreground: #10201b;
+  --primary: #047857;
+  --primary-foreground: #ffffff;
+  --secondary: #e8f1ed;
+  --secondary-foreground: #10201b;
+  --muted: #edf2f0;
+  --muted-foreground: #53665f;
+  --accent: #d9efe6;
+  --accent-foreground: #065f46;
+  --border: #dfe7e3;
+  --input: #dfe7e3;
+  --ring: #047857;
+}

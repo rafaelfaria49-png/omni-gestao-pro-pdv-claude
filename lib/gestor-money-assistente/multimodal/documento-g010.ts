@@ -118,7 +118,7 @@ function conferirValorPago(
   pagamentos: Array<string | undefined>,
   troco: string | undefined,
   desconto: string | undefined,
-): { total?: string; candidatos?: string[] } {
+): { total?: string; candidatos?: string[]; pagoComTroco?: DocumentoExtraido["pagoComTroco"] } {
   const somar = (valores: Array<string | undefined>) => valores.reduce((soma, valor) => soma + BigInt(valor ?? 0), BigInt(0))
   const pago = somar(pagamentos)
   const t = BigInt(total ?? 0)
@@ -128,7 +128,9 @@ function conferirValorPago(
 
   const c = BigInt(troco)
   const liquido = pago - c
-  if (liquido > zero && (t === zero || t === liquido || t === pago || t - d === liquido)) return { total: String(liquido) }
+  if (liquido > zero && (t === zero || t === liquido || t === pago || t - d === liquido)) {
+    return { total: String(liquido), pagoComTroco: { entregueCentavos: String(pago), trocoCentavos: troco } }
+  }
   // Trocas comuns do leitor: "pago" já veio sem o troco, ou o troco veio repetido na lista de pagamentos.
   if (pago > zero && (pago === t - c || (d > zero && pago === t - d))) return { total: String(pago) }
   const semTroco = pagamentos.indexOf(troco)
@@ -418,6 +420,7 @@ export function sanitizarDocumentoExtraido(
     ...(hora !== undefined ? { hora } : {}),
     ...(vencimento !== undefined ? { vencimento } : {}),
     ...(valorTotalCentavos !== undefined ? { valorTotalCentavos } : {}),
+    ...(valorLido.pagoComTroco ? { pagoComTroco: valorLido.pagoComTroco } : {}),
     ...(valoresCandidatosCentavos !== undefined ? { valoresCandidatosCentavos } : {}),
     ...(descontoCentavos !== undefined ? { descontoCentavos } : {}),
     ...(jurosCentavos !== undefined ? { jurosCentavos } : {}),

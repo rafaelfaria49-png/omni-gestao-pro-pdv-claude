@@ -82,7 +82,12 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     // Layout mobile + tema preservados
     expect(screen.getByTestId("mobile-bottom-nav")).toBeTruthy()
     expect(screen.getByTestId("theme-toggle-desktop")).toBeTruthy()
+    fireEvent.click(screen.getByTestId("mobile-nav-mais"))
     expect(screen.getByTestId("theme-toggle-mobile")).toBeTruthy()
+    expect(screen.getByTestId("mobile-lancar-manual")).toBeTruthy()
+    fireEvent.click(screen.getByTestId("mobile-more-contas"))
+    expect(screen.getByTestId("gestor-money-contas")).toBeTruthy()
+    expect(screen.queryByTestId("mobile-more-contas")).toBeNull()
 
     fireEvent.click(screen.getByTestId("nav-dividas"))
     expect(screen.getByTestId("gestor-money-dividas")).toBeTruthy()
@@ -110,6 +115,30 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     const connectBtn = screen.getByTestId("btn-conectar-whatsapp-disabled") as HTMLButtonElement
     expect(connectBtn.disabled).toBe(true)
     expect(screen.getByTestId("whatsapp-real-status-badge").textContent).toContain("WhatsApp desativado")
+  }, 15_000)
+
+  it("no celular, o Assistente abre pelo botão central e o Voltar do aparelho retorna à tela anterior", async () => {
+    const gw = createSyntheticGestorMoneyGateway()
+    render(React.createElement(GestorMoneyApp, { mode: "synthetic", customGateway: gw }))
+    await waitFor(() => expect(screen.getByTestId("gestor-money-dashboard")).toBeTruthy())
+
+    fireEvent.click(screen.getByTestId("mobile-nav-cartoes"))
+    fireEvent.click(screen.getByTestId("mobile-nav-assistente"))
+    expect(screen.getByTestId("assistant-conversation")).toBeTruthy()
+    // A conversa ocupa a tela: o menu inferior sai e o cabeçalho ganha o botão Voltar.
+    expect(screen.getByTestId("mobile-bottom-nav").className).toMatch(/(^| )hidden( |$)/)
+    fireEvent.click(screen.getByTestId("mobile-assistente-voltar"))
+    await waitFor(() => expect(screen.getByTestId("gestor-money-cartoes")).toBeTruthy())
+
+    // Voltar com "Mais" aberto só fecha a folha.
+    fireEvent.click(screen.getByTestId("mobile-nav-mais"))
+    window.history.back()
+    await waitFor(() => expect(screen.queryByTestId("mobile-lancar-manual")).toBeNull())
+    expect(screen.getByTestId("gestor-money-cartoes")).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId("mobile-nav-mais"))
+    fireEvent.click(screen.getByTestId("mobile-more-assistente"))
+    expect(screen.getByTestId("gestor-money-assistente")).toBeTruthy()
   }, 15_000)
 
   it("nunca exibe R$ 0,00 como limite real quando limiteCentavos é null e usa percentual canônico do backend sem recálculo", async () => {

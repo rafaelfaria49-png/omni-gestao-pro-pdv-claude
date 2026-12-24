@@ -242,6 +242,8 @@ export type DocumentoExtraido = {
   valorTotalCentavos?: string
   /** Quando o documento traz vários valores plausíveis sem total inequívoco. */
   valoresCandidatosCentavos?: string[]
+  /** Compra paga com valor maior: o que foi entregue e o troco (a diferença é o valor total). */
+  pagoComTroco?: { entregueCentavos: string; trocoCentavos: string }
   descontoCentavos?: string
   jurosCentavos?: string
   multaCentavos?: string

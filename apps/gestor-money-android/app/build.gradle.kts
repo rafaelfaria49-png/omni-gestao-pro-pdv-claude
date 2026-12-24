@@ -24,8 +24,8 @@ android {
         applicationId = "tech.omnigestaopro.money"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         // Servidor oficial. O app recusa qualquer outro host (inclusive vindo de QR Code).
         buildConfigField("String", "SERVER_URL", "\"https://app.omnigestaopro.tech\"")
         buildConfigField("String", "ALLOWED_HOSTS", "\"app.omnigestaopro.tech\"")

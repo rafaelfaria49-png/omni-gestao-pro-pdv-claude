@@ -75,6 +75,8 @@ export type Extracao = {
   itensDocumento?: ItemDocumentoExtraido[]
   referenciaIntegracaoFutura?: ReferenciaIntegracaoDocumento
   vendaNoDocumento?: EvidenciaVendaDocumento
+  /** Só informativo: o valor do gasto já é a diferença. */
+  pagoComTroco?: { entregueCentavos: string; trocoCentavos: string }
 }
 
 export type PlanoConsulta = {

@@ -9,20 +9,19 @@ async function abrirAssistente(page: Page, mobile: boolean, multimodal = true) {
   await page.goto(`/gestor-money/preview?multimodal=${multimodal ? "ativo" : "indisponivel"}`)
   await expect(page.getByTestId("gestor-money-dashboard")).toBeVisible({ timeout: 45_000 })
   if (mobile) {
-    await page.getByTestId("mobile-nav-mais").click()
-    await page.getByTestId("mobile-more-assistente").click()
+    await page.getByTestId("mobile-nav-assistente").click()
   } else {
     await page.getByTestId("nav-assistente").click()
   }
   const conversa = page.getByTestId("assistant-conversation")
   await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled({ timeout: 45_000 })
   if (mobile) {
-    // Microfone e câmera ficam acima do menu inferior, sem precisar rolar.
-    const menu = await page.getByTestId("mobile-bottom-nav").boundingBox()
+    // A conversa ocupa a tela inteira: microfone e câmera ficam à vista e só o histórico rola.
+    await expect(page.getByTestId("mobile-bottom-nav")).toBeHidden()
     for (const name of ["Gravar áudio", "Abrir câmera"]) {
-      const botao = await conversa.getByRole("button", { name }).boundingBox()
-      expect(botao!.y + botao!.height).toBeLessThanOrEqual(menu!.y)
+      await expect(conversa.getByRole("button", { name })).toBeInViewport({ ratio: 1 })
     }
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(1)
   }
   return conversa
 }
@@ -38,15 +37,15 @@ test("corrige e confirma a proposta, e recupera o histórico do perfil", async (
   const enviar = conversa.getByRole("button", { name: "Enviar", exact: true })
   await campo.fill("Gastei 42 reais no mercado no Pix no Nubank")
   await enviar.click()
-  const confirmar = conversa.getByRole("button", { name: "Confirmar lançamento", exact: true })
+  const confirmar = conversa.getByRole("button", { name: "Confirmar gasto", exact: true })
   await expect(confirmar).toBeVisible()
   await campo.fill("sim")
   await enviar.click()
-  await expect(conversa.getByRole("log")).toContainText("Use o botão Confirmar lançamento")
-  await conversa.getByRole("button", { name: "Editar valor" }).click()
-  await conversa.getByLabel("Valor em reais").fill("45,00")
-  await conversa.getByRole("button", { name: "Aplicar correção" }).click()
-  await expect(conversa.getByRole("log")).toContainText(/R\$\s*45,00/)
+  await expect(conversa.getByRole("log")).toContainText("toque no botão Confirmar do cartão")
+  await conversa.getByRole("button", { name: "Corrigir" }).click()
+  await conversa.getByLabel("Valor correto").fill("45,00")
+  await conversa.getByRole("button", { name: "Aplicar" }).click()
+  await expect(conversa.getByTestId("confirmation-card")).toContainText(/R\$\s*45,00/)
   await expect(confirmar).toBeEnabled()
   await confirmar.click()
   await expect(conversa.getByRole("log")).toContainText(/Registrado ✅.*45,00/)
@@ -56,7 +55,12 @@ test("corrige e confirma a proposta, e recupera o histórico do perfil", async (
 
   conversa = await abrirAssistente(page, isMobile)
   await expect(conversa.getByRole("log")).toContainText("Gastei 42 reais no mercado no Pix no Nubank")
-  await page.getByTestId("profile-switch-empresa").filter({ visible: true }).click()
+  if (isMobile) {
+    await page.getByTestId("profile-pill").click()
+    await page.getByTestId("profile-menu-empresa").click()
+  } else {
+    await page.getByTestId("profile-switch-empresa").filter({ visible: true }).click()
+  }
   await expect(page.getByTestId("gestor-money-root")).toHaveAttribute("data-profile-scope", "EMPRESA")
   await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled()
   await expect(conversa.getByRole("log")).not.toContainText("Gastei 42 reais no mercado no Pix no Nubank")
@@ -69,7 +73,7 @@ test.describe("dispositivos virtuais do Chromium", () => {
   test("envia áudio gravado e fotografa um comprovante para leitura", async ({ page, isMobile }) => {
     const conversa = await abrirAssistente(page, isMobile)
     await conversa.getByRole("button", { name: "Gravar áudio" }).click()
-    await expect(conversa.getByText("Gravando áudio…")).toBeVisible()
+    await expect(conversa.getByRole("status").filter({ hasText: "Gravando" })).toBeVisible()
     // O gravador gera seu primeiro trecho em 300 ms.
     await page.waitForTimeout(700)
     await conversa.getByRole("button", { name: "Concluir gravação" }).click()
@@ -77,7 +81,7 @@ test.describe("dispositivos virtuais do Chromium", () => {
     await conversa.getByRole("button", { name: "Enviar", exact: true }).click()
     await expect(conversa.getByRole("log")).toContainText("Áudio enviado")
     await expect(conversa.getByRole("log")).toContainText(/185,00/)
-    await conversa.getByRole("button", { name: "Cancelar proposta" }).click()
+    await conversa.getByRole("button", { name: "Cancelar", exact: true }).click()
     await expect(conversa.getByRole("log")).toContainText("Operação cancelada")
 
     await conversa.getByRole("button", { name: "Abrir câmera" }).click()

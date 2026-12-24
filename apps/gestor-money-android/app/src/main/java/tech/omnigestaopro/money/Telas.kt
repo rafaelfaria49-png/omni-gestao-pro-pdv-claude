@@ -36,6 +36,7 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import java.text.DateFormat
@@ -203,6 +204,7 @@ class PairingActivity : AppCompatActivity() {
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
+    private lateinit var raiz: LinearLayout
     @Volatile private var acessoStaging: String? = null
     private var tentativasAcesso = 0
     private var arquivos: ValueCallback<Array<Uri>>? = null
@@ -269,24 +271,11 @@ class MainActivity : AppCompatActivity() {
         Sincronizacao.agendarPeriodica(this)
         Sincronizacao.agendarAgora(this)
 
-        val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val barra = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        barra.addView(texto("Gestor Money", 17f, true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        barra.addView(Button(this).apply {
-            text = "Captura"
-            isAllCaps = false
-            setOnClickListener { startActivity(Intent(this@MainActivity, CaptureSettingsActivity::class.java)) }
-        })
-        raiz.addView(barra)
+        raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         pastaFotos().deleteRecursively()
         web = WebView(this)
+        aplicarTema(store.temaClaro)
         web.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         CookieManager.getInstance().setAcceptCookie(true)
         with(web.settings) {
@@ -300,6 +289,10 @@ class MainActivity : AppCompatActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val u = req.url
+                if (u.scheme == "gestormoney") {
+                    comandoDaPagina(u)
+                    return true
+                }
                 if (Api.servidorPermitido("${u.scheme}://${u.host}")) return false
                 // Fora do servidor oficial: abre no navegador do sistema, nunca dentro do app.
                 try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
@@ -384,6 +377,27 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    /** Pedidos da própria página (o WebView só abre o servidor oficial): tela de captura e cor das barras. */
+    private fun comandoDaPagina(u: Uri) {
+        when (u.host) {
+            "captura" -> startActivity(Intent(this, CaptureSettingsActivity::class.java))
+            "tema" -> aplicarTema(u.lastPathSegment == "claro")
+        }
+    }
+
+    private fun aplicarTema(claro: Boolean) {
+        Store(this).temaClaro = claro
+        val fundo = ContextCompat.getColor(this, if (claro) R.color.gm_fundo_claro else R.color.gm_fundo_escuro)
+        raiz.setBackgroundColor(fundo)
+        if (this::web.isInitialized) web.setBackgroundColor(fundo)
+        @Suppress("DEPRECATION") // Até o Android 14 as barras têm cor própria.
+        window.apply { statusBarColor = fundo; navigationBarColor = fundo }
+        WindowCompat.getInsetsController(window, raiz).apply {
+            isAppearanceLightStatusBars = claro
+            isAppearanceLightNavigationBars = claro
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (this::web.isInitialized) web.loadUrl(urlPainel(intent))
@@ -408,7 +422,8 @@ class MainActivity : AppCompatActivity() {
             <html><body style="background:#0B1220;color:#E5E7EB;font-family:sans-serif;padding:32px">
             <h2>Sem conexão</h2><p>O painel precisa de internet. As notificações capturadas ficam guardadas
             neste celular e são enviadas automaticamente quando a conexão voltar.</p>
-            <p><a style="color:#10B981" href="javascript:history.back()">Tentar de novo</a></p></body></html>"""
+            <p><a style="color:#10B981" href="javascript:history.back()">Tentar de novo</a></p>
+            <p><a style="color:#10B981" href="gestormoney://captura">Avisos do banco neste celular</a></p></body></html>"""
     }
 }
 

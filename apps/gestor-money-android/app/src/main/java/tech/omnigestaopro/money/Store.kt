@@ -94,6 +94,11 @@ class Store(context: Context) {
         get() = prefs.getString("ultimo_erro", null)
         set(v) = prefs.edit().putString("ultimo_erro", v).apply()
 
+    /** Tema escolhido na página: o app já abre com a cor certa. */
+    var temaClaro: Boolean
+        get() = prefs.getBoolean("tema_claro", false)
+        set(v) = prefs.edit().putBoolean("tema_claro", v).apply()
+
     /** Desconexão (pelo usuário ou porque o servidor revogou): apaga token, fila e desliga a captura. */
     fun desconectar(motivo: String?) {
         token = null

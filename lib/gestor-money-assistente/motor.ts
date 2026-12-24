@@ -49,7 +49,7 @@ type Turno = {
 
 class ConflitoConcorrente extends Error {}
 
-const FORMA_ROTULO: Record<string, string> = { pix: "Pix", dinheiro: "dinheiro", debito: "débito",
+export const FORMA_ROTULO: Record<string, string> = { pix: "Pix", dinheiro: "dinheiro", debito: "débito",
   transferencia: "transferência", boleto: "boleto", credito: "cartão de crédito" }
 
 export function chaveConversa(principal: Principal, conversaId: string) {
@@ -767,7 +767,7 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
   }
 }
 
-function resumo(r: Rascunho, hoje: string): string[] {
+export function resumo(r: Rascunho, hoje: string): string[] {
   const d = r.dados
   const valor = formatarCentavos(d.valorCentavos!)
   const data = d.dataEconomica && d.dataEconomica !== hoje ? formatarDataCivil(d.dataEconomica) : `hoje (${formatarDataCivil(hoje)})`
@@ -1106,7 +1106,7 @@ async function confirmar(t: Turno, r: Rascunho) {
   const { confirmacaoToken, respondendoA } = t.entrada
   if (t.deps.exigirTokenConfirmacao && (!confirmacaoToken || !respondendoA)) {
     t.codigo = "confirmacao_explicita_necessaria"
-    t.mensagens.push("Use o botão Confirmar lançamento depois de conferir os dados.")
+    t.mensagens.push("Confira os dados e toque no botão Confirmar do cartão.")
     return perguntarOuResumir(t, r)
   }
   if ((t.deps.exigirRespostaConfirmacao && !respondendoA) || (confirmacaoToken && confirmacaoToken !== r.confirmacaoToken)

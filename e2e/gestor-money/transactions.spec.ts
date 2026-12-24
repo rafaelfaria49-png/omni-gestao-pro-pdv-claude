@@ -52,13 +52,20 @@ test("central separa obrigações do caixa e troca perfil em ambos os temas", as
   await expect(central.getByRole("button", { name: /Pró-labore 1ª Quinzena/ })).toHaveCount(0)
 
   const fundoInicial = await page.getByTestId("gestor-money-root").evaluate(element => getComputedStyle(element).backgroundColor)
+  if (isMobile) await page.getByTestId("mobile-nav-mais").click()
   await page.getByTestId(isMobile ? "theme-toggle-mobile" : "theme-toggle-desktop").click()
   await expect.poll(() => page.getByTestId("gestor-money-root").evaluate(element => getComputedStyle(element).backgroundColor))
     .not.toBe(fundoInicial)
+  if (isMobile) await page.goBack()
   await expect(central.getByRole("heading", { name: "Movimentações" })).toBeVisible()
   await testInfo.attach("movimentacoes-tema-alternado", { body: await page.screenshot(), contentType: "image/png" })
 
-  await page.getByTestId("profile-switch-empresa").filter({ visible: true }).click()
+  if (isMobile) {
+    await page.getByTestId("profile-pill").click()
+    await page.getByTestId("profile-menu-empresa").click()
+  } else {
+    await page.getByTestId("profile-switch-empresa").filter({ visible: true }).click()
+  }
   await expect(page.getByTestId("gestor-money-root")).toHaveAttribute("data-profile-scope", "EMPRESA")
   await aplicarPeriodo()
   await expect(central.getByRole("button", { name: /Aluguel \+ Condomínio/ })).toHaveCount(0)

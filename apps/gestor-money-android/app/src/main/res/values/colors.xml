@@ -8,4 +8,7 @@
     <color name="gm_card">#111827</color>
     <color name="gm_alerta">#FBBF24</color>
     <color name="gm_danger">#DC2626</color>
+    <!-- Mesmos fundos de components/gestor-money/tema.css: a página e as barras do sistema viram uma peça só. -->
+    <color name="gm_fundo_claro">#F6F8F7</color>
+    <color name="gm_fundo_escuro">#0C1412</color>
 </resources>
