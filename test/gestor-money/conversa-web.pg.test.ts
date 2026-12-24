@@ -104,7 +104,7 @@ describe.skipIf(!dbUrl)("conversa web com PostgreSQL descartável", () => {
     expect(repetido.rascunho?.confirmacao).toEqual(primeiro.rascunho?.confirmacao)
     expect(repetido.historico.filter(t => t.id === entradaInicial.id)).toHaveLength(1)
     const semBotao = await snapshot(await POST(request(pessoalUrl, { tipo: "texto", id: randomUUID(), texto: "sim" })))
-    expect(semBotao.historico.at(-1)?.resposta.join(" ")).toMatch(/Use o botão/i)
+    expect(semBotao.historico.at(-1)?.resposta.join(" ")).toMatch(/toque no botão Confirmar/i)
     expect(await contarMovimentos()).toBe(0)
 
     const corrigido = await snapshot(await POST(request(pessoalUrl, { tipo: "texto", id: randomUUID(), texto: "O valor é R$ 45,00" })))
