@@ -265,6 +265,43 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     await waitFor(() => expect(screen.queryByTestId("quick-entry-dialog")).toBeNull())
   }, 15_000)
 
+  it("mostra o plano das parcelas antes de registrar e sugere o valor da próxima ao pagar", async () => {
+    const gw = createSyntheticGestorMoneyGateway()
+    const registrar = vi.spyOn(gw, "registrarDivida")
+    const pagar = vi.spyOn(gw, "pagarDivida")
+    render(React.createElement(GestorMoneyApp, { mode: "synthetic", customGateway: gw }))
+    await waitFor(() => { expect(screen.getByTestId("gestor-money-dashboard")).toBeTruthy() })
+
+    const abrirAba = async (aba: string) => {
+      fireEvent.click(within(screen.getByTestId("gestor-money-dashboard")).getByRole("button", { name: "Gasto" }))
+      const folha = await screen.findByTestId("quick-entry-dialog")
+      fireEvent.mouseDown(within(folha).getByTestId(aba), { button: 0 })
+      return folha
+    }
+    let folha = await abrirAba("qe-tab-divida")
+    fireEvent.change(within(folha).getByLabelText("Credor"), { target: { value: "Loja de Móveis" } })
+    fireEvent.change(within(folha).getByLabelText("Descrição"), { target: { value: "Sofá" } })
+    fireEvent.change(within(folha).getByLabelText("Valor total (R$)"), { target: { value: "1.200,00" } })
+    expect(within(folha).queryByTestId("qe-plano-parcelas")).toBeNull()
+    fireEvent.change(within(folha).getByLabelText("Número de parcelas"), { target: { value: "10" } })
+    fireEvent.change(within(folha).getByLabelText("Primeiro vencimento"), { target: { value: "2027-01-31" } })
+    expect(within(folha).getByTestId("qe-plano-parcelas").textContent?.replace(/\u00a0/g, " ")).toBe("10x de R$ 120,00Uma conta por mês, de 31/01/2027 a 31/10/2027.")
+    fireEvent.click(within(folha).getByTestId("qe-submit-button"))
+    await waitFor(() => { expect(registrar).toHaveBeenCalledTimes(1) })
+    expect(registrar.mock.calls[0][1]).toMatchObject({ valorOriginalCentavos: "120000", parcelasTotal: 10, vencimento: "2027-01-31" })
+    await waitFor(() => { expect(screen.queryByTestId("quick-entry-dialog")).toBeNull() })
+
+    folha = await abrirAba("qe-tab-pagamento")
+    const divida = within(folha).getByLabelText<HTMLSelectElement>("Dívida em aberto")
+    await waitFor(() => { expect([...divida.options].some(o => o.text.includes("Sofá"))).toBe(true) })
+    fireEvent.change(divida, { target: { value: [...divida.options].find(o => o.text.includes("Sofá"))!.value } })
+    expect(within(folha).getByLabelText<HTMLInputElement>("Valor (R$)").value).toBe("120,00")
+    expect(folha.textContent).toContain("Parcela 1/10, vence 31/01/2027")
+    fireEvent.click(within(folha).getByTestId("qe-submit-button"))
+    await waitFor(() => { expect(pagar).toHaveBeenCalledTimes(1) })
+    expect(pagar.mock.calls[0][1]).toMatchObject({ valorCentavos: "12000", quitar: false })
+  })
+
   it("nunca exibe R$ 0,00 como limite real quando limiteCentavos é null e usa percentual canônico do backend sem recálculo", async () => {
     const gw = createSyntheticGestorMoneyGateway()
     const origSnap = gw.obterSnapshot.bind(gw)

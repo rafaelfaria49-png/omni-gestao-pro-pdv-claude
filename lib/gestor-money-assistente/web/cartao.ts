@@ -31,7 +31,8 @@ export function cartaoConfirmacao(r: Rascunho, hoje: string): CartaoConfirmacaoW
   linha("Conta recebida", r.intencao === "RECEBIMENTO" ? d.tituloDescricao : undefined)
   linha("Cartão", d.cartaoNome)
   if (r.intencao === "PAGAMENTO_FATURA") linha("Fatura", d.cicloRotulo)
-  if (r.intencao === "COMPRA_CREDITO" || r.intencao === "PARCELAMENTO") {
+  const emParcelas = r.intencao === "DIVIDA" && (d.parcelas ?? 1) > 1
+  if (r.intencao === "COMPRA_CREDITO" || r.intencao === "PARCELAMENTO" || emParcelas) {
     const n = d.parcelas ?? 1
     const partes = dividirParcelas(d.valorCentavos, n)
     linha("Parcelas", n === 1 ? "À vista" : partes[0] === partes[n - 1] ? `${n}x de ${formatarCentavos(partes[0])}`
@@ -45,7 +46,7 @@ export function cartaoConfirmacao(r: Rascunho, hoje: string): CartaoConfirmacaoW
   } else if (r.intencao !== "DIVIDA") {
     linha("Conta", d.carteiraNome)
   }
-  if (r.intencao === "DIVIDA") linha("Vencimento", d.vencimento && formatarDataCivil(d.vencimento))
+  if (r.intencao === "DIVIDA") linha(emParcelas ? "Primeiro vencimento" : "Vencimento", d.vencimento && formatarDataCivil(d.vencimento))
   else linha("Data", !d.dataEconomica || d.dataEconomica === hoje ? "Hoje" : formatarDataCivil(d.dataEconomica))
   linha("Categoria", d.categoria && (d.categoriaId ? d.categoria : "Sem categoria"))
   linha("Perfil", r.perfilRotulo)

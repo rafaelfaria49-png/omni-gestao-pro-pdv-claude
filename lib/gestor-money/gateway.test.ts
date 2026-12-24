@@ -127,6 +127,12 @@ describe("Gestor Money — Fronteira Isolada e Contratos G001–G006", () => {
     let atualizada = snap!.dividas.find((d) => d.id === divida.id)!
     expect(atualizada.valorPagoCentavos).toBe("25000")
     expect(atualizada.saldoRestanteCentavos).toBe("75000")
+    expect(atualizada).toMatchObject({ vencimento: "2027-01-15", parcelasPagas: 1 })
+    expect(atualizada.parcelasAbertas).toEqual([
+      { numero: 2, restanteCentavos: "25000", vencimento: "2027-01-15" },
+      { numero: 3, restanteCentavos: "25000", vencimento: "2027-02-15" },
+      { numero: 4, restanteCentavos: "25000", vencimento: "2027-03-15" },
+    ])
     expect(atualizada.status).toBe("parcial")
     expect(atualizada.historico).toHaveLength(2)
 

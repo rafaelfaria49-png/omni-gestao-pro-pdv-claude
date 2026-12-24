@@ -61,6 +61,7 @@ export async function executarConsulta(plano: PlanoConsulta, ctx: unknown, porta
     }
     case "DIVIDAS": {
       const abertos = q.pagar.filter(t => !t.cancelado && BigInt(t.restanteCentavos) > BigInt(0))
+        .sort((a, b) => a.vencimento.localeCompare(b.vencimento))
       if (!abertos.length) return ret(["Você não tem contas a pagar em aberto."])
       return ret([`Você ainda deve ${formatarCentavos(q.pagarAbertoCentavos)} em ${abertos.length} conta${abertos.length === 1 ? "" : "s"} a pagar.`,
         ...abertos.slice(0, 5).map(t => `• ${t.descricao}${t.contraparte ? ` (${t.contraparte})` : ""}: ${formatarCentavos(t.restanteCentavos)} — vence ${formatarDataCivil(t.vencimento)}`),

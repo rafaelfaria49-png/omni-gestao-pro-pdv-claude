@@ -582,6 +582,12 @@ async function resolverDados(t: Turno, r: Rascunho) {
   }
 }
 
+function rotuloParcelas(totalCentavos: string, n: number) {
+  const partes = dividirParcelas(totalCentavos, n)
+  return n === 1 ? "à vista" : partes[0] === partes[n - 1]
+    ? `em ${n}x de ${formatarCentavos(partes[0])}` : `em ${n}x (1ª de ${formatarCentavos(partes[0])}, demais de ${formatarCentavos(partes[n - 1])})`
+}
+
 function rotuloFatura(c: FaturaCiclo) {
   return `Fatura ${c.competencia} — vence ${formatarDataCivil(c.vencimento)} — em aberto ${formatarCentavos(c.restanteCentavos)}`
 }
@@ -789,13 +795,14 @@ export function resumo(r: Rascunho, hoje: string): string[] {
         `Conta: ${d.carteiraNome} · Data: ${data} · ${perfil}${semCategoria}`]
       break
     case "DIVIDA":
-      linhas = [`Conta a pagar de ${valor}${cat}${quem}.`, `Vencimento: ${formatarDataCivil(d.vencimento!)}.`, `${perfil}${semCategoria}`]
+      linhas = (d.parcelas ?? 1) > 1
+        ? [`Conta a pagar de ${valor}${cat}${quem}, ${rotuloParcelas(d.valorCentavos!, d.parcelas!)}, uma por mês.`,
+          `Primeiro vencimento: ${formatarDataCivil(d.vencimento!)}.`, `${perfil}${semCategoria}`]
+        : [`Conta a pagar de ${valor}${cat}${quem}.`, `Vencimento: ${formatarDataCivil(d.vencimento!)}.`, `${perfil}${semCategoria}`]
       break
     case "COMPRA_CREDITO":
     case "PARCELAMENTO": {
-      const n = d.parcelas ?? 1, partes = dividirParcelas(d.valorCentavos!, n)
-      const parc = n === 1 ? "à vista" : partes[0] === partes[n - 1]
-        ? `em ${n}x de ${formatarCentavos(partes[0])}` : `em ${n}x (1ª de ${formatarCentavos(partes[0])}, demais de ${formatarCentavos(partes[n - 1])})`
+      const parc = rotuloParcelas(d.valorCentavos!, d.parcelas ?? 1)
       linhas = [`Compra no crédito de ${valor}${cat}${quem}, ${parc}.`, `Cartão: ${d.cartaoNome} · Data: ${data} · ${perfil}${semCategoria}`]
       break
     }

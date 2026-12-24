@@ -11,6 +11,7 @@ import {
 } from "@/lib/gastos/cartoes"
 import { criarCategoriaGasto, definirCategoriaGastoAtiva } from "@/lib/gastos/categorias"
 import { criarContaFinanceira, definirContaFinanceiraAtiva } from "@/lib/gastos/contas"
+import { extrairParcelasPayload, parcelasMensais } from "@/lib/gastos/parcelas"
 import { GateStorageG003Error, StorageG003IndisponivelError } from "@/lib/gastos/documentos-storage"
 import {
   FinanceiroScopeError,
@@ -22,7 +23,7 @@ import {
   prepararRevisaoGasto,
 } from "@/lib/gastos/operacoes"
 import { hashOperacaoGasto, normalizarPropostaGasto, OperacaoGastoError, valorPropostaGasto, type PropostaGasto } from "@/lib/gastos/operacao-schema"
-import { comLeituraFinanceira, FinanceiroReadError } from "@/lib/gastos/read-scope"
+import { comLeituraFinanceira, FinanceiroReadError, leituraPerfilWhere } from "@/lib/gastos/read-scope"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import {
   CONTA_PARA_TIPO_G002,
@@ -267,6 +268,7 @@ export async function registrarDividaReal(
     moeda: "BRL",
     dataGasto: hojeSaoPaulo(),
     vencimento: p.vencimento,
+    ...(p.parcelasTotal > 1 ? { parcelas: parcelasMensais(p.valorOriginalCentavos, p.parcelasTotal, p.vencimento) } : {}),
     categoriaId: p.categoriaId,
     contraparteTexto: p.credor,
     ...(raw.documentoId ? { documentoId: raw.documentoId } : {}),
@@ -277,7 +279,9 @@ export async function registrarDividaReal(
     ok: true,
     operacaoId: resultado.operacaoId,
     contratoG004: "CONTA_PAGAR",
-    mensagem: "Dívida registrada em Contas a Pagar.",
+    mensagem: p.parcelasTotal > 1
+      ? `Dívida registrada em ${p.parcelasTotal} parcelas mensais.`
+      : "Dívida registrada em Contas a Pagar.",
   }
 }
 
@@ -291,9 +295,16 @@ export async function pagarDividaReal(
     throw new GestorMoneyApiError("validacao_pagamento", 422, parsed.error.issues[0]?.message ?? "Dados inválidos.")
   }
   const p = parsed.data
+  // Dívida em parcelas: o pagamento alcança todas elas, começando pela mais antiga.
+  const titulo = await comLeituraFinanceira(ctx, (db, scope) => db.contaPagarTitulo.findFirst({
+    where: { ...leituraPerfilWhere(scope), id: p.dividaId, cartaoCicloId: null, gastoId: { not: null } },
+    select: { payload: true },
+  }))
+  const parcelada = (extrairParcelasPayload(titulo?.payload).total ?? 1) > 1
   const proposta: PropostaGasto = {
     tipo: "PAGAR_TITULO",
     tituloId: p.dividaId,
+    ...(parcelada ? { parcelamento: true as const } : {}),
     ...(p.quitar ? { quitar: true } : { quitar: false, valorCentavos: p.valorCentavos }),
     moeda: "BRL",
     carteiraId: p.carteiraId,
@@ -309,7 +320,9 @@ export async function pagarDividaReal(
     contratoG004: "PAGAR_TITULO",
     mensagem: p.quitar
       ? "Quitação integral registrada."
-      : "Pagamento parcial registrado.",
+      : parcelada
+        ? "Pagamento registrado nas parcelas da dívida."
+        : "Pagamento parcial registrado.",
   }
 }
 

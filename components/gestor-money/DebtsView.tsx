@@ -50,7 +50,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { EmptyStateCard, ReceiptAttachmentInput, StatusPill } from "./shared"
-import type { QuickEntryTab } from "./QuickEntrySheet"
+import { centavosParaTexto, type QuickEntryTab } from "./QuickEntrySheet"
 
 export function DebtsView({
   snapshot,
@@ -94,8 +94,9 @@ export function DebtsView({
   }, [snapshot.dividas, filtroStatus, busca])
 
   const abrirModalPagamento = (divida: DividaResumo, quitar: boolean) => {
+    const parcela = divida.parcelasAbertas?.[0]
     setDividaAlvo({ divida, quitar })
-    setValorParcial("")
+    setValorParcial(parcela ? centavosParaTexto(parcela.restanteCentavos) : "")
     setCarteiraId(snapshot.contas.find((c) => c.ativo)?.id ?? "")
     setFormaPagamento("pix")
     setDataPagamento(hojeSaoPaulo())
@@ -117,7 +118,7 @@ export function DebtsView({
 
       const centavos = dividaAlvo.quitar ? undefined : parseBRLParaCentavos(valorParcial) ?? undefined
       if (!dividaAlvo.quitar && (!centavos || BigInt(centavos) <= BigInt(0))) {
-        throw new Error("Informe um valor de pagamento parcial válido.")
+        throw new Error("Informe um valor de pagamento válido.")
       }
 
       let documentoIdReal: string | undefined
@@ -255,7 +256,12 @@ export function DebtsView({
                       </div>
                       <p className="mt-1 text-sm text-muted-foreground">{d.descricao}</p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Categoria: {d.categoriaNome} · Próx. vencimento: <strong>{formatarDataBR(d.vencimento)}</strong>
+                        Categoria: {d.categoriaNome} · {quitada ? "Último" : "Próx."} vencimento: <strong>{formatarDataBR(d.vencimento)}</strong>
+                        {d.parcelasAbertas?.[0] && (
+                          <>
+                            {" "}· Parcela {d.parcelasAbertas[0].numero}: <strong>{formatarCentavosBRL(d.parcelasAbertas[0].restanteCentavos)}</strong>
+                          </>
+                        )}
                       </p>
                     </div>
 
@@ -271,7 +277,7 @@ export function DebtsView({
                             onClick={() => abrirModalPagamento(d, false)}
                           >
                             <Wallet className="mr-1.5 h-3.5 w-3.5" />
-                            Pagamento parcial
+                            {d.parcelasAbertas?.length ? "Pagar parcela" : "Pagamento parcial"}
                           </Button>
                           <Button
                             type="button"
@@ -352,7 +358,7 @@ export function DebtsView({
                               {h.tipo === "QUITACAO"
                                 ? "Quitação integral"
                                 : h.tipo === "PAGAMENTO_PARCIAL"
-                                  ? "Pagamento parcial"
+                                  ? d.parcelasTotal > 1 ? "Pagamento" : "Pagamento parcial"
                                   : "Registro da dívida"}
                             </span>
                             <span className="ml-2 text-muted-foreground">
@@ -391,7 +397,11 @@ export function DebtsView({
         <DialogContent className="rounded-2xl sm:max-w-[460px]">
           <DialogHeader>
             <DialogTitle className="font-display">
-              {dividaAlvo?.quitar ? "Quitar dívida integralmente" : "Registrar pagamento parcial"}
+              {dividaAlvo?.quitar
+                ? "Quitar dívida integralmente"
+                : dividaAlvo?.divida.parcelasAbertas?.length
+                  ? `Pagar parcela ${dividaAlvo.divida.parcelasAbertas[0].numero} de ${dividaAlvo.divida.parcelasTotal}`
+                  : "Registrar pagamento parcial"}
             </DialogTitle>
             <DialogDescription className="text-xs">
               {dividaAlvo?.divida.credor} · Saldo restante:{" "}
@@ -401,7 +411,7 @@ export function DebtsView({
           <form onSubmit={confirmarPagamento} className="space-y-4">
             {!dividaAlvo?.quitar && (
               <div className="space-y-1.5">
-                <Label htmlFor="debt-pay-value">Valor do pagamento parcial (R$)</Label>
+                <Label htmlFor="debt-pay-value">Valor do pagamento (R$)</Label>
                 <Input
                   id="debt-pay-value"
                   data-testid="debt-pay-value"

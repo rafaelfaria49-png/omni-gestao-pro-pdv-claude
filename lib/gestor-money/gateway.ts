@@ -44,6 +44,8 @@ import {
   type TipoPerfilFinanceiro,
   type TransferirInput,
 } from "./contracts"
+import { parcelasMensais } from "@/lib/gastos/parcelas"
+import { abaterParcelas, parcelasQueFaltam, vencimentosDaDivida } from "./dividas"
 import {
   diasEntreDatasCivil,
   hojeSaoPaulo,
@@ -327,23 +329,12 @@ function buildSnapshotFromState(
       status: dias < 0 ? "vencido" : t.status,
     })
   }
-  for (const d of state.dividas) {
-    if (d.status === "quitada") continue
-    const dias = diasEntreDatasCivil(hoje, d.vencimento)
-    proximosVencimentos.push({
-      id: d.id,
-      origem: "DIVIDA",
-      titulo: d.parcelasTotal > 1 ? `${d.descricao} (${d.parcelasPagas + 1}/${d.parcelasTotal})` : d.descricao,
-      contraparte: d.credor,
-      vencimento: d.vencimento,
-      // Vence a parcela, não a dívida inteira.
-      valorCentavos: [parseBigIntCentavos(d.valorOriginalCentavos) / BigInt(d.parcelasTotal), parseBigIntCentavos(d.saldoRestanteCentavos)]
-        .reduce((a, b) => (a < b ? a : b)).toString(),
-      diasRestantes: dias,
-      vencido: dias < 0,
-      status: d.status,
-    })
-  }
+  const dividas = state.dividas.map((d) => ({
+    ...d,
+    ...(d.parcelasTotal > 1 ? { parcelasAbertas: parcelasQueFaltam(d) } : {}),
+    historico: [...d.historico],
+  }))
+  proximosVencimentos.push(...dividas.flatMap((d) => vencimentosDaDivida(d, hoje)))
   for (const c of state.cartoes) {
     const faturaAberta = c.ciclos.find((ci) => ci.status === "aberta" || ci.status === "fechada")
     if (faturaAberta && parseBigIntCentavos(faturaAberta.restanteCentavos) > BigInt(0)) {
@@ -394,7 +385,7 @@ function buildSnapshotFromState(
     contas: state.contas.map((c) => ({ ...c })),
     pagar: state.pagar.map((t) => ({ ...t })),
     receber: state.receber.map((t) => ({ ...t })),
-    dividas: state.dividas.map((d) => ({ ...d, historico: [...d.historico] })),
+    dividas,
     cartoes: state.cartoes.map((c) => ({
       ...c,
       ciclos: [...c.ciclos],
@@ -700,6 +691,12 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
         vencimento: p.vencimento,
         parcelasPagas: 0,
         parcelasTotal: p.parcelasTotal,
+        ...(p.parcelasTotal > 1
+          ? {
+              parcelasAbertas: parcelasMensais(p.valorOriginalCentavos, p.parcelasTotal, p.vencimento)
+                .map(({ numero, valorCentavos, vencimento }) => ({ numero, restanteCentavos: valorCentavos, vencimento })),
+            }
+          : {}),
         status: vencida ? "vencida" : "aberta",
         observacao: p.observacao,
         createdAt: new Date().toISOString(),
@@ -749,6 +746,11 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
       const docId = anexarDocumentoSePresente(st, p.comprovante, "PAGAR", divida.id)
 
       const novoRestante = restante - valorPagar
+      if (divida.parcelasTotal > 1) {
+        divida.parcelasAbertas = abaterParcelas(parcelasQueFaltam(divida), valorPagar)
+        divida.vencimento = divida.parcelasAbertas[0]?.vencimento ?? divida.vencimento
+        divida.parcelasPagas = divida.parcelasTotal - divida.parcelasAbertas.length
+      }
       divida.valorPagoCentavos = (parseBigIntCentavos(divida.valorPagoCentavos) + valorPagar).toString()
       divida.saldoRestanteCentavos = novoRestante.toString()
       if (novoRestante === BigInt(0)) {
@@ -756,7 +758,6 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
         divida.parcelasPagas = divida.parcelasTotal
       } else {
         divida.status = "parcial"
-        divida.parcelasPagas = Math.min(divida.parcelasTotal - 1, divida.parcelasPagas + 1)
       }
 
       divida.historico.push({

@@ -35,7 +35,7 @@ export function DashboardView({ snapshot, gateway, paraConferir, oculto, onAlter
   const resumo = React.useMemo(() => contasDoMes(snapshot), [snapshot])
   const valor = (centavos: string) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
   const abrirConta = (conta: ProximoVencimentoItem) => {
-    if (conta.origem === "DIVIDA") onOpenQuickEntry("pagamento", { dividaId: conta.id })
+    if (conta.origem === "DIVIDA") onOpenQuickEntry("pagamento", { dividaId: conta.dividaId ?? conta.id })
     else if (conta.origem === "FATURA") onNavigate("cartoes")
     else onAbrirMovimentos("a_pagar")
   }

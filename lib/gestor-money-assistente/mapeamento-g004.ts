@@ -6,6 +6,7 @@
  * Receita, recebimento e transferência NÃO têm contrato G004 — retornam erro explícito.
  */
 import type { PropostaGasto } from "@/lib/gastos/operacao-schema"
+import { dividirParcelas, parcelasMensais } from "@/lib/gastos/parcelas"
 import { meioDiaSaoPaulo } from "./datas"
 import type { Rascunho } from "./tipos"
 
@@ -13,12 +14,7 @@ const MEIOS_G004 = ["pix", "dinheiro", "debito", "transferencia", "boleto"] as c
 
 export type MapeamentoResultado = { ok: true; proposta: PropostaGasto } | { ok: false; codigo: string }
 
-/** Divide em centavos exatos; o resto vai para a primeira parcela (soma sempre igual ao total). */
-export function dividirParcelas(totalCentavos: string, n: number): string[] {
-  const total = BigInt(totalCentavos), qtd = BigInt(n)
-  const base = total / qtd, resto = total % qtd
-  return Array.from({ length: n }, (_, i) => (i === 0 ? base + resto : base).toString())
-}
+export { dividirParcelas }
 
 function descricao(r: Rascunho): string {
   const d = r.dados
@@ -59,7 +55,8 @@ export function propostaDoRascunho(r: Rascunho, agora: Date, hoje: string): Mape
       return { ok: true, proposta: { tipo: "GASTO_PAGO", ...fato, carteiraId: d.carteiraId, formaPagamento: meio, dataPagamento } }
     case "DIVIDA":
       if (!d.vencimento) return { ok: false, codigo: "vencimento_ausente" }
-      return { ok: true, proposta: { tipo: "CONTA_PAGAR", ...fato, vencimento: d.vencimento } }
+      return { ok: true, proposta: { tipo: "CONTA_PAGAR", ...fato, vencimento: d.vencimento,
+        ...((d.parcelas ?? 1) > 1 ? { parcelas: parcelasMensais(d.valorCentavos!, d.parcelas!, d.vencimento) } : {}) } }
     case "COMPRA_CREDITO":
     case "PARCELAMENTO": {
       const n = d.parcelas ?? 1

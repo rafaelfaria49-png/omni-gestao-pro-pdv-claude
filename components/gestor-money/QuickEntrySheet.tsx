@@ -18,8 +18,10 @@ import {
   type OperacaoFeedback,
 } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
+import { parcelasMensais } from "@/lib/gastos/parcelas"
 import {
   formatarCentavosBRL,
+  formatarDataBR,
   hojeSaoPaulo,
   parseBRLParaCentavos,
   rotuloMeioPagamento,
@@ -58,7 +60,7 @@ const ABAS: Array<{ valor: QuickEntryTab; rotulo: string; Icone: typeof Scale; c
   { valor: "pagamento", rotulo: "Pagar dívida", Icone: ReceiptText, colunas: "col-span-3" },
 ]
 
-function centavosParaTexto(c: string): string {
+export function centavosParaTexto(c: string): string {
   const n = BigInt(c)
   const reais = n / BigInt(100)
   const resto = (n % BigInt(100)).toString().padStart(2, "0")
@@ -136,7 +138,10 @@ export function QuickEntrySheet({
     setComprovante(undefined)
     setCarteiraId(contasAtivas[0]?.id ?? "")
     setCarteiraDestinoId(contasAtivas[1]?.id ?? contasAtivas[0]?.id ?? "")
-    setDividaId(presetDividaId || dividasAbertas[0]?.id || "")
+    const divida = dividasAbertas.find((d) => d.id === presetDividaId) ?? dividasAbertas[0]
+    setDividaId(divida?.id ?? "")
+    const parcela = initialTab === "pagamento" && !preset?.valorCentavos ? divida?.parcelasAbertas?.[0] : undefined
+    if (parcela) setValorTexto(centavosParaTexto(parcela.restanteCentavos))
     const cats = initialTab === "receita" ? categoriasReceita : categoriasDespesa
     setCategoriaId(cats[0]?.id ?? "")
   }, [open, initialTab, presetDividaId, preset, hoje, contasAtivas, categoriasDespesa, categoriasReceita, dividasAbertas])
@@ -155,6 +160,26 @@ export function QuickEntrySheet({
       : ({ tipo: "EMPRESA", perfilId: snapshot.perfil.perfilId, storeId: snapshot.perfil.storeId } as const)
 
   const dividaSelecionada = dividasAbertas.find((d) => d.id === dividaId)
+  const proximaParcela = dividaSelecionada?.parcelasAbertas?.[0]
+  /** Dívida em parcelas já vem com o valor da próxima; um valor trazido do banco continua valendo. */
+  const sugerirParcela = (id: string) => {
+    if (preset?.valorCentavos) return
+    const parcela = dividasAbertas.find((d) => d.id === id)?.parcelasAbertas?.[0]
+    setValorTexto(parcela ? centavosParaTexto(parcela.restanteCentavos) : "")
+  }
+
+  const trocarAba = (nova: QuickEntryTab) => {
+    setTab(nova)
+    if (!proximaParcela || preset?.valorCentavos) return
+    const sugerido = centavosParaTexto(proximaParcela.restanteCentavos)
+    if (nova === "pagamento" && !valorTexto) setValorTexto(sugerido)
+    else if (tab === "pagamento" && valorTexto === sugerido) setValorTexto("")
+  }
+
+  const numeroParcelas = Number(parcelasTotal)
+  const totalDivida = tab === "divida" ? parseBRLParaCentavos(valorTexto) : null
+  const planoParcelas = totalDivida && vencimento && Number.isInteger(numeroParcelas) && numeroParcelas > 1 && numeroParcelas <= 120
+    && BigInt(totalDivida) >= BigInt(numeroParcelas) ? parcelasMensais(totalDivida, numeroParcelas, vencimento) : null
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -278,7 +303,7 @@ export function QuickEntrySheet({
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs value={tab} onValueChange={(v) => setTab(v as QuickEntryTab)} className="w-full">
+        <Tabs value={tab} onValueChange={(v) => trocarAba(v as QuickEntryTab)} className="w-full">
           <TabsList className="grid h-auto w-full grid-cols-6 rounded-2xl p-1! [--density-control-text:0.8125rem] sm:flex">
             {ABAS.map(({ valor, rotulo, Icone, colunas }) => (
               <TabsTrigger key={valor} value={valor} className={cn("h-auto min-h-11! min-w-0 px-1! sm:min-w-fit", colunas)} data-testid={`qe-tab-${valor}`}>
@@ -296,7 +321,14 @@ export function QuickEntrySheet({
                 {dividasAbertas.length === 0 ? (
                   <p className="text-xs text-muted-foreground">Nenhuma dívida em aberto neste perfil.</p>
                 ) : (
-                  <CaixaSelecao id="qe-divida" value={dividaId} onChange={(e) => setDividaId(e.target.value)}>
+                  <CaixaSelecao
+                    id="qe-divida"
+                    value={dividaId}
+                    onChange={(e) => {
+                      setDividaId(e.target.value)
+                      sugerirParcela(e.target.value)
+                    }}
+                  >
                     {!dividaId && <option value="">Selecione a dívida</option>}
                     {dividasAbertas.map((d) => (
                       <option key={d.id} value={d.id}>
@@ -307,12 +339,18 @@ export function QuickEntrySheet({
                 )}
               </div>
               {dividaSelecionada && (
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-muted-foreground">Saldo restante:</span>
-                  <span className="font-display font-bold tabular-nums text-foreground">
-                    {formatarCentavosBRL(dividaSelecionada.saldoRestanteCentavos)}
-                  </span>
-                </div>
+                <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-sm">
+                  {proximaParcela && (
+                    <>
+                      <dt className="text-muted-foreground">
+                        Parcela {proximaParcela.numero}/{dividaSelecionada.parcelasTotal}, vence {formatarDataBR(proximaParcela.vencimento)}
+                      </dt>
+                      <dd className="text-right font-semibold tabular-nums">{formatarCentavosBRL(proximaParcela.restanteCentavos)}</dd>
+                    </>
+                  )}
+                  <dt className="text-muted-foreground">Falta pagar no total</dt>
+                  <dd className="text-right font-semibold tabular-nums">{formatarCentavosBRL(dividaSelecionada.saldoRestanteCentavos)}</dd>
+                </dl>
               )}
               <div className="flex min-h-11 items-center justify-between gap-3">
                 <Label htmlFor="qe-quitar" className="min-h-11 min-w-0 flex-1 text-[15px]! font-semibold">
@@ -364,7 +402,7 @@ export function QuickEntrySheet({
 
             {!(tab === "pagamento" && quitarDivida) && (
               <div>
-                <Label htmlFor="qe-valor">Valor (R$)</Label>
+                <Label htmlFor="qe-valor">{tab === "divida" ? "Valor total (R$)" : "Valor (R$)"}</Label>
                 <Input
                   id="qe-valor"
                   data-testid="qe-input-valor"
@@ -464,7 +502,7 @@ export function QuickEntrySheet({
 
             {(tab === "divida" || ((tab === "despesa" || tab === "receita") && !liquidadoAgora)) && (
               <div className="space-y-1.5">
-                <Label htmlFor="qe-vencimento">Vencimento</Label>
+                <Label htmlFor="qe-vencimento">{tab === "divida" && numeroParcelas > 1 ? "Primeiro vencimento" : "Vencimento"}</Label>
                 <Input
                   id="qe-vencimento"
                   type="date"
@@ -488,6 +526,17 @@ export function QuickEntrySheet({
               </div>
             )}
           </div>
+
+          {planoParcelas && (
+            <p data-testid="qe-plano-parcelas" className="rounded-[1.25rem] border border-border bg-card px-3.5 py-3 text-sm text-muted-foreground">
+              <strong className="block text-[15px] font-semibold text-foreground tabular-nums">
+                {planoParcelas[0].valorCentavos === planoParcelas[1].valorCentavos
+                  ? `${planoParcelas.length}x de ${formatarCentavosBRL(planoParcelas[0].valorCentavos)}`
+                  : `1ª de ${formatarCentavosBRL(planoParcelas[0].valorCentavos)} e ${planoParcelas.length - 1}x de ${formatarCentavosBRL(planoParcelas[1].valorCentavos)}`}
+              </strong>
+              Uma conta por mês, de {formatarDataBR(planoParcelas[0].vencimento)} a {formatarDataBR(planoParcelas[planoParcelas.length - 1].vencimento)}.
+            </p>
+          )}
 
           {(tab === "despesa" || tab === "receita") && (
             <label className="flex items-center justify-between gap-3 rounded-[1.25rem] border border-border bg-card px-3.5 py-3">

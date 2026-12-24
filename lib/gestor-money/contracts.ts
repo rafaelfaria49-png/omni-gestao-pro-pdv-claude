@@ -243,6 +243,12 @@ export interface PagamentoDividaHistoricoItem {
   documentoId?: string
 }
 
+export interface ParcelaAberta {
+  numero: number
+  restanteCentavos: CentavosString
+  vencimento: string // YYYY-MM-DD
+}
+
 export interface DividaResumo {
   id: string
   perfilId: string
@@ -256,6 +262,8 @@ export interface DividaResumo {
   vencimento: string // YYYY-MM-DD
   parcelasPagas: number
   parcelasTotal: number
+  /** Uma conta por mês, da mais antiga para a mais nova. Ausente na dívida sem parcelas. */
+  parcelasAbertas?: ParcelaAberta[]
   status: "aberta" | "parcial" | "vencida" | "quitada"
   observacao?: string
   createdAt: string
@@ -396,6 +404,8 @@ export interface ComparativosFinanceiros {
 
 export interface ProximoVencimentoItem {
   id: string
+  /** Dívida que recebe o pagamento (várias parcelas podem apontar para a mesma). */
+  dividaId?: string
   origem: "PAGAR" | "RECEBER" | "DIVIDA" | "FATURA"
   titulo: string
   contraparte: string
@@ -736,11 +746,14 @@ export const registrarDividaInputSchema = z.object({
   descricao: z.string().trim().min(2, "Informe a descrição.").max(500),
   valorOriginalCentavos: centavosPositivosSchema,
   vencimento: dataCivilSchema,
-  parcelasTotal: z.number().int().min(1).max(120),
+  parcelasTotal: z.number().int("Informe o número de parcelas.").min(1, "Informe o número de parcelas.").max(120, "Use no máximo 120 parcelas."),
   categoriaId: z.string().min(1, "Selecione uma categoria."),
   observacao: z.string().trim().max(500).optional(),
   comprovante: comprovanteDraftSchema,
   documentoId: documentoIdOpcionalSchema,
+}).refine((d) => Number(d.valorOriginalCentavos) >= d.parcelasTotal, {
+  message: "O valor é pequeno demais para esse número de parcelas.",
+  path: ["parcelasTotal"],
 })
 
 export type RegistrarDividaInput = z.infer<typeof registrarDividaInputSchema>

@@ -3,7 +3,9 @@ import { consultarCartoesGasto } from "@/lib/gastos/cartoes"
 import { consultarFinanceiro, filtroConsultaFinanceira } from "@/lib/gastos/query"
 import { comLeituraFinanceira, leituraPerfilWhere } from "@/lib/gastos/read-scope"
 import { listarDocumentosGasto } from "@/lib/gastos/documentos"
+import { extrairParcelasPayload } from "@/lib/gastos/parcelas"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
+import { vencimentosDaDivida } from "@/lib/gestor-money/dividas"
 import { diagnosticarStorageComprovantes } from "./documents-adapter"
 import {
   CATEGORIAS_PADRAO_DESPESA,
@@ -76,16 +78,6 @@ function mapStatusTitulo(raw: string, vencimento: string, hoje: string, restante
   if (raw === "parcial") return "parcial"
   if (diasEntreDatasCivil(hoje, vencimento) < 0) return "vencido"
   return "aberto"
-}
-
-function extrairParcelasPayload(payload: unknown): { numero: number | null; total: number | null } {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return { numero: null, total: null }
-  }
-  const obj = payload as Record<string, unknown>
-  const numero = typeof obj.parcelaNumero === "number" && Number.isInteger(obj.parcelaNumero) ? obj.parcelaNumero : null
-  const total = typeof obj.parcelaTotal === "number" && Number.isInteger(obj.parcelaTotal) ? obj.parcelaTotal : null
-  return { numero, total }
 }
 
 function visualCategoria(nome: string, index: number): { icone: string; cor: string; padrao: boolean } {
@@ -321,75 +313,97 @@ export async function obterSnapshotReal(
     }
   })
 
-  // Dívidas: projeção direta sobre contas_pagar_titulos (sem fatura de cartão e sem duplicar tabelas)
-  const dividas: DividaResumo[] = consulta.pagar
-    .filter((t) => {
-      const ex = pagarExtraMap.get(t.id)
-      return !ex?.cartaoCicloId && !t.cancelado
-    })
-    .map((t) => {
-      const ex = pagarExtraMap.get(t.id)
-      const rest = parseBigIntCentavos(t.restanteCentavos)
-      const pago = parseBigIntCentavos(t.pagoCentavos)
-      const status: DividaResumo["status"] =
-        rest <= BigInt(0)
-          ? "quitada"
-          : pago > BigInt(0)
+  // Dívidas: projeção direta sobre contas_pagar_titulos (sem fatura de cartão e sem duplicar tabelas).
+  // As parcelas do mesmo fato (um título por mês) aparecem como uma dívida só.
+  const titulosPorDivida = new Map<string, Array<{ t: (typeof consulta.pagar)[number]; numero: number }>>()
+  for (const t of consulta.pagar) {
+    const ex = pagarExtraMap.get(t.id)
+    if (ex?.cartaoCicloId || t.cancelado) continue
+    const { numero, total } = extrairParcelasPayload(ex?.payload)
+    const chave = ex?.gastoId && numero && (total ?? 1) > 1 ? `gasto:${ex.gastoId}` : t.id
+    titulosPorDivida.set(chave, [...(titulosPorDivida.get(chave) ?? []), { t, numero: numero ?? 1 }])
+  }
+  const dividas: DividaResumo[] = [...titulosPorDivida].map(([chave, parcelas]) => {
+    parcelas.sort((a, b) => a.numero - b.numero)
+    const t = parcelas[0].t
+    const ex = pagarExtraMap.get(t.id)
+    const parcelada = chave !== t.id
+    // Parcela cancelada deixa de ser cobrada, mas não renumera as outras.
+    const parcelasTotal = parcelada ? extrairParcelasPayload(ex?.payload).total! : 1
+    const abertas = parcelas.filter((p) => parseBigIntCentavos(p.t.restanteCentavos) > BigInt(0))
+    const valorOriginalCentavos = somarCentavos(parcelas.map((p) => p.t.valorCentavos))
+    const saldoRestanteCentavos = somarCentavos(parcelas.map((p) => p.t.restanteCentavos))
+    const valorPagoCentavos = somarCentavos(parcelas.map((p) => p.t.pagoCentavos))
+    const vencimento = (abertas[0] ?? parcelas[parcelas.length - 1]).t.vencimento
+    const pago = parseBigIntCentavos(valorPagoCentavos) > BigInt(0)
+    const vencida = diasEntreDatasCivil(hoje, vencimento) < 0
+    const status: DividaResumo["status"] =
+      abertas.length === 0
+        ? "quitada"
+        : vencida && (parcelada || !pago)
+          ? "vencida"
+          : pago
             ? "parcial"
-            : diasEntreDatasCivil(hoje, t.vencimento) < 0
-              ? "vencida"
-              : "aberta"
+            : "aberta"
 
-      const historico: PagamentoDividaHistoricoItem[] = [
-        {
-          id: `criacao-${t.id}`,
-          tipo: "CRIACAO",
-          valorCentavos: t.valorCentavos,
-          dataPagamento: t.createdAt.slice(0, 10),
-          observacao: t.apresentacao.observacao || undefined,
-        },
-      ]
-
-      for (const aloc of ex?.alocacoesPagamento ?? []) {
-        if (aloc.pagamento.tipo !== "PAGAMENTO") continue
-        const valor = aloc.valorCentavos.toString()
-        historico.push({
-          id: aloc.id,
-          tipo: rest <= BigInt(0) && valor === t.valorCentavos ? "QUITACAO" : "PAGAMENTO_PARCIAL",
-          valorCentavos: valor,
-          dataPagamento: hojeSaoPaulo(aloc.pagamento.pagoEm),
-          formaPagamento: aloc.pagamento.formaPagamento as MeioPagamentoGasto,
-          carteiraId: aloc.pagamento.carteiraId,
-          carteiraNome: contaNomeMap.get(aloc.pagamento.carteiraId),
-        })
-      }
-
-      const parcelasInfo = extrairParcelasPayload(ex?.payload)
-      const parcelasTotal = parcelasInfo.total ?? 1
-      const parcelasPagas =
-        status === "quitada"
-          ? parcelasTotal
-          : Math.min(parcelasTotal, (ex?.alocacoesPagamento.filter((a) => a.pagamento.tipo === "PAGAMENTO").length ?? 0))
-
-      return {
-        id: t.id,
-        perfilId: contexto.perfilId,
-        credor: ex?.gasto?.contraparteTexto || t.contraparte || t.apresentacao.fornecedor || "Credor não informado",
-        descricao: t.descricao,
-        categoriaId: t.categoriaId,
-        categoriaNome: t.apresentacao.categoria || "Sem categoria",
-        valorOriginalCentavos: t.valorCentavos,
-        valorPagoCentavos: t.pagoCentavos,
-        saldoRestanteCentavos: t.restanteCentavos,
-        vencimento: t.vencimento,
-        parcelasPagas,
-        parcelasTotal,
-        status,
+    const historico: PagamentoDividaHistoricoItem[] = [
+      {
+        id: `criacao-${t.id}`,
+        tipo: "CRIACAO",
+        valorCentavos: valorOriginalCentavos,
+        dataPagamento: t.createdAt.slice(0, 10),
         observacao: t.apresentacao.observacao || undefined,
-        createdAt: t.createdAt,
-        historico,
-      }
-    })
+      },
+    ]
+
+    // Um pagamento pode alcançar várias parcelas: é uma linha só no histórico.
+    const alocacoes = parcelas.flatMap((p) =>
+      (pagarExtraMap.get(p.t.id)?.alocacoesPagamento ?? [])
+        .filter((a) => a.pagamento.tipo === "PAGAMENTO")
+        .map((a) => ({ ...a, numero: p.numero }))
+    )
+    const porPagamento = new Map<string, typeof alocacoes>()
+    for (const a of alocacoes) porPagamento.set(a.pagamento.id, [...(porPagamento.get(a.pagamento.id) ?? []), a])
+    for (const partes of [...porPagamento.values()].sort((a, b) => a[0].pagamento.pagoEm.getTime() - b[0].pagamento.pagoEm.getTime())) {
+      const { pagamento, id, numero } = partes[0]
+      const valor = somarCentavos(partes.map((a) => a.valorCentavos.toString()))
+      const ultima = partes[partes.length - 1].numero
+      historico.push({
+        id,
+        tipo: status === "quitada" && valor === valorOriginalCentavos ? "QUITACAO" : "PAGAMENTO_PARCIAL",
+        valorCentavos: valor,
+        dataPagamento: hojeSaoPaulo(pagamento.pagoEm),
+        formaPagamento: pagamento.formaPagamento as MeioPagamentoGasto,
+        carteiraId: pagamento.carteiraId,
+        carteiraNome: contaNomeMap.get(pagamento.carteiraId),
+        ...(parcelada
+          ? { observacao: ultima > numero ? `Parcelas ${numero} a ${ultima} de ${parcelasTotal}` : `Parcela ${numero} de ${parcelasTotal}` }
+          : {}),
+      })
+    }
+
+    return {
+      id: t.id,
+      perfilId: contexto.perfilId,
+      credor: ex?.gasto?.contraparteTexto || t.contraparte || t.apresentacao.fornecedor || "Credor não informado",
+      descricao: t.descricao,
+      categoriaId: t.categoriaId,
+      categoriaNome: t.apresentacao.categoria || "Sem categoria",
+      valorOriginalCentavos,
+      valorPagoCentavos,
+      saldoRestanteCentavos,
+      vencimento,
+      parcelasPagas: parcelasTotal - abertas.length,
+      parcelasTotal,
+      ...(parcelada
+        ? { parcelasAbertas: abertas.map((p) => ({ numero: p.numero, restanteCentavos: p.t.restanteCentavos, vencimento: p.t.vencimento })) }
+        : {}),
+      status,
+      observacao: t.apresentacao.observacao || undefined,
+      createdAt: t.createdAt,
+      historico,
+    }
+  })
 
   // Cartões de crédito: valores financeiros (limite, utilizado, disponível, excedido, percentual, ciclos e histórico de limites)
   // vêm EXCLUSIVAMENTE do contrato canônico `consultarCartoesGasto` (G004/G005), sem recálculo paralelo.
@@ -548,22 +562,7 @@ export async function obterSnapshotReal(
   const despMesAtual = consulta.calendario.find((m) => m.mes === mesAtualYm)?.despesaCentavos ?? "0"
   const despMesAnterior = consulta.calendario.find((m) => m.mes === mesAnteriorYm)?.despesaCentavos ?? "0"
 
-  const proximosVencimentos: ProximoVencimentoItem[] = []
-  for (const d of dividas) {
-    if (d.status === "quitada") continue
-    const dias = diasEntreDatasCivil(hoje, d.vencimento)
-    proximosVencimentos.push({
-      id: d.id,
-      origem: "DIVIDA",
-      titulo: d.descricao,
-      contraparte: d.credor,
-      vencimento: d.vencimento,
-      valorCentavos: d.saldoRestanteCentavos,
-      diasRestantes: dias,
-      vencido: dias < 0,
-      status: d.status,
-    })
-  }
+  const proximosVencimentos: ProximoVencimentoItem[] = dividas.flatMap((d) => vencimentosDaDivida(d, hoje))
   for (const card of cartoes) {
     for (const ciclo of card.ciclos) {
       if (parseBigIntCentavos(ciclo.restanteCentavos) <= BigInt(0)) continue
