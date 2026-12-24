@@ -39,6 +39,11 @@ html:has(.gm-tema) {
 .gm-toque-bloco { --density-control-h: 6rem; }
 .gm-toque-pilula { --radius-md: 9999px; }
 
+/* No toque, a rolagem é a do aparelho: sem a barra de 8px do computador. */
+@media (pointer: coarse) {
+  html:has(.gm-tema) *::-webkit-scrollbar { width: 0; height: 0; }
+}
+
 html:is(.light, .soft-ice, .neon-ice, .violet-ice, .coffee-cream):has(.gm-tema) {
   --background: #f6f8f7;
   --foreground: #10201b;

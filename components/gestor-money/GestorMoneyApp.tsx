@@ -410,7 +410,7 @@ export function GestorMoneyApp({
       return { id, rotulo: item.label, icone: item.icon, ativo: section === id, abrir: () => irPara(id) }
     }),
     { id: "assistente", rotulo: "Assistente no WhatsApp", icone: MessageCircle, ativo: section === "assistente", abrir: () => irPara("assistente", "whatsapp") },
-    ...(noAppAndroid ? [{ id: "captura", rotulo: "Avisos do banco neste celular", icone: BellRing, abrir: () => comandoAndroid("captura") }] : []),
+    ...(noAppAndroid ? [{ id: "captura", rotulo: "Avisos do banco", icone: BellRing, abrir: () => comandoAndroid("captura") }] : []),
   ]
 
   const itensNavegacao = [
@@ -536,7 +536,7 @@ export function GestorMoneyApp({
                   </Button>
                   <div className="min-w-0 flex-1">
                     <h1 className="font-display text-lg font-semibold leading-tight tracking-tight">Assistente</h1>
-                    <p className="truncate text-[13px] text-muted-foreground">Fale, fotografe ou escreva</p>
+                    <p className="truncate text-[13px] text-muted-foreground">Voz, foto ou texto</p>
                   </div>
                 </>
               ) : (
@@ -752,7 +752,7 @@ export function GestorMoneyApp({
         data-testid="mobile-bottom-nav"
         className={cn("fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card px-1 pb-[env(safe-area-inset-bottom)] lg:hidden", emConversa && "hidden")}
       >
-        <div className="mx-auto grid h-[4.5rem] max-w-md grid-cols-5">
+        <div className="mx-auto grid h-[4.5rem] max-w-md grid-cols-[1fr_1.2fr_1.1fr_1.2fr_1fr]">
           {itensNavegacao.map(({ id, rotulo, icone: Icone, ativo, abrir }) => (
             <button
               key={id}

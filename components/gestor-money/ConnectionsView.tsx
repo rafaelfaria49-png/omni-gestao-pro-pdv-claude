@@ -289,6 +289,53 @@ export function ConnectionsView({
     )
   }
 
+  const movimentacoes = (
+    <section className="rounded-2xl border border-border bg-card p-5" data-testid="gm-conexoes-capturas">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-display text-base font-bold text-foreground">Movimentações capturadas no celular</h3>
+        <Button type="button" variant="ghost" size="icon" aria-label="Atualizar" onClick={() => void carregar()}>
+          <RefreshCw className="h-4 w-4" />
+        </Button>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Nada é lançado sozinho. Ao tocar em Lançar, o lançamento rápido abre preenchido no perfil atual ({perfilNome}); confira conta e categoria antes de salvar.
+      </p>
+      {capturas.length === 0 ? (
+        <p className="mt-4 text-sm text-muted-foreground">Nenhuma movimentação aguardando revisão.</p>
+      ) : (
+        <ul className="mt-4 divide-y divide-border">
+          {capturas.map((c) => (
+            <li key={c.id} className="flex min-w-0 flex-wrap items-center gap-3 py-3">
+              {c.direcao === "ENTRADA" ? (
+                <ArrowDownCircle className="h-5 w-5 shrink-0 text-primary" aria-label="Entrada" />
+              ) : (
+                <ArrowUpCircle className="h-5 w-5 shrink-0 text-destructive" aria-label="Saída" />
+              )}
+              {/* basis: em tela estreita os botões descem de linha em vez de cortar tipo e valor. */}
+              <div className="min-w-0 flex-1 basis-48">
+                <p className="break-words text-sm font-semibold text-foreground">
+                  {ROTULO_TIPO[c.tipo] ?? c.tipo} · {formatarCentavosBRL(c.valorCentavos)}
+                </p>
+                <p className="break-words text-xs text-muted-foreground">
+                  {c.instituicao}{c.descricao ? ` · ${c.descricao}` : ""} · {dataHora(c.ocorridoEm)} · {c.dispositivoNome}
+                </p>
+                {c.possivelDuplicataDe && (
+                  <p className="mt-0.5 flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
+                    <AlertTriangle className="h-3.5 w-3.5" /> Possível duplicata de outra notificação com o mesmo valor.
+                  </p>
+                )}
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <Button type="button" size="sm" onClick={() => onLancarCaptura(c)} disabled={ocupado === c.id}>Lançar</Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => void descartar(c)} disabled={ocupado === c.id}>Descartar</Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+
   return (
     <div className="min-w-0 space-y-5" data-testid="gm-conexoes">
       {erro && (
@@ -298,6 +345,9 @@ export function ConnectionsView({
           <button type="button" className="text-xs underline" onClick={() => setErro(null)}>Fechar</button>
         </div>
       )}
+
+      {/* O que espera conferência vem primeiro: é para onde o sino leva. */}
+      {capturas.length > 0 && movimentacoes}
 
       {/* Status */}
       <div className="grid min-w-0 gap-3 sm:grid-cols-3">
@@ -356,51 +406,7 @@ export function ConnectionsView({
         )}
       </section>
 
-      {/* Movimentações capturadas */}
-      <section className="rounded-2xl border border-border bg-card p-5" data-testid="gm-conexoes-capturas">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="font-display text-base font-bold text-foreground">Movimentações capturadas no celular</h3>
-          <Button type="button" variant="ghost" size="icon" aria-label="Atualizar" onClick={() => void carregar()}>
-            <RefreshCw className="h-4 w-4" />
-          </Button>
-        </div>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Nada é lançado sozinho. Ao tocar em Lançar, o lançamento rápido abre preenchido no perfil atual ({perfilNome}); confira conta e categoria antes de salvar.
-        </p>
-        {capturas.length === 0 ? (
-          <p className="mt-4 text-sm text-muted-foreground">Nenhuma movimentação aguardando revisão.</p>
-        ) : (
-          <ul className="mt-4 divide-y divide-border">
-            {capturas.map((c) => (
-              <li key={c.id} className="flex min-w-0 flex-wrap items-center gap-3 py-3">
-                {c.direcao === "ENTRADA" ? (
-                  <ArrowDownCircle className="h-5 w-5 shrink-0 text-primary" aria-label="Entrada" />
-                ) : (
-                  <ArrowUpCircle className="h-5 w-5 shrink-0 text-destructive" aria-label="Saída" />
-                )}
-                {/* basis: em tela estreita os botões descem de linha em vez de cortar tipo e valor. */}
-                <div className="min-w-0 flex-1 basis-48">
-                  <p className="break-words text-sm font-semibold text-foreground">
-                    {ROTULO_TIPO[c.tipo] ?? c.tipo} · {formatarCentavosBRL(c.valorCentavos)}
-                  </p>
-                  <p className="break-words text-xs text-muted-foreground">
-                    {c.instituicao}{c.descricao ? ` · ${c.descricao}` : ""} · {dataHora(c.ocorridoEm)} · {c.dispositivoNome}
-                  </p>
-                  {c.possivelDuplicataDe && (
-                    <p className="mt-0.5 flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
-                      <AlertTriangle className="h-3.5 w-3.5" /> Possível duplicata de outra notificação com o mesmo valor.
-                    </p>
-                  )}
-                </div>
-                <div className="flex shrink-0 gap-2">
-                  <Button type="button" size="sm" onClick={() => onLancarCaptura(c)} disabled={ocupado === c.id}>Lançar</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void descartar(c)} disabled={ocupado === c.id}>Descartar</Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {capturas.length === 0 && movimentacoes}
 
       {/* Dispositivos */}
       <section className="rounded-2xl border border-border bg-card p-5" data-testid="gm-conexoes-dispositivos">

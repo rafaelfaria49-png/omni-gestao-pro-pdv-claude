@@ -372,7 +372,10 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else finish()
+                // Menu ou janela aberta na página: Voltar só fecha, como em qualquer app.
+                web.evaluateJavascript(FECHAR_SOBREPOSTO) { fechou ->
+                    if (fechou != "true") { if (web.canGoBack()) web.goBack() else finish() }
+                }
             }
         })
     }
@@ -418,12 +421,19 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_SECAO = "secao"
+        /** Fecha o que estiver aberto por cima da tela (menus e janelas atendem Esc) e diz se havia algo. */
+        private const val FECHAR_SOBREPOSTO = """
+            (function () {
+              if (!document.querySelector('[data-state=open]:is([role=menu],[role=dialog],[role=alertdialog],[role=listbox])')) return false;
+              (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+              return true;
+            })()"""
         private const val PAGINA_OFFLINE = """
             <html><body style="background:#0B1220;color:#E5E7EB;font-family:sans-serif;padding:32px">
             <h2>Sem conexão</h2><p>O painel precisa de internet. As notificações capturadas ficam guardadas
             neste celular e são enviadas automaticamente quando a conexão voltar.</p>
             <p><a style="color:#10B981" href="javascript:history.back()">Tentar de novo</a></p>
-            <p><a style="color:#10B981" href="gestormoney://captura">Avisos do banco neste celular</a></p></body></html>"""
+            <p><a style="color:#10B981" href="gestormoney://captura">Avisos do banco</a></p></body></html>"""
     }
 }
 
