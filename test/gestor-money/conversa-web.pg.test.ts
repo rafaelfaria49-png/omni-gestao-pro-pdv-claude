@@ -139,7 +139,7 @@ describe.skipIf(!dbUrl)("conversa web com PostgreSQL descartável", () => {
     expect(contaLoja.status, await contaLoja.text()).toBe(201)
     const contarLoja = () => prisma.movimentacaoFinanceira.count({ where: { storeId: loja.id, valorCentavos: "12000" } })
     const daLoja = await snapshot(await POST(request(pessoalUrl, { tipo: "texto", id: randomUUID(), texto: "paguei 120 de luz da loja no pix" })))
-    expect(daLoja.historico.at(-1)?.resposta.join(" ")).toContain("Empresa · Loja teste conversa")
+    expect(daLoja.historico.at(-1)?.cartao?.linhas).toContainEqual({ rotulo: "Perfil", valor: "Empresa · Loja teste conversa" })
     expect(daLoja.rascunho?.confirmacao).toBeDefined()
     expect(await contarLoja()).toBe(0)
     expect((await snapshot(await POST(request(pessoalUrl, {
