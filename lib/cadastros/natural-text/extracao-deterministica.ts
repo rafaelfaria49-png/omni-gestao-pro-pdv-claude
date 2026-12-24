@@ -69,6 +69,10 @@ const RE_CUSTO = /cust(?:o|a|ou)?\b|me\s+custou?\b|paguei\b|pago\b|comprei?\b|ad
 const RE_VENDA =
   /vend(?:o|e|a|endo)?\b|pre[cç]o\b|por\b|sai\b|saindo\b|oferta\b|tabela\b|a\s+vista\b|no\s+cart[aã]o\b/i
 
+/** "10 unidades", "90 dias", "estoque 5": contagem ou prazo, nunca dinheiro. */
+const RE_CONTAGEM_DEPOIS = /^\s*(?:unidades?|unid|uns?|pe[cç]as?|p[cç]s?|itens?|caixas?|dias?|m[eê]s|meses|anos?)(?![\p{L}\d])/iu
+const RE_CONTAGEM_ANTES = /(?:estoque(?:\s+(?:inicial|atual|de))?|quantidade(?:\s+de)?|garantia(?:\s+de)?)\s*:?\s*$/i
+
 type RotuloDinheiro = "custo" | "venda" | null
 
 /** Classifica o contexto anterior ao valor: keyword mais próxima vence. */
@@ -117,6 +121,8 @@ function extrairDinheiro(texto: string): {
     const sufixoMoeda = (m[3] ?? "").trim().length > 0
     const temDecimalVirgula = digitos.includes(",")
     const antes = texto.slice(Math.max(0, m.index - 48), m.index)
+    if (!prefixoRs && !sufixoMoeda && !temDecimalVirgula
+      && (RE_CONTAGEM_DEPOIS.test(texto.slice(m.index + m[0].length)) || RE_CONTAGEM_ANTES.test(antes))) continue
     const rotulo = rotularDinheiro(antes)
     const valor = parseDinheiro(digitos)
     if (valor === null) continue
@@ -148,7 +154,7 @@ function escolherUnico<T>(
 
 function extrairEstoque(texto: string, avisos: string[]): ExtracaoSensivel<number> | null | "ambiguo" {
   const candidatos: Array<{ valor: number; evidencia: string }> = []
-  const reEstoque = /estoque(?:\s+(?:inicial|atual|de))?\s*(?:de\s*|:\s*)?(\d{1,6})\b/gi
+  const reEstoque = /(?:estoque|quantidade)(?:\s+(?:inicial|atual|de))?\s*(?:de\s*|:\s*)?(\d{1,6})\b/gi
   let m: RegExpExecArray | null
   for (;;) {
     m = reEstoque.exec(texto)

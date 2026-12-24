@@ -37,6 +37,11 @@ vi.mock("@/lib/auth/use-enterprise-permissions", () => ({ useEnterprisePermissio
 vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: "loja-a" }) }))
 vi.mock("@/components/configuracoes-v3/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock("sonner", () => ({ toast: { error: h.toastError, success: h.toastSuccess, info: h.toastInfo } }))
+vi.mock("@/app/actions/produto-ficha", () => ({
+  conferirProdutoExistente: vi.fn(async () => ({ ok: true, porCodigo: null, porSku: null })),
+  carregarApoioFicha: vi.fn(async () => ({ fotosLigadas: false, iaLigada: false, fotos: [] })),
+  removerFotoProduto: vi.fn(), definirCapaProduto: vi.fn(), escreverDescricaoProduto: vi.fn(),
+}))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
 vi.mock("@/app/actions/estoque", () => ({ getEstoqueResumo: vi.fn(async () => ({})) }))
 vi.mock("@/app/actions/cadastros", () => ({

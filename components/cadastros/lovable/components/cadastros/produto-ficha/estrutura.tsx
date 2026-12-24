@@ -1,0 +1,106 @@
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes } from "react";
+import { ChevronRight, X } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+/** Celular = a ficha ocupa a tela inteira e começa pela captura. */
+const CELULAR = "(max-width: 639px)";
+export function useCelular(): boolean {
+  const [celular, setCelular] = useState(() => typeof window !== "undefined" && window.matchMedia?.(CELULAR)?.matches === true);
+  useEffect(() => {
+    const media = window.matchMedia?.(CELULAR);
+    if (!media?.addEventListener) return;
+    const mudar = () => setCelular(media.matches);
+    media.addEventListener("change", mudar);
+    return () => media.removeEventListener("change", mudar);
+  }, []);
+  return celular;
+}
+
+/** Moldura da ficha: tela cheia no celular, janela larga no computador, rodapé sempre à vista. */
+export function FichaJanela({ titulo, onClose, children, rodape, sobreposicao, janelaRef }: {
+  titulo: string; onClose: () => void; children: ReactNode; rodape?: ReactNode; sobreposicao?: ReactNode; janelaRef?: Ref<HTMLDivElement>;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center sm:p-4 lg:p-6">
+      <div className="absolute inset-0 bg-foreground/40 backdrop-blur-sm" onClick={onClose} />
+      <div
+        ref={janelaRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={titulo}
+        className="relative outline-none flex h-full w-full min-w-0 flex-col overflow-hidden bg-card text-card-foreground shadow-2xl sm:h-auto sm:max-h-[94vh] sm:max-w-[75rem] sm:rounded-[20px] sm:border sm:border-border"
+      >
+        {/* Com a câmera ou a fala por cima, o resto da ficha sai do teclado e do leitor de tela. */}
+        <div inert={Boolean(sobreposicao)} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div data-omni-ui-kit="modal-header" className="flex shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-4 sm:px-7 sm:pb-4 sm:pt-5">
+          <h2 className="font-display min-w-0 truncate text-[22px] font-semibold leading-7 tracking-tight text-foreground">{titulo}</h2>
+          <button
+            type="button" onClick={onClose} aria-label="Fechar cadastro"
+            className="-mr-2.5 grid h-11 w-11 shrink-0 place-items-center rounded-[10px] text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="h-5 w-5" aria-hidden />
+          </button>
+        </div>
+        <div data-omni-ui-kit="modal-body" className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 pb-6 sm:px-7">{children}</div>
+        {rodape && <div className="shrink-0 border-t border-border bg-card px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-7 sm:py-4">{rodape}</div>}
+        </div>
+        {sobreposicao}
+      </div>
+    </div>
+  );
+}
+
+/** Aparência única dos campos. Azul = preenchido pela fala ou pela IA, ainda não conferido. */
+export function classeCampo(azul = false, erro = false): string {
+  return cn(
+    "w-full min-w-0 rounded-[10px] border px-3.5 text-base text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:ring-2 focus:ring-ring sm:text-[15px]",
+    azul ? "border-info/50 bg-info/10" : "border-input bg-background",
+    erro && "border-destructive",
+  );
+}
+
+export function Campo({ rotulo, htmlFor, className, children }: { rotulo: string; htmlFor?: string; className?: string; children: ReactNode }) {
+  return (
+    <div className={cn("min-w-0", className)}>
+      <label htmlFor={htmlFor} className="mb-1.5 block text-[13px] font-medium leading-[18px] text-foreground/80">{rotulo}</label>
+      {children}
+    </div>
+  );
+}
+
+type EntradaProps = InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement>; azul?: boolean; erro?: boolean };
+export function Entrada({ azul, erro, className, ref, ...props }: EntradaProps) {
+  return <input autoComplete="off" {...props} ref={ref} aria-invalid={erro || undefined} data-omni-ui-kit="control" data-preenchido={azul || undefined} className={cn(classeCampo(azul, erro), "h-[46px]", className)} />;
+}
+
+export function AreaTexto({ azul, className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { azul?: boolean }) {
+  return <textarea {...props} data-omni-ui-kit="control" data-preenchido={azul || undefined} className={cn(classeCampo(azul), "block min-h-[70px] resize-y py-3 leading-[21px]", className)} />;
+}
+
+export function TituloSecao({ children, className }: { children: ReactNode; className?: string }) {
+  return <h3 className={cn("font-display text-base font-semibold leading-[22px] text-foreground", className)}>{children}</h3>;
+}
+
+/** Linha recolhida com resumo do que tem dentro. Abre sozinha quando a fala preenche algo nela. */
+export function Linha({ titulo, resumo, aberta = false, preenchida = false, children }: { titulo: string; resumo: string; aberta?: boolean; preenchida?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement | null>(null);
+  const [inicial] = useState(aberta);
+  useEffect(() => { if (preenchida && ref.current) ref.current.open = true; }, [preenchida]);
+  return (
+    <details ref={ref} open={inicial} className="group min-w-0 border-b border-border">
+      <summary className="flex min-h-[50px] cursor-pointer list-none items-center gap-3 rounded-md py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-3">
+          <span className="shrink-0 font-medium text-foreground sm:w-[210px]">{titulo}</span>
+          <span className="min-w-0 truncate text-[13px] text-muted-foreground sm:text-sm">{resumo}</span>
+        </span>
+        <ChevronRight className="h-[18px] w-[18px] shrink-0 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden />
+      </summary>
+      <div className="min-w-0 pb-5 pt-2">{children}</div>
+    </details>
+  );
+}
+
+const BOTAO = "inline-flex min-w-0 items-center justify-center gap-2.5 rounded-[10px] text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45";
+export const botao = {
+  primario: cn(BOTAO, "bg-primary text-primary-foreground hover:bg-primary/90"),
+  escuro: cn(BOTAO, "bg-foreground text-background hover:bg-foreground/90"),
+  contorno: cn(BOTAO, "border border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground"),
+  leve: cn(BOTAO, "text-foreground hover:bg-accent hover:text-accent-foreground"),
+};

@@ -11,6 +11,7 @@ import {
 import { Badge, Card, Field, Input, Modal, SectionTitle, Select, Textarea, useToggle } from "./ui-kit";
 import { RoadmapPreviewDialog } from "@/components/ui/roadmap-preview-dialog";
 import { ProductAIModal, QualityScore, InteligenciaCadastros } from "./produto-ia";
+import type { ProdutoExistenteResumo } from "@/lib/cadastros/produto-ficha/conferencia";
 import { MovimentacaoEstoqueModal, HistoricoEstoqueGeralModal } from "./MovimentacaoEstoqueModal";
 import { getEstoqueResumo, type EstoqueResumo } from "@/app/actions/estoque";
 import { ClienteEditorDialog } from "./ClienteEditor";
@@ -1239,6 +1240,21 @@ export function ProdutosPanel({
   const modalidade = useToggle();
   const openNewProduct = onNewWithGrade ? modalidade.openIt : m.openIt;
   const [editing, setEditing] = useState<ProdutoDTO | null>(null);
+  // Código repetido na ficha: troca a ficha nova pela do produto já cadastrado.
+  const lojaAtualRef = useRef(storeId);
+  lojaAtualRef.current = storeId;
+  const abrirProdutoExistente = async (existente: ProdutoExistenteResumo) => {
+    const loja = storeId;
+    try {
+      const { produtos } = await listProdutosPaginado(loja, { q: existente.barras || existente.sku || existente.nome, pageSize: 50 });
+      if (lojaAtualRef.current !== loja) return;
+      const produto = produtos.find((p) => p.id === existente.id);
+      if (produto) setEditing(produto);
+      else toast.error("Não encontramos este produto na lista. Procure por ele em Produtos.");
+    } catch {
+      toast.error("Não foi possível abrir o produto agora. Tente de novo.");
+    }
+  };
   const [deleting, setDeleting] = useState<ProdutoDTO | null>(null);
   const [deleteResult, setDeleteResult] = useState<DeleteProdutoResult | null>(null);
   const [estoqueProduto, setEstoqueProduto] = useState<ProdutoDTO | null>(null);
@@ -2253,6 +2269,7 @@ export function ProdutosPanel({
         }}
         storeId={storeId}
         onSaved={refresh}
+        onOpenProduct={abrirProdutoExistente}
         productId={editing?.id}
         initial={
           editing

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { USERS, closeDb, evidence, field, login, noHorizontalOverflow, openNewProduct, productModal, readDb, STORES, switchStore } from "./support"
+import { USERS, closeDb, closeProduct, evidence, field, login, noHorizontalOverflow, openNewProduct, productModal, readDb, STORES, switchStore } from "./support"
 
 test.afterAll(closeDb)
 
@@ -22,7 +22,9 @@ for (const width of [1440, 390, 320]) {
     await expect(field(modal, "Nome")).toHaveAttribute("placeholder", "Ex.: Pão francês")
     await expect(modal.getByLabel("Nome", { exact: true })).toBeFocused()
     await page.keyboard.press("Tab")
-    await expect(modal.getByLabel("Categoria", { exact: true })).toBeFocused()
+    // No celular o preço vem antes da categoria; o foco segue dentro da ficha.
+    if (width < 640) await expect(modal.locator(":focus")).toHaveCount(1)
+    else await expect(modal.getByLabel("Categoria", { exact: true })).toBeFocused()
     await page.keyboard.press("Escape")
     await expect(modal.getByLabel("Código de barras", { exact: true })).toBeVisible()
     await expect(modal.getByLabel("Preço venda (R$ / UN)", { exact: true })).toBeVisible()
@@ -31,7 +33,7 @@ for (const width of [1440, 390, 320]) {
     await noHorizontalOverflow(page)
     expect(await modal.locator('[data-omni-ui-kit="modal-body"]').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     await page.screenshot({ path: evidence(`produto-${width}.png`), fullPage: true })
-    await modal.getByRole("button", { name: "Cancelar" }).click()
+    await closeProduct(page)
     await expect(productModal(page)).toHaveCount(0)
     expect(await (await readDb()).produto.count({ where: { storeId: STORES.padaria } })).toBe(before)
     await context.close()

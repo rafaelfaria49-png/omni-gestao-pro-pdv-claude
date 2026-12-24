@@ -37,6 +37,11 @@ vi.mock("@/lib/use-store-business", () => ({ useStoreBusiness: () => ({
   resource: (key: Parameters<typeof resolveBusinessResource>[1]) => resolveBusinessResource(h.capabilities, key, undefined, true),
 }) }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+vi.mock("@/app/actions/produto-ficha", () => ({
+  conferirProdutoExistente: vi.fn(async () => ({ ok: true, porCodigo: null, porSku: null })),
+  carregarApoioFicha: vi.fn(async () => ({ fotosLigadas: false, iaLigada: false, fotos: [] })),
+  removerFotoProduto: vi.fn(), definirCapaProduto: vi.fn(), escreverDescricaoProduto: vi.fn(),
+}))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
 vi.mock("@/app/actions/cadastros", () => ({
   listCategorias: h.listCategorias, listMarcas: vi.fn(async () => []),

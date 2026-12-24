@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import {
-  STORES, USERS, capabilitiesOf, closeDb, field, login, openCadastrosProdutos, openGeral, openNewProduct,
+  STORES, USERS, capabilitiesOf, closeDb, field, login, openCadastrosProdutos, openGeral, openNewProduct, openProductSection,
   productModal, readDb, rowOf, saveProductAndConfirm, searchProduct, switchStore,
 } from "./support"
 
@@ -148,6 +148,7 @@ test("Acessórios: compatibilidade e acessórios sem assistência técnica", asy
   await test.step("Novo acessório com compatibilidade explícita", async () => {
     const modal = await openNewProduct(page)
     await field(modal, "Nome").fill("Capinha sintética D")
+    await openProductSection(modal, "Compatibilidade")
     await modal.getByRole("checkbox", { name: "Possui compatibilidade com aparelhos" }).check()
     await modal.getByRole("checkbox", { name: "É um acessório para aparelhos" }).check()
     await modal.getByLabel("Modelo compatível").fill("Modelo Sintético D1")
