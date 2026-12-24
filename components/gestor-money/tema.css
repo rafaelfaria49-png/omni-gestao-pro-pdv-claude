@@ -21,6 +21,18 @@ html:has(.gm-tema) {
   --border: #283a34;
   --input: #283a34;
   --ring: #34d399;
+
+  /* Cartão do saldo, avisos e gráficos do Início */
+  --gm-destaque: #0f3a30;
+  --gm-destaque-texto: #ffffff;
+  --gm-destaque-suave: #d5ebe3;
+  --gm-comprometido: #c98d1f;
+  --gm-livre: #35a07a;
+  --gm-aviso: #33270f;
+  --gm-aviso-texto: #fbd58a;
+  --gm-atraso: #43202a;
+  --gm-atraso-texto: #fb7185;
+  --gm-barra: #4f8372;
 }
 
 /*
@@ -62,4 +74,10 @@ html:is(.light, .soft-ice, .neon-ice, .violet-ice, .coffee-cream):has(.gm-tema) 
   --border: #dfe7e3;
   --input: #dfe7e3;
   --ring: #047857;
+  --gm-destaque: #073b31;
+  --gm-aviso: #fff4dc;
+  --gm-aviso-texto: #6b4305;
+  --gm-atraso: #fbe3e7;
+  --gm-atraso-texto: #c11f3e;
+  --gm-barra: #6f9b8b;
 }

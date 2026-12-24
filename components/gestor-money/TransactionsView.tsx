@@ -1,450 +1,334 @@
 "use client"
 
 import * as React from "react"
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, Download, List, Loader2, Paperclip, Search } from "lucide-react"
+import { ChevronDown, ChevronLeft, ChevronRight, Download, List, Loader2, RotateCcw, Search, SlidersHorizontal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import type { ConsultaFinanceiraSnapshot, FinanceiroPerfilSeletor, OperacaoFeedback } from "@/lib/gestor-money/contracts"
-import { MEIOS_PAGAMENTO_GASTO } from "@/lib/gestor-money/contracts"
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import type { ConsultaFinanceiraSnapshot, OperacaoFeedback } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
-import { formatarCentavosBRL, formatarDataBR, formatarTamanhoArquivo, hojeSaoPaulo, parseBRLParaCentavos } from "@/lib/gestor-money/money"
+import { periodoEmAberto } from "@/lib/gestor-money/inicio"
+import { formatarCentavosBRL, formatarDataBR, hojeSaoPaulo } from "@/lib/gestor-money/money"
 import {
   exportarHistoricoCsv,
   filtrarHistoricoMovimentacoes,
-  historicoMovimentacoesDemonstracao,
-  horaMovimentacao,
+  periodoDoMes,
   periodoMovimentacoesAtual,
-  rotuloFormaMovimentacao,
+  rotuloDia,
+  rotuloPeriodo,
   rotulosMovimentacao,
-  rotulosSituacaoMovimentacao,
-  type AjusteMovimentacao,
+  totaisMovimentacoes,
   type FiltrosMovimentacoes,
   type MovimentacaoHistorico,
   type PeriodoMovimentacoes,
-  type ReferenciaMovimentacao,
 } from "@/lib/gestor-money/transactions"
 import { cn } from "@/lib/utils"
-import { EmptyStateCard } from "./shared"
+import { comSinal, EmptyStateCard, FOLHA, SELECT_CLASS, VALOR_OCULTO } from "./shared"
+import { TransactionRow, TransactionSheet, useMovimentacoes } from "./TransactionSheet"
 
+type Tipo = FiltrosMovimentacoes["tipo"]
 const FILTROS_VAZIOS: FiltrosMovimentacoes = { busca: "", contaId: "", categoriaId: "", tipo: "", situacao: "" }
 const LIMITE_PAGINA = 30
-const SELECT_CLASS = "h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-const ROTULOS_REFERENCIA: Record<ReferenciaMovimentacao["tipo"], string> = {
-  venda: "Venda vinculada",
-  ordem_servico: "Ordem de serviço vinculada",
-  movimento_original: "Lançamento original",
-  correcao: "Lançamento corrigido",
+const TIPOS_RAPIDOS: Array<{ tipo: Tipo; rotulo: string }> = [
+  { tipo: "", rotulo: "Tudo" },
+  { tipo: "entrada", rotulo: "Entradas" },
+  { tipo: "saida", rotulo: "Saídas" },
+  { tipo: "a_pagar", rotulo: "A pagar" },
+  { tipo: "a_receber", rotulo: "A receber" },
+]
+const SITUACOES: Array<{ situacao: FiltrosMovimentacoes["situacao"]; rotulo: string }> = [
+  { situacao: "", rotulo: "Todas" },
+  { situacao: "realizado", rotulo: "Realizada" },
+  { situacao: "pendente", rotulo: "Em aberto" },
+  { situacao: "vencido", rotulo: "Vencida" },
+  { situacao: "estornado", rotulo: "Estornada" },
+  { situacao: "cancelado", rotulo: "Cancelada" },
+]
+
+const mesmoPeriodo = (a: PeriodoMovimentacoes, b: PeriodoMovimentacoes) => a.dataInicio === b.dataInicio && a.dataFim === b.dataFim
+const dataPlausivel = (dia: string) => /^20\d\d-\d\d-\d\d$/.test(dia)
+
+function porDia(linhas: MovimentacaoHistorico[]) {
+  const dias = new Map<string, MovimentacaoHistorico[]>()
+  for (const linha of linhas) dias.set(linha.dia, [...(dias.get(linha.dia) ?? []), linha])
+  return [...dias]
 }
 
-function contaVisivel(linha: MovimentacaoHistorico) {
-  return linha.sentidos.map(conta => conta.nome).join(" → ")
-}
-
-export function TransactionsView({ snapshot, gateway, onChanged }: {
+export function TransactionsView({ snapshot, gateway, onChanged, tipoInicial = "", oculto = false, podeBaixarPlanilha = true }: {
   snapshot: ConsultaFinanceiraSnapshot
   gateway: GestorMoneyGateway
   onChanged: (feedback: OperacaoFeedback) => Promise<void> | void
+  tipoInicial?: Tipo
+  oculto?: boolean
+  /** O app Android não salva arquivos gerados na página. */
+  podeBaixarPlanilha?: boolean
 }) {
-  const { tipo, perfilId, storeId } = snapshot.perfil
-  const seletor = React.useMemo<FinanceiroPerfilSeletor>(() => tipo === "PESSOAL"
-    ? { tipo, perfilId } : { tipo, perfilId, storeId }, [tipo, perfilId, storeId])
-  const [periodo, setPeriodo] = React.useState(() => periodoMovimentacoesAtual(snapshot.asOf))
-  const [rascunhoPeriodo, setRascunhoPeriodo] = React.useState(periodo)
-  const [filtros, setFiltros] = React.useState(FILTROS_VAZIOS)
+  const hoje = hojeSaoPaulo(new Date(snapshot.asOf))
+  const [periodo, setPeriodo] = React.useState(() => tipoInicial === "a_pagar" || tipoInicial === "a_receber"
+    ? periodoEmAberto(snapshot, tipoInicial) : periodoMovimentacoesAtual(snapshot.asOf))
+  const [filtros, setFiltros] = React.useState({ ...FILTROS_VAZIOS, tipo: tipoInicial })
   const [limite, setLimite] = React.useState(LIMITE_PAGINA)
-  const [aberto, setAberto] = React.useState<string | null>(null)
-  const [atualizacao, setAtualizacao] = React.useState(0)
-  const [erroPeriodo, setErroPeriodo] = React.useState("")
-  const chaveConsulta = `${perfilId}:${periodo.dataInicio}:${periodo.dataFim}:${snapshot.asOf}:${atualizacao}`
-  const [resultado, setResultado] = React.useState<{ chave: string; linhas: MovimentacaoHistorico[]; erro?: string }>()
-  const atual = resultado?.chave === chaveConsulta ? resultado : undefined
-  const linhas = React.useMemo(() => atual ? filtrarHistoricoMovimentacoes(atual.linhas, filtros) : [], [atual, filtros])
-
+  const [verFuturas, setVerFuturas] = React.useState(false)
+  const [filtrosAbertos, setFiltrosAbertos] = React.useState(false)
+  const [aberta, setAberta] = React.useState<MovimentacaoHistorico | null>(null)
+  const { linhas: todas, erro, tentarNovamente } = useMovimentacoes(snapshot, gateway, periodo)
+  const linhas = React.useMemo(() => {
+    const filtradas = todas ? filtrarHistoricoMovimentacoes(todas, filtros) : []
+    // Obrigações em ordem de vencimento: a mais atrasada primeiro.
+    return filtros.tipo === "a_pagar" || filtros.tipo === "a_receber" ? filtradas.reverse() : filtradas
+  }, [todas, filtros])
+  const faixaTipos = React.useRef<HTMLDivElement>(null)
+  // Quem chega pelo Início com "A receber" precisa ver o filtro que está em uso.
   React.useEffect(() => {
-    const control = new AbortController()
-    const buscar = async () => {
-      try {
-        if (!gateway.obterMovimentacoes && gateway.mode === "real") throw new Error("O histórico está indisponível.")
-        const rows = gateway.obterMovimentacoes
-          ? await gateway.obterMovimentacoes(seletor, periodo, control.signal)
-          : historicoMovimentacoesDemonstracao(snapshot, periodo)
-        if (!control.signal.aborted) setResultado({ chave: chaveConsulta, linhas: rows })
-      } catch {
-        if (!control.signal.aborted) {
-          setResultado({ chave: chaveConsulta, linhas: [], erro: "Não foi possível carregar o histórico deste perfil." })
-        }
-      }
-    }
-    void buscar()
-    return () => control.abort()
-  }, [chaveConsulta, gateway, periodo, seletor, snapshot])
+    const faixa = faixaTipos.current
+    const ativa = faixa?.querySelector<HTMLElement>("[aria-pressed=true]")
+    if (faixa && ativa) faixa.scrollLeft = ativa.offsetLeft - (faixa.clientWidth - ativa.offsetWidth) / 2
+  }, [filtros.tipo])
+  const icones = React.useMemo(() => new Map(snapshot.categorias.map(c => [c.id, c.icone])), [snapshot.categorias])
 
+  // Em "Tudo", o que ainda vai vencer fica recolhido: a lista começa pelo que já aconteceu.
+  const futuras = filtros.tipo === "" ? linhas.filter(linha => linha.dia > hoje) : []
+  const passadas = futuras.length > 0 ? linhas.filter(linha => linha.dia <= hoje) : linhas
+  const recolher = futuras.length > 0 && passadas.length > 0
+  const visiveis = recolher ? passadas : linhas
+  const totais = totaisMovimentacoes(linhas)
+  const soObrigacoes = filtros.tipo === "a_pagar" || filtros.tipo === "a_receber"
+  const mesAtual = periodoMovimentacoesAtual(snapshot.asOf)
+  const filtrosAtivos = [filtros.contaId, filtros.categoriaId, filtros.situacao, !TIPOS_RAPIDOS.some(t => t.tipo === filtros.tipo)].filter(Boolean).length
+
+  const mudarPeriodo = (novo: PeriodoMovimentacoes) => {
+    setPeriodo(novo)
+    setLimite(LIMITE_PAGINA)
+    setVerFuturas(false)
+  }
   const mudarFiltro = <K extends keyof FiltrosMovimentacoes>(campo: K, valor: FiltrosMovimentacoes[K]) => {
     setFiltros(atuais => ({ ...atuais, [campo]: valor }))
     setLimite(LIMITE_PAGINA)
-    setAberto(null)
   }
-
-  const aplicarPeriodo = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!rascunhoPeriodo.dataInicio || !rascunhoPeriodo.dataFim || rascunhoPeriodo.dataInicio > rascunhoPeriodo.dataFim) {
-      setErroPeriodo("A data inicial deve ser anterior ou igual à data final.")
-      return
-    }
-    setErroPeriodo("")
-    setLimite(LIMITE_PAGINA)
-    setAberto(null)
-    setPeriodo(rascunhoPeriodo)
+  const limpar = () => {
+    setFiltros(FILTROS_VAZIOS)
+    mudarPeriodo(mesAtual)
   }
-
   const exportar = () => {
     const url = URL.createObjectURL(new Blob([exportarHistoricoCsv(linhas)], { type: "text/csv;charset=utf-8" }))
     const link = document.createElement("a")
     link.href = url
-    link.download = `movimentacoes-${tipo.toLowerCase()}-${periodo.dataInicio}-${periodo.dataFim}.csv`
+    link.download = `movimentacoes-${snapshot.perfil.tipo.toLowerCase()}-${periodo.dataInicio}-${periodo.dataFim}.csv`
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
+  const dinheiro = (centavos: bigint) => oculto ? VALOR_OCULTO : comSinal(centavos)
+  const semSinal = (centavos: bigint) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
+
+  const lista = (itens: MovimentacaoHistorico[]) => porDia(itens).map(([dia, doDia]) => {
+    // O total do dia considera todos os movimentos dele, mesmo os que ainda não foram mostrados.
+    const { resultado, entrou, saiu } = totaisMovimentacoes(linhas.filter(linha => linha.dia === dia))
+    return (
+      <section key={dia} aria-label={rotuloDia(dia, hoje)}>
+        <div className="flex items-baseline justify-between gap-3 px-1 pb-2 pt-4">
+          <h3 className="text-[15px] font-semibold">{rotuloDia(dia, hoje)}</h3>
+          {(entrou !== BigInt(0) || saiu !== BigInt(0)) && <p className="text-sm tabular-nums text-muted-foreground">{dinheiro(resultado)}</p>}
+        </div>
+        <div className="divide-y divide-border rounded-[1.25rem] border border-border bg-card px-3.5">
+          {doDia.map(linha => <TransactionRow key={linha.id} linha={linha} icones={icones} oculto={oculto} onAbrir={() => setAberta(linha)} />)}
+        </div>
+      </section>
+    )
+  })
 
   return (
-    <section className="min-w-0 space-y-5" aria-labelledby="gm-transactions-title" data-testid="gestor-money-movimentacoes">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h2 id="gm-transactions-title" className="font-display text-xl font-bold text-foreground">Movimentações</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Acompanhe o que entrou, o que saiu e o que ainda está em aberto.</p>
+    <section className="gm-toque mx-auto min-w-0 max-w-3xl" aria-labelledby="gm-transactions-title" data-testid="gestor-money-movimentacoes">
+      <header className="flex flex-wrap items-center justify-between gap-x-3">
+        <h2 id="gm-transactions-title" className="font-display text-[1.375rem] font-semibold tracking-tight">Movimentos</h2>
+        <div role="group" aria-label="Período" className="-mr-3 ml-auto flex items-center">
+          <Button type="button" size="icon" variant="ghost" className="gm-toque-pilula w-12" aria-label="Mês anterior"
+            onClick={() => mudarPeriodo(periodoDoMes(periodo.dataInicio.slice(0, 7), -1))}><ChevronLeft className="size-5" /></Button>
+          <p aria-live="polite" className="text-[15px] font-semibold">{rotuloPeriodo(periodo, hoje)}</p>
+          <Button type="button" size="icon" variant="ghost" className="gm-toque-pilula w-12" aria-label="Próximo mês"
+            onClick={() => mudarPeriodo(periodoDoMes(periodo.dataFim.slice(0, 7), 1))}><ChevronRight className="size-5" /></Button>
         </div>
-        <Button type="button" variant="outline" className="h-11 self-start sm:self-auto" onClick={exportar} disabled={!linhas.length}>
-          <Download aria-hidden="true" className="size-4" />
-          Exportar CSV
-        </Button>
       </header>
 
-      <div className="space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
-        <form onSubmit={aplicarPeriodo} className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-          {([{ key: "dataInicio", label: "De" }, { key: "dataFim", label: "Até" }] as const).map(({ key, label }) => (
-            <div key={key} className="min-w-0 space-y-1.5">
-              <Label htmlFor={`gm-transactions-${key}`}>{label}</Label>
-              <Input id={`gm-transactions-${key}`} type="date" required className="h-11 min-w-0 px-2"
-                value={rascunhoPeriodo[key]} onChange={e => setRascunhoPeriodo(atual => ({ ...atual, [key]: e.target.value }))} />
-            </div>
-          ))}
-          <Button type="submit" variant="secondary" className="col-span-2 h-11 sm:col-span-1">Aplicar período</Button>
-          {erroPeriodo && <p role="alert" className="col-span-full text-sm text-destructive">{erroPeriodo}</p>}
-        </form>
-        <div className="space-y-1.5">
-          <Label htmlFor="gm-transactions-search">Buscar no histórico</Label>
-          <div className="relative">
-            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input id="gm-transactions-search" type="search" placeholder="Descrição, conta ou referência"
-              className="h-11 pl-9" value={filtros.busca} onChange={e => mudarFiltro("busca", e.target.value)} />
-          </div>
+      <div className="mt-1.5 flex gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
+          <Input type="search" aria-label="Buscar movimentos" placeholder="Buscar" className="bg-card pl-11 [--density-control-text:1rem] dark:bg-card"
+            value={filtros.busca} onChange={e => mudarFiltro("busca", e.target.value)} />
         </div>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="min-w-0 space-y-1.5">
-            <Label htmlFor="gm-transactions-conta">Conta</Label>
-            <select id="gm-transactions-conta" className={SELECT_CLASS} value={filtros.contaId} onChange={e => mudarFiltro("contaId", e.target.value)}>
-              <option value="">Todas as contas</option>
-              {snapshot.contas.map(conta => <option key={conta.id} value={conta.id}>{conta.nome}</option>)}
-            </select>
-          </div>
-          <div className="min-w-0 space-y-1.5">
-            <Label htmlFor="gm-transactions-categoria">Categoria</Label>
-            <select id="gm-transactions-categoria" className={SELECT_CLASS} value={filtros.categoriaId} onChange={e => mudarFiltro("categoriaId", e.target.value)}>
-              <option value="">Todas as categorias</option>
-              {snapshot.categorias.map(categoria => <option key={categoria.id} value={categoria.id}>{categoria.nome}</option>)}
-            </select>
-          </div>
-          <div className="min-w-0 space-y-1.5">
-            <Label htmlFor="gm-transactions-tipo">Tipo</Label>
-            <select id="gm-transactions-tipo" className={SELECT_CLASS} value={filtros.tipo}
-              onChange={e => mudarFiltro("tipo", e.target.value as FiltrosMovimentacoes["tipo"])}>
-              <option value="">Todos os tipos</option>
-              <option value="entrada">Entradas de dinheiro</option>
-              <option value="saida">Saídas de dinheiro</option>
-              {Object.entries(rotulosMovimentacao).map(([valor, label]) => <option key={valor} value={valor}>{label}</option>)}
-            </select>
-          </div>
-          <div className="min-w-0 space-y-1.5">
-            <Label htmlFor="gm-transactions-situacao">Situação</Label>
-            <select id="gm-transactions-situacao" className={SELECT_CLASS} value={filtros.situacao}
-              onChange={e => mudarFiltro("situacao", e.target.value as FiltrosMovimentacoes["situacao"])}>
-              <option value="">Todas as situações</option>
-              {Object.entries(rotulosSituacaoMovimentacao).map(([valor, label]) => <option key={valor} value={valor}>{label}</option>)}
-            </select>
-          </div>
-        </div>
+        <Button type="button" size="icon" variant="outline" className="relative w-12 shrink-0 bg-card" onClick={() => setFiltrosAbertos(true)}
+          aria-haspopup="dialog" aria-label={filtrosAtivos ? `Filtros (${filtrosAtivos} em uso)` : "Filtros"}>
+          <SlidersHorizontal className="size-5" />
+          {filtrosAtivos > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-5 rounded-full bg-primary px-1 text-center text-[11px] font-bold leading-5 text-primary-foreground">{filtrosAtivos}</span>}
+        </Button>
       </div>
 
-      {!atual && (
-        <p role="status" className="flex items-center gap-2 px-1 py-4 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> Carregando movimentações…
-        </p>
+      <div ref={faixaTipos} role="group" aria-label="Mostrar" className="gm-toque-pilula relative -mx-3.5 mt-3 flex gap-2 overflow-x-auto px-3.5 pb-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">
+        {[...TIPOS_RAPIDOS, ...TIPOS_RAPIDOS.some(t => t.tipo === filtros.tipo) ? [] : [{ tipo: filtros.tipo, rotulo: rotulosMovimentacao[filtros.tipo as MovimentacaoHistorico["classe"]] }]]
+          .map(({ tipo, rotulo }) => <Pilula key={tipo} ativa={filtros.tipo === tipo} onClick={() => mudarFiltro("tipo", tipo)}>{rotulo}</Pilula>)}
+      </div>
+
+      {todas && !erro && linhas.length > 0 && (
+        <dl className="mt-3 flex flex-wrap justify-between gap-x-3 gap-y-1.5 px-1">
+          {(soObrigacoes
+            ? [{ rotulo: "Total em aberto", valor: semSinal(totais.emAberto), positivo: false }]
+            : [{ rotulo: "Entrou", valor: semSinal(totais.entrou), positivo: totais.entrou > BigInt(0) },
+              { rotulo: "Saiu", valor: semSinal(totais.saiu), positivo: false },
+              { rotulo: "Resultado", valor: semSinal(totais.resultado), positivo: false }]
+          ).map(({ rotulo, valor, positivo }) => (
+            <div key={rotulo}>
+              <dt className="text-[13px] text-muted-foreground">{rotulo}</dt>
+              <dd className={cn("whitespace-nowrap text-sm font-semibold tabular-nums", positivo && !oculto && "text-primary")}>{valor}</dd>
+            </div>
+          ))}
+        </dl>
       )}
-      {atual?.erro && (
-        <EmptyStateCard icon={<List className="size-5" />} title="Histórico indisponível" description={atual.erro}
-          actionLabel="Tentar novamente" onAction={() => setAtualizacao(n => n + 1)} />
-      )}
-      {atual && !atual.erro && !linhas.length && (
-        <EmptyStateCard icon={<List className="size-5" />} title="Nenhum lançamento encontrado"
-          description="Altere o período, a busca ou os filtros para consultar outros lançamentos." />
-      )}
-      {linhas.length > 0 && (
-        <div className="space-y-3">
-          <p aria-live="polite" className="px-1 text-sm tabular-nums text-muted-foreground">
-            {linhas.length} {linhas.length === 1 ? "lançamento" : "lançamentos"} de {formatarDataBR(periodo.dataInicio)} a {formatarDataBR(periodo.dataFim)}
+
+      <div className="mt-1">
+        {!todas ? (
+          <p role="status" className="flex items-center gap-2 px-1 py-6 text-[15px] text-muted-foreground">
+            <Loader2 aria-hidden="true" className="size-5 motion-safe:animate-spin" />Carregando movimentos…
           </p>
-          <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
-            {linhas.slice(0, limite).map((linha, i) => {
-              const expandido = aberto === linha.id
-              return <TransactionRow key={linha.id} linha={linha} expandido={expandido} showDay={i === 0 || linhas[i - 1].dia !== linha.dia}
-                alternar={() => setAberto(expandido ? null : linha.id)} snapshot={snapshot} gateway={gateway} seletor={seletor} onChanged={onChanged} />
-            })}
-          </ul>
-          {linhas.length > limite && (
-            <Button variant="outline" type="button" className="h-11" onClick={() => setLimite(n => n + LIMITE_PAGINA)}>
-              Mostrar mais lançamentos
+        ) : erro ? (
+          <div className="pt-4"><EmptyStateCard icon={<List className="size-5" />} title="Histórico indisponível" description="Não foi possível carregar os movimentos deste perfil."
+            actionLabel="Tentar novamente" onAction={tentarNovamente} /></div>
+        ) : linhas.length === 0 ? (
+          <div className="pt-4"><EmptyStateCard icon={<List className="size-5" />} title="Nenhum movimento encontrado"
+            description={todas.length > 0 ? "Nada combina com a busca ou os filtros deste período." : "Não há movimentos neste período."}
+            actionLabel={todas.length > 0 ? "Limpar filtros" : undefined} onAction={limpar} /></div>
+        ) : (
+          <>
+            <p aria-live="polite" className="sr-only">
+              {linhas.length} {linhas.length === 1 ? "movimento" : "movimentos"} de {formatarDataBR(periodo.dataInicio)} a {formatarDataBR(periodo.dataFim)}
+            </p>
+            {recolher && (
+              <>
+                <button type="button" aria-expanded={verFuturas} onClick={() => setVerFuturas(!verFuturas)}
+                  className="mt-3 flex min-h-13 w-full items-center gap-2 rounded-2xl border border-dashed border-border px-3.5 text-left text-[15px] font-medium focus-visible:outline-2 focus-visible:outline-ring">
+                  <span className="min-w-0 flex-1">{futuras.length} {futuras.length === 1 ? "conta" : "contas"} por vencer</span>
+                  <ChevronDown aria-hidden="true" className={cn("size-5 shrink-0 text-muted-foreground motion-safe:transition-transform", verFuturas && "rotate-180")} />
+                </button>
+                {verFuturas && lista([...futuras].reverse())}
+              </>
+            )}
+            {lista(visiveis.slice(0, limite))}
+            {visiveis.length > limite && (
+              <Button variant="outline" type="button" className="mt-4 w-full bg-card font-semibold" onClick={() => setLimite(n => n + LIMITE_PAGINA)}>Mostrar mais</Button>
+            )}
+          </>
+        )}
+      </div>
+
+      <TransactionSheet linha={aberta} onFechar={() => setAberta(null)} snapshot={snapshot} gateway={gateway} onChanged={onChanged} />
+      <Sheet open={filtrosAbertos} onOpenChange={setFiltrosAbertos}>
+        <SheetContent side="bottom" className={cn(FOLHA, "pb-0 [&>button:last-child]:right-1.5 [&>button:last-child]:top-1.5")} data-testid="transactions-filters">
+          <SheetTitle className="font-display text-xl font-semibold tracking-tight">Filtros</SheetTitle>
+          <SheetDescription className="sr-only">Período, conta, categoria, tipo e situação dos movimentos.</SheetDescription>
+          <FiltroPeriodo periodo={periodo} mesAtual={mesAtual} onMudar={mudarPeriodo} />
+          <div className="mt-4 grid grid-cols-2 gap-x-2.5 gap-y-4">
+            <Selecao rotulo="Conta" valor={filtros.contaId} onMudar={valor => mudarFiltro("contaId", valor)}
+              opcoes={[["", "Todas"], ...snapshot.contas.map(conta => [conta.id, conta.nome])]} />
+            <Selecao rotulo="Categoria" valor={filtros.categoriaId} onMudar={valor => mudarFiltro("categoriaId", valor)}
+              opcoes={[["", "Todas"], ...snapshot.categorias.map(categoria => [categoria.id, categoria.nome])]} />
+            <Selecao className="col-span-2" rotulo="Tipo" valor={filtros.tipo} onMudar={valor => mudarFiltro("tipo", valor as Tipo)}
+              opcoes={[["", "Todos"], ["entrada", "Entradas de dinheiro"], ["saida", "Saídas de dinheiro"], ...Object.entries(rotulosMovimentacao)]} />
+          </div>
+          <Grupo titulo="Situação">
+            {SITUACOES.map(({ situacao, rotulo }) => (
+              <Pilula key={situacao} ativa={filtros.situacao === situacao} onClick={() => mudarFiltro("situacao", situacao)}>{rotulo}</Pilula>
+            ))}
+          </Grupo>
+          <div className="sticky bottom-0 -mx-4 mt-4 border-t border-border bg-background px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+            <Button type="button" className="gm-toque-principal w-full font-semibold" onClick={() => setFiltrosAbertos(false)}>
+              {!todas ? "Carregando…" : linhas.length === 0 ? "Nenhum movimento encontrado" : `Ver ${linhas.length} ${linhas.length === 1 ? "movimento" : "movimentos"}`}
             </Button>
-          )}
-        </div>
-      )}
+            <div className="mt-2 grid auto-cols-fr grid-flow-col gap-2">
+              <Button type="button" variant="outline" className="min-w-0 bg-card font-semibold" onClick={limpar}><RotateCcw className="size-4" />Limpar</Button>
+              {podeBaixarPlanilha && (
+                <Button type="button" variant="outline" className="min-w-0 bg-card px-2 font-semibold" disabled={!linhas.length} onClick={exportar}><Download className="size-4" />Baixar planilha</Button>
+              )}
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
     </section>
   )
 }
 
-function TransactionRow({ linha, expandido, showDay, alternar, snapshot, gateway, seletor, onChanged }: {
-  linha: MovimentacaoHistorico
-  expandido: boolean
-  showDay: boolean
-  alternar: () => void
-  snapshot: ConsultaFinanceiraSnapshot
-  gateway: GestorMoneyGateway
-  seletor: FinanceiroPerfilSeletor
-  onChanged: (feedback: OperacaoFeedback) => Promise<void> | void
-}) {
-  const detalheId = React.useId()
-  const sentido = linha.sentidos[0].sentido
-  const transferencia = linha.classe === "transferencia"
-  const Icon = transferencia ? ArrowLeftRight : sentido === "entrada" ? ArrowDownLeft : sentido === "saida" ? ArrowUpRight : List
-  const prefixo = transferencia ? "" : sentido === "entrada" ? "+" : sentido === "saida" ? "−" : ""
+function Pilula({ ativa, onClick, children }: { ativa: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <li>
-      {showDay && <p className="bg-muted/40 px-4 py-2.5 text-sm font-semibold text-foreground first:rounded-t-2xl">{formatarDataBR(linha.dia)}</p>}
-      <button type="button" aria-expanded={expandido} aria-controls={detalheId} onClick={alternar}
-        className="flex w-full items-center gap-2 px-3 py-3 text-left transition-colors hover:bg-muted/30 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring sm:gap-3 sm:px-4">
-        <span className={cn("hidden size-9 shrink-0 place-items-center rounded-xl sm:grid",
-          !transferencia && sentido === "entrada" ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground")}>
-          <Icon aria-hidden className="size-4" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block break-words text-sm font-semibold text-foreground">{linha.descricao || rotulosMovimentacao[linha.classe]}</span>
-          <span className="mt-0.5 block break-words text-xs text-muted-foreground">
-            {rotulosMovimentacao[linha.classe]} · {contaVisivel(linha)}
-          </span>
-        </span>
-        <span className="shrink-0 text-right">
-          <span className={cn("block text-sm font-bold tabular-nums", !transferencia && sentido === "entrada"
-            ? "text-primary" : "text-foreground")}>{prefixo}{formatarCentavosBRL(linha.valorCentavos)}</span>
-          <span className="mt-0.5 block text-xs text-muted-foreground">{rotulosSituacaoMovimentacao[linha.situacao]}</span>
-        </span>
-        <ChevronDown aria-hidden className={cn("size-4 shrink-0 text-muted-foreground motion-safe:transition-transform", expandido && "rotate-180")} />
-      </button>
-      <div id={detalheId} hidden={!expandido}>
-        {expandido && <TransactionDetail linha={linha} snapshot={snapshot} gateway={gateway} seletor={seletor} onChanged={onChanged} />}
-      </div>
-    </li>
+    <Button type="button" variant={ativa ? "default" : "outline"} aria-pressed={ativa} onClick={onClick}
+      className={cn("shrink-0 px-3.5 font-semibold [--density-control-text:0.875rem]", !ativa && "bg-card")}>{children}</Button>
   )
 }
 
-function TransactionDetail({ linha, snapshot, gateway, seletor, onChanged }: {
-  linha: MovimentacaoHistorico
-  snapshot: ConsultaFinanceiraSnapshot
-  gateway: GestorMoneyGateway
-  seletor: FinanceiroPerfilSeletor
-  onChanged: (feedback: OperacaoFeedback) => Promise<void> | void
-}) {
-  const [downloadId, setDownloadId] = React.useState<string | null>(null)
-  const [erro, setErro] = React.useState("")
-  const podeBaixar = gateway.mode === "synthetic" || Boolean(snapshot.storageDiagnostico?.runtimeLiberado)
-  const baixar = async (arquivo: MovimentacaoHistorico["documentos"][number]) => {
-    setErro("")
-    setDownloadId(arquivo.id)
-    try {
-      const { signedUrl } = await gateway.obterDownloadComprovante(seletor, arquivo.id)
-      const link = document.createElement("a")
-      link.href = signedUrl
-      link.target = "_blank"
-      link.rel = "noopener noreferrer"
-      link.download = arquivo.nomeArquivo
-      link.click()
-    } catch {
-      setErro("Não foi possível baixar este comprovante.")
-    } finally {
-      setDownloadId(null)
-    }
-  }
-  return <div className="space-y-4 border-t border-border/70 bg-muted/20 px-4 py-4 sm:pl-16">
-    <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-      <div className="min-w-0">
-        <dt className="text-xs text-muted-foreground">{linha.ocorridoEm ? "Data da movimentação" : "Vencimento"}</dt>
-        <dd className="mt-0.5 break-words font-medium">{formatarDataBR(linha.dia)}{linha.ocorridoEm ? ` · ${horaMovimentacao(linha.ocorridoEm)}` : ""}</dd>
-      </div>
-      <div className="min-w-0">
-        <dt className="text-xs text-muted-foreground">Categoria</dt>
-        <dd className="mt-0.5 break-words font-medium">{linha.categorias.map(categoria => categoria.nome).join(", ")}</dd>
-      </div>
-      {linha.formaPagamento && <div className="min-w-0">
-        <dt className="text-xs text-muted-foreground">Meio de pagamento</dt>
-        <dd className="mt-0.5 break-words font-medium">{rotuloFormaMovimentacao(linha.formaPagamento)}</dd>
-      </div>}
-      {linha.contraparte && <div className="min-w-0">
-        <dt className="text-xs text-muted-foreground">Contraparte</dt>
-        <dd className="mt-0.5 break-words font-medium">{linha.contraparte}</dd>
-      </div>}
-      {linha.pagoCentavos && linha.pagoCentavos !== "0" && <div>
-        <dt className="text-xs text-muted-foreground">{linha.classe === "a_receber" ? "Já recebido" : "Já pago"}</dt>
-        <dd className="mt-0.5 font-medium tabular-nums">{formatarCentavosBRL(linha.pagoCentavos)}</dd>
-      </div>}
-      {linha.compensadoCentavos !== "0" && <div>
-        <dt className="text-xs text-muted-foreground">Valor estornado</dt>
-        <dd className="mt-0.5 font-medium tabular-nums">{formatarCentavosBRL(linha.compensadoCentavos)}</dd>
-      </div>}
-    </dl>
-    {linha.referencias.length > 0 && <ul className="space-y-1 text-xs font-medium text-muted-foreground">
-      {linha.referencias.map(ref => <li key={`${ref.tipo}:${ref.id}`}>{ROTULOS_REFERENCIA[ref.tipo]}</li>)}
-    </ul>}
-    <div className="space-y-2">
-      <p className="flex items-center gap-1.5 text-sm font-medium">
-        <Paperclip aria-hidden className="size-4" /> Comprovantes
-      </p>
-      {linha.documentos.length === 0 ? <p className="text-xs text-muted-foreground">Nenhum comprovante vinculado.</p> : (
-        <ul className="space-y-2">
-          {linha.documentos.map(arquivo => <li key={arquivo.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
-            <div className="min-w-0">
-              <p className="break-words text-sm font-medium">{arquivo.nomeArquivo}</p>
-              <p className="text-xs text-muted-foreground">{formatarTamanhoArquivo(arquivo.bytes)}</p>
-            </div>
-            {podeBaixar && arquivo.estado !== "QUARENTENA" ? (
-              <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0" aria-label={`Baixar ${arquivo.nomeArquivo}`}
-                disabled={downloadId !== null} onClick={() => void baixar(arquivo)}>
-                {downloadId === arquivo.id ? <Loader2 className="size-4 motion-safe:animate-spin" /> : <Download className="size-4" />}
-              </Button>
-            ) : <p className="max-w-28 shrink-0 text-right text-xs text-muted-foreground">Download indisponível</p>}
-          </li>)}
-        </ul>
-      )}
-      {erro && <p role="alert" className="text-sm text-destructive">{erro}</p>}
-    </div>
-    {gateway.ajustarMovimentacao && (linha.estornavelCentavos || linha.podeCorrigirDespesa) && (
-      <TransactionAdjustment linha={linha} snapshot={snapshot}
-        aplicar={ajuste => gateway.ajustarMovimentacao!(seletor, ajuste)} onChanged={onChanged} />
-    )}
-  </div>
+function Grupo({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+  return (
+    <fieldset className="mt-4 min-w-0">
+      <legend className="mb-2 text-sm font-semibold">{titulo}</legend>
+      <div className="gm-toque-pilula flex flex-wrap gap-2">{children}</div>
+    </fieldset>
+  )
 }
 
-function TransactionAdjustment({ linha, snapshot, aplicar, onChanged }: {
-  linha: MovimentacaoHistorico
-  snapshot: ConsultaFinanceiraSnapshot
-  aplicar: (ajuste: AjusteMovimentacao) => Promise<OperacaoFeedback>
-  onChanged: (feedback: OperacaoFeedback) => Promise<void> | void
+function Selecao({ rotulo, valor, opcoes, onMudar, className }: {
+  rotulo: string
+  valor: string
+  opcoes: string[][]
+  onMudar: (valor: string) => void
+  className?: string
 }) {
-  const corrigir = linha.podeCorrigirDespesa
-  const hoje = hojeSaoPaulo(new Date(snapshot.asOf))
-  const contas = snapshot.contas.filter(c => c.ativo && c.tipoG002 !== "credito")
-  const categorias = snapshot.categorias.filter(c => c.ativo && c.natureza === "DESPESA")
-  const [formOpen, setFormOpen] = React.useState(false)
-  const [ocupado, setOcupado] = React.useState(false)
-  const [erro, setErro] = React.useState("")
-  const [data, setData] = React.useState(hoje)
-  const [motivo, setMotivo] = React.useState("")
-  const [descricao, setDescricao] = React.useState(linha.descricao)
-  const [valor, setValor] = React.useState(formatarCentavosBRL(linha.valorCentavos))
-  const [carteiraId, setCarteiraId] = React.useState(contas.find(c => c.id === linha.sentidos[0].id)?.id ?? "")
-  const [categoriaId, setCategoriaId] = React.useState(categorias.find(c => c.id === linha.categorias[0]?.id)?.id ?? "")
-  const [formaPagamento, setFormaPagamento] = React.useState(linha.formaPagamento ?? "")
-  const ultimaTentativa = React.useRef<{ corpo: string; chave: string } | null>(null)
-  const formId = React.useId()
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (ocupado) return
-    setErro("")
-    const valorCentavos = corrigir ? parseBRLParaCentavos(valor) : linha.estornavelCentavos
-    if (!valorCentavos || BigInt(valorCentavos) <= BigInt(0)) {
-      setErro("Informe um valor maior que zero.")
-      return
-    }
-    const base = { movimentoId: linha.id, data, valorCentavos }
-    const campos = corrigir ? { ...base, tipo: "corrigir" as const, descricao, carteiraId, formaPagamento, categoriaId: categoriaId || undefined }
-      : { ...base, tipo: "estornar" as const, motivo }
-    const corpo = JSON.stringify(campos)
-    if (ultimaTentativa.current?.corpo !== corpo) ultimaTentativa.current = { corpo, chave: crypto.randomUUID() }
-    setOcupado(true)
-    try {
-      const feedback = await aplicar({ ...campos, chave: ultimaTentativa.current.chave })
-      setFormOpen(false)
-      await onChanged(feedback)
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível concluir o ajuste.")
-    } finally {
-      setOcupado(false)
-    }
-  }
-  if (!formOpen) return <Button type="button" variant="outline" className="h-11" onClick={() => setFormOpen(true)}>
-    {corrigir ? "Lançar despesa corrigida" : "Estornar pagamento"}
-  </Button>
-  return <form onSubmit={submit} className="space-y-3 rounded-xl border border-border bg-card p-3 sm:p-4">
-    <p className="text-sm font-semibold">{corrigir ? "Dados da despesa corrigida" : `Estornar ${formatarCentavosBRL(linha.estornavelCentavos)}`}</p>
-    <p className="text-sm text-muted-foreground">{corrigir
-      ? "A despesa corrigida será registrada como um novo lançamento, vinculado ao original."
-      : "O estorno gera uma movimentação de compensação. Se houver uma conta vinculada, seu saldo em aberto será atualizado."}</p>
-    <fieldset disabled={ocupado} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <div className="space-y-1.5">
-        <Label htmlFor={`${formId}-dia`}>Data</Label>
-        <Input type="date" id={`${formId}-dia`} required max={hoje} min={corrigir ? undefined : linha.dia}
-          className="h-11" value={data} onChange={e => setData(e.target.value)} />
-      </div>
-      {corrigir ? <>
-        <div className="space-y-1.5">
-          <Label htmlFor={`${formId}-valor`}>Valor</Label>
-          <Input id={`${formId}-valor`} inputMode="decimal" required className="h-11" value={valor} onChange={e => setValor(e.target.value)} />
-        </div>
-        <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor={`${formId}-descricao`}>Descrição</Label>
-          <Input id={`${formId}-descricao`} required minLength={2} maxLength={500} className="h-11"
-            value={descricao} onChange={e => setDescricao(e.target.value)} />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor={`${formId}-conta`}>Conta</Label>
-          <select id={`${formId}-conta`} required className={SELECT_CLASS} value={carteiraId} onChange={e => setCarteiraId(e.target.value)}>
-            <option value="">Selecione a conta</option>
-            {contas.map(conta => <option key={conta.id} value={conta.id}>{conta.nome}</option>)}
-          </select>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor={`${formId}-categoria`}>Categoria</Label>
-          <select id={`${formId}-categoria`} className={SELECT_CLASS} value={categoriaId} onChange={e => setCategoriaId(e.target.value)}>
-            <option value="">Sem categoria</option>
-            {categorias.map(categoria => <option key={categoria.id} value={categoria.id}>{categoria.nome}</option>)}
-          </select>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor={`${formId}-meio`}>Meio de pagamento</Label>
-          <select id={`${formId}-meio`} required className={SELECT_CLASS} value={formaPagamento} onChange={e => setFormaPagamento(e.target.value)}>
-            <option value="">Selecione</option>
-            {MEIOS_PAGAMENTO_GASTO.map(meio => <option key={meio} value={meio}>{rotuloFormaMovimentacao(meio)}</option>)}
-          </select>
-        </div>
-      </> : <div className="space-y-1.5">
-        <Label htmlFor={`${formId}-motivo`}>Motivo do estorno</Label>
-        <Input id={`${formId}-motivo`} required minLength={3} maxLength={500} className="h-11" value={motivo} onChange={e => setMotivo(e.target.value)} />
-      </div>}
-    </fieldset>
-    {erro && <p role="alert" className="text-sm text-destructive">{erro}</p>}
-    <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="outline" className="h-11" disabled={ocupado} onClick={() => setFormOpen(false)}>Cancelar</Button>
-      <Button type="submit" className="h-11" disabled={ocupado}>
-        {ocupado ? "Registrando…" : corrigir ? "Confirmar correção" : "Confirmar estorno"}
-      </Button>
+  const id = React.useId()
+  return (
+    <div className={cn("min-w-0", className)}>
+      <Label htmlFor={id} className="mb-2 text-sm font-semibold">{rotulo}</Label>
+      <select id={id} className={SELECT_CLASS} value={valor} onChange={e => onMudar(e.target.value)}>
+        {opcoes.map(([opcao, nome]) => <option key={opcao} value={opcao}>{nome}</option>)}
+      </select>
     </div>
-  </form>
+  )
+}
+
+function FiltroPeriodo({ periodo, mesAtual, onMudar }: {
+  periodo: PeriodoMovimentacoes
+  mesAtual: PeriodoMovimentacoes
+  onMudar: (periodo: PeriodoMovimentacoes) => void
+}) {
+  const id = React.useId()
+  const mes = mesAtual.dataInicio.slice(0, 7)
+  const atalhos = [
+    { rotulo: "Este mês", periodo: mesAtual },
+    { rotulo: "Mês passado", periodo: periodoDoMes(mes, -1) },
+    { rotulo: "3 meses", periodo: { dataInicio: periodoDoMes(mes, -2).dataInicio, dataFim: mesAtual.dataFim } },
+  ]
+  const [escolhendo, setEscolhendo] = React.useState(() => !atalhos.some(a => mesmoPeriodo(a.periodo, periodo)))
+  const [datas, setDatas] = React.useState(periodo)
+  const invalido = datas.dataInicio > datas.dataFim
+  const mudarData = (campo: keyof PeriodoMovimentacoes, dia: string) => {
+    const novas = { ...datas, [campo]: dia }
+    setDatas(novas)
+    if (dataPlausivel(novas.dataInicio) && dataPlausivel(novas.dataFim) && novas.dataInicio <= novas.dataFim) onMudar(novas)
+  }
+  return (
+    <>
+      <Grupo titulo="Período">
+        {atalhos.map(atalho => (
+          <Pilula key={atalho.rotulo} ativa={!escolhendo && mesmoPeriodo(atalho.periodo, periodo)}
+            onClick={() => { setEscolhendo(false); onMudar(atalho.periodo) }}>{atalho.rotulo}</Pilula>
+        ))}
+        <Pilula ativa={escolhendo} onClick={() => { setDatas(periodo); setEscolhendo(true) }}>Escolher datas</Pilula>
+      </Grupo>
+      {escolhendo && (
+        <div className="mt-3 grid grid-cols-2 gap-2.5">
+          {([["dataInicio", "De"], ["dataFim", "Até"]] as const).map(([campo, rotulo]) => (
+            <div key={campo} className="min-w-0">
+              <Label htmlFor={`${id}-${campo}`} className="mb-2 text-sm font-semibold">{rotulo}</Label>
+              <Input id={`${id}-${campo}`} type="date" className="min-w-0 bg-card px-2 dark:bg-card" value={datas[campo]} onChange={e => mudarData(campo, e.target.value)} />
+            </div>
+          ))}
+          {invalido && <p role="alert" className="col-span-2 text-sm text-destructive">A data “De” precisa vir antes da data “Até”.</p>}
+        </div>
+      )}
+    </>
+  )
 }

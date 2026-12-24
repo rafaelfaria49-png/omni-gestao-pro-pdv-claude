@@ -33,7 +33,7 @@ import {
   type ComprovanteUploadDraft,
   type StorageComprovantesDiagnostico,
 } from "@/lib/gestor-money/contracts"
-import { formatarTamanhoArquivo } from "@/lib/gestor-money/money"
+import { formatarCentavosBRL, formatarTamanhoArquivo } from "@/lib/gestor-money/money"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 
@@ -68,6 +68,45 @@ export function CategoryIcon({
 }) {
   const Icon = (name && ICON_MAP[name]) || Tag
   return <Icon className={className} />
+}
+
+/** Folha que sobe do rodapé; no computador fica centralizada. */
+export const FOLHA = "gm-toque max-h-[92dvh] gap-0 overflow-y-auto rounded-t-3xl px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 dark:bg-background sm:mx-auto sm:max-w-lg [&>button:last-child]:p-3.5"
+export const SELECT_CLASS = "h-12 w-full min-w-0 rounded-2xl border border-input bg-card px-3 text-[15px] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+export const VALOR_OCULTO = "R$ ••••"
+
+/** Valor com sinal explícito; zero fica sem sinal. */
+export function comSinal(centavos: bigint) {
+  const zero = BigInt(0)
+  return `${centavos > zero ? "+\u00a0" : centavos < zero ? "−\u00a0" : ""}${formatarCentavosBRL(centavos < zero ? -centavos : centavos)}`
+}
+
+/** Valor em destaque, com a cifra menor que o número. */
+export function ValorGrande({ centavos, oculto, className, classeCifra }: {
+  centavos: string
+  oculto?: boolean
+  className?: string
+  classeCifra?: string
+}) {
+  const numero = formatarCentavosBRL(centavos).replace(/^-?R\$\s*/, "")
+  return (
+    <p className={cn("font-display font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]", className)}>
+      {!oculto && centavos.startsWith("-") && "−"}
+      <span className={cn("font-medium", classeCifra)}>R$</span>{" "}
+      {oculto ? <><span aria-hidden="true">••••••</span><span className="sr-only">valor oculto</span></> : numero}
+    </p>
+  )
+}
+
+/** Picote de cupom entre os dados e as ações. */
+export function Picote() {
+  return (
+    <div aria-hidden="true" className="flex items-center">
+      <span className="-ml-px h-4 w-2 rounded-r-full border border-l-0 border-border bg-background" />
+      <span className="flex-1 border-t-2 border-dashed border-border" />
+      <span className="-mr-px h-4 w-2 rounded-l-full border border-r-0 border-border bg-background" />
+    </div>
+  )
 }
 
 export function StatusPill({
@@ -161,25 +200,16 @@ export function EmptyStateCard({
 
 export function DashboardSkeleton() {
   return (
-    <div className="space-y-6" aria-label="Carregando dados financeiros">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0" aria-label="Carregando dados financeiros">
+      <Skeleton className="h-52 w-full rounded-[1.75rem]" />
+      <div className="space-y-4 rounded-2xl border border-border bg-card p-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="rounded-2xl border border-border bg-card p-5">
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="mt-3 h-8 w-40" />
-            <Skeleton className="mt-3 h-3 w-24" />
+          <div key={i} className="flex items-center gap-3">
+            <Skeleton className="size-11 shrink-0 rounded-2xl" />
+            <Skeleton className="h-4 w-2/5" />
+            <Skeleton className="ml-auto h-4 w-1/5" />
           </div>
         ))}
-      </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="rounded-2xl border border-border bg-card p-5 lg:col-span-2">
-          <Skeleton className="h-5 w-44" />
-          <Skeleton className="mt-4 h-64 w-full rounded-xl" />
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-5">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="mt-4 h-64 w-full rounded-xl" />
-        </div>
       </div>
     </div>
   )

@@ -1,6 +1,6 @@
 import type { ConsultaFinanceiraSnapshot, DocumentoComprovante, StatusTitulo } from "./contracts"
 import { GESTOR_MONEY_TIMEZONE } from "./contracts"
-import { formatarDataBR, hojeSaoPaulo, rotuloMeioPagamento, somarCentavos } from "./money"
+import { diasEntreDatasCivil, formatarDataBR, hojeSaoPaulo, parseBigIntCentavos, rotuloMeioPagamento, somarCentavos } from "./money"
 
 export const rotulosMovimentacao = {
   receita: "Receita",
@@ -99,9 +99,53 @@ export interface PeriodoMovimentacoes {
 }
 
 export function periodoMovimentacoesAtual(asOf: string): PeriodoMovimentacoes {
-  const hoje = hojeSaoPaulo(new Date(asOf))
-  const [ano, mes] = hoje.split("-").map(Number)
-  return { dataInicio: hoje.slice(0, 8) + "01", dataFim: new Date(Date.UTC(ano, mes, 0)).toISOString().slice(0, 10) }
+  return periodoDoMes(hojeSaoPaulo(new Date(asOf)).slice(0, 7))
+}
+
+/** Mês inteiro (AAAA-MM), com deslocamento opcional em meses. */
+export function periodoDoMes(anoMes: string, deslocamento = 0): PeriodoMovimentacoes {
+  const [ano, mes] = anoMes.split("-").map(Number)
+  const dia = (indiceMes: number, d: number) => new Date(Date.UTC(ano, indiceMes, d)).toISOString().slice(0, 10)
+  return { dataInicio: dia(mes - 1 + deslocamento, 1), dataFim: dia(mes + deslocamento, 0) }
+}
+
+const nomeMes = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" })
+export const nomeDoMes = (dia: string) => nomeMes.format(new Date(`${dia.slice(0, 7)}-01T00:00:00Z`))
+const anoDiferente = (dia: string, hoje: string) => dia.slice(0, 4) === hoje.slice(0, 4) ? "" : ` de ${dia.slice(0, 4)}`
+
+export function rotuloPeriodo(periodo: PeriodoMovimentacoes, hoje: string) {
+  const mes = periodoDoMes(periodo.dataInicio.slice(0, 7))
+  if (mes.dataInicio === periodo.dataInicio && mes.dataFim === periodo.dataFim) {
+    const nome = nomeDoMes(periodo.dataInicio)
+    return nome[0].toUpperCase() + nome.slice(1) + anoDiferente(periodo.dataInicio, hoje)
+  }
+  const curta = (dia: string) => formatarDataBR(dia).slice(0, anoDiferente(dia, hoje) ? 10 : 5)
+  return `${curta(periodo.dataInicio)} a ${curta(periodo.dataFim)}`
+}
+
+export function rotuloDia(dia: string, hoje: string) {
+  const distancia = diasEntreDatasCivil(hoje, dia)
+  if (distancia >= -1 && distancia <= 1) return ["Ontem", "Hoje", "Amanhã"][distancia + 1]
+  return `${Number(dia.slice(8, 10))} de ${nomeDoMes(dia)}${anoDiferente(dia, hoje)}`
+}
+
+/** Entrou, saiu e o que falta quitar. Transferência entre contas próprias não conta; estorno abate o lado que desfaz. */
+export function totaisMovimentacoes(linhas: MovimentacaoHistorico[]) {
+  let entrou = BigInt(0), saiu = BigInt(0), emAberto = BigInt(0)
+  for (const linha of linhas) {
+    const valor = parseBigIntCentavos(linha.valorCentavos)
+    if (linha.classe === "a_pagar" || linha.classe === "a_receber") {
+      if (linha.situacao !== "cancelado") emAberto += valor
+    } else if (linha.classe !== "transferencia") {
+      const entrada = linha.sentidos[0].sentido === "entrada"
+      if (linha.classe === "estorno") {
+        if (entrada) saiu -= valor
+        else entrou -= valor
+      } else if (entrada) entrou += valor
+      else saiu += valor
+    }
+  }
+  return { entrou, saiu, resultado: entrou - saiu, emAberto }
 }
 
 function classificarMovimento(evento: EventoHistoricoFonte): ClasseMovimentacao {
@@ -256,12 +300,19 @@ export interface FiltrosMovimentacoes {
   situacao: SituacaoMovimentacao | ""
 }
 
+/** Situações parecidas respondem ao mesmo filtro. */
+const SITUACAO_INCLUI: Partial<Record<SituacaoMovimentacao, SituacaoMovimentacao>> = {
+  pendente: "parcial",
+  estornado: "parcialmente_estornado",
+}
+
 export function filtrarHistoricoMovimentacoes(linhas: MovimentacaoHistorico[], filtros: FiltrosMovimentacoes) {
   const normalizar = (texto: string) => texto.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR")
   const busca = normalizar(filtros.busca.trim())
   return linhas.filter(linha => {
     const contas = linha.sentidos.filter(conta => !filtros.contaId || conta.id === filtros.contaId)
-    if (!contas.length || (filtros.situacao && filtros.situacao !== linha.situacao)) return false
+    if (!contas.length || (filtros.situacao && filtros.situacao !== linha.situacao
+      && SITUACAO_INCLUI[filtros.situacao] !== linha.situacao)) return false
     if (filtros.categoriaId && !linha.categorias.some(categoria => categoria.id === filtros.categoriaId)) return false
     if (filtros.tipo === "entrada" || filtros.tipo === "saida") {
       if (!contas.some(conta => conta.sentido === filtros.tipo)) return false

@@ -53,6 +53,7 @@ import {
   createSyntheticWhatsAppPairingActions,
   createUnavailableWhatsAppPairingActions,
 } from "@/lib/gestor-money/whatsapp-pairing"
+import type { FiltrosMovimentacoes } from "@/lib/gestor-money/transactions"
 import { useToast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -90,7 +91,7 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>
 }> = [
   { id: "dashboard", label: "Visão geral", shortLabel: "Início", icon: LayoutDashboard },
-  { id: "movimentacoes", label: "Movimentações", shortLabel: "Movimentos", icon: ArrowLeftRight },
+  { id: "movimentacoes", label: "Movimentos", shortLabel: "Movimentos", icon: ArrowLeftRight },
   { id: "dividas", label: "Dívidas", shortLabel: "Dívidas", icon: Scale },
   { id: "cartoes", label: "Cartões de Crédito", shortLabel: "Cartões", icon: CreditCard },
   { id: "contas", label: "Contas e Carteiras", shortLabel: "Contas", icon: Wallet },
@@ -108,6 +109,16 @@ const SEM_TITULO_PROPRIO: GestorMoneySection[] = ["dividas", "contas"]
 /** App Android 1.1+: a barra nativa saiu e estas ações passaram para a página. */
 function comandoAndroid(caminho: "captura" | "tema/claro" | "tema/escuro") {
   window.location.href = `gestormoney://${caminho}`
+}
+
+const CHAVE_OCULTAR = "gm-ocultar-valores"
+
+function lerPreferencia(chave: string) {
+  try {
+    return window.localStorage.getItem(chave)
+  } catch {
+    return null
+  }
 }
 
 function dataSaoPaulo(iso: string): string | undefined {
@@ -199,10 +210,13 @@ export function GestorMoneyApp({
   const [versaoCapturas, setVersaoCapturas] = React.useState(0)
   const [paraConferir, setParaConferir] = React.useState(0)
   const [noAppAndroid, setNoAppAndroid] = React.useState(false)
+  const [tipoMovimentos, setTipoMovimentos] = React.useState<FiltrosMovimentacoes["tipo"]>("")
+  const [valoresOcultos, setValoresOcultos] = React.useState(false)
   const topo = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
     setMounted(true)
+    setValoresOcultos(lerPreferencia(CHAVE_OCULTAR) === "1")
     const versao = navigator.userAgent.match(/GestorMoneyAndroid\/(\d+)\.(\d+)/)
     setNoAppAndroid(Boolean(versao && (Number(versao[1]) > 1 || Number(versao[2]) >= 1)))
     // Atalho vindo do app Android ("movimentações aguardando confirmação"): abre a central direto.
@@ -219,11 +233,26 @@ export function GestorMoneyApp({
 
   const irPara = (alvo: GestorMoneySection, aba: "conversa" | "whatsapp" = "conversa") => {
     if (alvo === "assistente") setAssistantTab(aba)
+    if (alvo === "movimentacoes") setTipoMovimentos("")
     const saindoDoMais = Boolean(window.history.state?.gmMais)
     if (saindoDoMais) window.history.replaceState({ gmSecao: alvo }, "")
     else if (alvo !== section) window.history.pushState({ gmSecao: alvo }, "")
     setMobileMoreOpen(false)
     setSection(alvo)
+  }
+
+  const abrirMovimentos = (tipo: FiltrosMovimentacoes["tipo"] = "") => {
+    irPara("movimentacoes")
+    setTipoMovimentos(tipo)
+  }
+
+  const alternarValores = () => {
+    setValoresOcultos(!valoresOcultos)
+    try {
+      window.localStorage.setItem(CHAVE_OCULTAR, valoresOcultos ? "0" : "1")
+    } catch {
+      // Sem armazenamento, a escolha vale até sair da página.
+    }
   }
 
   const abrirMais = () => {
@@ -653,9 +682,16 @@ export function GestorMoneyApp({
               <>
                 {section === "dashboard" && (
                   <DashboardView
+                    key={snapshot.perfil.perfilId}
                     snapshot={snapshot}
+                    gateway={gateway}
+                    paraConferir={paraConferir}
+                    oculto={valoresOcultos}
+                    onAlternarOculto={alternarValores}
                     onOpenQuickEntry={(t, preset) => handleOpenQuickEntry(t, preset)}
                     onNavigate={(target) => irPara(target)}
+                    onAbrirMovimentos={abrirMovimentos}
+                    onChanged={handleOperationSuccess}
                   />
                 )}
                 {section === "dividas" && (
@@ -706,7 +742,8 @@ export function GestorMoneyApp({
                   />
                 )}
                 {section === "movimentacoes" && (
-                  <TransactionsView key={snapshot.perfil.perfilId} snapshot={snapshot} gateway={gateway} onChanged={handleOperationSuccess} />
+                  <TransactionsView key={`${snapshot.perfil.perfilId}:${tipoMovimentos}`} snapshot={snapshot} gateway={gateway} onChanged={handleOperationSuccess}
+                    tipoInicial={tipoMovimentos} oculto={valoresOcultos} podeBaixarPlanilha={!noAppAndroid} />
                 )}
                 {section === "assistente" && (
                   <div className={cn("space-y-4", emConversa && "max-lg:flex max-lg:min-h-0 max-lg:flex-1 max-lg:flex-col max-lg:space-y-0")}>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as React from "react"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { GestorMoneyApp } from "@/components/gestor-money/GestorMoneyApp"
 import {
@@ -43,6 +43,8 @@ afterAll(() => { vi.restoreAllMocks() })
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () => {
@@ -139,6 +141,56 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     fireEvent.click(screen.getByTestId("mobile-nav-mais"))
     fireEvent.click(screen.getByTestId("mobile-more-assistente"))
     expect(screen.getByTestId("gestor-money-assistente")).toBeTruthy()
+  }, 15_000)
+
+  it("no Início, esconde os valores, guarda a escolha e leva a conta a receber para Movimentos já filtrado", async () => {
+    const guardado = new Map<string, string>()
+    vi.stubGlobal("localStorage", {
+      getItem: (chave: string) => guardado.get(chave) ?? null,
+      setItem: (chave: string, valor: string) => void guardado.set(chave, valor),
+    })
+    const gw = createSyntheticGestorMoneyGateway()
+    const abrir = () => render(React.createElement(GestorMoneyApp, { mode: "synthetic", customGateway: gw }))
+    abrir()
+    const painel = await screen.findByTestId("gestor-money-dashboard")
+    await waitFor(() => expect(painel.textContent).toContain("Últimos movimentos"))
+    await waitFor(() => expect(screen.queryByText("Carregando…")).toBeNull())
+    expect(painel.textContent).toMatch(/R\$\s?\d/)
+
+    fireEvent.click(screen.getByTestId("ocultar-valores"))
+    expect(painel.textContent).not.toMatch(/R\$\s?\d/)
+    expect(painel.querySelector('[aria-label*="R$"]')).toBeNull()
+    cleanup()
+    abrir()
+    await screen.findByTestId("gestor-money-dashboard")
+    expect(screen.getByTestId("ocultar-valores").getAttribute("aria-label")).toBe("Mostrar valores")
+
+    // O total soma todos os meses, então a lista também precisa abrir em todos eles.
+    fireEvent.click(screen.getByTestId("ocultar-valores"))
+    const total = screen.getByRole("button", { name: /^A receber/ }).textContent!.match(/R\$\s?[\d.,]+/)![0]
+    fireEvent.click(screen.getByRole("button", { name: /^A receber/ }))
+    const central = await screen.findByTestId("gestor-money-movimentacoes")
+    await waitFor(() => expect(central.querySelector("dl")?.textContent).toBe(`Total em aberto${total}`))
+    expect(within(central).getByRole("button", { name: "A receber" }).getAttribute("aria-pressed")).toBe("true")
+    // Pelo menu, a lista volta a mostrar tudo.
+    fireEvent.click(screen.getByTestId("mobile-nav-dashboard"))
+    fireEvent.click(screen.getByTestId("mobile-nav-movimentacoes"))
+    expect(within(screen.getByTestId("gestor-money-movimentacoes")).getByRole("button", { name: "Tudo" }).getAttribute("aria-pressed")).toBe("true")
+  }, 15_000)
+
+  it("em Movimentos, o toque abre o cupom com os dados e o comprovante do lançamento", async () => {
+    // Os lançamentos de demonstração são de novembro de 2026.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T15:00:00-03:00") })
+    render(React.createElement(GestorMoneyApp, { mode: "synthetic", customGateway: createSyntheticGestorMoneyGateway() }))
+    await screen.findByTestId("gestor-money-dashboard")
+    fireEvent.click(screen.getByTestId("mobile-nav-movimentacoes"))
+    fireEvent.click(await screen.findByRole("button", { name: /Aluguel \+ Condomínio/ }))
+    const cupom = await screen.findByTestId("transaction-sheet")
+    for (const texto of ["Gasto", "2.450,00", "Banco Inter Pessoal", "Moradia", "Realizada", "comprovante-aluguel-nov2026.pdf"]) {
+      expect(cupom.textContent).toContain(texto)
+    }
+    fireEvent.click(within(cupom).getByRole("button", { name: /fechar|close/i }))
+    await waitFor(() => expect(screen.queryByTestId("transaction-sheet")).toBeNull())
   }, 15_000)
 
   it("nunca exibe R$ 0,00 como limite real quando limiteCentavos é null e usa percentual canônico do backend sem recálculo", async () => {

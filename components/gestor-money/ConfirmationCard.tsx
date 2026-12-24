@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import type { CartaoConfirmacaoWeb } from "@/lib/gestor-money/conversation"
 import { formatarCentavosBRL, parseBRLParaCentavos } from "@/lib/gestor-money/money"
+import { Picote } from "./shared"
 
 const ICONES = { saida: ReceiptText, entrada: HandCoins, transferencia: ArrowLeftRight }
 
@@ -76,11 +77,7 @@ export function ConfirmationCard({
         ))}
       </div>
 
-      <div aria-hidden="true" className="flex items-center">
-        <span className="-ml-px h-4 w-2 rounded-r-full border border-l-0 border-border bg-background" />
-        <span className="flex-1 border-t-2 border-dashed border-border" />
-        <span className="-mr-px h-4 w-2 rounded-l-full border border-r-0 border-border bg-background" />
-      </div>
+      <Picote />
 
       <div className="px-4 pb-2 pt-2 sm:px-5">
         {corrigindo && (

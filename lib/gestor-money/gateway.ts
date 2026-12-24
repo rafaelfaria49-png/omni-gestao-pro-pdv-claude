@@ -333,10 +333,12 @@ function buildSnapshotFromState(
     proximosVencimentos.push({
       id: d.id,
       origem: "DIVIDA",
-      titulo: `${d.descricao} (${d.parcelasPagas}/${d.parcelasTotal})`,
+      titulo: d.parcelasTotal > 1 ? `${d.descricao} (${d.parcelasPagas + 1}/${d.parcelasTotal})` : d.descricao,
       contraparte: d.credor,
       vencimento: d.vencimento,
-      valorCentavos: d.saldoRestanteCentavos,
+      // Vence a parcela, não a dívida inteira.
+      valorCentavos: [parseBigIntCentavos(d.valorOriginalCentavos) / BigInt(d.parcelasTotal), parseBigIntCentavos(d.saldoRestanteCentavos)]
+        .reduce((a, b) => (a < b ? a : b)).toString(),
       diasRestantes: dias,
       vencido: dias < 0,
       status: d.status,
