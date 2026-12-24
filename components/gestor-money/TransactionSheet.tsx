@@ -23,7 +23,7 @@ import {
   type ReferenciaMovimentacao,
 } from "@/lib/gestor-money/transactions"
 import { cn } from "@/lib/utils"
-import { CategoryIcon, comSinal, FOLHA, Picote, SELECT_CLASS, VALOR_OCULTO, ValorGrande } from "./shared"
+import { CaixaSelecao, CategoryIcon, comSinal, FOLHA, Picote, VALOR_OCULTO, ValorGrande } from "./shared"
 
 const ROTULOS_REFERENCIA: Record<ReferenciaMovimentacao["tipo"], string> = {
   venda: "Venda vinculada",
@@ -127,7 +127,9 @@ export function TransactionSheet({ linha, onFechar, snapshot, gateway, onChanged
   if (linha && linha !== mostrada) setMostrada(linha)
   return (
     <Sheet open={Boolean(linha)} onOpenChange={aberto => { if (!aberto) onFechar() }}>
-      <SheetContent side="bottom" className={cn(FOLHA, "[&>button:last-child]:right-5 [&>button:last-child]:top-5")} data-testid="transaction-sheet">
+      {/* O foco vai para a folha, e não para o X: aberto pelo toque, o cupom não começa com o botão contornado. */}
+      <SheetContent side="bottom" className={cn(FOLHA, "outline-none [&>button:last-child]:right-5 [&>button:last-child]:top-5 [&>button:last-child]:rounded-full")} data-testid="transaction-sheet"
+        onOpenAutoFocus={evento => { evento.preventDefault(); (evento.currentTarget as HTMLElement).focus() }}>
         {mostrada && <Cupom key={mostrada.id} linha={mostrada} snapshot={snapshot} gateway={gateway}
           onChanged={async feedback => { onFechar(); await onChanged(feedback) }} />}
       </SheetContent>
@@ -305,24 +307,24 @@ function Ajuste({ linha, snapshot, aplicar, onChanged }: {
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={`${formId}-conta`}>Conta</Label>
-          <select id={`${formId}-conta`} required className={SELECT_CLASS} value={carteiraId} onChange={e => setCarteiraId(e.target.value)}>
+          <CaixaSelecao id={`${formId}-conta`} required value={carteiraId} onChange={e => setCarteiraId(e.target.value)}>
             <option value="">Selecione a conta</option>
             {contas.map(conta => <option key={conta.id} value={conta.id}>{conta.nome}</option>)}
-          </select>
+          </CaixaSelecao>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={`${formId}-categoria`}>Categoria</Label>
-          <select id={`${formId}-categoria`} className={SELECT_CLASS} value={categoriaId} onChange={e => setCategoriaId(e.target.value)}>
+          <CaixaSelecao id={`${formId}-categoria`} value={categoriaId} onChange={e => setCategoriaId(e.target.value)}>
             <option value="">Sem categoria</option>
             {categorias.map(categoria => <option key={categoria.id} value={categoria.id}>{categoria.nome}</option>)}
-          </select>
+          </CaixaSelecao>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={`${formId}-meio`}>Meio de pagamento</Label>
-          <select id={`${formId}-meio`} required className={SELECT_CLASS} value={formaPagamento} onChange={e => setFormaPagamento(e.target.value)}>
+          <CaixaSelecao id={`${formId}-meio`} required value={formaPagamento} onChange={e => setFormaPagamento(e.target.value)}>
             <option value="">Selecione</option>
             {MEIOS_PAGAMENTO_GASTO.map(meio => <option key={meio} value={meio}>{rotuloFormaMovimentacao(meio)}</option>)}
-          </select>
+          </CaixaSelecao>
         </div>
       </> : <div className="space-y-1.5">
         <Label htmlFor={`${formId}-motivo`}>Motivo do estorno</Label>

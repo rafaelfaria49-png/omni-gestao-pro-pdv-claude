@@ -4,6 +4,7 @@ import * as React from "react"
 import {
   Briefcase,
   Car,
+  ChevronDown,
   Droplets,
   FileText,
   GraduationCap,
@@ -72,8 +73,19 @@ export function CategoryIcon({
 
 /** Folha que sobe do rodapé; no computador fica centralizada. */
 export const FOLHA = "gm-toque max-h-[92dvh] gap-0 overflow-y-auto rounded-t-3xl px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 dark:bg-background sm:mx-auto sm:max-w-lg [&>button:last-child]:p-3.5"
-export const SELECT_CLASS = "h-12 w-full min-w-0 rounded-2xl border border-input bg-card px-3 text-[15px] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 export const VALOR_OCULTO = "R$ ••••"
+
+/** Caixa de escolha nativa (no celular abre o seletor do aparelho), com a seta afastada da borda. */
+export function CaixaSelecao({ children, ...props }: Omit<React.ComponentProps<"select">, "className">) {
+  return (
+    <span className="relative block min-w-0">
+      <select {...props} className="h-12 w-full min-w-0 appearance-none truncate rounded-2xl border border-input bg-card pl-3 pr-10 text-[15px] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50">
+        {children}
+      </select>
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+    </span>
+  )
+}
 
 /** Valor com sinal explícito; zero fica sem sinal. */
 export function comSinal(centavos: bigint) {

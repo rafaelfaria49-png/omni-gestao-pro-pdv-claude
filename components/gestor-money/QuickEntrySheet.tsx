@@ -2,9 +2,9 @@
 
 import * as React from "react"
 import {
-  ArrowDownCircle,
+  ArrowDownLeft,
   ArrowLeftRight,
-  ArrowUpCircle,
+  ArrowUpRight,
   CheckCircle2,
   Loader2,
   ReceiptText,
@@ -34,16 +34,10 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ReceiptAttachmentInput } from "./shared"
+import { cn } from "@/lib/utils"
+import { CaixaSelecao, ReceiptAttachmentInput } from "./shared"
 
 export type QuickEntryTab = "despesa" | "receita" | "divida" | "pagamento" | "transferencia"
 
@@ -54,6 +48,15 @@ export type QuickEntryPreset = {
   data?: string
   formaPagamento?: MeioPagamentoGasto
 }
+
+/** Mesmos nomes dos atalhos do Início. No celular são duas linhas: três abas e depois duas. */
+const ABAS: Array<{ valor: QuickEntryTab; rotulo: string; Icone: typeof Scale; colunas: string }> = [
+  { valor: "despesa", rotulo: "Gasto", Icone: ArrowUpRight, colunas: "col-span-2" },
+  { valor: "receita", rotulo: "Entrada", Icone: ArrowDownLeft, colunas: "col-span-2" },
+  { valor: "transferencia", rotulo: "Transferir", Icone: ArrowLeftRight, colunas: "col-span-2" },
+  { valor: "divida", rotulo: "Dívida", Icone: Scale, colunas: "col-span-3" },
+  { valor: "pagamento", rotulo: "Pagar dívida", Icone: ReceiptText, colunas: "col-span-3" },
+]
 
 function centavosParaTexto(c: string): string {
   const n = BigInt(c)
@@ -265,74 +268,55 @@ export function QuickEntrySheet({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-h-[92dvh] overflow-y-auto rounded-2xl px-4 sm:max-w-[540px] sm:px-6"
+        className="gm-toque max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-3xl! p-4! dark:bg-background max-sm:bottom-0 max-sm:top-auto max-sm:max-w-none max-sm:translate-y-0 max-sm:rounded-b-none! max-sm:pb-[max(1.25rem,env(safe-area-inset-bottom))]! sm:max-w-[540px] sm:p-6! [&_[data-slot=input]]:bg-card [&>button:last-child]:right-1! [&>button:last-child]:top-1! [&>button:last-child]:p-3.5"
         data-testid="quick-entry-dialog"
       >
-        <DialogHeader>
-          <DialogTitle className="font-display text-lg">Lançamento rápido</DialogTitle>
-          <DialogDescription className="text-xs">
+        <DialogHeader className="pr-10 text-left">
+          <DialogTitle className="font-display text-xl! font-semibold tracking-tight">Lançamento rápido</DialogTitle>
+          <DialogDescription className="text-sm!">
             Este lançamento será registrado no perfil <strong>{snapshot.perfil.nomeExibicao}</strong>.
           </DialogDescription>
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={(v) => setTab(v as QuickEntryTab)} className="w-full">
-          <TabsList className="grid h-auto w-full grid-cols-5 gap-1 rounded-xl p-1">
-            <TabsTrigger value="despesa" className="flex-col gap-1 py-2 text-[11px]" data-testid="qe-tab-despesa">
-              <ArrowDownCircle className="h-4 w-4 text-rose-500" />
-              <span>Despesa</span>
-            </TabsTrigger>
-            <TabsTrigger value="receita" className="flex-col gap-1 py-2 text-[11px]" data-testid="qe-tab-receita">
-              <ArrowUpCircle className="h-4 w-4 text-emerald-500" />
-              <span>Receita</span>
-            </TabsTrigger>
-            <TabsTrigger value="divida" className="flex-col gap-1 py-2 text-[11px]" data-testid="qe-tab-divida">
-              <Scale className="h-4 w-4 text-amber-500" />
-              <span>Dívida</span>
-            </TabsTrigger>
-            <TabsTrigger value="pagamento" className="flex-col gap-1 py-2 text-[11px]" data-testid="qe-tab-pagamento">
-              <ReceiptText className="h-4 w-4 text-sky-500" />
-              <span>Pagar</span>
-            </TabsTrigger>
-            <TabsTrigger value="transferencia" className="flex-col gap-1 py-2 text-[11px]" data-testid="qe-tab-transferencia">
-              <ArrowLeftRight className="h-4 w-4 text-violet-500" />
-              <span>Transferir</span>
-            </TabsTrigger>
+          <TabsList className="grid h-auto w-full grid-cols-6 rounded-2xl p-1! [--density-control-text:0.8125rem] sm:flex">
+            {ABAS.map(({ valor, rotulo, Icone, colunas }) => (
+              <TabsTrigger key={valor} value={valor} className={cn("h-auto min-h-11! min-w-0 px-1! sm:min-w-fit", colunas)} data-testid={`qe-tab-${valor}`}>
+                <Icone aria-hidden="true" />{rotulo}
+              </TabsTrigger>
+            ))}
           </TabsList>
         </Tabs>
 
         <form onSubmit={handleSubmit} className="space-y-4 pt-1">
           {tab === "pagamento" && (
-            <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3">
+            <div className="space-y-3 rounded-[1.25rem] border border-border bg-card p-3.5">
               <div className="space-y-1.5">
                 <Label htmlFor="qe-divida">Dívida em aberto</Label>
                 {dividasAbertas.length === 0 ? (
                   <p className="text-xs text-muted-foreground">Nenhuma dívida em aberto neste perfil.</p>
                 ) : (
-                  <Select value={dividaId} onValueChange={setDividaId}>
-                    <SelectTrigger id="qe-divida" className="rounded-xl">
-                      <SelectValue placeholder="Selecione a dívida" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {dividasAbertas.map((d) => (
-                        <SelectItem key={d.id} value={d.id}>
-                          {d.credor} · {d.descricao} (Restante: {formatarCentavosBRL(d.saldoRestanteCentavos)})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <CaixaSelecao id="qe-divida" value={dividaId} onChange={(e) => setDividaId(e.target.value)}>
+                    {!dividaId && <option value="">Selecione a dívida</option>}
+                    {dividasAbertas.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.credor} · {d.descricao} (Restante: {formatarCentavosBRL(d.saldoRestanteCentavos)})
+                      </option>
+                    ))}
+                  </CaixaSelecao>
                 )}
               </div>
               {dividaSelecionada && (
-                <div className="flex items-center justify-between rounded-lg bg-background/80 px-3 py-2 text-xs">
+                <div className="flex items-center justify-between gap-3 text-sm">
                   <span className="text-muted-foreground">Saldo restante:</span>
                   <span className="font-display font-bold tabular-nums text-foreground">
                     {formatarCentavosBRL(dividaSelecionada.saldoRestanteCentavos)}
                   </span>
                 </div>
               )}
-              <div className="flex items-center justify-between">
-                <Label htmlFor="qe-quitar" className="text-xs font-medium">
-                  Quitar saldo restante integralmente
+              <div className="flex min-h-11 items-center justify-between gap-3">
+                <Label htmlFor="qe-quitar" className="min-h-11 min-w-0 flex-1 text-[15px]! font-semibold">
+                  Quitar tudo que falta
                 </Label>
                 <Switch
                   id="qe-quitar"
@@ -352,7 +336,6 @@ export function QuickEntrySheet({
                 value={contraparte}
                 onChange={(e) => setContraparte(e.target.value)}
                 required
-                className="rounded-xl"
               />
             </div>
           )}
@@ -375,7 +358,7 @@ export function QuickEntrySheet({
                 value={descricao}
                 onChange={(e) => setDescricao(e.target.value)}
                 required={tab !== "pagamento"}
-                className="mt-1.5 rounded-xl"
+                className="mt-1.5"
               />
             </div>
 
@@ -390,7 +373,7 @@ export function QuickEntrySheet({
                   value={valorTexto}
                   onChange={(e) => setValorTexto(e.target.value)}
                   required
-                  className="mt-1.5 rounded-xl font-display font-semibold tabular-nums"
+                  className="mt-1.5 font-display font-semibold tabular-nums"
                 />
               </div>
             )}
@@ -399,71 +382,55 @@ export function QuickEntrySheet({
           {tab === "transferencia" ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>Conta de origem</Label>
-                <Select value={carteiraId} onValueChange={setCarteiraId}>
-                  <SelectTrigger className="rounded-xl">
-                    <SelectValue placeholder="Origem" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {contasAtivas.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.nome} ({formatarCentavosBRL(c.saldoCentavos)})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="qe-origem">Conta de origem</Label>
+                <CaixaSelecao id="qe-origem" value={carteiraId} onChange={(e) => setCarteiraId(e.target.value)}>
+                  {!carteiraId && <option value="">Origem</option>}
+                  {contasAtivas.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome} ({formatarCentavosBRL(c.saldoCentavos)})
+                    </option>
+                  ))}
+                </CaixaSelecao>
               </div>
               <div className="space-y-1.5">
-                <Label>Conta de destino</Label>
-                <Select value={carteiraDestinoId} onValueChange={setCarteiraDestinoId}>
-                  <SelectTrigger className="rounded-xl">
-                    <SelectValue placeholder="Destino" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {contasAtivas.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.nome} ({formatarCentavosBRL(c.saldoCentavos)})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="qe-destino">Conta de destino</Label>
+                <CaixaSelecao id="qe-destino" value={carteiraDestinoId} onChange={(e) => setCarteiraDestinoId(e.target.value)}>
+                  {!carteiraDestinoId && <option value="">Destino</option>}
+                  {contasAtivas.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome} ({formatarCentavosBRL(c.saldoCentavos)})
+                    </option>
+                  ))}
+                </CaixaSelecao>
               </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {tab !== "pagamento" && (
                 <div className="space-y-1.5">
-                  <Label>Categoria</Label>
-                  <Select value={categoriaId} onValueChange={setCategoriaId}>
-                    <SelectTrigger className="rounded-xl">
-                      <SelectValue placeholder="Categoria" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {categoriasAtuais.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.nome}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Label htmlFor="qe-categoria">Categoria</Label>
+                  <CaixaSelecao id="qe-categoria" value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)}>
+                    {!categoriaId && <option value="">Nenhuma categoria</option>}
+                    {categoriasAtuais.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nome}
+                      </option>
+                    ))}
+                  </CaixaSelecao>
                 </div>
               )}
 
               {tab !== "divida" ? (
                 <div className="space-y-1.5">
-                  <Label>{tab === "receita" ? "Conta de entrada" : "Conta / carteira"}</Label>
-                  <Select value={carteiraId} onValueChange={setCarteiraId}>
-                    <SelectTrigger className="rounded-xl">
-                      <SelectValue placeholder="Selecione a conta" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {contasAtivas.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.nome} ({formatarCentavosBRL(c.saldoCentavos)})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Label htmlFor="qe-conta">{tab === "receita" ? "Conta de entrada" : "Conta / carteira"}</Label>
+                  <CaixaSelecao id="qe-conta" value={carteiraId} onChange={(e) => setCarteiraId(e.target.value)}>
+                    {!carteiraId && <option value="">Selecione a conta</option>}
+                    {contasAtivas.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nome} ({formatarCentavosBRL(c.saldoCentavos)})
+                      </option>
+                    ))}
+                  </CaixaSelecao>
                 </div>
               ) : (
                 <div className="space-y-1.5">
@@ -475,7 +442,6 @@ export function QuickEntrySheet({
                     max={120}
                     value={parcelasTotal}
                     onChange={(e) => setParcelasTotal(e.target.value)}
-                    className="rounded-xl"
                   />
                 </div>
               )}
@@ -492,7 +458,6 @@ export function QuickEntrySheet({
                   value={data}
                   onChange={(e) => setData(e.target.value)}
                   required
-                  className="rounded-xl"
                 />
               </div>
             )}
@@ -506,47 +471,38 @@ export function QuickEntrySheet({
                   value={vencimento}
                   onChange={(e) => setVencimento(e.target.value)}
                   required
-                  className="rounded-xl"
                 />
               </div>
             )}
 
             {(tab === "despesa" || tab === "receita" || tab === "pagamento") && (
               <div className="space-y-1.5">
-                <Label>Meio de pagamento</Label>
-                <Select
-                  value={formaPagamento}
-                  onValueChange={(v) => setFormaPagamento(v as MeioPagamentoGasto)}
-                >
-                  <SelectTrigger className="rounded-xl">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MEIOS_PAGAMENTO_GASTO.map((m) => (
-                      <SelectItem key={m} value={m}>
-                        {rotuloMeioPagamento(m)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="qe-meio">Meio de pagamento</Label>
+                <CaixaSelecao id="qe-meio" value={formaPagamento} onChange={(e) => setFormaPagamento(e.target.value as MeioPagamentoGasto)}>
+                  {MEIOS_PAGAMENTO_GASTO.map((m) => (
+                    <option key={m} value={m}>
+                      {rotuloMeioPagamento(m)}
+                    </option>
+                  ))}
+                </CaixaSelecao>
               </div>
             )}
           </div>
 
           {(tab === "despesa" || tab === "receita") && (
-            <div className="flex items-center justify-between rounded-xl border border-border bg-muted/25 px-3.5 py-2.5">
-              <div>
-                <p className="text-xs font-medium text-foreground">
-                  {tab === "despesa" ? "Despesa já paga?" : "Receita já recebida?"}
-                </p>
-                <p className="text-[11px] text-muted-foreground">
+            <label className="flex items-center justify-between gap-3 rounded-[1.25rem] border border-border bg-card px-3.5 py-3">
+              <span className="min-w-0">
+                <span className="block text-[15px] font-semibold">
+                  {tab === "despesa" ? "Já foi pago?" : "Já foi recebido?"}
+                </span>
+                <span className="block text-sm text-muted-foreground">
                   {liquidadoAgora
-                    ? "Atualiza o saldo da conta imediatamente."
-                    : "Fica registrada como título em aberto até a liquidação."}
-                </p>
-              </div>
+                    ? "O saldo da conta muda agora."
+                    : `Fica como conta em aberto até ${tab === "despesa" ? "o pagamento" : "o recebimento"}.`}
+                </span>
+              </span>
               <Switch checked={liquidadoAgora} onCheckedChange={setLiquidadoAgora} />
-            </div>
+            </label>
           )}
 
           <div className="space-y-1.5">
@@ -561,16 +517,16 @@ export function QuickEntrySheet({
           </div>
 
           {error && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-300">
+            <div role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
               {error}
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
             <Button
               type="button"
               variant="outline"
-              className="rounded-xl"
+              className="bg-card font-semibold"
               onClick={() => onOpenChange(false)}
               disabled={submitting}
             >
@@ -578,7 +534,7 @@ export function QuickEntrySheet({
             </Button>
             <Button
               type="submit"
-              className="rounded-xl"
+              className="gm-toque-principal font-semibold"
               disabled={submitting || (tab === "pagamento" && dividasAbertas.length === 0)}
               data-testid="qe-submit-button"
             >

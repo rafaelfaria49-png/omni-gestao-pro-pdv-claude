@@ -24,7 +24,7 @@ import {
   type PeriodoMovimentacoes,
 } from "@/lib/gestor-money/transactions"
 import { cn } from "@/lib/utils"
-import { comSinal, EmptyStateCard, FOLHA, SELECT_CLASS, VALOR_OCULTO } from "./shared"
+import { CaixaSelecao, comSinal, EmptyStateCard, FOLHA, VALOR_OCULTO } from "./shared"
 import { TransactionRow, TransactionSheet, useMovimentacoes } from "./TransactionSheet"
 
 type Tipo = FiltrosMovimentacoes["tipo"]
@@ -94,6 +94,7 @@ export function TransactionsView({ snapshot, gateway, onChanged, tipoInicial = "
   const visiveis = recolher ? passadas : linhas
   const totais = totaisMovimentacoes(linhas)
   const soObrigacoes = filtros.tipo === "a_pagar" || filtros.tipo === "a_receber"
+  const semObrigacoes = soObrigacoes && linhas.length === 0 && !filtros.busca && !filtros.contaId && !filtros.categoriaId && !filtros.situacao
   const mesAtual = periodoMovimentacoesAtual(snapshot.asOf)
   const filtrosAtivos = [filtros.contaId, filtros.categoriaId, filtros.situacao, !TIPOS_RAPIDOS.some(t => t.tipo === filtros.tipo)].filter(Boolean).length
 
@@ -192,6 +193,9 @@ export function TransactionsView({ snapshot, gateway, onChanged, tipoInicial = "
         ) : erro ? (
           <div className="pt-4"><EmptyStateCard icon={<List className="size-5" />} title="Histórico indisponível" description="Não foi possível carregar os movimentos deste perfil."
             actionLabel="Tentar novamente" onAction={tentarNovamente} /></div>
+        ) : semObrigacoes ? (
+          <div className="pt-4"><EmptyStateCard icon={<List className="size-5" />} title={filtros.tipo === "a_pagar" ? "Nenhuma conta a pagar" : "Nenhuma conta a receber"}
+            description="Não há nada em aberto neste período." /></div>
         ) : linhas.length === 0 ? (
           <div className="pt-4"><EmptyStateCard icon={<List className="size-5" />} title="Nenhum movimento encontrado"
             description={todas.length > 0 ? "Nada combina com a busca ou os filtros deste período." : "Não há movimentos neste período."}
@@ -282,9 +286,9 @@ function Selecao({ rotulo, valor, opcoes, onMudar, className }: {
   return (
     <div className={cn("min-w-0", className)}>
       <Label htmlFor={id} className="mb-2 text-sm font-semibold">{rotulo}</Label>
-      <select id={id} className={SELECT_CLASS} value={valor} onChange={e => onMudar(e.target.value)}>
+      <CaixaSelecao id={id} value={valor} onChange={e => onMudar(e.target.value)}>
         {opcoes.map(([opcao, nome]) => <option key={opcao} value={opcao}>{nome}</option>)}
-      </select>
+      </CaixaSelecao>
     </div>
   )
 }

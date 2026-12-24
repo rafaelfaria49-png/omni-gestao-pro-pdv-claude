@@ -189,8 +189,14 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     for (const texto of ["Gasto", "2.450,00", "Banco Inter Pessoal", "Moradia", "Realizada", "comprovante-aluguel-nov2026.pdf"]) {
       expect(cupom.textContent).toContain(texto)
     }
+    // Aberto pelo toque, o X não pode aparecer contornado.
+    expect(document.activeElement).toBe(cupom)
     fireEvent.click(within(cupom).getByRole("button", { name: /fechar|close/i }))
     await waitFor(() => expect(screen.queryByTestId("transaction-sheet")).toBeNull())
+
+    for (let mes = 0; mes < 3; mes++) fireEvent.click(screen.getByRole("button", { name: "Mês anterior" }))
+    fireEvent.click(screen.getByRole("button", { name: "A pagar" }))
+    expect(await screen.findByText("Nenhuma conta a pagar")).toBeTruthy()
   }, 15_000)
 
   it("estorna pelo cupom uma única vez, com o motivo informado, e mantém o formulário aberto se falhar", async () => {
@@ -223,6 +229,40 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     expect(segunda).toMatchObject({ tipo: "estornar", valorCentavos: "245000", data: "2026-11-28", motivo: "Pago em dobro" })
     // A repetição usa a mesma chave: o servidor não registra dois estornos.
     expect(segunda.chave).toBe(primeira.chave)
+  }, 15_000)
+
+  it("pelo atalho Gasto do Início, registra com a conta, a categoria e o meio escolhidos", async () => {
+    const gw = createSyntheticGestorMoneyGateway()
+    const registrar = vi.spyOn(gw, "registrarDespesa")
+    render(React.createElement(GestorMoneyApp, { mode: "synthetic", customGateway: gw }))
+    fireEvent.click(within(await screen.findByTestId("gestor-money-dashboard")).getByRole("button", { name: "Gasto" }))
+    const folha = within(await screen.findByTestId("quick-entry-dialog"))
+    expect(folha.getByRole("tab", { name: "Gasto" }).getAttribute("aria-selected")).toBe("true")
+
+    // A opção escolhida nunca é a que já vem marcada: prova que a caixa muda o lançamento.
+    const escolher = (rotulo: string) => {
+      const caixa = folha.getByLabelText(rotulo) as HTMLSelectElement
+      const valor = [...caixa.options].map(opcao => opcao.value).find(opcao => opcao && opcao !== caixa.value)!
+      fireEvent.change(caixa, { target: { value: valor } })
+      return valor
+    }
+    const categoriaId = escolher("Categoria")
+    const carteiraId = escolher("Conta / carteira")
+    const formaPagamento = escolher("Meio de pagamento")
+    fireEvent.change(folha.getByLabelText("Descrição"), { target: { value: "Padaria" } })
+    fireEvent.change(folha.getByLabelText("Valor (R$)"), { target: { value: "0" } })
+    fireEvent.click(folha.getByRole("button", { name: "Confirmar lançamento" }))
+    expect((await folha.findByRole("alert")).textContent).toContain("Informe um valor válido")
+    expect(registrar).not.toHaveBeenCalled()
+
+    fireEvent.change(folha.getByLabelText("Valor (R$)"), { target: { value: "12,34" } })
+    fireEvent.click(folha.getByText("Já foi pago?"))
+    fireEvent.click(folha.getByRole("button", { name: "Confirmar lançamento" }))
+    await waitFor(() => expect(registrar).toHaveBeenCalledTimes(1))
+    expect(registrar.mock.calls[0][1]).toMatchObject({
+      descricao: "Padaria", valorCentavos: "1234", categoriaId, carteiraId, formaPagamento, pagoAgora: false,
+    })
+    await waitFor(() => expect(screen.queryByTestId("quick-entry-dialog")).toBeNull())
   }, 15_000)
 
   it("nunca exibe R$ 0,00 como limite real quando limiteCentavos é null e usa percentual canônico do backend sem recálculo", async () => {
