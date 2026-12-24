@@ -193,6 +193,38 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     await waitFor(() => expect(screen.queryByTestId("transaction-sheet")).toBeNull())
   }, 15_000)
 
+  it("estorna pelo cupom uma única vez, com o motivo informado, e mantém o formulário aberto se falhar", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T15:00:00-03:00") })
+    const base = createSyntheticGestorMoneyGateway()
+    const ajustarMovimentacao = vi.fn<NonNullable<GestorMoneyGateway["ajustarMovimentacao"]>>()
+      .mockRejectedValueOnce(new Error("Sem conexão. Tente de novo."))
+      .mockResolvedValueOnce({ ok: true, operacaoId: "op-teste", contratoG004: "ajuste", mensagem: "Pagamento estornado." })
+    const gw: GestorMoneyGateway = {
+      ...base,
+      ajustarMovimentacao,
+      obterMovimentacoes: async (...args) => (await base.obterMovimentacoes!(...args))
+        .map(linha => ({ ...linha, estornavelCentavos: linha.classe === "despesa" ? linha.valorCentavos : null })),
+    }
+    render(React.createElement(GestorMoneyApp, { mode: "synthetic", customGateway: gw }))
+    await screen.findByTestId("gestor-money-dashboard")
+    fireEvent.click(screen.getByTestId("mobile-nav-movimentacoes"))
+    fireEvent.click(await screen.findByRole("button", { name: /Aluguel \+ Condomínio/ }))
+    const cupom = within(await screen.findByTestId("transaction-sheet"))
+    fireEvent.click(cupom.getByRole("button", { name: "Estornar pagamento" }))
+    expect(ajustarMovimentacao).not.toHaveBeenCalled()
+    fireEvent.change(cupom.getByLabelText("Motivo do estorno"), { target: { value: "Pago em dobro" } })
+    fireEvent.click(cupom.getByRole("button", { name: "Confirmar estorno" }))
+    expect((await cupom.findByRole("alert")).textContent).toBe("Sem conexão. Tente de novo.")
+    fireEvent.click(cupom.getByRole("button", { name: "Confirmar estorno" }))
+    await waitFor(() => expect(screen.queryByTestId("transaction-sheet")).toBeNull())
+
+    const [primeira, segunda] = ajustarMovimentacao.mock.calls.map(([, ajuste]) => ajuste)
+    expect(ajustarMovimentacao).toHaveBeenCalledTimes(2)
+    expect(segunda).toMatchObject({ tipo: "estornar", valorCentavos: "245000", data: "2026-11-28", motivo: "Pago em dobro" })
+    // A repetição usa a mesma chave: o servidor não registra dois estornos.
+    expect(segunda.chave).toBe(primeira.chave)
+  }, 15_000)
+
   it("nunca exibe R$ 0,00 como limite real quando limiteCentavos é null e usa percentual canônico do backend sem recálculo", async () => {
     const gw = createSyntheticGestorMoneyGateway()
     const origSnap = gw.obterSnapshot.bind(gw)
