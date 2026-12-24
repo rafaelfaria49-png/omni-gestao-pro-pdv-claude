@@ -1502,6 +1502,11 @@
     "access": "catalog"
   },
   {
+    "file": "app/api/produtos/[id]/fotos/route.ts",
+    "method": "POST",
+    "access": "catalog"
+  },
+  {
     "file": "app/api/produtos/[id]/route.ts",
     "method": "DELETE",
     "access": "catalog"

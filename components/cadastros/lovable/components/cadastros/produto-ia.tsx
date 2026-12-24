@@ -1,35 +1,42 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
-  Sparkles, Link2, Barcode, ImagePlus, Type, Check, Loader2,
+  Sparkles, Barcode, Type, Check, Loader2,
   Wand2, Layers, Tag as TagIcon, Store,
   AlertCircle, Image as ImageIcon,
-  Send, Plus, ChevronDown, PackagePlus, MessageSquareText, Mic, Square,
+  Send, Plus, ChevronDown, Mic, MessageSquareText, PackagePlus,
 } from "lucide-react";
-import { Badge, Card, Field, Input, Modal, SectionTitle, Select, Textarea } from "./ui-kit";
+import { Badge, Card, SectionTitle } from "./ui-kit";
 import { MovimentacaoEstoqueModal } from "./MovimentacaoEstoqueModal";
+import { AvisoRepetido, BarraCaptura, EscreverFrase, InicioCelular, Ouvindo } from "./produto-ficha/captura";
+import { CameraFotos, LeitorCodigo } from "./produto-ficha/camera";
+import { AreaTexto, botao, Campo, classeCampo, Entrada, FichaJanela, Linha, TituloSecao, useCelular } from "./produto-ficha/estrutura";
+import { FotosDoProduto } from "./produto-ficha/fotos";
+import { PreviaProduto, ProntidaoLateral, ProntidaoLinha } from "./produto-ficha/previa";
+import { useConferencia } from "./produto-ficha/use-conferencia";
+import { useFotos } from "./produto-ficha/use-fotos";
 import {
   listCategorias,
   listCategoriasMarcasUsadasEmProduto,
   listMarcas,
   listProdutosPaginado,
-  lookupProdutoPorBarcodeLocal,
   resolverCodigoBarras,
   upsertCategoria,
   upsertMarca,
   upsertProduto,
   type ResolverCodigoBarrasResult,
 } from "@/app/actions/cadastros";
+import { carregarApoioFicha, escreverDescricaoProduto, type ApoioFicha } from "@/app/actions/produto-ficha";
 import { interpretarProdutoTextoLivre } from "@/app/actions/produto-texto-livre";
-import type {
-  CaptureSourceTextoLivre,
-  NomeCampoTextoLivre,
-  OrigemCampoTextoLivre,
-  SugestaoTextoLivre,
+import {
+  AVISO_IA_INDISPONIVEL,
+  calcularAplicacaoTextoLivre,
+  CAMPOS_SENSIVEIS_TEXTO_LIVRE,
+  type CaptureSourceTextoLivre,
+  type NomeCampoTextoLivre,
+  type SugestaoTextoLivre,
 } from "@/lib/cadastros/natural-text";
-import { calcularAplicacaoTextoLivre } from "@/lib/cadastros/natural-text";
 import {
   detectVoiceCaptureCapability,
-  montarTextoCaptura,
   reduceVoiceCapture,
   startBrowserVoiceCapture,
   VOICE_CAPTURE_INITIAL,
@@ -37,6 +44,16 @@ import {
   type VoiceCaptureEvent,
   type VoiceCaptureSnapshot,
 } from "@/lib/cadastros/voice-capture";
+import {
+  anuncioDoMetadata, CONDICOES_ANUNCIO, montarPatchAnuncio, prontidaoMercadoLivre, resumoAnuncio,
+  type AnuncioFormulario,
+} from "@/lib/cadastros/produto-ficha/anuncio";
+import { nomeEhCodigoBipado, type ProdutoExistenteResumo } from "@/lib/cadastros/produto-ficha/conferencia";
+import { fotosDaFicha, fotosPendentes, sincronizarFotos } from "@/lib/cadastros/produto-ficha/enviar-fotos";
+import {
+  categoriaNaFala, lerCorrecaoFalada, nomeDaFala, normalizarNumerosFalados, previaDaFala, valorParaCampo,
+} from "@/lib/cadastros/produto-ficha/fala";
+import { FOTOS_MAX, FOTOS_NAO_LIGADAS } from "@/lib/cadastros/produto-ficha/foto-regras";
 // CATALOGO-APARELHOS-UI-CADASTROSV2-002 — reaproveita a seção do Catálogo de Aparelhos
 // (mesma UI/guardrails do /dashboard/estoque) e o contrato de metadata já publicado.
 import {
@@ -91,11 +108,6 @@ function metadataRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-type BarcodeFeedback =
-  | { tone: "error"; message: string }
-  | { tone: "found"; message: string }
-  | { tone: "not-found"; message: string };
-
 type ExternalBarcodeLookup = {
   gtin: string;
   formato: GtinFormato;
@@ -114,87 +126,11 @@ function nomeProvedor(provedor: "cosmos" | "upcitemdb" | "openfoodfacts"): strin
   return provedor === "cosmos" ? "Cosmos" : provedor === "upcitemdb" ? "UPCitemdb" : "Open Food Facts";
 }
 
-/** União fechada vinda do servidor — nunca exibir texto livre do provedor. */
-const TIPOS_ERRO_SEGUROS = new Set(["timeout", "rede", "auth", "parse", "config"]);
-
-function resumoTentativas(tentativas: Array<{ provedor: string; status: string; tipo?: string }>): string {
-  if (tentativas.length === 0) return "Sem tentativas externas registradas.";
-  return tentativas
-    .map((tentativa) => {
-      const nome = nomeProvedor(tentativa.provedor as "cosmos" | "upcitemdb" | "openfoodfacts");
-      const rotulo =
-        tentativa.status === "erro" && tentativa.tipo && TIPOS_ERRO_SEGUROS.has(tentativa.tipo)
-          ? `erro(${tentativa.tipo})`
-          : tentativa.status;
-      return `${nome}: ${rotulo}`;
-    })
-    .join(" · ");
-}
-
-/* ── Texto livre (CAD-R2-016): preview estruturado da sugestão temporária ── */
-
-const TEXTO_LIVRE_CAMPOS: ReadonlyArray<{ campo: NomeCampoTextoLivre; rotulo: string }> = [
-  { campo: "nome", rotulo: "Nome" },
-  { campo: "marca", rotulo: "Marca" },
-  { campo: "categoria", rotulo: "Categoria" },
-  { campo: "descricao", rotulo: "Descrição" },
-  { campo: "preco", rotulo: "Preço venda (R$)" },
-  { campo: "custo", rotulo: "Custo (R$)" },
-  { campo: "estoque", rotulo: "Estoque inicial" },
-  { campo: "fornecedor", rotulo: "Fornecedor" },
-  { campo: "sku", rotulo: "SKU" },
-  { campo: "ean", rotulo: "EAN" },
-  { campo: "garantia", rotulo: "Garantia (dias)" },
-  { campo: "ncm", rotulo: "NCM" },
-  { campo: "cest", rotulo: "CEST" },
-];
-
-function rotuloEstadoTextoLivre(estado: OrigemCampoTextoLivre): string {
-  if (estado === "extraido") return "extraído do texto";
-  if (estado === "inferido") return "inferido pela IA";
-  if (estado === "ambiguo") return "confirmar";
-  return "ausente";
-}
-
-function toneEstadoTextoLivre(estado: OrigemCampoTextoLivre): "success" | "info" | "warning" | "default" {
-  if (estado === "extraido") return "success";
-  if (estado === "inferido") return "info";
-  if (estado === "ambiguo") return "warning";
-  return "default";
-}
-
-function formatarValorTextoLivre(campo: NomeCampoTextoLivre, valor: string | number): string {
-  if (typeof valor === "number") {
-    if (campo === "preco" || campo === "custo") {
-      return valor.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    }
-    return String(valor);
-  }
-  return valor;
-}
-
-function nomeBackendTextoLivre(sugestao: SugestaoTextoLivre): string {
-  const backend = sugestao.proveniencia.backend;
-  if (backend === "openrouter") return "OpenRouter";
-  if (backend === "openai") return "OpenAI";
-  if (backend === "gemini") return "Gemini";
-  return "extração local";
-}
-
-function rotuloCapturaTextoLivre(origem: CaptureSourceTextoLivre): string {
-  return origem === "voice" ? "voz → texto livre" : "texto livre";
-}
-
-function rotuloEstadoVoz(voz: VoiceCaptureSnapshot): string {
-  if (voz.status === "listening") return "Ouvindo";
-  if (voz.status === "transcribing") return "Transcrevendo";
-  if (voz.status === "completed") return "Concluído";
-  if (voz.status === "permission-denied") return "Permissão negada";
-  if (voz.status === "unavailable") return "Indisponível neste navegador";
-  if (voz.status === "error") return "Erro";
-  if (voz.status === "cancelled") return "Cancelado";
-  return "Pronto";
-}
+const CONSULTA_SEM_DADOS: Record<string, string> = {
+  nao_encontrado: "Nenhuma base externa conhece este código. Preencha à mão.",
+  limite_excedido: "A consulta externa atingiu o limite de hoje. Preencha à mão.",
+  erro_config: "A consulta externa ainda não está ligada neste servidor. Preencha à mão.",
+};
 
 /* ── Combobox com autocomplete + "criar novo" (Categoria/Marca) ── */
 /**
@@ -214,6 +150,7 @@ function CategoriaMarcaCombobox({
   loading,
   inputId,
   inputLabel,
+  azul,
   explicitCreate,
 }: {
   value: string;
@@ -224,6 +161,8 @@ function CategoriaMarcaCombobox({
   loading?: boolean;
   inputId?: string;
   inputLabel?: string;
+  /** Preenchido pela fala ou pela IA, ainda não conferido. */
+  azul?: boolean;
   explicitCreate?: {
     label: string;
     onRequest: (draft: string) => void;
@@ -372,7 +311,9 @@ function CategoriaMarcaCombobox({
           }}
           placeholder={placeholder}
           aria-describedby={explicitCreate?.describedBy}
-          className="w-full h-10 px-3 pr-9 rounded-lg border border-input bg-background text-foreground outline-none text-sm transition-colors focus:ring-2 focus:ring-ring"
+          autoComplete="off"
+          data-preenchido={azul || undefined}
+          className={cn(classeCampo(azul), "h-[46px] pr-10")}
         />
         <button
           type="button"
@@ -381,7 +322,7 @@ function CategoriaMarcaCombobox({
             setOpen((v) => !v);
             inputRef.current?.focus();
           }}
-          className="absolute right-2 top-1/2 -translate-y-1/2 grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="absolute right-2 top-1/2 -translate-y-1/2 grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
           aria-label="Abrir lista"
         >
           <ChevronDown className="h-3.5 w-3.5" />
@@ -464,18 +405,6 @@ function CategoriaMarcaCombobox({
   );
 }
 
-type Source = "manual" | "link" | "barcode" | "image" | "texto";
-
-const STEPS = [
-  "Analisando produto…",
-  "Buscando imagens…",
-  "Detectando categoria…",
-  "Gerando ficha técnica…",
-  "Sugerindo preço…",
-  "Calculando margem…",
-  "Preparando anúncio…",
-];
-
 /** Model key (`samsung_galaxy_a05`) → rótulo legível (`Samsung Galaxy A05`) para o chip reidratado. */
 function humanizeModelKey(key: string): string {
   return key
@@ -486,18 +415,63 @@ function humanizeModelKey(key: string): string {
 }
 
 type ProductAIModalProps = {
-  allowAI?: boolean;
-  allowMarketplace?: boolean;
   open: boolean;
   onClose: () => void;
   storeId: string;
   onSaved?: () => void;
+  /** Código já cadastrado: abre a ficha do produto existente no lugar desta. */
+  onOpenProduct?: (produto: ProdutoExistenteResumo) => Promise<void> | void;
   initial?: Partial<{
     nome: string; sku: string; barras: string; categoria: string; marca: string;
     fornecedor: string; estoque: number; custo: number; preco: number; garantia: number;
     ncm?: string; cest?: string; metadata?: Record<string, unknown> | null;
   }>;
   productId?: string;
+};
+
+/** Campos de texto da ficha, com os mesmos nomes do contrato de texto livre. */
+type Campos = Record<NomeCampoTextoLivre, string>;
+
+function camposIniciais(initial: ProductAIModalProps["initial"]): Campos {
+  const metadata = metadataRecord(initial?.metadata);
+  const atributos = metadataRecord(metadata?.atributos);
+  // NCM/CEST: `metadata.fiscal` primeiro, legado `metadata.ncm`/`metadata.cest` como fallback.
+  // `metadata.fiscalRegime` legado é preservado no banco e não é editável aqui: o regime
+  // tributário é da loja, não do produto.
+  const fiscal = getProdutoFiscal({ metadata });
+  return {
+    nome: initial?.nome ?? "",
+    marca: initial?.marca ?? "",
+    categoria: initial?.categoria ?? "",
+    descricao: typeof atributos?.descricao === "string" ? atributos.descricao : "",
+    preco: manualProductNumberText(initial?.preco),
+    custo: manualProductNumberText(initial?.custo),
+    estoque: "0",
+    fornecedor: initial?.fornecedor ?? "",
+    sku: initial?.sku ?? "",
+    ean: initial?.barras ?? "",
+    garantia: initial?.garantia === undefined ? "" : String(initial.garantia),
+    ncm: fiscal.ncm || initial?.ncm || "",
+    cest: fiscal.cest || initial?.cest || "",
+  };
+}
+
+const ROTULO_CAMPO: Record<NomeCampoTextoLivre, string> = {
+  nome: "nome", marca: "marca", categoria: "categoria", descricao: "descrição", preco: "preço", custo: "custo",
+  estoque: "estoque", fornecedor: "fornecedor", sku: "SKU", ean: "código de barras", garantia: "garantia", ncm: "NCM", cest: "CEST",
+};
+
+const lista = (itens: string[]) => itens.length < 2 ? itens.join("") : `${itens.slice(0, -1).join(", ")} e ${itens.at(-1)}`;
+const reais = (valor: number) => valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const quantos = (n: number, singular: string, plural: string) => `${n} ${n === 1 ? singular : plural}`;
+
+const COMO_CORRIGIR = "Para corrigir, fale: “muda o preço para 35”.";
+
+type Resultado = {
+  titulo: string;
+  detalhe: string;
+  /** Presente quando algo foi escrito nos campos: permite voltar atrás. */
+  mudanca?: { antes: Partial<Campos>; depois: Partial<Campos> };
 };
 
 // Uma montagem por abertura/loja/produto. Respostas antigas não alcançam a ficha seguinte.
@@ -517,12 +491,11 @@ function ProductAIModalSession(props: ProductAIModalProps) {
 }
 
 function ProductAIEditor({
-  allowAI = false,
-  allowMarketplace = false,
   open,
   onClose,
   storeId,
   onSaved,
+  onOpenProduct,
   initial,
   productId,
   onCreateAnother,
@@ -531,6 +504,9 @@ function ProductAIEditor({
   const business = useStoreBusiness();
   const storeReady = business.ready && business.storeId === storeId;
   const bakery = storeReady && business.branch === "padaria";
+  // Recurso não liberado à loja não aparece como promessa (mesma regra da lista de produtos).
+  const iaLiberada = business.permissions?.modules?.ai === true;
+  const mostrarAnuncio = storeReady && !bakery && business.permissions?.modules?.marketplace === true;
   const invalidCommercial = hasInvalidProductCommercial(initial?.metadata);
   const allowCompatibility = storeReady && business.resource("catalog.deviceCompatibility").operational;
   const allowAccessories = storeReady && business.resource("pdv.accessoryModelColor").operational;
@@ -558,10 +534,6 @@ function ProductAIEditor({
   const [estoqueStatus, setEstoqueStatus] = useState<string | null>(null);
   const showCompatibility = allowCompatibility && applies.compatibilidade;
   const showAccessories = allowAccessories && applies.acessorios;
-  const [source, setSource] = useState<Source>("manual");
-  const [running, setRunning] = useState(false);
-  const [step, setStep] = useState(0);
-  const [filled, setFilled] = useState(false);
   const [saving, startSaving] = useTransition();
   const saveLockRef = useRef(false);
   const mountedRef = useRef(true);
@@ -569,50 +541,98 @@ function ProductAIEditor({
   const [uncertain, setUncertain] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [reconciliation, setReconciliation] = useState<string | null>(null);
-  const [lookingUpBarcode, startBarcodeLookup] = useTransition();
   const [lookingUpExternalBarcode, startExternalBarcodeLookup] = useTransition();
   const [interpretandoTexto, startInterpretacaoTexto] = useTransition();
+  const [descrevendo, startDescricao] = useTransition();
 
+  const janelaRef = useRef<HTMLDivElement | null>(null);
   const nomeRef = useRef<HTMLInputElement | null>(null);
   const skuRef = useRef<HTMLInputElement | null>(null);
   const barrasRef = useRef<HTMLInputElement | null>(null);
-  const fornecedorRef = useRef<HTMLInputElement | null>(null);
   const estoqueRef = useRef<HTMLInputElement | null>(null);
   const custoRef = useRef<HTMLInputElement | null>(null);
   const precoRef = useRef<HTMLInputElement | null>(null);
   const garantiaRef = useRef<HTMLInputElement | null>(null);
-  const barcodeScannerRef = useRef<HTMLInputElement | null>(null);
+  const ncmRef = useRef<HTMLInputElement | null>(null);
+  const cestRef = useRef<HTMLInputElement | null>(null);
   const barcodeLookupRequestRef = useRef(0);
 
-  // Categoria/Marca: cadastros controlados (dicionário) + texto livre p/ compat.
-  const [categoria, setCategoria] = useState<string>(initial?.categoria ?? "");
-  const [marca, setMarca] = useState<string>(initial?.marca ?? "");
+  // Todos os textos num só lugar: a fala escreve em vários de uma vez e "Desfazer" devolve.
+  const [campos, setCampos] = useState<Campos>(() => camposIniciais(initial));
+  const camposRef = useRef(campos);
+  const [azuis, setAzuis] = useState<ReadonlySet<NomeCampoTextoLivre>>(() => new Set());
+  const [resultado, setResultado] = useState<Resultado | null>(null);
+  // "0" é o valor de fábrica do estoque: só conta como escolha depois que alguém mexe.
+  const estoqueTocadoRef = useRef(false);
+  const { categoria, marca, descricao, ncm: ncmDisplay, cest: cestDisplay } = campos;
+
+  const trocarCampos = (novos: Partial<Campos>) => {
+    camposRef.current = { ...camposRef.current, ...novos };
+    setCampos(camposRef.current);
+  };
+  /** Digitação da pessoa: o campo deixa de ser "a conferir". */
+  const editar = (campo: NomeCampoTextoLivre, valor: string) => {
+    if (campo === "estoque") estoqueTocadoRef.current = true;
+    trocarCampos({ [campo]: valor });
+    setAzuis((atual) => atual.has(campo) ? new Set([...atual].filter((c) => c !== campo)) : atual);
+  };
+  /** Escrita da fala, da IA ou da consulta de código: fica azul até alguém conferir. */
+  const preencher = (depois: Partial<Campos>, titulo: string, detalhe: string) => {
+    const chaves = Object.keys(depois) as NomeCampoTextoLivre[];
+    const antes: Partial<Campos> = Object.fromEntries(chaves.map((c) => [c, camposRef.current[c]]));
+    trocarCampos(depois);
+    setAzuis((atual) => new Set([...atual, ...chaves]));
+    if (depois.categoria) limparCategoriaPendente();
+    setResultado({ titulo, detalhe, mudanca: { antes, depois } });
+  };
+  const desfazer = () => {
+    const mudanca = resultado?.mudanca;
+    if (!mudanca) return;
+    const chaves = Object.keys(mudanca.depois) as NomeCampoTextoLivre[];
+    // O que a pessoa já corrigiu à mão depois não volta atrás.
+    trocarCampos(Object.fromEntries(chaves.filter((c) => camposRef.current[c] === mudanca.depois[c]).map((c) => [c, mudanca.antes[c]])));
+    setAzuis((atual) => new Set([...atual].filter((c) => !chaves.includes(c))));
+    setBarcodeSuggestionApplication(null);
+    setResultado(null);
+  };
+
   const [categoriaOpts, setCategoriaOpts] = useState<string[]>([]);
   const [marcaOpts, setMarcaOpts] = useState<string[]>([]);
   const [optsLoading, setOptsLoading] = useState(false);
 
-  const [ncmDisplay, setNcmDisplay] = useState(initial?.ncm ?? "");
-  const [cestDisplay, setCestDisplay] = useState(initial?.cest ?? "");
-  const [modeloCompativel, setModeloCompativel] = useState("");
-  const [tags, setTags] = useState("");
-  const [descricao, setDescricao] = useState("");
-  const [barcodeScan, setBarcodeScan] = useState("");
-  const [barcodeFeedback, setBarcodeFeedback] = useState<BarcodeFeedback | null>(null);
-  const [barcodeLocalNotFound, setBarcodeLocalNotFound] = useState<{ gtin: string; formato: GtinFormato } | null>(null);
+  const atributosSalvos = metadataRecord(metadataRecord(initial?.metadata)?.atributos);
+  const [modeloCompativel, setModeloCompativel] = useState(typeof atributosSalvos?.modeloCompativel === "string" ? atributosSalvos.modeloCompativel : "");
+  const [tags, setTags] = useState(Array.isArray(atributosSalvos?.tags) ? atributosSalvos.tags.filter((tag): tag is string => typeof tag === "string").join(", ") : "");
   const [externalBarcodeLookup, setExternalBarcodeLookup] = useState<ExternalBarcodeLookup | null>(null);
+  const [consultaErro, setConsultaErro] = useState<string | null>(null);
   const [barcodeSuggestionApplication, setBarcodeSuggestionApplication] = useState<BarcodeSuggestionApplication | null>(null);
-  const [cosmosFiscalApplied, setCosmosFiscalApplied] = useState<{ ncm?: string; cest?: string } | null>(null);
+  const [anuncio, setAnuncio] = useState<AnuncioFormulario>(() => anuncioDoMetadata(initial?.metadata));
 
-  // CAD-R2-016 — texto livre: descrição do operador → sugestão temporária revisável.
-  // A sugestão NUNCA grava banco; "aplicar" só preenche o formulário local.
+  // Conferência imediata: a loja responde enquanto a pessoa ainda está no código.
+  const conferenciaCodigo = useConferencia(storeId, "codigo", campos.ean, { ignorarId: productId, original: initial?.barras });
+  const conferenciaSku = useConferencia(storeId, "sku", campos.sku, { ignorarId: productId, original: initial?.sku });
+  const repetido = conferenciaCodigo.estado === "repetido" ? conferenciaCodigo.produto : null;
+  const [abrindoProduto, setAbrindoProduto] = useState(false);
+
+  // CAD-R2-016/017 — fala ou frase digitada → interpretador canônico → campos azuis para
+  // conferir. Áudio e transcrição ficam só na memória desta ficha; nada aqui grava produto.
   const [textoLivre, setTextoLivre] = useState("");
-  const [textoSugestao, setTextoSugestao] = useState<SugestaoTextoLivre | null>(null);
-  const [textoExcluidos, setTextoExcluidos] = useState<string[]>([]);
-  const [textoErro, setTextoErro] = useState<string | null>(null);
-  const [textoCaptureSource, setTextoCaptureSource] = useState<CaptureSourceTextoLivre>("text");
+  const [escrevendoFrase, setEscrevendoFrase] = useState(false);
   const [voz, setVoz] = useState<VoiceCaptureSnapshot>(VOICE_CAPTURE_INITIAL);
   const vozSessionRef = useRef<VoiceBrowserSession | null>(null);
-  const textoLivreAntesVozRef = useRef("");
+  const falaRef = useRef(0);
+  const vozDisponivel = voz.status !== "unavailable";
+  const ouvindo = voz.status === "listening" || voz.status === "transcribing" || voz.status === "completed";
+
+  const celular = useCelular();
+  const [tela, setTela] = useState<"inicio" | "ficha">(() => (celular && !productId ? "inicio" : "ficha"));
+  const [camera, setCamera] = useState<"codigo" | "fotos" | null>(null);
+
+  const [apoio, setApoio] = useState<ApoioFicha | null>(null);
+  const [apoioFalhou, setApoioFalhou] = useState(false);
+  const fotos = useFotos();
+  const [guardandoFotos, setGuardandoFotos] = useState(false);
+  const [salvoSemFotos, setSalvoSemFotos] = useState<{ id: string; nome: string; another: boolean; erro: string } | null>(null);
 
   // Modal de movimentação de estoque (Parte 13) — só em edição.
   const [movimentacaoAberta, setMovimentacaoAberta] = useState(false);
@@ -640,13 +660,15 @@ function ProductAIEditor({
   useEffect(() => {
     mountedRef.current = true;
     const previousFocus = document.activeElement;
+    const dialog = janelaRef.current;
     nomeRef.current?.focus();
-    const dialog = nomeRef.current?.closest('[role="dialog"]');
+    // Celular começa pelos três caminhos, com o formulário ainda escondido.
+    if (document.activeElement !== nomeRef.current) dialog?.focus();
     const onKey = (event: Event) => {
       const key = event as KeyboardEvent;
       if (key.key !== "Tab" || !dialog) return;
       const controls = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, [tabindex="0"]')]
-        .filter((element) => !element.matches(':disabled') && element.getClientRects().length > 0);
+        .filter((element) => !element.matches(':disabled') && !element.closest("[inert]") && element.getClientRects().length > 0);
       const target = key.shiftKey ? controls.at(-1) : controls[0];
       if ((key.shiftKey && document.activeElement === controls[0]) || (!key.shiftKey && document.activeElement === controls.at(-1))) {
         key.preventDefault(); target?.focus();
@@ -656,78 +678,65 @@ function ProductAIEditor({
     return () => {
       mountedRef.current = false;
       barcodeLookupRequestRef.current += 1;
+      falaRef.current += 1;
       dialog?.removeEventListener("keydown", onKey);
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
   }, []);
 
-  // Reseta quando troca de produto em edição (modal reabrindo com outro id).
-  useEffect(() => {
-    setCategoria(initial?.categoria ?? "");
-    setMarca(initial?.marca ?? "");
-    setNcmDisplay(initial?.ncm ?? "");
-    setCestDisplay(initial?.cest ?? "");
-    const metadata = metadataRecord(initial?.metadata);
-    setApplies(productSpecificApplicability(metadata));
-    setApplicabilityTouched({ compatibilidade: false, acessorios: false });
-    setCommercial(productCommercialFromMetadata(metadata));
-    setCommercialTouched(false);
-    setAcessoriosValue(produtoAcessoriosFormFromMetadata(metadata));
-    const atributos = metadataRecord(metadata?.atributos);
-    setModeloCompativel(typeof atributos?.modeloCompativel === "string" ? atributos.modeloCompativel : "");
-    // NCM/CEST: leitura pelo helper canônico (`metadata.fiscal` primeiro, legado
-    // `metadata.ncm`/`metadata.cest` como fallback). Só cai no `initial` quando o
-    // caller já mandou o valor pronto.
-    const fiscalCanonico = getProdutoFiscal({ metadata });
-    setNcmDisplay(fiscalCanonico.ncm || initial?.ncm || "");
-    setCestDisplay(fiscalCanonico.cest || initial?.cest || "");
-    // `metadata.fiscalRegime` legado é PRESERVADO no banco (o merge de dois níveis
-    // não apaga chave omitida), mas deixou de ser editável aqui: regime tributário é
-    // da loja, não do produto.
-    setTags(Array.isArray(atributos?.tags) ? atributos.tags.filter((tag): tag is string => typeof tag === "string").join(", ") : "");
-    setDescricao(typeof atributos?.descricao === "string" ? atributos.descricao : "");
-    setBarcodeScan("");
-    setBarcodeFeedback(null);
-    setBarcodeLocalNotFound(null);
-    setExternalBarcodeLookup(null);
-    setBarcodeSuggestionApplication(null);
-    setCosmosFiscalApplied(null);
-    setTextoLivre("");
-    setTextoSugestao(null);
-    setTextoExcluidos([]);
-    setTextoErro(null);
-    setTextoCaptureSource("text");
-    setVoz((prev) =>
-      prev.status === "unavailable" ? prev : { ...VOICE_CAPTURE_INITIAL },
-    );
-    vozSessionRef.current = null;
-    barcodeLookupRequestRef.current += 1;
-  }, [productId, initial?.categoria, initial?.marca, initial?.ncm, initial?.cest, initial?.metadata]);
+  /** Foca o elemento; se ele estiver fora da tela, o foco fica na janela e não se perde. */
+  const focar = (elemento: HTMLElement | null | undefined) => {
+    elemento?.focus();
+    if (!elemento || document.activeElement !== elemento) janelaRef.current?.focus();
+  };
+  const depoisDeDesenhar = (acao: () => void) => { setTimeout(() => { if (mountedRef.current) acao(); }, 0); };
 
+  // Câmera e fala em tela cheia devolvem o foco a quem as abriu.
+  const abriuRef = useRef<HTMLElement | null>(null);
+  const abrirCamera = (qual: "codigo" | "fotos") => {
+    abriuRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setCamera(qual);
+  };
+  const fecharCamera = () => {
+    setCamera(null);
+    depoisDeDesenhar(() => focar(abriuRef.current));
+  };
+  const irParaFicha = (focarNome = false) => {
+    setTela("ficha");
+    depoisDeDesenhar(() => focar(focarNome ? nomeRef.current : null));
+  };
+
+  // Celular: código novo lido ou digitado por inteiro segue sozinho para a ficha.
+  const codigoInteiro = conferenciaCodigo.confirmado || validarGtin(campos.ean).valid;
+  const codigoResolvido = conferenciaCodigo.estado === "livre" || conferenciaCodigo.estado === "erro";
   useEffect(() => {
-    if (open && source === "barcode") barcodeScannerRef.current?.focus();
-  }, [open, source]);
+    if (tela === "inicio" && codigoInteiro && codigoResolvido) setTela("ficha");
+  }, [tela, codigoInteiro, codigoResolvido]);
 
   // CAD-R2-017 — feature detection honesta. Nunca inicia captura no mount.
   useEffect(() => {
     const cap = detectVoiceCaptureCapability(typeof window === "undefined" ? null : window);
     setVoz((prev) => reduceVoiceCapture(prev, { type: "capability", available: cap.available }));
-  }, []);
-
-  useEffect(() => {
-    if (open && source === "texto") return;
-    if (vozSessionRef.current) {
-      vozSessionRef.current.cancel();
-      vozSessionRef.current = null;
-    }
-  }, [open, source]);
-
-  useEffect(() => {
     return () => {
       vozSessionRef.current?.dispose();
       vozSessionRef.current = null;
     };
   }, []);
+
+  // Fotos já guardadas e o que está ligado neste servidor.
+  const { trocar: trocarFotos } = fotos;
+  useEffect(() => {
+    if (!storeReady) return;
+    let vivo = true;
+    carregarApoioFicha(storeId, productId)
+      .then((r) => {
+        if (!vivo) return;
+        setApoio(r);
+        if (r.fotos.length) trocarFotos(fotosDaFicha(r.fotos));
+      })
+      .catch(() => { if (vivo) setApoioFalhou(true); });
+    return () => { vivo = false; };
+  }, [storeReady, storeId, productId, trocarFotos]);
 
   // CATALOGO-APARELHOS-UI-CADASTROSV2-002 — reidrata a compatibilidade ao abrir/editar.
   // Lê o endpoint read-only já publicado (GET /api/catalogo/aparelhos/produto/[id]). Sempre
@@ -832,7 +841,7 @@ function ProductAIEditor({
     }
     if (!mountedRef.current) return { ok: true, name: canonical };
     setCategoriaOpts((prev) => mergeCatalogNames([canonical], prev));
-    setCategoria(canonical);
+    editar("categoria", canonical);
     categoriaPendenteRef.current = "";
     setCategoriaPendente("");
     setCategoriaStatus(`Categoria "${canonical}" salva nesta loja e selecionada.`);
@@ -869,337 +878,265 @@ function ProductAIEditor({
     }
   };
 
-  const runAI = () => {
-    setRunning(true);
-    setStep(0);
-    setFilled(false);
-    let i = 0;
-    const t = setInterval(() => {
-      i++;
-      if (i >= STEPS.length) {
-        clearInterval(t);
-        setRunning(false);
-        setFilled(true);
-      } else setStep(i);
-    }, 450);
+  const limparCategoriaPendente = () => { categoriaPendenteRef.current = ""; setCategoriaPendente(""); setCategoriaStatus(null); };
+  const marcarCategoriaPendente = (nome: string) => { categoriaPendenteRef.current = nome; setCategoriaPendente(nome); setCategoriaStatus(null); };
+
+  /** Categoria falada ou sugerida → nome da lista da loja; fora da lista nunca vira categoria sozinha. */
+  const resolverCategoria = (dita: string, frase: string): string => {
+    const chave = chaveNomeCadastro(dita);
+    const igual = chave ? categoriaOpts.find((o) => chaveNomeCadastro(o) === chave) : undefined;
+    return igual ?? (categoriaNaFala(`${dita} ${frase}`, categoriaOpts) || (explicitCategoryCreation ? "" : dita.trim()));
   };
 
-  const runBarcodeLocalLookup = () => {
-    const requestId = ++barcodeLookupRequestRef.current;
-    const scannedBarcode = barcodeScan;
-    const validation = validarGtin(barcodeScan);
-    if (!validation.valid) {
-      setBarcodeLocalNotFound(null);
-      setExternalBarcodeLookup(null);
-      setBarcodeSuggestionApplication(null);
-      setCosmosFiscalApplied(null);
-      setBarcodeFeedback({ tone: "error", message: validation.message });
-      return;
-    }
-
-    // UPC-A fica canonicamente representado como EAN-13 no formulário; a busca também cobre
-    // cadastros legados que ainda guardam os 12 dígitos originais.
-    if (barrasRef.current) barrasRef.current.value = validation.gtin;
-    startBarcodeLookup(async () => {
-      try {
-        const result = await lookupProdutoPorBarcodeLocal(storeId, scannedBarcode);
-        if (requestId !== barcodeLookupRequestRef.current) return;
-        if (!result.ok) {
-          setBarcodeLocalNotFound(null);
-          setExternalBarcodeLookup(null);
-          setBarcodeSuggestionApplication(null);
-          setCosmosFiscalApplied(null);
-          setBarcodeFeedback({ tone: "error", message: result.message });
-          return;
-        }
-        if (result.status === "FOUND") {
-          setBarcodeLocalNotFound(null);
-          setExternalBarcodeLookup(null);
-          setBarcodeSuggestionApplication(null);
-          setCosmosFiscalApplied(null);
-          const sku = result.produto.sku ? ` · SKU ${result.produto.sku}` : "";
-          setBarcodeFeedback({
-            tone: "found",
-            message: `Produto já cadastrado nesta loja: ${result.produto.nome}${sku} · estoque ${result.produto.estoque}. O salvamento bloqueará duplicidade.`,
-          });
-          return;
-        }
-        setExternalBarcodeLookup(null);
-        setBarcodeSuggestionApplication(null);
-        setCosmosFiscalApplied(null);
-        setBarcodeLocalNotFound(result.interno ? null : { gtin: result.gtin, formato: result.formato });
-        setBarcodeFeedback({
-          tone: "not-found",
-          message: result.interno
-            ? "Código interno consultado somente nesta loja e não encontrado. Nenhuma busca externa será feita."
-            : "Código válido, mas não encontrado nesta loja. Você pode preencher manualmente ou buscar sugestões externas.",
-        });
-      } catch {
-        if (requestId !== barcodeLookupRequestRef.current) return;
-        setBarcodeLocalNotFound(null);
-        setExternalBarcodeLookup(null);
-        setBarcodeSuggestionApplication(null);
-        setCosmosFiscalApplied(null);
-        setBarcodeFeedback({ tone: "error", message: "Não foi possível consultar o cadastro local. Tente novamente." });
-      }
-    });
+  const mudarCodigo = (valor: string) => {
+    barcodeLookupRequestRef.current += 1;
+    editar("ean", valor);
+    setExternalBarcodeLookup(null);
+    setConsultaErro(null);
+    setBarcodeSuggestionApplication(null);
   };
+  const receberCodigo = (valor: string) => {
+    mudarCodigo(valor);
+    conferenciaCodigo.confirmar(valor);
+  };
+  const usarOutroCodigo = () => {
+    mudarCodigo(initial?.barras ?? "");
+    if (celular) abrirCamera("codigo");
+    else depoisDeDesenhar(() => focar(barrasRef.current));
+  };
+  const abrirExistente = async () => {
+    if (!repetido || !onOpenProduct || abrindoProduto) return;
+    setAbrindoProduto(true);
+    try { await onOpenProduct(repetido); } finally { if (mountedRef.current) setAbrindoProduto(false); }
+  };
+
+  // Consulta externa: só para código de fábrica novo na loja, e só com clique explícito.
+  const gtin = validarGtin(campos.ean);
+  const gtinConsultavel = conferenciaCodigo.estado === "livre" && gtin.valid && !gtin.interno ? gtin : null;
+  // Trocou o código: a consulta anterior não vale mais nem para a tela nem para o registro de origem.
+  const consulta = externalBarcodeLookup && gtin.valid && gtin.gtin === externalBarcodeLookup.gtin ? externalBarcodeLookup : null;
 
   const runExternalBarcodeLookup = () => {
-    if (!barcodeLocalNotFound) return;
+    if (!gtinConsultavel) return;
     const requestId = ++barcodeLookupRequestRef.current;
-    const localNotFound = barcodeLocalNotFound;
+    const alvo = { gtin: gtinConsultavel.gtin, formato: gtinConsultavel.formato };
+    setConsultaErro(null);
     startExternalBarcodeLookup(async () => {
       try {
-        const result = await resolverCodigoBarras(storeId, localNotFound.gtin);
+        const result = await resolverCodigoBarras(storeId, alvo.gtin);
         if (requestId !== barcodeLookupRequestRef.current) return;
-        if (!result.ok) {
-          setBarcodeFeedback({ tone: "error", message: result.message });
-          return;
-        }
-        if (result.status === "INTERNO") {
-          setBarcodeFeedback({ tone: "not-found", message: result.mensagem });
-          return;
-        }
+        if (!result.ok) { setConsultaErro(result.message); return; }
+        if (result.status === "INTERNO") { setConsultaErro(result.mensagem); return; }
         setBarcodeSuggestionApplication(null);
-        setCosmosFiscalApplied(null);
-        setExternalBarcodeLookup({
-          gtin: localNotFound.gtin,
-          formato: localNotFound.formato,
-          consultadoEm: new Date().toISOString(),
-          result,
-        });
+        setExternalBarcodeLookup({ ...alvo, consultadoEm: new Date().toISOString(), result });
       } catch {
         if (requestId !== barcodeLookupRequestRef.current) return;
-        setExternalBarcodeLookup({
-          gtin: localNotFound.gtin,
-          formato: localNotFound.formato,
-          consultadoEm: new Date().toISOString(),
-          result: { ok: true, status: "erro", tentativas: [] },
-        });
+        setExternalBarcodeLookup({ ...alvo, consultadoEm: new Date().toISOString(), result: { ok: true, status: "erro", tentativas: [] } });
       }
     });
   };
 
   const applyExternalBarcodeSuggestions = () => {
-    if (!externalBarcodeLookup || externalBarcodeLookup.result.status !== "encontrado") return;
-
-    const { dados, provedor } = externalBarcodeLookup.result;
+    if (!consulta || consulta.result.status !== "encontrado") return;
+    const { dados, provedor } = consulta.result;
     // CAD-R2-015: campos aplicáveis vêm da governança canônica (allow-list por
     // provider + nunca sobrescrever o operador + nunca preco/custo/estoque/
     // fornecedor/sku). Nada aqui salva Produto — só preenche o formulário para
     // revisão; a persistência continua sendo upsertProduto ("Salvar produto").
-    const aplicaveis = calcularCamposAplicaveis(provedor, dados, {
-      nome: nomeRef.current?.value.trim() ?? "",
-      marca,
-      categoria,
-      descricao,
-      ncm: ncmDisplay,
-      cest: cestDisplay,
-    });
-    const camposAplicados: string[] = [];
-    const fiscalAplicado: { ncm?: string; cest?: string } = {};
-    for (const item of aplicaveis) {
-      if (item.campo === "nome") {
-        if (!nomeRef.current) continue;
-        nomeRef.current.value = item.valor;
-      } else if (item.campo === "marca") {
-        setMarca(item.valor);
-      } else if (item.campo === "categoria") {
-        setCategoria(item.valor);
-      } else if (item.campo === "descricao") {
-        setDescricao(item.valor);
-      } else if (item.campo === "ncm") {
-        setNcmDisplay(item.valor);
-        fiscalAplicado.ncm = item.valor;
-      } else if (item.campo === "cest") {
-        setCestDisplay(item.valor);
-        fiscalAplicado.cest = item.valor;
-      }
-      camposAplicados.push(item.campo);
+    const atual = camposRef.current;
+    const novos: Partial<Campos> = {};
+    for (const item of calcularCamposAplicaveis(provedor, dados, atual)) {
+      if (item.campo !== "categoria") { novos[item.campo] = item.valor; continue; }
+      const canonica = resolverCategoria(item.valor, "");
+      if (canonica) novos.categoria = canonica;
+      else marcarCategoriaPendente(item.valor.trim());
     }
-
-    const camposAplicadosAntes = barcodeSuggestionApplication?.camposAplicados ?? [];
-    const camposAplicadosTotais = Array.from(new Set([...camposAplicadosAntes, ...camposAplicados]));
-    const aplicadoEm = barcodeSuggestionApplication?.aplicadoEm ?? new Date().toISOString();
-    if (Object.keys(fiscalAplicado).length > 0) {
-      setCosmosFiscalApplied((anterior) => ({ ...(anterior ?? {}), ...fiscalAplicado }));
-    }
-    setBarcodeSuggestionApplication({ aplicadoEm, camposAplicados: camposAplicadosTotais });
-    if (camposAplicados.length > 0) {
-      toast.success(`Sugestões aplicadas em ${camposAplicados.length} campo(s). Revise e salve manualmente.`);
-    } else {
-      toast.message("Os campos sugeridos já estão preenchidos e foram preservados. Nenhum produto foi salvo.");
-    }
+    const aplicados = Object.keys(novos);
+    setBarcodeSuggestionApplication((antes) => ({
+      aplicadoEm: antes?.aplicadoEm ?? new Date().toISOString(),
+      camposAplicados: [...new Set([...(antes?.camposAplicados ?? []), ...aplicados])],
+    }));
+    if (aplicados.length > 0) preencher(novos, `Preenchi ${quantos(aplicados.length, "campo", "campos")} pelo código.`, "Confira os azuis antes de salvar. Preço, custo e estoque são com você.");
+    else setResultado({ titulo: "Nada mudou.", detalhe: "Os campos que a consulta trouxe já estavam preenchidos." });
   };
 
-  // CAD-R2-016 — interpreta a descrição em linguagem natural (server-side) e
-  // exibe a sugestão temporária para revisão. Não grava banco.
-  const runInterpretacaoTextoLivre = () => {
-    const texto = textoLivre.trim();
-    if (!texto || interpretandoTexto) return;
-    setTextoErro(null);
+  // CAD-R2-016 — preenche só o que está vazio; trocar um valor pede um pedido claro ("muda o preço").
+  const aplicarSugestao = (sugestao: SugestaoTextoLivre, frase: string) => {
+    const atual = camposRef.current;
+    const { aplicacoes, ignorados } = calcularAplicacaoTextoLivre(
+      sugestao,
+      { ...atual, estoque: atual.estoque === "0" && !estoqueTocadoRef.current ? "" : atual.estoque },
+      { modoEdicao: Boolean(productId) },
+    );
+    const novos: Partial<Campos> = {};
+    for (const item of aplicacoes) novos[item.campo] = valorParaCampo(item.campo, item.valor);
+    // Sem IA, o interpretador devolve a frase inteira como nome: fica só o começo dela.
+    if (novos.nome && (sugestao.proveniencia.degradadoLocal || novos.nome.length >= frase.length)) novos.nome = nomeDaFala(frase);
+    if (!novos.nome) delete novos.nome;
+    if (!atual.categoria) {
+      const dita = novos.categoria ?? "";
+      const canonica = resolverCategoria(dita, frase);
+      if (canonica) novos.categoria = canonica;
+      else { delete novos.categoria; if (dita) marcarCategoriaPendente(dita); }
+    }
+    if (novos.marca) novos.marca = marcaOpts.find((o) => chaveNomeCadastro(o) === chaveNomeCadastro(novos.marca ?? "")) ?? novos.marca;
+
+    const mantidos = ignorados.filter(({ campo, motivo }) => motivo === "ja-preenchido" && CAMPOS_SENSIVEIS_TEXTO_LIVRE.includes(campo)
+      && valorParaCampo(campo, String(sugestao.campos[campo].valor)) !== atual[campo]).map(({ campo }) => ROTULO_CAMPO[campo]);
+    const avisos = [
+      ...(mantidos.length ? [`Mantive o que já estava em ${lista(mantidos)}. Para trocar, diga “muda”.`] : []),
+      ...sugestao.avisos.filter((a) => a !== AVISO_IA_INDISPONIVEL && !/^(Nome aproveitado|IA sugeriu|IA divergiu)/.test(a)),
+    ];
+    const total = Object.keys(novos).length;
+    if (total > 0) preencher(novos, `Preenchi ${quantos(total, "campo", "campos")}.`, ["Confira os azuis antes de salvar.", ...(avisos.length ? avisos : [COMO_CORRIGIR])].join(" "));
+    else setResultado({ titulo: "Nada mudou na ficha.", detalhe: avisos.length ? avisos.join(" ") : `Diga nome, custo, venda e quantidade. ${COMO_CORRIGIR}` });
+  };
+
+  const aplicarCorrecoes = (correcoes: ReturnType<typeof lerCorrecaoFalada>) => {
+    const novos: Partial<Campos> = {};
+    const avisos: string[] = [];
+    for (const { campo, valor } of correcoes) {
+      if (campo === "estoque" && productId) { avisos.push("O estoque deste produto muda em Movimentar estoque."); continue; }
+      const canonico = campo === "categoria" ? resolverCategoria(valor, "") : valor;
+      if (canonico) novos[campo] = canonico;
+      else { marcarCategoriaPendente(valor); avisos.push(`A categoria “${valor}” não está na lista da loja.`); }
+    }
+    const trocados = (Object.keys(novos) as NomeCampoTextoLivre[]).map((c) => ROTULO_CAMPO[c]);
+    if (trocados.length) preencher(novos, `Troquei ${lista(trocados)}.`, ["Confira antes de salvar.", ...avisos].join(" "));
+    else setResultado({ titulo: "Nada mudou na ficha.", detalhe: avisos.join(" ") });
+  };
+
+  const interpretar = (dito: string, origem: CaptureSourceTextoLivre) => {
+    const pedido = ++falaRef.current;
+    const encerrar = () => {
+      setVoz((prev) => reduceVoiceCapture(prev, { type: "reset" }));
+      setTela("ficha");
+      depoisDeDesenhar(() => { if (!janelaRef.current?.contains(document.activeElement)) focar(null); });
+    };
+    const frase = normalizarNumerosFalados(dito).trim();
+    const correcoes = lerCorrecaoFalada(frase);
+    setEscrevendoFrase(false);
+    setResultado(null);
+    if (correcoes.length > 0) { aplicarCorrecoes(correcoes); setTextoLivre(""); encerrar(); return; }
+    const falhou = (message: string) => {
+      // A frase volta para a tela: a pessoa corrige ou tenta de novo sem falar tudo outra vez.
+      setTextoLivre(dito); setEscrevendoFrase(true); setResultado({ titulo: message, detalhe: "" });
+    };
     startInterpretacaoTexto(async () => {
       try {
-        const result = await interpretarProdutoTextoLivre(storeId, texto, {
-          captureSource: textoCaptureSource,
-        });
-        if (!result.ok) {
-          setTextoErro(result.message);
-          return;
-        }
-        setTextoSugestao(result.sugestao);
-        setTextoExcluidos([]);
+        const result = await interpretarProdutoTextoLivre(storeId, frase, { captureSource: origem });
+        if (pedido !== falaRef.current) return;
+        if (result.ok) { aplicarSugestao(result.sugestao, frase); setTextoLivre(""); } else falhou(result.message);
       } catch {
-        setTextoErro("Não foi possível interpretar o texto agora. Tente novamente.");
+        if (pedido !== falaRef.current) return;
+        falhou("Não foi possível entender agora. Tente de novo ou preencha à mão.");
       }
+      encerrar();
     });
   };
 
-  const emitirEventoVoz = (event: VoiceCaptureEvent) => {
-    setVoz((prev) => {
-      const next = reduceVoiceCapture(prev, event);
-      if (next.status === "completed" && next.sessionTranscript.trim()) {
-        const mesclado = montarTextoCaptura(textoLivreAntesVozRef.current, next.sessionTranscript);
-        queueMicrotask(() => {
-          setTextoLivre(mesclado);
-          setTextoCaptureSource("voice");
-        });
-      }
-      if (next.status === "cancelled" || next.status === "permission-denied") {
-        queueMicrotask(() => setTextoLivre(textoLivreAntesVozRef.current));
-      }
-      if (next.status === "error" && !next.sessionTranscript.trim()) {
-        queueMicrotask(() => setTextoLivre(textoLivreAntesVozRef.current));
-      }
-      return next;
-    });
-  };
+  const emitirEventoVoz = (event: VoiceCaptureEvent) => setVoz((prev) => reduceVoiceCapture(prev, event));
 
   const iniciarVoz = () => {
-    if (interpretandoTexto) return;
-    if (voz.status === "unavailable") return;
-    if (voz.status === "listening" || voz.status === "transcribing") return;
-    textoLivreAntesVozRef.current = textoLivre;
+    if (interpretandoTexto || ouvindo) return;
+    if (!vozDisponivel) { setEscrevendoFrase(true); irParaFicha(); return; }
+    abriuRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setEscrevendoFrase(false);
+    setResultado(null);
     emitirEventoVoz({ type: "start" });
     const session = startBrowserVoiceCapture({ emit: emitirEventoVoz, lang: "pt-BR" });
     if (!session.ok) {
       vozSessionRef.current = null;
-      if (session.reason === "unavailable") {
-        emitirEventoVoz({ type: "capability", available: false });
-      } else {
-        emitirEventoVoz({ type: "error", code: "start-failed" });
-      }
-      setTextoLivre(textoLivreAntesVozRef.current);
+      emitirEventoVoz(session.reason === "unavailable" ? { type: "capability", available: false } : { type: "error", code: "start-failed" });
       return;
     }
     vozSessionRef.current = session;
   };
-
-  const pararVoz = () => {
-    vozSessionRef.current?.stop();
-    vozSessionRef.current = null;
-  };
-
+  const pararVoz = () => { vozSessionRef.current?.stop(); vozSessionRef.current = null; };
   const cancelarVoz = () => {
+    falaRef.current += 1;
     vozSessionRef.current?.cancel();
     vozSessionRef.current = null;
-    setTextoLivre(textoLivreAntesVozRef.current);
+    emitirEventoVoz({ type: "cancel" });
+    depoisDeDesenhar(() => focar(abriuRef.current));
   };
 
-  const alternarExclusaoTextoLivre = (campo: string) => {
-    setTextoExcluidos((prev) => (prev.includes(campo) ? prev.filter((c) => c !== campo) : [...prev, campo]));
+  // O navegador terminou de ouvir (botão Pronto ou silêncio longo): agora interpreta.
+  useEffect(() => {
+    if (voz.status === "completed") interpretar(voz.sessionTranscript, "voice");
+    else if (voz.status === "error" && voz.sessionTranscript) { setTextoLivre(voz.sessionTranscript); setEscrevendoFrase(true); setTela("ficha"); }
+    // Só a troca de estado dispara; as funções abaixo sempre leem o estado atual.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voz.status]);
+
+  const descreverComIa = () => {
+    startDescricao(async () => {
+      try {
+        const result = await escreverDescricaoProduto(storeId, {
+          nome: camposRef.current.nome, categoria, marca, modelo: anuncio.modelo, condicao: anuncio.condicao,
+          compativel: catalogoValue.models.map((m) => m.canonicalName).join(", ") || modeloCompativel,
+        });
+        if (!mountedRef.current) return;
+        if (result.ok) preencher({ descricao: result.descricao }, "Escrevi a descrição.", "Leia e ajuste antes de salvar.");
+        else setResultado({ titulo: result.message, detalhe: "" });
+      } catch {
+        if (mountedRef.current) setResultado({ titulo: "A IA não respondeu agora.", detalhe: "Tente de novo ou escreva à mão." });
+      }
+    });
   };
 
-  // CAD-R2-016 — "aplicar" = preencher/mesclar o formulário local. NÃO salva.
-  // Preenche só campos vazios (nunca sobrescreve o operador); em edição o
-  // estoque é ignorado (saldo somente leitura). Salvar continua via
-  // upsertProduto → ProductWriteService → StockLedger ("Salvar produto").
-  const applySugestaoTextoLivre = () => {
-    if (!textoSugestao) return;
-    const { aplicacoes, ignorados } = calcularAplicacaoTextoLivre(
-      textoSugestao,
-      {
-        nome: nomeRef.current?.value ?? "",
-        marca,
-        categoria,
-        descricao,
-        preco: precoRef.current?.value ?? "",
-        custo: custoRef.current?.value ?? "",
-        estoque: estoqueRef.current?.value ?? "",
-        fornecedor: fornecedorRef.current?.value ?? "",
-        sku: skuRef.current?.value ?? "",
-        ean: barrasRef.current?.value ?? "",
-        garantia: garantiaRef.current?.value ?? "",
-        ncm: ncmDisplay,
-        cest: cestDisplay,
-      },
-      { modoEdicao: Boolean(productId), excluir: textoExcluidos },
-    );
-    for (const item of aplicacoes) {
-      if (item.campo === "nome" && nomeRef.current) nomeRef.current.value = item.valor;
-      else if (item.campo === "sku" && skuRef.current) skuRef.current.value = item.valor;
-      else if (item.campo === "ean" && barrasRef.current) barrasRef.current.value = item.valor;
-      else if (item.campo === "fornecedor" && fornecedorRef.current) fornecedorRef.current.value = item.valor;
-      else if (item.campo === "estoque" && estoqueRef.current) estoqueRef.current.value = item.valor;
-      else if (item.campo === "custo" && custoRef.current) custoRef.current.value = item.valor;
-      else if (item.campo === "preco" && precoRef.current) precoRef.current.value = item.valor;
-      else if (item.campo === "garantia" && garantiaRef.current) garantiaRef.current.value = item.valor;
-      else if (item.campo === "marca") setMarca(item.valor);
-      else if (item.campo === "categoria") setCategoria(item.valor);
-      else if (item.campo === "descricao") setDescricao(item.valor);
-      else if (item.campo === "ncm") setNcmDisplay(item.valor);
-      else if (item.campo === "cest") setCestDisplay(item.valor);
-    }
-    const ambiguosAplicados = aplicacoes.filter(
-      (a) => textoSugestao.campos[a.campo].estado === "ambiguo",
-    ).length;
-    if (aplicacoes.length > 0) {
-      toast.success(
-        `Sugestão aplicada em ${aplicacoes.length} campo(s). Revise e salve manualmente.` +
-          (ambiguosAplicados > 0 ? ` ${ambiguosAplicados} campo(s) precisam de confirmação.` : ""),
-      );
-    } else {
-      const motivo = ignorados.some((i) => i.motivo === "ja-preenchido")
-        ? "Os campos já estão preenchidos e foram preservados."
-        : "Nada a aplicar — revise os avisos.";
-      toast.message(`${motivo} Nenhum produto foi salvo.`);
-    }
+  const concluir = (nome: string, another: boolean) => { if (another) onCreateAnother(nome); else onClose(); };
+
+  /** O produto já está gravado. Fotos que falharem não desfazem nada e podem ser tentadas de novo. */
+  const guardarFotos = async (id: string, nome: string, another: boolean) => {
+    setGuardandoFotos(true);
+    const { estado, erro } = await sincronizarFotos(storeId, id, fotos.fichaRef.current);
+    if (!mountedRef.current) return;
+    fotos.trocar(estado);
+    setGuardandoFotos(false);
+    if (erro) setSalvoSemFotos({ id, nome, another, erro });
+    else concluir(nome, another);
+  };
+  const tentarFotosDeNovo = () => {
+    if (!salvoSemFotos || saveLockRef.current) return;
+    saveLockRef.current = true;
+    startSaving(async () => {
+      try { await guardarFotos(salvoSemFotos.id, salvoSemFotos.nome, salvoSemFotos.another); } finally { saveLockRef.current = false; }
+    });
   };
 
   const saveProduct = (another: boolean) => {
-    if (saveLockRef.current || !storeReady || uncertain) return;
+    if (saveLockRef.current || !storeReady || uncertain || repetido || ouvindo || salvoSemFotos) return;
     saveLockRef.current = true;
     setSaveError(null);
     let dispatched = false;
     let unconfirmed = false;
-    const report = (message: string, input?: HTMLInputElement | null) => {
+    const report = (message: string, input?: HTMLElement | null) => {
       setSaveError(message); toast.error(message);
-      const details = input?.closest("details");
-      if (details) details.open = true;
+      for (let linha = input?.closest("details"); linha; linha = linha.parentElement?.closest("details")) linha.open = true;
       input?.focus();
     };
     startSaving(async () => {
       try {
-        const name = (nomeRef.current?.value ?? "").trim();
+        const name = campos.nome.trim();
         if (!name) { report("Informe o nome do produto.", nomeRef.current); return; }
         const changed = (value: string, previous: string | undefined) => value.trim() !== (previous ?? "").trim();
         const textPatch: Record<string, string> = {};
         const texts = [
-          ["nome", name, initial?.nome], ["sku", skuRef.current?.value ?? "", initial?.sku],
-          ["barras", barrasRef.current?.value ?? "", initial?.barras], ["categoria", categoria, initial?.categoria],
-          ["marca", marca, initial?.marca], ["fornecedor", fornecedorRef.current?.value ?? "", initial?.fornecedor],
+          ["nome", name, initial?.nome], ["sku", campos.sku, initial?.sku],
+          ["barras", campos.ean, initial?.barras], ["categoria", categoria, initial?.categoria],
+          ["marca", marca, initial?.marca], ["fornecedor", campos.fornecedor, initial?.fornecedor],
         ] as const;
         for (const [key, value, previous] of texts) if (changed(value, previous)) textPatch[key] = value.trim();
         const numbers = [
           { key: "preco", label: "Preço", ref: precoRef, previous: manualProductNumberText(initial?.preco), kind: "money" },
           { key: "custo", label: "Custo", ref: custoRef, previous: manualProductNumberText(initial?.custo), kind: "money" },
           { key: "garantia", label: "Garantia", ref: garantiaRef, previous: initial?.garantia === undefined ? "" : String(initial.garantia), kind: "integer" },
-          ...(!productId ? [{ key: "estoque", label: "Estoque inicial", ref: estoqueRef, previous: "", kind: "integer" as const }] : []),
+          ...(!productId ? [{ key: "estoque" as const, label: "Estoque inicial", ref: estoqueRef, previous: "", kind: "integer" as const }] : []),
         ] as const;
         const numericPatch: Record<string, number> = {};
         for (const field of numbers) {
-          const raw = field.ref.current?.value ?? "";
+          const raw = campos[field.key];
           if (productId && !changed(raw, field.previous)) continue;
           const parsed = parseManualProductNumber(raw, field.kind);
           if (parsed.state === "invalid") {
@@ -1218,13 +1155,15 @@ function ProductAIEditor({
         const initialFiscal = getProdutoFiscal({ metadata: originalMetadata });
         const fiscalPatch: Record<string, string> = {};
         if (changed(ncmDisplay, initialFiscal.ncm || initial?.ncm)) {
-          if (ncmInvalido) { report("NCM inválido — informe 8 dígitos ou deixe vazio."); return; }
+          if (ncmInvalido) { report("NCM inválido — informe 8 dígitos ou deixe vazio.", ncmRef.current); return; }
           fiscalPatch.ncm = ncmDigitos;
         }
         if (changed(cestDisplay, initialFiscal.cest || initial?.cest)) {
-          if (cestInvalido) { report("CEST inválido — informe 7 dígitos ou deixe vazio."); return; }
+          if (cestInvalido) { report("CEST inválido — informe 7 dígitos ou deixe vazio.", cestRef.current); return; }
           fiscalPatch.cest = cestDigitos;
         }
+        const anuncioPatch = montarPatchAnuncio(anuncio, anuncioDoMetadata(originalMetadata));
+        if (!anuncioPatch.ok) { report(anuncioPatch.message, document.getElementById(`ficha-anuncio-${anuncioPatch.campo}`)); return; }
         const catalogoModelKeys = catalogoValue.models.map((m) => m.modelKey);
         const catalogoAparelhos =
           catalogoModelKeys.length > 0
@@ -1237,19 +1176,19 @@ function ProductAIEditor({
                 source: "manual",
               })
             : null;
-        const barcodeLookupMetadata = externalBarcodeLookup
+        const barcodeLookupMetadata = consulta
           ? construirProvenienciaBarcode({
-              gtin: externalBarcodeLookup.gtin,
-              formato: externalBarcodeLookup.formato,
-              consultadoEm: externalBarcodeLookup.consultadoEm,
-              status: externalBarcodeLookup.result.status,
-              ...(externalBarcodeLookup.result.status === "encontrado"
+              gtin: consulta.gtin,
+              formato: consulta.formato,
+              consultadoEm: consulta.consultadoEm,
+              status: consulta.result.status,
+              ...(consulta.result.status === "encontrado"
                 ? {
-                    provedor: externalBarcodeLookup.result.provedor,
-                    sugestoes: externalBarcodeLookup.result.dados,
+                    provedor: consulta.result.provedor,
+                    sugestoes: consulta.result.dados,
                   }
                 : {}),
-              tentativas: externalBarcodeLookup.result.tentativas,
+              tentativas: consulta.result.tentativas,
               aplicacao: barcodeSuggestionApplication,
             })
           : null;
@@ -1269,12 +1208,12 @@ function ProductAIEditor({
           // Removeu o último modelo vinculado: `null` top-level limpa pelo contrato canônico.
           ...(showCompatibility && catalogoTouched && productId && !catalogoAparelhos && catalogoLoadedRef.current ? { catalogoAparelhos: null } : {}),
           metadata: {
-            ...(allowAI ? { cadastroIa: { phase: "fase1-stub", savedAt: new Date().toISOString(), source } } : {}),
             ...(showCompatibility && catalogoTouched && catalogoAparelhos ? { catalogoAparelhos } : {}),
             ...(commercialTouched && (!productId || allowVariants) ? { comercial: commercialPatch } : {}),
             ...(Object.keys(applicabilityPatch).length ? { cadastroRecursos: applicabilityPatch } : {}),
             ...(Object.keys(attrs).length ? { atributos: attrs } : {}),
             ...(Object.keys(fiscalPatch).length ? { fiscal: fiscalPatch } : {}),
+            ...(Object.keys(anuncioPatch.patch).length ? { anuncio: anuncioPatch.patch } : {}),
             ...(barcodeLookupMetadata ? { barcodeLookup: barcodeLookupMetadata } : {}),
           },
         });
@@ -1285,7 +1224,7 @@ function ProductAIEditor({
             // Pode ter gravado: o PDV confere a versão do catálogo em vez de supor.
             notifyCatalogChanged(storeId);
             report("Não foi possível confirmar o salvamento. O produto pode ter sido gravado. Verifique o cadastro antes de iniciar outra tentativa.");
-          } else report(result.message);
+          } else report(result.message, result.type === "DUPLICATE_PRODUCT" ? (result.field === "sku" ? skuRef.current : barrasRef.current) : null);
           return;
         }
         toast.success("Produto salvo com sucesso.", { description: name });
@@ -1293,8 +1232,8 @@ function ProductAIEditor({
         notifyCatalogChanged(storeId);
         // Atualização da listagem não altera a confirmação já recebida do writer.
         void Promise.resolve().then(() => onSaved?.()).catch(() => {});
-        if (another) onCreateAnother(name);
-        else onClose();
+        if (fotosPendentes(fotos.fichaRef.current)) await guardarFotos(result.id, name, another);
+        else concluir(name, another);
       } catch {
         if (!mountedRef.current) return;
         unconfirmed = dispatched;
@@ -1312,7 +1251,7 @@ function ProductAIEditor({
     if (reconciling) return;
     setReconciling(true);
     try {
-      const q = skuRef.current?.value.trim() || barrasRef.current?.value.trim() || nomeRef.current?.value.trim() || initial?.nome || "";
+      const q = campos.sku.trim() || campos.ean.trim() || campos.nome.trim() || initial?.nome || "";
       const result = await listProdutosPaginado(storeId, { q, pageSize: 10 });
       if (!mountedRef.current) return;
       if (result.erroFiltros) throw new Error("READ_FAILED");
@@ -1328,704 +1267,567 @@ function ProductAIEditor({
   };
 
   const title = productId ? "Editar produto" : "Novo produto";
-  return (
-    <Modal accessible open={open} onClose={requestClose} title={title} subtitle={allowAI ? "Cadastro real no banco — revise as sugestões antes de salvar." : "Cadastre os dados do produto para sua loja."} size="xl">
-      <div className="space-y-6">
-        {lastSaved && <p role="status" className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">{lastSaved} foi salvo. Preencha o próximo produto.</p>}
-        {/* IA SOURCE */}
-        {allowAI && <>
-        <Card className="p-5 border-primary/30 bg-primary/5">
-          <div className="mb-3 flex items-center gap-2">
-            <div className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-primary-foreground"><Sparkles className="h-4 w-4" /></div>
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Cadastro Inteligente IA</h3>
-              <p className="text-xs text-muted-foreground">Escolha como quer começar — a IA preenche o resto.</p>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-            {[
-              { id: "manual", l: "Digitar nome", i: Type },
-              { id: "texto", l: "Descrever produto", i: MessageSquareText },
-              { id: "link", l: "Link marketplace", i: Link2 },
-              { id: "barcode", l: "Código de barras", i: Barcode },
-              { id: "image", l: "Upload imagem", i: ImagePlus },
-            ].map((o) => {
-              const Ic = o.i;
-              const active = source === o.id;
-              return (
-                <button
-                  key={o.id}
-                  onClick={() => setSource(o.id as Source)}
-                  className={`flex items-center gap-2 rounded-lg border p-3 text-left text-sm transition ${
-                    active ? "border-primary bg-primary/10 text-foreground" : "border-border bg-background text-muted-foreground hover:border-primary/40"
-                  }`}
-                >
-                  <Ic className="h-4 w-4" /> {o.l}
-                </button>
-              );
-            })}
-          </div>
-          {source === "texto" ? (
-            <div className="mt-3 grid gap-2">
-              {(() => {
-                const ouvindo = voz.status === "listening" || voz.status === "transcribing";
-                const textoExibido = ouvindo
-                  ? montarTextoCaptura(textoLivreAntesVozRef.current, voz.sessionTranscript, voz.interim)
-                  : textoLivre;
-                return (
-                  <>
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground">
-                        texto
-                      </span>
-                      <span className="rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground">
-                        microfone
-                      </span>
-                      <span className="min-w-0 text-[11px] text-muted-foreground">
-                        {rotuloEstadoVoz(voz)}
-                        {voz.status === "unavailable"
-                          ? " — Chrome ou Edge em HTTPS/localhost."
-                          : null}
-                      </span>
-                    </div>
-                    <Textarea
-                      value={textoExibido}
-                      onChange={(event) => {
-                        if (ouvindo) return;
-                        setTextoLivre(event.target.value);
-                        setTextoErro(null);
-                      }}
-                      rows={3}
-                      maxLength={2000}
-                      readOnly={ouvindo}
-                      placeholder="Ex.: Biscoito de chocolate, custa 4 reais e vendo por 8"
-                      title="Descreva o produto em linguagem natural — a IA sugere o preenchimento para revisão"
-                    />
-                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                      <span className="min-w-0 text-[11px] text-muted-foreground">
-                        {textoExibido.trim().length}/2000 · preço, custo, estoque e fornecedor só entram se você declarar.
-                      </span>
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        {ouvindo ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={pararVoz}
-                              className="flex items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground"
-                            >
-                              <Square className="h-4 w-4" /> Encerrar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={cancelarVoz}
-                              className="flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-accent"
-                            >
-                              Cancelar
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={iniciarVoz}
-                            disabled={voz.status === "unavailable" || interpretandoTexto}
-                            title={
-                              voz.status === "unavailable"
-                                ? "Reconhecimento de voz indisponível neste navegador"
-                                : "Gravar descrição por voz (pede permissão de microfone)"
-                            }
-                            className="flex items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground disabled:opacity-60"
-                          >
-                            <Mic className="h-4 w-4" /> Microfone
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={runInterpretacaoTextoLivre}
-                          disabled={interpretandoTexto || textoExibido.trim().length === 0 || ouvindo}
-                          className="flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-                        >
-                          {interpretandoTexto ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquareText className="h-4 w-4" />}
-                          Interpretar com IA
-                        </button>
-                      </div>
-                    </div>
-                    {voz.status !== "ready" && voz.message ? (
-                      <div
-                        role="status"
-                        className={`rounded-lg border p-3 text-xs ${
-                          voz.status === "permission-denied" || voz.status === "error"
-                            ? "border-destructive/40 bg-destructive/10 text-destructive"
-                            : voz.status === "unavailable"
-                              ? "border-amber-500/40 bg-amber-500/10 text-foreground"
-                              : "border-border bg-background text-muted-foreground"
-                        }`}
-                      >
-                        {voz.message}
-                      </div>
-                    ) : null}
-                  </>
-                );
-              })()}
-              {textoErro && (
-                <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-                  {textoErro}
-                </div>
-              )}
-            </div>
-          ) : (
-          <div className="mt-3 grid gap-2 md:grid-cols-[1fr_auto]">
-            {source === "manual" && <Input placeholder={business.presentation.productExample} />}
-            {source === "link" && <Input placeholder="https://produto.mercadolivre.com.br/…" />}
-            {source === "barcode" && (
-              <Input
-                ref={barcodeScannerRef}
-                value={barcodeScan}
-                onChange={(event) => {
-                  barcodeLookupRequestRef.current += 1;
-                  setBarcodeScan(event.target.value);
-                  setBarcodeFeedback(null);
-                  setBarcodeLocalNotFound(null);
-                  setExternalBarcodeLookup(null);
-                  setBarcodeSuggestionApplication(null);
-                  setCosmosFiscalApplied(null);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  runBarcodeLocalLookup();
-                }}
-                inputMode="numeric"
-                autoComplete="off"
-                placeholder="Bipe ou digite EAN/GTIN e pressione Enter"
-                title="Busca somente no cadastro da loja atual"
-              />
-            )}
-            {source === "image" && (
-              <div className="rounded-lg border border-dashed border-border bg-background p-3 text-center text-xs text-muted-foreground">
-                Solte a imagem do produto aqui
-              </div>
-            )}
-            {source === "barcode" ? (
-              <button
-                type="button"
-                onClick={runBarcodeLocalLookup}
-                disabled={lookingUpBarcode || lookingUpExternalBarcode}
-                title="Consulta exclusivamente o cadastro local; provedores externos só são consultados após uma ação explícita"
-                className="flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-              >
-                {lookingUpBarcode ? <Loader2 className="h-4 w-4 animate-spin" /> : <Barcode className="h-4 w-4" />}
-                Buscar na loja
-              </button>
-            ) : (
-              <button
-                disabled
-                title="Preenchimento automático por IA — em breve. Preencha os campos manualmente abaixo."
-                className="flex cursor-not-allowed items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground opacity-40"
-              >
-                <Wand2 className="h-4 w-4" /> Preencher com IA · Em breve
-              </button>
-            )}
-          </div>
-          )}
+  const travado = saving || uncertain || salvoSemFotos !== null;
+  const salvarBloqueado = travado || !storeReady || repetido !== null || ouvindo || interpretandoTexto;
 
-          {source === "texto" && textoSugestao && (
-            <div role="status" className="mt-3 rounded-lg border border-border bg-background p-3 text-xs text-foreground">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-medium">Sugestão da descrição — revise antes de aplicar</div>
-                <Badge tone={textoSugestao.proveniencia.degradadoLocal ? "warning" : "info"}>
-                  {nomeBackendTextoLivre(textoSugestao)}
-                </Badge>
-              </div>
-              <div className="mt-2 grid gap-1.5">
-                {TEXTO_LIVRE_CAMPOS.map(({ campo, rotulo }) => {
-                  const proposto = textoSugestao.campos[campo];
-                  const excluido = textoExcluidos.includes(campo);
-                  if (proposto.valor === null || proposto.valor === undefined) return null;
-                  return (
-                    <label key={campo} className="flex items-center gap-2 text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={!excluido}
-                        onChange={() => alternarExclusaoTextoLivre(campo)}
-                        title={excluido ? "Ignorado na aplicação" : "Desmarque para não aplicar"}
-                        className="h-3.5 w-3.5 accent-primary"
-                      />
-                      <span className={excluido ? "line-through opacity-60" : ""}>
-                        <strong className="text-foreground">{rotulo}:</strong>{" "}
-                        {formatarValorTextoLivre(campo, proposto.valor)}
-                      </span>
-                      <Badge tone={toneEstadoTextoLivre(proposto.estado)}>{rotuloEstadoTextoLivre(proposto.estado)}</Badge>
-                    </label>
-                  );
-                })}
-              </div>
-              {textoSugestao.avisos.length > 0 && (
-                <div className="mt-2 grid gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-muted-foreground">
-                  {textoSugestao.avisos.map((aviso) => (
-                    <span key={aviso}>• {aviso}</span>
-                  ))}
-                </div>
-              )}
-              <p className="mt-2 text-[11px] text-muted-foreground">
-                Origem: {rotuloCapturaTextoLivre(textoSugestao.proveniencia.captureSource)} · {nomeBackendTextoLivre(textoSugestao)} ·{" "}
-                {new Date(textoSugestao.proveniencia.interpretedAt).toLocaleString("pt-BR")}. O texto
-                original e o áudio não são salvos no produto.
-              </p>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-muted-foreground">
-                  Preenche apenas campos vazios{productId ? "; estoque ignorado na edição" : ""}. Nada é salvo agora.
-                </span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTextoSugestao(null);
-                      setTextoExcluidos([]);
-                    }}
-                    className="rounded-lg border border-border px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-accent"
-                  >
-                    Descartar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={applySugestaoTextoLivre}
-                    className="rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground"
-                  >
-                    Aplicar ao cadastro
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+  // No computador a ficha se preenche enquanto a pessoa fala. É só vista: vale o que sai do "Pronto".
+  const falaAgora = ouvindo ? `${voz.sessionTranscript} ${voz.interim}`.trim() : "";
+  const previa = falaAgora ? previaDaFala(falaAgora, categoriaOpts) : [];
+  const correcaoAgora = falaAgora && !celular ? lerCorrecaoFalada(normalizarNumerosFalados(falaAgora)) : [];
+  const aoVivo: Partial<Campos> = {};
+  if (!celular) {
+    for (const { campo, valor } of correcaoAgora.length ? correcaoAgora : previa) {
+      if (!valor || (campo === "estoque" && productId)) continue;
+      const vazio = campo === "estoque" ? !estoqueTocadoRef.current && campos.estoque === "0" : !campos[campo];
+      if (correcaoAgora.length || vazio) aoVivo[campo] = valor.replace(/^R\$ /, "");
+    }
+  }
+  const vista: Campos = { ...campos, ...aoVivo };
 
-          {source === "barcode" && barcodeFeedback && (
-            <div
-              role="status"
-              className={`mt-3 rounded-lg border p-3 text-xs ${
-                barcodeFeedback.tone === "error"
-                  ? "border-destructive/40 bg-destructive/10 text-destructive"
-                  : barcodeFeedback.tone === "found"
-                    ? "border-amber-500/40 bg-amber-500/10 text-foreground"
-                    : "border-primary/30 bg-background text-muted-foreground"
-              }`}
-            >
-              {barcodeFeedback.message}
-            </div>
-          )}
+  const precoLido = parseManualProductNumber(vista.preco, "money");
+  const custoLido = parseManualProductNumber(vista.custo, "money");
+  const preco = precoLido.state === "valid" ? precoLido.value : null;
+  const custo = custoLido.state === "valid" ? custoLido.value : null;
+  const lucro = preco !== null && preco > 0 && custo !== null ? preco - custo : null;
+  const porUnidade = commercial.basePreco === "UN" ? "unidade" : commercial.basePreco;
 
-          {source === "barcode" && barcodeLocalNotFound && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-background p-3">
-              <div className="text-xs text-muted-foreground">
-                A consulta externa não é automática e só ocorre após sua confirmação.
-              </div>
-              <button
-                type="button"
-                onClick={runExternalBarcodeLookup}
-                disabled={lookingUpExternalBarcode || lookingUpBarcode}
-                className="flex items-center justify-center gap-2 rounded-lg border border-primary/40 px-3 py-2 text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-60"
-              >
-                {lookingUpExternalBarcode ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                Buscar dados externos
-              </button>
-            </div>
-          )}
+  const fotosErro = apoioFalhou || apoio?.fotosErro === true;
+  const fotosLigadas = apoio?.fotosLigadas === true && !fotosErro;
+  const fotosIndisponiveis = fotosErro ? "Não foi possível abrir as fotos agora. O restante da ficha funciona; feche e abra de novo para tentar." : FOTOS_NAO_LIGADAS;
+  const fotosNaTela = fotos.ficha.fotos;
+  const fotosFaltando = fotosNaTela.filter((f) => !f.id).length;
 
-          {source === "barcode" && externalBarcodeLookup && (
-            <div role="status" className="mt-3 rounded-lg border border-border bg-background p-3 text-xs text-foreground">
-              {externalBarcodeLookup.result.status === "encontrado" ? (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-medium">Sugestão encontrada em {nomeProvedor(externalBarcodeLookup.result.provedor)}</div>
-                    <Badge tone={externalBarcodeLookup.result.provedor === "cosmos" ? "primary" : "warning"}>{nomeProvedor(externalBarcodeLookup.result.provedor)}</Badge>
-                  </div>
-                  <div className="mt-2 grid gap-1 text-muted-foreground">
-                    <span><strong className="text-foreground">Nome:</strong> {externalBarcodeLookup.result.dados.nome}</span>
-                    {externalBarcodeLookup.result.dados.marca ? <span><strong className="text-foreground">Marca:</strong> {externalBarcodeLookup.result.dados.marca}</span> : null}
-                    {externalBarcodeLookup.result.dados.categoria ? <span><strong className="text-foreground">Categoria:</strong> {externalBarcodeLookup.result.dados.categoria}</span> : null}
-                    {externalBarcodeLookup.result.dados.descricao ? <span><strong className="text-foreground">Descrição:</strong> disponível para aplicação</span> : null}
-                    {externalBarcodeLookup.result.provedor === "cosmos" && (externalBarcodeLookup.result.dados.ncm || externalBarcodeLookup.result.dados.cest) ? (
-                      <span><strong className="text-foreground">Fiscal sugerido:</strong> {[externalBarcodeLookup.result.dados.ncm && `NCM ${externalBarcodeLookup.result.dados.ncm}`, externalBarcodeLookup.result.dados.cest && `CEST ${externalBarcodeLookup.result.dados.cest}`].filter(Boolean).join(" · ")} (revisão do operador)</span>
-                    ) : null}
-                    {externalBarcodeLookup.result.dados.imagemUrl ? <span>Imagem de referência será mantida no metadata ao salvar; nenhum arquivo será baixado.</span> : null}
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-muted-foreground">Preenche apenas campos vazios. Custo, preço de venda e estoque continuam manuais.</span>
-                    <button
-                      type="button"
-                      onClick={applyExternalBarcodeSuggestions}
-                      className="rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground"
-                    >
-                      Aplicar sugestões
-                    </button>
-                  </div>
-                </>
-              ) : externalBarcodeLookup.result.status === "nao_encontrado" ? (
-                <p>Nenhum dado encontrado nas bases externas configuradas.</p>
-              ) : externalBarcodeLookup.result.status === "limite_excedido" ? (
-                <p>Limite diário do provedor atingido. Você ainda pode cadastrar manualmente.</p>
-              ) : externalBarcodeLookup.result.status === "erro_config" ? (
-                <p>Lookup externo não configurado corretamente. Cadastre manualmente ou revise as variáveis do servidor.</p>
-              ) : (
-                <p>Não foi possível consultar as bases externas agora. Você ainda pode cadastrar manualmente.</p>
-              )}
-              <p className="mt-2 text-[11px] text-muted-foreground">Tentativas: {resumoTentativas(externalBarcodeLookup.result.tentativas)}</p>
-              {barcodeSuggestionApplication ? <p className="mt-1 text-[11px] text-muted-foreground">Sugestões revisadas pelo operador; o produto só será gravado ao clicar em “Salvar produto”.</p> : null}
-            </div>
-          )}
+  const prontidao = prontidaoMercadoLivre({ nome: vista.nome, fotos: fotosNaTela.length, preco, codigo: vista.ean, marca: vista.marca, anuncio });
+  const exemploFala = bakery ? "Bolo de cenoura, custo 12, venda 25, 10 unidades"
+    : business.branch === "assistencia" || business.branch === "acessorios" ? "Capinha iPhone 15 preta, custo 12, venda 39,90, 10 unidades"
+      : "Caneca branca, custo 12, venda 39,90, 10 unidades";
 
-          {(running || filled) && (
-            <div className="mt-4 space-y-2 rounded-lg border border-border bg-background p-3">
-              {STEPS.map((s, i) => {
-                const done = filled || i < step;
-                const active = !filled && i === step;
-                return (
-                  <div key={s} className="flex items-center gap-2 text-xs">
-                    {done ? <Check className="h-3.5 w-3.5 text-[color:var(--success)]" /> : active ? <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> : <span className="h-3.5 w-3.5 rounded-full border border-border" />}
-                    <span className={done ? "text-foreground" : active ? "text-foreground" : "text-muted-foreground"}>{s}</span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Card>
+  const campo = (nome: NomeCampoTextoLivre) => ({
+    id: `ficha-${nome}`,
+    value: vista[nome],
+    azul: azuis.has(nome) || nome in aoVivo,
+    onChange: (event: { target: { value: string } }) => editar(nome, event.target.value),
+  });
+  const campoAnuncio = (nome: Exclude<keyof AnuncioFormulario, "condicao">) => ({
+    id: `ficha-anuncio-${nome}`,
+    value: anuncio[nome],
+    onChange: (event: { target: { value: string } }) => setAnuncio((atual) => ({ ...atual, [nome]: event.target.value })),
+  });
 
-        </>}
-        {/* FORM */}
-        <div>
-          <SectionTitle title="Ficha do produto" subtitle={allowAI ? (filled ? "Campos preenchidos automaticamente — revise antes de salvar." : "Preenchimento manual ou pelas sugestões acima.") : "Preencha os campos e salve o cadastro."} />
-          <fieldset disabled={saving || uncertain} className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
-            <Field label="Nome" span={2}>
-              <Input
-                ref={nomeRef} aria-label="Nome" autoComplete="off"
-                defaultValue={initial?.nome ?? ""}
-                placeholder={business.presentation.productExample}
-                className="font-medium"
-              />
-            </Field>
-            <Field label="Categoria" span={2}>
-              {explicitCategoryCreation ? (
-                <>
-                  <div className="flex min-w-0 flex-wrap items-start gap-2">
-                    <div className="min-w-[12rem] flex-1">
-                      <CategoriaMarcaCombobox
-                        inputId="produto-categoria"
-                        inputLabel="Categoria"
-                        value={categoria}
-                        onChange={(next) => {
-                          setCategoria(next);
-                          categoriaPendenteRef.current = "";
-                          setCategoriaPendente("");
-                          setCategoriaStatus(null);
-                        }}
-                        options={categoriaOpts}
-                        onCreate={async () => null}
-                        placeholder={business.presentation.categoryExample}
-                        loading={optsLoading}
-                        explicitCreate={{
-                          label: "Nova categoria",
-                          onRequest: openNovaCategoria,
-                          onUnmatched: (draft) => { categoriaPendenteRef.current = draft; setCategoriaPendente(draft); setCategoriaStatus(null); },
-                          describedBy: "produto-categoria-ajuda",
-                        }}
-                      />
-                    </div>
-                    <button
-                      ref={novaCategoriaButtonRef}
-                      type="button"
-                      aria-haspopup="dialog"
-                      // Ref: o blur do campo (que registra o texto digitado) roda no mousedown, antes deste clique.
-                      onClick={() => openNovaCategoria(categoriaPendenteRef.current)}
-                      className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-primary/40 bg-background px-3 text-sm font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Plus className="h-4 w-4" aria-hidden /> Nova categoria
-                    </button>
-                  </div>
-                  <p id="produto-categoria-ajuda" className="mt-1 text-xs text-muted-foreground">
-                    {categoriaPendente
-                      ? `"${categoriaPendente}" não está na lista desta loja. Escolha uma categoria existente ou use Nova categoria para criá-la.`
-                      : categoriaLoadError
-                        ? "Não foi possível carregar as categorias desta loja. Você ainda pode criar uma pela Nova categoria."
-                        : "Busque e escolha uma categoria da loja."}
-                  </p>
-                  {categoriaStatus && <p role="status" className="mt-1 text-xs font-medium text-foreground">{categoriaStatus}</p>}
-                </>
-              ) : (
-                <CategoriaMarcaCombobox
-                  inputId="produto-categoria"
-                  inputLabel="Categoria"
-                  value={categoria}
-                  onChange={setCategoria}
-                  options={categoriaOpts}
-                  onCreate={createCategoria}
-                  placeholder={business.presentation.categoryExample}
-                  loading={optsLoading}
-                />
-              )}
-            </Field>
-            {invalidCommercial && <p role="alert" className="col-span-full text-sm text-destructive">Declaração comercial inválida. Venda bloqueada. Os dados existentes serão preservados; cadastre outro produto para definir unidade e preço sem reinterpretar saldos.</p>}
-            {!invalidCommercial && (bakery || allowWeight || allowVariants || commercial.modoVenda === "peso") && <div className="col-span-full space-y-3 rounded-lg border border-border p-4">
-              <p className="text-sm font-medium">Unidade e forma de venda</p>
-              <label className="block space-y-1 text-sm">Forma de venda
-                <select aria-label="Forma de venda" value={commercial.modoVenda} disabled={!!productId || !allowWeight}
-                  onChange={(event) => { const weight = event.target.value === "peso"; setCommercial((current) => ({ ...current, modoVenda: weight ? "peso" : "unidade", unidade: weight ? "KG" : "UN", basePreco: weight ? "KG" : "UN" })); setCommercialTouched(true); }}
-                  className="mt-1 block w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground">
-                  <option value="unidade">Por unidade (UN)</option><option value="peso">Por peso — preparação</option>
-                </select>
-              </label>
-              {commercial.modoVenda === "peso" && <>
-                <label className="block text-sm">Unidade comercial e base do preço
-                  <select aria-label="Unidade comercial e base do preço" value={commercial.unidade} disabled={!!productId || !allowWeight}
-                    onChange={(event) => { const unit = event.target.value as "KG" | "G"; setCommercial((current) => ({ ...current, unidade: unit, basePreco: unit })); setCommercialTouched(true); }} className="mt-1 block w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground">
-                    <option value="KG">Quilograma (KG)</option><option value="G">Grama (G)</option>
-                  </select>
-                </label>
-                <p role="status" className="text-sm text-amber-700 dark:text-amber-300">Preparação: preço e custo por {commercial.basePreco}. Venda bloqueada até a integração de quantidade e estoque. Saldos existentes não serão convertidos.</p>
-              </>}
-              {allowVariants && <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" checked={commercial.gradePlanejada ?? false} onChange={(event) => { setCommercial((current) => ({ ...current, gradePlanejada: event.target.checked })); setCommercialTouched(true); }} />
-                Planejar grade para este produto — estoque e venda por variação ainda indisponíveis.
-              </label>}
-            </div>}
-            <div className="col-span-full">
-              <p className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{invalidCommercial ? "Precificação · base comercial a revisar" : `Precificação · valores por ${commercial.basePreco}`}</p>
-              <div className="grid grid-cols-1 gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-2">
-                <Field label={`Preço venda (${priceBasisLabel})`}><Input ref={precoRef} aria-label={`Preço venda (${priceBasisLabel})`} inputMode="decimal" autoComplete="off" defaultValue={manualProductNumberText(initial?.preco)} placeholder="0,00" /></Field>
-                <Field label={`Custo (${priceBasisLabel})`}><Input ref={custoRef} aria-label={`Custo (${priceBasisLabel})`} inputMode="decimal" autoComplete="off" defaultValue={manualProductNumberText(initial?.custo)} placeholder="0,00" /></Field>
-              </div>
-              <p className="mt-2 text-xs text-muted-foreground">Ex.: 12,50 ou 1.234,56. Preço vazio ou zero deixa o cadastro incompleto; revise antes de vender. {productId ? "Em branco mantém o valor salvo; para zerar, informe 0." : "Custo não informado permanece sem cálculo de margem."}</p>
-            </div>
-            <Field label={bakery ? "Código interno (SKU)" : "SKU"}><Input ref={skuRef} aria-label={bakery ? "Código interno (SKU)" : "SKU"} autoComplete="off" defaultValue={initial?.sku ?? ""} placeholder="Opcional" /><p className="mt-1 text-xs text-muted-foreground">Código interno opcional, quando usado pela loja.</p></Field>
-            <Field label="Código de barras"><Input ref={barrasRef} aria-label="Código de barras" autoComplete="off" defaultValue={initial?.barras ?? ""} placeholder="Opcional — digite ou bipe" onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} /><p className="mt-1 text-xs text-muted-foreground">Pode ficar vazio. Digitar ou bipar não consulta serviços externos.</p></Field>
-            {/* Estoque (Parte 13): em EDIÇÃO é somente leitura — saldo só muda por
-                movimentação auditada (MovimentacaoEstoque). Na CRIAÇÃO continua
-                editável, rotulado como saldo inicial. */}
-            {productId ? (
-              <Field label="Estoque atual">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative min-w-[8rem] flex-1">
-                    <Input
-                      readOnly aria-label="Estoque atual"
-                      aria-describedby={`produto-estoque-unidade${stockMovement.disponivel ? "" : " produto-estoque-bloqueio"}`}
-                      value={String(estoqueAtual)}
-                      className={`cursor-default bg-muted/40 tabular-nums text-foreground ${stockMovement.unidade ? "pr-12" : "pr-32"}`}
-                    />
-                    <span
-                      id="produto-estoque-unidade"
-                      data-unidade={stockMovement.unidade ?? "revisar"}
-                      className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium ${stockMovement.unidade ? "text-muted-foreground" : "text-destructive"}`}
-                    >
-                      {stockMovement.unidade ?? "unidade a revisar"}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!stockMovement.disponivel}
-                    aria-describedby={stockMovement.disponivel ? undefined : "produto-estoque-bloqueio"}
-                    onClick={() => { setEstoqueStatus(null); setMovimentacaoAberta(true); }}
-                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-accent disabled:cursor-not-allowed disabled:border-dashed disabled:bg-muted/40 disabled:text-muted-foreground disabled:hover:bg-muted/40"
-                  >
-                    <PackagePlus className="h-3.5 w-3.5" aria-hidden /> Movimentar estoque
-                  </button>
-                </div>
-                {stockMovement.disponivel ? (
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    Salvar o produto não altera o saldo. Use Movimentar estoque para entrada ou
-                    ajuste; tudo fica registrado no histórico de movimentações.
-                  </p>
-                ) : (
-                  <div
-                    id="produto-estoque-bloqueio"
-                    data-estoque-bloqueio={stockMovement.motivo}
-                    className={`mt-2 flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2 text-xs text-foreground ${stockMovement.motivo === "declaracao_invalida" ? "border-destructive/40 bg-destructive/10" : "border-warning/50 bg-warning/10"}`}
-                  >
-                    <AlertCircle className={`mt-0.5 h-4 w-4 shrink-0 ${stockMovement.motivo === "declaracao_invalida" ? "text-destructive" : "text-warning"}`} aria-hidden />
-                    <p className="min-w-0">
-                      <strong className="font-semibold">{stockMovement.titulo}</strong> {stockMovement.orientacao}
-                    </p>
-                  </div>
-                )}
-                {estoqueStatus && <p role="status" className="mt-1 text-xs font-medium text-foreground">{estoqueStatus}</p>}
-              </Field>
-            ) : (
-              <Field label="Estoque inicial">
-                <div className="relative">
-                  <Input ref={estoqueRef} aria-label="Estoque inicial" aria-describedby="produto-estoque-inicial-unidade" inputMode="numeric" autoComplete="off" defaultValue="0" placeholder="0" className="pr-12" />
-                  <span id="produto-estoque-inicial-unidade" data-unidade={commercial.unidade} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground">{commercial.unidade}</span>
-                </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  {commercial.modoVenda === "peso" ? "Peso em preparação: mantenha zero. Estoque fracionado indisponível." : "Quantidade inteira, inclusive zero. Depois do cadastro, use a movimentação de estoque."}
-                </p>
-              </Field>
-            )}
-            <details open={!bakery} className="col-span-full rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium text-foreground">Informações complementares</summary><div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Marca">
-              <CategoriaMarcaCombobox
-                inputId="produto-marca"
-                inputLabel="Marca"
-                value={marca}
-                onChange={setMarca}
-                options={marcaOpts}
-                onCreate={createMarca}
-                placeholder={business.presentation.brandExample}
-                loading={optsLoading}
-              />
-            </Field>
-            <Field label="Fornecedor"><Input ref={fornecedorRef} aria-label="Fornecedor" defaultValue={initial?.fornecedor ?? ""} placeholder="Nome do fornecedor" /></Field>
-            <Field label="Garantia (dias)"><Input ref={garantiaRef} aria-label="Garantia (dias)" inputMode="numeric" defaultValue={initial?.garantia !== undefined ? String(initial.garantia) : ""} placeholder="90" /></Field>
-            <Field label="Tags" span={2}><Input aria-label="Tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="Separadas por vírgula — Ex.: artesanal, presente, promoção" /></Field>
-            <Field label="Descrição" span={2}>
-              <Textarea aria-label="Descrição" value={descricao} onChange={(event) => setDescricao(event.target.value)} rows={3} placeholder="Descrição comercial (opcional)" />
-            </Field>
-            </div></details>
-            <details open={!bakery} className="col-span-full rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium text-foreground">Dados fiscais do produto</summary><div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {/* Identidade fiscal do produto — editável e revisável pelo operador.
-                Lê `metadata.fiscal` primeiro (contrato canônico de lib/produto-fiscal.ts),
-                com fallback para o legado `metadata.ncm` / `metadata.cest`. A gravação
-                passa pelo mesmo write path canônico da Server Action. */}
-            <Field label="NCM">
-              <Input
-                aria-label="NCM"
-                value={ncmDisplay}
-                onChange={(event) => setNcmDisplay(event.target.value)}
-                placeholder="8 dígitos — ex.: 85065010"
-                inputMode="numeric"
-                className={cn("font-mono", ncmInvalido && "border-destructive")}
-                aria-invalid={ncmInvalido || undefined}
-                title="NCM do produto — 8 dígitos. Deixe vazio se ainda não souber."
-              />
-              {ncmInvalido && (
-                <p className="mt-1 text-[11px] text-destructive">
-                  NCM precisa ter 8 dígitos (ou ficar vazio).
-                </p>
-              )}
-            </Field>
-            <Field label="CEST">
-              <Input
-                aria-label="CEST"
-                value={cestDisplay}
-                onChange={(event) => setCestDisplay(event.target.value)}
-                placeholder="7 dígitos — ex.: 1700600"
-                inputMode="numeric"
-                className={cn("font-mono", cestInvalido && "border-destructive")}
-                aria-invalid={cestInvalido || undefined}
-                title="CEST do produto — 7 dígitos. Só se aplica a mercadorias sujeitas a ST."
-              />
-              {cestInvalido && (
-                <p className="mt-1 text-[11px] text-destructive">
-                  CEST precisa ter 7 dígitos (ou ficar vazio).
-                </p>
-              )}
-            </Field>
-            <Field label="Regime tributário">
-              <div className="flex h-9 items-center rounded-md border border-dashed border-border bg-muted/30 px-3">
-                <p className="truncate text-xs text-muted-foreground" title="O regime é da loja, não do produto">
-                  Configurado na Identidade Fiscal da loja
-                </p>
-              </div>
-            </Field>
-            </div></details>
-            {showCompatibility && <Field label="Modelo compatível"><Input aria-label="Modelo compatível" value={modeloCompativel} onChange={(event) => setModeloCompativel(event.target.value)} placeholder="Nome ou referência do aparelho" /></Field>}
-            {(allowCompatibility || allowAccessories) && <fieldset className="col-span-full space-y-3 rounded-lg border border-border p-4">
-              <legend className="px-1 text-sm font-medium">Recursos aplicáveis a este produto</legend>
-              {allowCompatibility && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={applies.compatibilidade} onChange={(event) => { setApplies((current) => ({ ...current, compatibilidade: event.target.checked })); setApplicabilityTouched((current) => ({ ...current, compatibilidade: true })); }} />Possui compatibilidade com aparelhos</label>}
-              {allowAccessories && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={applies.acessorios} onChange={(event) => { setApplies((current) => ({ ...current, acessorios: event.target.checked })); setApplicabilityTouched((current) => ({ ...current, acessorios: true })); }} />É um acessório para aparelhos</label>}
-            </fieldset>}
-            {/* CATALOGO-APARELHOS-UI-CADASTROSV2-002 — compatibilidade de aparelhos (reuso). */}
-            {showCompatibility && <div className="col-span-full">
-              <p className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Compatibilidade com aparelhos</p>
-              <div className="rounded-xl border border-border bg-muted/20 p-4">
-                <p className="mb-4 text-xs text-muted-foreground">
-                  Use para capinhas, películas e acessórios. Não confirma encaixe físico automaticamente.
-                </p>
-                <ProdutoCompatibilidadeAparelhos
-                  value={catalogoValue}
-                  onChange={(value) => { setCatalogoValue(value); setCatalogoTouched(true); }}
-                  lojaHeader={storeId}
-                />
-              </div>
-            </div>}
-            {showAccessories && <div className="col-span-full">
-              <ProdutoAcessoriosConfig lojaHeader={storeId} value={acessoriosValue} onChange={(value) => { setAcessoriosValue(value); setAccessoriesTouched(true); }} />
-            </div>}
-          </fieldset>
+  const codigoProps = {
+    codigo: campos.ean, azul: azuis.has("ean"), estado: conferenciaCodigo.estado, desabilitado: travado, inputRef: barrasRef,
+    onCodigo: mudarCodigo, onConfirmar: conferenciaCodigo.confirmar,
+  };
+  const capturaProps = {
+    ...codigoProps, podeFalar: iaLiberada, vozDisponivel, ouvindo, ocupado: interpretandoTexto || repetido !== null, celular,
+    onLer: () => abrirCamera("codigo"), onFalar: iniciarVoz, onEscrever: () => { setEscrevendoFrase(true); irParaFicha(); },
+  };
+
+  const avisosDaCaptura = (
+    <>
+      {interpretandoTexto && !ouvindo && <p aria-live="polite" className="flex items-center gap-2 px-[18px] pb-2.5 pt-3 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Entendendo o que você escreveu…</p>}
+      {(voz.status === "permission-denied" || (voz.status === "error" && !escrevendoFrase)) && (
+        <div role="status" className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 pb-1 pt-2 text-sm text-foreground sm:px-[18px]">
+          <p className="min-w-0">{voz.message}</p>
+          {!escrevendoFrase && <button type="button" onClick={() => { setEscrevendoFrase(true); irParaFicha(); }} className={cn(botao.leve, "h-10 px-3")}>Descrever por texto</button>}
         </div>
-
-        {/* IMAGEM IA */}
-        {allowAI && <>
-        <Card className="p-5">
-          <div className="mb-3 flex items-center gap-2">
-            <ImageIcon className="h-4 w-4 text-primary" />
-            <h3 className="text-sm font-semibold text-foreground">Imagem IA</h3>
-            <Badge tone="warning">Em breve</Badge>
-          </div>
-          <div className="pointer-events-none grid gap-3 opacity-50 md:grid-cols-[1fr_1fr]">
-            <div className="rounded-xl border border-dashed border-border bg-background p-6 text-center">
-              <ImagePlus className="mx-auto h-7 w-7 text-muted-foreground" />
-              <div className="mt-2 text-sm text-foreground">Soltar fotos do produto</div>
-              <div className="text-xs text-muted-foreground">PNG/JPG • até 8 imagens</div>
-            </div>
-            <div className="space-y-2">
-              {[
-                "Remover fundo automaticamente",
-                "Padronizar imagem (1080×1080)",
-                "Gerar thumbnail",
-                "Gerar capa marketplace",
-                "Sugerir imagens complementares",
-              ].map((o) => (
-                <label key={o} className="flex items-center gap-2 rounded-lg border border-border bg-background p-2.5 text-sm text-foreground">
-                  <input type="checkbox" defaultChecked /> {o}
-                </label>
-              ))}
-            </div>
-          </div>
-          {filled && (
-            <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
-              {["Original", "Sem fundo", "Thumb", "Capa MKT"].map((l, i) => (
-                <div key={l} className="overflow-hidden rounded-lg border border-border">
-                  <div className="aspect-square bg-gradient-to-br from-primary/20 to-muted grid place-items-center text-xs text-muted-foreground">
-                    Preview {i + 1}
-                  </div>
-                  <div className="border-t border-border bg-surface px-2 py-1 text-[10px] uppercase text-muted-foreground">{l}</div>
-                </div>
-              ))}
-            </div>
+      )}
+      {resultado && !ouvindo && (
+        <div role="status" className="flex min-w-0 items-center justify-between gap-4 pt-2 text-sm leading-5 sm:px-[18px] sm:pb-1">
+          <p className="min-w-0 text-muted-foreground"><strong className="font-semibold text-foreground">{resultado.titulo}</strong>{resultado.detalhe && ` ${resultado.detalhe}`}</p>
+          {resultado.mudanca && <button type="button" disabled={travado} onClick={desfazer} className={cn(botao.leve, "h-10 shrink-0 px-3.5")}>Desfazer</button>}
+        </div>
+      )}
+      {escrevendoFrase && !interpretandoTexto && (
+        <EscreverFrase valor={textoLivre} onMudar={setTextoLivre} onPreencher={() => interpretar(textoLivre, "text")} onCancelar={() => { setEscrevendoFrase(false); setResultado(null); depoisDeDesenhar(() => focar(nomeRef.current)); }} />
+      )}
+      {conferenciaCodigo.estado === "erro" && (
+        <div role="status" className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 pt-2 text-sm text-muted-foreground sm:px-[18px]">
+          <p className="min-w-0">{conferenciaCodigo.mensagem}</p>
+          <button type="button" onClick={conferenciaCodigo.repetir} className={cn(botao.leve, "h-10 px-3")}>Conferir de novo</button>
+        </div>
+      )}
+      {gtinConsultavel && !ouvindo && !escrevendoFrase && (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 pt-2 text-sm leading-5 text-muted-foreground sm:px-[18px] sm:pb-1">
+          {consulta?.result.status === "encontrado" ? (
+            <>
+              <p className="min-w-0">{nomeProvedor(consulta.result.provedor)} conhece este código: <strong className="font-semibold text-foreground">{[consulta.result.dados.nome, consulta.result.dados.marca].filter(Boolean).join(" · ")}</strong></p>
+              {!barcodeSuggestionApplication && <button type="button" disabled={travado} onClick={applyExternalBarcodeSuggestions} className={cn(botao.leve, "h-10 shrink-0 px-3.5")}>Usar estes dados</button>}
+            </>
+          ) : consulta || consultaErro ? (
+            <p className="min-w-0 py-1.5">{consultaErro ?? CONSULTA_SEM_DADOS[consulta?.result.status ?? ""] ?? "Não foi possível consultar agora. Preencha à mão."}</p>
+          ) : (
+            <>
+              <p className="min-w-0">Quer trazer nome e marca de uma base externa?</p>
+              <button type="button" disabled={travado || lookingUpExternalBarcode} onClick={runExternalBarcodeLookup} className={cn(botao.leve, "h-10 shrink-0 px-3.5")}>
+                {lookingUpExternalBarcode && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Buscar pelo código
+              </button>
+            </>
           )}
-        </Card>
+        </div>
+      )}
+    </>
+  );
+  const semNovidade = !repetido && !ouvindo && !interpretandoTexto && !escrevendoFrase && !resultado && !gtinConsultavel
+    && conferenciaCodigo.estado !== "erro" && voz.status !== "permission-denied" && voz.status !== "error";
 
-        </>}
-        {/* RELACIONAMENTOS */}
-        {business.resource("service.technical").operational && <Card className="p-5">
-          <div className="mb-3 flex items-center gap-2">
-            <Layers className="h-4 w-4 text-primary" />
-            <h3 className="text-sm font-semibold text-foreground">Relacionamentos inteligentes</h3>
+  const falaAoVivo = (
+    <Ouvindo
+      titulo={title} falado={voz.sessionTranscript} interino={voz.interim} celular={celular} finalizando={voz.status !== "listening"}
+      previa={previa.length ? previa : previaDaFala("")}
+      onPronto={pararVoz} onDescartar={cancelarVoz}
+    />
+  );
+
+  const secaoFotos = (
+    <FotosDoProduto
+      fotos={fotosNaTela} ligadas={fotosLigadas} indisponivel={fotosIndisponiveis} carregando={!apoio && !apoioFalhou}
+      preparando={fotos.preparando} erro={fotos.erro} celular={celular}
+      onArquivos={(arquivos) => void fotos.adicionarArquivos(arquivos)} onCamera={() => abrirCamera("fotos")}
+      onCapa={fotos.usarComoCapa} onRemover={fotos.remover}
+    />
+  );
+
+  const campoNome = (
+    <Campo rotulo="Nome" htmlFor="ficha-nome">
+      <Entrada
+        {...campo("nome")} ref={nomeRef} aria-label="Nome" placeholder={business.presentation.productExample} className="font-medium"
+        onKeyDown={(event) => {
+          // Leitor USB com o foco no Nome: o código vai para o lugar dele.
+          if (event.key !== "Enter" || !nomeEhCodigoBipado(event.currentTarget.value)) return;
+          event.preventDefault();
+          const lido = event.currentTarget.value.trim();
+          editar("nome", "");
+          receberCodigo(lido);
+        }}
+      />
+    </Campo>
+  );
+
+  const campoCategoria = (
+    <Campo rotulo="Categoria" htmlFor="produto-categoria">
+      {explicitCategoryCreation ? (
+        <>
+          <div className="flex min-w-0 flex-wrap items-start gap-2">
+            <div className="min-w-[9.5rem] flex-1">
+              <CategoriaMarcaCombobox
+                inputId="produto-categoria"
+                inputLabel="Categoria"
+                value={vista.categoria}
+                azul={azuis.has("categoria") || "categoria" in aoVivo}
+                onChange={(next) => { if (next !== categoria) editar("categoria", next); limparCategoriaPendente(); }}
+                options={categoriaOpts}
+                onCreate={async () => null}
+                placeholder={celular ? "Escolha ou crie" : business.presentation.categoryExample}
+                loading={optsLoading}
+                explicitCreate={{
+                  label: "Nova categoria",
+                  onRequest: openNovaCategoria,
+                  onUnmatched: marcarCategoriaPendente,
+                  describedBy: "produto-categoria-ajuda",
+                }}
+              />
+            </div>
+            <button
+              ref={novaCategoriaButtonRef}
+              type="button"
+              aria-haspopup="dialog"
+              // Ref: o blur do campo (que registra o texto digitado) roda no mousedown, antes deste clique.
+              onClick={() => openNovaCategoria(categoriaPendenteRef.current)}
+              className={cn(botao.contorno, "h-[46px] shrink-0 gap-1.5 px-3 font-medium")}
+            >
+              <Plus className="h-4 w-4" aria-hidden /> Nova categoria
+            </button>
           </div>
-          <p className="text-xs text-muted-foreground leading-relaxed">
-            Sugestões de equipamentos, peças relacionadas e checklists ainda indisponíveis.
+          <p id="produto-categoria-ajuda" className={cn("mt-1.5 text-[13px] leading-[18px] text-muted-foreground", !categoriaPendente && !categoriaLoadError && "sr-only")}>
+            {categoriaPendente
+              ? `"${categoriaPendente}" não está na lista desta loja. Escolha uma categoria existente ou use Nova categoria para criá-la.`
+              : categoriaLoadError
+                ? "Não foi possível carregar as categorias desta loja. Você ainda pode criar uma pela Nova categoria."
+                : "Busque e escolha uma categoria da loja."}
           </p>
-        </Card>}
+          {categoriaStatus && <p role="status" className="mt-1.5 text-[13px] font-medium text-foreground">{categoriaStatus}</p>}
+        </>
+      ) : (
+        <CategoriaMarcaCombobox
+          inputId="produto-categoria"
+          inputLabel="Categoria"
+          value={vista.categoria}
+          azul={azuis.has("categoria") || "categoria" in aoVivo}
+          onChange={(next) => { if (next !== categoria) editar("categoria", next); }}
+          options={categoriaOpts}
+          onCreate={createCategoria}
+          placeholder={celular ? "Escolha ou crie" : business.presentation.categoryExample}
+          loading={optsLoading}
+        />
+      )}
+    </Campo>
+  );
 
-        {/* MARKETPLACE — apenas rótulo Fase 1; integrações reais ficam no módulo Marketplace */}
-        {allowMarketplace && <Card className="p-5 opacity-80">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Send className="h-4 w-4" />
-            <span>Publicação em marketplaces: não disponível nesta fase (cadastro local apenas).</span>
+  const campoMarca = (
+    <Campo rotulo="Marca" htmlFor="produto-marca">
+      <CategoriaMarcaCombobox
+        inputId="produto-marca"
+        inputLabel="Marca"
+        value={vista.marca}
+        azul={azuis.has("marca") || "marca" in aoVivo}
+        onChange={(next) => { if (next !== marca) editar("marca", next); }}
+        options={marcaOpts}
+        onCreate={createMarca}
+        placeholder={business.presentation.brandExample}
+        loading={optsLoading}
+      />
+    </Campo>
+  );
+
+  const campoCusto = (
+    <Campo rotulo={`Custo (${priceBasisLabel})`} htmlFor="ficha-custo">
+      <Entrada {...campo("custo")} ref={custoRef} aria-label={`Custo (${priceBasisLabel})`} inputMode="decimal" placeholder="0,00" className="tabular-nums" />
+    </Campo>
+  );
+  const campoPreco = (
+    <Campo rotulo={`Preço venda (${priceBasisLabel})`} htmlFor="ficha-preco">
+      <Entrada {...campo("preco")} ref={precoRef} aria-label={`Preço venda (${priceBasisLabel})`} inputMode="decimal" placeholder="0,00" className="font-semibold tabular-nums" />
+    </Campo>
+  );
+  // Estoque (Parte 13): em EDIÇÃO é somente leitura — saldo só muda por movimentação
+  // auditada (MovimentacaoEstoque). Na CRIAÇÃO continua editável, rotulado como saldo inicial.
+  const campoEstoque = productId ? (
+    <Campo rotulo="Estoque atual" htmlFor="ficha-estoque-atual">
+      <div className="relative">
+        <Entrada
+          id="ficha-estoque-atual" readOnly aria-label="Estoque atual"
+          aria-describedby={`produto-estoque-unidade${stockMovement.disponivel ? "" : " produto-estoque-bloqueio"}`}
+          value={String(estoqueAtual)}
+          className={cn("cursor-default bg-muted/40 tabular-nums", stockMovement.unidade ? "pr-12" : "pr-32")}
+        />
+        <span
+          id="produto-estoque-unidade"
+          data-unidade={stockMovement.unidade ?? "revisar"}
+          className={cn("pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium", stockMovement.unidade ? "text-muted-foreground" : "text-destructive")}
+        >
+          {stockMovement.unidade ?? "unidade a revisar"}
+        </span>
+      </div>
+      <button
+        type="button"
+        disabled={!stockMovement.disponivel}
+        aria-describedby={stockMovement.disponivel ? undefined : "produto-estoque-bloqueio"}
+        onClick={() => { setEstoqueStatus(null); setMovimentacaoAberta(true); }}
+        className={cn(botao.contorno, "mt-2 h-10 w-full gap-1.5 px-2 text-[13px] font-medium")}
+      >
+        <PackagePlus className="h-4 w-4 shrink-0" aria-hidden /> Movimentar estoque
+      </button>
+    </Campo>
+  ) : (
+    <Campo rotulo="Estoque inicial" htmlFor="ficha-estoque">
+      <div className="relative">
+        <Entrada {...campo("estoque")} ref={estoqueRef} aria-label="Estoque inicial" aria-describedby="produto-estoque-inicial-unidade" inputMode="numeric" placeholder="0" className="pr-12 tabular-nums" />
+        <span id="produto-estoque-inicial-unidade" data-unidade={commercial.unidade} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground">{commercial.unidade}</span>
+      </div>
+    </Campo>
+  );
+  const rotuloSku = bakery ? "Código interno (SKU)" : "SKU";
+  const campoSku = (
+    <Campo rotulo={rotuloSku} htmlFor="ficha-sku">
+      <Entrada {...campo("sku")} ref={skuRef} aria-label={rotuloSku} aria-describedby={conferenciaSku.produto ? "ficha-sku-aviso" : undefined} placeholder="Opcional" />
+      {conferenciaSku.produto && <p id="ficha-sku-aviso" className="mt-1.5 break-words text-[13px] leading-[18px] text-destructive">Já usado em {conferenciaSku.produto.nome}.</p>}
+    </Campo>
+  );
+
+  const notasDePreco = (
+    <div className="mt-2.5 min-w-0 space-y-2 text-[13px] leading-[19px] text-muted-foreground empty:hidden">
+      {!invalidCommercial && (
+        <p aria-live="polite" className={lucro !== null && lucro < 0 ? "text-destructive" : undefined}>
+          {lucro === null
+            ? "O lucro e a margem aparecem aqui quando você informar custo e venda."
+            : lucro < 0
+              ? `Prejuízo de ${reais(-lucro)} por ${porUnidade}: a venda está abaixo do custo.`
+              : `Lucro de ${reais(lucro)} por ${porUnidade}, margem de ${((lucro / (preco ?? 1)) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%.`}
+        </p>
+      )}
+      {productId && ((!campos.preco.trim() && Boolean(initial?.preco)) || (!campos.custo.trim() && Boolean(initial?.custo))) && <p>Em branco mantém o valor já salvo. Para zerar, informe 0.</p>}
+      {productId && stockMovement.disponivel && <p>Salvar o produto não muda o saldo. Use Movimentar estoque para entrada ou ajuste.</p>}
+      {!productId && commercial.modoVenda === "peso" && <p>Peso em preparação: mantenha o estoque em zero. Estoque fracionado indisponível.</p>}
+      {productId && !stockMovement.disponivel && (
+        <div
+          id="produto-estoque-bloqueio"
+          data-estoque-bloqueio={stockMovement.motivo}
+          className={cn("flex min-w-0 items-start gap-2 rounded-[10px] border px-3 py-2.5 text-foreground", stockMovement.motivo === "declaracao_invalida" ? "border-destructive/40 bg-destructive/10" : "border-warning/50 bg-warning/10")}
+        >
+          <AlertCircle className={cn("mt-0.5 h-4 w-4 shrink-0", stockMovement.motivo === "declaracao_invalida" ? "text-destructive" : "text-warning")} aria-hidden />
+          <p className="min-w-0"><strong className="font-semibold">{stockMovement.titulo}</strong> {stockMovement.orientacao}</p>
+        </div>
+      )}
+      {estoqueStatus && <p role="status" className="font-medium text-foreground">{estoqueStatus}</p>}
+    </div>
+  );
+
+  const formaDeVenda = invalidCommercial ? (
+    <p role="alert" className="mb-4 text-sm text-destructive">Declaração comercial inválida. Venda bloqueada. Os dados existentes serão preservados; cadastre outro produto para definir unidade e preço sem reinterpretar saldos.</p>
+  ) : (bakery || allowWeight || allowVariants || commercial.modoVenda === "peso") && (
+    <div className="mb-4 min-w-0 space-y-3">
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+        <Campo rotulo="Forma de venda" htmlFor="ficha-forma-venda">
+          <select id="ficha-forma-venda" aria-label="Forma de venda" value={commercial.modoVenda} disabled={!!productId || !allowWeight}
+            onChange={(event) => { const weight = event.target.value === "peso"; setCommercial((current) => ({ ...current, modoVenda: weight ? "peso" : "unidade", unidade: weight ? "KG" : "UN", basePreco: weight ? "KG" : "UN" })); setCommercialTouched(true); }}
+            className={cn(classeCampo(), "h-[46px] disabled:opacity-70")}>
+            <option value="unidade">Por unidade (UN)</option><option value="peso">Por peso — preparação</option>
+          </select>
+        </Campo>
+        {commercial.modoVenda === "peso" && (
+          <Campo rotulo="Unidade comercial e base do preço" htmlFor="ficha-unidade">
+            <select id="ficha-unidade" aria-label="Unidade comercial e base do preço" value={commercial.unidade} disabled={!!productId || !allowWeight}
+              onChange={(event) => { const unit = event.target.value as "KG" | "G"; setCommercial((current) => ({ ...current, unidade: unit, basePreco: unit })); setCommercialTouched(true); }}
+              className={cn(classeCampo(), "h-[46px] disabled:opacity-70")}>
+              <option value="KG">Quilograma (KG)</option><option value="G">Grama (G)</option>
+            </select>
+          </Campo>
+        )}
+      </div>
+      {commercial.modoVenda === "peso" && <p role="status" className="rounded-[10px] bg-warning/15 px-3 py-2.5 text-[13px] leading-[19px] text-foreground">Preparação: preço e custo por {commercial.basePreco}. Venda bloqueada até a integração de quantidade e estoque. Saldos existentes não serão convertidos.</p>}
+      {allowVariants && <label className="flex min-h-10 items-center gap-2.5 text-sm">
+        <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" checked={commercial.gradePlanejada ?? false} onChange={(event) => { setCommercial((current) => ({ ...current, gradePlanejada: event.target.checked })); setCommercialTouched(true); }} />
+        <span className="min-w-0">Planejar grade para este produto — estoque e venda por variação ainda indisponíveis.</span>
+      </label>}
+    </div>
+  );
+  const baseARevisar = invalidCommercial && <p className="mb-3 text-[13px] font-medium text-destructive">Precificação · base comercial a revisar</p>;
+
+  const campoDescricao = (
+    <div className="relative min-w-0">
+      <label htmlFor="ficha-descricao" className="mb-1.5 flex min-h-8 items-center text-[13px] font-medium text-foreground/80">Descrição</label>
+      <div className="absolute right-0 top-0 flex h-8 items-center">
+        {iaLiberada && apoio && (apoio.iaLigada
+          ? <button type="button" disabled={descrevendo || campos.nome.trim().length < 3} title={campos.nome.trim().length < 3 ? "Informe o nome do produto primeiro" : undefined} onClick={descreverComIa} className="inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-[13px] font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:no-underline">
+              {descrevendo && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}{descrevendo ? "Escrevendo…" : "Escrever com IA"}
+            </button>
+          : <span className="text-[13px] text-muted-foreground">IA ainda não ligada neste servidor</span>)}
+      </div>
+      <AreaTexto {...campo("descricao")} aria-label="Descrição" rows={2} readOnly={descrevendo} placeholder="Material, tamanho, o que vem na embalagem" />
+    </div>
+  );
+
+  const modelosLigados = catalogoValue.models.map((m) => m.canonicalName);
+  const linhas = (
+    <div className="min-w-0 border-t border-border">
+      {(allowCompatibility || allowAccessories) && (
+        <Linha
+          titulo="Compatibilidade" aberta={showCompatibility || showAccessories}
+          resumo={modelosLigados.length ? `${modelosLigados.slice(0, 2).join(", ")}${modelosLigados.length > 2 ? ` e mais ${modelosLigados.length - 2}` : ""}` : (showCompatibility && modeloCompativel) || "Em quais aparelhos este produto serve"}
+        >
+          <div className="min-w-0 space-y-4">
+            <div className="min-w-0 space-y-1">
+              {allowCompatibility && <label className="flex min-h-10 items-center gap-2.5 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={applies.compatibilidade} onChange={(event) => { setApplies((current) => ({ ...current, compatibilidade: event.target.checked })); setApplicabilityTouched((current) => ({ ...current, compatibilidade: true })); }} />Possui compatibilidade com aparelhos</label>}
+              {allowAccessories && <label className="flex min-h-10 items-center gap-2.5 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={applies.acessorios} onChange={(event) => { setApplies((current) => ({ ...current, acessorios: event.target.checked })); setApplicabilityTouched((current) => ({ ...current, acessorios: true })); }} />É um acessório para aparelhos</label>}
+            </div>
+            {showCompatibility && <Campo rotulo="Modelo compatível" htmlFor="ficha-modelo-compativel"><Entrada id="ficha-modelo-compativel" aria-label="Modelo compatível" value={modeloCompativel} onChange={(event) => setModeloCompativel(event.target.value)} placeholder="Nome ou referência do aparelho" /></Campo>}
+            {/* CATALOGO-APARELHOS-UI-CADASTROSV2-002 — compatibilidade de aparelhos (reuso). */}
+            {showCompatibility && <div className="min-w-0">
+              <p className="mb-3 text-[13px] leading-[19px] text-muted-foreground">Use para capinhas, películas e acessórios. Não confirma encaixe físico automaticamente.</p>
+              <ProdutoCompatibilidadeAparelhos
+                value={catalogoValue}
+                onChange={(value) => { setCatalogoValue(value); setCatalogoTouched(true); }}
+                lojaHeader={storeId}
+              />
+            </div>}
+            {showAccessories && <ProdutoAcessoriosConfig lojaHeader={storeId} value={acessoriosValue} onChange={(value) => { setAcessoriosValue(value); setAccessoriesTouched(true); }} />}
           </div>
-        </Card>}
+        </Linha>
+      )}
+      {mostrarAnuncio && (
+        <Linha titulo="Dados do anúncio" resumo={resumoAnuncio(anuncio)}>
+          <div className="grid min-w-0 grid-cols-2 gap-4 sm:grid-cols-4">
+            <Campo rotulo="Modelo" htmlFor="ficha-anuncio-modelo" className="col-span-2"><Entrada {...campoAnuncio("modelo")} maxLength={80} placeholder="Como vem na caixa" /></Campo>
+            <Campo rotulo="Condição" htmlFor="ficha-anuncio-condicao" className="col-span-2">
+              <select id="ficha-anuncio-condicao" value={anuncio.condicao} onChange={(event) => setAnuncio((atual) => ({ ...atual, condicao: event.target.value as AnuncioFormulario["condicao"] }))} className={cn(classeCampo(), "h-[46px]")}>
+                <option value="">Escolha</option>{CONDICOES_ANUNCIO.map((c) => <option key={c.valor} value={c.valor}>{c.rotulo}</option>)}
+              </select>
+            </Campo>
+            <Campo rotulo="Peso (g)" htmlFor="ficha-anuncio-pesoG"><Entrada {...campoAnuncio("pesoG")} inputMode="numeric" placeholder="0" /></Campo>
+            <Campo rotulo="Altura (cm)" htmlFor="ficha-anuncio-alturaCm"><Entrada {...campoAnuncio("alturaCm")} inputMode="decimal" placeholder="0" /></Campo>
+            <Campo rotulo="Largura (cm)" htmlFor="ficha-anuncio-larguraCm"><Entrada {...campoAnuncio("larguraCm")} inputMode="decimal" placeholder="0" /></Campo>
+            <Campo rotulo="Comprimento (cm)" htmlFor="ficha-anuncio-comprimentoCm"><Entrada {...campoAnuncio("comprimentoCm")} inputMode="decimal" placeholder="0" /></Campo>
+          </div>
+          <p className="mt-2.5 text-[13px] text-muted-foreground">Peso e medidas da embalagem fechada, como ela vai para o correio.</p>
+        </Linha>
+      )}
+      {/* Identidade fiscal do produto — editável e revisável pelo operador; a gravação passa
+          pelo mesmo write path canônico da Server Action. */}
+      <Linha titulo="Dados fiscais do produto" preenchida={azuis.has("ncm") || azuis.has("cest")} resumo={[ncmDisplay && `NCM ${ncmDisplay}`, cestDisplay && `CEST ${cestDisplay}`].filter(Boolean).join(" · ") || "NCM e CEST"}>
+        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+          <Campo rotulo="NCM" htmlFor="ficha-ncm">
+            <Entrada {...campo("ncm")} ref={ncmRef} aria-label="NCM" erro={ncmInvalido} inputMode="numeric" placeholder="8 dígitos — ex.: 85065010" className="tabular-nums" />
+            {ncmInvalido && <p className="mt-1.5 text-[13px] text-destructive">NCM precisa ter 8 dígitos (ou ficar vazio).</p>}
+          </Campo>
+          <Campo rotulo="CEST" htmlFor="ficha-cest">
+            <Entrada {...campo("cest")} ref={cestRef} aria-label="CEST" erro={cestInvalido} inputMode="numeric" placeholder="7 dígitos — ex.: 1700600" className="tabular-nums" />
+            {cestInvalido && <p className="mt-1.5 text-[13px] text-destructive">CEST precisa ter 7 dígitos (ou ficar vazio).</p>}
+          </Campo>
+        </div>
+        <p className="mt-2.5 text-[13px] text-muted-foreground">O regime tributário é da loja e fica na Identidade Fiscal.</p>
+      </Linha>
+      <Linha
+        titulo="Fornecedor, garantia e tags" preenchida={azuis.has("fornecedor") || azuis.has("garantia")}
+        resumo={[campos.fornecedor.trim(), campos.garantia.trim() && `${campos.garantia.trim()} dias`, tags.trim()].filter(Boolean).join(" · ") || "Opcional"}
+      >
+        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <Campo rotulo="Fornecedor" htmlFor="ficha-fornecedor"><Entrada {...campo("fornecedor")} aria-label="Fornecedor" placeholder="Nome do fornecedor" /></Campo>
+          <Campo rotulo="Garantia (dias)" htmlFor="ficha-garantia"><Entrada {...campo("garantia")} ref={garantiaRef} aria-label="Garantia (dias)" inputMode="numeric" placeholder="90" /></Campo>
+          <Campo rotulo="Tags" htmlFor="ficha-tags" className="sm:col-span-2"><Entrada id="ficha-tags" aria-label="Tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="Separadas por vírgula" /></Campo>
+        </div>
+      </Linha>
+    </div>
+  );
 
-        {saveError && <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{saveError}</p>}
-        {uncertain && <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
-          <button type="button" onClick={() => void reconcileSave()} disabled={reconciling} className="rounded-lg border border-border px-4 py-2 disabled:opacity-60">{reconciling ? "Consultando…" : "Verificar cadastro na loja"}</button>
-          {reconciliation && <p role="status">{reconciliation}</p>}
-          <p className="text-xs text-muted-foreground">Nenhuma repetição automática foi feita. Feche esta ficha apenas depois de conferir a listagem.</p>
-        </div>}
-        <div aria-busy={saving} className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
-          <button type="button" disabled={saving} onClick={requestClose} className="rounded-lg border border-border px-4 py-2 text-sm disabled:opacity-60">Cancelar</button>
-          <button type="button" disabled={saving || !storeReady || uncertain} onClick={() => saveProduct(true)} className="flex items-center justify-center gap-2 rounded-lg border border-primary px-4 py-2 text-sm font-medium text-primary disabled:opacity-60">Salvar e cadastrar outro</button>
-          <button type="button" disabled={saving || !storeReady || uncertain} onClick={() => saveProduct(false)} className="flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Salvar produto
+  const salvarOutro = (classe: string) => (
+    <button type="button" disabled={salvarBloqueado} onClick={() => saveProduct(true)} className={cn(botao.contorno, classe)}>Salvar e cadastrar outro</button>
+  );
+  const avisoRepetido = repetido && (
+    <AvisoRepetido produto={repetido} codigo={campos.ean} celular={celular} abrindo={abrindoProduto} onAbrir={onOpenProduct ? () => void abrirExistente() : undefined} onOutro={usarOutroCodigo} />
+  );
+  const noInicio = celular && tela === "inicio";
+  const soRepetido = celular && repetido !== null;
+  const captura = !noInicio && !soRepetido && (
+    <BarraCaptura {...capturaProps}>
+      {avisoRepetido}
+      {ouvindo && !celular && falaAoVivo}
+      {!repetido && avisosDaCaptura}
+      {semNovidade && !celular && (
+        <p className="px-[18px] pb-2 pt-3 text-sm leading-5 text-muted-foreground">
+          {productId ? iaLiberada && COMO_CORRIGIR : <>{iaLiberada && <>Exemplo de fala: “{exemploFala}”. </>}Sem código? Preencha direto abaixo.</>}
+        </p>
+      )}
+    </BarraCaptura>
+  );
+  const formulario = (
+    <fieldset disabled={travado || repetido !== null} className={cn("min-w-0 transition-opacity motion-reduce:transition-none", repetido && "opacity-40")}>
+      {celular ? (
+        <div className="min-w-0 space-y-4">
+          {secaoFotos}
+          {captura}
+          {campoNome}
+          {formaDeVenda}
+          {baseARevisar}
+          <div className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-4 min-[360px]:grid-cols-2">
+            {campoCusto}{campoPreco}{campoEstoque}{campoCategoria}
+          </div>
+          {notasDePreco}
+          <div className="min-w-0 border-t border-border">
+            {mostrarAnuncio && <ProntidaoLinha itens={prontidao} />}
+            <Linha titulo="Mais detalhes" resumo="Marca, SKU, descrição, fiscal e mais" preenchida={(["marca", "sku", "descricao", "fornecedor", "garantia", "ncm", "cest"] as const).some((c) => azuis.has(c))} aberta={showCompatibility || showAccessories}>
+              <div className="min-w-0 space-y-4">{campoMarca}{campoSku}{campoDescricao}{linhas}</div>
+            </Linha>
+          </div>
+          {salvarOutro("h-12 w-full")}
+        </div>
+      ) : (
+        <div className="grid min-w-0 gap-x-9 gap-y-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="min-w-0 space-y-8">
+            {secaoFotos}
+            <section className="min-w-0">
+              <TituloSecao className="mb-3">Produto</TituloSecao>
+              <div className="grid min-w-0 grid-cols-2 gap-4">
+                <div className="col-span-2 min-w-0">{campoNome}</div>
+                {campoCategoria}{campoMarca}
+              </div>
+            </section>
+            <section className="min-w-0">
+              <TituloSecao className="mb-3">Preço e estoque</TituloSecao>
+              {formaDeVenda}
+              {baseARevisar}
+              <div className="grid min-w-0 grid-cols-2 gap-4 md:grid-cols-4">{campoCusto}{campoPreco}{campoEstoque}{campoSku}</div>
+              {notasDePreco}
+            </section>
+            {campoDescricao}
+            {linhas}
+          </div>
+          <aside className="min-w-0 space-y-6">
+            <div className="hidden lg:block">
+              <PreviaProduto nome={vista.nome.trim()} preco={reais(preco ?? 0)} detalhe={`${productId ? estoqueAtual : vista.estoque.trim() || "0"} em estoque${vista.categoria ? ` · ${vista.categoria}` : ""}`} foto={fotosNaTela[0]?.url ?? null} />
+            </div>
+            {mostrarAnuncio && <ProntidaoLateral itens={prontidao} />}
+          </aside>
+        </div>
+      )}
+    </fieldset>
+  );
+
+  const textoRodape = guardandoFotos ? "Produto salvo. Guardando as fotos…"
+    : saving ? "Salvando…"
+      : uncertain ? "Confira o cadastro antes de tentar de novo."
+        : repetido ? "Abra o produto existente ou use outro código para continuar."
+          : ouvindo ? "Termine ou descarte a fala para salvar."
+            : productId ? "As mudanças só valem depois de salvar." : "Nada foi salvo ainda.";
+
+  const rodape = salvoSemFotos ? (
+    <div role="alert" className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+      <p className="mr-auto min-w-[220px] flex-1 text-sm text-foreground">
+        <strong className="font-semibold">Produto salvo.</strong>{" "}
+        {fotosFaltando ? `${quantos(fotosFaltando, "foto não foi enviada", "fotos não foram enviadas")}.` : "A mudança nas fotos não foi concluída."} {salvoSemFotos.erro}
+      </p>
+      <button type="button" disabled={saving} onClick={() => concluir(salvoSemFotos.nome, salvoSemFotos.another)} className={cn(botao.leve, "h-[46px] px-4")}>Concluir sem as fotos</button>
+      <button type="button" disabled={saving} onClick={tentarFotosDeNovo} className={cn(botao.primario, "h-[46px] px-5")}>{saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Tentar de novo</button>
+    </div>
+  ) : (
+    <div className="min-w-0 space-y-3">
+      {saveError && <p role="alert" className="rounded-[10px] border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-sm text-destructive">{saveError}</p>}
+      {uncertain && <div className="min-w-0 space-y-2 text-sm">
+        <button type="button" onClick={() => void reconcileSave()} disabled={reconciling} className={cn(botao.contorno, "h-11 px-4")}>{reconciling ? "Consultando…" : "Verificar cadastro na loja"}</button>
+        {reconciliation && <p role="status">{reconciliation}</p>}
+        <p className="text-[13px] text-muted-foreground">Nenhuma repetição automática foi feita. Feche esta ficha apenas depois de conferir a listagem.</p>
+      </div>}
+      {celular ? (
+        <div aria-busy={saving} className="flex min-w-0 gap-2.5">
+          {iaLiberada && (
+            <button type="button" disabled={travado || interpretandoTexto} onClick={iniciarVoz} aria-label={vozDisponivel ? "Falar o produto" : "Descrever o produto"} className={cn(botao.contorno, "h-[52px] w-[52px] shrink-0 rounded-[14px]")}>
+              {vozDisponivel ? <Mic className="h-5 w-5" aria-hidden /> : <MessageSquareText className="h-5 w-5" aria-hidden />}
+            </button>
+          )}
+          <button type="button" disabled={salvarBloqueado} onClick={() => saveProduct(false)} className={cn(botao.primario, "h-[52px] flex-1 rounded-[14px] text-base")}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Salvar produto
           </button>
         </div>
-      </div>
+      ) : (
+        <div aria-busy={saving} className="flex min-w-0 flex-wrap items-center justify-end gap-2.5">
+          <p className="mr-auto min-w-0 text-[13px] text-muted-foreground">{textoRodape}</p>
+          <button type="button" disabled={saving} onClick={requestClose} className={cn(botao.leve, "h-[46px] px-[18px]")}>Cancelar</button>
+          {salvarOutro("h-[46px] px-[18px]")}
+          <button type="button" disabled={salvarBloqueado} onClick={() => saveProduct(false)} className={cn(botao.primario, "h-[46px] px-6")}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Salvar produto
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  const sobreposicao = camera === "codigo" ? (
+    <LeitorCodigo onClose={fecharCamera} onLido={(codigo) => { receberCodigo(codigo); fecharCamera(); }} />
+  ) : camera === "fotos" ? (
+    <CameraFotos
+      restantes={Math.max(0, FOTOS_MAX - fotosNaTela.length)} onClose={fecharCamera}
+      onUsar={(novas) => { fotos.adicionar(novas); setTela("ficha"); fecharCamera(); }}
+      onGaleria={(arquivos) => { void fotos.adicionarArquivos(arquivos); setTela("ficha"); fecharCamera(); }}
+    />
+  ) : celular && ouvindo ? falaAoVivo : null;
+
+  return (
+    <>
+      <FichaJanela titulo={title} onClose={requestClose} janelaRef={janelaRef} sobreposicao={sobreposicao} rodape={noInicio || soRepetido ? undefined : rodape}>
+        {lastSaved && !soRepetido && <p role="status" className="mb-3 rounded-[10px] bg-success/15 px-3.5 py-2.5 text-sm text-foreground">{lastSaved} foi salvo. Preencha o próximo produto.</p>}
+        {soRepetido && avisoRepetido}
+        {noInicio && !soRepetido && (
+          <>
+            <InicioCelular {...capturaProps} fotosLigadas={fotosLigadas} conferindoFotos={!apoio && !apoioFalhou} onFotos={() => abrirCamera("fotos")} onPular={() => irParaFicha(true)} />
+            {avisosDaCaptura}
+          </>
+        )}
+        {/* Fica montado, só escondido: o que já foi preenchido não se perde na troca de tela. */}
+        <div hidden={noInicio || soRepetido} className="min-w-0">
+          {!celular && <div className="mb-6 min-w-0">{captura}</div>}
+          {formulario}
+        </div>
+      </FichaJanela>
 
       {/* Movimentação de estoque — reusa o modal já publicado (Parte 13). */}
       {productId && (
@@ -2061,7 +1863,7 @@ function ProductAIEditor({
           returnFocusTo={() => novaCategoriaButtonRef.current}
         />
       )}
-    </Modal>
+    </>
   );
 }
 
