@@ -67,6 +67,13 @@ class NotificationParserTest {
         assertEquals(false, m.descricao!!.contains("1234"))
     }
 
+    /** Maquininhas mandam a loja como "PAG*Nome"; o convite para abrir o app nunca vira nome de loja. */
+    @Test fun lojaComAsteriscoEConviteDoApp() {
+        val fim = "no cartão final 1234 em 23/12 às 10:15. Para mais informações, acesse seu app."
+        assertEquals("PAG*Loja Exemplo", p("Compra APROVADA de R$ 45,90 em PAG*Loja Exemplo $fim", pacote = "br.com.uol.ps.myaccount")!!.descricao)
+        assertNull(p("Compra APROVADA de R$ 45,90 $fim", pacote = "br.com.uol.ps.myaccount")!!.descricao)
+    }
+
     /** Formato observado no app PagBank 5.60 (valores, loja e cartão fictícios). */
     @Test fun pagBankCompraAprovada() {
         val m = p(

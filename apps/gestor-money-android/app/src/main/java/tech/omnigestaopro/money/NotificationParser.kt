@@ -62,6 +62,8 @@ object NotificationParser {
     private val NAO_CONCLUIDA = Regex(
         "\\b(negad[oa]|recusad[oa]|cancelad[oa]|estorn(o|ad[oa])|falhou|nao (foi )?(aprovad|autorizad|realizad|efetuad|concluid|processad)[oa])\\b",
     )
+    /** "Para mais informações, abra o app" não é nome de loja. */
+    private val CONVITE = Regex("^(mais (informac|detalhe)|saber |ver |conferir |consultar |acessar )")
     private val VALOR = Regex("r\\$\\s*(-?)\\s*((?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,\\d{2})?)")
 
     fun semAcento(s: String): String =
@@ -108,12 +110,13 @@ object NotificationParser {
 
     /** Contraparte/estabelecimento: trecho depois de " em ", " para " ou " de " (o que vier depois do valor). */
     fun contraparte(original: String): String? {
-        val m = Regex("(?i)\\b(?:em|para|pra|de|no|na)\\s+(?:\\d{2}\\.\\d{3}\\.\\d{3}\\s+)?([\\p{L}][\\p{L}0-9&'. \\-]{1,60}?)(?=\\s*(?:[.,;!]|$|\\sfoi\\s|\\scom\\s|\\sno\\s|\\sna\\s|\\svia\\s|\\sno valor|\\sem\\s\\d|\\sàs\\s|\\sas\\s\\d|\\(|\\n))")
+        val m = Regex("(?i)\\b(?:em|para|pra|de|no|na)\\s+(?:\\d{2}\\.\\d{3}\\.\\d{3}\\s+)?([\\p{L}][\\p{L}0-9&'.* \\-]{1,60}?)(?=\\s*(?:[.,;!]|$|\\sfoi\\s|\\scom\\s|\\sno\\s|\\sna\\s|\\svia\\s|\\sno valor|\\sem\\s\\d|\\sàs\\s|\\sas\\s\\d|\\(|\\n))")
         val candidatos = m.findAll(original).map { it.groupValues[1].trim() }
             .filterNot { c ->
                 val n = semAcento(c).lowercase()
                 n.startsWith("r$") || n in setOf("sua conta", "seu cartao", "credito", "debito", "conta", "pix", "voce") ||
-                    n.startsWith("sua ") || n.startsWith("seu ") || n.startsWith("credito") || n.startsWith("debito")
+                    n.startsWith("sua ") || n.startsWith("seu ") || n.startsWith("credito") || n.startsWith("debito") ||
+                    CONVITE.containsMatchIn(n)
             }
             .toList()
         return candidatos.firstNotNullOfOrNull { limparDescricao(it) }

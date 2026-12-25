@@ -107,6 +107,7 @@ abstract class TelaBase : AppCompatActivity() {
 /** Tela com dados da conta: some atrás da capa enquanto o app está trancado e não aparece nos apps recentes. */
 abstract class TelaTrancada : TelaBase() {
     protected lateinit var capa: Capa
+    private lateinit var conteudo: View
     private var cancelar: CancellationSignal? = null
     /** Uma recusa não reabre a janela sozinha: a pessoa toca em Destrancar. */
     private var recusou = false
@@ -118,6 +119,7 @@ abstract class TelaTrancada : TelaBase() {
 
     /** Coloca a capa por cima do conteúdo da tela. */
     protected fun mostrarConteudo(conteudo: View) {
+        this.conteudo = conteudo
         capa = Capa(this) { recusou = false; pedirDigital() }
         setContentView(FrameLayout(this).apply {
             addView(conteudo, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -134,6 +136,8 @@ abstract class TelaTrancada : TelaBase() {
         if (!this::capa.isInitialized) return
         val fechada = Tranca.fechada(this)
         if (fechada && !capa.trancada) aoTrancar()
+        // Só cobrir não basta: leitor de tela e teclado físico alcançariam o que está atrás da capa.
+        conteudo.visibility = if (fechada) View.INVISIBLE else View.VISIBLE
         capa.mostrar(fechada, abrindo())
         if (!fechada && !abrindo()) aoDescobrir()
     }
@@ -225,9 +229,10 @@ class Capa(ctx: Context, aoDestrancar: () -> Unit) : FrameLayout(ctx) {
         ctx.titulo("Gestor Money", 28f, R.color.gm_marca_texto).apply { gravity = Gravity.CENTER },
         ctx.texto("Trancado para proteger seus valores", 16f, cor = R.color.gm_marca_suave).apply { gravity = Gravity.CENTER; layoutParams = medida(topo = ctx.dp(8)) },
     )
-    private val botao: TextView = ctx.botao("Destrancar", icone = R.drawable.ic_digital) { aoDestrancar() }.apply {
+    private val botao: TextView = ctx.botao("Destrancar") { aoDestrancar() }.apply {
         background = ctx.comToque(ctx.fundo(R.color.gm_marca_icone, 16), 16)
         setTextColor(ctx.cor(R.color.gm_marca_texto))
+        comIcone(R.drawable.ic_digital, R.color.gm_marca_texto)
     }
 
     init {
