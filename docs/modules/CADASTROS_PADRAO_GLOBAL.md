@@ -75,6 +75,8 @@ documento, telefone, e-mail. Esses seguem os normalizadores próprios já existe
 4. **Erro de Server Action mascarado em produção**: a pré-checagem no formulário cobre o caso comum; quando o servidor recusa (corrida), o usuário vê a mensagem genérica em português de `mensagemErroCadastro`.
 5. `components/pdv-github-original/**` é cópia arquivada — não recebeu o padrão.
 6. Lista de categorias inativas não é exibida na aba; reativar = cadastrar de novo com o mesmo nome (o servidor reativa o existente e a UI informa).
+7. **Clientes** são buscados, filtrados, ordenados e paginados no servidor (`lib/cadastros/clientes-listagem-sql.ts`, sem acento via `translate()`, sem migration). `listClientes` (Operações, vendas e agente) continua limitada aos 500 alterados por último.
+8. **Exportar** existe em produtos, serviços e equipamentos (`lib/cadastros/planilha-cadastros.ts`). Clientes, fornecedores e técnicos ficam sem o botão: são dados pessoais e a exportação em massa depende da autorização prevista em `CAD-R2-020` (`GOVERNANCE.md`).
 
 ## 5. Evidências de validação (2026-11-23)
 

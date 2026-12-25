@@ -53,6 +53,13 @@ import {
   type ProdutosListagemFiltros,
 } from "@/lib/cadastros/produtos-listagem-sql";
 import {
+  consultarClientesSql,
+  consultarEtiquetasClientes,
+  MENSAGEM_ERRO_LISTA_CLIENTES,
+  type ClientesListagemInput,
+} from "@/lib/cadastros/clientes-listagem-sql";
+import { consultarOrdensPorTecnico, type OrdensDoTecnico } from "@/lib/cadastros/tecnicos-ordens";
+import {
   avaliarAptidaoAtivacao,
   estadoConferencia,
   getImportacaoMetadata,
@@ -88,7 +95,6 @@ export type CadastrosKpiIcon =
 export type CadastrosKpi = {
   label: string;
   value: number;
-  delta: string;
   icon: CadastrosKpiIcon;
 };
 
@@ -104,11 +110,11 @@ export type CadastrosProdutoAlerts = {
 
 export type CadastrosIaStats = {
   produtosProntosMarketplace: number;
-  cadastrosGeradosPorIa: number; // ainda sem modelo (0)
   produtosSemImagem: number;
   anunciosPendentes: number;
   duplicadosEncontrados: number;
-  camposFiscaisFaltando: number; // ainda sem campos fiscais formais no Produto (0)
+  /** Produtos ativos sem NCM (`metadata.fiscal.ncm` ou o legado `metadata.ncm`). */
+  produtosSemNcm: number;
 };
 
 export type CadastrosDashboardStats = {
@@ -117,6 +123,12 @@ export type CadastrosDashboardStats = {
   produtoAlerts: CadastrosProdutoAlerts;
   ia: CadastrosIaStats;
 };
+
+/**
+ * Fornecedores, técnicos, serviços e modelos: a tela busca na lista já carregada, então
+ * ela precisa vir inteira. O teto só protege o servidor (era 500 e escondia cadastros).
+ */
+const LIMITE_LISTA_CADASTRO = 5000;
 
 function startOfMonth(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -270,6 +282,15 @@ export async function getCadastrosDashboardStats(storeId: string): Promise<Cadas
     0
   );
 
+  const produtosSemNcm = await withPrismaSafe(async (db) => {
+    const rows = await db.$queryRaw<Array<{ n: number }>>`
+      SELECT COUNT(*)::int AS "n" FROM "estoque_produtos" p
+      WHERE p."storeId" = ${storeId} AND p."active" = true
+        AND COALESCE(NULLIF(p."metadata" #>> '{fiscal,ncm}', ''), NULLIF(p."metadata" #>> '{ncm}', '')) IS NULL
+    `;
+    return Number(rows[0]?.n ?? 0);
+  }, 0);
+
   const equipamentosComPecasCompativeisPct = await withPrismaSafe(
     async (db) => {
       const total = await db.equipamentoModelo.count({ where: { storeId } });
@@ -292,14 +313,14 @@ export async function getCadastrosDashboardStats(storeId: string): Promise<Cadas
   const atualizadosEsteMes = clientesAtualizadosMes + produtosAtualizadosMes + servicosAtualizadosMes;
 
   const kpis: CadastrosKpi[] = [
-    { label: "Clientes cadastrados", value: totalClientes, delta: "+0", icon: "Users" },
-    { label: "Produtos ativos", value: produtosAtivos, delta: "+0", icon: "Package" },
-    { label: "Serviços cadastrados", value: totalServicos, delta: "+0", icon: "Wrench" },
-    { label: "Fornecedores ativos", value: fornecedoresAtivos, delta: "+0", icon: "Truck" },
-    { label: "Técnicos cadastrados", value: tecnicosAtivos, delta: "+0", icon: "HardHat" },
-    { label: "Equipamentos / modelos", value: equipamentosModelosAtivos, delta: "+0", icon: "Smartphone" },
-    { label: "Cadastros incompletos", value: cadastrosIncompletos, delta: "+0", icon: "AlertTriangle" },
-    { label: "Atualizados este mês", value: atualizadosEsteMes, delta: "+0", icon: "RefreshCw" },
+    { label: "Clientes cadastrados", value: totalClientes, icon: "Users" },
+    { label: "Produtos ativos", value: produtosAtivos, icon: "Package" },
+    { label: "Serviços cadastrados", value: totalServicos, icon: "Wrench" },
+    { label: "Fornecedores ativos", value: fornecedoresAtivos, icon: "Truck" },
+    { label: "Técnicos cadastrados", value: tecnicosAtivos, icon: "HardHat" },
+    { label: "Equipamentos / modelos", value: equipamentosModelosAtivos, icon: "Smartphone" },
+    { label: "Cadastros incompletos", value: cadastrosIncompletos, icon: "AlertTriangle" },
+    { label: "Atualizados este mês", value: atualizadosEsteMes, icon: "RefreshCw" },
   ];
 
   const saude: CadastrosSaudeItem[] = [
@@ -332,11 +353,10 @@ export async function getCadastrosDashboardStats(storeId: string): Promise<Cadas
 
   const ia: CadastrosIaStats = {
     produtosProntosMarketplace: prontosMarketplace,
-    cadastrosGeradosPorIa: 0,
     produtosSemImagem,
     anunciosPendentes,
     duplicadosEncontrados,
-    camposFiscaisFaltando: 0,
+    produtosSemNcm,
   };
 
   return { kpis, saude, produtoAlerts, ia };
@@ -355,7 +375,8 @@ export type FornecedorDTO = {
   prazo: string;
   pagamento: string;
   observacoes: string;
-  ultima: string;
+  /** Última alteração do CADASTRO (dd/mm/aaaa) — não existe registro de compra por fornecedor. */
+  alteradoEm: string;
   status: "Ativo" | "Inativo";
 };
 
@@ -366,7 +387,7 @@ export async function listFornecedores(storeId: string): Promise<FornecedorDTO[]
   const rows = await prisma.fornecedor.findMany({
     where: { storeId: sid },
     orderBy: { updatedAt: "desc" },
-    take: 500,
+    take: LIMITE_LISTA_CADASTRO,
   });
   return rows.map((f) => ({
     id: f.id,
@@ -381,7 +402,7 @@ export async function listFornecedores(storeId: string): Promise<FornecedorDTO[]
     prazo: f.avgLeadTime || "—",
     pagamento: f.paymentTerms || "—",
     observacoes: f.notes ?? "",
-    ultima: fmtDateISO(f.updatedAt),
+    alteradoEm: fmtDataBR(f.updatedAt),
     status: f.active ? "Ativo" : "Inativo",
   }));
 }
@@ -673,7 +694,7 @@ export async function listTecnicos(storeId: string): Promise<TecnicoDTO[]> {
   const rows = await prisma.tecnico.findMany({
     where: { storeId },
     orderBy: { updatedAt: "desc" },
-    take: 500,
+    take: LIMITE_LISTA_CADASTRO,
   });
   return rows.map((t) => ({
     id: t.id,
@@ -685,6 +706,14 @@ export async function listTecnicos(storeId: string): Promise<TecnicoDTO[]> {
     commissionPercent: Number(t.commissionPercent ?? 0),
     active: t.active,
   }));
+}
+
+/** Ordens abertas e entregues de cada técnico cadastrado (canceladas não contam). */
+export async function contarOrdensPorTecnico(storeId: string): Promise<Record<string, OrdensDoTecnico>> {
+  await requireModuleAction(storeId, "service")
+
+  storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
+  return consultarOrdensPorTecnico(storeId);
 }
 
 export async function upsertTecnico(
@@ -764,7 +793,7 @@ export async function listEquipamentosModelos(storeId: string): Promise<Equipame
   const rows = await prisma.equipamentoModelo.findMany({
     where: { storeId },
     orderBy: { updatedAt: "desc" },
-    take: 500,
+    take: LIMITE_LISTA_CADASTRO,
   });
   return rows.map((e) => ({
     id: e.id,
@@ -1022,6 +1051,104 @@ function fmtDateISO(d: Date | null | undefined): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** dd/mm/aaaa no fuso da loja. */
+function fmtDataBR(d: Date | null | undefined): string {
+  return d ? d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—";
+}
+
+/** Linha do banco → cadastro completo da tela (só para quem lê o registro inteiro). */
+function clienteRegistroDTO(
+  c: {
+    id: string;
+    name: string;
+    kind: string;
+    phone: string | null;
+    email: string | null;
+    document: string | null;
+    city: string | null;
+    tags: unknown;
+    active: boolean;
+  },
+  totalGasto: number,
+  ultimaCompra: string,
+): ClienteDTO {
+  return {
+    id: c.id,
+    nome: c.name,
+    tipo: c.kind === "PJ" ? "PJ" : "PF",
+    telefone: c.phone ?? "—",
+    email: c.email ?? "",
+    documento: c.document || "—",
+    cidade: c.city || "—",
+    uf: extractClienteUf(c.tags),
+    endereco: extractClienteEndereco(c.tags),
+    observacoes: extractClienteObservacoes(c.tags),
+    totalGasto,
+    ultimaCompra,
+    tags: extractClienteLabels(c.tags),
+    tagsRaw: clientEditorTags(c.tags),
+    status: c.active ? "Ativo" : "Inativo",
+  };
+}
+
+/** Só identificação e contato: é o que um perfil sem leitura do cadastro pode receber. */
+function clienteConsultaDTO(c: {
+  id: string;
+  name: string;
+  kind: string;
+  phone: string | null;
+  document: string | null;
+  active: boolean;
+}): ClienteDTO {
+  return { id: c.id, nome: c.name, tipo: c.kind === "PJ" ? "PJ" : "PF", telefone: c.phone ?? "", email: "", documento: c.document ?? "", cidade: "", uf: "", endereco: "", observacoes: "", totalGasto: 0, ultimaCompra: "", tags: [], tagsRaw: null, status: c.active ? "Ativo" : "Inativo" };
+}
+
+export type ListagemClientesResultado = {
+  clientes: ClienteDTO[];
+  /** Total da loja inteira para a busca e os filtros pedidos. */
+  total: number;
+  /** Etiquetas em uso na loja, para o filtro. */
+  etiquetas: string[];
+  /** Preenchido quando a consulta falhou: a tela mostra o erro, nunca "nenhum cliente". */
+  erro?: string;
+};
+
+/**
+ * Clientes da tela de Cadastros: busca, filtros, ordem e páginas resolvidos no banco,
+ * sobre a loja inteira. `listClientes` continua igual para Operações, vendas e agente.
+ */
+export async function listClientesPaginado(
+  storeId: string,
+  opts?: Pick<ClientesListagemInput, "q" | "page" | "pageSize" | "filters" | "orderBy">,
+): Promise<ListagemClientesResultado> {
+  await requireModuleAction(storeId, "sharedCatalog")
+
+  const gate = await requireCadastrosActionAccess(storeId, "shared");
+  storeId = gate.storeId;
+  if (!canReadClientRegister(gate.session, storeId)) {
+    const r = await consultarClientesSql({ storeId, q: opts?.q, page: 1, pageSize: 50, somenteConsulta: true });
+    if (!r.ok) return { clientes: [], total: 0, etiquetas: [], erro: MENSAGEM_ERRO_LISTA_CLIENTES };
+    return { clientes: r.rows.map(clienteConsultaDTO), total: r.rows.length, etiquetas: [] };
+  }
+  const [r, etiquetas] = await Promise.all([
+    consultarClientesSql({
+      storeId,
+      q: opts?.q,
+      page: opts?.page,
+      pageSize: opts?.pageSize,
+      filters: opts?.filters,
+      orderBy: opts?.orderBy,
+    }),
+    consultarEtiquetasClientes(storeId),
+  ]);
+  if (!r.ok) return { clientes: [], total: 0, etiquetas, erro: MENSAGEM_ERRO_LISTA_CLIENTES };
+  return {
+    clientes: r.rows.map((c) => clienteRegistroDTO(c, c.totalGasto, fmtDataBR(c.ultimaCompra))),
+    total: r.total,
+    etiquetas,
+  };
+}
+
 export async function listClientes(storeId: string): Promise<ClienteDTO[]> {
   await requireModuleAction(storeId, "sharedCatalog")
 
@@ -1030,7 +1157,7 @@ export async function listClientes(storeId: string): Promise<ClienteDTO[]> {
   try {
     if (!canReadClientRegister(gate.session, storeId)) {
       const rows = await prisma.cliente.findMany({ where: { storeId }, select: CLIENT_LOOKUP_SELECT, take: 50 });
-      return rows.map((c) => ({ id: c.id, nome: c.name, tipo: c.kind === "PJ" ? "PJ" : "PF", telefone: c.phone ?? "", email: "", documento: c.document ?? "", cidade: "", uf: "", endereco: "", observacoes: "", totalGasto: 0, ultimaCompra: "", tags: [], tagsRaw: null, status: c.active ? "Ativo" : "Inativo" }));
+      return rows.map(clienteConsultaDTO);
     }
     const rows = await prisma.cliente.findMany({
       select: CLIENT_REGISTER_SELECT,
@@ -1085,23 +1212,9 @@ export async function listClientes(storeId: string): Promise<ClienteDTO[]> {
       // fallback silencioso: usa totalSpent estático do banco
     }
 
-    return rows.map((c) => ({
-      id: c.id,
-      nome: c.name,
-      tipo: (c.kind === "PJ" ? "PJ" : "PF") satisfies ClienteKind,
-      telefone: c.phone ?? "—",
-      email: c.email ?? "",
-      documento: c.document || "—",
-      cidade: c.city || "—",
-      uf: extractClienteUf(c.tags),
-      endereco: extractClienteEndereco(c.tags),
-      observacoes: extractClienteObservacoes(c.tags),
-      totalGasto: totalPorCliente.get(c.id) ?? Number(c.totalSpent ?? 0),
-      ultimaCompra: fmtDateISO(c.lastPurchaseAt),
-      tags: extractClienteLabels(c.tags),
-      tagsRaw: clientEditorTags(c.tags),
-      status: c.active ? "Ativo" : "Inativo",
-    }));
+    return rows.map((c) =>
+      clienteRegistroDTO(c, totalPorCliente.get(c.id) ?? Number(c.totalSpent ?? 0), fmtDateISO(c.lastPurchaseAt)),
+    );
   } catch (err) {
     console.error("[listClientes] operation_failed");
     return [];
@@ -2208,7 +2321,7 @@ export async function listServicos(storeId: string): Promise<ServicoDTO[]> {
   const rows = await prisma.servico.findMany({
     where: { storeId: sid },
     orderBy: { updatedAt: "desc" },
-    take: 500,
+    take: LIMITE_LISTA_CADASTRO,
   });
   return rows.map((s) => ({
     id: s.id,

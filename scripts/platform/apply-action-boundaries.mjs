@@ -17,9 +17,9 @@ for (const [file, defaultModule] of Object.entries(modules)) {
     const params = node.parameters.map((p) => p.name.getText(ast))
     let accessModule = defaultModule
     if (name === "listVendasHub") accessModule = "sales"
-    if (["listClientes", "listProdutos", "createCliente"].includes(name)) accessModule = "sharedCatalog"
+    if (["listClientes", "listClientesPaginado", "listProdutos", "createCliente"].includes(name)) accessModule = "sharedCatalog"
     if (file === "terminais.ts" && name !== "listTerminais") accessModule = "settings"
-    if (["listTecnicos", "upsertTecnico", "listServicos", "upsertServico"].includes(name)) accessModule = "service"
+    if (["listTecnicos", "contarOrdensPorTecnico", "upsertTecnico", "listServicos", "upsertServico"].includes(name)) accessModule = "service"
     if (["listEquipamentosModelos", "upsertEquipamentoModelo"].includes(name)) accessModule = "deviceCatalog"
     if (name === "countMarketplaceListings") accessModule = "marketplace"
     let store = params.find((p) => ["storeId", "lojaId", "_storeId"].includes(p))
