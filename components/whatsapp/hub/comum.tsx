@@ -47,7 +47,7 @@ export const botao = {
   texto: cn(BOTAO, "px-3 font-medium text-muted-foreground hover:text-foreground"),
 }
 export const campo =
-  "min-w-0 rounded-xl border border-border bg-foreground/[0.03] text-base text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 @min-[720px]/hub:text-[15px]"
+  "min-w-0 rounded-xl border border-border bg-foreground/[0.03] text-base text-foreground placeholder:text-muted-foreground focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/15 @min-[720px]/hub:text-[15px]"
 /** Cor do tema puxada para o texto: legível no claro e no escuro. */
 export const corPrincipal = "text-[color-mix(in_oklab,var(--primary)_72%,var(--foreground))]"
 export const link = cn(corPrincipal, "rounded font-semibold underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")

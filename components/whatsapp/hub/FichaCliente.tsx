@@ -16,7 +16,7 @@ const dinheiro = (v: number) => dinheiroCurto(Math.round(v * 100))
 
 function Bloco({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
-    <section className="min-w-0 rounded-2xl border border-border bg-card p-4 @min-[720px]/hub:rounded-none @min-[720px]/hub:border-0 @min-[720px]/hub:border-t @min-[720px]/hub:px-0">
+    <section className="min-w-0 rounded-[16px] border border-border bg-card p-4 @min-[720px]/hub:rounded-none @min-[720px]/hub:border-0 @min-[720px]/hub:border-t @min-[720px]/hub:px-0">
       <h3 className="text-[15px] font-semibold text-foreground">{titulo}</h3>
       <div className="mt-1.5 min-w-0 text-sm text-muted-foreground">{children}</div>
     </section>
@@ -103,7 +103,9 @@ export function FichaCliente({
   const c = contexto.snapshot
   const os = c?.ordensServico[0]
   const marcadas = new Set(conversa.etiquetas?.map((e) => e.etiquetaId))
-  const ultimaCompra = diaMes(c?.lastVenda?.at ?? c?.lastPurchaseAt)
+  // Quem só fez conserto tem gasto e nenhuma venda: aí a data que vale é a da OS.
+  const ultimaVenda = diaMes(c?.lastVenda?.at ?? c?.lastPurchaseAt)
+  const [ultimaNome, ultimaData] = ultimaVenda || !os ? ["Última compra", ultimaVenda || "Nenhuma"] : ["Última OS", diaMes(os.createdAt)]
   const subtitulo = c ? `Desde ${c.clientSince}` : telefone(conversa.contact.phoneDigits)
 
   return (
@@ -124,7 +126,7 @@ export function FichaCliente({
         {conversa.clienteId && (contexto.loading ? <p role="status" className="py-3 text-sm text-muted-foreground">Carregando o cliente…</p> : c ? (
           <dl className="grid min-w-0 grid-cols-2 gap-3 px-1 pb-1 @min-[720px]/hub:px-0 @min-[720px]/hub:pb-4">
             <div className="min-w-0"><dt className="text-[13px] text-muted-foreground">Já gastou</dt><dd className="truncate font-display text-xl font-semibold tabular-nums text-foreground">{dinheiro(c.totalSpent)}</dd></div>
-            <div className="min-w-0"><dt className="text-[13px] text-muted-foreground">Última compra</dt><dd className="truncate font-display text-xl font-semibold tabular-nums text-foreground">{ultimaCompra || "Nenhuma"}</dd></div>
+            <div className="min-w-0"><dt className="text-[13px] text-muted-foreground">{ultimaNome}</dt><dd className="truncate font-display text-xl font-semibold tabular-nums text-foreground">{ultimaData}</dd></div>
           </dl>
         ) : (
           <p className="py-3 text-sm text-muted-foreground">Não consegui abrir os dados do cliente. <button type="button" onClick={() => contexto.refresh()} className={cn(link, "min-h-11")}>Tentar de novo</button></p>

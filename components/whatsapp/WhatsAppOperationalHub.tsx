@@ -36,8 +36,8 @@ function Situacao({ estado, className }: { estado: EstadoConversas | null; class
     </p>
   ) : (
     <p className={cn("flex min-w-0 items-center gap-2 text-[13px]", corDoTom.atencao, className)}>
-      <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" /><span className="truncate">WhatsApp não conectado</span>
-      <Link href="/dashboard/whatsapp/conectar" className={cn(link, "inline-flex min-h-11 shrink-0 items-center")}>Conectar</Link>
+      <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" /><span className="hidden truncate @min-[720px]/hub:inline">WhatsApp não conectado</span>
+      <Link href="/dashboard/whatsapp/conectar" className={cn(link, "inline-flex min-h-11 shrink-0 items-center")}>Conectar<span className="@min-[720px]/hub:hidden">&nbsp;o WhatsApp</span></Link>
     </p>
   )
 }
@@ -65,7 +65,7 @@ export default function WhatsAppOperationalHub() {
     <div className="@container/hub flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-card">
       {/* Computador e tablet: abas */}
       <div className="hidden min-w-0 shrink-0 items-center justify-between gap-4 border-b border-border px-[18px] @min-[720px]/hub:flex">
-        <nav aria-label="Áreas do WhatsApp" className="flex min-w-0 gap-1 overflow-x-auto">
+        <nav aria-label="Áreas do WhatsApp" className="-ml-3 flex min-w-0 gap-1 overflow-x-auto">
           {AREAS.map((a) => (
             <button
               key={a.id}

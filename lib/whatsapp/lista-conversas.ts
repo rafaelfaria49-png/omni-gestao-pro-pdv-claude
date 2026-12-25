@@ -3,7 +3,6 @@
  * Diz quem falou por último, quem está esperando resposta e qual é o assunto.
  */
 import { prisma } from "@/lib/prisma"
-import { Prisma } from "@/generated/prisma"
 import { falaDeTela, type ModeloParaBusca } from "@/lib/cadastros/telas/modelo"
 import { listarTelasPublicas } from "@/lib/cadastros/telas/servico"
 import { assuntoDaMensagem, type AssuntoConversa } from "@/lib/whatsapp/conversa-assunto"
@@ -33,6 +32,7 @@ async function modelosDaLoja(storeId: string): Promise<ModeloParaBusca[]> {
 
 export async function sinaisDasConversas(storeId: string, ids: readonly string[]): Promise<Map<string, SinaisConversa>> {
   if (!ids.length) return new Map()
+  // Só valores escalares e lista simples: `Prisma.join` aninhado quebra depois do bundle do Next (ver produtos-listagem-sql).
   const linhas = await prisma.$queryRaw<Linha[]>`
     SELECT c."id", u."direction" AS "direcao", u."interna", r."direction" AS "ultimaReal", i."body" AS "doCliente"
     FROM "whatsapp_conversations" c
@@ -51,7 +51,7 @@ export async function sinaisDasConversas(storeId: string, ids: readonly string[]
       WHERE m."conversationId" = c."id" AND m."storeId" = c."storeId" AND m."direction" = 'inbound'
       ORDER BY m."createdAt" DESC LIMIT 1
     ) i ON TRUE
-    WHERE c."storeId" = ${storeId} AND c."id" IN (${Prisma.join([...ids])})`
+    WHERE c."storeId" = ${storeId} AND c."id" = ANY(${[...ids]}::text[])`
   const telas = linhas.some((l) => l.doCliente && falaDeTela(l.doCliente)) ? await modelosDaLoja(storeId) : []
   return new Map(linhas.map((l) => [l.id, {
     ultimaDe: !l.direcao ? null : l.interna ? "interna" : l.direcao === "outbound" ? "loja" : "cliente",
