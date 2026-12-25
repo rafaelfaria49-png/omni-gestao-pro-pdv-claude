@@ -264,14 +264,18 @@ describe("proveniência é ESCOPADA POR EXECUÇÃO (bloqueio 3)", () => {
      * que tentou rede (ou o sobrescrevia). Com coletor por execução, cada um descreve a si.
      */
     const ordem: string[] = []
+    let offlineTerminou = () => {}
+    const esperaOffline = new Promise<void>((r) => { offlineTerminou = r })
     const provider = providerFalso({
       simulado: false,
       transmit: vi.fn(async (input: Parameters<UncertainStateFiscalProvider["transmit"]>[0]) => {
         const tentaRede = input.document.vendaId === "venda-com-rede"
-        // Cede o event loop no meio da execução para forçar entrelaçamento real.
-        await new Promise((r) => setTimeout(r, tentaRede ? 5 : 1))
+        // Entrelaçamento garantido, sem depender de relógio: a execução com rede, que começou
+        // antes, só segue depois que a offline terminou.
+        if (tentaRede) await esperaOffline
         if (tentaRede) input.provenance?.recordExternalTransmissionAttempted()
         ordem.push(input.document.vendaId)
+        if (!tentaRede) offlineTerminou()
         return { outcome: "UNCERTAIN" as const, code: "TIMEOUT" as const, message: "x" }
       }),
     })
