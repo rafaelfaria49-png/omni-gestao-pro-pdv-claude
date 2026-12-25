@@ -13,7 +13,7 @@ import {
 } from "@/lib/cadastros/telas/regra";
 import { respostaTela } from "@/lib/cadastros/telas/resposta";
 import type { TelaModeloDTO } from "@/lib/cadastros/telas/servico";
-import { Botao, CAMPO, DinheiroInput, lerDinheiro, textoDinheiro } from "./campos";
+import { Botao, CAMPO, DinheiroInput, GarantiaSelect, lerDinheiro, textoDinheiro } from "./campos";
 
 const GAVETA = "w-full gap-0 p-0 sm:max-w-[34rem]";
 
@@ -53,6 +53,7 @@ export function ConsultaTela({ modelo, podeEditar, onAlterar, onFechar }: {
                   </div>
                   {o.texto && <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{o.texto}</p>}
                   <p className="mt-1.5 text-sm font-medium text-foreground">Garantia de {o.garantia}</p>
+                  {o.promocao && <p className="text-sm text-muted-foreground">Promoção para trocas feitas até {o.promocao.ate}. O normal é {o.promocao.normal}.</p>}
                 </li>
               ))}
             </ul>
@@ -88,7 +89,8 @@ export function ConsultaTela({ modelo, podeEditar, onAlterar, onFechar }: {
   );
 }
 
-type Linha = { custo: string; preco: string; manual: boolean };
+/** `garantia` nula segue a regra. */
+type Linha = { custo: string; preco: string; manual: boolean; garantia: number | null };
 const MARCAS_COMUNS = ["Samsung", "Apple", "Motorola", "Xiaomi", "Realme", "Infinix"];
 
 export function AlterarTela({ storeId, modelo, nomeInicial = "", config, marcas, onFechar, onSalvo }: {
@@ -102,7 +104,7 @@ export function AlterarTela({ storeId, modelo, nomeInicial = "", config, marcas,
     for (const q of QUALIDADES_TELA) {
       const custo = modelo?.custos?.[q];
       const preco = modelo?.opcoes.find((o) => o.qualidade === q)?.precoCentavos;
-      r[q] = { custo: textoDinheiro(custo?.custoCentavos), preco: textoDinheiro(custo ? preco : null), manual: !!custo && !custo.pelaRegra };
+      r[q] = { custo: textoDinheiro(custo?.custoCentavos), preco: textoDinheiro(custo ? preco : null), manual: !!custo && !custo.pelaRegra, garantia: custo?.garantiaDias ?? null };
     }
     return r;
   });
@@ -140,7 +142,7 @@ export function AlterarTela({ storeId, modelo, nomeInicial = "", config, marcas,
       }
       const preco = lerDinheiro(l.preco);
       if (!preco) { toast.error(`Confira o preço da tela ${rotulo}.`); return; }
-      opcoes[q] = l.manual ? { custoCentavos: custo, precoManualCentavos: preco } : { custoCentavos: custo };
+      opcoes[q] = { custoCentavos: custo, ...(l.manual ? { precoManualCentavos: preco } : {}), ...(l.garantia ? { garantiaDias: l.garantia } : {}) };
     }
     if (!Object.keys(opcoes).length) { toast.error("Informe o custo de pelo menos uma tela."); return; }
     void concluir(salvarTelaModelo(storeId, { id: modelo?.id, version: modelo?.version, marca, modelo: nome, opcoes }), "Preços salvos.");
@@ -182,9 +184,15 @@ export function AlterarTela({ storeId, modelo, nomeInicial = "", config, marcas,
             const sobra = custo && preco ? preco - custo - brindes : null;
             return (
               <section key={q} aria-label={`Tela ${info.nome}`} className="mt-5 min-w-0 border-t border-border pt-5">
-                <div className="flex min-w-0 items-baseline justify-between gap-3">
+                <div className="flex min-w-0 items-center justify-between gap-3">
                   <h3 className="min-w-0 truncate text-base font-semibold text-foreground">{info.nome}</h3>
-                  <p className="shrink-0 text-sm text-muted-foreground">garantia de {garantiaPorExtenso(info.garantiaDias)}</p>
+                  <label className="flex shrink-0 items-center gap-2 text-sm text-muted-foreground">
+                    Garantia
+                    <GarantiaSelect
+                      rotulo={`Garantia da tela ${info.nome}`} vazio={`${garantiaPorExtenso(info.garantiaDias)} (regra)`} dias={l.garantia}
+                      onChange={(garantia) => setLinhas((x) => ({ ...x, [q]: { ...x[q], garantia } }))}
+                    />
+                  </label>
                 </div>
                 <div className="mt-2 grid min-w-0 grid-cols-2 gap-3">
                   <div className="min-w-0">

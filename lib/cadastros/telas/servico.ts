@@ -7,9 +7,10 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma"
 import { cadastrosAuditLogFields, type CadastrosAuditPrincipal } from "@/lib/cadastros/cadastros-audit-principal"
 import { limparTextoCadastro } from "@/lib/cadastros/nome-cadastro"
+import { hojeNaLojaV3 } from "@/lib/operacoes-v3/datas-operacionais-model"
 import { chaveModeloTela } from "./modelo"
 import {
-  garantiaPorExtenso, precificar, QUALIDADES_TELA, REGRA_SUGERIDA, validarConfig, validarOpcoes,
+  diaMes, garantiaDaTela, garantiaPorExtenso, precificar, promocaoNoAr, QUALIDADES_TELA, REGRA_SUGERIDA, validarConfig, validarOpcoes,
   type ConfigTelas, type OpcoesTela, type QualidadeTela,
 } from "./regra"
 import { telaPublica, type TelaPublica } from "./resposta"
@@ -18,7 +19,7 @@ export type TelasDb = Pick<PrismaClient, "telasConfigLoja" | "telaPrecoModelo" |
 export type TelasContexto = { storeId: string; verCusto: boolean; principal: CadastrosAuditPrincipal | null }
 export type TelasResultado<T> = { ok: true; value: T } | { ok: false; message: string }
 
-export type CustoTelaDTO = { custoCentavos: number; precoManualCentavos: number | null; pelaRegra: boolean; sobraCentavos: number }
+export type CustoTelaDTO = { custoCentavos: number; precoManualCentavos: number | null; garantiaDias: number | null; pelaRegra: boolean; sobraCentavos: number }
 export type TelaModeloDTO = TelaPublica & {
   version: number
   atualizadoEm: string
@@ -29,6 +30,8 @@ export type TelasPainelDTO = {
   configurada: boolean
   podeEditar: boolean
   qualidades: Record<QualidadeTela, { nome: string; garantia: string }>
+  /** Último dia da promoção de garantia que está valendo, como "31/01". */
+  promocaoAte: string | null
   modelos: TelaModeloDTO[]
   /** Só para quem edita. Antes da primeira gravação traz a sugestão, com `version` 0. */
   regra: { config: ConfigTelas; version: number } | null
@@ -68,6 +71,8 @@ export async function listarPainel(db: TelasDb, ctx: TelasContexto): Promise<Tel
     }),
   ])
   const config = salva?.config ?? REGRA_SUGERIDA
+  const hoje = hojeNaLojaV3()
+  const promocao = promocaoNoAr(config, hoje)
   const modelos = !salva ? [] : linhas.map((l): TelaModeloDTO => {
     const opcoes = lerOpcoes(l.opcoes)
     const custos: Partial<Record<QualidadeTela, CustoTelaDTO>> = {}
@@ -77,20 +82,21 @@ export async function listarPainel(db: TelasDb, ctx: TelasContexto): Promise<Tel
       if (!opcao || !preco) continue
       custos[q] = {
         custoCentavos: opcao.custoCentavos, precoManualCentavos: opcao.precoManualCentavos ?? null,
+        garantiaDias: opcao.garantiaDias ?? null,
         pelaRegra: preco.pelaRegra, sobraCentavos: preco.sobraCentavos,
       }
     }
     return {
-      ...telaPublica({ id: l.id, marca: l.marca, modelo: l.modelo, opcoes }, config),
+      ...telaPublica({ id: l.id, marca: l.marca, modelo: l.modelo, opcoes }, config, hoje),
       version: l.version, atualizadoEm: l.updatedAt.toISOString(), custos: ctx.verCusto ? custos : null,
     }
   })
   const qualidades = {} as TelasPainelDTO["qualidades"]
   for (const q of QUALIDADES_TELA) {
-    qualidades[q] = { nome: config.qualidades[q].nome, garantia: garantiaPorExtenso(config.qualidades[q].garantiaDias) }
+    qualidades[q] = { nome: config.qualidades[q].nome, garantia: garantiaPorExtenso(garantiaDaTela(q, undefined, config, hoje).dias) }
   }
   return {
-    configurada: !!salva, podeEditar: ctx.verCusto, qualidades, modelos,
+    configurada: !!salva, podeEditar: ctx.verCusto, qualidades, promocaoAte: promocao ? diaMes(promocao.ate) : null, modelos,
     regra: ctx.verCusto ? { config, version: salva?.version ?? 0 } : null,
   }
 }
@@ -122,6 +128,7 @@ export async function salvarRegra(db: TelasDb, ctx: TelasContexto, input: { conf
   if (!ctx.verCusto) return SEM_PERMISSAO
   const r = validarConfig(input?.config)
   if (!r.ok) return r
+  if (r.value.promocao && !promocaoNoAr(r.value)) return falha("A promoção de garantia precisa terminar hoje ou depois.")
   try {
     return await db.$transaction(async (tx) => {
       if (input.version === 0) {

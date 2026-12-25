@@ -61,8 +61,8 @@ describe("tabela de telas (PostgreSQL)", () => {
 
   it("dono vê custo e sobra; balcão recebe só o que o cliente vê", async () => {
     const [a54] = (await listarPainel(db, dono)).modelos
-    expect(a54.custos?.entrada).toEqual({ custoCentavos: 11000, precoManualCentavos: null, pelaRegra: true, sobraCentavos: 19500 })
-    expect(a54.custos?.premium).toEqual({ custoCentavos: 24000, precoManualCentavos: 45000, pelaRegra: false, sobraCentavos: 20500 })
+    expect(a54.custos?.entrada).toEqual({ custoCentavos: 11000, precoManualCentavos: null, garantiaDias: null, pelaRegra: true, sobraCentavos: 19500 })
+    expect(a54.custos?.premium).toEqual({ custoCentavos: 24000, precoManualCentavos: 45000, garantiaDias: null, pelaRegra: false, sobraCentavos: 20500 })
     const visto = await listarPainel(db, balcao)
     expect(visto.modelos[0].opcoes.map((o) => o.precoCentavos)).toEqual([31000, 45000])
     expect(visto.modelos[0].custos).toBeNull()
@@ -77,6 +77,23 @@ describe("tabela de telas (PostgreSQL)", () => {
     expect((await salvarRegra(db, dono, { config: nova, version: regra!.version })).ok).toBe(true)
     expect((await salvarRegra(db, dono, { config: REGRA_SUGERIDA, version: regra!.version })).ok).toBe(false)
     expect((await listarPainel(db, dono)).modelos[0].opcoes.map((o) => o.precoCentavos)).toEqual([36000, 45000])
+  })
+
+  it("promoção de garantia aparece para todos, termina sozinha e não é gravada já vencida", async () => {
+    const { regra } = await listarPainel(db, dono)
+    const com = (ate: string) => ({ ...regra!.config, promocao: { ate, garantias: { entrada: 365 } } })
+    expect((await salvarRegra(db, dono, { config: com("2026-01-31"), version: regra!.version })).ok).toBe(false)
+    expect((await salvarRegra(db, dono, { config: com("2099-01-31"), version: regra!.version })).ok).toBe(true)
+    const p = await listarPainel(db, balcao)
+    expect(p.promocaoAte).toBe("31/01")
+    expect(p.qualidades.entrada.garantia).toBe("1 ano")
+    expect(JSON.stringify(p)).not.toMatch(/custoCentavos|sobraCentavos/)
+    const entrada = (await listarTelasPublicas(db, "telas-1"))[0]!.opcoes.find((o) => o.qualidade === "entrada")
+    expect(entrada).toMatchObject({ garantia: "1 ano", promocao: { ate: "31/01", normal: "90 dias" } })
+    // Venceu depois de gravada: volta ao normal sem ninguém mexer.
+    await db.telasConfigLoja.update({ where: { storeId: "telas-1" }, data: { regra: com("2026-01-31") } })
+    expect(await listarPainel(db, balcao)).toMatchObject({ promocaoAte: null, qualidades: { entrada: { garantia: "90 dias" } } })
+    expect((await salvarRegra(db, dono, { config: { ...regra!.config, promocao: null }, version: regra!.version + 1 })).ok).toBe(true)
   })
 
   it("alteração com versão velha, ou de outra loja, não grava nem remove", async () => {

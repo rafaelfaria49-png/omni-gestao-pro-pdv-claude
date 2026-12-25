@@ -233,7 +233,7 @@ function TelasBlock({ telas, escolhido, onEscolher }: {
             {modelo.opcoes.map((o) => (
               <li key={o.qualidade} className="flex min-w-0 items-baseline justify-between gap-2 py-1.5">
                 <span className="min-w-0 truncate text-xs text-foreground">
-                  {o.nome} <span className="text-muted-foreground">· {o.garantia}</span>
+                  {o.nome} <span className="text-muted-foreground">· {o.garantia}{o.promocao ? " (promoção)" : ""}</span>
                 </span>
                 <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{dinheiroCurto(o.precoCentavos)}</span>
               </li>

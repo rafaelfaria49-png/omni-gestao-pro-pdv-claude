@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { acharModeloNoTexto, chaveModeloTela, falaDeTela } from "./modelo"
-import { dinheiroCurto, garantiaPorExtenso, precificar, precoPelaRegra, REGRA_SUGERIDA, validarConfig, validarOpcoes } from "./regra"
+import { dinheiroCurto, garantiaDaTela, garantiaPorExtenso, precificar, precoPelaRegra, promocaoNoAr, REGRA_SUGERIDA, validarConfig, validarOpcoes } from "./regra"
 import { perguntaModelo, respostaTela, telaPublica } from "./resposta"
 
 const R = REGRA_SUGERIDA
@@ -141,6 +141,43 @@ describe("resposta para o cliente", () => {
   it("pergunta do modelo", () => {
     expect(perguntaModelo([m("Galaxy S23 Ultra")])).toContain("é o Galaxy S23 Ultra?")
     expect(perguntaModelo([m("A"), m("B"), m("C")])).toContain("A, B ou C?")
+  })
+})
+
+describe("garantia por modelo e promoção", () => {
+  const promo = { ...R, promocao: { ate: "2027-01-31", garantias: { premium: 365 } } }
+  const a54 = { id: "1", marca: "Samsung", modelo: "Galaxy A54", opcoes: { entrada: { custoCentavos: 11000 }, premium: { custoCentavos: 24000 } } }
+
+  it("o modelo pode ter garantia própria", () => {
+    const opcoes = validarOpcoes({ premium: { custoCentavos: 24000, garantiaDias: 270 } })
+    expect(opcoes).toEqual({ ok: true, value: { premium: { custoCentavos: 24000, garantiaDias: 270 } } })
+    expect(respostaTela(telaPublica({ ...a54, opcoes: { premium: { custoCentavos: 24000, garantiaDias: 270 } } }, R))).toContain("Garantia de 9 meses.")
+    for (const ruim of [30, 89, 90.5, "90", 1826]) expect(validarOpcoes({ top: { custoCentavos: 42000, garantiaDias: ruim } }).ok).toBe(false)
+  })
+  it("vale até o fim do último dia e volta sozinha ao normal", () => {
+    expect(garantiaDaTela("premium", undefined, promo, "2027-01-31")).toEqual({ dias: 365, promocao: { ate: "2027-01-31", normalDias: 180 } })
+    expect(garantiaDaTela("premium", undefined, promo, "2027-02-01")).toEqual({ dias: 180, promocao: null })
+    expect(garantiaDaTela("entrada", undefined, promo, "2027-01-31")).toEqual({ dias: 90, promocao: null })
+    expect(promocaoNoAr(R, "2027-01-31")).toBeNull()
+  })
+  it("nunca diminui a garantia que o modelo já tem", () => {
+    expect(garantiaDaTela("premium", { custoCentavos: 1, garantiaDias: 730 }, promo, "2027-01-10")).toEqual({ dias: 730, promocao: null })
+  })
+  it("a resposta deixa claro que o prazo é da troca, e não da garantia", () => {
+    const t = respostaTela(telaPublica(a54, promo, "2027-01-10"))
+    expect(t).toContain("Promoção: garantia de 1 ano para trocas feitas até 31/01 (o normal é 6 meses).")
+    expect(t).toContain("Garantia de 90 dias.")
+    expect(respostaTela(telaPublica(a54, promo, "2027-02-01"))).not.toMatch(/promoção/i)
+  })
+  it("só aceita promoção com data real e garantia maior", () => {
+    const com = (promocao: unknown) => validarConfig({ ...R, promocao })
+    expect(com({ ate: "2027-01-31", garantias: { entrada: 90, premium: 365 } })).toEqual({ ok: true, value: promo })
+    for (const ruim of [
+      { ate: "", garantias: { premium: 365 } }, { ate: "2027-02-30", garantias: { premium: 365 } }, { ate: "2027-01-31", garantias: {} },
+      { ate: "2027-01-31", garantias: { premium: 90 } }, { ate: "2027-01-31", garantias: { top: 5000 } }, "2027-01-31",
+    ]) expect(com(ruim).ok).toBe(false)
+    expect(validarConfig(R)).toEqual({ ok: true, value: R })
+    expect(com(null)).toEqual({ ok: true, value: R })
   })
 })
 
