@@ -920,6 +920,7 @@ export function GestorMoneyApp({
           snapshot={snapshot}
           gateway={gateway}
           onSuccess={handleQuickEntrySuccess}
+          onCriarConta={() => { setQuickEntryOpen(false); irPara("contas") }}
         />
       )}
     </div>

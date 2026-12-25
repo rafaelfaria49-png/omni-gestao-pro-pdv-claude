@@ -76,6 +76,7 @@ export function QuickEntrySheet({
   snapshot,
   gateway,
   onSuccess,
+  onCriarConta,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -85,6 +86,7 @@ export function QuickEntrySheet({
   snapshot: ConsultaFinanceiraSnapshot
   gateway: GestorMoneyGateway
   onSuccess: (feedback: OperacaoFeedback) => Promise<void> | void
+  onCriarConta: () => void
 }) {
   const [tab, setTab] = React.useState<QuickEntryTab>(initialTab)
   const [submitting, setSubmitting] = React.useState(false)
@@ -293,6 +295,8 @@ export function QuickEntrySheet({
   }
 
   const categoriasAtuais = tab === "receita" ? categoriasReceita : categoriasDespesa
+  /** Sem conta não há de onde o dinheiro sair: melhor avisar antes de a pessoa preencher tudo. */
+  const faltaConta = contasAtivas.length < (tab === "transferencia" ? 2 : tab === "divida" ? 0 : 1)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -317,6 +321,13 @@ export function QuickEntrySheet({
           </TabsList>
         </Tabs>
 
+        {faltaConta ? (
+          <div data-testid="qe-falta-conta" className="rounded-[1.25rem] border border-border bg-card px-4 py-5 text-center">
+            <p className="text-lg font-semibold">{contasAtivas.length === 0 ? "Primeiro, crie uma conta" : "Crie mais uma conta para transferir"}</p>
+            <p className="mt-1 text-[15px] text-muted-foreground">É o banco, a carteira ou o caixa onde o seu dinheiro fica.</p>
+            <Button type="button" className="gm-toque-principal mt-4 font-semibold" onClick={onCriarConta}>Ir para Contas</Button>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-4 pt-1">
           {tab === "pagamento" && (
             <div className="space-y-3 rounded-[1.25rem] border border-border bg-card p-3.5">
@@ -600,6 +611,7 @@ export function QuickEntrySheet({
             </Button>
           </div>
         </form>
+        )}
       </DialogContent>
     </Dialog>
   )

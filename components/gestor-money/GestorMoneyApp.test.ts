@@ -265,6 +265,40 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     await waitFor(() => expect(screen.queryByTestId("quick-entry-dialog")).toBeNull())
   }, 15_000)
 
+  it("em perfil novo, lança sem categoria; sem conta, leva a criar uma antes de preencher", async () => {
+    const gw = createSyntheticGestorMoneyGateway()
+    const completo = gw.obterSnapshot
+    let contas = 1
+    gw.obterSnapshot = async (...args) => {
+      const snap = await completo(...args)
+      return snap && { ...snap, categorias: [], contas: snap.contas.slice(0, contas) }
+    }
+    const registrar = vi.spyOn(gw, "registrarDespesa")
+    const { unmount } = render(React.createElement(GestorMoneyApp, { mode: "synthetic", customGateway: gw }))
+    fireEvent.click(within(await screen.findByTestId("gestor-money-dashboard")).getByRole("button", { name: "Gasto" }))
+    let folha = within(await screen.findByTestId("quick-entry-dialog"))
+    expect(folha.getByLabelText<HTMLSelectElement>("Categoria").selectedOptions[0].text).toBe("Sem categoria")
+    fireEvent.change(folha.getByLabelText("Descrição"), { target: { value: "Padaria" } })
+    fireEvent.change(folha.getByLabelText("Valor (R$)"), { target: { value: "12,34" } })
+    fireEvent.click(folha.getByRole("button", { name: "Confirmar lançamento" }))
+    await waitFor(() => expect(screen.queryByTestId("quick-entry-dialog")).toBeNull())
+    expect(registrar.mock.calls[0][1]).toMatchObject({ descricao: "Padaria", categoriaId: "" })
+
+    // Com uma conta só não há para onde transferir.
+    fireEvent.click(within(screen.getByTestId("gestor-money-dashboard")).getByRole("button", { name: "Transferir" }))
+    expect((await screen.findByTestId("qe-falta-conta")).textContent).toContain("Crie mais uma conta para transferir")
+    unmount()
+
+    contas = 0
+    render(React.createElement(GestorMoneyApp, { mode: "synthetic", customGateway: gw }))
+    fireEvent.click(within(await screen.findByTestId("gestor-money-dashboard")).getByRole("button", { name: "Gasto" }))
+    folha = within(await screen.findByTestId("quick-entry-dialog"))
+    expect(folha.queryByRole("button", { name: "Confirmar lançamento" })).toBeNull()
+    fireEvent.click(folha.getByRole("button", { name: "Ir para Contas" }))
+    await waitFor(() => expect(screen.queryByTestId("quick-entry-dialog")).toBeNull())
+    expect(await screen.findByRole("button", { name: "Cadastrar conta" })).toBeTruthy()
+  }, 15_000)
+
   it("mostra o plano das parcelas antes de registrar e sugere o valor da próxima ao pagar", async () => {
     const gw = createSyntheticGestorMoneyGateway()
     const registrar = vi.spyOn(gw, "registrarDivida")
