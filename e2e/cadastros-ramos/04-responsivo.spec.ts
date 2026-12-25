@@ -26,6 +26,13 @@ for (const width of [1440, 390, 320]) {
     if (width < 640) await expect(modal.locator(":focus")).toHaveCount(1)
     else await expect(modal.getByLabel("Categoria", { exact: true })).toBeFocused()
     await page.keyboard.press("Escape")
+    // O modo compacto do sistema (operational-density.css) não pode encolher a ficha.
+    const ficha = modal.getByRole("dialog", { name: "Novo produto", exact: true })
+    await expect(ficha.getByRole("heading", { name: "Novo produto", exact: true })).toHaveCSS("font-size", "22px")
+    if (width < 640) {
+      await expect(modal.getByLabel("Nome", { exact: true })).toHaveCSS("font-size", "16px")
+      expect(await ficha.boundingBox()).toMatchObject({ x: 0, y: 0, width })
+    }
     await expect(modal.getByLabel("Código de barras", { exact: true })).toBeVisible()
     await expect(modal.getByLabel("Preço venda (R$ / UN)", { exact: true })).toBeVisible()
     await expect(modal.getByText("Garantia (dias)")).toBeHidden()

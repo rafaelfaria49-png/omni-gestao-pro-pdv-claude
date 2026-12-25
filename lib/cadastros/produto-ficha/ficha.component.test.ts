@@ -294,6 +294,29 @@ describe("dados do anúncio e módulos da loja", () => {
     expect(h.upsert.mock.calls[0][1].metadata.anuncio).toEqual({ condicao: "novo", pesoG: 80 })
   })
 
+  it("cada item da lista leva ao campo, mesmo dentro de linha recolhida", async () => {
+    abrir()
+    await screen.findByText("Arraste ou escolha fotos")
+    const lista = within(screen.getByRole("region", { name: "Pronto para o Mercado Livre" }))
+    const item = (nome: string) => lista.getByRole("button", { name: nome })
+    expect(lista.getAllByRole("button").map((b) => b.textContent)).toEqual(
+      ["Fotos", "Nome", "Marca", "Preço", "Código de barras", "Modelo", "Condição", "Embalagem"].map((r) => `${r}: falta preencher`),
+    )
+    for (const [nome, rotulo] of [["Nome", "Nome"], ["Marca", "Marca"], ["Preço", "Preço venda (R$ / UN)"], ["Código de barras", "Código de barras"]] as const) {
+      fireEvent.click(item(`${nome}: falta preencher`))
+      expect(document.activeElement).toBe(campo(rotulo))
+    }
+    fireEvent.click(item("Fotos: falta preencher"))
+    expect(document.activeElement?.textContent).toBe("Arraste ou escolha fotos")
+    const peso = document.getElementById("ficha-anuncio-pesoG")
+    expect(peso?.closest("details")?.open).toBe(false)
+    fireEvent.click(item("Embalagem: falta preencher"))
+    expect(peso?.closest("details")?.open).toBe(true)
+    expect(document.activeElement).toBe(peso)
+    digitar("Nome", "Capinha iPhone 15")
+    expect(item("Nome: preenchido")).toBeTruthy()
+    expect(lista.getByText("1 de 8")).toBeTruthy()
+  })
   it("loja sem IA e sem Mercado Livre não vê promessa", async () => {
     h.modulos = {}
     abrir()

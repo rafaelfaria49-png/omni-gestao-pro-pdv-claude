@@ -69,6 +69,8 @@ try {
     page.on("pageerror", (error) => { errors.push(error.message); console.error("[ramos-smoke]", error.message) })
     page.on("request", (req) => { if (!req.url().startsWith(server.origin)) external.push(req.url()) })
     await page.goto(server.origin)
+    // Como no app: o modo compacto global fica ligado e não pode encolher a ficha.
+    await page.evaluate(() => { document.documentElement.dataset.density = "operational" })
     await page.getByRole("combobox", { name: "Ramo principal" }).waitFor()
     assert.equal(await page.getByRole("checkbox", { name: /Assistência técnica/ }).isChecked(), false)
     assert.equal(await page.getByRole("checkbox", { name: /Acessórios para aparelhos/ }).isChecked(), false)
@@ -81,6 +83,11 @@ try {
     await openProduct()
     const bakery = page.getByRole("dialog", { name: "Novo produto", exact: true })
     await expect(bakery.getByLabel("Nome", { exact: true })).toBeFocused()
+    await expect(bakery.getByRole("heading", { name: "Novo produto", exact: true })).toHaveCSS("font-size", "22px")
+    if (width < 640) {
+      await expect(bakery.getByLabel("Nome", { exact: true })).toHaveCSS("font-size", "16px")
+      expect(await bakery.boundingBox()).toMatchObject({ x: 0, y: 0, width })
+    }
     await expect(bakery.getByLabel("Preço venda (R$ / UN)", { exact: true })).toBeVisible()
     await expect(bakery.getByText("Garantia (dias)")).toBeHidden()
     await expect(bakery.getByLabel("NCM", { exact: true })).toBeHidden()

@@ -83,7 +83,7 @@ export function montarPatchAnuncio(atual: AnuncioFormulario, salvo: AnuncioFormu
   return { ok: true, patch }
 }
 
-export type ItemProntidao = { chave: string; rotulo: string; pronto: boolean }
+export type ItemProntidao = { chave: "fotos" | "nome" | "marca" | "preco" | "codigo" | "modelo" | "condicao" | "embalagem"; rotulo: string; pronto: boolean }
 
 export function prontidaoMercadoLivre(dados: {
   nome: string
@@ -96,15 +96,16 @@ export function prontidaoMercadoLivre(dados: {
   const { anuncio } = dados
   const embalagem = MEDIDAS.every(({ campo, max, inteiro }) => typeof lerMedida(anuncio[campo], max, inteiro) === "number")
   const codigo = validarGtin(dados.codigo)
+  // Mesmos nomes e mesma ordem dos campos da ficha.
   return [
-    { chave: "titulo", rotulo: "Título", pronto: dados.nome.trim().length >= 5 },
     { chave: "fotos", rotulo: "Fotos", pronto: dados.fotos > 0 },
+    { chave: "nome", rotulo: "Nome", pronto: dados.nome.trim().length >= 5 },
+    { chave: "marca", rotulo: "Marca", pronto: dados.marca.trim().length > 0 },
     { chave: "preco", rotulo: "Preço", pronto: (dados.preco ?? 0) > 0 },
     // Código próprio da loja (prefixo 20 a 29) não identifica o produto fora dela.
     { chave: "codigo", rotulo: "Código de barras", pronto: codigo.valid && !codigo.interno },
-    { chave: "condicao", rotulo: "Condição", pronto: anuncio.condicao !== "" },
     { chave: "modelo", rotulo: "Modelo", pronto: anuncio.modelo.trim().length > 0 },
-    { chave: "marca", rotulo: "Marca", pronto: dados.marca.trim().length > 0 },
+    { chave: "condicao", rotulo: "Condição", pronto: anuncio.condicao !== "" },
     { chave: "embalagem", rotulo: "Embalagem", pronto: embalagem },
   ]
 }
