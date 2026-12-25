@@ -111,6 +111,9 @@ export function periodoDoMes(anoMes: string, deslocamento = 0): PeriodoMovimenta
 
 const nomeMes = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" })
 export const nomeDoMes = (dia: string) => nomeMes.format(new Date(`${dia.slice(0, 7)}-01T00:00:00Z`))
+const mesCurto = new Intl.DateTimeFormat("pt-BR", { month: "short", timeZone: "UTC" })
+/** "2026-12-22" → "22 dez". */
+export const diaCurto = (dia: string) => `${Number(dia.slice(8, 10))} ${mesCurto.format(new Date(`${dia.slice(0, 10)}T00:00:00Z`)).replace(".", "")}`
 const anoDiferente = (dia: string, hoje: string) => dia.slice(0, 4) === hoje.slice(0, 4) ? "" : ` de ${dia.slice(0, 4)}`
 
 export function rotuloPeriodo(periodo: PeriodoMovimentacoes, hoje: string) {

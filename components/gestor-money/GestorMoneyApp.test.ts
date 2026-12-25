@@ -343,7 +343,7 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     // Seleciona o 2º cartão e valida uso do percentual exato fornecido pelo backend (42.37%)
     fireEvent.click(screen.getByTestId("credit-card-card-p-inter"))
     await waitFor(() => {
-      expect(screen.getByTestId("active-card-limit-pct").textContent).toContain("42.37%")
+      expect(screen.getByTestId("active-card-limit-pct").textContent).toContain("42,37%")
     })
   }, 15_000)
 

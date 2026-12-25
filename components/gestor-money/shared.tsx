@@ -94,19 +94,21 @@ export function comSinal(centavos: bigint) {
 }
 
 /** Valor em destaque, com a cifra menor que o número. */
-export function ValorGrande({ centavos, oculto, className, classeCifra }: {
+export function ValorGrande({ centavos, oculto, className, classeCifra, como: Elemento = "p" }: {
   centavos: string
   oculto?: boolean
   className?: string
   classeCifra?: string
+  /** Dentro de botões só cabe texto corrido. */
+  como?: "p" | "span"
 }) {
   const numero = formatarCentavosBRL(centavos).replace(/^-?R\$\s*/, "")
   return (
-    <p className={cn("font-display font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]", className)}>
+    <Elemento className={cn("font-display font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]", className)}>
       {!oculto && centavos.startsWith("-") && "−"}
       <span className={cn("font-medium", classeCifra)}>R$</span>{" "}
       {oculto ? <><span aria-hidden="true">••••••</span><span className="sr-only">valor oculto</span></> : numero}
-    </p>
+    </Elemento>
   )
 }
 
@@ -227,13 +229,27 @@ export function DashboardSkeleton() {
   )
 }
 
-function bytesParaBase64(bytes: Uint8Array): string {
+export function bytesParaBase64(bytes: Uint8Array): string {
   let binary = ""
   const chunkSize = 0x8000
   for (let i = 0; i < bytes.length; i += chunkSize) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
   }
   return btoa(binary)
+}
+
+/** Confere formato e tamanho e devolve o arquivo pronto para envio. */
+export async function lerComprovante(file: File, limiteBytes: number): Promise<{ ok: true; rascunho: ComprovanteUploadDraft } | { ok: false; erro: string }> {
+  const mime = DOCUMENTO_MIME_PERMITIDOS.find((m) => m === file.type)
+  if (!mime) return { ok: false, erro: "Formato incompatível. Envie PDF, PNG, JPG, WEBP ou TXT." }
+  if (file.size <= 0) return { ok: false, erro: "O arquivo está vazio." }
+  if (file.size > limiteBytes) return { ok: false, erro: `O arquivo excede o limite de ${limiteBytes / (1024 * 1024)} MB.` }
+  try {
+    const conteudoBase64 = bytesParaBase64(new Uint8Array(await file.arrayBuffer()))
+    return { ok: true, rascunho: { nomeArquivo: file.name.replace(/[/\\]/g, "_"), mime, bytes: file.size, conteudoBase64 } }
+  } catch {
+    return { ok: false, erro: "Não foi possível ler os bytes do arquivo selecionado." }
+  }
 }
 
 export function rotuloFormatoComprovante(mime: ComprovanteUploadDraft["mime"]) {
@@ -269,26 +285,9 @@ export function ReceiptAttachmentInput({
   const handleFile = async (file: File | null | undefined) => {
     setError(null)
     if (!file) return
-    const mimePermitido = DOCUMENTO_MIME_PERMITIDOS.find((m) => m === file.type)
-    if (!mimePermitido) {
-      setError("Formato incompatível. Envie PDF, PNG, JPG, WEBP ou TXT.")
-      return
-    }
-    if (file.size <= 0 || file.size > limiteBytes) {
-      setError(file.size <= 0 ? "O arquivo está vazio." : `O arquivo excede o limite de ${limiteMb} MB.`)
-      return
-    }
-    try {
-      const buf = await file.arrayBuffer()
-      onChange({
-        nomeArquivo: file.name.replace(/[/\\]/g, "_"),
-        mime: mimePermitido,
-        bytes: file.size,
-        conteudoBase64: bytesParaBase64(new Uint8Array(buf)),
-      })
-    } catch {
-      setError("Não foi possível ler os bytes do arquivo selecionado.")
-    }
+    const lido = await lerComprovante(file, limiteBytes)
+    if (lido.ok) onChange(lido.rascunho)
+    else setError(lido.erro)
   }
 
   return (

@@ -107,7 +107,7 @@ export async function obterSnapshotReal(
     consultarCartoesGasto(contexto, { incluirInativos: false, incluirHistoricoLimites: true }),
     comLeituraFinanceira(contexto, async (db, ctx) => {
       const wherePerfil = leituraPerfilWhere(ctx)
-      const [categorias, contasMeta, cartoesDetalhes, pagarExtra] = await Promise.all([
+      const [categorias, contasMeta, cartoesDetalhes, pagarExtra, vinculos] = await Promise.all([
         db.categoriaGasto.findMany({
           where: { perfilId: ctx.perfilId, storeId: ctx.tipo === "EMPRESA" ? ctx.storeId : null },
           orderBy: [{ natureza: "asc" }, { nome: "asc" }],
@@ -185,8 +185,19 @@ export async function obterSnapshotReal(
             },
           },
         }),
+        db.documentoVinculo.findMany({
+          where: { perfilId: ctx.perfilId, storeId: ctx.tipo === "EMPRESA" ? ctx.storeId : null },
+          select: {
+            documentoId: true,
+            movimentacao: { select: { id: true, descricao: true, valor: true, valorCentavos: true } },
+            pagarTitulo: { select: { id: true, descricao: true, valor: true, valorCentavos: true } },
+            receberTitulo: { select: { id: true, descricao: true, valor: true, valorCentavos: true } },
+            carteira: { select: { id: true, nome: true } },
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        }),
       ])
-      return { categorias, contasMeta, cartoesDetalhes, pagarExtra }
+      return { categorias, contasMeta, cartoesDetalhes, pagarExtra, vinculos }
     }),
     listarDocumentosGasto(contexto),
   ])
@@ -396,7 +407,21 @@ export async function obterSnapshotReal(
       parcelasPagas: parcelasTotal - abertas.length,
       parcelasTotal,
       ...(parcelada
-        ? { parcelasAbertas: abertas.map((p) => ({ numero: p.numero, restanteCentavos: p.t.restanteCentavos, vencimento: p.t.vencimento })) }
+        ? {
+            parcelasAbertas: abertas.map((p) => ({ numero: p.numero, restanteCentavos: p.t.restanteCentavos, vencimento: p.t.vencimento })),
+            parcelasQuitadas: parcelas
+              .filter((p) => !abertas.includes(p))
+              .map((p) => {
+                const pagoEm = (pagarExtraMap.get(p.t.id)?.alocacoesPagamento ?? [])
+                  .filter((a) => a.pagamento.tipo === "PAGAMENTO")
+                  .map((a) => a.pagamento.pagoEm.getTime())
+                return {
+                  numero: p.numero,
+                  valorCentavos: p.t.valorCentavos,
+                  ...(pagoEm.length ? { pagaEm: hojeSaoPaulo(new Date(Math.max(...pagoEm))) } : {}),
+                }
+              }),
+          }
         : {}),
       status,
       observacao: t.apresentacao.observacao || undefined,
@@ -601,7 +626,26 @@ export async function obterSnapshotReal(
     receitaCentavos: e.receitaCentavos,
   }))
 
+  const alvoPorDocumento = new Map<string, Pick<DocumentoComprovante, "alvoTipo" | "alvoId" | "alvoTitulo" | "alvoValorCentavos">>()
+  for (const v of extras.vinculos) {
+    // O lançamento diz mais que a conta: havendo os dois, vale o lançamento.
+    const [alvoTipo, alvo] = v.movimentacao ? (["MOVIMENTACAO", v.movimentacao] as const)
+      : v.pagarTitulo ? (["PAGAR", v.pagarTitulo] as const)
+        : v.receberTitulo ? (["RECEBER", v.receberTitulo] as const) : ([null, null] as const)
+    if (alvo) {
+      alvoPorDocumento.set(v.documentoId, {
+        alvoTipo,
+        alvoId: alvo.id,
+        ...(alvo.descricao ? { alvoTitulo: alvo.descricao } : {}),
+        alvoValorCentavos: (alvo.valorCentavos?.toFixed(0) ?? Math.round(alvo.valor * 100).toString()).replace("-", ""),
+      })
+    } else if (v.carteira && !alvoPorDocumento.has(v.documentoId)) {
+      alvoPorDocumento.set(v.documentoId, { alvoTipo: "CONTA", alvoId: v.carteira.id, alvoTitulo: v.carteira.nome })
+    }
+  }
+
   const documentos: DocumentoComprovante[] = documentosRaw.map((d) => ({
+    ...alvoPorDocumento.get(d.id),
     id: d.id,
     perfilId: contexto.perfilId,
     nomeArquivo: d.nomeArquivo,

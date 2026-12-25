@@ -24,6 +24,7 @@ import {
   type PeriodoMovimentacoes,
 } from "@/lib/gestor-money/transactions"
 import { cn } from "@/lib/utils"
+import { baixarPlanilha } from "./arquivos"
 import { CaixaSelecao, comSinal, EmptyStateCard, FOLHA, VALOR_OCULTO } from "./shared"
 import { TransactionRow, TransactionSheet, useMovimentacoes } from "./TransactionSheet"
 
@@ -111,14 +112,7 @@ export function TransactionsView({ snapshot, gateway, onChanged, tipoInicial = "
     setFiltros(FILTROS_VAZIOS)
     mudarPeriodo(mesAtual)
   }
-  const exportar = () => {
-    const url = URL.createObjectURL(new Blob([exportarHistoricoCsv(linhas)], { type: "text/csv;charset=utf-8" }))
-    const link = document.createElement("a")
-    link.href = url
-    link.download = `movimentacoes-${snapshot.perfil.tipo.toLowerCase()}-${periodo.dataInicio}-${periodo.dataFim}.csv`
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
+  const exportar = () => baixarPlanilha(`movimentacoes-${snapshot.perfil.tipo.toLowerCase()}-${periodo.dataInicio}-${periodo.dataFim}.csv`, exportarHistoricoCsv(linhas))
   const dinheiro = (centavos: bigint) => oculto ? VALOR_OCULTO : comSinal(centavos)
   const semSinal = (centavos: bigint) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
 

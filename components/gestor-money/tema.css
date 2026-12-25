@@ -33,6 +33,16 @@ html:has(.gm-tema) {
   --gm-atraso: #43202a;
   --gm-atraso-texto: #fb7185;
   --gm-barra: #4f8372;
+  --gm-ambar: #c98d1f;
+  --gm-entrou: #2fa67c;
+
+  /* Cartões de crédito: cor cheia, igual nos dois temas */
+  --gm-cartao-texto: #ffffff;
+  --gm-cartao-roxo: #6b2196;
+  --gm-cartao-laranja: #a8480a;
+  --gm-cartao-vermelho: #a3152f;
+  --gm-cartao-azul: #1d4f91;
+  --gm-cartao-grafite: #26423a;
 }
 
 /*
@@ -80,4 +90,16 @@ html:is(.light, .soft-ice, .neon-ice, .violet-ice, .coffee-cream):has(.gm-tema) 
   --gm-atraso: #fbe3e7;
   --gm-atraso-texto: #c11f3e;
   --gm-barra: #6f9b8b;
+  --gm-ambar: #b87b10;
+  --gm-entrou: #047857;
+}
+
+/* Carimbo de "Paga": só na parcela ou fatura que acabou de ser paga. */
+@media (prefers-reduced-motion: no-preference) {
+  .gm-carimbo { animation: gm-carimbo 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+  @keyframes gm-carimbo {
+    from { opacity: 0; transform: scale(1.9) rotate(6deg); }
+    60% { opacity: 1; transform: scale(0.94); }
+    to { opacity: 1; transform: none; }
+  }
 }

@@ -152,6 +152,23 @@ describe("Gestor Money — Fronteira Isolada e Contratos G001–G006", () => {
     expect(atualizada.parcelasPagas).toBe(4)
   })
 
+  it("G003: comprovante guardado sem lançamento é ligado depois e passa a mostrar título e valor dele", async () => {
+    const gw = createSyntheticGestorMoneyGateway()
+    const pessoal = (await gw.listarPerfis()).find((p) => p.tipo === "PESSOAL")!
+    const seletor: FinanceiroPerfilSeletor = { tipo: "PESSOAL", perfilId: pessoal.perfilId }
+    const doc = await gw.enviarComprovante(seletor, { nomeArquivo: "recibo.pdf", conteudoBase64: "JVBERi0xLjQKJSVFT0Y=" })
+    const antes = await gw.obterSnapshot(seletor)
+    expect(antes!.documentos.find((d) => d.id === doc.id)?.alvoId).toBeFalsy()
+
+    const movimento = antes!.eventos.find((e) => !e.transferencia)!
+    await gw.vincularComprovante(seletor, doc.id, { tipo: "MOVIMENTACAO", id: movimento.movimentoId })
+    const depois = await gw.obterSnapshot(seletor)
+    expect(depois!.documentos.find((d) => d.id === doc.id)).toMatchObject({
+      alvoTipo: "MOVIMENTACAO", alvoId: movimento.movimentoId, alvoTitulo: movimento.descricao, alvoValorCentavos: movimento.valorCentavos.replace("-", ""),
+    })
+    await expect(gw.vincularComprovante(seletor, "doc-de-outro", { tipo: "PAGAR", id: "x" })).rejects.toThrow()
+  })
+
   it("G004 + G005: transferência interna preserva saldo consolidado e não infla despesas", async () => {
     const gw = createSyntheticGestorMoneyGateway()
     const [pessoal] = await gw.listarPerfis()

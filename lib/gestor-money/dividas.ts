@@ -1,6 +1,6 @@
-import type { DividaResumo, ParcelaAberta, ProximoVencimentoItem } from "./contracts"
-import { diasEntreDatasCivil, parseBigIntCentavos } from "./money"
-import { parcelasMensais } from "@/lib/gastos/parcelas"
+import type { DividaResumo, ParcelaAberta, ParcelaQuitada, ProximoVencimentoItem } from "./contracts"
+import { diasEntreDatasCivil, parseBigIntCentavos, somarCentavos } from "./money"
+import { dividirParcelas, parcelasMensais } from "@/lib/gastos/parcelas"
 import { periodoDoMes } from "./transactions"
 
 /** Demonstração: as parcelas que faltam, a partir do saldo e do próximo vencimento da dívida. */
@@ -50,4 +50,45 @@ export function vencimentosDaDivida(d: DividaResumo, hoje: string): ProximoVenci
       status: dias < 0 ? "vencida" : d.status,
     }
   })
+}
+
+export interface FolhaCarne {
+  numero: number
+  valorCentavos: string
+  estado: "paga" | "proxima" | "aberta"
+  /** Dia do pagamento, na parcela paga; vencimento, nas outras. */
+  dia?: string
+}
+
+/** As parcelas da dívida na ordem do carnê: as pagas, a próxima e as que ainda vêm. */
+export function folhasDoCarne(d: DividaResumo): FolhaCarne[] {
+  const pagas = (d.parcelasQuitadas ?? []).map(p => ({ numero: p.numero, valorCentavos: p.valorCentavos, estado: "paga" as const, dia: p.pagaEm }))
+  const abertas = (d.parcelasAbertas ?? []).map((p, i) => ({
+    numero: p.numero, valorCentavos: p.restanteCentavos, estado: i === 0 ? "proxima" as const : "aberta" as const, dia: p.vencimento,
+  }))
+  return [...pagas, ...abertas].sort((a, b) => a.numero - b.numero)
+}
+
+/** Demonstração: as parcelas já pagas, com a data do histórico quando ela é conhecida. */
+export function parcelasJaPagas(d: DividaResumo): ParcelaQuitada[] {
+  if (d.parcelasTotal <= 1) return []
+  const abertas = new Set(parcelasQueFaltam(d).map(p => p.numero))
+  const datas = new Map(d.historico.flatMap(h => {
+    const numero = h.observacao?.match(/^Parcela (\d+)/)?.[1]
+    return numero ? [[Number(numero), h.dataPagamento] as const] : []
+  }))
+  return dividirParcelas(d.valorOriginalCentavos, d.parcelasTotal)
+    .map((valorCentavos, i) => ({ numero: i + 1, valorCentavos, ...(datas.has(i + 1) ? { pagaEm: datas.get(i + 1) } : {}) }))
+    .filter(p => !abertas.has(p.numero))
+}
+
+/** O que está atrasado ou, sem atraso, o total do primeiro mês com cobrança. */
+export function cobrancaMaisProxima(dividas: DividaResumo[], hoje: string): { mes: string | null; centavos: string } | null {
+  const abertas = dividas.filter(d => d.status !== "quitada").flatMap(d =>
+    d.parcelasAbertas?.length ? d.parcelasAbertas : [{ restanteCentavos: d.saldoRestanteCentavos, vencimento: d.vencimento }])
+    .filter(p => /^\d{4}-\d{2}-\d{2}/.test(p.vencimento))
+  const atrasadas = abertas.filter(p => p.vencimento.slice(0, 10) < hoje)
+  if (atrasadas.length) return { mes: null, centavos: somarCentavos(atrasadas.map(p => p.restanteCentavos)) }
+  const mes = abertas.map(p => p.vencimento.slice(0, 7)).sort()[0]
+  return mes ? { mes, centavos: somarCentavos(abertas.filter(p => p.vencimento.startsWith(mes)).map(p => p.restanteCentavos)) } : null
 }

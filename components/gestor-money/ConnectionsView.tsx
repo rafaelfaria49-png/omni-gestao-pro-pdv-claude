@@ -1,46 +1,27 @@
 "use client"
 
 /**
- * GM-CONEXOES-ANDROID-001 — Central de Conexões do Gestor Money.
- *
- * Mostra e controla: WhatsApp (atalho para o pareamento já existente), celulares Android
- * vinculados (pareamento por código/QR, revogação), movimentações capturadas de notificações
- * bancárias aguardando decisão, histórico de conexões e diagnóstico.
+ * GM-CONEXOES-ANDROID-001 — Conexões do Gestor Money: celulares Android vinculados, WhatsApp do
+ * Assistente e, numa tela de dentro, os avisos do banco que esperam conferência.
  *
  * "Lançar" NÃO grava nada por aqui: abre o lançamento rápido já existente (fronteira G001/G004)
  * com os campos preenchidos; só depois do sucesso a captura é marcada como confirmada.
- * Pareamento do celular ≠ cadastro de número WhatsApp Business na Meta.
+ * Conectar o celular ≠ cadastrar número WhatsApp Business na Meta.
  */
 import * as React from "react"
 import qrcode from "qrcode-generator"
 import {
-  AlertTriangle,
-  ArrowDownCircle,
-  ArrowUpCircle,
-  BellRing,
-  CheckCircle2,
-  History,
-  Loader2,
-  MessageSquare,
-  QrCode,
-  RefreshCw,
-  ShieldCheck,
-  Smartphone,
-  Stethoscope,
-  Unplug,
-  XCircle,
+  ArrowDownLeft, ArrowUpRight, BellRing, CheckCircle2, ChevronRight, Copy, Inbox, Loader2, LoaderCircle,
+  MessageCircle, QrCode, Smartphone, TriangleAlert, Unplug,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { formatarCentavosBRL } from "@/lib/gestor-money/money"
+import { nomesDosBancos } from "@/lib/gestor-money/dispositivos/bancos"
+import { hojeSaoPaulo, parseBigIntCentavos, somarDias } from "@/lib/gestor-money/money"
+import { diaCurto, horaMovimentacao } from "@/lib/gestor-money/transactions"
 import { calcularContagemRegressiva } from "@/lib/gestor-money/whatsapp-pairing"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { CabecalhoDetalhe, CARTAO, Erro, Folha, Linha, Secao, TituloTela } from "./pecas"
+import { comSinal, EmptyStateCard, VALOR_OCULTO } from "./shared"
 
 export type CapturaPendente = {
   id: string
@@ -91,29 +72,32 @@ const ROTULO_TIPO: Record<string, string> = {
 }
 
 const ROTULO_EVENTO: Record<string, string> = {
-  PAREAMENTO_GERADO: "Código de conexão gerado",
-  PAREAMENTO_CANCELADO: "Código de conexão cancelado",
-  PAREAMENTO_EXPIRADO: "Código usado após expirar",
+  PAREAMENTO_GERADO: "Código criado",
+  PAREAMENTO_CANCELADO: "Código cancelado",
+  PAREAMENTO_EXPIRADO: "Código usado depois do prazo",
   PAREADO: "Celular conectado",
   REVOGADO: "Celular desconectado",
-  CAPTURA_CONFIGURADA: "Captura de notificações ativada",
-  CAPTURA_DESATIVADA: "Captura de notificações desativada",
-  SINCRONIZADO: "Movimentações sincronizadas",
+  CAPTURA_CONFIGURADA: "Avisos do banco ligados",
+  CAPTURA_DESATIVADA: "Avisos do banco desligados",
+  SINCRONIZADO: "Avisos do banco recebidos",
 }
 
 const MOTIVO_REVOGACAO: Record<string, string> = {
-  USUARIO: "pelo painel",
+  USUARIO: "pelas Conexões",
   APARELHO: "pelo próprio celular",
   CONTA_INATIVA: "conta desativada",
-  SUBSTITUIDO: "app reinstalado neste celular",
+  SUBSTITUIDO: "app reinstalado",
 }
 
-function dataHora(iso: string | null): string {
-  if (!iso) return "—"
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return "—"
-  return d.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+/** "hoje, 14:20" · "ontem, 09:13" · "22 dez, 18:40". */
+function quando(iso: string | null): string {
+  if (!iso || Number.isNaN(Date.parse(iso))) return "—"
+  const dia = hojeSaoPaulo(new Date(iso))
+  const hoje = hojeSaoPaulo()
+  return `${dia === hoje ? "hoje" : dia === somarDias(hoje, -1) ? "ontem" : diaCurto(dia)}, ${horaMovimentacao(iso)}`
 }
+
+const quantos = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
 
 async function chamar<T>(url: string, init?: RequestInit): Promise<{ ok: true; dados: T } | { ok: false; status: number; erro: string }> {
   try {
@@ -138,7 +122,7 @@ function QrSvg({ valor }: { valor: string }) {
     <div
       role="img"
       aria-label="QR Code de conexão do celular"
-      className="h-44 w-44 rounded-xl bg-white p-1 [&>svg]:h-full [&>svg]:w-full"
+      className="size-48 rounded-2xl bg-white p-1.5 [&>svg]:h-full [&>svg]:w-full"
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   )
@@ -150,6 +134,11 @@ export function ConnectionsView({
   onAbrirWhatsApp,
   onLancarCaptura,
   versaoCapturas,
+  oculto = false,
+  conferindo = false,
+  onConferir,
+  onVoltar,
+  onAvisosDoBanco,
 }: {
   demonstracao: boolean
   perfilNome: string
@@ -157,15 +146,26 @@ export function ConnectionsView({
   onLancarCaptura: (c: CapturaPendente) => void
   /** Incrementado pelo pai depois que uma captura foi confirmada, para recarregar a lista. */
   versaoCapturas: number
+  oculto?: boolean
+  /** Mostra a tela "Para conferir" no lugar das conexões. */
+  conferindo?: boolean
+  onConferir?: () => void
+  onVoltar?: () => void
+  /** Só existe dentro do app Android: abre a tela nativa dos avisos deste celular. */
+  onAvisosDoBanco?: () => void
 }) {
   const [estado, setEstado] = React.useState<"carregando" | "pronto" | "desligado" | "erro">("carregando")
   const [erro, setErro] = React.useState<string | null>(null)
+  const [aviso, setAviso] = React.useState<string | null>(null)
   const [conexoes, setConexoes] = React.useState<Conexoes | null>(null)
-  const [capturas, setCapturas] = React.useState<CapturaPendente[]>([])
+  /** Nula enquanto a lista não chegou: "não sei" é diferente de "nada para conferir". */
+  const [recebidas, setRecebidas] = React.useState<CapturaPendente[] | null>(null)
+  const capturas = recebidas ?? []
   const [codigo, setCodigo] = React.useState<CodigoGerado | null>(null)
   const [gerando, setGerando] = React.useState(false)
   const [agora, setAgora] = React.useState(() => Date.now())
   const [revogar, setRevogar] = React.useState<Dispositivo | null>(null)
+  const [historico, setHistorico] = React.useState(false)
   const [ocupado, setOcupado] = React.useState<string | null>(null)
 
   const carregar = React.useCallback(async () => {
@@ -178,14 +178,15 @@ export function ConnectionsView({
       chamar<{ itens: CapturaPendente[] }>("/api/gestor-money/conexoes/capturas?estado=PENDENTE"),
     ])
     if (!c.ok) {
-      setEstado(c.status === 404 ? "desligado" : "erro")
+      // Uma falha de rede não apaga o que já estava na tela.
+      setEstado(atual => c.status === 404 ? "desligado" : atual === "pronto" ? atual : "erro")
       setErro(c.erro)
       return
     }
     setConexoes(c.dados)
-    setCapturas(p.ok ? p.dados.itens : [])
+    if (p.ok) setRecebidas(p.dados.itens)
     setEstado("pronto")
-    setErro(null)
+    setErro(p.ok ? null : p.erro)
   }, [demonstracao])
 
   React.useEffect(() => {
@@ -206,13 +207,19 @@ export function ConnectionsView({
   const ativos = conexoes?.dispositivos.filter((d) => d.estado === "ATIVO") ?? []
   const contagem = calcularContagemRegressiva(codigo?.expiraEm, agora)
 
-  // Se o código sumiu do servidor (usado ou expirado), fecha o painel do código.
+  // Se o código sumiu do servidor antes do prazo, um celular acabou de usá-lo.
   React.useEffect(() => {
-    if (codigo && conexoes && !conexoes.pareamentoPendente) setCodigo(null)
+    if (!codigo || !conexoes || conexoes.pareamentoPendente) return
+    if (Date.parse(codigo.expiraEm) > Date.now()) {
+      setCodigo(null)
+      setAviso("Celular conectado.")
+    }
   }, [codigo, conexoes])
 
   async function gerarCodigo() {
+    if (gerando) return
     setGerando(true)
+    setAviso(null)
     const r = await chamar<CodigoGerado>("/api/gestor-money/conexoes/pareamento", { method: "POST" })
     setGerando(false)
     if (!r.ok) {
@@ -227,8 +234,8 @@ export function ConnectionsView({
   }
 
   async function cancelarCodigo() {
-    await chamar("/api/gestor-money/conexoes/pareamento", { method: "DELETE" })
     setCodigo(null)
+    await chamar("/api/gestor-money/conexoes/pareamento", { method: "DELETE" })
     void carregar()
   }
 
@@ -238,271 +245,205 @@ export function ConnectionsView({
     const r = await chamar(`/api/gestor-money/conexoes/dispositivos/${revogar.id}`, { method: "DELETE" })
     setOcupado(null)
     setRevogar(null)
+    await carregar()
     if (!r.ok) setErro(r.erro)
-    void carregar()
   }
 
   async function descartar(c: CapturaPendente) {
     setOcupado(c.id)
     const r = await chamar(`/api/gestor-money/conexoes/capturas/${c.id}`, { method: "POST", body: JSON.stringify({ acao: "REJEITAR" }) })
+    await carregar()
     setOcupado(null)
     if (!r.ok) setErro(r.erro)
-    void carregar()
   }
 
-  const diagnostico: string[] = []
-  if (conexoes) {
-    if (ativos.length === 0) diagnostico.push("Nenhum celular conectado. Gere um código e conecte o app Gestor Money para Android.")
-    for (const d of ativos) {
-      if (!d.permissoes?.notificacoes) diagnostico.push(`${d.nome}: a captura de notificações está desligada no celular.`)
-      else if (!d.permissoes.apps?.length) diagnostico.push(`${d.nome}: nenhum app de banco foi selecionado para monitorar.`)
-      const ultimo = d.ultimoAcessoEm ? Date.parse(d.ultimoAcessoEm) : 0
-      if (ultimo && agora - ultimo > 48 * 3600_000) {
-        diagnostico.push(`${d.nome}: sem contato há mais de 2 dias. Abra o app no celular para sincronizar.`)
-      }
-    }
-  }
-
-  if (estado === "carregando") {
+  if (conferindo && estado !== "desligado") {
     return (
-      <div className="flex items-center gap-2 rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Carregando conexões…
+      <div className="gm-toque mx-auto min-w-0 max-w-3xl" data-testid="gm-conferir">
+        <CabecalhoDetalhe titulo="Para conferir" onVoltar={() => onVoltar?.()}
+          detalhe={!recebidas ? undefined : capturas.length === 0 ? "Tudo conferido" : `${quantos(capturas.length, "aviso", "avisos")} do banco esperando você`} />
+        {erro && <div className="mb-3"><Erro>{erro}</Erro></div>}
+        {estado === "carregando" ? <Carregando /> : !recebidas ? <TentarDeNovo onClick={() => void carregar()} /> : capturas.length === 0 ? (
+          <EmptyStateCard icon={<CheckCircle2 className="size-5" />} title="Nada para conferir"
+            description={ativos.some(d => d.permissoes?.notificacoes) ? "Quando o banco avisar de um Pix, uma compra ou um pagamento, ele aparece aqui." : "Ligue os avisos do banco no app do celular para eles aparecerem aqui."} />
+        ) : (
+          <>
+            <ul className="grid gap-2.5 lg:grid-cols-2" data-testid="gm-conexoes-capturas">
+              {capturas.map(c => <Aviso key={c.id} captura={c} repetido={capturas.find(o => o.id === c.possivelDuplicataDe)} oculto={oculto} ocupado={ocupado === c.id} travado={ocupado !== null}
+                onLancar={() => onLancarCaptura(c)} onDescartar={() => void descartar(c)} />)}
+            </ul>
+            <p className="mt-3 px-1 text-sm text-muted-foreground">Lançar abre o registro preenchido no perfil {perfilNome}, para você confirmar.</p>
+          </>
+        )}
       </div>
     )
   }
 
+  if (estado === "carregando" || estado === "erro") {
+    return (
+      <div className="gm-toque mx-auto min-w-0 max-w-3xl">
+        <TituloTela titulo="Conexões" />
+        {estado === "carregando" ? <Carregando /> : <><Erro>{erro}</Erro><TentarDeNovo onClick={() => void carregar()} /></>}
+      </div>
+    )
+  }
+
+  const whatsapp = <Linha icone={<MessageCircle />} titulo="WhatsApp" detalhe="Fale com o Assistente por lá" onClick={onAbrirWhatsApp} />
   if (estado === "desligado") {
     return (
-      <div className="space-y-4" data-testid="gm-conexoes-desligado">
-        <section className="rounded-2xl border border-border bg-card p-5">
-          <h3 className="font-display text-base font-bold text-foreground">Central de conexões</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {demonstracao
-              ? "Na demonstração não há celulares reais para conectar."
-              : "A conexão de celulares ainda não está liberada nesta conta."}
-          </p>
-          <Button type="button" variant="outline" className="mt-4" onClick={onAbrirWhatsApp}>
-            <MessageSquare className="h-4 w-4" /> Configurar WhatsApp do assistente
-          </Button>
-        </section>
+      <div className="gm-toque mx-auto min-w-0 max-w-3xl" data-testid="gm-conexoes-desligado">
+        <TituloTela titulo="Conexões" />
+        <div className={CARTAO}>{whatsapp}</div>
+        <p className="mt-3 px-1 text-[15px] text-muted-foreground">
+          {demonstracao ? "Na demonstração não há celulares para conectar." : "A conexão de celulares ainda não está liberada nesta conta."}
+        </p>
       </div>
     )
   }
 
-  const movimentacoes = (
-    <section className="rounded-2xl border border-border bg-card p-5" data-testid="gm-conexoes-capturas">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="font-display text-base font-bold text-foreground">Movimentações capturadas no celular</h3>
-        <Button type="button" variant="ghost" size="icon" aria-label="Atualizar" onClick={() => void carregar()}>
-          <RefreshCw className="h-4 w-4" />
-        </Button>
+  const pendencias = ativos.flatMap(d => {
+    if (!d.permissoes?.notificacoes) return [`${d.nome}: os avisos do banco estão desligados.`]
+    if (!d.permissoes.apps?.length) return [`${d.nome}: falta escolher os bancos.`]
+    const ultimo = d.ultimoAcessoEm ? Date.parse(d.ultimoAcessoEm) : 0
+    return ultimo && agora - ultimo > 48 * 3600_000 ? [`${d.nome}: sem contato há mais de 2 dias. Abra o app no celular.`] : []
+  })
+  const nomeDoCelular = (id: string | null) => conexoes?.dispositivos.find(d => d.id === id)?.nome
+
+  return (
+    <div className="gm-toque mx-auto min-w-0 max-w-3xl" data-testid="gm-conexoes">
+      <TituloTela titulo="Conexões" />
+      {erro && <div className="mb-3"><Erro>{erro}</Erro></div>}
+      {aviso && <p role="status" className="mb-3 flex items-center gap-2 rounded-2xl bg-accent px-3.5 py-3 text-[15px] font-semibold text-accent-foreground"><CheckCircle2 aria-hidden="true" className="size-5 shrink-0" />{aviso}</p>}
+      {!aviso && ativos.length > 0 && pendencias.length === 0 && (
+        <p className="mb-3 flex items-center gap-2 rounded-2xl bg-accent px-3.5 py-3 text-[15px] font-semibold text-accent-foreground"><CheckCircle2 aria-hidden="true" className="size-5 shrink-0" />Tudo funcionando</p>
+      )}
+      {pendencias.length > 0 && (
+        <ul className="mb-3 grid gap-1.5 rounded-2xl bg-(--gm-aviso) px-3.5 py-3 text-[15px] font-medium text-(--gm-aviso-texto)">
+          {pendencias.map(texto => <li key={texto} className="flex items-start gap-2"><TriangleAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0" /><span className="min-w-0">{texto}</span></li>)}
+        </ul>
+      )}
+
+      <div className={cn(CARTAO, "divide-y divide-border")}>
+        <Linha testid="gm-conexoes-conferir" icone={<Inbox />} tom={capturas.length ? "aviso" : undefined} titulo="Para conferir"
+          detalhe={!recebidas ? "Não foi possível buscar os avisos" : capturas.length ? `${quantos(capturas.length, "aviso", "avisos")} do banco` : "Nenhum aviso do banco"} onClick={onConferir} />
+        {whatsapp}
       </div>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Nada é lançado sozinho. Ao tocar em Lançar, o lançamento rápido abre preenchido no perfil atual ({perfilNome}); confira conta e categoria antes de salvar.
-      </p>
-      {capturas.length === 0 ? (
-        <p className="mt-4 text-sm text-muted-foreground">Nenhuma movimentação aguardando revisão.</p>
-      ) : (
-        <ul className="mt-4 divide-y divide-border">
-          {capturas.map((c) => (
-            <li key={c.id} className="flex min-w-0 flex-wrap items-center gap-3 py-3">
-              {c.direcao === "ENTRADA" ? (
-                <ArrowDownCircle className="h-5 w-5 shrink-0 text-primary" aria-label="Entrada" />
-              ) : (
-                <ArrowUpCircle className="h-5 w-5 shrink-0 text-destructive" aria-label="Saída" />
-              )}
-              {/* basis: em tela estreita os botões descem de linha em vez de cortar tipo e valor. */}
-              <div className="min-w-0 flex-1 basis-48">
-                <p className="break-words text-sm font-semibold text-foreground">
-                  {ROTULO_TIPO[c.tipo] ?? c.tipo} · {formatarCentavosBRL(c.valorCentavos)}
-                </p>
-                <p className="break-words text-xs text-muted-foreground">
-                  {c.instituicao}{c.descricao ? ` · ${c.descricao}` : ""} · {dataHora(c.ocorridoEm)} · {c.dispositivoNome}
-                </p>
-                {c.possivelDuplicataDe && (
-                  <p className="mt-0.5 flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
-                    <AlertTriangle className="h-3.5 w-3.5" /> Possível duplicata de outra notificação com o mesmo valor.
-                  </p>
+
+      <Secao titulo={ativos.length > 1 ? "Seus celulares" : "Seu celular"}>
+        <div className="grid gap-3" data-testid="gm-conexoes-dispositivos">
+          {ativos.length === 0 && <p className="px-0.5 text-[15px] text-muted-foreground">Conecte o app Gestor Money para Android e receba aqui os avisos do banco.</p>}
+          {ativos.map(d => (
+            <article key={d.id} aria-label={d.nome} className={cn(CARTAO, "pb-3.5")}>
+              <Linha icone={<Smartphone />} tom="destaque" titulo={d.nome} detalhe={`Visto ${quando(d.ultimoAcessoEm)}`} />
+              <dl className="text-[15px]">
+                <Dado rotulo="Avisos do banco">{d.permissoes?.notificacoes ? "Ligados" : "Desligados"}</Dado>
+                {d.permissoes?.notificacoes && <Dado rotulo="Bancos escolhidos">{nomesDosBancos(d.permissoes.apps ?? [])}</Dado>}
+              </dl>
+              <div className="mt-2 grid auto-cols-fr grid-flow-col gap-2">
+                {onAvisosDoBanco && ativos.length === 1 && (
+                  <Button type="button" variant="outline" className="min-w-0 bg-card px-2 font-semibold" onClick={onAvisosDoBanco}><BellRing className="size-5 text-primary" />Avisos do banco</Button>
                 )}
+                <Button type="button" variant="outline" className="min-w-0 bg-card px-2 font-semibold" disabled={ocupado === d.id} onClick={() => setRevogar(d)}><Unplug className="size-5 text-primary" />Desconectar</Button>
               </div>
-              <div className="flex shrink-0 gap-2">
-                <Button type="button" size="sm" onClick={() => onLancarCaptura(c)} disabled={ocupado === c.id}>Lançar</Button>
-                <Button type="button" size="sm" variant="outline" onClick={() => void descartar(c)} disabled={ocupado === c.id}>Descartar</Button>
-              </div>
+            </article>
+          ))}
+          <Button type="button" variant={ativos.length ? "outline" : "default"} data-testid="gm-conexoes-gerar" aria-disabled={gerando} className={cn("w-full font-semibold", ativos.length ? "bg-card" : "gm-toque-principal")} onClick={() => void gerarCodigo()}>
+            {gerando ? <Loader2 className="size-5 motion-safe:animate-spin" /> : <QrCode className="size-5" />}{ativos.length ? "Conectar outro celular" : "Conectar celular"}
+          </Button>
+        </div>
+      </Secao>
+
+      {Boolean(conexoes?.eventos.length) && (
+        <button type="button" onClick={() => setHistorico(true)} className="mt-1.5 flex min-h-12 w-full items-center justify-between gap-3 px-1 text-left text-[15px] font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          Histórico de conexões<ChevronRight aria-hidden="true" className="size-5 shrink-0" />
+        </button>
+      )}
+
+      <Folha aberta={Boolean(codigo)} onFechar={() => void cancelarCodigo()} titulo="Conectar celular" descricao="Código e QR Code para conectar o app Gestor Money.">
+        {codigo && (
+          <div className="mt-2 grid justify-items-center gap-3 text-center">
+            <p className="text-[15px] text-muted-foreground">No app Gestor Money do outro celular, digite o código ou leia o QR com a câmera.</p>
+            {contagem.expirado ? (
+              <Button type="button" disabled={gerando} className="gm-toque-principal my-4 w-full font-semibold" onClick={() => void gerarCodigo()}>Criar outro código</Button>
+            ) : (
+              <>
+                <p data-testid="gm-conexoes-codigo" className="font-display text-[2.5rem] font-semibold leading-none tracking-widest tabular-nums">{codigo.codigo}</p>
+                <QrSvg valor={codigo.qr} />
+              </>
+            )}
+            <p className={cn("text-[15px] tabular-nums", contagem.expirado ? "font-semibold text-destructive" : "text-muted-foreground")}>{contagem.expirado ? "O código venceu." : `Vale por mais ${contagem.formatado}`}</p>
+            <p className="text-sm text-muted-foreground">Funciona uma vez só. Não mostre para ninguém: quem usar vê as suas finanças.</p>
+          </div>
+        )}
+      </Folha>
+
+      <Folha aberta={Boolean(revogar)} onFechar={() => setRevogar(null)} titulo={`Desconectar ${revogar?.nome ?? "celular"}?`} descricao="Confirme a desconexão do celular.">
+        <p className="mt-2 text-[15px] text-muted-foreground">Ele perde o acesso na hora e para de enviar os avisos do banco. O que já foi lançado continua guardado.</p>
+        <div className="mt-4 grid gap-2">
+          <Button type="button" variant="destructive" disabled={ocupado !== null} className="w-full font-semibold" onClick={() => void confirmarRevogacao()}>{ocupado ? <Loader2 className="size-5 motion-safe:animate-spin" /> : <Unplug className="size-5" />}Desconectar</Button>
+          <Button type="button" variant="outline" className="w-full bg-card font-semibold" onClick={() => setRevogar(null)}>Manter conectado</Button>
+        </div>
+      </Folha>
+
+      <Folha aberta={historico} onFechar={() => setHistorico(false)} titulo="Histórico de conexões" descricao="O que aconteceu com os celulares conectados.">
+        <ul className="mt-2 divide-y divide-border">
+          {conexoes?.eventos.map(e => (
+            <li key={e.id} className="py-3 text-[15px]">
+              <p className="font-medium">{ROTULO_EVENTO[e.tipo] ?? "Mudança na conexão"}{e.detalhe && MOTIVO_REVOGACAO[e.detalhe] ? ` ${MOTIVO_REVOGACAO[e.detalhe]}` : ""}</p>
+              <p className="text-sm text-muted-foreground">{[nomeDoCelular(e.dispositivoId), quando(e.criadoEm)].filter(Boolean).join(" · ")}</p>
             </li>
           ))}
         </ul>
-      )}
-    </section>
-  )
-
-  return (
-    <div className="min-w-0 space-y-5" data-testid="gm-conexoes">
-      {erro && (
-        <div role="alert" className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-foreground">
-          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-          <span className="min-w-0 flex-1">{erro}</span>
-          <button type="button" className="text-xs underline" onClick={() => setErro(null)}>Fechar</button>
-        </div>
-      )}
-
-      {/* O que espera conferência vem primeiro: é para onde o sino leva. */}
-      {capturas.length > 0 && movimentacoes}
-
-      {/* Status */}
-      <div className="grid min-w-0 gap-3 sm:grid-cols-3">
-        <button
-          type="button"
-          onClick={onAbrirWhatsApp}
-          className="min-w-0 rounded-2xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/40"
-        >
-          <div className="flex items-center gap-2 text-sm font-semibold text-foreground"><MessageSquare className="h-4 w-4 text-primary" /> WhatsApp</div>
-          <p className="mt-1 text-xs text-muted-foreground">Vincule seu número ao assistente em Assistente › WhatsApp.</p>
-        </button>
-        <div className="min-w-0 rounded-2xl border border-border bg-card p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-foreground"><Smartphone className="h-4 w-4 text-primary" /> Celulares</div>
-          <p className="mt-1 text-xs text-muted-foreground" data-testid="gm-conexoes-ativos">
-            {ativos.length === 0 ? "Nenhum conectado" : `${ativos.length} conectado(s)`}
-          </p>
-        </div>
-        <div className="min-w-0 rounded-2xl border border-border bg-card p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-foreground"><BellRing className="h-4 w-4 text-primary" /> A revisar</div>
-          <p className="mt-1 text-xs text-muted-foreground">{capturas.length} movimentação(ões) capturada(s)</p>
-        </div>
-      </div>
-
-      {/* Conectar celular */}
-      <section className="rounded-2xl border border-border bg-card p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h3 className="font-display text-base font-bold text-foreground">Conectar celular Android</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Abra o app Gestor Money no celular e digite o código ou aponte a câmera para o QR Code. O código vale 10 minutos e só pode ser usado uma vez.
-            </p>
-          </div>
-          {!codigo && (
-            <Button type="button" onClick={() => void gerarCodigo()} disabled={gerando} data-testid="gm-conexoes-gerar">
-              {gerando ? <Loader2 className="h-4 w-4 animate-spin" /> : <QrCode className="h-4 w-4" />}
-              {ativos.length ? "Conectar outro celular" : "Gerar código"}
-            </Button>
-          )}
-        </div>
-        {codigo && (
-          <div className="mt-4 flex flex-col items-center gap-4 rounded-xl border border-primary/30 bg-primary/5 p-4 sm:flex-row sm:items-start">
-            <QrSvg valor={codigo.qr} />
-            <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">Código de conexão</p>
-              <p className="font-mono text-3xl font-bold tracking-widest text-foreground" data-testid="gm-conexoes-codigo">{codigo.codigo}</p>
-              <p className={cn("text-sm", contagem.expirado ? "text-destructive" : "text-muted-foreground")}>
-                {contagem.expirado ? "Código expirado. Gere outro." : `Expira em ${contagem.formatado}`}
-              </p>
-              <p className="text-xs text-muted-foreground">Não compartilhe este código. Quem o usar terá acesso às suas finanças pelo celular.</p>
-              <div className="flex flex-wrap justify-center gap-2 pt-1 sm:justify-start">
-                {contagem.expirado && <Button type="button" size="sm" onClick={() => void gerarCodigo()}>Gerar novo</Button>}
-                <Button type="button" size="sm" variant="outline" onClick={() => void cancelarCodigo()}>Cancelar</Button>
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {capturas.length === 0 && movimentacoes}
-
-      {/* Dispositivos */}
-      <section className="rounded-2xl border border-border bg-card p-5" data-testid="gm-conexoes-dispositivos">
-        <h3 className="font-display text-base font-bold text-foreground">Dispositivos vinculados</h3>
-        {conexoes?.dispositivos.length ? (
-          <ul className="mt-3 divide-y divide-border">
-            {conexoes.dispositivos.map((d) => (
-              <li key={d.id} className="flex min-w-0 flex-wrap items-start gap-3 py-3">
-                <Smartphone className={cn("mt-0.5 h-5 w-5 shrink-0", d.estado === "ATIVO" ? "text-primary" : "text-muted-foreground")} />
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <p className="truncate text-sm font-semibold text-foreground">
-                    {d.nome}{d.modelo ? ` · ${d.modelo}` : ""}
-                    <span className={cn("ml-2 rounded-full px-2 py-0.5 text-[10px] font-semibold",
-                      d.estado === "ATIVO" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground")}>
-                      {d.estado === "ATIVO" ? "Conectado" : "Desconectado"}
-                    </span>
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Conectado em {dataHora(d.criadoEm)} · último contato {dataHora(d.ultimoAcessoEm)} · última sincronização {dataHora(d.ultimaSincronizacaoEm)}
-                    {d.appVersao ? ` · app ${d.appVersao}` : ""}
-                  </p>
-                  {d.estado === "ATIVO" ? (
-                    <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      {d.permissoes?.notificacoes
-                        ? `Captura de notificações ativa em ${d.permissoes.apps?.length ?? 0} app(s)`
-                        : "Captura de notificações desligada"}
-                    </p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      Desconectado em {dataHora(d.revogadoEm)}{d.revogacaoMotivo ? ` (${MOTIVO_REVOGACAO[d.revogacaoMotivo] ?? d.revogacaoMotivo})` : ""}. Para reconectar, gere um novo código.
-                    </p>
-                  )}
-                </div>
-                {d.estado === "ATIVO" && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => setRevogar(d)} disabled={ocupado === d.id}>
-                    <Unplug className="h-4 w-4" /> Desconectar
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-3 text-sm text-muted-foreground">Nenhum celular conectado ainda.</p>
-        )}
-      </section>
-
-      {/* Diagnóstico + histórico */}
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-        <section className="min-w-0 rounded-2xl border border-border bg-card p-5">
-          <h3 className="flex items-center gap-2 font-display text-base font-bold text-foreground"><Stethoscope className="h-4 w-4" /> Diagnóstico</h3>
-          {diagnostico.length === 0 ? (
-            <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="h-4 w-4 text-primary" /> Tudo certo com as conexões.</p>
-          ) : (
-            <ul className="mt-3 space-y-2">
-              {diagnostico.map((t) => (
-                <li key={t} className="flex items-start gap-2 text-sm text-foreground">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" /> <span className="min-w-0">{t}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section className="min-w-0 rounded-2xl border border-border bg-card p-5">
-          <h3 className="flex items-center gap-2 font-display text-base font-bold text-foreground"><History className="h-4 w-4" /> Histórico de conexões</h3>
-          {conexoes?.eventos.length ? (
-            <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
-              {conexoes.eventos.map((e) => (
-                <li key={e.id} className="flex min-w-0 justify-between gap-3 text-xs">
-                  <span className="min-w-0 truncate text-foreground">{ROTULO_EVENTO[e.tipo] ?? e.tipo}{e.detalhe ? ` · ${MOTIVO_REVOGACAO[e.detalhe] ?? e.detalhe}` : ""}</span>
-                  <span className="shrink-0 text-muted-foreground">{dataHora(e.criadoEm)}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-3 text-sm text-muted-foreground">Sem eventos ainda.</p>
-          )}
-        </section>
-      </div>
-
-      <Dialog open={!!revogar} onOpenChange={(o) => !o && setRevogar(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Desconectar {revogar?.nome}?</DialogTitle>
-            <DialogDescription>
-              O celular perde o acesso imediatamente e para de enviar notificações. Para usar de novo, será preciso gerar um novo código.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setRevogar(null)}>Cancelar</Button>
-            <Button type="button" variant="destructive" onClick={() => void confirmarRevogacao()} disabled={!!ocupado}>
-              {ocupado ? <Loader2 className="h-4 w-4 animate-spin" /> : <Unplug className="h-4 w-4" />} Desconectar
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      </Folha>
     </div>
   )
+}
+
+function Aviso({ captura: c, repetido, oculto, ocupado, travado, onLancar, onDescartar }: {
+  captura: CapturaPendente
+  /** O outro aviso de mesmo valor, quando ele também está na lista. */
+  repetido: CapturaPendente | undefined
+  oculto: boolean
+  ocupado: boolean
+  travado: boolean
+  onLancar: () => void
+  onDescartar: () => void
+}) {
+  const entrou = c.direcao === "ENTRADA"
+  const centavos = parseBigIntCentavos(c.valorCentavos)
+  const [dia, hora] = repetido ? quando(repetido.ocorridoEm).split(", ") : []
+  return (
+    <li className={cn(CARTAO, "flex min-w-0 flex-col py-3.5")}>
+      <div className="flex items-start gap-3">
+        <span aria-hidden="true" className={cn("grid size-11 shrink-0 place-items-center rounded-2xl", entrou ? "bg-accent text-accent-foreground" : "bg-muted")}>{entrou ? <ArrowDownLeft className="size-5" /> : <ArrowUpRight className="size-5" />}</span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
+          <div className="min-w-0">
+            <p className="text-[15px] font-semibold">{ROTULO_TIPO[c.tipo] ?? (entrou ? "Entrada" : "Saída")}</p>
+            {c.descricao && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{c.descricao}</p>}
+            <p className="text-sm text-muted-foreground">{c.instituicao} · {quando(c.ocorridoEm)}</p>
+          </div>
+          <p className={cn("whitespace-nowrap text-base font-semibold tabular-nums", entrou && "text-(--gm-entrou)")}>{oculto ? VALOR_OCULTO : comSinal(entrou ? centavos : -centavos)}</p>
+        </div>
+      </div>
+      {c.possivelDuplicataDe && (
+        <p className="mt-2 flex items-center gap-2 text-sm font-medium text-(--gm-aviso-texto)"><Copy aria-hidden="true" className="size-4 shrink-0" />Pode ser repetido: {repetido ? `mesmo valor ${dia === quando(c.ocorridoEm).split(", ")[0] ? "" : `${dia} `}às ${hora}` : "outro aviso com o mesmo valor"}</p>
+      )}
+      <div className="mt-auto grid grid-cols-[2fr_3fr] gap-2 pt-3">
+        <Button type="button" variant="outline" disabled={travado} className="min-w-0 bg-card px-2 font-semibold" onClick={onDescartar}>{ocupado && <Loader2 className="size-5 motion-safe:animate-spin" />}Descartar</Button>
+        <Button type="button" disabled={travado} className="min-w-0 px-2 font-semibold" onClick={onLancar}>Lançar</Button>
+      </div>
+    </li>
+  )
+}
+
+function Dado({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
+  return <div className="flex justify-between gap-4 py-2"><dt className="shrink-0 text-muted-foreground">{rotulo}</dt><dd className="min-w-0 text-right font-semibold">{children}</dd></div>
+}
+
+function Carregando() {
+  return <p role="status" className="flex items-center justify-center gap-2 py-16 text-[15px] text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-5 motion-safe:animate-spin" />Buscando…</p>
+}
+
+function TentarDeNovo({ onClick }: { onClick: () => void }) {
+  return <Button type="button" variant="outline" className="mt-3 w-full bg-card font-semibold" onClick={onClick}>Tentar de novo</Button>
 }

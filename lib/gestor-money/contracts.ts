@@ -155,6 +155,9 @@ export interface DocumentoComprovante {
   criadoEm: string
   alvoTipo?: "PAGAR" | "RECEBER" | "CONTA" | "MOVIMENTACAO"
   alvoId?: string
+  /** Lançamento ou conta a que o arquivo está ligado. */
+  alvoTitulo?: string
+  alvoValorCentavos?: CentavosString
 }
 
 export interface ComprovanteUploadDraft {
@@ -249,6 +252,12 @@ export interface ParcelaAberta {
   vencimento: string // YYYY-MM-DD
 }
 
+export interface ParcelaQuitada {
+  numero: number
+  valorCentavos: CentavosString
+  pagaEm?: string // YYYY-MM-DD
+}
+
 export interface DividaResumo {
   id: string
   perfilId: string
@@ -264,6 +273,7 @@ export interface DividaResumo {
   parcelasTotal: number
   /** Uma conta por mês, da mais antiga para a mais nova. Ausente na dívida sem parcelas. */
   parcelasAbertas?: ParcelaAberta[]
+  parcelasQuitadas?: ParcelaQuitada[]
   status: "aberta" | "parcial" | "vencida" | "quitada"
   observacao?: string
   createdAt: string
@@ -805,7 +815,8 @@ export const criarCategoriaInputSchema = z.object({
   icone: z.string().trim().min(1).max(40).default("Tag"),
 })
 
-export type CriarCategoriaInput = z.infer<typeof criarCategoriaInputSchema>
+/** Cor e ícone são opcionais: sem eles, vale o visual padrão. */
+export type CriarCategoriaInput = z.input<typeof criarCategoriaInputSchema>
 
 export const criarCartaoInputSchema = z.object({
   nome: z.string().trim().min(2, "Informe o nome do cartão.").max(120),

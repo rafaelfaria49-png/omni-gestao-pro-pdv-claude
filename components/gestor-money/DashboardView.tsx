@@ -9,11 +9,11 @@ import { contasDoMes, maioresGastos, rotuloPrazo } from "@/lib/gestor-money/inic
 import { centavosParaReais, formatarCentavosBRL, hojeSaoPaulo, parseBigIntCentavos } from "@/lib/gestor-money/money"
 import { nomeDoMes, type FiltrosMovimentacoes, type MovimentacaoHistorico } from "@/lib/gestor-money/transactions"
 import { Button } from "@/components/ui/button"
+import { CARTAO, Secao } from "./pecas"
 import { VALOR_OCULTO, ValorGrande } from "./shared"
 import { TransactionRow, TransactionSheet, useMovimentacoes } from "./TransactionSheet"
 import type { QuickEntryTab } from "./QuickEntrySheet"
 
-const CARTAO = "rounded-[1.25rem] border border-border bg-card px-3.5"
 const ACOES: Array<{ aba: QuickEntryTab; rotulo: string; icone: React.ComponentType<{ className?: string }> }> = [
   { aba: "despesa", rotulo: "Gasto", icone: ArrowUpRight },
   { aba: "receita", rotulo: "Entrada", icone: ArrowDownLeft },
@@ -73,26 +73,6 @@ export function DashboardView({ snapshot, gateway, paraConferir, oculto, onAlter
         <PorMes snapshot={snapshot} valor={valor} oculto={oculto} onRelatorios={() => onNavigate("relatorios")} />
       </div>
     </div>
-  )
-}
-
-function Secao({ titulo, acao, onAcao, primeira, children }: {
-  titulo: string
-  acao?: string
-  onAcao?: () => void
-  /** Primeira da segunda coluna: no computador alinha com o topo. */
-  primeira?: boolean
-  children: React.ReactNode
-}) {
-  const id = React.useId()
-  return (
-    <section aria-labelledby={id} className={cn("mt-3 lg:mt-5", primeira && "lg:mt-0")}>
-      <div className="flex min-h-12 items-center justify-between gap-3 px-0.5">
-        <h2 id={id} className="font-display text-lg font-semibold tracking-tight">{titulo}</h2>
-        {acao && <button type="button" onClick={onAcao} className="min-h-12 shrink-0 text-[15px] font-semibold text-primary focus-visible:outline-2 focus-visible:outline-ring">{acao}</button>}
-      </div>
-      {children}
-    </section>
   )
 }
 

@@ -44,8 +44,8 @@ import {
   type TipoPerfilFinanceiro,
   type TransferirInput,
 } from "./contracts"
-import { parcelasMensais } from "@/lib/gastos/parcelas"
-import { abaterParcelas, parcelasQueFaltam, vencimentosDaDivida } from "./dividas"
+import { parcelasMensais, somarMeses } from "@/lib/gastos/parcelas"
+import { abaterParcelas, parcelasJaPagas, parcelasQueFaltam, vencimentosDaDivida } from "./dividas"
 import {
   diasEntreDatasCivil,
   hojeSaoPaulo,
@@ -119,11 +119,15 @@ export interface GestorMoneyGateway {
     seletor: FinanceiroPerfilSeletor,
     input: ComprovanteUploadInput
   ): Promise<DocumentoComprovante>
+  /** Liga um comprovante já guardado a um lançamento do mesmo perfil. */
+  vincularComprovante(seletor: FinanceiroPerfilSeletor, documentoId: string, alvo: AlvoComprovante): Promise<void>
   obterDownloadComprovante(
     seletor: FinanceiroPerfilSeletor,
     documentoId: string
   ): Promise<ComprovanteDownloadResult>
 }
+
+export type AlvoComprovante = NonNullable<ComprovanteUploadInput["alvo"]>
 
 export class GestorMoneyBoundaryError extends Error {
   constructor(
@@ -238,6 +242,18 @@ export const CONTRATOS_FUNDACAO_PADRAO: IntegrationContractStatus[] = [
   },
 ]
 
+/** Título e valor do lançamento a que o comprovante de demonstração está ligado. */
+function alvoDoDocumento(state: PerfilSyntheticState, doc: DocumentoComprovante): Pick<DocumentoComprovante, "alvoTitulo" | "alvoValorCentavos"> {
+  const alvo = [
+    ...state.eventos.filter((e) => e.id === doc.alvoId || e.movimentoId === doc.alvoId),
+    ...state.pagar.filter((t) => t.id === doc.alvoId),
+    ...state.receber.filter((t) => t.id === doc.alvoId),
+  ][0]
+  if (alvo) return { alvoTitulo: alvo.descricao, alvoValorCentavos: alvo.valorCentavos.replace("-", "") }
+  const divida = state.dividas.find((d) => d.id === doc.alvoId)
+  return divida ? { alvoTitulo: divida.descricao } : {}
+}
+
 function buildSnapshotFromState(
   state: PerfilSyntheticState,
   periodo?: { dataInicio?: string; dataFim?: string }
@@ -297,20 +313,21 @@ function buildSnapshotFromState(
     }))
     .sort((a, b) => Number(parseBigIntCentavos(b.despesaCentavos) - parseBigIntCentavos(a.despesaCentavos)))
 
-  // Evolução mensal (5 meses históricos + mês atual dinâmico)
-  const mesAtualLabel = `${["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"][Number(mesAtual.slice(5, 7)) - 1] ?? mesAtual.slice(5, 7)}/${mesAtual.slice(2, 4)}`
-  const eventosMesAtual = state.eventos.filter((e) => !e.transferencia && e.dia.startsWith(mesAtual))
-  const recMesAtual = somarCentavos(eventosMesAtual.map((e) => e.receitaCentavos))
-  const despMesAtual = somarCentavos(eventosMesAtual.map((e) => e.despesaCentavos))
-  const pontoAtual: EvolucaoMensalPonto = {
-    mes: mesAtual,
-    label: mesAtualLabel,
-    receitaCentavos: recMesAtual,
-    despesaCentavos: despMesAtual,
-    resultadoCentavos: subtrairCentavos(recMesAtual, despMesAtual),
+  // Evolução mensal: meses do histórico e, depois deles, os somados dos lançamentos até o mês atual.
+  const rotuloDoMes = (mes: string) => `${["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"][Number(mes.slice(5, 7)) - 1]}/${mes.slice(2, 4)}`
+  const pontoDoMes = (mes: string): EvolucaoMensalPonto => {
+    const doMes = state.eventos.filter((e) => !e.transferencia && e.dia.startsWith(mes))
+    const receitaCentavos = somarCentavos(doMes.map((e) => e.receitaCentavos))
+    const despesaCentavos = somarCentavos(doMes.map((e) => e.despesaCentavos))
+    return { mes, label: rotuloDoMes(mes), receitaCentavos, despesaCentavos, resultadoCentavos: subtrairCentavos(receitaCentavos, despesaCentavos) }
   }
-  const evolucaoMensal = [...state.evolucaoHistorica.filter((p) => p.mes !== mesAtual), pontoAtual]
-  const ultimoHistorico = state.evolucaoHistorica[state.evolucaoHistorica.length - 1]
+  const historicoMensal = state.evolucaoHistorica.filter((p) => p.mes < mesAtual)
+  const evolucaoMensal = [...historicoMensal]
+  const seguinte = (mes: string) => somarMeses(`${mes}-01`, 1).slice(0, 7)
+  for (let mes = seguinte(historicoMensal.at(-1)?.mes ?? somarMeses(`${mesAtual}-01`, -2).slice(0, 7)); mes <= mesAtual; mes = seguinte(mes)) {
+    evolucaoMensal.push(pontoDoMes(mes))
+  }
+  const [mesAnterior, mesDeAgora] = evolucaoMensal.slice(-2)
 
   // Próximos vencimentos consolidando contas a pagar, dívidas ativas e faturas abertas
   const proximosVencimentos: ProximoVencimentoItem[] = []
@@ -331,7 +348,7 @@ function buildSnapshotFromState(
   }
   const dividas = state.dividas.map((d) => ({
     ...d,
-    ...(d.parcelasTotal > 1 ? { parcelasAbertas: parcelasQueFaltam(d) } : {}),
+    ...(d.parcelasTotal > 1 ? { parcelasAbertas: parcelasQueFaltam(d), parcelasQuitadas: parcelasJaPagas(d) } : {}),
     historico: [...d.historico],
   }))
   proximosVencimentos.push(...dividas.flatMap((d) => vencimentosDaDivida(d, hoje)))
@@ -371,15 +388,15 @@ function buildSnapshotFromState(
     contasReceberCentavos,
     quantidadeRegistros: eventosPeriodo.length,
     proximosVencimentos,
-    evolucaoMensal,
+    evolucaoMensal: evolucaoMensal.slice(-6),
     gastosPorCategoria,
     comparativos: {
       criterio: "CALENDARIO_ATUAL_VS_ANTERIOR_COMPLETO",
-      receitaMesAtualCentavos: recMesAtual,
-      receitaMesAnteriorCentavos: ultimoHistorico?.receitaCentavos ?? "0",
-      despesaMesAtualCentavos: despMesAtual,
-      despesaMesAnteriorCentavos: ultimoHistorico?.despesaCentavos ?? "0",
-      receitaAnoAtualCentavos: somarCentavos(evolucaoMensal.map((m) => m.receitaCentavos)),
+      receitaMesAtualCentavos: mesDeAgora.receitaCentavos,
+      receitaMesAnteriorCentavos: mesAnterior.receitaCentavos,
+      despesaMesAtualCentavos: mesDeAgora.despesaCentavos,
+      despesaMesAnteriorCentavos: mesAnterior.despesaCentavos,
+      receitaAnoAtualCentavos: somarCentavos(evolucaoMensal.filter((m) => m.mes.startsWith(mesAtual.slice(0, 4))).map((m) => m.receitaCentavos)),
       receitaAnoAnteriorCentavos: "0",
     },
     contas: state.contas.map((c) => ({ ...c })),
@@ -395,7 +412,7 @@ function buildSnapshotFromState(
     })),
     categorias: categoriasAtualizadas,
     eventos: [...state.eventos].sort((a, b) => (a.ocorridoEm < b.ocorridoEm ? 1 : -1)),
-    documentos: [...state.documentos],
+    documentos: state.documentos.map((doc) => ({ ...doc, ...alvoDoDocumento(state, doc) })),
     storageDiagnostico: DIAGNOSTICO_STORAGE_SINTETICO,
   }
 }
@@ -1310,6 +1327,13 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
       return doc
     },
 
+    async vincularComprovante(seletor, documentoId, alvo) {
+      const doc = resolveState(seletor).documentos.find((d) => d.id === documentoId)
+      if (!doc) throw new GestorMoneyBoundaryError("documento_indisponivel", "Comprovante não encontrado neste perfil.")
+      doc.alvoTipo = alvo.tipo
+      doc.alvoId = alvo.id
+    },
+
     async obterDownloadComprovante(seletor, documentoId) {
       const st = resolveState(seletor)
       const doc = st.documentos.find((d) => d.id === documentoId)
@@ -1637,6 +1661,16 @@ export function createRealBoundaryGateway(fetchImpl: typeof fetch = fetch): Gest
       })
       const data = await parseRealApiResponse<{ ok: true; documento: DocumentoComprovante }>(res)
       return data.documento
+    },
+
+    async vincularComprovante(seletor, documentoId, alvo) {
+      const res = await fetchImpl(`/api/gestor-money/documentos/${encodeURIComponent(documentoId)}/vinculo`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ seletor, alvo }),
+      })
+      await parseRealApiResponse<{ ok: true }>(res)
     },
 
     async obterDownloadComprovante(seletor, documentoId) {

@@ -10,8 +10,8 @@ import {
   ArrowLeft,
   Bell,
   BellRing,
+  Fingerprint,
   Bot,
-  CheckCircle2,
   ChevronRight,
   CreditCard,
   FlaskConical,
@@ -70,6 +70,7 @@ import { ReceiptsView } from "./ReceiptsView"
 import { AssistantSettingsView } from "./AssistantSettingsView"
 import { AssistantConversationView } from "./AssistantConversationView"
 import { TransactionsView } from "./TransactionsView"
+import { versaoDoApp } from "./arquivos"
 import { DashboardSkeleton } from "./shared"
 
 export type GestorMoneySection =
@@ -103,11 +104,11 @@ const NAV_ITEMS: Array<{
 ]
 
 const MOBILE_MAIS: GestorMoneySection[] = ["contas", "dividas", "categorias", "comprovantes", "relatorios", "conexoes"]
-/** Telas que não trazem o próprio título: no celular ele vem da navegação. */
-const SEM_TITULO_PROPRIO: GestorMoneySection[] = ["dividas", "contas"]
+/** Tela de dentro das Conexões: movimentações do banco à espera de conferência. */
+const PARA_CONFERIR = "conferir"
 
 /** App Android 1.1+: a barra nativa saiu e estas ações passaram para a página. */
-function comandoAndroid(caminho: "captura" | "tema/claro" | "tema/escuro") {
+function comandoAndroid(caminho: "captura" | "seguranca" | "tema/claro" | "tema/escuro") {
   window.location.href = `gestormoney://${caminho}`
 }
 
@@ -120,6 +121,9 @@ function lerPreferencia(chave: string) {
     return null
   }
 }
+
+/** Onde a pessoa está, guardado no histórico do navegador para o Voltar funcionar. */
+type EstadoHistoria = { gmSecao?: GestorMoneySection; gmDetalhe?: string; gmMais?: boolean }
 
 function dataSaoPaulo(iso: string): string | undefined {
   const d = new Date(iso)
@@ -188,6 +192,8 @@ export function GestorMoneyApp({
   const [mounted, setMounted] = React.useState(false)
   const [fallbackDark, setFallbackDark] = React.useState(true)
   const [section, setSection] = React.useState<GestorMoneySection>("dashboard")
+  /** Tela de dentro da seção: uma fatura, uma dívida ou a conferência. */
+  const [detalhe, setDetalhe] = React.useState<string | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [refreshing, setRefreshing] = React.useState(false)
   const [readiness, setReadiness] = React.useState<IntegrationReadiness | null>(null)
@@ -195,7 +201,6 @@ export function GestorMoneyApp({
   const [perfilTipo, setPerfilTipo] = React.useState<TipoPerfilFinanceiro>("PESSOAL")
   const [snapshot, setSnapshot] = React.useState<ConsultaFinanceiraSnapshot | null>(null)
   const [assistenteConfig, setAssistenteConfig] = React.useState<AssistenteWhatsAppConfig | null>(null)
-  const [lastFeedback, setLastFeedback] = React.useState<string | null>(null)
   const [assistantTab, setAssistantTab] = React.useState<"conversa" | "whatsapp">("conversa")
   const perfilEmUso = React.useRef<TipoPerfilFinanceiro>("PESSOAL")
   const ultimaCarga = React.useRef(0)
@@ -209,36 +214,76 @@ export function GestorMoneyApp({
   const [capturaEmLancamento, setCapturaEmLancamento] = React.useState<string | null>(null)
   const [versaoCapturas, setVersaoCapturas] = React.useState(0)
   const [paraConferir, setParaConferir] = React.useState(0)
-  const [noAppAndroid, setNoAppAndroid] = React.useState(false)
+  const [versaoApp, setVersaoApp] = React.useState<number | null>(null)
   const [tipoMovimentos, setTipoMovimentos] = React.useState<FiltrosMovimentacoes["tipo"]>("")
   const [valoresOcultos, setValoresOcultos] = React.useState(false)
   const topo = React.useRef<HTMLDivElement>(null)
+  const naHistoria = React.useRef<EstadoHistoria>({})
+  const rolagemDaLista = React.useRef<number | null>(null)
 
   React.useEffect(() => {
     setMounted(true)
     setValoresOcultos(lerPreferencia(CHAVE_OCULTAR) === "1")
-    const versao = navigator.userAgent.match(/GestorMoneyAndroid\/(\d+)\.(\d+)/)
-    setNoAppAndroid(Boolean(versao && (Number(versao[1]) > 1 || Number(versao[2]) >= 1)))
+    setVersaoApp(versaoDoApp())
     // Atalho vindo do app Android ("movimentações aguardando confirmação"): abre a central direto.
-    const inicial: GestorMoneySection = new URLSearchParams(window.location.search).get("secao") === "conexoes" ? "conexoes" : "dashboard"
-    setSection(inicial)
+    const inicial: EstadoHistoria = new URLSearchParams(window.location.search).get("secao") === "conexoes"
+      ? { gmSecao: "conexoes", gmDetalhe: PARA_CONFERIR } : { gmSecao: "dashboard" }
+    naHistoria.current = inicial
+    setSection(inicial.gmSecao!)
+    setDetalhe(inicial.gmDetalhe ?? null)
     // O botão Voltar do celular volta de tela em vez de sair do app.
     const voltar = (event: PopStateEvent) => {
-      setSection((event.state?.gmSecao as GestorMoneySection | undefined) ?? inicial)
-      setMobileMoreOpen(Boolean(event.state?.gmMais))
+      // Com uma folha aberta, o primeiro Voltar só fecha a folha.
+      if (!naHistoria.current.gmMais && document.querySelector('[role="dialog"][data-state="open"]')) {
+        window.history.pushState(naHistoria.current, "")
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+        return
+      }
+      const estado: EstadoHistoria = event.state?.gmSecao ? event.state : inicial
+      naHistoria.current = estado
+      setSection(estado.gmSecao!)
+      setDetalhe(estado.gmDetalhe ?? null)
+      setMobileMoreOpen(Boolean(estado.gmMais))
+    }
+    // O app Android esconde os valores ao trancar (Segurança); outra aba aberta também acompanha.
+    const preferenciaMudou = (event: StorageEvent) => {
+      if (event.key === CHAVE_OCULTAR) setValoresOcultos(lerPreferencia(CHAVE_OCULTAR) === "1")
     }
     window.addEventListener("popstate", voltar)
-    return () => window.removeEventListener("popstate", voltar)
+    window.addEventListener("storage", preferenciaMudou)
+    return () => {
+      window.removeEventListener("popstate", voltar)
+      window.removeEventListener("storage", preferenciaMudou)
+    }
   }, [])
 
-  const irPara = (alvo: GestorMoneySection, aba: "conversa" | "whatsapp" = "conversa") => {
+  const registrarNaHistoria = (estado: EstadoHistoria, trocar = false) => {
+    naHistoria.current = estado
+    if (trocar) window.history.replaceState(estado, "")
+    else window.history.pushState(estado, "")
+  }
+
+  const irPara = (alvo: GestorMoneySection, { aba = "conversa", detalhe: dentro }: { aba?: "conversa" | "whatsapp"; detalhe?: string } = {}) => {
     if (alvo === "assistente") setAssistantTab(aba)
     if (alvo === "movimentacoes") setTipoMovimentos("")
+    const estado: EstadoHistoria = { gmSecao: alvo, ...(dentro ? { gmDetalhe: dentro } : {}) }
     const saindoDoMais = Boolean(window.history.state?.gmMais)
-    if (saindoDoMais) window.history.replaceState({ gmSecao: alvo }, "")
-    else if (alvo !== section) window.history.pushState({ gmSecao: alvo }, "")
+    if (saindoDoMais || alvo !== section || (dentro ?? null) !== detalhe) registrarNaHistoria(estado, saindoDoMais)
+    rolagemDaLista.current = null
     setMobileMoreOpen(false)
     setSection(alvo)
+    setDetalhe(dentro ?? null)
+  }
+
+  const abrirDetalhe = (id: string, trocar = false) => {
+    if (!detalhe) rolagemDaLista.current = document.scrollingElement?.scrollTop ?? null
+    registrarNaHistoria({ gmSecao: section, gmDetalhe: id }, trocar)
+    setDetalhe(id)
+  }
+
+  const fecharDetalhe = () => {
+    if (window.history.state?.gmDetalhe) window.history.back()
+    else setDetalhe(null)
   }
 
   const abrirMovimentos = (tipo: FiltrosMovimentacoes["tipo"] = "") => {
@@ -256,7 +301,7 @@ export function GestorMoneyApp({
   }
 
   const abrirMais = () => {
-    window.history.pushState({ gmSecao: section, gmMais: true }, "")
+    registrarNaHistoria({ gmSecao: section, gmMais: true })
     setMobileMoreOpen(true)
   }
 
@@ -266,8 +311,11 @@ export function GestorMoneyApp({
   }
 
   React.useEffect(() => {
-    topo.current?.scrollIntoView?.({ block: "start" })
-  }, [section])
+    // Ao voltar de uma fatura ou dívida, a lista reaparece onde estava.
+    if (!detalhe && rolagemDaLista.current !== null && document.scrollingElement) document.scrollingElement.scrollTop = rolagemDaLista.current
+    else topo.current?.scrollIntoView?.({ block: "start" })
+    if (!detalhe) rolagemDaLista.current = null
+  }, [section, detalhe])
 
   // Sino: movimentações do banco aguardando conferência. Sem o recurso ligado, fica sem número.
   React.useEffect(() => {
@@ -350,8 +398,9 @@ export function GestorMoneyApp({
     setSnapshot(null)
     setAssistenteConfig(null)
     setQuickEntryOpen(false)
+    if (detalhe) registrarNaHistoria({ gmSecao: section }, true)
+    setDetalhe(null)
     setPerfilTipo(novoTipo)
-    setLastFeedback(null)
     toast({
       title: `Perfil alterado para ${novoTipo === "PESSOAL" ? "Pessoal" : "Empresa"}`,
     })
@@ -401,11 +450,7 @@ export function GestorMoneyApp({
 
   const handleOperationSuccess = async (feedback: OperacaoFeedback) => {
     if (perfilTipo !== perfilEmUso.current) return
-    setLastFeedback(feedback.mensagem)
-    toast({
-      title: "Operação registrada",
-      description: feedback.mensagem,
-    })
+    toast({ title: feedback.mensagem })
     await loadData(perfilTipo, true)
   }
 
@@ -423,10 +468,19 @@ export function GestorMoneyApp({
     }
   }
 
+  const noAppAndroid = versaoApp !== null && versaoApp >= 101
+  /** O app passou a salvar planilhas na versão 1.2. */
+  const podeBaixarPlanilha = versaoApp === null || versaoApp >= 102
   const perfilAtivo = snapshot?.perfil ?? perfis.find((p) => p.tipo === perfilTipo) ?? null
   const activeNavItem = NAV_ITEMS.find((n) => n.id === section) ?? NAV_ITEMS[0]
   /** No celular a conversa ocupa a tela inteira, sem menu inferior. */
   const emConversa = section === "assistente" && assistantTab === "conversa" && (loading || Boolean(snapshot))
+
+  const emDetalhe = !loading && Boolean(snapshot && detalhe) && (
+    section === "dividas" ? snapshot!.dividas.some((d) => d.id === detalhe)
+      : section === "cartoes" ? snapshot!.cartoes.some((c) => c.ciclos.some((f) => f.id === detalhe))
+        : section === "conexoes" && detalhe === PARA_CONFERIR
+  )
 
   // As barras do sistema acompanham o tema da página.
   React.useEffect(() => {
@@ -438,8 +492,10 @@ export function GestorMoneyApp({
       const item = NAV_ITEMS.find((n) => n.id === id)!
       return { id, rotulo: item.label, icone: item.icon, ativo: section === id, abrir: () => irPara(id) }
     }),
-    { id: "assistente", rotulo: "Assistente no WhatsApp", icone: MessageCircle, ativo: section === "assistente", abrir: () => irPara("assistente", "whatsapp") },
+    { id: "assistente", rotulo: "Assistente no WhatsApp", icone: MessageCircle, ativo: section === "assistente", abrir: () => irPara("assistente", { aba: "whatsapp" }) },
     ...(noAppAndroid ? [{ id: "captura", rotulo: "Avisos do banco", icone: BellRing, abrir: () => comandoAndroid("captura") }] : []),
+    // A tranca por digital chegou na versão 1.2 do app.
+    ...(versaoApp !== null && versaoApp >= 102 ? [{ id: "seguranca", rotulo: "Segurança", icone: Fingerprint, abrir: () => comandoAndroid("seguranca") }] : []),
   ]
 
   const itensNavegacao = [
@@ -556,7 +612,7 @@ export function GestorMoneyApp({
         {/* Main Column */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Topo do celular: uma linha só. Na conversa, vira o cabeçalho dela. */}
-          <header className={cn("gm-toque sticky top-0 z-30 shrink-0 bg-background/95 backdrop-blur-md lg:hidden", emConversa && "border-b border-border bg-card")}>
+          <header className={cn("gm-toque sticky top-0 z-30 shrink-0 bg-background/95 backdrop-blur-md lg:hidden", emConversa && "border-b border-border bg-card", emDetalhe && "hidden")}>
             <div className={cn("mx-auto flex h-16 items-center gap-2 px-3.5 sm:px-6", emConversa && "max-w-3xl pl-1.5 sm:pl-3")}>
               {emConversa ? (
                 <>
@@ -573,7 +629,7 @@ export function GestorMoneyApp({
               )}
               <ProfilePill perfis={perfis} ativo={perfilAtivo} onSelect={handleSelectProfile} disabled={loading || perfis.length === 0} semIcone={emConversa} />
               {!emConversa && (
-                <Button type="button" size="icon" variant="ghost" data-testid="mobile-sino" className="gm-toque-pilula relative ml-auto w-12" onClick={() => irPara("conexoes")}
+                <Button type="button" size="icon" variant="ghost" data-testid="mobile-sino" className="gm-toque-pilula relative ml-auto w-12" onClick={() => irPara("conexoes", { detalhe: PARA_CONFERIR })}
                   aria-label={paraConferir ? `${paraConferir} ${paraConferir === 1 ? "movimentação" : "movimentações"} do banco para conferir` : "Movimentações do banco"}>
                   <Bell className="size-6" />
                   {paraConferir > 0 && <span aria-hidden="true" className="absolute right-0.5 top-1 min-w-5 rounded-full bg-destructive px-1 text-center text-[11px] font-bold leading-5 text-destructive-foreground">{paraConferir > 99 ? "99+" : paraConferir}</span>}
@@ -622,32 +678,8 @@ export function GestorMoneyApp({
             </div>
           </header>
 
-          {/* Operation Feedback Inline Strip */}
-          {lastFeedback && (
-            <div
-              role="status"
-              data-testid="operation-feedback-banner"
-              className={cn("mx-3.5 mt-3 flex items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2 text-sm text-foreground sm:mx-6", emConversa && "max-lg:hidden")}
-            >
-              <span className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                {lastFeedback}
-              </span>
-              <button
-                type="button"
-                className="min-h-10 text-sm underline underline-offset-4"
-                onClick={() => setLastFeedback(null)}
-              >
-                Fechar
-              </button>
-            </div>
-          )}
-
           {/* Main Content */}
           <main className={cn("mx-auto w-full max-w-7xl flex-1 px-3.5 pb-28 pt-2 sm:px-6 lg:pb-8 lg:pt-5", emConversa && "max-lg:flex max-lg:min-h-0 max-lg:max-w-none max-lg:flex-col max-lg:p-0")}>
-            {snapshot && !loading && SEM_TITULO_PROPRIO.includes(section) && (
-              <h2 className="mb-4 font-display text-2xl font-semibold tracking-tight lg:hidden">{activeNavItem.label}</h2>
-            )}
             {loading && emConversa ? (
               <p role="status" className="m-auto flex items-center gap-2 text-[15px] text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-5 motion-safe:animate-spin" />Carregando…</p>
             ) : loading ? (
@@ -689,61 +721,82 @@ export function GestorMoneyApp({
                     oculto={valoresOcultos}
                     onAlternarOculto={alternarValores}
                     onOpenQuickEntry={(t, preset) => handleOpenQuickEntry(t, preset)}
-                    onNavigate={(target) => irPara(target)}
+                    onNavigate={(target) => irPara(target, target === "conexoes" ? { detalhe: PARA_CONFERIR } : {})}
                     onAbrirMovimentos={abrirMovimentos}
                     onChanged={handleOperationSuccess}
                   />
                 )}
                 {section === "dividas" && (
                   <DebtsView
+                    key={snapshot.perfil.perfilId}
                     snapshot={snapshot}
                     gateway={gateway}
+                    oculto={valoresOcultos}
+                    detalhe={emDetalhe ? detalhe : null}
+                    onAbrirDetalhe={abrirDetalhe}
+                    onVoltar={fecharDetalhe}
                     onOpenQuickEntry={(t) => handleOpenQuickEntry(t)}
                     onMutationSuccess={handleOperationSuccess}
                   />
                 )}
                 {section === "cartoes" && (
                   <CreditCardsView
+                    key={snapshot.perfil.perfilId}
                     snapshot={snapshot}
                     gateway={gateway}
+                    oculto={valoresOcultos}
+                    detalhe={emDetalhe ? detalhe : null}
+                    onAbrirDetalhe={abrirDetalhe}
+                    onVoltar={fecharDetalhe}
                     onMutationSuccess={handleOperationSuccess}
                   />
                 )}
                 {section === "contas" && (
                   <AccountsWalletsView
+                    key={snapshot.perfil.perfilId}
                     snapshot={snapshot}
                     gateway={gateway}
+                    oculto={valoresOcultos}
                     onOpenQuickEntry={(t) => handleOpenQuickEntry(t)}
                     onMutationSuccess={handleOperationSuccess}
                   />
                 )}
                 {section === "categorias" && (
                   <CategoriesView
+                    key={snapshot.perfil.perfilId}
                     snapshot={snapshot}
                     gateway={gateway}
+                    oculto={valoresOcultos}
                     onMutationSuccess={handleOperationSuccess}
                   />
                 )}
                 {section === "comprovantes" && (
                   <ReceiptsView
+                    key={snapshot.perfil.perfilId}
                     snapshot={snapshot}
                     gateway={gateway}
+                    oculto={valoresOcultos}
                     onMutationSuccess={handleOperationSuccess}
                   />
                 )}
-                {section === "relatorios" && <ReportsView snapshot={snapshot} />}
+                {section === "relatorios" && <ReportsView key={snapshot.perfil.perfilId} snapshot={snapshot} gateway={gateway} oculto={valoresOcultos} podeBaixarPlanilha={podeBaixarPlanilha} />}
                 {section === "conexoes" && (
                   <ConnectionsView
                     demonstracao={gateway.mode === "synthetic"}
                     perfilNome={snapshot.perfil.nomeExibicao}
                     versaoCapturas={versaoCapturas}
-                    onAbrirWhatsApp={() => irPara("assistente", "whatsapp")}
+                    onAbrirWhatsApp={() => irPara("assistente", { aba: "whatsapp" })}
                     onLancarCaptura={handleLancarCaptura}
+                    oculto={valoresOcultos}
+                    conferindo={emDetalhe}
+                    onConferir={() => abrirDetalhe(PARA_CONFERIR)}
+                    onVoltar={fecharDetalhe}
+                    onAvisosDoBanco={noAppAndroid ? () => comandoAndroid("captura") : undefined}
                   />
                 )}
                 {section === "movimentacoes" && (
                   <TransactionsView key={`${snapshot.perfil.perfilId}:${tipoMovimentos}`} snapshot={snapshot} gateway={gateway} onChanged={handleOperationSuccess}
-                    tipoInicial={tipoMovimentos} oculto={valoresOcultos} podeBaixarPlanilha={!noAppAndroid} />
+                    tipoInicial={tipoMovimentos} oculto={valoresOcultos} podeBaixarPlanilha={podeBaixarPlanilha} />
                 )}
                 {section === "assistente" && (
                   <div className={cn("space-y-4", emConversa && "max-lg:flex max-lg:min-h-0 max-lg:flex-1 max-lg:flex-col max-lg:space-y-0")}>
@@ -787,7 +840,7 @@ export function GestorMoneyApp({
         inert={!mounted}
         aria-label="Navegação inferior mobile"
         data-testid="mobile-bottom-nav"
-        className={cn("fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card px-1 pb-[env(safe-area-inset-bottom)] lg:hidden", emConversa && "hidden")}
+        className={cn("fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card px-1 pb-[env(safe-area-inset-bottom)] lg:hidden", (emConversa || emDetalhe) && "hidden")}
       >
         <div className="mx-auto grid h-[4.5rem] max-w-md grid-cols-[1fr_1.2fr_1.1fr_1.2fr_1fr]">
           {itensNavegacao.map(({ id, rotulo, icone: Icone, ativo, abrir }) => (

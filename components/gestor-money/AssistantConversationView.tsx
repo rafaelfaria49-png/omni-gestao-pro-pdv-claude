@@ -10,29 +10,12 @@ import { MAX_ANEXO_CONVERSA, MAX_TEXTO_CONVERSA, type ConversaWebSnapshot, type 
 import { acessarConversa, FalhaConversa } from "@/lib/gestor-money/conversation-client"
 import type { PerfilResumo } from "@/lib/gestor-money/contracts"
 import { formatarCentavosBRL, formatarTamanhoArquivo } from "@/lib/gestor-money/money"
+import { reduzirImagem } from "./arquivos"
 import { ConfirmationCard } from "./ConfirmationCard"
 import { useMediaCapture } from "./useMediaCapture"
 
 const FORMATOS_AUDIO = "audio/*,.ogg,.mp3,.m4a,.wav,.webm,.amr"
 const FORMATOS_DOCUMENTO = "image/jpeg,image/png,image/webp,application/pdf,.pdf"
-
-/** Fotos da câmera passam de 4 MB: reduz mantendo o texto legível (a orientação da foto é respeitada). */
-async function reduzirImagem(arquivo: File): Promise<File> {
-  if (!arquivo.type.startsWith("image/") || arquivo.size <= 2 * 1024 * 1024) return arquivo
-  try {
-    const imagem = await createImageBitmap(arquivo)
-    const escala = Math.min(1, 2400 / Math.max(imagem.width, imagem.height))
-    const canvas = document.createElement("canvas")
-    canvas.width = Math.round(imagem.width * escala)
-    canvas.height = Math.round(imagem.height * escala)
-    canvas.getContext("2d")?.drawImage(imagem, 0, 0, canvas.width, canvas.height)
-    imagem.close()
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.88))
-    return blob ? new File([blob], "comprovante.jpg", { type: "image/jpeg" }) : arquivo
-  } catch {
-    return arquivo
-  }
-}
 
 type Anexo = { tipo: "audio" | "documento"; arquivo: File; url: string }
 type Envio = { id: string; entrada: EntradaConversaWeb }

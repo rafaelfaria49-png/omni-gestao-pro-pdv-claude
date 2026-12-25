@@ -1,281 +1,171 @@
 "use client"
 
 import * as React from "react"
-import { Plus, Search, Tag } from "lucide-react"
+import { Check, Loader2, Plus, Search, Tag } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type {
-  ConsultaFinanceiraSnapshot,
-  NaturezaCategoria,
-  OperacaoFeedback,
-} from "@/lib/gestor-money/contracts"
+import type { CategoriaGestorMoney, ConsultaFinanceiraSnapshot, NaturezaCategoria, OperacaoFeedback } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
-import { formatarCentavosBRL } from "@/lib/gestor-money/money"
+import { formatarCentavosBRL, hojeSaoPaulo, normalizarNomeCategoria, parseBigIntCentavos, somarCentavos } from "@/lib/gestor-money/money"
+import { diaCurto, nomeDoMes } from "@/lib/gestor-money/transactions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { CategoryIcon, EmptyStateCard } from "./shared"
+import { Campo, CARTAO, Erro, Folha, Linha, Recolhido, Segmentos, TituloTela } from "./pecas"
+import { CategoryIcon, EmptyStateCard, VALOR_OCULTO, ValorGrande } from "./shared"
+import { seletorDoPerfil } from "./TransactionSheet"
 
-const CORES_PALETA = [
-  "#10b981",
-  "#f59e0b",
-  "#6366f1",
-  "#0ea5e9",
-  "#8b5cf6",
-  "#ec4899",
-  "#ef4444",
-  "#14b8a6",
-  "#3b82f6",
-  "#f97316",
-]
+const NATUREZAS = [{ valor: "DESPESA", rotulo: "Gastos" }, { valor: "RECEITA", rotulo: "Entradas" }] as const
+/** A busca só aparece quando a lista já não cabe no olho. */
+const MUITAS_CATEGORIAS = 12
 
-export function CategoriesView({
-  snapshot,
-  gateway,
-  onMutationSuccess,
-}: {
+export function CategoriesView({ snapshot, gateway, oculto = false, onMutationSuccess }: {
   snapshot: ConsultaFinanceiraSnapshot
   gateway: GestorMoneyGateway
+  oculto?: boolean
   onMutationSuccess: (feedback: OperacaoFeedback) => Promise<void> | void
 }) {
-  const [naturezaFiltro, setNaturezaFiltro] = React.useState<"TODAS" | NaturezaCategoria>("TODAS")
-  const [busca, setBusca] = React.useState("")
-  const [modalOpen, setModalOpen] = React.useState(false)
-
-  const [nome, setNome] = React.useState("")
   const [natureza, setNatureza] = React.useState<NaturezaCategoria>("DESPESA")
-  const [cor, setCor] = React.useState(CORES_PALETA[2])
-  const [submitting, setSubmitting] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
+  const [busca, setBusca] = React.useState("")
+  const [nova, setNova] = React.useState(false)
+  const [abertaId, setAbertaId] = React.useState<string | null>(null)
+  const valor = (centavos: string) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
+  const mes = nomeDoMes(hojeSaoPaulo(new Date(snapshot.asOf)))
 
-  const filtradas = React.useMemo(() => {
-    const q = busca.trim().toLowerCase()
-    return snapshot.categorias.filter((c) => {
-      if (naturezaFiltro !== "TODAS" && c.natureza !== naturezaFiltro) return false
-      if (q && !c.nome.toLowerCase().includes(q)) return false
-      return true
-    })
-  }, [snapshot.categorias, naturezaFiltro, busca])
+  const daNatureza = snapshot.categorias.filter(c => c.natureza === natureza)
+  const termo = normalizarNomeCategoria(busca)
+  const ativas = daNatureza.filter(c => c.ativo && (!termo || normalizarNomeCategoria(c.nome).includes(termo)))
+    .sort((a, b) => Number(parseBigIntCentavos(b.totalPeriodoCentavos) - parseBigIntCentavos(a.totalPeriodoCentavos)) || a.nome.localeCompare(b.nome, "pt-BR"))
+  const desligadas = daNatureza.filter(c => !c.ativo)
+  const aberta = snapshot.categorias.find(c => c.id === abertaId)
 
-  const seletor =
-    snapshot.perfil.tipo === "PESSOAL"
-      ? ({ tipo: "PESSOAL", perfilId: snapshot.perfil.perfilId } as const)
-      : ({ tipo: "EMPRESA", perfilId: snapshot.perfil.perfilId, storeId: snapshot.perfil.storeId } as const)
+  const linha = (c: CategoriaGestorMoney) => (
+    <li key={c.id} className={cn(!c.ativo && "opacity-70")}>
+      <Linha testid={`category-card-${c.id}`} icone={<CategoryIcon name={c.icone} />} titulo={c.nome} onClick={() => setAbertaId(c.id)}
+        detalhe={c.quantidadeRegistros === 0 ? "Nada este mês" : `${c.quantidadeRegistros} ${c.quantidadeRegistros === 1 ? "lançamento" : "lançamentos"}`}
+        valor={c.quantidadeRegistros === 0 ? undefined : valor(c.totalPeriodoCentavos)} />
+    </li>
+  )
 
-  const handleCriar = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError(null)
-    setSubmitting(true)
+  return (
+    <div className="gm-toque mx-auto min-w-0 max-w-3xl" data-testid="gestor-money-categorias">
+      <TituloTela titulo="Categorias" acao="Nova" icone={Plus} testid="btn-nova-categoria" onAcao={() => setNova(true)} />
+      <Segmentos rotulo="Tipo de categoria" opcoes={NATUREZAS} valor={natureza} onMudar={setNatureza} />
+
+      {daNatureza.length > MUITAS_CATEGORIAS && (
+        <div className="relative mt-3">
+          <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
+          <Input type="search" aria-label="Buscar categoria" placeholder="Buscar" value={busca} onChange={e => setBusca(e.target.value)} className="bg-card pl-11 [--density-control-text:1rem] dark:bg-card" />
+        </div>
+      )}
+
+      {daNatureza.length === 0 ? (
+        <div className="mt-4">
+          <EmptyStateCard icon={<Tag className="size-5" />} title="Nenhuma categoria" description="Crie categorias para saber para onde o dinheiro vai." actionLabel="Criar categoria" onAction={() => setNova(true)} />
+        </div>
+      ) : (
+        <>
+          <p className="mt-4 flex justify-between gap-3 px-1 text-[15px] text-muted-foreground"><span>Em {mes}</span><span className="tabular-nums">{valor(somarCentavos(daNatureza.map(c => c.totalPeriodoCentavos)))}</span></p>
+          {ativas.length > 0
+            ? <ul className={cn(CARTAO, "mt-2 divide-y divide-border")}>{ativas.map(linha)}</ul>
+            : <p className="px-1 py-8 text-center text-[15px] text-muted-foreground">{termo ? "Nenhuma categoria com esse nome." : "Todas as categorias estão desligadas."}</p>}
+          {desligadas.length > 0 && !termo && (
+            <Recolhido rotulo={desligadas.length === 1 ? "1 categoria desligada" : `${desligadas.length} categorias desligadas`}>
+              <ul className={cn(CARTAO, "divide-y divide-border")}>{desligadas.map(linha)}</ul>
+            </Recolhido>
+          )}
+        </>
+      )}
+
+      <Folha aberta={nova} onFechar={() => setNova(false)} titulo="Nova categoria" descricao="Nome e tipo da categoria." testid="dialog-nova-categoria">
+        <NovaCategoria naturezaInicial={natureza} snapshot={snapshot} gateway={gateway} onPronto={async feedback => { setNova(false); await onMutationSuccess(feedback) }} />
+      </Folha>
+      <DetalheCategoria categoria={aberta} mes={mes} snapshot={snapshot} gateway={gateway} valor={valor} oculto={oculto} onFechar={() => setAbertaId(null)} onMutationSuccess={onMutationSuccess} />
+    </div>
+  )
+}
+
+function DetalheCategoria({ categoria, mes, snapshot, gateway, valor, oculto, onFechar, onMutationSuccess }: {
+  categoria: CategoriaGestorMoney | undefined
+  mes: string
+  snapshot: ConsultaFinanceiraSnapshot
+  gateway: GestorMoneyGateway
+  valor: (centavos: string) => string
+  oculto: boolean
+  onFechar: () => void
+  onMutationSuccess: (feedback: OperacaoFeedback) => Promise<void> | void
+}) {
+  const ultima = React.useRef(categoria)
+  if (categoria) ultima.current = categoria
+  const atual = categoria ?? ultima.current
+  const [erro, setErro] = React.useState<string | null>(null)
+  const [enviando, setEnviando] = React.useState(false)
+  if (!atual) return null
+  const lancamentos = snapshot.eventos.filter(e => e.categoriaId === atual.id && !e.transferencia).sort((a, b) => b.ocorridoEm.localeCompare(a.ocorridoEm)).slice(0, 10)
+
+  const alternar = async () => {
+    setErro(null)
+    setEnviando(true)
     try {
-      const fb = await gateway.criarCategoria(seletor, {
-        nome,
-        natureza,
-        cor,
-        icone: "Tag",
-      })
-      await onMutationSuccess(fb)
-      setModalOpen(false)
-      setNome("")
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao criar categoria.")
+      const feedback = await gateway.alternarCategoriaAtiva(seletorDoPerfil(snapshot), atual.id, !atual.ativo)
+      onFechar()
+      await onMutationSuccess(feedback)
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Não foi possível mudar a categoria.")
     } finally {
-      setSubmitting(false)
-    }
-  }
-
-  const handleToggle = async (id: string, ativo: boolean) => {
-    try {
-      const fb = await gateway.alternarCategoriaAtiva(seletor, id, ativo)
-      await onMutationSuccess(fb)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao alterar status.")
+      setEnviando(false)
     }
   }
 
   return (
-    <div className="space-y-6" data-testid="gestor-money-categorias">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="font-display text-lg font-semibold text-foreground">Categorias financeiras</h2>
-          <p className="text-xs text-muted-foreground">
-            Organize despesas e receitas com categorias do seu perfil.
-          </p>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          className="rounded-xl text-xs"
-          data-testid="btn-nova-categoria"
-          onClick={() => {
-            setError(null)
-            setModalOpen(true)
-          }}
-        >
-          <Plus className="mr-1.5 h-3.5 w-3.5" />
-          Categoria personalizada
-        </Button>
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          {(["TODAS", "DESPESA", "RECEITA"] as const).map((n) => (
-            <Button
-              key={n}
-              type="button"
-              size="sm"
-              variant={naturezaFiltro === n ? "default" : "outline"}
-              className="min-h-10 rounded-xl text-xs"
-              onClick={() => setNaturezaFiltro(n)}
-            >
-              {n === "TODAS" ? "Todas" : n === "DESPESA" ? "Despesas" : "Receitas"}
-            </Button>
+    <Folha aberta={Boolean(categoria)} onFechar={() => { setErro(null); onFechar() }} titulo={atual.nome} descricao="Total e lançamentos do mês nesta categoria.">
+      <p className="mt-2 text-sm text-muted-foreground">Em {mes}</p>
+      <ValorGrande centavos={atual.totalPeriodoCentavos} oculto={oculto} className="text-[2.5rem] leading-tight" classeCifra="text-2xl text-muted-foreground" />
+      {lancamentos.length > 0 && (
+        <ul aria-label="Últimos lançamentos" className={cn(CARTAO, "mt-3 divide-y divide-border")}>
+          {lancamentos.map(e => (
+            <li key={e.id} className="flex items-baseline justify-between gap-3 py-2.5 text-[15px]">
+              <span className="min-w-0"><span className="font-medium [overflow-wrap:anywhere]">{e.descricao}</span><span className="block text-sm text-muted-foreground">{diaCurto(e.dia)}</span></span>
+              <span className="shrink-0 font-semibold tabular-nums">{valor(e.valorCentavos.replace("-", ""))}</span>
+            </li>
           ))}
-        </div>
-        <div className="relative sm:w-64">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            aria-label="Buscar categoria"
-            placeholder="Buscar categoria"
-            className="h-11 rounded-xl pl-9 text-sm"
-          />
-        </div>
-      </div>
-
-      {filtradas.length === 0 ? (
-        <EmptyStateCard
-          icon={<Tag className="h-5 w-5" />}
-          title="Nenhuma categoria encontrada"
-          description="Crie uma categoria personalizada para classificar lançamentos deste perfil."
-          actionLabel="Criar categoria"
-          onAction={() => setModalOpen(true)}
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {filtradas.map((cat) => (
-            <div
-              key={cat.id}
-              data-testid={`category-card-${cat.id}`}
-              className={cn(
-                "flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm transition-all",
-                !cat.ativo && "bg-muted/25"
-              )}
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white"
-                  style={{ backgroundColor: cat.cor }}
-                >
-                  <CategoryIcon name={cat.icone} className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <p className="truncate text-sm font-semibold text-foreground">{cat.nome}</p>
-                    {!cat.padrao && (
-                      <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                        Personalizada
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    {cat.natureza === "DESPESA" ? "Despesa" : "Receita"} · {cat.quantidadeRegistros}{" "}
-                    {cat.quantidadeRegistros === 1 ? "lançamento" : "lançamentos"}
-                  </p>
-                  <p className="mt-0.5 font-display text-xs font-bold tabular-nums text-foreground">
-                    {formatarCentavosBRL(cat.totalPeriodoCentavos)}
-                  </p>
-                </div>
-              </div>
-              <Switch
-                checked={cat.ativo}
-                onCheckedChange={(checked) => handleToggle(cat.id, checked)}
-                aria-label={`Ativar categoria ${cat.nome}`}
-              />
-            </div>
-          ))}
-        </div>
+        </ul>
       )}
+      {erro && <div className="mt-3"><Erro>{erro}</Erro></div>}
+      <Button type="button" variant="outline" disabled={enviando} className="mt-4 w-full bg-card font-semibold" onClick={() => void alternar()}>
+        {enviando && <Loader2 className="size-5 motion-safe:animate-spin" />}{atual.ativo ? "Desligar esta categoria" : "Ligar de novo"}
+      </Button>
+      {atual.ativo && <p className="mt-2 text-center text-sm text-muted-foreground">Ela sai das escolhas. Os lançamentos continuam guardados.</p>}
+    </Folha>
+  )
+}
 
-      {/* Dialog: Nova categoria personalizada */}
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="rounded-2xl sm:max-w-[420px]">
-          <DialogHeader>
-            <DialogTitle className="font-display">Nova categoria personalizada</DialogTitle>
-            <DialogDescription className="text-xs">
-              Use um nome que ainda esteja livre neste perfil.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCriar} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="cat-nome">Nome da categoria</Label>
-              <Input
-                id="cat-nome"
-                data-testid="cat-input-nome"
-                value={nome}
-                onChange={(e) => setNome(e.target.value)}
-                placeholder="Ex: Assinaturas SaaS, Pet, Manutenção..."
-                required
-                className="rounded-xl"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Natureza</Label>
-              <Select value={natureza} onValueChange={(v) => setNatureza(v as NaturezaCategoria)}>
-                <SelectTrigger className="rounded-xl">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="DESPESA">Despesa</SelectItem>
-                  <SelectItem value="RECEITA">Receita</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Cor de identificação</Label>
-              <div className="flex flex-wrap gap-2">
-                {CORES_PALETA.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setCor(c)}
-                    className={cn(
-                      "h-7 w-7 rounded-full transition-transform",
-                      cor === c && "scale-110 ring-2 ring-foreground ring-offset-2 ring-offset-background"
-                    )}
-                    style={{ backgroundColor: c }}
-                    aria-label={`Selecionar cor ${c}`}
-                  />
-                ))}
-              </div>
-            </div>
-            {error && <p className="text-xs text-rose-500">{error}</p>}
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="outline" className="rounded-xl" onClick={() => setModalOpen(false)}>
-                Cancelar
-              </Button>
-              <Button type="submit" className="rounded-xl" disabled={submitting} data-testid="cat-submit-button">
-                Criar categoria
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </div>
+function NovaCategoria({ naturezaInicial, snapshot, gateway, onPronto }: {
+  naturezaInicial: NaturezaCategoria
+  snapshot: ConsultaFinanceiraSnapshot
+  gateway: GestorMoneyGateway
+  onPronto: (feedback: OperacaoFeedback) => Promise<void>
+}) {
+  const [nome, setNome] = React.useState("")
+  const [natureza, setNatureza] = React.useState(naturezaInicial)
+  const [enviando, setEnviando] = React.useState(false)
+  const [erro, setErro] = React.useState<string | null>(null)
+  const salvar = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setErro(null)
+    setEnviando(true)
+    try {
+      await onPronto(await gateway.criarCategoria(seletorDoPerfil(snapshot), { nome, natureza }))
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Não foi possível criar a categoria.")
+    } finally {
+      setEnviando(false)
+    }
+  }
+  return (
+    <form onSubmit={salvar} className="mt-3 grid gap-4">
+      <Segmentos rotulo="Tipo de categoria" opcoes={NATUREZAS} valor={natureza} onMudar={setNatureza} />
+      <Campo rotulo="Nome">{id => <Input id={id} data-testid="cat-input-nome" required maxLength={120} placeholder={natureza === "DESPESA" ? "Ex.: Academia" : "Ex.: Aluguel recebido"} value={nome} onChange={e => setNome(e.target.value)} className="bg-card dark:bg-card" />}</Campo>
+      {erro && <Erro>{erro}</Erro>}
+      <Button type="submit" data-testid="cat-submit-button" disabled={enviando} className="gm-toque-principal w-full font-semibold">{enviando ? <Loader2 className="size-5 motion-safe:animate-spin" /> : <Check className="size-5" />}Salvar categoria</Button>
+    </form>
   )
 }

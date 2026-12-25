@@ -85,6 +85,7 @@ import {
 import { GET as cartaoLimitesGet } from "@/app/api/gestor-money/cartoes/[cartaoId]/limites/route"
 import { GET as documentosGet, POST as documentosPost } from "@/app/api/gestor-money/documentos/route"
 import { GET as documentoDownloadGet } from "@/app/api/gestor-money/documentos/[documentoId]/download/route"
+import { POST as documentoVinculoPost } from "@/app/api/gestor-money/documentos/[documentoId]/vinculo/route"
 import { GET as assistenteGet } from "@/app/api/gestor-money/assistente/route"
 import { GET as movimentacoesGet, POST as movimentacoesPost } from "@/app/api/gestor-money/movimentacoes/route"
 
@@ -121,6 +122,12 @@ function inProcessFetch(input: RequestInfo | URL, init?: RequestInit): Promise<R
   if (docDownloadMatch) {
     return documentoDownloadGet(req, {
       params: Promise.resolve({ documentoId: decodeURIComponent(docDownloadMatch[1]) }),
+    })
+  }
+  const docVinculoMatch = /^\/api\/gestor-money\/documentos\/([^/]+)\/vinculo$/.exec(pathname)
+  if (docVinculoMatch) {
+    return documentoVinculoPost(req, {
+      params: Promise.resolve({ documentoId: decodeURIComponent(docVinculoMatch[1]) }),
     })
   }
   if (pathname === "/api/gestor-money/assistente") return assistenteGet(req)
@@ -761,8 +768,31 @@ describe.skipIf(!pgConfig.enabled)(
       expect(listBody.documentos.some((d: { id: string }) => d.id === doc.id)).toBe(true)
       expect(listBody.storageDiagnostico.gate).toBe("G003-STORAGE")
 
-      // U2 NÃO consegue listar nem baixar URL temporária do documento privado de U1 (403)
+      // Comprovante guardado sozinho e ligado depois a um lançamento do mesmo perfil
+      const avulso = await gw.enviarComprovante(selPessoal, {
+        nomeArquivo: "avulso.txt", conteudoBase64: Buffer.from("comprovante-avulso").toString("base64"),
+      })
+      const categoria = await gw.criarCategoria(selPessoal, { nome: "Transporte sintético", natureza: "DESPESA" })
+      await gw.registrarDespesa(selPessoal, {
+        descricao: "Combustível sintético", valorCentavos: "4237", dataGasto: hojeSaoPaulo(), pagoAgora: true,
+        categoriaId: categoria.operacaoId, carteiraId: contaP.operacaoId, formaPagamento: "pix",
+      })
+      const lancamento = (await gw.obterMovimentacoes!(selPessoal, { dataInicio: hojeSaoPaulo(), dataFim: hojeSaoPaulo() }))
+        .find(linha => linha.classe === "despesa")!
+      const doSnapshot = async (id: string) => (await gw.obterSnapshot(selPessoal))!.documentos.find(d => d.id === id)
+      expect((await doSnapshot(avulso.id))?.alvoTipo).toBeUndefined()
+      await gw.vincularComprovante(selPessoal, avulso.id, { tipo: "MOVIMENTACAO", id: lancamento.id })
+      expect(await doSnapshot(avulso.id)).toMatchObject({
+        alvoTipo: "MOVIMENTACAO", alvoId: lancamento.id, alvoTitulo: "Combustível sintético", alvoValorCentavos: "4237",
+      })
+      expect(await doSnapshot(doc.id)).toMatchObject({ alvoTipo: "CONTA", alvoTitulo: "Conta Comprovante" })
+      await expect(gw.vincularComprovante(selPessoal, avulso.id, { tipo: "MOVIMENTACAO", id: "inexistente" })).rejects.toThrow()
+
+      // U2 NÃO consegue listar, ligar nem baixar URL temporária do documento privado de U1 (403)
       loginAs(s.U2, [s.L1])
+      await expect(gw.vincularComprovante(selPessoal, avulso.id, { tipo: "MOVIMENTACAO", id: lancamento.id })).rejects.toThrow()
+      // Nem ligar, pelo próprio perfil, um documento que é de outra pessoa
+      await expect(gw.vincularComprovante({ tipo: "PESSOAL", perfilId: s.P2 }, avulso.id, { tipo: "MOVIMENTACAO", id: lancamento.id })).rejects.toThrow()
       const crossDocList = await documentosGet(
         new Request(`http://localhost/api/gestor-money/documentos?tipo=PESSOAL&perfilId=${s.P1}`)
       )
