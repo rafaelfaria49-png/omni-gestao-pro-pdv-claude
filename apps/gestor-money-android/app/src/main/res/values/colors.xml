@@ -1,14 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Mesmos valores de components/gestor-money/tema.css: as telas do app e a página são uma peça só. -->
 <resources>
-    <color name="gm_primary">#0F766E</color>
-    <color name="gm_primary_dark">#115E59</color>
-    <color name="gm_surface">#0B1220</color>
-    <color name="gm_on_surface">#E5E7EB</color>
-    <color name="gm_muted">#9CA3AF</color>
-    <color name="gm_card">#111827</color>
-    <color name="gm_alerta">#FBBF24</color>
-    <color name="gm_danger">#DC2626</color>
-    <!-- Mesmos fundos de components/gestor-money/tema.css: a página e as barras do sistema viram uma peça só. -->
+    <color name="gm_fundo">#F6F8F7</color>
+    <color name="gm_cartao">#FFFFFF</color>
+    <color name="gm_texto">#10201B</color>
+    <color name="gm_suave">#53665F</color>
+    <color name="gm_borda">#DFE7E3</color>
+    <color name="gm_neutro">#EDF2F0</color>
+    <color name="gm_primaria">#047857</color>
+    <color name="gm_sobre_primaria">#FFFFFF</color>
+    <color name="gm_desligado">#7C968D</color>
+    <color name="gm_aviso">#FFF4DC</color>
+    <color name="gm_aviso_texto">#6B4305</color>
+    <color name="gm_perigo">#BE123C</color>
+
+    <!-- A página informa o tema em uso; estes dois não dependem do modo do aparelho. -->
     <color name="gm_fundo_claro">#F6F8F7</color>
     <color name="gm_fundo_escuro">#0C1412</color>
+
+    <!-- Marca: abertura, tranca e ícone, iguais nos dois temas. -->
+    <color name="gm_marca">#073B31</color>
+    <color name="gm_marca_icone">#0F7A5A</color>
+    <color name="gm_marca_texto">#FFFFFF</color>
+    <color name="gm_marca_suave">#A9CFC2</color>
 </resources>

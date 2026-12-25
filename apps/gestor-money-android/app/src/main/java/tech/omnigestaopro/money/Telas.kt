@@ -1,19 +1,23 @@
 package tech.omnigestaopro.money
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.text.InputFilter
+import android.provider.MediaStore
 import android.text.InputType
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -22,123 +26,82 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.work.WorkManager
 import java.io.File
-import java.text.DateFormat
-import java.util.Date
 import java.util.concurrent.Executors
 
 internal val io = Executors.newSingleThreadExecutor()
 
-/** Pequenos construtores de tela (sem XML) com as cores do tema. */
-internal fun Activity.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-internal fun Activity.coluna(): LinearLayout = LinearLayout(this).apply {
-    orientation = LinearLayout.VERTICAL
-    setPadding(dp(20), dp(24), dp(20), dp(24))
-}
-
-internal fun Activity.texto(t: String, tamanho: Float = 15f, negrito: Boolean = false, cor: Int = R.color.gm_on_surface) =
-    TextView(this).apply {
-        text = t
-        textSize = tamanho
-        setTextColor(ContextCompat.getColor(this@texto, cor))
-        if (negrito) setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, dp(6), 0, dp(6))
-    }
-
-internal fun Activity.botao(t: String, perigo: Boolean = false, onClick: () -> Unit) = Button(this).apply {
-    text = t
-    isAllCaps = false
-    setTextColor(ContextCompat.getColor(this@botao, android.R.color.white))
-    background = GradientDrawable().apply {
-        cornerRadius = dp(12).toFloat()
-        setColor(ContextCompat.getColor(this@botao, if (perigo) R.color.gm_danger else R.color.gm_primary))
-    }
-    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(12) }
-    setOnClickListener { onClick() }
-}
-
-/** Android 15 desenha atrás das barras do sistema: respeita status bar, navegação e teclado. */
-internal fun respeitarBarras(v: View) {
-    val base = intArrayOf(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
-    ViewCompat.setOnApplyWindowInsetsListener(v) { view, insets ->
-        val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-        view.setPadding(base[0] + b.left, base[1] + b.top, base[2] + b.right, base[3] + b.bottom)
-        // Consumido: senão o WebView soma o mesmo recuo de novo e sobra uma faixa vazia sob o menu.
-        WindowInsetsCompat.CONSUMED
-    }
-}
-
-/** Tela de pareamento: código digitado ou recebido pelo QR Code (deep link). */
-class PairingActivity : AppCompatActivity() {
+/** Primeiro uso: código digitado ou recebido pelo QR Code (deep link). */
+class PairingActivity : TelaBase() {
     private var usuarioStaging: EditText? = null
     private var senhaStaging: EditText? = null
-    private lateinit var campo: EditText
+    private lateinit var campo: CampoCodigo
     private lateinit var status: TextView
-    private lateinit var btn: Button
+    private lateinit var btn: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val c = coluna()
-        c.addView(texto("Conectar ao Gestor Money", 24f, true))
-        c.addView(texto(
-            "1. No computador ou no navegador, entre no OmniGestão Pro › Gestor Money › Conexões.\n" +
-                "2. Toque em Gerar código.\n3. Digite o código abaixo ou aponte a câmera do celular para o QR Code.",
-            15f, cor = R.color.gm_muted,
-        ))
-        if (BuildConfig.STAGING_BASIC) {
-            c.addView(texto("Ambiente de HOMOLOGAÇÃO (staging). Informe o acesso do ambiente" +
-                (if (Store(this).temAcessoStaging) " (já salvo; preencha só para trocar)." else "."), 13f, cor = R.color.gm_muted))
-            usuarioStaging = EditText(this).apply {
-                hint = "Usuário do staging"
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                setTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_on_surface))
-                setHintTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_muted))
-            }.also { c.addView(it) }
-            senhaStaging = EditText(this).apply {
-                hint = "Senha do staging"
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                setTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_on_surface))
-                setHintTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_muted))
-            }.also { c.addView(it) }
-        }
-        campo = EditText(this).apply {
-            hint = "Código (ex.: K7QM-3XPA)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            filters = arrayOf(InputFilter.LengthFilter(9), InputFilter.AllCaps())
-            textSize = 26f
-            gravity = Gravity.CENTER
-            typeface = Typeface.MONOSPACE
-            setTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_on_surface))
-            setHintTextColor(ContextCompat.getColor(this@PairingActivity, R.color.gm_muted))
+        val passos = "No computador, abra Gestor Money, entre em Conexões e toque em Conectar celular. Vai aparecer um código."
+        val c = coluna(
+            ImageView(this).apply {
+                setImageResource(R.drawable.marca)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams = medida(dp(64), dp(64), topo = dp(32))
+            },
+            titulo("Conecte este celular à sua conta", 28f).apply { layoutParams = medida(topo = dp(20)) },
+            texto(negrito(passos, "Conexões", "Conectar celular"), 16f, cor = R.color.gm_suave).apply { layoutParams = medida(topo = dp(10)) },
+        )
+        if (BuildConfig.STAGING_BASIC) acessoDoAmbiente(c)
+        c.addView(texto("Código", 15f, true).apply { layoutParams = medida(topo = dp(26)) })
+        campo = CampoCodigo(this).apply {
+            aoCompletar = ::esconderTeclado
+            setOnEditorActionListener { _, acao, _ -> if (acao == EditorInfo.IME_ACTION_DONE) { conectar(); true } else false }
         }
         c.addView(campo)
-        btn = botao("Conectar este celular") { conectar(campo.text.toString()) }
-        c.addView(btn)
-        status = texto("", 14f, cor = R.color.gm_muted)
+        status = texto("", 15f, true, R.color.gm_perigo).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            layoutParams = medida(topo = dp(12))
+        }
         c.addView(status)
-        c.addView(texto(
-            "O código vale 10 minutos e só funciona uma vez. Você pode desconectar este celular a qualquer momento, aqui ou no painel.",
-            13f, cor = R.color.gm_muted,
-        ))
-        setContentView(ScrollView(this).apply { addView(c); respeitarBarras(this) })
+        btn = botao("Conectar", topo = 16) { conectar() }
+        c.addView(btn)
+        c.addView(botao("Ler o QR com a câmera", Estilo.CONTORNO, R.drawable.ic_qr) { abrirCameraDoCelular() })
+        c.addView(View(this).apply { layoutParams = medida(altura = 0, peso = 1f) })
+        c.addView(nota(R.drawable.ic_escudo, "O código vale 10 minutos e funciona uma vez só. O app nunca pede a senha do seu banco."))
+        val rolagem = tela(c)
+        // Com o teclado aberto, o botão Conectar continua à vista.
+        rolagem.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (campo.isFocused) btn.post { btn.requestRectangleOnScreen(Rect(0, 0, btn.width, btn.height + dp(12)), false) }
+        }
+        setContentView(rolagem)
         tratarLink(intent)
+    }
+
+    /** Só no APK de staging: usuário e senha do ambiente, pedidos uma vez. */
+    private fun acessoDoAmbiente(c: LinearLayout) {
+        val (linhaUsuario, usuario) = campo("Usuário do ambiente de teste", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, 80)
+        val (linhaSenha, senha) = campo("Senha do ambiente de teste", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, 120)
+        usuarioStaging = usuario
+        senhaStaging = senha
+        val campos = coluna(linhaUsuario, linhaSenha)
+        c.addView(campos)
+        if (Store(this).temAcessoStaging) {
+            campos.visibility = View.GONE
+            c.addView(botao("Trocar o acesso do ambiente de teste", Estilo.CONTORNO, topo = 16) {
+                campos.visibility = if (campos.visibility == View.GONE) View.VISIBLE else View.GONE
+            })
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -146,52 +109,68 @@ class PairingActivity : AppCompatActivity() {
         tratarLink(intent)
     }
 
+    private fun esconderTeclado() {
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(campo.windowToken, 0)
+    }
+
+    private fun avisar(t: String?, problema: Boolean = true) {
+        status.text = t
+        status.setTextColor(cor(if (problema) R.color.gm_perigo else R.color.gm_suave))
+        status.visibility = if (t == null) View.GONE else View.VISIBLE
+    }
+
+    /** A câmera do celular reconhece o QR e abre o app pelo link; não precisa de permissão. */
+    private fun abrirCameraDoCelular() {
+        try {
+            startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+            Toast.makeText(this, "Aponte para o QR que aparece no computador", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            avisar("Não consegui abrir a câmera. Digite o código.")
+        }
+    }
+
     private fun tratarLink(i: Intent?) {
         val u: Uri = i?.data ?: return
         if (u.scheme != "omnimoney" || u.host != "parear") return
         if (!Api.servidorPermitido(u.getQueryParameter("servidor"))) {
-            status.text = "Este QR Code não é do servidor oficial do Gestor Money. Nada foi enviado."
+            avisar("Este QR não é do servidor oficial do Gestor Money. Nada foi enviado.")
             return
         }
-        val codigo = u.getQueryParameter("codigo") ?: return
-        campo.setText(codigo)
-        conectar(codigo)
+        campo.setText(u.getQueryParameter("codigo") ?: return)
+        conectar()
     }
 
-    private fun conectar(digitado: String) {
-        val codigo = digitado.uppercase().replace("-", "").replace(" ", "")
-        if (codigo.length != 8) {
-            status.text = "O código tem 8 caracteres."
-            return
-        }
+    private fun conectar() {
+        val codigo = campo.text.toString()
+        if (codigo.length != CampoCodigo.TAMANHO) return avisar("O código tem 8 letras e números.")
         val u = usuarioStaging?.text?.toString()?.trim().orEmpty()
         val p = senhaStaging?.text?.toString().orEmpty()
         if (BuildConfig.STAGING_BASIC && (u.isEmpty() || p.isEmpty()) && !Store(this).temAcessoStaging) {
-            status.text = "Informe o usuário e a senha de acesso do staging."
-            return
+            return avisar("Informe o usuário e a senha do ambiente de teste.")
         }
+        esconderTeclado()
         btn.isEnabled = false
-        status.text = "Conectando…"
+        btn.text = "Conectando…"
+        avisar(null)
         io.execute {
             if (BuildConfig.STAGING_BASIC && u.isNotEmpty() && p.isNotEmpty()) Store(this).acessoStaging = "$u:$p"
             val r = Api.de(applicationContext).parear(codigo, Api.idAparelho(applicationContext))
             runOnUiThread {
                 btn.isEnabled = true
+                btn.text = "Conectar"
                 when (r) {
                     is Api.Resultado.Ok -> {
                         val token = r.corpo.optString("token")
-                        if (!token.startsWith("gmd_")) {
-                            status.text = "Resposta inesperada do servidor."
-                            return@runOnUiThread
-                        }
+                        if (!token.startsWith("gmd_")) return@runOnUiThread avisar("Resposta inesperada do servidor.")
                         Store(this).apply { this.token = token; ultimoErro = null }
+                        Tranca.abrir() // quem acabou de conectar já provou que é da conta
                         Sincronizacao.agendarPeriodica(this)
                         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
                         finish()
                     }
-                    is Api.Resultado.Falha -> status.text = r.mensagem
-                    is Api.Resultado.SemRede -> status.text = "Sem conexão com a internet. Tente de novo."
-                    is Api.Resultado.Revogado -> status.text = "Código inválido."
+                    is Api.Resultado.Falha -> avisar(r.mensagem)
+                    is Api.Resultado.SemRede -> avisar("Sem conexão com a internet. Tente de novo.")
+                    is Api.Resultado.Revogado -> avisar("Código inválido.")
                 }
             }
         }
@@ -202,13 +181,16 @@ class PairingActivity : AppCompatActivity() {
  * Tela principal: o painel do Gestor Money (mesmo backend e login do OmniGestão Pro) em WebView
  * restrita ao servidor oficial. Áudio e fotos de comprovantes usam as permissões do Android.
  */
-class MainActivity : AppCompatActivity() {
+class MainActivity : TelaTrancada() {
     private lateinit var web: WebView
     private lateinit var raiz: LinearLayout
     @Volatile private var acessoStaging: String? = null
     private var tentativasAcesso = 0
     private var arquivos: ValueCallback<Array<Uri>>? = null
     private var pedidoMidia: PermissionRequest? = null
+    private var carregando = true
+    private var claro = true
+    private var planilha: ByteArray? = null
 
     private val escolherArquivo = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         arquivos?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
@@ -236,6 +218,7 @@ class MainActivity : AppCompatActivity() {
             pastaFotos().mkdirs()
             val uri = FileProvider.getUriForFile(this, "$packageName.fotos", File(pastaFotos(), "${System.currentTimeMillis()}.jpg"))
             fotoUri = uri
+            Tranca.saidaPropria()
             tirarFoto.launch(uri)
         } catch (_: Exception) {
             cancelarFoto("Não foi possível abrir a câmera. Use Arquivo para escolher uma foto.")
@@ -259,6 +242,22 @@ class MainActivity : AppCompatActivity() {
         if (ok.isEmpty()) p.deny() else p.grant(ok.toTypedArray())
     }
 
+    /** O dono escolhe onde guardar a planilha; o app não precisa de acesso aos arquivos do celular. */
+    private val salvarPlanilha = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val dados = planilha
+        planilha = null
+        if (uri == null || dados == null) return@registerForActivityResult
+        io.execute {
+            val ok = try {
+                contentResolver.openOutputStream(uri, "wt")!!.use { it.write(dados) }
+                true
+            } catch (_: Exception) {
+                false
+            }
+            runOnUiThread { Toast.makeText(this, if (ok) "Planilha salva" else "Não consegui salvar a planilha. Tente de novo.", Toast.LENGTH_LONG).show() }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -275,7 +274,7 @@ class MainActivity : AppCompatActivity() {
 
         pastaFotos().deleteRecursively()
         web = WebView(this)
-        aplicarTema(store.temaClaro)
+        pintar(store.temaEscolhido ?: telaClara)
         web.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         CookieManager.getInstance().setAcceptCookie(true)
         with(web.settings) {
@@ -295,7 +294,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (Api.servidorPermitido("${u.scheme}://${u.host}")) return false
                 // Fora do servidor oficial: abre no navegador do sistema, nunca dentro do app.
-                try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
+                abrirFora(u)
                 return true
             }
 
@@ -312,9 +311,11 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
                 if (req.isForMainFrame) {
-                    view.loadDataWithBaseURL(null, PAGINA_OFFLINE, "text/html", "utf-8", null)
+                    view.loadDataWithBaseURL(null, paginaSemConexao(), "text/html", "utf-8", null)
                 }
             }
+
+            override fun onPageCommitVisible(view: WebView, url: String?) = mostrarPagina()
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(w: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
@@ -327,6 +328,7 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 return try {
+                    Tranca.saidaPropria()
                     escolherArquivo.launch(p.createIntent())
                     true
                 } catch (_: Exception) {
@@ -357,9 +359,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        web.setDownloadListener { url, _, _, _, _ ->
+            if (url.startsWith("data:")) guardarPlanilha(url) else if (url.startsWith("https:")) abrirFora(Uri.parse(url))
+        }
         raiz.addView(web)
         respeitarBarras(raiz)
-        setContentView(raiz)
+        mostrarConteudo(raiz)
+        // Rede lenta: a abertura não prende a tela para sempre.
+        raiz.postDelayed(::mostrarPagina, 12_000L)
         if (BuildConfig.STAGING_BASIC) {
             // Decifra o acesso do ambiente fora da thread principal e só então abre o painel.
             io.execute {
@@ -372,6 +379,7 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (capa.trancada) return finish()
                 // Menu ou janela aberta na página: Voltar só fecha, como em qualquer app.
                 web.evaluateJavascript(FECHAR_SOBREPOSTO) { fechou ->
                     if (fechou != "true") { if (web.canGoBack()) web.goBack() else finish() }
@@ -380,30 +388,66 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    /** Pedidos da própria página (o WebView só abre o servidor oficial): tela de captura e cor das barras. */
-    private fun comandoDaPagina(u: Uri) {
-        when (u.host) {
-            "captura" -> startActivity(Intent(this, CaptureSettingsActivity::class.java))
-            "tema" -> aplicarTema(u.lastPathSegment == "claro")
+    private fun mostrarPagina() {
+        if (!carregando || isDestroyed) return
+        carregando = false
+        if (Store(this).abrirEscondido) esconderValores()
+        atualizarCapa()
+    }
+
+    override fun abrindo() = carregando
+    override fun aoDescobrir() = pintar(claro)
+    override fun aoTrancar() { if (Store(this).abrirEscondido) esconderValores() }
+
+    private fun esconderValores() = web.evaluateJavascript(ESCONDER_VALORES, null)
+
+    private fun abrirFora(u: Uri) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
+    }
+
+    /** A página entrega a planilha pronta em "data:text/csv;name=…;base64,…". */
+    private fun guardarPlanilha(url: String) {
+        val cabeca = url.substringBefore(',', "")
+        val dados = try { Base64.decode(url.substringAfter(',', ""), Base64.DEFAULT) } catch (_: IllegalArgumentException) { null }
+        if (!cabeca.startsWith("data:text/csv") || !cabeca.endsWith(";base64") || dados == null || dados.isEmpty()) return
+        val nome = Uri.decode(cabeca.substringAfter(";name=", "").substringBefore(';')).filter { it.isLetterOrDigit() || it in "-_. " }.take(80)
+        planilha = dados
+        try {
+            Tranca.saidaPropria()
+            salvarPlanilha.launch(nome.ifBlank { "gestor-money.csv" })
+        } catch (_: Exception) {
+            planilha = null
+            Toast.makeText(this, "Este celular não tem onde salvar arquivos.", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun aplicarTema(claro: Boolean) {
-        Store(this).temaClaro = claro
-        val fundo = ContextCompat.getColor(this, if (claro) R.color.gm_fundo_claro else R.color.gm_fundo_escuro)
-        raiz.setBackgroundColor(fundo)
-        if (this::web.isInitialized) web.setBackgroundColor(fundo)
-        @Suppress("DEPRECATION") // Até o Android 14 as barras têm cor própria.
-        window.apply { statusBarColor = fundo; navigationBarColor = fundo }
-        WindowCompat.getInsetsController(window, raiz).apply {
-            isAppearanceLightStatusBars = claro
-            isAppearanceLightNavigationBars = claro
+    /** Pedidos da própria página (o WebView só abre o servidor oficial). */
+    private fun comandoDaPagina(u: Uri) {
+        when (u.host) {
+            "captura" -> startActivity(Intent(this, CaptureSettingsActivity::class.java))
+            "seguranca" -> startActivity(Intent(this, SegurancaActivity::class.java))
+            "recarregar" -> web.loadUrl(urlPainel(null))
+            "tema" -> {
+                val claro = u.lastPathSegment == "claro"
+                Store(this).temaEscolhido = claro
+                pintar(claro)
+            }
         }
+    }
+
+    /** Fundo e barras na cor da página; com a capa na frente, as barras seguem a capa. */
+    private fun pintar(claro: Boolean) {
+        this.claro = claro
+        val fundo = cor(if (claro) R.color.gm_fundo_claro else R.color.gm_fundo_escuro)
+        raiz.setBackgroundColor(fundo)
+        web.setBackgroundColor(fundo)
+        if (!carregando && !Tranca.fechada(this)) barras(claro, fundo)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (this::web.isInitialized) web.loadUrl(urlPainel(intent))
+        // Tocar no ícone só traz o app de volta; recarregar é para quem veio de um aviso ou comprovante.
+        if (this::web.isInitialized && intent.hasExtra(EXTRA_SECAO)) web.loadUrl(urlPainel(intent))
     }
 
     override fun onResume() {
@@ -419,6 +463,21 @@ class MainActivity : AppCompatActivity() {
         return BuildConfig.SERVER_URL + "/dashboard/gestor-money" + secao
     }
 
+    private fun paginaSemConexao(): String {
+        val c = createConfigurationContext(Configuration(resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or (if (claro) Configuration.UI_MODE_NIGHT_NO else Configuration.UI_MODE_NIGHT_YES)
+        })
+        fun hex(id: Int) = "#%06X".format(c.cor(id) and 0xFFFFFF)
+        return """
+            <html><meta name="viewport" content="width=device-width">
+            <body style="margin:0;min-height:100vh;box-sizing:border-box;padding:24px;display:flex;flex-direction:column;justify-content:center;background:${hex(R.color.gm_fundo)};color:${hex(R.color.gm_texto)};font:16px/1.5 sans-serif">
+            <h1 style="font-size:26px;line-height:1.2;margin:0">Sem conexão</h1>
+            <p style="color:${hex(R.color.gm_suave)};margin:12px 0 28px">O Gestor Money precisa de internet. O que o app já leu do banco fica guardado neste celular e vai sozinho quando a conexão voltar.</p>
+            <a style="background:${hex(R.color.gm_primaria)};color:${hex(R.color.gm_sobre_primaria)};text-decoration:none;font-weight:500;text-align:center;padding:16px;border-radius:16px" href="gestormoney://recarregar">Tentar de novo</a>
+            <a style="color:${hex(R.color.gm_texto)};text-decoration:none;font-weight:500;text-align:center;padding:16px;margin-top:8px" href="gestormoney://captura">Avisos do banco</a>
+            </body></html>"""
+    }
+
     companion object {
         const val EXTRA_SECAO = "secao"
         /** Fecha o que estiver aberto por cima da tela (menus e janelas atendem Esc) e diz se havia algo. */
@@ -428,56 +487,60 @@ class MainActivity : AppCompatActivity() {
               (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
               return true;
             })()"""
-        private const val PAGINA_OFFLINE = """
-            <html><body style="background:#0B1220;color:#E5E7EB;font-family:sans-serif;padding:32px">
-            <h2>Sem conexão</h2><p>O painel precisa de internet. As notificações capturadas ficam guardadas
-            neste celular e são enviadas automaticamente quando a conexão voltar.</p>
-            <p><a style="color:#10B981" href="javascript:history.back()">Tentar de novo</a></p>
-            <p><a style="color:#10B981" href="gestormoney://captura">Avisos do banco</a></p></body></html>"""
+        /** O mesmo olho do Início: a página ouve a mudança e esconde na hora. */
+        private const val ESCONDER_VALORES = """
+            try {
+              localStorage.setItem('gm-ocultar-valores', '1');
+              window.dispatchEvent(new StorageEvent('storage', { key: 'gm-ocultar-valores' }));
+            } catch (e) {}"""
     }
 }
 
-/** Consentimento e controle da captura: liga/desliga, escolhe os apps, mostra a fila e desconecta. */
-class CaptureSettingsActivity : AppCompatActivity() {
-    private lateinit var resumo: TextView
-    private lateinit var interruptor: SwitchCompat
-    private lateinit var listaApps: LinearLayout
+/** Avisos do banco: liga e desliga a leitura, escolhe os bancos, mostra o que falta enviar e desconecta. */
+class CaptureSettingsActivity : TelaTrancada() {
+    private class App(val pacote: String, val nome: String, val icone: Drawable)
+
+    private lateinit var interruptor: LinhaInterruptor
+    private lateinit var falta: TextView
+    private lateinit var listaBancos: LinearLayout
+    private lateinit var listaOutros: LinearLayout
+    private lateinit var verOutros: TextView
+    private lateinit var situacao: TextView
+    private lateinit var ultima: TextView
 
     private val pedirNotificacoes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val store = Store(this)
-        val c = coluna()
-        c.addView(texto("Captura de notificações bancárias", 22f, true))
-        c.addView(texto(
-            "Com sua autorização, o app lê apenas as notificações dos apps de banco que você marcar abaixo " +
-                "e identifica Pix, compras, pagamentos e transferências. A leitura acontece neste celular; " +
-                "só valor, tipo, horário, instituição e o nome do estabelecimento/contraparte são enviados. " +
-                "Códigos, senhas e tokens são ignorados. Nada é lançado sem você confirmar no Gestor Money. " +
-                "O app nunca abre seu banco, nunca pede senha bancária e não faz pagamentos.",
-            14f, cor = R.color.gm_muted,
-        ))
-        interruptor = SwitchCompat(this).apply {
-            text = "Capturar notificações dos apps selecionados"
-            setTextColor(ContextCompat.getColor(this@CaptureSettingsActivity, R.color.gm_on_surface))
-            isChecked = store.capturaLigada
-            setPadding(0, dp(12), 0, dp(12))
-            setOnCheckedChangeListener { _, ligado -> alternar(ligado) }
-        }
-        c.addView(interruptor)
-        resumo = texto("", 13f, cor = R.color.gm_muted)
-        c.addView(resumo)
-        c.addView(texto("Apps monitorados", 17f, true))
-        listaApps = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        c.addView(listaApps)
-        c.addView(botao("Sincronizar agora") {
+        interruptor = LinhaInterruptor(this, "Ler os avisos do banco", "Pix, compras e pagamentos vão para a lista de conferir", Store(this).capturaLigada, ::alternar)
+        falta = texto("Marque pelo menos um banco.", 15f, true, R.color.gm_perigo).apply { layoutParams = medida(topo = dp(10)); visibility = View.GONE }
+        listaBancos = cartao(texto("Procurando seus bancos…", 15f, cor = R.color.gm_suave).apply { setPadding(0, dp(14), 0, dp(14)) }).apply { layoutParams = medida(topo = dp(10)) }
+        listaOutros = cartao().apply { layoutParams = medida(topo = dp(6)); visibility = View.GONE }
+        verOutros = botao("Ver outros aplicativos", Estilo.TEXTO, topo = 4) {
+            val abrir = listaOutros.visibility == View.GONE
+            listaOutros.visibility = if (abrir) View.VISIBLE else View.GONE
+            verOutros.text = if (abrir) "Esconder outros aplicativos" else "Ver outros aplicativos"
+        }.apply { visibility = View.GONE }
+        situacao = texto("", 16f, true)
+        ultima = texto("", 14f, cor = R.color.gm_suave).apply { layoutParams = medida(topo = dp(3)) }
+        val enviar = botao("Enviar agora", Estilo.CONTORNO, topo = 0) {
+            situacao.text = "Enviando…"
             Sincronizacao.agendarAgora(this)
-            Toast.makeText(this, "Sincronização agendada", Toast.LENGTH_SHORT).show()
-        })
-        c.addView(botao("Desconectar este celular", perigo = true) { confirmarSaida() })
-        setContentView(ScrollView(this).apply { addView(c); respeitarBarras(this) })
-        montarApps()
+        }.apply { textSize = 15f; layoutParams = medida(ViewGroup.LayoutParams.WRAP_CONTENT, inicio = dp(12)) }
+        val c = coluna(
+            cabecalho("Avisos do banco", "Só neste celular"),
+            cartao(interruptor),
+            texto("De quais bancos?", 16f, true).apply { layoutParams = medida(topo = dp(22)) },
+            falta, listaBancos, verOutros, listaOutros,
+            cartao(linha(coluna(situacao, ultima).apply { layoutParams = medida(0, peso = 1f) }, enviar).apply { setPadding(0, dp(10), 0, dp(10)) })
+                .apply { layoutParams = medida(topo = dp(12)) },
+            nota(R.drawable.ic_escudo, "Só valor, tipo, hora, banco e nome saem do celular. Senhas e códigos são ignorados, e nada é lançado sem você confirmar."),
+            botao("Desconectar este celular", Estilo.PERIGO, topo = 18) { confirmarSaida() },
+        )
+        mostrarConteudo(tela(c))
+        carregarApps()
+        // A situação muda sozinha quando o envio termina.
+        WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData("gm-sync").observe(this) { atualizarResumo() }
     }
 
     override fun onResume() {
@@ -487,25 +550,37 @@ class CaptureSettingsActivity : AppCompatActivity() {
             finish()
             return
         }
-        // Se o usuário retirou o acesso nas configurações do Android, a captura fica desligada.
-        if (store.capturaLigada && !NotificationCaptureService.acessoConcedido(this)) {
+        // Se o usuário retirou o acesso nas configurações do Android, a leitura fica desligada.
+        val acesso = NotificationCaptureService.acessoConcedido(this)
+        if (store.capturaLigada && !acesso) {
             store.capturaLigada = false
-            interruptor.isChecked = false
+            interruptor.mostrar(false)
+        } else if (aguardandoAcesso && acesso) {
+            interruptor.mostrar(true)
+            alternar(true)
         }
+        aguardandoAcesso = false
         informarServidor()
         atualizarResumo()
     }
+
+    /** Foi às configurações do Android para ligar a leitura: ao voltar com o acesso dado, ela liga. */
+    private var aguardandoAcesso = false
 
     private fun alternar(ligado: Boolean) {
         val store = Store(this)
         if (ligado && !NotificationCaptureService.acessoConcedido(this)) {
             AlertDialog.Builder(this)
-                .setTitle("Permitir acesso às notificações")
-                .setMessage("O Android vai abrir a lista de acesso a notificações. Ative \"Gestor Money\" e volte para este app.")
-                .setPositiveButton("Abrir configurações") { _, _ -> NotificationCaptureService.abrirConfiguracaoDoSistema(this) }
+                .setTitle("Permitir ler os avisos")
+                .setMessage("O Android vai abrir uma lista. Ligue o Gestor Money e volte.\n\nO app lê só os avisos dos bancos que você marcar aqui.")
+                .setPositiveButton("Abrir a lista") { _, _ ->
+                    aguardandoAcesso = true
+                    Tranca.saidaPropria()
+                    NotificationCaptureService.abrirConfiguracaoDoSistema(this)
+                }
                 .setNegativeButton("Cancelar", null)
                 .show()
-            interruptor.isChecked = false
+            interruptor.mostrar(false)
             return
         }
         if (ligado && Build.VERSION.SDK_INT >= 33 &&
@@ -517,30 +592,61 @@ class CaptureSettingsActivity : AppCompatActivity() {
         atualizarResumo()
     }
 
-    private fun montarApps() {
-        val store = Store(this)
+    /** Nomes e ícones vêm do Android e demoram alguns instantes: fora da thread principal. */
+    private fun carregarApps() = io.execute {
         val pm = packageManager
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(launcher, 0)
-            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-            .distinctBy { it.first }
-            .filter { it.first != packageName }
-            .sortedWith(compareBy({ it.first !in NotificationParser.INSTITUICOES }, { it.second.lowercase() }))
-        listaApps.removeAllViews()
-        for ((pacote, rotulo) in apps) {
-            val banco = pacote in NotificationParser.INSTITUICOES
-            listaApps.addView(CheckBox(this).apply {
-                text = if (banco) "$rotulo  · banco reconhecido" else rotulo
-                setTextColor(ContextCompat.getColor(this@CaptureSettingsActivity, R.color.gm_on_surface))
-                isChecked = pacote in store.appsMonitorados
-                setOnCheckedChangeListener { _, marcado ->
-                    val atual = store.appsMonitorados.toMutableSet()
-                    if (marcado) atual += pacote else atual -= pacote
-                    if (atual.size > 40) {
-                        isChecked = false
-                        Toast.makeText(this@CaptureSettingsActivity, "Máximo de 40 apps", Toast.LENGTH_SHORT).show()
-                        return@setOnCheckedChangeListener
+        val marcados = Store(this).appsMonitorados
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .distinctBy { it.activityInfo.packageName }
+            .filter { it.activityInfo.packageName != packageName }
+            .map { App(it.activityInfo.packageName, it.loadLabel(pm).toString(), it.loadIcon(pm)) }
+            .sortedBy { it.nome.lowercase() }
+        val (bancos, outros) = apps.partition { it.pacote in NotificationParser.INSTITUICOES || it.pacote in marcados }
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            montar(listaBancos, bancos)
+            if (bancos.isEmpty()) listaBancos.addView(texto("Não encontrei aplicativo de banco neste celular.", 15f, cor = R.color.gm_suave).apply { setPadding(0, dp(14), 0, dp(14)) })
+            montar(listaOutros, outros)
+            verOutros.visibility = if (outros.isEmpty()) View.GONE else View.VISIBLE
+        }
+    }
+
+    private fun montar(lista: LinearLayout, apps: List<App>) {
+        val store = Store(this)
+        lista.removeAllViews()
+        apps.forEachIndexed { i, app ->
+            if (i > 0) lista.addView(divisoria())
+            val marca = Marcacao(this).apply { marcada = app.pacote in store.appsMonitorados }
+            lista.addView(linha(
+                ImageView(this).apply {
+                    setImageDrawable(app.icone)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    layoutParams = medida(dp(40), dp(40))
+                },
+                texto(app.nome, 16f, true).apply { layoutParams = medida(0, peso = 1f, inicio = dp(14)) },
+                marca,
+            ).apply {
+                minimumHeight = dp(64)
+                gravity = Gravity.CENTER_VERTICAL
+                contentDescription = app.nome
+                isClickable = true
+                isFocusable = true
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.className = "android.widget.CheckBox"
+                        info.isCheckable = true
+                        info.isChecked = marca.marcada
                     }
+                }
+                setOnClickListener {
+                    val atual = store.appsMonitorados.toMutableSet()
+                    if (marca.marcada) atual -= app.pacote else atual += app.pacote
+                    if (atual.size > 40) {
+                        Toast.makeText(this@CaptureSettingsActivity, "Máximo de 40 aplicativos", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    marca.marcada = !marca.marcada
                     store.appsMonitorados = atual
                     informarServidor()
                     atualizarResumo()
@@ -551,12 +657,14 @@ class CaptureSettingsActivity : AppCompatActivity() {
 
     private fun atualizarResumo() {
         val s = Store(this)
-        val ultima = if (s.ultimaSincronizacao > 0) DateFormat.getDateTimeInstance().format(Date(s.ultimaSincronizacao)) else "nunca"
-        resumo.text = buildString {
-            append(if (s.capturaLigada) "Captura ligada em ${s.appsMonitorados.size} app(s)." else "Captura desligada.")
-            append("\nNa fila deste celular: ${s.fila.tamanho()} · última sincronização: $ultima")
-            s.ultimoErro?.let { append("\nÚltimo aviso: $it") }
+        val n = s.fila.tamanho()
+        falta.visibility = if (s.capturaLigada && s.appsMonitorados.isEmpty()) View.VISIBLE else View.GONE
+        situacao.text = when (n) {
+            0 -> "Tudo enviado"
+            1 -> "1 aviso para enviar"
+            else -> "$n avisos para enviar"
         }
+        ultima.text = s.ultimoErro ?: if (s.ultimaSincronizacao > 0) "Última vez ${quandoFoi(s.ultimaSincronizacao)}" else "Nada enviado ainda"
     }
 
     private fun informarServidor() {
@@ -575,7 +683,7 @@ class CaptureSettingsActivity : AppCompatActivity() {
     private fun confirmarSaida() {
         AlertDialog.Builder(this)
             .setTitle("Desconectar este celular?")
-            .setMessage("A captura é desligada, a fila local é apagada e o acesso deste celular é revogado no servidor.")
+            .setMessage("O app para de ler os avisos do banco e o que ainda não foi enviado é apagado. Seus lançamentos continuam na conta.")
             .setPositiveButton("Desconectar") { _, _ ->
                 val s = Store(this)
                 io.execute {
@@ -593,4 +701,3 @@ class CaptureSettingsActivity : AppCompatActivity() {
             .show()
     }
 }
-

@@ -94,10 +94,28 @@ class Store(context: Context) {
         get() = prefs.getString("ultimo_erro", null)
         set(v) = prefs.edit().putString("ultimo_erro", v).apply()
 
-    /** Tema escolhido na página: o app já abre com a cor certa. */
-    var temaClaro: Boolean
-        get() = prefs.getBoolean("tema_claro", false)
-        set(v) = prefs.edit().putBoolean("tema_claro", v).apply()
+    /** Tema escolhido na página (true = claro): o app já abre com a cor certa. Nulo antes da primeira abertura. */
+    var temaEscolhido: Boolean?
+        get() = if (prefs.contains("tema_claro")) prefs.getBoolean("tema_claro", false) else null
+        set(v) = prefs.edit().putBoolean("tema_claro", v == true).apply()
+
+    // ── Segurança deste celular ────────────────────────────────────────────
+    /** Ligada por padrão; só tem efeito se o celular tiver bloqueio de tela. */
+    var pedirDigital: Boolean
+        get() = prefs.getBoolean("pedir_digital", true)
+        set(v) = prefs.edit().putBoolean("pedir_digital", v).apply()
+
+    var trancarDepoisMs: Long
+        get() = prefs.getLong("trancar_depois", 60_000L)
+        set(v) = prefs.edit().putLong("trancar_depois", v).apply()
+
+    var abrirEscondido: Boolean
+        get() = prefs.getBoolean("abrir_escondido", false)
+        set(v) = prefs.edit().putBoolean("abrir_escondido", v).apply()
+
+    var esconderNosRecentes: Boolean
+        get() = prefs.getBoolean("esconder_recentes", true)
+        set(v) = prefs.edit().putBoolean("esconder_recentes", v).apply()
 
     /** Desconexão (pelo usuário ou porque o servidor revogou): apaga token, fila e desliga a captura. */
     fun desconectar(motivo: String?) {

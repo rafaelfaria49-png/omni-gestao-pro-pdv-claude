@@ -14,16 +14,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
-import android.text.InputFilter
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.IntentCompat
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -32,9 +29,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.text.DateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.concurrent.TimeUnit
 import tech.omnigestaopro.money.NotificationParser.Tipo
 
@@ -135,33 +130,39 @@ object LeitorComprovante {
 }
 
 /**
- * Destino de "Compartilhar → Gestor Money": lê o comprovante no aparelho, mostra os campos para conferência
- * e, só quando o usuário toca em enviar, manda os dados mínimos para "A revisar". Nada é lançado aqui.
+ * Destino de "Compartilhar → Gestor Money": lê o comprovante no aparelho, mostra o que entendeu
+ * e, só quando o usuário toca em enviar, manda os dados mínimos para "Para conferir". Nada é lançado aqui.
  */
-class ShareReceiptActivity : AppCompatActivity() {
+class ShareReceiptActivity : TelaBase() {
     private lateinit var tela: LinearLayout
+    private lateinit var lido: ComprovanteParser.Rascunho
+    private lateinit var identidade: String
     private var tipo: Tipo? = null
+    private var centavos: Long? = null
     private var quando: Long = 0L
+    private var nome: String? = null
+    private var banco: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_YES // o app é sempre escuro, inclusive nos diálogos
         super.onCreate(savedInstanceState)
-        tela = coluna()
-        setContentView(ScrollView(this).apply { addView(tela); respeitarBarras(this) })
+        val origem = referrer?.takeIf { it.scheme == "android-app" }?.host
+        val app = NotificationParser.INSTITUICOES[origem]
+        tela = coluna().apply { layoutParams = medida(altura = 0, peso = 1f) }
+        val tudo = coluna(cabecalho("Comprovante", if (app == null) "Compartilhado com o Gestor Money" else "Compartilhado pelo $app"), tela)
+        setContentView(tela(tudo))
 
         if (!Store(this).conectado) {
-            aviso("Conecte este celular primeiro", "Abra o Gestor Money, conecte o celular e compartilhe o comprovante de novo.")
-            tela.addView(botao("Abrir o Gestor Money") { abrirPainel(false) })
+            aviso(R.drawable.ic_alerta, "Conecte este celular primeiro", "Abra o Gestor Money, conecte o celular e compartilhe o comprovante de novo.")
+            tela.addView(botao("Abrir o Gestor Money", topo = 24) { abrirPainel(false) })
             return
         }
         val uri = if (intent.action == Intent.ACTION_SEND) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) else null
         if (uri == null) {
-            aviso("Nenhum comprovante recebido", "Compartilhe o comprovante como imagem ou PDF.")
-            tela.addView(botao("Fechar") { finish() })
+            aviso(R.drawable.ic_alerta, "Nenhum comprovante recebido", "Compartilhe o comprovante como imagem ou PDF.")
+            tela.addView(botao("Fechar", topo = 24) { finish() })
             return
         }
-        aviso("Lendo o comprovante…", "A leitura acontece neste celular. A imagem não é enviada nem guardada.")
-        val origem = referrer?.takeIf { it.scheme == "android-app" }?.host
+        aviso(R.drawable.ic_recibo, "Lendo o comprovante…", "A leitura acontece neste celular. A imagem não é enviada nem guardada.")
         io.execute {
             val lido = try {
                 Result.success(LeitorComprovante.ler(this, uri))
@@ -176,21 +177,31 @@ class ShareReceiptActivity : AppCompatActivity() {
                 when {
                     lido.isFailure -> falha(lido.exceptionOrNull()?.message ?: "Não foi possível ler o comprovante.")
                     rascunho == null -> falha("Não encontrei um comprovante de Pix, pagamento, compra ou transferência neste arquivo.")
-                    else -> conferir(rascunho, rascunho.idPix ?: lido.getOrThrow().hash)
+                    else -> receber(rascunho, rascunho.idPix ?: lido.getOrThrow().hash)
                 }
             }
         }
     }
 
-    private fun aviso(titulo: String, detalhe: String) {
+    private fun aviso(icone: Int, titulo: String, detalhe: String) {
         tela.removeAllViews()
-        tela.addView(texto(titulo, 22f, true))
-        tela.addView(texto(detalhe, 15f, cor = R.color.gm_muted))
+        tela.addView(ladrilho(icone, 56).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(40) })
+        tela.addView(titulo(titulo, 24f).apply {
+            layoutParams = medida(topo = dp(20))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        })
+        tela.addView(texto(detalhe, 16f, cor = R.color.gm_suave).apply { layoutParams = medida(topo = dp(8)) })
+    }
+
+    private fun ladrilho(id: Int, tamanho: Int) = icone(id, R.color.gm_primaria, tamanho).apply {
+        val folga = dp(tamanho * 28 / 100)
+        setPadding(folga, folga, folga, folga)
+        background = fundo(R.color.gm_neutro, tamanho * 3 / 10)
     }
 
     private fun falha(motivo: String) {
-        aviso("Não deu para usar este arquivo", "$motivo\nNada foi enviado.")
-        tela.addView(botao("Fechar") { finish() })
+        aviso(R.drawable.ic_alerta, "Não deu para usar este arquivo", "$motivo\nNada foi enviado.")
+        tela.addView(botao("Fechar", topo = 24) { finish() })
     }
 
     private fun abrirPainel(conexoes: Boolean) {
@@ -200,57 +211,122 @@ class ShareReceiptActivity : AppCompatActivity() {
         finish()
     }
 
-    private fun campo(rotulo: String, valor: String, tipoEntrada: Int, max: Int): EditText {
-        tela.addView(texto(rotulo, 13f, cor = R.color.gm_muted))
-        return EditText(this).apply {
-            setText(valor)
-            inputType = tipoEntrada
-            filters = arrayOf(InputFilter.LengthFilter(max))
-            contentDescription = rotulo
-            isSaveEnabled = false
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        }.also(tela::addView)
-    }
-
-    private fun seletor(rotulo: String, valor: String, aoTocar: (TextView) -> Unit): TextView {
-        tela.addView(texto(rotulo, 13f, cor = R.color.gm_muted))
-        return texto("$valor  ▾", 18f, true).apply {
-            minHeight = dp(48)
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { aoTocar(this) }
-        }.also(tela::addView)
-    }
-
-    private fun formatar(ms: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ms))
-
-    private fun conferir(r: ComprovanteParser.Rascunho, identidade: String) {
+    private fun receber(r: ComprovanteParser.Rascunho, id: String) {
+        lido = r
+        identidade = id
         tipo = r.tipo
+        centavos = r.valorCentavos
         quando = r.quandoMs ?: System.currentTimeMillis()
-        aviso("Confira o comprovante", "Corrija o que for preciso. Nada é lançado agora: fica em \"A revisar\" até você confirmar.")
-        if (r.naoConcluido) tela.addView(texto("⚠ Este comprovante parece agendado, cancelado ou não concluído. Só envie se o dinheiro já saiu ou entrou.", 15f, true, R.color.gm_alerta))
-        if (r.outrosValores) tela.addView(texto("⚠ Há mais de um valor no comprovante. Confira o valor abaixo.", 15f, true, R.color.gm_alerta))
+        nome = r.nome
+        banco = r.instituicao
+        // Sem tipo, valor ou data, a pessoa completa antes de enviar.
+        if (r.tipo == null || r.valorCentavos == null || r.quandoMs == null) corrigir("Complete o que faltou") else resumo()
+    }
 
+    private fun alertas() {
+        if (lido.naoConcluido) tela.addView(faixaDeAviso("Este comprovante parece agendado, cancelado ou não concluído. Só envie se o dinheiro já saiu ou entrou."))
+        if (lido.outrosValores) tela.addView(faixaDeAviso("Há mais de um valor no comprovante. Confira se é este."))
+    }
+
+    /** O que foi lido, em forma de cupom. */
+    private fun resumo() {
+        val t = tipo ?: return corrigir("Complete o que faltou")
+        val valor = centavos ?: return corrigir("Complete o que faltou")
+        tela.removeAllViews()
+        val cupom = cartao(
+            linha(
+                ladrilho(R.drawable.ic_recibo, 40),
+                texto("Li este comprovante", 16f, true, R.color.gm_suave).apply { layoutParams = medida(0, peso = 1f, inicio = dp(12)) },
+            ).apply { layoutParams = medida(topo = dp(12)) },
+            valorGrande(valor).apply { layoutParams = medida(topo = dp(18)) },
+            texto(frase(t, nome), 17f, true).apply { layoutParams = medida(topo = dp(6)) },
+            Picote(this),
+            dado("Quando", quandoFoi(quando)),
+            divisoria(),
+            dado("Banco", banco ?: "Não informado"),
+        ).apply { layoutParams = medida(topo = dp(10)); clipToPadding = false }
+        if (lido.concluido) {
+            cupom.addView(divisoria())
+            cupom.addView(dado("Situação", "Concluído"))
+        }
+        tela.addView(cupom)
+        alertas()
+        tela.addView(botao("Corrigir", Estilo.CONTORNO, R.drawable.ic_lapis, topo = 12) { corrigir("Corrija o que for preciso") })
+        tela.addView(View(this).apply { layoutParams = medida(altura = 0, peso = 1f) })
+        val erro = erro()
+        tela.addView(erro)
+        tela.addView(botaoEnviar(erro))
+        tela.addView(botao("Cancelar", Estilo.TEXTO, topo = 4) { finish() })
+        tela.addView(nota(R.drawable.ic_escudo, "A leitura foi feita neste celular. A imagem do comprovante não é enviada."))
+    }
+
+    private fun dado(rotulo: String, valor: String) = linha(
+        texto(rotulo, 15f, cor = R.color.gm_suave).apply { layoutParams = medida(0, peso = 2f) },
+        texto(valor, 15f, true).apply { gravity = Gravity.END; layoutParams = medida(0, peso = 3f, inicio = dp(12)) },
+    ).apply {
+        minimumHeight = dp(48)
+        setPadding(0, dp(8), 0, dp(8))
+    }
+
+    private fun erro() = texto("", 15f, true, R.color.gm_perigo).apply {
+        visibility = View.GONE
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        layoutParams = medida(topo = dp(14))
+    }
+
+    private fun corrigir(titulo: String) {
+        tela.removeAllViews()
+        tela.addView(titulo(titulo, 22f).apply { layoutParams = medida(topo = dp(10)) })
+        tela.addView(texto("Nada é lançado agora: fica em Para conferir até você confirmar.", 15f, cor = R.color.gm_suave).apply { layoutParams = medida(topo = dp(6)) })
+        alertas()
         seletor("Tipo", tipo?.let(ROTULOS::get) ?: "Escolha o tipo") { v ->
             val tipos = ROTULOS.keys.toList()
             AlertDialog.Builder(this).setTitle("Tipo")
                 .setItems(tipos.map { ROTULOS[it] }.toTypedArray()) { _, i ->
                     tipo = tipos[i]
-                    v.text = "${ROTULOS[tipos[i]]}  ▾"
+                    v.text = ROTULOS[tipos[i]]
                 }.show()
         }
-        val valor = campo("Valor (R$)", r.valorCentavos?.let { "%d,%02d".format(it / 100, it % 100) } ?: "", InputType.TYPE_CLASS_PHONE, 16)
-        seletor(if (r.quandoMs == null) "Data (não encontrada no comprovante: confira)" else "Data", formatar(quando)) { v -> escolherData(v) }
-        val nome = campo("Nome de quem recebeu ou pagou (opcional)", r.nome ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, 80)
-        val banco = campo("Banco", r.instituicao ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, 40)
-
-        val erro = texto("", 15f, true, R.color.gm_alerta).apply { visibility = View.GONE }
+        val valor = campoNaTela("Valor (R$)", centavos?.let(::reais) ?: "", InputType.TYPE_CLASS_PHONE, 16)
+        seletor(if (lido.quandoMs == null) "Quando (não achei a data: confira)" else "Quando", quandoFoi(quando), ::escolherData)
+        val quem = campoNaTela("Quem recebeu ou pagou (opcional)", nome ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, 80)
+        val inst = campoNaTela("Banco", banco ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, 40)
+        val erro = erro()
         tela.addView(erro)
-        val enviar = botao("Enviar para revisão") {}
-        enviar.setOnClickListener {
+        tela.addView(botaoEnviar(erro) {
+            centavos = ComprovanteParser.valorDigitado(valor.text.toString())
+            nome = quem.text.toString()
+            banco = inst.text.toString()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(20) })
+        tela.addView(botao("Cancelar", Estilo.TEXTO, topo = 4) { finish() })
+    }
+
+    private fun campoNaTela(rotulo: String, valor: String, tipoEntrada: Int, max: Int): EditText {
+        val (linha, c) = campo(rotulo, valor, tipoEntrada, max)
+        tela.addView(linha)
+        return c
+    }
+
+    private fun seletor(rotulo: String, valor: String, aoTocar: (TextView) -> Unit) {
+        val escolha = texto(valor, 16f).apply { layoutParams = medida(0, peso = 1f) }
+        val seta = icone(R.drawable.ic_seta, R.color.gm_suave, 20).apply { rotation = 90f }
+        tela.addView(texto(rotulo, 14f, true).apply { layoutParams = medida(topo = dp(14)) })
+        tela.addView(linha(escolha, seta).apply {
+            background = comToque(fundo(R.color.gm_cartao, 16, R.color.gm_borda), 16)
+            minimumHeight = dp(50)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = medida(topo = dp(6))
+            papelDeBotao()
+            setOnClickListener { aoTocar(escolha) }
+        })
+    }
+
+    private fun botaoEnviar(erro: TextView, juntar: () -> Unit = {}): TextView {
+        lateinit var b: TextView
+        b = botao("Enviar para conferir", icone = R.drawable.ic_enviar, topo = 14) {
+            juntar()
             val t = tipo
-            val cents = ComprovanteParser.valorDigitado(valor.text.toString())
+            val cents = centavos
             val agora = System.currentTimeMillis()
             val problema = when {
                 t == null -> "Escolha o tipo da movimentação."
@@ -262,21 +338,21 @@ class ShareReceiptActivity : AppCompatActivity() {
             }
             erro.text = problema
             erro.visibility = if (problema == null) View.GONE else View.VISIBLE
-            if (problema != null || t == null || cents == null) return@setOnClickListener
-            enviar.isEnabled = false
-            enviar.text = "Enviando…"
-            enviar(NotificationParser.Movimentacao(
-                chave = ComprovanteParser.chave(identidade, t, cents),
-                appPacote = packageName,
-                instituicao = NotificationParser.limparDescricao(banco.text.toString())?.take(40) ?: "Banco",
-                tipo = t,
-                valorCentavos = cents,
-                postTimeMs = quando,
-                descricao = NotificationParser.limparDescricao(nome.text.toString()),
-            ))
+            if (problema == null && t != null && cents != null) {
+                b.isEnabled = false
+                b.text = "Enviando…"
+                enviar(NotificationParser.Movimentacao(
+                    chave = ComprovanteParser.chave(identidade, t, cents),
+                    appPacote = packageName,
+                    instituicao = NotificationParser.limparDescricao(banco.orEmpty())?.take(40) ?: "Banco",
+                    tipo = t,
+                    valorCentavos = cents,
+                    postTimeMs = quando,
+                    descricao = NotificationParser.limparDescricao(nome.orEmpty()),
+                ))
+            }
         }
-        tela.addView(enviar)
-        tela.addView(botao("Cancelar", perigo = true) { finish() })
+        return b
     }
 
     private fun escolherData(v: TextView) {
@@ -287,7 +363,7 @@ class ShareReceiptActivity : AppCompatActivity() {
                 c.set(Calendar.HOUR_OF_DAY, h)
                 c.set(Calendar.MINUTE, min)
                 quando = c.timeInMillis
-                v.text = "${formatar(quando)}  ▾"
+                v.text = quandoFoi(quando)
             }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), true).show()
         }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
     }
@@ -298,32 +374,38 @@ class ShareReceiptActivity : AppCompatActivity() {
         io.execute {
             val store = Store(app)
             val r = store.token?.let { Api.de(app).enviarCapturas(it, listOf(Api.paraJson(m))) } ?: Api.Resultado.Revogado
+            var icone = R.drawable.ic_certo
             val (titulo, detalhe) = when (r) {
                 is Api.Resultado.Ok -> when (r.corpo.optJSONArray("resultados")?.optJSONObject(0)?.optString("estado")) {
-                    "CRIADA" -> "Pronto! Está em \"A revisar\"" to "Nada foi lançado. Abra o Gestor Money para lançar ou descartar."
-                    "JA_RECEBIDA" -> "Você já enviou este comprovante" to "Ele não foi duplicado. Confira em \"A revisar\" ou nos seus lançamentos."
-                    else -> "O Gestor Money não aceitou" to "Confira os dados e compartilhe de novo. Nada foi lançado."
+                    "CRIADA" -> "Enviado para conferir" to "Nada foi lançado ainda. Abra o Gestor Money para lançar ou descartar."
+                    "JA_RECEBIDA" -> "Você já enviou este comprovante" to "Ele não foi duplicado. Veja em Para conferir ou nos seus lançamentos."
+                    else -> {
+                        icone = R.drawable.ic_alerta
+                        "O Gestor Money não aceitou" to "Confira os dados e compartilhe de novo. Nada foi lançado."
+                    }
                 }
                 is Api.Resultado.Revogado -> {
+                    icone = R.drawable.ic_alerta
                     Avisos.revogado(app, store)
                     "Este celular foi desconectado" to "Conecte de novo no Gestor Money e compartilhe o comprovante outra vez."
                 }
                 is Api.Resultado.SemRede, is Api.Resultado.Falha -> {
+                    icone = R.drawable.ic_atualizar
                     store.fila.adicionar(m)
                     Sincronizacao.agendarAgora(app)
-                    "Guardado neste celular" to "Não consegui falar com o Gestor Money agora. Vou enviar para \"A revisar\" quando a conexão voltar."
+                    "Guardado neste celular" to "Não consegui falar com o Gestor Money agora. Vai para Para conferir quando a conexão voltar."
                 }
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                aviso(titulo, detalhe)
-                tela.addView(botao("Abrir o Gestor Money") { abrirPainel(true) })
-                tela.addView(botao("Fechar") { finish() })
+                aviso(icone, titulo, detalhe)
+                tela.addView(botao("Abrir o Gestor Money", topo = 24) { abrirPainel(true) })
+                tela.addView(botao("Fechar", Estilo.CONTORNO) { finish() })
             }
         }
     }
 
-    private companion object {
+    internal companion object {
         val ROTULOS = linkedMapOf(
             Tipo.PIX_ENVIADO to "Pix enviado",
             Tipo.PIX_RECEBIDO to "Pix recebido",
@@ -333,5 +415,12 @@ class ShareReceiptActivity : AppCompatActivity() {
             Tipo.TRANSFERENCIA_RECEBIDA to "Transferência recebida",
             Tipo.RECEBIMENTO to "Recebimento",
         )
+
+        /** "Pix enviado para Posto Modelo", "Compra no cartão em Mercado". */
+        fun frase(t: Tipo, nome: String?): String {
+            val quem = nome?.trim()?.takeIf { it.isNotEmpty() } ?: return ROTULOS.getValue(t)
+            val ligacao = if (ComprovanteParser.entrada(t)) "de" else if (t == Tipo.COMPRA_CARTAO) "em" else "para"
+            return "${ROTULOS[t]} $ligacao $quem"
+        }
     }
 }

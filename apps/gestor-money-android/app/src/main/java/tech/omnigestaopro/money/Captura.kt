@@ -76,6 +76,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             return when (api.sessao(token)) {
                 is Api.Resultado.Revogado -> { Avisos.revogado(applicationContext, store); Result.success() }
                 is Api.Resultado.SemRede -> Result.retry()
+                is Api.Resultado.Ok -> {
+                    store.ultimaSincronizacao = System.currentTimeMillis()
+                    store.ultimoErro = null
+                    Result.success()
+                }
                 else -> Result.success()
             }
         }
@@ -155,7 +160,8 @@ object Avisos {
         )
         // Texto genérico de propósito: a tela de bloqueio não mostra valores nem nomes.
         val n = NotificationCompat.Builder(ctx, CANAL)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(R.drawable.ic_carteira)
+            .setColor(ContextCompat.getColor(ctx, R.color.gm_marca_icone))
             .setContentTitle(titulo)
             .setContentText(texto)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -174,6 +180,6 @@ object Avisos {
     fun revogado(ctx: Context, store: Store) {
         store.desconectar("Este celular foi desconectado no Gestor Money.")
         Sincronizacao.cancelarTudo(ctx)
-        mostrar(ctx, 2, "Gestor Money", "Este celular foi desconectado. A captura foi desligada.")
+        mostrar(ctx, 2, "Gestor Money", "Este celular foi desconectado. Os avisos do banco foram desligados.")
     }
 }

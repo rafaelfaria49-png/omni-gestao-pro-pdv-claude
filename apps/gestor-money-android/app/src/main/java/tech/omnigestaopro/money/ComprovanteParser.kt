@@ -28,6 +28,8 @@ object ComprovanteParser {
         val nome: String?,
         /** Agendado, recusado, cancelado ou estornado: o usuário é avisado antes de enviar. */
         val naoConcluido: Boolean,
+        /** O próprio comprovante diz que deu certo; sem isso, a situação não é afirmada. */
+        val concluido: Boolean,
         /** Identificador oficial do Pix (E…), só para reconhecer o mesmo comprovante; não é enviado. */
         val idPix: String?,
     )
@@ -38,6 +40,7 @@ object ComprovanteParser {
     private val NAO_CONCLUIDO = Regex(
         "agendad[oa]|agendamento|\\bnegad[oa]|recusad[oa]|cancelad[oa]|estornad[oa]|\\bdevolvid[oa]|em processamento|em analise|nao (foi )?(aprovad|autorizad|realizad|efetuad|concluid|processad)[oa]",
     )
+    private val CONCLUIDO = Regex("\\b(concluid|realizad|efetuad|efetivad|aprovad)[oa]\\b|com sucesso")
     private val ASSUNTO = Regex("comprovante|\\bpix\\b|transferencia|transferid|pagamento|recibo|\\bcompra\\b|\\bted\\b|boleto|recebimento")
     private val MESES = listOf("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
 
@@ -89,6 +92,7 @@ object ComprovanteParser {
                 .mapNotNull { (re, nome) -> re.find(tudo)?.let { it.range.first to nome } }.minByOrNull { it.first }?.second,
             nome = nome(limpas, norm, if (tipo != null && entrada(tipo)) ORIGEM else DESTINO),
             naoConcluido = NAO_CONCLUIDO.containsMatchIn(tudo),
+            concluido = !NAO_CONCLUIDO.containsMatchIn(tudo) && CONCLUIDO.containsMatchIn(tudo),
             idPix = idPix,
         )
     }
