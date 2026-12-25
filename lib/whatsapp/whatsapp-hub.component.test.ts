@@ -114,3 +114,26 @@ describe("conversa aberta", () => {
     expect(chamadas.filter((c) => c.url === "/api/whatsapp/send")).toHaveLength(1)
   })
 })
+
+describe("troca de loja", () => {
+  it("lista que chega atrasada da loja anterior é descartada", async () => {
+    const nomes: Record<string, string> = { "loja-a": "Cliente da A", "loja-b": "Cliente da B" }
+    let soltarA = () => {}
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const id = Object.values(init?.headers ?? {}).find((v) => String(v).startsWith("loja-")) as string
+      if (url === "/api/whatsapp/conversations" && id === "loja-a") await new Promise<void>((r) => { soltarA = r })
+      return { ok: true, status: 200, json: async () => ({ conversations: [conversa(id, nomes[id])], numeroConectado: true, quickReplies: [], etiquetas: [] }) }
+    }))
+    const props = { visivel: true, pedido: null, onEstado: vi.fn(), onVoltarParaConversas: vi.fn(), onGerenciarRespostas: vi.fn() }
+    loja.lojaAtivaId = "loja-a"
+    const { rerender } = render(React.createElement(WhatsAppInbox, props))
+    loja.lojaAtivaId = "loja-b"
+    rerender(React.createElement(WhatsAppInbox, { ...props }))
+    await screen.findByText("Cliente da B")
+    soltarA()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(screen.queryByText("Cliente da A")).toBeNull()
+    expect(screen.getByText("Cliente da B")).toBeTruthy()
+    loja.lojaAtivaId = "loja-teste"
+  })
+})

@@ -151,6 +151,8 @@ export default function WhatsAppInbox({ visivel, pedido, onEstado, onVoltarParaC
       const res = await fetch("/api/whatsapp/conversations", { headers: apiHeaders })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = (await res.json()) as { conversations?: WaConversation[]; numeroConectado?: boolean | null }
+      // A pessoa trocou de loja enquanto a resposta vinha: as conversas da outra loja não entram aqui.
+      if (prevLojaRef.current !== apiHeaders[ASSISTEC_LOJA_HEADER]) return
       setConversations(data.conversations ?? [])
       setNumeroConectado(data.numeroConectado ?? null)
       setOnline(true)
