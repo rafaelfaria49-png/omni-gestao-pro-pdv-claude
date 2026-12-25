@@ -119,22 +119,22 @@ Release `e6c1a5a0f253` publicada por `publish-staging.sh` (trava código×schema
 3. Desconectar: no painel (Conexões) ou no app (Captura › Desconectar).
 
 ## 8. Homologação assistida no S22 — roteiro e evidências
-Nada abaixo está homologado até o Founder executar no aparelho. Para cada item: print do celular + print do painel (sem valores reais de conta/cartão visíveis).
+Executado em 22/12/2026 no S22 (SM-S901E, Android 16) com o app 1.0.0 e avisos gerados por um aplicativo de teste. Avisos reais do PagBank foram vistos em 23/12 e o formato deles virou teste com dados fictícios.
 
 | # | Item | Como | Esperado | Resultado |
 |---|---|---|---|---|
-| H1 | Login | Abrir o app pareado → login da conta de teste no WebView | Painel do Gestor Money | ☐ |
-| H2 | Pareamento por QR | Gerar código → câmera do S22 no QR → abrir com o app | Celular aparece ATIVO em Conexões (modelo SM-S901…) | ☐ |
-| H3 | Pareamento por código | Desconectar → gerar outro → digitar | ATIVO; o anterior fica REVOGADO | ☐ |
-| H4 | Consentimento | App › Captura → ler aviso → ligar → Android "Acesso a notificações" → permitir → marcar **1** banco | Painel mostra captura ligada + o banco escolhido | ☐ |
-| H5 | Pix recebido | Receber um Pix pequeno (ex.: R$ 1,00 de outra conta sua) | Pendente em Conexões › Capturas com valor e instituição, sem chave/conta | ☐ |
-| H6 | Compra no cartão | Uma compra pequena no cartão do banco marcado | Pendente "Compra no cartão" | ☐ |
-| H7 | Confirmação | Confirmar a captura do H5 → escolher conta/categoria | Lançamento criado no Gestor Money; captura CONFIRMADA | ☐ |
-| H8 | Sincronização offline | Modo avião → gerar notificação → tirar do modo avião | Chega em até ~15 min (WorkManager) | ☐ |
-| H9 | Sem duplicar | Dois Pix iguais em sequência | 2º marcado "possível duplicata"; nada é lançado sozinho | ☐ |
-| H10 | Código/OTP descartado | Receber um código de verificação do banco | **Não** aparece no painel | ☐ |
-| H11 | Revogação | Painel › Conexões › Desconectar | App volta à tela de pareamento; fila e token apagados | ☐ |
-| H12 | Reinstalação | Desinstalar → instalar → parear de novo | Registro antigo REVOGADO "app reinstalado neste celular" | ☐ |
+| H1 | Login | Abrir o app pareado → login da conta de teste no WebView | Painel do Gestor Money | OK |
+| H2 | Pareamento por QR | Gerar código → câmera do S22 no QR → abrir com o app | Celular aparece ATIVO em Conexões (modelo SM-S901…) | PARCIAL: link do QR pareou; câmera do S22 não usada |
+| H3 | Pareamento por código | Desconectar → gerar outro → digitar | ATIVO; o anterior fica REVOGADO | OK |
+| H4 | Consentimento | App › Captura → ler aviso → ligar → Android "Acesso a notificações" → permitir → marcar **1** banco | Painel mostra captura ligada + o banco escolhido | OK |
+| H5 | Pix recebido | Receber um Pix pequeno (ex.: R$ 1,00 de outra conta sua) | Pendente em Conexões › Capturas com valor e instituição, sem chave/conta | OK (aviso sintético) |
+| H6 | Compra no cartão | Uma compra pequena no cartão do banco marcado | Pendente "Compra no cartão" | OK (aviso sintético) |
+| H7 | Confirmação | Confirmar a captura do H5 → escolher conta/categoria | Lançamento criado no Gestor Money; captura CONFIRMADA | OK |
+| H8 | Sincronização offline | Modo avião → gerar notificação → tirar do modo avião | Chega em até ~15 min (WorkManager) | OK |
+| H9 | Sem duplicar | Dois Pix iguais em sequência | 2º marcado "possível duplicata"; nada é lançado sozinho | OK |
+| H10 | Código/OTP descartado | Receber um código de verificação do banco | **Não** aparece no painel | OK (aviso sintético) |
+| H11 | Revogação | Painel › Conexões › Desconectar | App volta à tela de pareamento; fila e token apagados | OK |
+| H12 | Reinstalação | Desinstalar → instalar → parear de novo | Registro antigo REVOGADO "app reinstalado neste celular" | OK |
 
 Risco a observar no H5/H6: o Android 15 / One UI 7 entrega como "conteúdo sensível oculto" notificações que o sistema classifica como OTP; o app descarta essas (comportamento correto). Se um banco cair nessa regra para Pix, registrar o banco: é proteção nativa e não deve ser contornada.
 
@@ -150,8 +150,34 @@ Autorizado pelo Founder **só no ambiente de teste**. Consulta apenas; nenhuma p
 - **Conferido no staging (2026-12-25, versão 993c683, Loja Preview Sintética):** 2026 inteiro = R$ 2.189,80 em 14 vendas, 22 produtos e 4 OS, iguais aos relatórios Geral, Produtos e OS do próprio sistema.
 - **Fora do escopo:** estoque, lucro/CMV e a última venda isolada.
 
+## 10. App 1.2.x no S22 (2026-12-25)
+S22 físico, ambiente de teste. App 1.2.0 instalado por cima da 1.1.1 e depois a 1.2.1, mantendo conexão e permissão de avisos. Produção não foi tocada.
+
+| Conferência | Resultado |
+|---|---|
+| Abertura | cerca de 0,6 s |
+| Digital do sensor | abre; recusada, o app continua trancado; tranca de novo depois do prazo |
+| Telas: Início, Movimentos, Cartões, Dívidas, Contas, Categorias, Relatórios, Segurança, Avisos do banco | OK |
+| Assistente na loja de teste | vendas do dia e do mês certas (R$ 2.189,80 em 14 vendas) |
+| Dívida fictícia de R$ 100,00 em 3 parcelas | R$ 33,34 + 33,33 + 33,33; parcela 1 paga, depois quitação de R$ 66,66 |
+| Planilha | salva em Downloads com o conteúdo certo |
+| Compartilhar comprovante fictício | valor, banco e destinatário lidos no aparelho; foi para conferir, abriu preenchido e foi descartado sem lançar |
+| Trancar "Na hora" | trancou assim que o app saiu da frente |
+| "Abrir com os valores escondidos" | ligada na tela Segurança; a abertura com valores escondidos foi vista só no celular virtual, falta no S22 |
+
+**Defeitos achados no aparelho e corrigidos:**
+- Perfil sem categoria não conseguia registrar dívida, gasto, entrada nem compra no cartão. Agora existe "Sem categoria" (5ce9846).
+- Perfil sem conta, ou transferência com uma conta só, ficava sem saída. Agora a tela avisa e leva a Contas (5d10475).
+- Trancado, o app ainda entregava o conteúdo a leitores de tela; e o ícone de "Destrancar" saía escuro (9a95529, app 1.2.1). Conferido: trancado, só a capa é lida.
+- O convite "mais informações" do aviso virava nome de loja (9a95529). Provado em teste; falta ver num aviso real.
+
+**Não conferido:** voz e foto nas telas novas (conta da OpenAI sem crédito), comprovante real do PagBank e compra no crédito com cartão cadastrado.
+
+- APK: `GestorMoney-1.2.1-staging.apk` (versionCode 5), SHA-256 `2e814f10cb06d55eb527b84beea3fb92904a4402d259690ea2e5e9da2a0300a0`.
+- Página: versão 5d10475fc847 no ambiente de teste, sem migration nova.
+
 ## 7. Pendências externas reais
-- **Meta:** App Review **Não enviado** (rascunho com `whatsapp_business_messaging`, `whatsapp_business_management`, `public_profile`); empresa **Verificada**; app **Publicado**. Faltam: aceite dos textos legais e publicação de `/terms` + `/data-deletion` (PR #433), vídeos de demonstração, instruções ao revisor e o **envio pelo Founder**. #3441107 só some após acesso avançado aprovado.
+- **Meta:** App Review **enviado em 23/12/2026, em análise** (não é aprovação). Não bloqueia o app Android.
 - **Banco:** autorização para aplicar a migration desta entrega em produção.
-- **Celular:** homologação H1–H12 (§8) no S22 do Founder — staging pronto desde 2026-12-21.
+- **Celular:** ver os itens não conferidos do §10.
 - **Distribuição futura:** Play Store exige declaração de uso de `NotificationListenerService` e política de dados financeiros; até lá, APK privado assinado (chave fora do repositório).
