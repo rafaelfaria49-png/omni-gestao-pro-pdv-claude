@@ -19,6 +19,7 @@ import {
   inspecionarPromptInjectionMidia,
   LIMITES_MIDIA,
   MIMES_DOCUMENTO_ACEITOS,
+  SITUACOES_PAGAMENTO_DOCUMENTO,
   TIPOS_DOCUMENTO_FINANCEIRO,
   type CodigoErroMidia,
   type DocumentoExtraido,
@@ -28,6 +29,7 @@ import {
   type PortaExtracaoDocumento,
   type ResultadoDocumentoG010,
   type ResultadoExtracaoDocumentoProvider,
+  type SituacaoPagamentoDocumento,
   type TipoDocumentoFinanceiro,
 } from "./contratos"
 
@@ -46,6 +48,7 @@ const LEGIBILIDADES_VALIDAS = new Set<LegibilidadeDocumento>([
   "CORTADA",
 ])
 const TIPOS_VALIDOS = new Set<TipoDocumentoFinanceiro>(TIPOS_DOCUMENTO_FINANCEIRO)
+const SITUACOES_VALIDAS = new Set<string>(SITUACOES_PAGAMENTO_DOCUMENTO)
 const FORMAS_PAGAMENTO_VALIDAS = new Set<FormaPagamento>([
   "pix",
   "dinheiro",
@@ -73,13 +76,25 @@ Responda APENAS um objeto JSON válido com estas chaves (use null quando desconh
 - "legibilidade": "LEGIVEL" | "PARCIAL" | "ILEGIVEL" | "CORTADA"
 - "tipoDocumento": "COMPROVANTE_PIX" | "RECIBO" | "CUPOM_FISCAL" | "NOTA_FISCAL" | "BOLETO" | "CONTA_A_PAGAR" | "FATURA" | "COMPROVANTE_BANCARIO" | "EXTRATO" | "DOCUMENTO_COMERCIAL" | "COMPROVANTE_VENDA_NAO_FISCAL" | "NAO_FINANCEIRO"
 - Use "COMPROVANTE_VENDA_NAO_FISCAL" quando o documento registrar uma venda e estiver explícito que é não fiscal ou que não tem valor fiscal. Identifique o estabelecimento como emitente. Não interprete a venda do ponto de vista de quem enviou o arquivo.
-- "emitente": string | null
-- "destinatario": string | null
-- "fornecedor": string | null
+- Como escolher o tipo:
+  - "CUPOM_FISCAL": cupom de compra em loja, mercado, posto ou farmácia, inclusive NFC-e, SAT, ECF e "Documento Auxiliar da Nota Fiscal de Consumidor Eletrônica".
+  - "NOTA_FISCAL": NF-e/DANFE ou NFS-e.
+  - "COMPROVANTE_PIX": qualquer tela ou comprovante de Pix (enviado, recebido ou agendado).
+  - "COMPROVANTE_BANCARIO": pagamento de boleto ou conta já efetuado, transferência, depósito, ou via do cliente de maquininha de cartão.
+  - "BOLETO"/"CONTA_A_PAGAR"/"FATURA": cobrança ainda a pagar. Um comprovante de pagamento de boleto NÃO é "BOLETO".
+  - "COMPROVANTE_VENDA_NAO_FISCAL": SOMENTE quando estiver impresso "não fiscal", "sem valor fiscal" ou "via do estabelecimento". Nunca para NFC-e ou para a via do cliente.
+  - "NAO_FINANCEIRO": foto ou texto sem dados financeiros (nesse caso "legibilidade" descreve só a nitidez da imagem).
+- "situacaoPagamento": "PAGO" | "RECEBIDO" | "AGENDADO" | "PENDENTE" | null. Use "RECEBIDO" quando a tela diz que o dono dela recebeu o dinheiro ("Pix recebido", "você recebeu"); "AGENDADO" quando o pagamento ainda vai acontecer; "PAGO" quando diz pago, enviado, efetuado ou aprovado; "PENDENTE" para cobrança em aberto; null se não estiver claro.
+- "emitente": string | null (quem vendeu ou emitiu; em Pix e transferência, a pessoa ou empresa que ENVIOU o dinheiro, nunca o banco)
+- "destinatario": string | null (em Pix, transferência e pagamento, quem RECEBEU o dinheiro, nunca o banco)
+- "fornecedor": string | null (o vendedor ou beneficiário; nunca quem pagou, nunca o banco)
 - "data": "YYYY-MM-DD" | null
 - "hora": "HH:mm:ss", ou "HH:mm" quando não constarem segundos | null
-- "vencimento": "YYYY-MM-DD" | null
-- "valorTotalCentavos": string inteira positiva em centavos (ex.: "15000" para R$ 150,00) | null
+- "vencimento": "YYYY-MM-DD" | null (em pagamento agendado, a data em que ele será feito)
+- "valorTotalCentavos": o valor final da compra ou do pagamento, já com descontos e acréscimos (em cupom, a linha "valor a pagar" ou "total"; não o subtotal). O dinheiro entregue pelo cliente (linha "dinheiro", "valor pago" ou "valor recebido" acima do troco) NÃO é o total. String inteira positiva em centavos (ex.: "15000" para R$ 150,00) | null
+- "valoresPagosCentavos": array de strings inteiras positivas em centavos | null (copie o valor de cada meio de pagamento impresso, um item por linha: dinheiro, débito, crédito, Pix; não some, não desconte o troco e não repita a mesma quantia impressa como "valor pago" e como "dinheiro")
+- "trocoCentavos": string inteira positiva em centavos | null (a linha "troco"; null se for zero ou não existir)
+- "viaMaquininha": "CLIENTE" | "ESTABELECIMENTO" | null (só para comprovante de maquininha de cartão, conforme impresso "via do cliente" ou "via do estabelecimento")
 - "valoresCandidatosCentavos": array de strings inteiras positivas em centavos | null
 - "descontoCentavos": string inteira positiva em centavos | null
 - "jurosCentavos": string inteira positiva em centavos | null
@@ -93,6 +108,36 @@ Responda APENAS um objeto JSON válido com estas chaves (use null quando desconh
 - "textoResumo": resumo curto e factual em pt-BR (máx. 300 chars) | null`
 
 // ─── Sanitizadores puros ───────────────────────────────────────────────────
+
+/**
+ * O gasto é o que saiu do bolso: pagamentos menos o troco. O leitor só copia as linhas; a conta é feita
+ * aqui. Quando ela não fecha com o total impresso, o valor fica em aberto e o assistente pergunta.
+ */
+function conferirValorPago(
+  total: string | undefined,
+  pagamentos: Array<string | undefined>,
+  troco: string | undefined,
+  desconto: string | undefined,
+): { total?: string; candidatos?: string[]; pagoComTroco?: DocumentoExtraido["pagoComTroco"] } {
+  const somar = (valores: Array<string | undefined>) => valores.reduce((soma, valor) => soma + BigInt(valor ?? 0), BigInt(0))
+  const pago = somar(pagamentos)
+  const t = BigInt(total ?? 0)
+  const d = BigInt(desconto ?? 0)
+  const zero = BigInt(0)
+  if (!troco) return { total: d > zero && pago > zero && pago < t ? String(pago) : total }
+
+  const c = BigInt(troco)
+  const liquido = pago - c
+  if (liquido > zero && (t === zero || t === liquido || t === pago || t - d === liquido)) {
+    return { total: String(liquido), pagoComTroco: { entregueCentavos: String(pago), trocoCentavos: troco } }
+  }
+  // Trocas comuns do leitor: "pago" já veio sem o troco, ou o troco veio repetido na lista de pagamentos.
+  if (pago > zero && (pago === t - c || (d > zero && pago === t - d))) return { total: String(pago) }
+  const semTroco = pagamentos.indexOf(troco)
+  if (t > zero && semTroco >= 0 && somar(pagamentos.filter((_, i) => i !== semTroco)) - c === t) return { total }
+  const candidatos = [t, liquido > zero ? liquido : t - c].filter(v => v > zero).map(String)
+  return candidatos.length ? { candidatos } : {}
+}
 
 function sanitizarCentavos(valor: unknown): string | undefined {
   if (valor === null || valor === undefined) return undefined
@@ -260,8 +305,14 @@ export function sanitizarDocumentoExtraido(
   const hora = HORA_CIVIL_RE.test(horaDeclarada) ? horaDeclarada : undefined
   const vencimento = sanitizarDataCivil(obj.vencimento)
 
-  const valorTotalCentavos = sanitizarCentavos(obj.valorTotalCentavos)
   const descontoCentavos = sanitizarCentavos(obj.descontoCentavos)
+  const valorLido = conferirValorPago(
+    sanitizarCentavos(obj.valorTotalCentavos),
+    Array.isArray(obj.valoresPagosCentavos) ? obj.valoresPagosCentavos.slice(0, 10).map(sanitizarCentavos) : [],
+    sanitizarCentavos(obj.trocoCentavos),
+    descontoCentavos,
+  )
+  const valorTotalCentavos = valorLido.total
   const jurosCentavos = sanitizarCentavos(obj.jurosCentavos)
   const multaCentavos = sanitizarCentavos(obj.multaCentavos)
 
@@ -279,6 +330,7 @@ export function sanitizarDocumentoExtraido(
     }
     if (lista.length > 0) valoresCandidatosCentavos = lista
   }
+  if (valorLido.candidatos) valoresCandidatosCentavos = valorLido.candidatos
 
   const formaPagamento = sanitizarFormaPagamento(obj.formaPagamento)
   const identificadorTransacao = sanitizarTextoCampo(
@@ -300,8 +352,17 @@ export function sanitizarDocumentoExtraido(
   const expressaoNaoFiscal = /\b(?:nao fiscal|nao (?:e |tem )?(?:valor |documento )?fiscal|sem valor fiscal)\b/
   const tipoDocumento = tipoComercial && numeroVenda && expressaoNaoFiscal.test(normalizarTexto(textoResumo ?? ""))
     ? "COMPROVANTE_VENDA_NAO_FISCAL"
-    : tipoDetectado ?? "NAO_FINANCEIRO"
-  const efeitoFinanceiro = efeitoFinanceiroDoDocumento(tipoDocumento, numeroVenda)
+    // Via do cliente da maquininha: quem enviou foi quem pagou.
+    : tipoDetectado === "COMPROVANTE_VENDA_NAO_FISCAL" && obj.viaMaquininha === "CLIENTE" && !numeroVenda
+      ? "COMPROVANTE_BANCARIO"
+    // Via do estabelecimento: pode ser venda da própria loja; o motor pergunta.
+    : tipoDetectado === "COMPROVANTE_BANCARIO" && obj.viaMaquininha === "ESTABELECIMENTO"
+      ? "COMPROVANTE_VENDA_NAO_FISCAL"
+      : tipoDetectado ?? "NAO_FINANCEIRO"
+  const situacaoDeclarada = typeof obj.situacaoPagamento === "string" ? obj.situacaoPagamento.trim().toUpperCase() : ""
+  const situacaoPagamento = SITUACOES_VALIDAS.has(situacaoDeclarada)
+    ? situacaoDeclarada as SituacaoPagamentoDocumento : undefined
+  const efeitoFinanceiro = efeitoFinanceiroDoDocumento(tipoDocumento, numeroVenda, situacaoPagamento)
 
   let itens: ItemDocumentoExtraido[] | undefined
   if (Array.isArray(obj.itens)) {
@@ -350,6 +411,7 @@ export function sanitizarDocumentoExtraido(
   return {
     legibilidade,
     tipoDocumento,
+    ...(situacaoPagamento !== undefined ? { situacaoPagamento } : {}),
     efeitoFinanceiro,
     ...(emitente !== undefined ? { emitente } : {}),
     ...(destinatario !== undefined ? { destinatario } : {}),
@@ -358,6 +420,7 @@ export function sanitizarDocumentoExtraido(
     ...(hora !== undefined ? { hora } : {}),
     ...(vencimento !== undefined ? { vencimento } : {}),
     ...(valorTotalCentavos !== undefined ? { valorTotalCentavos } : {}),
+    ...(valorLido.pagoComTroco ? { pagoComTroco: valorLido.pagoComTroco } : {}),
     ...(valoresCandidatosCentavos !== undefined ? { valoresCandidatosCentavos } : {}),
     ...(descontoCentavos !== undefined ? { descontoCentavos } : {}),
     ...(jurosCentavos !== undefined ? { jurosCentavos } : {}),
@@ -388,6 +451,9 @@ export function avisoHonestidadeDocumento(doc: DocumentoExtraido): string {
     case "COMPRA_A_CONFIRMAR_PAGAMENTO":
       return "Identifiquei uma compra (nota/cupom) — este documento sozinho não comprova que já foi pago."
     case "OBRIGACAO_NAO_PAGA":
+      if (doc.situacaoPagamento === "AGENDADO") {
+        return "Identifiquei um pagamento agendado — o dinheiro ainda não saiu. Posso anotar como conta a pagar."
+      }
       return "Identifiquei um boleto/conta a pagar — este documento representa uma obrigação e não comprova pagamento."
     case "COMPROVANTE_PAGAMENTO_DECLARADO":
       return "Identifiquei um comprovante de pagamento (Pix/recibo/bancário) — confira os dados; um comprovante sozinho não substitui confirmação bancária autenticada."
@@ -780,8 +846,14 @@ export function criarProviderDocumentoSimulado(
  * - Nos demais documentos (NF, cupom, boleto, recibo comercial), `emitente` é o fornecedor.
  */
 export function resolverContraparteDocumento(
-  doc: Pick<DocumentoExtraido, "tipoDocumento" | "fornecedor" | "destinatario" | "emitente">
+  doc: Pick<DocumentoExtraido, "tipoDocumento" | "fornecedor" | "destinatario" | "emitente" | "situacaoPagamento" | "formaPagamento">
 ): string | undefined {
+  // Em Pix/transferência a outra parte depende do sentido do dinheiro; nunca o próprio dono do comprovante.
+  if ((doc.tipoDocumento === "COMPROVANTE_PIX" || doc.tipoDocumento === "COMPROVANTE_BANCARIO") && doc.situacaoPagamento) {
+    if (doc.situacaoPagamento === "RECEBIDO") return doc.emitente
+    const cartao = doc.formaPagamento === "credito" || doc.formaPagamento === "debito"
+    return doc.destinatario ?? doc.fornecedor ?? (cartao ? doc.emitente : undefined)
+  }
   if (doc.fornecedor) return doc.fornecedor
   if (doc.tipoDocumento === "COMPROVANTE_PIX" || doc.tipoDocumento === "COMPROVANTE_BANCARIO") {
     return doc.destinatario ?? doc.emitente

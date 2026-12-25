@@ -64,6 +64,10 @@ import { prepararRevisaoGasto } from "@/lib/gastos/operacoes"
 import { createRealBoundaryGateway } from "@/lib/gestor-money/gateway"
 import { hojeSaoPaulo, inicioDiaSaoPauloIso } from "@/lib/gestor-money/money"
 import { projetarRelatorioFinanceiro } from "@/lib/gestor-money/reports"
+import { somarMeses } from "@/lib/gastos/parcelas"
+import { contasDoMes } from "@/lib/gestor-money/inicio"
+import { pagarDividaReal, registrarDividaReal } from "@/lib/gestor-money/server/operations-adapter"
+import { cadastrosGestorMoney } from "@/lib/gestor-money-assistente/adaptador-servidor"
 import {
   definirStorageComprovantesTeste,
 } from "@/lib/gestor-money/server/documents-adapter"
@@ -81,6 +85,7 @@ import {
 import { GET as cartaoLimitesGet } from "@/app/api/gestor-money/cartoes/[cartaoId]/limites/route"
 import { GET as documentosGet, POST as documentosPost } from "@/app/api/gestor-money/documentos/route"
 import { GET as documentoDownloadGet } from "@/app/api/gestor-money/documentos/[documentoId]/download/route"
+import { POST as documentoVinculoPost } from "@/app/api/gestor-money/documentos/[documentoId]/vinculo/route"
 import { GET as assistenteGet } from "@/app/api/gestor-money/assistente/route"
 import { GET as movimentacoesGet, POST as movimentacoesPost } from "@/app/api/gestor-money/movimentacoes/route"
 
@@ -117,6 +122,12 @@ function inProcessFetch(input: RequestInfo | URL, init?: RequestInit): Promise<R
   if (docDownloadMatch) {
     return documentoDownloadGet(req, {
       params: Promise.resolve({ documentoId: decodeURIComponent(docDownloadMatch[1]) }),
+    })
+  }
+  const docVinculoMatch = /^\/api\/gestor-money\/documentos\/([^/]+)\/vinculo$/.exec(pathname)
+  if (docVinculoMatch) {
+    return documentoVinculoPost(req, {
+      params: Promise.resolve({ documentoId: decodeURIComponent(docVinculoMatch[1]) }),
     })
   }
   if (pathname === "/api/gestor-money/assistente") return assistenteGet(req)
@@ -757,8 +768,31 @@ describe.skipIf(!pgConfig.enabled)(
       expect(listBody.documentos.some((d: { id: string }) => d.id === doc.id)).toBe(true)
       expect(listBody.storageDiagnostico.gate).toBe("G003-STORAGE")
 
-      // U2 NÃO consegue listar nem baixar URL temporária do documento privado de U1 (403)
+      // Comprovante guardado sozinho e ligado depois a um lançamento do mesmo perfil
+      const avulso = await gw.enviarComprovante(selPessoal, {
+        nomeArquivo: "avulso.txt", conteudoBase64: Buffer.from("comprovante-avulso").toString("base64"),
+      })
+      const categoria = await gw.criarCategoria(selPessoal, { nome: "Transporte sintético", natureza: "DESPESA" })
+      await gw.registrarDespesa(selPessoal, {
+        descricao: "Combustível sintético", valorCentavos: "4237", dataGasto: hojeSaoPaulo(), pagoAgora: true,
+        categoriaId: categoria.operacaoId, carteiraId: contaP.operacaoId, formaPagamento: "pix",
+      })
+      const lancamento = (await gw.obterMovimentacoes!(selPessoal, { dataInicio: hojeSaoPaulo(), dataFim: hojeSaoPaulo() }))
+        .find(linha => linha.classe === "despesa")!
+      const doSnapshot = async (id: string) => (await gw.obterSnapshot(selPessoal))!.documentos.find(d => d.id === id)
+      expect((await doSnapshot(avulso.id))?.alvoTipo).toBeUndefined()
+      await gw.vincularComprovante(selPessoal, avulso.id, { tipo: "MOVIMENTACAO", id: lancamento.id })
+      expect(await doSnapshot(avulso.id)).toMatchObject({
+        alvoTipo: "MOVIMENTACAO", alvoId: lancamento.id, alvoTitulo: "Combustível sintético", alvoValorCentavos: "4237",
+      })
+      expect(await doSnapshot(doc.id)).toMatchObject({ alvoTipo: "CONTA", alvoTitulo: "Conta Comprovante" })
+      await expect(gw.vincularComprovante(selPessoal, avulso.id, { tipo: "MOVIMENTACAO", id: "inexistente" })).rejects.toThrow()
+
+      // U2 NÃO consegue listar, ligar nem baixar URL temporária do documento privado de U1 (403)
       loginAs(s.U2, [s.L1])
+      await expect(gw.vincularComprovante(selPessoal, avulso.id, { tipo: "MOVIMENTACAO", id: lancamento.id })).rejects.toThrow()
+      // Nem ligar, pelo próprio perfil, um documento que é de outra pessoa
+      await expect(gw.vincularComprovante({ tipo: "PESSOAL", perfilId: s.P2 }, avulso.id, { tipo: "MOVIMENTACAO", id: lancamento.id })).rejects.toThrow()
       const crossDocList = await documentosGet(
         new Request(`http://localhost/api/gestor-money/documentos?tipo=PESSOAL&perfilId=${s.P1}`)
       )
@@ -1178,6 +1212,142 @@ describe.skipIf(!pgConfig.enabled)(
         else process.env.GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO = prevWaNum
       }
     })
+    it.each(["PESSOAL", "EMPRESA"] as const)("dívida em parcelas (%s): uma conta por mês, paga da mais antiga para a mais nova, com replay, quitação e estorno", async (tipo) => {
+      const s = await seedScenario()
+      loginAs(s.U1, [s.L1])
+      definirStorageComprovantesTeste(new DocumentoStorageFixture())
+      const seletor = tipo === "PESSOAL" ? ({ tipo, perfilId: s.P1 } as const) : ({ tipo, perfilId: s.E1, storeId: s.L1 } as const)
+      const acesso = await requireFinanceiroPerfilAccess(seletor, "edit")
+      if (!acesso.ok) throw new Error("acesso")
+      const ctx = acesso.contexto
+      const gw = createRealBoundaryGateway(inProcessFetch)
+      const [clock] = await prisma.$queryRaw<Array<{ instante: Date }>>`SELECT statement_timestamp() AS instante`
+      const hoje = hojeSaoPaulo(clock.instante)
+      const conta = await gw.criarConta(seletor, { nome: "Banco das parcelas", tipo: "banco", saldoInicialCentavos: "500000" })
+      const categoria = await gw.criarCategoria(seletor, { nome: "Casa sintética", natureza: "DESPESA", cor: "#10b981", icone: "tag" })
+      const contrato = await gw.enviarComprovante(seletor, {
+        nomeArquivo: "contrato-sintetico.txt", conteudoBase64: Buffer.from(`Contrato sintético ${tipo}`).toString("base64"),
+      })
+      const divida = { credor: "Loja de Móveis Sintética", descricao: "Sofá sintético", valorOriginalCentavos: "100000",
+        categoriaId: categoria.operacaoId, vencimento: hoje, parcelasTotal: 3, documentoId: contrato.id }
+
+      const chave = randomUUID()
+      const criada = await registrarDividaReal(ctx, divida, chave)
+      expect((await registrarDividaReal(ctx, divida, chave)).operacaoId).toBe(criada.operacaoId)
+      await expect(registrarDividaReal(ctx, { ...divida, parcelasTotal: 4 }, chave)).rejects.toMatchObject({ code: "grupo_conteudo_divergente" })
+      await expect(gw.registrarDivida(seletor, { ...divida, valorOriginalCentavos: "2" })).rejects.toThrow(/pequeno demais/)
+
+      let snap = (await gw.obterSnapshot(seletor))!
+      expect(snap.pagar.map(t => [t.valorCentavos, t.vencimento, t.parcelaTexto]).sort((a, b) => String(a[1]).localeCompare(String(b[1])))).toEqual([
+        ["33334", hoje, "1/3"], ["33333", somarMeses(hoje, 1), "2/3"], ["33333", somarMeses(hoje, 2), "3/3"],
+      ])
+      expect(snap.dividas).toHaveLength(1)
+      expect(snap.dividas[0]).toMatchObject({ credor: divida.credor, valorOriginalCentavos: "100000", saldoRestanteCentavos: "100000",
+        parcelasPagas: 0, parcelasTotal: 3, status: "aberta", vencimento: hoje, historico: [{ tipo: "CRIACAO", valorCentavos: "100000" }] })
+      expect(snap.dividasAbertasCentavos).toBe("100000")
+      // O Início cobra só a parcela do mês, não a dívida inteira.
+      expect(contasDoMes(snap)).toMatchObject({ aPagarCentavos: "33334", contas: [{ titulo: "Sofá sintético (1/3)", dividaId: snap.dividas[0].id }] })
+      expect(await cadastrosGestorMoney.listarTitulosAbertos(ctx)).toMatchObject([
+        { descricao: "Sofá sintético (parcela 1/3)", contraparte: divida.credor, restanteCentavos: "33334", vencimento: hoje }])
+
+      const pagar = { dividaId: snap.dividas[0].id, quitar: false, carteiraId: conta.operacaoId, formaPagamento: "pix", dataPagamento: hoje } as const
+      await expect(gw.pagarDivida(seletor, { ...pagar, valorCentavos: "100001" })).rejects.toMatchObject({ code: "valor_acima_saldo_titulo" })
+      const chavePagamento = randomUUID()
+      const primeira = await pagarDividaReal(ctx, { ...pagar, valorCentavos: "33334" }, chavePagamento)
+      expect((await pagarDividaReal(ctx, { ...pagar, valorCentavos: "33334" }, chavePagamento)).operacaoId).toBe(primeira.operacaoId)
+      snap = (await gw.obterSnapshot(seletor))!
+      expect(snap.dividas[0]).toMatchObject({ id: pagar.dividaId, parcelasPagas: 1, saldoRestanteCentavos: "66666", status: "parcial", vencimento: somarMeses(hoje, 1),
+        parcelasAbertas: [{ numero: 2, restanteCentavos: "33333" }, { numero: 3, restanteCentavos: "33333" }] })
+      expect(contasDoMes(snap)).toMatchObject({ aPagarCentavos: "0", contas: [{ titulo: "Sofá sintético (2/3)" }] })
+      expect(snap.saldoDisponivelCentavos).toBe("466666")
+
+      // Um valor maior que a parcela segue para a próxima, num pagamento só.
+      await gw.pagarDivida(seletor, { ...pagar, valorCentavos: "40000" })
+      snap = (await gw.obterSnapshot(seletor))!
+      expect(snap.dividas[0]).toMatchObject({ parcelasPagas: 2, saldoRestanteCentavos: "26666", parcelasAbertas: [{ numero: 3, restanteCentavos: "26666" }] })
+      expect(snap.dividas[0].historico.at(-1)).toMatchObject({ valorCentavos: "40000", observacao: "Parcelas 2 a 3 de 3" })
+
+      const terceira = { dataInicio: somarMeses(hoje, 2).slice(0, 8) + "01", dataFim: somarMeses(hoje, 2) }
+      expect(await gw.obterMovimentacoes!(seletor, terceira)).toMatchObject([
+        { classe: "a_pagar", descricao: "Sofá sintético (3/3)", valorCentavos: "26666", documentos: [{ id: contrato.id }] }])
+
+      await gw.pagarDivida(seletor, { ...pagar, quitar: true })
+      snap = (await gw.obterSnapshot(seletor))!
+      expect(snap.dividas[0]).toMatchObject({ status: "quitada", parcelasPagas: 3, saldoRestanteCentavos: "0", parcelasAbertas: [] })
+      expect(snap.dividas[0].historico).toHaveLength(4)
+      expect(snap).toMatchObject({ despesasCentavos: "100000", saldoDisponivelCentavos: "400000", proximosVencimentos: [] })
+      expect(await cadastrosGestorMoney.listarTitulosAbertos(ctx)).toEqual([])
+      await expect(gw.pagarDivida(seletor, { ...pagar, quitar: true })).rejects.toMatchObject({ code: "valor_acima_saldo_titulo" })
+
+      // Estornar o pagamento que alcançou duas parcelas reabre as duas.
+      const doMes = await gw.obterMovimentacoes!(seletor, { dataInicio: hoje.slice(0, 8) + "01", dataFim: hoje })
+      expect(doMes.map(m => m.valorCentavos).sort()).toEqual(["26666", "33334", "40000"])
+      await gw.ajustarMovimentacao!(seletor, { tipo: "estornar", data: hoje, motivo: "Pagamento em duplicidade", chave: randomUUID(),
+        movimentoId: doMes.find(m => m.valorCentavos === "40000")!.id, valorCentavos: "40000" })
+      snap = (await gw.obterSnapshot(seletor))!
+      expect(snap.dividas[0]).toMatchObject({ status: "parcial", parcelasPagas: 1, saldoRestanteCentavos: "40000",
+        parcelasAbertas: [{ numero: 2, restanteCentavos: "33333" }, { numero: 3, restanteCentavos: "6667" }] })
+      expect(snap.saldoDisponivelCentavos).toBe("440000")
+      if (tipo === "EMPRESA") {
+        // Parcela cancelada pelo Financeiro da loja sai da cobrança sem renumerar as demais.
+        const segunda = snap.pagar.find(t => t.parcelaTexto === "2/3")!
+        await prisma.contaPagarTitulo.update({ where: { id: segunda.id }, data: { status: "cancelado" } })
+        expect((await gw.obterSnapshot(seletor))!.dividas[0]).toMatchObject({ parcelasPagas: 2, parcelasTotal: 3, saldoRestanteCentavos: "6667",
+          parcelasAbertas: [{ numero: 3 }] })
+      }
+
+      loginAs(s.U2, [s.L1])
+      if (tipo === "PESSOAL") {
+        await expect(gw.pagarDivida({ tipo, perfilId: s.P2 }, { ...pagar, quitar: true })).rejects.toMatchObject({ code: "titulo_indisponivel" })
+      }
+    })
+
+    it.each(["PESSOAL", "EMPRESA"] as const)("perfil sem nenhuma categoria (%s): gasto, entrada, dívida e compra no cartão são lançados como Sem categoria", async (tipo) => {
+      const s = await seedScenario()
+      loginAs(s.U1, [s.L1])
+      const seletor = tipo === "PESSOAL" ? ({ tipo, perfilId: s.P1 } as const) : ({ tipo, perfilId: s.E1, storeId: s.L1 } as const)
+      const gw = createRealBoundaryGateway(inProcessFetch)
+      const [clock] = await prisma.$queryRaw<Array<{ instante: Date }>>`SELECT statement_timestamp() AS instante`
+      const hoje = hojeSaoPaulo(clock.instante)
+      const conta = await gw.criarConta(seletor, { nome: "Primeira conta", tipo: "banco", saldoInicialCentavos: "50000" })
+      const cartao = await gw.criarCartao(seletor, { nome: "Primeiro cartão", bandeira: "Visa", ultimos4: "1234", fechamentoDia: 10, vencimentoDia: 17, limiteCentavos: "100000" })
+      expect((await gw.obterSnapshot(seletor))!.categorias.filter(c => c.ativo)).toEqual([])
+
+      const comum = { categoriaId: "", carteiraId: conta.operacaoId, formaPagamento: "pix" } as const
+      await gw.registrarDespesa(seletor, { ...comum, descricao: "Primeiro gasto", valorCentavos: "1000", dataGasto: hoje, pagoAgora: true })
+      await gw.registrarReceita(seletor, { ...comum, descricao: "Primeira entrada", valorCentavos: "3000", dataRecebimento: hoje, recebidoAgora: true })
+      await gw.registrarReceita(seletor, { ...comum, descricao: "Entrada prevista", valorCentavos: "700", dataRecebimento: hoje, recebidoAgora: false, vencimento: hoje })
+      await gw.registrarDivida(seletor, { credor: "Loja sintética", descricao: "Primeira dívida", valorOriginalCentavos: "10000", categoriaId: "", vencimento: hoje, parcelasTotal: 3 })
+      await gw.registrarCompraCartao(seletor, { cartaoId: cartao.operacaoId, descricao: "Primeira compra", estabelecimento: "Loja sintética",
+        valorTotalCentavos: "6000", parcelasTotal: 2, categoriaId: "", dataCompra: hoje })
+
+      const snap = (await gw.obterSnapshot(seletor))!
+      expect(snap.saldoDisponivelCentavos).toBe("52000")
+      expect(snap.eventos.filter(e => e.descricao.startsWith("Primeir")).map(e => [e.categoriaId, e.categoria])).toEqual([[null, "Sem categoria"], [null, "Sem categoria"]])
+      expect(snap.dividas[0]).toMatchObject({ categoriaId: null, categoriaNome: "Sem categoria", parcelasTotal: 3 })
+      expect(snap.cartoes[0]).toMatchObject({ usadoCentavos: "6000" })
+      // Uma categoria inventada continua recusada, sem gravar nada.
+      await expect(gw.registrarDespesa(seletor, { ...comum, categoriaId: "categoria-de-outro-perfil", descricao: "Não grava", valorCentavos: "100", dataGasto: hoje, pagoAgora: true })).rejects.toThrow()
+      expect((await gw.obterSnapshot(seletor))!.saldoDisponivelCentavos).toBe("52000")
+    })
+
+    it("dívida no limite de 120 parcelas grava e quita dentro do tempo da transação", async () => {
+      const s = await seedScenario()
+      loginAs(s.U1, [s.L1])
+      const seletor = { tipo: "PESSOAL", perfilId: s.P1 } as const
+      const gw = createRealBoundaryGateway(inProcessFetch)
+      const conta = await gw.criarConta(seletor, { nome: "Banco longo", tipo: "banco", saldoInicialCentavos: "2000000" })
+      const categoria = await gw.criarCategoria(seletor, { nome: "Financiamento", natureza: "DESPESA", cor: "#10b981", icone: "tag" })
+      await gw.registrarDivida(seletor, { credor: "Banco sintético", descricao: "Financiamento", valorOriginalCentavos: "1200007",
+        categoriaId: categoria.operacaoId, vencimento: "2027-01-31", parcelasTotal: 120 })
+      const [divida] = (await gw.obterSnapshot(seletor))!.dividas
+      expect(divida.parcelasAbertas).toHaveLength(120)
+      expect(divida.parcelasAbertas!.slice(0, 3).map(p => p.vencimento)).toEqual(["2027-01-31", "2027-02-28", "2027-03-31"])
+      expect(divida.saldoRestanteCentavos).toBe("1200007")
+      await gw.pagarDivida(seletor, { dividaId: divida.id, quitar: true, carteiraId: conta.operacaoId, formaPagamento: "pix", dataPagamento: hojeSaoPaulo() })
+      expect((await gw.obterSnapshot(seletor))!.dividas[0]).toMatchObject({ status: "quitada", parcelasPagas: 120 })
+    })
+
     it("central: histórico isolado, transferência, comprovante e ajustes auditados com replay", async () => {
       const s = await seedScenario()
       loginAs(s.U1, [s.L1])

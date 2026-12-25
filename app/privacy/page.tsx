@@ -75,6 +75,17 @@ export default function PrivacyPage() {
               <li><strong>Conta:</strong> nome, e-mail, senha (armazenada só como hash), papel, loja vinculada e registros de sessão.</li>
               <li><strong>Dados da operação da empresa:</strong> cadastros de clientes e fornecedores, produtos, vendas, ordens de serviço e lançamentos financeiros que a empresa insere.</li>
               <li><strong>WhatsApp Business Platform:</strong> número e nome de perfil do contato, conteúdo das mensagens, mídias (áudio, imagem, documento), status de entrega e identificadores técnicos da conta WhatsApp da empresa (WABA, número e modelos de mensagem).</li>
+              <li>
+                <strong>App Gestor Money para Android (opcional):</strong> ao conectar o celular, guardamos nome e modelo do
+                aparelho, versão do app, datas de acesso e um código irreversível (hash) da instalação, usado só para
+                desconectar o registro antigo quando o app é reinstalado. A <strong>captura de notificações</strong> começa
+                desligada, só funciona se você ligar e só nos apps que você escolher; a leitura acontece no próprio celular,
+                notificações com códigos, senhas ou mensagens pessoais são descartadas no aparelho e, de cada movimentação
+                reconhecida, recebemos apenas instituição, tipo, valor, data/hora e uma descrição curta sem números de conta,
+                cartão ou documentos. Nada é lançado sozinho: cada movimentação espera a sua confirmação. O app não abre apps
+                de banco, não pede senhas bancárias e não faz pagamentos. Você pode desligar a captura ou desconectar o celular
+                a qualquer momento, no app ou no painel (base legal: execução do serviço e consentimento, revogável).
+              </li>
               <li><strong>Dados técnicos:</strong> registros de acesso e de erro mantidos pela hospedagem e métricas agregadas de visitas, sem cookies de publicidade.</li>
             </ul>
           </Secao>
@@ -214,6 +225,18 @@ export default function PrivacyPage() {
               <li><strong>Account:</strong> name, email, password (stored only as a hash), role, linked store and session records.</li>
               <li><strong>Business operation data:</strong> customers, suppliers, products, sales, service orders and financial entries entered by the business.</li>
               <li><strong>WhatsApp Business Platform:</strong> contact phone number and profile name, message content, media (audio, image, document), delivery status and technical identifiers of the business WhatsApp account (WABA, phone number and message templates).</li>
+              <li>
+                <strong>Gestor Money Android app (optional):</strong> when you connect a phone we store the device name and
+                model, app version, access dates and an irreversible code (hash) of the installation, used only to disconnect
+                the old record when the app is reinstalled. <strong>Notification capture</strong> starts off, works only if
+                you turn it on and only for the apps you choose; reading happens on the phone itself, notifications with codes,
+                passwords or personal messages are discarded on the device, and for each recognized transaction we receive
+                only the institution, type, amount, date/time and a short description without account, card or document
+                numbers. Nothing is booked automatically: every transaction waits for your confirmation. The app does not open
+                banking apps, does not ask for banking passwords and does not make payments. You can turn capture off or
+                disconnect the phone at any time, in the app or in the dashboard (legal basis: performance of the service and
+                consent, revocable).
+              </li>
               <li><strong>Technical data:</strong> access and error logs kept by the hosting provider and aggregated visit metrics, with no advertising cookies.</li>
             </ul>
           </Secao>

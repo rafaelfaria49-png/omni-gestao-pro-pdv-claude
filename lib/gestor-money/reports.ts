@@ -12,6 +12,7 @@ import {
   subtrairCentavos,
   variacaoPercentual,
 } from "./money"
+import { somarMeses } from "@/lib/gastos/parcelas"
 
 export type GranularidadeRelatorio = "diario" | "semanal" | "mensal" | "periodo"
 
@@ -119,6 +120,7 @@ export function projetarRelatorioFinanceiro(
   const buckets = new Map<string, { label: string; receita: bigint; despesa: bigint; count: number }>()
 
   if (granularidade === "mensal") {
+    const mesesSomados = new Set(snapshot.evolucaoMensal.map((p) => p.mes))
     for (const ponto of snapshot.evolucaoMensal) {
       buckets.set(ponto.mes, {
         label: ponto.label,
@@ -129,17 +131,14 @@ export function projetarRelatorioFinanceiro(
     }
     for (const ev of eventosFiltrados) {
       const key = ev.dia.slice(0, 7)
-      const existing = buckets.get(key)
-      if (existing) {
-        existing.count += 1
-      } else {
-        buckets.set(key, {
-          label: labelMes(key),
-          receita: parseBigIntCentavos(ev.receitaCentavos),
-          despesa: parseBigIntCentavos(ev.despesaCentavos),
-          count: 1,
-        })
+      const current = buckets.get(key) ?? { label: labelMes(key), receita: BigInt(0), despesa: BigInt(0), count: 0 }
+      current.count += 1
+      // Os meses da evolução já vêm somados.
+      if (!mesesSomados.has(key)) {
+        current.receita += parseBigIntCentavos(ev.receitaCentavos)
+        current.despesa += parseBigIntCentavos(ev.despesaCentavos)
       }
+      buckets.set(key, current)
     }
   } else {
     for (const ev of eventosFiltrados) {
@@ -253,6 +252,23 @@ export function projetarRelatorioFinanceiro(
   }
 }
 
+/** Entrou e saiu em cada mês do período, inclusive nos meses sem lançamento. */
+export function seriePorMes(relatorio: Pick<RelatorioProjetado, "dataInicio" | "dataFim" | "eventosFiltrados">): SerieRelatorioPonto[] {
+  const pontos = new Map<string, SerieRelatorioPonto>()
+  for (let mes = relatorio.dataInicio.slice(0, 7); mes <= relatorio.dataFim.slice(0, 7); mes = somarMeses(`${mes}-01`, 1).slice(0, 7)) {
+    pontos.set(mes, { chave: mes, label: labelMes(mes), receitaCentavos: "0", despesaCentavos: "0", resultadoCentavos: "0", quantidade: 0 })
+  }
+  for (const ev of relatorio.eventosFiltrados) {
+    const p = pontos.get(ev.dia.slice(0, 7))
+    if (!p) continue
+    p.receitaCentavos = somarCentavos([p.receitaCentavos, ev.receitaCentavos])
+    p.despesaCentavos = somarCentavos([p.despesaCentavos, ev.despesaCentavos])
+    p.resultadoCentavos = subtrairCentavos(p.receitaCentavos, p.despesaCentavos)
+    p.quantidade += 1
+  }
+  return [...pontos.values()]
+}
+
 export function gerarCsvRelatorio(
   snapshot: ConsultaFinanceiraSnapshot,
   relatorio: RelatorioProjetado
@@ -265,14 +281,15 @@ export function gerarCsvRelatorio(
     "Data;Descricao;Categoria;Conta;Tipo;Valor;Contraparte",
   ]
   const rows = relatorio.eventosFiltrados.map((ev) => {
-    const clean = (s: string) => `"${s.replace(/"/g, '""')}"`
+    // Texto que começa com sinal de fórmula não pode virar cálculo na planilha.
+    const clean = (s: string) => `"${(/^(?:[\t\r\n]|\s*[=+@-])/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`
     return [
       formatarDataBR(ev.dia),
       clean(ev.descricao),
       clean(ev.categoria),
       clean(ev.carteiraNome),
       ev.tipo === "entrada" ? "Receita" : "Despesa",
-      clean(formatarCentavosBRL(ev.valorCentavos)),
+      `"${formatarCentavosBRL(ev.valorCentavos)}"`,
       clean(ev.contraparte || ""),
     ].join(";")
   })

@@ -88,6 +88,17 @@ describe("Gestor Money — Fronteira Isolada e Contratos G001–G006", () => {
     ).rejects.toThrow(/Já existe uma categoria/)
   })
 
+  it("lança sem categoria, mas recusa uma categoria que não existe", async () => {
+    const gw = createSyntheticGestorMoneyGateway()
+    const [pessoal] = await gw.listarPerfis()
+    const sel: FinanceiroPerfilSeletor = { tipo: "PESSOAL", perfilId: pessoal.perfilId }
+    const conta = (await gw.obterSnapshot(sel))!.contas[0]
+    const gasto = { descricao: "Primeiro gasto", valorCentavos: "1000", dataGasto: "2026-12-20", pagoAgora: true, carteiraId: conta.id, formaPagamento: "pix" } as const
+    await gw.registrarDespesa(sel, { ...gasto, categoriaId: "" })
+    expect((await gw.obterSnapshot(sel))!.eventos[0]).toMatchObject({ descricao: "Primeiro gasto", categoriaId: null, categoria: "Sem categoria" })
+    await expect(gw.registrarDespesa(sel, { ...gasto, categoriaId: "cat-que-nao-existe" })).rejects.toThrow(/Categoria não encontrada/)
+  })
+
   it("G004 + G003: fluxo completo de dívida (criação, pagamento parcial, quitação e comprovante)", async () => {
     const gw = createSyntheticGestorMoneyGateway()
     const [pessoal] = await gw.listarPerfis()
@@ -127,6 +138,12 @@ describe("Gestor Money — Fronteira Isolada e Contratos G001–G006", () => {
     let atualizada = snap!.dividas.find((d) => d.id === divida.id)!
     expect(atualizada.valorPagoCentavos).toBe("25000")
     expect(atualizada.saldoRestanteCentavos).toBe("75000")
+    expect(atualizada).toMatchObject({ vencimento: "2027-01-15", parcelasPagas: 1 })
+    expect(atualizada.parcelasAbertas).toEqual([
+      { numero: 2, restanteCentavos: "25000", vencimento: "2027-01-15" },
+      { numero: 3, restanteCentavos: "25000", vencimento: "2027-02-15" },
+      { numero: 4, restanteCentavos: "25000", vencimento: "2027-03-15" },
+    ])
     expect(atualizada.status).toBe("parcial")
     expect(atualizada.historico).toHaveLength(2)
 
@@ -144,6 +161,23 @@ describe("Gestor Money — Fronteira Isolada e Contratos G001–G006", () => {
     expect(atualizada.saldoRestanteCentavos).toBe("0")
     expect(atualizada.status).toBe("quitada")
     expect(atualizada.parcelasPagas).toBe(4)
+  })
+
+  it("G003: comprovante guardado sem lançamento é ligado depois e passa a mostrar título e valor dele", async () => {
+    const gw = createSyntheticGestorMoneyGateway()
+    const pessoal = (await gw.listarPerfis()).find((p) => p.tipo === "PESSOAL")!
+    const seletor: FinanceiroPerfilSeletor = { tipo: "PESSOAL", perfilId: pessoal.perfilId }
+    const doc = await gw.enviarComprovante(seletor, { nomeArquivo: "recibo.pdf", conteudoBase64: "JVBERi0xLjQKJSVFT0Y=" })
+    const antes = await gw.obterSnapshot(seletor)
+    expect(antes!.documentos.find((d) => d.id === doc.id)?.alvoId).toBeFalsy()
+
+    const movimento = antes!.eventos.find((e) => !e.transferencia)!
+    await gw.vincularComprovante(seletor, doc.id, { tipo: "MOVIMENTACAO", id: movimento.movimentoId })
+    const depois = await gw.obterSnapshot(seletor)
+    expect(depois!.documentos.find((d) => d.id === doc.id)).toMatchObject({
+      alvoTipo: "MOVIMENTACAO", alvoId: movimento.movimentoId, alvoTitulo: movimento.descricao, alvoValorCentavos: movimento.valorCentavos.replace("-", ""),
+    })
+    await expect(gw.vincularComprovante(seletor, "doc-de-outro", { tipo: "PAGAR", id: "x" })).rejects.toThrow()
   })
 
   it("G004 + G005: transferência interna preserva saldo consolidado e não infla despesas", async () => {

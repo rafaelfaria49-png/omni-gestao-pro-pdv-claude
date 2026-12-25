@@ -9,13 +9,20 @@ async function abrirAssistente(page: Page, mobile: boolean, multimodal = true) {
   await page.goto(`/gestor-money/preview?multimodal=${multimodal ? "ativo" : "indisponivel"}`)
   await expect(page.getByTestId("gestor-money-dashboard")).toBeVisible({ timeout: 45_000 })
   if (mobile) {
-    await page.getByTestId("mobile-nav-mais").click()
-    await page.getByTestId("mobile-more-assistente").click()
+    await page.getByTestId("mobile-nav-assistente").click()
   } else {
     await page.getByTestId("nav-assistente").click()
   }
   const conversa = page.getByTestId("assistant-conversation")
   await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled({ timeout: 45_000 })
+  if (mobile) {
+    // A conversa ocupa a tela inteira: microfone e câmera ficam à vista e só o histórico rola.
+    await expect(page.getByTestId("mobile-bottom-nav")).toBeHidden()
+    for (const name of ["Gravar áudio", "Abrir câmera"]) {
+      await expect(conversa.getByRole("button", { name })).toBeInViewport({ ratio: 1 })
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(1)
+  }
   return conversa
 }
 
@@ -30,23 +37,30 @@ test("corrige e confirma a proposta, e recupera o histórico do perfil", async (
   const enviar = conversa.getByRole("button", { name: "Enviar", exact: true })
   await campo.fill("Gastei 42 reais no mercado no Pix no Nubank")
   await enviar.click()
-  const confirmar = conversa.getByRole("button", { name: "Confirmar lançamento", exact: true })
+  const confirmar = conversa.getByRole("button", { name: "Confirmar gasto", exact: true })
   await expect(confirmar).toBeVisible()
   await campo.fill("sim")
   await enviar.click()
-  await expect(conversa.getByRole("log")).toContainText("Use o botão Confirmar lançamento")
-  await conversa.getByRole("button", { name: "Editar valor" }).click()
-  await conversa.getByLabel("Valor em reais").fill("45,00")
-  await conversa.getByRole("button", { name: "Aplicar correção" }).click()
-  await expect(conversa.getByRole("log")).toContainText(/R\$\s*45,00/)
+  await expect(conversa.getByRole("log")).toContainText("toque no botão Confirmar do cartão")
+  await conversa.getByRole("button", { name: "Corrigir" }).click()
+  await conversa.getByLabel("Valor correto").fill("45,00")
+  await conversa.getByRole("button", { name: "Aplicar" }).click()
+  await expect(conversa.getByTestId("confirmation-card")).toContainText(/R\$\s*45,00/)
   await expect(confirmar).toBeEnabled()
   await confirmar.click()
   await expect(conversa.getByRole("log")).toContainText(/Registrado ✅.*45,00/)
+  // A página termina junto com o conteúdo: mensagens antigas não criam rolagem em branco.
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - document.querySelector("main")!.getBoundingClientRect().bottom - window.scrollY)).toBeLessThanOrEqual(1)
   await expect(confirmar).toHaveCount(0)
 
   conversa = await abrirAssistente(page, isMobile)
   await expect(conversa.getByRole("log")).toContainText("Gastei 42 reais no mercado no Pix no Nubank")
-  await page.getByTestId("profile-switch-empresa").filter({ visible: true }).click()
+  if (isMobile) {
+    await page.getByTestId("profile-pill").click()
+    await page.getByTestId("profile-menu-empresa").click()
+  } else {
+    await page.getByTestId("profile-switch-empresa").filter({ visible: true }).click()
+  }
   await expect(page.getByTestId("gestor-money-root")).toHaveAttribute("data-profile-scope", "EMPRESA")
   await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled()
   await expect(conversa.getByRole("log")).not.toContainText("Gastei 42 reais no mercado no Pix no Nubank")
@@ -59,7 +73,7 @@ test.describe("dispositivos virtuais do Chromium", () => {
   test("envia áudio gravado e fotografa um comprovante para leitura", async ({ page, isMobile }) => {
     const conversa = await abrirAssistente(page, isMobile)
     await conversa.getByRole("button", { name: "Gravar áudio" }).click()
-    await expect(conversa.getByText("Gravando áudio…")).toBeVisible()
+    await expect(conversa.getByRole("status").filter({ hasText: "Gravando" })).toBeVisible()
     // O gravador gera seu primeiro trecho em 300 ms.
     await page.waitForTimeout(700)
     await conversa.getByRole("button", { name: "Concluir gravação" }).click()
@@ -67,7 +81,7 @@ test.describe("dispositivos virtuais do Chromium", () => {
     await conversa.getByRole("button", { name: "Enviar", exact: true }).click()
     await expect(conversa.getByRole("log")).toContainText("Áudio enviado")
     await expect(conversa.getByRole("log")).toContainText(/185,00/)
-    await conversa.getByRole("button", { name: "Cancelar proposta" }).click()
+    await conversa.getByRole("button", { name: "Cancelar", exact: true }).click()
     await expect(conversa.getByRole("log")).toContainText("Operação cancelada")
 
     await conversa.getByRole("button", { name: "Abrir câmera" }).click()
@@ -104,4 +118,29 @@ test("permite upload após negar captura e mostra leitura indisponível", async 
   await conversa.getByRole("button", { name: "Remover anexo" }).click()
   await expect(conversa.getByAltText("Prévia do comprovante")).toHaveCount(0)
   await expect(conversa.getByLabel("Mensagem ao assistente")).toBeEnabled()
+})
+
+test("no app Android, Foto usa a câmera do aparelho e reduz a imagem", async ({ page, isMobile }) => {
+  await page.addInitScript(() => {
+    const ua = navigator.userAgent
+    Object.defineProperty(navigator, "userAgent", { get: () => `${ua} GestorMoneyAndroid/1.0.0` })
+  })
+  const conversa = await abrirAssistente(page, isMobile)
+  const seletor = page.waitForEvent("filechooser")
+  await conversa.getByRole("button", { name: "Abrir câmera" }).click()
+  const grande = Buffer.from(await page.evaluate(async () => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 3000
+    canvas.height = 4000
+    const ctx = canvas.getContext("2d")!
+    const pixels = ctx.createImageData(3000, 4000)
+    for (let i = 0; i < pixels.data.length; i += 1) pixels.data[i] = i % 4 === 3 ? 255 : Math.random() * 256
+    ctx.putImageData(pixels, 0, 0)
+    return canvas.toDataURL("image/jpeg", 0.6).split(",")[1]
+  }), "base64")
+  expect(grande.length).toBeGreaterThan(2 * 1024 * 1024)
+  await (await seletor).setFiles({ name: "foto.jpg", mimeType: "image/jpeg", buffer: grande })
+  const previa = conversa.getByAltText("Prévia do comprovante")
+  await expect(previa).toBeVisible()
+  expect(await previa.evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalHeight))).toBe(2400)
 })

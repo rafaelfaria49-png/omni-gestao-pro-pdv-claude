@@ -593,6 +593,10 @@ const TOKENS_RUIDO = new Set([
   "music",
 ])
 
+/** Frases que o Whisper inventa quando só há silêncio ou ruído. */
+const FRASES_DE_SILENCIO =
+  /^(?:legendas? (?:pela|por|da) (?:a )?comunidade.*|legendado por .*|transcricao (?:e legendas )?(?:por|de) .*|.*amara org.*|obrigad[oa] por assistir.*|(?:inscreva se|se inscreva) .*|tchau tchau|e ai)$/
+
 function ehTranscricaoIlegivel(transcricao: string, confianca?: number): boolean {
   if (confianca !== undefined && confianca < LIMIAR_AUDIO_ILEGIVEL) {
     return true
@@ -605,7 +609,7 @@ function ehTranscricaoIlegivel(transcricao: string, confianca?: number): boolean
     .trim()
 
   const norm = normalizarTexto(semMarcadoresRuido)
-  if (!norm) return true
+  if (!norm || FRASES_DE_SILENCIO.test(norm.replace(/[^a-z0-9 ]+/g, " ").trim())) return true
 
   const apenasAlfanum = norm.replace(/[^a-z0-9]/g, "")
   if (apenasAlfanum.length < 3) return true

@@ -13,7 +13,7 @@ const CANCELLED = ["cancelado", "cancelada", "estornado", "estornada"]
 const norm = (e: Prisma.Sql) => Prisma.sql`regexp_replace(lower(trim(${e})),'[[:space:]]+','_','g')`
 
 /** Venda da loja no período. Payload só quando objeto (JSON não confiável). */
-function salesCte(storeId: string, q: ReportQuery) {
+export function salesCte(storeId: string, q: ReportQuery) {
   return Prisma.sql`v AS (
     SELECT v.id, v."pedidoId", v.at, v.total::numeric AS total, v."contaReceberTituloId" AS crt, ${norm(Prisma.sql`v.status`)} AS status,
       CASE WHEN jsonb_typeof(v.payload)='object' THEN v.payload END AS payload
@@ -65,14 +65,14 @@ function returnsCte(storeId: string, q: ReportQuery) {
 }
 
 /** Títulos a receber da venda: FK Venda.contaReceberTituloId ou localKey `pdv-aprazo-{pedidoId}[-{n}]`. Cancelados não contam. */
-function saleTitles(storeId: string, pedido: Prisma.Sql, crt: Prisma.Sql) {
+export function saleTitles(storeId: string, pedido: Prisma.Sql, crt: Prisma.Sql) {
   return Prisma.sql`FROM contas_receber_titulos t WHERE t."storeId"=${storeId} AND ${norm(Prisma.sql`t.status`)} <> ALL(${CANCELLED}::text[])
     AND (t.id=${crt} OR t."localKey"='pdv-aprazo-'||${pedido}
       OR (starts_with(coalesce(t."localKey",''),'pdv-aprazo-'||${pedido}||'-') AND substr(t."localKey",length(${pedido})+13) ~ '^[0-9]+$'))`
 }
 
 /** Origem comprovada de um título a receber, só pelo contrato de localKey/payload. */
-const receivableOrigin = (t: string) => Prisma.raw(`CASE
+export const receivableOrigin = (t: string) => Prisma.raw(`CASE
   WHEN starts_with(coalesce(${t}."localKey",''),'pdv-aprazo-') THEN 'venda_prazo'
   WHEN starts_with(coalesce(${t}."localKey",''),'os-faturamento:') OR starts_with(coalesce(${t}."localKey",''),'receber:os:')
     OR (jsonb_typeof(${t}.payload)='object' AND (${t}.payload->>'ordemServicoId' IS NOT NULL OR ${t}.payload->>'osId' IS NOT NULL)) THEN 'os'

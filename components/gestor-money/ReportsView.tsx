@@ -1,412 +1,227 @@
 "use client"
 
 import * as React from "react"
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts"
-import { ArrowDownRight, ArrowUpRight, BarChart3, Download, Filter } from "lucide-react"
+import { BarChart3, Download, LoaderCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { ConsultaFinanceiraSnapshot } from "@/lib/gestor-money/contracts"
-import {
-  centavosParaReais,
-  formatarCentavosBRL,
-  formatarCentavosCompacto,
-  rotuloTipoConta,
-} from "@/lib/gestor-money/money"
-import {
-  gerarCsvRelatorio,
-  projetarRelatorioFinanceiro,
-  type GranularidadeRelatorio,
-} from "@/lib/gestor-money/reports"
+import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
+import { formatarCentavosBRL, formatarDataBR, hojeSaoPaulo, parseBigIntCentavos } from "@/lib/gestor-money/money"
+import { gerarCsvRelatorio, projetarRelatorioFinanceiro, seriePorMes, type SerieRelatorioPonto } from "@/lib/gestor-money/reports"
+import { nomeDoMes, periodoDoMes } from "@/lib/gestor-money/transactions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { EmptyStateCard } from "./shared"
+import { baixarPlanilha } from "./arquivos"
+import { Campo, CARTAO, Erro, Fichas, Recolhido, Secao, TituloTela } from "./pecas"
+import { CaixaSelecao, VALOR_OCULTO, ValorGrande } from "./shared"
+import { seletorDoPerfil } from "./TransactionSheet"
 
-function DeltaBadge({ pct, invertido = false }: { pct: number | null; invertido?: boolean }) {
-  if (pct === null) {
-    return <span className="text-[11px] text-muted-foreground">Sem base anterior</span>
-  }
-  const bom = invertido ? pct <= 0 : pct >= 0
+type Periodo = "mes" | "trimestre" | "ano" | "livre"
+const PERIODOS: Array<{ valor: Periodo; rotulo: string }> = [
+  { valor: "mes", rotulo: "Este mês" }, { valor: "trimestre", rotulo: "3 meses" }, { valor: "ano", rotulo: "Este ano" }, { valor: "livre", rotulo: "Escolher" },
+]
+const ZERO = BigInt(0)
+const maiuscula = (texto: string) => texto[0].toUpperCase() + texto.slice(1)
+
+export function ReportsView({ snapshot, gateway, oculto = false, podeBaixarPlanilha = true }: {
+  snapshot: ConsultaFinanceiraSnapshot
+  gateway: GestorMoneyGateway
+  oculto?: boolean
+  podeBaixarPlanilha?: boolean
+}) {
+  const hoje = hojeSaoPaulo(new Date(snapshot.asOf))
+  const mesAtual = hoje.slice(0, 7)
+  const [periodo, setPeriodo] = React.useState<Periodo>("mes")
+  const [livre, setLivre] = React.useState({ dataInicio: periodoDoMes(mesAtual, -1).dataInicio, dataFim: hoje })
+  const [carteiraId, setCarteiraId] = React.useState("todas")
+  const [categoriaId, setCategoriaId] = React.useState("todas")
+  const valor = (centavos: string) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
+
+  const { dataInicio, dataFim } = periodo === "livre" ? livre
+    : { dataInicio: periodo === "mes" ? `${mesAtual}-01` : periodo === "ano" ? `${hoje.slice(0, 4)}-01-01` : periodoDoMes(mesAtual, -2).dataInicio, dataFim: hoje }
+  const invertido = dataInicio > dataFim
+  const { dados, falhou, tentarDeNovo } = useSnapshotDoPeriodo(snapshot, gateway, periodo === "mes" ? null : { dataInicio, dataFim })
+
+  const relatorio = React.useMemo(
+    () => dados && projetarRelatorioFinanceiro(dados, { granularidade: "semanal", dataInicio, dataFim, carteiraId, categoriaId }),
+    [dados, dataInicio, dataFim, carteiraId, categoriaId],
+  )
+  const filtrado = carteiraId !== "todas" || categoriaId !== "todas"
+  // "Este mês" mostra os últimos seis meses para comparar; os outros períodos, só o que foi pedido.
+  const serie = React.useMemo<SerieRelatorioPonto[]>(() => {
+    if (!relatorio) return []
+    if (periodo === "mes" && !filtrado) return snapshot.evolucaoMensal.map(p => ({ ...p, chave: p.mes, quantidade: 0 }))
+    const meses = seriePorMes(relatorio)
+    return meses.length > 1 ? meses : relatorio.serieTemporal
+  }, [relatorio, periodo, filtrado, snapshot.evolucaoMensal])
+
+  const sobra = relatorio ? parseBigIntCentavos(relatorio.resultadoCentavos) : ZERO
+  const onde = periodo === "mes" ? `em ${nomeDoMes(hoje)}` : periodo === "trimestre" ? "em 3 meses" : periodo === "ano" ? `em ${hoje.slice(0, 4)}` : "no período"
+
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
-        bom
-          ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-          : "bg-rose-500/12 text-rose-700 dark:text-rose-300"
+    <div className="gm-toque mx-auto min-w-0 max-w-3xl lg:max-w-5xl" data-testid="gestor-money-relatorios">
+      <TituloTela titulo="Relatórios" {...(podeBaixarPlanilha ? { acao: "Planilha", icone: Download } : {})} disabled={!relatorio?.quantidadeRegistros}
+        onAcao={() => { if (dados && relatorio) baixarPlanilha(`gestor-money-${dataInicio}-a-${dataFim}.csv`, gerarCsvRelatorio(dados, relatorio)) }} />
+
+      <Fichas rotulo="Período" visivel={false} rolar opcoes={PERIODOS} valor={periodo} onMudar={setPeriodo} />
+      {periodo === "livre" && (
+        <div className="mt-3 grid max-w-md grid-cols-2 gap-3">
+          <Campo rotulo="De">{id => <Input id={id} type="date" max={hoje} value={livre.dataInicio} onChange={e => { if (e.target.value) setLivre({ ...livre, dataInicio: e.target.value }) }} className="bg-card dark:bg-card" />}</Campo>
+          <Campo rotulo="Até">{id => <Input id={id} type="date" max={hoje} value={livre.dataFim} onChange={e => { if (e.target.value) setLivre({ ...livre, dataFim: e.target.value }) }} className="bg-card dark:bg-card" />}</Campo>
+        </div>
       )}
-    >
-      {pct >= 0 ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-      {pct > 0 ? "+" : ""}
-      {pct.toFixed(1)}%
-    </span>
+
+      {invertido ? <div className="mt-4"><Erro>O primeiro dia precisa vir antes do último.</Erro></div>
+        : falhou ? (
+          <div className="mt-4 grid gap-3">
+            <Erro>Não foi possível buscar este período agora.</Erro>
+            <Button type="button" variant="outline" className="bg-card font-semibold" onClick={tentarDeNovo}>Tentar de novo</Button>
+          </div>
+        ) : !relatorio ? (
+          <p role="status" className="flex items-center justify-center gap-2 py-16 text-[15px] text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-5 motion-safe:animate-spin" />Somando os lançamentos…</p>
+        ) : (
+          <div className="mt-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-8">
+            <div className="min-w-0">
+              <section aria-label="Resultado do período" className="px-0.5">
+                <p className="text-[15px] text-muted-foreground">{sobra < ZERO ? "Faltou" : "Sobrou"} {onde}</p>
+                <ValorGrande centavos={(sobra < ZERO ? -sobra : sobra).toString()} oculto={oculto} className="text-[2.75rem] leading-tight" classeCifra="text-2xl text-muted-foreground" />
+                <p className="text-[15px]">Entrou <strong className="font-semibold tabular-nums">{valor(relatorio.totalReceitasCentavos)}</strong>, saiu <strong className="font-semibold tabular-nums">{valor(relatorio.totalDespesasCentavos)}</strong></p>
+              </section>
+              {serie.length > 1 && <EntrouESaiu key={`${periodo}:${serie[0].chave}:${serie.length}`} serie={serie} valor={valor} />}
+              <Recolhido rotulo={filtrado ? "Filtro ligado" : "Filtrar por conta ou categoria"} aberto={filtrado}>
+                <div className="grid grid-cols-2 gap-3 pb-2">
+                  <Campo rotulo="Conta">{id => <CaixaSelecao id={id} value={carteiraId} onChange={e => setCarteiraId(e.target.value)}><option value="todas">Todas</option>{snapshot.contas.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}</CaixaSelecao>}</Campo>
+                  <Campo rotulo="Categoria">{id => <CaixaSelecao id={id} value={categoriaId} onChange={e => setCategoriaId(e.target.value)}><option value="todas">Todas</option>{snapshot.categorias.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}</CaixaSelecao>}</Campo>
+                </div>
+              </Recolhido>
+            </div>
+
+            <div className="min-w-0">
+              {relatorio.quantidadeRegistros === 0 ? (
+                <div className={cn(CARTAO, "flex items-center gap-3 py-6 text-[15px] text-muted-foreground")}><BarChart3 aria-hidden="true" className="size-6 shrink-0" />Nenhum lançamento neste período.</div>
+              ) : (
+                <>
+                  <PorCategoria titulo="Para onde foi" primeira valor={valor} linhas={relatorio.porCategoria.map(c => ({ id: c.categoriaId ?? c.categoria, nome: c.categoria, centavos: c.despesaCentavos }))} />
+                  <PorCategoria titulo="De onde veio" valor={valor} linhas={relatorio.porCategoria.map(c => ({ id: c.categoriaId ?? c.categoria, nome: c.categoria, centavos: c.receitaCentavos }))} />
+                  <Secao titulo="Por conta">
+                    <ul className={cn(CARTAO, "divide-y divide-border")}>
+                      {relatorio.porConta.filter(c => c.quantidade > 0).map(c => (
+                        <li key={c.carteiraId} className="py-3">
+                          <p className="text-[15px] font-semibold [overflow-wrap:anywhere]">{c.nome}</p>
+                          <p className="mt-0.5 flex flex-wrap gap-x-4 text-sm tabular-nums text-muted-foreground"><span>Entrou {valor(c.entradasCentavos)}</span><span>Saiu {valor(c.saidasCentavos)}</span></p>
+                        </li>
+                      ))}
+                    </ul>
+                  </Secao>
+                </>
+              )}
+              {periodo === "mes" && !filtrado && <Comparacao snapshot={snapshot} hoje={hoje} valor={valor} />}
+            </div>
+          </div>
+        )}
+    </div>
   )
 }
 
-export function ReportsView({ snapshot }: { snapshot: ConsultaFinanceiraSnapshot }) {
-  const [granularidade, setGranularidade] = React.useState<GranularidadeRelatorio>("mensal")
-  const [dataInicio, setDataInicio] = React.useState(snapshot.periodo.dataInicio)
-  const [dataFim, setDataFim] = React.useState(snapshot.periodo.dataFim)
-  const [carteiraId, setCarteiraId] = React.useState("todas")
-  const [categoriaId, setCategoriaId] = React.useState("todas")
+/** O retrato inicial cobre só o mês; os outros períodos são buscados quando a pessoa escolhe. */
+function useSnapshotDoPeriodo(snapshot: ConsultaFinanceiraSnapshot, gateway: GestorMoneyGateway, intervalo: { dataInicio: string; dataFim: string } | null) {
+  const [resposta, setResposta] = React.useState<{ chave: string; dados: ConsultaFinanceiraSnapshot | null } | null>(null)
+  const [tentativa, setTentativa] = React.useState(0)
+  const { dataInicio, dataFim } = intervalo ?? {}
+  const chave = `${snapshot.perfil.perfilId}|${snapshot.asOf}|${dataInicio}|${dataFim}|${tentativa}`
+  React.useEffect(() => {
+    if (!dataInicio || !dataFim || dataInicio > dataFim) return
+    let ativo = true
+    gateway.obterSnapshot(seletorDoPerfil(snapshot), { dataInicio, dataFim })
+      .catch(() => null)
+      .then(dados => { if (ativo) setResposta({ chave, dados }) })
+    return () => { ativo = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a chave já resume perfil, retrato e datas
+  }, [chave, gateway])
+  if (!intervalo) return { dados: snapshot, falhou: false, tentarDeNovo: () => undefined }
+  const atual = resposta?.chave === chave ? resposta : null
+  return { dados: atual?.dados ?? null, falhou: Boolean(atual && !atual.dados), tentarDeNovo: () => setTentativa(n => n + 1) }
+}
 
-  const relatorio = React.useMemo(
-    () =>
-      projetarRelatorioFinanceiro(snapshot, {
-        granularidade,
-        dataInicio,
-        dataFim,
-        carteiraId,
-        categoriaId,
-      }),
-    [snapshot, granularidade, dataInicio, dataFim, carteiraId, categoriaId]
-  )
-
-  const chartData = React.useMemo(
-    () =>
-      relatorio.serieTemporal.map((p) => ({
-        label: p.label,
-        receitas: centavosParaReais(p.receitaCentavos),
-        despesas: centavosParaReais(p.despesaCentavos),
-      })),
-    [relatorio.serieTemporal]
-  )
-
-  const handleExportCsv = () => {
-    const csv = gerarCsvRelatorio(snapshot, relatorio)
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `gestor-money-relatorio-${snapshot.perfil.tipo.toLowerCase()}-${granularidade}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
+/** Entrou e saiu lado a lado. Tocar numa coluna mostra os valores dela. */
+function EntrouESaiu({ serie, valor }: { serie: SerieRelatorioPonto[]; valor: (centavos: string) => string }) {
+  const [escolhido, setEscolhido] = React.useState(serie[serie.length - 1].chave)
+  const reais = (centavos: string) => Number(parseBigIntCentavos(centavos)) / 100
+  const maior = Math.max(...serie.flatMap(p => [reais(p.receitaCentavos), reais(p.despesaCentavos)]), 1)
+  const atual = serie.find(p => p.chave === escolhido) ?? serie[serie.length - 1]
+  const porMes = atual.chave.length === 7
+  const curto = (p: SerieRelatorioPonto) => porMes ? nomeDoMes(p.chave).slice(0, 3) : formatarDataBR(p.chave).slice(0, 5)
+  const longo = (p: SerieRelatorioPonto) => porMes ? maiuscula(nomeDoMes(p.chave)) : `Semana de ${formatarDataBR(p.chave).slice(0, 5)}`
+  const altura = (centavos: string) => ({ height: `${Math.max(2, reais(centavos) / maior * 100)}%` })
   return (
-    <div className="space-y-6" data-testid="gestor-money-relatorios">
-      {/* Header & Granularity */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="font-display text-lg font-semibold text-foreground">Relatórios financeiros</h2>
-          <p className="text-xs text-muted-foreground">
-            Valores movimentados em reais, pelo horário de Brasília.
-          </p>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="min-h-11 rounded-xl text-xs"
-          onClick={handleExportCsv}
-        >
-          <Download className="mr-1.5 h-3.5 w-3.5" />
-          Exportar CSV{snapshot.proveniencia === "SINTETICO_ISOLADO" ? " de demonstração" : ""}
-        </Button>
+    <section aria-label="Entrou e saiu" className={cn(CARTAO, "mt-3.5 pb-3 pt-3.5")}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm" aria-live="polite">
+        <p className="font-semibold">{longo(atual)}</p>
+        <p className="flex flex-wrap gap-x-4 tabular-nums">
+          <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5 rounded-[3px] bg-(--gm-entrou)" />Entrou {valor(atual.receitaCentavos)}</span>
+          <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5 rounded-[3px] bg-(--gm-ambar)" />Saiu {valor(atual.despesaCentavos)}</span>
+        </p>
       </div>
+      <div role="group" aria-label="Escolha uma coluna para ver os valores" className="mt-3 flex">
+        {serie.map(p => {
+          const ativo = p.chave === atual.chave
+          return (
+            <button key={p.chave} type="button" aria-pressed={ativo} aria-label={`${longo(p)}: entrou ${valor(p.receitaCentavos)}, saiu ${valor(p.despesaCentavos)}`} onClick={() => setEscolhido(p.chave)}
+              className={cn("group min-w-0 flex-1 text-center text-[13px] text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring", serie.length > 8 && "text-[11px]")}>
+              <span className={cn("mx-auto flex h-36 max-w-14 items-end justify-center gap-0.5 rounded-t-lg border-b border-border px-1", ativo && "bg-muted")}>
+                <span className="w-4 rounded-t-[4px] bg-(--gm-entrou)" style={altura(p.receitaCentavos)} />
+                <span className="w-4 rounded-t-[4px] bg-(--gm-ambar)" style={altura(p.despesaCentavos)} />
+              </span>
+              <span className={cn("mt-1.5 block truncate", ativo && "font-bold text-foreground")}>{curto(p)}</span>
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
 
-      {/* Filters bar */}
-      <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          {(
-            [
-              { id: "diario", label: "Diário" },
-              { id: "semanal", label: "Semanal" },
-              { id: "mensal", label: "Mensal" },
-              { id: "periodo", label: "Por período" },
-            ] as const
-          ).map((g) => (
-            <Button
-              key={g.id}
-              type="button"
-              size="sm"
-              variant={granularidade === g.id ? "default" : "outline"}
-              className="min-h-10 rounded-xl text-xs"
-              data-testid={`report-granularity-${g.id}`}
-              onClick={() => setGranularidade(g.id)}
-            >
-              {g.label}
-            </Button>
+function PorCategoria({ titulo, linhas, valor, primeira }: { titulo: string; linhas: Array<{ id: string; nome: string; centavos: string }>; valor: (centavos: string) => string; primeira?: boolean }) {
+  const comValor = linhas.filter(l => parseBigIntCentavos(l.centavos) > ZERO).sort((a, b) => Number(parseBigIntCentavos(b.centavos) - parseBigIntCentavos(a.centavos)))
+  if (!comValor.length) return null
+  const maior = Number(parseBigIntCentavos(comValor[0].centavos))
+  const lista = (itens: typeof comValor) => (
+    <ul className={cn(CARTAO, "grid gap-3.5 py-3.5")}>
+      {itens.map(l => (
+        <li key={l.id}>
+          <p className="flex justify-between gap-3 text-[15px]"><span className="min-w-0 [overflow-wrap:anywhere]">{l.nome}</span><span className="shrink-0 font-semibold tabular-nums">{valor(l.centavos)}</span></p>
+          <span aria-hidden="true" className="mt-1.5 block h-2.5 rounded-r-full bg-muted"><span className="block h-full rounded-r-full bg-primary" style={{ width: `${Math.max(1.5, Number(parseBigIntCentavos(l.centavos)) / maior * 100)}%` }} /></span>
+        </li>
+      ))}
+    </ul>
+  )
+  return (
+    <Secao titulo={titulo} primeira={primeira}>
+      {lista(comValor.slice(0, 6))}
+      {comValor.length > 6 && <Recolhido rotulo={`Mais ${comValor.length - 6}`}>{lista(comValor.slice(6))}</Recolhido>}
+    </Secao>
+  )
+}
+
+function Comparacao({ snapshot, hoje, valor }: { snapshot: ConsultaFinanceiraSnapshot; hoje: string; valor: (centavos: string) => string }) {
+  const c = snapshot.comparativos
+  const sobra = (entrou: string, saiu: string) => (parseBigIntCentavos(entrou) - parseBigIntCentavos(saiu)).toString()
+  if (c.receitaMesAnteriorCentavos === "0" && c.despesaMesAnteriorCentavos === "0") return null
+  const anterior = nomeDoMes(periodoDoMes(hoje.slice(0, 7), -1).dataInicio)
+  const linhas = [
+    ["Entrou", c.receitaMesAtualCentavos, c.receitaMesAnteriorCentavos],
+    ["Saiu", c.despesaMesAtualCentavos, c.despesaMesAnteriorCentavos],
+    ["Sobrou", sobra(c.receitaMesAtualCentavos, c.despesaMesAtualCentavos), sobra(c.receitaMesAnteriorCentavos, c.despesaMesAnteriorCentavos)],
+  ]
+  return (
+    <Secao titulo={`Comparado com ${anterior}`}>
+      <table className={cn(CARTAO, "block py-1 text-[15px]")}>
+        <tbody className="grid divide-y divide-border">
+          <tr className="grid grid-cols-[1fr_1.3fr_1.3fr] gap-2 py-2.5 text-right text-sm text-muted-foreground"><td /><th scope="col" className="font-medium">Até hoje</th><th scope="col" className="font-medium">{maiuscula(anterior)} inteiro</th></tr>
+          {linhas.map(([rotulo, atual, antes]) => (
+            <tr key={rotulo} className="grid grid-cols-[1fr_1.3fr_1.3fr] gap-2 py-2.5 text-right tabular-nums"><th scope="row" className="text-left text-[15px] font-medium">{rotulo}</th><td className="font-semibold">{valor(atual)}</td><td className="text-muted-foreground">{valor(antes)}</td></tr>
           ))}
-        </div>
-
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1">
-            <Label htmlFor="gm-report-inicio">Data inicial</Label>
-            <Input
-              id="gm-report-inicio"
-              type="date"
-              value={dataInicio}
-              onChange={(e) => setDataInicio(e.target.value)}
-              className="h-11 rounded-xl text-sm"
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="gm-report-fim">Data final</Label>
-            <Input
-              id="gm-report-fim"
-              type="date"
-              value={dataFim}
-              onChange={(e) => setDataFim(e.target.value)}
-              className="h-11 rounded-xl text-sm"
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="gm-report-conta">Conta</Label>
-            <Select value={carteiraId} onValueChange={setCarteiraId}>
-              <SelectTrigger id="gm-report-conta" className="min-h-11 w-full rounded-xl text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todas">Todas as contas</SelectItem>
-                {snapshot.contas.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.nome}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="gm-report-categoria">Categoria</Label>
-            <Select value={categoriaId} onValueChange={setCategoriaId}>
-              <SelectTrigger id="gm-report-categoria" className="min-h-11 w-full rounded-xl text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todas">Todas as categorias</SelectItem>
-                {snapshot.categorias.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.nome}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-      </div>
-
-      {/* Period Summary KPIs */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <p className="text-xs text-muted-foreground">Receitas no período</p>
-          <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-            {formatarCentavosBRL(relatorio.totalReceitasCentavos)}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <p className="text-xs text-muted-foreground">Despesas no período</p>
-          <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-rose-700 dark:text-rose-400">
-            {formatarCentavosBRL(relatorio.totalDespesasCentavos)}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <p className="text-xs text-muted-foreground">Resultado líquido</p>
-          <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-foreground">
-            {formatarCentavosBRL(relatorio.resultadoCentavos)}
-          </p>
-        </div>
-      </div>
-
-      {/* Interactive Chart */}
-      <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <h3 className="font-display text-base font-semibold text-foreground">
-              Fluxo {granularidade === "diario" ? "diário" : granularidade === "semanal" ? "semanal" : granularidade === "mensal" ? "mensal" : "no período"}
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              {relatorio.quantidadeRegistros} {relatorio.quantidadeRegistros === 1 ? "lançamento contabilizado" : "lançamentos contabilizados"}
-            </p>
-          </div>
-        </div>
-        {chartData.length === 0 ? (
-          <EmptyStateCard
-            icon={<Filter className="h-5 w-5" />}
-            title="Sem registros no recorte selecionado"
-            description="Amplie o intervalo de datas ou limpe os filtros de conta e categoria para visualizar o gráfico."
-          />
-        ) : (
-          <div className="h-[260px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" className="stroke-border/60" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis
-                  tick={{ fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => formatarCentavosCompacto(String(Math.round(Number(v) * 100)))}
-                />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: 12,
-                    border: "1px solid var(--border)",
-                    backgroundColor: "var(--card)",
-                    color: "var(--foreground)",
-                    fontSize: 12,
-                  }}
-                  formatter={(v: number, name: string) => [
-                    formatarCentavosBRL(String(Math.round(v * 100))),
-                    name === "receitas" ? "Receitas" : "Despesas",
-                  ]}
-                />
-                <Bar dataKey="receitas" fill="#10b981" radius={[6, 6, 0, 0]} maxBarSize={36} />
-                <Bar dataKey="despesas" fill="#f43f5e" radius={[6, 6, 0, 0]} maxBarSize={36} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-      </div>
-
-      {/* Detailed breakdowns tabs: Por categoria / Por conta / Comparativos */}
-      <Tabs defaultValue="categoria" className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm">
-        <TabsList className="mb-4 rounded-xl">
-          <TabsTrigger value="categoria" className="rounded-lg text-xs">
-            Por categoria
-          </TabsTrigger>
-          <TabsTrigger value="conta" className="rounded-lg text-xs">
-            Por conta
-          </TabsTrigger>
-          <TabsTrigger value="comparativos" className="rounded-lg text-xs">
-            Comparativos
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="categoria" className="mt-0 space-y-2.5">
-          {relatorio.porCategoria.length === 0 ? (
-            <EmptyStateCard
-              icon={<BarChart3 className="h-5 w-5" />}
-              title="Sem movimentações por categoria"
-              description="Nenhum lançamento corresponde ao filtro atual."
-            />
-          ) : (
-            relatorio.porCategoria.map((row) => (
-              <div
-                key={row.categoria}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3 text-xs"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="h-3 w-3 rounded-full" style={{ backgroundColor: row.cor }} />
-                  <div>
-                    <p className="font-semibold text-foreground">{row.categoria}</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {row.quantidade} {row.quantidade === 1 ? "registro" : "registros"} ·{" "}
-                      {row.participacaoDespesa.toFixed(1)}% das despesas
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-4 text-right font-display font-bold tabular-nums">
-                  {row.receitaCentavos !== "0" && (
-                    <span className="text-emerald-600 dark:text-emerald-400">
-                      +{formatarCentavosBRL(row.receitaCentavos)}
-                    </span>
-                  )}
-                  {row.despesaCentavos !== "0" && (
-                    <span className="text-rose-600 dark:text-rose-400">
-                      −{formatarCentavosBRL(row.despesaCentavos)}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-        </TabsContent>
-
-        <TabsContent value="conta" className="mt-0 space-y-2.5">
-          {relatorio.porConta.map((conta) => (
-            <div
-              key={conta.carteiraId}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3 text-xs"
-            >
-              <div>
-                <p className="font-semibold text-foreground">{conta.nome}</p>
-                <p className="text-[11px] text-muted-foreground">
-                  {rotuloTipoConta(conta.tipo)} · {conta.quantidade} movimentos no período
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-4 text-right tabular-nums">
-                <div>
-                  <p className="text-[10px] text-muted-foreground">Entradas</p>
-                  <p className="font-semibold text-emerald-600 dark:text-emerald-400">
-                    +{formatarCentavosBRL(conta.entradasCentavos)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] text-muted-foreground">Saídas</p>
-                  <p className="font-semibold text-rose-600 dark:text-rose-400">
-                    −{formatarCentavosBRL(conta.saidasCentavos)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] text-muted-foreground">Saldo atual</p>
-                  <p className="font-display font-bold text-foreground">
-                    {formatarCentavosBRL(conta.saldoCentavos)}
-                  </p>
-                </div>
-              </div>
-            </div>
-          ))}
-        </TabsContent>
-
-        <TabsContent value="comparativos" className="mt-0">
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
-            <div className="rounded-xl border border-border bg-muted/20 p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground">Receitas do mês atual</p>
-                <DeltaBadge pct={relatorio.comparativo.variacaoReceitaPct} />
-              </div>
-              <p className="mt-2 font-display text-xl font-bold tabular-nums text-foreground">
-                {formatarCentavosBRL(relatorio.comparativo.receitaAtualCentavos)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Mês anterior: {formatarCentavosBRL(relatorio.comparativo.receitaAnteriorCentavos)}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-border bg-muted/20 p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground">Despesas do mês atual</p>
-                <DeltaBadge pct={relatorio.comparativo.variacaoDespesaPct} invertido />
-              </div>
-              <p className="mt-2 font-display text-xl font-bold tabular-nums text-foreground">
-                {formatarCentavosBRL(relatorio.comparativo.despesaAtualCentavos)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Mês anterior: {formatarCentavosBRL(relatorio.comparativo.despesaAnteriorCentavos)}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-border bg-muted/20 p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground">Resultado do mês atual</p>
-                <DeltaBadge pct={relatorio.comparativo.variacaoResultadoPct} />
-              </div>
-              <p className="mt-2 font-display text-xl font-bold tabular-nums text-foreground">
-                {formatarCentavosBRL(relatorio.comparativo.resultadoAtualCentavos)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Mês anterior: {formatarCentavosBRL(relatorio.comparativo.resultadoAnteriorCentavos)}
-              </p>
-            </div>
-          </div>
-        </TabsContent>
-      </Tabs>
-    </div>
+        </tbody>
+      </table>
+    </Secao>
   )
 }

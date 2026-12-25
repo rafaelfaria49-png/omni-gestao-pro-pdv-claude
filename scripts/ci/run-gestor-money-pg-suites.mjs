@@ -125,6 +125,8 @@ function subir(g) {
       "-d", "postgres", "-Atc", "select 1"], { stdio: "ignore" }).status === 0) return
     spawnSync("sleep", ["1"])
   }
+  // Sem isto o motivo se perde: o contêiner é removido no `finally`.
+  spawnSync("docker", ["logs", "--tail", "20", container(g)], { stdio: "inherit" })
   throw new Error(`PostgreSQL do grupo ${g.nome} não ficou pronto`)
 }
 

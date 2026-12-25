@@ -71,7 +71,8 @@ describe("setLojaAtivaId · onSettled", () => {
     fireEvent.click(screen.getByRole("button", { name: "loja-b" }))
     await waitFor(() => expect(h.settled).toHaveBeenCalledWith("loja-b", false))
     expect(h.settled).not.toHaveBeenCalledWith("loja-b", true)
-    expect(screen.getByTestId("store").textContent).toBe("loja-a")
+    // onSettled chega antes de o React redesenhar a loja anterior: espera a tela, não só o aviso.
+    await waitFor(() => expect(screen.getByTestId("store").textContent).toBe("loja-a"))
     expect(document.cookie).toContain("assistec-active-store=loja-a")
   })
 
