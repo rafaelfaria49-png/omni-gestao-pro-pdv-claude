@@ -1904,28 +1904,26 @@ export function InteligenciaCadastros({
 }: {
   stats?: Partial<{
     produtosProntosMarketplace: number;
-    cadastrosGeradosPorIa: number;
     produtosSemImagem: number;
     anunciosPendentes: number;
     duplicadosEncontrados: number;
-    camposFiscaisFaltando: number;
+    produtosSemNcm: number;
   }>;
 }) {
   const items = [
     { l: "Produtos prontos para marketplace", v: stats?.produtosProntosMarketplace ?? 0, t: "success" as const, i: Send },
-    { l: "Cadastros gerados por IA", v: stats?.cadastrosGeradosPorIa ?? 0, t: "primary" as const, i: Sparkles },
     { l: "Produtos sem imagem", v: stats?.produtosSemImagem ?? 0, t: "warning" as const, i: ImageIcon },
     { l: "Anúncios pendentes", v: stats?.anunciosPendentes ?? 0, t: "info" as const, i: Store },
     { l: "Duplicados encontrados", v: stats?.duplicadosEncontrados ?? 0, t: "danger" as const, i: AlertCircle },
-    { l: "Campos fiscais faltando", v: stats?.camposFiscaisFaltando ?? 0, t: "warning" as const, i: TagIcon },
+    { l: "Produtos ativos sem NCM", v: stats?.produtosSemNcm ?? 0, t: "warning" as const, i: TagIcon },
   ];
   return (
     <Card className="p-6">
       <div className="mb-4 flex items-center gap-2">
         <Sparkles className="h-5 w-5 text-primary" />
-        <SectionTitle title="Inteligência de Cadastros" subtitle="Status do que a IA já analisou e o que precisa de atenção." />
+        <SectionTitle title="Inteligência de Cadastros" subtitle="O que já está pronto e o que precisa de atenção." />
       </div>
-      <div className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+      <div className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
         {items.map((it) => {
           const Ic = it.i;
           return (
