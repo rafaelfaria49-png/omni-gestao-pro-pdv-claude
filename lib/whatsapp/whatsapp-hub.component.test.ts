@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 
 vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => loja }))
 vi.mock("@/app/actions/whatsapp", () => ({ enviarFotoProdutoAction: vi.fn() }))
+vi.mock("@/lib/cadastros/produto-ficha/camera", () => ({ prepararArquivo: async (f: File) => ({ blob: new Blob([f.name]), previa: `blob:${f.name}` }) }))
 import WhatsAppInbox from "@/components/whatsapp/WhatsAppInbox"
 
 const loja = { lojaAtivaId: "loja-teste", lojas: [{ id: "loja-teste" }], storesRefreshNonce: 1 }
@@ -14,23 +15,44 @@ const conversa = (id: string, nome: string, extra: object = {}) => ({
   id, contact: { id: `c-${id}`, phoneDigits: "5500000000001", displayName: nome, profilePicUrl: "" }, clienteId: null, status: "open",
   lastMessagePreview: "Oi", lastMessageAt: agora, unreadCount: 0, humanMode: false, etiquetas: [], ultimaDe: "cliente", esperando: true, assunto: null, ...extra,
 })
-const mensagem = (id: string, direction: string, body: string, externalMessageId = "") =>
-  ({ id, conversationId: "", direction, body, messageType: "text", externalMessageId, createdAt: agora })
+const mensagem = (id: string, direction: string, body: string, externalMessageId = "", extra: object = {}) =>
+  ({ id, conversationId: "", direction, body, messageType: "text", externalMessageId, createdAt: agora, ...extra })
+/** Foto ou áudio do cliente, com arquivo na Meta. */
+const midia = (id: string, messageType: string, body: string) => mensagem(id, "inbound", body, `wamid.${id}`, { messageType, payload: { media: { id: `meta-${id}` } } })
 
 let conversas: ReturnType<typeof conversa>[]
 let mensagens: Record<string, ReturnType<typeof mensagem>[]>
 let envio: { ok: boolean; status: number; error?: string }
+let arquivos: Record<string, { status: number; error?: string; final?: boolean }>
+let garantias: object[]
+let cliente: object | null
 const chamadas: { url: string; method: string; body: Record<string, unknown> }[] = []
+const pedidos: string[] = []
 
 beforeEach(() => {
   chamadas.length = 0
+  pedidos.length = 0
   envio = { ok: true, status: 200 }
+  arquivos = {}
+  garantias = []
+  cliente = null
+  URL.createObjectURL = vi.fn(() => "blob:da-meta")
+  URL.revokeObjectURL = vi.fn()
   vi.stubGlobal("matchMedia", () => ({ matches: false }))
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET"
-    if (method !== "GET") chamadas.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : {} })
+    pedidos.push(url)
+    if (method !== "GET") chamadas.push({ url, method, body: init?.body instanceof FormData ? Object.fromEntries(init.body) : init?.body ? JSON.parse(String(init.body)) : {} })
     const json = (dados: object, status = 200) => ({ ok: status < 400, status, json: async () => dados })
     if (url === "/api/whatsapp/conversations") return json({ conversations: conversas, numeroConectado: true })
+    const arquivo = /messages\/(.+)\/media$/.exec(url)?.[1]
+    if (arquivo) {
+      const r = arquivos[arquivo] ?? { status: 200 }
+      return { ...json({ error: r.error, final: r.final }, r.status), blob: async () => new Blob(["x"]) }
+    }
+    if (url.endsWith("/photo")) return json(envio.ok ? { ok: true, messageId: "nova", wamid: "w1" } : { error: envio.error }, envio.status)
+    if (url.endsWith("/warranties")) return json({ ok: true, garantias })
+    if (url.startsWith("/api/clientes/")) return cliente ? json(cliente) : json({}, 404)
     if (url.startsWith("/api/whatsapp/messages")) return json({ messages: mensagens[new URL(url, "http://x").searchParams.get("conversationId")!] ?? [] })
     if (url === "/api/whatsapp/send") return json(envio.ok ? { ok: true, wamid: "w1" } : { error: envio.error }, envio.status)
     if (url.includes("assistance-quote")) return json({ ok: true, quote: { telas: null, suggestedReply: "Tela por R$ 500", service: {}, device: {}, faixaPreco: {}, badge: "Real" } })
@@ -112,6 +134,109 @@ describe("conversa aberta", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("ainda não está conectado")
     expect(campo().value).toBe("Bom dia")
     expect(chamadas.filter((c) => c.url === "/api/whatsapp/send")).toHaveLength(1)
+  })
+})
+
+describe("foto e áudio", () => {
+  it("mostra a foto do cliente com a legenda e amplia ao tocar", async () => {
+    conversas = [conversa("1", "Ivo")]
+    mensagens = { "1": [midia("f1", "image", "é essa tela aqui")] }
+    await abrirHub()
+    await abrir("Ivo")
+    const foto = await screen.findByRole("button", { name: "Ampliar foto de Ivo" })
+    expect(screen.getAllByText("é essa tela aqui").length).toBeGreaterThan(0)
+    expect(screen.queryByText(/abra o WhatsApp no celular/)).toBeNull()
+    fireEvent.click(foto)
+    expect(await screen.findByRole("dialog", { name: "Foto de Ivo" })).toBeTruthy()
+  })
+
+  it("o áudio só é buscado quando alguém pede para ouvir", async () => {
+    conversas = [conversa("1", "Joca")]
+    mensagens = { "1": [midia("a1", "audio", "[Áudio]")] }
+    await abrirHub()
+    await abrir("Joca")
+    const ouvir = await screen.findByRole("button", { name: "Ouvir áudio" })
+    expect(pedidos.some((u) => u.endsWith("/a1/media"))).toBe(false)
+    fireEvent.click(ouvir)
+    expect((await screen.findByLabelText("Áudio de Joca")).getAttribute("src")).toBe("blob:da-meta")
+  })
+
+  it("arquivo vencido explica e não oferece tentar; queda de conexão oferece", async () => {
+    conversas = [conversa("1", "Kiko")]
+    mensagens = { "1": [midia("f2", "image", "[Imagem]"), midia("f3", "image", "[Imagem]"), mensagem("f4", "inbound", "[Imagem]", "w", { messageType: "image" })] }
+    arquivos = { f2: { status: 410, error: "O WhatsApp já apagou este arquivo daqui. Veja no celular.", final: true }, f3: { status: 503, error: "O WhatsApp demorou para responder.", final: false } }
+    await abrirHub()
+    await abrir("Kiko")
+    await screen.findByText(/já apagou este arquivo/)
+    await screen.findByText(/demorou para responder/)
+    expect(screen.getByText(/Para ver, abra o WhatsApp no celular/)).toBeTruthy()
+    arquivos = {}
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }))
+    await screen.findByRole("button", { name: "Ampliar foto de Kiko" })
+  })
+
+  const anexar = async (nome: string) => {
+    fireEvent.change(screen.getByLabelText("Escolher foto"), { target: { files: [new File(["x"], nome, { type: "image/png" })] } })
+    await screen.findByAltText("Foto que vai ser enviada")
+  }
+  it("manda a foto com a legenda e limpa o campo", async () => {
+    conversas = [conversa("1", "Lia")]
+    mensagens = {}
+    await abrirHub()
+    await abrir("Lia")
+    await anexar("tela.png")
+    fireEvent.change(campo(), { target: { value: "É esta?" } })
+    fireEvent.click(screen.getByRole("button", { name: /^Enviar/ }))
+    await waitFor(() => expect(screen.queryByAltText("Foto que vai ser enviada")).toBeNull())
+    const foto = chamadas.find((c) => c.url === "/api/whatsapp/conversations/1/photo")!
+    expect(foto.body.legenda).toBe("É esta?")
+    expect(foto.body.foto).toBeInstanceOf(Blob)
+    expect(chamadas.some((c) => c.url === "/api/whatsapp/send")).toBe(false)
+    expect(campo().value).toBe("")
+  })
+
+  it("foto que não saiu continua ali com a legenda; ao trocar de cliente ela não vai junto", async () => {
+    conversas = [conversa("1", "Mara"), conversa("2", "Nando")]
+    mensagens = {}
+    envio = { ok: false, status: 400, error: "WhatsApp não configurado para esta loja" }
+    await abrirHub()
+    await abrir("Mara")
+    await anexar("a.png")
+    fireEvent.change(campo(), { target: { value: "Olha" } })
+    fireEvent.click(screen.getByRole("button", { name: /^Enviar/ }))
+    expect((await screen.findByRole("alert")).textContent).toContain("ainda não está conectado")
+    expect(screen.getByAltText("Foto que vai ser enviada")).toBeTruthy()
+    expect(campo().value).toBe("Olha")
+    await abrir("Nando")
+    expect(screen.queryByAltText("Foto que vai ser enviada")).toBeNull()
+  })
+})
+
+describe("garantia na reclamação", () => {
+  const os = (id: string, numero: string, aparelho: string) => ({ id, numero, equipamento: aparelho, status: "Entregue", createdAt: agora, updatedAt: agora })
+  const abrirReclamacao = async () => {
+    conversas = [conversa("1", "Olga", { clienteId: "cli" })]
+    mensagens = { "1": [mensagem("m1", "inbound", "a tela que vocês trocaram parou de novo")] }
+    await abrirHub()
+    await abrir("Olga")
+    return screen.findByRole("region", { name: "Aviso para a equipe" })
+  }
+  const comOs = (...ordens: object[]) => { cliente = { ok: true, cliente: { id: "cli", name: "Olga", phone: "1", ordensServico: ordens } } }
+
+  it("mostra primeiro a OS que ainda está na garantia, mesmo não sendo a última", async () => {
+    comOs(os("o2", "OS-2", "Moto G"), os("o1", "OS-1", "Galaxy A54"))
+    garantias = [{ osId: "o2", situacao: "vencida", ate: "2026-01-10", servicos: [] }, { osId: "o1", situacao: "ativa", ate: "2027-03-05", servicos: [] }]
+    const aviso = await abrirReclamacao()
+    await within(aviso).findByText("Na garantia até 05/03/2027.")
+    expect(aviso.textContent).toContain("Galaxy A54")
+    expect(aviso.textContent).not.toContain("Moto G")
+  })
+
+  it("sem garantia legível, mostra a OS e não afirma nada", async () => {
+    comOs(os("o1", "OS-1", "Galaxy A54"))
+    const aviso = await abrirReclamacao()
+    await within(aviso).findByText(/Galaxy A54/)
+    expect(aviso.textContent).not.toMatch(/garantia/i)
   })
 })
 

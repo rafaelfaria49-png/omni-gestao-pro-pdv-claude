@@ -9,7 +9,9 @@ import { useWhatsAppAiAnalysis } from "@/components/whatsapp/use-whatsapp-ai-ana
 import { clientesDashboardHref } from "@/lib/whatsapp/clientes-dashboard-link"
 import { dinheiroCurto } from "@/lib/cadastros/telas/regra"
 import { cn } from "@/lib/utils"
-import { botao, diaMes, Etiqueta, link, telefone, type WaConversation, type WaEtiqueta } from "./comum"
+import { botao, corDoTom, diaMes, Etiqueta, link, telefone, type WaConversation, type WaEtiqueta } from "./comum"
+import type { GarantiaDaOs } from "@/lib/whatsapp/garantias-cliente"
+import { fraseGarantia, tomGarantia } from "./garantias"
 import { hrefOperacoes, resumoOs } from "./os"
 
 const dinheiro = (v: number) => dinheiroCurto(Math.round(v * 100))
@@ -83,10 +85,11 @@ function ResumoIa({ conversaId, apiHeaders, onUsarResposta }: { conversaId: stri
 }
 
 export function FichaCliente({
-  conversa, contexto, apiHeaders, etiquetas, ligando, onVincular, onDesvincular, onEtiqueta, onGerenciarEtiquetas, onAssumir, onFechar, onUsarResposta, className,
+  conversa, contexto, garantias, apiHeaders, etiquetas, ligando, onVincular, onDesvincular, onEtiqueta, onGerenciarEtiquetas, onAssumir, onFechar, onUsarResposta, className,
 }: {
   conversa: WaConversation
   contexto: Contexto
+  garantias: GarantiaDaOs[] | null
   apiHeaders: Record<string, string>
   etiquetas: WaEtiqueta[]
   ligando: boolean
@@ -102,6 +105,7 @@ export function FichaCliente({
   const [adicionando, setAdicionando] = useState(false)
   const c = contexto.snapshot
   const os = c?.ordensServico[0]
+  const garantia = garantias?.find((g) => g.osId === os?.id)
   const marcadas = new Set(conversa.etiquetas?.map((e) => e.etiquetaId))
   // Quem só fez conserto tem gasto e nenhuma venda: aí a data que vale é a da OS.
   const ultimaVenda = diaMes(c?.lastVenda?.at ?? c?.lastPurchaseAt)
@@ -144,6 +148,7 @@ export function FichaCliente({
         {c && (
           <Bloco titulo="Última OS">
             <p>{os ? resumoOs(os) : "Este cliente ainda não tem OS."}</p>
+            {garantia && <p className={cn("mt-1 font-medium", corDoTom[tomGarantia(garantia)])}>{fraseGarantia(garantia)}</p>}
             {os && <Link href={hrefOperacoes(os.id)} className={cn(botao.contorno, "mt-3 w-full")}>Abrir Operações</Link>}
           </Bloco>
         )}

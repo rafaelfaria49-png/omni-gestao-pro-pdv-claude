@@ -1,19 +1,24 @@
 "use client"
 
 /** WhatsApp HUB · a conversa aberta: mensagens, resposta pronta no lugar em que vai sair e o campo de escrever. */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react"
 import Link from "next/link"
-import { ChevronLeft, Send, Zap } from "lucide-react"
+import { ChevronLeft, ImagePlus, Send, X, Zap } from "lucide-react"
 import { WhatsAppIntentSuggestion } from "@/components/whatsapp/WhatsAppIntentSuggestion"
 import type { ClienteContextSnapshot } from "@/components/whatsapp/use-whatsapp-cliente-context"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
+import { prepararArquivo, type FotoNova } from "@/lib/cadastros/produto-ficha/camera"
 import { pedeUmaPessoa, semTexto } from "@/lib/whatsapp/conversa-assunto"
 import { outboundDisplayStatus, readDeliveryRecord, type WhatsAppOutboundDisplay } from "@/lib/whatsapp/delivery-status"
+import type { GarantiaDaOs } from "@/lib/whatsapp/garantias-cliente"
+import { LEGENDA_MAX, lerMidia, type MidiaMensagem } from "@/lib/whatsapp/midia-mensagem"
 import { cn } from "@/lib/utils"
 import {
   botao, campo, corDoTom, hora, link, nomeDoAnexo, nomeDoDia, telefone, TextoWhatsApp,
   type WaConversation, type WaMessage, type WaQuickReply,
 } from "./comum"
+import { fraseGarantia, tomGarantia } from "./garantias"
+import { Audio, Foto } from "./Midia"
 import { hrefOperacoes, resumoOs } from "./os"
 
 const ESTADO: Record<WhatsAppOutboundDisplay, string> = {
@@ -23,12 +28,18 @@ const ESTADO: Record<WhatsAppOutboundDisplay, string> = {
 export const ID_PROVISORIO = "opt-"
 const estadoDe = (m: WaMessage) => (m.id.startsWith(ID_PROVISORIO) ? "accepted" : outboundDisplayStatus(m))
 
-function Balao({ m }: { m: WaMessage }) {
+function Balao({ m, cliente, storeId }: { m: WaMessage; cliente: string; storeId: string }) {
   const saiu = m.direction === "outbound"
   const estado = saiu ? estadoDe(m) : null
   const interna = estado === "internal"
   const erro = estado === "failed" ? readDeliveryRecord(m.payload)?.errors?.[0]?.title : undefined
-  const anexo = nomeDoAnexo(m.body)
+  const midia = lerMidia(m)
+  const previa = m.id.startsWith(ID_PROVISORIO) ? (m.payload as { previa?: string } | undefined)?.previa : undefined
+  const abre: MidiaMensagem | null = previa ? { tipo: "imagem", id: null, link: previa, vencida: false } : midia && (midia.id || midia.link) ? midia : null
+  const semLegenda = nomeDoAnexo(m.body)
+  // Foto com legenda chega com o texto do cliente no corpo: o nome do anexo continua aparecendo.
+  const anexo = abre ? null : semLegenda ?? (midia?.tipo === "imagem" ? "Foto" : null)
+  const de = saiu ? "da loja" : `de ${cliente}`
   return (
     <div className={cn("flex min-w-0", saiu ? "justify-end" : "justify-start")}>
       <div
@@ -37,9 +48,10 @@ function Balao({ m }: { m: WaMessage }) {
           interna ? "border-dashed border-border bg-transparent" : saiu ? "rounded-br-[4px] border-primary/25 bg-primary/10" : "rounded-bl-[4px] border-border bg-card",
         )}
       >
-        {anexo ? (
-          <p>{anexo}<span className="block text-[13px] text-muted-foreground">Para ver, abra o WhatsApp no celular.</span></p>
-        ) : <TextoWhatsApp texto={m.body} />}
+        {anexo && <p>{anexo}<span className="block text-[13px] text-muted-foreground">Para ver, abra o WhatsApp no celular.</span></p>}
+        {abre?.tipo === "imagem" && <Foto messageId={m.id} midia={abre} de={de} storeId={storeId} />}
+        {abre?.tipo === "audio" && <Audio messageId={m.id} de={de} storeId={storeId} />}
+        {!semLegenda && <div className={cn((abre || anexo) && "mt-2")}><TextoWhatsApp texto={m.body} /></div>}
         <p className={cn("mt-1 text-xs text-muted-foreground", saiu && "text-right")}>
           {hora(m.createdAt)}
           {interna ? ". Registro interno, não foi ao cliente" : estado === "failed"
@@ -51,23 +63,39 @@ function Balao({ m }: { m: WaMessage }) {
   )
 }
 
-function AvisoPessoa({ tipo, comAtendente, cliente, onAssumir }: {
+function AvisoPessoa({ tipo, comAtendente, cliente, garantias, onAssumir }: {
   tipo: "reclamacao" | "pedido"
   comAtendente: boolean
   cliente: ClienteContextSnapshot | null
+  garantias: GarantiaDaOs[] | null
   onAssumir: () => void
 }) {
-  const os = cliente?.ordensServico[0]
+  const daOs = new Map(garantias?.map((g) => [g.osId, g]))
+  const ordens = cliente?.ordensServico ?? []
+  // O que decide a conversa é o que ainda está na garantia; sem nenhuma, vale a última OS.
+  const cobertas = ordens.filter((o) => daOs.get(o.id)?.situacao === "ativa").slice(0, 3)
+  const mostrar = cobertas.length ? cobertas : ordens.slice(0, 1)
+  const os = mostrar[0]
   return (
     <section aria-label="Aviso para a equipe" className="ml-auto w-full min-w-0 max-w-[520px] rounded-[18px] rounded-br-[4px] border border-warning/40 bg-warning/10 p-4">
       <p className={cn("text-[15px] font-semibold", corDoTom.atencao)}>
         {tipo === "reclamacao" ? "Parece reclamação. Melhor uma pessoa responder." : "O cliente pediu para falar com uma pessoa."}
       </p>
-      {tipo === "reclamacao" && (
-        <p className="mt-1 text-sm text-foreground">
-          {os ? `Última OS do cliente: ${resumoOs(os)}` : cliente ? "Este cliente ainda não tem OS na loja." : "Ligue a conversa a um cliente da loja para ver as OS dele."}
-        </p>
-      )}
+      {tipo === "reclamacao" && (os ? (
+        <ul className="mt-1.5 min-w-0 space-y-2 text-sm text-foreground">
+          {mostrar.map((o) => {
+            const g = daOs.get(o.id)
+            return (
+              <li key={o.id} className="min-w-0 break-words">
+                {resumoOs(o)}
+                {g && <strong className={cn("block font-semibold", corDoTom[tomGarantia(g)])}>{fraseGarantia(g)}</strong>}
+              </li>
+            )
+          })}
+        </ul>
+      ) : (
+        <p className="mt-1 text-sm text-foreground">{cliente ? "Este cliente ainda não tem OS na loja." : "Ligue a conversa a um cliente da loja para ver as OS dele."}</p>
+      ))}
       <div className="mt-3 flex min-w-0 flex-wrap gap-2">
         {comAtendente
           ? <p className="flex min-h-11 flex-1 items-center text-sm font-medium text-foreground">Um atendente já assumiu.</p>
@@ -104,7 +132,7 @@ function RespostasProntas({ respostas, filtro, onEscolher, onGerenciar }: {
 }
 
 export function ConversaAberta({
-  conversa, mensagens, carregando, enviando, erroEnvio, rascunho, onRascunho, onEnviar, onEnviarFoto, respostas, apiHeaders, cliente,
+  conversa, mensagens, carregando, enviando, erroEnvio, rascunho, onRascunho, onEnviar, onEnviarFoto, onEnviarFotoNova, respostas, apiHeaders, cliente, garantias,
   onAssumir, onVoltar, onVerCliente, onGerenciarRespostas, className,
 }: {
   conversa: WaConversation
@@ -115,10 +143,14 @@ export function ConversaAberta({
   rascunho: string
   onRascunho: (texto: string) => void
   onEnviar: (texto: string) => Promise<boolean>
+  /** Foto de capa de um produto do cadastro. */
   onEnviarFoto: (produtoId: string) => Promise<boolean>
+  /** Foto escolhida ou tirada agora pelo atendente. */
+  onEnviarFotoNova: (foto: FotoNova, legenda: string) => Promise<boolean>
   respostas: WaQuickReply[]
   apiHeaders: Record<string, string>
   cliente: ClienteContextSnapshot | null
+  garantias: GarantiaDaOs[] | null
   onAssumir: (assumir: boolean) => void
   onVoltar: () => void
   onVerCliente: () => void
@@ -127,7 +159,12 @@ export function ConversaAberta({
 }) {
   const campoRef = useRef<HTMLTextAreaElement>(null)
   const rolagemRef = useRef<HTMLDivElement>(null)
+  const arquivoRef = useRef<HTMLInputElement>(null)
   const [escolhendo, setEscolhendo] = useState(false)
+  // Vive com esta conversa: trocar de cliente descarta a foto que ainda não saiu.
+  const [foto, setFoto] = useState<FotoNova | null>(null)
+  const [preparando, setPreparando] = useState(false)
+  const [erroFoto, setErroFoto] = useState<string | null>(null)
   const porBarra = rascunho.startsWith("/") && !rascunho.includes("\n")
   const mostraRespostas = escolhendo || porBarra
 
@@ -135,11 +172,29 @@ export function ConversaAberta({
   const focar = () => { if (window.matchMedia("(pointer: fine)").matches) campoRef.current?.focus() }
   useEffect(focar, [])
 
+  const escolherFoto = async (arquivo: File | undefined) => {
+    if (!arquivo || preparando) return
+    setPreparando(true)
+    setErroFoto(null)
+    try { setFoto(await prepararArquivo(arquivo)); focar() }
+    catch (e) { setErroFoto(e instanceof Error ? e.message : "Não consegui abrir esta foto.") }
+    finally { setPreparando(false) }
+  }
+  const colar = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    // Texto copiado de planilha ou editor também traz uma imagem dele: aí vale o texto.
+    if (e.clipboardData.types.includes("text/plain")) return
+    const imagem = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"))
+    if (imagem) { e.preventDefault(); void escolherFoto(imagem) }
+  }
+
   const enviarRascunho = async () => {
     const texto = rascunho.trim()
-    if (!texto || enviando) return
+    if ((!texto && !foto) || enviando || preparando) return
+    if (foto && texto.length > LEGENDA_MAX) return setErroFoto(`O texto junto da foto pode ter até ${LEGENDA_MAX} letras. Envie a foto e o texto separados.`)
+    setErroFoto(null)
     onRascunho("")
-    if (!(await onEnviar(texto))) onRascunho(texto)
+    if (await (foto ? onEnviarFotoNova(foto, texto) : onEnviar(texto))) setFoto(null)
+    else onRascunho(texto)
     if (rolagemRef.current) rolagemRef.current.scrollTop = 0
     focar()
   }
@@ -192,11 +247,11 @@ export function ConversaAberta({
           ) : dias.length ? dias.map((g) => (
             <div key={`${g.dia}-${g.itens[0].id}`} className="min-w-0 space-y-3">
               <p className="text-center text-[13px] text-muted-foreground">{g.dia}</p>
-              {g.itens.map((m) => <Balao key={m.id} m={m} />)}
+              {g.itens.map((m) => <Balao key={m.id} m={m} cliente={conversa.contact.displayName} storeId={apiHeaders[ASSISTEC_LOJA_HEADER]} />)}
             </div>
           )) : <p className="py-10 text-center text-sm text-muted-foreground">Nenhuma mensagem nesta conversa.</p>}
           {pergunta && (pessoa
-            ? <AvisoPessoa tipo={pessoa} comAtendente={conversa.humanMode} cliente={cliente} onAssumir={() => onAssumir(true)} />
+            ? <AvisoPessoa tipo={pessoa} comAtendente={conversa.humanMode} cliente={cliente} garantias={garantias} onAssumir={() => onAssumir(true)} />
             : (
               <WhatsAppIntentSuggestion
                 lastInboundText={pergunta}
@@ -213,7 +268,15 @@ export function ConversaAberta({
       </div>
 
       <footer className="shrink-0 border-t border-border bg-card px-3 py-2.5 @min-[720px]/hub:px-[18px]">
-        {erroEnvio && <p role="alert" className={cn("pb-2 text-sm font-medium", corDoTom.problema)}>{erroEnvio}</p>}
+        {(erroFoto ?? erroEnvio) && <p role="alert" className={cn("pb-2 text-sm font-medium", corDoTom.problema)}>{erroFoto ?? erroEnvio}</p>}
+        {foto && (
+          <div className="flex min-w-0 items-center gap-3 pb-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={foto.previa} alt="Foto que vai ser enviada" className="size-16 shrink-0 rounded-xl border border-border object-cover" />
+            <p className="min-w-0 flex-1 text-sm text-foreground">{enviando ? "Enviando a foto…" : <>Foto pronta. <span className="text-muted-foreground">Se quiser, escreva uma legenda.</span></>}</p>
+            <button type="button" aria-label="Remover a foto" disabled={enviando} onClick={() => { URL.revokeObjectURL(foto.previa); setFoto(null); setErroFoto(null) }} className={cn(botao.texto, "size-11 shrink-0 px-0")}><X aria-hidden className="size-5" /></button>
+          </div>
+        )}
         <div className="relative flex min-w-0 items-end gap-2">
           {mostraRespostas && (
             <RespostasProntas
@@ -227,17 +290,29 @@ export function ConversaAberta({
             <Zap aria-hidden className="size-5 @min-[720px]/hub:hidden" />
             <span aria-hidden className="hidden @min-[720px]/hub:inline">Respostas prontas</span>
           </button>
+          <input
+            ref={arquivoRef}
+            type="file"
+            accept="image/*"
+            aria-label="Escolher foto"
+            className="hidden"
+            onChange={(e) => { const arquivo = e.target.files?.[0]; e.target.value = ""; void escolherFoto(arquivo) }}
+          />
+          <button type="button" aria-label="Anexar foto" disabled={preparando || enviando} onClick={() => arquivoRef.current?.click()} className={cn(botao.suave, "w-11 shrink-0 px-0")}>
+            <ImagePlus aria-hidden className="size-5" />
+          </button>
           <textarea
             ref={campoRef}
             rows={1}
             value={rascunho}
             onChange={(e) => onRascunho(e.target.value)}
             onKeyDown={teclas}
+            onPaste={colar}
             aria-label="Mensagem"
-            placeholder="Escreva uma mensagem"
+            placeholder={foto ? "Legenda (opcional)" : "Escreva uma mensagem"}
             className={cn(campo, "field-sizing-content max-h-36 min-h-11 flex-1 resize-none px-3.5 py-2.5 leading-normal")}
           />
-          <button type="button" aria-label="Enviar mensagem" disabled={!rascunho.trim() || enviando} onClick={() => void enviarRascunho()} className={cn(botao.forte, "w-11 shrink-0 px-0")}>
+          <button type="button" aria-label="Enviar mensagem" disabled={(!rascunho.trim() && !foto) || enviando || preparando} onClick={() => void enviarRascunho()} className={cn(botao.forte, "w-11 shrink-0 px-0")}>
             <Send aria-hidden className="size-5" />
           </button>
         </div>

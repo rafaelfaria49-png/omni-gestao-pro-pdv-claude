@@ -95,7 +95,7 @@ export function telefone(digitos: string): string {
 
 const ANEXOS: [RegExp, string][] = [
   [/^\[(imagem|image)\]$/i, "Foto"], [/^\[([áa]udio)\]$/i, "Áudio"], [/^\[(v[íi]deo)\]$/i, "Vídeo"],
-  [/^\[(figurinha|sticker)\]$/i, "Figurinha"], [/^\[(documento|document)\b.*\]$/i, "Documento"],
+  [/^\[(figurinha|sticker)\]$/i, "Figurinha"], [/^\[(documento|document)\b.*\]$/i, "Documento"], [/^\[arquivo\]$/i, "Foto ou arquivo"],
 ]
 /** Nome do anexo quando a mensagem não trouxe texto ("[Imagem]" → "Foto"). */
 export const nomeDoAnexo = (corpo: string) => ANEXOS.find(([re]) => re.test(corpo.trim()))?.[1] ?? null
