@@ -25,6 +25,8 @@ function previa(c: WaConversation): string {
 
 function Item({ conversa: c, aberta, onAbrir }: { conversa: WaConversation; aberta: boolean; onAbrir: () => void }) {
   const naoLida = c.unreadCount > 0
+  // Sobre o fundo da conversa aberta, o cinza padrão fica abaixo do contraste mínimo.
+  const apagado = aberta ? "text-foreground/70" : "text-muted-foreground"
   return (
     <li className="min-w-0">
       <button
@@ -40,10 +42,10 @@ function Item({ conversa: c, aberta, onAbrir }: { conversa: WaConversation; aber
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-baseline justify-between gap-2">
             <span className="truncate text-[15px] font-semibold text-foreground">{c.contact.displayName}</span>
-            <span className="shrink-0 text-xs text-muted-foreground">{quando(c.lastMessageAt)}</span>
+            <span className={cn("shrink-0 text-xs", apagado)}>{quando(c.lastMessageAt)}</span>
           </span>
           <span className="flex min-w-0 items-center justify-between gap-2">
-            <span className={cn("truncate text-[13px]", naoLida ? "font-medium text-foreground" : "text-muted-foreground")}>{previa(c)}</span>
+            <span className={cn("truncate text-[13px]", naoLida ? "font-medium text-foreground" : apagado)}>{previa(c)}</span>
             {naoLida && (
               <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-bold text-primary-foreground">
                 {c.unreadCount > 99 ? "99+" : c.unreadCount}<span className="sr-only"> não lidas</span>
@@ -52,8 +54,8 @@ function Item({ conversa: c, aberta, onAbrir }: { conversa: WaConversation; aber
           </span>
           {(c.assunto || c.humanMode) && (
             <span className="block truncate text-xs font-semibold">
-              {c.assunto && <span className={corDoTom[c.assunto.tom]}>{c.assunto.rotulo}</span>}
-              {c.humanMode && <span className="font-medium text-muted-foreground">{c.assunto ? " · " : ""}Com atendente</span>}
+              {c.assunto && <span className={c.assunto.tom === "neutro" ? apagado : corDoTom[c.assunto.tom]}>{c.assunto.rotulo}</span>}
+              {c.humanMode && <span className={cn("font-medium", apagado)}>{c.assunto ? ". " : ""}Com atendente</span>}
             </span>
           )}
         </span>
