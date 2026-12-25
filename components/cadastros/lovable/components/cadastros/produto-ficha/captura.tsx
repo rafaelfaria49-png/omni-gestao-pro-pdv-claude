@@ -18,15 +18,15 @@ function CampoCodigo({ codigo, azul, estado, desabilitado, inputRef, onCodigo, o
   return (
     <div className="min-w-0 flex-1">
       <label htmlFor={id} className={inicio ? "mb-1.5 block text-sm font-medium text-foreground/80" : "sr-only"}>{inicio ? "Ou digite o código" : "Código de barras"}</label>
-      <div className={cn("flex h-[52px] min-w-0 items-center gap-3 rounded-xl border pl-4 pr-2 focus-within:ring-2 focus-within:ring-ring sm:h-[60px] sm:pl-[18px] sm:pr-3", azul ? "border-info/50 bg-info/10" : "border-input bg-background")}>
+      <div className={cn("flex h-[52px] min-w-0 items-center gap-3 rounded-xl border pl-4 pr-2 focus-within:border-foreground/70 focus-within:ring-[3px] focus-within:ring-foreground/10 sm:h-[60px] sm:pl-[18px] sm:pr-3", azul ? "border-info/50 bg-info/10" : curto || inicio ? "border-foreground/15 bg-background" : "border-foreground/15 bg-card")}>
         {!inicio && <Barcode className="h-6 w-6 shrink-0 text-foreground" aria-hidden />}
         <input
           id={id} ref={inputRef} aria-label="Código de barras" value={codigo} disabled={desabilitado}
           inputMode="numeric" autoComplete="off" enterKeyHint="done" maxLength={64}
-          placeholder={inicio || curto ? "Código de barras" : "Bipe ou digite o código de barras"}
+          placeholder={inicio || curto ? "Código de barras" : "Bipe ou digite o código"}
           onChange={(event) => onCodigo(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onConfirmar(event.currentTarget.value); } }}
-          className="font-display h-full min-w-0 flex-1 bg-transparent text-base font-medium tracking-wide text-ellipsis text-foreground outline-none placeholder:font-normal placeholder:tracking-normal placeholder:text-muted-foreground sm:text-[19px]"
+          className="font-display h-full min-w-0 flex-1 bg-transparent text-base font-medium tracking-wide text-ellipsis text-foreground outline-none placeholder:font-normal placeholder:tracking-normal placeholder:text-muted-foreground sm:text-[17px] lg:text-[19px]"
         />
         {estado === "conferindo" && <span className="flex shrink-0 items-center gap-1.5 text-[13px] text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden /><span className="hidden sm:inline">Conferindo</span></span>}
         {estado === "livre" && <span className="flex shrink-0 items-center gap-1.5 pr-1.5 text-[13px] font-semibold text-foreground"><Check className="h-4 w-4 text-success" aria-hidden />{curto ? "Novo" : "Código novo"}</span>}
@@ -78,11 +78,12 @@ export function InicioCelular({ podeFalar, vozDisponivel, fotosLigadas, conferin
   podeFalar: boolean; vozDisponivel: boolean; fotosLigadas: boolean; conferindoFotos: boolean;
   onLer: () => void; onFalar: () => void; onEscrever: () => void; onFotos: () => void; onPular: () => void;
 }) {
-  const bloco = "flex h-32 min-w-0 flex-col items-start justify-between rounded-[20px] p-[18px] text-left text-base font-semibold leading-[22px] transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[.98] motion-reduce:transition-none disabled:opacity-55";
+  // A altura acompanha a tela: em celular alto os três caminhos chegam perto do polegar.
+  const bloco = "flex h-[clamp(8rem,19dvh,10.5rem)] min-w-0 flex-col items-start justify-between rounded-[20px] p-[18px] text-left text-base font-semibold leading-[22px] transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70 focus-visible:ring-offset-2 focus-visible:ring-offset-card active:scale-[.98] motion-reduce:transition-none disabled:opacity-55";
   return (
     <div className="flex min-w-0 flex-col gap-3 pt-1">
-      <button type="button" onClick={onLer} className={cn(bloco, "h-[168px] bg-foreground p-5 text-background")}>
-        <span aria-hidden className="flex h-16 w-full overflow-hidden">
+      <button type="button" onClick={onLer} className={cn(bloco, "h-[clamp(10.5rem,27dvh,15rem)] bg-foreground p-5 text-background")}>
+        <span aria-hidden className="mb-4 flex min-h-0 w-full flex-1 overflow-hidden">
           {BARRAS.map((largura, i) => <span key={i} style={{ flexGrow: largura }} className={cn("h-full basis-0", i % 2 === 0 && "bg-background")} />)}
         </span>
         <span className="font-display text-[19px] leading-[26px]">Ler código de barras</span>
@@ -90,7 +91,7 @@ export function InicioCelular({ podeFalar, vozDisponivel, fotosLigadas, conferin
       <div className="grid min-w-0 grid-cols-2 gap-3">
         {podeFalar && (
           <button type="button" onClick={vozDisponivel ? onFalar : onEscrever} className={cn(bloco, "bg-primary text-primary-foreground")}>
-            {vozDisponivel ? <Mic className="h-[30px] w-[30px]" strokeWidth={1.7} aria-hidden /> : <MessageSquareText className="h-[30px] w-[30px]" strokeWidth={1.7} aria-hidden />}
+            {vozDisponivel ? <Mic className="-ml-1 h-[30px] w-[30px]" strokeWidth={1.7} aria-hidden /> : <MessageSquareText className="h-[30px] w-[30px]" strokeWidth={1.7} aria-hidden />}
             {vozDisponivel ? "Falar o produto" : "Descrever o produto"}
           </button>
         )}
@@ -100,7 +101,7 @@ export function InicioCelular({ podeFalar, vozDisponivel, fotosLigadas, conferin
         </button>
       </div>
       <div className="mt-3.5"><CampoCodigo {...codigo} inicio /></div>
-      <button type="button" onClick={onPular} className="h-12 rounded-[10px] text-[15px] font-semibold text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Preencher sem código</button>
+      <button type="button" onClick={onPular} className="h-12 rounded-[10px] text-[15px] font-semibold text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70">Preencher sem código</button>
     </div>
   );
 }
@@ -112,7 +113,7 @@ export function AvisoRepetido({ produto, codigo, celular, abrindo, onAbrir, onOu
   const inativo = produto.ativo ? "" : " · inativo";
   const foto = produto.foto
     // eslint-disable-next-line @next/next/no-img-element
-    ? <img src={produto.foto} alt="" className="h-full w-full object-contain" />
+    ? <img src={produto.foto} alt="" className={cn("w-full object-contain", celular ? "h-[216px]" : "h-[60px]")} />
     : <Barcode className={cn("text-muted-foreground", celular ? "h-12 w-12" : "h-7 w-7")} aria-hidden />;
   if (celular) {
     return (

@@ -9,7 +9,7 @@ import { Badge, Card, SectionTitle } from "./ui-kit";
 import { MovimentacaoEstoqueModal } from "./MovimentacaoEstoqueModal";
 import { AvisoRepetido, BarraCaptura, EscreverFrase, InicioCelular, Ouvindo } from "./produto-ficha/captura";
 import { CameraFotos, LeitorCodigo } from "./produto-ficha/camera";
-import { AreaTexto, botao, Campo, classeCampo, Entrada, FichaJanela, Linha, TituloSecao, useCelular } from "./produto-ficha/estrutura";
+import { AreaTexto, botao, Campo, classeCampo, Entrada, FichaJanela, Linha, Seletor, TituloSecao, useCelular } from "./produto-ficha/estrutura";
 import { FotosDoProduto } from "./produto-ficha/fotos";
 import { PreviaProduto, ProntidaoLateral, ProntidaoLinha } from "./produto-ficha/previa";
 import { useConferencia } from "./produto-ficha/use-conferencia";
@@ -47,6 +47,7 @@ import {
 import {
   anuncioDoMetadata, CONDICOES_ANUNCIO, montarPatchAnuncio, prontidaoMercadoLivre, resumoAnuncio,
   type AnuncioFormulario,
+  type ItemProntidao,
 } from "@/lib/cadastros/produto-ficha/anuncio";
 import { nomeEhCodigoBipado, type ProdutoExistenteResumo } from "@/lib/cadastros/produto-ficha/conferencia";
 import { fotosDaFicha, fotosPendentes, sincronizarFotos } from "@/lib/cadastros/produto-ficha/enviar-fotos";
@@ -245,7 +246,6 @@ function CategoriaMarcaCombobox({
           ref={inputRef}
           id={inputId}
           aria-label={inputLabel}
-          data-omni-ui-kit="control"
           value={draft}
           onChange={(e) => {
             setDraft(e.target.value);
@@ -1297,6 +1297,16 @@ function ProductAIEditor({
   const fotosNaTela = fotos.ficha.fotos;
   const fotosFaltando = fotosNaTela.filter((f) => !f.id).length;
 
+  /** Da lista do Mercado Livre para o campo: abre as linhas recolhidas em volta dele. */
+  const irParaCampo = (chave: ItemProntidao["chave"]) => {
+    const alvo = chave === "codigo" ? barrasRef.current
+      : chave === "fotos" ? janelaRef.current?.querySelector<HTMLElement>('[aria-label="Fotos do produto"] button:not(:disabled)')
+        : document.getElementById({ nome: "ficha-nome", marca: "produto-marca", preco: "ficha-preco", modelo: "ficha-anuncio-modelo", condicao: "ficha-anuncio-condicao", embalagem: "ficha-anuncio-pesoG" }[chave]);
+    if (!alvo) return;
+    for (let linha = alvo.closest("details"); linha; linha = linha.parentElement?.closest("details") ?? null) linha.open = true;
+    alvo.scrollIntoView?.({ block: "center" });
+    alvo.focus({ preventScroll: true });
+  };
   const prontidao = prontidaoMercadoLivre({ nome: vista.nome, fotos: fotosNaTela.length, preco, codigo: vista.ean, marca: vista.marca, anuncio });
   const exemploFala = bakery ? "Bolo de cenoura, custo 12, venda 25, 10 unidades"
     : business.branch === "assistencia" || business.branch === "acessorios" ? "Capinha iPhone 15 preta, custo 12, venda 39,90, 10 unidades"
@@ -1335,7 +1345,7 @@ function ProductAIEditor({
       {resultado && !ouvindo && (
         <div role="status" className="flex min-w-0 items-center justify-between gap-4 pt-2 text-sm leading-5 sm:px-[18px] sm:pb-1">
           <p className="min-w-0 text-muted-foreground"><strong className="font-semibold text-foreground">{resultado.titulo}</strong>{resultado.detalhe && ` ${resultado.detalhe}`}</p>
-          {resultado.mudanca && <button type="button" disabled={travado} onClick={desfazer} className={cn(botao.leve, "h-10 shrink-0 px-3.5")}>Desfazer</button>}
+          {resultado.mudanca && <button type="button" disabled={travado} onClick={desfazer} className={cn(botao.leve, "h-10 shrink-0 px-3.5 max-sm:-mr-3.5")}>Desfazer</button>}
         </div>
       )}
       {escrevendoFrase && !interpretandoTexto && (
@@ -1516,7 +1526,7 @@ function ProductAIEditor({
         onClick={() => { setEstoqueStatus(null); setMovimentacaoAberta(true); }}
         className={cn(botao.contorno, "mt-2 h-10 w-full gap-1.5 px-2 text-[13px] font-medium")}
       >
-        <PackagePlus className="h-4 w-4 shrink-0" aria-hidden /> Movimentar estoque
+        <PackagePlus className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden /> <span className="whitespace-nowrap">Movimentar estoque</span>
       </button>
     </Campo>
   ) : (
@@ -1535,17 +1545,18 @@ function ProductAIEditor({
     </Campo>
   );
 
+  const notaDoLucro = !invalidCommercial && (
+    <p aria-live="polite" className={cn("min-w-0 text-[13px] leading-[19px]", lucro === null ? "text-muted-foreground" : lucro < 0 ? "font-medium text-destructive" : "font-medium text-foreground")}>
+      {lucro === null
+        ? "O lucro e a margem aparecem aqui quando você informar custo e venda."
+        : lucro < 0
+          ? `Prejuízo de ${reais(-lucro)} por ${porUnidade}: a venda está abaixo do custo.`
+          : `Lucro de ${reais(lucro)} por ${porUnidade}, margem de ${((lucro / (preco ?? 1)) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%.`}
+    </p>
+  );
   const notasDePreco = (
     <div className="mt-2.5 min-w-0 space-y-2 text-[13px] leading-[19px] text-muted-foreground empty:hidden">
-      {!invalidCommercial && (
-        <p aria-live="polite" className={lucro !== null && lucro < 0 ? "text-destructive" : undefined}>
-          {lucro === null
-            ? "O lucro e a margem aparecem aqui quando você informar custo e venda."
-            : lucro < 0
-              ? `Prejuízo de ${reais(-lucro)} por ${porUnidade}: a venda está abaixo do custo.`
-              : `Lucro de ${reais(lucro)} por ${porUnidade}, margem de ${((lucro / (preco ?? 1)) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%.`}
-        </p>
-      )}
+      {!celular && notaDoLucro}
       {productId && ((!campos.preco.trim() && Boolean(initial?.preco)) || (!campos.custo.trim() && Boolean(initial?.custo))) && <p>Em branco mantém o valor já salvo. Para zerar, informe 0.</p>}
       {productId && stockMovement.disponivel && <p>Salvar o produto não muda o saldo. Use Movimentar estoque para entrada ou ajuste.</p>}
       {!productId && commercial.modoVenda === "peso" && <p>Peso em preparação: mantenha o estoque em zero. Estoque fracionado indisponível.</p>}
@@ -1569,19 +1580,17 @@ function ProductAIEditor({
     <div className="mb-4 min-w-0 space-y-3">
       <div className="grid min-w-0 gap-4 sm:grid-cols-2">
         <Campo rotulo="Forma de venda" htmlFor="ficha-forma-venda">
-          <select id="ficha-forma-venda" aria-label="Forma de venda" value={commercial.modoVenda} disabled={!!productId || !allowWeight}
-            onChange={(event) => { const weight = event.target.value === "peso"; setCommercial((current) => ({ ...current, modoVenda: weight ? "peso" : "unidade", unidade: weight ? "KG" : "UN", basePreco: weight ? "KG" : "UN" })); setCommercialTouched(true); }}
-            className={cn(classeCampo(), "h-[46px] disabled:opacity-70")}>
+          <Seletor id="ficha-forma-venda" aria-label="Forma de venda" value={commercial.modoVenda} disabled={!!productId || !allowWeight}
+            onChange={(event) => { const weight = event.target.value === "peso"; setCommercial((current) => ({ ...current, modoVenda: weight ? "peso" : "unidade", unidade: weight ? "KG" : "UN", basePreco: weight ? "KG" : "UN" })); setCommercialTouched(true); }}>
             <option value="unidade">Por unidade (UN)</option><option value="peso">Por peso — preparação</option>
-          </select>
+          </Seletor>
         </Campo>
         {commercial.modoVenda === "peso" && (
           <Campo rotulo="Unidade comercial e base do preço" htmlFor="ficha-unidade">
-            <select id="ficha-unidade" aria-label="Unidade comercial e base do preço" value={commercial.unidade} disabled={!!productId || !allowWeight}
-              onChange={(event) => { const unit = event.target.value as "KG" | "G"; setCommercial((current) => ({ ...current, unidade: unit, basePreco: unit })); setCommercialTouched(true); }}
-              className={cn(classeCampo(), "h-[46px] disabled:opacity-70")}>
+            <Seletor id="ficha-unidade" aria-label="Unidade comercial e base do preço" value={commercial.unidade} disabled={!!productId || !allowWeight}
+              onChange={(event) => { const unit = event.target.value as "KG" | "G"; setCommercial((current) => ({ ...current, unidade: unit, basePreco: unit })); setCommercialTouched(true); }}>
               <option value="KG">Quilograma (KG)</option><option value="G">Grama (G)</option>
-            </select>
+            </Seletor>
           </Campo>
         )}
       </div>
@@ -1599,7 +1608,7 @@ function ProductAIEditor({
       <label htmlFor="ficha-descricao" className="mb-1.5 flex min-h-8 items-center text-[13px] font-medium text-foreground/80">Descrição</label>
       <div className="absolute right-0 top-0 flex h-8 items-center">
         {iaLiberada && apoio && (apoio.iaLigada
-          ? <button type="button" disabled={descrevendo || campos.nome.trim().length < 3} title={campos.nome.trim().length < 3 ? "Informe o nome do produto primeiro" : undefined} onClick={descreverComIa} className="inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-[13px] font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:no-underline">
+          ? <button type="button" disabled={descrevendo || campos.nome.trim().length < 3} title={campos.nome.trim().length < 3 ? "Informe o nome do produto primeiro" : undefined} onClick={descreverComIa} className="inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-[13px] font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70 disabled:font-medium disabled:text-muted-foreground disabled:hover:no-underline">
               {descrevendo && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}{descrevendo ? "Escrevendo…" : "Escrever com IA"}
             </button>
           : <span className="text-[13px] text-muted-foreground">IA ainda não ligada neste servidor</span>)}
@@ -1640,9 +1649,9 @@ function ProductAIEditor({
           <div className="grid min-w-0 grid-cols-2 gap-4 sm:grid-cols-4">
             <Campo rotulo="Modelo" htmlFor="ficha-anuncio-modelo" className="col-span-2"><Entrada {...campoAnuncio("modelo")} maxLength={80} placeholder="Como vem na caixa" /></Campo>
             <Campo rotulo="Condição" htmlFor="ficha-anuncio-condicao" className="col-span-2">
-              <select id="ficha-anuncio-condicao" value={anuncio.condicao} onChange={(event) => setAnuncio((atual) => ({ ...atual, condicao: event.target.value as AnuncioFormulario["condicao"] }))} className={cn(classeCampo(), "h-[46px]")}>
+              <Seletor id="ficha-anuncio-condicao" value={anuncio.condicao} onChange={(event) => setAnuncio((atual) => ({ ...atual, condicao: event.target.value as AnuncioFormulario["condicao"] }))}>
                 <option value="">Escolha</option>{CONDICOES_ANUNCIO.map((c) => <option key={c.valor} value={c.valor}>{c.rotulo}</option>)}
-              </select>
+              </Seletor>
             </Campo>
             <Campo rotulo="Peso (g)" htmlFor="ficha-anuncio-pesoG"><Entrada {...campoAnuncio("pesoG")} inputMode="numeric" placeholder="0" /></Campo>
             <Campo rotulo="Altura (cm)" htmlFor="ficha-anuncio-alturaCm"><Entrada {...campoAnuncio("alturaCm")} inputMode="decimal" placeholder="0" /></Campo>
@@ -1710,11 +1719,13 @@ function ProductAIEditor({
           {formaDeVenda}
           {baseARevisar}
           <div className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-4 min-[360px]:grid-cols-2">
-            {campoCusto}{campoPreco}{campoEstoque}{campoCategoria}
+            {campoCusto}{campoPreco}
+            {notaDoLucro && <div className="-mt-1.5 min-w-0 min-[360px]:col-span-2">{notaDoLucro}</div>}
+            {campoEstoque}{campoCategoria}
           </div>
           {notasDePreco}
           <div className="min-w-0 border-t border-border">
-            {mostrarAnuncio && <ProntidaoLinha itens={prontidao} />}
+            {mostrarAnuncio && <ProntidaoLinha itens={prontidao} onIr={irParaCampo} />}
             <Linha titulo="Mais detalhes" resumo="Marca, SKU, descrição, fiscal e mais" preenchida={(["marca", "sku", "descricao", "fornecedor", "garantia", "ncm", "cest"] as const).some((c) => azuis.has(c))} aberta={showCompatibility || showAccessories}>
               <div className="min-w-0 space-y-4">{campoMarca}{campoSku}{campoDescricao}{linhas}</div>
             </Linha>
@@ -1722,18 +1733,15 @@ function ProductAIEditor({
           {salvarOutro("h-12 w-full")}
         </div>
       ) : (
-        <div className="grid min-w-0 gap-x-9 gap-y-8 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="min-w-0 space-y-8">
+        <div className="grid min-w-0 gap-x-8 gap-y-7 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="flex min-w-0 flex-col gap-[26px]">
             {secaoFotos}
+            <div className="grid min-w-0 grid-cols-2 gap-4">
+              <div className="col-span-2 min-w-0">{campoNome}</div>
+              {campoCategoria}{campoMarca}
+            </div>
             <section className="min-w-0">
-              <TituloSecao className="mb-3">Produto</TituloSecao>
-              <div className="grid min-w-0 grid-cols-2 gap-4">
-                <div className="col-span-2 min-w-0">{campoNome}</div>
-                {campoCategoria}{campoMarca}
-              </div>
-            </section>
-            <section className="min-w-0">
-              <TituloSecao className="mb-3">Preço e estoque</TituloSecao>
+              <TituloSecao className="mb-2.5">Preço e estoque</TituloSecao>
               {formaDeVenda}
               {baseARevisar}
               <div className="grid min-w-0 grid-cols-2 gap-4 md:grid-cols-4">{campoCusto}{campoPreco}{campoEstoque}{campoSku}</div>
@@ -1742,11 +1750,12 @@ function ProductAIEditor({
             {campoDescricao}
             {linhas}
           </div>
-          <aside className="min-w-0 space-y-6">
+          {/* A coluna acompanha a rolagem: prévia e lista ficam à vista enquanto se preenche. */}
+          <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-1 lg:self-start">
             <div className="hidden lg:block">
-              <PreviaProduto nome={vista.nome.trim()} preco={reais(preco ?? 0)} detalhe={`${productId ? estoqueAtual : vista.estoque.trim() || "0"} em estoque${vista.categoria ? ` · ${vista.categoria}` : ""}`} foto={fotosNaTela[0]?.url ?? null} />
+              <PreviaProduto nome={vista.nome.trim()} preco={preco} detalhe={`${productId ? estoqueAtual : vista.estoque.trim() || "0"} em estoque${vista.categoria ? ` · ${vista.categoria}` : ""}`} foto={fotosNaTela[0]?.url ?? null} />
             </div>
-            {mostrarAnuncio && <ProntidaoLateral itens={prontidao} />}
+            {mostrarAnuncio && <ProntidaoLateral itens={prontidao} onIr={irParaCampo} />}
           </aside>
         </div>
       )}
@@ -1793,7 +1802,7 @@ function ProductAIEditor({
           <p className="mr-auto min-w-0 text-[13px] text-muted-foreground">{textoRodape}</p>
           <button type="button" disabled={saving} onClick={requestClose} className={cn(botao.leve, "h-[46px] px-[18px]")}>Cancelar</button>
           {salvarOutro("h-[46px] px-[18px]")}
-          <button type="button" disabled={salvarBloqueado} onClick={() => saveProduct(false)} className={cn(botao.primario, "h-[46px] px-6")}>
+          <button type="button" disabled={salvarBloqueado} onClick={() => saveProduct(false)} className={cn(botao.primario, "h-[46px] px-[22px]")}>
             {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Salvar produto
           </button>
         </div>
@@ -1824,7 +1833,7 @@ function ProductAIEditor({
         )}
         {/* Fica montado, só escondido: o que já foi preenchido não se perde na troca de tela. */}
         <div hidden={noInicio || soRepetido} className="min-w-0">
-          {!celular && <div className="mb-6 min-w-0">{captura}</div>}
+          {!celular && <div className="mb-5 min-w-0">{captura}</div>}
           {formulario}
         </div>
       </FichaJanela>
