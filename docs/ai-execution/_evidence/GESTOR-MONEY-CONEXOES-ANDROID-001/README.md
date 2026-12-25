@@ -163,7 +163,7 @@ S22 físico, ambiente de teste. App 1.2.0 instalado por cima da 1.1.1 e depois a
 | Planilha | salva em Downloads com o conteúdo certo |
 | Compartilhar comprovante fictício | valor, banco e destinatário lidos no aparelho; foi para conferir, abriu preenchido e foi descartado sem lançar |
 | Trancar "Na hora" | trancou assim que o app saiu da frente |
-| "Abrir com os valores escondidos" | ligada na tela Segurança; a abertura com valores escondidos foi vista só no celular virtual, falta no S22 |
+| "Abrir com os valores escondidos" | OK: depois da digital, o Início voltou com os valores cobertos; o olho mostra de novo |
 
 **Defeitos achados no aparelho e corrigidos:**
 - Perfil sem categoria não conseguia registrar dívida, gasto, entrada nem compra no cartão. Agora existe "Sem categoria" (5ce9846).
