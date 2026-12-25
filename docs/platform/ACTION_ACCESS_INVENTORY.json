@@ -324,6 +324,36 @@
     "store": "storeId"
   },
   {
+    "file": "app/actions/produto-ficha.ts",
+    "action": "conferirProdutoExistente",
+    "module": "catalog",
+    "store": "storeId"
+  },
+  {
+    "file": "app/actions/produto-ficha.ts",
+    "action": "carregarApoioFicha",
+    "module": "catalog",
+    "store": "storeId"
+  },
+  {
+    "file": "app/actions/produto-ficha.ts",
+    "action": "removerFotoProduto",
+    "module": "catalog",
+    "store": "storeId"
+  },
+  {
+    "file": "app/actions/produto-ficha.ts",
+    "action": "definirCapaProduto",
+    "module": "catalog",
+    "store": "storeId"
+  },
+  {
+    "file": "app/actions/produto-ficha.ts",
+    "action": "escreverDescricaoProduto",
+    "module": "catalog",
+    "store": "storeId"
+  },
+  {
     "file": "app/actions/produto-texto-livre.ts",
     "action": "interpretarProdutoTextoLivre",
     "module": "catalog",

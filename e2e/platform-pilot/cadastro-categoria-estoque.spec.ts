@@ -97,9 +97,12 @@ function productModal(page: Page): Locator {
 const field = (scope: Locator, label: string) => label === "Preço venda (R$)"
   ? scope.getByLabel(/^Preço venda \(R\$ \/ /)
   : scope.locator(`xpath=.//div[label[normalize-space()="${label}"]]`).locator("input, textarea").first()
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 640
 async function openNew(page: Page) {
   const toolbar = page.getByPlaceholder("Buscar em produtos…").locator("xpath=ancestor::div[contains(@class,'mb-4')][1]")
   await toolbar.getByRole("button", { name: "Novo", exact: true }).click()
+  // No celular a ficha começa pelos caminhos rápidos (código, fala, fotos).
+  if (isPhone(page)) await page.getByRole("button", { name: "Preencher sem código", exact: true }).click()
   const editor = productModal(page)
   await expect(editor.getByLabel("Nome", { exact: true })).toBeFocused()
   return editor
@@ -435,7 +438,9 @@ test("visual: 320/390/1440 com foco e sem recorte nas janelas de categoria e est
     await page.screenshot({ path: `${out}/cc-nova-categoria-${width}.png`, animations: "disabled" })
     await page.keyboard.press("Escape")
     await expect(button).toBeFocused()
-    await editor.getByRole("button", { name: "Cancelar" }).click()
+    // No celular a ficha fecha pelo "X": o rodapé fica só com falar e salvar.
+    const closeName = isPhone(page) ? "Fechar cadastro" : "Cancelar"
+    await editor.getByRole("button", { name: closeName }).click()
 
     const { editor: kg } = await openExisting(page, PRODUCTS.kg.name)
     const reason = kg.locator('[data-estoque-bloqueio="peso_em_preparacao"]')
@@ -445,7 +450,7 @@ test("visual: 320/390/1440 com foco e sem recorte nas janelas de categoria e est
     expect(r && r.x >= 0 && r.x + r.width <= width).toBeTruthy()
     await noHorizontalOverflow(page)
     await page.screenshot({ path: `${out}/cc-estoque-kg-${width}.png`, animations: "disabled" })
-    await kg.getByRole("button", { name: "Cancelar" }).click()
+    await kg.getByRole("button", { name: closeName }).click()
     await page.getByPlaceholder("Buscar em produtos…").fill("")
   }
 })

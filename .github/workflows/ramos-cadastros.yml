@@ -20,6 +20,7 @@ on:
       - "app/api/produtos/**"
       - "app/api/stores/import-catalog/**"
       - "app/actions/cadastros*"
+      - "app/actions/produto-ficha*"
       - "app/actions/estoque*"
       - "lib/operacoes/adapters/os-estoque*"
       - "components/cadastros/**"
@@ -86,6 +87,7 @@ jobs:
           lib/pdv-settings-server-first.test.ts lib/pdv/capability-runtime.test.ts
           lib/cadastros/business-catalog.component.test.ts lib/cadastros/product-write-service.test.ts
           lib/cadastros/manual-product-input.test.ts lib/cadastros/natural-text lib/cadastros/voice-capture
+          lib/cadastros/produto-ficha app/actions/produto-ficha.test.ts
           lib/cadastros/product-rest-007.test.ts lib/cadastros/product-write-create-tx-014.test.ts
           lib/cadastros/produto-upsert-metadata.test.ts
           lib/cadastros/produto-categoria-estoque.component.test.ts lib/cadastros/product-stock-movement-availability.test.ts
@@ -117,6 +119,8 @@ jobs:
           lib/store-settings-provider.tsx lib/perfil-loja-provider.tsx
           components/configuracoes-v3/features/settings/components/BusinessResourcesCard.tsx
           components/cadastros/lovable/components/cadastros/produto-ia.tsx
+          components/cadastros/lovable/components/cadastros/produto-ficha lib/cadastros/produto-ficha
+          app/actions/produto-ficha.ts app/api/produtos/[id]/fotos/route.ts
           components/cadastros/lovable/components/cadastros/NovaCategoriaDialog.tsx
           components/cadastros/lovable/components/cadastros/MovimentacaoEstoqueModal.tsx
           lib/cadastros/produto-categoria-estoque.component.test.ts lib/cadastros/product-stock-movement-availability.test.ts

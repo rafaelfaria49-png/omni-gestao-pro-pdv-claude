@@ -131,9 +131,24 @@ export async function openNewProduct(page: Page): Promise<Locator> {
   // Botão "Novo" da barra da listagem de Produtos (o do cabeçalho abre o seletor de tipo).
   const toolbar = page.getByPlaceholder("Buscar em produtos…").locator("xpath=ancestor::div[contains(@class,'mb-4')][1]")
   await toolbar.getByRole("button", { name: "Novo", exact: true }).click()
+  // No celular a ficha começa pelos caminhos rápidos (código, fala, fotos).
+  if (isPhone(page)) await page.getByRole("button", { name: "Preencher sem código", exact: true }).click()
   const modal = productModal(page)
   await expect(modal).toBeVisible()
   return modal
+}
+
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 640
+
+/** Fecha sem salvar: no celular a ficha não tem "Cancelar" no rodapé. */
+export async function closeProduct(page: Page) {
+  await productModal(page).getByRole("button", { name: isPhone(page) ? "Fechar cadastro" : "Cancelar", exact: true }).click()
+}
+
+/** Linha recolhida da ficha ("Compatibilidade", "Dados fiscais do produto"…). */
+export async function openProductSection(modal: Locator, title: string) {
+  const section = modal.locator("details").filter({ has: modal.page().locator("summary").getByText(title, { exact: true }) }).last()
+  if ((await section.getAttribute("open")) === null) await section.locator("summary").first().click()
 }
 
 export async function searchProduct(page: Page, query: string) {
