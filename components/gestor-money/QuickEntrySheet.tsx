@@ -89,6 +89,10 @@ export function QuickEntrySheet({
   const [tab, setTab] = React.useState<QuickEntryTab>(initialTab)
   const [submitting, setSubmitting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const avisoErro = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    if (error) avisoErro.current?.scrollIntoView?.({ block: "center" })
+  }, [error])
 
   const contasAtivas = React.useMemo(() => snapshot.contas.filter((c) => c.ativo), [snapshot.contas])
   const categoriasDespesa = React.useMemo(
@@ -149,7 +153,7 @@ export function QuickEntrySheet({
   React.useEffect(() => {
     if (!open) return
     const cats = tab === "receita" ? categoriasReceita : categoriasDespesa
-    if (!cats.some((c) => c.id === categoriaId)) {
+    if (categoriaId && !cats.some((c) => c.id === categoriaId)) {
       setCategoriaId(cats[0]?.id ?? "")
     }
   }, [tab, open, categoriasDespesa, categoriasReceita, categoriaId])
@@ -448,7 +452,7 @@ export function QuickEntrySheet({
                 <div className="space-y-1.5">
                   <Label htmlFor="qe-categoria">Categoria</Label>
                   <CaixaSelecao id="qe-categoria" value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)}>
-                    {!categoriaId && <option value="">Nenhuma categoria</option>}
+                    <option value="">Sem categoria</option>
                     {categoriasAtuais.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.nome}
@@ -566,7 +570,7 @@ export function QuickEntrySheet({
           </div>
 
           {error && (
-            <div role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
+            <div ref={avisoErro} role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
               {error}
             </div>
           )}

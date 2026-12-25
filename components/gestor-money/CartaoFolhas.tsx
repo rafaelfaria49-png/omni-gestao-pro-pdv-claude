@@ -252,7 +252,7 @@ function Compra({ cartao, snapshot, gateway, onPronto, onFechar, onMudarLimite }
       </Campo>
       <div className="grid grid-cols-2 gap-3">
         <Campo rotulo="Categoria">
-          {id => <CaixaSelecao id={id} required value={categoriaId} onChange={e => setCategoriaId(e.target.value)}>{categorias.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}</CaixaSelecao>}
+          {id => <CaixaSelecao id={id} value={categoriaId} onChange={e => setCategoriaId(e.target.value)}><option value="">Sem categoria</option>{categorias.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}</CaixaSelecao>}
         </Campo>
         <Campo rotulo="Dia da compra">
           {id => <Input id={id} type="date" required value={dataCompra} onChange={e => setDataCompra(e.target.value)} className={ENTRADA} />}

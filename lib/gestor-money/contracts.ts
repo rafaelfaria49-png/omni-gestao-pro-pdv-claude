@@ -720,13 +720,16 @@ const documentoIdOpcionalSchema = z
   .regex(/^[a-zA-Z0-9_-]{1,191}$/)
   .optional()
 
+/** Vazio = "Sem categoria": quem ainda não criou categorias também lança (o Assistente já faz assim). */
+const categoriaIdOpcionalSchema = z.string().max(191).transform((id) => id || undefined).optional()
+
 export const registrarDespesaInputSchema = z.object({
   descricao: z.string().trim().min(2, "Informe a descrição.").max(500),
   valorCentavos: centavosPositivosSchema,
   dataGasto: dataCivilSchema,
   pagoAgora: z.boolean().default(true),
   vencimento: dataCivilSchema.optional(),
-  categoriaId: z.string().min(1, "Selecione uma categoria."),
+  categoriaId: categoriaIdOpcionalSchema,
   carteiraId: z.string().min(1, "Selecione uma conta."),
   formaPagamento: z.enum(MEIOS_PAGAMENTO_GASTO),
   contraparte: z.string().trim().max(180).optional(),
@@ -742,7 +745,7 @@ export const registrarReceitaInputSchema = z.object({
   dataRecebimento: dataCivilSchema,
   recebidoAgora: z.boolean().default(true),
   vencimento: dataCivilSchema.optional(),
-  categoriaId: z.string().min(1, "Selecione uma categoria."),
+  categoriaId: categoriaIdOpcionalSchema,
   carteiraId: z.string().min(1, "Selecione uma conta."),
   formaPagamento: z.enum(MEIOS_PAGAMENTO_GASTO),
   contraparte: z.string().trim().max(180).optional(),
@@ -757,7 +760,7 @@ export const registrarDividaInputSchema = z.object({
   valorOriginalCentavos: centavosPositivosSchema,
   vencimento: dataCivilSchema,
   parcelasTotal: z.number().int("Informe o número de parcelas.").min(1, "Informe o número de parcelas.").max(120, "Use no máximo 120 parcelas."),
-  categoriaId: z.string().min(1, "Selecione uma categoria."),
+  categoriaId: categoriaIdOpcionalSchema,
   observacao: z.string().trim().max(500).optional(),
   comprovante: comprovanteDraftSchema,
   documentoId: documentoIdOpcionalSchema,
@@ -858,7 +861,7 @@ export const registrarCompraCartaoInputSchema = z.object({
   estabelecimento: z.string().trim().min(2, "Informe o estabelecimento.").max(180),
   valorTotalCentavos: centavosPositivosSchema,
   parcelasTotal: z.number().int().min(1).max(24),
-  categoriaId: z.string().min(1, "Selecione uma categoria."),
+  categoriaId: categoriaIdOpcionalSchema,
   dataCompra: dataCivilSchema,
 })
 

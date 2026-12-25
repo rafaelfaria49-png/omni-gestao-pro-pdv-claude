@@ -542,7 +542,7 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
       const conta = st.contas.find((c) => c.id === p.carteiraId && c.ativo)
       if (!conta) throw new GestorMoneyBoundaryError("conta_indisponivel", "Conta selecionada não encontrada ou inativa.")
       const categoria = st.categorias.find((c) => c.id === p.categoriaId && c.ativo)
-      if (!categoria) throw new GestorMoneyBoundaryError("categoria_indisponivel", "Categoria não encontrada.")
+      if (p.categoriaId && !categoria) throw new GestorMoneyBoundaryError("categoria_indisponivel", "Categoria não encontrada.")
 
       const opId = nextId("op-desp")
       if (p.pagoAgora) {
@@ -558,8 +558,8 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
           movimentoId: movId,
           carteiraId: conta.id,
           carteiraNome: conta.nome,
-          categoriaId: categoria.id,
-          categoria: categoria.nome,
+          categoriaId: categoria?.id ?? null,
+          categoria: categoria?.nome ?? "Sem categoria",
           descricao: p.descricao,
           contraparte: p.contraparte || "",
           origem: "GASTO_PAGO",
@@ -588,8 +588,8 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
         natureza: "PAGAR",
         descricao: p.descricao,
         contraparte: p.contraparte || "Não informado",
-        categoriaId: categoria.id,
-        categoriaNome: categoria.nome,
+        categoriaId: categoria?.id ?? null,
+        categoriaNome: categoria?.nome ?? "Sem categoria",
         carteiraId: conta.id,
         valorCentavos: p.valorCentavos,
         pagoCentavos: "0",
@@ -617,7 +617,7 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
       const conta = st.contas.find((c) => c.id === p.carteiraId && c.ativo)
       if (!conta) throw new GestorMoneyBoundaryError("conta_indisponivel", "Conta selecionada não encontrada.")
       const categoria = st.categorias.find((c) => c.id === p.categoriaId && c.ativo)
-      if (!categoria) throw new GestorMoneyBoundaryError("categoria_indisponivel", "Categoria não encontrada.")
+      if (p.categoriaId && !categoria) throw new GestorMoneyBoundaryError("categoria_indisponivel", "Categoria não encontrada.")
 
       const opId = nextId("op-rec")
       if (p.recebidoAgora) {
@@ -633,8 +633,8 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
           movimentoId: movId,
           carteiraId: conta.id,
           carteiraNome: conta.nome,
-          categoriaId: categoria.id,
-          categoria: categoria.nome,
+          categoriaId: categoria?.id ?? null,
+          categoria: categoria?.nome ?? "Sem categoria",
           descricao: p.descricao,
           contraparte: p.contraparte || "",
           origem: "RECEITA_RECEBIDA",
@@ -663,8 +663,8 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
         natureza: "RECEBER",
         descricao: p.descricao,
         contraparte: p.contraparte || "Não informado",
-        categoriaId: categoria.id,
-        categoriaNome: categoria.nome,
+        categoriaId: categoria?.id ?? null,
+        categoriaNome: categoria?.nome ?? "Sem categoria",
         carteiraId: conta.id,
         valorCentavos: p.valorCentavos,
         pagoCentavos: "0",

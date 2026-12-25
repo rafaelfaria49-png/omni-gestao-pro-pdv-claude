@@ -172,7 +172,7 @@ export async function registrarDespesaReal(
     valorCentavos: p.valorCentavos,
     moeda: "BRL" as const,
     dataGasto: p.dataGasto,
-    categoriaId: p.categoriaId,
+    ...(p.categoriaId ? { categoriaId: p.categoriaId } : {}),
     ...(p.contraparte ? { contraparteTexto: p.contraparte } : {}),
     ...(raw.documentoId ? { documentoId: raw.documentoId } : {}),
   }
@@ -221,7 +221,7 @@ export async function registrarReceitaReal(
       valorCentavos: p.valorCentavos,
       moeda: "BRL",
       carteiraId: p.carteiraId,
-      categoriaId: p.categoriaId,
+      ...(p.categoriaId ? { categoriaId: p.categoriaId } : {}),
       formaPagamento: p.formaPagamento,
       dataPagamento: instanteParaDataCivil(p.dataRecebimento),
       ...(p.contraparte ? { contraparteTexto: p.contraparte } : {}),
@@ -241,7 +241,7 @@ export async function registrarReceitaReal(
     valorCentavos: p.valorCentavos,
     vencimento: p.vencimento ?? p.dataRecebimento,
     carteiraId: p.carteiraId,
-    categoriaId: p.categoriaId,
+    ...(p.categoriaId ? { categoriaId: p.categoriaId } : {}),
   })
   return {
     ok: true,
@@ -269,7 +269,7 @@ export async function registrarDividaReal(
     dataGasto: hojeSaoPaulo(),
     vencimento: p.vencimento,
     ...(p.parcelasTotal > 1 ? { parcelas: parcelasMensais(p.valorOriginalCentavos, p.parcelasTotal, p.vencimento) } : {}),
-    categoriaId: p.categoriaId,
+    ...(p.categoriaId ? { categoriaId: p.categoriaId } : {}),
     contraparteTexto: p.credor,
     ...(raw.documentoId ? { documentoId: raw.documentoId } : {}),
   }
@@ -579,7 +579,7 @@ export async function registrarCompraCartaoReal(
           valorCentavos: total.toString(),
           moeda: "BRL",
           dataGasto: p.dataCompra,
-          categoriaId: p.categoriaId,
+          ...(p.categoriaId ? { categoriaId: p.categoriaId } : {}),
           contraparteTexto: p.estabelecimento,
           cicloId: ciclosCriados[0].id,
         }
@@ -589,7 +589,7 @@ export async function registrarCompraCartaoReal(
           valorCentavos: total.toString(),
           moeda: "BRL",
           dataGasto: p.dataCompra,
-          categoriaId: p.categoriaId,
+          ...(p.categoriaId ? { categoriaId: p.categoriaId } : {}),
           contraparteTexto: p.estabelecimento,
           parcelas: ciclosCriados.map((ciclo, idx) => ({
             cicloId: ciclo.id,

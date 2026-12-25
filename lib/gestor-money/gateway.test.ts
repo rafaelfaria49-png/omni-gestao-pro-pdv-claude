@@ -88,6 +88,17 @@ describe("Gestor Money — Fronteira Isolada e Contratos G001–G006", () => {
     ).rejects.toThrow(/Já existe uma categoria/)
   })
 
+  it("lança sem categoria, mas recusa uma categoria que não existe", async () => {
+    const gw = createSyntheticGestorMoneyGateway()
+    const [pessoal] = await gw.listarPerfis()
+    const sel: FinanceiroPerfilSeletor = { tipo: "PESSOAL", perfilId: pessoal.perfilId }
+    const conta = (await gw.obterSnapshot(sel))!.contas[0]
+    const gasto = { descricao: "Primeiro gasto", valorCentavos: "1000", dataGasto: "2026-12-20", pagoAgora: true, carteiraId: conta.id, formaPagamento: "pix" } as const
+    await gw.registrarDespesa(sel, { ...gasto, categoriaId: "" })
+    expect((await gw.obterSnapshot(sel))!.eventos[0]).toMatchObject({ descricao: "Primeiro gasto", categoriaId: null, categoria: "Sem categoria" })
+    await expect(gw.registrarDespesa(sel, { ...gasto, categoriaId: "cat-que-nao-existe" })).rejects.toThrow(/Categoria não encontrada/)
+  })
+
   it("G004 + G003: fluxo completo de dívida (criação, pagamento parcial, quitação e comprovante)", async () => {
     const gw = createSyntheticGestorMoneyGateway()
     const [pessoal] = await gw.listarPerfis()

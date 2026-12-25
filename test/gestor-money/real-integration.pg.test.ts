@@ -1302,6 +1302,35 @@ describe.skipIf(!pgConfig.enabled)(
       }
     })
 
+    it.each(["PESSOAL", "EMPRESA"] as const)("perfil sem nenhuma categoria (%s): gasto, entrada, dívida e compra no cartão são lançados como Sem categoria", async (tipo) => {
+      const s = await seedScenario()
+      loginAs(s.U1, [s.L1])
+      const seletor = tipo === "PESSOAL" ? ({ tipo, perfilId: s.P1 } as const) : ({ tipo, perfilId: s.E1, storeId: s.L1 } as const)
+      const gw = createRealBoundaryGateway(inProcessFetch)
+      const [clock] = await prisma.$queryRaw<Array<{ instante: Date }>>`SELECT statement_timestamp() AS instante`
+      const hoje = hojeSaoPaulo(clock.instante)
+      const conta = await gw.criarConta(seletor, { nome: "Primeira conta", tipo: "banco", saldoInicialCentavos: "50000" })
+      const cartao = await gw.criarCartao(seletor, { nome: "Primeiro cartão", bandeira: "Visa", ultimos4: "1234", fechamentoDia: 10, vencimentoDia: 17, limiteCentavos: "100000" })
+      expect((await gw.obterSnapshot(seletor))!.categorias.filter(c => c.ativo)).toEqual([])
+
+      const comum = { categoriaId: "", carteiraId: conta.operacaoId, formaPagamento: "pix" } as const
+      await gw.registrarDespesa(seletor, { ...comum, descricao: "Primeiro gasto", valorCentavos: "1000", dataGasto: hoje, pagoAgora: true })
+      await gw.registrarReceita(seletor, { ...comum, descricao: "Primeira entrada", valorCentavos: "3000", dataRecebimento: hoje, recebidoAgora: true })
+      await gw.registrarReceita(seletor, { ...comum, descricao: "Entrada prevista", valorCentavos: "700", dataRecebimento: hoje, recebidoAgora: false, vencimento: hoje })
+      await gw.registrarDivida(seletor, { credor: "Loja sintética", descricao: "Primeira dívida", valorOriginalCentavos: "10000", categoriaId: "", vencimento: hoje, parcelasTotal: 3 })
+      await gw.registrarCompraCartao(seletor, { cartaoId: cartao.operacaoId, descricao: "Primeira compra", estabelecimento: "Loja sintética",
+        valorTotalCentavos: "6000", parcelasTotal: 2, categoriaId: "", dataCompra: hoje })
+
+      const snap = (await gw.obterSnapshot(seletor))!
+      expect(snap.saldoDisponivelCentavos).toBe("52000")
+      expect(snap.eventos.filter(e => e.descricao.startsWith("Primeir")).map(e => [e.categoriaId, e.categoria])).toEqual([[null, "Sem categoria"], [null, "Sem categoria"]])
+      expect(snap.dividas[0]).toMatchObject({ categoriaId: null, categoriaNome: "Sem categoria", parcelasTotal: 3 })
+      expect(snap.cartoes[0]).toMatchObject({ usadoCentavos: "6000" })
+      // Uma categoria inventada continua recusada, sem gravar nada.
+      await expect(gw.registrarDespesa(seletor, { ...comum, categoriaId: "categoria-de-outro-perfil", descricao: "Não grava", valorCentavos: "100", dataGasto: hoje, pagoAgora: true })).rejects.toThrow()
+      expect((await gw.obterSnapshot(seletor))!.saldoDisponivelCentavos).toBe("52000")
+    })
+
     it("dívida no limite de 120 parcelas grava e quita dentro do tempo da transação", async () => {
       const s = await seedScenario()
       loginAs(s.U1, [s.L1])
