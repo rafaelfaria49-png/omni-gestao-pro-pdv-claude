@@ -53,6 +53,7 @@ import {
   waSidebar,
 } from "@/components/whatsapp/agentic-ui"
 import { WhatsAppContextPanel } from "@/components/whatsapp/WhatsAppContextPanel"
+import { enviarFotoProdutoAction } from "@/app/actions/whatsapp"
 import { useLojaAtiva } from "@/lib/loja-ativa"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import { toast } from "sonner"
@@ -923,6 +924,8 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
   const [conversations, setConversations] = useState<WaConversation[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [messages, setMessages] = useState<WaMessage[]>([])
+  /** Conversa aberta agora: resposta atrasada de outra conversa é descartada, para não sugerir preço ao cliente errado. */
+  const abertaRef = useRef<string | null>(null)
   const [quickReplies, setQuickReplies] = useState<WaQuickReply[]>([])
   const [etiquetas, setEtiquetas] = useState<WaEtiqueta[]>([])
   const [searchQuery, setSearchQuery] = useState("")
@@ -996,6 +999,7 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
       const res = await fetch(`/api/whatsapp/messages?conversationId=${convId}&take=100`, { headers: apiHeaders })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = await res.json() as { messages?: WaMessage[] }
+      if (abertaRef.current !== convId) return
       setMessages(data.messages ?? [])
     } catch { /* keep existing */ }
     finally { if (!silent) setLoadingMsgs(false) }
@@ -1043,6 +1047,7 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
   // ── Select conversation ──
   const selectConversation = useCallback(async (conv: WaConversation) => {
     if (!apiHeaders) return
+    abertaRef.current = conv.id
     setSelectedId(conv.id)
     setMessages([])
     setShowAddLabel(false)
@@ -1068,11 +1073,10 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
   }, [apiHeaders, fetchMessages, suggestedLinkConvIds])
 
   // ── Send message ──
-  const sendMessage = useCallback(async () => {
-    const text = inputText.trim()
-    if (!text || !selectedId || sending || !apiHeaders) return
+  const sendText = useCallback(async (raw: string): Promise<boolean> => {
+    const text = raw.trim()
+    if (!text || !selectedId || sending || !apiHeaders) return false
     setSending(true)
-    setInputText("")
     try {
       const res = await fetch("/api/whatsapp/send", {
         method: "POST",
@@ -1091,8 +1095,7 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
                 : "Não foi possível enviar a mensagem. Tente novamente."
         console.error("[WhatsAppInbox] send error:", err)
         toast.error(msg)
-        setInputText(text)
-        return
+        return false
       }
       const sent = (await res.json().catch(() => ({}))) as { wamid?: string }
       const optimistic: WaMessage = {
@@ -1104,7 +1107,7 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
         externalMessageId: typeof sent.wamid === "string" ? sent.wamid : "",
         createdAt: new Date().toISOString(),
       }
-      setMessages((prev) => [...prev, optimistic])
+      if (abertaRef.current === selectedId) setMessages((prev) => [...prev, optimistic])
       setConversations((prev) =>
         prev.map((c) =>
           c.id === selectedId
@@ -1113,14 +1116,35 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
         )
       )
       setTimeout(() => fetchMessages(selectedId, true), 1200)
+      return true
     } catch {
       toast.error("Erro de rede ao enviar mensagem. Verifique sua conexão.")
-      setInputText(text)
+      return false
     } finally {
       setSending(false)
-      inputRef.current?.focus()
     }
-  }, [apiHeaders, inputText, selectedId, sending, fetchMessages])
+  }, [apiHeaders, selectedId, sending, fetchMessages])
+
+  const sendMessage = useCallback(async () => {
+    const text = inputText.trim()
+    if (!text || !selectedId || sending || !apiHeaders) return
+    setInputText("")
+    if (!(await sendText(text))) setInputText(text)
+    inputRef.current?.focus()
+  }, [apiHeaders, inputText, selectedId, sending, sendText])
+
+  // Foto de capa do produto: preço e imagem saem do cadastro, no servidor.
+  const sendProductPhoto = useCallback(async (productId: string): Promise<boolean> => {
+    const storeId = apiHeaders?.[ASSISTEC_LOJA_HEADER]
+    if (!selectedId || !storeId) return false
+    const r = await enviarFotoProdutoAction({ storeId, conversationId: selectedId, productId }).catch(() => null)
+    if (!r?.ok) {
+      toast.error(r?.error ?? "Não foi possível enviar a foto. Tente novamente.")
+      return false
+    }
+    void fetchMessages(selectedId, true)
+    return true
+  }, [apiHeaders, selectedId, fetchMessages])
 
   // ── After label change, refresh conversation list ──
   const onLabelChange = useCallback(async () => {
@@ -1244,6 +1268,7 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
     const prev = prevLojaRef.current
     prevLojaRef.current = id
     if (prev !== null && prev !== id) {
+      abertaRef.current = null
       setSelectedId(null)
       setMessages([])
       setSearchQuery("")
@@ -1702,6 +1727,8 @@ export default function WhatsAppInbox({ embedded = false }: { embedded?: boolean
             setInputText(text)
             inputRef.current?.focus()
           }}
+          onSendReply={sendText}
+          onSendPhoto={sendProductPhoto}
           onQuickAction={(action) => {
             if (action === "human" && selectedConv && apiHeaders) {
               void fetch(`/api/whatsapp/conversations/${selectedConv.id}`, {

@@ -10,8 +10,11 @@
  * (via API read-only escopada por loja) e mostra cards (foto/nome/preço/estoque) + uma
  * resposta sugerida orientada pelos dados. SOMENTE LEITURA — não altera estoque.
  *
- * Nada é enviado automaticamente. "Usar resposta" apenas preenche o campo de mensagem
- * (via `onUseReply`); o operador confirma o envio manualmente.
+ * Tabela de telas: quando o cliente pergunta da tela, mostra as opções que a loja cadastrou e a
+ * resposta pronta. Na dúvida entre aparelhos, o operador escolhe.
+ *
+ * Nada é enviado automaticamente. "Usar resposta" preenche o campo de mensagem (`onUseReply`);
+ * "Enviar" (`onSendReply`) e "Enviar foto" (`onSendPhoto`) só partem do toque do operador.
  *
  * Cores de domínio (violet/sky/emerald/amber/orange/rose) são intencionais e seguem o
  * mesmo vocabulário visual de `agentic-ui.tsx` (CORE_RULES §7 — exceção documentada).
@@ -29,6 +32,7 @@ import {
   Package,
   Pencil,
   Receipt,
+  Send,
   ShieldCheck,
   ShoppingBag,
   Smartphone,
@@ -39,6 +43,8 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { falaDeTela } from "@/lib/cadastros/telas/modelo"
+import { dinheiroCurto } from "@/lib/cadastros/telas/regra"
 import {
   classifyWhatsAppIntent,
   INTENT_LABEL_PT,
@@ -124,6 +130,7 @@ const QUOTE_BADGE_META: Record<WhatsAppQuoteBadge, string> = {
 }
 
 const QUOTE_ORIGIN_LABEL: Record<WhatsAppAssistanceQuote["origem"], string> = {
+  TABELA_TELAS: "Tabela de telas",
   SERVICO_CADASTRADO: "Serviço cadastrado",
   PRODUTO_COMPATIVEL: "Peça compatível",
   ESTIMATIVA: "Estimativa",
@@ -188,6 +195,56 @@ function QuoteBlock({ quote }: { quote: WhatsAppAssistanceQuote }) {
   )
 }
 
+type TelasDaSugestao = NonNullable<WhatsAppAssistanceQuote["telas"]>
+
+function TelasBlock({ telas, escolhido, onEscolher }: {
+  telas: TelasDaSugestao
+  escolhido: string | null
+  onEscolher: (id: string) => void
+}) {
+  const modelo = telas.modelos.find((m) => m.id === escolhido) ?? (telas.tipo === "exato" ? telas.modelos[0] : undefined)
+  return (
+    <div className="min-w-0 space-y-2">
+      {telas.tipo === "duvida" && (
+        <div role="group" aria-label="Qual é o aparelho?" className="min-w-0">
+          <p className="mb-1.5 text-xs text-foreground">Qual é o aparelho? Pergunte ou escolha:</p>
+          <div className="flex min-w-0 flex-wrap gap-1.5">
+            {telas.modelos.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={m.id === escolhido}
+                onClick={() => onEscolher(m.id)}
+                className={cn(
+                  "min-h-8 rounded-md border px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  m.id === escolhido ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-foreground hover:bg-muted/60"
+                )}
+              >
+                {m.modelo}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {modelo && (
+        <div className="min-w-0">
+          {telas.tipo === "exato" && <p className="truncate text-sm font-semibold text-foreground">{modelo.modelo}</p>}
+          <ul className="min-w-0 divide-y divide-border/60">
+            {modelo.opcoes.map((o) => (
+              <li key={o.qualidade} className="flex min-w-0 items-baseline justify-between gap-2 py-1.5">
+                <span className="min-w-0 truncate text-xs text-foreground">
+                  {o.nome} <span className="text-muted-foreground">· {o.garantia}</span>
+                </span>
+                <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{dinheiroCurto(o.precoCentavos)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function entityChips(entities: WhatsAppIntentEntities): { label: string; value: string }[] {
   const seen = new Set<string>()
   const chips: { label: string; value: string }[] = []
@@ -202,10 +259,19 @@ function entityChips(entities: WhatsAppIntentEntities): { label: string; value: 
   return chips
 }
 
-function ProductRow({ p }: { p: WhatsAppResolvedProduct }) {
+function ProductRow({ p, onSendPhoto }: {
+  p: WhatsAppResolvedProduct
+  onSendPhoto?: (productId: string) => Promise<boolean>
+}) {
   const stock = STOCK_META[p.estoqueStatus]
+  const [foto, setFoto] = useState<"parada" | "enviando" | "enviada">("parada")
+  async function enviarFoto() {
+    if (!onSendPhoto || foto !== "parada") return
+    setFoto("enviando")
+    setFoto((await onSendPhoto(p.id)) ? "enviada" : "parada")
+  }
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-card/50 p-2">
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-card/50 p-2">
       {p.imagemPrincipalUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -232,20 +298,23 @@ function ProductRow({ p }: { p: WhatsAppResolvedProduct }) {
           </span>
         </div>
       </div>
+      {onSendPhoto && p.imagemPrincipalUrl && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 basis-full text-[10px]"
+          disabled={foto !== "parada"}
+          onClick={() => void enviarFoto()}
+        >
+          {foto === "enviada" ? "Foto enviada" : foto === "enviando" ? "Enviando…" : "Enviar foto"}
+        </Button>
+      )}
     </div>
   )
 }
 
-export function WhatsAppIntentSuggestion({
-  lastInboundText,
-  storeId,
-  phone,
-  conversationId,
-  apiHeaders,
-  isSupplierConversation,
-  onUseReply,
-  className,
-}: {
+type WhatsAppIntentSuggestionProps = {
   lastInboundText: string
   storeId?: string
   phone?: string
@@ -253,8 +322,30 @@ export function WhatsAppIntentSuggestion({
   apiHeaders?: Record<string, string> | null
   isSupplierConversation?: boolean
   onUseReply?: (text: string) => void
+  /** Envia o texto revisado agora. Devolve `true` quando a mensagem saiu. */
+  onSendReply?: (text: string) => Promise<boolean>
+  /** Envia a foto de capa e o preço do produto. O servidor lê os dois do cadastro. */
+  onSendPhoto?: (productId: string) => Promise<boolean>
   className?: string
-}) {
+}
+
+/** Um cartão por conversa e mensagem: preço, escolha e "Enviada" de um cliente nunca passam para outro. */
+export function WhatsAppIntentSuggestion(props: WhatsAppIntentSuggestionProps) {
+  return <CartaoSugestao key={`${props.conversationId ?? ""}|${props.lastInboundText?.trim() ?? ""}`} {...props} />
+}
+
+function CartaoSugestao({
+  lastInboundText,
+  storeId,
+  phone,
+  conversationId,
+  apiHeaders,
+  isSupplierConversation,
+  onUseReply,
+  onSendReply,
+  onSendPhoto,
+  className,
+}: WhatsAppIntentSuggestionProps) {
   const text = lastInboundText?.trim() ?? ""
 
   const classification = useMemo(
@@ -280,30 +371,41 @@ export function WhatsAppIntentSuggestion({
   })
 
   const isQuote = classification?.intent === "ORCAMENTO_ASSISTENCIA"
+  // "vocês têm tela pro A54?" chega como produto ou como outro assunto; a tabela de telas responde igual.
+  const perguntaTela =
+    !!classification && ["CONSULTA_PRODUTO_ESTOQUE", "OUTRO"].includes(classification.intent) && falaDeTela(text)
   const quoteState = useWhatsAppAssistanceQuote({
     conversationId: conversationId ?? null,
     apiHeaders: apiHeaders ?? null,
-    enabled: !!isQuote,
+    enabled: !!isQuote || perguntaTela,
     text,
   })
+  const telas = quoteState.quote?.telas
 
   const [dismissed, setDismissed] = useState(false)
   const [editing, setEditing] = useState(false)
-  const [replyText, setReplyText] = useState("")
+  const [edicao, setEdicao] = useState<{ base: string; texto: string } | null>(null)
+  const [telaEscolhida, setTelaEscolhida] = useState<string | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  const [enviado, setEnviado] = useState<string | null>(null)
 
-  // Prefere a resposta orientada pelos dados (F3 produto / F4 orçamento) quando disponível.
+  // Prefere a resposta orientada pelos dados (telas / F3 produto / F4 orçamento) quando disponível.
   const effectiveReply =
+    (telas && (telas.modelos.find((m) => m.id === telaEscolhida)?.resposta ?? quoteState.quote?.suggestedReply)) ||
     productState.resolution?.suggestedReply?.trim() ||
     quoteState.quote?.suggestedReply?.trim() ||
     classification?.suggestedReply ||
     ""
 
-  // Reset ao trocar a mensagem/conversa ou quando a resposta efetiva muda.
+  // O texto é derivado, não copiado por efeito: o que o botão envia é sempre o que está na tela.
+  const replyText = edicao?.base === effectiveReply ? edicao.texto : effectiveReply
+  const envio = enviando ? "enviando" : enviado !== null && enviado === replyText.trim() ? "enviado" : "parado"
+
+  // Resposta nova (preço chegou, outro aparelho escolhido): reabre o cartão fora da edição.
   useEffect(() => {
     setDismissed(false)
     setEditing(false)
-    setReplyText(effectiveReply)
-  }, [effectiveReply, text])
+  }, [effectiveReply])
 
   if (!classification) return null
 
@@ -322,11 +424,20 @@ export function WhatsAppIntentSuggestion({
     )
   }
 
-  const meta = INTENT_META[classification.intent]
+  const intent = telas ? "ORCAMENTO_ASSISTENCIA" : classification.intent
+  const meta = INTENT_META[intent]
   const Icon = meta.icon
   const confidencePct = Math.round(classification.confidence * 100)
   const chips = entityChips(classification.entities)
   const canUse = !!onUseReply && replyText.trim().length > 0
+  const enviarResposta = async () => {
+    const enviar = replyText.trim()
+    if (!onSendReply || envio !== "parado" || !enviar) return
+    setEnviando(true)
+    const ok = await onSendReply(enviar)
+    setEnviando(false)
+    if (ok) setEnviado(enviar)
+  }
 
   const resolution = productState.resolution
 
@@ -350,9 +461,9 @@ export function WhatsAppIntentSuggestion({
           )}
         >
           <Icon className="h-3 w-3" />
-          {INTENT_LABEL_PT[classification.intent]}
+          {INTENT_LABEL_PT[intent]}
         </span>
-        <span className="text-[10px] text-muted-foreground">Confiança {confidencePct}%</span>
+        {!telas && <span className="text-[10px] text-muted-foreground">Confiança {confidencePct}%</span>}
       </div>
 
       {chips.length > 0 && (
@@ -370,7 +481,7 @@ export function WhatsAppIntentSuggestion({
       )}
 
       {/* ── F3 · Produtos encontrados (só CONSULTA_PRODUTO_ESTOQUE) ── */}
-      {isProduct && (
+      {isProduct && !telas && (
         <div className="mt-3 rounded-lg border border-border/60 bg-muted/15 p-2">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -396,7 +507,7 @@ export function WhatsAppIntentSuggestion({
           ) : resolution && resolution.produtos.length > 0 ? (
             <div className="space-y-1.5">
               {resolution.produtos.map((p) => (
-                <ProductRow key={p.id} p={p} />
+                <ProductRow key={p.id} p={p} onSendPhoto={onSendPhoto} />
               ))}
               {resolution.overflow > 0 && (
                 <p className="pt-0.5 text-center text-[10px] font-medium text-muted-foreground">
@@ -413,8 +524,19 @@ export function WhatsAppIntentSuggestion({
         </div>
       )}
 
+      {/* ── Tabela de telas da loja ── */}
+      {telas && (
+        <div className="mt-3 min-w-0 rounded-lg border border-border/60 bg-muted/15 p-2">
+          <div className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <Smartphone className="h-3 w-3 text-primary" />
+            Troca de tela
+          </div>
+          <TelasBlock telas={telas} escolhido={telaEscolhida} onEscolher={setTelaEscolhida} />
+        </div>
+      )}
+
       {/* ── F4 · Orçamento sugerido (só ORCAMENTO_ASSISTENCIA) ── */}
-      {isQuote && (
+      {isQuote && !telas && (
         <div className="mt-3 rounded-lg border border-border/60 bg-muted/15 p-2">
           <div className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
             <Receipt className="h-3 w-3 text-primary" />
@@ -439,9 +561,11 @@ export function WhatsAppIntentSuggestion({
         </div>
       )}
 
-      <p className="mt-2 text-[10px] text-muted-foreground">
-        Próxima ação sugerida: {classification.suggestedAction}
-      </p>
+      {!telas && (
+        <p className="mt-2 text-[10px] text-muted-foreground">
+          Próxima ação sugerida: {classification.suggestedAction}
+        </p>
+      )}
 
       <div className="mt-2">
         <p className="mb-1 text-[10px] font-medium text-muted-foreground">
@@ -450,18 +574,30 @@ export function WhatsAppIntentSuggestion({
         {editing ? (
           <Textarea
             value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
-            rows={3}
+            onChange={(e) => setEdicao({ base: effectiveReply, texto: e.target.value })}
+            rows={telas ? 12 : 3}
             className="text-xs"
           />
         ) : (
-          <p className="rounded-lg border border-border/60 bg-muted/20 p-2 text-[11px] leading-relaxed text-foreground/90">
+          <p className="whitespace-pre-line break-words rounded-lg border border-border/60 bg-muted/20 p-2 text-[11px] leading-relaxed text-foreground/90">
             {replyText}
           </p>
         )}
       </div>
 
       <div className="mt-2 flex flex-wrap gap-1.5">
+        {telas && onSendReply && (
+          <Button
+            type="button"
+            size="sm"
+            className="h-7 gap-1 text-[10px]"
+            disabled={envio !== "parado" || !replyText.trim()}
+            onClick={() => void enviarResposta()}
+          >
+            <Send className="h-3 w-3" />
+            {envio === "enviado" ? "Enviada" : envio === "enviando" ? "Enviando…" : "Enviar"}
+          </Button>
+        )}
         <Button
           type="button"
           size="sm"

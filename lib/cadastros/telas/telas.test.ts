@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest"
+import { acharModeloNoTexto, chaveModeloTela, falaDeTela } from "./modelo"
+import { dinheiroCurto, garantiaPorExtenso, precificar, precoPelaRegra, REGRA_SUGERIDA, validarConfig, validarOpcoes } from "./regra"
+import { perguntaModelo, respostaTela, telaPublica } from "./resposta"
+
+const R = REGRA_SUGERIDA
+const m = (modelo: string, marca = "") => ({ id: modelo, marca, modelo })
+const TABELA = [
+  m("Galaxy A54", "Samsung"), m("Galaxy A32", "Samsung"), m("Galaxy A32 5G", "Samsung"), m("Galaxy S23 Ultra", "Samsung"), m("Galaxy A52s", "Samsung"),
+  m("iPhone 13", "Apple"), m("iPhone 13 Pro Max", "Apple"), m("iPhone 11", "Apple"), m("iPhone XR", "Apple"),
+  m("Moto G22", "Motorola"), m("Moto G84", "Motorola"), m("Moto Edge 30 Neo", "Motorola"),
+  m("Redmi Note 12", "Xiaomi"), m("Redmi 12", "Xiaomi"),
+]
+const achar = (t: string) => {
+  const r = acharModeloNoTexto(t, TABELA)
+  return r.tipo === "exato" ? r.modelo.modelo : r.tipo === "duvida" ? `? ${r.candidatos.map((c) => c.modelo).join(" | ")}` : null
+}
+
+describe("regra de preço", () => {
+  it.each([
+    [6000, 26000], [20000, 40000], [20001, 40002], [23000, 46000], [70000, 140000], [70001, 140001],
+    [100000, 170000], [100001, 170002], [100100, 170170], [150000, 255000],
+  ])("custo %i → preço %i (mesmas faixas aprovadas em outubro)", (custo, preco) => {
+    expect(precoPelaRegra(custo, R.faixas)).toBe(preco)
+  })
+  it("custo ausente, zero, negativo ou quebrado não vira preço", () => {
+    for (const c of [undefined, null, 0, -1, 10.5, Number.NaN]) expect(precoPelaRegra(c, R.faixas)).toBeNull()
+  })
+  it("sobra desconta a tela e só os brindes ligados", () => {
+    expect(precificar({ custoCentavos: 24000 }, R)).toEqual({ precoCentavos: 48000, pelaRegra: true, sobraCentavos: 23500 })
+    const semBrinde = { ...R, brindes: R.brindes.map((b) => ({ ...b, ativo: false })) }
+    expect(precificar({ custoCentavos: 24000 }, semBrinde)?.sobraCentavos).toBe(24000)
+  })
+  it("preço da loja vence a regra e aparece como diferente", () => {
+    expect(precificar({ custoCentavos: 24000, precoManualCentavos: 45000 }, R)).toEqual({ precoCentavos: 45000, pelaRegra: false, sobraCentavos: 20500 })
+    expect(precificar({ custoCentavos: 24000, precoManualCentavos: 48000 }, R)?.pelaRegra).toBe(true)
+  })
+  it("textos de dinheiro e de garantia", () => {
+    expect(dinheiroCurto(31000)).toBe("R$ 310")
+    expect(dinheiroCurto(170170)).toBe("R$ 1.701,70")
+    expect([90, 120, 180, 365, 730, 100].map(garantiaPorExtenso)).toEqual(["90 dias", "4 meses", "6 meses", "1 ano", "2 anos", "100 dias"])
+  })
+})
+
+describe("validação", () => {
+  it("aceita a sugestão e recusa garantia abaixo da lei", () => {
+    expect(validarConfig(JSON.parse(JSON.stringify(R)))).toEqual({ ok: true, value: R })
+    const curta = JSON.parse(JSON.stringify(R)); curta.qualidades.entrada.garantiaDias = 30
+    expect(validarConfig(curta)).toMatchObject({ ok: false, message: expect.stringContaining("90 dias") })
+  })
+  it("recusa faixa fora de ordem, multiplicador menor que 1 e nome repetido", () => {
+    const muda = (f: (c: typeof R) => void) => { const c = JSON.parse(JSON.stringify(R)); f(c); return validarConfig(c).ok }
+    expect(muda((c) => { c.faixas[1].ate = 10_000 })).toBe(false)
+    expect(muda((c) => { c.faixas[1].valor = 90 })).toBe(false)
+    expect(muda((c) => { c.qualidades.top.nome = "entrada" })).toBe(false)
+    expect(validarConfig(null).ok).toBe(false)
+  })
+  it("a última faixa nunca tem limite: todo custo tem regra", () => {
+    const c = JSON.parse(JSON.stringify(R)); c.faixas[3].ate = 200_000
+    const r = validarConfig(c)
+    expect(r.ok && r.value.faixas[3].ate).toBeNull()
+  })
+  it("opções: vazio é recusado e campo estranho não é gravado", () => {
+    expect(validarOpcoes({}).ok).toBe(false)
+    expect(validarOpcoes({ entrada: { custoCentavos: 0 } }).ok).toBe(false)
+    expect(validarOpcoes({ entrada: { custoCentavos: 11000, x: 1 }, outra: { custoCentavos: 1 } })).toEqual({ ok: true, value: { entrada: { custoCentavos: 11000 } } })
+  })
+})
+
+describe("achar o modelo na mensagem", () => {
+  it.each([
+    ["quanto fica a tela do a54?", "Galaxy A54"],
+    ["tela do samsung A 54 quanto é", "Galaxy A54"],
+    ["troca tela iphone13", "iPhone 13"],
+    ["tela do iPhone 13 Pro Max", "iPhone 13 Pro Max"],
+    ["iphone 13promax quebrou a tela", "iPhone 13 Pro Max"],
+    ["minha tela quebrou, é um s23 ultra, quanto fica?", "Galaxy S23 Ultra"],
+    ["tela redmi note 12", "Redmi Note 12"],
+    ["tela do redmi 12", "Redmi 12"],
+    ["display do g84", "Moto G84"],
+    ["tela a32 5g", "Galaxy A32 5G"],
+    ["tela do a32", "Galaxy A32"],
+    ["tela iphone xr", "iPhone XR"],
+    ["vcs tem tela pro a54?", "Galaxy A54"],
+    ["quanto a tela pro iphone 13", "iPhone 13"],
+    ["tela do moto edge 30 neo", "Moto Edge 30 Neo"],
+  ])("%s → %s", (texto, esperado) => expect(achar(texto)).toBe(esperado))
+
+  it("variante que a loja não tem nunca recebe o preço do modelo parecido", () => {
+    expect(achar("tela do iphone 13 pro")).toBe("? iPhone 13 Pro Max")
+    expect(achar("tela do a54 ultra")).toBeNull()
+    expect(achar("tela do g84 plus")).toBeNull()
+    expect(achar("tela do redmi note 12 pro")).toBeNull()
+    expect(achar("tela do iphone xr max")).toBeNull()
+    expect(achar("quanto a tela do iphone?")).toBeNull()
+    expect(achar("tela do iphone 11 pro max")).toBeNull()
+  })
+  it("na dúvida, pergunta em vez de chutar", () => {
+    expect(achar("tela do s23")).toBe("? Galaxy S23 Ultra")
+    expect(achar("tela a54 5g")).toBe("? Galaxy A54")
+    expect(achar("quanto a tela do a54 e do g22?")).toBe("? Galaxy A54 | Moto G22")
+  })
+  it("marca diferente e número solto não casam", () => {
+    expect(achar("tela do motorola a54")).toBeNull()
+    expect(achar("a tela quebrou dia 13")).toBeNull()
+    expect(achar("tela do infinix note 12")).toBeNull()
+    expect(achar("note 12 quebrou a tela")).toBeNull()
+  })
+  it("chave igual para o mesmo aparelho escrito de jeitos diferentes", () => {
+    expect(chaveModeloTela("Samsung", "Galaxy A54")).toBe(chaveModeloTela("samsung", "a 54"))
+    expect(chaveModeloTela("Apple", "iPhone 13 ProMax")).toBe(chaveModeloTela("", "iphone 13 pro max"))
+    expect(chaveModeloTela("Samsung", "Galaxy S23")).not.toBe(chaveModeloTela("Samsung", "Galaxy S23 Ultra"))
+  })
+  it("fala de tela, não de película", () => {
+    expect(falaDeTela("tem frontal do g84?")).toBe(true)
+    expect(falaDeTela("película pra tela do a54")).toBe(false)
+    expect(falaDeTela("boa tarde")).toBe(false)
+  })
+})
+
+describe("resposta para o cliente", () => {
+  const a54 = { id: "1", marca: "Samsung", modelo: "Galaxy A54", opcoes: { entrada: { custoCentavos: 11000 }, premium: { custoCentavos: 24000 }, top: { custoCentavos: 42000 } } }
+  it("traz preço, garantia e brinde, e nunca o custo nem a sobra", () => {
+    const t = respostaTela(telaPublica(a54, R))
+    expect(t).toContain("temos 3 opções")
+    expect(t).toContain("*Entrada: R$ 310*")
+    expect(t).toContain("*Premium: R$ 480*")
+    expect(t).toContain("*Top: R$ 840*")
+    expect(t).toContain("Garantia de 6 meses.")
+    expect(t).toContain("a película e a capinha vão de brinde")
+    expect(JSON.stringify(telaPublica(a54, R))).not.toMatch(/custo|sobra|11000|24000|42000/i)
+    expect(t).not.toMatch(/R\$ (110|240|420|195|235|415)\b/)
+  })
+  it("uma opção só, sem brinde", () => {
+    const sem = { ...R, brindes: R.brindes.map((b) => ({ ...b, ativo: false })) }
+    const t = respostaTela(telaPublica({ ...a54, opcoes: { top: { custoCentavos: 110000 } } }, sem))
+    expect(t).toContain("A troca da tela do Galaxy A54 fica assim:")
+    expect(t).toContain("*Top: R$ 1.870*")
+    expect(t).toContain("Já está incluída a troca. Quer agendar?")
+  })
+  it("pergunta do modelo", () => {
+    expect(perguntaModelo([m("Galaxy S23 Ultra")])).toContain("é o Galaxy S23 Ultra?")
+    expect(perguntaModelo([m("A"), m("B"), m("C")])).toContain("A, B ou C?")
+  })
+})

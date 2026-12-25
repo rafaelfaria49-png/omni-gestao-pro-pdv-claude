@@ -123,6 +123,8 @@ export function WhatsAppContextPanel({
   messages,
   apiHeaders,
   onApplySuggestion,
+  onSendReply,
+  onSendPhoto,
   onQuickAction,
   onLinkCliente,
   onUnlinkCliente,
@@ -136,6 +138,8 @@ export function WhatsAppContextPanel({
   messages: TimelineMessage[]
   apiHeaders: Record<string, string> | null
   onApplySuggestion?: (text: string) => void
+  onSendReply?: (text: string) => Promise<boolean>
+  onSendPhoto?: (productId: string) => Promise<boolean>
   onQuickAction?: (action: string) => void
   onLinkCliente?: (clienteId: string) => void | Promise<boolean>
   onUnlinkCliente?: () => void | Promise<boolean>
@@ -305,6 +309,8 @@ export function WhatsAppContextPanel({
           conversationId={conv.id}
           apiHeaders={apiHeaders}
           onUseReply={onApplySuggestion}
+          onSendReply={onSendReply}
+          onSendPhoto={onSendPhoto}
         />
 
         <div className="rounded-xl border border-violet-500/25 bg-card/50 p-3">
