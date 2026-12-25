@@ -7,6 +7,8 @@ import {
   createOrUpdateContact,
   ensureHubSeed,
 } from "@/lib/whatsapp/whatsapp-service"
+import { sinaisDasConversas } from "@/lib/whatsapp/lista-conversas"
+import { resolveStoreWhatsAppCredentials } from "@/lib/whatsapp/store-credentials"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -55,7 +57,19 @@ export async function GET(req: Request) {
       },
     })
     console.info("[whatsapp/conversations:GET] storeId=%s rows=%d", storeId, rows.length)
-    return json({ ok: true, conversations: rows })
+    // Sinais e número são complemento: se falharem, a lista abre do mesmo jeito.
+    const [sinais, credenciais] = await Promise.all([
+      sinaisDasConversas(storeId, rows.map((r) => r.id)).catch(() => {
+        console.error("[whatsapp/conversations:GET] sinais indisponíveis storeId=%s", storeId)
+        return null
+      }),
+      resolveStoreWhatsAppCredentials(storeId).then((c) => c !== null, () => null),
+    ])
+    return json({
+      ok: true,
+      numeroConectado: credenciais,
+      conversations: rows.map((r) => ({ ...r, ...sinais?.get(r.id) })),
+    })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     return json({ error: msg }, { status: 500 })

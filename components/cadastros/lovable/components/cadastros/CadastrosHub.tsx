@@ -2442,7 +2442,8 @@ export function ProdutosPanel({
 /* ───── SERVIÇOS ───── */
 /** Serviços em duas partes: a lista de sempre e a tabela de preços de telas. */
 function ServicosSecao({ somenteTelas, ...props }: { storeId: string; somenteTelas: boolean; autoOpen?: boolean; onAutoOpenConsumed?: () => void }) {
-  const [parte, setParte] = useState<"lista" | "telas">("lista");
+  // `?aba=servicos&parte=telas`: o WhatsApp HUB abre direto na tabela de preços.
+  const [parte, setParte] = useState<"lista" | "telas">(useSearchParams()?.get("parte") === "telas" ? "telas" : "lista");
   // "Novo serviço" sempre abre na lista, mesmo com a tabela de telas na frente.
   const atual = props.autoOpen ? "lista" : parte;
   useEffect(() => {
