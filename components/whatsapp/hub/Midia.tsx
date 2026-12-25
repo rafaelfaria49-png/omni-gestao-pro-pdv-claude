@@ -92,7 +92,7 @@ export function Foto({ messageId, midia, de, storeId }: { messageId: string; mid
       ) : <div role="status" aria-label="Carregando foto" className="h-48 w-60 max-w-full animate-pulse rounded-xl bg-foreground/10" />}
       {url && (
         <Dialog open={grande} onOpenChange={setGrande}>
-          <DialogContent className="w-auto max-w-[calc(100vw-1.5rem)] border-border bg-card p-3 sm:max-w-[min(92vw,1100px)]">
+          <DialogContent className="w-max max-w-[calc(100vw-1.5rem)] border-border bg-card p-3 sm:max-w-[min(92vw,1100px)]">
             <DialogTitle className="pr-10 text-base">Foto {de}</DialogTitle>
             <DialogDescription className="sr-only">Foto em tamanho maior</DialogDescription>
             {/* eslint-disable-next-line @next/next/no-img-element */}
