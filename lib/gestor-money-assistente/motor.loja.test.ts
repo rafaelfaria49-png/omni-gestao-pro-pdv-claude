@@ -57,6 +57,8 @@ describe("Assistente responde sobre a loja", () => {
     expect((await c.perguntar("quanto vendi a prazo este mês?")).texto).toContain("A loja vendeu R$ 300,00 a prazo neste mês.")
     expect((await c.perguntar("Quantas OS abertas?")).texto).toBe(["7 ordens de serviço em aberto agora, 1 atrasada.", "• Aberta: 4", "• Aguardando peça: 3", "Para olhar primeiro:",
       "• OS 123 · Maria Teste · Samsung A12 · Aguardando peça (atrasada)", "… e mais 6.", "Além disso, 2 orçamentos ainda sem OS.", "(Loja Centro · registros da loja)"].join("\n"))
+    loja.ordens = async () => ({ total: 1, atrasadas: 0, orcamentos: 0, porSituacao: { aberta: 1 }, lista: [{ numero: "OS-2026-00002", cliente: "Maria Teste", aparelho: "", situacao: "aberta", atrasada: false }] })
+    expect((await c.perguntar("como está a OS 2?")).mensagens[0]).toBe("• OS-2026-00002 · Maria Teste · Aberta")
     expect((await c.perguntar("o que a Maria comprou?")).texto).toContain("Maria Teste fez 2 compras, somando R$ 159,90.\nÚltima em 20/11/2026: 1× Capa.")
     expect(loja.compras).toHaveBeenCalledWith(expect.anything(), "Maria", null)
   })

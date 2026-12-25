@@ -32,8 +32,11 @@ function lerLoja<T>(ctx: unknown, relatorio: ReportKind, ler: (db: Db, storeId: 
     const loja = await db.store.findUnique({ where: { id: c.storeId }, select: { moduleAccess: true } })
     if (!usuario || !loja) return null
     // Papel e módulos relidos agora; a regra de cada relatório é a central, sem cópia.
+    const modulos = resolveStoreModules(loja.moduleAccess)
     const atual = { user: { id: c.userId, role: usuario.role, allowedStoreIds: [c.storeId],
-      storeModules: { [c.storeId]: resolveStoreModules(loja.moduleAccess) } } } as unknown as Session
+      storeModules: { [c.storeId]: modulos } } } as unknown as Session
+    // Como na rota dos relatórios: ter só o PDV ligado não libera os números de vendas.
+    if (relatorio !== "os" && !modulos.includes("sales")) return null
     if (!canReadReport(getPermissionsFromSession(atual, c.storeId), relatorio)) return null
     await db.$executeRaw`SET LOCAL TIME ZONE 'UTC'`
     return ler(db, c.storeId)

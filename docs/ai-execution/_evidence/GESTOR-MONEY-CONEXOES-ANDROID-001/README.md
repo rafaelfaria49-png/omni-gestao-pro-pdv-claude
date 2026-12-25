@@ -147,6 +147,7 @@ Autorizado pelo Founder **só no ambiente de teste**. Consulta apenas; nenhuma p
 - **Só na tela do app/web.** O WhatsApp responde que essa consulta é feita no app.
 - **Erros corrigidos:** "Quanto vendi hoje?" abria um lançamento; "Quanto a Maria está devendo?" respondia as contas a pagar. Pergunta sem resposta agora diz que não sabe e não registra nada.
 - **Prova:** `test/gestor-money/loja.pg.test.ts` (duas lojas, paridade com `buildReport`, acesso retirado, contagem de linhas igual antes e depois), `motor.loja.test.ts`, `perguntas-loja.test.ts`.
+- **Conferido no staging (2026-12-25, versão 993c683, Loja Preview Sintética):** 2026 inteiro = R$ 2.189,80 em 14 vendas, 22 produtos e 4 OS, iguais aos relatórios Geral, Produtos e OS do próprio sistema.
 - **Fora do escopo:** estoque, lucro/CMV e a última venda isolada.
 
 ## 7. Pendências externas reais

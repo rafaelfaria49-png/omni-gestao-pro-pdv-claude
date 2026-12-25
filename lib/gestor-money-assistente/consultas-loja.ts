@@ -83,7 +83,8 @@ export async function executarConsultaLoja(plano: PlanoLoja, ctx: unknown, loja:
   }
 }
 
-const linhaOrdem = (o: OrdemLoja) => `• OS ${o.numero}${o.cliente ? ` · ${o.cliente}` : ""}${o.aparelho ? ` · ${o.aparelho}` : ""} · ${statusMetaV3(o.situacao).label}${o.atrasada ? " (atrasada)" : ""}`
+// O número gravado costuma trazer o prefixo ("OS-2026-00001"); só o numérico precisa dele.
+const linhaOrdem = (o: OrdemLoja) => `• ${/^\d/.test(o.numero) ? "OS " : ""}${o.numero}${o.cliente ? ` · ${o.cliente}` : ""}${o.aparelho ? ` · ${o.aparelho}` : ""} · ${statusMetaV3(o.situacao).label}${o.atrasada ? " (atrasada)" : ""}`
 
 function textoVendas(v: VendasLoja, rotulo: string): string[] {
   const linhas = v.quantidade
