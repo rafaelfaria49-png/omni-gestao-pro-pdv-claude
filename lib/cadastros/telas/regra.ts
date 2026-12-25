@@ -6,6 +6,7 @@
  * As faixas sugeridas são as aprovadas em OPS-V4-RAFACELL-PRECIFICACAO-001.
  */
 import { asCentavos, CENTAVOS_MAX, formatCentavos } from "@/lib/comercial/custos/money"
+import { diaCivilValidoV3, hojeNaLojaV3 } from "@/lib/operacoes-v3/datas-operacionais-model"
 
 export const QUALIDADES_TELA = ["entrada", "premium", "top"] as const
 export type QualidadeTela = (typeof QUALIDADES_TELA)[number]
@@ -18,14 +19,17 @@ export const GARANTIA_MAXIMA_DIAS = 1825
 export type FaixaPreco = { ate: number | null; tipo: "soma" | "multiplica"; valor: number }
 export type BrindeTela = { id: "pelicula" | "capinha"; ativo: boolean; custoCentavos: number }
 export type InfoQualidade = { nome: string; garantiaDias: number; texto: string }
+/** Garantia maior por tempo limitado. `ate` é o último dia (AAAA-MM-DD, inclusive). Nunca diminui a garantia normal. */
+export type PromocaoGarantia = { ate: string; garantias: Partial<Record<QualidadeTela, number>> }
 export type ConfigTelas = {
   faixas: FaixaPreco[]
   brindes: BrindeTela[]
   qualidades: Record<QualidadeTela, InfoQualidade>
+  promocao?: PromocaoGarantia
 }
 
-/** `precoManualCentavos` só existe quando a loja quis um preço diferente da regra. */
-export type OpcaoTela = { custoCentavos: number; precoManualCentavos?: number }
+/** `precoManualCentavos` e `garantiaDias` só existem quando a loja quis algo diferente da regra para este modelo. */
+export type OpcaoTela = { custoCentavos: number; precoManualCentavos?: number; garantiaDias?: number }
 export type OpcoesTela = Partial<Record<QualidadeTela, OpcaoTela>>
 
 export const NOME_BRINDE: Record<BrindeTela["id"], string> = { pelicula: "película", capinha: "capinha" }
@@ -83,6 +87,26 @@ export function garantiaPorExtenso(dias: number): string {
   return `${dias} dias`
 }
 
+/** "2027-01-31" → "31/01". */
+export const diaMes = (iso: string) => iso.split("-").reverse().slice(0, 2).join("/")
+
+/** A promoção vale até o fim do último dia, no horário de Brasília. */
+export function promocaoNoAr(config: ConfigTelas, hoje: string = hojeNaLojaV3()): PromocaoGarantia | null {
+  return config.promocao && hoje <= config.promocao.ate ? config.promocao : null
+}
+
+export type GarantiaTela = { dias: number; promocao: { ate: string; normalDias: number } | null }
+
+/** Garantia do modelo, senão a da qualidade; a promoção só entra quando é maior. */
+export function garantiaDaTela(qualidade: QualidadeTela, opcao: OpcaoTela | undefined, config: ConfigTelas, hoje?: string): GarantiaTela {
+  const normalDias = opcao?.garantiaDias ?? config.qualidades[qualidade].garantiaDias
+  const promocao = promocaoNoAr(config, hoje)
+  const promocional = promocao?.garantias[qualidade] ?? 0
+  return promocao && promocional > normalDias
+    ? { dias: promocional, promocao: { ate: promocao.ate, normalDias } }
+    : { dias: normalDias, promocao: null }
+}
+
 /** "R$ 310" quando é valor cheio; "R$ 1.701,70" quando tem centavos. */
 export function dinheiroCurto(centavos: number): string {
   return formatCentavos(centavos).replace(/\u00a0/g, " ").replace(/,00$/, "")
@@ -93,6 +117,11 @@ const falha = (message: string) => ({ ok: false as const, message })
 const objeto = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null
 const textoLimpo = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "")
+
+const garantiaValida = (dias: unknown): dias is number =>
+  typeof dias === "number" && Number.isInteger(dias) && dias >= GARANTIA_MINIMA_DIAS && dias <= GARANTIA_MAXIMA_DIAS
+
+const diaValido = (v: unknown): v is string => typeof v === "string" && /^20\d{2}-\d{2}-\d{2}$/.test(v) && diaCivilValidoV3(v)
 
 export function validarConfig(raw: unknown): Validado<ConfigTelas> {
   const o = objeto(raw)
@@ -136,7 +165,19 @@ export function validarConfig(raw: unknown): Validado<ConfigTelas> {
     if (dias > GARANTIA_MAXIMA_DIAS) return falha(`Confira a garantia de ${nome}.`)
     qualidades[id] = { nome, garantiaDias: dias, texto: textoLimpo(info?.texto, 240) }
   }
-  return { ok: true, value: { faixas, brindes, qualidades } }
+
+  if (o.promocao == null) return { ok: true, value: { faixas, brindes, qualidades } }
+  const p = objeto(o.promocao)
+  if (!diaValido(p?.ate)) return falha("Escolha até que dia vale a promoção de garantia.")
+  const garantias: PromocaoGarantia["garantias"] = {}
+  for (const id of QUALIDADES_TELA) {
+    const dias = objeto(p?.garantias)?.[id]
+    if (dias == null) continue
+    if (!garantiaValida(dias)) return falha(`Confira a garantia de ${qualidades[id].nome} na promoção.`)
+    if (dias > qualidades[id].garantiaDias) garantias[id] = dias
+  }
+  if (!Object.keys(garantias).length) return falha("Escolha uma garantia maior em pelo menos uma qualidade da promoção.")
+  return { ok: true, value: { faixas, brindes, qualidades, promocao: { ate: p.ate, garantias } } }
 }
 
 /** Qualidade ausente = a loja não vende. Ao menos uma precisa de custo. */
@@ -151,7 +192,12 @@ export function validarOpcoes(raw: unknown): Validado<OpcoesTela> {
     if (!custo || custo > CENTAVOS_MAX / 20) return falha("Confira o custo das telas.")
     const manual = item.precoManualCentavos == null ? null : asCentavos(item.precoManualCentavos)
     if (item.precoManualCentavos != null && !manual) return falha("Confira o preço para o cliente.")
-    opcoes[id] = manual ? { custoCentavos: custo, precoManualCentavos: manual } : { custoCentavos: custo }
+    if (item.garantiaDias != null && !garantiaValida(item.garantiaDias)) return falha(`Confira a garantia: o mínimo da lei é ${GARANTIA_MINIMA_DIAS} dias.`)
+    opcoes[id] = {
+      custoCentavos: custo,
+      ...(manual ? { precoManualCentavos: manual } : {}),
+      ...(garantiaValida(item.garantiaDias) ? { garantiaDias: item.garantiaDias } : {}),
+    }
   }
   if (!Object.keys(opcoes).length) return falha("Informe o custo de pelo menos uma tela.")
   return { ok: true, value: opcoes }

@@ -2,23 +2,23 @@
 
 /** Tabela de telas — regra de preço da loja: faixas de custo, brindes e o texto de cada qualidade. */
 import { useMemo, useState } from "react";
-import { ArrowLeft, Gift, ShieldCheck } from "lucide-react";
+import { ArrowLeft, CalendarClock, Gift, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { salvarRegraTelas } from "@/app/actions/telas-precos";
 import { cn } from "@/lib/utils";
+import { hojeNaLojaV3 } from "@/lib/operacoes-v3/datas-operacionais-model";
 import {
-  dinheiroCurto, GARANTIA_MINIMA_DIAS, garantiaPorExtenso, NOME_BRINDE, precificar, QUALIDADES_TELA, validarConfig,
-  type ConfigTelas, type QualidadeTela,
+  diaMes, dinheiroCurto, GARANTIA_MINIMA_DIAS, garantiaPorExtenso, NOME_BRINDE, precificar, promocaoNoAr, QUALIDADES_TELA, validarConfig,
+  type ConfigTelas, type PromocaoGarantia, type QualidadeTela,
 } from "@/lib/cadastros/telas/regra";
-import { Botao, CAMPO, DinheiroInput, lerDinheiro, textoDinheiro } from "./campos";
-
-const GARANTIAS = [90, 120, 180, 270, 365, 730];
+import { Botao, CAMPO, DinheiroInput, GarantiaSelect, lerDinheiro, textoDinheiro } from "./campos";
 
 type Faixa = { ate: string; tipo: "soma" | "multiplica"; valor: string };
 type Form = {
   faixas: Faixa[];
   brindes: { id: "pelicula" | "capinha"; ativo: boolean; custo: string }[];
   qualidades: ConfigTelas["qualidades"];
+  promocao: PromocaoGarantia & { ativa: boolean };
 };
 
 /** 170 → "1,7"; 200 → "2". */
@@ -28,12 +28,15 @@ const paraForm = (c: ConfigTelas): Form => ({
   faixas: c.faixas.map((f) => ({ ate: textoDinheiro(f.ate), tipo: f.tipo, valor: f.tipo === "soma" ? textoDinheiro(f.valor) : textoFator(f.valor) })),
   brindes: c.brindes.map((b) => ({ id: b.id, ativo: b.ativo, custo: textoDinheiro(b.custoCentavos) })),
   qualidades: c.qualidades,
+  // Promoção vencida abre desligada, com as garantias de antes prontas para uma data nova.
+  promocao: { ativa: !!promocaoNoAr(c), ate: promocaoNoAr(c)?.ate ?? "", garantias: c.promocao?.garantias ?? {} },
 });
 
 const paraConfig = (f: Form) => validarConfig({
   faixas: f.faixas.map((x) => ({ ate: lerDinheiro(x.ate), tipo: x.tipo, valor: lerDinheiro(x.valor) })),
   brindes: f.brindes.map((b) => ({ id: b.id, ativo: b.ativo, custoCentavos: lerDinheiro(b.custo) ?? 0 })),
   qualidades: f.qualidades,
+  promocao: f.promocao.ativa ? { ate: f.promocao.ate, garantias: f.promocao.garantias } : null,
 });
 
 export function RegraTelas({ storeId, config, version, onVoltar, onSalva }: {
@@ -48,6 +51,9 @@ export function RegraTelas({ storeId, config, version, onVoltar, onSalva }: {
   const resultado = lida.ok && custoTeste ? precificar({ custoCentavos: custoTeste }, lida.value) : null;
   const faixaDoTeste = lida.ok && custoTeste ? lida.value.faixas.findIndex((f) => f.ate === null || custoTeste <= f.ate) : -1;
 
+  const mudarPromocao = (parte: Partial<Form["promocao"]>) => setForm((f) => ({ ...f, promocao: { ...f.promocao, ...parte } }));
+  const hoje = hojeNaLojaV3();
+  const promocaoVencida = form.promocao.ativa && !!form.promocao.ate && form.promocao.ate < hoje;
   const mudarFaixa = (i: number, parte: Partial<Faixa>) =>
     setForm((f) => ({ ...f, faixas: f.faixas.map((x, n) => (n === i ? { ...x, ...parte } : x)) }));
   const mudarQualidade = (id: QualidadeTela, parte: Partial<ConfigTelas["qualidades"][QualidadeTela]>) =>
@@ -55,6 +61,7 @@ export function RegraTelas({ storeId, config, version, onVoltar, onSalva }: {
 
   async function salvar() {
     if (!lida.ok) { toast.error(lida.message); return; }
+    if (promocaoVencida) { toast.error("A promoção de garantia precisa terminar hoje ou depois."); return; }
     setSalvando(true);
     const r = await salvarRegraTelas(storeId, { config: lida.value, version }).catch(() => null);
     setSalvando(false);
@@ -166,12 +173,12 @@ export function RegraTelas({ storeId, config, version, onVoltar, onSalva }: {
           </fieldset>
         </div>
 
+        <div className="grid min-w-0 gap-5">
         <div className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-6">
           <h3 className="text-base font-semibold text-foreground">Qualidades da tela</h3>
           <p className="mt-0.5 text-sm text-muted-foreground">O cliente lê este texto junto com o preço.</p>
           {QUALIDADES_TELA.map((id) => {
             const q = form.qualidades[id];
-            const opcoes = GARANTIAS.includes(q.garantiaDias) ? GARANTIAS : [...GARANTIAS, q.garantiaDias].sort((a, b) => a - b);
             return (
               <div key={id} className="mt-4 min-w-0 border-t border-border pt-4">
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -184,9 +191,7 @@ export function RegraTelas({ storeId, config, version, onVoltar, onSalva }: {
                   />
                   <label className="flex items-center gap-2 text-sm text-muted-foreground">
                     Garantia
-                    <select value={q.garantiaDias} onChange={(e) => mudarQualidade(id, { garantiaDias: Number(e.target.value) })} className={cn(CAMPO, "h-10 px-2 text-sm font-medium")}>
-                      {opcoes.map((d) => <option key={d} value={d}>{garantiaPorExtenso(d)}</option>)}
-                    </select>
+                    <GarantiaSelect rotulo={`Garantia da ${q.nome}`} dias={q.garantiaDias} onChange={(d) => mudarQualidade(id, { garantiaDias: d ?? GARANTIA_MINIMA_DIAS })} />
                   </label>
                 </div>
                 <textarea
@@ -202,8 +207,50 @@ export function RegraTelas({ storeId, config, version, onVoltar, onSalva }: {
           })}
           <p className="mt-4 flex items-start gap-2.5 border-t border-border pt-4 text-sm text-muted-foreground">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            O sistema não aceita garantia menor que {GARANTIA_MINIMA_DIAS} dias, que é o mínimo da lei.
+            <span className="min-w-0">
+              O sistema não aceita garantia menor que {GARANTIA_MINIMA_DIAS} dias, que é o mínimo da lei. Para mudar só um aparelho, abra o modelo na tabela.
+            </span>
           </p>
+        </div>
+
+        <div className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-6">
+          <label className="flex min-h-10 min-w-0 cursor-pointer items-start gap-3">
+            <input type="checkbox" checked={form.promocao.ativa} onChange={(e) => mudarPromocao({ ativa: e.target.checked })} className="mt-1 h-4 w-4 shrink-0 accent-primary" />
+            <span className="min-w-0">
+              <span className="block text-base font-semibold text-foreground">Promoção de garantia</span>
+              <span className="mt-0.5 block text-sm text-muted-foreground">Dê uma garantia maior por um tempo. No fim do prazo, volta sozinha ao normal.</span>
+            </span>
+          </label>
+          {form.promocao.ativa && (
+            <div className="mt-4 min-w-0 space-y-3 border-t border-border pt-4">
+              <label className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm font-medium text-foreground">
+                Vale para trocas feitas até
+                <input type="date" value={form.promocao.ate} min={hoje} onChange={(e) => mudarPromocao({ ate: e.target.value })} className={cn(CAMPO, "h-10 min-w-0 px-3 text-sm font-medium")} />
+              </label>
+              {QUALIDADES_TELA.map((id) => {
+                const q = form.qualidades[id];
+                return (
+                  <div key={id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm">
+                    <span className="min-w-0 truncate text-foreground">{q.nome} <span className="text-muted-foreground">· normal {garantiaPorExtenso(q.garantiaDias)}</span></span>
+                    <GarantiaSelect
+                      rotulo={`Garantia da ${q.nome} na promoção`} vazio="Sem mudança" acimaDe={q.garantiaDias}
+                      dias={form.promocao.garantias[id] ?? null}
+                      onChange={(d) => mudarPromocao({ garantias: { ...form.promocao.garantias, [id]: d ?? undefined } })}
+                    />
+                  </div>
+                );
+              })}
+              <p aria-live="polite" className={cn("flex items-start gap-2.5 border-t border-border pt-3 text-sm", promocaoVencida ? "text-destructive" : "text-muted-foreground")}>
+                <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0">
+                  {promocaoVencida ? "Escolha uma data de hoje em diante."
+                    : lida.ok && lida.value.promocao ? `A resposta pronta já avisa o cliente da promoção até ${diaMes(lida.value.promocao.ate)}.`
+                      : "Escolha a data e uma garantia maior."}
+                </span>
+              </p>
+            </div>
+          )}
+        </div>
         </div>
       </div>
     </section>

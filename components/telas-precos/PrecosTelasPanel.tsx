@@ -5,7 +5,7 @@
  * O servidor decide o que cada pessoa vê: quem não é dono nem gerente recebe só o preço final.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Eye, EyeOff, Plus, Ruler, Search } from "lucide-react";
+import { CalendarClock, ChevronRight, Eye, EyeOff, Plus, Ruler, Search } from "lucide-react";
 import { listarTelas } from "@/app/actions/telas-precos";
 import { Skeleton } from "@/components/ui/skeleton";
 import { correspondeBuscaCadastro, ordenarPorNome, unirNomesCadastro } from "@/lib/cadastros/nome-cadastro";
@@ -122,6 +122,12 @@ export function PrecosTelasPanel({ storeId }: { storeId: string }) {
         </div>
       ) : (
         <>
+          {painel.promocaoAte && (
+            <p className="mb-4 flex min-w-0 items-start gap-2.5 rounded-lg bg-primary/10 px-4 py-3 text-sm text-foreground">
+              <CalendarClock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0"><strong className="font-semibold">Promoção de garantia</strong> para trocas feitas até {painel.promocaoAte}. As garantias abaixo já são as da promoção.</span>
+            </p>
+          )}
           <div className="mb-4 flex min-w-0 flex-wrap gap-2.5">
             <div className="flex h-11 min-w-0 flex-[1_1_16rem] items-center gap-2.5 rounded-lg border border-border bg-card px-3.5 focus-within:ring-2 focus-within:ring-ring">
               <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -182,6 +188,7 @@ export function PrecosTelasPanel({ storeId }: { storeId: string }) {
                               {!o ? <span className="text-muted-foreground">Não vendo</span> : (
                                 <>
                                   <span className="font-display text-lg font-medium leading-6 tabular-nums text-foreground">{dinheiroCurto(o.precoCentavos)}</span>
+                                  {o.garantia !== painel.qualidades[q].garantia && <span className="block text-xs font-medium text-foreground">garantia de {o.garantia}</span>}
                                   {mostrarCustos && c && <CustoESobra preco={o.precoCentavos} custo={c.custoCentavos} sobra={c.sobraCentavos} />}
                                 </>
                               )}

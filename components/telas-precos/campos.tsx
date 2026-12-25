@@ -4,6 +4,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { parseCentavos } from "@/lib/comercial/custos/money";
+import { garantiaPorExtenso } from "@/lib/cadastros/telas/regra";
 
 /** Texto do campo → centavos. Vazio, zero ou inválido = `null`. */
 export const lerDinheiro = (texto: string): number | null => parseCentavos(texto) || null;
@@ -14,6 +15,26 @@ export const textoDinheiro = (centavos: number | null | undefined): string =>
 
 const FOCO = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 export const CAMPO = `rounded-lg border border-border bg-background text-foreground ${FOCO}`;
+
+const GARANTIAS = [90, 120, 180, 270, 365, 730];
+
+/** `vazio` é a opção de quem segue a regra; `acimaDe` esconde garantias que não seriam maiores. */
+export function GarantiaSelect({ rotulo, dias, onChange, vazio, acimaDe = 0, className }: {
+  rotulo: string; dias: number | null; onChange: (dias: number | null) => void; vazio?: string; acimaDe?: number; className?: string;
+}) {
+  const opcoes = [...new Set([...GARANTIAS, ...(dias ? [dias] : [])])].filter((d) => d > acimaDe).sort((a, b) => a - b);
+  return (
+    <select
+      aria-label={rotulo}
+      value={dias && dias > acimaDe ? dias : ""}
+      onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}
+      className={cn(CAMPO, "h-10 min-w-0 px-2 text-sm font-medium", className)}
+    >
+      {vazio && <option value="">{vazio}</option>}
+      {opcoes.map((d) => <option key={d} value={d}>{garantiaPorExtenso(d)}</option>)}
+    </select>
+  );
+}
 
 export function DinheiroInput({ rotulo, valor, onChange, prefixo = "R$", className, ...props }: {
   rotulo: string; valor: string; onChange: (texto: string) => void; prefixo?: string; className?: string;
