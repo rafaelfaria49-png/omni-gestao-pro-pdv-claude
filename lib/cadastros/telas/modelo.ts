@@ -23,6 +23,8 @@ export function tokensModelo(texto: string): string[] {
     .replace(/\p{Diacritic}/gu, "")
     .replace(/(\d)\s*\+/g, "$1 plus ")
     .replace(/promax/g, "pro max")
+    // "ip11" e "i11" são jeitos comuns de escrever iPhone 11.
+    .replace(/\bip?\s?(1[1-9])(?!\d)/g, "iphone $1")
     .replace(/\b([45])\s*g\b/g, "$1g")
     // "iphone13" → "iphone 13"; "13pro" → "13 pro"; "a54", "g22" e "a52s" ficam inteiros.
     .replace(/([a-z]{2,})(\d)/g, "$1 $2")
@@ -99,9 +101,14 @@ export function acharModeloNoTexto<T extends ModeloParaBusca>(texto: string, mod
   return candidatos.length ? { tipo: "duvida", candidatos } : { tipo: "nenhum" }
 }
 
+/** Reclamação, garantia já em uso ou pedido de uma pessoa: responder com preço seria a pior resposta. */
+const PARA_UMA_PESSOA =
+  /\b(trocaram|trocou|arrumaram|consertaram|comprei|com defeito|reclam\w*|reembolso|devolver|devolucao|cancelar|procon|atendente|gerente|falar com)\b/
+
 /** Pergunta sobre a tela do aparelho (não película, capinha ou protetor). */
 export function falaDeTela(texto: string): boolean {
   const t = texto.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "")
-  if (!/\b(telas?|display|frontal|visor|vidro|touch|lcd)\b/.test(t)) return false
+  if (PARA_UMA_PESSOA.test(t)) return false
+  if (!/\b(telas?|telinha|display|frontal|visor|vidro|touch|lcd)\b/.test(t)) return false
   return !/\b(pelicula|capinha|capa|protetor)\b/.test(t)
 }

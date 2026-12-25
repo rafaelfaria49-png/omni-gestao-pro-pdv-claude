@@ -143,3 +143,26 @@ describe("resposta para o cliente", () => {
     expect(perguntaModelo([m("A"), m("B"), m("C")])).toContain("A, B ou C?")
   })
 })
+
+describe("telas · frases do jeito que o cliente escreve", () => {
+  const loja = ["Galaxy A54", "Galaxy A14", "Galaxy A15", "Galaxy S23", "Galaxy S23 Ultra", "Moto G22", "Moto G84", "Redmi Note 12", "Redmi Note 12 Pro", "iPhone 11", "iPhone 11 Pro Max", "iPhone 13", "iPhone XR"]
+    .map((modelo, i) => ({ id: String(i), marca: "", modelo }))
+  const ler = (frase: string) => {
+    if (!falaDeTela(frase)) return "não é tela"
+    const r = acharModeloNoTexto(frase, loja)
+    return r.tipo === "exato" ? r.modelo.modelo : "perguntar"
+  }
+  it.each([
+    ["oi quanto fica a tela do a54", "Galaxy A54"], ["qto tela a54?", "Galaxy A54"], ["troca de tela a 54", "Galaxy A54"], ["telinha do a54 quebrou kkk", "Galaxy A54"],
+    ["meu cel caiu e quebrou o vidro, é um A54", "Galaxy A54"], ["o celular da minha filha é um a15 a tela trincou", "Galaxy A15"], ["tela a54 e bateria", "Galaxy A54"],
+    ["display do moto g22 quanto custa", "Moto G22"], ["meu touch parou de funcionar moto g22", "Moto G22"], ["tela do g84", "Moto G84"],
+    ["tela s23ultra", "Galaxy S23 Ultra"], ["tela redmi note 12", "Redmi Note 12"], ["tela redmi note 12 pro", "Redmi Note 12 Pro"],
+    ["boa tarde, vc troca tela de iphone 11?", "iPhone 11"], ["tela ip11", "iPhone 11"], ["tela do i11", "iPhone 11"], ["tela iphone 11 promax", "iPhone 11 Pro Max"], ["qnt ta a tela do iphone xr", "iPhone XR"],
+  ])("%s → %s", (frase, modelo) => expect(ler(frase)).toBe(modelo))
+  it.each(["quanto custa trocar a tela?", "tela do samsung", "tela do a53", "tela do iphone 12", "tela do iphone onze", "tela a cinquenta e quatro", "Preço de tela Samsung Galaxy A54 5G"])(
+    "sem certeza não há preço: %s", (frase) => expect(ler(frase)).toBe("perguntar"))
+  it.each(["tem capinha do a54?", "tem pelicula pro a54", "película de tela a54", "troca bateria iphone 11", "bom dia", "meu celular ficou pronto?"])(
+    "outro assunto: %s", (frase) => expect(ler(frase)).toBe("não é tela"))
+  it.each(["comprei uma tela aí e veio com defeito", "a tela que vocês trocaram do meu a54 parou", "quero falar com alguém sobre a tela do a54", "vou reclamar da tela do a54"])(
+    "reclamação ou pedido de uma pessoa nunca recebe preço: %s", (frase) => expect(ler(frase)).toBe("não é tela"))
+})
