@@ -191,7 +191,7 @@ export function EmptyStateCard({
   disabledAction?: boolean
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
+    <div className="gm-toque flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
       <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
         {icon}
       </div>
@@ -200,10 +200,9 @@ export function EmptyStateCard({
       {actionLabel && onAction && (
         <Button
           type="button"
-          size="sm"
           onClick={onAction}
           disabled={disabledAction}
-          className="mt-5 rounded-xl"
+          className="mt-5 font-semibold"
         >
           {actionLabel}
         </Button>
