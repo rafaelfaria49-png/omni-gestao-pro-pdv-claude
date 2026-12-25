@@ -59,8 +59,8 @@ export async function GET(req: Request) {
     console.info("[whatsapp/conversations:GET] storeId=%s rows=%d", storeId, rows.length)
     // Sinais e número são complemento: se falharem, a lista abre do mesmo jeito.
     const [sinais, credenciais] = await Promise.all([
-      sinaisDasConversas(storeId, rows.map((r) => r.id)).catch(() => {
-        console.error("[whatsapp/conversations:GET] sinais indisponíveis storeId=%s", storeId)
+      sinaisDasConversas(storeId, rows.map((r) => r.id)).catch((e: unknown) => {
+        console.error("[whatsapp/conversations:GET] sinais indisponíveis storeId=%s code=%s", storeId, (e as { code?: string } | null)?.code ?? "erro")
         return null
       }),
       resolveStoreWhatsAppCredentials(storeId).then((c) => c !== null, () => null),
