@@ -4,11 +4,14 @@ import { isProductionRuntime } from "@/lib/whatsapp/webhook-hmac-policy"
 import {
   assertValidWhatsAppRecipientDigits,
   firstOutboundWamid,
+  sendImageByMediaId,
   sendMediaMessage as cloudSendMedia,
   sendTemplateMessage as cloudSendTemplate,
   sendTextMessage as cloudSendText,
+  uploadMedia,
   type TemplateComponent,
 } from "@/lib/whatsapp"
+import { guardarMidia } from "@/lib/whatsapp/midia-mensagem"
 import { resolveStoreWhatsAppCredentials } from "@/lib/whatsapp/store-credentials"
 
 export type ContactInput = {
@@ -676,6 +679,33 @@ export async function sendCloudApiTemplateAndRecord(
     payload: {
       cloud: { kind: "template", name: input.templateName, language: input.languageCode, wamid: wamid || undefined },
     } as Prisma.InputJsonValue,
+  })
+  return { message: m, wamid }
+}
+
+/** Foto escolhida pelo atendente: sobe para a Meta em privado e sai na conversa, com a legenda. */
+export async function sendCloudApiPhotoAndRecord(
+  storeId: string,
+  conversationId: string,
+  input: { jpeg: Uint8Array; caption?: string }
+) {
+  const conv = await prisma.whatsAppConversation.findFirst({
+    where: { id: conversationId, storeId },
+    include: { contact: true },
+  })
+  if (!conv) throw new Error("Conversa não encontrada")
+
+  const to = assertValidWhatsAppRecipientDigits(conv.contact.phoneDigits)
+  const creds = await requireStoreCloudCreds(storeId)
+  const mediaId = await uploadMedia(creds, { bytes: input.jpeg, mimeType: "image/jpeg", filename: "foto.jpg" })
+  const caption = input.caption?.trim() ?? ""
+  const wamid = firstOutboundWamid(await sendImageByMediaId(creds, { toDigits: to, mediaId, caption }))
+  const m = await addMessage(storeId, conversationId, {
+    direction: "outbound",
+    body: caption || "[Imagem]",
+    messageType: "image",
+    externalMessageId: wamid,
+    payload: { cloud: { kind: "image", wamid: wamid || undefined }, media: guardarMidia(mediaId, "enviada") } as Prisma.InputJsonValue,
   })
   return { message: m, wamid }
 }

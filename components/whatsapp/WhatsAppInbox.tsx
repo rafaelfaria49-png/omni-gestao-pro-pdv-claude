@@ -13,12 +13,15 @@ import { enviarFotoProdutoAction } from "@/app/actions/whatsapp"
 import { useWhatsAppClienteContext } from "@/components/whatsapp/use-whatsapp-cliente-context"
 import { toast } from "@/hooks/use-toast"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
+import type { FotoNova } from "@/lib/cadastros/produto-ficha/camera"
 import { useLojaAtiva } from "@/lib/loja-ativa"
 import { cn } from "@/lib/utils"
 import type { WaConversation, WaEtiqueta, WaMessage, WaQuickReply } from "./hub/comum"
 import { ConversaAberta, ID_PROVISORIO } from "./hub/ConversaAberta"
 import { EtiquetasModal } from "./hub/EtiquetasModal"
 import { FichaCliente } from "./hub/FichaCliente"
+import { useGarantias } from "./hub/garantias"
+import { lembrarFotoEnviada } from "./hub/Midia"
 import { ListaConversas, type FiltroLista } from "./hub/ListaConversas"
 
 const POLL_MS = 5000
@@ -33,6 +36,7 @@ function motivoDoErro(status: number, erro: string | undefined): string {
   if (status === 401) return "Sua sessão terminou. Entre de novo para enviar."
   if (status === 403) return "Você não tem acesso ao WhatsApp desta loja."
   if (erro && /n[ãa]o configurado/i.test(erro)) return "A mensagem não saiu: o WhatsApp desta loja ainda não está conectado."
+  if (erro && (status === 413 || status === 415)) return erro
   return "A mensagem não saiu. Tente de novo."
 }
 
@@ -40,19 +44,21 @@ type AreaDaConversaProps = {
   conversa: WaConversation
   area: Area
   apiHeaders: Record<string, string>
-  ficha: Omit<Parameters<typeof FichaCliente>[0], "conversa" | "contexto" | "apiHeaders" | "className">
-  aberta: Omit<Parameters<typeof ConversaAberta>[0], "conversa" | "cliente" | "apiHeaders" | "className">
+  ficha: Omit<Parameters<typeof FichaCliente>[0], "conversa" | "contexto" | "garantias" | "apiHeaders" | "className">
+  aberta: Omit<Parameters<typeof ConversaAberta>[0], "conversa" | "cliente" | "garantias" | "apiHeaders" | "className">
 }
 /** Uma por conversa (key no pai): os dados de um cliente nunca aparecem na conversa de outro. */
 function AreaDaConversa({ conversa, area, apiHeaders, ficha, aberta }: AreaDaConversaProps) {
   const contexto = useWhatsAppClienteContext(conversa.clienteId, conversa.contact.phoneDigits, apiHeaders)
+  const garantias = useGarantias(conversa.id, conversa.clienteId, apiHeaders)
   return (
     <>
-      <ConversaAberta {...aberta} conversa={conversa} cliente={contexto.snapshot} apiHeaders={apiHeaders} className={cn("@min-[720px]/hub:flex", area === "conversa" ? "flex" : "hidden")} />
+      <ConversaAberta {...aberta} conversa={conversa} cliente={contexto.snapshot} garantias={garantias} apiHeaders={apiHeaders} className={cn("@min-[720px]/hub:flex", area === "conversa" ? "flex" : "hidden")} />
       <FichaCliente
         {...ficha}
         conversa={conversa}
         contexto={contexto}
+        garantias={garantias}
         apiHeaders={apiHeaders}
         className={cn(
           "w-full @min-[720px]/hub:absolute @min-[720px]/hub:inset-y-0 @min-[720px]/hub:right-0 @min-[720px]/hub:z-20 @min-[720px]/hub:w-[320px] @min-[720px]/hub:shadow-2xl",
@@ -211,37 +217,32 @@ export default function WhatsAppInbox({ visivel, pedido, onEstado, onVoltarParaC
   }, [apiHeaders, fetchMessages, irPara])
 
   // ── Enviar ──
-  const sendText = useCallback(async (raw: string): Promise<boolean> => {
-    const text = raw.trim()
-    if (!text || !selectedId || sending || !apiHeaders) return false
+  const enviar = useCallback(async (url: string, pedido: RequestInit, previa: string, naTela: Pick<WaMessage, "body" | "messageType" | "payload">, saiu?: (messageId: string) => void): Promise<boolean> => {
+    if (!selectedId || sending) return false
     setSending(true)
     setErroEnvio(null)
     try {
-      const res = await fetch("/api/whatsapp/send", {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({ conversationId: selectedId, text }),
-      })
+      const res = await fetch(url, { method: "POST", ...pedido })
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string }
         console.error("[WhatsAppInbox] send error:", err)
         setErroEnvio({ id: selectedId, texto: motivoDoErro(res.status, err.error) })
         return false
       }
-      const sent = (await res.json().catch(() => ({}))) as { wamid?: string }
+      const sent = (await res.json().catch(() => ({}))) as { wamid?: string; messageId?: string }
+      if (sent.messageId) saiu?.(sent.messageId)
       const agora = new Date().toISOString()
       const optimistic: WaMessage = {
         id: `${ID_PROVISORIO}${Date.now()}`,
         conversationId: selectedId,
         direction: "outbound",
-        body: text,
-        messageType: "text",
+        ...naTela,
         externalMessageId: typeof sent.wamid === "string" ? sent.wamid : "",
         createdAt: agora,
       }
       if (abertaRef.current === selectedId) setMessages((prev) => [...prev, optimistic])
       setConversations((prev) => prev.map((c) => (c.id === selectedId
-        ? { ...c, lastMessagePreview: text, lastMessageAt: agora, ultimaDe: "loja" as const, esperando: false }
+        ? { ...c, lastMessagePreview: previa, lastMessageAt: agora, ultimaDe: "loja" as const, esperando: false }
         : c)))
       setTimeout(() => fetchMessages(selectedId, true), 1200)
       return true
@@ -251,7 +252,28 @@ export default function WhatsAppInbox({ visivel, pedido, onEstado, onVoltarParaC
     } finally {
       setSending(false)
     }
-  }, [apiHeaders, selectedId, sending, fetchMessages])
+  }, [selectedId, sending, fetchMessages])
+
+  const sendText = useCallback(async (raw: string): Promise<boolean> => {
+    const text = raw.trim()
+    if (!text || !apiHeaders) return false
+    return enviar("/api/whatsapp/send", { headers: apiHeaders, body: JSON.stringify({ conversationId: selectedId, text }) }, text, { body: text, messageType: "text" })
+  }, [apiHeaders, selectedId, enviar])
+
+  const sendPhoto = useCallback(async (foto: FotoNova, legenda: string): Promise<boolean> => {
+    if (!apiHeaders || !selectedId) return false
+    const form = new FormData()
+    form.append("foto", foto.blob, "foto.jpg")
+    if (legenda) form.append("legenda", legenda)
+    const corpo = legenda || "[Imagem]"
+    return enviar(
+      `/api/whatsapp/conversations/${selectedId}/photo`,
+      { headers: { [ASSISTEC_LOJA_HEADER]: apiHeaders[ASSISTEC_LOJA_HEADER] }, body: form },
+      corpo,
+      { body: corpo, messageType: "image", payload: { previa: foto.previa } },
+      (messageId) => lembrarFotoEnviada(messageId, foto.previa),
+    )
+  }, [apiHeaders, selectedId, enviar])
 
   // Foto de capa do produto: preço e imagem saem do cadastro, no servidor.
   const sendProductPhoto = useCallback(async (productId: string): Promise<boolean> => {
@@ -398,6 +420,7 @@ export default function WhatsAppInbox({ visivel, pedido, onEstado, onVoltarParaC
             onRascunho: (texto) => setRascunhos((r) => ({ ...r, [selectedConv.id]: texto })),
             onEnviar: sendText,
             onEnviarFoto: sendProductPhoto,
+            onEnviarFotoNova: sendPhoto,
             respostas: quickReplies,
             onAssumir: (v) => void assumir(v),
             onVoltar: voltar,
