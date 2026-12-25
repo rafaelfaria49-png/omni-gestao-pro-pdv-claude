@@ -79,7 +79,7 @@ describe("cartão de conferência da conversa no app", () => {
     expect(corrigido.avisos.join(" ")).not.toContain("troco")
   })
 
-  it.each(["Quanto gastei no mês?", "Quais contas vão vencer?", "Qual é o meu saldo?"])("a pergunta pronta “%s” é entendida", async pergunta => {
+  it.each(["Quanto gastei no mês?", "Quais contas vão vencer?", "Qual é o meu saldo?", "Quem está me devendo?"])("a pergunta pronta “%s” é entendida", async pergunta => {
     const { resposta } = await conversa().dizer(pergunta)
     expect(resposta.consulta, resposta.mensagens.join(" ")).toBeTruthy()
   })

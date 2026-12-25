@@ -20,7 +20,10 @@ const FORMATOS_DOCUMENTO = "image/jpeg,image/png,image/webp,application/pdf,.pdf
 type Anexo = { tipo: "audio" | "documento"; arquivo: File; url: string }
 type Envio = { id: string; entrada: EntradaConversaWeb }
 
-const PERGUNTAS_PRONTAS = ["Quanto gastei no mês?", "Quais contas vão vencer?", "Qual é o meu saldo?"]
+const PERGUNTAS_PRONTAS = {
+  PESSOAL: ["Quanto gastei no mês?", "Quais contas vão vencer?", "Qual é o meu saldo?"],
+  EMPRESA: ["Quanto vendi hoje?", "Quem está me devendo?", "Quais OS estão abertas?", "Qual o produto mais vendido?", "Quais contas vão vencer?"],
+}
 const BOTAO_REDONDO = "gm-toque-pilula w-12 shrink-0"
 
 /** Alternativas numeradas da última pergunta ("1) Pessoal") viram botões; a resposta enviada é o número. */
@@ -256,7 +259,7 @@ export function AssistantConversationView({
         {conversa && conversa.historico.length === 0 && !enviando && (
           <li className="my-auto w-full max-w-md self-center py-2">
             <p className="text-balance font-display text-[1.75rem] font-semibold leading-tight tracking-tight">O que entrou ou saiu hoje?</p>
-            <p className="mt-2 text-base text-muted-foreground">Conte do seu jeito, como “paguei 50 de gasolina no Pix”. Eu monto o lançamento e você confere antes de salvar.</p>
+            <p className="mt-2 text-base text-muted-foreground">Conte do seu jeito, como “paguei 50 de gasolina no Pix”. Eu monto o lançamento e você confere antes de salvar.{perfil.tipo === "EMPRESA" && " Ou pergunte da loja, como “quanto vendi hoje?”."}</p>
             <div className="mt-5 grid grid-cols-3 gap-2.5">
               {([["Falar", Mic, gravar], ["Foto", Camera, abrirCamera], ["Arquivo", FileText, () => documento.current?.click()]] as const).map(([rotulo, Icone, acao]) => (
                 <Button key={rotulo} type="button" variant="outline" disabled={!podeEnviar} onClick={acao} className="gm-toque-bloco min-w-0 flex-col bg-card font-semibold text-accent-foreground">
@@ -272,7 +275,7 @@ export function AssistantConversationView({
             {turno.resposta.length > 0 && (
               <div className="w-fit max-w-[92%] space-y-1.5 rounded-[1.25rem] rounded-bl-md border border-border bg-card px-4 py-3 text-[15px]">
                 <span className="sr-only">Assistente: </span>
-                {turno.resposta.map((linha, i) => <p key={i} className="whitespace-pre-wrap break-words leading-relaxed [overflow-wrap:anywhere]">{linha}</p>)}
+                {turno.resposta.map((linha, i) => <p key={i} className="whitespace-pre-wrap break-words leading-relaxed [overflow-wrap:anywhere]">{linha.replaceAll("R$ ", "R$\u00a0")}</p>)}
               </div>
             )}
           </li>
@@ -325,7 +328,7 @@ export function AssistantConversationView({
               <>
                 {opcoes.map(o => <Button key={o.numero} type="button" className="gm-toque-menor gm-toque-pilula max-w-[80vw] shrink-0" onClick={() => enviarTexto(o.numero)}><span className="truncate">{o.rotulo}</span></Button>)}
                 {rascunho && <Button type="button" variant="outline" className="gm-toque-menor gm-toque-pilula shrink-0 bg-card" onClick={() => enviarTexto("cancelar")}>Cancelar lançamento</Button>}
-                {!rascunho && PERGUNTAS_PRONTAS.map(p => <Button key={p} type="button" variant="outline" className="gm-toque-menor gm-toque-pilula shrink-0 bg-card" onClick={() => enviarTexto(p)}>{p}</Button>)}
+                {!rascunho && PERGUNTAS_PRONTAS[perfil.tipo].map(p => <Button key={p} type="button" variant="outline" className="gm-toque-menor gm-toque-pilula shrink-0 bg-card" onClick={() => enviarTexto(p)}>{p}</Button>)}
               </>
             )}
           </div>

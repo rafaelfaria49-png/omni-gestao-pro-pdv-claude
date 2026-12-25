@@ -98,6 +98,7 @@ jobs:
             test/gestor-money/roteamento-whatsapp.test.ts \
             test/gestor-money/real-integration.pg.test.ts \
             test/gestor-money/conversa-web.pg.test.ts \
+            test/gestor-money/loja.pg.test.ts \
             lib/gestor-money/dispositivos/captura.test.ts \
             lib/gestor-money/dispositivos/http.test.ts \
             test/gestor-money/dispositivos.pg.test.ts

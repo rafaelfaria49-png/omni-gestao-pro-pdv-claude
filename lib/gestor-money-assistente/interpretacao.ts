@@ -6,7 +6,8 @@
  * valor plausível vira ambiguidade — nunca uma escolha silenciosa.
  */
 import { categoriaPorTexto } from "./categorias"
-import { extrairData, inicioMes, inicioSemana, mesAnterior, somarDias } from "./datas"
+import { extrairData, inicioMes, periodoDito, somarDias } from "./datas"
+import { ehPergunta, perguntaDaLoja } from "./perguntas-loja"
 import { contemPalavra, extensoParaDigitos, literalParaCentavos, normalizarTexto } from "./texto"
 import type { Extracao, FormaPagamento, Intencao, Interpretacao, PlanoConsulta } from "./tipos"
 
@@ -82,7 +83,7 @@ function bancos(texto: string): string[] {
 }
 
 /** Depois de "loja", estas palavras continuam a frase ("luz da loja no pix"); nunca são o nome dela. */
-const NAO_E_NOME_DE_LOJA = "(?:de|do|da|dos|das|no|na|nos|nas|em|com|pelo|pela|por|pra|pro|para|e|a|o|as|os|que|foi|era|deu|custou|r|pix|dinheiro|especie|debito|credito|cartao|boleto|transferencia|ted|hoje|ontem|anteontem|amanha|dia|agora|mesmo|tambem|vence|parcelad[oa]|um|uma|valor|reais)"
+const NAO_E_NOME_DE_LOJA = "(?:de|do|da|dos|das|no|na|nos|nas|em|com|pelo|pela|por|pra|pro|para|e|a|o|as|os|que|foi|era|deu|custou|r|pix|dinheiro|especie|debito|credito|cartao|boleto|transferencia|ted|hoje|ontem|anteontem|amanha|dia|agora|mesmo|tambem|vendeu|vende|faturou|fez|teve|tem|esta|ta|deve|devendo|entregou|recebeu|gastou|ganhou|ja|ainda|mais|quanto|este|esse|neste|nesse|nesta|nessa|essa|semana|mes|ano|ate|desde|vence|parcelad[oa]|um|uma|valor|reais)"
 
 /**
  * Nome depois de "loja/filial/unidade". Número de até 2 dígitos é nome ("loja 2"); maior só quando há outro
@@ -122,18 +123,7 @@ function contraparte(original: string, texto: string): string | undefined {
 }
 
 function periodoConsulta(texto: string, hoje: string): { dataInicio: string; dataFim: string; rotulo: string } {
-  if (/\bhoje\b|\bdo dia\b|\bno dia\b/.test(texto)) return { dataInicio: hoje, dataFim: hoje, rotulo: "hoje" }
-  if (/\bontem\b/.test(texto)) { const d = somarDias(hoje, -1); return { dataInicio: d, dataFim: d, rotulo: "ontem" } }
-  if (/\bsemana passada\b/.test(texto)) {
-    const ini = somarDias(inicioSemana(hoje), -7)
-    return { dataInicio: ini, dataFim: somarDias(ini, 6), rotulo: "na semana passada" }
-  }
-  if (/\b(esta|essa|nesta|nessa|da|na) semana\b|\bsemanal\b/.test(texto)) return { dataInicio: inicioSemana(hoje), dataFim: hoje, rotulo: "nesta semana" }
-  if (/\bmes passado\b|\bmes anterior\b|\bultimo mes\b/.test(texto)) {
-    const m = mesAnterior(hoje); return { dataInicio: m.inicio, dataFim: m.fim, rotulo: "no mês passado" }
-  }
-  if (/\b(este|esse|neste|nesse|no) ano\b/.test(texto)) return { dataInicio: hoje.slice(0, 4) + "-01-01", dataFim: hoje, rotulo: "neste ano" }
-  return { dataInicio: inicioMes(hoje), dataFim: hoje, rotulo: "neste mês" }
+  return periodoDito(texto, hoje) ?? { dataInicio: inicioMes(hoje), dataFim: hoje, rotulo: "neste mês" }
 }
 
 function periodoVencimento(texto: string, hoje: string): { dataInicio: string; dataFim: string; rotulo: string } {
@@ -151,16 +141,22 @@ function periodoVencimento(texto: string, hoje: string): { dataInicio: string; d
 
 function consulta(texto: string, original: string, hoje: string): PlanoConsulta | null {
   const pergunta = /^(quanto|quantos|quantas|quais|qual|quando|como (esta|estao|anda|andam)|mostra|mostre|me mostra|me diz|me fala|lista|liste|listar|resumo|extrato|tenho|ver |veja|compara|compare|comparar)\b/.test(texto)
-    || /\?\s*$/.test(original.trim())
+    || ehPergunta(texto, original)
+    // "vendas de hoje", "produtos mais vendidos no mês": pedido de número, sem valor dito.
+    || (/^(as |os |minhas |nossas |total de |total das )?(vendas|faturamento|(produtos |itens )?mais vendidos|ordens de servico|(ultima )?compras? d[oa]|historico d[oa])\b/.test(texto) && !/\d/.test(texto))
+    || /^(status |situacao |andamento )?(d?a )?(o\.?s|ordem de servico) (n |no |numero )?#?[\d-]+$/.test(texto)
   if (!pergunta) return null
+  const daLoja = perguntaDaLoja(texto, original, hoje)
+  if (daLoja) return daLoja === "FORA" ? null : daLoja
   const cat = categoriaPorTexto(texto)
+  if (/\ba receber\b/.test(texto) && /\bvenc\w*\b/.test(texto)) return { tipo: "A_RECEBER", ...periodoConsulta(texto, hoje) }
   if (/\bvenc\w*\b/.test(texto)) return { tipo: "VENCIMENTOS", ...periodoVencimento(texto, hoje) }
   if (/\blimites?\b/.test(texto)) return { tipo: "LIMITES", ...periodoConsulta(texto, hoje) }
   if (/\bfatura/.test(texto)) return { tipo: "FATURAS", ...periodoConsulta(texto, hoje) }
   if (/\b(compar\w*|em relacao ao|versus|vs)\b/.test(texto)) return { tipo: "COMPARATIVO", dataInicio: inicioMes(hoje), dataFim: hoje, rotulo: "neste mês vs. mês passado" }
-  if (/\b(a receber|me devem|para receber|pra receber|estao me devendo)\b/.test(texto)) return { tipo: "A_RECEBER", ...periodoConsulta(texto, hoje) }
-  if (/\b(devendo|devo|dividas?|a pagar|em aberto|contas abertas)\b/.test(texto)) return { tipo: "DIVIDAS", ...periodoConsulta(texto, hoje) }
-  if (/\bsaldo\b|\bquanto (eu )?tenho\b|\bdinheiro em conta\b/.test(texto)) return { tipo: "SALDO", ...periodoConsulta(texto, hoje) }
+  if (/\b(a receber|me devem|me deve|para receber|pra receber|estao me devendo)\b/.test(texto)) return { tipo: "A_RECEBER", ...periodoConsulta(texto, hoje) }
+  if (/\b(devendo|devo|devemos|(a gente|a loja|a empresa) (ainda )?deve|dividas?|a pagar|em aberto|contas abertas)\b/.test(texto)) return { tipo: "DIVIDAS", ...periodoConsulta(texto, hoje) }
+  if (/\bsaldo\b|\bquanto (eu )?tenho\b(?!.*\bestoque\b)|\bdinheiro em conta\b/.test(texto)) return { tipo: "SALDO", ...periodoConsulta(texto, hoje) }
   if (/\bpor categoria\b|\bcategorias\b|\bonde (eu )?(mais )?gastei\b|\bcom o que (eu )?(mais )?gastei\b/.test(texto)) return { tipo: "POR_CATEGORIA", ...periodoConsulta(texto, hoje) }
   if (/\breceitas? e despesas?\b|\bentradas e saidas\b|\bresultado\b|\blucro\b|\bbalanco\b/.test(texto)) return { tipo: "RECEITAS_DESPESAS", ...periodoConsulta(texto, hoje) }
   if (/\b(recebi|receitas?|faturei|faturamento|entrou|entradas|ganhei)\b/.test(texto)) return { tipo: "RECEITAS", ...periodoConsulta(texto, hoje) }
@@ -281,7 +277,9 @@ export function interpretar(original: string, hoje: string): Interpretacao {
   const vendido = intencao === "RECEITA" && !extracao.descricao
     ? texto.match(/\bvendi\s+(?:(?:um|uma|o|a|meu|minha)\s+)?([a-z][a-z ]{2,40}?)\s+(?:por|a|no|na|pra|para|pro)\b/) : null
   if (vendido) extracao.descricao = `Venda de ${vendido[1]}`
-  return { intencao, extracao, sinaisSuspeitos }
+  // Pergunta sem valor nenhum nunca vira lançamento: sem consulta que responda, o motor diz que não sabe.
+  const semResposta = ehPergunta(texto, bruto) && !extracao.valorCentavos && !extracao.valoresAmbiguos?.length
+  return { intencao, extracao, sinaisSuspeitos, ...(semResposta ? { perguntaSemResposta: true } : {}) }
 }
 
 /**

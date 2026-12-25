@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto"
 import { mesmaCategoria } from "./categorias"
 import { executarConsulta } from "./consultas"
+import { ehConsultaLoja, executarConsultaLoja } from "./consultas-loja"
 import { diaCivil } from "./datas"
 import { entradaSchema, normalizarEntrada, type EntradaNormalizada } from "./entradas"
 import { extrairCampos, interpretar, pareceGastoSemVerbo, pedeParaApagar } from "./interpretacao"
@@ -22,7 +23,7 @@ import { formatarCentavos, formatarDataCivil, normalizarTexto } from "./texto"
 import {
   INTENCOES_COM_CONTRATO_G004, INTENCOES_ESCRITA,
   type Campo, type DadosRascunho, type DependenciasMotor, type FaturaCiclo, type EstadoConversa, type Extracao, type IntencaoEscrita,
-  type Interpretacao, type PerfilAutorizado, type PerfilRef, type Principal, type Rascunho, type RespostaAssistente,
+  type Interpretacao, type PerfilAutorizado, type PerfilRef, type PlanoConsulta, type Principal, type Rascunho, type RespostaAssistente,
 } from "./tipos"
 
 const TTL_PADRAO_MS = 15 * 60_000
@@ -223,6 +224,14 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
   if (interp.intencao === "DESCONHECIDO" && pedeParaApagar(norm.texto)) {
     t.codigo = "apagar_nao_suportado"
     t.mensagens.push("Por aqui eu não apago lançamentos já registrados: a correção é por estorno, em Gestor Money › Movimentos. Nada foi alterado.")
+    return
+  }
+  if (interp.perguntaSemResposta && !norm.textoDoDocumento) {
+    t.codigo = "pergunta_sem_resposta"
+    const comLoja = t.deps.loja && (await t.deps.autorizacao.listarPerfis(t.principal)).some(p => p.ref.tipo === "EMPRESA")
+    t.mensagens.push(`Ainda não sei responder essa pergunta. Pode perguntar, por exemplo: ${comLoja
+      ? "“quanto vendi hoje?”, “qual o produto mais vendido?”, “quantas OS estão abertas?”, “quanto a Maria deve?” ou “quanto gastei no mês?”"
+      : "“quanto gastei no mês?”, “quais contas vão vencer?” ou “quanto tenho a receber?”"}. Nada foi registrado.`)
     return
   }
   if (interp.intencao === "DESCONHECIDO" && pareceGastoSemVerbo(norm.texto, interp.extracao)) interp.intencao = "DESPESA"
@@ -1240,13 +1249,46 @@ const MOTIVOS_DEFINITIVOS: Record<string, { texto: string; encerra?: boolean }> 
 
 // ─── Consulta ──────────────────────────────────────────────────────────────
 
+/** Vendas, produtos, OS e compras só existem na loja: valem mesmo com a aba Pessoal aberta, e a resposta diz de qual loja são. */
+async function responderSobreLoja(t: Turno, plano: PlanoConsulta, lojas: PerfilAutorizado[], e: Extracao, daTela?: PerfilRef) {
+  const lembrete = () => {
+    if (t.estado.rascunho) t.mensagens.push("Lembrete: ainda há uma operação em andamento.")
+  }
+  if (!ehConsultaLoja(plano)) return
+  if (!t.deps.loja) { t.codigo = "loja_so_no_app"; t.mensagens.push("Vendas, ordens de serviço e clientes da loja eu consulto só no aplicativo Gestor Money."); return lembrete() }
+  if (e.perfil === "PESSOAL") { t.codigo = "consulta_so_da_loja"; t.mensagens.push("Vendas, ordens de serviço e compras de clientes são da loja; no Pessoal não há esse registro."); return lembrete() }
+  if (!lojas.length) { t.codigo = "consulta_so_da_loja"; t.mensagens.push("Essa pergunta é sobre a loja, e o seu usuário não tem nenhuma loja liberada no Gestor Money."); return lembrete() }
+  // "da loja" sem nome não desempata duas lojas: vale a que está aberta na tela.
+  const loja = lojas.length === 1 && !e.perfilTexto ? lojas[0] : escolherPerfil(lojas, e.perfilTexto ? e : {}, daTela)
+  if (loja === "INDISPONIVEL") { t.codigo = "perfil_indisponivel"; t.mensagens.push("Não encontrei essa loja entre as que você pode consultar."); return lembrete() }
+  if (!loja) {
+    t.codigo = "consulta_perfil_ambiguo"
+    t.mensagens.push(`De qual loja? ${perfisOrdenados(lojas).map(p => p.rotulo).join(", ")}. Abra a loja no topo da tela e pergunte de novo.`)
+    return lembrete()
+  }
+  const acesso = await t.deps.autorizacao.contexto(t.principal, loja.ref, "view")
+  if (!acesso.ok) { t.codigo = "acesso_revogado"; t.mensagens.push("Seu acesso a esse perfil não está autorizado."); return lembrete() }
+  try {
+    const res = await executarConsultaLoja(plano, acesso.contexto, t.deps.loja, t.hoje, loja.rotulo)
+    t.mensagens.push(...res.mensagens)
+    t.codigo = res.semAcesso ? "loja_sem_acesso" : "consulta"
+    if (!res.semAcesso) t.consulta = { tipo: plano.tipo, fonte: "REGISTROS_DA_LOJA", asOf: t.agora.toISOString() }
+  } catch {
+    t.codigo = "consulta_indisponivel"
+    t.mensagens.push("Não consegui consultar os registros da loja com segurança agora. Tente de novo em instantes.")
+  }
+  lembrete()
+}
+
 async function responderConsulta(t: Turno, interp: Interpretacao, texto: string) {
   const perfis = await t.deps.autorizacao.listarPerfis(t.principal)
   if (!perfis.length) { t.codigo = "sem_perfil"; t.mensagens.push("Você não tem um perfil financeiro autorizado para consultar."); return }
   const e = extrairCampos(texto, t.hoje)
   // Em pergunta, "na loja" é a própria loja ("quanto gastei na loja?"); "na loja de roupas" continua sendo lugar.
   if (!e.perfil && /\b(?:na|a|minha) loja\b(?! de\b)/.test(normalizarTexto(texto)) && !/\bpessoal\b/.test(normalizarTexto(texto))) e.perfil = "EMPRESA"
-  const escolhido = escolherPerfil(perfis, e, t.deps.perfilDaTela ?? t.estado.ultimoPerfil)
+  const daTela = t.deps.perfilDaTela ?? t.estado.ultimoPerfil
+  if (ehConsultaLoja(interp.consulta!)) return responderSobreLoja(t, interp.consulta, perfis.filter(p => p.ref.tipo === "EMPRESA"), e, daTela)
+  const escolhido = escolherPerfil(perfis, e, daTela)
   if (escolhido === "INDISPONIVEL") { t.codigo = "perfil_indisponivel"; t.mensagens.push("Não encontrei esse perfil entre os que você pode consultar."); return }
   if (!escolhido) {
     t.codigo = "consulta_perfil_ambiguo"
@@ -1255,11 +1297,20 @@ async function responderConsulta(t: Turno, interp: Interpretacao, texto: string)
   }
   const acesso = await t.deps.autorizacao.contexto(t.principal, escolhido.ref, "view")
   if (!acesso.ok) { t.codigo = "acesso_revogado"; t.mensagens.push("Seu acesso a esse perfil não está autorizado."); return }
+  let plano = interp.consulta!
+  if (plano.tipo === "FATURAMENTO") {
+    // "Faturei" é venda na loja e dinheiro recebido no Pessoal.
+    if (escolhido.ref.tipo === "EMPRESA" && t.deps.loja) return responderSobreLoja(t, { ...plano, tipo: "VENDAS" }, [escolhido], {}, daTela)
+    plano = { ...plano, tipo: "RECEITAS" }
+  }
   try {
-    const res = await executarConsulta(interp.consulta!, acesso.contexto, t.deps.consulta, t.hoje, escolhido.rotulo)
+    const res = await executarConsulta(plano, acesso.contexto, t.deps.consulta, t.hoje, escolhido.rotulo)
     t.mensagens.push(...res.mensagens)
+    if (plano.tipo === "CLIENTE_DEVE" && escolhido.ref.tipo === "PESSOAL" && perfis.some(p => p.ref.tipo === "EMPRESA")) {
+      t.mensagens.push("Olhei só no Pessoal. Se for cliente da loja, pergunte na aba Empresa.")
+    }
     t.codigo = "consulta"
-    t.consulta = { tipo: interp.consulta!.tipo, fonte: "G005_CONSULTA_CANONICA", asOf: res.asOf, versaoCalculo: res.versaoCalculo }
+    t.consulta = { tipo: plano.tipo, fonte: "G005_CONSULTA_CANONICA", asOf: res.asOf, versaoCalculo: res.versaoCalculo }
     t.estado.ultimoPerfil = escolhido.ref
   } catch {
     t.codigo = "consulta_indisponivel"

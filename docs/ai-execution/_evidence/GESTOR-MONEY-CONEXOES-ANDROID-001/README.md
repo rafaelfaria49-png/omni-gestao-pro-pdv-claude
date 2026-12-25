@@ -138,6 +138,17 @@ Nada abaixo está homologado até o Founder executar no aparelho. Para cada item
 
 Risco a observar no H5/H6: o Android 15 / One UI 7 entrega como "conteúdo sensível oculto" notificações que o sistema classifica como OTP; o app descarta essas (comportamento correto). Se um banco cair nessa regra para Pix, registrar o banco: é proteção nativa e não deve ser contornada.
 
+## 9. Assistente responde sobre a loja (2026-12-25)
+Autorizado pelo Founder **só no ambiente de teste**. Consulta apenas; nenhuma pergunta cria ou altera venda, OS, cliente ou título.
+
+- **Responde:** quanto vendi (dia, semana, mês, período, forma de pagamento, a prazo), produtos mais vendidos, ordens de serviço (abertas, prontas, atrasadas, por cliente ou número), quem está devendo, quanto um cliente deve ou comprou.
+- **De onde vem:** `loja-servidor.ts`, transação READ ONLY, com as mesmas CTEs dos relatórios (`lib/relatorios`, que só ganhou `export`). "A receber" continua vindo do G005.
+- **Acesso:** só perfil Empresa, só a loja do contexto autorizado; papel e módulos relidos do banco a cada pergunta, pela regra dos relatórios (`canReadReport`). Sem acesso, nenhum número.
+- **Só na tela do app/web.** O WhatsApp responde que essa consulta é feita no app.
+- **Erros corrigidos:** "Quanto vendi hoje?" abria um lançamento; "Quanto a Maria está devendo?" respondia as contas a pagar. Pergunta sem resposta agora diz que não sabe e não registra nada.
+- **Prova:** `test/gestor-money/loja.pg.test.ts` (duas lojas, paridade com `buildReport`, acesso retirado, contagem de linhas igual antes e depois), `motor.loja.test.ts`, `perguntas-loja.test.ts`.
+- **Fora do escopo:** estoque, lucro/CMV e a última venda isolada.
+
 ## 7. Pendências externas reais
 - **Meta:** App Review **Não enviado** (rascunho com `whatsapp_business_messaging`, `whatsapp_business_management`, `public_profile`); empresa **Verificada**; app **Publicado**. Faltam: aceite dos textos legais e publicação de `/terms` + `/data-deletion` (PR #433), vídeos de demonstração, instruções ao revisor e o **envio pelo Founder**. #3441107 só some após acesso avançado aprovado.
 - **Banco:** autorização para aplicar a migration desta entrega em produção.

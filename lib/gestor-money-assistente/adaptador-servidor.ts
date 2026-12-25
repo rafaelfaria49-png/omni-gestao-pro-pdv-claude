@@ -26,6 +26,7 @@ import { declararDonoPessoalRls } from "@/lib/gastos/rls-contexto"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import { filtroDoPlano } from "./consultas"
 import { diaCivil, somarDias } from "./datas"
+import { lojaServidor } from "./loja-servidor"
 import { normalizarTexto } from "./texto"
 import type {
   CandidatoDuplicidade,
@@ -357,7 +358,7 @@ export const execucaoG004: PortaExecucao = {
  * não há tabela de estado conversacional (schema compartilhado congelado nesta etapa).
  */
 export function dependenciasServidor(repositorio: RepositorioConversa, novoId: () => string): DependenciasMotor {
-  return { autorizacao: autorizacaoSessaoWeb, cadastros: cadastrosGestorMoney, consulta: consultaG005,
+  return { autorizacao: autorizacaoSessaoWeb, cadastros: cadastrosGestorMoney, consulta: consultaG005, loja: lojaServidor,
     execucao: execucaoG004, duplicidade: duplicidadeG005, vendasComerciais: vendasComerciaisGestorMoney,
     repositorio, agora: () => new Date(), novoId }
 }
