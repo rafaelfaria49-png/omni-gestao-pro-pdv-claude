@@ -265,6 +265,8 @@ describe("fotos", () => {
     expect(aviso.textContent).toContain("Produto salvo. 1 foto não foi enviada. Sem espaço agora.")
     expect(h.fechar).not.toHaveBeenCalled()
 
+    // O aviso aparece um instante antes de o salvamento liberar os botões.
+    await waitFor(() => expect(botao("Tentar de novo").disabled).toBe(false))
     fireEvent.click(botao("Tentar de novo"))
     await waitFor(() => expect(h.fechar).toHaveBeenCalledOnce())
     expect(h.upsert).toHaveBeenCalledOnce()
