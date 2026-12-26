@@ -101,6 +101,7 @@ export type ProdutosListagemFiltros = {
   status?: string
   estoque?: string
   preco?: string
+  margem?: string
   fornecedor?: string
   categoria?: string
   marca?: string
@@ -133,6 +134,7 @@ export type FlagsProdutosSql = {
   estoqueSem: boolean
   estoqueBaixo: boolean
   semPreco: boolean
+  margemBaixa: boolean
   semFornecedor: boolean
   usarCategoria: boolean
   categoria: string
@@ -212,6 +214,7 @@ export function resolverFlagsProdutos(
     estoqueSem: f.estoque === "sem",
     estoqueBaixo: f.estoque === "baixo",
     semPreco: f.preco === "semPreco",
+    margemBaixa: f.margem === "baixa",
     semFornecedor: f.fornecedor === "semFornecedor",
     usarCategoria: Boolean(categoria) && categoria !== "todos",
     categoria,
@@ -280,6 +283,7 @@ export function filtrosSolicitadosParaLog(input: ProdutosListagemInput): string[
   if (f.status && f.status !== "todos") out.push("status")
   if (f.estoque && f.estoque !== "todos") out.push("estoque")
   if (f.preco && f.preco !== "todos") out.push("preco")
+  if (f.margem && f.margem !== "todos") out.push("margem")
   if (f.fornecedor && f.fornecedor !== "todos") out.push("fornecedor")
   if (f.categoria && f.categoria !== "todos") out.push("categoria")
   if (f.marca && f.marca !== "todos") out.push("marca")
@@ -354,6 +358,10 @@ export async function consultarProdutosSql(
         AND (${f.estoqueSem}::boolean = false OR p."stock" <= 0)
         AND (${f.estoqueBaixo}::boolean = false OR (p."stock" > 0 AND p."stock" < 6))
         AND (${f.semPreco}::boolean = false OR p."price" <= 0)
+        AND (${f.margemBaixa}::boolean = false
+             OR (p."price" > 0
+                 AND p."price" - COALESCE(p."price_cost", 0) > 0
+                 AND p."price" - COALESCE(p."price_cost", 0) < p."price" * 0.2))
         AND (${f.semFornecedor}::boolean = false OR p."supplierName" = '')
         AND (${f.usarCategoria}::boolean = false OR p."category" = ${f.categoria})
         AND (${f.usarMarca}::boolean = false OR p."brand" = ${f.marca})

@@ -73,7 +73,7 @@ export function OSKanban() {
             <div key={i} className="h-8 w-[140px] animate-pulse rounded-lg bg-muted" />
           ))}
         </div>
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 overflow-hidden h-full">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 auto-rows-[minmax(16rem,1fr)] overflow-y-auto scroll-elegant h-full">
           {PIPELINE.map((col) => (
             <div key={col.id} className="flex flex-col rounded-2xl border border-border bg-card/50 p-3 h-full max-h-full overflow-hidden min-h-0">
               <div className="mb-3 flex items-center justify-between flex-none">
@@ -145,7 +145,7 @@ export function OSKanban() {
         </span>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 overflow-hidden h-full">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 auto-rows-[minmax(16rem,1fr)] overflow-y-auto scroll-elegant h-full">
         {PIPELINE.map((col) => {
           const items = filtradas.filter((o) => o.status === col.id);
           return (

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { toast } from "sonner"
 import {
-  ArrowDownToLine, ChevronLeft, ChevronRight, Eye, History, LayoutGrid, Loader2, Plus, Printer, RefreshCw, Search, Settings2,
+  AlertTriangle, ArrowDownToLine, ChevronLeft, ChevronRight, Eye, History, LayoutGrid, Loader2, Plus, Printer, RefreshCw, Search, Settings2,
   ShieldCheck, ShoppingCart, Smartphone, Truck, UserRoundCheck,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -20,15 +20,17 @@ import { AparelhoFormDialog } from "./AparelhoFormDialog"
 import { useReiniciarAoAbrir } from "./use-reiniciar-ao-abrir"
 import { SITUACAO_PAGAMENTO_LABEL, type SituacaoPagamentoAquisicao } from "@/lib/aparelhos/financeiro"
 import { AparelhoFichaDialog } from "./AparelhoFichaDialog"
+import { VendasSemImei } from "./VendasSemImei"
 import { CompraClienteDialog } from "./CompraClienteDialog"
 import { ImplantacaoAparelhosBarra } from "./comercial/ImplantacaoAparelhos"
 import { CondicaoPill, EmptyState, FieldLabel, Pill, StatusPill, brl, dataBr, dataHoraBr, inputCls, origemLabel } from "./parts"
 
-type Sub = "visao" | "lista" | "compras" | "garantias" | "historico"
+type Sub = "visao" | "lista" | "compras" | "semImei" | "garantias" | "historico"
 const SUBS: Array<{ id: Sub; label: string; icon: typeof LayoutGrid }> = [
   { id: "visao", label: "Visão geral", icon: LayoutGrid },
   { id: "lista", label: "Aparelhos", icon: Smartphone },
   { id: "compras", label: "Compras de cliente", icon: UserRoundCheck },
+  { id: "semImei", label: "Vendas sem IMEI", icon: AlertTriangle },
   { id: "garantias", label: "Garantias", icon: ShieldCheck },
   { id: "historico", label: "Histórico", icon: History },
 ]
@@ -120,6 +122,7 @@ export function AparelhosPanel({ storeId }: { storeId: string }) {
       )}
       {sub === "lista" && <ListaAparelhos storeId={storeId} reload={reload} perms={perms} onFicha={setFicha} onNovo={() => setForm({ open: true, mode: { kind: "novo" } })} />}
       {sub === "compras" && <Compras storeId={storeId} reload={reload} perms={perms} onCompra={() => setCompra(true)} onFicha={setFicha} onChanged={refresh} />}
+      {sub === "semImei" && <VendasSemImei storeId={storeId} reload={reload} onChanged={refresh} />}
       {sub === "garantias" && <Garantias storeId={storeId} reload={reload} perms={perms} onFicha={setFicha} />}
       {sub === "historico" && <Historico storeId={storeId} reload={reload} onFicha={setFicha} />}
 

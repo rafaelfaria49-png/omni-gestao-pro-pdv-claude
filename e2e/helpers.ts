@@ -1,8 +1,21 @@
 import type { Page } from "@playwright/test"
 import { expect } from "@playwright/test"
 
-/** Fecha o wizard de primeira loja se estiver aberto (sessionStorage por loja — não vai no storageState do Playwright). */
+const wizardHandled = new WeakSet<Page>()
+
+/**
+ * Fecha o wizard de primeira loja (sessionStorage por loja — não vai no storageState do Playwright).
+ * O wizard abre de forma assíncrona (depois de carregar a loja), muitas vezes DEPOIS desta chamada;
+ * por isso registra também um locator handler: antes de cada ação/asserção da página, se o
+ * wizard estiver por cima, clica em "Voltar depois" (o adiamento real, sem pular a regra).
+ */
 export async function dismissFirstAccessWizardIfPresent(page: Page): Promise<void> {
+  if (!wizardHandled.has(page)) {
+    wizardHandled.add(page)
+    await page.addLocatorHandler(page.getByRole("dialog", { name: /Boas-vindas/i }), async (dlg) => {
+      await dlg.getByRole("button", { name: /^Voltar depois$/i }).click()
+    })
+  }
   for (let attempt = 0; attempt < 8; attempt++) {
     const dlg = page.getByRole("dialog", { name: /Boas-vindas/i })
     const visible = await dlg.isVisible().catch(() => false)

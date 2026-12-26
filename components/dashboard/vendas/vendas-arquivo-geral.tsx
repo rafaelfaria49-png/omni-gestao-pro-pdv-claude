@@ -7,7 +7,7 @@ import {
   Printer, Eye, XCircle, ChevronLeft, ChevronRight,
   CheckCircle, Filter, X, Tag, Clock, DollarSign, UserCheck, RotateCcw,
   Receipt, Download, MoreHorizontal, Loader2, Calendar, Wrench, ShieldCheck, Monitor,
-  Send, Trash2, ListChecks, PanelsTopLeft,
+  Send, Trash2, ListChecks, PanelsTopLeft, FileText,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
@@ -72,6 +72,7 @@ import {
 import { useLojaAtiva } from "@/lib/loja-ativa"
 import { sanitizeOperatorLabel } from "@/lib/pdv-operator-label"
 import { CupomNaoFiscal, type CupomData } from "./cupom-nao-fiscal"
+import { CentralDocumentosVenda } from "./documentos-venda/central-documentos-venda"
 import { TrocasDevolucao } from "./trocas-devolucao"
 import { VendaItensTrocasPanel } from "./venda-itens-trocas-panel"
 import type { VendaDetalhe } from "@/lib/vendas/venda-detalhe-contract"
@@ -380,6 +381,9 @@ export function VendasArquivoGeral() {
 
   // Cupom modal
   const [cupomOpen, setCupomOpen] = useState(false)
+  // OMNI-PDV-DOCUMENTOS-WHATSAPP-001: central de documentos (PDF/WhatsApp) da venda.
+  const [cupomPedidoId, setCupomPedidoId] = useState<string | null>(null)
+  const [docsVendaPedido, setDocsVendaPedido] = useState<string | null>(null)
   const [cupomData, setCupomData] = useState<CupomData | null>(null)
 
   // Troca / Devolução modal
@@ -987,6 +991,7 @@ export function VendasArquivoGeral() {
         endereco: getEnderecoDocumentos() || undefined,
       }),
     )
+    setCupomPedidoId(d.id)
     setCupomOpen(true)
   }, [empresaDocumentos, getEnderecoDocumentos])
 
@@ -1650,6 +1655,14 @@ export function VendasArquivoGeral() {
                           </DropdownMenuItem>
                         ),
                       })
+                      menuAcoes.push({
+                        key: "documentos",
+                        node: (
+                          <DropdownMenuItem onClick={() => setDocsVendaPedido(v.id)}>
+                            <FileText className="h-4 w-4 mr-2" /> Documentos · PDF / WhatsApp
+                          </DropdownMenuItem>
+                        ),
+                      })
                       if (!v.cancelada) {
                         menuAcoes.push({
                           key: "troca",
@@ -1865,7 +1878,7 @@ export function VendasArquivoGeral() {
                             {menuAcoes.length > 0 && (
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
-                                <Button type="button" variant="ghost" size="icon" className="h-8 w-8">
+                                <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label="Mais ações da venda">
                                   <MoreHorizontal className="h-4 w-4" />
                                 </Button>
                               </DropdownMenuTrigger>
@@ -2551,6 +2564,10 @@ export function VendasArquivoGeral() {
                   <Printer className="h-4 w-4" />
                   Imprimir recibo
                 </Button>
+                <Button variant="outline" className="flex-1 h-10 gap-2 text-sm" onClick={() => setDocsVendaPedido(detalhe.id)}>
+                  <FileText className="h-4 w-4" />
+                  PDF / WhatsApp
+                </Button>
                 {detalhe.status !== "cancelada" && (
                   <Button
                     variant="outline"
@@ -3004,8 +3021,10 @@ export function VendasArquivoGeral() {
           isOpen={cupomOpen}
           onClose={() => setCupomOpen(false)}
           data={cupomData}
+          onAbrirDocumentos={cupomPedidoId && storeId ? () => setDocsVendaPedido(cupomPedidoId) : undefined}
         />
       )}
+      {storeId && <CentralDocumentosVenda open={!!docsVendaPedido && !cupomOpen} onOpenChange={(v) => !v && setDocsVendaPedido(null)} storeId={storeId} pedidoId={docsVendaPedido} />}
 
       {/* ── Troca / Devolução ──────────────────────────────────────────────────── */}
       <Dialog

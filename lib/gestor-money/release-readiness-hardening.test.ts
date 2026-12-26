@@ -20,6 +20,7 @@ describe("Release readiness hardening — P1/P2 regressões", () => {
     const [
       multimodal,
       documentos,
+      vinculo,
       operacoes,
       movimentacoes,
       contas,
@@ -29,6 +30,7 @@ describe("Release readiness hardening — P1/P2 regressões", () => {
     ] = await Promise.all([
       import("@/app/api/gestor-money/assistente/multimodal/route"),
       import("@/app/api/gestor-money/documentos/route"),
+      import("@/app/api/gestor-money/documentos/[documentoId]/vinculo/route"),
       import("@/app/api/gestor-money/operacoes/route"),
       import("@/app/api/gestor-money/movimentacoes/route"),
       import("@/app/api/gestor-money/contas/route"),
@@ -46,6 +48,7 @@ describe("Release readiness hardening — P1/P2 regressões", () => {
 
     expect((await multimodal.POST(invalido())).status).toBe(404)
     expect((await documentos.POST(invalido())).status).toBe(404)
+    expect((await vinculo.POST(invalido(), { params: Promise.resolve({ documentoId: "doc-1" }) })).status).toBe(404)
     expect((await operacoes.POST(invalido())).status).toBe(404)
     expect((await movimentacoes.POST(invalido())).status).toBe(404)
     expect((await contas.POST(invalido())).status).toBe(404)

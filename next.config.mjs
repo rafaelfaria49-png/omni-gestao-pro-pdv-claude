@@ -1,4 +1,5 @@
 import withPWAInit from "@ducanh2912/next-pwa"
+import { isSelfhostRequested } from "./lib/deploy/deployment-runtime.mjs"
 
 /**
  * OMNI-PWA-OFFLINE-CACHE-LOGOUT-ISOLATION-P1-001:
@@ -139,6 +140,13 @@ const isVercel = process.env.VERCEL === "1"
 const isHostedPreview = isVercel && process.env.VERCEL_ENV === "preview"
 
 /**
+ * Build portátil self-host (INFRA-OMNI-SELF-HOSTING-003). Só `scripts/selfhost/build-release.mjs`
+ * liga `OMNI_BUILD_STANDALONE=1`; o build da Vercel não muda (sem `output`).
+ */
+const isStandaloneBuild = process.env.OMNI_BUILD_STANDALONE === "1"
+const isSelfhostProductionBuild = isSelfhostRequested(process.env) && process.env.OMNI_DEPLOY_ENV === "production"
+
+/**
  * Carimbo de versão do build (PWA stale guard).
  *
  * Avaliado UMA vez por build e inlined via `env` no bundle do cliente E no código
@@ -150,6 +158,7 @@ const isHostedPreview = isVercel && process.env.VERCEL_ENV === "preview"
  */
 const BUILD_ID =
   (process.env.VERCEL_GIT_COMMIT_SHA && process.env.VERCEL_GIT_COMMIT_SHA.slice(0, 12)) ||
+  (process.env.OMNI_GIT_COMMIT_SHA && process.env.OMNI_GIT_COMMIT_SHA.slice(0, 12)) ||
   process.env.NEXT_PUBLIC_BUILD_ID ||
   String(Date.now())
 const BUILD_TIME = new Date().toISOString()
@@ -183,7 +192,7 @@ const securityHeaders = [
   },
 ]
 
-if (isVercel) {
+if (isVercel || isSelfhostProductionBuild) {
   securityHeaders.push({
     key: "Strict-Transport-Security",
     value: "max-age=63072000; includeSubDomains; preload",
@@ -199,6 +208,7 @@ const privateNoStoreHeaders = [
 const nextConfig = {
   // Isola tracing na própria árvore (inclusive worktrees), sem incluir o checkout pai.
   outputFileTracingRoot: process.cwd(),
+  ...(isStandaloneBuild ? { output: "standalone" } : {}),
   /** Next.js 16 — HMR/webpack dev a partir de 127.0.0.1 (ex.: Playwright com IPv4). */
   allowedDevOrigins: ["127.0.0.1"],
   /** Next.js 16 usa Turbopack por padrão; o plugin PWA injeta webpack — config vazia evita erro de build. */
@@ -210,16 +220,20 @@ const nextConfig = {
     webpackMemoryOptimizations: true,
     ...(isHostedPreview && { cpus: 2 }),
   },
-  ...(isHostedPreview && {
-    webpack(config, { dev }) {
-      // O Preview usa a máquina padrão. Limita o pico de memória do build Webpack.
-      if (!dev) {
-        config.cache = false
+  webpack(config, { dev }) {
+    // Em produção, o cache persistente de filesystem do Webpack (`maxMemoryGenerations: Infinity`)
+    // chega a >2 GB só em `server-production` e invalida a cada deploy (BUILD_ID/BUILD_TIME),
+    // estourando o limite de 8 GB da máquina Standard da Vercel por OOM (SIGKILL).
+    // Documentação oficial Next.js (Memory Usage): desabilitar cache do Webpack em build produtivo.
+    // No Preview (máquina padrão), também limita `parallelism` conforme conciliação da pilha #453/#455.
+    if (!dev) {
+      config.cache = false
+      if (isHostedPreview) {
         config.parallelism = 8
       }
-      return config
-    },
-  }),
+    }
+    return config
+  },
   env,
   /**
    * CATALOGO-APARELHOS-SEEDS-TRACING-002 — o loader server-only (`lib/catalogo-aparelhos/
@@ -241,6 +255,8 @@ const nextConfig = {
     "/api/internal/fiscal/**": ["./lib/fiscal/provider/sefaz/trust/icp-brasil-v10.pem"],
     "/api/vendas/**": ["./lib/fiscal/provider/sefaz/trust/icp-brasil-v10.pem"],
     "/api/identificacao/etiquetas/**": ["./lib/identificacao/assets/NotoSans-Regular.ttf"],
+    // OMNI-PDV-DOCUMENTOS-WHATSAPP-001: PDF da central de documentos usa a mesma fonte.
+    "/api/vendas/documentos/**": ["./lib/identificacao/assets/NotoSans-Regular.ttf"],
   },
   typescript: {
     ignoreBuildErrors: true,
@@ -271,6 +287,22 @@ const nextConfig = {
         source: "/conta/:path*",
         headers: privateNoStoreHeaders,
       },
+      {
+        source: "/clube/carteira",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/clube/carteira/:path*",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/clube/ativar",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/api/loyalty/:path*",
+        headers: privateNoStoreHeaders,
+      },
     ]
   },
   async rewrites() {
@@ -297,12 +329,12 @@ const nextConfig = {
       },
       {
         source: "/dashboard/contas-pagar",
-        destination: "/dashboard/financeiro/contas-a-pagar",
+        destination: "/dashboard/financeiro-v2",
         permanent: false,
       },
       {
         source: "/dashboard/contas-receber",
-        destination: "/dashboard/financeiro/contas-a-receber",
+        destination: "/dashboard/financeiro-v2",
         permanent: false,
       },
       {
@@ -310,6 +342,22 @@ const nextConfig = {
         destination: "/dashboard/clientes",
         permanent: false,
       },
+      // Aliases legados resolvidos aqui (HTTP 307 antes do App Router), e não por `redirect()`
+      // numa page.tsx: no carregamento inicial, o redirect de página no stream RSC fazia o
+      // roteador do Next 16.2 renderizar com outro número de hooks → React #310 no console
+      // (INFRA-OMNI-PRODUCTION-READINESS-006). As page.tsx ficam como fallback idêntico.
+      ...[
+        ["/dashboard/financeiro/contas-a-pagar", "/dashboard/financeiro-v2"],
+        ["/dashboard/financeiro/contas-a-receber", "/dashboard/financeiro-v2"],
+        ["/dashboard/historico-vendas", "/dashboard/vendas-arquivo-geral"],
+        ["/dashboard/os", "/dashboard/operacoes-v3"],
+        ["/dashboard/orcamentos", "/dashboard/operacoes-v3"],
+        ["/dashboard/operacoes", "/dashboard/operacoes-v3"],
+        ["/dashboard/pdv", "/dashboard/vendas"],
+        ["/dashboard/produtos", "/dashboard/estoque"],
+        ["/dashboard/cadastros", "/dashboard/cadastros-v2"],
+        ["/dashboard/configuracoes-v2", "/dashboard/configuracoes"],
+      ].map(([source, destination]) => ({ source, destination, permanent: false })),
     ]
   },
 }

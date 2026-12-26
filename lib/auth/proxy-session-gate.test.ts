@@ -48,6 +48,10 @@ describe("rotas públicas (sem sessão)", () => {
     "/sw.js",
     "/privacy",
     "/privacy/",
+    "/terms",
+    "/terms/",
+    "/data-deletion",
+    "/data-deletion/",
     "/baixar",
     "/baixar/",
     "/client-privacy-cache.js",
@@ -170,6 +174,7 @@ describe("ausência de lockout e de dependência do selo", () => {
 it.each(["/baixar/interno", "/baixar-admin"])("download público não abre %s", path => { expect(isPublicPath(path)).toBe(false); expect(entrar(path, false).kind).toBe("redirect-login") })
 
 it.each(["/privacy/internal", "/privacy-admin", "/client-privacy-cache.js/private", "/dashboard/clientes"])("CAD-R2-020 does not make %s public", path => { expect(isPublicPath(path)).toBe(false); expect(entrar(path, false).kind).toBe("redirect-login") })
+it.each(["/terms/admin", "/terms-internal", "/data-deletion/export", "/data-deletion-admin"])("documentos legais da Meta não abrem %s", path => { expect(isPublicPath(path)).toBe(false); expect(entrar(path, false).kind).toBe("redirect-login") })
 
 // OMNI-SAAS-VENDAS-SIMPLES-LANDING-COMERCIAL-001: só a página comercial e a sua imagem OG ficam públicas.
 it.each(["/gestao-lojas", "/gestao-lojas/", "/gestao-lojas/opengraph-image", "/gestao-lojas/opengraph-image-1a2b3c"])("%s é público (página comercial)", (p) => { expect(isPublicPath(p)).toBe(true); expect(entrar(p, false)).toEqual({ kind: "allow" }) })

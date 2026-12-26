@@ -10,7 +10,7 @@ import {
   AmbienteFiscal,
   ModeloFiscal,
   RegimeTributario,
-} from "@/generated/prisma"
+} from "@/lib/fiscal/fiscal-enums"
 
 export function onlyDigits(s: string | null | undefined): string {
   return String(s ?? "").replace(/\D+/g, "")

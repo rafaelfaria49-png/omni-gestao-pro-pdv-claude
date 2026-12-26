@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import {
-  STORES, USERS, closeDb, field, guardOnboarding, login, openCadastrosProdutos, openGeral, openNewProduct,
+  STORES, USERS, closeDb, field, guardOnboarding, login, openCadastrosProdutos, openGeral, openNewProduct, openProductSection,
   productModal, readDb, rowOf, saveProductAndConfirm, searchProduct, switchStore,
 } from "./support"
 
@@ -71,7 +71,7 @@ async function metadataOf(sku: string) {
 async function abrirProduto(page: Page, sku: string, nome: string): Promise<Locator> {
   await openCadastrosProdutos(page)
   await searchProduct(page, sku)
-  await rowOf(page, nome).getByRole("button", { name: /Editar/ }).click()
+  await rowOf(page, nome).getByRole("button", { name: /^Abrir/ }).click()
   const modal = productModal(page)
   await expect(modal).toBeVisible()
   return modal
@@ -195,6 +195,7 @@ test("ZG47: cadastro manual, compatibilidades por loja e venda no PDV", async ({
     await field(modal, "SKU").fill(PEL.sku)
     await field(modal, "Preço venda (R$)").fill("25,00")
     await field(modal, "Estoque inicial").fill("10")
+    await openProductSection(modal, "Compatibilidade")
     await modal.getByRole("checkbox", { name: "Possui compatibilidade com aparelhos" }).check()
     await modal.getByRole("checkbox", { name: "É um acessório para aparelhos" }).check()
     const buscaCompat = modal.getByLabel("Buscar aparelho / modelo")
@@ -240,6 +241,7 @@ test("ZG47: cadastro manual, compatibilidades por loja e venda no PDV", async ({
     await field(modal, "SKU").fill(CAP.sku)
     await field(modal, "Preço venda (R$)").fill("30,00")
     await field(modal, "Estoque inicial").fill("4")
+    await openProductSection(modal, "Compatibilidade")
     await modal.getByRole("checkbox", { name: "Possui compatibilidade com aparelhos" }).check()
     await modal.getByRole("checkbox", { name: "É um acessório para aparelhos" }).check()
     await modal.getByLabel("Buscar aparelho / modelo").fill("ZG47")
@@ -322,6 +324,7 @@ test("ZG47: cadastro manual, compatibilidades por loja e venda no PDV", async ({
     await field(modal, "SKU").fill(PEL_B.sku)
     await field(modal, "Preço venda (R$)").fill("25,00")
     await field(modal, "Estoque inicial").fill("10")
+    await openProductSection(modal, "Compatibilidade")
     await modal.getByRole("checkbox", { name: "É um acessório para aparelhos" }).check()
     await modal.getByRole("checkbox", { name: /Configuração de acessórios/ }).check()
     await modal.getByRole("combobox", { name: /^Tipo/ }).selectOption("pelicula")
@@ -577,7 +580,9 @@ test("Gerenciamento de cores, read-back na capinha e uso no PDV", async ({ page 
     await field(modal, "Código de barras").fill(CAP_COR.ean)
     await field(modal, "Preço venda (R$)").fill("39,90")
     await field(modal, "Estoque inicial").fill("8")
+    await openProductSection(modal, "Dados fiscais do produto")
     await modal.getByLabel("NCM").fill(CAP_COR.ncm)
+    await openProductSection(modal, "Compatibilidade")
     await modal.getByRole("checkbox", { name: "Possui compatibilidade com aparelhos" }).check()
     await modal.getByRole("checkbox", { name: "É um acessório para aparelhos" }).check()
 

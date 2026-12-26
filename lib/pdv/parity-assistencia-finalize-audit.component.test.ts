@@ -21,7 +21,7 @@ vi.mock("@/lib/pdv-operator-id", () => ({ getOrCreatePdvOperatorId: () => "n5-c-
 vi.mock("@/components/dashboard/caixa/caixa-provider", () => ({ useCaixa: () => ({ caixa: runtime.ops?.caixa ?? { isOpen: true }, sessaoId: "n5-c-caixa" }) }))
 vi.mock("@/components/dashboard/caixa/use-atualizar-caixa", () => ({ useGarantirSessaoCaixa: () => ({ garantirSessao: runtime.noop }) }))
 vi.mock("@/components/dashboard/caixa/caixa-status-bar", () => ({ CaixaStatusBar: () => null }))
-vi.mock("@/lib/automation/automation-engine", () => ({ initAutomationEngineClient: () => {} }))
+vi.mock("@/lib/automation/automation-engine-client", () => ({ initAutomationEngineClient: () => {} }))
 vi.mock("@/components/dashboard/vendas/payment-modal", async (original) => {
   const actual = await original<typeof import("@/components/dashboard/vendas/payment-modal")>()
   return { ...actual, PaymentModal: (props: PaymentProps) => { runtime.payment = props; return createElement(actual.PaymentModal, props) } }
@@ -63,8 +63,8 @@ beforeEach(() => {
     // Writers e qualquer rota não prevista continuam sob o backend fail-closed.
     const store = url.searchParams.get("storeId") ?? url.searchParams.get("lojaId")
     if ((!init?.method || init.method === "GET") && store === `${STORE}-b` &&
-      ["/api/ops/servicos", "/api/ops/credito-cliente"].includes(url.pathname)) {
-      return new Response(JSON.stringify({ items: [], creditos: {} }), { status: 200 })
+      ["/api/ops/servicos", "/api/ops/credito-cliente", "/api/loyalty/pdv/context"].includes(url.pathname)) {
+      return new Response(JSON.stringify({ ok: true, data: { enabled: false }, items: [], creditos: {} }), { status: 200 })
     }
     return backend.fetch(input, init)
   }))

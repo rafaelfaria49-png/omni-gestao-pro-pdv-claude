@@ -16,7 +16,7 @@ import { operatorSaleSyncView } from "@/lib/vendas/sale-sync-engine"
 
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "unauthenticated" }) }))
 vi.mock("@/lib/auth/use-enterprise-permissions", () => ({ useEnterprisePermissions: () => null }))
-vi.mock("@/lib/automation/automation-engine", () => ({ initAutomationEngineClient: () => {} }))
+vi.mock("@/lib/automation/automation-engine-client", () => ({ initAutomationEngineClient: () => {} }))
 
 const STORE_A = "loja-off-a"
 const STORE_B = "loja-off-b"

@@ -60,6 +60,7 @@ describe("contratos de leitura M03–M07", () => {
     const env = { DATABASE_URL: database, DIRECT_URL: database }
     expect(isolatedLifecycleDatabase(env)).toBe(true)
     expect(isolatedLifecycleDatabase({ ...env, VERCEL_ENV: "production" })).toBe(false)
+    expect(isolatedLifecycleDatabase({ ...env, OMNI_DEPLOY_PLATFORM: "selfhost", OMNI_DEPLOY_ENV: "production" })).toBe(false)
     expect(isolatedLifecycleDatabase({ ...env, DIRECT_URL: database.replace("127.0.0.1", "external.invalid") })).toBe(false)
     const hosted = database.replace("127.0.0.1", "external.invalid")
     expect(isolatedLifecycleDatabase({ DATABASE_URL: hosted, DIRECT_URL: hosted })).toBe(false)

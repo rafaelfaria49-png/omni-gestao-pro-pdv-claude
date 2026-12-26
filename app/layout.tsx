@@ -8,11 +8,12 @@ import './globals.css'
 import { APP_DISPLAY_NAME } from '@/lib/app-brand'
 import { SessionProvider } from '@/components/auth/SessionProvider'
 import { auth } from '@/auth'
+import { isSelfhostRequested, resolvePublicUrl } from '@/lib/deploy/deployment-runtime.mjs'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { canAccessPage } from '@/lib/auth/page-access'
 import { getPermissionsFromSession } from '@/lib/auth/enterprise-permissions'
-import { isIsolatedGestorMoneyPreview } from '@/lib/auth/proxy-session-gate'
+import { isIsolatedGestorMoneyPreview, isLoyaltyPortalPath } from '@/lib/auth/proxy-session-gate'
 import { ASSISTEC_ACTIVE_STORE_COOKIE } from '@/lib/store-defaults'
 
 const inter = localFont({
@@ -33,10 +34,7 @@ const spaceGrotesk = localFont({
   fallback: ['system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
 })
 
-const appUrl =
-  process.env.VERCEL_URL != null
-    ? `https://${process.env.VERCEL_URL}`
-    : process.env.NEXT_PUBLIC_APP_URL?.trim() || undefined
+const appUrl = resolvePublicUrl(process.env)
 
 export const metadata: Metadata = {
   metadataBase: appUrl ? new URL(appUrl) : undefined,
@@ -79,9 +77,11 @@ export default async function RootLayout({
   const path = (await headers()).get('x-omni-pathname') || '/'
   const isIsolatedGestorPreview = isIsolatedGestorMoneyPreview(path)
   const session = isIsolatedGestorPreview ? null : await auth()
-  const isPublic = path === '/' || path === '/privacy' || path === '/baixar' || path === '/suporte' ||
+  const isPublic = path === '/' || path === '/privacy' || path === '/terms' || path === '/data-deletion' ||
+    path === '/baixar' || path === '/suporte' ||
     path === '/gestao-lojas' || path === '/gestao-lojas/' ||
     isIsolatedGestorPreview ||
+    isLoyaltyPortalPath(path) ||
     path.startsWith('/login') || path === '/portal' || path.startsWith('/portal/') ||
     path === '/contador' || path.startsWith('/contador/') || path.startsWith('/contador-externo')
   if (!isPublic && !path.startsWith('/dashboard') && path !== '/conta/seguranca') {
@@ -116,7 +116,7 @@ export default async function RootLayout({
           </LegibilityProvider>
           <Toaster />
         </ThemeProvider>
-        {process.env.NODE_ENV === 'production' && <Analytics />}
+        {process.env.NODE_ENV === 'production' && !isSelfhostRequested(process.env) && <Analytics />}
       </body>
     </html>
   )

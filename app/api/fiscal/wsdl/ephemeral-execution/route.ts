@@ -33,6 +33,7 @@ import {
 } from "@/lib/fiscal/provider/sefaz/wsdl/wsdl-pilot-store-resolver"
 import { runConfiguredWsdlEphemeralBatch } from "@/lib/fiscal/provider/sefaz/wsdl/wsdl-ephemeral-batch"
 import { isWsdlCanonicalProductionSurface } from "@/lib/fiscal/provider/sefaz/wsdl/wsdl-canonical-production-surface"
+import { isSelfhostProductionAuthority } from "@/lib/deploy/deployment-runtime.mjs"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -135,6 +136,7 @@ export async function POST(request: Request) {
       requestUrl: request.url,
       vercelEnv: process.env.VERCEL_ENV,
       vercelProjectId: process.env.VERCEL_PROJECT_ID,
+      selfhostProductionAuthority: isSelfhostProductionAuthority(process.env),
     })
   ) {
     return response(404, { ok: false, code: "wsdl_execution_unavailable" })

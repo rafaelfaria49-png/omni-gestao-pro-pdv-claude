@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Printer, Copy, X, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react"
+import { Printer, Copy, X, AlertTriangle, CheckCircle2, Loader2, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -16,6 +16,7 @@ import { sanitizeOperatorLabel } from "@/lib/pdv-operator-label"
 import { useStoreSettings } from "@/lib/store-settings-provider"
 import { printPdvSaleReceipt, type PrintJobResult } from "@/lib/pdv-print-runtime"
 import type { PdvReceiptInput } from "@/lib/escpos"
+import type { PdvReceiptLoyaltySummary } from "@/lib/loyalty/contracts"
 import {
   PDV_NON_FISCAL_NOTICE,
   PDV_NON_FISCAL_EXPLANATION,
@@ -59,6 +60,7 @@ export interface CupomData {
   status?: string
   tipoVenda?: string
   observacaoGeral?: string
+  loyalty?: PdvReceiptLoyaltySummary | null
 }
 
 interface CupomNaoFiscalProps {
@@ -67,6 +69,8 @@ interface CupomNaoFiscalProps {
   data: CupomData
   /** Usado pelo pós-venda da Venda Completa; histórico mantém ação manual. */
   autoPrint?: boolean
+  /** Abre a central de documentos da venda (PDF / WhatsApp). Ausente = botão oculto. */
+  onAbrirDocumentos?: () => void
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -126,6 +130,20 @@ function buildTexto(d: CupomData): string {
   lines.push("PAGAMENTO")
   for (const pg of d.pagamentos) {
     lines.push(`  ${pg.label}: ${fmt(pg.valor)}`)
+  }
+  if (d.loyalty) {
+    const loy = d.loyalty
+    lines.push("--------------------------------")
+    lines.push(loy.clubName.toUpperCase() + (loy.tierLabel ? ` · ${loy.tierLabel}` : ""))
+    if (loy.benefitUsedCentavos > 0) lines.push(`Benefício usado: -${fmt(loy.benefitUsedCentavos / 100)}`)
+    if (loy.expectedCashbackCentavos > 0) {
+      lines.push(`Cashback previsto: ${fmt(loy.expectedCashbackCentavos / 100)} (libera em ${loy.releaseDays}d)`)
+    }
+    if (loy.expectedPoints > 0) lines.push(`Pontos da compra: +${loy.expectedPoints} pts`)
+    if (loy.showBalanceOnReceipt && loy.availableAfterCentavos != null) {
+      lines.push(`Saldo disponível: ${fmt(loy.availableAfterCentavos / 100)}`)
+    }
+    lines.push(`Portal: ${loy.portalPublicUrl || "/clube"}`)
   }
   lines.push("================================")
   lines.push("  Obrigado pela preferência!")
@@ -195,6 +213,15 @@ function buildHtml(d: CupomData): string {
     <div style="border-top:1px dashed #000;margin:6px 0"></div>
     <div style="font-size:10px;font-weight:600;margin-bottom:3px">PAGAMENTO</div>
     <div style="font-size:10px">${pgHtml}</div>
+    ${d.loyalty ? `<div style="border-top:1px dashed #000;margin:6px 0"></div>
+    <div style="font-size:10px">
+      <div style="text-align:center;font-weight:700">${esc(d.loyalty.clubName.toUpperCase())}${d.loyalty.tierLabel ? ` · ${esc(d.loyalty.tierLabel)}` : ""}</div>
+      ${d.loyalty.benefitUsedCentavos > 0 ? `<div style="display:flex;justify-content:space-between"><span>Benefício usado:</span><span>-${esc(fmt(d.loyalty.benefitUsedCentavos / 100))}</span></div>` : ""}
+      ${d.loyalty.expectedCashbackCentavos > 0 ? `<div style="display:flex;justify-content:space-between"><span>Cashback previsto:</span><span>${esc(fmt(d.loyalty.expectedCashbackCentavos / 100))}</span></div><div style="font-size:9px">Liberação em ${d.loyalty.releaseDays} dia(s)</div>` : ""}
+      ${d.loyalty.expectedPoints > 0 ? `<div style="display:flex;justify-content:space-between"><span>Pontos da compra:</span><span>+${d.loyalty.expectedPoints} pts</span></div>` : ""}
+      ${d.loyalty.showBalanceOnReceipt && d.loyalty.availableAfterCentavos != null ? `<div style="display:flex;justify-content:space-between"><span>Saldo disponível:</span><span>${esc(fmt(d.loyalty.availableAfterCentavos / 100))}</span></div>` : ""}
+      <div style="text-align:center;font-size:9px;margin-top:2px">Portal: ${esc(d.loyalty.portalPublicUrl || "/clube")}</div>
+    </div>` : ""}
     <div style="border-top:1px dashed #000;margin:6px 0"></div>
     <div style="text-align:center;font-size:9px">Obrigado pela preferência!</div>
   `
@@ -229,12 +256,13 @@ function toPdvReceiptInput(d: CupomData): PdvReceiptInput {
     cashTendered: d.cashTendered,
     troco: d.troco,
     dataHora: d.at,
+    ...(d.loyalty ? { loyalty: d.loyalty } : {}),
   }
 }
 
 // ── Component ──────────────────────────────────────────────────────────────────
 
-export function CupomNaoFiscal({ isOpen, onClose, data, autoPrint = false }: CupomNaoFiscalProps) {
+export function CupomNaoFiscal({ isOpen, onClose, data, autoPrint = false, onAbrirDocumentos }: CupomNaoFiscalProps) {
   const { toast } = useToast()
   const { impressaoConfig } = useStoreSettings()
   const isCancelada = data.status === "cancelada"
@@ -453,6 +481,45 @@ export function CupomNaoFiscal({ isOpen, onClose, data, autoPrint = false }: Cup
                 )}
               </div>
 
+              {data.loyalty ? (
+                <>
+                  <Separator className="border-dashed my-2" />
+                  <div className="space-y-0.5 text-[11px]" data-testid="cupom-loyalty-block">
+                    <p className="text-center font-semibold text-foreground">
+                      {data.loyalty.clubName.toUpperCase()}
+                      {data.loyalty.tierLabel ? ` · ${data.loyalty.tierLabel}` : ""}
+                    </p>
+                    {data.loyalty.benefitUsedCentavos > 0 ? (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Benefício usado:</span>
+                        <span className="font-semibold text-foreground">-{fmt(data.loyalty.benefitUsedCentavos / 100)}</span>
+                      </div>
+                    ) : null}
+                    {data.loyalty.expectedCashbackCentavos > 0 ? (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Cashback previsto ({data.loyalty.releaseDays}d):</span>
+                        <span className="font-semibold text-foreground">{fmt(data.loyalty.expectedCashbackCentavos / 100)}</span>
+                      </div>
+                    ) : null}
+                    {data.loyalty.expectedPoints > 0 ? (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Pontos da compra:</span>
+                        <span className="font-semibold text-foreground">+{data.loyalty.expectedPoints} pts</span>
+                      </div>
+                    ) : null}
+                    {data.loyalty.showBalanceOnReceipt && data.loyalty.availableAfterCentavos != null ? (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Saldo disponível:</span>
+                        <span className="font-semibold text-foreground">{fmt(data.loyalty.availableAfterCentavos / 100)}</span>
+                      </div>
+                    ) : null}
+                    <p className="pt-0.5 text-center text-[10px] text-muted-foreground">
+                      Portal: {data.loyalty.portalPublicUrl || "/clube"}
+                    </p>
+                  </div>
+                </>
+              ) : null}
+
               <Separator className="border-dashed my-2" />
               <p className="text-center text-[10px] text-muted-foreground">Obrigado pela preferência!</p>
             </div>
@@ -496,6 +563,17 @@ export function CupomNaoFiscal({ isOpen, onClose, data, autoPrint = false }: Cup
                 Copiar resumo
               </Button>
             </div>
+            {onAbrirDocumentos && (
+              <Button
+                variant="outline"
+                className="mt-2 h-10 w-full gap-2 border-border text-sm"
+                disabled={printing}
+                onClick={() => { onClose(); onAbrirDocumentos() }}
+              >
+                <FileText className="h-4 w-4" />
+                Documentos da venda: PDF e WhatsApp
+              </Button>
+            )}
             <Button
               variant="ghost"
               className="mt-2 h-9 w-full text-sm text-muted-foreground"

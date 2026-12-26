@@ -1,0 +1,62 @@
+name: Fundação de estoque omnicanal
+
+on:
+  pull_request:
+    paths:
+      - 'lib/estoque/position/**'
+      - 'lib/estoque/stock-ledger-*.ts'
+      - 'lib/ops-upsert-venda.ts'
+      - 'lib/operacoes-v3/*actions.ts'
+      - 'lib/operacoes/adapters/os-estoque.ts'
+      - 'test/estoque/stock-atomic-holds.pg.test.ts'
+      - 'prisma/migrations/**_omni_stock_atomic_holds/**'
+      - 'test/estoque/stock-position.pg.test.ts'
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/**_omni_stock_position_foundation/**'
+      - 'scripts/ci/run-root-pg-suites.mjs'
+      - 'e2e/fixtures/pdv-core.ts'
+      - 'e2e/specs/pdv-core-n5.spec.ts'
+      - '.github/workflows/stock-position.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stock-position-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validation:
+    name: Contrato, regressões dos PDVs e build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      DATABASE_URL: postgresql://synthetic:synthetic@127.0.0.1:1/omni_stock_position_ci
+      DIRECT_URL: postgresql://synthetic:synthetic@127.0.0.1:1/omni_stock_position_ci
+      AUTH_SECRET: isolated-stock-position-build-fixture-without-authority
+      MIGRATION_AUTHORITY_ENABLED: 'false'
+      VERCEL: '0'
+      VERCEL_ENV: development
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: TypeScript integral
+        run: npm run typecheck
+      - name: ESLint
+        run: npx eslint lib/estoque/position lib/estoque/stock-ledger-service.ts test/estoque/stock-position.pg.test.ts test/estoque/stock-atomic-holds.pg.test.ts e2e/fixtures/pdv-core.ts e2e/specs/pdv-core-n5.spec.ts scripts/ci/run-root-pg-suites.mjs
+      - name: Preparar xmllint para a suíte geral
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxml2-utils
+      - name: Vitest geral sem PostgreSQL
+        run: npm run test:root:sem-pg -- --maxWorkers=2
+      - run: npx playwright install --with-deps chromium
+      - name: Playwright com I/O sintético
+        run: npx playwright test --config=e2e/pdv-core.playwright.config.ts
+      - name: Build com migrações desabilitadas
+        run: npm run build

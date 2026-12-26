@@ -4,9 +4,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const h = vi.hoisted(() => ({
+  conferir: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ ok: true, cliente: null })),
+  cep: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ ok: false, motivo: "indisponivel", message: "sem rede no teste" })),
   interpret: vi.fn(),
   save: vi.fn<(...args: unknown[]) => Promise<{ ok: true; id: string } | { ok: false; message: string }>>(),
 }))
+vi.mock("@/app/actions/cadastros", () => ({ conferirTelefoneCliente: h.conferir }))
+vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEnderecoPorCep: h.cep }))
 vi.mock("@/app/actions/cliente-texto-livre", () => ({ interpretarClienteTextoLivre: h.interpret, salvarClienteRevisado: h.save }))
 import { ClienteEditor, ClienteEditorDialog } from "./ClienteEditor"
 import {
@@ -56,10 +60,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 describe("Importar contato (vCard) no editor real de Clientes", () => {
   it("é uma entrada separada no novo cliente, fechada por padrão, sem esconder texto/voz; ausente na edição", () => {
     const view = render(React.createElement(ClienteEditor, props()))
-    expect(screen.getByRole("region", { name: "Cadastro assistido por texto ou voz" })).toBeTruthy()
-    expect(within(region()).getByText(/Não importa agenda completa, clientes em lote nem backup/)).toBeTruthy()
-    expect(screen.queryByLabelText("Arquivo de contato (.vcf)")).toBeNull()
+    expect(screen.getByRole("button", { name: "Colar texto" })).toBeTruthy()
+    expect(screen.queryByRole("region", { name: "Importar contato (vCard)" })).toBeNull()
     openImport()
+    expect(within(region()).getByText(/Não importa agenda completa, clientes em lote nem backup/)).toBeTruthy()
     expect(within(region()).getByText(/até 256 KiB e 50 contatos por arquivo, 1\.000 caracteres por campo/)).toBeTruthy()
     view.unmount()
     render(React.createElement(ClienteEditor, { ...props(), editing: { id: "c1", nome: "Existente", tipo: "PF", telefone: "", email: "", documento: "", cidade: "", uf: "", endereco: "", observacoes: "", totalGasto: 0, ultimaCompra: "", tags: [], tagsRaw: null, status: "Ativo" } }))
@@ -72,17 +76,17 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     expect(screen.getByText(/1 contato reconhecido/)).toBeTruthy()
     expect(value("Prévia: Nome")).toBe("Lia Sintética de Teste")
     expect(value("Prévia: UF")).toBe("SP")
-    expect(screen.getByText(/Não importado deste endereço \(sem campo no cadastro\): CEP \/ código postal; País/)).toBeTruthy()
-    expect(value("Nome *")).toBe("")
+    expect(screen.getByText(/Não importado deste endereço: CEP \/ código postal; País/)).toBeTruthy()
+    expect(value("Nome")).toBe("")
     edit("Prévia: Cidade", "Itaí Corrigida")
     click("Aplicar aos campos vazios")
-    expect(value("Nome *")).toBe("Lia Sintética de Teste")
-    expect(value("Telefone / WhatsApp")).toBe("(14) 99999-8888")
-    expect(value("Email")).toBe("lia.sintetica@exemplo.invalid")
-    expect(value("Endereço")).toBe("Rua das Fixtures, 123")
+    expect(value("Nome")).toBe("Lia Sintética de Teste")
+    expect(value("Telefone ou WhatsApp")).toBe("(14) 99999-8888")
+    expect(value("E-mail")).toBe("lia.sintetica@exemplo.invalid")
+    expect(value("Rua")).toBe("Rua das Fixtures, 123")
     expect(value("Cidade")).toBe("Itaí Corrigida")
-    expect(value("CPF / CNPJ")).toBe("")
-    expect(value("Tipo")).toBe("PF")
+    expect(value("CPF")).toBe("")
+    expect((screen.getByLabelText("Pessoa") as HTMLInputElement).checked).toBe(true)
     expect(screen.getAllByText("Importado do contato").length).toBeGreaterThanOrEqual(5)
     expect(screen.getByText("Dados do contato aplicados aos campos vazios. Revise e confirme os dados abaixo.")).toBeTruthy()
     // A importação se encerra ao aplicar: arquivo e prévia descartados.
@@ -98,7 +102,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
 
   it("campos digitados ficam intactos; divergência é mostrada e só muda por decisão explícita", async () => {
     render(React.createElement(ClienteEditor, props()))
-    edit("Nome *", "Nome Digitado Manualmente")
+    edit("Nome", "Nome Digitado Manualmente")
     edit("Cidade", "Avaré")
     openImport(); await upload(VCARD_30_SIMPLES)
     const conflicts = screen.getByRole("group", { name: "Divergências com o formulário" })
@@ -106,11 +110,11 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     expect(within(conflicts).getByText(/no formulário: “Avaré”; no contato: “Itaí”/)).toBeTruthy()
     click("Substituir Cidade pelo do contato")
     expect(value("Cidade")).toBe("Itaí")
-    expect(value("Nome *")).toBe("Nome Digitado Manualmente")
+    expect(value("Nome")).toBe("Nome Digitado Manualmente")
     expect(within(screen.getByRole("group", { name: "Divergências com o formulário" })).queryByText(/Avaré/)).toBeNull()
     click("Aplicar aos campos vazios")
-    expect(value("Nome *")).toBe("Nome Digitado Manualmente")
-    expect(value("Telefone / WhatsApp")).toBe("(14) 99999-8888")
+    expect(value("Nome")).toBe("Nome Digitado Manualmente")
+    expect(value("Telefone ou WhatsApp")).toBe("(14) 99999-8888")
     expect(h.save).not.toHaveBeenCalled()
   })
 
@@ -119,7 +123,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     openImport(); await upload(VCARD_VARIOS)
     expect(screen.getByText(/3 contatos reconhecidos/)).toBeTruthy()
     expect(screen.queryByLabelText("Prévia: Nome")).toBeNull()
-    const radios = screen.getAllByRole("radio")
+    const radios = within(region()).getAllByRole("radio")
     expect(radios.map((r) => r.closest("label")?.textContent)).toEqual([
       "Contato Alfa Sintético", "Contato Beta Sintético · tel. final 2222", "Contato Beta Sintético · tel. final 3333",
     ])
@@ -131,7 +135,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     expect(value("Prévia: Telefone / WhatsApp")).toBe("(11) 91111-1111")
     expect(value("Prévia: Email")).toBe("")
     click("Aplicar aos campos vazios")
-    expect(value("Email")).toBe("")
+    expect(value("E-mail")).toBe("")
     fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
     await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
     const sent = JSON.stringify(h.save.mock.calls)
@@ -147,8 +151,8 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     const options = Array.from((screen.getByLabelText("Telefone / WhatsApp: o contato tem 2 valores") as HTMLSelectElement).options).map((o) => o.text)
     expect(options).toEqual(["Escolha um valor…", "+55-14-98888-7777 (celular · voz · preferencial no arquivo)", "+55-14-3333-2222;ext=12 (trabalho)", "Não usar"])
     click("Aplicar aos campos vazios")
-    expect(value("Telefone / WhatsApp")).toBe("")
-    expect(value("Email")).toBe("")
+    expect(value("Telefone ou WhatsApp")).toBe("")
+    expect(value("E-mail")).toBe("")
     expect(value("UF")).toBe("SP")
     openImport(); await upload(VCARD_40_URI)
     // O número com ramal fica visível e bloqueado até o operador editar.
@@ -158,8 +162,8 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     expect(screen.getByText(/parâmetros da URI tel:/)).toBeTruthy()
     edit("Prévia: Telefone / WhatsApp", "+55-14-3333-2222")
     click("Aplicar aos campos vazios")
-    expect(value("Telefone / WhatsApp")).toBe("+55-14-3333-2222")
-    expect(value("Email")).toBe("")
+    expect(value("Telefone ou WhatsApp")).toBe("+55-14-3333-2222")
+    expect(value("E-mail")).toBe("")
   })
 
   it("editar o texto colado durante a leitura de um arquivo descarta essa leitura", async () => {
@@ -168,7 +172,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     await upload(vcf(VCARD_VARIOS, "a.vcf"), { finish: false })
     edit("Ou cole o conteúdo do vCard", VCARD_30_SIMPLES)
     await act(async () => { await reads[0].finish() })
-    expect(screen.queryAllByRole("radio")).toHaveLength(0)
+    expect(screen.queryAllByRole("radio").filter((r) => r.closest("[aria-labelledby]")?.contains(screen.queryByLabelText("Arquivo de contato (.vcf)")))).toHaveLength(0)
     expect(screen.queryByText(/contatos reconhecidos/)).toBeNull()
     expect(screen.queryByLabelText("Prévia: Nome")).toBeNull()
     click("Ler conteúdo colado")
@@ -196,12 +200,12 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
 
   it("cancelar não altera o formulário e reabrir começa vazio", async () => {
     render(React.createElement(ClienteEditor, props()))
-    edit("Nome *", "Manual")
+    edit("Nome", "Manual")
     openImport(); await upload(VCARD_30_SIMPLES)
     edit("Prévia: Telefone / WhatsApp", "(14) 98888-0000")
     click("Cancelar importação")
-    expect(value("Nome *")).toBe("Manual")
-    expect(value("Telefone / WhatsApp")).toBe("")
+    expect(value("Nome")).toBe("Manual")
+    expect(value("Telefone ou WhatsApp")).toBe("")
     expect(screen.queryByLabelText("Arquivo de contato (.vcf)")).toBeNull()
     openImport()
     expect(screen.queryByLabelText("Prévia: Nome")).toBeNull()
@@ -232,7 +236,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     await act(async () => { await reads[1].finish() })
     await act(async () => { await reads[0].finish() })
     expect(value("Prévia: Nome")).toBe("Lia Sintética de Teste")
-    expect(screen.queryAllByRole("radio")).toHaveLength(0)
+    expect(screen.queryAllByRole("radio").filter((r) => r.closest("[aria-labelledby]")?.contains(screen.queryByLabelText("Arquivo de contato (.vcf)")))).toHaveLength(0)
 
     await upload(vcf(VCARD_VARIOS, "c.vcf"), { finish: false })
     click("Cancelar importação")
@@ -244,7 +248,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     view.rerender(React.createElement(ClienteEditor, { ...p, key: "loja-b", storeId: "loja-b" }))
     await act(async () => { await reads[3].finish() })
     expect(screen.queryByLabelText("Arquivo de contato (.vcf)")).toBeNull()
-    expect(value("Nome *")).toBe("")
+    expect(value("Nome")).toBe("")
     expect(h.save).not.toHaveBeenCalled()
   })
 
@@ -289,7 +293,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
 
   it("Enter numa caixa da prévia não submete o cadastro, mesmo com a confirmação marcada", async () => {
     render(React.createElement(ClienteEditor, props()))
-    edit("Nome *", "Manual Confirmado")
+    edit("Nome", "Manual Confirmado")
     fireEvent.click(screen.getByRole("checkbox"))
     openImport(); await upload(VCARD_30_SIMPLES)
     // keyDown devolve false quando o default (submissão implícita do formulário) foi impedido.
@@ -309,7 +313,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     await act(async () => reject(new Error("network")))
     expect(h.save).toHaveBeenCalledOnce()
     expect(await screen.findByText("Não foi possível confirmar o salvamento: o cadastro pode ter sido gravado. Confira a lista de clientes antes de salvar de novo.")).toBeTruthy()
-    expect(value("Nome *")).toBe("Lia Sintética de Teste")
+    expect(value("Nome")).toBe("Lia Sintética de Teste")
     expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false)
   })
 
@@ -320,7 +324,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     click("Aplicar aos campos vazios")
     fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
     await screen.findByText("Possível cliente já cadastrado nesta loja. Revise antes de continuar.")
-    expect(value("Telefone / WhatsApp")).toBe("(14) 99999-8888")
+    expect(value("Telefone ou WhatsApp")).toBe("(14) 99999-8888")
     expect(p.onSaved).not.toHaveBeenCalled()
   })
 })

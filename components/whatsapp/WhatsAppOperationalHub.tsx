@@ -1,323 +1,127 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import type { LucideIcon } from "lucide-react"
-import {
-  BarChart3,
-  FolderKanban,
-  Hash,
-  Inbox,
-  LineChart,
-  Megaphone,
-  MessageSquare,
-  Package,
-  ScrollText,
-  Settings,
-  Shuffle,
-  Sparkles,
-  Zap,
-} from "lucide-react"
-import { Badge } from "@/components/ui/badge"
-import WhatsAppInbox from "@/components/whatsapp/WhatsAppInbox"
-import { WhatsAppInsightsPanel } from "@/components/whatsapp/WhatsAppInsightsPanel"
-import { WhatsAppIaPanel } from "@/components/whatsapp/WhatsAppIaPanel"
+/**
+ * WhatsApp HUB · moldura. Só entra aqui o que já funciona de verdade. Handoff, regras de IA, templates,
+ * catálogo, campanhas, logs, métricas e configurações continuam na pasta, fora da tela, até ficarem prontos.
+ */
+import { useCallback, useMemo, useState } from "react"
+import Link from "next/link"
+import { Check, ChevronDown } from "lucide-react"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import WhatsAppInbox, { type EstadoConversas } from "@/components/whatsapp/WhatsAppInbox"
 import { WhatsAppAutomationsPanel } from "@/components/whatsapp/WhatsAppAutomationsPanel"
+import { WhatsAppInsightsPanel } from "@/components/whatsapp/WhatsAppInsightsPanel"
 import { WhatsAppRespostasRapidasPanel } from "@/components/whatsapp/WhatsAppRespostasRapidasPanel"
-import { WhatsAppHandoffPanel } from "@/components/whatsapp/WhatsAppHandoffPanel"
-import { WhatsAppTemplatesPanel } from "@/components/whatsapp/WhatsAppTemplatesPanel"
-import { WhatsAppCatalogoPanel } from "@/components/whatsapp/WhatsAppCatalogoPanel"
-import { WhatsAppCampanhasPanel } from "@/components/whatsapp/WhatsAppCampanhasPanel"
-import { WhatsAppLogsPanel } from "@/components/whatsapp/WhatsAppLogsPanel"
-import { WhatsAppMetricasPanel } from "@/components/whatsapp/WhatsAppMetricasPanel"
-import { WhatsAppConfiguracoesPanel } from "@/components/whatsapp/WhatsAppConfiguracoesPanel"
-import { PreviewBadge, ComingSoonBadge } from "@/components/whatsapp/whatsapp-preview-ui"
-import { useLojaAtiva } from "@/lib/loja-ativa"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
+import { useLojaAtiva } from "@/lib/loja-ativa"
 import { cn } from "@/lib/utils"
+import { botao, corDoTom, link } from "./hub/comum"
 
-type SectionId =
-  | "visao-geral"
-  | "inbox"
-  | "handoff"
-  | "automacoes"
-  | "respostas-rapidas"
-  | "regras-ia"
-  | "templates"
-  | "catalogo"
-  | "campanhas"
-  | "logs"
-  | "metricas"
-  | "configuracoes"
+const AREAS = [
+  { id: "conversas", nome: "Conversas" },
+  { id: "respostas", nome: "Respostas prontas" },
+  { id: "automacoes", nome: "Automações" },
+  { id: "resumo", nome: "Resumo do dia" },
+] as const
+type AreaId = (typeof AREAS)[number]["id"]
 
-type NavItem = {
-  id: SectionId
-  label: string
-  icon: LucideIcon
-  badge?: "preview" | "em-breve" | "unread"
-}
-
-type NavGroup = {
-  label: string
-  items: NavItem[]
-}
-
-const NAV_GROUPS: NavGroup[] = [
-  {
-    label: "Atendimento",
-    items: [
-      { id: "visao-geral", label: "Visão Geral", icon: BarChart3 },
-      { id: "inbox", label: "Caixa de Entrada", icon: Inbox, badge: "unread" },
-      { id: "handoff", label: "Handoff", icon: Shuffle, badge: "preview" },
-    ],
-  },
-  {
-    label: "Automação & IA",
-    items: [
-      { id: "automacoes", label: "Automações", icon: Zap },
-      { id: "respostas-rapidas", label: "Respostas Rápidas", icon: Hash },
-      { id: "regras-ia", label: "Regras de IA", icon: Sparkles, badge: "preview" },
-      { id: "templates", label: "Templates", icon: FolderKanban, badge: "preview" },
-      { id: "catalogo", label: "Catálogo", icon: Package, badge: "em-breve" },
-      { id: "campanhas", label: "Campanhas", icon: Megaphone, badge: "em-breve" },
-    ],
-  },
-  {
-    label: "Análise",
-    items: [
-      { id: "logs", label: "Logs", icon: ScrollText, badge: "preview" },
-      { id: "metricas", label: "Métricas", icon: LineChart, badge: "preview" },
-      { id: "configuracoes", label: "Configurações", icon: Settings, badge: "preview" },
-    ],
-  },
-]
-
-export default function WhatsAppOperationalHub() {
-  const [section, setSection] = useState<SectionId>("inbox")
-  const { lojaAtivaId, lojaAtivaRaw } = useLojaAtiva()
-  const apiHeaders = useMemo((): Record<string, string> | null => {
-    const id = lojaAtivaId?.trim()
-    if (!id) return null
-    return { [ASSISTEC_LOJA_HEADER]: id, "Content-Type": "application/json" }
-  }, [lojaAtivaId])
-
-  const [totalUnread, setTotalUnread] = useState<number | null>(null)
-  useEffect(() => {
-    if (!apiHeaders) {
-      setTotalUnread(null)
-      return
-    }
-    let cancelled = false
-    void (async () => {
-      try {
-        const res = await fetch("/api/whatsapp/conversations", { headers: apiHeaders })
-        const data = (await res.json()) as { conversations?: { unreadCount?: number }[] }
-        if (cancelled) return
-        const sum = (data.conversations ?? []).reduce((s, c) => s + (c.unreadCount ?? 0), 0)
-        setTotalUnread(sum)
-      } catch {
-        if (!cancelled) setTotalUnread(null)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [apiHeaders])
-
-  return (
-    <div className="w-full h-full min-h-0 flex flex-col overflow-hidden gap-3">
-      <header className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 md:px-5 flex-none">
-        <div className="min-w-0 flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-primary/30 to-violet-500/20 animate-pulse-slow">
-            <MessageSquare className="h-4 w-4 text-primary" />
-          </div>
-          <div>
-            <h1 className="text-base font-bold tracking-tight text-foreground md:text-lg">
-              WhatsApp HUB
-            </h1>
-            <p className="text-[11px] text-muted-foreground">
-              Atendimento assistido por IA · OmniGestão Pro
-              {lojaAtivaRaw?.nomeFantasia ? ` · ${lojaAtivaRaw.nomeFantasia}` : ""}
-            </p>
-          </div>
-        </div>
-        <Badge
-          variant="outline"
-          className="gap-1 border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-200"
-        >
-          <Sparkles className="h-3 w-3" />
-          Agentic AI
-        </Badge>
-      </header>
-
-      <div className="flex-1 min-h-0 w-full flex gap-3 overflow-hidden">
-        {/* ── Rail lateral ── */}
-        <nav
-          data-hubnav
-          className="glass-card hidden w-56 shrink-0 flex-col gap-4 overflow-y-auto rounded-2xl p-3 sm:flex"
-        >
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label} className="space-y-1">
-              <p className="px-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
-                {group.label}
-              </p>
-              {group.items.map((item) => {
-                const Icon = item.icon
-                const active = section === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSection(item.id)}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors",
-                      active
-                        ? "bg-primary/10 text-primary"
-                        : "text-foreground/80 hover:bg-muted/60"
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                    {item.badge === "unread" && totalUnread ? (
-                      <Badge variant="default" className="h-4 shrink-0 px-1.5 py-0 text-[10px]">
-                        {totalUnread}
-                      </Badge>
-                    ) : item.badge === "preview" ? (
-                      <PreviewBadge className="h-4 shrink-0 px-1.5 py-0 text-[9px]" />
-                    ) : item.badge === "em-breve" ? (
-                      <ComingSoonBadge className="h-4 shrink-0 px-1.5 py-0 text-[9px]" />
-                    ) : null}
-                  </button>
-                )
-              })}
-            </div>
-          ))}
-        </nav>
-
-        {/* ── Mobile: seletor simples ── */}
-        <div className="sm:hidden w-full">
-          <select
-            value={section}
-            onChange={(e) => setSection(e.target.value as SectionId)}
-            className="w-full rounded-xl border border-border bg-card px-3 py-2 text-sm"
-          >
-            {NAV_GROUPS.flatMap((g) => g.items).map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* ── Stage ── */}
-        <div className="min-h-0 min-w-0 flex-1 h-full w-full flex flex-col overflow-hidden">
-          {section === "visao-geral" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppInboxInsightsBridge apiHeaders={apiHeaders} />
-            </div>
-          )}
-
-          {section === "inbox" && (
-            <div className="min-h-0 flex-1 h-full w-full flex flex-col overflow-hidden">
-              <WhatsAppInbox embedded />
-            </div>
-          )}
-
-          {section === "handoff" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppHandoffPanel />
-            </div>
-          )}
-
-          {section === "automacoes" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppAutomationsPanel apiHeaders={apiHeaders} />
-            </div>
-          )}
-
-          {section === "respostas-rapidas" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppRespostasRapidasPanel apiHeaders={apiHeaders} />
-            </div>
-          )}
-
-          {section === "regras-ia" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppIaPanel apiHeaders={apiHeaders} />
-            </div>
-          )}
-
-          {section === "templates" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppTemplatesPanel />
-            </div>
-          )}
-
-          {section === "catalogo" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppCatalogoPanel />
-            </div>
-          )}
-
-          {section === "campanhas" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppCampanhasPanel />
-            </div>
-          )}
-
-          {section === "logs" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppLogsPanel />
-            </div>
-          )}
-
-          {section === "metricas" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppMetricasPanel />
-            </div>
-          )}
-
-          {section === "configuracoes" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-elegant pr-1">
-              <WhatsAppConfiguracoesPanel />
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+function Situacao({ estado, className }: { estado: EstadoConversas | null; className?: string }) {
+  if (!estado) return null
+  // "Conectado" só com número e credencial da loja; sem essa resposta do servidor, não afirma nada.
+  if (estado.semConexao) return <p role="status" className={cn("truncate text-[13px]", corDoTom.atencao, className)}>Sem conexão</p>
+  if (estado.numeroConectado === null) return null
+  return estado.numeroConectado ? (
+    <p className={cn("flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground", className)}>
+      <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" /><span className="truncate">WhatsApp conectado</span>
+    </p>
+  ) : (
+    <p className={cn("flex min-w-0 items-center gap-2 text-[13px]", corDoTom.atencao, className)}>
+      <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" /><span className="hidden truncate @min-[720px]/hub:inline">WhatsApp não conectado</span>
+      <Link href="/dashboard/whatsapp/conectar" className={cn(link, "inline-flex min-h-11 shrink-0 items-center")}>Conectar<span className="@min-[720px]/hub:hidden">&nbsp;o WhatsApp</span></Link>
+    </p>
   )
 }
 
-/** Bridge leve: reusa fetch do inbox via evento — implementação inline para painel de Visão Geral. */
-function WhatsAppInboxInsightsBridge({
-  apiHeaders,
-}: {
-  apiHeaders: Record<string, string> | null
-}) {
-  const [conversations, setConversations] = useState<
-    import("./WhatsAppInsightsPanel").InsightsConversation[]
-  >([])
-  const [loading, setLoading] = useState(true)
+export default function WhatsAppOperationalHub() {
+  const { lojaAtivaId } = useLojaAtiva()
+  const apiHeaders = useMemo((): Record<string, string> | null => {
+    const id = lojaAtivaId?.trim()
+    return id ? { [ASSISTEC_LOJA_HEADER]: id, "Content-Type": "application/json" } : null
+  }, [lojaAtivaId])
+  const [area, setArea] = useState<AreaId>("conversas")
+  const [estado, setEstado] = useState<EstadoConversas | null>(null)
+  const [pedido, setPedido] = useState<{ id: string } | null>(null)
+  const irParaConversas = useCallback(() => setArea("conversas"), [])
+  const naoLidas = estado?.naoLidas ?? 0
+  const nomeDaArea = AREAS.find((a) => a.id === area)!.nome
 
-  useEffect(() => {
-    void (async () => {
-      if (!apiHeaders) {
-        setLoading(false)
-        return
-      }
-      setLoading(true)
-      try {
-        const res = await fetch("/api/whatsapp/conversations", { headers: apiHeaders })
-        const data = (await res.json()) as {
-          conversations?: import("./WhatsAppInsightsPanel").InsightsConversation[]
-        }
-        setConversations(data.conversations ?? [])
-      } catch {
-        setConversations([])
-      } finally {
-        setLoading(false)
-      }
-    })()
-  }, [apiHeaders])
+  const selo = naoLidas > 0 && (
+    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-bold text-primary-foreground">
+      {naoLidas > 99 ? "99+" : naoLidas}<span className="sr-only"> não lidas</span>
+    </span>
+  )
 
-  return <WhatsAppInsightsPanel conversations={conversations} loading={loading} showChannelHealth />
+  return (
+    <div className="@container/hub flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-card">
+      {/* Computador e tablet: abas */}
+      <div className="hidden min-w-0 shrink-0 items-center justify-between gap-4 border-b border-border px-[18px] @min-[720px]/hub:flex">
+        <nav aria-label="Áreas do WhatsApp" className="-mb-px -ml-3 flex min-w-0 gap-1 overflow-x-auto">
+          {AREAS.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              aria-current={area === a.id ? "page" : undefined}
+              onClick={() => setArea(a.id)}
+              className={cn(
+                "flex min-h-12 shrink-0 items-center gap-2 border-b-2 px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                area === a.id ? "border-primary font-semibold text-foreground" : "border-transparent font-medium text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {a.nome}{a.id === "conversas" && selo}
+            </button>
+          ))}
+        </nav>
+        <Situacao estado={estado} className="shrink-0" />
+      </div>
+
+      {/* Celular: nome da área e menu. Some com a conversa aberta, para sobrar tela. */}
+      <div className={cn("min-w-0 shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2.5 @min-[720px]/hub:hidden", area === "conversas" && estado?.telaCheia ? "hidden" : "flex")}>
+        <div className="min-w-0">
+          <h1 className="truncate text-xl font-semibold leading-tight text-foreground">{nomeDaArea}</h1>
+          <Situacao estado={estado} />
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger className={cn(botao.contorno, "shrink-0 px-3.5")}>Mais áreas<ChevronDown aria-hidden className="size-4" /></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-60 bg-popover">
+            {AREAS.map((a) => (
+              <DropdownMenuItem key={a.id} className="min-h-11 text-[15px]" onSelect={() => setArea(a.id)}>
+                {a.nome}{a.id === "conversas" && selo}{area === a.id && <Check className="ml-auto size-4" />}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {/* As conversas ficam montadas: contam as não lidas e guardam o que estava sendo escrito. */}
+      <div className={cn("min-h-0 min-w-0 flex-1", area === "conversas" ? "flex" : "hidden")}>
+        <WhatsAppInbox
+          visivel={area === "conversas"}
+          pedido={pedido}
+          onEstado={setEstado}
+          onVoltarParaConversas={irParaConversas}
+          onGerenciarRespostas={() => setArea("respostas")}
+        />
+      </div>
+      {area !== "conversas" && (
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background">
+          <div className="mx-auto min-w-0 max-w-4xl px-4 py-5 @min-[720px]/hub:px-6">
+            {!apiHeaders ? <p className="py-10 text-center text-sm text-muted-foreground">Escolha uma loja para continuar.</p>
+              : area === "respostas" ? <WhatsAppRespostasRapidasPanel key={lojaAtivaId} apiHeaders={apiHeaders} />
+              : area === "automacoes" ? <WhatsAppAutomationsPanel key={lojaAtivaId} apiHeaders={apiHeaders} />
+              : <WhatsAppInsightsPanel conversas={estado?.conversas ?? null} onAbrir={(id) => { setPedido({ id }); irParaConversas() }} />}
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
