@@ -42,7 +42,7 @@ test("Cadastro manual sem SKU/EAN: categoria pela UI, edição e nova sessão", 
   await expect(editor.getByText("Garantia (dias)")).toBeHidden()
   await field(editor, "Preço venda (R$)").fill("1,35")
   await saveProductAndConfirm(page)
-  await expect(rowOf(page, name)).not.toContainText("100.0%")
+  await expect(rowOf(page, name)).not.toContainText("100,0%")
   await logoutViaSeguranca(page)
   await login(page, USERS.admin)
   await openCadastrosProdutos(page)

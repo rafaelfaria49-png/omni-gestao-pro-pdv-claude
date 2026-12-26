@@ -45,7 +45,7 @@ vi.mock("@/app/actions/cadastros", () => ({
   upsertCategoria: vi.fn(), upsertMarca: vi.fn(), upsertProduto: h.upsert,
   lookupProdutoPorBarcodeLocal: vi.fn(), resolverCodigoBarras: vi.fn(),
   getCadastrosDashboardStats: h.dashboardStats,
-  listEquipamentosModelos: vi.fn(), listClientes: vi.fn(), listFornecedores: vi.fn(),
+  listEquipamentosModelos: vi.fn(), listClientesPaginado: vi.fn(), contarOrdensPorTecnico: vi.fn(), listFornecedores: vi.fn(),
   listProdutosPaginado: h.readProducts, listServicos: vi.fn(), listTecnicos: vi.fn(), listLogsAuditoriaCadastros: vi.fn(),
   upsertEquipamentoModelo: vi.fn(), upsertFornecedor: vi.fn(), upsertTecnico: vi.fn(), updateCliente: vi.fn(),
   upsertServico: vi.fn(), deleteProduto: vi.fn(), getUltimoBatchProdutos: vi.fn(),

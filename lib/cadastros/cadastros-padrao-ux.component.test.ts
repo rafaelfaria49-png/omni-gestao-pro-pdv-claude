@@ -50,7 +50,7 @@ vi.mock("@/app/actions/cadastros", () => ({
   upsertCategoria: h.upsertCategoria, upsertMarca: h.upsertMarca, upsertProduto: vi.fn(),
   lookupProdutoPorBarcodeLocal: vi.fn(), resolverCodigoBarras: vi.fn(),
   getCadastrosDashboardStats: vi.fn(async () => ({ kpis: [], saude: [] })),
-  listEquipamentosModelos: vi.fn(async () => []), listClientes: vi.fn(async () => []), listFornecedores: h.listFornecedores,
+  listEquipamentosModelos: vi.fn(async () => []), listClientesPaginado: vi.fn(async () => ({ clientes: [], total: 0, etiquetas: [] })), contarOrdensPorTecnico: vi.fn(async () => ({})), listFornecedores: h.listFornecedores,
   listProdutosPaginado: vi.fn(async () => ({ produtos: [], total: 0 })), listServicos: vi.fn(async () => []),
   listTecnicos: h.listTecnicos, listLogsAuditoriaCadastros: vi.fn(async () => []),
   upsertEquipamentoModelo: vi.fn(), upsertFornecedor: h.upsertFornecedor, upsertTecnico: h.upsertTecnico, updateCliente: vi.fn(),
@@ -70,7 +70,7 @@ import { CadastrosHub } from "@/components/cadastros/lovable/components/cadastro
 
 const fornecedor = (id: string, nome: string, cnpj = "—") => ({
   id, nome, razaoSocial: "", cnpj, contato: "—", whatsapp: "—", email: "—", endereco: "", produtos: "",
-  prazo: "—", pagamento: "—", observacoes: "", ultima: "—", status: "Ativo",
+  prazo: "—", pagamento: "—", observacoes: "", alteradoEm: "—", status: "Ativo",
 })
 
 beforeEach(() => {

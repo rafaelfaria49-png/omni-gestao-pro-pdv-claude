@@ -9,7 +9,12 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { Badge, Card, Field, Input, Modal, SectionTitle, Select, Textarea, useToggle } from "./ui-kit";
-import { RoadmapPreviewDialog } from "@/components/ui/roadmap-preview-dialog";
+import {
+  contarFiltrosAtivos, FILTRO_TODOS, fmtBRL, fmtPorcento, ListaVazia, Paginacao, PainelFiltros, type FiltroLista,
+} from "./listas";
+import {
+  baixarPlanilha, COLUNAS_EQUIPAMENTOS, COLUNAS_PRODUTOS, COLUNAS_SERVICOS, juntarPaginas,
+} from "@/lib/cadastros/planilha-cadastros";
 import { ProductAIModal, QualityScore, InteligenciaCadastros } from "./produto-ia";
 import type { ProdutoExistenteResumo } from "@/lib/cadastros/produto-ficha/conferencia";
 import { MovimentacaoEstoqueModal, HistoricoEstoqueGeralModal } from "./MovimentacaoEstoqueModal";
@@ -29,10 +34,11 @@ import { BUSINESS_BRANCHES, BUSINESS_SETTINGS_HREF } from "@/lib/store-business-
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  contarOrdensPorTecnico,
   getCadastrosDashboardStats,
   listCategorias,
   listEquipamentosModelos,
-  listClientes,
+  listClientesPaginado,
   listFornecedores,
   listMarcas,
   listProdutosPaginado,
@@ -74,12 +80,12 @@ import {
 } from "@/lib/cadastros/servico-categorias";
 import {
   chaveNomeCadastro,
-  compararNomesPtBR,
   correspondeBuscaCadastro,
   digitosCadastro,
   encontrarNomeDuplicado,
   mensagemErroCadastro,
   ordenarPorNome,
+  unirNomesCadastro,
 } from "@/lib/cadastros/nome-cadastro";
 
 const ICONS: Record<string, any> = {
@@ -399,7 +405,6 @@ function DashboardPanel({ storeId, onAction }: { storeId: string; onAction: (tab
       <div className="grid min-w-0 grid-cols-2 gap-4 md:grid-cols-4">
         {(stats?.kpis ?? []).filter((k) => visibleTab(({ Wrench: "servicos", HardHat: "tecnicos", Smartphone: "equipamentos", RefreshCw: "auditoria" } as Record<string, string>)[k.icon] || "produtos")).map((k) => {
           const Icon = ICONS[k.icon] ?? Package;
-          const negative = k.delta.startsWith("-");
           const mapIconToTab = (icon: string): TabId | null => {
             switch (icon) {
               case "Users": return "clientes";
@@ -424,7 +429,6 @@ function DashboardPanel({ storeId, onAction }: { storeId: string; onAction: (tab
                 <div className="grid h-10 w-10 place-items-center rounded-lg bg-primary/10 text-primary">
                   <Icon className="h-5 w-5" />
                 </div>
-                <Badge tone={negative ? "danger" : "success"}>{k.delta}</Badge>
               </div>
               <div className="mt-4 text-3xl font-bold text-foreground">{k.value.toLocaleString("pt-BR")}</div>
               <div className="text-xs text-muted-foreground">{k.label}</div>
@@ -576,18 +580,33 @@ function Toolbar({
   filterQuery,
   onFilterQueryChange,
   onFilterClick,
+  filtrosAtivos = 0,
+  onExport,
 }: {
   count: number;
   label: string;
   onNew?: () => void;
   filterQuery?: string;
   onFilterQueryChange?: (v: string) => void;
+  /** Sem função, o botão não aparece: nada de prometer o que a lista não faz. */
   onFilterClick?: () => void;
+  filtrosAtivos?: number;
+  onExport?: () => Promise<void>;
 }) {
-  const [activeRoadmap, setActiveRoadmap] = useState<"filtros" | "exportar" | null>(null);
+  const [exportando, setExportando] = useState(false);
+  const exportar = async () => {
+    if (!onExport) return;
+    setExportando(true);
+    try {
+      await onExport();
+    } catch (e) {
+      toast.error(mensagemErroCadastro(e, "Não foi possível gerar a planilha. Tente de novo."));
+    } finally {
+      setExportando(false);
+    }
+  };
 
   return (
-    <>
       <div className="mb-4 flex min-w-0 flex-wrap items-center gap-2">
         {onFilterQueryChange && (
           <div className="relative min-w-0 max-w-full">
@@ -600,70 +619,34 @@ function Toolbar({
             />
           </div>
         )}
-        <button
-          onClick={onFilterClick ? onFilterClick : () => setActiveRoadmap("filtros")}
-          title={onFilterClick ? "Filtrar listagem" : "Ver Roadmap de Filtros"}
-          className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-all duration-200 ${
-            onFilterClick
-              ? "border-primary/20 bg-primary/5 text-primary hover:bg-primary/10"
-              : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
-          }`}
-        >
-          <Filter className="h-4 w-4" /> Filtros
-        </button>
-        <button
-          onClick={() => setActiveRoadmap("exportar")}
-          title="Ver Roadmap de Exportação"
-          className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-all duration-200"
-        >
-          <Download className="h-4 w-4" /> Exportar
-        </button>
-        <span className="ml-auto text-sm text-muted-foreground">{count} {label}</span>
+        {onFilterClick && (
+          <button
+            type="button"
+            onClick={onFilterClick}
+            title="Filtrar listagem"
+            className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary transition-all duration-200 hover:bg-primary/10"
+          >
+            <Filter className="h-4 w-4" /> Filtros{filtrosAtivos > 0 ? ` (${filtrosAtivos})` : ""}
+          </button>
+        )}
+        {onExport && (
+          <button
+            type="button"
+            onClick={() => void exportar()}
+            disabled={exportando || count === 0}
+            title="Baixar planilha com o resultado da busca e dos filtros"
+            className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-all duration-200 disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" /> {exportando ? "Gerando planilha…" : "Exportar"}
+          </button>
+        )}
+        <span className="ml-auto text-sm text-muted-foreground">{count.toLocaleString("pt-BR")} {label}</span>
         {onNew && (
           <button onClick={onNew} className="flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90">
             <Plus className="h-4 w-4" /> Novo
           </button>
         )}
       </div>
-
-      {activeRoadmap === "filtros" && (
-        <RoadmapPreviewDialog
-          open={true}
-          onOpenChange={(open) => {
-            if (!open) setActiveRoadmap(null);
-          }}
-          title="Filtros Avançados Inteligentes"
-          description="Filtre grandes volumes de cadastros cruzando tags, datas de movimentação, indicadores de compra e status operacionais em tempo real."
-          phase="planejado"
-          icon={Filter}
-          features={[
-            "Filtros por múltiplos status e tags simultâneos",
-            "Busca por data de cadastro e última interação",
-            "Salvamento de visões personalizadas (Smart Views)",
-          ]}
-          targetRelease="Fase 3 - Relatórios & Smart Views"
-        />
-      )}
-
-      {activeRoadmap === "exportar" && (
-        <RoadmapPreviewDialog
-          open={true}
-          onOpenChange={(open) => {
-            if (!open) setActiveRoadmap(null);
-          }}
-          title="Exportação Multi-Formato"
-          description="Exportação geral ainda indisponível. Solicitações de dados pessoais dependem de autorização e revisão de finalidade."
-          phase="desenvolvimento"
-          icon={Download}
-          features={[
-            "Exportação otimizada para planilhas eletrônicas",
-            "Configuração de colunas visíveis no arquivo final",
-            "Logs de segurança registrando quem realizou a exportação",
-          ]}
-          targetRelease="Fase 2 - Segurança & Compliance"
-        />
-      )}
-    </>
   );
 }
 
@@ -679,9 +662,14 @@ function ClientesPanel({
 }) {
   const m = useToggle();
   const [editing, setEditing] = useState<ClienteDTO | null>(null);
+  const PAGE_SIZE = 100;
   const [rows, setRows] = useState<ClienteDTO[]>([]);
+  const [totalRows, setTotalRows] = useState(0);
+  const [page, setPage] = useState(1);
+  const [todasTags, setTodasTags] = useState<string[]>([]);
   const [, startSaving] = useTransition();
   const [filterQuery, setFilterQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   // Estados de filtros avançados
@@ -709,113 +697,91 @@ function ClientesPanel({
     }
   }, [autoOpen, onAutoOpenConsumed, m]);
 
+  // Mudar o recorte volta para a primeira página e desfaz a seleção em lote.
+  const novoRecorte = () => {
+    setPage(1);
+    setSelectedClientIds(new Set());
+  };
+
+  // Só a resposta do último pedido vale: quem digita rápido não vê resultado antigo.
+  const pedidoRef = useRef(0);
   const refresh = useMemo(
     () => async () => {
+      const pedido = ++pedidoRef.current;
       setLoading(true);
       setErr(null);
       try {
-        const data = await listClientes(storeId);
-        setRows(data);
+        const { clientes, total, etiquetas, erro } = await listClientesPaginado(storeId, {
+          q: debouncedQuery || undefined,
+          page,
+          pageSize: PAGE_SIZE,
+          filters: { tipo: tipoFilter, status: statusFilter, etiqueta: tagFilter },
+          orderBy: sortConfig,
+        });
+        if (pedido !== pedidoRef.current) return;
+        setTodasTags(etiquetas);
+        if (erro) {
+          setRows([]);
+          setTotalRows(0);
+          setErr(erro);
+          return;
+        }
+        // A página pedida deixou de existir (ex.: inativou os últimos da lista filtrada).
+        if (clientes.length === 0 && page > 1) {
+          setPage(1);
+          return;
+        }
+        setRows(clientes);
+        setTotalRows(total);
       } catch (e) {
-        setErr(e instanceof Error ? e.message : "Falha ao carregar clientes");
+        if (pedido !== pedidoRef.current) return;
+        setRows([]);
+        setTotalRows(0);
+        setErr(mensagemErroCadastro(e, "Não foi possível carregar os clientes. Tente novamente."));
       } finally {
-        setLoading(false);
+        if (pedido === pedidoRef.current) setLoading(false);
       }
     },
-    [storeId]
+    [storeId, debouncedQuery, page, tipoFilter, statusFilter, tagFilter, sortConfig]
   );
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  // Reseta seleção em lote ao mudar filtros ou busca
+  // Espera 300 ms depois da última tecla para buscar no servidor.
   useEffect(() => {
-    setSelectedClientIds(new Set());
-  }, [filterQuery, tipoFilter, statusFilter, tagFilter, sortConfig]);
+    const t = setTimeout(() => {
+      setDebouncedQuery(filterQuery.trim());
+      novoRecorte();
+    }, 300);
+    return () => clearTimeout(t);
+  }, [filterQuery]);
 
-  // Extrai todas as tags únicas dos clientes carregados
-  const todasTags = useMemo(() => {
-    const set = new Set<string>();
-    rows.forEach((c) => {
-      if (Array.isArray(c.tags)) {
-        c.tags.forEach((t) => set.add(t));
-      }
-    });
-    return Array.from(set);
-  }, [rows]);
-
-  // Filtra e ordena localmente os clientes
-  const sortedAndFilteredRows = useMemo(() => {
-    let result = rows;
-
-    if (filterQuery.trim()) {
-      // Busca sem acento/caixa; telefone e documento também casam só pelos dígitos.
-      const qDigitos = digitosCadastro(filterQuery);
-      result = result.filter((c) =>
-        correspondeBuscaCadastro([c.nome, c.telefone, c.documento, c.cidade], filterQuery) ||
-        (qDigitos.length >= 3 && [c.telefone, c.documento].some((v) => digitosCadastro(v).includes(qDigitos)))
-      );
-    }
-
-    if (tipoFilter !== "todos") {
-      result = result.filter((c) => c.tipo === tipoFilter);
-    }
-
-    if (statusFilter !== "todos") {
-      result = result.filter((c) => c.status === statusFilter);
-    }
-
-    if (tagFilter !== "todos") {
-      result = result.filter((c) => c.tags.includes(tagFilter));
-    }
-
-    if (sortConfig) {
-      const { field, direction } = sortConfig;
-      result = [...result].sort((a, b) => {
-        let valA: any = "";
-        let valB: any = "";
-
-        if (field === "nome") {
-          valA = a.nome;
-          valB = b.nome;
-        } else if (field === "tipo") {
-          valA = a.tipo;
-          valB = b.tipo;
-        } else if (field === "telefone") {
-          valA = a.telefone;
-          valB = b.telefone;
-        } else if (field === "documento") {
-          valA = a.documento;
-          valB = b.documento;
-        } else if (field === "cidade") {
-          valA = a.cidade;
-          valB = b.cidade;
-        } else if (field === "totalGasto") {
-          valA = a.totalGasto;
-          valB = b.totalGasto;
-        } else if (field === "ultimaCompra") {
-          valA = a.ultimaCompra;
-          valB = b.ultimaCompra;
-        } else if (field === "status") {
-          valA = a.status;
-          valB = b.status;
-        }
-
-        if (typeof valA === "string" && typeof valB === "string" && field !== "ultimaCompra") {
-          const cmp = compararNomesPtBR(valA, valB);
-          return direction === "asc" ? cmp : -cmp;
-        }
-        if (valA < valB) return direction === "asc" ? -1 : 1;
-        if (valA > valB) return direction === "asc" ? 1 : -1;
-        return 0;
-      });
-    }
-
-    return result;
-  }, [rows, filterQuery, tipoFilter, statusFilter, tagFilter, sortConfig]);
+  const filtros: FiltroLista[] = [
+    {
+      label: "Tipo de Pessoa",
+      value: tipoFilter,
+      onChange: (v) => { setTipoFilter(v); novoRecorte(); },
+      opcoes: [{ value: "PF", label: "PF — Pessoa Física" }, { value: "PJ", label: "PJ — Pessoa Jurídica" }],
+    },
+    {
+      label: "Status",
+      value: statusFilter,
+      onChange: (v) => { setStatusFilter(v); novoRecorte(); },
+      opcoes: ["Ativo", "Inativo"],
+    },
+    {
+      label: "Tags",
+      value: tagFilter,
+      onChange: (v) => { setTagFilter(v); novoRecorte(); },
+      todos: "Todas",
+      opcoes: todasTags,
+    },
+  ];
 
   const handleSort = (field: string) => {
+    novoRecorte();
     setSortConfig((curr) => {
       if (!curr || curr.field !== field) {
         return { field, direction: "asc" };
@@ -919,78 +885,36 @@ function ClientesPanel({
   return (
     <div className="w-full min-w-0">
       <Toolbar
-        count={sortedAndFilteredRows.length}
+        count={totalRows}
         label="clientes"
         onNew={m.openIt}
         filterQuery={filterQuery}
         onFilterQueryChange={setFilterQuery}
         onFilterClick={() => setShowFilters(!showFilters)}
+        filtrosAtivos={contarFiltrosAtivos(filtros)}
       />
 
-      {showFilters && (
-        <Card className="mb-4 bg-muted/20 border border-border/80 p-4 transition-all animate-fade-in">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Field label="Tipo de Pessoa">
-              <Select value={tipoFilter} onChange={(e: any) => setTipoFilter(e.target.value)}>
-                <option value="todos">Todos</option>
-                <option value="PF">PF — Pessoa Física</option>
-                <option value="PJ">PJ — Pessoa Jurídica</option>
-              </Select>
-            </Field>
-            <Field label="Status">
-              <Select value={statusFilter} onChange={(e: any) => setStatusFilter(e.target.value)}>
-                <option value="todos">Todos</option>
-                <option value="Ativo">Ativo</option>
-                <option value="Inativo">Inativo</option>
-              </Select>
-            </Field>
-            <Field label="Tags">
-              <Select value={tagFilter} onChange={(e: any) => setTagFilter(e.target.value)}>
-                <option value="todos">Todas</option>
-                {todasTags.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
-          <div className="mt-3 flex justify-end gap-2">
-            <button
-              onClick={() => {
-                setTipoFilter("todos");
-                setStatusFilter("todos");
-                setTagFilter("todos");
-              }}
-              className="text-xs text-muted-foreground hover:text-foreground font-medium transition"
-            >
-              Limpar Filtros
-            </button>
-          </div>
-        </Card>
+      {showFilters && <PainelFiltros filtros={filtros} />}
+
+      {loading && rows.length === 0 && <div className="mb-3 text-sm text-muted-foreground">Carregando clientes…</div>}
+      {err && <div role="alert" className="mb-3 text-sm text-destructive">{err}</div>}
+
+      {!loading && !err && rows.length === 0 && (
+        <ListaVazia nome="clientes" filtrando={debouncedQuery !== "" || contarFiltrosAtivos(filtros) > 0} />
       )}
 
-      {loading && <div className="mb-3 text-sm text-muted-foreground">Carregando clientes…</div>}
-      {err && <div className="mb-3 text-sm text-destructive">{err}</div>}
-      
-      {!loading && !err && sortedAndFilteredRows.length === 0 && (
-        <Card className="mb-4 border border-border bg-muted/20 p-6 text-center text-sm text-muted-foreground">
-          Nenhum cliente corresponde aos filtros e busca ativos.
-        </Card>
-      )}
-
-      {!loading && !err && sortedAndFilteredRows.length > 0 && (
-        <Card className="overflow-hidden relative">
+      {!err && rows.length > 0 && (
+        <Card className={`overflow-hidden relative transition-opacity ${loading ? "opacity-60" : ""}`}>
           <div className="w-full min-w-0 max-w-full overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground select-none">
                 <tr>
                   <th className="px-4 py-3 text-left w-12">
                     <Checkbox
-                      checked={sortedAndFilteredRows.length > 0 && selectedClientIds.size === sortedAndFilteredRows.length}
+                      checked={rows.length > 0 && selectedClientIds.size === rows.length}
                       onCheckedChange={(checked) => {
                         if (checked) {
-                          setSelectedClientIds(new Set(sortedAndFilteredRows.map((c) => c.id)));
+                          setSelectedClientIds(new Set(rows.map((c) => c.id)));
                         } else {
                           setSelectedClientIds(new Set());
                         }
@@ -1066,7 +990,7 @@ function ClientesPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {sortedAndFilteredRows.map((c) => (
+                {rows.map((c) => (
                   <tr
                     key={c.id}
                     className={`hover:bg-accent/40 ${
@@ -1094,7 +1018,7 @@ function ClientesPanel({
                     <td className="px-4 py-3 text-foreground">{c.telefone}</td>
                     <td className="px-4 py-3 text-muted-foreground">{c.documento}</td>
                     <td className="px-4 py-3 text-foreground">{c.cidade}</td>
-                    <td className="px-4 py-3 font-medium text-foreground font-mono">R$ {c.totalGasto.toLocaleString("pt-BR")}</td>
+                    <td className="px-4 py-3 font-medium text-foreground font-mono">{fmtBRL(c.totalGasto)}</td>
                     <td className="px-4 py-3 text-muted-foreground">{c.ultimaCompra}</td>
                     <td className="px-4 py-3"><div className="flex flex-wrap gap-1">{c.tags.map((t) => <Badge key={t}>{t}</Badge>)}</div></td>
                     <td className="px-4 py-3">
@@ -1148,6 +1072,13 @@ function ClientesPanel({
               </tbody>
             </table>
           </div>
+          <Paginacao
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={totalRows}
+            nome="clientes"
+            onPage={(p) => { setPage(p); setSelectedClientIds(new Set()); }}
+          />
         </Card>
       )}
 
@@ -1345,6 +1276,23 @@ export function ProdutosPanel({
     { l: "Prontos p/ Marketplace", n: 0, t: "success" },
   ]);
 
+  /** Busca e filtros em uso: a lista e a planilha partem do mesmo recorte. */
+  const consulta = useMemo(
+    () => ({
+      q: debouncedQuery || undefined,
+      filters: {
+        status: statusFilter,
+        estoque: estoqueFilter,
+        preco: precoFilter,
+        fornecedor: fornecedorFilter,
+        categoria: categoriaFilter,
+        marca: marcaFilter,
+        importacao: importacaoFilter !== "todos" ? importacaoFilter : undefined,
+      },
+    }),
+    [debouncedQuery, statusFilter, estoqueFilter, precoFilter, fornecedorFilter, categoriaFilter, marcaFilter, importacaoFilter]
+  );
+
   // Carrega a página atual — server-side para suportar 5000+ produtos sem travar
   const refreshRows = useMemo(
     () => async () => {
@@ -1352,18 +1300,9 @@ export function ProdutosPanel({
       setErr(null);
       try {
         const { produtos, total, erroFiltros } = await listProdutosPaginado(storeId, {
-          q: debouncedQuery || undefined,
+          ...consulta,
           page,
           pageSize: PAGE_SIZE,
-          filters: {
-            status: statusFilter,
-            estoque: estoqueFilter,
-            preco: precoFilter,
-            fornecedor: fornecedorFilter,
-            categoria: categoriaFilter,
-            marca: marcaFilter,
-            importacao: importacaoFilter !== "todos" ? importacaoFilter : undefined,
-          },
           orderBy: sortConfig,
         });
         // Filtro que não pôde ser aplicado: erro explícito e tabela VAZIA. Mostrar o
@@ -1388,19 +1327,7 @@ export function ProdutosPanel({
         setLoadingRows(false);
       }
     },
-    [
-      storeId,
-      debouncedQuery,
-      page,
-      statusFilter,
-      estoqueFilter,
-      precoFilter,
-      fornecedorFilter,
-      categoriaFilter,
-      marcaFilter,
-      importacaoFilter,
-      sortConfig,
-    ]
+    [storeId, consulta, page, sortConfig]
   );
 
   // Carrega stats/alertas — pesado (>15 queries), não bloqueia tabela nem busca
@@ -1580,8 +1507,24 @@ export function ProdutosPanel({
     }
   };
 
-  const fmtBRL = (n: number) =>
-    n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  const filtrosAtivos = [
+    statusFilter, estoqueFilter, precoFilter, fornecedorFilter, categoriaFilter, marcaFilter, importacaoFilter,
+  ].filter((v) => v !== FILTRO_TODOS).length;
+
+  // A planilha leva TODOS os produtos do recorte, não só a página aberta.
+  const exportar = async () => {
+    const produtos = await juntarPaginas(async (pagina) => {
+      const r = await listProdutosPaginado(storeId, {
+        ...consulta,
+        page: pagina,
+        pageSize: 200,
+        orderBy: sortConfig ?? { field: "nome", direction: "asc" },
+      });
+      if (r.erroFiltros) throw new Error(r.erroFiltros.mensagem);
+      return { linhas: r.produtos, total: r.total };
+    });
+    await baixarPlanilha("produtos", "Produtos", COLUNAS_PRODUTOS, produtos);
+  };
 
   const resumoLoading = loadingAlerts && !resumo;
 
@@ -1689,6 +1632,8 @@ export function ProdutosPanel({
         filterQuery={filterQuery}
         onFilterQueryChange={setFilterQuery}
         onFilterClick={() => setShowFilters(!showFilters)}
+        filtrosAtivos={filtrosAtivos}
+        onExport={exportar}
       />
 
       {showFilters && (
@@ -1998,8 +1943,8 @@ export function ProdutosPanel({
                       </span>
                       {variant === "estoque" && <EstoqueUnidade metadata={p.metadata} />}
                     </td>
-                    <td className="px-4 py-3 font-medium text-foreground">{p.preco ? `R$ ${p.preco}` : <span className="text-destructive">—</span>}</td>
-                    <td className="px-4 py-3 text-foreground" title={p.custo > 0 ? undefined : "Informe o custo para calcular a margem"}>{p.custo > 0 && p.preco > 0 ? `${p.margem.toFixed(1)}%` : "—"}</td>
+                    <td className="px-4 py-3 font-medium text-foreground">{p.preco ? fmtBRL(p.preco) : <span className="text-destructive">—</span>}</td>
+                    <td className="px-4 py-3 text-foreground" title={p.custo > 0 ? undefined : "Informe o custo para calcular a margem"}>{p.custo > 0 && p.preco > 0 ? fmtPorcento(p.margem) : "—"}</td>
                     <td className="px-4 py-3"><QualityScore value={score} /></td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1">
@@ -2081,14 +2026,6 @@ export function ProdutosPanel({
                         >
                           <Trash2 className="h-3 w-3 shrink-0" /> Excluir
                         </button>
-                        {marketplaceOffered && <span className="hidden xl:contents">
-                          <button className="rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground cursor-not-allowed" title="Em breve" type="button" disabled>
-                            Anúncio
-                          </button>
-                          <button className="rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground cursor-not-allowed" title="Em breve" type="button" disabled>
-                            Publicar
-                          </button>
-                        </span>}
                       </div>
                     </td>
                   </tr>
@@ -2097,39 +2034,7 @@ export function ProdutosPanel({
             </tbody>
           </table>
         </div>
-        {/* Paginação: exibida apenas quando há mais produtos do que o tamanho de página */}
-        {totalRows > PAGE_SIZE && (
-          <div className="flex items-center justify-between border-t border-border px-4 py-3">
-            <span className="text-xs text-muted-foreground">
-              {Math.min((page - 1) * PAGE_SIZE + 1, totalRows).toLocaleString("pt-BR")}
-              {" – "}
-              {Math.min(page * PAGE_SIZE, totalRows).toLocaleString("pt-BR")}
-              {" de "}
-              {totalRows.toLocaleString("pt-BR")} produtos
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={page === 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground transition hover:bg-accent disabled:opacity-40"
-              >
-                ← Anterior
-              </button>
-              <span className="min-w-[6rem] text-center text-xs text-muted-foreground">
-                Página {page} de {Math.ceil(totalRows / PAGE_SIZE)}
-              </span>
-              <button
-                type="button"
-                disabled={page >= Math.ceil(totalRows / PAGE_SIZE)}
-                onClick={() => setPage((p) => p + 1)}
-                className="rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground transition hover:bg-accent disabled:opacity-40"
-              >
-                Próxima →
-              </button>
-            </div>
-          </div>
-        )}
+        <Paginacao page={page} pageSize={PAGE_SIZE} total={totalRows} nome="produtos" onPage={setPage} />
       </Card>
       )}
 
@@ -2351,7 +2256,7 @@ export function ProdutosPanel({
                 </div>
                 <div>
                   <span className="block text-[10px] uppercase text-muted-foreground">Preço</span>
-                  <span className="text-foreground">{deleting.preco ? `R$ ${deleting.preco}` : "—"}</span>
+                  <span className="text-foreground">{deleting.preco ? fmtBRL(deleting.preco) : "—"}</span>
                 </div>
               </div>
             </div>
@@ -2485,6 +2390,9 @@ function ServicosPanel({
   const [editing, setEditing] = useState<ServicoDTO | null>(null);
   const [rows, setRows] = useState<ServicoDTO[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const [statusFilter, setStatusFilter] = useState(FILTRO_TODOS);
+  const [categoriaFilter, setCategoriaFilter] = useState(FILTRO_TODOS);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [servCategorias, setServCategorias] = useState<CategoriaCadastroDTO[]>([]);
@@ -2556,11 +2464,27 @@ function ServicosPanel({
     void refresh();
   }, [refresh]);
 
-  const visibleRows = useMemo(() => {
-    const ordenados = ordenarPorNome(rows, (s) => s.nome);
-    if (!filterQuery.trim()) return ordenados;
-    return ordenados.filter((s) => correspondeBuscaCadastro([s.nome, s.categoria], filterQuery));
-  }, [rows, filterQuery]);
+  const visibleRows = useMemo(
+    () =>
+      ordenarPorNome(rows, (s) => s.nome).filter(
+        (s) =>
+          (statusFilter === FILTRO_TODOS || s.status === statusFilter) &&
+          (categoriaFilter === FILTRO_TODOS || chaveNomeCadastro(s.categoria) === chaveNomeCadastro(categoriaFilter)) &&
+          correspondeBuscaCadastro([s.nome, s.categoria], filterQuery)
+      ),
+    [rows, filterQuery, statusFilter, categoriaFilter]
+  );
+
+  const filtros: FiltroLista[] = [
+    { label: "Status", value: statusFilter, onChange: setStatusFilter, opcoes: ["Ativo", "Inativo", "Incompleto"] },
+    {
+      label: "Categoria",
+      value: categoriaFilter,
+      onChange: setCategoriaFilter,
+      todos: "Todas",
+      opcoes: unirNomesCadastro(rows.map((s) => s.categoria).filter((c) => c !== "—")),
+    },
+  ];
 
   return (
     <div className="w-full min-w-0">
@@ -2570,9 +2494,14 @@ function ServicosPanel({
         onNew={openNewService}
         filterQuery={filterQuery}
         onFilterQueryChange={setFilterQuery}
+        onFilterClick={() => setShowFilters(!showFilters)}
+        filtrosAtivos={contarFiltrosAtivos(filtros)}
+        onExport={() => baixarPlanilha("servicos", "Serviços", COLUNAS_SERVICOS, visibleRows)}
       />
+      {showFilters && <PainelFiltros filtros={filtros} />}
       {loading && <div className="mb-3 text-sm text-muted-foreground">Carregando serviços…</div>}
       {err && <div className="mb-3 text-sm text-destructive">{err}</div>}
+      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome="serviços" filtrando={rows.length > 0} />}
       <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {visibleRows.map((s) => (
           <Card
@@ -2621,12 +2550,12 @@ function ServicosPanel({
             <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
               <Stat label="Tempo médio" value={s.tempo} />
               <Stat label="Garantia" value={`${s.garantia} dias`} />
-              <Stat label="Custo" value={`R$ ${s.custo}`} />
-              <Stat label="Preço" value={s.preco ? `R$ ${s.preco}` : "—"} />
+              <Stat label="Custo" value={fmtBRL(s.custo)} />
+              <Stat label="Preço" value={s.preco ? fmtBRL(s.preco) : "—"} />
             </div>
             <div className="mt-4 flex items-center justify-between border-t border-border pt-4 text-xs">
               <div className="text-muted-foreground">Margem</div>
-              <div className="font-semibold text-primary">{s.margem ? `${s.margem.toFixed(1)}%` : "—"}</div>
+              <div className="font-semibold text-primary">{s.margem ? fmtPorcento(s.margem) : "—"}</div>
             </div>
             <div className="mt-3 flex items-center gap-2">
               <Badge>OS</Badge>
@@ -2850,6 +2779,9 @@ function FornecedoresPanel({
   const m = useToggle();
   const [rows, setRows] = useState<FornecedorDTO[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const [statusFilter, setStatusFilter] = useState(FILTRO_TODOS);
+  const [cnpjFilter, setCnpjFilter] = useState(FILTRO_TODOS);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [saving, startSaving] = useTransition();
@@ -2896,14 +2828,25 @@ function FornecedoresPanel({
   }, [refresh]);
 
   const visibleRows = useMemo(() => {
-    const ordenados = ordenarPorNome(rows, (f) => f.nome);
-    if (!filterQuery.trim()) return ordenados;
     const qDigitos = digitosCadastro(filterQuery);
-    return ordenados.filter((f) =>
-      correspondeBuscaCadastro([f.nome, f.razaoSocial, f.cnpj, f.contato, f.whatsapp, f.email], filterQuery) ||
-      (qDigitos.length >= 3 && [f.cnpj, f.whatsapp].some((v) => digitosCadastro(v).includes(qDigitos)))
+    return ordenarPorNome(rows, (f) => f.nome).filter(
+      (f) =>
+        (statusFilter === FILTRO_TODOS || f.status === statusFilter) &&
+        (cnpjFilter === FILTRO_TODOS || (f.cnpj !== "—") === (cnpjFilter === "com")) &&
+        (correspondeBuscaCadastro([f.nome, f.razaoSocial, f.cnpj, f.contato, f.whatsapp, f.email], filterQuery) ||
+          (qDigitos.length >= 3 && [f.cnpj, f.whatsapp].some((v) => digitosCadastro(v).includes(qDigitos))))
     );
-  }, [rows, filterQuery]);
+  }, [rows, filterQuery, statusFilter, cnpjFilter]);
+
+  const filtros: FiltroLista[] = [
+    { label: "Status", value: statusFilter, onChange: setStatusFilter, opcoes: ["Ativo", "Inativo"] },
+    {
+      label: "CNPJ",
+      value: cnpjFilter,
+      onChange: setCnpjFilter,
+      opcoes: [{ value: "com", label: "Com CNPJ" }, { value: "sem", label: "Sem CNPJ" }],
+    },
+  ];
 
   return (
     <div className="w-full min-w-0">
@@ -2916,14 +2859,18 @@ function FornecedoresPanel({
         }}
         filterQuery={filterQuery}
         onFilterQueryChange={setFilterQuery}
+        onFilterClick={() => setShowFilters(!showFilters)}
+        filtrosAtivos={contarFiltrosAtivos(filtros)}
       />
+      {showFilters && <PainelFiltros filtros={filtros} />}
       {loading && <div className="mb-3 text-sm text-muted-foreground">Carregando fornecedores…</div>}
       {err && <div className="mb-3 text-sm text-destructive">{err}</div>}
-      <Card className="overflow-hidden">
+      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome="fornecedores" filtrando={rows.length > 0} />}
+      <Card className={visibleRows.length === 0 ? "hidden" : "overflow-hidden"}>
         <div className="w-full min-w-0 max-w-full overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground">
-              <tr>{["Fornecedor", "CNPJ", "Contato", "Categoria", "Prazo", "Pagamento", "Última compra", "Status"].map((h) => <th key={h} className="px-4 py-3 text-left font-medium">{h}</th>)}</tr>
+              <tr>{["Fornecedor", "CNPJ", "Contato", "O que fornece", "Prazo", "Pagamento", "Última alteração", "Status"].map((h) => <th key={h} className="px-4 py-3 text-left font-medium">{h}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-border">
               {visibleRows.map((f) => (
@@ -2941,10 +2888,10 @@ function FornecedoresPanel({
                     <div>{f.whatsapp !== "—" ? f.whatsapp : f.contato}</div>
                     <div className="text-xs text-muted-foreground">{f.email}</div>
                   </td>
-                  <td className="px-4 py-3"><Badge>{"—"}</Badge></td>
+                  <td className="max-w-[16rem] truncate px-4 py-3 text-foreground" title={f.produtos || undefined}>{f.produtos || "—"}</td>
                   <td className="px-4 py-3 text-foreground">{f.prazo}</td>
                   <td className="px-4 py-3 text-foreground">{f.pagamento}</td>
-                  <td className="px-4 py-3 text-muted-foreground">{f.ultima}</td>
+                  <td className="px-4 py-3 text-muted-foreground">{f.alteradoEm}</td>
                   <td className="px-4 py-3">
                     <button
                       disabled={saving}
@@ -3097,7 +3044,12 @@ function TecnicosPanel({
 }) {
   const m = useToggle();
   const [rows, setRows] = useState<TecnicoDTO[]>([]);
+  /** Ordens reais por técnico; `null` enquanto não carregou (ou se a leitura falhou). */
+  const [ordens, setOrdens] = useState<Awaited<ReturnType<typeof contarOrdensPorTecnico>> | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const [statusFilter, setStatusFilter] = useState(FILTRO_TODOS);
+  const [cargoFilter, setCargoFilter] = useState(FILTRO_TODOS);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [saving, startSaving] = useTransition();
@@ -3126,6 +3078,8 @@ function TecnicosPanel({
       try {
         const data = await listTecnicos(storeId);
         setRows(data);
+        // Contagem à parte: se ela falhar, a lista de técnicos continua na tela.
+        contarOrdensPorTecnico(storeId).then(setOrdens).catch(() => setOrdens(null));
       } catch (e) {
         setErr(e instanceof Error ? e.message : "Falha ao carregar técnicos");
       } finally {
@@ -3139,13 +3093,21 @@ function TecnicosPanel({
     void refresh();
   }, [refresh]);
 
-  const visibleRows = useMemo(() => {
-    const ordenados = ordenarPorNome(rows, (t) => t.name);
-    if (!filterQuery.trim()) return ordenados;
-    return ordenados.filter((t) =>
-      correspondeBuscaCadastro([t.name, t.email, t.phone, t.role, t.specialty], filterQuery)
-    );
-  }, [rows, filterQuery]);
+  const visibleRows = useMemo(
+    () =>
+      ordenarPorNome(rows, (t) => t.name).filter(
+        (t) =>
+          (statusFilter === FILTRO_TODOS || t.active === (statusFilter === "Ativo")) &&
+          (cargoFilter === FILTRO_TODOS || chaveNomeCadastro(t.role) === chaveNomeCadastro(cargoFilter)) &&
+          correspondeBuscaCadastro([t.name, t.email, t.phone, t.role, t.specialty], filterQuery)
+      ),
+    [rows, filterQuery, statusFilter, cargoFilter]
+  );
+
+  const filtros: FiltroLista[] = [
+    { label: "Status", value: statusFilter, onChange: setStatusFilter, opcoes: ["Ativo", "Inativo"] },
+    { label: "Cargo", value: cargoFilter, onChange: setCargoFilter, opcoes: unirNomesCadastro(rows.map((t) => t.role)) },
+  ];
 
   return (
     <div className="w-full min-w-0">
@@ -3155,9 +3117,13 @@ function TecnicosPanel({
         onNew={m.openIt}
         filterQuery={filterQuery}
         onFilterQueryChange={setFilterQuery}
+        onFilterClick={() => setShowFilters(!showFilters)}
+        filtrosAtivos={contarFiltrosAtivos(filtros)}
       />
+      {showFilters && <PainelFiltros filtros={filtros} />}
       {loading && <div className="mb-3 text-sm text-muted-foreground">Carregando técnicos…</div>}
       {err && <div className="mb-3 text-sm text-destructive">{err}</div>}
+      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome="técnicos / funcionários" filtrando={rows.length > 0} />}
       <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {visibleRows.map((t) => (
           <Card
@@ -3206,23 +3172,19 @@ function TecnicosPanel({
             </div>
             <div className="mt-4 text-xs text-muted-foreground">Especialidade</div>
             <div className="text-sm text-foreground">{t.specialty || "—"}</div>
-            <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+            <div className="mt-4 grid grid-cols-2 gap-2 text-center">
               <div className="rounded-lg bg-surface py-2">
-                <div className="text-[10px] uppercase text-muted-foreground">Abertas</div>
-                <div className="text-sm font-bold text-foreground">0</div>
+                <div className="text-[10px] uppercase text-muted-foreground">OS abertas</div>
+                <div className="text-sm font-bold text-foreground">{ordens?.[t.id]?.abertas ?? "—"}</div>
               </div>
               <div className="rounded-lg bg-surface py-2">
-                <div className="text-[10px] uppercase text-muted-foreground">Concluídas</div>
-                <div className="text-sm font-bold text-foreground">0</div>
-              </div>
-              <div className="rounded-lg bg-surface py-2">
-                <div className="text-[10px] uppercase text-muted-foreground">Tempo</div>
-                <div className="text-sm font-bold text-foreground">—</div>
+                <div className="text-[10px] uppercase text-muted-foreground">OS entregues</div>
+                <div className="text-sm font-bold text-foreground">{ordens?.[t.id]?.entregues ?? "—"}</div>
               </div>
             </div>
             <div className="mt-3 flex items-center justify-between text-xs">
               <Badge tone="primary">{t.role || "Técnico"}</Badge>
-              <span className="text-muted-foreground">Comissão {Number(t.commissionPercent || 0)}%</span>
+              <span className="text-muted-foreground">Comissão {Number(t.commissionPercent || 0).toLocaleString("pt-BR")}%</span>
             </div>
           </Card>
         ))}
@@ -3335,6 +3297,10 @@ function EquipamentosPanel({
   const m = useToggle();
   const [rows, setRows] = useState<EquipamentoModeloDTO[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const [statusFilter, setStatusFilter] = useState(FILTRO_TODOS);
+  const [marcaFilter, setMarcaFilter] = useState(FILTRO_TODOS);
+  const [tipoFilter, setTipoFilter] = useState(FILTRO_TODOS);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [saving, startSaving] = useTransition();
@@ -3377,11 +3343,23 @@ function EquipamentosPanel({
     void refresh();
   }, [refresh]);
 
-  const visibleRows = useMemo(() => {
-    const ordenados = ordenarPorNome(rows, (e) => `${e.brand} ${e.name}`);
-    if (!filterQuery.trim()) return ordenados;
-    return ordenados.filter((e) => correspondeBuscaCadastro([e.name, e.brand, e.type], filterQuery));
-  }, [rows, filterQuery]);
+  const visibleRows = useMemo(
+    () =>
+      ordenarPorNome(rows, (e) => `${e.brand} ${e.name}`).filter(
+        (e) =>
+          (statusFilter === FILTRO_TODOS || e.active === (statusFilter === "Ativo")) &&
+          (marcaFilter === FILTRO_TODOS || chaveNomeCadastro(e.brand) === chaveNomeCadastro(marcaFilter)) &&
+          (tipoFilter === FILTRO_TODOS || chaveNomeCadastro(e.type) === chaveNomeCadastro(tipoFilter)) &&
+          correspondeBuscaCadastro([e.name, e.brand, e.type], filterQuery)
+      ),
+    [rows, filterQuery, statusFilter, marcaFilter, tipoFilter]
+  );
+
+  const filtros: FiltroLista[] = [
+    { label: "Status", value: statusFilter, onChange: setStatusFilter, opcoes: ["Ativo", "Inativo"] },
+    { label: "Marca", value: marcaFilter, onChange: setMarcaFilter, todos: "Todas", opcoes: unirNomesCadastro(rows.map((e) => e.brand)) },
+    { label: "Tipo", value: tipoFilter, onChange: setTipoFilter, opcoes: unirNomesCadastro(rows.map((e) => e.type)) },
+  ];
 
   return (
     <div className="w-full min-w-0">
@@ -3394,9 +3372,14 @@ function EquipamentosPanel({
         }}
         filterQuery={filterQuery}
         onFilterQueryChange={setFilterQuery}
+        onFilterClick={() => setShowFilters(!showFilters)}
+        filtrosAtivos={contarFiltrosAtivos(filtros)}
+        onExport={() => baixarPlanilha("equipamentos", "Equipamentos", COLUNAS_EQUIPAMENTOS, visibleRows)}
       />
+      {showFilters && <PainelFiltros filtros={filtros} />}
       {loading && <div className="mb-3 text-sm text-muted-foreground">Carregando equipamentos…</div>}
       {err && <div className="mb-3 text-sm text-destructive">{err}</div>}
+      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome="equipamentos / modelos" filtrando={rows.length > 0} />}
       <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {visibleRows.map((e) => (
           <Card
@@ -3457,27 +3440,6 @@ function EquipamentosPanel({
               <div>
                 <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Checklist recomendado</div>
                 <div className="mt-1 flex flex-wrap gap-1">{(e.recommendedChecklist || []).map((p) => <Badge key={p} tone="success">{p}</Badge>)}</div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Badge tone="primary"><Sparkles className="mr-1 inline h-3 w-3" />Base IA</Badge>
-                <Badge tone="info">Diagnóstico</Badge>
-                <Badge tone="success">Marketing IA</Badge>
-              </div>
-              <div className="flex items-center gap-2 pt-2">
-                <button
-                  disabled
-                  title="Usar no diagnóstico IA — em breve"
-                  className="flex flex-1 cursor-not-allowed items-center justify-center gap-1 rounded-md bg-primary/10 px-2 py-1.5 text-[11px] font-medium text-muted-foreground opacity-50"
-                >
-                  <Sparkles className="h-3 w-3" /> Usar no diagnóstico IA
-                </button>
-                <button
-                  disabled
-                  title="Gerar conteúdo Marketing — em breve"
-                  className="flex flex-1 cursor-not-allowed items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-1.5 text-[11px] text-muted-foreground opacity-50"
-                >
-                  Gerar conteúdo Marketing
-                </button>
               </div>
             </div>
           </Card>
