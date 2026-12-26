@@ -13,7 +13,7 @@ import type { NomesDaLoja } from "@/app/actions/cadastro-nomes"
 
 const h = vi.hoisted(() => ({
   capabilities: { version: 1, business: { primaryBranch: "assistencia" } } as unknown,
-  carregar: vi.fn(), juntar: vi.fn(), desfazer: vi.fn(), avisar: vi.fn(),
+  carregar: vi.fn(), ligar: vi.fn(), juntar: vi.fn(), desfazer: vi.fn(), avisar: vi.fn(),
   toastError: vi.fn(), toastSuccess: vi.fn(),
   listCategorias: vi.fn(), listMarcas: vi.fn(), upsertCategoria: vi.fn(), upsertMarca: vi.fn(),
   upsertTecnico: vi.fn(async () => ({})), upsertEquipamentoModelo: vi.fn(async () => ({})),
@@ -38,6 +38,7 @@ vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLiv
 vi.mock("@/app/actions/estoque", () => ({ getEstoqueResumo: vi.fn(async () => null) }))
 vi.mock("@/app/actions/cadastro-nomes", () => ({ carregarNomesDaLoja: h.carregar, juntarNomesDaLoja: h.juntar, desfazerNomesDaLoja: h.desfazer }))
 vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEmpresaPorCnpj: vi.fn(), buscarEnderecoPorCep: vi.fn() }))
+vi.mock("@/app/actions/cadastro-clube", () => ({ carregarClubeDasCategorias: vi.fn(async () => null), ligarCategoriaAoClube: h.ligar }))
 vi.mock("@/app/actions/cadastros", () => ({
   listCategorias: h.listCategorias, listMarcas: h.listMarcas, upsertCategoria: h.upsertCategoria, upsertMarca: h.upsertMarca,
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),
@@ -93,6 +94,7 @@ beforeEach(() => {
   h.carregar.mockResolvedValue(dados())
   h.juntar.mockResolvedValue({ ok: true, registros: 35 })
   h.desfazer.mockResolvedValue({ ok: true, registros: 4 })
+  h.ligar.mockResolvedValue({ ok: true })
   h.listCategorias.mockResolvedValue([cat("c1", "Eletrônicos"), cat("c2", "Mochilas"), cat("c3", "Limpeza", "geral")])
   h.listMarcas.mockResolvedValue([cat("m1", "KAIDI", "")])
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) })))
@@ -201,6 +203,140 @@ describe("renomear em Categorias e marcas", () => {
     await editar("Limpeza", "Limpeza geral")
     await waitFor(() => expect(h.upsertCategoria).toHaveBeenCalledWith("loja-a", expect.objectContaining({ id: "c3", name: "Limpeza geral", type: "geral" })))
     expect(h.juntar).not.toHaveBeenCalled()
+  })
+})
+
+describe("grupo do Clube", () => {
+  const clube = (over: object = {}) => ({
+    podeLigar: true, grupos: [{ code: "gerais", label: "Outros acessórios", cashback: "1% a 3%" }, { code: "cabos", label: "Cabos", cashback: "3% a 7%" }],
+    nomes: { "eletrônicos": "gerais", brinquedos: "gerais", mochilas: "gerais", cabos: "cabos" }, ...over,
+  })
+  const escolher = (campo: HTMLElement, valor: string) => fireEvent.change(campo, { target: { value: valor } })
+  const marcarAMao = (janela: HTMLElement, nomes: string[], final: string) => {
+    for (const nome of nomes) fireEvent.click(within(janela).getByRole("checkbox", { name: nome, hidden: true }))
+    const campos = within(janela).getAllByRole("textbox", { name: "Nome que fica", hidden: true })
+    fireEvent.change(campos[campos.length - 1], { target: { value: final } })
+    fireEvent.click(within(janela).getByRole("button", { name: /^(Renomear|Juntar \d)/, hidden: true }))
+  }
+
+  it("Arrumar nomes: o nome novo já vem com o grupo de hoje, e a escolha vai junto", async () => {
+    h.carregar.mockResolvedValue(dados({ clube: clube() }))
+    const janela = await abrirJanela()
+    fireEvent.click(within(janela).getByRole("checkbox", { name: "Corrigir Eletrônicos, eletronicos" }))
+    fireEvent.change(within(janela).getByRole("textbox", { name: "brinquedos fica como" }), { target: { value: "brinquedos e jogos" } })
+    fireEvent.click(within(janela).getByRole("button", { name: "Corrigir 1 nome em 33 produtos" }))
+    const grupo = within(janela).getByRole<HTMLSelectElement>("combobox", { name: "Grupo de “Brinquedos e jogos” no Clube" })
+    expect(grupo.value).toBe("gerais")
+    escolher(grupo, "cabos")
+    fireEvent.click(within(janela).getByRole("button", { name: "Confirmar mudança" }))
+    await waitFor(() => expect(h.juntar).toHaveBeenCalledExactlyOnceWith("loja-a", { tipo: "categoria", trocas: [{ de: ["brinquedos"], para: "brinquedos e jogos", grupo: "cabos" }] }))
+  })
+
+  it("nomes de grupos diferentes: não grava sem escolher; “sem cashback” é uma escolha", async () => {
+    h.carregar.mockResolvedValue(dados({ clube: clube({ nomes: { "eletrônicos": "cabos", mochilas: "gerais" } }) }))
+    const janela = await abrirJanela()
+    marcarAMao(janela, ["Eletrônicos", "Mochilas"], "Diversos")
+    fireEvent.click(within(janela).getByRole("button", { name: "Confirmar mudança" }))
+    expect(within(janela).getByRole("alert").textContent).toContain("Escolha o grupo do Clube para “Diversos”.")
+    expect(h.juntar).not.toHaveBeenCalled()
+    escolher(within(janela).getByRole("combobox", { name: "Grupo de “Diversos” no Clube" }), "sem")
+    fireEvent.click(within(janela).getByRole("button", { name: "Confirmar mudança" }))
+    await waitFor(() => expect(h.juntar).toHaveBeenCalledOnce())
+    expect(h.juntar.mock.calls[0][1].trocas).toEqual([expect.objectContaining({ para: "Diversos", grupo: null })])
+  })
+
+  it("várias correções: uma pergunta por nome final, com a que falta escolher primeiro", async () => {
+    h.carregar.mockResolvedValue(dados({
+      nomes: { ...dados().nomes, categoria: [n("brinquedos", 3), n("mochilas", 2), n("capas", 1)] },
+      clube: clube({ nomes: { brinquedos: "gerais", mochilas: "gerais", capas: "cabos" } }),
+    }))
+    const janela = await abrirJanela()
+    for (const [de, para] of [["brinquedos", "Presentes"], ["mochilas", "Diversos"], ["capas", "Diversos"]])
+      fireEvent.change(within(janela).getByRole("textbox", { name: `${de} fica como` }), { target: { value: para } })
+    fireEvent.click(within(janela).getByRole("button", { name: "Corrigir 3 nomes em 6 produtos" }))
+    const campos = within(janela).getAllByRole<HTMLSelectElement>("combobox")
+    expect(campos.map((c) => c.value)).toEqual(["", "gerais"])
+    escolher(campos[0], "cabos")
+    fireEvent.click(within(janela).getByRole("button", { name: "Confirmar mudança" }))
+    await waitFor(() => expect(h.juntar).toHaveBeenCalledOnce())
+    expect(h.juntar.mock.calls[0][1].trocas.map((t: { para: string; grupo: string }) => [t.para, t.grupo])).toEqual([["Presentes", "gerais"], ["Diversos", "cabos"], ["Diversos", "cabos"]])
+  })
+
+  it("nome final que já está no Clube não pergunta, mas avisa quando o cashback muda", async () => {
+    h.carregar.mockResolvedValue(dados({ clube: clube() }))
+    const janela = await abrirJanela()
+    marcarAMao(janela, ["Mochilas"], "Cabos")
+    expect(within(janela).queryByRole("combobox")).toBeNull()
+    expect(within(janela).getByText("O cashback muda para parte dos produtos: “Cabos” fica em Cabos (3% a 7%).")).toBeTruthy()
+    fireEvent.click(within(janela).getByRole("button", { name: "Confirmar mudança" }))
+    await waitFor(() => expect(h.juntar).toHaveBeenCalledExactlyOnceWith("loja-a", { tipo: "categoria", trocas: [{ de: ["Mochilas"], para: "Cabos" }] }))
+  })
+
+  const abrirForm = async (titulo: string | null, nome: string) => {
+    await abrirAba("Categorias e marcas")
+    await screen.findByRole("button", { name: "Arrumar nomes" })
+    fireEvent.click(titulo ? screen.getByTitle(titulo) : screen.getAllByRole("button", { name: "Novo" })[0])
+    if (nome) fireEvent.change(screen.getByRole("textbox", { name: /^Nome/ }), { target: { value: nome } })
+  }
+  const campoGrupo = () => screen.getByRole<HTMLSelectElement>("combobox", { name: /^Grupo no Clube/ })
+  const salvar = () => fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
+
+  it("Nova categoria: exige escolher e liga pelo nome que ficou gravado", async () => {
+    h.carregar.mockResolvedValue(dados({ clube: clube() }))
+    h.upsertCategoria.mockResolvedValue({ id: "c9", name: "Tripés" })
+    await abrirForm(null, "tripés")
+    salvar()
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith("Escolha o grupo do Clube ou “Sem cashback nem pontos”."))
+    expect(h.upsertCategoria).not.toHaveBeenCalled()
+    escolher(campoGrupo(), "gerais")
+    salvar()
+    await waitFor(() => expect(h.ligar).toHaveBeenCalledExactlyOnceWith("loja-a", { nome: "Tripés", grupo: "gerais" }))
+    await waitFor(() => expect(h.toastSuccess).toHaveBeenCalledWith("Categoria cadastrada."))
+  })
+
+  it("Clube que não respondeu ao gravar: diz que a categoria ficou salva, mas fora do Clube", async () => {
+    h.carregar.mockResolvedValue(dados({ clube: clube() }))
+    h.upsertCategoria.mockResolvedValue({ id: "c9", name: "Tripés" })
+    h.ligar.mockResolvedValue({ ok: false, message: "Não foi possível mudar o Clube agora. Tente de novo." })
+    await abrirForm(null, "Tripés")
+    escolher(campoGrupo(), "gerais")
+    salvar()
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(expect.stringContaining("A categoria foi salva, mas não entrou no Clube.")))
+    expect(h.toastSuccess).not.toHaveBeenCalled()
+  })
+
+  it("só categoria de produto pergunta; marca, serviço e tag não", async () => {
+    h.carregar.mockResolvedValue(dados({ clube: clube() }))
+    await abrirForm(null, "Tripés")
+    expect(campoGrupo()).toBeTruthy()
+    fireEvent.change(screen.getByRole("combobox", { name: "Tipo" }), { target: { value: "servico" } })
+    expect(screen.queryByRole("combobox", { name: /^Grupo no Clube/ })).toBeNull()
+  })
+
+  it("Editar: renomear leva o grupo de hoje; categoria fora do Clube pode entrar sem mudar o nome", async () => {
+    h.carregar.mockResolvedValue(dados({ clube: clube({ nomes: { mochilas: "gerais" } }) }))
+    await abrirForm("Editar Mochilas", "Mochilas e bolsas")
+    expect(campoGrupo().value).toBe("gerais")
+    salvar()
+    await waitFor(() => expect(h.juntar).toHaveBeenCalledExactlyOnceWith("loja-a", { tipo: "categoria", trocas: [{ de: ["Mochilas"], para: "Mochilas e bolsas", grupo: "gerais" }] }))
+    cleanup()
+    h.upsertCategoria.mockResolvedValue({ id: "c1", name: "Eletrônicos" })
+    await abrirForm("Editar Eletrônicos", "")
+    expect(campoGrupo().value).toBe("sem")
+    escolher(campoGrupo(), "cabos")
+    salvar()
+    await waitFor(() => expect(h.ligar).toHaveBeenCalledExactlyOnceWith("loja-a", { nome: "Eletrônicos", grupo: "cabos" }))
+  })
+
+  it("quem não cuida do Clube vê o aviso, sem a lista de grupos", async () => {
+    h.carregar.mockResolvedValue(dados({ clube: clube({ podeLigar: false }) }))
+    h.upsertCategoria.mockResolvedValue({ id: "c9", name: "Tripés" })
+    await abrirForm(null, "Tripés")
+    expect(screen.getByText(/ainda não está no Clube/)).toBeTruthy()
+    expect(screen.queryByRole("combobox", { name: /^Grupo no Clube/ })).toBeNull()
+    salvar()
+    await waitFor(() => expect(h.upsertCategoria).toHaveBeenCalledOnce())
+    expect(h.ligar).not.toHaveBeenCalled()
   })
 })
 

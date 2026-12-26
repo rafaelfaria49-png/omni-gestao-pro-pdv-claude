@@ -9,10 +9,12 @@ import { Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import { carregarNomesDaLoja, desfazerNomesDaLoja, juntarNomesDaLoja, type NomesDaLoja } from "@/app/actions/cadastro-nomes";
 import type { JuncaoFeita, ResultadoNomes, TipoNome, TrocaDeNome } from "@/lib/cadastros/nomes-juntar";
-import { compararNomesPtBR, correspondeBuscaCadastro } from "@/lib/cadastros/nome-cadastro";
+import { compararNomesPtBR, correspondeBuscaCadastro, padronizarNomeCadastro } from "@/lib/cadastros/nome-cadastro";
 import { nomePadrao, sugerirGrupos, type GrupoNomes, type NomeEmUso } from "@/lib/cadastros/nomes-parecidos";
 import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync";
+import { grupoDoNome, type ClubeDasCategorias } from "@/lib/loyalty/category-groups";
 import { cn } from "@/lib/utils";
+import { doGrupo, PerguntaClube, precisaDeGrupo, SEM_CASHBACK } from "./clube-categoria";
 import { CartaoFicha, Escolhas } from "./ficha-comum";
 import { botao, Campo, Entrada, FichaJanela, Linha, TituloSecao, useFocoPreso } from "./produto-ficha/estrutura";
 
@@ -37,8 +39,10 @@ export function useNomesDaLoja(storeId: string) {
     try {
       const r = await carregarNomesDaLoja(storeId);
       if (pedido === pedidoRef.current) { setDados(r); setFalhou(false); }
+      return r;
     } catch {
       if (pedido === pedidoRef.current) setFalhou(true);
+      return null;
     }
   }, [storeId]);
   useEffect(() => {
@@ -53,7 +57,7 @@ const gruposPorTipo = (dados: NomesDaLoja) =>
 
 /** Cartão no topo de Categorias e marcas. Só aparece para quem pode mudar. */
 export function NomesRepetidosCartao({ storeId, dados, falhou, recarregar, onMudou }: {
-  storeId: string; dados: NomesDaLoja | null; falhou: boolean; recarregar: () => Promise<void>; onMudou: () => void | Promise<void>;
+  storeId: string; dados: NomesDaLoja | null; falhou: boolean; recarregar: () => Promise<unknown>; onMudou: () => void | Promise<void>;
 }) {
   const [aberta, setAberta] = useState(false);
   const total = useMemo(() => (dados ? Object.values(gruposPorTipo(dados)).flat().length : 0), [dados]);
@@ -82,10 +86,38 @@ export function NomesRepetidosCartao({ storeId, dados, falhou, recarregar, onMud
   );
 }
 
-type Pedido = { texto: string; botao: string; executar: () => Promise<ResultadoNomes>; pronto: (registros: number) => string };
+/** `nome` = como vai ficar gravado. `sugerido` = grupo de hoje dos nomes que saem; vazio quando eles estão em grupos diferentes. */
+type NoClube = { nome: string; sugerido: string };
+type Pedido = {
+  texto: string; botao: string; pronto: (registros: number) => string;
+  clube?: { perguntas: NoClube[]; mudam: string[] };
+  executar: (grupos: Record<string, string>) => Promise<ResultadoNomes>;
+};
+
+const nomeGravado = (para: string) => padronizarNomeCadastro(para, "rotulo");
+/** O que a junção faz com o cashback: nomes que ainda precisam de grupo e produtos que trocam de grupo. */
+function noClube(clube: ClubeDasCategorias | null | undefined, trocas: TrocaDeNome[]): Pedido["clube"] {
+  if (!clube) return undefined;
+  const perguntas: NoClube[] = [];
+  const mudam: string[] = [];
+  // Duas trocas podem terminar no mesmo nome: é uma pergunta só.
+  const origens = new Map<string, string[]>();
+  for (const { de, para } of trocas) origens.set(nomeGravado(para), [...(origens.get(nomeGravado(para)) ?? []), ...de]);
+  for (const [nome, de] of origens) {
+    const codigos = [...new Set(de.map((n) => grupoDoNome(clube, n)?.code ?? SEM_CASHBACK))];
+    const final = grupoDoNome(clube, nome);
+    if (!final) {
+      const comGrupo = codigos.filter((c) => c !== SEM_CASHBACK);
+      perguntas.push({ nome, sugerido: comGrupo.length > 1 ? "" : comGrupo[0] ?? SEM_CASHBACK });
+    } else if (codigos.some((c) => c !== final.code)) mudam.push(`“${nome}” fica em ${doGrupo(final)}`);
+  }
+  // Quem ainda precisa de escolha vem primeiro: a lista rola.
+  perguntas.sort((a, b) => Number(Boolean(a.sugerido)) - Number(Boolean(b.sugerido)));
+  return perguntas.length || mudam.length ? { perguntas, mudam } : undefined;
+}
 
 function NomesRepetidosJanela({ storeId, dados, recarregar, onMudou, onClose }: {
-  storeId: string; dados: NomesDaLoja; recarregar: () => Promise<void>; onMudou: () => void | Promise<void>; onClose: () => void;
+  storeId: string; dados: NomesDaLoja; recarregar: () => Promise<unknown>; onMudou: () => void | Promise<void>; onClose: () => void;
 }) {
   const grupos = useMemo(() => gruposPorTipo(dados), [dados]);
   const [tipo, setTipo] = useState<TipoNome>(() => TIPOS.find((t) => grupos[t.tipo].length > 0)?.tipo ?? "categoria");
@@ -93,6 +125,7 @@ function NomesRepetidosJanela({ storeId, dados, recarregar, onMudou, onClose }: 
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState("");
   const [recado, setRecado] = useState("");
+  const [escolhas, setEscolhas] = useState<Record<string, string>>({});
   /** Muda a cada gravação: os cartões recomeçam com a sugestão nova. */
   const [rodada, setRodada] = useState(0);
   const travaRef = useRef(false);
@@ -102,23 +135,36 @@ function NomesRepetidosJanela({ storeId, dados, recarregar, onMudou, onClose }: 
   useFocoPreso(janelaRef, () => { if (travaRef.current) return; if (pedido) { setPedido(null); setErro(""); } else onClose(); });
   useEffect(() => { if (pedido) confirmarRef.current?.focus(); }, [pedido]);
 
-  const pedir = (novo: Pedido) => { setErro(""); setRecado(""); setPedido(novo); };
+  const pedir = (novo: Pedido) => {
+    setErro(""); setRecado(""); setPedido(novo);
+    setEscolhas(Object.fromEntries((novo.clube?.perguntas ?? []).map((p) => [p.nome, p.sugerido])));
+  };
   const pedirTrocas = (trocas: TrocaDeNome[], registros: number) => pedir({
     texto: trocas.length === 1
       ? `Trocar ${trocas[0].de.map((n) => `“${n}”`).join(", ")} por “${trocas[0].para.trim()}” em ${quantos(registros, tipo)}?`
       : `Corrigir ${nomesTxt(trocas.length)} em ${quantos(registros, tipo)}?`,
     botao: "Confirmar mudança",
-    executar: () => juntarNomesDaLoja(storeId, { tipo, trocas }),
+    clube: tipo === "categoria" ? noClube(dados.clube, trocas) : undefined,
+    executar: (escolhidos) => juntarNomesDaLoja(storeId, {
+      tipo,
+      trocas: trocas.map((t) => {
+        const nome = nomeGravado(t.para);
+        if (tipo !== "categoria" || !precisaDeGrupo(dados.clube, nome)) return t;
+        return { ...t, grupo: escolhidos[nome] === SEM_CASHBACK ? null : escolhidos[nome] };
+      }),
+    }),
     pronto: (n) => `Pronto. ${quantos(n, tipo)} ${n === 1 ? "corrigido" : "corrigidos"}.`,
   });
 
   const confirmar = async () => {
     if (!pedido || travaRef.current) return;
+    const falta = pedido.clube?.perguntas.find((p) => !escolhas[p.nome]);
+    if (falta && dados.clube?.podeLigar) { setErro(`Escolha o grupo do Clube para “${falta.nome}”.`); return; }
     travaRef.current = true;
     setGravando(true);
     setErro("");
     try {
-      const r = await pedido.executar();
+      const r = await pedido.executar(escolhas);
       if (!r.ok) { setErro(r.message); return; }
       const frase = pedido.pronto(r.registros);
       setRecado(frase);
@@ -142,6 +188,15 @@ function NomesRepetidosJanela({ storeId, dados, recarregar, onMudou, onClose }: 
 
   const rodape = pedido ? (
     <div aria-busy={gravando} className="flex min-w-0 flex-wrap items-center justify-end gap-2.5">
+      {pedido.clube && dados.clube && (
+        <fieldset disabled={gravando} className="grid max-h-[34dvh] w-full min-w-0 gap-x-5 gap-y-3 overflow-y-auto border-b border-border pb-3.5 sm:grid-cols-2">
+          <legend className="sr-only">Grupo no Clube</legend>
+          {pedido.clube.perguntas.map((p) => (
+            <PerguntaClube key={p.nome} clube={dados.clube!} nome={p.nome} rotulo={`Grupo de “${p.nome}” no Clube`} valor={escolhas[p.nome] ?? ""} erro={Boolean(erro) && !escolhas[p.nome]} onMudar={(g) => { setErro(""); setEscolhas((atual) => ({ ...atual, [p.nome]: g })); }} />
+          ))}
+          {pedido.clube.mudam.length > 0 && <p className="col-span-full min-w-0 break-words text-[13px] leading-[18px] text-muted-foreground">O cashback muda para parte dos produtos: {pedido.clube.mudam.join("; ")}.</p>}
+        </fieldset>
+      )}
       <div role="alert" className="mr-auto min-w-0 basis-72 text-sm text-foreground sm:flex-1">
         <p className="break-words font-semibold">{pedido.texto}</p>
         <p className={cn("mt-0.5 text-[13px]", erro ? "text-destructive" : "text-muted-foreground")}>{erro || "Dá para desfazer depois, em Mudanças feitas."}</p>
