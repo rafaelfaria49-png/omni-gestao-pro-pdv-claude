@@ -13,6 +13,7 @@ import type { StoreCapabilitiesV1 } from "@/lib/capabilities-persistence-v1"
 type Linha = Record<string, unknown>
 const h = vi.hoisted(() => ({
   capabilities: { version: 1, business: { primaryBranch: "assistencia" } } as StoreCapabilitiesV1,
+  loja: "loja-a" as string | null,
   toastError: vi.fn(),
   listClientesPaginado: vi.fn(),
   listProdutosPaginado: vi.fn(),
@@ -33,7 +34,7 @@ vi.mock("@/lib/use-store-business", () => ({ useStoreBusiness: () => ({
   resource: (key: Parameters<typeof resolveBusinessResource>[1]) => resolveBusinessResource(h.capabilities, key, undefined, true),
 }) }))
 vi.mock("@/lib/auth/use-enterprise-permissions", () => ({ useEnterprisePermissions: () => permissoes() }))
-vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: "loja-a" }) }))
+vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: h.loja }) }))
 vi.mock("@/components/configuracoes-v3/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock("sonner", () => ({ toast: { error: h.toastError, success: vi.fn(), info: vi.fn() } }))
 vi.mock("@/app/actions/produto-ficha", () => ({
@@ -82,6 +83,7 @@ const semNbsp = (t: string | null | undefined) => (t ?? "").replace(/\u00a0/g, "
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.loja = "loja-a"
   h.listClientesPaginado.mockImplementation(async (_loja: string, o: { q?: string; page?: number }) =>
     o.q ? { clientes: [cliente("c900", "Zulmira Antiga")], total: 1, etiquetas: ["VIP"] }
       : { clientes: [cliente(`c${o.page}`, `Cliente página ${o.page}`)], total: 731, etiquetas: ["VIP"] })
@@ -267,5 +269,24 @@ describe("Painel inicial", () => {
     render(React.createElement(CadastrosHub))
     expect(await screen.findByText("1.234")).toBeTruthy()
     expect(screen.queryByText("+0")).toBeNull()
+  })
+})
+
+describe("Enquanto a loja não é conhecida", () => {
+  it.each([
+    ["Clientes", () => h.listClientesPaginado],
+    ["Produtos", () => h.listProdutosPaginado],
+    ["Fornecedores", () => h.listFornecedores],
+  ])("%s espera a loja antes de consultar o servidor", async (aba, consulta) => {
+    h.loja = null
+    const { rerender } = render(React.createElement(CadastrosHub))
+    fireEvent.click(await screen.findByRole("button", { name: aba }))
+    expect(screen.getByText("Carregando dados da unidade…")).toBeTruthy()
+    expect(consulta()).not.toHaveBeenCalled()
+    h.loja = "loja-a"
+    rerender(React.createElement(CadastrosHub))
+    await waitFor(() => expect(consulta()).toHaveBeenCalled())
+    expect(consulta().mock.calls.map(([loja]: unknown[]) => loja)).not.toContain("")
+    expect(screen.queryByText("Carregando dados da unidade…")).toBeNull()
   })
 })

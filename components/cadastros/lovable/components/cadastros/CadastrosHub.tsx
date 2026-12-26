@@ -173,6 +173,8 @@ export function CadastrosHub() {
   const somenteTelas = !technical && business.ready && business.permissions?.hubs.cadastros === true && business.resource("service.technical").requested;
   const abaVisivel = (id: string) => visibleTab(id) || (id === "servicos" && somenteTelas);
   const selectedTab = abaVisivel(tab) ? tab : "dashboard";
+  // Aberta direto pelo endereço, a aba espera a loja: pedido sem loja é recusado pelo servidor.
+  const esperandoLoja = !storeId && ["dashboard", "clientes", "produtos", "fornecedores", "categorias"].includes(selectedTab);
   const celular = useCelular();
   // Quem só consulta preços de telas não cadastra serviço: o botão do topo volta a perguntar o que criar.
   const novoDaAba = selectedTab === "servicos" && somenteTelas ? undefined : NOVO[selectedTab];
@@ -224,7 +226,7 @@ export function CadastrosHub() {
 
       {/* CONTENT */}
       <main className="w-full min-w-0 pt-5">
-        {(loadingAparelhos || (selectedTab === "dashboard" && !storeId)) && (
+        {(loadingAparelhos || esperandoLoja) && (
           <p role="status" className="text-sm text-muted-foreground">Carregando dados da unidade…</p>
         )}
         {selectedTab === "dashboard" && storeId && !loadingAparelhos && (
@@ -241,7 +243,7 @@ export function CadastrosHub() {
             }}
           />
         )}
-        {selectedTab === "clientes" && (
+        {selectedTab === "clientes" && !esperandoLoja && (
           <ClientesPanel
             key={storeId}
             storeId={storeId}
@@ -249,7 +251,7 @@ export function CadastrosHub() {
             onAutoOpenConsumed={() => setAutoOpenNew(null)}
           />
         )}
-        {selectedTab === "produtos" && (
+        {selectedTab === "produtos" && !esperandoLoja && (
           <ProdutosPanel
             key={storeId}
             storeId={storeId}
@@ -275,7 +277,7 @@ export function CadastrosHub() {
             onAutoOpenConsumed={() => setAutoOpenNew(null)}
           />
         )}
-        {selectedTab === "fornecedores" && (
+        {selectedTab === "fornecedores" && !esperandoLoja && (
           <FornecedoresPanel
             storeId={storeId}
             autoOpen={autoOpenNew === "fornecedores"}
@@ -297,7 +299,7 @@ export function CadastrosHub() {
           />
         )}
         {selectedTab === "aparelhos" && visibleTab("aparelhos") && storeId && <AparelhosPanel key={storeId} storeId={storeId} />}
-        {selectedTab === "categorias" && <CategoriasPanel storeId={storeId} />}
+        {selectedTab === "categorias" && !esperandoLoja && <CategoriasPanel storeId={storeId} />}
         {selectedTab === "importacao" && <ImportacaoPanel />}
         {selectedTab === "auditoria" && <AuditoriaPanel />}
       </main>
