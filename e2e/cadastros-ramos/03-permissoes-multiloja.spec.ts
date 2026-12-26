@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test"
 import {
   STORES, USERS, capabilitiesOf, closeDb, field, login, openCadastrosProdutos, openGeral, openNewProduct,
-  productModal, readDb, rowOf, saveProductAndConfirm, searchProduct, switchStore,
+  productModal, ramoNoTopo, readDb, rowOf, saveProductAndConfirm, searchProduct, switchStore,
 } from "./support"
 
 test.afterAll(closeDb)
@@ -16,7 +16,7 @@ test("Operador sem Configurações não altera ramo; cadastro e loja continuam v
     await page.goto("/dashboard/configuracoes?sec=geral")
     await expect(page).toHaveURL(/\/dashboard\?access=denied/)
     await openCadastrosProdutos(page)
-    await expect(page.getByText("Cadastros: Variedades / Brinquedos")).toBeVisible()
+    await expect(ramoNoTopo(page, "Variedades / Brinquedos")).toBeVisible()
     await expect(page.getByRole("link", { name: "Configurar ramo e recursos" })).toHaveCount(0)
   })
 
@@ -103,7 +103,7 @@ test("Multiloja: produtos e ramo de A não aparecem em B; resposta atrasada de A
 
   await test.step("Listagem e busca de B não exibem produtos de A", async () => {
     await openCadastrosProdutos(page)
-    await expect(page.getByText("Cadastros: Variedades / Brinquedos")).toBeVisible()
+    await expect(ramoNoTopo(page, "Variedades / Brinquedos")).toBeVisible()
     await searchProduct(page, "Pão sintético")
     await expect(page.getByText("Nenhum produto corresponde aos filtros e busca ativos. Ajuste os termos.")).toBeVisible()
     await searchProduct(page, "Capa sintética legado B")

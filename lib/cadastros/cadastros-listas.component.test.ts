@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   contarOrdensPorTecnico: vi.fn(async () => ({}) as Record<string, { abertas: number; entregues: number }>),
   listEquipamentosModelos: vi.fn(async () => [] as unknown[]),
   baixarPlanilha: vi.fn(async () => {}),
+  painel: vi.fn(),
 }))
 
 const permissoes = () => ({ ...getEnterprisePermissions("ADMIN"), platformAuthority: false, workspace: { iaMestre: false, omniAgent: false }, modules: { ai: false, marketplace: true, service: true, deviceCatalog: true } })
@@ -41,12 +42,13 @@ vi.mock("@/app/actions/produto-ficha", () => ({
 }))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
 vi.mock("@/app/actions/estoque", () => ({ getEstoqueResumo: vi.fn(async () => null) }))
+vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEmpresaPorCnpj: vi.fn(), buscarEnderecoPorCep: vi.fn() }))
 vi.mock("@/app/actions/cadastros", () => ({
   listCategorias: vi.fn(async () => []), listMarcas: vi.fn(async () => []),
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),
   upsertCategoria: vi.fn(), upsertMarca: vi.fn(), upsertProduto: vi.fn(),
   lookupProdutoPorBarcodeLocal: vi.fn(), resolverCodigoBarras: vi.fn(),
-  getCadastrosDashboardStats: vi.fn(async () => ({
+  getCadastrosDashboardStats: h.painel.mockImplementation(async () => ({
     kpis: [{ label: "Clientes cadastrados", value: 1234, icon: "Users" }], saude: [],
     produtoAlerts: { estoqueBaixo: 0, semPreco: 0, semFornecedor: 0, margemBaixa: 0, prontosMarketplace: 0 },
     ia: { produtosProntosMarketplace: 0, produtosSemImagem: 0, anunciosPendentes: 0, duplicadosEncontrados: 0, produtosSemNcm: 0 },
@@ -99,8 +101,8 @@ describe("Clientes — loja inteira", () => {
     await abrirAba("Clientes")
     const linha = (await screen.findByText("Cliente página 1")).closest("tr") as HTMLElement
     expect(semNbsp(linha.textContent)).toContain("R$ 1.039,90")
-    expect(screen.getByText("731 clientes")).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: "Próxima →" }))
+    expect(screen.getByText("1 a 100 de 731 clientes")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Próxima página" }))
     expect(await screen.findByText("Cliente página 2")).toBeTruthy()
     expect(ultimaConsulta()[1]).toMatchObject({ page: 2, pageSize: 100 })
   })
@@ -108,15 +110,14 @@ describe("Clientes — loja inteira", () => {
   it("busca e filtros vão ao servidor e voltam para a primeira página", async () => {
     await abrirAba("Clientes")
     await screen.findByText("Cliente página 1")
-    fireEvent.click(screen.getByRole("button", { name: "Próxima →" }))
+    fireEvent.click(screen.getByRole("button", { name: "Próxima página" }))
     await screen.findByText("Cliente página 2")
-    fireEvent.change(screen.getByPlaceholderText("Buscar em clientes…"), { target: { value: "zulmira" } })
+    fireEvent.change(screen.getByPlaceholderText("Nome, telefone, CPF, CNPJ ou cidade"), { target: { value: "zulmira" } })
     expect(await screen.findByText("Zulmira Antiga")).toBeTruthy()
     expect(ultimaConsulta()).toEqual(["loja-a", expect.objectContaining({ q: "zulmira", page: 1 })])
-    fireEvent.click(screen.getByRole("button", { name: "Filtros" }))
-    fireEvent.change(screen.getByLabelText("Tags"), { target: { value: "VIP" } })
+    fireEvent.change(screen.getByLabelText("Etiqueta"), { target: { value: "VIP" } })
     await waitFor(() => expect(ultimaConsulta()[1]).toMatchObject({ page: 1, filters: { tipo: "todos", status: "todos", etiqueta: "VIP" } }))
-    expect(screen.getByRole("button", { name: "Filtros (1)" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Limpar filtros" })).toBeTruthy()
   })
 
   it("resposta atrasada de uma busca antiga não passa por cima da nova", async () => {
@@ -124,7 +125,7 @@ describe("Clientes — loja inteira", () => {
     await abrirAba("Clientes")
     await screen.findByText("Cliente página 1")
     h.listClientesPaginado.mockImplementationOnce(() => new Promise((r) => { soltar = r }))
-    const busca = screen.getByPlaceholderText("Buscar em clientes…")
+    const busca = screen.getByPlaceholderText("Nome, telefone, CPF, CNPJ ou cidade")
     fireEvent.change(busca, { target: { value: "zu" } })
     await waitFor(() => expect(ultimaConsulta()[1]).toMatchObject({ q: "zu" }))
     fireEvent.change(busca, { target: { value: "zulmira" } })
@@ -161,6 +162,40 @@ describe("Produtos", () => {
     expect([lista, linhas.length]).toEqual(["produtos", 250])
   })
 
+  it("uma pendência por vez: a pílula filtra no servidor e o segundo toque volta para todos", async () => {
+    h.painel.mockResolvedValueOnce({ produtoAlerts: { semPreco: 3, estoqueBaixo: 2, semFornecedor: 0, margemBaixa: 0 }, kpis: [], saude: [] })
+      .mockResolvedValueOnce({ produtoAlerts: { semPreco: 3, estoqueBaixo: 2, semFornecedor: 0, margemBaixa: 0 }, kpis: [], saude: [] })
+    await abrirAba("Produtos")
+    const semPreco = await screen.findByRole("button", { name: /Sem preço/ })
+    expect(semPreco.textContent).toContain("3")
+    expect(screen.queryByRole("button", { name: /Sem fornecedor/ })).toBeNull()
+    const filtros = () => (h.listProdutosPaginado.mock.lastCall as [string, { filters: Linha; comFoto?: boolean }])[1]
+    expect(filtros().comFoto).toBe(true)
+    fireEvent.click(semPreco)
+    await waitFor(() => expect(filtros().filters).toMatchObject({ preco: "semPreco", estoque: "todos" }))
+    fireEvent.click(screen.getByRole("button", { name: /Estoque baixo/ }))
+    await waitFor(() => expect(filtros().filters).toMatchObject({ preco: "todos", estoque: "baixo" }))
+    fireEvent.click(screen.getByRole("button", { name: /Estoque baixo/ }))
+    await waitFor(() => expect(filtros().filters).toMatchObject({ preco: "todos", estoque: "todos" }))
+  })
+
+  it("filtra por um fornecedor da loja e diz o que falta em cada produto", async () => {
+    h.listFornecedores.mockResolvedValue([{ id: "f1", nome: "Capas do Centro" }])
+    h.listProdutosPaginado.mockResolvedValue({ total: 2, produtos: [
+      produto("p1", { fornecedor: "Capas do Centro", foto: "https://example.invalid/f.webp" }),
+      produto("p2", { preco: 0, fornecedor: "Capas do Centro", foto: null }),
+    ] })
+    await abrirAba("Produtos")
+    const linha = (nome: string) => screen.getByText(nome).closest("tr") as HTMLElement
+    await screen.findByText("Produto p1")
+    expect(linha("Produto p1").textContent).toContain("Completo")
+    expect(linha("Produto p2").textContent).toContain("Falta preço e foto")
+    expect(within(linha("Produto p2")).getByRole("button", { name: "Pôr preço em Produto p2" })).toBeTruthy()
+    await screen.findByRole("option", { name: "Capas do Centro" })
+    fireEvent.change(screen.getByLabelText("Fornecedor"), { target: { value: "nome:Capas do Centro" } })
+    await waitFor(() => expect((h.listProdutosPaginado.mock.lastCall as [string, { filters: Linha }])[1].filters).toMatchObject({ fornecedor: "todos", fornecedorNome: "Capas do Centro" }))
+  })
+
   it("se uma página falha, avisa e não baixa planilha pela metade", async () => {
     await abrirAba("Produtos")
     await screen.findByText("Produto p1")
@@ -179,28 +214,25 @@ describe("Serviços, fornecedores, técnicos e equipamentos", () => {
     await screen.findByText("Troca de tela")
     const tela = semNbsp(document.body.textContent)
     for (const t of ["R$ 199,90", "R$ 12,50", "93,8%"]) expect(tela).toContain(t)
-    fireEvent.click(screen.getByRole("button", { name: "Filtros" }))
     fireEvent.change(screen.getByLabelText("Categoria"), { target: { value: "Geral" } })
     expect(screen.queryByText("Troca de tela")).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Exportar" }))
     await waitFor(() => expect(h.baixarPlanilha).toHaveBeenCalledWith("servicos", "Serviços", expect.anything(), [expect.objectContaining({ id: "s2" })]))
-    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "Ativo" } })
+    fireEvent.change(screen.getByLabelText("Situação"), { target: { value: "Ativo" } })
     expect(screen.getByText(/Nada encontrado em serviços/)).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: "Limpar Filtros" }))
+    fireEvent.click(screen.getByRole("button", { name: "Limpar filtros" }))
     expect(screen.getByText("Troca de tela")).toBeTruthy()
     expect(screen.getByText("Limpeza")).toBeTruthy()
   })
 
-  it("fornecedores: a data é da última alteração e aparece o que ele fornece", async () => {
+  it("fornecedores: aparece o que ele fornece, sem data que não é de compra", async () => {
     const f = (id: string, nome: string, cnpj: string) => ({ id, nome, razaoSocial: "", cnpj, contato: "—", whatsapp: "—", email: "—", endereco: "", produtos: "Capas e películas", prazo: "—", pagamento: "—", observacoes: "", alteradoEm: "02/12/2026", status: "Ativo" })
     h.listFornecedores.mockResolvedValue([f("f1", "Com Documento", "11.222.333/0001-81"), f("f2", "Sem Documento", "—")])
     await abrirAba("Fornecedores")
     await screen.findByText("Com Documento")
-    expect(screen.getByText("Última alteração")).toBeTruthy()
     expect(screen.queryByText("Última compra")).toBeNull()
     expect(screen.getAllByText("Capas e películas")).toHaveLength(2)
     expect(screen.queryByRole("button", { name: /Exportar/ })).toBeNull()
-    fireEvent.click(screen.getByRole("button", { name: "Filtros" }))
     fireEvent.change(screen.getByLabelText("CNPJ"), { target: { value: "sem" } })
     expect(screen.queryByText("Com Documento")).toBeNull()
     expect(screen.getByText("Sem Documento")).toBeTruthy()

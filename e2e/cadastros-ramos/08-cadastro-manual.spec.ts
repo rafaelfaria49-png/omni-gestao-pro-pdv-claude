@@ -16,7 +16,7 @@ async function bakery(page: Page) {
 
 async function reopen(page: Page, name: string) {
   await searchProduct(page, name)
-  await rowOf(page, name).getByRole("button", { name: /Editar/ }).click()
+  await rowOf(page, name).getByRole("button", { name: /^Abrir/ }).click()
   return productModal(page)
 }
 
@@ -198,7 +198,7 @@ test("Valores inválidos mantêm o texto; vazio e zero não simulam preço ou sa
   const saved = await (await readDb()).produto.findFirstOrThrow({ where: { storeId: A, name } })
   expect(saved).toMatchObject({ price: 0, precoCusto: 0, stock: 0 })
   await searchProduct(page, name)
-  await expect(rowOf(page, name)).toContainText("Incompleto")
+  await expect(rowOf(page, name)).toContainText("Falta preço")
 })
 
 test("Resposta perdida após commit real: consulta canônica sem segunda submissão", async ({ page }) => {

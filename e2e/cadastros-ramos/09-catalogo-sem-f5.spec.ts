@@ -22,7 +22,7 @@ const cartRow = (page: Page): Locator => page.locator("button").filter({ has: pa
 
 async function editarProduto(page: Page, busca: string, patch: { preco?: string; sku?: string }) {
   await searchProduct(page, busca)
-  await rowOf(page, NOME).getByRole("button", { name: /Editar/ }).click()
+  await rowOf(page, NOME).getByRole("button", { name: /^Abrir/ }).click()
   const modal = productModal(page)
   await expect(field(modal, "Nome")).toHaveValue(NOME)
   if (patch.preco) await field(modal, "Preço venda (R$)").fill(patch.preco)
