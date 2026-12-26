@@ -106,12 +106,14 @@ export async function openGeral(page: Page): Promise<Locator> {
   return card
 }
 
+/** Ramo da loja ao lado do título: link para quem configura, texto para os demais. */
+export const ramoNoTopo = (page: Page, ramo: string) => page.locator("main").getByText(ramo, { exact: true })
+
 export async function openCadastrosProdutos(page: Page) {
   await page.goto("/dashboard")
   await page.getByRole("link", { name: /Cadastros HUB/ }).first().click()
   await page.waitForURL(/\/dashboard\/cadastros-v2/)
-  await expect(page.getByRole("heading", { name: "Cadastros HUB" })).toBeVisible()
-  await expect(page.getByText(/^Cadastros: /)).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Cadastros", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Produtos", exact: true }).click()
 }
 
@@ -128,9 +130,7 @@ export function field(scope: Locator, label: string): Locator {
 }
 
 export async function openNewProduct(page: Page): Promise<Locator> {
-  // Botão "Novo" da barra da listagem de Produtos (o do cabeçalho abre o seletor de tipo).
-  const toolbar = page.getByPlaceholder("Buscar em produtos…").locator("xpath=ancestor::div[contains(@class,'mb-4')][1]")
-  await toolbar.getByRole("button", { name: "Novo", exact: true }).click()
+  await page.getByRole("button", { name: "Novo produto", exact: true }).click()
   // No celular a ficha começa pelos caminhos rápidos (código, fala, fotos).
   if (isPhone(page)) await page.getByRole("button", { name: "Preencher sem código", exact: true }).click()
   const modal = productModal(page)
@@ -152,7 +152,7 @@ export async function openProductSection(modal: Locator, title: string) {
 }
 
 export async function searchProduct(page: Page, query: string) {
-  const search = page.getByPlaceholder("Buscar em produtos…")
+  const search = page.getByRole("searchbox", { name: "Buscar", exact: true })
   await search.fill(query)
 }
 

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test"
 import {
   STORES, USERS, capabilitiesOf, closeDb, field, login, openCadastrosProdutos, openGeral, openNewProduct, openProductSection,
-  productModal, readDb, rowOf, saveProductAndConfirm, searchProduct, switchStore,
+  productModal, ramoNoTopo, readDb, rowOf, saveProductAndConfirm, searchProduct, switchStore,
 } from "./support"
 
 test.afterAll(closeDb)
@@ -30,7 +30,7 @@ test("Variedades: peso e grade combinados sem mudar ramo nem ativar aparelhos", 
   expect(settings.printerConfig).toMatchObject({ pdvMainLayout: "classic", pdvParams: { pdvClassicLayout: "lovable", atalhosRapidos: [] } })
 
   await openCadastrosProdutos(page)
-  await expect(page.getByText("Cadastros: Variedades / Brinquedos")).toBeVisible()
+  await expect(ramoNoTopo(page, "Variedades / Brinquedos")).toBeVisible()
   const modal = await openNewProduct(page)
   await expect(modal.getByRole("combobox", { name: "Forma de venda" })).toBeVisible()
   expect(await modal.innerText()).not.toMatch(/Recursos aplicáveis|Modelo compatível|É um acessório/i)
@@ -51,7 +51,7 @@ test("Campos ocultos: editar campo comum preserva vínculos, overrides false, ga
   await searchProduct(page, "E2E-B-LEG")
 
   await test.step("Reabrir e fechar sem salvar não grava nada", async () => {
-    await rowOf(page, "Capa sintética legado B").getByRole("button", { name: /Editar/ }).click()
+    await rowOf(page, "Capa sintética legado B").getByRole("button", { name: /^Abrir/ }).click()
     const modal = productModal(page)
     await expect(field(modal, "Nome")).toHaveValue("Capa sintética legado B")
     expect(await modal.innerText()).not.toMatch(/Modelo compatível|Compatibilidade com aparelhos|É um acessório/i)
@@ -62,7 +62,7 @@ test("Campos ocultos: editar campo comum preserva vínculos, overrides false, ga
   })
 
   await test.step("Patch parcial do preço com seções ocultas", async () => {
-    await rowOf(page, "Capa sintética legado B").getByRole("button", { name: /Editar/ }).click()
+    await rowOf(page, "Capa sintética legado B").getByRole("button", { name: /^Abrir/ }).click()
     const modal = productModal(page)
     await field(modal, "Preço venda (R$)").fill("32,50")
     await saveProductAndConfirm(page)
@@ -93,11 +93,11 @@ test("Assistência legada: recursos pertinentes e vínculos preservados sem grav
   await expect(card.getByRole("checkbox", { name: /Produtos por peso/ })).not.toBeChecked()
 
   await openCadastrosProdutos(page)
-  await expect(page.getByText("Cadastros: Assistência técnica")).toBeVisible()
+  await expect(ramoNoTopo(page, "Assistência técnica")).toBeVisible()
   for (const tab of ["Técnicos", "Equipamentos"]) await expect(page.getByRole("button", { name: tab, exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Produtos", exact: true }).click()
   await searchProduct(page, "E2E-C-LEG")
-  await rowOf(page, "Capa sintética legado C").getByRole("button", { name: /Editar/ }).click()
+  await rowOf(page, "Capa sintética legado C").getByRole("button", { name: /^Abrir/ }).click()
   const modal = productModal(page)
   await expect(modal.getByLabel("Modelo compatível")).toHaveValue("Modelo Sintético X")
   await field(modal, "Nome").fill("Capa sintética legado C revisada")
@@ -134,7 +134,7 @@ test("Acessórios: compatibilidade e acessórios sem assistência técnica", asy
   await test.step("Alterar só a aplicação de acessório não grava a de compatibilidade", async () => {
     const before = await metadataOf("e2e-d-legado")
     await searchProduct(page, "E2E-D-LEG")
-    await rowOf(page, "Película sintética legado D").getByRole("button", { name: /Editar/ }).click()
+    await rowOf(page, "Película sintética legado D").getByRole("button", { name: /^Abrir/ }).click()
     const modal = productModal(page)
     await expect(modal.getByRole("checkbox", { name: "Possui compatibilidade com aparelhos" })).toBeChecked()
     await modal.getByRole("checkbox", { name: "É um acessório para aparelhos" }).check()

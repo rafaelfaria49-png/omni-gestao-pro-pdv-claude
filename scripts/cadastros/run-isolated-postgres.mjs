@@ -31,7 +31,7 @@ try {
       sku: i === 1 ? "IMP-4471" : i === 2 ? "IMP-9902" : i < 8 ? `gc-linha-${i}` : `CI${i}`,
       barcode: i === 0 ? "7892840819170" : i % 5 ? `999${String(i).padStart(10, "0")}` : null,
       category: "CI", brand: i === 1 ? "PILH Marca" : "Synthetic", supplierName: i % 2 ? "FORNECEDOR ALFA CORR001" : "CI Supplier",
-      price: i % 3 ? 10 : 0, stock: 0,
+      price: i % 3 ? 10 : 0, precoCusto: i % 3 === 1 ? 9 : i % 3 ? 5 : 0, stock: 0,
       metadata: i % 17 === 0 ? { ncm: "85061020", importacao: { ultimoLote: lote } } : { fiscal, importacao: { ultimoLote: lote } },
     }
   })

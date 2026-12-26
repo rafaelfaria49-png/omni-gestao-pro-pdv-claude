@@ -71,7 +71,7 @@ async function metadataOf(sku: string) {
 async function abrirProduto(page: Page, sku: string, nome: string): Promise<Locator> {
   await openCadastrosProdutos(page)
   await searchProduct(page, sku)
-  await rowOf(page, nome).getByRole("button", { name: /Editar/ }).click()
+  await rowOf(page, nome).getByRole("button", { name: /^Abrir/ }).click()
   const modal = productModal(page)
   await expect(modal).toBeVisible()
   return modal

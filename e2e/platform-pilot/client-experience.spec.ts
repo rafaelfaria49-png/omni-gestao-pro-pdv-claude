@@ -342,11 +342,10 @@ test("cliente padaria: navegação, estoque e cadastro pela ficha canônica", as
   const weighed = page.locator("tbody tr").filter({ hasText: "Queijo Sintético por Peso CX" })
   await expect(weighed.locator("[data-unidade]")).toHaveAttribute("data-unidade", "KG")
   await expect(weighed).toContainText("venda por peso em preparação")
-  await expect(weighed.getByRole("button", { name: /Estoque/ })).toBeVisible()
+  await expect(weighed.getByRole("button", { name: /^Mexer no estoque/ })).toBeVisible()
 
   const name = "Pão de Queijo Sintético CX"
-  const toolbar = page.getByPlaceholder("Buscar em produtos…").locator("xpath=ancestor::div[contains(@class,'mb-4')][1]")
-  await toolbar.getByRole("button", { name: "Novo", exact: true }).click()
+  await page.getByRole("button", { name: "Novo produto", exact: true }).click()
   let editor = productModal(page)
   await expect(editor.getByLabel("Nome", { exact: true })).toBeFocused()
   await expect(editor).not.toContainText(/IMEI|capinhas|películas|compatibilidade com aparelhos/i)
@@ -357,10 +356,10 @@ test("cliente padaria: navegação, estoque e cadastro pela ficha canônica", as
   expect({ price: created.price, stock: created.stock }).toEqual({ price: 12.5, stock: 0 })
   expect(await db.produto.count({ where: { storeId: B, name } })).toBe(0)
 
-  await page.getByPlaceholder("Buscar em produtos…").fill(name)
+  await page.getByRole("searchbox", { name: "Buscar", exact: true }).fill(name)
   const row = page.locator("tbody tr").filter({ hasText: name })
   await expect(row.locator("[data-unidade]")).toHaveAttribute("data-unidade", "UN")
-  await row.getByRole("button", { name: /Editar/ }).click()
+  await row.getByRole("button", { name: /^Abrir/ }).click()
   editor = productModal(page)
   // A ficha relê o valor salvo no formato do parser canônico (12,5 ou 12,50).
   await expect(field(editor, "Preço venda (R$)")).toHaveValue(/^12,50?$/)
@@ -567,7 +566,7 @@ test("visual: cliente em 1440/1024/390/320 sem overflow, com teclado e menu móv
   await expect(nav).not.toContainText(/IA Mestre|Catálogo de Aparelhos|\bCompat\b|Operações|Marketplace/)
   await page.keyboard.press("Escape")
   await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto("/dashboard/estoque")
-  await page.getByPlaceholder("Buscar em produtos…").focus()
+  await page.getByRole("searchbox", { name: "Buscar", exact: true }).focus()
   await page.keyboard.type("Queijo")
   await expect(page.locator("tbody tr").filter({ hasText: "Queijo Sintético por Peso CX" })).toBeVisible()
 })

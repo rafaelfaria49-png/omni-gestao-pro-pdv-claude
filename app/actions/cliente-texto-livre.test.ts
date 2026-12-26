@@ -126,6 +126,15 @@ describe("Cliente actions with real access gate, identity and ClientWriteService
     expect(await salvarClienteRevisado("loja-a", "synthetic-existing", { ...input(), endereco: "Rua de Teste" }, true)).toMatchObject({ ok: true })
     expect((h.update.mock.calls[0][0] as { data: Record<string, unknown> }).data.tags).toMatchObject({ private: "preserve", address: { zip: "private", street: "Rua de Teste" } })
   })
+  it("writes number, district and CEP apart from the street, and only when the form sent them", async () => {
+    expect(await salvarClienteRevisado("loja-a", null, { ...input(), endereco: "Avenida Paulista", numero: " 1000 ", bairro: "Bela Vista", cep: "01310-100", uf: "sp" }, true)).toMatchObject({ ok: true })
+    expect((h.create.mock.calls[0][0] as { data: { tags: { address: unknown } } }).data.tags.address).toMatchObject({ street: "Avenida Paulista", number: "1000", neighborhood: "Bela Vista", cep: "01310-100", state: "SP" })
+    h.rows = [row({ tags: { address: { street: "Rua A", number: "45", neighborhood: "Centro", cep: "18730-000" } } })]
+    expect(await salvarClienteRevisado("loja-a", "synthetic-existing", { ...input(), endereco: "Rua B" }, true)).toMatchObject({ ok: true })
+    expect((h.update.mock.calls[0][0] as { data: { tags: unknown } }).data.tags).toMatchObject({ address: { street: "Rua B", number: "45", neighborhood: "Centro", cep: "18730-000" } })
+    expect(await salvarClienteRevisado("loja-a", "synthetic-existing", { ...input(), endereco: "Rua B", numero: "" }, true)).toMatchObject({ ok: true })
+    expect((h.update.mock.calls[1][0] as { data: { tags: { address: { number: unknown } } } }).data.tags.address.number || "").toBe("")
+  })
   it("maps a concurrent UNIQUE collision without leaking database errors or PII", async () => {
     h.create.mockRejectedValueOnce({ code: "P2002", name: "PrismaClientKnownRequestError", meta: { target: ["storeId", "documentKey"] } })
     const r = await salvarClienteRevisado("loja-a", null, { ...input(), documento: "52998224725" }, true)

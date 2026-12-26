@@ -1,5 +1,5 @@
 /** Isolated harness of the actual HUB client editor (CAD-R2-021).
- * Bundles the real editor/parser; only the two Server Actions are replaced by in-page
+ * Bundles the real editor/parser; only the Server Actions are replaced by in-page
  * simulated I/O. No auth bypass, no DB, no network beyond the loopback server.
  */
 import { build } from "esbuild"
@@ -12,7 +12,7 @@ export async function buildClienteEditorBundle(root) {
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React,{useState} from 'react'; import {createRoot} from 'react-dom/client';
       import {ClienteEditorDialog} from '@/components/cadastros/lovable/components/cadastros/ClienteEditor';
-      window.__saves=[]; window.__interpretations=[]; window.__delayMs=0;
+      window.__saves=[]; window.__interpretations=[]; window.__lookups=[]; window.__delayMs=0;
       function App(){const [open,setOpen]=useState(true);const [store,setStore]=useState('loja-a');
         window.__switchStore=()=>setStore('loja-b');
         return <main className="p-6"><h1>Smoke isolado do editor real de Clientes</h1>
@@ -24,6 +24,16 @@ export async function buildClienteEditorBundle(root) {
     define: { "process.env.NODE_ENV": '"production"' },
     plugins: [{ name: "isolated-actions", setup(api) {
       api.onResolve({ filter: /^@\/app\/actions\/cliente-texto-livre$/ }, () => ({ path: "actions", namespace: "isolated" }))
+      api.onResolve({ filter: /^@\/app\/actions\/cadastros$/ }, () => ({ path: "phone", namespace: "isolated-lookup" }))
+      api.onResolve({ filter: /^@\/app\/actions\/cadastro-consultas$/ }, () => ({ path: "cep", namespace: "isolated-lookup" }))
+      api.onLoad({ filter: /^phone$/, namespace: "isolated-lookup" }, () => ({ contents: `
+        export async function conferirTelefoneCliente(store,telefone){
+          window.__lookups.push({store,telefone});return {ok:true,cliente:null};
+        }` }))
+      api.onLoad({ filter: /^cep$/, namespace: "isolated-lookup" }, () => ({ contents: `
+        export async function buscarEnderecoPorCep(store,cep){
+          window.__lookups.push({store,cep});return {ok:true,endereco:{cep:'01310-100',rua:'Avenida Sintética',bairro:'Bairro de Teste',cidade:'São Paulo',uf:'SP'}};
+        }` }))
       api.onLoad({ filter: /.*/, namespace: "isolated" }, () => ({ resolveDir: root, contents: `
         import {interpretarTextoCliente} from '@/lib/cadastros/natural-text/cliente';
         export async function interpretarClienteTextoLivre(store,text,source){

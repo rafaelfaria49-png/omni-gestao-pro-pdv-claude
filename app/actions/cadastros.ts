@@ -1,5 +1,6 @@
 "use server";
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
+import { toPhoneSignal } from "@/lib/cadastros/client-identity/phone";
 import { clientEditorTags, canReadClientRegister, CLIENT_LOOKUP_SELECT, CLIENT_REGISTER_SELECT } from "@/lib/cadastros/client-privacy";
 import { getEnterprisePermissions, getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 
@@ -69,6 +70,7 @@ import {
   type EstadoConferencia,
   type ProdutoImportMatch,
 } from "@/lib/cadastros/importacao-produtos";
+import { pickPrimaryImage } from "@/lib/catalog/produto-media";
 import { getProdutoFiscal } from "@/lib/produto-fiscal";
 import {
   classificarBarcode,
@@ -195,22 +197,15 @@ export async function getCadastrosDashboardStats(storeId: string): Promise<Cadas
     withPrismaSafe((db) => db.equipamentoModelo.count({ where: { storeId, active: true } }), 0),
   ]);
 
-  // margem baixa: depende de custo/preço; filtra no app (não dá pra fazer com index simples aqui).
+  // Mesma conta do filtro `margem: "baixa"` (produtos-listagem-sql), na loja inteira.
   const margemBaixa = await withPrismaSafe(async (db) => {
-    const rows = await db.produto.findMany({
-      where: { storeId, price: { gt: 0 } },
-      select: { price: true, precoCusto: true },
-      take: 5000,
-    });
-    let low = 0;
-    for (const r of rows) {
-      const preco = Number(r.price ?? 0);
-      const custo = Number(r.precoCusto ?? 0);
-      if (preco <= 0) continue;
-      const margin = ((preco - custo) / preco) * 100;
-      if (Number.isFinite(margin) && margin > 0 && margin < 20) low++;
-    }
-    return low;
+    const rows = await db.$queryRaw<Array<{ n: number }>>`
+      SELECT COUNT(*)::int AS "n" FROM "estoque_produtos" p
+      WHERE p."storeId" = ${storeId} AND p."price" > 0
+        AND p."price" - COALESCE(p."price_cost", 0) > 0
+        AND p."price" - COALESCE(p."price_cost", 0) < p."price" * 0.2
+    `;
+    return Number(rows[0]?.n ?? 0);
   }, 0);
 
   // "Prontos p/ Marketplace": heurística mínima (sem inventar features).
@@ -911,6 +906,8 @@ export type ClienteDTO = {
   cidade: string;
   uf: string;
   endereco: string;
+  /** Endereço em partes, para a ficha. `endereco` continua sendo a linha pronta. */
+  enderecoPartes?: { rua: string; numero: string; bairro: string; cep: string };
   observacoes: string;
   totalGasto: number;
   ultimaCompra: string;
@@ -927,6 +924,8 @@ export type ClienteDTO = {
 
 export type ProdutoDTO = {
   id: string;
+  /** Capa do produto. Ausente quando a tela não pediu; `null` quando não há foto. */
+  foto?: string | null;
   nome: string;
   sku: string;
   barras: string;
@@ -1012,17 +1011,24 @@ function extractClienteLabels(value: unknown): string[] {
  * - importador GestaoClick: `tags.logradouro` + `tags.numero`
  * - form `/dashboard/clientes`: `tags.address.street` + `tags.address.number`
  */
-function extractClienteEndereco(value: unknown): string {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return "";
-  const obj = value as Record<string, unknown>;
+function partesEnderecoCliente(value: unknown): { rua: string; numero: string; bairro: string; cep: string } {
+  const obj = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const address =
     obj.address && typeof obj.address === "object" && !Array.isArray(obj.address)
       ? (obj.address as Record<string, unknown>)
       : null;
-  const street = String(address?.street ?? obj.logradouro ?? "").trim();
-  const number = String(address?.number ?? obj.numero ?? "").trim();
-  if (!street) return "";
-  return number ? `${street}, ${number}` : street;
+  const ler = (novo: string, legado: string) => String(address?.[novo] ?? obj[legado] ?? "").trim();
+  const numero = ler("number", "numero");
+  const rua = ler("street", "logradouro");
+  // A ficha antiga gravava "Rua X, 45" na rua e deixava o número: sem isto ele sairia em dobro.
+  const repetido = numero !== "" && rua.endsWith(`, ${numero}`);
+  return { rua: repetido ? rua.slice(0, -numero.length - 2) : rua, numero, bairro: ler("neighborhood", "bairro"), cep: ler("cep", "cep") };
+}
+
+function extractClienteEndereco(value: unknown): string {
+  const { rua, numero } = partesEnderecoCliente(value);
+  if (!rua) return "";
+  return numero ? `${rua}, ${numero}` : rua;
 }
 
 function extractClienteUf(value: unknown): string {
@@ -1082,6 +1088,7 @@ function clienteRegistroDTO(
     cidade: c.city || "—",
     uf: extractClienteUf(c.tags),
     endereco: extractClienteEndereco(c.tags),
+    enderecoPartes: partesEnderecoCliente(c.tags),
     observacoes: extractClienteObservacoes(c.tags),
     totalGasto,
     ultimaCompra,
@@ -1147,6 +1154,28 @@ export async function listClientesPaginado(
     total: r.total,
     etiquetas,
   };
+}
+
+export type ConferenciaTelefone = { ok: true; cliente: ClienteDTO | null } | { ok: false };
+
+/**
+ * Antes de preencher a ficha: este telefone já é de alguém desta loja? Compara o número
+ * normalizado (com ou sem 55 e máscara), a mesma leitura que barra a gravação repetida.
+ */
+export async function conferirTelefoneCliente(storeId: string, telefone: string, ignorarId?: string): Promise<ConferenciaTelefone> {
+  await requireModuleAction(storeId, "catalog")
+
+  storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
+  const sinal = toPhoneSignal(telefone);
+  if (!sinal.present) return { ok: true, cliente: null };
+  const r = await consultarClientesSql({ storeId, q: sinal.digits, page: 1, pageSize: 20 });
+  if (!r.ok) return { ok: false };
+  const achado = r.rows.find((c) => {
+    if (c.id === ignorarId) return false;
+    const outro = toPhoneSignal(c.phone);
+    return outro.present && outro.digits === sinal.digits;
+  });
+  return { ok: true, cliente: achado ? clienteRegistroDTO(achado, achado.totalGasto, fmtDataBR(achado.ultimaCompra)) : null };
 }
 
 export async function listClientes(storeId: string): Promise<ClienteDTO[]> {
@@ -1503,6 +1532,8 @@ export async function listProdutosPaginado(
       status?: string;
       estoque?: string;
       preco?: string;
+      /** "baixa" = margem acima de zero e abaixo de 20%. */
+      margem?: string;
       fornecedor?: string;
       categoria?: string;
       marca?: string;
@@ -1523,6 +1554,8 @@ export async function listProdutosPaginado(
       field: string;
       direction: "asc" | "desc";
     };
+    /** A tela pede a foto de capa; a exportação não precisa dela. */
+    comFoto?: boolean;
   },
 ): Promise<ListagemProdutosResultado> {
   await requireModuleAction(storeId, "catalog")
@@ -1615,7 +1648,27 @@ export async function listProdutosPaginado(
   // inteiro como se o filtro tivesse funcionado.
   if (!resultado.ok) return { produtos: [], total: 0, erroFiltros: resultado.erro };
 
-  return { produtos: resultado.rows.map(mapRow), total: resultado.total };
+  const produtos = resultado.rows.map(mapRow);
+  if (opts?.comFoto && produtos.length > 0) {
+    // Foto é apoio visual: se a leitura falhar, a lista continua valendo sem ela.
+    const midias = await withPrismaSafe(
+      (db) =>
+        db.productMedia.findMany({
+          where: { storeId, productId: { in: produtos.map((p) => p.id) } },
+          select: { productId: true, url: true, isPrimary: true, type: true, createdAt: true },
+        }),
+      null,
+    );
+    if (midias) {
+      // Loja sem fotos ligadas não é cobrada por foto: `foto` fica ausente em vez de null.
+      const { lerFotosConfig } = await import("@/lib/cadastros/produto-ficha/fotos-storage");
+      const semFoto = lerFotosConfig() ? null : undefined;
+      const porProduto = new Map<string, typeof midias>();
+      for (const midia of midias) porProduto.set(midia.productId, [...(porProduto.get(midia.productId) ?? []), midia]);
+      for (const p of produtos) p.foto = pickPrimaryImage(porProduto.get(p.id) ?? []) ?? semFoto;
+    }
+  }
+  return { produtos, total: resultado.total };
 }
 
 export type UpsertProdutoResult =

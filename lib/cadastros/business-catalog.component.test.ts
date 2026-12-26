@@ -39,6 +39,7 @@ vi.mock("@/app/actions/produto-ficha", () => ({
 }))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
 vi.mock("@/app/actions/estoque", () => ({ getEstoqueResumo: vi.fn(async () => ({})) }))
+vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEmpresaPorCnpj: vi.fn(), buscarEnderecoPorCep: vi.fn() }))
 vi.mock("@/app/actions/cadastros", () => ({
   listCategorias: vi.fn(async () => []), listMarcas: vi.fn(async () => []),
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),
@@ -120,8 +121,8 @@ describe("Cadastros adaptados por recursos e produto", () => {
   })
   it("audita também navegação, novo cadastro e atalhos do HUB", async () => {
     render(React.createElement(CadastrosHub))
-    await screen.findByText("Cadastros: Padaria / Confeitaria")
-    expect(screen.getByRole("link", { name: /Configurar ramo/ }).getAttribute("href")).toContain("?sec=geral#ramo-recursos")
+    await screen.findByText("Padaria / Confeitaria")
+    expect(screen.getByRole("link", { name: /configurar ramo/ }).getAttribute("href")).toContain("?sec=geral#ramo-recursos")
     fireEvent.click(screen.getByRole("button", { name: "Novo cadastro" }))
     expect(document.body.textContent).not.toMatch(/técnicos|novo técnico|equipamentos|modelo para OS|diagnóstico/i)
   })
@@ -158,14 +159,14 @@ describe("Cadastros adaptados por recursos e produto", () => {
   })
   it("categorias não expõem linhas de equipamentos quando assistência está desabilitada", async () => {
     render(React.createElement(CadastrosHub))
-    fireEvent.click(screen.getByRole("button", { name: "Categorias / Marcas" }))
+    fireEvent.click(screen.getByRole("button", { name: "Categorias e marcas" }))
     expect(await screen.findByText("Categorias de produtos")).toBeTruthy()
     expect(screen.queryByText("Linhas de equipamentos")).toBeNull()
   })
   it("compatibilidade para acessórios não abre cadastros de equipamentos de assistência", async () => {
     h.capabilities = { version: 1, business: { primaryBranch: "acessorios" } }
     render(React.createElement(CadastrosHub))
-    await screen.findByText("Cadastros: Acessórios para aparelhos")
+    await screen.findByText("Acessórios para aparelhos")
     expect(screen.queryByRole("button", { name: "Equipamentos" })).toBeNull()
     expect(screen.queryByRole("button", { name: "Técnicos" })).toBeNull()
   })
@@ -173,7 +174,7 @@ describe("Cadastros adaptados por recursos e produto", () => {
     h.capabilities = { version: 1, business: { primaryBranch: "assistencia" } }
     h.deviceCatalog = false
     render(React.createElement(CadastrosHub))
-    await screen.findByText("Cadastros: Assistência técnica")
+    await screen.findByText("Assistência técnica")
     expect(screen.getByRole("button", { name: "Técnicos" })).toBeTruthy()
     expect(screen.queryByRole("button", { name: "Equipamentos" })).toBeNull()
   })

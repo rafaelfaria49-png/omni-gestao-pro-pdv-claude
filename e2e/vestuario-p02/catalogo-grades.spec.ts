@@ -149,15 +149,14 @@ test("loja habilitada: grades, cores, produto com grade, variações em rascunho
   // Modalidade no Cadastro de Produtos
   await page.goto("/dashboard/cadastros-v2?aba=produtos")
   // P01 na UI legada: o pai com grade aparece na lista, mas estoque por produto é recusado.
-  await page.getByRole("row", { name: /Camiseta E2E/ }).getByRole("button", { name: "Estoque" }).click()
+  await page.getByRole("row", { name: /Camiseta E2E/ }).getByRole("button", { name: /^Mexer no estoque/ }).click()
   await expect(page.getByText(/Estoque por cor e tamanho ainda não disponível/).first()).toBeVisible()
   await page.screenshot({ path: shot("05-p01-estoque-recusado.png"), fullPage: false })
   await page.keyboard.press("Escape")
   await page.goto("/dashboard/cadastros-v2?aba=produtos")
   // O status do catálogo chega assíncrono; a modalidade só é oferecida depois dele (antes, abre o simples).
   await expect(page.getByRole("button", { name: "Grades e variações" })).toBeVisible()
-  // Barra da lista (não o "Novo" do topo do app).
-  await page.getByText(/^\d+ produtos?$/).locator("..").getByRole("button", { name: "Novo", exact: true }).click()
+  await page.getByRole("button", { name: "Novo produto", exact: true }).click()
   const escolha = page.getByRole("dialog", { name: "Novo produto" })
   await expect(escolha.getByText("Produto simples")).toBeVisible()
   await escolha.getByText("Produto com grade").click()

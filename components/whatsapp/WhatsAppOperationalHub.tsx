@@ -65,7 +65,7 @@ export default function WhatsAppOperationalHub() {
     <div className="@container/hub flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-card">
       {/* Computador e tablet: abas */}
       <div className="hidden min-w-0 shrink-0 items-center justify-between gap-4 border-b border-border px-[18px] @min-[720px]/hub:flex">
-        <nav aria-label="Áreas do WhatsApp" className="-ml-3 flex min-w-0 gap-1 overflow-x-auto">
+        <nav aria-label="Áreas do WhatsApp" className="-mb-px -ml-3 flex min-w-0 gap-1 overflow-x-auto">
           {AREAS.map((a) => (
             <button
               key={a.id}
@@ -73,7 +73,7 @@ export default function WhatsAppOperationalHub() {
               aria-current={area === a.id ? "page" : undefined}
               onClick={() => setArea(a.id)}
               className={cn(
-                "-mb-px flex min-h-12 shrink-0 items-center gap-2 border-b-2 px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                "flex min-h-12 shrink-0 items-center gap-2 border-b-2 px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 area === a.id ? "border-primary font-semibold text-foreground" : "border-transparent font-medium text-muted-foreground hover:text-foreground",
               )}
             >

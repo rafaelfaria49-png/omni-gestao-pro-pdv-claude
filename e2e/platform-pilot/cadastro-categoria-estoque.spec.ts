@@ -82,7 +82,7 @@ async function setupPage(page: Page, actor: APIRequestContext) {
 }
 async function openProdutos(page: Page) {
   await page.goto("/dashboard/cadastros-v2?aba=produtos")
-  await expect(page.getByPlaceholder("Buscar em produtos…")).toBeVisible()
+  await expect(page.getByRole("searchbox", { name: "Buscar", exact: true })).toBeVisible()
 }
 /**
  * Raiz da ficha por estrutura/texto (CSS), não por papel acessível: com a janela
@@ -99,8 +99,7 @@ const field = (scope: Locator, label: string) => label === "Preço venda (R$)"
   : scope.locator(`xpath=.//div[label[normalize-space()="${label}"]]`).locator("input, textarea").first()
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 640
 async function openNew(page: Page) {
-  const toolbar = page.getByPlaceholder("Buscar em produtos…").locator("xpath=ancestor::div[contains(@class,'mb-4')][1]")
-  await toolbar.getByRole("button", { name: "Novo", exact: true }).click()
+  await page.getByRole("button", { name: "Novo produto", exact: true }).click()
   // No celular a ficha começa pelos caminhos rápidos (código, fala, fotos).
   if (isPhone(page)) await page.getByRole("button", { name: "Preencher sem código", exact: true }).click()
   const editor = productModal(page)
@@ -108,9 +107,10 @@ async function openNew(page: Page) {
   return editor
 }
 async function openExisting(page: Page, name: string) {
-  await page.getByPlaceholder("Buscar em produtos…").fill(name)
-  const row = page.locator("tbody tr").filter({ hasText: name })
-  await row.getByRole("button", { name: /Editar/ }).click()
+  await page.getByRole("searchbox", { name: "Buscar", exact: true }).fill(name)
+  // No celular a lista não é tabela: tocar no nome abre a ficha.
+  const row = page.locator(isPhone(page) ? "main li" : "tbody tr").filter({ hasText: name })
+  await (isPhone(page) ? row.getByText(name, { exact: true }) : row.getByRole("button", { name: /^Abrir/ })).click()
   const editor = productModal(page)
   await expect(editor).toBeVisible()
   return { editor, row }
@@ -239,7 +239,7 @@ test("cliente: Nova categoria explícita, sem duplicar, selecionada e disponíve
 
 async function openNewInFresh(page: Page, current: Locator) {
   await current.getByRole("button", { name: "Cancelar" }).click()
-  await page.getByPlaceholder("Buscar em produtos…").fill("")
+  await page.getByRole("searchbox", { name: "Buscar", exact: true }).fill("")
   return openNew(page)
 }
 
@@ -376,7 +376,7 @@ test("estoque bloqueado: KG em preparação e declaração inválida explicam o 
   await expect(page.getByRole("heading", { name: "Movimentação de estoque" })).toHaveCount(0)
   await editor.getByRole("button", { name: "Cancelar" }).click()
   // Pela lista: o modal mostra o motivo e não oferece Entrada/Ajuste.
-  await row.getByRole("button", { name: /Estoque/ }).click()
+  await row.getByRole("button", { name: /^Mexer no estoque/ }).click()
   const movement = page.locator("div.fixed.inset-0").filter({ has: page.getByRole("heading", { name: "Movimentação de estoque" }) })
   await expect(movement.locator('[data-estoque-bloqueio="peso_em_preparacao"]')).toBeVisible()
   await expect(movement.getByRole("button", { name: "Entrada", exact: true })).toHaveCount(0)
@@ -451,6 +451,6 @@ test("visual: 320/390/1440 com foco e sem recorte nas janelas de categoria e est
     await noHorizontalOverflow(page)
     await page.screenshot({ path: `${out}/cc-estoque-kg-${width}.png`, animations: "disabled" })
     await kg.getByRole("button", { name: closeName }).click()
-    await page.getByPlaceholder("Buscar em produtos…").fill("")
+    await page.getByRole("searchbox", { name: "Buscar", exact: true }).fill("")
   }
 })

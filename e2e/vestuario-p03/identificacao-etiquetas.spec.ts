@@ -181,7 +181,7 @@ test("PDF e HUB exigem sessão/loja; loja desligada e conta B não acessam dados
   await page.context().close()
   const off = await session(browser, OFF)
   await off.goto("/dashboard/cadastros-v2?aba=etiquetas")
-  await expect(off.getByRole("heading", { name: "Cadastros HUB" })).toBeVisible()
+  await expect(off.getByRole("heading", { name: "Cadastros", exact: true })).toBeVisible()
   await expect(off.getByRole("button", { name: "Etiquetas", exact: true })).toHaveCount(0)
   await expect(off.getByRole("heading", { name: "Identificação e etiquetas" })).toHaveCount(0)
   await off.context().close()
