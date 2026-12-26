@@ -9,6 +9,7 @@
  */
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/generated/prisma"
+import { mediaDaMeta, type MidiaGuardada } from "@/lib/whatsapp/midia-mensagem"
 
 type MetaMsgLike = {
   from?: string
@@ -17,7 +18,9 @@ type MetaMsgLike = {
   timestamp?: string
   type?: string
   text?: { body?: string }
-  image?: { caption?: string }
+  image?: { caption?: string; id?: string }
+  sticker?: { id?: string }
+  audio?: { id?: string }
   video?: { caption?: string }
   document?: { caption?: string; filename?: string }
   history_context?: { status?: string }
@@ -30,6 +33,8 @@ export type CoexMessage = {
   body: string
   messageType: string
   at: Date
+  /** Arquivo na Meta, quando a mensagem é foto, figurinha ou áudio. */
+  media?: MidiaGuardada
 }
 
 const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "")
@@ -45,6 +50,8 @@ export function coexBody(m: MetaMsgLike): { body: string; messageType: string } 
     const fn = m.document?.filename?.trim()
     return { body: m.document?.caption?.trim() || (fn ? `[Documento: ${fn}]` : "[Documento]"), messageType: "document" }
   }
+  // No histórico, a Meta troca foto, áudio e documento por este aviso, sem dizer qual era.
+  if (t === "media_placeholder") return { body: "[Arquivo]", messageType: t }
   return { body: `[${t}]`, messageType: t }
 }
 
@@ -61,7 +68,7 @@ export function parseMessageEchoes(value: Record<string, unknown>): CoexMessage[
     const wamid = String(m.id ?? "").trim()
     const peerDigits = digits(m.to)
     if (!wamid || !peerDigits) continue
-    out.push({ wamid, direction: "outbound", peerDigits, ...coexBody(m), at: toDate(m.timestamp) })
+    out.push({ wamid, direction: "outbound", peerDigits, ...coexBody(m), ...mediaDaMeta(m), at: toDate(m.timestamp) })
   }
   return out
 }
@@ -84,7 +91,7 @@ export function parseHistory(value: Record<string, unknown>): { messages: CoexMe
         const wamid = String(m.id ?? "").trim()
         if (!wamid) continue
         const inbound = digits(m.from) === peer
-        messages.push({ wamid, direction: inbound ? "inbound" : "outbound", peerDigits: peer, ...coexBody(m), at: toDate(m.timestamp) })
+        messages.push({ wamid, direction: inbound ? "inbound" : "outbound", peerDigits: peer, ...coexBody(m), ...mediaDaMeta(m), at: toDate(m.timestamp) })
       }
     }
   }
@@ -145,6 +152,7 @@ export async function persistCoexMessages(storeId: string, msgs: CoexMessage[], 
     const contactId = await ensureContact(storeId, m.peerDigits)
     const conv = await ensureConversation(storeId, contactId)
     const payload = {
+      ...(m.media ? { media: m.media } : {}),
       cloud: {
         kind: m.messageType,
         wamid: m.wamid,
@@ -169,6 +177,30 @@ export async function persistCoexMessages(storeId: string, msgs: CoexMessage[], 
   return saved
 }
 
+/**
+ * O histórico manda primeiro o aviso "tem um arquivo" e depois, em outro webhook, a mensagem com a foto ou o
+ * áudio, com o mesmo wamid e fora de `history` (em `messages` ou `message_echoes`). Aqui só se completa o aviso
+ * já gravado: nada novo entra na conversa.
+ */
+async function completarArquivosDoHistorico(storeId: string, value: Record<string, unknown>): Promise<void> {
+  const lista = [value.messages, value.message_echoes].flatMap((v) => (Array.isArray(v) ? (v as MetaMsgLike[]) : []))
+  for (const m of lista) {
+    const wamid = String(m.id ?? "").trim()
+    const { body, messageType } = coexBody(m)
+    if (!wamid || messageType === "media_placeholder") continue
+    const aviso = await prisma.whatsAppMessage.findFirst({
+      where: { storeId, externalMessageId: wamid, messageType: "media_placeholder" },
+      select: { id: true, payload: true },
+    })
+    if (!aviso) continue
+    const antes = aviso.payload && typeof aviso.payload === "object" && !Array.isArray(aviso.payload) ? aviso.payload : {}
+    await prisma.whatsAppMessage.update({
+      where: { id: aviso.id },
+      data: { body, messageType, payload: { ...antes, ...mediaDaMeta(m) } as Prisma.InputJsonValue },
+    })
+  }
+}
+
 export async function persistStateSync(storeId: string, contacts: ReturnType<typeof parseStateSync>): Promise<number> {
   let n = 0
   for (const c of contacts) {
@@ -186,6 +218,8 @@ export async function handleCoexistenceChange(storeId: string, field: string, va
     return true
   }
   if (field === "history") {
+    await completarArquivosDoHistorico(storeId, value)
+    if (!Array.isArray(value.history)) return true
     const { messages, errorCodes } = parseHistory(value)
     const saved = await persistCoexMessages(storeId, messages, "history")
     await prisma.logsAuditoria

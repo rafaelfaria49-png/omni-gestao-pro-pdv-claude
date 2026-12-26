@@ -3,7 +3,7 @@
 /**
  * WhatsApp IA — F4 · hook do orçamento sugerido de assistência.
  *
- * Só busca quando a F2 classificou ORCAMENTO_ASSISTENCIA. Chama a rota read-only
+ * Só busca quando a F2 classificou ORCAMENTO_ASSISTENCIA ou o cliente falou da tela. Chama a rota read-only
  * (escopada por loja no servidor) e devolve a sugestão de valor. Nada é enviado.
  */
 
@@ -11,6 +11,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { WhatsAppAssistanceQuote } from "@/lib/whatsapp/whatsapp-assistance-quote"
 
 const CACHE_TTL_MS = 5 * 60 * 1000
+/** Preço da tabela sai pronto para o cliente: não pode ficar velho depois de uma alteração. */
+const CACHE_TELAS_MS = 30 * 1000
 
 type CacheEntry = { at: number; quote: WhatsAppAssistanceQuote }
 const cache = new Map<string, CacheEntry>()
@@ -45,7 +47,7 @@ export function useWhatsAppAssistanceQuote(args: {
     }
 
     const hit = cache.get(sig)
-    if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    if (hit && Date.now() - hit.at < (hit.quote.telas ? CACHE_TELAS_MS : CACHE_TTL_MS)) {
       setState({ loading: false, quote: hit.quote, error: null })
       return
     }

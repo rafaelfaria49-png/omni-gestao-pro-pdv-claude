@@ -9,6 +9,7 @@
  * margem ou fornecedor. Lê apenas `Servico.preco` e `Produto.preco` (preços de venda).
  *
  * Origens (PARTE 4):
+ *  - TABELA_TELAS        → modelo na tabela de telas da loja: opções com preço, garantia e resposta pronta.
  *  - SERVICO_CADASTRADO  → há serviço cadastrado do tipo (valor exato quando casa o modelo).
  *  - PRODUTO_COMPATIVEL  → há peça compatível no catálogo (referência "a partir de").
  *  - ESTIMATIVA          → serviço reconhecido, sem preço no catálogo (revisar manual).
@@ -19,6 +20,8 @@
  * Referência: docs/whatsapp/WHATSAPP_IA_ORCAMENTOS_E_CATALOGO_BLUEPRINT.md (§4).
  */
 
+import { acharModeloNoTexto, falaDeTela } from "@/lib/cadastros/telas/modelo"
+import { perguntaModelo, respostaTela, type TelaPublica } from "@/lib/cadastros/telas/resposta"
 import { normalizePdvSearchText } from "@/lib/pdv-product-search"
 import {
   rankProducts,
@@ -34,6 +37,7 @@ import {
 } from "@/lib/whatsapp/whatsapp-service-resolver"
 
 export type WhatsAppQuoteOrigin =
+  | "TABELA_TELAS"
   | "SERVICO_CADASTRADO"
   | "PRODUTO_COMPATIVEL"
   | "ESTIMATIVA"
@@ -56,6 +60,8 @@ export type WhatsAppAssistanceQuote = {
   matchedProdutoNome: string | null
   resumo: string
   suggestedReply: string
+  /** Só com a tabela de telas. "duvida" = mais de um aparelho possível; ninguém escolhe pelo cliente. */
+  telas?: { tipo: "exato" | "duvida"; modelos: (TelaPublica & { resposta: string })[] }
   requiresHumanApproval: true
   safeToAutoSend: false
 }
@@ -64,6 +70,8 @@ export type WhatsAppAssistanceQuote = {
 export type ServiceCatalogItem = { id: string; nome: string; preco: number }
 export type WhatsAppServiceLoader = (storeId: string) => Promise<ServiceCatalogItem[]>
 export type WhatsAppPartLoader = (storeId: string) => Promise<ResolverInputProduct[]>
+/** Só dados públicos da tabela: o custo não passa por aqui. */
+export type WhatsAppTelasLoader = (storeId: string) => Promise<TelaPublica[]>
 
 const norm = (s: string) => normalizePdvSearchText(s)
 
@@ -126,6 +134,20 @@ async function defaultLoadParts(storeId: string): Promise<ResolverInputProduct[]
     }))
 }
 
+/** Tabela indisponível (ex.: ainda não instalada no banco) não derruba o orçamento que já existia. */
+async function defaultLoadTelas(storeId: string): Promise<TelaPublica[]> {
+  try {
+    const [{ prisma }, { listarTelasPublicas }] = await Promise.all([
+      import("@/lib/prisma"),
+      import("@/lib/cadastros/telas/servico"),
+    ])
+    return await listarTelasPublicas(prisma, storeId)
+  } catch (e) {
+    console.error("[whatsapp] tabela de telas indisponível", (e as { code?: string } | null)?.code ?? "erro")
+    return []
+  }
+}
+
 // ─── Motor ───────────────────────────────────────────────────────────────────────
 
 export async function resolveAssistanceQuote(
@@ -136,7 +158,7 @@ export async function resolveAssistanceQuote(
     device?: WhatsAppDeviceResolution
     service?: WhatsAppServiceResolution
   },
-  deps?: { loadServicos?: WhatsAppServiceLoader; loadParts?: WhatsAppPartLoader }
+  deps?: { loadServicos?: WhatsAppServiceLoader; loadParts?: WhatsAppPartLoader; loadTelas?: WhatsAppTelasLoader }
 ): Promise<WhatsAppAssistanceQuote> {
   const device = params.device ?? resolveWhatsAppDevice(params.text)
   const service = params.service ?? resolveWhatsAppService(params.text)
@@ -146,6 +168,31 @@ export async function resolveAssistanceQuote(
     service,
     requiresHumanApproval: true as const,
     safeToAutoSend: false as const,
+  }
+
+  // 0) TABELA_TELAS — preço e garantia que a própria loja cadastrou para este modelo.
+  if (falaDeTela(params.text)) {
+    const telas = await (deps ? (deps.loadTelas?.(params.storeId) ?? []) : defaultLoadTelas(params.storeId))
+    const achado = acharModeloNoTexto(params.text, telas)
+    if (achado.tipo !== "nenhum") {
+      const exato = achado.tipo === "exato"
+      const modelos = achado.tipo === "exato" ? [achado.modelo] : achado.candidatos
+      const nomes = modelos.map((m) => m.modelo).join(", ")
+      return {
+        ...base,
+        service: service.servico ? service : resolveWhatsAppService("troca de tela"),
+        valorSugerido: null,
+        faixaPreco: exato ? rangeOf(modelos[0]!.opcoes.map((o) => o.precoCentavos / 100)) : { min: null, max: null },
+        origem: "TABELA_TELAS",
+        badge: exato ? "Real" : "Revisar",
+        confidence: exato ? 0.95 : 0.5,
+        matchedServicoNome: null,
+        matchedProdutoNome: null,
+        resumo: exato ? `Tabela de telas: ${nomes}.` : `Confirmar o aparelho com o cliente: ${nomes}.`,
+        suggestedReply: exato ? respostaTela(modelos[0]!) : perguntaModelo(modelos),
+        telas: { tipo: achado.tipo, modelos: modelos.map((m) => ({ ...m, resposta: respostaTela(m) })) },
+      }
+    }
   }
 
   // Sem serviço reconhecido → SEM_DADOS.
