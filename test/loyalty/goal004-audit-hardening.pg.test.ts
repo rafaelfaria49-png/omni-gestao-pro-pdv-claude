@@ -270,7 +270,8 @@ describe("GOAL 004 · Auditoria Independente & Hardening (PostgreSQL 17)", () =>
       programId,
       label: "Cupom Audit 10",
       startsAt: addDays(NOW, -1),
-      endsAt: addDays(NOW, 10),
+      // A venda confere a validade no relógio real: com o NOW fixo, este cupom venceu em 26/12/2026.
+      endsAt: addDays(new Date(), 10),
       budgetCentavos: 50_000,
       body: {
         audience: { tierCodes: [], newMembersOnly: false },
