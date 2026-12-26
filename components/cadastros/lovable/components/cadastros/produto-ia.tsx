@@ -88,7 +88,7 @@ import { useStoreBusiness } from "@/lib/use-store-business";
 import { hasInvalidProductCommercial, productCommercialFromMetadata, productSpecificApplicability, productStockMovementAvailability, type ProductCommercialV1 } from "@/lib/cadastros/product-commercial-contract";
 import { manualProductNumberText, parseManualProductNumber } from "@/lib/cadastros/manual-product-input";
 import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync";
-import { NovoNomeDialog, type NovoNome, type NovoNomeResult } from "./NovoNomeDialog";
+import { NovoNomeDialog, type NovoNome, type NovoNomeResult } from "./NovaCategoriaDialog";
 import { SugestoesNomes } from "./sugestoes-nomes";
 import { chaveNomeCadastro, digitosCadastro, padronizarNomeCadastro, unirNomesCadastro } from "@/lib/cadastros/nome-cadastro";
 import { compararNomes } from "@/lib/cadastros/nomes-parecidos";
