@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type Ref, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type Ref, type RefObject, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +14,33 @@ export function useCelular(): boolean {
     return () => media.removeEventListener("change", mudar);
   }, []);
   return celular;
+}
+
+/** Tab circula dentro da janela; ao fechar, o foco volta para quem abriu. Escape só quando `onEscape` vier. */
+export function useFocoPreso(ref: RefObject<HTMLElement | null>, onEscape?: () => void) {
+  const escaparRef = useRef(onEscape);
+  escaparRef.current = onEscape;
+  useEffect(() => {
+    const janela = ref.current;
+    if (!janela) return;
+    const antes = document.activeElement;
+    if (!janela.contains(antes)) janela.focus();
+    const tecla = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && escaparRef.current) { event.stopPropagation(); escaparRef.current(); return; }
+      if (event.key !== "Tab") return;
+      const controles = [...janela.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, summary, [tabindex="0"]')]
+        .filter((el) => !el.matches(":disabled") && !el.closest("[inert]") && el.getClientRects().length > 0);
+      const primeiro = controles[0];
+      const ultimo = controles.at(-1);
+      const naBorda = event.shiftKey ? document.activeElement === primeiro || document.activeElement === janela : document.activeElement === ultimo;
+      if (naBorda) { event.preventDefault(); (event.shiftKey ? ultimo : primeiro)?.focus(); }
+    };
+    janela.addEventListener("keydown", tecla);
+    return () => {
+      janela.removeEventListener("keydown", tecla);
+      if (antes instanceof HTMLElement && antes.isConnected) antes.focus();
+    };
+  }, [ref]);
 }
 
 /**

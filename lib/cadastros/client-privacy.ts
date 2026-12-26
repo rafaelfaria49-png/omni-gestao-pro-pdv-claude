@@ -29,7 +29,7 @@ export function clientEditorTags(value: unknown): Record<string, unknown> | stri
   const src = value as Record<string, unknown>, out: Record<string, unknown> = {}
   for (const key of ["logradouro", "numero", "uf", "observacoes"]) if (typeof src[key] === "string") out[key] = src[key]
   if (Array.isArray(src.labels)) out.labels = src.labels.filter((v) => typeof v === "string")
-  for (const [group, keys] of [["address", ["street", "number", "state"]], ["operational", ["notes"]]] as const) {
+  for (const [group, keys] of [["address", ["street", "number", "neighborhood", "cep", "state"]], ["operational", ["notes"]]] as const) {
     const record = src[group]
     if (record && typeof record === "object" && !Array.isArray(record)) {
       const filtered: Record<string, string> = {}
