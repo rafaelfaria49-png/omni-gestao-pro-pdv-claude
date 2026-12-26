@@ -5,11 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { QrCameraOptions } from "@/lib/cadastros/vcard/qr-browser"
 
 const h = vi.hoisted(() => ({
+  conferir: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ ok: true, cliente: null })),
+  cep: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ ok: false, motivo: "indisponivel", message: "sem rede no teste" })),
   interpret: vi.fn(),
   save: vi.fn<(...args: unknown[]) => Promise<{ ok: true; id: string } | { ok: false; message: string }>>(),
   start: vi.fn(),
   actualStart: null as null | ((o: QrCameraOptions) => { stop: () => void; readonly stopped: boolean }),
 }))
+vi.mock("@/app/actions/cadastros", () => ({ conferirTelefoneCliente: h.conferir }))
+vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEnderecoPorCep: h.cep }))
 vi.mock("@/app/actions/cliente-texto-livre", () => ({ interpretarClienteTextoLivre: h.interpret, salvarClienteRevisado: h.save }))
 // Só a ABERTURA da câmera pode ser controlada pelo teste; a leitura de imagem usa o módulo real (jsQR real).
 vi.mock("@/lib/cadastros/vcard/qr-browser", async (importOriginal) => {
@@ -121,8 +125,8 @@ describe("QR Code de contato no importador vCard existente", () => {
     expect(bitmaps[0].close).toHaveBeenCalledOnce()
     expect(h.save).not.toHaveBeenCalled()
     click("Aplicar aos campos vazios")
-    expect(value("Nome *")).toBe("Lia Sintética do QR")
-    expect(value("Email")).toBe("lia.qr@exemplo.invalid")
+    expect(value("Nome")).toBe("Lia Sintética do QR")
+    expect(value("E-mail")).toBe("lia.qr@exemplo.invalid")
     expect(value("Cidade")).toBe("Cidade Manual")
     expect(h.save).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
@@ -191,7 +195,7 @@ describe("QR Code de contato no importador vCard existente", () => {
     view.rerender(React.createElement(ClienteEditor, { ...p, key: "loja-b", storeId: "loja-b" }))
     await act(async () => { await reads[3].finish() })
     expect(screen.queryByLabelText("Escolher imagem de QR Code")).toBeNull()
-    expect(value("Nome *")).toBe("")
+    expect(value("Nome")).toBe("")
     expect(h.save).not.toHaveBeenCalled()
   })
 

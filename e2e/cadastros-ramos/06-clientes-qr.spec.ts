@@ -59,13 +59,12 @@ async function openClientes(page: Page) {
   await page.goto("/dashboard")
   await page.getByRole("link", { name: /Cadastros HUB/ }).first().click()
   await page.waitForURL(/\/dashboard\/cadastros-v2/)
-  await expect(page.getByRole("heading", { name: "Cadastros HUB" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Cadastros", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Clientes", exact: true }).click()
-  await expect(page.getByPlaceholder("Buscar em clientes…")).toBeVisible()
+  await expect(page.getByPlaceholder("Nome, telefone, CPF, CNPJ ou cidade")).toBeVisible()
 }
 async function openNewClient(page: Page): Promise<Locator> {
-  const toolbar = page.getByPlaceholder("Buscar em clientes…").locator("xpath=ancestor::div[contains(@class,'mb-4')][1]")
-  await toolbar.getByRole("button", { name: "Novo", exact: true }).click()
+  await page.getByRole("button", { name: "Novo cliente", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "Novo cliente" })
   await expect(dialog).toBeVisible()
   return dialog
@@ -128,10 +127,10 @@ test("QR por imagem: PNG → prévia → aplicar → revisar → salvar → list
 
   await test.step("Aplicar aos campos vazios: manual preservado, nada salvo", async () => {
     await dialog.getByRole("button", { name: "Aplicar aos campos vazios" }).click()
-    await expect(dialog.getByLabel("Nome *")).toHaveValue(NAME)
-    await expect(dialog.getByLabel("Email", { exact: true })).toHaveValue("alfa.qr@e2e-qr.invalid")
+    await expect(dialog.getByLabel("Nome", { exact: true })).toHaveValue(NAME)
+    await expect(dialog.getByLabel("E-mail", { exact: true })).toHaveValue("alfa.qr@e2e-qr.invalid")
     await expect(dialog.getByLabel("Cidade", { exact: true })).toHaveValue("Cidade Manual QR")
-    await expect(dialog.getByLabel("CPF / CNPJ")).toHaveValue("")
+    await expect(dialog.getByLabel("CPF", { exact: true })).toHaveValue("")
     await expect(dialog.getByRole("button", { name: "Salvar cliente" })).toBeDisabled()
     expect(await clientsNamed(NAME)).toHaveLength(0)
     expectNothingLeaked(seen)
@@ -139,7 +138,7 @@ test("QR por imagem: PNG → prévia → aplicar → revisar → salvar → list
   })
 
   await test.step("Revisar e salvar (duplo clique): uma Server Action, um registro na loja B", async () => {
-    await dialog.getByRole("checkbox", { name: "Revisei os dados e confirmo o cadastro." }).check()
+    await dialog.getByRole("checkbox", { name: "Revisei os dados" }).check()
     const before = seen.filter((r) => r.action).length
     await dialog.getByRole("button", { name: "Salvar cliente" }).dblclick()
     await expect(page.getByText("Cliente salvo").first()).toBeVisible()
@@ -155,13 +154,13 @@ test("QR por imagem: PNG → prévia → aplicar → revisar → salvar → list
   })
 
   await test.step("Buscar, reabrir e conferir que a edição não oferece importação", async () => {
-    await page.getByPlaceholder("Buscar em clientes…").fill("QR Sintético Alfa")
+    await page.getByPlaceholder("Nome, telefone, CPF, CNPJ ou cidade").fill("QR Sintético Alfa")
     const listed = page.locator("tbody tr").filter({ hasText: NAME })
     await expect(listed).toHaveCount(1)
-    await listed.getByTitle("Editar cliente").click()
+    await listed.getByRole("button", { name: /^Abrir/ }).click()
     const editDialog = page.getByRole("dialog", { name: "Editar cliente" })
-    await expect(editDialog.getByLabel("Nome *")).toHaveValue(NAME)
-    await expect(editDialog.getByLabel("Endereço", { exact: true })).toHaveValue("Rua Sintética do QR, 77")
+    await expect(editDialog.getByLabel("Nome", { exact: true })).toHaveValue(NAME)
+    await expect(editDialog.getByLabel("Rua", { exact: true })).toHaveValue("Rua Sintética do QR, 77")
     await expect(editDialog.getByRole("group", { name: "QR Code do contato" })).toHaveCount(0)
     await editDialog.getByRole("button", { name: "Cancelar" }).click()
     await expectStorageClean(page)
@@ -173,7 +172,7 @@ test("QR por imagem: PNG → prévia → aplicar → revisar → salvar → list
     await login(page, USERS.admin)
     await switchStore(page, "Variedades Sintética B")
     await openClientes(page)
-    await page.getByPlaceholder("Buscar em clientes…").fill("QR Sintético Alfa")
+    await page.getByPlaceholder("Nome, telefone, CPF, CNPJ ou cidade").fill("QR Sintético Alfa")
     await expect(page.locator("tbody tr").filter({ hasText: NAME })).toHaveCount(1)
     const again = await clientsNamed(NAME)
     expect(again).toHaveLength(1)
@@ -243,7 +242,7 @@ test("QR por imagem: JPEG e WebP reais, conteúdo incompatível, imagem grande e
     await chooseImage(page, "qr.png", "image/png", png)
     await expect(dialog.getByLabel("Prévia: Nome")).toHaveValue(NAME)
     await dialog.getByRole("button", { name: "Cancelar importação" }).click()
-    await expect(dialog.getByLabel("Nome *")).toHaveValue("")
+    await expect(dialog.getByLabel("Nome", { exact: true })).toHaveValue("")
     await dialog.getByRole("button", { name: "Cancelar", exact: true }).click()
     expect(await clientsNamed(NAME)).toHaveLength(0)
     // O HUB usa Server Actions para as próprias leituras; nenhuma pode levar o contato (= tentativa de salvar).
@@ -266,8 +265,8 @@ test("QR por imagem: leitura feita na loja B não chega à loja A", async ({ pag
   await openClientes(page)
   const fresh = await openNewClient(page)
   await expect(fresh.getByLabel("Escolher imagem de QR Code")).toHaveCount(0)
-  await expect(fresh.getByLabel("Nome *")).toHaveValue("")
-  await expect(fresh.getByLabel("Telefone / WhatsApp", { exact: true })).toHaveValue("")
+  await expect(fresh.getByLabel("Nome", { exact: true })).toHaveValue("")
+  await expect(fresh.getByLabel("Telefone ou WhatsApp", { exact: true })).toHaveValue("")
   expect(await clientsNamed(NAME)).toHaveLength(0)
 })
 
@@ -292,7 +291,7 @@ for (const width of [390, 320]) test(`QR: seção sem overflow horizontal em ${w
   expect(camera && camera.height >= 40 && camera.x >= 0 && camera.x + camera.width <= width).toBe(true)
   await page.screenshot({ path: evidence(`clientes-qr-${width}.png`), fullPage: true })
   await dialog.getByRole("button", { name: "Cancelar importação" }).click()
-  await dialog.getByRole("button", { name: "Cancelar", exact: true }).click()
+  await dialog.getByRole("button", { name: "Fechar cadastro" }).click()
   expect(await clientsNamed(NAME)).toHaveLength(0)
   await context.close()
 })

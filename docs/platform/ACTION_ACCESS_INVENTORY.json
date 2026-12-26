@@ -354,6 +354,18 @@
     "store": "storeId"
   },
   {
+    "file": "app/actions/cadastro-consultas.ts",
+    "action": "buscarEnderecoPorCep",
+    "module": "catalog",
+    "store": "storeId"
+  },
+  {
+    "file": "app/actions/cadastro-consultas.ts",
+    "action": "buscarEmpresaPorCnpj",
+    "module": "catalog",
+    "store": "storeId"
+  },
+  {
     "file": "app/actions/produto-texto-livre.ts",
     "action": "interpretarProdutoTextoLivre",
     "module": "catalog",
@@ -465,6 +477,12 @@
     "file": "app/actions/cadastros.ts",
     "action": "listClientesPaginado",
     "module": "sharedCatalog",
+    "store": "storeId"
+  },
+  {
+    "file": "app/actions/cadastros.ts",
+    "action": "conferirTelefoneCliente",
+    "module": "catalog",
     "store": "storeId"
   },
   {

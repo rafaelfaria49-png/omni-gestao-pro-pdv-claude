@@ -1,25 +1,29 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Search, Plus, Upload, Users, Package, Wrench, Truck, HardHat, Smartphone,
-  AlertTriangle, RefreshCw, LayoutDashboard, Tag, FileSpreadsheet, History,
-  Sparkles, MessageCircle, ShoppingCart, Edit3, Eye, Trash2, ChevronRight,
-  CheckCircle2, ArrowUpRight, Database, Filter, Download, Workflow, Barcode,
-  ArrowRight,
+  Plus, Upload, Users, Package, Wrench, Truck, HardHat, Smartphone,
+  AlertTriangle, RefreshCw, ChevronRight, CheckCircle2, ArrowUpRight, ArrowRight,
+  Sparkles, History, Check, MoreHorizontal, Trash2, Workflow, X,
 } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import { Badge, Card, Field, Input, Modal, SectionTitle, Select, Textarea, useToggle } from "./ui-kit";
 import {
-  contarFiltrosAtivos, FILTRO_TODOS, fmtBRL, fmtPorcento, ListaVazia, Paginacao, PainelFiltros, type FiltroLista,
+  BarraLista, BarraSelecao, BotaoAbrir, botaoSelecao, contagem, contarFiltrosAtivos, corTexto, DuasLinhas, FILTRO_TODOS, fmtBRL, fmtPorcento, FotoProduto,
+  ItemCelular, LinhaLista, ListaCarregando, ListaCelular, ListaErro, ListaVazia, Marcador, RodapeLista, Selo, semTraco, Tabela, Td, Th, useBuscaComEspera, VAZIO,
+  type FiltroLista, type NomeLista, type OpcaoOrdem, type Ordem,
 } from "./listas";
+import { botao, useCelular } from "./produto-ficha/estrutura";
+import { ClientesPanel } from "./ClientesLista";
+import { FornecedoresPanel } from "./FornecedoresLista";
+import { ServicosPanel } from "./ServicosLista";
 import {
-  baixarPlanilha, COLUNAS_EQUIPAMENTOS, COLUNAS_PRODUTOS, COLUNAS_SERVICOS, juntarPaginas,
+  baixarPlanilha, COLUNAS_EQUIPAMENTOS, COLUNAS_PRODUTOS, juntarPaginas,
 } from "@/lib/cadastros/planilha-cadastros";
-import { ProductAIModal, QualityScore, InteligenciaCadastros } from "./produto-ia";
+import { ProductAIModal, InteligenciaCadastros } from "./produto-ia";
 import type { ProdutoExistenteResumo } from "@/lib/cadastros/produto-ficha/conferencia";
 import { MovimentacaoEstoqueModal, HistoricoEstoqueGeralModal } from "./MovimentacaoEstoqueModal";
 import { getEstoqueResumo, type EstoqueResumo } from "@/app/actions/estoque";
-import { ClienteEditorDialog } from "./ClienteEditor";
 import { ImportacaoHub } from "./ImportacaoHub";
 import { AparelhosPanel } from "@/components/aparelhos/AparelhosPanel";
 import { VestuarioCatalogoPanel } from "@/components/vestuario/VestuarioCatalogoPanel";
@@ -27,7 +31,7 @@ import { CoresPanel } from "@/components/dashboard/compat/ajustes-panels";
 import { getVestuarioCatalogoStatus } from "@/app/actions/vestuario-catalogo";
 import dynamic from "next/dynamic";
 import { getIdentificacaoStatus } from "@/app/actions/identificacao-etiquetas";
-import { Shirt, TabletSmartphone } from "lucide-react";
+import { Shirt } from "lucide-react";
 import { useLojaAtiva } from "@/lib/loja-ativa";
 import { useStoreBusiness } from "@/lib/use-store-business";
 import { BUSINESS_BRANCHES, BUSINESS_SETTINGS_HREF } from "@/lib/store-business-capabilities";
@@ -38,50 +42,34 @@ import {
   getCadastrosDashboardStats,
   listCategorias,
   listEquipamentosModelos,
-  listClientesPaginado,
   listFornecedores,
   listMarcas,
   listProdutosPaginado,
-  listServicos,
   listTecnicos,
   listLogsAuditoriaCadastros,
   type AuditoriaItemDTO,
   type CategoriaCadastroDTO,
-  type ClienteDTO,
   type EquipamentoModeloDTO,
-  type FornecedorDTO,
   type MarcaCadastroDTO,
   type ProdutoDTO,
-  type ServicoDTO,
   type TecnicoDTO,
   upsertCategoria,
   upsertEquipamentoModelo,
-  upsertFornecedor,
   upsertMarca,
   upsertTecnico,
-  updateCliente,
-  upsertServico,
   upsertProduto,
   deleteProduto,
   getUltimoBatchProdutos,
   type DeleteProdutoResult,
 } from "@/app/actions/cadastros";
-import {
-  catalogQualityScore,
-  qualityScoreInputFromProduto,
-} from "@/lib/cadastros/produto-quality-score";
 import { getProdutoFiscal } from "@/lib/produto-fiscal";
 import { hasInvalidProductCommercial, productCommercialFromMetadata } from "@/lib/cadastros/product-commercial-contract";
 import { usesClientExperience } from "@/lib/navigation/client-experience";
 import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync";
-import {
-  categoriaCriadaSelecionada,
-  categoriasAtivasDeServico,
-} from "@/lib/cadastros/servico-categorias";
+import { faltasDoProduto, textoFaltas } from "@/lib/cadastros/produto-faltas";
 import {
   chaveNomeCadastro,
   correspondeBuscaCadastro,
-  digitosCadastro,
   encontrarNomeDuplicado,
   mensagemErroCadastro,
   ordenarPorNome,
@@ -95,22 +83,33 @@ const PrecosTelasPanel = dynamic(() => import("@/components/telas-precos/PrecosT
 const IdentificacaoEtiquetasPanel = dynamic(() => import("@/components/vestuario/IdentificacaoEtiquetasPanel").then(m => m.IdentificacaoEtiquetasPanel));
 
 const TABS = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "clientes", label: "Clientes", icon: Users },
-  { id: "produtos", label: "Produtos", icon: Package },
-  { id: "grades", label: "Grades e variações", icon: Shirt },
-  { id: "etiquetas", label: "Etiquetas", icon: Barcode },
-  { id: "servicos", label: "Serviços", icon: Wrench },
-  { id: "fornecedores", label: "Fornecedores", icon: Truck },
-  { id: "tecnicos", label: "Técnicos", icon: HardHat },
-  { id: "aparelhos", label: "Aparelhos", icon: TabletSmartphone },
-  { id: "equipamentos", label: "Equipamentos", icon: Smartphone },
-  { id: "categorias", label: "Categorias / Marcas", icon: Tag },
-  { id: "importacao", label: "Importação", icon: FileSpreadsheet },
-  { id: "auditoria", label: "Auditoria", icon: History },
+  { id: "dashboard", label: "Painel" },
+  { id: "clientes", label: "Clientes" },
+  { id: "produtos", label: "Produtos" },
+  { id: "grades", label: "Grades e variações" },
+  { id: "etiquetas", label: "Etiquetas" },
+  { id: "servicos", label: "Serviços" },
+  { id: "fornecedores", label: "Fornecedores" },
+  { id: "tecnicos", label: "Técnicos" },
+  { id: "aparelhos", label: "Aparelhos" },
+  { id: "equipamentos", label: "Equipamentos" },
+  { id: "categorias", label: "Categorias e marcas" },
+  { id: "importacao", label: "Importação" },
+  { id: "auditoria", label: "Auditoria" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
+
+/** O botão do topo cria o que a aba mostra; nas outras abas ele pergunta o tipo. */
+const NOVO: Partial<Record<TabId, readonly [completo: string, curto: string]>> = {
+  clientes: ["Novo cliente", "Cliente"],
+  produtos: ["Novo produto", "Produto"],
+  servicos: ["Novo serviço", "Serviço"],
+  fornecedores: ["Novo fornecedor", "Fornecedor"],
+  tecnicos: ["Novo técnico", "Técnico"],
+  equipamentos: ["Novo equipamento", "Equipamento"],
+};
+
 function useCadastrosAvailability() {
   const business = useStoreBusiness();
   const p = business.permissions;
@@ -174,66 +173,48 @@ export function CadastrosHub() {
   const somenteTelas = !technical && business.ready && business.permissions?.hubs.cadastros === true && business.resource("service.technical").requested;
   const abaVisivel = (id: string) => visibleTab(id) || (id === "servicos" && somenteTelas);
   const selectedTab = abaVisivel(tab) ? tab : "dashboard";
+  const celular = useCelular();
+  // Quem só consulta preços de telas não cadastra serviço: o botão do topo volta a perguntar o que criar.
+  const novoDaAba = selectedTab === "servicos" && somenteTelas ? undefined : NOVO[selectedTab];
+  const rotuloNovo = novoDaAba ?? ["Novo cadastro", "Novo"];
+  const abaRef = useRef<HTMLButtonElement | null>(null);
+  // No celular as abas rolam para o lado: a escolhida fica sempre à vista.
+  useEffect(() => { abaRef.current?.scrollIntoView?.({ inline: "center", block: "nearest" }); }, [selectedTab]);
   return (
     <div className="w-full min-w-0 max-w-full bg-background text-foreground transition-smooth">
-      {/* HEADER INTEGRADO */}
-      <header className="border-b border-border/60 bg-background pb-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold tracking-tight text-foreground">Cadastros HUB</h1>
-              <Badge tone="primary">Premium</Badge>
-            </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Clientes, produtos, serviços, fornecedores e base operacional centralizada
-            </p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              {business.ready ? `Cadastros: ${BUSINESS_BRANCHES[business.branch]}` : "Carregando configuração da unidade…"}
-              {business.canConfigure && <Link className="ml-2 text-primary underline underline-offset-2" href={BUSINESS_SETTINGS_HREF}>Configurar ramo e recursos</Link>}
-            </p>
+      <header className="min-w-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 max-sm:gap-x-2">
+          <h1 className="font-display text-[28px]! font-semibold leading-9! tracking-tight text-foreground max-sm:text-[26px]!">Cadastros</h1>
+          <div className={cn("min-w-0 flex-1 text-sm text-muted-foreground", business.ready && "max-sm:invisible max-sm:h-0")}>
+            {!business.ready ? <span role="status">Carregando a unidade…</span>
+              : business.canConfigure
+                ? <Link href={BUSINESS_SETTINGS_HREF} aria-label={`${BUSINESS_BRANCHES[business.branch]}: configurar ramo e recursos`} title="Configurar ramo e recursos" className="rounded-sm underline decoration-muted-foreground/50 underline-offset-[3px] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70">{BUSINESS_BRANCHES[business.branch]}</Link>
+                : <span>{BUSINESS_BRANCHES[business.branch]}</span>}
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                setTab("importacao");
-                setAutoOpenNew(null);
-              }}
-              className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground hover:bg-muted/40 transition-smooth"
-              hidden={!visibleTab("importacao")}
-              title="Abrir HUB de Importação"
-            >
-              <Upload className="h-4 w-4" /> <span className="hidden md:inline">Importar</span>
-            </button>
-            <button
-              onClick={novo.openIt}
-              className="flex h-9 items-center gap-2 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 transition-smooth shadow-soft"
-            >
-              <Plus className="h-4 w-4" /> Novo cadastro
-            </button>
-          </div>
+          <button
+            type="button" aria-label={rotuloNovo[0]}
+            onClick={() => { if (novoDaAba) setAutoOpenNew(selectedTab); else novo.openIt(); }}
+            className={cn(botao.primario, "h-11 shrink-0 px-[18px] max-sm:px-3.5")}
+          >
+            <Plus className="h-5 w-5" aria-hidden />{celular ? rotuloNovo[1] : rotuloNovo[0]}
+          </button>
         </div>
 
-        {/* TABS HORIZONTAIS DISCRETAS */}
-        <nav className="mt-4 flex items-center gap-1 overflow-x-auto pb-1 scroll-elegant">
+        <nav aria-label="Tipos de cadastro" className="mt-3.5 flex min-w-0 gap-6! overflow-x-auto border-b border-border [scrollbar-width:none] max-sm:mt-2 max-sm:gap-[22px]! [&::-webkit-scrollbar]:hidden">
           {TABS.filter((t) => abaVisivel(t.id)).map((t) => {
-            const Icon = t.icon;
             const active = selectedTab === t.id;
             return (
               <button
-                key={t.id}
+                key={t.id} type="button" ref={active ? abaRef : undefined} aria-current={active ? "page" : undefined}
                 onClick={() => {
                   setTab(t.id);
                   setAutoOpenNew(null);
                 }}
-                className={[
-                  "flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-smooth border",
-                  active
-                    ? "bg-primary/8 border-primary/15 text-primary"
-                    : "text-muted-foreground hover:bg-muted/40 hover:text-foreground border-transparent",
-                ].join(" ")}
+                className={cn(
+                  "inline-flex h-[46px] shrink-0 items-center text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground/70 max-sm:text-[15px]",
+                  active ? "font-semibold text-foreground shadow-[inset_0_-3px_0_var(--primary)]" : "font-medium text-muted-foreground hover:text-foreground",
+                )}
               >
-                <Icon className="h-3.5 w-3.5" />
                 {t.label}
               </button>
             );
@@ -572,528 +553,9 @@ function VinculosSistema() {
   );
 }
 
-/* ───── TABLE TOOLBAR ───── */
-function Toolbar({
-  count,
-  label,
-  onNew,
-  filterQuery,
-  onFilterQueryChange,
-  onFilterClick,
-  filtrosAtivos = 0,
-  onExport,
-}: {
-  count: number;
-  label: string;
-  onNew?: () => void;
-  filterQuery?: string;
-  onFilterQueryChange?: (v: string) => void;
-  /** Sem função, o botão não aparece: nada de prometer o que a lista não faz. */
-  onFilterClick?: () => void;
-  filtrosAtivos?: number;
-  onExport?: () => Promise<void>;
-}) {
-  const [exportando, setExportando] = useState(false);
-  const exportar = async () => {
-    if (!onExport) return;
-    setExportando(true);
-    try {
-      await onExport();
-    } catch (e) {
-      toast.error(mensagemErroCadastro(e, "Não foi possível gerar a planilha. Tente de novo."));
-    } finally {
-      setExportando(false);
-    }
-  };
-
-  return (
-      <div className="mb-4 flex min-w-0 flex-wrap items-center gap-2">
-        {onFilterQueryChange && (
-          <div className="relative min-w-0 max-w-full">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <input
-              placeholder={`Buscar em ${label.toLowerCase()}…`}
-              value={filterQuery ?? ""}
-              onChange={(e) => onFilterQueryChange?.(e.target.value)}
-              className="w-64 max-w-full rounded-lg border border-input bg-background py-2 pl-9 pr-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-        )}
-        {onFilterClick && (
-          <button
-            type="button"
-            onClick={onFilterClick}
-            title="Filtrar listagem"
-            className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary transition-all duration-200 hover:bg-primary/10"
-          >
-            <Filter className="h-4 w-4" /> Filtros{filtrosAtivos > 0 ? ` (${filtrosAtivos})` : ""}
-          </button>
-        )}
-        {onExport && (
-          <button
-            type="button"
-            onClick={() => void exportar()}
-            disabled={exportando || count === 0}
-            title="Baixar planilha com o resultado da busca e dos filtros"
-            className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-all duration-200 disabled:opacity-60"
-          >
-            <Download className="h-4 w-4" /> {exportando ? "Gerando planilha…" : "Exportar"}
-          </button>
-        )}
-        <span className="ml-auto text-sm text-muted-foreground">{count.toLocaleString("pt-BR")} {label}</span>
-        {onNew && (
-          <button onClick={onNew} className="flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90">
-            <Plus className="h-4 w-4" /> Novo
-          </button>
-        )}
-      </div>
-  );
-}
-
-/* ───── CLIENTES ───── */
-function ClientesPanel({
-  storeId,
-  autoOpen,
-  onAutoOpenConsumed,
-}: {
-  storeId: string;
-  autoOpen?: boolean;
-  onAutoOpenConsumed?: () => void;
-}) {
-  const m = useToggle();
-  const [editing, setEditing] = useState<ClienteDTO | null>(null);
-  const PAGE_SIZE = 100;
-  const [rows, setRows] = useState<ClienteDTO[]>([]);
-  const [totalRows, setTotalRows] = useState(0);
-  const [page, setPage] = useState(1);
-  const [todasTags, setTodasTags] = useState<string[]>([]);
-  const [, startSaving] = useTransition();
-  const [filterQuery, setFilterQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
-  // Estados de filtros avançados
-  const [showFilters, setShowFilters] = useState(false);
-  const [tipoFilter, setTipoFilter] = useState("todos");
-  const [statusFilter, setStatusFilter] = useState("todos");
-  const [tagFilter, setTagFilter] = useState("todos");
-
-  // Estado de ordenação
-  const [sortConfig, setSortConfig] = useState<{ field: string; direction: "asc" | "desc" } | undefined>(undefined);
-
-  // Estados de seleção em lote
-  const [selectedClientIds, setSelectedClientIds] = useState<Set<string>>(new Set());
-  const [bulkModalOpen, setBulkModalOpen] = useState(false);
-  const [bulkCheckResults, setBulkCheckResults] = useState<any[]>([]);
-  const [bulkChecking, setBulkChecking] = useState(false);
-  const [bulkActionLoading, setBulkActionLoading] = useState(false);
-  const [bulkActionSelected, setBulkActionSelected] = useState<"delete" | "inactivate">("inactivate");
-  const [bulkConfirmText, setBulkConfirmText] = useState("");
-
-  useEffect(() => {
-    if (autoOpen) {
-      m.openIt();
-      onAutoOpenConsumed?.();
-    }
-  }, [autoOpen, onAutoOpenConsumed, m]);
-
-  // Mudar o recorte volta para a primeira página e desfaz a seleção em lote.
-  const novoRecorte = () => {
-    setPage(1);
-    setSelectedClientIds(new Set());
-  };
-
-  // Só a resposta do último pedido vale: quem digita rápido não vê resultado antigo.
-  const pedidoRef = useRef(0);
-  const refresh = useMemo(
-    () => async () => {
-      const pedido = ++pedidoRef.current;
-      setLoading(true);
-      setErr(null);
-      try {
-        const { clientes, total, etiquetas, erro } = await listClientesPaginado(storeId, {
-          q: debouncedQuery || undefined,
-          page,
-          pageSize: PAGE_SIZE,
-          filters: { tipo: tipoFilter, status: statusFilter, etiqueta: tagFilter },
-          orderBy: sortConfig,
-        });
-        if (pedido !== pedidoRef.current) return;
-        setTodasTags(etiquetas);
-        if (erro) {
-          setRows([]);
-          setTotalRows(0);
-          setErr(erro);
-          return;
-        }
-        // A página pedida deixou de existir (ex.: inativou os últimos da lista filtrada).
-        if (clientes.length === 0 && page > 1) {
-          setPage(1);
-          return;
-        }
-        setRows(clientes);
-        setTotalRows(total);
-      } catch (e) {
-        if (pedido !== pedidoRef.current) return;
-        setRows([]);
-        setTotalRows(0);
-        setErr(mensagemErroCadastro(e, "Não foi possível carregar os clientes. Tente novamente."));
-      } finally {
-        if (pedido === pedidoRef.current) setLoading(false);
-      }
-    },
-    [storeId, debouncedQuery, page, tipoFilter, statusFilter, tagFilter, sortConfig]
-  );
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  // Espera 300 ms depois da última tecla para buscar no servidor.
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setDebouncedQuery(filterQuery.trim());
-      novoRecorte();
-    }, 300);
-    return () => clearTimeout(t);
-  }, [filterQuery]);
-
-  const filtros: FiltroLista[] = [
-    {
-      label: "Tipo de Pessoa",
-      value: tipoFilter,
-      onChange: (v) => { setTipoFilter(v); novoRecorte(); },
-      opcoes: [{ value: "PF", label: "PF — Pessoa Física" }, { value: "PJ", label: "PJ — Pessoa Jurídica" }],
-    },
-    {
-      label: "Status",
-      value: statusFilter,
-      onChange: (v) => { setStatusFilter(v); novoRecorte(); },
-      opcoes: ["Ativo", "Inativo"],
-    },
-    {
-      label: "Tags",
-      value: tagFilter,
-      onChange: (v) => { setTagFilter(v); novoRecorte(); },
-      todos: "Todas",
-      opcoes: todasTags,
-    },
-  ];
-
-  const handleSort = (field: string) => {
-    novoRecorte();
-    setSortConfig((curr) => {
-      if (!curr || curr.field !== field) {
-        return { field, direction: "asc" };
-      }
-      if (curr.direction === "asc") {
-        return { field, direction: "desc" };
-      }
-      return undefined;
-    });
-  };
-
-  const renderSortArrow = (field: string) => {
-    if (!sortConfig || sortConfig.field !== field) return <span className="text-muted-foreground/30 text-[10px]">▲▼</span>;
-    return sortConfig.direction === "asc" ? <span className="text-primary text-[10px]">▲</span> : <span className="text-primary text-[10px]">▼</span>;
-  };
-
-  const handleBulkInactivate = async () => {
-    if (selectedClientIds.size === 0) return;
-    if (!window.confirm(`Tem certeza que deseja inativar os ${selectedClientIds.size} clientes selecionados?`)) return;
-
-    setBulkActionLoading(true);
-    try {
-      const res = await fetch("/api/clientes/bulk-action", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-assistec-loja-id": storeId,
-        },
-        body: JSON.stringify({
-          ids: Array.from(selectedClientIds),
-          action: "inactivate",
-          userLabel: "Administrador",
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Erro ao inativar clientes");
-
-      toast.success(`${data.inactivated} cliente(s) inativados com sucesso.`);
-      setSelectedClientIds(new Set());
-      await refresh();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro desconhecido");
-    } finally {
-      setBulkActionLoading(false);
-    }
-  };
-
-  const handleBulkDelete = async () => {
-    toast.info("Exclusão depende de revisão de identidade, finalidade e retenção. Use Inativar para suspender o cadastro.");
-  };
-
-  const executeBulkAction = async () => {
-    if (bulkConfirmText.toUpperCase() !== "EXCLUIR") {
-      toast.error("Por favor, digite EXCLUIR para confirmar");
-      return;
-    }
-    setBulkActionLoading(true);
-    try {
-      let idsToProcess = Array.from(selectedClientIds);
-      if (bulkActionSelected === "inactivate") {
-        // Envia todos os ids
-      } else {
-        const linkedIds = bulkCheckResults.filter((r) => r.isLinked).map((r) => r.id);
-        idsToProcess = idsToProcess.filter((id) => !linkedIds.includes(id));
-      }
-
-      if (idsToProcess.length === 0) {
-        toast.info("Nenhum cliente livre para exclusão");
-        setBulkModalOpen(false);
-        return;
-      }
-
-      const res = await fetch("/api/clientes/bulk-action", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-assistec-loja-id": storeId,
-        },
-        body: JSON.stringify({
-          ids: idsToProcess,
-          action: "delete",
-          userLabel: "Administrador",
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Erro ao executar ação em lote");
-
-      toast.success(
-        `Sucesso: ${data.deleted} cliente(s) excluídos permanentemente e ${data.inactivated} cliente(s) inativados.`
-      );
-      setSelectedClientIds(new Set());
-      setBulkModalOpen(false);
-      await refresh();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro ao executar lote");
-    } finally {
-      setBulkActionLoading(false);
-    }
-  };
-
-  return (
-    <div className="w-full min-w-0">
-      <Toolbar
-        count={totalRows}
-        label="clientes"
-        onNew={m.openIt}
-        filterQuery={filterQuery}
-        onFilterQueryChange={setFilterQuery}
-        onFilterClick={() => setShowFilters(!showFilters)}
-        filtrosAtivos={contarFiltrosAtivos(filtros)}
-      />
-
-      {showFilters && <PainelFiltros filtros={filtros} />}
-
-      {loading && rows.length === 0 && <div className="mb-3 text-sm text-muted-foreground">Carregando clientes…</div>}
-      {err && <div role="alert" className="mb-3 text-sm text-destructive">{err}</div>}
-
-      {!loading && !err && rows.length === 0 && (
-        <ListaVazia nome="clientes" filtrando={debouncedQuery !== "" || contarFiltrosAtivos(filtros) > 0} />
-      )}
-
-      {!err && rows.length > 0 && (
-        <Card className={`overflow-hidden relative transition-opacity ${loading ? "opacity-60" : ""}`}>
-          <div className="w-full min-w-0 max-w-full overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground select-none">
-                <tr>
-                  <th className="px-4 py-3 text-left w-12">
-                    <Checkbox
-                      checked={rows.length > 0 && selectedClientIds.size === rows.length}
-                      onCheckedChange={(checked) => {
-                        if (checked) {
-                          setSelectedClientIds(new Set(rows.map((c) => c.id)));
-                        } else {
-                          setSelectedClientIds(new Set());
-                        }
-                      }}
-                    />
-                  </th>
-                  <th
-                    className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                    onClick={() => handleSort("nome")}
-                  >
-                    <div className="flex items-center gap-1">
-                      Cliente {renderSortArrow("nome")}
-                    </div>
-                  </th>
-                  <th
-                    className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                    onClick={() => handleSort("tipo")}
-                  >
-                    <div className="flex items-center gap-1">
-                      Tipo {renderSortArrow("tipo")}
-                    </div>
-                  </th>
-                  <th
-                    className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                    onClick={() => handleSort("telefone")}
-                  >
-                    <div className="flex items-center gap-1">
-                      Telefone {renderSortArrow("telefone")}
-                    </div>
-                  </th>
-                  <th
-                    className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                    onClick={() => handleSort("documento")}
-                  >
-                    <div className="flex items-center gap-1">
-                      Documento {renderSortArrow("documento")}
-                    </div>
-                  </th>
-                  <th
-                    className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                    onClick={() => handleSort("cidade")}
-                  >
-                    <div className="flex items-center gap-1">
-                      Cidade {renderSortArrow("cidade")}
-                    </div>
-                  </th>
-                  <th
-                    className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                    onClick={() => handleSort("totalGasto")}
-                  >
-                    <div className="flex items-center gap-1">
-                      Total gasto {renderSortArrow("totalGasto")}
-                    </div>
-                  </th>
-                  <th
-                    className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                    onClick={() => handleSort("ultimaCompra")}
-                  >
-                    <div className="flex items-center gap-1">
-                      Última compra {renderSortArrow("ultimaCompra")}
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 text-left font-medium">Tags</th>
-                  <th
-                    className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                    onClick={() => handleSort("status")}
-                  >
-                    <div className="flex items-center gap-1">
-                      Status {renderSortArrow("status")}
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 text-left font-medium"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {rows.map((c) => (
-                  <tr
-                    key={c.id}
-                    className={`hover:bg-accent/40 ${
-                      selectedClientIds.has(c.id) ? "bg-primary/5" : ""
-                    }`}
-                  >
-                    <td className="px-4 py-3 w-12">
-                      <Checkbox
-                        checked={selectedClientIds.has(c.id)}
-                        onCheckedChange={(checked) => {
-                          const next = new Set(selectedClientIds);
-                          if (checked) {
-                            next.add(c.id);
-                          } else {
-                            next.delete(c.id);
-                          }
-                          setSelectedClientIds(next);
-                        }}
-                      />
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-medium text-foreground">{c.nome}</div>
-                    </td>
-                    <td className="px-4 py-3"><Badge tone={c.tipo === "PJ" ? "info" : "default"}>{c.tipo}</Badge></td>
-                    <td className="px-4 py-3 text-foreground">{c.telefone}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{c.documento}</td>
-                    <td className="px-4 py-3 text-foreground">{c.cidade}</td>
-                    <td className="px-4 py-3 font-medium text-foreground font-mono">{fmtBRL(c.totalGasto)}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{c.ultimaCompra}</td>
-                    <td className="px-4 py-3"><div className="flex flex-wrap gap-1">{c.tags.map((t) => <Badge key={t}>{t}</Badge>)}</div></td>
-                    <td className="px-4 py-3">
-                      <button
-                        onClick={() => {
-                          startSaving(async () => {
-                            try {
-                              await updateCliente(storeId, c.id, { active: c.status !== "Ativo" });
-                              await refresh();
-                              toast.success("Status do cliente atualizado.");
-                            } catch (e) {
-                              toast.error(e instanceof Error ? e.message : "Não foi possível atualizar status.");
-                            }
-                          });
-                        }}
-                        className="inline-flex"
-                        title="Ativar/Inativar"
-                      >
-                        <Badge tone={c.status === "Ativo" ? "success" : "default"}>{c.status}</Badge>
-                      </button>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-1.5 text-muted-foreground">
-                        <button
-                          className="rounded p-1.5 hover:bg-accent hover:text-foreground transition-smooth"
-                          title="Editar cliente"
-                          onClick={() => {
-                            setEditing(c);
-                            m.openIt();
-                          }}
-                        >
-                          <Edit3 className="h-4 w-4" />
-                        </button>
-                        {c.telefone && c.telefone !== "—" && (
-                          <button
-                            className="rounded p-1.5 hover:bg-accent hover:text-foreground transition-smooth"
-                            title="Abrir WhatsApp"
-                            onClick={() => {
-                              const digits = c.telefone.replace(/\D/g, "");
-                              const phone = digits.startsWith("55") ? digits : `55${digits}`;
-                              window.open(`https://wa.me/${phone}`, "_blank");
-                            }}
-                          >
-                            <MessageCircle className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Paginacao
-            page={page}
-            pageSize={PAGE_SIZE}
-            total={totalRows}
-            nome="clientes"
-            onPage={(p) => { setPage(p); setSelectedClientIds(new Set()); }}
-          />
-        </Card>
-      )}
-
-      <ClienteEditorDialog
-        open={m.open}
-        storeId={storeId}
-        editing={editing}
-        onClose={() => { setEditing(null); m.close(); }}
-        onSaved={async () => { await refresh(); setEditing(null); m.close(); toast.success("Cliente salvo"); }}
-      />
-    </div>
-  );
-}
-
 /* ───── PRODUTOS ───── */
+
+const PRODUTOS: NomeLista = ["produto", "produtos"];
 
 /** Alinhado ao backend: estoque baixo = 1–5 unidades (stock > 0 e < 6). */
 const ESTOQUE_BAIXO_LIMITE = 6;
@@ -1104,34 +566,25 @@ const ESTOQUE_BAIXO_LIMITE = 6;
  */
 const SKU_DISPLAY_PREFIX_RE = /^(?:gc-|imp-|prod-|id-)+/i;
 function displaySku(sku: string | undefined | null): string {
-  const s = String(sku ?? "").trim();
-  if (!s || s === "—") return "";
+  const s = semTraco(String(sku ?? "").trim());
   return s.replace(SKU_DISPLAY_PREFIX_RE, "") || s;
 }
 
-function estoqueBadge(estoque: number): { tone: "danger" | "warning" | "success"; label: string; title: string } {
-  if (estoque <= 0) {
-    return { tone: "danger", label: "Sem saldo", title: "Produto sem unidades disponíveis" };
-  }
-  if (estoque < ESTOQUE_BAIXO_LIMITE) {
-    return { tone: "warning", label: `${estoque} · baixo`, title: "Saldo entre 1 e 5 unidades — considere repor" };
-  }
-  return { tone: "success", label: String(estoque), title: "Saldo adequado" };
+function EstoqueSelo({ estoque }: { estoque: number }) {
+  if (estoque <= 0) return <Selo tom="rubro" title="Produto sem unidades disponíveis">Sem saldo</Selo>;
+  if (estoque < ESTOQUE_BAIXO_LIMITE) return <Selo tom="ambar" title="De 1 a 5 unidades: considere repor">{estoque} · baixo</Selo>;
+  return <>{estoque.toLocaleString("pt-BR")}</>;
 }
 
-function produtoStatusBadge(status: ProdutoDTO["status"]): { tone: "success" | "warning" | "default"; label: string } {
-  if (status === "Ativo") return { tone: "success", label: "Ativo" };
-  if (status === "Inativo") return { tone: "default", label: "Inativo" };
-  return { tone: "warning", label: "Incompleto" };
-}
+const ORDENS_PRODUTO: readonly OpcaoOrdem[] = [
+  { label: "Alterado por último" },
+  { label: "Nome de A a Z", ordem: { field: "nome", direction: "asc" } },
+  { label: "Menor estoque", ordem: { field: "estoque", direction: "asc" } },
+  { label: "Maior preço", ordem: { field: "preco", direction: "desc" } },
+];
 
-const ALERTA_PRODUTO_HINTS: Record<string, string> = {
-  "Estoque baixo": "Ativos com 1–5 unidades",
-  "Sem preço": "Preço de venda zerado ou ausente",
-  "Sem fornecedor": "Campo fornecedor vazio",
-  "Margem baixa": "Margem abaixo de 20%",
-  "Prontos p/ Marketplace": "Ativos, com preço, estoque e categoria",
-};
+/** Prefixo do valor do filtro quando a escolha é um fornecedor pelo nome. */
+const POR_NOME = "nome:";
 
 /** Unidade do contrato comercial vigente; o saldo exibido não é convertido. */
 function EstoqueUnidade({ metadata }: { metadata?: Record<string, unknown> | null }) {
@@ -1144,6 +597,28 @@ function EstoqueUnidade({ metadata }: { metadata?: Record<string, unknown> | nul
       {commercial.unidade}
       {commercial.modoVenda === "peso" && " · venda por peso em preparação"}
     </span>
+  );
+}
+
+/** O que pede atenção no catálogo. Cada número é um atalho para a lista já filtrada. */
+function PilulasRevisar<T extends { label: string; total?: number; ativo: boolean }>({ itens, onAlternar }: { itens: readonly T[]; onAlternar: (item: T) => void }) {
+  return (
+    <div role="group" aria-label="Produtos para revisar" className="flex min-w-0 items-center gap-2 max-sm:-mx-1 max-sm:overflow-x-auto max-sm:px-1 max-sm:py-1 max-sm:[scrollbar-width:none] sm:flex-wrap">
+      <span className="mr-1.5 text-sm font-semibold text-foreground max-sm:sr-only">Para revisar</span>
+      {itens.map((r) => (
+        <button
+          key={r.label} type="button" aria-pressed={r.ativo} onClick={() => onAlternar(r)}
+          className={cn(
+            "inline-flex h-11 shrink-0 items-center gap-2 rounded-full border px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+            r.ativo ? "border-foreground bg-foreground text-background" : "border-foreground/15 bg-card text-foreground hover:bg-accent hover:text-accent-foreground",
+          )}
+        >
+          {r.label}
+          {r.total !== undefined && <strong className={cn("font-semibold tabular-nums", !r.ativo && corTexto("ambar"))}>{r.total.toLocaleString("pt-BR")}</strong>}
+          {r.ativo && <X className="h-4 w-4" strokeWidth={2.2} aria-hidden />}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -1170,7 +645,6 @@ export function ProdutosPanel({
   const business = useStoreBusiness();
   const perms = business.permissions;
   // Recursos não liberados à loja não aparecem como promessa (valores e motores intactos).
-  const marketplaceOffered = perms?.modules?.marketplace === true;
   const importFiltersOffered = usesClientExperience(perms) === false;
   const m = useToggle();
   const modalidade = useToggle();
@@ -1200,15 +674,14 @@ export function ProdutosPanel({
   const [rows, setRows] = useState<ProdutoDTO[]>([]);
   const [totalRows, setTotalRows] = useState(0);
   const [page, setPage] = useState(1);
-  const [filterQuery, setFilterQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const celular = useCelular();
+  const { texto, setTexto, busca } = useBuscaComEspera(() => { setPage(1); setSelectedProductIds(new Set()); });
 
-  // Estados de filtros avançados
-  const [showFilters, setShowFilters] = useState(false);
   const [statusFilter, setStatusFilter] = useState("todos");
   const [estoqueFilter, setEstoqueFilter] = useState("todos");
   const [precoFilter, setPrecoFilter] = useState("todos"); // "todos" | "semPreco"
-  const [fornecedorFilter, setFornecedorFilter] = useState("todos"); // "todos" | "semFornecedor"
+  const [margemFilter, setMargemFilter] = useState("todos"); // "todos" | "baixa"
+  const [fornecedorFilter, setFornecedorFilter] = useState("todos"); // "todos" | "semFornecedor" | "nome:<fornecedor>"
   const [categoriaFilter, setCategoriaFilter] = useState("todos");
   const [marcaFilter, setMarcaFilter] = useState("todos");
   // Filtros de importação (Parte 11) — todos resolvidos no servidor.
@@ -1216,11 +689,12 @@ export function ProdutosPanel({
 
   const [categorias, setCategorias] = useState<string[]>([]);
   const [marcas, setMarcas] = useState<string[]>([]);
+  const [fornecedores, setFornecedores] = useState<string[]>([]);
   /** Lote mais recente da loja — base do destaque "Novo da importação". */
   const [ultimoBatchId, setUltimoBatchId] = useState<string | null>(null);
 
   // Estado de ordenação
-  const [sortConfig, setSortConfig] = useState<{ field: string; direction: "asc" | "desc" } | undefined>(undefined);
+  const [sortConfig, setSortConfig] = useState<Ordem | undefined>(undefined);
 
   // Estados de seleção em lote
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(new Set());
@@ -1233,12 +707,12 @@ export function ProdutosPanel({
 
   useEffect(() => {
     if (autoOpen) {
-      m.openIt();
+      openNewProduct();
       onAutoOpenConsumed?.();
     }
-  }, [autoOpen, onAutoOpenConsumed, m]);
+  }, [autoOpen, onAutoOpenConsumed, openNewProduct]);
 
-  // Carrega categorias e marcas para os filtros
+  // Carrega categorias, marcas e fornecedores para os filtros
   useEffect(() => {
     listCategorias(storeId)
       .then((cats) => {
@@ -1252,6 +726,10 @@ export function ProdutosPanel({
       })
       .catch(console.error);
 
+    listFornecedores(storeId)
+      .then((lista) => setFornecedores(unirNomesCadastro(lista.map((f) => f.nome))))
+      .catch(console.error);
+
     getUltimoBatchProdutos(storeId)
       .then(setUltimoBatchId)
       .catch(() => setUltimoBatchId(null));
@@ -1261,41 +739,39 @@ export function ProdutosPanel({
   useEffect(() => {
     setPage(1);
     setSelectedProductIds(new Set());
-  }, [statusFilter, estoqueFilter, precoFilter, fornecedorFilter, categoriaFilter, marcaFilter, importacaoFilter, sortConfig]);
+  }, [statusFilter, estoqueFilter, precoFilter, margemFilter, fornecedorFilter, categoriaFilter, marcaFilter, importacaoFilter, sortConfig]);
 
-  // loadingRows: bloqueia apenas a tabela; loadingAlerts: atualiza os cards silenciosamente
   const [loadingRows, setLoadingRows] = useState(true);
-  const [loadingAlerts, setLoadingAlerts] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [saving, startSaving] = useTransition();
-  const [alerts, setAlerts] = useState<Array<{ l: string; n: number; t: "warning" | "danger" | "success" }>>([
-    { l: "Estoque baixo", n: 0, t: "warning" },
-    { l: "Sem preço", n: 0, t: "danger" },
-    { l: "Sem fornecedor", n: 0, t: "danger" },
-    { l: "Margem baixa", n: 0, t: "warning" },
-    { l: "Prontos p/ Marketplace", n: 0, t: "success" },
-  ]);
+  /** Quantos produtos da loja inteira pedem revisão. `null` enquanto não carregou. */
+  const [alerts, setAlerts] = useState<Awaited<ReturnType<typeof getCadastrosDashboardStats>>["produtoAlerts"] | null>(null);
 
   /** Busca e filtros em uso: a lista e a planilha partem do mesmo recorte. */
   const consulta = useMemo(
     () => ({
-      q: debouncedQuery || undefined,
+      q: busca || undefined,
       filters: {
         status: statusFilter,
         estoque: estoqueFilter,
         preco: precoFilter,
-        fornecedor: fornecedorFilter,
+        margem: margemFilter,
+        fornecedor: fornecedorFilter.startsWith(POR_NOME) ? "todos" : fornecedorFilter,
+        fornecedorNome: fornecedorFilter.startsWith(POR_NOME) ? fornecedorFilter.slice(POR_NOME.length) : undefined,
         categoria: categoriaFilter,
         marca: marcaFilter,
         importacao: importacaoFilter !== "todos" ? importacaoFilter : undefined,
       },
     }),
-    [debouncedQuery, statusFilter, estoqueFilter, precoFilter, fornecedorFilter, categoriaFilter, marcaFilter, importacaoFilter]
+    [busca, statusFilter, estoqueFilter, precoFilter, margemFilter, fornecedorFilter, categoriaFilter, marcaFilter, importacaoFilter]
   );
 
-  // Carrega a página atual — server-side para suportar 5000+ produtos sem travar
+  // Carrega a página atual — server-side para suportar 5000+ produtos sem travar.
+  // Só a resposta do último pedido vale: quem digita rápido não vê resultado antigo.
+  const pedidoRef = useRef(0);
   const refreshRows = useMemo(
     () => async () => {
+      const pedido = ++pedidoRef.current;
       setLoadingRows(true);
       setErr(null);
       try {
@@ -1304,7 +780,9 @@ export function ProdutosPanel({
           page,
           pageSize: PAGE_SIZE,
           orderBy: sortConfig,
+          comFoto: true,
         });
+        if (pedido !== pedidoRef.current) return;
         // Filtro que não pôde ser aplicado: erro explícito e tabela VAZIA. Mostrar o
         // catálogo inteiro aqui faria o operador concluir que "não há pendência".
         // Os filtros selecionados continuam na tela para permitir nova tentativa.
@@ -1314,43 +792,40 @@ export function ProdutosPanel({
           setErr(erroFiltros.mensagem);
           return;
         }
+        // A página pedida deixou de existir (ex.: excluiu os últimos da lista filtrada).
+        if (produtos.length === 0 && page > 1) {
+          setPage(1);
+          return;
+        }
         setRows(produtos);
         setTotalRows(total);
       } catch (e) {
+        if (pedido !== pedidoRef.current) return;
         // Mesma regra da falha de filtro: sem resposta confiável, a tabela esvazia.
         // Deixar a página anterior na tela junto de um erro faz o operador ler os
         // números antigos como se fossem o resultado do filtro que acabou de escolher.
         setRows([]);
         setTotalRows(0);
-        setErr(e instanceof Error ? e.message : "Falha ao carregar produtos");
+        setErr(mensagemErroCadastro(e, "Não foi possível carregar os produtos. Tente novamente."));
       } finally {
-        setLoadingRows(false);
+        if (pedido === pedidoRef.current) setLoadingRows(false);
       }
     },
     [storeId, consulta, page, sortConfig]
   );
 
-  // Carrega stats/alertas — pesado (>15 queries), não bloqueia tabela nem busca
+  // Números do topo — pesados (>15 queries), não seguram a tabela nem a busca.
   const refreshAlerts = useMemo(
     () => async () => {
-      setLoadingAlerts(true);
       try {
         const [dash, resumoEstoque] = await Promise.all([
           getCadastrosDashboardStats(storeId),
           getEstoqueResumo(storeId),
         ]);
-        setAlerts([
-          { l: "Estoque baixo", n: dash.produtoAlerts.estoqueBaixo, t: "warning" },
-          { l: "Sem preço", n: dash.produtoAlerts.semPreco, t: "danger" },
-          { l: "Sem fornecedor", n: dash.produtoAlerts.semFornecedor, t: "danger" },
-          { l: "Margem baixa", n: dash.produtoAlerts.margemBaixa, t: "warning" },
-          { l: "Prontos p/ Marketplace", n: dash.produtoAlerts.prontosMarketplace, t: "success" },
-        ]);
+        setAlerts(dash.produtoAlerts);
         setResumo(resumoEstoque);
       } catch {
-        // alertas são não-críticos: mantém valores anteriores sem propagar erro
-      } finally {
-        setLoadingAlerts(false);
+        // Apoio visual: sem resposta, ficam os números anteriores.
       }
     },
     [storeId]
@@ -1365,36 +840,10 @@ export function ProdutosPanel({
     [refreshRows, refreshAlerts]
   );
 
-  // Debounce: aguarda 300ms após última tecla para disparar busca no servidor
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setDebouncedQuery(filterQuery.trim());
-      setPage(1);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [filterQuery]);
-
-  // Rows: dispara sempre que storeId, debouncedQuery ou page mudam
+  // Rows: dispara sempre que loja, busca, filtros, ordem ou página mudam
   useEffect(() => { void refreshRows(); }, [refreshRows]);
   // Alertas: dispara apenas na montagem e troca de loja (não em cada página)
   useEffect(() => { void refreshAlerts(); }, [refreshAlerts]);
-
-  const handleSort = (field: string) => {
-    setSortConfig((curr) => {
-      if (!curr || curr.field !== field) {
-        return { field, direction: "asc" };
-      }
-      if (curr.direction === "asc") {
-        return { field, direction: "desc" };
-      }
-      return undefined;
-    });
-  };
-
-  const renderSortArrow = (field: string) => {
-    if (!sortConfig || sortConfig.field !== field) return <span className="text-muted-foreground/30 text-[10px]">▲▼</span>;
-    return sortConfig.direction === "asc" ? <span className="text-primary text-[10px]">▲</span> : <span className="text-primary text-[10px]">▼</span>;
-  };
 
   const handleBulkInactivate = async () => {
     if (selectedProductIds.size === 0) return;
@@ -1507,9 +956,86 @@ export function ProdutosPanel({
     }
   };
 
-  const filtrosAtivos = [
-    statusFilter, estoqueFilter, precoFilter, fornecedorFilter, categoriaFilter, marcaFilter, importacaoFilter,
-  ].filter((v) => v !== FILTRO_TODOS).length;
+  const filtros: FiltroLista[] = [
+    { label: "Categoria", value: categoriaFilter, onChange: setCategoriaFilter, todos: "Todas", opcoes: categorias },
+    { label: "Marca", value: marcaFilter, onChange: setMarcaFilter, todos: "Todas", opcoes: marcas },
+    {
+      label: "Fornecedor", value: fornecedorFilter, onChange: setFornecedorFilter,
+      opcoes: [{ value: "semFornecedor", label: "Sem fornecedor" }, ...fornecedores.map((f) => ({ value: POR_NOME + f, label: f }))],
+    },
+  ];
+  const maisFiltros: FiltroLista[] = [
+    {
+      label: "Situação", value: statusFilter, onChange: setStatusFilter, todos: "Todas",
+      opcoes: [{ value: "Ativo", label: "Ativos" }, { value: "Inativo", label: "Inativos" }, { value: "Incompleto", label: "Incompletos" }],
+    },
+    {
+      label: "Estoque", value: estoqueFilter, onChange: setEstoqueFilter,
+      opcoes: [{ value: "com", label: "Com estoque" }, { value: "sem", label: "Sem saldo" }, { value: "baixo", label: "Baixo (1 a 5)" }],
+    },
+    { label: "Preço", value: precoFilter, onChange: setPrecoFilter, opcoes: [{ value: "semPreco", label: "Sem preço" }] },
+    { label: "Margem", value: margemFilter, onChange: setMargemFilter, todos: "Todas", opcoes: [{ value: "baixa", label: "Abaixo de 20%" }] },
+    // Resolvidos no servidor, sobre `metadata.importacao` / `metadata.fiscal`.
+    ...(importFiltersOffered ? [{
+      label: "Importação", value: importacaoFilter, onChange: setImportacaoFilter, todos: "Todas",
+      opcoes: [
+        { value: "ultimoLote", label: "Última importação" },
+        { value: "hoje", label: "Importados hoje" },
+        { value: "pendenteRevisao", label: "Pendentes de revisão" },
+        { value: "revisado", label: "Revisados" },
+        { value: "semBarcode", label: "Sem código de barras" },
+        { value: "skuSintetico", label: "SKU provisório" },
+        { value: "semNcm", label: "Sem NCM" },
+        { value: "semCest", label: "Sem CEST" },
+      ],
+    }] : []),
+  ];
+  const filtrando = busca !== "" || contarFiltrosAtivos([...filtros, ...maisFiltros]) > 0;
+
+  // Um toque mostra só os produtos daquela pendência; outro toque volta para todos.
+  const revisar = [
+    { label: "Sem preço", total: alerts?.semPreco, ativo: precoFilter === "semPreco", ligar: () => setPrecoFilter("semPreco") },
+    { label: "Estoque baixo", total: alerts?.estoqueBaixo, ativo: estoqueFilter === "baixo", ligar: () => setEstoqueFilter("baixo") },
+    { label: "Sem fornecedor", total: alerts?.semFornecedor, ativo: fornecedorFilter === "semFornecedor", ligar: () => setFornecedorFilter("semFornecedor") },
+    { label: "Margem baixa", total: alerts?.margemBaixa, ativo: margemFilter === "baixa", ligar: () => setMargemFilter("baixa") },
+  ].filter((r) => r.ativo || (r.total ?? 0) > 0);
+  const alternarRevisao = (r: (typeof revisar)[number]) => {
+    if (precoFilter === "semPreco") setPrecoFilter("todos");
+    if (estoqueFilter === "baixo") setEstoqueFilter("todos");
+    if (fornecedorFilter === "semFornecedor") setFornecedorFilter("todos");
+    if (margemFilter === "baixa") setMargemFilter("todos");
+    if (!r.ativo) r.ligar();
+  };
+
+  const abrirProduto = (p: ProdutoDTO) => { setEditing(p); m.openIt(); };
+  const alternarSituacao = (p: ProdutoDTO) => startSaving(async () => {
+    try {
+      const result = await upsertProduto(storeId, {
+        id: p.id,
+        nome: p.nome,
+        sku: p.sku === "—" ? "" : p.sku,
+        barras: p.barras,
+        categoria: p.categoria === "—" ? "" : p.categoria,
+        marca: p.marca === "—" ? "" : p.marca,
+        fornecedor: p.fornecedor === "—" ? "" : p.fornecedor,
+        // CAD-R2-006: mudar a situação nunca move saldo. `estoque` omitido = intenção
+        // explícita de não tocar (saldo só muda por Movimentar estoque/ledger).
+        custo: p.custo,
+        preco: p.preco,
+        garantia: p.garantia,
+        active: p.status === "Inativo",
+      });
+      if (!result.ok) {
+        toast.error(result.message);
+        return;
+      }
+      toast.success(p.status === "Inativo" ? "Produto reativado." : "Produto inativado.");
+      notifyCatalogChanged(storeId);
+      await refresh();
+    } catch {
+      toast.error("Não foi possível atualizar a situação do produto.");
+    }
+  });
 
   // A planilha leva TODOS os produtos do recorte, não só a página aberta.
   const exportar = async () => {
@@ -1526,543 +1052,184 @@ export function ProdutosPanel({
     await baixarPlanilha("produtos", "Produtos", COLUNAS_PRODUTOS, produtos);
   };
 
-  const resumoLoading = loadingAlerts && !resumo;
+  const acoesDoProduto = (p: ProdutoDTO) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" disabled={saving} aria-label={`Mais ações de ${p.nome}`} className={cn(botao.leve, "h-11 w-11 shrink-0 text-muted-foreground")}><MoreHorizontal className="h-5 w-5" aria-hidden /></button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[13rem] rounded-xl p-1.5">
+        {celular && <DropdownMenuItem className="min-h-11 rounded-lg px-3" onSelect={() => setEstoqueProduto(p)}><Package aria-hidden /> Mexer no estoque</DropdownMenuItem>}
+        <DropdownMenuItem className="min-h-11 rounded-lg px-3" onSelect={() => alternarSituacao(p)}><RefreshCw aria-hidden /> {p.status === "Inativo" ? "Reativar" : "Inativar"}</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" className="min-h-11 rounded-lg px-3" onSelect={() => { setDeleting(p); setDeleteResult(null); }}><Trash2 aria-hidden /> Excluir</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  /** Selos que só existem para produto vindo de planilha. */
+  const selosDaImportacao = (p: ProdutoDTO) => {
+    const doUltimoLote = !!ultimoBatchId && p.importacao?.batchId === ultimoBatchId;
+    if (!doUltimoLote && !(p.importacao && p.skuSintetico)) return null;
+    return (
+      <div className="mt-1 flex min-w-0 flex-wrap gap-1">
+        {doUltimoLote && <Selo tom={p.importacao?.statusRevisao === "revisado" ? "verde" : "ambar"} title={`Lote ${p.importacao?.batchId}${p.importacao?.fornecedor ? ` · ${p.importacao.fornecedor}` : ""}`}>{p.importacao?.statusRevisao === "revisado" ? "Importação revisada" : "Novo da importação"}</Selo>}
+        {p.skuSintetico && <Selo title="SKU gerado pela importação, sem valor comercial">SKU provisório</Selo>}
+      </div>
+    );
+  };
+
+  const rodape = <RodapeLista page={page} pageSize={PAGE_SIZE} total={totalRows} nome={PRODUTOS} onPage={(p) => { setPage(p); setSelectedProductIds(new Set()); }} />;
+  const botaoHistorico = (
+    <button type="button" onClick={() => setHistGeralOpen(true)} className={cn(botao.contorno, "h-11 shrink-0 px-4 max-sm:w-full")}><History className="h-5 w-5" aria-hidden /> Histórico de estoque</button>
+  );
 
   return (
-    <div className="w-full min-w-0">
-      <SectionTitle
-        title="Resumo de estoque"
-        subtitle="Indicadores da unidade ativa — atualizados após movimentações e cadastros"
-      />
-      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-stretch">
-        <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Card className="p-4">
-            <div className="text-xs text-muted-foreground">Valor em estoque (custo)</div>
-            <div className="mt-1 text-2xl font-bold text-foreground">
-              {resumoLoading ? (
-                <span className="inline-block h-8 w-28 animate-pulse rounded bg-muted" aria-hidden />
-              ) : resumo ? (
-                fmtBRL(resumo.valorCusto)
-              ) : (
-                <span className="text-base text-muted-foreground">—</span>
-              )}
+    <div className="flex w-full min-w-0 flex-col gap-4">
+      {!celular && (
+        <section aria-label="Resumo do estoque" className="flex min-w-0 flex-wrap items-center gap-x-9 gap-y-3.5 rounded-[14px] border border-border bg-card px-5 py-4 text-card-foreground">
+          {([["Estoque a preço de custo", resumo?.valorCusto], ["Se vender tudo", resumo?.valorVenda], ["Lucro possível", resumo?.margemPotencial]] as const).map(([rotulo, valor]) => (
+            <div key={rotulo} className="min-w-0">
+              <p className="text-[13px] leading-[18px] text-muted-foreground">{rotulo}</p>
+              <p className="font-display mt-0.5 text-xl font-semibold leading-[26px] tabular-nums">{valor === undefined ? <span className="text-muted-foreground">—</span> : fmtBRL(valor)}</p>
             </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">
-              {resumoLoading
-                ? "Calculando…"
-                : resumo
-                  ? `${resumo.totalUnidades} un · ${resumo.skusComEstoque} SKU com saldo`
-                  : "Custo médio × saldo de todos os produtos"}
-            </div>
-          </Card>
-          <Card className="p-4">
-            <div className="text-xs text-muted-foreground">Venda potencial</div>
-            <div className="mt-1 text-2xl font-bold text-foreground">
-              {resumoLoading ? (
-                <span className="inline-block h-8 w-28 animate-pulse rounded bg-muted" aria-hidden />
-              ) : resumo ? (
-                fmtBRL(resumo.valorVenda)
-              ) : (
-                <span className="text-base text-muted-foreground">—</span>
-              )}
-            </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">Receita se vender todo o saldo atual</div>
-          </Card>
-          <Card className="p-4">
-            <div className="text-xs text-muted-foreground">Margem potencial</div>
-            <div className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-              {resumoLoading ? (
-                <span className="inline-block h-8 w-28 animate-pulse rounded bg-muted" aria-hidden />
-              ) : resumo ? (
-                fmtBRL(resumo.margemPotencial)
-              ) : (
-                <span className="text-base text-muted-foreground">—</span>
-              )}
-            </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">Diferença entre venda potencial e custo</div>
-          </Card>
-          <Card className="p-4">
-            <div className="text-xs text-muted-foreground">SKUs sem saldo</div>
-            <div className="mt-1 text-2xl font-bold text-foreground">
-              {resumoLoading ? (
-                <span className="inline-block h-8 w-12 animate-pulse rounded bg-muted" aria-hidden />
-              ) : resumo ? (
-                resumo.skusSemEstoque
-              ) : (
-                <span className="text-base text-muted-foreground">—</span>
-              )}
-            </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">
-              {resumo ? `de ${resumo.totalSkus} produtos ativos` : "Produtos ativos com estoque zero"}
-            </div>
-          </Card>
-        </div>
-        <button
-          type="button"
-          onClick={() => setHistGeralOpen(true)}
-          className="flex min-h-[3rem] items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-3 text-sm font-medium text-foreground hover:bg-accent lg:w-44"
-        >
-          <History className="h-4 w-4 shrink-0" /> Histórico de estoque
-        </button>
-      </div>
+          ))}
+          <div className="ml-auto">{botaoHistorico}</div>
+        </section>
+      )}
 
-      <div className="mb-4 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        {alerts.filter((a) => marketplaceOffered || a.l !== "Prontos p/ Marketplace").map((a) => (
-          <Card key={a.l} className="p-4">
-            <div className="text-xs text-muted-foreground">{a.l}</div>
-            <div className="mt-0.5 text-[10px] text-muted-foreground/80">{ALERTA_PRODUTO_HINTS[a.l] ?? ""}</div>
-            <div className="mt-2 flex items-end justify-between gap-2">
-              <div className="text-2xl font-bold text-foreground">
-                {loadingAlerts ? (
-                  <span className="inline-block h-7 w-8 animate-pulse rounded bg-muted" aria-hidden />
-                ) : (
-                  a.n
+      {!celular && revisar.length > 0 && <PilulasRevisar itens={revisar} onAlternar={alternarRevisao} />}
+
+      <BarraLista
+        busca={texto} onBusca={setTexto} placeholder={celular ? "Nome ou código" : "Nome, SKU ou código de barras"}
+        filtros={filtros} maisFiltros={maisFiltros} ordens={ORDENS_PRODUTO} ordem={sortConfig} onOrdem={setSortConfig}
+        total={totalRows} nome={PRODUTOS} onExport={exportar}
+        acao={variant === "estoque" && (
+          <button type="button" onClick={openNewProduct} aria-label="Novo produto" className={cn(botao.primario, "h-[46px] shrink-0 px-4 max-sm:h-12 max-sm:w-12 max-sm:rounded-xl max-sm:px-0")}><Plus className="h-5 w-5" aria-hidden /><span className="max-sm:hidden">Novo produto</span></button>
+        )}
+      />
+
+      {celular && revisar.length > 0 && <PilulasRevisar itens={revisar} onAlternar={alternarRevisao} />}
+
+      {err && <ListaErro testId="produtos-erro-filtros" onTentar={() => void refreshRows()} ocupado={loadingRows}>{err}</ListaErro>}
+      {loadingRows && !err && rows.length === 0 && <ListaCarregando nome={PRODUTOS} />}
+      {!loadingRows && !err && rows.length === 0 && (
+        <ListaVazia nome={PRODUTOS} filtrando={filtrando}>
+          {!filtrando && (
+            <button type="button" onClick={openNewProduct} className={cn(botao.primario, "mt-4 h-11 px-5")}><Plus className="h-5 w-5" aria-hidden /> Cadastrar o primeiro produto</button>
+          )}
+        </ListaVazia>
+      )}
+
+      {!err && rows.length > 0 && (celular ? (
+        <div className={cn("min-w-0", loadingRows && "opacity-60")}>
+          <p className="text-[13px] leading-[18px] text-muted-foreground">{contagem(totalRows, PRODUTOS)}</p>
+          <ListaCelular rodape={totalRows > PAGE_SIZE ? rodape : null}>
+            {rows.map((p) => (
+              <ItemCelular
+                key={p.id} titulo={p.nome} onAbrir={() => abrirProduto(p)}
+                figura={<FotoProduto nome={p.nome} foto={p.foto} grande onColocar={() => abrirProduto(p)} />}
+                apoio={(
+                  <>
+                    <span className={cn(p.estoque <= 0 ? corTexto("rubro") : p.estoque < ESTOQUE_BAIXO_LIMITE ? corTexto("ambar") : "", p.estoque < ESTOQUE_BAIXO_LIMITE && "font-semibold")}>{p.estoque <= 0 ? "sem saldo" : `${p.estoque.toLocaleString("pt-BR")} em estoque`}</span>
+                    {variant === "estoque" && <EstoqueUnidade metadata={p.metadata} />}
+                    {p.status === "Inativo" && " · Inativo"}
+                  </>
                 )}
-              </div>
-              <Badge tone={a.t}>{a.t === "success" ? "OK" : "Revisar"}</Badge>
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      <Toolbar
-        count={totalRows}
-        label="produtos"
-        onNew={openNewProduct}
-        filterQuery={filterQuery}
-        onFilterQueryChange={setFilterQuery}
-        onFilterClick={() => setShowFilters(!showFilters)}
-        filtrosAtivos={filtrosAtivos}
-        onExport={exportar}
-      />
-
-      {showFilters && (
-        <Card className="mb-4 bg-muted/20 border border-border/80 p-4 transition-all animate-fade-in">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
-            <Field label="Status">
-              <Select value={statusFilter} onChange={(e: any) => setStatusFilter(e.target.value)}>
-                <option value="todos">Todos</option>
-                <option value="Ativo">Ativo</option>
-                <option value="Inativo">Inativo</option>
-                <option value="Incompleto">Incompleto</option>
-              </Select>
-            </Field>
-            <Field label="Estoque">
-              <Select value={estoqueFilter} onChange={(e: any) => setEstoqueFilter(e.target.value)}>
-                <option value="todos">Todos</option>
-                <option value="com">Com estoque</option>
-                <option value="sem">Sem estoque</option>
-                <option value="baixo">Estoque crítico (1-5)</option>
-              </Select>
-            </Field>
-            <Field label="Preço">
-              <Select value={precoFilter} onChange={(e: any) => setPrecoFilter(e.target.value)}>
-                <option value="todos">Todos</option>
-                <option value="semPreco">Sem preço de venda</option>
-              </Select>
-            </Field>
-            <Field label="Fornecedor">
-              <Select value={fornecedorFilter} onChange={(e: any) => setFornecedorFilter(e.target.value)}>
-                <option value="todos">Todos</option>
-                <option value="semFornecedor">Sem fornecedor</option>
-              </Select>
-            </Field>
-            <Field label="Categoria">
-              <Select value={categoriaFilter} onChange={(e: any) => setCategoriaFilter(e.target.value)}>
-                <option value="todos">Todas</option>
-                {categorias.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Marca">
-              <Select value={marcaFilter} onChange={(e: any) => setMarcaFilter(e.target.value)}>
-                <option value="todos">Todas</option>
-                {marcas.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            {/* Filtros de importação (Parte 11) — resolvidos no servidor, sobre
-                `metadata.importacao` / `metadata.fiscal`. */}
-            {importFiltersOffered && <Field label="Importação">
-              <Select value={importacaoFilter} onChange={(e: any) => setImportacaoFilter(e.target.value)}>
-                <option value="todos">Todos</option>
-                <option value="ultimoLote">Última importação</option>
-                <option value="hoje">Importados hoje</option>
-                <option value="pendenteRevisao">Pendentes de revisão</option>
-                <option value="revisado">Revisados</option>
-                <option value="semBarcode">Sem código de barras</option>
-                <option value="skuSintetico">SKU sintético</option>
-                <option value="semNcm">NCM ausente</option>
-                <option value="semCest">CEST ausente</option>
-              </Select>
-            </Field>}
-          </div>
-          <div className="mt-3 flex justify-end gap-2">
-            <button
-              onClick={() => {
-                setStatusFilter("todos");
-                setEstoqueFilter("todos");
-                setPrecoFilter("todos");
-                setFornecedorFilter("todos");
-                setCategoriaFilter("todos");
-                setMarcaFilter("todos");
-                setImportacaoFilter("todos");
-              }}
-              className="text-xs text-muted-foreground hover:text-foreground font-medium transition"
-            >
-              Limpar Filtros
-            </button>
-          </div>
-        </Card>
-      )}
-
-      {loadingRows && (
-        <Card className="mb-4 overflow-hidden p-4" aria-busy="true" aria-label="Carregando produtos">
-          <div className="space-y-2">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className="h-10 animate-pulse rounded-md bg-muted" />
+                direita={(
+                  <div className="flex shrink-0 items-center">
+                    {p.preco > 0
+                      ? <span className="font-display whitespace-nowrap text-base font-semibold tabular-nums">{fmtBRL(p.preco)}</span>
+                      : <button type="button" onClick={() => abrirProduto(p)} aria-label={`Pôr preço em ${p.nome}`} className={cn(botao.contorno, "h-11 px-3")}>Pôr preço</button>}
+                    <span className="-mr-2.5">{acoesDoProduto(p)}</span>
+                  </div>
+                )}
+              />
             ))}
-          </div>
-        </Card>
-      )}
-      {err && (
-        <div
-          role="alert"
-          data-testid="produtos-erro-filtros"
-          className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-        >
-          <span className="min-w-0">{err}</span>
-          <button
-            type="button"
-            onClick={() => void refreshRows()}
-            disabled={loadingRows}
-            className="shrink-0 rounded-lg border border-destructive/50 px-2.5 py-1 text-xs font-medium transition-colors hover:bg-destructive/15 disabled:opacity-60"
-          >
-            Tentar novamente
-          </button>
+          </ListaCelular>
         </div>
-      )}
-      {!loadingRows && !err && rows.length === 0 && !debouncedQuery && statusFilter === "todos" && estoqueFilter === "todos" && precoFilter === "todos" && fornecedorFilter === "todos" && categoriaFilter === "todos" && marcaFilter === "todos" && (
-        <Card className="mb-4 border-dashed border-2 border-border/80 bg-gradient-to-br from-card to-muted/20 p-10 text-center">
-          <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-primary/10 text-primary">
-            <Package className="h-7 w-7" />
-          </div>
-          <p className="text-base font-semibold text-foreground">Nenhum produto nesta unidade</p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {importFiltersOffered
-              ? "Cadastre o primeiro item ou importe o catálogo. Os dados vêm do banco (Prisma) e alimentam estoque, PDV e OS."
-              : `Cadastre o primeiro item. Os produtos alimentam estoque e PDV${perms?.hubs.operacoes ? " e OS" : ""}.`}
-          </p>
-          <button
-            type="button"
-            onClick={openNewProduct}
-            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
-          >
-            <Plus className="h-4 w-4" /> Novo produto
-          </button>
-        </Card>
-      )}
-      {!loadingRows && !err && rows.length === 0 && (!!debouncedQuery || statusFilter !== "todos" || estoqueFilter !== "todos" || precoFilter !== "todos" || fornecedorFilter !== "todos" || categoriaFilter !== "todos" || marcaFilter !== "todos") && (
-        <Card className="mb-4 border border-border bg-muted/20 p-6 text-center text-sm text-muted-foreground">
-          Nenhum produto corresponde aos filtros e busca ativos. Ajuste os termos.
-        </Card>
-      )}
-      {!loadingRows && !err && rows.length > 0 && (
-      <Card className="overflow-hidden relative">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[56rem] text-sm">
-            <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground select-none">
-              <tr>
-                <th className="px-4 py-3 text-left w-12">
-                  <Checkbox
-                    checked={rows.length > 0 && selectedProductIds.size === rows.length}
-                    onCheckedChange={(checked) => {
-                      if (checked) {
-                        setSelectedProductIds(new Set(rows.map((p) => p.id)));
-                      } else {
-                        setSelectedProductIds(new Set());
-                      }
-                    }}
-                  />
-                </th>
-                <th
-                  className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                  onClick={() => handleSort("nome")}
-                >
-                  <div className="flex items-center gap-1">
-                    Produto {renderSortArrow("nome")}
-                  </div>
-                </th>
-                <th
-                  className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                  onClick={() => handleSort("sku")}
-                >
-                  <div className="flex items-center gap-1">
-                    SKU {renderSortArrow("sku")}
-                  </div>
-                </th>
-                <th
-                  className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                  onClick={() => handleSort("categoria")}
-                >
-                  <div className="flex items-center gap-1">
-                    Categoria {renderSortArrow("categoria")}
-                  </div>
-                </th>
-                <th
-                  className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                  onClick={() => handleSort("estoque")}
-                >
-                  <div className="flex items-center gap-1">
-                    Estoque {renderSortArrow("estoque")}
-                  </div>
-                </th>
-                <th
-                  className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                  onClick={() => handleSort("preco")}
-                >
-                  <div className="flex items-center gap-1">
-                    Preço {renderSortArrow("preco")}
-                  </div>
-                </th>
-                <th className="px-4 py-3 text-left font-medium">Margem</th>
-                <th className="px-4 py-3 text-left font-medium">Qualidade</th>
-                <th
-                  className="px-4 py-3 text-left font-medium cursor-pointer hover:text-foreground transition"
-                  onClick={() => handleSort("status")}
-                >
-                  <div className="flex items-center gap-1">
-                    Status {renderSortArrow("status")}
-                  </div>
-                </th>
-                <th className="px-4 py-3 text-left font-medium">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {rows.map((p) => {
-                // Score lê NCM e status de revisão do metadata pelo helper canônico —
-                // sem isso, produto com fiscal preenchido perdia pontos indevidamente.
-                const score = catalogQualityScore(qualityScoreInputFromProduto(p));
-                const iaStub = p.metadata && typeof p.metadata.cadastroIa === "object";
-                const est = estoqueBadge(p.estoque);
-                const st = produtoStatusBadge(p.status);
-                const inativo = p.status === "Inativo";
-                // Destaque discreto do último lote importado (Parte 11): âmbar suave.
-                // Vermelho forte fica reservado para erro/conflito.
-                const doUltimoLote =
-                  !!ultimoBatchId && p.importacao?.batchId === ultimoBatchId;
-                const precoPendente = p.preco <= 0;
-                return (
-                  <tr
-                    key={p.id}
-                    className={`hover:bg-accent/40 ${inativo ? "bg-muted/20 opacity-80" : ""} ${
-                      doUltimoLote ? "bg-amber-500/5" : ""
-                    } ${selectedProductIds.has(p.id) ? "bg-primary/5" : ""}`}
-                  >
-                    <td className="px-4 py-3 w-12">
-                      <Checkbox
-                        checked={selectedProductIds.has(p.id)}
-                        onCheckedChange={(checked) => {
-                          const next = new Set(selectedProductIds);
-                          if (checked) {
-                            next.add(p.id);
-                          } else {
-                            next.delete(p.id);
-                          }
-                          setSelectedProductIds(next);
-                        }}
-                      />
-                    </td>
-                    <td className="px-4 py-3 min-w-0">
-                      <div className="font-medium text-foreground">{p.nome}</div>
-                      <div className="text-xs text-muted-foreground">{p.marca} • {p.fornecedor}</div>
-                      {p.importacao && (
-                        <div className="mt-1 flex flex-wrap items-center gap-1">
-                          {doUltimoLote && (
-                            <span
-                              className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
-                              title={`Lote ${p.importacao.batchId}${p.importacao.fornecedor ? ` · ${p.importacao.fornecedor}` : ""}`}
-                            >
-                              Novo da importação
-                            </span>
-                          )}
-                          {precoPendente && (
-                            <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                              Preço pendente
-                            </span>
-                          )}
-                          {p.importacao.statusRevisao === "revisado" && (
-                            <span className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                              Revisado
-                            </span>
-                          )}
-                          {p.skuSintetico && (
-                            <span
-                              className="rounded-md border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
-                              title="SKU gerado por importador — sem valor comercial"
-                            >
-                              SKU sintético
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 min-w-0">
-                      {(() => {
-                        const skuLimpo = displaySku(p.sku);
-                        const tinhaPrefixo = skuLimpo !== "" && skuLimpo !== (p.sku ?? "").trim();
-                        return (
-                          <div
-                            className="font-mono text-xs text-foreground"
-                            title={tinhaPrefixo ? `Código no banco: ${p.sku}` : undefined}
-                          >
-                            {skuLimpo || <span className="text-muted-foreground">—</span>}
-                          </div>
-                        );
-                      })()}
-                      {p.barras && p.barras !== "—" && p.barras !== p.sku && (
-                        <div
-                          className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-muted-foreground"
-                          title="Código de barras (EAN/GTIN)"
-                        >
-                          <Barcode className="h-3 w-3 shrink-0" />
-                          <span className="font-mono">{p.barras}</span>
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3"><Badge>{p.categoria}</Badge></td>
-                    <td className="px-4 py-3">
-                      <span title={est.title}>
-                        <Badge tone={est.tone}>{est.label}</Badge>
-                      </span>
-                      {variant === "estoque" && <EstoqueUnidade metadata={p.metadata} />}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-foreground">{p.preco ? fmtBRL(p.preco) : <span className="text-destructive">—</span>}</td>
-                    <td className="px-4 py-3 text-foreground" title={p.custo > 0 ? undefined : "Informe o custo para calcular a margem"}>{p.custo > 0 && p.preco > 0 ? fmtPorcento(p.margem) : "—"}</td>
-                    <td className="px-4 py-3"><QualityScore value={score} /></td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap items-center gap-1">
-                        {p.status === "Incompleto" && <Badge tone="warning">Cadastro incompleto</Badge>}
-                        {iaStub && (
-                          <Badge tone="primary">
-                            <Sparkles className="mr-1 inline h-3 w-3" /> pipeline
-                          </Badge>
-                        )}
-                        <button
-                          disabled={saving}
-                          onClick={() => {
-                            startSaving(async () => {
-                              try {
-                                const result = await upsertProduto(storeId, {
-                                  id: p.id,
-                                  nome: p.nome,
-                                  sku: p.sku === "—" ? "" : p.sku,
-                                  barras: p.barras,
-                                  categoria: p.categoria === "—" ? "" : p.categoria,
-                                  marca: p.marca === "—" ? "" : p.marca,
-                                  fornecedor: p.fornecedor === "—" ? "" : p.fornecedor,
-                                  // CAD-R2-006: toggle de status nunca move saldo.
-                                  // `estoque` omitido = intenção explícita de não tocar
-                                  // (saldo só muda pelo fluxo Movimentar estoque/ledger).
-                                  custo: p.custo,
-                                  preco: p.preco,
-                                  garantia: p.garantia,
-                                  active: p.status !== "Ativo",
-                                });
-                                if (!result.ok) {
-                                  toast.error(result.message);
-                                  return;
-                                }
-                                toast.success(p.status === "Ativo" ? "Produto inativado." : "Produto reativado.");
-                                notifyCatalogChanged(storeId);
-                                await refresh();
-                              } catch (e) {
-                                toast.error("Não foi possível atualizar o status do produto.");
-                              }
-                            });
-                          }}
-                          className="inline-flex"
-                          title={inativo ? "Clique para reativar o produto" : "Clique para inativar o produto"}
-                        >
-                        <Badge tone={st.tone}>{st.label}</Badge>
-                        </button>
+      ) : (
+        <Tabela apagada={loadingRows} rodape={rodape}>
+          <thead>
+            <tr>
+              <Th largura="3%">
+                <Marcador
+                  rotulo="Marcar todos desta página" marcado={rows.every((p) => selectedProductIds.has(p.id))}
+                  onMudar={(checked) => setSelectedProductIds(checked ? new Set(rows.map((p) => p.id)) : new Set())}
+                />
+              </Th>
+              <Th largura="29%" campo="nome" ordem={sortConfig} onOrdem={setSortConfig}>Produto</Th>
+              <Th largura="12%" campo="sku" ordem={sortConfig} onOrdem={setSortConfig}>Código</Th>
+              <Th largura="11%" campo="categoria" ordem={sortConfig} onOrdem={setSortConfig}>Categoria</Th>
+              <Th largura="9%" direita campo="estoque" ordem={sortConfig} onOrdem={setSortConfig}>Estoque</Th>
+              <Th largura="11%" direita campo="preco" primeira="desc" ordem={sortConfig} onOrdem={setSortConfig}>Preço</Th>
+              <Th largura="12%">Cadastro</Th>
+              <Th largura="13%"><span className="sr-only">Ações</span></Th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((p) => {
+              const sku = displaySku(p.sku);
+              const barras = semTraco(p.barras);
+              const faltas = faltasDoProduto(p);
+              return (
+                <LinhaLista key={p.id} onAbrir={() => abrirProduto(p)} marcada={selectedProductIds.has(p.id)} apagada={p.status === "Inativo"}>
+                  <Td>
+                    <Marcador
+                      rotulo={`Marcar ${p.nome}`} marcado={selectedProductIds.has(p.id)}
+                      onMudar={(checked) => {
+                        const next = new Set(selectedProductIds);
+                        if (checked) next.add(p.id);
+                        else next.delete(p.id);
+                        setSelectedProductIds(next);
+                      }}
+                    />
+                  </Td>
+                  <Td>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <FotoProduto nome={p.nome} foto={p.foto} onColocar={() => abrirProduto(p)} />
+                      <div className="min-w-0">
+                        <DuasLinhas titulo={p.nome} apoio={[semTraco(p.marca) || "Sem marca", p.status === "Inativo" ? "Inativo" : ""].filter(Boolean).join(" · ")} />
+                        {selosDaImportacao(p)}
                       </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex min-w-[10.5rem] flex-wrap items-center gap-1">
-                        <button
-                          className="flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1.5 text-[11px] font-medium text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-400"
-                          title="Entrada ou ajuste de estoque"
-                          type="button"
-                          onClick={() => setEstoqueProduto(p)}
-                        >
-                          <Package className="h-3 w-3 shrink-0" /> Estoque
-                        </button>
-                        <button
-                          className="flex items-center gap-1 rounded-md bg-primary/15 px-2 py-1.5 text-[11px] font-medium text-primary hover:bg-primary/25"
-                          title="Editar ficha do produto"
-                          type="button"
-                          onClick={() => {
-                            setEditing(p);
-                            m.openIt();
-                          }}
-                        >
-                          <Edit3 className="h-3 w-3 shrink-0" /> Editar
-                        </button>
-                        <button
-                          className="flex items-center gap-1 rounded-md bg-destructive/15 px-2 py-1.5 text-[11px] font-medium text-destructive hover:bg-destructive/25"
-                          title="Excluir produto permanentemente"
-                          type="button"
-                          onClick={() => {
-                            setDeleting(p);
-                            setDeleteResult(null);
-                          }}
-                        >
-                          <Trash2 className="h-3 w-3 shrink-0" /> Excluir
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        <Paginacao page={page} pageSize={PAGE_SIZE} total={totalRows} nome="produtos" onPage={setPage} />
-      </Card>
-      )}
+                    </div>
+                  </Td>
+                  <Td>
+                    <div className="min-w-0 break-all" title={sku && sku !== (p.sku ?? "").trim() ? `Código no banco: ${p.sku}` : undefined}>{sku || VAZIO}</div>
+                    {barras && barras !== p.sku && <div className={cn("text-[13px] leading-[18px] text-muted-foreground", barras.length > 14 ? "break-all" : "whitespace-nowrap")} title="Código de barras">{barras}</div>}
+                  </Td>
+                  <Td>{semTraco(p.categoria) || VAZIO}</Td>
+                  <Td direita className="whitespace-nowrap">
+                    <EstoqueSelo estoque={p.estoque} />
+                    {variant === "estoque" && <EstoqueUnidade metadata={p.metadata} />}
+                  </Td>
+                  <Td direita className="whitespace-nowrap">
+                    {p.preco > 0
+                      ? <DuasLinhas titulo={fmtBRL(p.preco)} apoio={p.custo > 0 ? `margem ${fmtPorcento(p.margem)}` : <span title="Informe o custo para calcular a margem">sem custo</span>} />
+                      : <button type="button" onClick={() => abrirProduto(p)} aria-label={`Pôr preço em ${p.nome}`} className={cn(botao.contorno, "h-10 px-3")}>Pôr preço</button>}
+                  </Td>
+                  <Td>
+                    {faltas.length === 0
+                      ? <span className={cn("inline-flex items-center gap-1.5", corTexto("verde"))}><Check className="h-4 w-4" strokeWidth={2.4} aria-hidden />Completo</span>
+                      : <Selo tom={faltas.length === 1 && faltas[0] === "foto" ? "neutro" : "ambar"}>{textoFaltas(faltas)}</Selo>}
+                  </Td>
+                  <Td>
+                    <div className="flex items-center justify-end">
+                      <button type="button" onClick={() => setEstoqueProduto(p)} aria-label={`Mexer no estoque de ${p.nome}`} title="Mexer no estoque" className={cn(botao.leve, "h-11 w-11 shrink-0 text-muted-foreground")}><Package className="h-5 w-5" aria-hidden /></button>
+                      <BotaoAbrir nome={p.nome} onClick={() => abrirProduto(p)} />
+                      {acoesDoProduto(p)}
+                    </div>
+                  </Td>
+                </LinhaLista>
+              );
+            })}
+          </tbody>
+        </Tabela>
+      ))}
+      {celular && botaoHistorico}
 
-      {/* Barra flutuante de ações em lote */}
-      {selectedProductIds.size > 0 && (
-        <div className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-4 rounded-xl border border-primary/20 bg-background/95 px-6 py-4 shadow-xl backdrop-blur-md animate-fade-in-up">
-          <div className="text-sm font-medium text-foreground">
-            {selectedProductIds.size} {selectedProductIds.size === 1 ? "selecionado" : "selecionados"}
-          </div>
-          <div className="h-4 w-px bg-border" />
-          <div className="flex gap-2">
-            <button
-              onClick={handleBulkInactivate}
-              disabled={bulkActionLoading}
-              className="rounded-lg bg-secondary px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-secondary/80 disabled:opacity-60 transition"
-            >
-              Inativar selecionados
-            </button>
-            <button
-              onClick={handleBulkDelete}
-              disabled={bulkActionLoading}
-              className="rounded-lg bg-destructive px-3.5 py-2 text-xs font-semibold text-destructive-foreground hover:bg-destructive/90 disabled:opacity-60 transition shadow-md"
-            >
-              Excluir selecionados
-            </button>
-          </div>
-        </div>
-      )}
+      <BarraSelecao quantos={selectedProductIds.size} onLimpar={() => setSelectedProductIds(new Set())}>
+        <button type="button" onClick={handleBulkInactivate} disabled={bulkActionLoading} className={botaoSelecao}>Inativar</button>
+        <button type="button" onClick={handleBulkDelete} disabled={bulkActionLoading} className={botaoSelecao}>Excluir</button>
+      </BarraSelecao>
 
       {/* Modal de Exclusão Segura em Lote */}
       {bulkModalOpen && (
@@ -2264,7 +1431,7 @@ export function ProdutosPanel({
             {deleting.estoque > 0 && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-950 dark:text-amber-100">
                 Atenção: produto com estoque {deleting.estoque}. A exclusão remove o cadastro e o saldo registrado.
-                Considere inativar pelo botão de status, na coluna Status.
+                Para só esconder da venda, use Inativar em “Mais ações”.
               </div>
             )}
 
@@ -2378,662 +1545,9 @@ function ServicosSecao({ somenteTelas, ...props }: { storeId: string; somenteTel
   );
 }
 
-function ServicosPanel({
-  storeId,
-  autoOpen,
-  onAutoOpenConsumed,
-}: {
-  storeId: string;
-  autoOpen?: boolean;
-  onAutoOpenConsumed?: () => void;
-}) {
-  const m = useToggle();
-  const [editing, setEditing] = useState<ServicoDTO | null>(null);
-  const [rows, setRows] = useState<ServicoDTO[]>([]);
-  const [filterQuery, setFilterQuery] = useState("");
-  const [showFilters, setShowFilters] = useState(false);
-  const [statusFilter, setStatusFilter] = useState(FILTRO_TODOS);
-  const [categoriaFilter, setCategoriaFilter] = useState(FILTRO_TODOS);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
-  const [servCategorias, setServCategorias] = useState<CategoriaCadastroDTO[]>([]);
-  const [selectedCategoria, setSelectedCategoria] = useState("");
-  const [categoryCreateOpen, setCategoryCreateOpen] = useState(false);
-  const [newCategoryName, setNewCategoryName] = useState("");
-  const [categoryCreateError, setCategoryCreateError] = useState<string | null>(null);
-
-  useEffect(() => {
-    listCategorias(storeId).then((cats) =>
-      setServCategorias(ordenarPorNome(categoriasAtivasDeServico(cats), (c) => c.name))
-    ).catch(() => {});
-  }, [storeId]);
-  const [saving, startSaving] = useTransition();
-  const [creatingCategory, startCreatingCategory] = useTransition();
-  const nomeRef = useRef<HTMLInputElement | null>(null);
-  const tempoRef = useRef<HTMLInputElement | null>(null);
-  const custoRef = useRef<HTMLInputElement | null>(null);
-  const precoRef = useRef<HTMLInputElement | null>(null);
-  const garantiaRef = useRef<HTMLInputElement | null>(null);
-  const termoRef = useRef<HTMLTextAreaElement | null>(null);
-  const statusRef = useRef<HTMLSelectElement | null>(null);
-
-  const openNewService = () => {
-    setEditing(null);
-    setSelectedCategoria("");
-    m.openIt();
-  };
-
-  const closeServiceModal = () => {
-    setEditing(null);
-    setCategoryCreateOpen(false);
-    setCategoryCreateError(null);
-    setNewCategoryName("");
-    m.close();
-  };
-
-  useEffect(() => {
-    if (!m.open) return;
-    setSelectedCategoria(editing?.categoria && editing.categoria !== "—" ? editing.categoria : "");
-  }, [m.open, editing]);
-
-  useEffect(() => {
-    if (autoOpen) {
-      setEditing(null);
-      setSelectedCategoria("");
-      m.openIt();
-      onAutoOpenConsumed?.();
-    }
-  }, [autoOpen, onAutoOpenConsumed, m]);
-
-  const refresh = useMemo(
-    () => async () => {
-      setLoading(true);
-      setErr(null);
-      try {
-        const data = await listServicos(storeId);
-        setRows(data);
-      } catch (e) {
-        setErr(e instanceof Error ? e.message : "Falha ao carregar serviços");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [storeId]
-  );
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const visibleRows = useMemo(
-    () =>
-      ordenarPorNome(rows, (s) => s.nome).filter(
-        (s) =>
-          (statusFilter === FILTRO_TODOS || s.status === statusFilter) &&
-          (categoriaFilter === FILTRO_TODOS || chaveNomeCadastro(s.categoria) === chaveNomeCadastro(categoriaFilter)) &&
-          correspondeBuscaCadastro([s.nome, s.categoria], filterQuery)
-      ),
-    [rows, filterQuery, statusFilter, categoriaFilter]
-  );
-
-  const filtros: FiltroLista[] = [
-    { label: "Status", value: statusFilter, onChange: setStatusFilter, opcoes: ["Ativo", "Inativo", "Incompleto"] },
-    {
-      label: "Categoria",
-      value: categoriaFilter,
-      onChange: setCategoriaFilter,
-      todos: "Todas",
-      opcoes: unirNomesCadastro(rows.map((s) => s.categoria).filter((c) => c !== "—")),
-    },
-  ];
-
-  return (
-    <div className="w-full min-w-0">
-      <Toolbar
-        count={visibleRows.length}
-        label="serviços"
-        onNew={openNewService}
-        filterQuery={filterQuery}
-        onFilterQueryChange={setFilterQuery}
-        onFilterClick={() => setShowFilters(!showFilters)}
-        filtrosAtivos={contarFiltrosAtivos(filtros)}
-        onExport={() => baixarPlanilha("servicos", "Serviços", COLUNAS_SERVICOS, visibleRows)}
-      />
-      {showFilters && <PainelFiltros filtros={filtros} />}
-      {loading && <div className="mb-3 text-sm text-muted-foreground">Carregando serviços…</div>}
-      {err && <div className="mb-3 text-sm text-destructive">{err}</div>}
-      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome="serviços" filtrando={rows.length > 0} />}
-      <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {visibleRows.map((s) => (
-          <Card
-            key={s.id}
-            className="p-5"
-            onClick={() => {
-              setEditing(s);
-              setSelectedCategoria(s.categoria === "—" ? "" : s.categoria);
-              m.openIt();
-            }}
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="text-base font-semibold text-foreground">{s.nome}</div>
-                <Badge tone="primary">{s.categoria}</Badge>
-              </div>
-              <button
-                disabled={saving}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  startSaving(async () => {
-                    try {
-                      await upsertServico(storeId, {
-                        id: s.id,
-                        nome: s.nome,
-                        categoria: s.categoria === "—" ? "" : s.categoria,
-                        tempo: s.tempo === "—" ? "" : s.tempo,
-                        custo: s.custo,
-                        preco: s.preco,
-                        garantia: s.garantia,
-                        termo: s.termo,
-                        active: s.status === "Inativo",
-                      });
-                      await refresh();
-                    } catch (e) {
-                      toast.error(mensagemErroCadastro(e, "Não foi possível atualizar o status do serviço."));
-                    }
-                  });
-                }}
-                className="inline-flex"
-                title="Ativar/Inativar"
-              >
-              <Badge tone={s.status === "Ativo" ? "success" : "warning"}>{s.status}</Badge>
-              </button>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
-              <Stat label="Tempo médio" value={s.tempo} />
-              <Stat label="Garantia" value={`${s.garantia} dias`} />
-              <Stat label="Custo" value={fmtBRL(s.custo)} />
-              <Stat label="Preço" value={s.preco ? fmtBRL(s.preco) : "—"} />
-            </div>
-            <div className="mt-4 flex items-center justify-between border-t border-border pt-4 text-xs">
-              <div className="text-muted-foreground">Margem</div>
-              <div className="font-semibold text-primary">{s.margem ? fmtPorcento(s.margem) : "—"}</div>
-            </div>
-            <div className="mt-3 flex items-center gap-2">
-              <Badge>OS</Badge>
-              <Badge>PDV</Badge>
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      <Modal
-        open={m.open}
-        onClose={closeServiceModal}
-        title={editing ? "Editar serviço" : "Novo serviço"}
-        subtitle="Dados operacionais usados no catálogo de serviços e nas vendas."
-        size="lg"
-      >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" key={m.open ? "open" : "closed"}>
-          <Field label="Nome" span={2}><Input ref={nomeRef} defaultValue={editing?.nome ?? ""} placeholder="Nome do serviço" /></Field>
-          <Field label="Categoria">
-            <div className="space-y-2">
-              <Select
-                value={selectedCategoria}
-                onChange={(event) => setSelectedCategoria(event.target.value)}
-                aria-label="Categoria do serviço"
-              >
-                <option value="" disabled>
-                  {servCategorias.length === 0
-                    ? "Nenhuma categoria de serviço cadastrada"
-                    : "Selecione uma categoria"}
-                </option>
-                {selectedCategoria && !servCategorias.some((categoria) => categoria.name === selectedCategoria) && (
-                  <option value={selectedCategoria} disabled>{selectedCategoria} (indisponível)</option>
-                )}
-                {servCategorias.map((categoria) => (
-                  <option key={categoria.id} value={categoria.name}>{categoria.name}</option>
-                ))}
-              </Select>
-              <button
-                type="button"
-                onClick={() => {
-                  setCategoryCreateError(null);
-                  setNewCategoryName("");
-                  setCategoryCreateOpen(true);
-                }}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 px-3 text-xs font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Plus className="h-3.5 w-3.5" /> Criar categoria
-              </button>
-              {servCategorias.length === 0 && (
-                <p className="text-xs text-muted-foreground" role="status">
-                  Crie a primeira categoria para concluir este serviço.
-                </p>
-              )}
-            </div>
-          </Field>
-          <Field label="Tempo médio"><Input ref={tempoRef} defaultValue={editing?.tempo === "—" ? "" : editing?.tempo ?? ""} placeholder="45 min" /></Field>
-          <Field label="Custo interno"><Input ref={custoRef} defaultValue={editing ? String(editing.custo) : ""} placeholder="60" /></Field>
-          <Field label="Preço de venda"><Input ref={precoRef} defaultValue={editing ? String(editing.preco) : ""} placeholder="280" /></Field>
-          <Field label="Garantia (dias)"><Input ref={garantiaRef} defaultValue={editing ? String(editing.garantia) : ""} placeholder="90" /></Field>
-          <Field label="Termo de garantia" span={2}><Textarea ref={termoRef} defaultValue={editing?.termo ?? ""} rows={3} /></Field>
-          <Field label="Status"><Select ref={statusRef} defaultValue={editing?.status === "Inativo" ? "Inativo" : "Ativo"}><option>Ativo</option><option>Inativo</option></Select></Field>
-        </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <button onClick={closeServiceModal} className="rounded-lg border border-border px-4 py-2 text-sm">Cancelar</button>
-          <button
-            disabled={saving || !selectedCategoria}
-            onClick={() => {
-              startSaving(async () => {
-                try {
-                  const custo = Number(String(custoRef.current?.value ?? "").replace(",", "."));
-                  const preco = Number(String(precoRef.current?.value ?? "").replace(",", "."));
-                  const garantia = Number(String(garantiaRef.current?.value ?? "").replace(",", "."));
-                  const nome = (nomeRef.current?.value ?? "").trim();
-                  if (!nome) {
-                    toast.error("Informe o nome do serviço.");
-                    nomeRef.current?.focus();
-                    return;
-                  }
-                  const chaveServico = (n: string, c: string) => `${chaveNomeCadastro(c === "—" ? "" : c)}|${chaveNomeCadastro(n)}`;
-                  // Mesmo critério do servidor: duplicidade só é checada quando nome/categoria mudam.
-                  const mudou = !editing || chaveServico(editing.nome, editing.categoria) !== chaveServico(nome, selectedCategoria);
-                  const mesmoServico = mudou && rows.find(
-                    (s) =>
-                      s.id !== editing?.id && chaveServico(s.nome, s.categoria) === chaveServico(nome, selectedCategoria)
-                  );
-                  if (mesmoServico) {
-                    toast.error(`Já existe o serviço “${mesmoServico.nome}” nesta categoria. Abra o cadastro existente para editar.`);
-                    nomeRef.current?.focus();
-                    return;
-                  }
-                  await upsertServico(storeId, {
-                    id: editing?.id,
-                    nome,
-                    categoria: selectedCategoria.trim(),
-                    tempo: (tempoRef.current?.value ?? "").trim(),
-                    custo: Number.isFinite(custo) ? custo : 0,
-                    preco: Number.isFinite(preco) ? preco : 0,
-                    garantia: Number.isFinite(garantia) ? garantia : 0,
-                    termo: (termoRef.current?.value ?? "").trim(),
-                    active: (statusRef.current?.value ?? "Ativo") !== "Inativo",
-                  });
-                  await refresh();
-                  closeServiceModal();
-                  toast.success("Serviço salvo com sucesso");
-                } catch (e) {
-                  toast.error(mensagemErroCadastro(e, "Não foi possível salvar o serviço. Confira se já existe um serviço com esse nome e tente de novo."));
-                }
-              });
-            }}
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-          >
-            {saving ? "Salvando…" : "Salvar serviço"}
-          </button>
-        </div>
-      </Modal>
-
-      <Modal
-        open={categoryCreateOpen}
-        onClose={() => {
-          if (creatingCategory) return;
-          setCategoryCreateOpen(false);
-          setCategoryCreateError(null);
-        }}
-        title="Nova categoria de serviço"
-        subtitle="A categoria será criada nesta unidade e selecionada no serviço."
-        size="md"
-      >
-        <Field label="Nome da categoria">
-          <Input
-            autoFocus
-            value={newCategoryName}
-            onChange={(event) => setNewCategoryName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                document.getElementById("save-inline-service-category")?.click();
-              }
-            }}
-            placeholder="Categoria do serviço"
-            aria-invalid={Boolean(categoryCreateError)}
-          />
-        </Field>
-        {categoryCreateError && <p className="mt-2 text-sm text-destructive" role="alert">{categoryCreateError}</p>}
-        <div className="mt-6 flex justify-end gap-2">
-          <button
-            type="button"
-            disabled={creatingCategory}
-            onClick={() => setCategoryCreateOpen(false)}
-            className="rounded-lg border border-border px-4 py-2 text-sm disabled:opacity-60"
-          >
-            Cancelar
-          </button>
-          <button
-            id="save-inline-service-category"
-            type="button"
-            disabled={creatingCategory || !newCategoryName.trim()}
-            onClick={() => {
-              startCreatingCategory(async () => {
-                try {
-                  setCategoryCreateError(null);
-                  const jaExiste = encontrarNomeDuplicado(newCategoryName, servCategorias, (c) => c.name);
-                  if (jaExiste) {
-                    setSelectedCategoria(jaExiste.name);
-                    setCategoryCreateOpen(false);
-                    setNewCategoryName("");
-                    toast.info(`A categoria “${jaExiste.name}” já existia e foi selecionada.`);
-                    return;
-                  }
-                  const created = await upsertCategoria(storeId, {
-                    name: newCategoryName.trim(),
-                    type: "servico",
-                    active: true,
-                  });
-                  const refreshed = categoriasAtivasDeServico(await listCategorias(storeId));
-                  const createdDto: CategoriaCadastroDTO = {
-                    id: created.id,
-                    name: created.name,
-                    type: "servico",
-                    active: true,
-                  };
-                  const next = categoriaCriadaSelecionada(refreshed, createdDto);
-                  setServCategorias(next.categorias);
-                  setSelectedCategoria(next.selectedName);
-                  setCategoryCreateOpen(false);
-                  setNewCategoryName("");
-                  toast.success(`Categoria “${next.selectedName}” criada e selecionada`);
-                } catch (error) {
-                  setCategoryCreateError(mensagemErroCadastro(error, "Não foi possível criar a categoria."));
-                }
-              });
-            }}
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-          >
-            {creatingCategory ? "Criando…" : "Criar e selecionar"}
-          </button>
-        </div>
-      </Modal>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg bg-surface px-3 py-2">
-      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className="text-sm font-semibold text-foreground">{value}</div>
-    </div>
-  );
-}
-
-/* ───── FORNECEDORES ───── */
-function FornecedoresPanel({
-  storeId,
-  autoOpen,
-  onAutoOpenConsumed,
-}: {
-  storeId: string;
-  autoOpen?: boolean;
-  onAutoOpenConsumed?: () => void;
-}) {
-  const m = useToggle();
-  const [rows, setRows] = useState<FornecedorDTO[]>([]);
-  const [filterQuery, setFilterQuery] = useState("");
-  const [showFilters, setShowFilters] = useState(false);
-  const [statusFilter, setStatusFilter] = useState(FILTRO_TODOS);
-  const [cnpjFilter, setCnpjFilter] = useState(FILTRO_TODOS);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
-  const [saving, startSaving] = useTransition();
-  const [editing, setEditing] = useState<FornecedorDTO | null>(null);
-
-  const nomeRef = useRef<HTMLInputElement | null>(null);
-  const razaoRef = useRef<HTMLInputElement | null>(null);
-  const cnpjRef = useRef<HTMLInputElement | null>(null);
-  const contatoRef = useRef<HTMLInputElement | null>(null);
-  const whatsappRef = useRef<HTMLInputElement | null>(null);
-  const emailRef = useRef<HTMLInputElement | null>(null);
-  const enderecoRef = useRef<HTMLInputElement | null>(null);
-  const produtosRef = useRef<HTMLInputElement | null>(null);
-  const prazoRef = useRef<HTMLInputElement | null>(null);
-  const pagamentoRef = useRef<HTMLInputElement | null>(null);
-  const obsRef = useRef<HTMLTextAreaElement | null>(null);
-  const statusRef = useRef<HTMLSelectElement | null>(null);
-
-  useEffect(() => {
-    if (autoOpen) {
-      m.openIt();
-      onAutoOpenConsumed?.();
-    }
-  }, [autoOpen, onAutoOpenConsumed, m]);
-
-  const refresh = useMemo(
-    () => async () => {
-      setLoading(true);
-      setErr(null);
-      try {
-        const data = await listFornecedores(storeId);
-        setRows(data);
-      } catch (e) {
-        setErr(e instanceof Error ? e.message : "Falha ao carregar fornecedores");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [storeId]
-  );
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const visibleRows = useMemo(() => {
-    const qDigitos = digitosCadastro(filterQuery);
-    return ordenarPorNome(rows, (f) => f.nome).filter(
-      (f) =>
-        (statusFilter === FILTRO_TODOS || f.status === statusFilter) &&
-        (cnpjFilter === FILTRO_TODOS || (f.cnpj !== "—") === (cnpjFilter === "com")) &&
-        (correspondeBuscaCadastro([f.nome, f.razaoSocial, f.cnpj, f.contato, f.whatsapp, f.email], filterQuery) ||
-          (qDigitos.length >= 3 && [f.cnpj, f.whatsapp].some((v) => digitosCadastro(v).includes(qDigitos))))
-    );
-  }, [rows, filterQuery, statusFilter, cnpjFilter]);
-
-  const filtros: FiltroLista[] = [
-    { label: "Status", value: statusFilter, onChange: setStatusFilter, opcoes: ["Ativo", "Inativo"] },
-    {
-      label: "CNPJ",
-      value: cnpjFilter,
-      onChange: setCnpjFilter,
-      opcoes: [{ value: "com", label: "Com CNPJ" }, { value: "sem", label: "Sem CNPJ" }],
-    },
-  ];
-
-  return (
-    <div className="w-full min-w-0">
-      <Toolbar
-        count={visibleRows.length}
-        label="fornecedores"
-        onNew={() => {
-          setEditing(null);
-          m.openIt();
-        }}
-        filterQuery={filterQuery}
-        onFilterQueryChange={setFilterQuery}
-        onFilterClick={() => setShowFilters(!showFilters)}
-        filtrosAtivos={contarFiltrosAtivos(filtros)}
-      />
-      {showFilters && <PainelFiltros filtros={filtros} />}
-      {loading && <div className="mb-3 text-sm text-muted-foreground">Carregando fornecedores…</div>}
-      {err && <div className="mb-3 text-sm text-destructive">{err}</div>}
-      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome="fornecedores" filtrando={rows.length > 0} />}
-      <Card className={visibleRows.length === 0 ? "hidden" : "overflow-hidden"}>
-        <div className="w-full min-w-0 max-w-full overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground">
-              <tr>{["Fornecedor", "CNPJ", "Contato", "O que fornece", "Prazo", "Pagamento", "Última alteração", "Status"].map((h) => <th key={h} className="px-4 py-3 text-left font-medium">{h}</th>)}</tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {visibleRows.map((f) => (
-                <tr
-                  key={f.id}
-                  className="cursor-pointer hover:bg-accent/40"
-                  onClick={() => {
-                    setEditing(f);
-                    m.openIt();
-                  }}
-                >
-                  <td className="px-4 py-3 font-medium text-foreground">{f.nome}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{f.cnpj}</td>
-                  <td className="px-4 py-3 text-foreground">
-                    <div>{f.whatsapp !== "—" ? f.whatsapp : f.contato}</div>
-                    <div className="text-xs text-muted-foreground">{f.email}</div>
-                  </td>
-                  <td className="max-w-[16rem] truncate px-4 py-3 text-foreground" title={f.produtos || undefined}>{f.produtos || "—"}</td>
-                  <td className="px-4 py-3 text-foreground">{f.prazo}</td>
-                  <td className="px-4 py-3 text-foreground">{f.pagamento}</td>
-                  <td className="px-4 py-3 text-muted-foreground">{f.alteradoEm}</td>
-                  <td className="px-4 py-3">
-                    <button
-                      disabled={saving}
-                      className="inline-flex"
-                      title="Ativar/Inativar"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startSaving(async () => {
-                          try {
-                            await upsertFornecedor(storeId, {
-                              id: f.id,
-                              nome: f.nome,
-                              razaoSocial: f.razaoSocial,
-                              cnpj: f.cnpj === "—" ? "" : f.cnpj,
-                              contato: f.contato === "—" ? "" : f.contato,
-                              whatsapp: f.whatsapp === "—" ? "" : f.whatsapp,
-                              email: f.email === "—" ? "" : f.email,
-                              endereco: f.endereco,
-                              produtos: f.produtos,
-                              prazo: f.prazo === "—" ? "" : f.prazo,
-                              pagamento: f.pagamento === "—" ? "" : f.pagamento,
-                              observacoes: f.observacoes,
-                              active: f.status !== "Ativo",
-                            });
-                            await refresh();
-                          } catch (e2) {
-                            toast.error(mensagemErroCadastro(e2, "Não foi possível atualizar o status do fornecedor."));
-                          }
-                        });
-                      }}
-                    >
-                      <Badge tone={f.status === "Ativo" ? "success" : "default"}>{f.status}</Badge>
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-
-      <Modal
-        open={m.open}
-        onClose={() => {
-          setEditing(null);
-          m.close();
-        }}
-        title={editing ? "Editar fornecedor" : "Novo fornecedor"}
-        size="lg"
-      >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" key={m.open ? "open" : "closed"}>
-          <Field label="Nome fantasia" required><Input ref={nomeRef} defaultValue={editing?.nome ?? ""} /></Field>
-          <Field label="Razão social"><Input ref={razaoRef} defaultValue={editing?.razaoSocial ?? ""} /></Field>
-          <Field label="CNPJ"><Input ref={cnpjRef} defaultValue={editing?.cnpj === "—" ? "" : editing?.cnpj ?? ""} placeholder="00.000.000/0000-00" /></Field>
-          <Field label="Contato principal"><Input ref={contatoRef} defaultValue={editing?.contato === "—" ? "" : editing?.contato ?? ""} /></Field>
-          <Field label="WhatsApp"><Input ref={whatsappRef} defaultValue={editing?.whatsapp === "—" ? "" : editing?.whatsapp ?? ""} /></Field>
-          <Field label="Email"><Input ref={emailRef} defaultValue={editing?.email === "—" ? "" : editing?.email ?? ""} /></Field>
-          <Field label="Endereço" span={2}><Input ref={enderecoRef} defaultValue={editing?.endereco ?? ""} /></Field>
-          <Field label="Produtos fornecidos" span={2}><Input ref={produtosRef} defaultValue={editing?.produtos ?? ""} placeholder="Mercadorias e insumos…" /></Field>
-          <Field label="Prazo médio"><Input ref={prazoRef} defaultValue={editing?.prazo === "—" ? "" : editing?.prazo ?? ""} placeholder="5 dias" /></Field>
-          <Field label="Condição de pagamento"><Input ref={pagamentoRef} defaultValue={editing?.pagamento === "—" ? "" : editing?.pagamento ?? ""} placeholder="30/60" /></Field>
-          <Field label="Status"><Select ref={statusRef} defaultValue={editing?.status ?? "Ativo"}><option>Ativo</option><option>Inativo</option></Select></Field>
-          <Field label="Observações" span={2}><Textarea ref={obsRef} defaultValue={editing?.observacoes ?? ""} rows={3} /></Field>
-        </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <button
-            onClick={() => {
-              setEditing(null);
-              m.close();
-            }}
-            className="rounded-lg border border-border px-4 py-2 text-sm"
-          >
-            Cancelar
-          </button>
-          <button
-            disabled={saving}
-            onClick={() => {
-              startSaving(async () => {
-                try {
-                  const nome = (nomeRef.current?.value ?? "").trim();
-                  const cnpj = (cnpjRef.current?.value ?? "").trim();
-                  if (!nome) {
-                    toast.error("Informe o nome fantasia do fornecedor.");
-                    nomeRef.current?.focus();
-                    return;
-                  }
-                  // Mesmo critério do servidor: mesmo CNPJ, ou mesmo nome sem CNPJs divergentes.
-                  const doc = digitosCadastro(cnpj);
-                  const mudou =
-                    !editing ||
-                    chaveNomeCadastro(editing.nome) !== chaveNomeCadastro(nome) ||
-                    digitosCadastro(editing.cnpj) !== doc;
-                  const conflito = mudou
-                    ? rows.find((f) => {
-                        if (f.id === editing?.id) return false;
-                        const docOutro = digitosCadastro(f.cnpj);
-                        if (doc.length >= 11 && docOutro === doc) return true;
-                        const divergem = doc.length >= 11 && docOutro.length >= 11 && docOutro !== doc;
-                        return !divergem && chaveNomeCadastro(f.nome) === chaveNomeCadastro(nome);
-                      })
-                    : undefined;
-                  if (conflito) {
-                    toast.error(`Já existe o fornecedor “${conflito.nome}” nesta loja. Abra o cadastro existente para editar.`);
-                    nomeRef.current?.focus();
-                    return;
-                  }
-                  await upsertFornecedor(storeId, {
-                    id: editing?.id,
-                    nome,
-                    razaoSocial: (razaoRef.current?.value ?? "").trim(),
-                    cnpj,
-                    contato: (contatoRef.current?.value ?? "").trim(),
-                    whatsapp: (whatsappRef.current?.value ?? "").trim(),
-                    email: (emailRef.current?.value ?? "").trim(),
-                    endereco: (enderecoRef.current?.value ?? "").trim(),
-                    produtos: (produtosRef.current?.value ?? "").trim(),
-                    prazo: (prazoRef.current?.value ?? "").trim(),
-                    pagamento: (pagamentoRef.current?.value ?? "").trim(),
-                    observacoes: (obsRef.current?.value ?? "").trim(),
-                    active: (statusRef.current?.value ?? "Ativo") !== "Inativo",
-                  });
-                  await refresh();
-                  setEditing(null);
-                  m.close();
-                  toast.success(editing ? "Fornecedor atualizado." : "Fornecedor cadastrado.");
-                } catch (e) {
-                  toast.error(mensagemErroCadastro(e, "Não foi possível salvar o fornecedor. Confira se ele já está cadastrado e tente de novo."));
-                }
-              });
-            }}
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-          >
-            {saving ? "Salvando…" : "Salvar fornecedor"}
-          </button>
-        </div>
-      </Modal>
-    </div>
-  );
-}
-
 /* ───── TÉCNICOS ───── */
+const TECNICOS: NomeLista = ["técnico ou funcionário", "técnicos e funcionários"];
+const EQUIPAMENTOS: NomeLista = ["equipamento", "equipamentos"];
 function TecnicosPanel({
   storeId,
   autoOpen,
@@ -3048,7 +1562,6 @@ function TecnicosPanel({
   /** Ordens reais por técnico; `null` enquanto não carregou (ou se a leitura falhou). */
   const [ordens, setOrdens] = useState<Awaited<ReturnType<typeof contarOrdensPorTecnico>> | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
-  const [showFilters, setShowFilters] = useState(false);
   const [statusFilter, setStatusFilter] = useState(FILTRO_TODOS);
   const [cargoFilter, setCargoFilter] = useState(FILTRO_TODOS);
   const [loading, setLoading] = useState(true);
@@ -3106,25 +1619,18 @@ function TecnicosPanel({
   );
 
   const filtros: FiltroLista[] = [
-    { label: "Status", value: statusFilter, onChange: setStatusFilter, opcoes: ["Ativo", "Inativo"] },
+    { label: "Situação", value: statusFilter, onChange: setStatusFilter, todos: "Todas", opcoes: [{ value: "Ativo", label: "Ativos" }, { value: "Inativo", label: "Inativos" }] },
     { label: "Cargo", value: cargoFilter, onChange: setCargoFilter, opcoes: unirNomesCadastro(rows.map((t) => t.role)) },
   ];
 
   return (
-    <div className="w-full min-w-0">
-      <Toolbar
-        count={visibleRows.length}
-        label="técnicos / funcionários"
-        onNew={m.openIt}
-        filterQuery={filterQuery}
-        onFilterQueryChange={setFilterQuery}
-        onFilterClick={() => setShowFilters(!showFilters)}
-        filtrosAtivos={contarFiltrosAtivos(filtros)}
+    <div className="flex w-full min-w-0 flex-col gap-4">
+      <BarraLista
+        busca={filterQuery} onBusca={setFilterQuery} placeholder="Nome, telefone ou cargo" filtros={filtros} total={visibleRows.length} nome={TECNICOS}
       />
-      {showFilters && <PainelFiltros filtros={filtros} />}
       {loading && <div className="mb-3 text-sm text-muted-foreground">Carregando técnicos…</div>}
       {err && <div className="mb-3 text-sm text-destructive">{err}</div>}
-      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome="técnicos / funcionários" filtrando={rows.length > 0} />}
+      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome={TECNICOS} filtrando={rows.length > 0} />}
       <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {visibleRows.map((t) => (
           <Card
@@ -3298,7 +1804,6 @@ function EquipamentosPanel({
   const m = useToggle();
   const [rows, setRows] = useState<EquipamentoModeloDTO[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
-  const [showFilters, setShowFilters] = useState(false);
   const [statusFilter, setStatusFilter] = useState(FILTRO_TODOS);
   const [marcaFilter, setMarcaFilter] = useState(FILTRO_TODOS);
   const [tipoFilter, setTipoFilter] = useState(FILTRO_TODOS);
@@ -3357,30 +1862,20 @@ function EquipamentosPanel({
   );
 
   const filtros: FiltroLista[] = [
-    { label: "Status", value: statusFilter, onChange: setStatusFilter, opcoes: ["Ativo", "Inativo"] },
+    { label: "Situação", value: statusFilter, onChange: setStatusFilter, todos: "Todas", opcoes: [{ value: "Ativo", label: "Ativos" }, { value: "Inativo", label: "Inativos" }] },
     { label: "Marca", value: marcaFilter, onChange: setMarcaFilter, todos: "Todas", opcoes: unirNomesCadastro(rows.map((e) => e.brand)) },
     { label: "Tipo", value: tipoFilter, onChange: setTipoFilter, opcoes: unirNomesCadastro(rows.map((e) => e.type)) },
   ];
 
   return (
-    <div className="w-full min-w-0">
-      <Toolbar
-        count={visibleRows.length}
-        label="equipamentos / modelos"
-        onNew={() => {
-          setEditing(null);
-          m.openIt();
-        }}
-        filterQuery={filterQuery}
-        onFilterQueryChange={setFilterQuery}
-        onFilterClick={() => setShowFilters(!showFilters)}
-        filtrosAtivos={contarFiltrosAtivos(filtros)}
+    <div className="flex w-full min-w-0 flex-col gap-4">
+      <BarraLista
+        busca={filterQuery} onBusca={setFilterQuery} placeholder="Modelo, marca ou tipo" filtros={filtros} total={visibleRows.length} nome={EQUIPAMENTOS}
         onExport={() => baixarPlanilha("equipamentos", "Equipamentos", COLUNAS_EQUIPAMENTOS, visibleRows)}
       />
-      {showFilters && <PainelFiltros filtros={filtros} />}
       {loading && <div className="mb-3 text-sm text-muted-foreground">Carregando equipamentos…</div>}
       {err && <div className="mb-3 text-sm text-destructive">{err}</div>}
-      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome="equipamentos / modelos" filtrando={rows.length > 0} />}
+      {!loading && !err && visibleRows.length === 0 && <ListaVazia nome={EQUIPAMENTOS} filtrando={rows.length > 0} />}
       <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {visibleRows.map((e) => (
           <Card
@@ -3847,7 +2342,7 @@ function AuditoriaPanel() {
 
   return (
     <div className="w-full min-w-0">
-      <Toolbar count={logs.length} label="eventos" />
+      {!loading && logs.length > 0 && <p className="mb-3 text-sm text-muted-foreground">{contagem(logs.length, ["evento", "eventos"])}</p>}
       <Card className="p-6">
         {loading && <div className="text-sm text-muted-foreground">Carregando auditoria…</div>}
         {!loading && logs.length === 0 && <div className="text-sm text-muted-foreground">Nenhum evento registrado.</div>}

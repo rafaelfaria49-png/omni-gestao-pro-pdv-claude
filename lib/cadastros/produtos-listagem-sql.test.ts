@@ -203,6 +203,12 @@ describe("resolverFlagsProdutos", () => {
     expect(f.batchId).toBe("resolvido")
   })
 
+  it('margem só liga com "baixa"; valor desconhecido é ignorado e o log leva a chave', () => {
+    expect(resolverFlagsProdutos({ ...base, filters: { margem: "baixa" } }).margemBaixa).toBe(true)
+    for (const margem of [undefined, "todos", "alta"]) expect(resolverFlagsProdutos({ ...base, filters: { margem } }).margemBaixa).toBe(false)
+    expect(filtrosSolicitadosParaLog({ ...base, filters: { margem: "baixa" } })).toEqual(["margem"])
+  })
+
   it('categoria/marca "todos" não ligam o filtro', () => {
     const f = resolverFlagsProdutos({ ...base, filters: { categoria: "todos", marca: "todos" } })
     expect(f.usarCategoria).toBe(false)

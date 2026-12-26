@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
 import {
   STORES, USERS, capabilitiesOf, closeDb, evidence, field, login, logoutViaSeguranca, openCadastrosProdutos,
-  openGeral, openNewProduct, productModal, readDb, rowOf, saveProductAndConfirm, searchProduct,
+  openGeral, openNewProduct, productModal, ramoNoTopo, readDb, rowOf, saveProductAndConfirm, searchProduct,
 } from "./support"
 
 const A = STORES.padaria
@@ -80,7 +80,7 @@ test("Padaria: ramo, cadastro, edição e nova sessão com persistência real", 
 
   await test.step("E–F. Cadastros HUB pelo menu, apresentação da padaria e atalho oficial", async () => {
     await openCadastrosProdutos(page)
-    await expect(page.getByText("Cadastros: Padaria / Confeitaria")).toBeVisible()
+    await expect(ramoNoTopo(page, "Padaria / Confeitaria")).toBeVisible()
     for (const tab of ["Técnicos", "Equipamentos"]) await expect(page.getByRole("button", { name: tab, exact: true })).toHaveCount(0)
     // Nenhum editor de ramo duplicado dentro do Cadastros.
     await expect(page.getByRole("combobox", { name: "Ramo principal" })).toHaveCount(0)
@@ -174,7 +174,7 @@ test("Padaria: ramo, cadastro, edição e nova sessão com persistência real", 
     const row = rowOf(page, "Pão sintético E2E")
     await expect(row).toHaveCount(1)
     await expect(rowOf(page, "Bolo sintético dupla submissão")).toHaveCount(0)
-    await row.getByRole("button", { name: /Editar/ }).click()
+    await row.getByRole("button", { name: /^Abrir/ }).click()
     const modal = productModal(page)
     await expect(field(modal, "Nome")).toHaveValue("Pão sintético E2E")
     await expect(field(modal, "SKU")).toHaveValue("E2E-PAO-001")
@@ -243,7 +243,7 @@ test("Produto por peso: somente preparação, preservado ao reabrir e editar", a
 
   await test.step("Reabrir não reinterpreta unidade; editar campo comum preserva a declaração", async () => {
     await searchProduct(page, "E2E-KG-001")
-    await rowOf(page, "Pão de queijo sintético kg").getByRole("button", { name: /Editar/ }).click()
+    await rowOf(page, "Pão de queijo sintético kg").getByRole("button", { name: /^Abrir/ }).click()
     const modal = productModal(page)
     await expect(modal.getByRole("combobox", { name: "Forma de venda" })).toHaveValue("peso")
     await expect(modal.getByRole("combobox", { name: "Forma de venda" })).toBeDisabled()
