@@ -117,6 +117,16 @@ describe("datas e campos", () => {
     expect(extrairCampos("vence amanhã", HOJE).vencimento).toBe("2026-11-28")
     expect(extrairCampos("31/02", HOJE).dataEconomica).toBeUndefined()
   })
+  it("mês por extenso vale na data do lançamento e não vira valor", () => {
+    expect(extrairCampos("paguei 50 de gasolina dia 5 de outubro", HOJE)).toMatchObject({ dataEconomica: "2026-10-05", valorCentavos: "5000" })
+    expect(extrairCampos("gastei 80 em 24 de dezembro", HOJE)).toMatchObject({ dataEconomica: "2025-12-24", valorCentavos: "8000" })
+    expect(extrairCampos("devo 300, vence dia 10 de março", HOJE)).toMatchObject({ vencimento: "2027-03-10", valorCentavos: "30000" })
+    expect(extrairCampos("devo 300, vence 10 de janeiro de 2028", HOJE)).toMatchObject({ vencimento: "2028-01-10", valorCentavos: "30000" })
+    expect(extrairCampos("paguei a luz dia 10 do mês passado", HOJE).dataEconomica).toBe("2026-10-10")
+    expect(extrairCampos("devo 300, vence dia 28 do mês que vem", HOJE).vencimento).toBe("2026-12-28")
+    expect(extrairCampos("paguei 50 de maio", HOJE)).toMatchObject({ valorCentavos: "5000" }) // não existe dia 50
+    expect(extrairCampos("paguei 50 de maio", HOJE).dataEconomica).toBeUndefined()
+  })
 
   it("forma de pagamento, conta e perfil", () => {
     expect(extrairCampos("paguei no débito pelo itaú", HOJE)).toMatchObject({ formaPagamento: "debito", conta: "Itaú" })

@@ -4,7 +4,7 @@
  * Só reconhece perguntas; "vendi um celular por 800" continua sendo lançamento. O que não é reconhecido
  * volta como null e o motor diz que não sabe responder: nunca adivinha nem troca de assunto.
  */
-import { inicioMes, inicioSemana, periodoDito, type PeriodoConsulta } from "./datas"
+import { DIA_COM_MES, DIA_DA_SEMANA, FAIXA_DA_SEMANA, inicioMes, inicioSemana, periodoDito, type PeriodoConsulta } from "./datas"
 import { normalizarTexto } from "./texto"
 import type { FiltroOrdens, FormaVenda, PlanoConsulta, SituacaoOrdem } from "./tipos"
 
@@ -54,6 +54,7 @@ function comoEscrito(original: string, normalizado: string, pessoa: boolean): st
 // ─── Produto ───────────────────────────────────────────────────────────────
 
 const PERIODO_NO_TEXTO = /\b(?:(?:hoje|ontem)|(?:n?est[ea]|n?ess[ea]|n[oa]|d[oa]) (?:mes|semana|ano|dia)(?: (?:passad[oa]|anterior|inteir[oa]))?|(?:n?os )?ultimos \d+ dias|(?:em|de|do|no) (?:mes de )?(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?: (?:de )?20\d\d)?|(?:no |do )?dia \d+(?: de \w+)?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/g
+const DATA_NO_TEXTO = new RegExp(`(?:\\b(?:em|no|do|de) )?(?:\\bdia )?(?:\\b\\d{1,2} (?:a|ao|ate|e) (?:o )?(?:dia )?)?${DIA_COM_MES}|(?:\\bn[oa] )?(?:${FAIXA_DA_SEMANA})|${DIA_DA_SEMANA}`, "g")
 const LOJA_NO_TEXTO = /\b(?:n?a|da|pela|para a|pra) (?:minha |nossa )?(?:loja|empresa|firma)(?: \d{1,2})?\b/g
 
 function singular(p: string): string {
@@ -66,7 +67,7 @@ function singular(p: string): string {
 }
 
 function produtoDoTrecho(trecho: string | undefined, original: string): { produto: string; produtoDito: string } | null {
-  const limpo = (trecho ?? "").replace(PERIODO_NO_TEXTO, " ").replace(LOJA_NO_TEXTO, " ").replace(/\s+/g, " ").trim()
+  const limpo = (trecho ?? "").replace(DATA_NO_TEXTO, " ").replace(PERIODO_NO_TEXTO, " ").replace(LOJA_NO_TEXTO, " ").replace(/\s+/g, " ").trim()
     .replace(/^(?:(?:unidades?|pecas?|itens?)\b ?)?(?:(?:de|da|do|em|com)\b ?)?/, "")
   if (!/^[a-z0-9][a-z0-9 ./-]{1,59}$/.test(limpo)) return null
   const termos = limpo.split(" ").filter(p => !/^(?:d?[aeo]s?|para|pra|pro|ao|ate|em|com|n[oa]s?)$/.test(p))
