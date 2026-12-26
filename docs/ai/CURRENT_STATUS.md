@@ -118,7 +118,7 @@
 - **Limite de pessoas por plano não existe** (os 3 planos são idênticos); contato comercial direto só com
   `GESTAO_LOJAS_CONTATO_WHATSAPP`/`GESTAO_LOJAS_CONTATO_EMAIL` (não configurados).
 - **Fail-closed por env**: preços propostos (R$ 39,90/69,90/99,90 — **não aprovados**) só com
-  `GESTAO_LOJAS_EXIBIR_PRECOS_PROPOSTOS=1`; download Windows só com `GESTAO_LOJAS_WINDOWS_DOWNLOAD_URL` https.
+  `GESTAO_LOJAS_EXIBIR_PRECOS_PROPOSTOS=1`; botão Windows leva sempre a `/baixar` (canal único; `GESTAO_LOJAS_WINDOWS_DOWNLOAD_URL` removida em 2026-11-22).
 - `/` (acesso piloto) e a landing antiga de IA (`/dashboard/landing-preview`) **inalteradas**. Stripe intocado.
 - Matriz recurso/plano/status e auditoria Stripe: `docs/comercial/GESTAO_LOJAS_MATRIZ_RECURSOS.md`;
   design system: `docs/comercial/GESTAO_LOJAS_DESIGN_SYSTEM.md`.
