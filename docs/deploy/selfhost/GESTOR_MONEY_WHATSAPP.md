@@ -27,7 +27,7 @@ na fila do banco. Falha que não passa: novas tentativas espaçadas até 15 min.
 |---|---|
 | Serviço e ferramenta do operador | `workers/gastos/{index,ops}.cjs` no pacote (`scripts/selfhost/build-gestor-money-worker.mjs`) |
 | Liga/desliga | `scripts/selfhost/gestor-money-whatsapp.sh` → `/usr/local/sbin/omni-gestor-whatsapp` |
-| Logins do banco | `scripts/selfhost/gestor-money-papeis.mjs` + `scripts/ci/gestor-money/g006-qa-grants.sql` |
+| Logins do banco | `scripts/selfhost/gestor-money-papeis.mjs` + `scripts/ci/gestor-money/g006-qa-grants.sql`; o serviço usa `omni_gastos_worker` (fila) e `omni_gestor_app` (dinheiro, herda `omni_runtime_v2`) |
 | Ambientes (0600 root) | `/etc/omni-gestao/gestor-money-{whatsapp,worker,operador}.env`; `runtime.env` só é lido |
 
 ## Ligar (na ordem; cada passo pode parar ali)
@@ -41,13 +41,14 @@ na fila do banco. Falha que não passa: novas tentativas espaçadas até 15 min.
    git show origin/main:scripts/selfhost/gestor-money-whatsapp.sh | $SRV 'sudo install -m 0755 -o root -g root /dev/stdin /usr/local/sbin/omni-gestor-whatsapp'
    $SRV sudo omni-gestor-whatsapp instalar
    ```
-3. **Logins do banco** (escreve no Neon: três papéis e permissões; nenhuma tabela, linha ou migration). As senhas vão direto
+3. **Logins do banco** (escreve no Neon: quatro papéis e permissões; nenhuma tabela, linha ou migration). As senhas vão direto
    de um programa para o outro, sem tela e sem arquivo local. `--conferir` antes mostra o que já existe.
    ```bash
    { OMNI_OWNER_DATABASE_URL=… node scripts/selfhost/gestor-money-papeis.mjs --confirmar=CRIAR_PAPEIS_GESTOR_MONEY
      echo GESTOR_MONEY_WHATSAPP_REMETENTES=<telefone do dono>; echo GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO=<número do assistente>
    } | $SRV sudo omni-gestor-whatsapp configurar
    ```
+   O login de banco da loja nunca vai para o serviço: em 26/12/2026 ele era o do dono (`neondb_owner`, ignora RLS), que o serviço recusa.
    Token e segredo do app saem do `runtime.env`. Se o 3858 usar outro token, enviar `WHATSAPP_CANAL_TOKEN_GESTAO_PROD=…` do mesmo jeito.
 4. **Conferir sem ligar:** `sudo omni-gestor-whatsapp verificar` → `ASSISTENTE_PRONTO`, `INICIO`, `PARADA`, sem `FALHA`.
    `CONFIG_INVALIDA` = permissão a mais ou ambiente errado: parar e investigar, nunca afrouxar a trava.

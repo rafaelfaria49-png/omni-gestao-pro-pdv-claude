@@ -77,19 +77,19 @@ export const GRUPOS = [
   // G007/G008 (assistente conversacional): webhook assinado → fila G006 → worker oficial com gancho → G001/G004/G005
   // reais, sem sessão de navegador. Mesmos papéis G006 (worker sem acesso às tabelas gm_assist_*, provado no teste).
   // Banco gastos_g006_test: o config do worker G006 em ambiente "teste" só aceita esse nome; o entrypoint REAL
-  // (workers/gastos/index.ts, Node 24 + react-server) roda como processo filho com o runtime restrito gm_g007_runtime.
+  // (workers/gastos/index.ts, Node 24 + react-server) roda como processo filho com o runtime restrito omni_gestor_app.
   { nome: "g007", extraEnv: LIGADO, porta: 55530, pgdata: "G007-execution/pgdata", banco: "gastos_g006_test", dono: "gm_g007_owner",
     envs: ["GASTOS_G007_TEST_DATABASE_URL", "DATABASE_URL"], arquivos: ["test/gastos/assistente-whatsapp.postgres.test.ts",
       "test/gastos/assistente-contratos.postgres.test.ts", "test/gastos/assistente-worker-entrypoint.postgres.test.ts",
       "test/gastos/assistente-multimodal.postgres.test.ts", "test/gastos/assistente-founder.postgres.test.ts",
       "test/gastos/assistente-coexistencia.postgres.test.ts"],
     preparo: (g) => {
-      // Os três logins pelo MESMO passo usado em produção; a segunda vez prova a troca de senha. A saída (conexões) é descartada.
+      // Runtime restrito com o alcance de produção; o dono do banco pode concedê-lo, como no Neon.
+      psqlAdmin(g, "postgres", `CREATE ROLE omni_runtime_v2 LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; GRANT omni_runtime_v2 TO ${g.dono} WITH ADMIN OPTION`)
+      psqlAdmin(g, g.banco, readFileSync("scripts/ci/gestor-money/runtime-v2-qa-grants.sql", "utf8"))
+      // Os quatro logins pelo MESMO passo usado em produção; a segunda vez prova a troca de senha. A saída (conexões) é descartada.
       for (let i = 0; i < 2; i++) execFileSync(process.execPath, ["scripts/selfhost/gestor-money-papeis.mjs", "--confirmar=CRIAR_PAPEIS_GESTOR_MONEY"],
         { env: { ...process.env, OMNI_OWNER_DATABASE_URL: urlDono(g) }, stdio: ["ignore", "pipe", "inherit"] })
-      // Segunda conexão do worker com o assistente: runtime NÃO dono, NOBYPASSRLS, só DML (o RLS decide as linhas).
-      psqlAdmin(g, "postgres", "CREATE ROLE gm_g007_runtime LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE")
-      psqlAdmin(g, g.banco, "GRANT USAGE ON SCHEMA public TO gm_g007_runtime; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO gm_g007_runtime; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO gm_g007_runtime")
     } },
   // Runtime NÃO dono, NOBYPASSRLS, só DML: o `@/lib/prisma` real (com o guard #404) conecta como gm_runtime.
   { nome: "rls", porta: 55520, pgdata: "RLS-execution/pgdata", banco: "gm_rls_app", dono: "gm_owner",
