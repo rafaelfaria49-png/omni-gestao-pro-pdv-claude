@@ -14,5 +14,5 @@ export const LEGAL = {
   /** Canal de contato já publicado em /privacy antes do GOAL 008. */
   email: "rafacellassistec49@gmail.com",
   site: "https://app.omnigestaopro.tech",
-  vigencia: { iso: "2026-12-20", pt: "20 de dezembro de 2026", en: "December 20, 2026" },
+  vigencia: { iso: "2026-12-26", pt: "26 de dezembro de 2026", en: "December 26, 2026" },
 } as const

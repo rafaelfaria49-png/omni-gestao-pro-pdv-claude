@@ -6,7 +6,7 @@ import {
   AutorizacaoSimulada, CadastrosSimulados, ConsultaFixture, ExecucaoSimulada, RepositorioMemoria, TransporteSimulado,
   type CadastroPerfil,
 } from "./simulacao"
-import type { DependenciasMotor, PerfilAutorizado, Principal, ResumoConsulta } from "./tipos"
+import type { DependenciasMotor, PerfilAutorizado, Principal, ResumoConsulta, PortaLoja } from "./tipos"
 
 export const AGORA_INICIAL = new Date("2026-11-27T13:00:00.000Z") // 10:00 em São Paulo
 export const USUARIO_A: Principal = { userId: "usr_a", origem: "TESTE" }
@@ -102,7 +102,27 @@ export function fixtureLoja(): ResumoConsulta {
       { descricao: "Mercadorias", contraparte: "Fornecedor Beta", restanteCentavos: "120000", vencimento: "2026-12-05", cancelado: false },
       { descricao: "Boleto quitado", contraparte: "", restanteCentavos: "0", vencimento: "2026-11-28", cancelado: false },
     ],
+    receber: [
+      { descricao: "Venda a prazo 1", contraparte: "Maria Teste", restanteCentavos: "50000", vencimento: "10/11/2026", cancelado: false },
+      { descricao: "Venda a prazo 2", contraparte: "Maria Teste", restanteCentavos: "13000", vencimento: "2026-12-10", cancelado: false },
+      { descricao: "OS 9", contraparte: "Mariana Exemplo", restanteCentavos: "30000", vencimento: "20/12/2026", cancelado: false },
+      { descricao: "Cancelada", contraparte: "Maria Teste", restanteCentavos: "99900", vencimento: "01/11/2026", cancelado: true },
+      { descricao: "Paga", contraparte: "João Pago", restanteCentavos: "0", vencimento: "01/11/2026", cancelado: false },
+    ],
   }
+}
+
+/** Registros de uma loja fictícia: os números só existem aqui e aparecem iguais na resposta. */
+export const lojaSimulada: PortaLoja = {
+  vendas: async () => ({ quantidade: 12, totalCentavos: "123450", aPrazoCentavos: "30000",
+    formasCentavos: { pix: "50000", dinheiro: "13450", debito: "10000", credito: "20000" }, ordensQuantidade: 3, ordensCentavos: "45000", devolvidoCentavos: "5000" }),
+  produtos: async (_ctx, _periodo, busca) => {
+    const itens = [{ nome: "Película 3D", quantidade: 45, valorCentavos: "90000" }, { nome: "Cabo USB-C", quantidade: 1, valorCentavos: "2990" }]
+    return busca ? { itens: itens.slice(0, 1), quantidade: 45, valorCentavos: "90000" } : { itens, quantidade: 46, valorCentavos: "92990" }
+  },
+  ordens: async () => ({ total: 7, atrasadas: 1, orcamentos: 2, porSituacao: { aberta: 4, aguardando_peca: 3 },
+    lista: [{ numero: "123", cliente: "Maria Teste", aparelho: "Samsung A12", situacao: "aguardando_peca", atrasada: true }] }),
+  compras: async () => [{ nome: "Maria Teste", cadastros: 1, compras: 2, totalCentavos: "15990", ultimaEm: "2026-11-20", ultimosItens: [{ nome: "Capa", quantidade: 1 }] }],
 }
 
 export type Cenario = ReturnType<typeof montarCenario>

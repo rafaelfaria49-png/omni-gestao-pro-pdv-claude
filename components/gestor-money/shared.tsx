@@ -4,6 +4,7 @@ import * as React from "react"
 import {
   Briefcase,
   Car,
+  ChevronDown,
   Droplets,
   FileText,
   GraduationCap,
@@ -33,7 +34,7 @@ import {
   type ComprovanteUploadDraft,
   type StorageComprovantesDiagnostico,
 } from "@/lib/gestor-money/contracts"
-import { formatarTamanhoArquivo } from "@/lib/gestor-money/money"
+import { formatarCentavosBRL, formatarTamanhoArquivo } from "@/lib/gestor-money/money"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 
@@ -68,6 +69,58 @@ export function CategoryIcon({
 }) {
   const Icon = (name && ICON_MAP[name]) || Tag
   return <Icon className={className} />
+}
+
+/** Folha que sobe do rodapé; no computador fica centralizada. */
+export const FOLHA = "gm-toque max-h-[92dvh] gap-0 overflow-y-auto rounded-t-3xl px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 dark:bg-background sm:mx-auto sm:max-w-lg [&>button:last-child]:p-3.5"
+export const VALOR_OCULTO = "R$ ••••"
+
+/** Caixa de escolha nativa (no celular abre o seletor do aparelho), com a seta afastada da borda. */
+export function CaixaSelecao({ children, ...props }: Omit<React.ComponentProps<"select">, "className">) {
+  return (
+    <span className="relative block min-w-0">
+      <select {...props} className="h-12 w-full min-w-0 appearance-none truncate rounded-2xl border border-input bg-card pl-3 pr-10 text-[15px] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50">
+        {children}
+      </select>
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+    </span>
+  )
+}
+
+/** Valor com sinal explícito; zero fica sem sinal. */
+export function comSinal(centavos: bigint) {
+  const zero = BigInt(0)
+  return `${centavos > zero ? "+\u00a0" : centavos < zero ? "−\u00a0" : ""}${formatarCentavosBRL(centavos < zero ? -centavos : centavos)}`
+}
+
+/** Valor em destaque, com a cifra menor que o número. */
+export function ValorGrande({ centavos, oculto, className, classeCifra, como: Elemento = "p" }: {
+  centavos: string
+  oculto?: boolean
+  className?: string
+  classeCifra?: string
+  /** Dentro de botões só cabe texto corrido. */
+  como?: "p" | "span"
+}) {
+  const numero = formatarCentavosBRL(centavos).replace(/^-?R\$\s*/, "")
+  return (
+    <Elemento className={cn("font-display font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]", className)}>
+      {!oculto && centavos.startsWith("-") && "−"}
+      <span className={cn("font-medium", classeCifra)}>R$</span>{" "}
+      {oculto ? <><span aria-hidden="true">••••••</span><span className="sr-only">valor oculto</span></> : numero}
+    </Elemento>
+  )
+}
+
+/** Picote de cupom entre os dados e as ações. */
+export function Picote() {
+  return (
+    <div aria-hidden="true" className="flex items-center">
+      <span className="-ml-px h-4 w-2 rounded-r-full border border-l-0 border-border bg-background" />
+      <span className="flex-1 border-t-2 border-dashed border-border" />
+      <span className="-mr-px h-4 w-2 rounded-l-full border border-r-0 border-border bg-background" />
+    </div>
+  )
 }
 
 export function StatusPill({
@@ -138,7 +191,7 @@ export function EmptyStateCard({
   disabledAction?: boolean
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
+    <div className="gm-toque flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
       <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
         {icon}
       </div>
@@ -147,10 +200,9 @@ export function EmptyStateCard({
       {actionLabel && onAction && (
         <Button
           type="button"
-          size="sm"
           onClick={onAction}
           disabled={disabledAction}
-          className="mt-5 rounded-xl"
+          className="mt-5 font-semibold"
         >
           {actionLabel}
         </Button>
@@ -161,37 +213,42 @@ export function EmptyStateCard({
 
 export function DashboardSkeleton() {
   return (
-    <div className="space-y-6" aria-label="Carregando dados financeiros">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0" aria-label="Carregando dados financeiros">
+      <Skeleton className="h-52 w-full rounded-[1.75rem]" />
+      <div className="space-y-4 rounded-2xl border border-border bg-card p-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="rounded-2xl border border-border bg-card p-5">
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="mt-3 h-8 w-40" />
-            <Skeleton className="mt-3 h-3 w-24" />
+          <div key={i} className="flex items-center gap-3">
+            <Skeleton className="size-11 shrink-0 rounded-2xl" />
+            <Skeleton className="h-4 w-2/5" />
+            <Skeleton className="ml-auto h-4 w-1/5" />
           </div>
         ))}
-      </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="rounded-2xl border border-border bg-card p-5 lg:col-span-2">
-          <Skeleton className="h-5 w-44" />
-          <Skeleton className="mt-4 h-64 w-full rounded-xl" />
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-5">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="mt-4 h-64 w-full rounded-xl" />
-        </div>
       </div>
     </div>
   )
 }
 
-function bytesParaBase64(bytes: Uint8Array): string {
+export function bytesParaBase64(bytes: Uint8Array): string {
   let binary = ""
   const chunkSize = 0x8000
   for (let i = 0; i < bytes.length; i += chunkSize) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
   }
   return btoa(binary)
+}
+
+/** Confere formato e tamanho e devolve o arquivo pronto para envio. */
+export async function lerComprovante(file: File, limiteBytes: number): Promise<{ ok: true; rascunho: ComprovanteUploadDraft } | { ok: false; erro: string }> {
+  const mime = DOCUMENTO_MIME_PERMITIDOS.find((m) => m === file.type)
+  if (!mime) return { ok: false, erro: "Formato incompatível. Envie PDF, PNG, JPG, WEBP ou TXT." }
+  if (file.size <= 0) return { ok: false, erro: "O arquivo está vazio." }
+  if (file.size > limiteBytes) return { ok: false, erro: `O arquivo excede o limite de ${limiteBytes / (1024 * 1024)} MB.` }
+  try {
+    const conteudoBase64 = bytesParaBase64(new Uint8Array(await file.arrayBuffer()))
+    return { ok: true, rascunho: { nomeArquivo: file.name.replace(/[/\\]/g, "_"), mime, bytes: file.size, conteudoBase64 } }
+  } catch {
+    return { ok: false, erro: "Não foi possível ler os bytes do arquivo selecionado." }
+  }
 }
 
 export function rotuloFormatoComprovante(mime: ComprovanteUploadDraft["mime"]) {
@@ -227,26 +284,9 @@ export function ReceiptAttachmentInput({
   const handleFile = async (file: File | null | undefined) => {
     setError(null)
     if (!file) return
-    const mimePermitido = DOCUMENTO_MIME_PERMITIDOS.find((m) => m === file.type)
-    if (!mimePermitido) {
-      setError("Formato incompatível. Envie PDF, PNG, JPG, WEBP ou TXT.")
-      return
-    }
-    if (file.size <= 0 || file.size > limiteBytes) {
-      setError(file.size <= 0 ? "O arquivo está vazio." : `O arquivo excede o limite de ${limiteMb} MB.`)
-      return
-    }
-    try {
-      const buf = await file.arrayBuffer()
-      onChange({
-        nomeArquivo: file.name.replace(/[/\\]/g, "_"),
-        mime: mimePermitido,
-        bytes: file.size,
-        conteudoBase64: bytesParaBase64(new Uint8Array(buf)),
-      })
-    } catch {
-      setError("Não foi possível ler os bytes do arquivo selecionado.")
-    }
+    const lido = await lerComprovante(file, limiteBytes)
+    if (lido.ok) onChange(lido.rascunho)
+    else setError(lido.erro)
   }
 
   return (
