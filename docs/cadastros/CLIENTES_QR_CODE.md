@@ -6,7 +6,7 @@ worktree; nenhum state, ledger ou registry alterado.
 
 ## O que o operador faz
 
-Em **Clientes → Novo → Importar contato**, a área **QR Code do contato** oferece:
+Em **Clientes → Novo cliente → Importar contato**, a área **QR Code do contato** oferece:
 
 1. **Ler QR Code com câmera** — só por clique. A prévia da câmera aparece com indicador
    pulsante ("Câmera ligada…"). O primeiro QR reconhecido desliga a câmera e o contato
@@ -19,7 +19,7 @@ Em **Clientes → Novo → Importar contato**, a área **QR Code do contato** of
 A partir daí é o importador da #297, sem segunda interface: escolha de contato, prévia
 editável, escolha explícita entre vários telefones/emails/endereços, divergências
 explícitas, "Aplicar aos campos vazios", substituição consciente, revisão,
-"Revisei os dados e confirmo o cadastro." e **Salvar cliente** →
+"Revisei os dados" e **Salvar cliente** →
 `salvarClienteRevisado` → `ClientWriteService`. Nada é salvo ao ler, interpretar ou
 aplicar. A câmera nunca abre ao entrar em Clientes nem ao abrir a importação.
 

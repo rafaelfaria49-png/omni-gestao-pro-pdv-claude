@@ -19,14 +19,20 @@ import {
 
 import { stripClientSyncFlags } from "@/lib/vendas/sale-sync-flags"
 import { isSerializedDeviceProduct, lineHasDeviceSale } from "@/lib/aparelhos/serialized-product"
+import { APARELHO_PENDENTE_KEY, IMEI_PENDENTE_PEDIDO_KEY, dataVendaParaGarantia, parseImeiPendentePedido, semPendenciaDoCliente, type AparelhoPendenteV1 } from "@/lib/aparelhos/pendencia-imei"
+import { saldoLivreDoModeloTx } from "@/lib/aparelhos/saldo-livre"
 import { buildLegacySaleFingerprint, isLegacySaleFactsComparable } from "@/lib/vendas/legacy-sale-fingerprint"
 import {
   parseClientSaleId,
   type ClientSaleIdRejectionReason,
 } from "@/lib/vendas/sale-identity-contracts"
 import { StockIdempotency, type StockDriftFailureDetails } from "@/lib/estoque/stock-ledger-contract"
+import { AtomicStockError, commandDigest, hasAtomicCohort, openOptionalAtomicStockTx, readAtomicCommand } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { corPadraoDesativadaNaVenda } from "@/lib/compat/venda-cores-guard"
+import { isLoyaltyEnabledForStore } from "@/lib/loyalty/flags"
+import type { SaleLoyaltyCommittedSnapshot } from "@/lib/loyalty/contracts"
+import type { ValidatedSaleLoyaltyContext } from "@/lib/loyalty/server/sale-hook"
 
 /** Re-exportado para as rotas traduzirem o erro de negócio em HTTP 409. */
 export { FractionalQuantityError }
@@ -404,6 +410,12 @@ export type UpsertVendaOptions = {
    */
   comercial?: Record<string, unknown> | null
   /**
+   * OMNI-LOYALTY (C4 / ADR-0027) — contexto de fidelidade VALIDADO pelo servidor
+   * (`lib/loyalty/server/sale-hook.ts`). O `loyalty` cru do cliente é sempre descartado.
+   * Com a flag da loja desligada, é no-op absoluto (zero consultas/escritas).
+   */
+  loyaltyContext?: ValidatedSaleLoyaltyContext | null
+  /**
    * Fluxo V2: o caller traz `clientSaleId` e um callback que aloca o número
    * comercial DENTRO desta transação. Este módulo NÃO importa o allocator.
    */
@@ -459,6 +471,13 @@ export type SalePayload = {
    */
   comercial?: unknown
   /**
+   * OMNI-LOYALTY (C4 / ADR-0027): intenção de fidelidade enviada pelo PDV (resgate/cupom/troca).
+   * É ENTRADA para o validador do servidor; `Venda.payload.loyalty` é sempre construído no servidor.
+   */
+  loyaltyRequest?: unknown
+  /** Snapshot autoritativo de fidelidade gravado pelo SERVIDOR no commit (C4). */
+  loyalty?: SaleLoyaltyCommittedSnapshot | null
+  /**
    * Metadados de auditoria gravados pelo SERVIDOR (nunca enviados pelo cliente) quando
    * `allowClosedOriginalSession` é usado para sincronizar uma venda pendente cuja sessão
    * de caixa original já está fechada — ver `CaixaOriginalFechadoError`.
@@ -485,6 +504,8 @@ export type SalePayload = {
      * presa em `PRODUTO_NAO_RESOLVIDO`. Presente ⇒ resolução SOMENTE por id + loja.
      */
     produtoId?: string
+    varianteId?: string
+    depositoId?: string
     name?: string
     quantity?: number
     unitPrice?: number
@@ -563,6 +584,8 @@ export type UpsertVendaResult = {
   replayed: boolean
   fingerprint: string
   venda: VendaPersistView
+  /** Snapshot autoritativo do Omni Loyalty quando aplicado na transação (C4). */
+  loyalty?: SaleLoyaltyCommittedSnapshot | null
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -631,10 +654,17 @@ export function classifyExistingVendaReplayByClientSaleId(
     throw new ClientSaleIdReusedError(clientSaleId)
   }
 
+  const existingLoyalty = asRecord(existing.payload).loyalty
+  const loyaltyReplay =
+    existingLoyalty && typeof existingLoyalty === "object" && (existingLoyalty as { version?: unknown }).version === 1
+      ? (existingLoyalty as SaleLoyaltyCommittedSnapshot)
+      : null
+
   return {
     replayed: true,
     fingerprint: incomingFingerprint,
     venda: vendaPersistView(existing),
+    ...(loyaltyReplay ? { loyalty: loyaltyReplay } : {}),
   }
 }
 
@@ -666,10 +696,17 @@ export function classifyExistingVendaReplay(
     )
   }
 
+  const existingLoyalty = asRecord(existing.payload).loyalty
+  const loyaltyReplay =
+    existingLoyalty && typeof existingLoyalty === "object" && (existingLoyalty as { version?: unknown }).version === 1
+      ? (existingLoyalty as SaleLoyaltyCommittedSnapshot)
+      : null
+
   return {
     replayed: true,
     fingerprint: incomingFingerprint,
     venda: vendaPersistView(existing),
+    ...(loyaltyReplay ? { loyalty: loyaltyReplay } : {}),
   }
 }
 
@@ -711,8 +748,8 @@ export async function upsertVendaInTransaction(
   operadorLabel?: string,
   options?: UpsertVendaOptions
 ): Promise<UpsertVendaResult> {
-  // Nenhum writer V1/V2/histórico pode tratar uma identidade futura como produto simples.
-  assertNoUnsupportedVariantLines(sale.lines)
+  const atomicScope = await openOptionalAtomicStockTx(tx, lojaId)
+  if (!atomicScope) assertNoUnsupportedVariantLines(sale.lines)
   // ── GUARD FAIL-CLOSED: quantidade fracionada (FRACTIONAL-SALE-HARD-BLOCK-005) ──
   // PRIMEIRA coisa na função, ANTES de qualquer lookup (replay incluso), gate de
   // caixa, `Venda.create`, itens, estoque, financeiro ou títulos. `ItemVenda.quantidade`
@@ -737,11 +774,34 @@ export async function upsertVendaInTransaction(
   let pedidoId = ""
   let clientSaleId: string | null = null
   let numbering: VendaNumberingAssignment | null = null
+  let atomicSaleKey = ""
+  const atomicSaleDigest = atomicScope ? commandDigest({
+    sale: buildLegacySaleFingerprint(sale),
+    lines: (Array.isArray(sale.lines) ? sale.lines : []).map((line) => ({
+      inventoryId: line.inventoryId ?? null, productId: line.produtoId ?? null, variantId: line.varianteId ?? null,
+      warehouseId: line.depositoId ?? null, quantity: line.quantity ?? null,
+      apparatusId: asRecord(line.deviceSale).aparelhoId ?? null,
+    })),
+  }) : ""
+  const replayAtomicSale = async (key: string) => {
+    if (!atomicScope) return null
+    try {
+      const stored = await readAtomicCommand(atomicScope, key, atomicSaleDigest)
+      return stored ? { ...(stored.result as unknown as UpsertVendaResult), replayed: true } : null
+    } catch (error) {
+      if (!(error instanceof AtomicStockError)) throw error
+      if (clientSaleId) throw new ClientSaleIdReusedError(clientSaleId)
+      throw new PedidoIdConflitoMesmaLojaError(pedidoId, atomicSaleDigest, "coorte")
+    }
+  }
 
   if (v2) {
     const parsed = parseClientSaleId(v2.clientSaleId)
     if (!parsed.ok) throw new InvalidClientSaleIdError(parsed.reason)
     clientSaleId = parsed.clientSaleId
+    atomicSaleKey = "atomic-sale-v2:" + clientSaleId
+    const durable = await replayAtomicSale(atomicSaleKey)
+    if (durable) return durable
 
     const existingByClientSaleId = await tx.venda.findFirst({
       where: { storeId: lojaId, clientSaleId },
@@ -762,6 +822,9 @@ export async function upsertVendaInTransaction(
   } else {
     pedidoId = typeof sale.id === "string" && sale.id.trim() ? sale.id.trim() : ""
     if (!pedidoId) throw new Error("sale.id inválido")
+    atomicSaleKey = "atomic-sale-v1:" + pedidoId
+    const durable = await replayAtomicSale(atomicSaleKey)
+    if (durable) return durable
 
     // ── GUARD FAIL-CLOSED: `pedidoId` já pertence a OUTRA loja ──────────────────
     // PRIMEIRA coisa depois de validar o id, ANTES de qualquer leitura de negócio,
@@ -814,7 +877,8 @@ export async function upsertVendaInTransaction(
       JSON.stringify({ code: warning.code, pedidoId, lojaId, index: warning.index }),
     )
   }
-  const lines = sanitizedLines as SalePayloadLine[]
+  // PDV-APARELHO-IMEI-OPCIONAL-001: a pendência de identificação é carimbada só pelo servidor.
+  const lines = (sanitizedLines as SalePayloadLine[]).map((line) => semPendenciaDoCliente(line))
 
   // ── Aparelho serializado (OMNI-APARELHOS-ENDTOEND-001) — pré-validação SEM escrita ──
   // Import dinâmico: o módulo de aparelhos só carrega quando a venda tem unidade física
@@ -963,6 +1027,8 @@ export async function upsertVendaInTransaction(
     idTermPag: _idTermPagClienteIgnorado,
     card: _cardClienteIgnorado,
     NSU: _nsuClienteIgnorado,
+    loyalty: _loyaltyClienteIgnorado,
+    loyaltyRequest: _loyaltyRequestClienteIgnorado,
     ...saleSemTPagCliente
   } = salePersistivel as SalePayload & {
     tPag?: unknown
@@ -1102,7 +1168,7 @@ export async function upsertVendaInTransaction(
       if (produto) {
         // Metadado do servidor, independente do ramo atual ou do carrinho stale.
         // Lançar aborta a transação; não muda o contrato inteiro de quantidade/estoque.
-        assertProductCommercialSaleSupported(produto.metadata)
+        if (!atomicScope || !(await hasAtomicCohort(atomicScope, produto.id))) assertProductCommercialSaleSupported(produto.metadata)
         resolvedProductMap.set(resolution.key, {
           dbId: produto.id,
           stock: produto.stock,
@@ -1136,18 +1202,23 @@ export async function upsertVendaInTransaction(
   // decremento de qty=2, e que retry da mesma venda seja bloqueado pelo guard.
   const qtyByProdutoId = new Map<string, number>()
   const unresolvedInventoryIds: string[] = []
-  for (const line of lines) {
+  const linhasSemImei: Array<{ index: number; produtoId: string; unitPrice: number; contratualDias?: number }> = []
+  for (const [lineIndex, line] of lines.entries()) {
     const rawInvId = typeof line.inventoryId === "string" ? line.inventoryId.trim() : ""
     if (!rawInvId || isVirtualSaleLine(rawInvId)) continue
     const resolved = resolvedProductMap.get(productResolutionKey(line).key)
-    // Modelo serializado nunca sai sem a unidade (IMEI) — em QUALQUER escritor (ao vivo ou sync
-    // legado), senão Produto.stock deixa de casar com as unidades disponíveis. Fail-closed.
+    // PDV-APARELHO-IMEI-OPCIONAL-001: modelo por IMEI vendido SEM a unidade finaliza normalmente.
+    // O saldo comercial sai uma vez pela baixa canônica abaixo; nenhuma unidade é vinculada e a
+    // linha fica com pendência de identificação (operador + momento carimbados aqui).
     if (resolved?.serialized && !lineHasDeviceSale(line)) {
-      const mod = deviceSaleModule ?? (await import("@/lib/aparelhos/sale-hook"))
-      throw new mod.DeviceSaleError(
-        "APARELHO_IMEI_OBRIGATORIO",
-        `"${resolved.name}" é aparelho individualizado: selecione a unidade pelo IMEI antes de finalizar.`,
-      )
+      if (enforceStock && line.quantity !== 1) {
+        const mod = deviceSaleModule ?? (await import("@/lib/aparelhos/sale-hook"))
+        throw new mod.DeviceSaleError(
+          "APARELHO_PENDENTE_QUANTIDADE",
+          `"${resolved.name}": lance um aparelho por linha (quantidade 1) para identificar cada IMEI depois.`,
+        )
+      }
+      linhasSemImei.push({ index: lineIndex, produtoId: resolved.dbId, unitPrice: Number(line.unitPrice) || 0, ...parseImeiPendentePedido(line) })
     }
     if (!resolved) {
       // Item vendido referencia inventoryId sem casamento por id/sku/barcode.
@@ -1160,8 +1231,34 @@ export async function upsertVendaInTransaction(
     if (qty === 0) continue
     qtyByProdutoId.set(resolved.dbId, (qtyByProdutoId.get(resolved.dbId) ?? 0) + qty)
   }
+  if (linhasSemImei.length > 0) {
+    const registradoEm = new Date().toISOString()
+    const operadorPendencia = (operadorLabel ?? "").trim() || operador || ""
+    const linhasPersistidas = [...(salePayloadForStorage.lines ?? lines)]
+    // Garantia nasce NA venda (número, prazo e datas): o termo sai na hora com o IMEI pendente.
+    const mod = deviceSaleModule ?? (await import("@/lib/aparelhos/sale-hook"))
+    const garantias = await mod.prepararGarantiasSemImeiTx(
+      tx,
+      { storeId: lojaId, pedidoId, clienteId: clienteId ?? null, operador: operadorPendencia, dataVenda: dataVendaParaGarantia(at, registradoEm), estrito: enforceStock },
+      linhasSemImei,
+    )
+    for (const { index, produtoId } of linhasSemImei) {
+      const garantia = garantias.get(index)
+      const pendencia: AparelhoPendenteV1 = { version: 1, operador: operadorPendencia, registradoEm, ...(garantia ? { garantia } : {}) }
+      // `produtoId` resolvido (cuid): a identificação posterior casa a unidade pelo produto real.
+      const { [IMEI_PENDENTE_PEDIDO_KEY]: _pedido, ...base } = linhasPersistidas[index]! as Record<string, unknown>
+      linhasPersistidas[index] = { ...base, produtoId, [APARELHO_PENDENTE_KEY]: pendencia } as unknown as SalePayloadLine
+    }
+    salePayloadForStorage.lines = linhasPersistidas
+    await tx.venda.update({ where: { id: v.id }, data: { payload: asJsonPayload(salePayloadForStorage) } })
+    console.info(
+      "[upsert-venda] aparelho-sem-imei",
+      JSON.stringify({ pedidoId, lojaId, linhas: linhasSemImei.map((l) => l.index), operador: operadorPendencia }),
+    )
+  }
   if (unresolvedInventoryIds.length > 0) {
-    if (enforceStock) {
+    const protectedStore = atomicScope && await tx.stockAtomicCohort.count({ where: { storeId: lojaId } }) > 0
+    if (enforceStock || protectedStore) {
       // P1 (OPS-SALE-SAFETY-P1-001): no fluxo PDV ao vivo, item de produto FÍSICO que
       // não casa com nenhum `Produto` (id/sku/barcode) da loja NÃO pode gerar
       // venda/financeiro sem baixa. Aborta a transação inteira — nada é gravado.
@@ -1181,13 +1278,26 @@ export async function upsertVendaInTransaction(
     resolvedByDbId.set(resolved.dbId, resolved)
   }
 
+  const protectedProducts = new Set<string>()
+  if (atomicScope) {
+    for (const productId of qtyByProdutoId.keys()) {
+      if (await hasAtomicCohort(atomicScope, productId)) protectedProducts.add(productId)
+    }
+    for (const line of lines) {
+      const resolved = resolvedProductMap.get(productResolutionKey(line).key)
+      if (!resolved || !protectedProducts.has(resolved.dbId)) assertNoUnsupportedVariantLines([line])
+    }
+  }
+  const saleContainsProtectedDevice = [...protectedProducts].some((id) => resolvedByDbId.get(id)?.serialized)
+
   // Recuperação histórica: produtos cuja saída um ajuste de saldo posterior já refletiu.
   const historicalRecovery = options?.historicalRecovery === true
   const stockAbsorbedByLaterAdjustment: Array<{ produtoId: string; nome: string; quantidade: number }> = []
 
   // Entrada de cadastro rápido e vínculo da unidade são feitos antes da baixa canônica.
   // Qualquer falha no estoque, caixa ou financeiro desfaz os dois efeitos da unidade.
-  if (hasDeviceLines) {
+  const applyDeviceEffects = async () => {
+    if (!hasDeviceLines) return
     await deviceSaleModule!.applyDeviceSaleLinesTx(
       tx,
       { storeId: lojaId, vendaId: v.id, pedidoId, at, clienteId, operador: (operadorLabel ?? "").trim() || operador,
@@ -1197,7 +1307,12 @@ export async function upsertVendaInTransaction(
     )
   }
 
-  for (const [produtoId, qty] of qtyByProdutoId) {
+  if (!saleContainsProtectedDevice) await applyDeviceEffects()
+
+  const productQuantities = atomicScope
+    ? [...qtyByProdutoId].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    : qtyByProdutoId
+  for (const [produtoId, qty] of productQuantities) {
     const resolved = resolvedByDbId.get(produtoId)
     if (!resolved) continue
 
@@ -1210,11 +1325,26 @@ export async function upsertVendaInTransaction(
       where: { storeId: lojaId, documento: pedidoId, produtoId, origem: "pdv" },
       select: { id: true },
     })
-    if (jaExiste) continue
+    const protectedProduct = protectedProducts.has(produtoId)
+    if (jaExiste && !protectedProduct) continue
+
+    // PDV-APARELHO-IMEI-OPCIONAL-001: aparelho vendido sem IMEI NUNCA vende acima do saldo livre —
+    // nem no sync legado/offline (sem saldo negativo) — e não toma a unidade reservada por outro
+    // atendimento. As unidades desta mesma venda (linhas com IMEI) contam como desta venda.
+    const semImeiDoProduto = linhasSemImei.some((l) => l.produtoId === produtoId)
+    if (semImeiDoProduto && !historicalRecovery) {
+      const desta = lines
+        .map((l) => (lineHasDeviceSale(l) ? (l.deviceSale as { aparelhoId?: unknown }).aparelhoId : null))
+        .filter((id): id is string => typeof id === "string")
+      const saldo = await saldoLivreDoModeloTx(tx, lojaId, produtoId, desta)
+      if (qty > saldo.livre) {
+        throw new InsufficientStockError(produtoId, resolved.name, Math.max(0, saldo.livre), qty)
+      }
+    }
 
     // Venda histórica: um AJUSTE absoluto de saldo (contagem/inventário) DEPOIS da venda
     // já refletiu esta saída física — baixar agora seria a segunda baixa da mesma venda.
-    if (historicalRecovery) {
+    if (historicalRecovery && !protectedProduct) {
       if (options?.historicalAbsorcaoSomenteInventario === true) {
         // Trava o produto antes de procurar a contagem: uma contagem de inventário que comite
         // entre a busca e a baixa seria ignorada e a baixa somaria por cima dela (P1-003).
@@ -1245,18 +1375,37 @@ export async function upsertVendaInTransaction(
     //   é input do client e NÃO entra no contexto confiável (anti-spoof §5) —
     //   permanece apenas no payload da venda, fora da autoridade de estoque.
     const ledgerOperator = (operadorLabel ?? "").trim() || null
+    let physical: Parameters<typeof applyStockMutationTx>[1]["atomicStock"]
+    let depositoId: string | undefined
+    if (protectedProduct) {
+      const targets = new Map<string, { variantId?: string; apparatusId?: string; quantity: number }>()
+      const explicitWarehouses = new Set<string>()
+      for (const line of lines) {
+        if (resolvedProductMap.get(productResolutionKey(line).key)?.dbId !== produtoId || !line.quantity) continue
+        const variantId = typeof line.varianteId === "string" ? line.varianteId.trim() : undefined
+        const apparatusId = deviceSaleModule?.parseDeviceSaleLine(line.deviceSale)?.aparelhoId
+        if (typeof line.depositoId === "string" && line.depositoId.trim()) explicitWarehouses.add(line.depositoId.trim())
+        const unitKey = JSON.stringify([variantId ?? null, apparatusId ?? null])
+        const quantity = (targets.get(unitKey)?.quantity ?? 0) + line.quantity
+        targets.set(unitKey, { variantId, apparatusId, quantity })
+      }
+      if (explicitWarehouses.size > 1) throw new StockLedgerBusinessError("ATOMIC_STOCK_CONFLICT", "A venda exige uma alocação explícita por depósito.", produtoId)
+      depositoId = [...explicitWarehouses][0]
+      physical = { allocations: [...targets.values()] }
+    }
     const baixa009 = await applyStockMutationTx(
       tx as unknown as StockLedgerTx,
-      { storeId: lojaId, principal: null, source: "pdv", operatorLabel: ledgerOperator },
+      { storeId: lojaId, principal: null, source: "pdv", operatorLabel: ledgerOperator, ...(physical && { atomicStock: physical }) },
       {
         kind: "saida",
         produtoId,
+        depositoId,
         quantidade: qty,
         origem: "pdv",
         documento: pedidoId,
         motivo: pedidoId,
         idempotencyKey: StockIdempotency.venda(pedidoId, produtoId),
-        permitirNegativo: !enforceStock,
+        permitirNegativo: !enforceStock && !semImeiDoProduto,
         realinharDepositoAoStock: enforceStock === true,
         // A baixa acontece no saldo AGORA (a conciliação de inventário lê
         // `createdAt` como o instante da mudança de saldo); a data real da venda
@@ -1274,6 +1423,8 @@ export async function upsertVendaInTransaction(
       throw new StockLedgerBusinessError(baixa009.code, baixa009.message, produtoId, baixa009.drift)
     }
   }
+
+  if (saleContainsProtectedDevice) await applyDeviceEffects()
 
   if (stockAbsorbedByLaterAdjustment.length > 0) {
     const recovery = asRecord((salePayloadForStorage as { recovery?: unknown }).recovery)
@@ -1543,9 +1694,91 @@ export async function upsertVendaInTransaction(
     }
   }
 
-  return {
+  // ── 7. Omni Loyalty (C4 / ADR-0027) — somente quando a flag da loja está ativa ──
+  // Ordem determinística de locks conciliada com #455:
+  //   estoque/holds → Venda → ClienteCredito → LoyaltyMember → LoyaltyCampaign → LoyaltyPendingOffer.
+  // Flag desligada: zero consultas, zero gravações, fluxo 100% equivalente ao anterior.
+  let loyaltySnapshot: SaleLoyaltyCommittedSnapshot | null = null
+  const loyaltyEnv = options?.loyaltyContext?.env
+  // Executa Omni Loyalty SOMENTE em vendas reais com `enforceStock: true` e contexto preparado pelo endpoint/writer;
+  // impede que `/api/ops/sync-legacy-vendas` (enforceStock: false, loyaltyContext: undefined) emita pontos/cashback indevidos (P0-2).
+  if (enforceStock && options?.loyaltyContext !== undefined && isLoyaltyEnabledForStore(lojaId, loyaltyEnv)) {
+    const { commitSaleLoyaltyInTx } = await import("@/lib/loyalty/server/sale-hook")
+    const isOfflineSale = (sale as { registeredOffline?: unknown }).registeredOffline === true
+    const resolvedLinesForLoyalty = lines.map((line, lineIndex) => {
+      const rawInvId = typeof line.inventoryId === "string" ? line.inventoryId.trim() : ""
+      const isVirtual = !rawInvId || isVirtualSaleLine(rawInvId)
+      const resolved = !isVirtual ? resolvedProductMap.get(productResolutionKey(line).key) : undefined
+      const q = typeof line.quantity === "number" && Number.isFinite(line.quantity) ? line.quantity : 0
+      const unit = typeof line.unitPrice === "number" && Number.isFinite(line.unitPrice) ? line.unitPrice : 0
+      const lt =
+        typeof line.lineTotal === "number" && Number.isFinite(line.lineTotal)
+          ? line.lineTotal
+          : Math.round(unit * q * 100) / 100
+      const isService = line.itemType === "servico" || Boolean(line.serviceId)
+      const isOsServiceLine = Boolean(sale.linkedOsId) && (isVirtual || isService)
+      return {
+        lineIndex,
+        produtoId: resolved?.dbId ?? null,
+        quantity: q,
+        unitPrice: unit,
+        lineTotal: lt,
+        isVirtual,
+        isService,
+        isOsServiceLine,
+      }
+    })
+    loyaltySnapshot = await commitSaleLoyaltyInTx(tx, {
+      storeId: lojaId,
+      vendaId: v.id,
+      clientSaleId: clientSaleId ?? pedidoId,
+      saleClienteId: clienteId,
+      linkedOsId: typeof sale.linkedOsId === "string" && sale.linkedOsId.trim() ? sale.linkedOsId.trim() : null,
+      lines: resolvedLinesForLoyalty,
+      totalReais: total,
+      aPrazoReais: aPrazoVal,
+      online: !isOfflineSale,
+      enforceStock,
+      loyaltyContext: options?.loyaltyContext,
+      rawLoyaltyRequest: sale.loyaltyRequest,
+      env: loyaltyEnv,
+    })
+    if (loyaltySnapshot) {
+      const currentPayload =
+        stockAbsorbedByLaterAdjustment.length > 0
+          ? {
+              ...salePayloadForStorage,
+              recovery: {
+                ...asRecord((salePayloadForStorage as { recovery?: unknown }).recovery),
+                stockAbsorbedByLaterAdjustment,
+              },
+            }
+          : salePayloadForStorage
+      await tx.venda.update({
+        where: { id: v.id },
+        data: {
+          payload: asJsonPayload({
+            ...currentPayload,
+            loyalty: loyaltySnapshot,
+          } as SalePayload),
+        },
+      })
+    }
+  }
+
+  const result: UpsertVendaResult = {
     replayed: false,
     fingerprint,
     venda: vendaPersistView(v),
+    ...(loyaltySnapshot ? { loyalty: loyaltySnapshot } : {}),
   }
+  const receiptProductId = [...protectedProducts].sort()[0]
+  if (atomicScope && receiptProductId) {
+    const receipt = await tx.stockAtomicCommand.create({ data: {
+      storeId: lojaId, productId: receiptProductId, key: atomicSaleKey, intentDigest: atomicSaleDigest, kind: "SALE_RECEIPT",
+      txTag: atomicScope.txTag,
+    } })
+    await tx.stockAtomicCommand.update({ where: { id: receipt.id }, data: { result } })
+  }
+  return result
 }

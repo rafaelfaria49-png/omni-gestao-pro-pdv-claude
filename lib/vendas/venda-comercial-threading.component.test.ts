@@ -14,7 +14,7 @@ import type { SaleRecord } from "@/lib/operations-sale-types"
 
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "unauthenticated" }) }))
 vi.mock("@/lib/auth/use-enterprise-permissions", () => ({ useEnterprisePermissions: () => null }))
-vi.mock("@/lib/automation/automation-engine", () => ({ initAutomationEngineClient: () => {} }))
+vi.mock("@/lib/automation/automation-engine-client", () => ({ initAutomationEngineClient: () => {} }))
 
 const STORE = "loja-comercial-a"
 const KEY = `assistec-pro-ops-v1-${STORE}`

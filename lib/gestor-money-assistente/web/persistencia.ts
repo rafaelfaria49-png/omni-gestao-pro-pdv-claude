@@ -4,7 +4,11 @@ import type { Prisma } from "@/generated/prisma"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import { prisma } from "@/lib/prisma"
 import type { ConversaWebSnapshot } from "@/lib/gestor-money/conversation"
+import { diaCivil } from "../datas"
+import { resumo } from "../motor"
 import type { EstadoConversa, RepositorioConversa, RespostaAssistente } from "../tipos"
+import { cartaoConfirmacao } from "./cartao"
+import { ROTULO_TURNO } from "./rotulos"
 
 const LIMITE_HISTORICO = 40
 
@@ -20,18 +24,29 @@ type ConversaPersistida = {
   historico: TurnoWebPersistido[]
 }
 
+function origemDoTurno(entrada: string): ConversaWebSnapshot["historico"][number]["origem"] {
+  if (entrada === ROTULO_TURNO.audio) return "audio"
+  if (entrada === ROTULO_TURNO.documento) return "documento"
+  return entrada === ROTULO_TURNO.confirmar ? "acao" : "texto"
+}
+
 export function snapshotConversa(
   historico: TurnoWebPersistido[],
   estado: EstadoConversa | null
 ): ConversaWebSnapshot {
   const r = estado?.rascunho
   const situacao = r?.estado
+  const hoje = diaCivil(new Date())
+  const aberta = r?.estado === "AGUARDANDO_CONFIRMACAO" && Date.parse(r.expiraEm) > Date.now() ? r : null
   return {
-    historico: historico.map(turno => ({
-      id: turno.id,
-      entrada: turno.entrada,
-      resposta: turno.resposta.mensagens,
-    })),
+    historico: historico.map(turno => {
+      const base = { id: turno.id, entrada: turno.entrada, origem: origemDoTurno(turno.entrada) }
+      const cartao = aberta && turno.resposta.respostaId === aberta.confirmacaoMensagemId ? cartaoConfirmacao(aberta, hoje) : undefined
+      // Proposta encerrada: fica o resumo; a pergunta já não espera resposta.
+      if (!aberta || !cartao) return { ...base, resposta: turno.resposta.mensagens.filter(m => m !== "Confirma?") }
+      const noCartao = new Set([...resumo(aberta, hoje), aberta.avisoDuplicidade, "Confirma?"])
+      return { ...base, cartao, resposta: turno.resposta.mensagens.filter(m => !noCartao.has(m)) }
+    }),
     rascunho: r && (
       situacao === "EM_EXECUCAO" || situacao === "INCERTO" ||
       ((situacao === "COLETANDO" || situacao === "AGUARDANDO_CONFIRMACAO") && Date.parse(r.expiraEm) > Date.now())

@@ -140,6 +140,10 @@ export function diasEntreDatasCivil(origem: string, destino: string): number {
   return Math.round((b - a) / 86_400_000)
 }
 
+export function somarDias(dia: string, dias: number): string {
+  return new Date(Date.parse(`${dia.slice(0, 10)}T00:00:00.000Z`) + dias * 86_400_000).toISOString().slice(0, 10)
+}
+
 export function formatarTamanhoArquivo(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`

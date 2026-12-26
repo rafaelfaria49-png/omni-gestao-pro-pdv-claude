@@ -264,7 +264,7 @@ describe("CORREÇÃO-01 — fiação do dispatch server-side (sem dedupe voláti
   })
 
   it("browser não posta venda_finalizada (só notificação local de UI)", () => {
-    const source = read("lib/automation/automation-engine.ts")
+    const source = read("lib/automation/automation-engine-client.ts")
     const guardIdx = source.indexOf('if (event === "venda_finalizada") return')
     const fetchIdx = source.indexOf('fetch("/api/automation/handle-event"')
     expect(guardIdx, "client filtra venda_finalizada").toBeGreaterThan(-1)

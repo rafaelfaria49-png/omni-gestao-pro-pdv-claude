@@ -11,6 +11,7 @@
 import type { Prisma, AparelhoFisico } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
 import { dadosFinanceirosEmpresa } from "@/lib/gastos/financeiro-scope"
+import { openOptionalAtomicStockTx } from "@/lib/estoque/position/atomic-stock"
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service"
 import { buildIdempotencyKey } from "@/lib/estoque/stock-ledger-contract"
 import type { AparelhoPermissions } from "./permissions"
@@ -18,6 +19,7 @@ import { podeAprovarAquisicao } from "./permissions"
 import { comercialInstalado } from "@/lib/comercial/instalacao"
 import { bloqueiaLiberacao } from "@/lib/comercial/custos/contracts"
 import { temReservaCadastroRapido } from "@/lib/comercial/cadastro-rapido-contract"
+import { saldoLivreDoModeloTx } from "./saldo-livre"
 import { validateImei, normalizeSerial, maskImei, maskSerial, looksLikeImeiQuery, normalizeImei } from "./imei"
 import {
   APARELHO_CONDICOES, APARELHO_ORIGENS, canTransition, contaNoEstoque, isAparelhoStatus, isNovo,
@@ -270,7 +272,8 @@ async function syncIdentificadoresTx(tx: Prisma.TransactionClient, storeId: stri
 async function moverEstoqueTx(tx: Prisma.TransactionClient, ctx: AparelhoMutationCtx, unit: Pick<AparelhoFisico, "id" | "produtoId" | "version" | "custoTotal" | "codigoInterno">, kind: "entrada" | "saida", motivo: string) {
   const res = await applyStockMutationTx(
     tx as unknown as StockLedgerTx,
-    { storeId: ctx.storeId, principal: null, source: "aparelhos", operatorLabel: ctx.actorLabel },
+    { storeId: ctx.storeId, principal: null, source: "aparelhos", operatorLabel: ctx.actorLabel,
+      atomicStock: { allocations: [{ apparatusId: unit.id, quantity: 1 }] } },
     kind === "entrada"
       ? { kind: "entrada", produtoId: unit.produtoId, quantidade: 1, custoUnitario: unit.custoTotal, origem: "aparelho", documento: unit.codigoInterno, motivo, idempotencyKey: buildIdempotencyKey("aparelho", "entrada", unit.id, unit.version) }
       : { kind: "saida", produtoId: unit.produtoId, quantidade: 1, origem: "aparelho", documento: unit.codigoInterno, motivo, idempotencyKey: buildIdempotencyKey("aparelho", "saida", unit.id, unit.version) },
@@ -289,6 +292,7 @@ export async function eventoTx(tx: Prisma.TransactionClient, ctx: AparelhoMutati
 }
 
 export async function lockUnitTx(tx: Prisma.TransactionClient, storeId: string, id: string): Promise<AparelhoFisico> {
+  await openOptionalAtomicStockTx(tx, storeId)
   const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "aparelhos_fisicos" WHERE "id" = ${id} AND "storeId" = ${storeId} FOR UPDATE`
   if (!rows[0]) stop(404, "NAO_ENCONTRADO", "Aparelho não encontrado nesta loja.")
   return tx.aparelhoFisico.findUniqueOrThrow({ where: { id } })
@@ -590,6 +594,10 @@ export async function reservarAparelho(ctx: AparelhoCtx, id: string, raw: unknow
       return { ok: true as const, reserva: { token, ate: u.reservadoAte } }
     }
     if (unit.status !== "disponivel") stop(409, "APARELHO_INDISPONIVEL", "Aparelho indisponível para reserva.")
+    // PDV-APARELHO-IMEI-OPCIONAL-001: o saldo do modelo pode já ter saído por venda sem IMEI.
+    if ((await saldoLivreDoModeloTx(tx, ctx.storeId, unit.produtoId, [unit.id])).livre < 1) {
+      stop(409, "APARELHO_SEM_SALDO", "Sem saldo deste modelo: a unidade já foi vendida sem IMEI. Identifique-a em Aparelhos → Vendas sem IMEI.")
+    }
     const u = await transicionarTx(tx, ctx, unit, "reservado", "reserva", { minutos }, { reservaToken: token, reservadoAte: new Date(now + minutos * 60_000), reservadoPor: ctx.actorLabel })
     return { ok: true as const, reserva: { token, ate: u.reservadoAte } }
   }, db)

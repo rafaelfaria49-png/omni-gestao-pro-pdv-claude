@@ -43,9 +43,15 @@ const bundle = await build({
       "@/app/actions/cadastros": `export const listCategorias=async()=>[];export const listMarcas=async()=>[];
         export const listProdutosPaginado=async()=>({produtos:[],total:0});
         export const listCategoriasMarcasUsadasEmProduto=async()=>({categorias:[],marcas:[]});
-        export const upsertCategoria=async()=>({id:'cat',name:'Categoria'});export const upsertMarca=upsertCategoria;
+        export const upsertCategoria=async()=>({id:'cat',name:'Categoria'});export const upsertMarca=upsertCategoria;export const upsertFornecedor=upsertCategoria;
         export const lookupProdutoPorBarcodeLocal=async()=>({ok:true,produto:null});export const resolverCodigoBarras=lookupProdutoPorBarcodeLocal;
         export async function upsertProduto(store,input){window.__products.push({store,input});return {ok:true,id:'synthetic-product'}};`,
+      "@/app/actions/produto-ficha": `export const conferirProdutoExistente=async()=>({ok:true,porCodigo:null,porSku:null});
+        export const carregarApoioFicha=async()=>({fotosLigadas:false,iaLigada:false,fotos:[]});
+        export const removerFotoProduto=async()=>({ok:true});export const definirCapaProduto=removerFotoProduto;
+        export const escreverDescricaoProduto=async()=>({ok:false,message:'Não exercitado neste smoke'});`,
+      "@/app/actions/cadastro-consultas": `export const buscarEmpresaPorCnpj=async()=>({ok:false,message:'Não exercitado neste smoke'});`,
+      "@/app/actions/cadastro-clube": `export const carregarClubeDasCategorias=async()=>null;export const ligarCategoriaAoClube=async()=>({ok:true});`,
       "@/app/actions/produto-texto-livre": `export const interpretarProdutoTextoLivre=async()=>({ok:false,message:'Não exercitado neste smoke'});`,
       "@/components/configuracoes-v3/hooks/use-toast": `export const useToast=()=>({toast:()=>{}});`,
       "./MovimentacaoEstoqueModal": `export const MovimentacaoEstoqueModal=()=>null;`,
@@ -65,19 +71,31 @@ try {
     page.on("pageerror", (error) => { errors.push(error.message); console.error("[ramos-smoke]", error.message) })
     page.on("request", (req) => { if (!req.url().startsWith(server.origin)) external.push(req.url()) })
     await page.goto(server.origin)
+    // Como no app: o modo compacto global fica ligado e não pode encolher a ficha.
+    await page.evaluate(() => { document.documentElement.dataset.density = "operational" })
     await page.getByRole("combobox", { name: "Ramo principal" }).waitFor()
     assert.equal(await page.getByRole("checkbox", { name: /Assistência técnica/ }).isChecked(), false)
     assert.equal(await page.getByRole("checkbox", { name: /Acessórios para aparelhos/ }).isChecked(), false)
     await page.screenshot({ path: path.join(evidence, `configuracoes-${width}.png`), fullPage: true })
-    await page.getByRole("button", { name: "Novo produto isolado" }).click()
+    // No celular a ficha começa pelos caminhos rápidos; aqui o cadastro é manual.
+    const openProduct = async () => {
+      await page.getByRole("button", { name: "Novo produto isolado" }).click()
+      if (width < 640) await page.getByRole("button", { name: "Preencher sem código" }).click()
+    }
+    await openProduct()
     const bakery = page.getByRole("dialog", { name: "Novo produto", exact: true })
     await expect(bakery.getByLabel("Nome", { exact: true })).toBeFocused()
+    await expect(bakery.getByRole("heading", { name: "Novo produto", exact: true })).toHaveCSS("font-size", "22px")
+    if (width < 640) {
+      await expect(bakery.getByLabel("Nome", { exact: true })).toHaveCSS("font-size", "16px")
+      expect(await bakery.boundingBox()).toMatchObject({ x: 0, y: 0, width })
+    }
     await expect(bakery.getByLabel("Preço venda (R$ / UN)", { exact: true })).toBeVisible()
     await expect(bakery.getByText("Garantia (dias)")).toBeHidden()
     await expect(bakery.getByLabel("NCM", { exact: true })).toBeHidden()
     assert.equal(await page.locator('[data-omni-ui-kit="modal-body"]').evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true)
     await page.screenshot({ path: path.join(evidence, `padaria-manual-${width}.png`), fullPage: true })
-    await bakery.getByRole("button", { name: "Cancelar" }).click()
+    await bakery.getByRole("button", { name: width < 640 ? "Fechar cadastro" : "Cancelar" }).click()
     await page.getByRole("combobox", { name: "Ramo principal" }).selectOption("variedades")
     await page.getByRole("checkbox", { name: /Produtos por peso/ }).check()
     await page.getByRole("checkbox", { name: /Grade comercial/ }).check()
@@ -86,7 +104,7 @@ try {
     const settingsPatch = await page.evaluate(() => window.__saves[0])
     assert.equal(settingsPatch.printerConfig.capabilities.business.primaryBranch, "variedades")
     assert.deepEqual(Object.keys(settingsPatch.printerConfig), ["capabilities"])
-    await page.getByRole("button", { name: "Novo produto isolado" }).click()
+    await openProduct()
     await page.getByRole("combobox", { name: "Forma de venda" }).selectOption("peso")
     await page.getByPlaceholder("Ex.: Nome da mercadoria").last().fill("Grãos sintéticos")
     assert.equal(await page.getByText(/Venda bloqueada até a integração/).isVisible(), true)

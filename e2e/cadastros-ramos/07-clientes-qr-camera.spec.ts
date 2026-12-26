@@ -72,8 +72,7 @@ const tracks = (page: Page) => page.evaluate(() => {
 async function openImport(page: Page): Promise<Locator> {
   await page.goto("/dashboard/cadastros-v2")
   await page.getByRole("button", { name: "Clientes", exact: true }).click()
-  const toolbar = page.getByPlaceholder("Buscar em clientes…").locator("xpath=ancestor::div[contains(@class,'mb-4')][1]")
-  await toolbar.getByRole("button", { name: "Novo", exact: true }).click()
+  await page.getByRole("button", { name: "Novo cliente", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "Novo cliente" })
   await expect(dialog).toBeVisible()
   await dialog.getByRole("button", { name: "Importar contato" }).click()
@@ -105,7 +104,7 @@ test("câmera sintética com QR: clique → indicador → QR lido → câmera de
     expect(await dialog.getByLabel("Prévia da câmera").evaluate((v) => (v as HTMLVideoElement).srcObject)).toBeNull()
 
     await dialog.getByRole("button", { name: "Aplicar aos campos vazios" }).click()
-    await dialog.getByRole("checkbox", { name: "Revisei os dados e confirmo o cadastro." }).check()
+    await dialog.getByRole("checkbox", { name: "Revisei os dados" }).check()
     await dialog.getByRole("button", { name: "Salvar cliente" }).click()
     await expect(dialog).toHaveCount(0)
     await expect.poll(async () => (await readDb()).cliente.count({ where: { name: CAMERA_NAME } })).toBe(1)

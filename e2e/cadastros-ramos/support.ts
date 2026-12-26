@@ -106,12 +106,14 @@ export async function openGeral(page: Page): Promise<Locator> {
   return card
 }
 
+/** Ramo da loja ao lado do título: link para quem configura, texto para os demais. */
+export const ramoNoTopo = (page: Page, ramo: string) => page.locator("main").getByText(ramo, { exact: true })
+
 export async function openCadastrosProdutos(page: Page) {
   await page.goto("/dashboard")
   await page.getByRole("link", { name: /Cadastros HUB/ }).first().click()
   await page.waitForURL(/\/dashboard\/cadastros-v2/)
-  await expect(page.getByRole("heading", { name: "Cadastros HUB" })).toBeVisible()
-  await expect(page.getByText(/^Cadastros: /)).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Cadastros", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Produtos", exact: true }).click()
 }
 
@@ -128,16 +130,50 @@ export function field(scope: Locator, label: string): Locator {
 }
 
 export async function openNewProduct(page: Page): Promise<Locator> {
-  // Botão "Novo" da barra da listagem de Produtos (o do cabeçalho abre o seletor de tipo).
-  const toolbar = page.getByPlaceholder("Buscar em produtos…").locator("xpath=ancestor::div[contains(@class,'mb-4')][1]")
-  await toolbar.getByRole("button", { name: "Novo", exact: true }).click()
+  await page.getByRole("button", { name: "Novo produto", exact: true }).click()
+  // No celular a ficha começa pelos caminhos rápidos (código, fala, fotos).
+  if (isPhone(page)) await page.getByRole("button", { name: "Preencher sem código", exact: true }).click()
   const modal = productModal(page)
   await expect(modal).toBeVisible()
   return modal
 }
 
+type NomeDaFicha = "categoria" | "marca" | "fornecedor"
+
+/** Cria pelo botão ao lado do campo ("Nova categoria"…): é o único caminho que grava um nome novo. */
+export async function criarNome(modal: Locator, tipo: NomeDaFicha, nome: string) {
+  const titulo = { categoria: "Nova categoria", marca: "Nova marca", fornecedor: "Novo fornecedor" }[tipo]
+  await modal.getByRole("button", { name: titulo, exact: true }).click()
+  const janela = modal.page().getByRole("dialog", { name: titulo })
+  await janela.getByRole("textbox", { name: /^Nome d[ao] / }).fill(nome)
+  await janela.getByRole("button", { name: `Salvar ${tipo}`, exact: true }).click()
+  await expect(janela).toHaveCount(0)
+  await expect(modal.locator(`#produto-${tipo}`)).toHaveValue(nome)
+}
+
+/** Escolhe na lista um nome que a loja já tem. */
+export async function escolherNome(modal: Locator, tipo: NomeDaFicha, nome: string) {
+  const campo = modal.locator(`#produto-${tipo}`)
+  await campo.fill(nome)
+  await modal.getByRole("button", { name: nome, exact: true }).click()
+  await expect(campo).toHaveValue(nome)
+}
+
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 640
+
+/** Fecha sem salvar: no celular a ficha não tem "Cancelar" no rodapé. */
+export async function closeProduct(page: Page) {
+  await productModal(page).getByRole("button", { name: isPhone(page) ? "Fechar cadastro" : "Cancelar", exact: true }).click()
+}
+
+/** Linha recolhida da ficha ("Compatibilidade", "Dados fiscais do produto"…). */
+export async function openProductSection(modal: Locator, title: string) {
+  const section = modal.locator("details").filter({ has: modal.page().locator("summary").getByText(title, { exact: true }) }).last()
+  if ((await section.getAttribute("open")) === null) await section.locator("summary").first().click()
+}
+
 export async function searchProduct(page: Page, query: string) {
-  const search = page.getByPlaceholder("Buscar em produtos…")
+  const search = page.getByRole("searchbox", { name: "Buscar", exact: true })
   await search.fill(query)
 }
 

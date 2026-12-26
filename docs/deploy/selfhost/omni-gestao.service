@@ -1,0 +1,53 @@
+# OmniGestão Pro — unidade systemd (self-host). Modelo: revisar antes de instalar.
+# Instalar como /etc/systemd/system/omni-gestao.service (GOAL INFRA-OMNI-LINUX-RELEASE-004).
+#
+# Layout esperado:
+#   /srv/omni-gestao/releases/<sha12>/   release extraída (server.js, .next, public, RELEASE.json)
+#   /srv/omni-gestao/current -> releases/<sha12>   symlink trocado na publicação/rollback
+#   /etc/omni-gestao/runtime.env          variáveis (0640 root:omni), NUNCA no repositório
+#
+# A inicialização NÃO executa migration nem escrita em banco: o preflight só valida
+# o ambiente e a política de datasource; o server.js é o servidor Next standalone.
+
+[Unit]
+Description=OmniGestão Pro (Next.js standalone)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=omni
+Group=omni
+WorkingDirectory=/srv/omni-gestao/current
+EnvironmentFile=/etc/omni-gestao/runtime.env
+# Valores fixos de plataforma (não secretos). O restante vem do EnvironmentFile.
+Environment=NODE_ENV=production
+Environment=OMNI_DEPLOY_PLATFORM=selfhost
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3000
+Environment=TZ=UTC
+Environment=NEXT_TELEMETRY_DISABLED=1
+ExecStartPre=/usr/bin/node scripts/selfhost/preflight.mjs
+ExecStart=/usr/bin/node --max-old-space-size=1536 server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# Endurecimento
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# Next grava cache em .next/cache da release ativa (symlink resolvido em releases/).
+ReadWritePaths=/srv/omni-gestao/releases
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

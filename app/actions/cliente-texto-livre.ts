@@ -36,6 +36,8 @@ export async function salvarClienteRevisado(storeId: string, clientId: string | 
   const fields = [...CLIENT_TEXT_FIELDS, "tags", "observacoes"] as const
   if (fields.some((f) => typeof raw[f] !== "string") || typeof raw.active !== "boolean") return { ok: false as const, message: "Revise os dados do cliente." }
   const values = Object.fromEntries(fields.map((f) => [f, raw[f].trim()])) as unknown as ClientEditorValues
+  // Ausente = o formulário não mostrou o campo: o que já está gravado fica como está.
+  for (const [f, limite] of [["numero", 20], ["bairro", 120], ["cep", 9]] as const) if (typeof raw[f] === "string") values[f] = raw[f].trim().slice(0, limite)
   values.tipo = raw.tipo
   values.active = raw.active
   try {
@@ -59,7 +61,12 @@ export async function salvarClienteRevisado(storeId: string, clientId: string | 
       ...(!original || values.email !== original.email.trim() ? { email: values.email } : {}),
       tags: {
         labels: values.tags.split(",").map((s) => s.trim()).filter(Boolean),
-        address: { street: values.endereco, state: values.uf.toUpperCase() },
+        address: {
+          street: values.endereco, state: values.uf.toUpperCase(),
+          ...(values.numero !== undefined ? { number: values.numero } : {}),
+          ...(values.bairro !== undefined ? { neighborhood: values.bairro } : {}),
+          ...(values.cep !== undefined ? { cep: values.cep } : {}),
+        },
         operational: { notes: values.observacoes },
       },
     }

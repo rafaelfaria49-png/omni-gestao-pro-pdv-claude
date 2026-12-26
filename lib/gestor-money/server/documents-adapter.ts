@@ -180,6 +180,15 @@ export async function registrarComprovantePrivadoReal(
   return doc
 }
 
+/** Só grava o vínculo no banco: o arquivo já está guardado e não é lido de novo. */
+export async function vincularComprovantePrivadoReal(
+  ctx: FinanceiroContextoAutorizado,
+  documentoId: string,
+  alvo: { tipo: "PAGAR" | "RECEBER" | "CONTA" | "MOVIMENTACAO"; id: string }
+) {
+  return vincularDocumentoGasto(ctx, documentoId, alvo)
+}
+
 export async function obterDownloadComprovantePrivadoReal(
   ctx: FinanceiroContextoAutorizado,
   documentoId: string,

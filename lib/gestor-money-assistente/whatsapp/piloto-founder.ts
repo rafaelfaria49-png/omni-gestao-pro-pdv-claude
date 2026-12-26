@@ -1,4 +1,5 @@
 import { e164 } from "@/lib/gastos/messaging-types"
+import { deploymentEnvironment } from "@/lib/deploy/deployment-runtime.mjs"
 import type { Prisma, PrismaClient } from "@/generated/prisma"
 import { CONSENTIMENTO_PILOTO_FOUNDER, vinculoAtivoPorTelefone, type GmDb, type VinculoAtivo } from "./vinculo"
 
@@ -31,7 +32,7 @@ export function configuracaoPilotoFounder(env: Env): PilotoFounder | null {
   const appId = env.GESTOR_MONEY_WHATSAPP_PILOTO_APP_ID ?? ""
   if (!/^[\w.-]{1,191}$/.test(userId) || !e164.test(remetente) || !e164.test(telefone) || telefone === remetente ||
     ![phoneNumberId, wabaId, appId].every(id => /^\d{1,64}$/.test(id))) return null
-  if ((env.VERCEL_ENV === "production" || env.GASTOS_WORKER_ENV === "producao") && telefone !== DESTINO_COMERCIAL_FOUNDER) return null
+  if ((deploymentEnvironment(env) === "production" || env.GASTOS_WORKER_ENV === "producao") && telefone !== DESTINO_COMERCIAL_FOUNDER) return null
   return { userId, remetente, telefone, phoneNumberId, wabaId, appId }
 }
 

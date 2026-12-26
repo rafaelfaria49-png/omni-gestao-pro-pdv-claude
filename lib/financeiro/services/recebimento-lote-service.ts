@@ -37,6 +37,7 @@ import { createMovimentacaoEntradaFromReceber } from "@/lib/financeiro/services/
 import { recalcularSaldoCarteira } from "@/lib/financeiro/services/carteiras-service"
 import { operacaoEstornadaNoLedger } from "@/lib/financeiro/recibo-recebimento"
 import { gestorMoneyAtivoParaLoja } from "@/lib/gastos/ativacao"
+import { syncOsLoyaltyFromSettledTituloInTx } from "@/lib/loyalty/server/os-hook"
 
 /** O lote SEMPRE roda dentro da transação do chamador — nunca no singleton global. */
 export type RecebimentoLoteTx = Prisma.TransactionClient
@@ -708,6 +709,13 @@ export async function executarRecebimentoLote(
 
     // Saldo depois vem do registro atualizado — não da subtração.
     const saldoDepois = buildContaReceberAuditTrail([res.data])[0]?.saldoAberto ?? 0
+    if (saldoDepois <= PAY_EPS) {
+      await syncOsLoyaltyFromSettledTituloInTx(tx, {
+        storeId,
+        titulo: res.data,
+        actorUserId: input.userLabel || "lote-recebimento",
+      })
+    }
     resultados.push({
       tituloId: res.data.id,
       localKey: res.data.localKey ?? item.localKey,

@@ -159,6 +159,20 @@ describe("conversas de registro — fluxo completo", () => {
       tipo: "PAGAR_TITULO", tituloId: "tit_fornecedor_a", valorCentavos: "20000", quitar: false, carteiraId: "ct_nubank_a" })
   })
 
+  it("“devo 1000 em 3x” vira uma conta por mês, com a soma exata", async () => {
+    const c = montarCenario({ perfisA: [PESSOAL_A] })
+    const chat = c.chat()
+    const r = await chat.texto("Estou devendo 1000 para o Fornecedor Beta em 3x, vence dia 10")
+    expect(r.codigo).toBe("aguardando_confirmacao")
+    expect(r.mensagens.slice(0, 2)).toEqual([
+      "Conta a pagar de R$ 1.000,00 em Fornecedores — Fornecedor Fornecedor Beta, em 3x (1ª de R$ 333,34, demais de R$ 333,33), uma por mês.",
+      "Primeiro vencimento: 10/12/2026."])
+    await chat.texto("sim")
+    expect(normalizarPropostaGasto(c.execucao.chamadas[0].proposta)).toMatchObject({ tipo: "CONTA_PAGAR", valorCentavos: "100000", vencimento: "2026-12-10",
+      parcelas: [{ numero: 1, valorCentavos: "33334", vencimento: "2026-12-10" }, { numero: 2, valorCentavos: "33333", vencimento: "2027-01-10" },
+        { numero: 3, valorCentavos: "33333", vencimento: "2027-02-10" }] })
+  })
+
   it("pagamento acima do saldo do título volta a perguntar o valor", async () => {
     const c = montarCenario()
     const r = await c.chat().texto("paguei 900 daquela dívida no pix pelo nubank")
@@ -329,9 +343,9 @@ describe("contexto conversacional", () => {
     const c = montarCenario()
     const chat = c.chat()
     await chat.texto("gastei 250 no mercado")
-    const r1 = await chat.texto("1") // pergunta atual: forma de pagamento (sem opções)
+    const r1 = await chat.texto("9") // pergunta atual: forma de pagamento, com cinco opções
     expect(r1.codigo).toBe("nao_entendi_complemento")
-    await chat.texto("pix")
+    await chat.texto("1") // Pix
     const r3 = await chat.texto("1") // opção 1 da conta
     expect(r3.mensagens[0]).toBe("Despesa de R$ 250,00 em Supermercado.")
   })

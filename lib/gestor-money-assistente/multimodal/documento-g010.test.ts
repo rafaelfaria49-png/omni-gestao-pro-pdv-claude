@@ -629,7 +629,8 @@ describe("documento-g010 — criarProviderDocumentoOpenAI", () => {
       response_format: { type: string }
       messages: Array<{ role: string; content: unknown }>
     }
-    expect(body.model).toBe("gpt-4o-mini")
+    expect(body.model).toBe("gpt-6-luna")
+    expect(body).not.toHaveProperty("temperature")
     expect(body.response_format).toEqual({ type: "json_object" })
     expect(String(body.messages[0].content)).toContain("DADO NÃO CONFIÁVEL")
     const userParts = body.messages[1].content as Array<{

@@ -235,7 +235,7 @@ describe("G009 — Provider OpenAI Whisper (fail-closed, timeout, 429, headers, 
     expect(providerEmBranco.homologado).toBe(false)
   })
 
-  it("envia multipart correto (whisper-1, language=pt, prompt pt-BR) e respeita flag de homologação", async () => {
+  it("envia multipart correto (gpt-transcribe, português, prompt pt-BR) e respeita flag de homologação", async () => {
     const chaveSecreta = "sk-test-nao-vazar-999"
     let capturedUrl = ""
     let capturedHeaders: HeadersInit | undefined
@@ -246,7 +246,7 @@ describe("G009 — Provider OpenAI Whisper (fail-closed, timeout, 429, headers, 
       capturedHeaders = init?.headers
       capturedBody = init?.body as FormData
       return new Response(
-        JSON.stringify({ text: "Gastei cinquenta reais na gasolina.", duration: 4.5 }),
+        JSON.stringify({ text: "Gastei cinquenta reais na gasolina.", usage: { type: "duration", seconds: 4.5 } }),
         { status: 200, headers: { "content-type": "application/json" } }
       )
     })
@@ -271,9 +271,10 @@ describe("G009 — Provider OpenAI Whisper (fail-closed, timeout, 429, headers, 
     expect(capturedUrl).toBe("https://api.openai.com/v1/audio/transcriptions")
     expect((capturedHeaders as Record<string, string>)?.Authorization).toBe(`Bearer ${chaveSecreta}`)
     expect(capturedBody).toBeInstanceOf(FormData)
-    expect(capturedBody?.get("model")).toBe("whisper-1")
-    expect(capturedBody?.get("language")).toBe("pt")
-    expect(capturedBody?.get("response_format")).toBe("verbose_json")
+    expect(capturedBody?.get("model")).toBe("gpt-transcribe")
+    expect(capturedBody?.getAll("languages[]")).toEqual(["pt"])
+    expect(capturedBody?.has("language")).toBe(false)
+    expect(capturedBody?.get("response_format")).toBe("json")
     expect(String(capturedBody?.get("prompt"))).toContain("Pix")
     expect(capturedBody?.get("file")).toBeTruthy()
 

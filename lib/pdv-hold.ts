@@ -54,8 +54,10 @@ export type HeldCartItem = {
   produtoId?: string
   /** Preço de catálogo quando o item entrou — detecta mudança de cadastro no resume. */
   catalogUnitPrice?: number
-  /** Cadastro rápido que continua vinculado ao atendimento durante a reserva. */
+  /** Aparelho com a unidade escolhida (IMEI) ou cadastro rápido — atravessa a espera. */
   device?: LinhaAparelho
+  /** Modelo por IMEI vendido sem a unidade: identificação pendente (PDV-APARELHO-IMEI-OPCIONAL-001). */
+  imeiPendente?: true | { contratualDias?: number }
 }
 
 export type HeldSaleCustomer = {

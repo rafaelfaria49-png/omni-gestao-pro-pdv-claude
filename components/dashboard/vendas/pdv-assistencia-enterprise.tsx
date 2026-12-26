@@ -1,6 +1,7 @@
 "use client"
 
-import { APARELHO_FORA_DO_FLUXO, isAparelhoSerializado } from "@/components/aparelhos/bloqueio-layout"
+import { isAparelhoSerializado } from "@/components/aparelhos/bloqueio-layout"
+import { AVISO_VENDA_SEM_IMEI, normalizarImeiPendente, type ImeiPendentePedido } from "@/lib/aparelhos/pendencia-imei"
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Barcode,
@@ -122,7 +123,9 @@ import {
 import { AUDIT_DISCOUNT_ALERT_PCT } from "@/lib/audit-constants"
 import { resolveCupomRodape } from "@/lib/pdv-impressao-config"
 import { buildPagamentosResumo, type PdvReceiptInput } from "@/lib/escpos"
+import { PdvLoyaltyPanel, type PdvLoyaltySelection } from "@/components/fidelizacao/pdv/PdvLoyaltyPanel"
 import { PdvPostSaleDialog } from "./pdv-post-sale-dialog"
+import { CentralDocumentosVenda } from "./documentos-venda/central-documentos-venda"
 import { PdvAutoPrintFeedback } from "./pdv-auto-print-feedback"
 import { VendaEsperaModal } from "./venda-espera-modal"
 import {
@@ -231,6 +234,8 @@ type CartLine = {
   accessorySelection?: AccessorySelectionV1
   /** Chave determinística produto+modelo+cor para agrupar linhas iguais. */
   cartLineKey?: string
+  /** Modelo por IMEI vendido sem a unidade: identificação pendente (quantidade fixa em 1). Prazo = padrão da loja. */
+  imeiPendente?: ImeiPendentePedido
 }
 
 type PayMethod = "dinheiro" | "pix" | "credito" | "debito" | "a_prazo" | "multiplo"
@@ -997,6 +1002,9 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
   const cartPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [postSalePrintOpen, setPostSalePrintOpen] = useState(false)
   const [postSalePrintInput, setPostSalePrintInput] = useState<PdvReceiptInput | null>(null)
+  // OMNI-PDV-DOCUMENTOS-WHATSAPP-001: central de documentos (PDF/WhatsApp) a partir do pós-venda.
+  const [postSalePedidoId, setPostSalePedidoId] = useState<string | null>(null)
+  const [docsVendaPedido, setDocsVendaPedido] = useState<string | null>(null)
   const [autoPrintInput, setAutoPrintInput] = useState<PdvReceiptInput | null>(null)
 
   // Somente itens reais do estoque — única fonte de catálogo no PDV Assistência
@@ -1020,6 +1028,9 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         precoPorKg: inv.precoPorKg,
         atributos: inv.atributos,
         ...(inv.accessoryConfig ? { accessoryConfig: inv.accessoryConfig } : {}),
+        // Modelo de aparelho por IMEI: sem este marcador o carrinho aceita o modelo como item genérico
+        // e o servidor recusa na finalização (APARELHO_IMEI_OBRIGATORIO / LINHAS_VENDA_INVALIDAS).
+        ...(inv.serializedDevice ? { serializedDevice: true } : {}),
       }
     })
   }, [inventory])
@@ -1133,6 +1144,14 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
   const [selectedClienteId, setSelectedClienteId] = useState<string | null>(null)
   const [selectedClienteDoc, setSelectedClienteDoc] = useState<string | null>(null)
   const [customerCreditFetched, setCustomerCreditFetched] = useState<number | null>(null)
+  const [loyaltySelection, setLoyaltySelection] = useState<PdvLoyaltySelection>({
+    loyaltyDiscountCentavos: 0,
+    loyaltyRequest: null,
+    quoteStaleBlocked: false,
+    clubName: null,
+  })
+  const [loyaltyRefreshToken, setLoyaltyRefreshToken] = useState(0)
+  const [loyaltyStaleErrorCode, setLoyaltyStaleErrorCode] = useState<string | null>(null)
 
   useEffect(() => {
     setCustomerCreditFetched(null)
@@ -1388,11 +1407,26 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     () => computeMerchandiseDiscount(subtotal, discountType, discountReais, discountPercent),
     [subtotal, discountType, discountReais, discountPercent],
   )
-  const desconto = discountCalc.amount
+  const loyaltyDesconto = Math.max(0, Math.round(loyaltySelection.loyaltyDiscountCentavos) / 100)
+  const desconto = Math.min(subtotal, Math.round((discountCalc.amount + loyaltyDesconto) * 100) / 100)
   const discountOverTotal = discountCalc.overTotal
   const { impostoEstimado, total } = useMemo(
     () => computePdvCartTotals(subtotal, desconto, pdvParams),
     [subtotal, desconto, pdvParams],
+  )
+  const loyaltyCartLines = useMemo(
+    () =>
+      cart.map((l, lineIndex) => {
+        const inv = l.itemType === "produto" ? inventory.find((item) => item.id === l.inventoryId) : undefined
+        return {
+          lineIndex,
+          produtoId: inv?.dbId ?? null,
+          quantity: l.qty,
+          netCentavos: Math.max(0, Math.round(l.price * l.qty * 100)),
+          isService: l.itemType === "servico",
+        }
+      }),
+    [cart, inventory],
   )
 
   const resetDiscountState = useCallback(() => {
@@ -1510,6 +1544,14 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       toast({
         title: "Desconto inválido",
         description: "O desconto não pode ser maior que o subtotal.",
+        variant: "destructive",
+      })
+      return
+    }
+    if (loyaltySelection.quoteStaleBlocked) {
+      toast({
+        title: "Clube atualizado em outro caixa",
+        description: "Recalcule ou remova o benefício do Clube no painel lateral antes de finalizar o pagamento.",
         variant: "destructive",
       })
       return
@@ -1755,11 +1797,10 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
 
   // ── Cart actions ────────────────────────────────────────────────────────────────
   const addItem = (item: PdvCatalogProduct, priceOverride?: number, qtyToAdd: number = 1) => {
-    // OMNI-APARELHOS-ENDTOEND-001: este layout não vende unidade por IMEI — bloqueio explícito.
-    if (isAparelhoSerializado(item)) {
-      toast({ variant: "destructive", ...APARELHO_FORA_DO_FLUXO })
-      return
-    }
+    // PDV-APARELHO-IMEI-OPCIONAL-001: aparelho por IMEI é vendido aqui SEM escolher a unidade —
+    // uma linha por aparelho, identificação pendente (aviso não bloqueante; IMEI vinculado depois).
+    const semImei = isAparelhoSerializado(item)
+    if (semImei) qtyToAdd = 1
     const svcMeta = servicoMetaById.get(item.id)
     // Atalhos entram com o preço atual do catálogo; override só existe ao editar a linha.
     const effectivePrice = priceOverride !== undefined ? priceOverride : item.price
@@ -1807,7 +1848,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     let flashId: string | null = null
     setCart((prev) => {
       // `!l.cartLineKey`: linha de acessório (modelo/cor) nunca é alvo do merge legado.
-      const hit = prev.find((l) => l.inventoryId === item.id && Math.abs(l.price - effectivePrice) < 0.001 && !l.cartLineKey)
+      const hit = semImei ? undefined : prev.find((l) => l.inventoryId === item.id && Math.abs(l.price - effectivePrice) < 0.001 && !l.cartLineKey && !l.imeiPendente)
       if (hit) {
         flashId = hit.lineId
         return prev.map((l) => (l.lineId === hit.lineId ? { ...l, qty: l.qty + qtyToAdd } : l))
@@ -1825,9 +1866,11 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
               price: effectivePrice,
               qty: qtyToAdd,
               itemType: "produto" as const,
+              ...(semImei ? { imeiPendente: {} } : {}),
             },
       ]
     })
+    if (semImei) toast({ title: AVISO_VENDA_SEM_IMEI.title, description: AVISO_VENDA_SEM_IMEI.description, duration: 6000 })
     if (isModoRapido && flashId) {
       setRapidoFlashLineId(flashId)
       window.setTimeout(() => setRapidoFlashLineId((h) => (h === flashId ? null : h)), 150)
@@ -1951,6 +1994,8 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
   }
 
   const changeQty = (id: string, delta: number) => {
+    // Aparelho sem IMEI: sempre 1 por linha (só remover).
+    if (delta > 0 && cart.find((l) => l.lineId === id)?.imeiPendente) return
     if (delta > 0) {
       const line = cart.find((l) => l.lineId === id)
       if (line) {
@@ -2119,6 +2164,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         ...(l.itemType === "avulso" ? { isAvulso: true as const } : {}),
         ...(l.custoUnitario !== undefined ? { custoUnitario: l.custoUnitario } : {}),
         ...(l.accessorySelection ? { accessorySelection: l.accessorySelection } : {}),
+        ...(l.imeiPendente ? { imeiPendente: l.imeiPendente } : {}),
         ...(l.itemType === "servico"
           ? {
               serviceId: l.serviceId,
@@ -2144,17 +2190,22 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       openCaixaIfClosed: false,
       auditMeta: {
         cashierId,
-        discountReais: discountType === "reais" ? discountReais : desconto,
+        discountReais: desconto,
         discountPercent: discountType === "percent" ? discountPercent : (subtotal > 0 ? (desconto / subtotal) * 100 : 0),
         discountAuthorizedByAdminId: meta?.discountAuthorizedByAdminId,
       },
       aPrazoConfig,
       pixQrKind: meta?.pixQrKind,
       cashTendered: meta?.cashTendered,
+      loyaltyRequest: loyaltySelection.loyaltyRequest ?? undefined,
     }
     const result = await finalizeSaleTransaction(finalizeInput)
 
     if (!result.ok) {
+      if (result.code === "QUOTE_STALE" || result.code === "QUOTE_EXPIRED") {
+        setLoyaltyStaleErrorCode(result.code)
+        closePaymentModal(false)
+      }
       toast({ title: "Falha ao finalizar", description: result.reason, variant: "destructive" })
       return false
     }
@@ -2187,6 +2238,24 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     }
 
     _printInput.numeroVenda = displaySaleNumber(result.saleId, result.pending)
+    if (result.loyalty) {
+      const loy = result.loyalty
+      const benefitUsedCentavos = Array.isArray(loy.discounts)
+        ? loy.discounts.reduce((s, d) => s + (Number(d.centavos) || 0), 0)
+        : loy.redeemCentavos || 0
+      _printInput.loyalty = {
+        clubName: loy.clubName || loyaltySelection.clubName || "Clube",
+        tierLabel: loy.tierLabel ?? null,
+        benefitUsedCentavos,
+        expectedCashbackCentavos: loy.expectedCashbackCentavos || 0,
+        expectedPoints: loy.expectedPoints || 0,
+        releaseDays: loy.releaseDays ?? 7,
+        expectedReleaseAt: loy.expectedReleaseAt ?? null,
+        availableAfterCentavos: loy.showBalanceOnReceipt ? loy.availableAfterCentavos : null,
+        showBalanceOnReceipt: loy.showBalanceOnReceipt === true,
+        portalPublicUrl: loy.portalPublicPath || "/clube",
+      }
+    }
     // Saldo à prazo → Conta a Receber (cache local; o servidor é a fonte da verdade).
     if (aPrazo > 0.02 && (clienteVendaNome || selectedClienteId) && !result.pending) {
       appendContaReceberTituloPdvAprazo({
@@ -2236,6 +2305,8 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     setSelectedLineId(null)
     setRapidoFlashLineId(null)
     setRapidoPickIdx(0)
+    setLoyaltyStaleErrorCode(null)
+    setLoyaltyRefreshToken((t) => t + 1)
     closePaymentModal(false)
     toast({ title: "Venda finalizada", description: result.saleId, duration: 4000 })
 
@@ -2244,6 +2315,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       setAutoPrintInput(_printInput)
     } else if (_hadItems) {
       setPostSalePrintInput(_printInput)
+      setPostSalePedidoId(result.saleId)
       setPostSalePrintOpen(true)
     }
 
@@ -2284,6 +2356,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         serviceCategory: l.serviceCategory,
         warrantyDays: l.warrantyDays,
         serviceTerms: l.serviceTerms,
+        ...(l.imeiPendente ? { imeiPendente: l.imeiPendente } : {}),
       })),
       customer: selectedClienteId
         ? { id: selectedClienteId, name: customerName, cpf: selectedClienteDoc ?? undefined }
@@ -2339,6 +2412,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         serviceCategory: i.serviceCategory,
         warrantyDays: i.warrantyDays,
         serviceTerms: i.serviceTerms,
+        ...(i.imeiPendente ? { imeiPendente: normalizarImeiPendente(i.imeiPendente) } : {}),
       })),
     )
     if (sale.customer) {
@@ -2931,6 +3005,39 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
             </div>
           </div>
 
+          {/* Omni Loyalty (C7 · Variante A abaixo de Cliente [F2], fail-closed quando desligado) */}
+          <PdvLoyaltyPanel
+            storeId={storeIdKey}
+            clienteId={selectedClienteId}
+            customerName={customerName}
+            cartLines={loyaltyCartLines}
+            refreshToken={loyaltyRefreshToken}
+            staleErrorCode={loyaltyStaleErrorCode}
+            onClearStaleError={() => setLoyaltyStaleErrorCode(null)}
+            onFocusCustomer={() => customerInputRef.current?.focus()}
+            onApplyPendingOffer={(offer) => {
+              const matched = inventory.find(
+                (it) =>
+                  it.id === offer.sku ||
+                  (it.sku && it.sku.toLowerCase() === offer.sku.toLowerCase()) ||
+                  it.name.toLowerCase().includes(offer.label.toLowerCase()),
+              )
+              if (matched) {
+                addItem({
+                  id: matched.id,
+                  name: matched.name,
+                  price: matched.price,
+                  stock: matched.stock,
+                  category: matched.category,
+                })
+                toast({ title: "Oferta da OS adicionada", description: `${matched.name} entrou no carrinho.` })
+              } else {
+                toast({ title: "Oferta da OS", description: `Busque "${offer.label}" no catálogo para aplicar.` })
+              }
+            }}
+            onSelectionChange={setLoyaltySelection}
+          />
+
           {/* Cart header */}
           <div className="shrink-0 border-b border-border px-3.5 py-2">
             <div className="flex items-center justify-between">
@@ -3379,7 +3486,9 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         printInput={postSalePrintInput}
         impressaoConfig={impressaoConfig}
         onAfterClose={() => queueMicrotask(() => inputRef.current?.focus())}
+        onAbrirDocumentos={postSalePedidoId && storeIdKey ? () => setDocsVendaPedido(postSalePedidoId) : undefined}
       />
+      {storeIdKey && <CentralDocumentosVenda open={!!docsVendaPedido && !postSalePrintOpen} onOpenChange={(v) => !v && setDocsVendaPedido(null)} storeId={storeIdKey} pedidoId={docsVendaPedido} />}
 
       <PdvAutoPrintFeedback
         printInput={autoPrintInput}

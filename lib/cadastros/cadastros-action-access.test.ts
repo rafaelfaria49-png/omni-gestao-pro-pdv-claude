@@ -147,12 +147,14 @@ describe("cadastros.ts — toda action tenant-scoped chama o boundary", () => {
     "upsertMarca",
     "listCategoriasMarcasUsadasEmProduto",
     "listTecnicos",
+    "contarOrdensPorTecnico",
     "upsertTecnico",
     "listEquipamentosModelos",
     "upsertEquipamentoModelo",
     "countProdutoImagens",
     "countMarketplaceListings",
     "listClientes",
+    "listClientesPaginado",
     "createCliente",
     "updateCliente",
     "listProdutos",
@@ -180,7 +182,7 @@ describe("cadastros.ts — toda action tenant-scoped chama o boundary", () => {
     expect(start, action).toBeGreaterThanOrEqual(0)
     const bodyStart = src.indexOf("{", start)
     const prismaCall = Math.min(
-      ...["prisma.", "withPrismaSafe", "resolverUltimoBatchProdutos", "consultarProdutosSql"].map((n) => {
+      ...["prisma.", "withPrismaSafe", "resolverUltimoBatchProdutos", "consultarProdutosSql", "consultarClientesSql", "consultarOrdensPorTecnico"].map((n) => {
         const i = src.indexOf(n, bodyStart)
         return i < 0 ? Number.POSITIVE_INFINITY : i
       }),

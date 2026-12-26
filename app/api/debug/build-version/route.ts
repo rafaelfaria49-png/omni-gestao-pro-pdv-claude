@@ -1,19 +1,20 @@
 import { NextResponse } from "next/server"
 
+import { resolveBuildIdentity } from "@/lib/deploy/deployment-runtime.mjs"
+
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 export const revalidate = 0
 
 /**
- * Diagnóstico de deploy (sem secrets). Em Vercel, `VERCEL_GIT_COMMIT_SHA` reflecte o commit deployado.
+ * Diagnóstico de deploy (sem secrets). Em Vercel, `VERCEL_GIT_COMMIT_SHA` reflecte o commit deployado;
+ * no self-host, `OMNI_GIT_COMMIT_SHA`/`OMNI_RELEASE_ID` (ver lib/deploy/deployment-runtime.mjs).
  */
 export async function GET() {
-  const commit =
-    process.env.VERCEL_GIT_COMMIT_SHA?.trim() ||
-    process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA?.trim() ||
-    null
-  const ref = process.env.VERCEL_GIT_COMMIT_REF?.trim() || null
-  const deploymentId = process.env.VERCEL_DEPLOYMENT_ID?.trim() || null
+  const build = resolveBuildIdentity(process.env)
+  const commit = build.commit
+  const ref = build.ref
+  const deploymentId = build.deploymentId
 
   return NextResponse.json({
     message: "pdv-layouts-v4",
@@ -24,5 +25,7 @@ export async function GET() {
     timestamp: new Date().toISOString(),
     nodeEnv: process.env.NODE_ENV ?? null,
     vercelEnv: process.env.VERCEL_ENV ?? null,
+    platform: build.platform,
+    deployEnv: build.environment,
   })
 }

@@ -152,3 +152,22 @@ describe("textoAncoraCampo: gate do gap-fill do LLM", () => {
     expect(textoAncoraCampo("Capinha bonita", "fornecedor", "Xpto")).toBe(false)
   })
 })
+
+describe("frase falada, sem vírgulas (contagem nunca vira preço)", () => {
+  it.each([
+    ["capinha iPhone 15 preta custo 12 reais venda 39,90 10 unidades", 12, 39.9, 10],
+    ["caneca branca, custo 12, venda 39,90, 10 unidades", 12, 39.9, 10],
+    ["cabo tipo c custa 5 reais vendo por 20 reais tenho 30 peças", 5, 20, 30],
+    ["fone vende a 89,90 custo 30 estoque 5", 30, 89.9, 5],
+    ["película custo 4,50 venda 25 quantidade 50", 4.5, 25, 50],
+    ["cabo custo 8 venda 20 garantia de 90 dias", 8, 20, undefined],
+  ])("%s", (frase, custo, preco, estoque) => {
+    const lido = extrairDeterministico(frase)
+    expect([lido.custo?.valor, lido.preco?.valor, lido.estoque?.valor]).toEqual([custo, preco, estoque])
+    expect(lido.ambiguos).toEqual([])
+  })
+
+  it("dois preços de venda de verdade continuam pedindo confirmação", () => {
+    expect(extrairDeterministico("capinha vendo por 30 preço 35").ambiguos).toContain("preco")
+  })
+})

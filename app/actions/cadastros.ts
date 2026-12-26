@@ -1,5 +1,6 @@
 "use server";
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
+import { toPhoneSignal } from "@/lib/cadastros/client-identity/phone";
 import { clientEditorTags, canReadClientRegister, CLIENT_LOOKUP_SELECT, CLIENT_REGISTER_SELECT } from "@/lib/cadastros/client-privacy";
 import { getEnterprisePermissions, getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 
@@ -53,6 +54,13 @@ import {
   type ProdutosListagemFiltros,
 } from "@/lib/cadastros/produtos-listagem-sql";
 import {
+  consultarClientesSql,
+  consultarEtiquetasClientes,
+  MENSAGEM_ERRO_LISTA_CLIENTES,
+  type ClientesListagemInput,
+} from "@/lib/cadastros/clientes-listagem-sql";
+import { consultarOrdensPorTecnico, type OrdensDoTecnico } from "@/lib/cadastros/tecnicos-ordens";
+import {
   avaliarAptidaoAtivacao,
   estadoConferencia,
   getImportacaoMetadata,
@@ -62,6 +70,7 @@ import {
   type EstadoConferencia,
   type ProdutoImportMatch,
 } from "@/lib/cadastros/importacao-produtos";
+import { pickPrimaryImage } from "@/lib/catalog/produto-media";
 import { getProdutoFiscal } from "@/lib/produto-fiscal";
 import {
   classificarBarcode,
@@ -88,7 +97,6 @@ export type CadastrosKpiIcon =
 export type CadastrosKpi = {
   label: string;
   value: number;
-  delta: string;
   icon: CadastrosKpiIcon;
 };
 
@@ -104,11 +112,11 @@ export type CadastrosProdutoAlerts = {
 
 export type CadastrosIaStats = {
   produtosProntosMarketplace: number;
-  cadastrosGeradosPorIa: number; // ainda sem modelo (0)
   produtosSemImagem: number;
   anunciosPendentes: number;
   duplicadosEncontrados: number;
-  camposFiscaisFaltando: number; // ainda sem campos fiscais formais no Produto (0)
+  /** Produtos ativos sem NCM (`metadata.fiscal.ncm` ou o legado `metadata.ncm`). */
+  produtosSemNcm: number;
 };
 
 export type CadastrosDashboardStats = {
@@ -117,6 +125,12 @@ export type CadastrosDashboardStats = {
   produtoAlerts: CadastrosProdutoAlerts;
   ia: CadastrosIaStats;
 };
+
+/**
+ * Fornecedores, técnicos, serviços e modelos: a tela busca na lista já carregada, então
+ * ela precisa vir inteira. O teto só protege o servidor (era 500 e escondia cadastros).
+ */
+const LIMITE_LISTA_CADASTRO = 5000;
 
 function startOfMonth(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -183,22 +197,15 @@ export async function getCadastrosDashboardStats(storeId: string): Promise<Cadas
     withPrismaSafe((db) => db.equipamentoModelo.count({ where: { storeId, active: true } }), 0),
   ]);
 
-  // margem baixa: depende de custo/preço; filtra no app (não dá pra fazer com index simples aqui).
+  // Mesma conta do filtro `margem: "baixa"` (produtos-listagem-sql), na loja inteira.
   const margemBaixa = await withPrismaSafe(async (db) => {
-    const rows = await db.produto.findMany({
-      where: { storeId, price: { gt: 0 } },
-      select: { price: true, precoCusto: true },
-      take: 5000,
-    });
-    let low = 0;
-    for (const r of rows) {
-      const preco = Number(r.price ?? 0);
-      const custo = Number(r.precoCusto ?? 0);
-      if (preco <= 0) continue;
-      const margin = ((preco - custo) / preco) * 100;
-      if (Number.isFinite(margin) && margin > 0 && margin < 20) low++;
-    }
-    return low;
+    const rows = await db.$queryRaw<Array<{ n: number }>>`
+      SELECT COUNT(*)::int AS "n" FROM "estoque_produtos" p
+      WHERE p."storeId" = ${storeId} AND p."price" > 0
+        AND p."price" - COALESCE(p."price_cost", 0) > 0
+        AND p."price" - COALESCE(p."price_cost", 0) < p."price" * 0.2
+    `;
+    return Number(rows[0]?.n ?? 0);
   }, 0);
 
   // "Prontos p/ Marketplace": heurística mínima (sem inventar features).
@@ -270,6 +277,15 @@ export async function getCadastrosDashboardStats(storeId: string): Promise<Cadas
     0
   );
 
+  const produtosSemNcm = await withPrismaSafe(async (db) => {
+    const rows = await db.$queryRaw<Array<{ n: number }>>`
+      SELECT COUNT(*)::int AS "n" FROM "estoque_produtos" p
+      WHERE p."storeId" = ${storeId} AND p."active" = true
+        AND COALESCE(NULLIF(p."metadata" #>> '{fiscal,ncm}', ''), NULLIF(p."metadata" #>> '{ncm}', '')) IS NULL
+    `;
+    return Number(rows[0]?.n ?? 0);
+  }, 0);
+
   const equipamentosComPecasCompativeisPct = await withPrismaSafe(
     async (db) => {
       const total = await db.equipamentoModelo.count({ where: { storeId } });
@@ -292,14 +308,14 @@ export async function getCadastrosDashboardStats(storeId: string): Promise<Cadas
   const atualizadosEsteMes = clientesAtualizadosMes + produtosAtualizadosMes + servicosAtualizadosMes;
 
   const kpis: CadastrosKpi[] = [
-    { label: "Clientes cadastrados", value: totalClientes, delta: "+0", icon: "Users" },
-    { label: "Produtos ativos", value: produtosAtivos, delta: "+0", icon: "Package" },
-    { label: "Serviços cadastrados", value: totalServicos, delta: "+0", icon: "Wrench" },
-    { label: "Fornecedores ativos", value: fornecedoresAtivos, delta: "+0", icon: "Truck" },
-    { label: "Técnicos cadastrados", value: tecnicosAtivos, delta: "+0", icon: "HardHat" },
-    { label: "Equipamentos / modelos", value: equipamentosModelosAtivos, delta: "+0", icon: "Smartphone" },
-    { label: "Cadastros incompletos", value: cadastrosIncompletos, delta: "+0", icon: "AlertTriangle" },
-    { label: "Atualizados este mês", value: atualizadosEsteMes, delta: "+0", icon: "RefreshCw" },
+    { label: "Clientes cadastrados", value: totalClientes, icon: "Users" },
+    { label: "Produtos ativos", value: produtosAtivos, icon: "Package" },
+    { label: "Serviços cadastrados", value: totalServicos, icon: "Wrench" },
+    { label: "Fornecedores ativos", value: fornecedoresAtivos, icon: "Truck" },
+    { label: "Técnicos cadastrados", value: tecnicosAtivos, icon: "HardHat" },
+    { label: "Equipamentos / modelos", value: equipamentosModelosAtivos, icon: "Smartphone" },
+    { label: "Cadastros incompletos", value: cadastrosIncompletos, icon: "AlertTriangle" },
+    { label: "Atualizados este mês", value: atualizadosEsteMes, icon: "RefreshCw" },
   ];
 
   const saude: CadastrosSaudeItem[] = [
@@ -332,11 +348,10 @@ export async function getCadastrosDashboardStats(storeId: string): Promise<Cadas
 
   const ia: CadastrosIaStats = {
     produtosProntosMarketplace: prontosMarketplace,
-    cadastrosGeradosPorIa: 0,
     produtosSemImagem,
     anunciosPendentes,
     duplicadosEncontrados,
-    camposFiscaisFaltando: 0,
+    produtosSemNcm,
   };
 
   return { kpis, saude, produtoAlerts, ia };
@@ -355,7 +370,8 @@ export type FornecedorDTO = {
   prazo: string;
   pagamento: string;
   observacoes: string;
-  ultima: string;
+  /** Última alteração do CADASTRO (dd/mm/aaaa) — não existe registro de compra por fornecedor. */
+  alteradoEm: string;
   status: "Ativo" | "Inativo";
 };
 
@@ -366,7 +382,7 @@ export async function listFornecedores(storeId: string): Promise<FornecedorDTO[]
   const rows = await prisma.fornecedor.findMany({
     where: { storeId: sid },
     orderBy: { updatedAt: "desc" },
-    take: 500,
+    take: LIMITE_LISTA_CADASTRO,
   });
   return rows.map((f) => ({
     id: f.id,
@@ -381,7 +397,7 @@ export async function listFornecedores(storeId: string): Promise<FornecedorDTO[]
     prazo: f.avgLeadTime || "—",
     pagamento: f.paymentTerms || "—",
     observacoes: f.notes ?? "",
-    ultima: fmtDateISO(f.updatedAt),
+    alteradoEm: fmtDataBR(f.updatedAt),
     status: f.active ? "Ativo" : "Inativo",
   }));
 }
@@ -673,7 +689,7 @@ export async function listTecnicos(storeId: string): Promise<TecnicoDTO[]> {
   const rows = await prisma.tecnico.findMany({
     where: { storeId },
     orderBy: { updatedAt: "desc" },
-    take: 500,
+    take: LIMITE_LISTA_CADASTRO,
   });
   return rows.map((t) => ({
     id: t.id,
@@ -685,6 +701,14 @@ export async function listTecnicos(storeId: string): Promise<TecnicoDTO[]> {
     commissionPercent: Number(t.commissionPercent ?? 0),
     active: t.active,
   }));
+}
+
+/** Ordens abertas e entregues de cada técnico cadastrado (canceladas não contam). */
+export async function contarOrdensPorTecnico(storeId: string): Promise<Record<string, OrdensDoTecnico>> {
+  await requireModuleAction(storeId, "service")
+
+  storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
+  return consultarOrdensPorTecnico(storeId);
 }
 
 export async function upsertTecnico(
@@ -764,7 +788,7 @@ export async function listEquipamentosModelos(storeId: string): Promise<Equipame
   const rows = await prisma.equipamentoModelo.findMany({
     where: { storeId },
     orderBy: { updatedAt: "desc" },
-    take: 500,
+    take: LIMITE_LISTA_CADASTRO,
   });
   return rows.map((e) => ({
     id: e.id,
@@ -882,6 +906,8 @@ export type ClienteDTO = {
   cidade: string;
   uf: string;
   endereco: string;
+  /** Endereço em partes, para a ficha. `endereco` continua sendo a linha pronta. */
+  enderecoPartes?: { rua: string; numero: string; bairro: string; cep: string };
   observacoes: string;
   totalGasto: number;
   ultimaCompra: string;
@@ -898,6 +924,8 @@ export type ClienteDTO = {
 
 export type ProdutoDTO = {
   id: string;
+  /** Capa do produto. Ausente quando a tela não pediu; `null` quando não há foto. */
+  foto?: string | null;
   nome: string;
   sku: string;
   barras: string;
@@ -983,17 +1011,24 @@ function extractClienteLabels(value: unknown): string[] {
  * - importador GestaoClick: `tags.logradouro` + `tags.numero`
  * - form `/dashboard/clientes`: `tags.address.street` + `tags.address.number`
  */
-function extractClienteEndereco(value: unknown): string {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return "";
-  const obj = value as Record<string, unknown>;
+function partesEnderecoCliente(value: unknown): { rua: string; numero: string; bairro: string; cep: string } {
+  const obj = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const address =
     obj.address && typeof obj.address === "object" && !Array.isArray(obj.address)
       ? (obj.address as Record<string, unknown>)
       : null;
-  const street = String(address?.street ?? obj.logradouro ?? "").trim();
-  const number = String(address?.number ?? obj.numero ?? "").trim();
-  if (!street) return "";
-  return number ? `${street}, ${number}` : street;
+  const ler = (novo: string, legado: string) => String(address?.[novo] ?? obj[legado] ?? "").trim();
+  const numero = ler("number", "numero");
+  const rua = ler("street", "logradouro");
+  // A ficha antiga gravava "Rua X, 45" na rua e deixava o número: sem isto ele sairia em dobro.
+  const repetido = numero !== "" && rua.endsWith(`, ${numero}`);
+  return { rua: repetido ? rua.slice(0, -numero.length - 2) : rua, numero, bairro: ler("neighborhood", "bairro"), cep: ler("cep", "cep") };
+}
+
+function extractClienteEndereco(value: unknown): string {
+  const { rua, numero } = partesEnderecoCliente(value);
+  if (!rua) return "";
+  return numero ? `${rua}, ${numero}` : rua;
 }
 
 function extractClienteUf(value: unknown): string {
@@ -1022,6 +1057,127 @@ function fmtDateISO(d: Date | null | undefined): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** dd/mm/aaaa no fuso da loja. */
+function fmtDataBR(d: Date | null | undefined): string {
+  return d ? d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—";
+}
+
+/** Linha do banco → cadastro completo da tela (só para quem lê o registro inteiro). */
+function clienteRegistroDTO(
+  c: {
+    id: string;
+    name: string;
+    kind: string;
+    phone: string | null;
+    email: string | null;
+    document: string | null;
+    city: string | null;
+    tags: unknown;
+    active: boolean;
+  },
+  totalGasto: number,
+  ultimaCompra: string,
+): ClienteDTO {
+  return {
+    id: c.id,
+    nome: c.name,
+    tipo: c.kind === "PJ" ? "PJ" : "PF",
+    telefone: c.phone ?? "—",
+    email: c.email ?? "",
+    documento: c.document || "—",
+    cidade: c.city || "—",
+    uf: extractClienteUf(c.tags),
+    endereco: extractClienteEndereco(c.tags),
+    enderecoPartes: partesEnderecoCliente(c.tags),
+    observacoes: extractClienteObservacoes(c.tags),
+    totalGasto,
+    ultimaCompra,
+    tags: extractClienteLabels(c.tags),
+    tagsRaw: clientEditorTags(c.tags),
+    status: c.active ? "Ativo" : "Inativo",
+  };
+}
+
+/** Só identificação e contato: é o que um perfil sem leitura do cadastro pode receber. */
+function clienteConsultaDTO(c: {
+  id: string;
+  name: string;
+  kind: string;
+  phone: string | null;
+  document: string | null;
+  active: boolean;
+}): ClienteDTO {
+  return { id: c.id, nome: c.name, tipo: c.kind === "PJ" ? "PJ" : "PF", telefone: c.phone ?? "", email: "", documento: c.document ?? "", cidade: "", uf: "", endereco: "", observacoes: "", totalGasto: 0, ultimaCompra: "", tags: [], tagsRaw: null, status: c.active ? "Ativo" : "Inativo" };
+}
+
+export type ListagemClientesResultado = {
+  clientes: ClienteDTO[];
+  /** Total da loja inteira para a busca e os filtros pedidos. */
+  total: number;
+  /** Etiquetas em uso na loja, para o filtro. */
+  etiquetas: string[];
+  /** Preenchido quando a consulta falhou: a tela mostra o erro, nunca "nenhum cliente". */
+  erro?: string;
+};
+
+/**
+ * Clientes da tela de Cadastros: busca, filtros, ordem e páginas resolvidos no banco,
+ * sobre a loja inteira. `listClientes` continua igual para Operações, vendas e agente.
+ */
+export async function listClientesPaginado(
+  storeId: string,
+  opts?: Pick<ClientesListagemInput, "q" | "page" | "pageSize" | "filters" | "orderBy">,
+): Promise<ListagemClientesResultado> {
+  await requireModuleAction(storeId, "sharedCatalog")
+
+  const gate = await requireCadastrosActionAccess(storeId, "shared");
+  storeId = gate.storeId;
+  if (!canReadClientRegister(gate.session, storeId)) {
+    const r = await consultarClientesSql({ storeId, q: opts?.q, page: 1, pageSize: 50, somenteConsulta: true });
+    if (!r.ok) return { clientes: [], total: 0, etiquetas: [], erro: MENSAGEM_ERRO_LISTA_CLIENTES };
+    return { clientes: r.rows.map(clienteConsultaDTO), total: r.rows.length, etiquetas: [] };
+  }
+  const [r, etiquetas] = await Promise.all([
+    consultarClientesSql({
+      storeId,
+      q: opts?.q,
+      page: opts?.page,
+      pageSize: opts?.pageSize,
+      filters: opts?.filters,
+      orderBy: opts?.orderBy,
+    }),
+    consultarEtiquetasClientes(storeId),
+  ]);
+  if (!r.ok) return { clientes: [], total: 0, etiquetas, erro: MENSAGEM_ERRO_LISTA_CLIENTES };
+  return {
+    clientes: r.rows.map((c) => clienteRegistroDTO(c, c.totalGasto, fmtDataBR(c.ultimaCompra))),
+    total: r.total,
+    etiquetas,
+  };
+}
+
+export type ConferenciaTelefone = { ok: true; cliente: ClienteDTO | null } | { ok: false };
+
+/**
+ * Antes de preencher a ficha: este telefone já é de alguém desta loja? Compara o número
+ * normalizado (com ou sem 55 e máscara), a mesma leitura que barra a gravação repetida.
+ */
+export async function conferirTelefoneCliente(storeId: string, telefone: string, ignorarId?: string): Promise<ConferenciaTelefone> {
+  await requireModuleAction(storeId, "catalog")
+
+  storeId = (await requireCadastrosActionAccess(storeId, "hub")).storeId;
+  const sinal = toPhoneSignal(telefone);
+  if (!sinal.present) return { ok: true, cliente: null };
+  const r = await consultarClientesSql({ storeId, q: sinal.digits, page: 1, pageSize: 20 });
+  if (!r.ok) return { ok: false };
+  const achado = r.rows.find((c) => {
+    if (c.id === ignorarId) return false;
+    const outro = toPhoneSignal(c.phone);
+    return outro.present && outro.digits === sinal.digits;
+  });
+  return { ok: true, cliente: achado ? clienteRegistroDTO(achado, achado.totalGasto, fmtDataBR(achado.ultimaCompra)) : null };
+}
+
 export async function listClientes(storeId: string): Promise<ClienteDTO[]> {
   await requireModuleAction(storeId, "sharedCatalog")
 
@@ -1030,7 +1186,7 @@ export async function listClientes(storeId: string): Promise<ClienteDTO[]> {
   try {
     if (!canReadClientRegister(gate.session, storeId)) {
       const rows = await prisma.cliente.findMany({ where: { storeId }, select: CLIENT_LOOKUP_SELECT, take: 50 });
-      return rows.map((c) => ({ id: c.id, nome: c.name, tipo: c.kind === "PJ" ? "PJ" : "PF", telefone: c.phone ?? "", email: "", documento: c.document ?? "", cidade: "", uf: "", endereco: "", observacoes: "", totalGasto: 0, ultimaCompra: "", tags: [], tagsRaw: null, status: c.active ? "Ativo" : "Inativo" }));
+      return rows.map(clienteConsultaDTO);
     }
     const rows = await prisma.cliente.findMany({
       select: CLIENT_REGISTER_SELECT,
@@ -1085,23 +1241,9 @@ export async function listClientes(storeId: string): Promise<ClienteDTO[]> {
       // fallback silencioso: usa totalSpent estático do banco
     }
 
-    return rows.map((c) => ({
-      id: c.id,
-      nome: c.name,
-      tipo: (c.kind === "PJ" ? "PJ" : "PF") satisfies ClienteKind,
-      telefone: c.phone ?? "—",
-      email: c.email ?? "",
-      documento: c.document || "—",
-      cidade: c.city || "—",
-      uf: extractClienteUf(c.tags),
-      endereco: extractClienteEndereco(c.tags),
-      observacoes: extractClienteObservacoes(c.tags),
-      totalGasto: totalPorCliente.get(c.id) ?? Number(c.totalSpent ?? 0),
-      ultimaCompra: fmtDateISO(c.lastPurchaseAt),
-      tags: extractClienteLabels(c.tags),
-      tagsRaw: clientEditorTags(c.tags),
-      status: c.active ? "Ativo" : "Inativo",
-    }));
+    return rows.map((c) =>
+      clienteRegistroDTO(c, totalPorCliente.get(c.id) ?? Number(c.totalSpent ?? 0), fmtDateISO(c.lastPurchaseAt)),
+    );
   } catch (err) {
     console.error("[listClientes] operation_failed");
     return [];
@@ -1390,6 +1532,8 @@ export async function listProdutosPaginado(
       status?: string;
       estoque?: string;
       preco?: string;
+      /** "baixa" = margem acima de zero e abaixo de 20%. */
+      margem?: string;
       fornecedor?: string;
       categoria?: string;
       marca?: string;
@@ -1410,6 +1554,8 @@ export async function listProdutosPaginado(
       field: string;
       direction: "asc" | "desc";
     };
+    /** A tela pede a foto de capa; a exportação não precisa dela. */
+    comFoto?: boolean;
   },
 ): Promise<ListagemProdutosResultado> {
   await requireModuleAction(storeId, "catalog")
@@ -1502,7 +1648,27 @@ export async function listProdutosPaginado(
   // inteiro como se o filtro tivesse funcionado.
   if (!resultado.ok) return { produtos: [], total: 0, erroFiltros: resultado.erro };
 
-  return { produtos: resultado.rows.map(mapRow), total: resultado.total };
+  const produtos = resultado.rows.map(mapRow);
+  if (opts?.comFoto && produtos.length > 0) {
+    // Foto é apoio visual: se a leitura falhar, a lista continua valendo sem ela.
+    const midias = await withPrismaSafe(
+      (db) =>
+        db.productMedia.findMany({
+          where: { storeId, productId: { in: produtos.map((p) => p.id) } },
+          select: { productId: true, url: true, isPrimary: true, type: true, createdAt: true },
+        }),
+      null,
+    );
+    if (midias) {
+      // Loja sem fotos ligadas não é cobrada por foto: `foto` fica ausente em vez de null.
+      const { lerFotosConfig } = await import("@/lib/cadastros/produto-ficha/fotos-storage");
+      const semFoto = lerFotosConfig() ? null : undefined;
+      const porProduto = new Map<string, typeof midias>();
+      for (const midia of midias) porProduto.set(midia.productId, [...(porProduto.get(midia.productId) ?? []), midia]);
+      for (const p of produtos) p.foto = pickPrimaryImage(porProduto.get(p.id) ?? []) ?? semFoto;
+    }
+  }
+  return { produtos, total: resultado.total };
 }
 
 export type UpsertProdutoResult =
@@ -2208,7 +2374,7 @@ export async function listServicos(storeId: string): Promise<ServicoDTO[]> {
   const rows = await prisma.servico.findMany({
     where: { storeId: sid },
     orderBy: { updatedAt: "desc" },
-    take: 500,
+    take: LIMITE_LISTA_CADASTRO,
   });
   return rows.map((s) => ({
     id: s.id,

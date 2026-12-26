@@ -118,3 +118,33 @@ export async function sendWhatsAppMediaAction(input: {
     return { ok: false as const, error: msg }
   }
 }
+
+/**
+ * Envia a foto de capa de um produto com nome e preço, por toque do operador.
+ * Foto e preço são lidos do cadastro da loja: nada disso vem do navegador.
+ */
+export async function enviarFotoProdutoAction(input: { storeId: string; conversationId: string; productId: string }) {
+  try {
+    const storeId = (input.storeId ?? "").trim()
+    if (!storeId) return { ok: false as const, error: "Selecione a loja." }
+    await requireModuleAction(storeId, "whatsapp")
+    const { prisma } = await import("@/lib/prisma")
+    const { listarFotos } = await import("@/lib/cadastros/produto-ficha/fotos-service")
+    const produto = await prisma.produto.findFirst({
+      where: { id: input.productId, storeId, active: true },
+      select: { id: true, name: true, price: true },
+    })
+    if (!produto) return { ok: false as const, error: "Produto não encontrado nesta loja." }
+    const capa = (await listarFotos(storeId, produto.id))[0]
+    if (!capa || !/^https:\/\//.test(capa.url)) return { ok: false as const, error: "Este produto não tem foto para enviar." }
+    const preco = produto.price > 0 ? `\n${produto.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}` : ""
+    const r = await sendCloudApiMediaAndRecord(storeId, input.conversationId, {
+      mediaType: "image",
+      link: capa.url,
+      caption: `${produto.name}${preco}`,
+    })
+    return { ok: true as const, messageId: r.message.id }
+  } catch (e) {
+    return { ok: false as const, error: e instanceof Error ? e.message : "Não foi possível enviar a foto." }
+  }
+}
