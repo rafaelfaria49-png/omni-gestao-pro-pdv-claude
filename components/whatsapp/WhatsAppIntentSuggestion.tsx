@@ -126,8 +126,9 @@ function CartaoSugestao({
   })
   const telas = quoteState.quote?.telas
 
-  const [dismissed, setDismissed] = useState(false)
-  const [editing, setEditing] = useState(false)
+  // Guardam a resposta a que se referem: se chega outra (preço, outro aparelho), o cartão reabre fora da edição.
+  const [descartada, setDescartada] = useState<string | null>(null)
+  const [emEdicao, setEmEdicao] = useState<string | null>(null)
   const [edicao, setEdicao] = useState<{ base: string; texto: string } | null>(null)
   const [telaEscolhida, setTelaEscolhida] = useState<string | null>(null)
   const [enviando, setEnviando] = useState(false)
@@ -148,11 +149,8 @@ function CartaoSugestao({
   const replyText = edicao?.base === effectiveReply ? edicao.texto : effectiveReply
   const envio = enviando ? "enviando" : enviado !== null && enviado === replyText.trim() ? "enviado" : "parado"
 
-  // Resposta nova (preço chegou, outro aparelho escolhido): reabre o cartão fora da edição.
-  useEffect(() => {
-    setDismissed(false)
-    setEditing(false)
-  }, [effectiveReply])
+  const dismissed = descartada === effectiveReply
+  const editing = emEdicao === effectiveReply
 
   if (!classification) return null
   const consulta = isProduct || isQuote || perguntaTela
@@ -172,7 +170,7 @@ function CartaoSugestao({
   if (dismissed) {
     return (
       <p className="text-right text-[13px] text-muted-foreground">
-        Resposta descartada. <button type="button" onClick={() => setDismissed(false)} className={cn(link, "min-h-11")}>Mostrar de novo</button>
+        Resposta descartada. <button type="button" onClick={() => setDescartada(null)} className={cn(link, "min-h-11")}>Mostrar de novo</button>
       </p>
     )
   }
@@ -240,14 +238,14 @@ function CartaoSugestao({
             <button type="button" className={cn(botao.principal, "min-w-28 flex-1")} disabled={envio !== "parado" || !replyText.trim()} onClick={() => void enviarResposta()}>
               {envio === "enviado" ? "Enviada" : envio === "enviando" ? "Enviando…" : "Enviar"}
             </button>
-            <button type="button" className={botao.contorno} disabled={envio === "enviando"} aria-label={editing ? "Concluir edição" : "Editar resposta"} onClick={() => setEditing((v) => !v)}>
+            <button type="button" className={botao.contorno} disabled={envio === "enviando"} aria-label={editing ? "Concluir edição" : "Editar resposta"} onClick={() => setEmEdicao(editing ? null : effectiveReply)}>
               {editing ? "Concluir" : "Editar"}
             </button>
           </>
         ) : (
           <button type="button" className={cn(botao.contorno, "flex-1")} disabled={!onUseReply || !replyText.trim()} onClick={() => onUseReply?.(replyText.trim())}>Usar resposta</button>
         )}
-        <button type="button" className={botao.texto} disabled={envio === "enviando"} onClick={() => setDismissed(true)}>Descartar</button>
+        <button type="button" className={botao.texto} disabled={envio === "enviando"} onClick={() => setDescartada(effectiveReply)}>Descartar</button>
       </div>
     </section>
   )
