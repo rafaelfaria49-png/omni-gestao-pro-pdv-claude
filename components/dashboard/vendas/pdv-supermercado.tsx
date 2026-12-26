@@ -1855,6 +1855,7 @@ export function PdvSupermercado({
             aPrazoConfig,
             pixQrKind: meta?.pixQrKind,
             cashTendered: meta?.cashTendered,
+            cartaoCreditoParcelas: meta?.cartaoCreditoParcelas,
           })
 
           if (!result.ok) {

@@ -13,6 +13,7 @@
 
 import { mergePrinterConfigServerSide } from "@/lib/pdv-settings-server-first"
 import type { StoreSettingsPutPayload } from "@/lib/store-settings-types"
+import { preservarRecebimentos } from "@/lib/gastos/recebimentos-contas"
 
 export const STORE_SETTINGS_ADVISORY_LOCK_PREFIX = "store-settings:"
 
@@ -137,7 +138,7 @@ export async function persistStoreSettingsPut(
         mascotCharacterSeed: (body.mascotCharacterSeed || "").trim(),
         mascotPromptBase: (body.mascotPromptBase || "").trim(),
         printerConfig: (resolvedPrinter ?? {}) as object,
-        cardFees: body.cardFees,
+        cardFees: body.cardFees === undefined ? undefined : preservarRecebimentos(body.cardFees, existing?.cardFees),
       },
       update: {
         ...(nextContactEmail !== undefined ? { contactEmail: nextContactEmail } : {}),
@@ -147,7 +148,7 @@ export async function persistStoreSettingsPut(
         ...(nextMascotSeed !== undefined ? { mascotCharacterSeed: nextMascotSeed } : {}),
         ...(nextMascotPrompt !== undefined ? { mascotPromptBase: nextMascotPrompt } : {}),
         ...(body.printerConfig !== undefined ? { printerConfig: resolvedPrinter as object } : {}),
-        ...(body.cardFees !== undefined ? { cardFees: body.cardFees } : {}),
+        ...(body.cardFees !== undefined ? { cardFees: preservarRecebimentos(body.cardFees, existing?.cardFees) } : {}),
       },
     })
 

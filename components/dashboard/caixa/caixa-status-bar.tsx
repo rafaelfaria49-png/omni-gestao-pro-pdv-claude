@@ -71,7 +71,7 @@ export function CaixaStatusBar({
   // vendas canceladas/estornadas NUNCA entram em Entradas/Saídas/Saldo. `resumoRefreshKey`
   // força nova reconciliação após sangria/suprimento.
   const [resumoRefreshKey, setResumoRefreshKey] = useState(0)
-  const { entradas, saidas, saldoEsperado } = useCaixaResumo(caixa.isOpen, resumoRefreshKey)
+  const { tela: { entradas, saidas }, saldoEsperado } = useCaixaResumo(caixa.isOpen, resumoRefreshKey)
 
   // Sangria/Suprimento acessível em TODOS os PDVs — a barra é compartilhada
   // (Clássico, Rápido/Supermercado, Assistência, Venda Completa). Reusa o mesmo

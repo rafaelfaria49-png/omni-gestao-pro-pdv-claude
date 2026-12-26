@@ -14,6 +14,7 @@ import {
   registrarDividaInputSchema,
   registrarReceitaInputSchema,
   transferirInputSchema,
+  type AcertarSaldoInput,
   type AssistenteWhatsAppConfig,
   type CartaoLimiteEventoResumo,
   type ComprovanteDownloadResult,
@@ -45,6 +46,7 @@ import {
   type TransferirInput,
 } from "./contracts"
 import { parcelasMensais, somarMeses } from "@/lib/gastos/parcelas"
+import { ORIGEM_ACERTO_SALDO, salvarRecebimentosSchema, type SalvarRecebimentosInput } from "@/lib/gastos/recebimentos-contas"
 import { abaterParcelas, parcelasJaPagas, parcelasQueFaltam, vencimentosDaDivida } from "./dividas"
 import {
   diasEntreDatasCivil,
@@ -97,6 +99,8 @@ export interface GestorMoneyGateway {
     contaId: string,
     ativo: boolean
   ): Promise<OperacaoFeedback>
+  acertarSaldo(seletor: FinanceiroPerfilSeletor, input: AcertarSaldoInput): Promise<OperacaoFeedback>
+  salvarRecebimentos(seletor: FinanceiroPerfilSeletor, input: SalvarRecebimentosInput): Promise<OperacaoFeedback>
   criarCategoria(seletor: FinanceiroPerfilSeletor, input: CriarCategoriaInput): Promise<OperacaoFeedback>
   alternarCategoriaAtiva(
     seletor: FinanceiroPerfilSeletor,
@@ -400,6 +404,7 @@ function buildSnapshotFromState(
       receitaAnoAnteriorCentavos: "0",
     },
     contas: state.contas.map((c) => ({ ...c })),
+    ...(state.recebimentos ? { recebimentos: structuredClone(state.recebimentos) } : {}),
     pagar: state.pagar.map((t) => ({ ...t })),
     receber: state.receber.map((t) => ({ ...t })),
     dividas,
@@ -960,6 +965,38 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
         contratoG004: "G002_CONTA_ATIVAR",
         mensagem: ativo ? `Conta "${conta.nome}" reativada.` : `Conta "${conta.nome}" arquivada.`,
       }
+    },
+
+    async acertarSaldo(seletor, input) {
+      const st = resolveState(seletor)
+      const conta = st.contas.find((c) => c.id === input.contaId && c.ativo)
+      if (!conta) throw new GestorMoneyBoundaryError("conta_nao_encontrada", "Conta não encontrada.")
+      const diferenca = parseBigIntCentavos(input.saldoCentavos) - parseBigIntCentavos(conta.saldoCentavos)
+      if (conta.saldoCentavos !== input.saldoVistoCentavos) {
+        throw new GestorMoneyBoundaryError("saldo_mudou", "O saldo mudou agora há pouco. Confira o valor e tente de novo.")
+      }
+      if (diferenca === BigInt(0)) throw new GestorMoneyBoundaryError("saldo_igual", "A conta já está com esse saldo.")
+      const id = nextId("mov")
+      conta.saldoCentavos = input.saldoCentavos
+      conta.quantidadeMovimentos += 1
+      st.eventos.unshift({
+        id, movimentoId: id, carteiraId: conta.id, carteiraNome: conta.nome, categoriaId: null, categoria: "Sem categoria",
+        descricao: "Acerto de saldo", contraparte: "", origem: ORIGEM_ACERTO_SALDO, dia: hojeSaoPaulo(), ocorridoEm: new Date().toISOString(),
+        tipo: diferenca > BigInt(0) ? "entrada" : "saida", valorCentavos: diferenca.toString().replace("-", ""), transferencia: true,
+        despesaCentavos: "0", receitaCentavos: "0",
+      })
+      return { ok: true, operacaoId: id, contratoG004: "G002_CONTA_ACERTO", mensagem: `Saldo de ${conta.nome} acertado.` }
+    },
+
+    async salvarRecebimentos(seletor, raw) {
+      const st = resolveState(seletor)
+      const parsed = salvarRecebimentosSchema.safeParse(raw)
+      if (!parsed.success || st.perfil.tipo !== "EMPRESA") {
+        throw new GestorMoneyBoundaryError("validacao_recebimentos", "Confira as contas e as taxas informadas.")
+      }
+      st.recebimentos = { desde: st.recebimentos?.desde ?? new Date().toISOString(), formas: parsed.data.formas }
+      return { ok: true, operacaoId: nextId("op-recebimentos"), contratoG004: "RECEBIMENTOS_CONTAS",
+        mensagem: "Pronto. As vendas da loja entram sozinhas nas contas." }
     },
 
     async criarCategoria(seletor, raw) {
@@ -1560,6 +1597,28 @@ export function createRealBoundaryGateway(fetchImpl: typeof fetch = fetch): Gest
         headers: { "content-type": "application/json" },
         cache: "no-store",
         body: JSON.stringify({ seletor, contaId, ativo }),
+      })
+      const data = await parseRealApiResponse<{ ok: true; feedback: OperacaoFeedback }>(res)
+      return data.feedback
+    },
+
+    async acertarSaldo(seletor, input) {
+      const res = await fetchImpl("/api/gestor-money/contas", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ seletor, ...input }),
+      })
+      const data = await parseRealApiResponse<{ ok: true; feedback: OperacaoFeedback }>(res)
+      return data.feedback
+    },
+
+    async salvarRecebimentos(seletor, input) {
+      const res = await fetchImpl("/api/gestor-money/contas", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ seletor, recebimentos: input }),
       })
       const data = await parseRealApiResponse<{ ok: true; feedback: OperacaoFeedback }>(res)
       return data.feedback

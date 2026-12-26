@@ -10,10 +10,14 @@ import { validateCapabilitiesPayload } from "@/lib/capabilities-persistence-v1"
 import { isDedicatedCapabilitiesPatch } from "@/lib/pdv-settings-server-first"
 import { persistStoreSettingsPut, type StoreSettingsPutDb } from "@/lib/store-settings-put"
 import type { StoreSettingsPutPayload } from "@/lib/store-settings-types"
+import { semRecebimentos } from "@/lib/gastos/recebimentos-contas"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 export const revalidate = 0
+
+/** O vínculo das vendas com as contas é do Gestor Money: esta rota não o expõe. */
+const paraCliente = <T extends { cardFees?: unknown }>(settings: T) => ({ ...settings, cardFees: semRecebimentos(settings.cardFees) })
 
 export async function GET(_: Request, ctx: { params: Promise<{ id: string }> }) {
   const moduleDenied = await requireModuleApi(_, "authenticated")
@@ -26,7 +30,7 @@ export async function GET(_: Request, ctx: { params: Promise<{ id: string }> }) 
   }
   try {
     const settings = await prisma.storeSettings.findUnique({ where: { storeId: id } })
-    return NextResponse.json({ settings })
+    return NextResponse.json({ settings: settings && paraCliente(settings) })
   } catch {
     // Mensagem do Prisma/driver pode conter host, query ou dados: nunca ao operador.
     return NextResponse.json({ settings: null, error: "Falha ao carregar configurações da unidade." }, { status: 500 })
@@ -90,7 +94,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ id: string }> }
       /* auditoria não deve bloquear save */
     }
 
-    return NextResponse.json({ ok: true, settings })
+    return NextResponse.json({ ok: true, settings: paraCliente(settings) })
   } catch {
     return NextResponse.json({ ok: false, error: "Falha ao salvar configurações da unidade. Tente novamente." }, { status: 500 })
   }

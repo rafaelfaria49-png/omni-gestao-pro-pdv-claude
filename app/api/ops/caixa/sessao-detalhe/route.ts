@@ -11,6 +11,7 @@ import {
   somarVendasAtivas,
 } from "@/lib/caixa/sessao-vendas-escopo"
 import { avaliarRecebiveisParaEstorno } from "@/lib/vendas/estorno-recebivel-guard"
+import { gastosDinheiroDaSessao } from "@/lib/caixa/gastos-dinheiro-sessao"
 import { sumPagamentosHistorico } from "@/lib/vendas/venda-financeiro-resumo"
 import { regularizacoesDaSessao, resumoDevolucoesCaixa } from "@/lib/pdv/trocas/troca-caixa"
 import { ajustesRetroativosDaSessao } from "@/lib/comercial/venda/regularizacao-caixa-consulta"
@@ -171,6 +172,7 @@ export async function GET(req: Request) {
     const devolucoesCaixa = resumoDevolucoesCaixa(sessao.devolucoes)
 
     const fimPeriodo = sessao.fechadaEm ?? new Date()
+    const gastosDinheiro = await gastosDinheiroDaSessao(prisma, lojaId, sessao.id)
 
     // Vendas da sessão (GOAL CAIXA-SESSAO-DETALHE-VENDAS-003 — base p/ Conferência de
     // Caixa). Preferência: casar por `payload.sessaoId` (mesma regra do client
@@ -309,6 +311,7 @@ export async function GET(req: Request) {
         qtdRecebimentosContas,
         totalDevolucoes,
         devolucoesCaixa,
+        ...(gastosDinheiro === null ? {} : { gastosDinheiro }),
         totalVendas,
         totalVendasCount,
         totalVendasTerminal,

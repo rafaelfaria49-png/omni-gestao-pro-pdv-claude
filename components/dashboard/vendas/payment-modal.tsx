@@ -72,6 +72,7 @@ import {
   type PixQrKind,
 } from "@/lib/fiscal/payment/pix-qr-kind"
 import { sumCashTendered } from "@/lib/pdv-payments"
+import { MAX_PARCELAS_CARTAO } from "@/lib/gastos/recebimentos-contas"
 import {
   FINALIZE_IN_FLIGHT_FEEDBACK,
   resolveConfirmOutcome,
@@ -126,6 +127,7 @@ export interface PaymentMethod {
   id: string
   type: PaymentMethodType
   value: number
+  /** Parcelas do carnê ou do cartão de crédito (ausente = à vista). */
   installments?: number
   /** Maquininha usada no caixa (cartão débito/crédito). */
   maquininhaId?: string
@@ -152,6 +154,14 @@ export function normalizePaymentsToMatchTotal(payments: PaymentMethod[], total: 
   trimFrom((t) => t === "dinheiro")
   trimFrom((t) => t !== "dinheiro")
   return adjusted.filter((p) => p.value > 0.02)
+}
+
+export type ParcelasCredito = { valor: number; parcelas: number }
+
+/** Em quantas vezes passou cada crédito. Venda toda à vista não leva o campo. */
+export function parcelasDoCredito(payments: PaymentMethod[]): { cartaoCreditoParcelas?: ParcelasCredito[] } {
+  const creditos = payments.filter((p) => p.type === "cartao_credito").map((p) => ({ valor: p.value, parcelas: p.installments ?? 1 }))
+  return creditos.some((c) => c.parcelas > 1) ? { cartaoCreditoParcelas: creditos } : {}
 }
 
 interface Customer {
@@ -189,6 +199,8 @@ interface PaymentModalProps {
       discountPercent?: number
       pixQrKind?: PixQrKind
       cashTendered?: number
+      /** Só quando algum crédito foi parcelado; a taxa da maquininha muda com as vezes. */
+      cartaoCreditoParcelas?: ParcelasCredito[]
       /**
        * Titular do crédito/vale usado, quando localizado pelo lookup do modal
        * (CPF/CNPJ só dígitos). O shell deve enviar a venda com esse documento
@@ -781,6 +793,7 @@ export function PaymentModal({
             discountPercent: Number(discountPercent) || 0,
             ...(pixTotal > 0.02 && isPixQrKind(pixQrKind) ? { pixQrKind } : {}),
             ...(cashTendered > 0.02 ? { cashTendered } : {}),
+            ...parcelasDoCredito(normalized),
             // Vale localizado por doc/código: o titular pode diferir do cliente
             // selecionado — a venda precisa carregar o doc que o servidor debita.
             ...(usouVale && locatedCredit
@@ -1285,6 +1298,23 @@ export function PaymentModal({
     }
   }
 
+  /** O crédito entra à vista; o operador troca só quando parcelou. */
+  const renderParcelasCredito = (payment: PaymentMethod) => (
+    <select
+      aria-label="Parcelas no crédito"
+      value={payment.installments ?? 1}
+      onChange={(e) => {
+        const vezes = Number(e.target.value)
+        setPayments((prev) => prev.map((p) => (p.id === payment.id ? { ...p, installments: vezes > 1 ? vezes : undefined } : p)))
+      }}
+      className="h-8 min-w-0 rounded-md border border-border bg-background px-1.5 text-sm font-semibold text-foreground"
+    >
+      {Array.from({ length: MAX_PARCELAS_CARTAO }, (_, i) => (
+        <option key={i + 1} value={i + 1}>{i ? `${i + 1}x` : "À vista"}</option>
+      ))}
+    </select>
+  )
+
   const getPaymentLabel = (payment: PaymentMethod) => {
     const nomeMaq = payment.maquininhaNome ? ` — ${payment.maquininhaNome}` : ""
     switch (payment.type) {
@@ -1653,11 +1683,6 @@ export function PaymentModal({
                       Crédito em haver disponível: <span className="text-primary font-medium">{formatCurrency(customerStoreCredit)}</span>
                     </p>
                   )}
-                  {maquininhasAtivasPdv.length === 0 && (
-                    <p className="text-xs text-muted-foreground">
-                      Taxas de cartão não configuradas — venda registrada sem abatimento de taxa.
-                    </p>
-                  )}
                   {cartaoLiberado && maquininhasAtivasPdv.length > 1 && (
                     <div className="space-y-2">
                       <Label className="text-xs text-muted-foreground">Maquininha (nome no caixa)</Label>
@@ -1750,8 +1775,9 @@ export function PaymentModal({
                       <Badge key={payment.id} variant="secondary" className="px-3 py-2 text-sm flex items-center gap-2 bg-secondary">
                         {getPaymentIcon(payment.type)}
                         {getPaymentLabel(payment)}
-                        {payment.installments && ` ${payment.installments}x`}
+                        {payment.type !== "cartao_credito" && payment.installments && ` ${payment.installments}x`}
                         : {formatCurrency(payment.value)}
+                        {payment.type === "cartao_credito" && renderParcelasCredito(payment)}
                         <button onClick={() => handleRemovePayment(payment.id)} className="ml-1 hover:text-primary transition-colors">
                           <X className="w-3 h-3" />
                         </button>
@@ -2264,8 +2290,9 @@ export function PaymentModal({
                   >
                     {getPaymentIcon(payment.type)}
                     {getPaymentLabel(payment)}
-                    {payment.installments && ` ${payment.installments}x`}
+                    {payment.type !== "cartao_credito" && payment.installments && ` ${payment.installments}x`}
                     : {formatCurrency(payment.value)}
+                    {payment.type === "cartao_credito" && renderParcelasCredito(payment)}
                     <button
                       onClick={() => handleRemovePayment(payment.id)}
                       className="ml-1 hover:text-primary transition-colors"
@@ -2377,11 +2404,6 @@ export function PaymentModal({
               {storeCreditEnabled && selectedCustomer && customerStoreCredit > 0 && (
                 <p className="text-xs text-muted-foreground">
                   Crédito em haver disponível: <span className="text-primary font-medium">{formatCurrency(customerStoreCredit)}</span>
-                </p>
-              )}
-              {maquininhasAtivasPdv.length === 0 && (
-                <p className="text-xs text-muted-foreground">
-                  Taxas de cartão não configuradas — venda será registrada sem abatimento de taxa.
                 </p>
               )}
               {cartaoLiberado && maquininhasAtivasPdv.length > 1 && (

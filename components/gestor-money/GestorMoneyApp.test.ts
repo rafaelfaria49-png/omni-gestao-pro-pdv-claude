@@ -248,7 +248,9 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     }
     const categoriaId = escolher("Categoria")
     const carteiraId = escolher("Conta / carteira")
-    const formaPagamento = escolher("Meio de pagamento")
+    // "Dinheiro" levaria a conta junto para a gaveta; um meio de banco mantém a escolhida.
+    const formaPagamento = "debito"
+    fireEvent.change(folha.getByLabelText("Meio de pagamento"), { target: { value: formaPagamento } })
     fireEvent.change(folha.getByLabelText("Descrição"), { target: { value: "Padaria" } })
     fireEvent.change(folha.getByLabelText("Valor (R$)"), { target: { value: "0" } })
     fireEvent.click(folha.getByRole("button", { name: "Confirmar lançamento" }))

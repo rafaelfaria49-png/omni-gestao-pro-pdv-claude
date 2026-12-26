@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { VersaoRecebimentos } from "@/lib/gastos/recebimentos-contas"
 
 /**
  * Contratos de domínio do Gestor Money (G006-5) espelhando fielmente
@@ -98,6 +99,9 @@ export interface ContaCarteira {
   saldoCentavos: CentavosString
   entradasCentavos: CentavosString
   saidasCentavos: CentavosString
+  /** Só com as vendas da loja ligadas às contas: taxas do período e o que o cartão ainda vai pagar. */
+  taxasCentavos?: CentavosString
+  aCairCentavos?: CentavosString
   quantidadeMovimentos: number
   createdAt: string
   updatedAt: string
@@ -426,6 +430,11 @@ export interface ProximoVencimentoItem {
   status: string
 }
 
+/** Em que conta cai cada forma de pagamento da loja, com taxa e prazo em vigor. */
+export type RecebimentosContas = { desde: string; formas: VersaoRecebimentos["formas"] }
+
+export type AcertarSaldoInput = { contaId: string; saldoCentavos: CentavosString; saldoVistoCentavos: CentavosString }
+
 export interface ConsultaFinanceiraSnapshot {
   proveniencia: "REAL" | "SINTETICO_ISOLADO"
   base: typeof GESTOR_MONEY_BASE
@@ -450,6 +459,7 @@ export interface ConsultaFinanceiraSnapshot {
   gastosPorCategoria: GastoPorCategoriaResumo[]
   comparativos: ComparativosFinanceiros
   contas: ContaCarteira[]
+  recebimentos?: RecebimentosContas
   pagar: TituloFinanceiroResumo[]
   receber: TituloFinanceiroResumo[]
   dividas: DividaResumo[]

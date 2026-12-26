@@ -11,6 +11,8 @@ import {
   intervaloConsulta, validarCompensacaoLegada, FUSO_FINANCEIRO, VERSAO_CALCULO_FINANCEIRO, ConsultaFinanceiraError,
 } from "./query-calculo"
 import { calcularResumoLimiteCartao } from "./cartoes-calculo"
+import { lerConfigRecebimentos, ORIGEM_TAXA_RECEBIMENTO, type FormaRecebimento, type ParteConta } from "./recebimentos-contas"
+import { carregarRecebimentos } from "./recebimentos-leitura"
 
 export { reaisConsulta, diaNoFusoConsulta, intervaloConsulta } from "./query-calculo"
 const id = z.string().trim().min(1).max(191)
@@ -78,6 +80,18 @@ async function revalidarEmpresa(db: Prisma.TransactionClient, storeId: string, u
   return { tipo: "EMPRESA", storeId, perfilId: p?.id ?? null }
 }
 
+/** Rótulos já usados pelos demais lançamentos. */
+const FORMA_EVENTO: Record<FormaRecebimento, string> = { dinheiro: "dinheiro", pix: "pix", cartaoDebito: "debito", cartaoCredito: "credito" }
+/** Uma linha por conta e forma: crédito à vista e parcelado da mesma venda ficam juntos. */
+function juntarPartes(partes: ParteConta[]) {
+  const juntas = new Map<string, ParteConta>()
+  for (const p of partes) {
+    const chave = `${p.carteiraId ?? ""}:${p.forma ?? ""}`, j = juntas.get(chave)
+    juntas.set(chave, j ? { ...j, valor: j.valor + p.valor, taxa: j.taxa + p.taxa } : p)
+  }
+  return [...juntas.values()]
+}
+
 /** Fundação compartilhada; não recebe principal do cliente nem abre transação própria. */
 async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw: unknown) {
   const parsed = filtroSchema.safeParse(raw)
@@ -85,7 +99,7 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
   const filtro = parsed.data, range = intervaloConsulta(filtro.dataInicio, filtro.dataFim, filtro.timezone)
   const [clock] = await db.$queryRaw<Array<{ instante: Date }>>`SELECT statement_timestamp() AS instante`
   const asOf = clock.instante, where = whereScope(scope)
-  const [contas, pagarRows, receberRows, movimentos, categorias, gastos, loja] = await Promise.all([
+  const [contas, pagarRows, receberRows, movimentos, categorias, gastos, loja, ajustes] = await Promise.all([
     db.carteiraFinanceira.findMany({ where, orderBy: { id: "asc" } }),
     db.contaPagarTitulo.findMany({ where, include: { alocacoesPagamento: {
       select: { pagamentoId: true, valorCentavos: true, pagamento: { select: { tipo: true } } },
@@ -99,6 +113,7 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
     scope.perfilId ? db.categoriaGasto.findMany({ where: { perfilId: scope.perfilId, storeId: scope.storeId } }) : Promise.resolve([]),
     scope.perfilId ? db.gasto.findMany({ where: { perfilId: scope.perfilId, storeId: scope.storeId }, select: { id: true, categoriaId: true } }) : Promise.resolve([]),
     scope.storeId ? db.store.findUnique({ where: { id: scope.storeId }, select: { name: true } }) : Promise.resolve(null),
+    scope.storeId ? db.storeSettings.findUnique({ where: { storeId: scope.storeId }, select: { cardFees: true } }) : Promise.resolve(null),
   ])
   if (filtro.carteiraId && !contas.some(c => c.id === filtro.carteiraId)) throw new FinanceiroReadError(404)
   let categoriaId = filtro.categoriaId
@@ -163,6 +178,13 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
   }))
   const movsCompensacaoMap = new Map(movsCompensacao.map(o => [o.id, o]))
   const instante = (m: typeof movimentos[number]) => m.ocorridoEm ?? m.createdAt
+  // Vendas da loja nas contas: só leitura. Sem o vínculo, nada muda nesta consulta.
+  const vinculo = scope.storeId ? lerConfigRecebimentos(ajustes?.cardFees) : null
+  const distribuidos = vinculo && scope.storeId ? await carregarRecebimentos(db, scope.storeId, {
+    config: vinculo, contas, titulosReceber: receberRows,
+    movimentos: movimentos.map(m => ({ id: m.id, tipo: m.tipo, origem: m.origem, referenciaId: m.referenciaId, receberTituloId: m.receberTituloId,
+      carteiraId: m.carteiraId, formaPagamento: m.formaPagamento, instante: instante(m), valor: valores.get(m.id)! })),
+  }) : new Map<string, ParteConta[]>()
   const elegivel = (m: typeof movimentos[number]) => instante(m) <= asOf && instante(m) < range.lt
   const noPeriodo = (m: typeof movimentos[number]) => elegivel(m) && instante(m) >= range.gte
   type Evento = { id: string; movimentoId: string; carteiraId: string | null; categoriaId: string | null; categoria: string;
@@ -174,7 +196,8 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
     valorCentavos: string; receitaCentavos: string; despesaCentavos: string; transferencia: boolean }
   const eventosCompletos: Evento[] = []
   for (const m of movimentos) {
-    if (instante(m) > asOf || (filtro.carteiraId && m.carteiraId !== filtro.carteiraId)) continue
+    const distribuido = distribuidos.get(m.id)
+    if (instante(m) > asOf || (filtro.carteiraId && m.carteiraId !== filtro.carteiraId && !distribuido)) continue
     const original = m.compensaMovimentacaoId ? movMap.get(m.compensaMovimentacaoId)! : m
     const transferencia = isOrigemTransferenciaInterna(original.origem)
     const estornoPagar = m.compensaMovimentacaoId ? original.tipo === "saida" : isOrigemEstornoPagar(m.origem)
@@ -197,7 +220,10 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
     if (alocacoes.length && alocacoes.reduce((s, a) => s + BigInt(a.valorCentavos.toString()), BigInt(0)) !== valores.get(m.id)) {
       erroRegistro("alocacao_exige_revisao", m.id)
     }
-    const partes = alocacoes.length ? alocacoes.map(a => ({ id: a.id, valor: BigInt(a.valorCentavos.toString()),
+    const partes: Array<{ id: string; valor: bigint; categoriaId: string | null; pagarTituloId: string | null; conta?: ParteConta }> = distribuido
+      ? juntarPartes(distribuido).filter(p => !filtro.carteiraId || p.carteiraId === filtro.carteiraId).map((p, i) => ({
+          id: i ? `${m.id}:${i}` : m.id, valor: p.valor, categoriaId: original.categoriaId ?? tituloOrigem?.categoriaId ?? null, pagarTituloId: null, conta: p }))
+      : alocacoes.length ? alocacoes.map(a => ({ id: a.id, valor: BigInt(a.valorCentavos.toString()),
       pagarTituloId: a.pagarTituloId && pagarMap.has(a.pagarTituloId) ? a.pagarTituloId : null,
       categoriaId: (a.pagarTituloId ? pagarMap.get(a.pagarTituloId)?.categoriaId : a.gastoId ? gastoMap.get(a.gastoId)?.categoriaId : null) ?? null }))
       : [{ id: m.id, valor: valores.get(m.id)!, categoriaId: original.categoriaId
@@ -207,12 +233,12 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
       if (categoriaId && parte.categoriaId !== categoriaId) continue
       const despesa = !transferencia && (estornoPagar || (!estornoReceber && m.tipo === "saida"))
       const receita = !transferencia && !despesa
-      eventosCompletos.push({ id: parte.id, movimentoId: m.id, carteiraId: m.carteiraId,
+      eventosCompletos.push({ id: parte.id, movimentoId: m.id, carteiraId: parte.conta ? parte.conta.carteiraId : m.carteiraId,
         referenciaTituloId: tituloOrigem?.id ?? null,
         pagarTituloId: parte.pagarTituloId,
         receberTituloId: origemPagar ? null : tituloOrigem?.id ?? null,
         referenciaOrigemId: scope.tipo === "EMPRESA" && !transferencia ? original.referenciaId : null,
-        formaPagamento: m.formaPagamento, grupoTransferenciaId: transferencia ? m.operacaoFinanceiraId ?? m.referenciaId : null,
+        formaPagamento: parte.conta?.forma ? FORMA_EVENTO[parte.conta.forma] : m.formaPagamento, grupoTransferenciaId: transferencia ? m.operacaoFinanceiraId ?? m.referenciaId : null,
         compensaMovimentoId: m.compensaMovimentacaoId,
         compensadoCentavos: (compensacoes.get(m.id) ?? BigInt(0)).toString(),
         pagamentoGastoTipo: m.pagamentoFinanceiro?.tipo === "PAGAMENTO" ? m.pagamentoFinanceiro.operacao?.tipo ?? null : null,
@@ -221,6 +247,30 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
         ocorridoEm: instante(m).toISOString(), tipo: m.tipo, valorCentavos: parte.valor.toString(), transferencia,
         despesaCentavos: despesa ? (parte.valor * (estornoPagar ? -BigInt(1) : BigInt(1))).toString() : "0",
         receitaCentavos: receita ? (parte.valor * (estornoReceber ? -BigInt(1) : BigInt(1))).toString() : "0" })
+    }
+  }
+  // Taxas do cartão e do Pix: um gasto por dia e conta, no dia da venda.
+  const categoriaTaxaId = vinculo?.categoriaTaxaId && catMap.has(vinculo.categoriaTaxaId) ? vinculo.categoriaTaxaId : null
+  if (!categoriaId || categoriaId === categoriaTaxaId) {
+    const taxas = new Map<string, { conta: string; dia: string; em: Date; valor: bigint }>()
+    for (const m of movimentos) {
+      const em = instante(m)
+      if (em > asOf) continue
+      for (const p of distribuidos.get(m.id) ?? []) {
+        if (!p.carteiraId || p.taxa === BigInt(0) || (filtro.carteiraId && p.carteiraId !== filtro.carteiraId)) continue
+        const dia = diaNoFusoConsulta(em, filtro.timezone), chave = `${p.carteiraId}:${dia}`, t = taxas.get(chave)
+        taxas.set(chave, { conta: p.carteiraId, dia, em: t && t.em > em ? t.em : em, valor: (t?.valor ?? BigInt(0)) + (m.tipo === "entrada" ? p.taxa : -p.taxa) })
+      }
+    }
+    for (const [chave, t] of taxas) {
+      if (t.valor === BigInt(0)) continue
+      const devolvida = t.valor < BigInt(0)
+      eventosCompletos.push({ id: `taxa:${chave}`, movimentoId: `taxa:${chave}`, carteiraId: t.conta, referenciaTituloId: null, pagarTituloId: null, receberTituloId: null,
+        referenciaOrigemId: null, formaPagamento: null, grupoTransferenciaId: null, compensaMovimentoId: null, compensadoCentavos: "0", pagamentoGastoTipo: null,
+        categoriaId: categoriaTaxaId, categoria: categoriaTaxaId ? catMap.get(categoriaTaxaId)! : "Sem categoria",
+        descricao: devolvida ? "Taxas de cartão e Pix devolvidas" : "Taxas de cartão e Pix", origem: devolvida ? `estorno_pagar_${ORIGEM_TAXA_RECEBIMENTO}` : ORIGEM_TAXA_RECEBIMENTO,
+        dia: t.dia, ocorridoEm: t.em.toISOString(), tipo: devolvida ? "entrada" : "saida", valorCentavos: (devolvida ? -t.valor : t.valor).toString(), transferencia: false,
+        despesaCentavos: t.valor.toString(), receitaCentavos: "0" })
     }
   }
   const eventos = eventosCompletos.filter(e => e.dia >= filtro.dataInicio && e.dia <= filtro.dataFim)
@@ -240,10 +290,14 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
     receitaAnoAtualCentavos: receitaEntre(`${ano}-01-01`, hoje),
     receitaAnoAnteriorCentavos: receitaEntre(`${ano - 1}-01-01`, `${ano - 1}-12-31`) }
   const totalDespesa = somar(eventos, e => e.despesaCentavos), totalReceita = somar(eventos, e => e.receitaCentavos)
-  const semConta = movimentos.filter(m => !m.carteiraId && elegivel(m))
+  const semContaDe = (m: typeof movimentos[number]) => {
+    const partes = distribuidos.get(m.id)
+    return partes ? partes.filter(p => !p.carteiraId).reduce((s, p) => s + p.valor, BigInt(0)) : valores.get(m.id)!
+  }
+  const semConta = movimentos.filter(m => !m.carteiraId && elegivel(m) && semContaDe(m) > BigInt(0))
   const semCarteira = { quantidade: semConta.length,
-    entradasCentavos: semConta.filter(m => m.tipo === "entrada").reduce((s,m) => s + valores.get(m.id)!, BigInt(0)).toString(),
-    saidasCentavos: semConta.filter(m => m.tipo === "saida").reduce((s,m) => s + valores.get(m.id)!, BigInt(0)).toString() }
+    entradasCentavos: semConta.filter(m => m.tipo === "entrada").reduce((s,m) => s + semContaDe(m), BigInt(0)).toString(),
+    saidasCentavos: semConta.filter(m => m.tipo === "saida").reduce((s,m) => s + semContaDe(m), BigInt(0)).toString() }
   const mesesCalendario = new Map<string, { receita: bigint; despesa: bigint }>()
   for (const e of eventosCompletos) { const mes = e.dia.slice(0,7), v = mesesCalendario.get(mes) ?? { receita: BigInt(0), despesa: BigInt(0) }; v.receita += BigInt(e.receitaCentavos); v.despesa += BigInt(e.despesaCentavos); mesesCalendario.set(mes,v) }
   const calendario = [...mesesCalendario].map(([mes,v]) => ({ mes, receitaCentavos: v.receita.toString(), despesaCentavos: v.despesa.toString() }))
@@ -255,12 +309,12 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
     totalRealizadoCentavos: totalDespesa, despesaRealizadaCentavos: totalDespesa, receitaRealizadaCentavos: totalReceita,
     resultadoCentavos: (BigInt(totalReceita) - BigInt(totalDespesa)).toString(),
     quantidadeRegistros: new Set(eventos.map(e => e.movimentoId)).size, porCategoria, eventos, comparativos, calendario, semCarteira, lojaNome: loja?.name ?? null }
-  return { dto, fonte: { contas, pagarRows, receberRows, movimentos, catMap, valores, filtro, categoriaId, asOf, range, elegivel, noPeriodo } }
+  return { dto, fonte: { contas, pagarRows, receberRows, movimentos, catMap, valores, filtro, categoriaId, asOf, range, elegivel, noPeriodo, vinculo, distribuidos } }
 }
 /** Posições são calculadas separadamente: DRE/fechamento não validam títulos sem relação com seus eventos. */
 async function apurarPosicoes(db: Prisma.TransactionClient, scope: Scope, raw: unknown) {
   const { dto, fonte } = await carregarConsulta(db, scope, raw)
-  const { contas, pagarRows, receberRows, movimentos, catMap, valores, filtro, categoriaId, elegivel, noPeriodo } = fonte
+  const { contas, pagarRows, receberRows, movimentos, catMap, valores, filtro, categoriaId, asOf, range, elegivel, noPeriodo, vinculo, distribuidos } = fonte
   const somar = <T,>(rows: T[], fn: (r: T) => string) => rows.reduce((s, r) => s + BigInt(fn(r)), BigInt(0)).toString()
   const titulos = (rows: typeof receberRows | typeof pagarRows, natureza: "PAGAR" | "RECEBER") => rows
     .filter(t => (!filtro.carteiraId || t.carteiraId === filtro.carteiraId) && (!categoriaId || t.categoriaId === categoriaId))
@@ -284,15 +338,29 @@ async function apurarPosicoes(db: Prisma.TransactionClient, scope: Scope, raw: u
           })) } }
     }))
   const pagar = titulos(pagarRows, "PAGAR"), receber = titulos(receberRows, "RECEBER")
+  /** Partes das vendas por conta. A taxa sai junto com a entrada e volta com o estorno. */
+  const vendasPorConta = new Map<string, Array<{ entrada: boolean; valor: bigint; taxa: bigint; caiEm: Date }>>()
+  for (const m of movimentos) for (const p of distribuidos.get(m.id) ?? []) {
+    if (!p.carteiraId) continue
+    const entrada = m.tipo === "entrada"
+    vendasPorConta.set(p.carteiraId, [...(vendasPorConta.get(p.carteiraId) ?? []), { entrada, valor: p.valor, taxa: entrada ? p.taxa : -p.taxa, caiEm: p.caiEm }])
+  }
+  type ParteVenda = { entrada: boolean; valor: bigint; taxa: bigint; caiEm: Date }
+  const liquido = (ps: ParteVenda[]) => ps.reduce((s, p) => s + (p.entrada ? p.valor : -p.valor) - p.taxa, BigInt(0))
   const contasDTO = contas.filter(c => !filtro.carteiraId || c.id === filtro.carteiraId).map(c => {
     const inicial = comRegistro("carteiras_financeiras", c.id, () => centavosConsulta(c.saldoInicial, c.saldoInicialCentavos))
     const ledger = movimentos.filter(m => m.carteiraId === c.id && elegivel(m))
-    const saldo = ledger.reduce((s, m) => s + valores.get(m.id)! * (m.tipo === "entrada" ? BigInt(1) : -BigInt(1)), inicial)
+    const vendas = vendasPorConta.get(c.id) ?? []
+    const caidas = vendas.filter(p => p.caiEm <= asOf && p.caiEm < range.lt), doPeriodo = caidas.filter(p => p.caiEm >= range.gte)
+    const soma = (ps: ParteVenda[], fn: (p: ParteVenda) => bigint) => ps.reduce((s, p) => s + fn(p), BigInt(0))
+    const taxas = soma(doPeriodo, p => p.taxa)
+    const saldo = ledger.reduce((s, m) => s + valores.get(m.id)! * (m.tipo === "entrada" ? BigInt(1) : -BigInt(1)), inicial) + liquido(caidas)
     return { id: c.id, nome: c.nome, tipo: c.tipo, ativo: c.ativo, cor: c.cor, icone: c.icone,
       createdAt: c.createdAt.toISOString(), updatedAt: c.updatedAt.toISOString(), saldoInicialCentavos: inicial.toString(), saldoCentavos: saldo.toString(),
-      entradasCentavos: ledger.filter(noPeriodo).filter(m => m.tipo === "entrada").reduce((s, m) => s + valores.get(m.id)!, BigInt(0)).toString(),
-      saidasCentavos: ledger.filter(noPeriodo).filter(m => m.tipo === "saida").reduce((s, m) => s + valores.get(m.id)!, BigInt(0)).toString(),
-      quantidadeMovimentos: ledger.filter(noPeriodo).length }
+      entradasCentavos: ledger.filter(noPeriodo).filter(m => m.tipo === "entrada").reduce((s, m) => s + valores.get(m.id)!, soma(doPeriodo, p => p.entrada ? p.valor : BigInt(0))).toString(),
+      saidasCentavos: ledger.filter(noPeriodo).filter(m => m.tipo === "saida").reduce((s, m) => s + valores.get(m.id)!, soma(doPeriodo, p => p.entrada ? BigInt(0) : p.valor) + taxas).toString(),
+      quantidadeMovimentos: ledger.filter(noPeriodo).length + doPeriodo.length,
+      ...(vinculo ? { taxasCentavos: taxas.toString(), aCairCentavos: liquido(vendas.filter(p => p.caiEm > asOf)).toString() } : {}) }
   })
   const cartoesRows = scope.perfilId
     ? await db.cartaoInstrumento.findMany({
@@ -340,7 +408,8 @@ async function apurarPosicoes(db: Prisma.TransactionClient, scope: Scope, raw: u
     saldoCentavos: somar(contasDTO.filter(c => c.ativo && c.tipo !== "credito"), c => c.saldoCentavos),
     pagarAbertoCentavos: somar(pagar, t => t.restanteCentavos), receberAbertoCentavos: somar(receber, t => t.restanteCentavos),
     valorPagoTitulosCentavos: somar(pagar, t => t.pagoCentavos), valorRecebidoTitulosCentavos: somar(receber, t => t.pagoCentavos),
-    contas: contasDTO, pagar, receber, cartoes: cartoesDTO }
+    contas: contasDTO, pagar, receber, cartoes: cartoesDTO,
+    ...(vinculo ? { recebimentos: { desde: vinculo.versoes[0].desde, formas: vinculo.versoes[vinculo.versoes.length - 1].formas } } : {}) }
 }
 
 export type ConsultaFinanceiraDTO = Awaited<ReturnType<typeof apurarPosicoes>>

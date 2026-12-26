@@ -8,6 +8,7 @@
  */
 
 import { prisma } from "@/lib/prisma"
+import { vendasNasContas } from "@/lib/gastos/recebimentos-leitura"
 import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import { safeMoney } from "@/lib/financeiro/contracts/valores"
 import type { Prisma } from "@/generated/prisma"
@@ -132,7 +133,10 @@ export async function criarConciliacao(
   })
   if (!carteira) throw new Error(`Carteira não encontrada: ${input.carteiraId}`)
 
-  const saldoSistema = safeMoney(carteira.saldoAtual)
+  // As vendas ligadas à conta não viram lançamento nela: entram aqui, como na tela de contas.
+  const perfil = await prisma.financeiroPerfil.findUnique({ where: { storeId: input.storeId }, select: { id: true } })
+  const vendas = perfil ? (await vendasNasContas(prisma, { storeId: input.storeId, perfilId: perfil.id }, new Date())).get(carteira.id) : undefined
+  const saldoSistema = safeMoney(carteira.saldoAtual + Number(vendas ?? 0) / 100)
   const saldoInformado = safeMoney(input.saldoInformado)
   const diferenca = safeMoney(saldoInformado - saldoSistema)
   const status: StatusConciliacao = diferenca === 0 ? "conciliado" : "divergente"

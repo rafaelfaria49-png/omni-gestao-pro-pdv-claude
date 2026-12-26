@@ -29,6 +29,8 @@ const h = vi.hoisted(() => {
 
   const prisma = {
     adminUser: { findUnique: async () => ({ active: true, role: "ADMIN" }) },
+    // Loja sem vínculo com o Gestor Money: a resposta continua a de antes.
+    storeSettings: { findUnique: async () => null },
     adminUserStore: { findUnique: async ({ where }: { where: { adminUserId_storeId: { storeId: string } } }) =>
       where.adminUserId_storeId.storeId === STORE ? { storeId: STORE } : null },
     sessaoCaixa: {

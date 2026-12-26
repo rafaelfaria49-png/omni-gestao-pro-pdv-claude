@@ -10,7 +10,8 @@ import {
   planejarPagamentoFaturaGasto,
 } from "@/lib/gastos/cartoes"
 import { criarCategoriaGasto, definirCategoriaGastoAtiva } from "@/lib/gastos/categorias"
-import { criarContaFinanceira, definirContaFinanceiraAtiva } from "@/lib/gastos/contas"
+import { acertarSaldoConta, criarContaFinanceira, definirContaFinanceiraAtiva } from "@/lib/gastos/contas"
+import { salvarRecebimentosContas } from "@/lib/gastos/recebimentos-config"
 import { extrairParcelasPayload, parcelasMensais } from "@/lib/gastos/parcelas"
 import { GateStorageG003Error, StorageG003IndisponivelError } from "@/lib/gastos/documentos-storage"
 import {
@@ -38,6 +39,7 @@ import {
   registrarDividaInputSchema,
   registrarReceitaInputSchema,
   transferirInputSchema,
+  type AcertarSaldoInput,
   type CriarCartaoInput,
   type CriarCategoriaInput,
   type CriarContaInput,
@@ -400,6 +402,18 @@ export async function alternarContaAtivaReal(
     contratoG004: "G002_CONTA_ATIVAR",
     mensagem: ativo ? `Conta "${row.nome}" reativada.` : `Conta "${row.nome}" arquivada.`,
   }
+}
+
+export async function acertarSaldoReal(ctx: FinanceiroContextoAutorizado, input: AcertarSaldoInput): Promise<OperacaoFeedback> {
+  const { contaId, saldoCentavos, saldoVistoCentavos } = input
+  const row = await acertarSaldoConta(ctx, { id: contaId, saldoCentavos, saldoVistoCentavos })
+  return { ok: true, operacaoId: row.id, contratoG004: "G002_CONTA_ACERTO", mensagem: `Saldo de ${row.nome} acertado.` }
+}
+
+export async function salvarRecebimentosReal(ctx: FinanceiroContextoAutorizado, input: unknown): Promise<OperacaoFeedback> {
+  const { ligado } = await salvarRecebimentosContas(ctx, input)
+  return { ok: true, operacaoId: ctx.perfilId, contratoG004: "RECEBIMENTOS_CONTAS",
+    mensagem: ligado ? "Pronto. As vendas da loja entram sozinhas nas contas." : "As vendas da loja não entram mais nas contas." }
 }
 
 export async function criarCategoriaReal(

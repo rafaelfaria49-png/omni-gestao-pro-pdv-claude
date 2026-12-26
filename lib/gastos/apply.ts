@@ -4,6 +4,7 @@ import { z } from "zod"
 import type { Prisma } from "@/generated/prisma"
 import { projetarPagamentoEstruturadoContaPagar } from "@/lib/financeiro/services/contas-pagar-service"
 import { saldoCarteiraGasto, travarCarteirasGasto } from "@/lib/financeiro/services/carteiras-service"
+import { saldoContaComVendas } from "./recebimentos-leitura"
 import { criarMovimentoOperacaoGasto, criarMovimentosTransferenciaGasto } from "@/lib/financeiro/services/movimentacoes-service"
 import { storeDoContexto, type FinanceiroDb } from "./financeiro-scope"
 import type { FinanceiroContextoAutorizado } from "./types"
@@ -172,7 +173,7 @@ export async function aplicarOperacaoGasto(contexto: unknown, input: unknown): P
     }
     const temPagamento = p.tipo !== "CONTA_PAGAR" && p.tipo !== "COMPRA_CREDITO"
     if (temPagamento && (!carteiraId || !contas.get(carteiraId))) throw new OperacaoGastoError("conta_obrigatoria")
-    if (temPagamento && !estorno && await saldoCarteiraGasto(tx, ctx, contas.get(carteiraId!)!) < valor!) {
+    if (temPagamento && !estorno && await saldoContaComVendas(tx, ctx, contas.get(carteiraId!)!, agora) < valor!) {
       throw new OperacaoGastoError("saldo_conta_insuficiente", 409)
     }
     const op = await tx.financeiroOperacao.create({ data: { perfilId: ctx.perfilId, storeId: storeDoContexto(ctx),
@@ -319,7 +320,7 @@ async function aplicarTransferenciaInterna(tx: FinanceiroDb, ctx: FinanceiroCont
   const origem = contas.get(p.carteiraOrigemId)!, destino = contas.get(p.carteiraDestinoId)!
   if (!destino.ativo || destino.tipo === "credito") throw new OperacaoGastoError("conta_indisponivel", 404)
   const valor = BigInt(p.valorCentavos)
-  if (await saldoCarteiraGasto(tx, ctx, origem) < valor) throw new OperacaoGastoError("saldo_conta_insuficiente", 409)
+  if (await saldoContaComVendas(tx, ctx, origem, k.agora) < valor) throw new OperacaoGastoError("saldo_conta_insuficiente", 409)
   const op = await tx.financeiroOperacao.create({ data: { perfilId: ctx.perfilId, storeId: storeDoContexto(ctx),
     autorAdminUserId: ctx.userId, chave: k.chave, grupoChave: k.revisao.grupoChave, tipo: p.tipo,
     payloadHash: k.hash, revisaoId: k.revisao.id } })

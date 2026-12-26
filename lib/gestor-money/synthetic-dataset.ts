@@ -10,6 +10,7 @@ import {
   type EventoFinanceiroResumo,
   type EvolucaoMensalPonto,
   type PerfilResumo,
+  type RecebimentosContas,
   type PreferenciasAssistenteSimuladas,
   type TituloFinanceiroResumo,
   type TipoPerfilFinanceiro,
@@ -27,6 +28,7 @@ import { normalizarNomeCategoria } from "./money"
 export interface PerfilSyntheticState {
   perfil: PerfilResumo
   contas: ContaCarteira[]
+  recebimentos?: RecebimentosContas
   categorias: CategoriaGestorMoney[]
   dividas: DividaResumo[]
   cartoes: CartaoCreditoResumo[]

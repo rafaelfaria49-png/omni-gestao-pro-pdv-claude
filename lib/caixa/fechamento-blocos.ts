@@ -382,6 +382,15 @@ export function montarBlocosFechamento(
       tipo: "deducao",
     })
   }
+  const gastosDinheiro = gv.gastosDinheiro ?? 0
+  if (Math.abs(gastosDinheiro) > EPS) {
+    linhasGaveta.push({
+      id: "gaveta.gastos-dinheiro",
+      rotulo: gastosDinheiro > 0 ? "Gastos em dinheiro" : "Entrada em dinheiro",
+      valor: Math.abs(gastosDinheiro),
+      ...(gastosDinheiro > 0 ? { tipo: "deducao" as const } : { tipo: "item" as const, soma: true }),
+    })
+  }
   linhasGaveta.push(
     { id: "gaveta.suprimentos", rotulo: "Suprimentos", valor: gv.suprimentos, tipo: "item", soma: true },
     { id: "gaveta.sangrias", rotulo: "Sangrias", valor: gv.sangrias, tipo: "deducao" },
