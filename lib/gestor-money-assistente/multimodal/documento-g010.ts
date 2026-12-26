@@ -12,6 +12,7 @@
  */
 import { createHash } from "node:crypto"
 import { PDFDocument } from "pdf-lib"
+import { MODELO_TEXTO_E_FOTO } from "../modelos-ia"
 import { literalParaCentavos, normalizarTexto } from "../texto"
 import type { FormaPagamento } from "../tipos"
 import {
@@ -34,7 +35,6 @@ import {
 } from "./contratos"
 
 const OPENAI_CHAT_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
-const OPENAI_VISION_MODEL = "gpt-4o-mini"
 
 const CENTAVOS_STRICT_RE = /^[1-9]\d{0,12}$/
 const DATA_CIVIL_RE = /^(\d{4})-(\d{2})-(\d{2})$/
@@ -642,8 +642,8 @@ export function criarProviderDocumentoOpenAI(
           },
           signal: controller.signal,
           body: JSON.stringify({
-            model: OPENAI_VISION_MODEL,
-            temperature: 0,
+            model: MODELO_TEXTO_E_FOTO,
+            reasoning_effort: "low",
             store: false,
             response_format: { type: "json_object" },
             messages: [

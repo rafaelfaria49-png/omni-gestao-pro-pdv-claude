@@ -85,6 +85,12 @@ export function fixturePessoal(f: { dataInicio: string }): ResumoConsulta {
       { nome: "Cartão Nubank", tipo: "credito", ativo: true, saldoCentavos: "-60000" },
     ],
     pagar: [{ descricao: "Compra de estoque", contraparte: "Fornecedor Alfa", restanteCentavos: "80000", vencimento: "2026-12-10", cancelado: false }],
+    eventos: [
+      { dia: "2026-11-25", ocorridoEm: "2026-11-25T15:00:00.000Z", descricao: "Mercado do bairro", categoria: "Supermercado", transferencia: false, valorCentavos: "-12000", despesaCentavos: "12000", receitaCentavos: "0" },
+      { dia: "2026-11-27", ocorridoEm: "2026-11-27T11:00:00.000Z", descricao: "Salário", categoria: "Sem categoria", transferencia: false, valorCentavos: "650000", despesaCentavos: "0", receitaCentavos: "650000" },
+      { dia: "2026-11-26", ocorridoEm: "2026-11-26T18:00:00.000Z", descricao: "Almoço", categoria: "Alimentação", transferencia: false, valorCentavos: "-3550", despesaCentavos: "3550", receitaCentavos: "0" },
+      { dia: "2026-11-24", ocorridoEm: "2026-11-24T18:00:00.000Z", descricao: "Nubank para Carteira", categoria: "Sem categoria", transferencia: true, valorCentavos: "20000", despesaCentavos: "0", receitaCentavos: "0" },
+    ],
   }
 }
 

@@ -17,6 +17,7 @@ export function ConfirmationCard({
   confirmando,
   onConfirmar,
   onCorrigirValor,
+  onTrocar,
   onCancelar,
   onErro,
 }: {
@@ -25,6 +26,7 @@ export function ConfirmationCard({
   confirmando: boolean
   onConfirmar?: () => void
   onCorrigirValor: (centavos: string) => void
+  onTrocar: (frase: string) => void
   onCancelar: () => void
   onErro: (mensagem: string) => void
 }) {
@@ -69,6 +71,16 @@ export function ConfirmationCard({
           <p role="alert" className="my-1.5 flex gap-2 rounded-xl border border-warning/45 bg-warning/15 px-3 py-2.5 text-sm">
             <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />{cartao.alerta}
           </p>
+        )}
+        {cartao.presumido && (
+          <div className="my-1.5 rounded-xl bg-muted px-3 py-2.5 text-sm">
+            <p className="flex gap-2"><Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />{cartao.presumido.texto}</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {cartao.presumido.trocas.map(frase => (
+                <Button key={frase} type="button" variant="outline" className="gm-toque-menor gm-toque-pilula bg-card px-3 font-semibold" disabled={bloqueado} onClick={() => onTrocar(frase)}>{frase}</Button>
+              ))}
+            </div>
+          </div>
         )}
         {cartao.avisos.map(aviso => (
           <p key={aviso} className="my-1.5 flex gap-2 rounded-xl bg-muted px-3 py-2.5 text-sm">

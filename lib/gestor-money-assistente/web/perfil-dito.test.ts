@@ -23,14 +23,29 @@ describe("conversa no app: vale o perfil dito, em qualquer aba", () => {
     expect(loja.c.execucao.chamadas).toHaveLength(0)
   })
 
-  it("sem dizer o perfil, pergunta — mesmo depois de já ter usado um", async () => {
-    const { c, dizer } = app(PESSOAL_A)
-    expect((await dizer("gastei 50 no posto no pix")).mensagens.join(" ")).toMatch(/Em qual perfil devo registrar/)
-    expect((await dizer("empresa")).mensagens.join(" ")).toContain(`Perfil: ${LOJA_CENTRO.rotulo}`)
-    await dizer("cancelar")
-    await dizer("quanto gastei este mês na loja?")
-    expect((await dizer("gastei 30 no posto no pix")).mensagens.join(" ")).toMatch(/Em qual perfil devo registrar/)
+  it("sem dizer o perfil, usa a aba aberta, avisa e troca com uma frase", async () => {
+    const { c, dizer } = app(LOJA_CENTRO)
+    const r = await dizer("gastei 50 no posto no pix")
+    expect(r.codigo).toBe("aguardando_confirmacao")
+    expect(r.mensagens.join(" ")).toContain(`Perfil: ${LOJA_CENTRO.rotulo}`)
+    expect(r.mensagens.join(" ")).toContain("Usei o perfil aberto na tela. Se mudou, diga “é pessoal”.")
+    const trocado = await dizer("É pessoal")
+    expect(trocado.mensagens.join(" ")).not.toContain("Usei o perfil")
+    expect((await dizer("Nubank")).mensagens.join(" ")).toContain("Perfil: Pessoal")
     expect(c.execucao.chamadas).toHaveLength(0)
+  })
+
+  it("citou os dois perfis: pergunta em vez de presumir", async () => {
+    const r = await app(PESSOAL_A).dizer("gastei 50 no posto no pix, metade pessoal metade da empresa")
+    expect(r.mensagens.join(" ")).toMatch(/Em qual perfil devo registrar/)
+  })
+
+  it("“é da empresa” com mais de uma loja pergunta qual", async () => {
+    const outra: PerfilAutorizado = { ref: { tipo: "EMPRESA", perfilId: "pf_loja_2", storeId: "store_2" }, rotulo: "Loja Norte" }
+    const { dizer } = app(PESSOAL_A, [PESSOAL_A, LOJA_CENTRO, outra], [PESSOAL_A, LOJA_CENTRO, outra])
+    await dizer("gastei 50 no posto no dinheiro")
+    const r = await dizer("É da empresa")
+    expect(r.mensagens.join(" ")).toMatch(/Em qual perfil devo registrar[\s\S]*Loja Norte/)
   })
 
   it("consulta sem perfil usa a aba aberta", async () => {

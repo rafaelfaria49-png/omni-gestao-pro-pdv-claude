@@ -201,10 +201,10 @@ function UltimosMovimentos({ snapshot, gateway, oculto, onVerTudo, onLancar, onC
         {!linhas ? (
           <p role="status" className="flex min-h-16 items-center gap-2 text-[15px] text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />Carregando…</p>
         ) : erro ? (
-          <p className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 text-[15px] text-muted-foreground">Não foi possível carregar.
+          <p className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 py-2 text-[15px] text-muted-foreground">Não foi possível carregar.
             <button type="button" className="min-h-12 font-semibold text-primary" onClick={tentarNovamente}>Tentar de novo</button></p>
         ) : recentes.length === 0 ? (
-          <p className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 text-[15px] text-muted-foreground">Nada nos últimos {DIAS_RECENTES} dias.
+          <p className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 py-2 text-[15px] text-muted-foreground">Nada nos últimos {DIAS_RECENTES} dias.
             <button type="button" className="min-h-12 font-semibold text-primary" onClick={onLancar}>Lançar gasto</button></p>
         ) : recentes.map(linha => <TransactionRow key={linha.id} linha={linha} icones={icones} oculto={oculto} onAbrir={() => setAberta(linha)} />)}
       </div>

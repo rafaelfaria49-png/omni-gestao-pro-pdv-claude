@@ -26,6 +26,8 @@ const MAPA: Array<{ categoria: string; termos: string[] }> = [
   { categoria: "Eletrônicos", termos: ["celular novo", "notebook", "computador", "tv", "televisao", "geladeira", "eletrodomestico"] },
 ]
 
+export const CATEGORIAS: readonly string[] = [...new Set(MAPA.map(m => m.categoria))]
+
 /** Retorna a categoria sugerida e o termo que a originou, ou null. Termos mais longos vencem. */
 export function categoriaPorTexto(textoNormalizado: string): { categoria: string; termo: string } | null {
   let melhor: { categoria: string; termo: string } | null = null

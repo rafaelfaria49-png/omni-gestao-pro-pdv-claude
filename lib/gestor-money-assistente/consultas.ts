@@ -43,6 +43,22 @@ function nomeCombina(nome: string, busca: string) {
 const linhaNome = (n: ReturnType<typeof porNome>[number]) =>
   `• ${n.nome}: ${formatarCentavos(n.total)}${n.vencido === n.total ? " (vencido)" : n.vencido > BigInt(0) ? ` (vencido: ${formatarCentavos(n.vencido)})` : ""}`
 
+const MAX_LINHAS = 15
+/** Lançamentos do período, do mais novo para o mais antigo. Estorno aparece com o sinal que tem na consulta. */
+function linhasDeEventos(q: ResumoConsulta, quais: "TODOS" | "DESPESA" | "RECEITA", categoria?: string, maiores = false): string[] {
+  const zero = BigInt(0)
+  const linhas = (q.eventos ?? []).filter(e => (quais === "TODOS" || BigInt(quais === "DESPESA" ? e.despesaCentavos : e.receitaCentavos) !== zero)
+    && (!categoria || mesmaCategoria(e.categoria, categoria)))
+    .sort((a, b) => maiores ? (BigInt(b.despesaCentavos) > BigInt(a.despesaCentavos) ? 1 : -1) : b.ocorridoEm.localeCompare(a.ocorridoEm))
+  const valor = (e: (typeof linhas)[number]) => {
+    if (e.transferencia) return `${formatarCentavos(e.valorCentavos)} (entre contas)`
+    const v = BigInt(e.receitaCentavos) - BigInt(e.despesaCentavos)
+    return quais === "TODOS" ? `${v < zero ? "−" : "+"}\u00a0${formatarCentavos(v < zero ? -v : v)}` : formatarCentavos(quais === "DESPESA" ? e.despesaCentavos : e.receitaCentavos)
+  }
+  return [...linhas.slice(0, maiores ? 3 : MAX_LINHAS).map(e => `• ${formatarDataCivil(e.dia).slice(0, 5)} ${e.descricao.trim() || e.categoria}: ${valor(e)}`),
+    ...(!maiores && linhas.length > MAX_LINHAS ? [`… e mais ${linhas.length - MAX_LINHAS}. A lista completa está em Movimentos.`] : [])]
+}
+
 export type ResultadoConsultaTexto = { mensagens: string[]; asOf: string; versaoCalculo: string }
 
 export async function executarConsulta(plano: PlanoConsulta, ctx: unknown, porta: PortaConsulta, hoje: string,
@@ -61,10 +77,28 @@ export async function executarConsulta(plano: PlanoConsulta, ctx: unknown, porta
         if (!linha || BigInt(linha.despesaCentavos) === BigInt(0)) {
           return ret([`Não encontrei gastos em ${plano.categoria} ${plano.rotulo}.`])
         }
-        return ret([`Você gastou ${formatarCentavos(linha.despesaCentavos)} em ${linha.categoria} ${plano.rotulo} (${linha.quantidade} lançamento${linha.quantidade === 1 ? "" : "s"}).`])
+        return ret([`Você gastou ${formatarCentavos(linha.despesaCentavos)} em ${linha.categoria} ${plano.rotulo} (${linha.quantidade} lançamento${linha.quantidade === 1 ? "" : "s"}).`,
+          ...(plano.detalhar ? linhasDeEventos(q, "DESPESA", plano.categoria, plano.detalhar === "MAIORES") : [])])
       }
       if (q.quantidadeRegistros === 0) return ret([`Não encontrei gastos registrados ${plano.rotulo}.`])
-      return ret([`Você gastou ${formatarCentavos(q.despesaRealizadaCentavos)} ${plano.rotulo}.`])
+      return ret([`Você gastou ${formatarCentavos(q.despesaRealizadaCentavos)} ${plano.rotulo}.`, ...(plano.detalhar === "MAIORES" ? ["Os maiores:"] : []),
+        ...(plano.detalhar ? linhasDeEventos(q, "DESPESA", undefined, plano.detalhar === "MAIORES") : [])])
+    }
+    case "EXTRATO": {
+      if (!q.eventos) return ret(["A lista de lançamentos não está disponível agora. Nenhum valor foi estimado."])
+      if (!q.eventos.length) return ret([`Não encontrei lançamentos ${plano.rotulo}.`])
+      return ret([`Extrato ${plano.rotulo}:`, ...linhasDeEventos(q, "TODOS"),
+        `Entrou ${formatarCentavos(q.receitaRealizadaCentavos)} · Saiu ${formatarCentavos(q.despesaRealizadaCentavos)}`])
+    }
+    case "RESUMO": {
+      const maiores = q.porCategoria.filter(c => BigInt(c.despesaCentavos) > BigInt(0))
+        .sort((a, b) => (BigInt(b.despesaCentavos) > BigInt(a.despesaCentavos) ? 1 : -1)).slice(0, 3)
+      return ret([`Resumo ${plano.rotulo}:`, `• Entrou: ${formatarCentavos(q.receitaRealizadaCentavos)}`, `• Saiu: ${formatarCentavos(q.despesaRealizadaCentavos)}`,
+        `• Resultado: ${formatarCentavos(q.resultadoCentavos)}`,
+        ...(maiores.length ? ["Onde mais gastou:", ...maiores.map(c => `• ${c.categoria}: ${formatarCentavos(c.despesaCentavos)}`)] : []),
+        // Posição de hoje: só faz sentido quando o período chega até hoje.
+        ...(plano.dataFim >= hoje ? ["Hoje:", `• Saldo nas contas: ${formatarCentavos(q.saldoCentavos)}`,
+          `• A pagar em aberto: ${formatarCentavos(q.pagarAbertoCentavos)}`, `• A receber em aberto: ${formatarCentavos(q.receberAbertoCentavos)}`] : [])])
     }
     case "POR_CATEGORIA": {
       const linhas = q.porCategoria.filter(c => BigInt(c.despesaCentavos) > BigInt(0))
@@ -76,7 +110,7 @@ export async function executarConsulta(plano: PlanoConsulta, ctx: unknown, porta
     }
     case "RECEITAS":
       if (BigInt(q.receitaRealizadaCentavos) === BigInt(0)) return ret([`Não encontrei receitas registradas ${plano.rotulo}.`])
-      return ret([`Você recebeu ${formatarCentavos(q.receitaRealizadaCentavos)} ${plano.rotulo}.`])
+      return ret([`Você recebeu ${formatarCentavos(q.receitaRealizadaCentavos)} ${plano.rotulo}.`, ...(plano.detalhar ? linhasDeEventos(q, "RECEITA") : [])])
     case "RECEITAS_DESPESAS":
       return ret([`Resumo ${plano.rotulo}:`, `• Receitas: ${formatarCentavos(q.receitaRealizadaCentavos)}`,
         `• Despesas: ${formatarCentavos(q.despesaRealizadaCentavos)}`, `• Resultado: ${formatarCentavos(q.resultadoCentavos)}`])

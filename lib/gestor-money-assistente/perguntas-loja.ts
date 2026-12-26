@@ -124,6 +124,8 @@ const QUEM_VENDEU = "(?:(?:eu|nos|a gente|a loja|a empresa|minha loja|nossa loja
 /** Recortes que o sistema não responde por aqui: melhor dizer que não sabe do que responder outra coisa. */
 const FORA_DO_ALCANCE = /\b(?:vendedor(?:a|es)?|comiss(?:ao|oes)|funcionari[oa]s?|acima de|abaixo de|maior que|menor que|de manha|da manha|a tarde|da tarde|a noite|da noite|por hora|que horas?|margem|lucro)\b|\b(?:qual|que) (?:foi )?(?:o )?(?:dia|mes|hora|horario|semana)\b|\bmelhor (?:dia|mes|cliente)\b|\bcliente (?:que )?mais\b|\bultimas? vendas?\b|\bpor (?:dia|semana|mes)\b/
 
+export const foraDoAlcance = (texto: string) => FORA_DO_ALCANCE.test(texto)
+
 /** null = não é pergunta sobre a loja que eu saiba responder. "FORA" = é, mas não há consulta para ela. */
 export function perguntaDaLoja(texto: string, original: string, hoje: string): PlanoConsulta | "FORA" | null {
   // O que saiu do bolso ou entrou no caixa continua nas consultas financeiras existentes.

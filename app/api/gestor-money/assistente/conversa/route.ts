@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto"
 import { listarPerfisAutorizadosServidor, requireGestorMoneyApiContext, respostaPrivadaJson } from "@/lib/gestor-money/server/auth-boundary"
 import { dependenciasServidor } from "@/lib/gestor-money-assistente/adaptador-servidor"
+import { criarInterpreteOpenAI } from "@/lib/gestor-money-assistente/interpretacao-ia"
+import { comLimiteHorario } from "@/lib/gestor-money-assistente/limite-ia"
 import { criarProviderTranscricaoOpenAI } from "@/lib/gestor-money-assistente/multimodal/audio-g009"
 import { criarProviderDocumentoOpenAI } from "@/lib/gestor-money-assistente/multimodal/documento-g010"
 import { repositorioConversaWebPg } from "@/lib/gestor-money-assistente/web/persistencia"
 import { atingiuLimiteMidiaWeb, MENSAGEM_LIMITE_MIDIA_WEB, registrarMidiaProcessadaWeb } from "@/lib/gestor-money-assistente/web/limite-midia"
 import { ErroConversaWeb, lerMidiaConversa, lerTurnoWeb, processarTurnoWeb, rotuloTurnoWeb } from "@/lib/gestor-money-assistente/web/turno"
 import type { PerfilAutorizado, Principal } from "@/lib/gestor-money-assistente/tipos"
+import { prisma } from "@/lib/prisma"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -81,7 +84,10 @@ export async function POST(req: Request) {
     const perfis = autorizados.perfis.flatMap((p): PerfilAutorizado[] =>
       p.tipo === "PESSOAL" ? [{ ref: { tipo: "PESSOAL", perfilId: p.perfilId }, rotulo: "Pessoal" }]
         : p.storeId ? [{ ref: { tipo: "EMPRESA", perfilId: p.perfilId, storeId: p.storeId }, rotulo: p.nomeExibicao }] : [])
-    const deps = dependenciasServidor(conversa.repositorio, randomUUID)
+    const deps = {
+      ...dependenciasServidor(conversa.repositorio, randomUUID),
+      interpreteIA: comLimiteHorario(prisma, criarInterpreteOpenAI()),
+    }
     const resultado = await processarTurnoWeb(principal, perfil, turno, deps, midia, perfis)
     if (resultado.codigo === "conflito_concorrente") {
       throw new ErroConversaWeb(409, "Outra mensagem foi processada ao mesmo tempo. Tente novamente.")

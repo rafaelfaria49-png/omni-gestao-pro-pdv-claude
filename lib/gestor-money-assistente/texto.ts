@@ -84,6 +84,8 @@ export function formatarCentavos(centavos: string | bigint): string {
   return `${negativo ? "-" : ""}R$ ${milhar},${cents}`
 }
 
+export const maiuscula = (texto: string) => texto.charAt(0).toUpperCase() + texto.slice(1)
+
 /** "2026-11-27" → "27/11/2026". */
 export function formatarDataCivil(dia: string): string {
   const [a, m, d] = dia.split("-")

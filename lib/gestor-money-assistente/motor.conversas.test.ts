@@ -343,9 +343,9 @@ describe("contexto conversacional", () => {
     const c = montarCenario()
     const chat = c.chat()
     await chat.texto("gastei 250 no mercado")
-    const r1 = await chat.texto("1") // pergunta atual: forma de pagamento (sem opções)
+    const r1 = await chat.texto("9") // pergunta atual: forma de pagamento, com cinco opções
     expect(r1.codigo).toBe("nao_entendi_complemento")
-    await chat.texto("pix")
+    await chat.texto("1") // Pix
     const r3 = await chat.texto("1") // opção 1 da conta
     expect(r3.mensagens[0]).toBe("Despesa de R$ 250,00 em Supermercado.")
   })
