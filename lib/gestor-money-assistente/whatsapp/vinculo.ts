@@ -15,6 +15,7 @@
  */
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto"
 import type { Prisma, PrismaClient } from "@/generated/prisma"
+import { telefoneCanonico } from "./remetentes"
 
 export type GmDb = PrismaClient
 type Tx = Prisma.TransactionClient
@@ -50,7 +51,7 @@ async function evento(tx: Tx, e: { tipo: string; adminUserId?: string | null; vi
  * Devolve o código em claro UMA vez, para exibir na tela; o banco guarda apenas o hash.
  */
 export async function iniciarPareamento(db: GmDb, input: { userId: string; telefoneE164: string; consentimentoVersao: string }) {
-  const telefone = String(input.telefoneE164 ?? "").trim()
+  const telefone = telefoneCanonico(String(input.telefoneE164 ?? "").trim())
   if (!E164.test(telefone)) throw new VinculoError("TELEFONE_INVALIDO")
   if (input.consentimentoVersao !== CONSENTIMENTO_VERSAO_ATUAL && input.consentimentoVersao !== CONSENTIMENTO_PILOTO_FOUNDER) {
     throw new VinculoError("CONSENTIMENTO_AUSENTE")

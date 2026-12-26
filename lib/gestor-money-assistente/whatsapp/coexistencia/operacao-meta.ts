@@ -1,8 +1,9 @@
 /**
- * Operações Graph do OPERADOR para o número financeiro em Coexistence (usadas por `scripts/gestor-money-whatsapp-ops.ts`).
+ * Operações Graph do OPERADOR para os números financeiros autorizados (usadas por `scripts/gestor-money-whatsapp-ops.ts`).
  *
  * - `verificarNumeroFinanceiro`: somente leitura (estado Coexistence, WABA exclusiva, apps inscritos, override atual).
- * - `inscreverComOverride`: ÚNICO passo que escreve na Meta — `POST /<WABA>/subscribed_apps` com `override_callback_uri`,
+ * - `cancelarInscricao`: corta o tráfego — `DELETE /<WABA>/subscribed_apps`, com as mesmas recusas.
+ * - `inscreverComOverride`: passo que liga — `POST /<WABA>/subscribed_apps` com `override_callback_uri`,
  *   num só request, para que `messages`/`history`/`smb_*` do número financeiro nunca passem pelo callback comercial.
  *   Recusa sem confirmação explícita, sem WABA exclusiva, com número comercial protegido ou callback fora do domínio.
  * Nunca chama `/register`, `smb_app_data` nem envia mensagens. Nunca imprime token.
@@ -12,6 +13,7 @@ import { SUFIXOS_COMERCIAIS_PROTEGIDOS, type FetchGraph } from "./onboarding"
 
 export const CAMINHO_CALLBACK_FINANCEIRO = "/api/gestor-money/whatsapp/webhook"
 export const CONFIRMACAO_INSCRICAO = "INSCREVER_OVERRIDE_FINANCEIRO"
+export const CONFIRMACAO_CANCELAMENTO = "CANCELAR_INSCRICAO_FINANCEIRA"
 
 const digitos = (s: string) => s.replace(/\D/g, "")
 
@@ -58,6 +60,17 @@ export async function verificarNumeroFinanceiro(input: { wabaId: string; phoneNu
 /** Host oficial do callback financeiro. Fora dele (typo, domínio parecido) a inscrição é recusada. */
 export const HOST_CALLBACK_FINANCEIRO_PADRAO = "omni-gestao-pro.vercel.app"
 
+/**
+ * Números financeiros que podem ser inscritos, por final do telefone. Outro número = recusa.
+ * - `0730`: em uso no celular (Coexistence), piloto antigo na Vercel.
+ * - `3858`: chip exclusivo da API, SEM aplicativo no celular; atendido pela produção self-host.
+ */
+export const DESTINOS_FINANCEIROS = Object.freeze({
+  "0730": { destinoE164: DESTINO_COMERCIAL_FOUNDER, hostCallback: HOST_CALLBACK_FINANCEIRO_PADRAO, coexistence: true },
+  "3858": { destinoE164: "+5514976023858", hostCallback: "app.omnigestaopro.tech", coexistence: false },
+} as const)
+export type FinalDestinoFinanceiro = keyof typeof DESTINOS_FINANCEIROS
+
 export function validarCallbackFinanceiro(url: string, hostPermitido = HOST_CALLBACK_FINANCEIRO_PADRAO): boolean {
   try {
     const u = new URL(url)
@@ -68,23 +81,35 @@ export function validarCallbackFinanceiro(url: string, hostPermitido = HOST_CALL
 
 export type ResultadoInscricao = { ok: true; simulado: boolean; verificacao: VerificacaoNumero } | { ok: false; codigo: string }
 
-export async function inscreverComOverride(input: {
-  wabaId: string; phoneNumberId: string; token: string; graphVersion: string; appId: string
-  callbackUrl: string; verifyToken: string; confirmacao: string
-  /** E.164 do número financeiro autorizado (produção: fixo no 0730). */
+type AlvoFinanceiro = {
+  wabaId: string; phoneNumberId: string; token: string; graphVersion: string; appId: string; confirmacao: string
+  /** E.164 do número financeiro autorizado (padrão: 0730). O CLI só passa valores de `DESTINOS_FINANCEIROS`. */
   destinoE164?: string
-  hostCallback?: string
-}, fetchFn: FetchGraph): Promise<ResultadoInscricao> {
+  /** `true` (padrão) = o número precisa estar no WhatsApp Business do celular; `false` = precisa NÃO estar. */
+  coexistence?: boolean
+}
+
+/** Recusas comuns a ligar e desligar. `null` = alvo certo. */
+function recusaDoAlvo(input: AlvoFinanceiro, v: VerificacaoNumero): string | null {
+  if (v.numeroComercial) return "NUMERO_COMERCIAL"
+  // Só o número financeiro autorizado: impede mover o webhook de outra WABA (ex.: de outra loja) por engano.
+  if (!v.telefoneCompleto || v.telefoneCompleto !== digitos(input.destinoE164 ?? DESTINO_COMERCIAL_FOUNDER)) return "NUMERO_DIVERGENTE"
+  if (!v.exclusiva) return "WABA_NAO_EXCLUSIVA"
+  if (v.appsInscritos.some(id => id !== input.appId)) return "OUTROS_APPS_INSCRITOS"
+  return null
+}
+
+export async function inscreverComOverride(input: AlvoFinanceiro & { callbackUrl: string; verifyToken: string; hostCallback?: string },
+  fetchFn: FetchGraph): Promise<ResultadoInscricao> {
   if (!validarCallbackFinanceiro(input.callbackUrl, input.hostCallback)) return { ok: false, codigo: "CALLBACK_INVALIDO" }
   if (input.verifyToken.length < 16) return { ok: false, codigo: "VERIFY_TOKEN_INVALIDO" }
   const v = await verificarNumeroFinanceiro(input, fetchFn)
-  if (v.numeroComercial) return { ok: false, codigo: "NUMERO_COMERCIAL" }
-  // Só o número financeiro autorizado: impede mover o webhook de outra WABA (ex.: de outra loja) por engano.
-  const destino = digitos(input.destinoE164 ?? DESTINO_COMERCIAL_FOUNDER)
-  if (!v.telefoneCompleto || v.telefoneCompleto !== destino) return { ok: false, codigo: "NUMERO_DIVERGENTE" }
-  if (!v.exclusiva) return { ok: false, codigo: "WABA_NAO_EXCLUSIVA" }
-  if (v.isOnBizApp !== true || v.platformType !== "CLOUD_API") return { ok: false, codigo: "NUMERO_FORA_DO_APP" }
-  if (v.appsInscritos.some(id => id !== input.appId)) return { ok: false, codigo: "OUTROS_APPS_INSCRITOS" }
+  const recusa = recusaDoAlvo(input, v)
+  if (recusa) return { ok: false, codigo: recusa }
+  if (v.platformType !== "CLOUD_API") return { ok: false, codigo: "NUMERO_FORA_DO_APP" }
+  if (input.coexistence === false ? v.isOnBizApp === true : v.isOnBizApp !== true) {
+    return { ok: false, codigo: input.coexistence === false ? "NUMERO_NO_CELULAR" : "NUMERO_FORA_DO_APP" }
+  }
   if (input.confirmacao !== CONFIRMACAO_INSCRICAO) return { ok: true, simulado: true, verificacao: v }
   const r = await fetchFn(`https://graph.facebook.com/${input.graphVersion}/${input.wabaId}/subscribed_apps`, {
     method: "POST",
@@ -96,5 +121,20 @@ export async function inscreverComOverride(input: {
   const depois = await verificarNumeroFinanceiro(input, fetchFn)
   // Read-back: a Meta precisa refletir exatamente o callback financeiro pedido.
   if (depois.overrideCallback !== input.callbackUrl) return { ok: false, codigo: "OVERRIDE_NAO_CONFIRMADO" }
+  return { ok: true, simulado: false, verificacao: depois }
+}
+
+/** Desliga: a Meta para de entregar mensagens deste número. O envio pela API e os outros números não mudam. */
+export async function cancelarInscricao(input: AlvoFinanceiro, fetchFn: FetchGraph): Promise<ResultadoInscricao> {
+  const v = await verificarNumeroFinanceiro(input, fetchFn)
+  const recusa = recusaDoAlvo(input, v)
+  if (recusa) return { ok: false, codigo: recusa }
+  if (input.confirmacao !== CONFIRMACAO_CANCELAMENTO) return { ok: true, simulado: true, verificacao: v }
+  const r = await fetchFn(`https://graph.facebook.com/${input.graphVersion}/${input.wabaId}/subscribed_apps`,
+    { method: "DELETE", headers: { Authorization: `Bearer ${input.token}` } })
+  const corpo = (await r.json().catch(() => ({}))) as { success?: unknown }
+  if (r.status !== 200 || corpo.success !== true) return { ok: false, codigo: `GRAPH_${r.status}` }
+  const depois = await verificarNumeroFinanceiro(input, fetchFn)
+  if (depois.appsInscritos.length) return { ok: false, codigo: "INSCRICAO_AINDA_ATIVA" }
   return { ok: true, simulado: false, verificacao: depois }
 }

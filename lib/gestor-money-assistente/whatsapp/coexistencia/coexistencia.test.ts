@@ -10,7 +10,7 @@ import { emitirSessaoCoex, verificarSessaoCoex, VALIDADE_SESSAO_COEX_MS } from "
 import { AUDITORIA_COEX, concluirOnboardingCoex, configuracaoCoex, type DbOnboarding, type FetchGraph } from "./onboarding"
 import { conteudoMarcador, ehMarcadorDesconexao, extrairAccountUpdates, registrarDesconexoesGestao } from "./desconexao"
 import { encaminharAccountUpdateGestao } from "./ponte-comercial"
-import { CONFIRMACAO_INSCRICAO, inscreverComOverride, validarCallbackFinanceiro } from "./operacao-meta"
+import { cancelarInscricao, CONFIRMACAO_CANCELAMENTO, CONFIRMACAO_INSCRICAO, DESTINOS_FINANCEIROS, inscreverComOverride, validarCallbackFinanceiro } from "./operacao-meta"
 import { processarWebhookGestao } from "../webhook"
 import { adquirirInstanciaUnica } from "@/workers/gastos/instancia-unica"
 
@@ -274,6 +274,41 @@ describe("inscrição com override (passo do operador)", () => {
     const meta = metaSimulada(opts as Parameters<typeof metaSimulada>[0])
     expect(await inscreverComOverride({ ...base, confirmacao: CONFIRMACAO_INSCRICAO }, meta.fetchFn)).toEqual({ ok: false, codigo })
     expect(meta.chamadas.some(c => c.method === "POST")).toBe(false)
+  })
+
+  it("3858: só na produção self-host e só fora do aplicativo do celular; liga e desliga com read-back", async () => {
+    const alvo = { ...base, ...DESTINOS_FINANCEIROS["3858"], callbackUrl: "https://app.omnigestaopro.tech/api/gestor-money/whatsapp/webhook", confirmacao: CONFIRMACAO_INSCRICAO }
+    const numero = { id: PNID, display_phone_number: "+55 14 97602-3858", is_on_biz_app: false, platform_type: "CLOUD_API" }
+    const numeros = [{ id: PNID, display_phone_number: "+55 14 97602-3858" }]
+    const escritas: string[] = []
+    let override: string | null = null
+    const meta: FetchGraph = async (url, init) => {
+      if (init?.method) { escritas.push(`${init.method} ${new URL(url).pathname}`); override = init.method === "POST" ? alvo.callbackUrl : null
+        return { status: 200, json: async () => ({ success: true }) } }
+      const p = new URL(url).pathname
+      if (p.endsWith("/phone_numbers")) return { status: 200, json: async () => ({ data: numeros }) }
+      if (p.endsWith("/subscribed_apps")) return { status: 200, json: async () => ({ data: override ? [{ whatsapp_business_api_data: { id: base.appId } }] : [] }) }
+      return { status: 200, json: async () => ({ ...numero, ...(override ? { webhook_configuration: { whatsapp_business_account: override } } : {}) }) }
+    }
+    expect(await inscreverComOverride({ ...alvo, callbackUrl: base.callbackUrl }, meta)).toEqual({ ok: false, codigo: "CALLBACK_INVALIDO" })
+    expect(await inscreverComOverride({ ...alvo, ...DESTINOS_FINANCEIROS["0730"], callbackUrl: base.callbackUrl }, meta)).toEqual({ ok: false, codigo: "NUMERO_DIVERGENTE" })
+    expect(await inscreverComOverride({ ...alvo, confirmacao: "" }, meta)).toMatchObject({ ok: true, simulado: true })
+    expect(escritas).toEqual([])
+    expect(await inscreverComOverride(alvo, meta)).toMatchObject({ ok: true, simulado: false, verificacao: { overrideCallback: alvo.callbackUrl } })
+    expect(await cancelarInscricao({ ...alvo, confirmacao: "" }, meta)).toMatchObject({ ok: true, simulado: true })
+    expect(await cancelarInscricao({ ...alvo, confirmacao: CONFIRMACAO_CANCELAMENTO }, meta)).toMatchObject({ ok: true, simulado: false })
+    expect(escritas).toEqual([`POST /v25.0/${WABA}/subscribed_apps`, `DELETE /v25.0/${WABA}/subscribed_apps`])
+    // Se um dia o chip for posto num celular, para e avisa em vez de assumir o webhook.
+    const noCelular: FetchGraph = async (url, init) => { const r = await meta(url, init); return { ...r, json: async () => ({ ...(await r.json() as object), is_on_biz_app: true }) } }
+    expect(await inscreverComOverride(alvo, noCelular)).toEqual({ ok: false, codigo: "NUMERO_NO_CELULAR" })
+  })
+
+  it("desligar também recusa o número da loja (8812) e outra WABA", async () => {
+    const m = metaSimulada({ numeros: [{ id: PNID, display_phone_number: "+55 14 99999-8812" }] } as Parameters<typeof metaSimulada>[0])
+    expect(await cancelarInscricao({ ...base, ...DESTINOS_FINANCEIROS["3858"], confirmacao: CONFIRMACAO_CANCELAMENTO }, m.fetchFn)).toEqual({ ok: false, codigo: "NUMERO_COMERCIAL" })
+    const outro = metaSimulada()
+    expect(await cancelarInscricao({ ...base, ...DESTINOS_FINANCEIROS["3858"], confirmacao: CONFIRMACAO_CANCELAMENTO }, outro.fetchFn)).toEqual({ ok: false, codigo: "NUMERO_DIVERGENTE" })
+    expect([...m.chamadas, ...outro.chamadas].some(c => c.method && c.method !== "GET")).toBe(false)
   })
 
   it("callback só no caminho financeiro https", () => {

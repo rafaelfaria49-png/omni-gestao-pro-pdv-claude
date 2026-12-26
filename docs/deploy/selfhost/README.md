@@ -131,7 +131,7 @@ estação de operação, snapshot Neon antes): `MIGRATIONS.md`. Troca de domíni
 | Downloads Desktop | `lib/desktop-distribution/release-manifest.ts` recusa `*.vercel.app` | sem mudança (CDN própria) |
 | `maxDuration` (12 rotas, até 300 s) | limite só existe na Vercel | Nginx `proxy_read_timeout 310s` |
 | `@vercel/analytics` | `app/layout.tsx` | desligado no self-host (sem coleta) |
-| Cron | `vercel.json` `crons: []` | nenhum agendamento a migrar; worker Gestor Money roda fora (Windows) |
+| Cron | `vercel.json` `crons: []` | nenhum agendamento a migrar; serviço do Gestor Money no WhatsApp: `GESTOR_MONEY_WHATSAPP.md` (desligado) |
 | HSTS | `next.config.mjs` | emitido no build self-host de produção; Nginx não duplica |
 | Fuso | Vercel = UTC | `TZ=UTC` obrigatório (preflight) |
 | Região | Vercel gru1 + Neon sa-east-1 | host em sa-east-1 para não somar ~120 ms por query |

@@ -445,6 +445,10 @@ suite("G009 áudio + G010 documentos multimodais (PostgreSQL 17 + worker oficial
     const r1 = textos(ler(c.T1))
     expect(r1).toContain("obrigação e não comprova pagamento")
     expect(r1).toContain("Conta a pagar de R$ 320,00 — Fornecedor Energia.")
+    // O trabalho do PDF termina concluído (antes ia para a fila de mortos depois de responder).
+    const recebidos = await owner.whatsAppGestaoInbox.findMany({ where: { remetenteE164: c.T1 }, select: { id: true, estado: true } })
+    expect(recebidos.every(i => i.estado === "PROCESSADO_G008")).toBe(true)
+    expect((await owner.gastoJob.findMany({ where: { inboxId: { in: recebidos.map(i => i.id) } } })).map(j => j.estado)).toEqual(recebidos.map(() => "CONCLUIDO"))
     expect((await dinheiro([c.P1])).ops).toHaveLength(0)
 
     await receber(c, c.T1, "sim")

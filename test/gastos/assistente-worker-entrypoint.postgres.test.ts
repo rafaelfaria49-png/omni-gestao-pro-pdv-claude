@@ -3,12 +3,16 @@
  * Node 24 + `--conditions=react-server` + preload `server-only` + tsx, contra PostgreSQL descartável.
  * Duas conexões: papel `omni_gastos_worker` (fila) e runtime restrito `gm_g007_runtime` (não dono, sem BYPASSRLS).
  * Transporte SIMULADO dentro do processo filho; nada sai da máquina.
+ * O arquivo único do pacote Linux (`scripts/selfhost/build-gestor-money-worker.mjs`) passa pela mesma conversa, no modo
+ * sob demanda: acorda com o sinal, atende e sai sozinho.
  */
 // Fixture primeiro: registra os mocks (@/auth nulo, @/lib/prisma descartável) antes de qualquer serviço.
 import { bancoG007, cenarioG007, dinheiro, encerrarG007, habilitadoG007, owner, receber, worker } from "./assistente-fixtures"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { spawn } from "node:child_process"
-import { resolve } from "node:path"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { claimJob } from "@/lib/gastos/queue"
 import { CONSENTIMENTO_VERSAO_ATUAL, iniciarPareamento, revogarVinculo } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
@@ -21,8 +25,8 @@ const url = (papel: string) => BASE.replace("%s", papel)
 
 type Execucao = { codigo: number | null; eventos: Array<Record<string, unknown>>; saida: string }
 
-function entrypoint(env: Record<string, string>, opcoes: { reactServer?: boolean } = {}): Promise<Execucao> {
-  const args = [...(opcoes.reactServer === false ? [] : ["--conditions=react-server"]),
+function entrypoint(env: Record<string, string>, opcoes: { reactServer?: boolean; pacote?: string[] } = {}): Promise<Execucao> {
+  const args = opcoes.pacote ? ["--conditions=react-server", ...opcoes.pacote] : [...(opcoes.reactServer === false ? [] : ["--conditions=react-server"]),
     "--import", pathToFileURL(resolve(RAIZ, "workers/gastos/react-server-preload.mjs")).href,
     "--import", pathToFileURL(resolve(RAIZ, "node_modules/tsx/dist/loader.mjs")).href, "workers/gastos/index.ts", "--once"]
   return new Promise((ok, falha) => {
@@ -145,6 +149,42 @@ suite("entrypoint real do worker G006 + assistente G007/G008", () => {
     await revogarVinculo(owner, { userId: c.U1, motivo: "SEGURANCA" })
     await receber(c, c.T1, "sim"); await drenarReal()
     expect((await dinheiro([c.E1])).ops).toHaveLength(1) // nada depois da revogação
+  })
+
+  it("pacote Linux sob demanda: sinal acorda, atende a conversa, apaga o sinal e sai sozinho; operador liga e desliga o canal", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gm-pacote-")), sinal = join(dir, "acordar")
+    try {
+      const { buildWorker } = await import("@/scripts/selfhost/build-gestor-money-worker.mjs")
+      buildWorker({ root: RAIZ, outDir: dir })
+      const servico = join(dir, "workers/gastos/index.cjs"), ops = join(dir, "workers/gastos/ops.cjs")
+      // Sem configuração: recusa e termina com erro, nunca fica de pé pela metade.
+      const recusado = await entrypoint({ GASTOS_WORKER_DATABASE_URL: "" }, { pacote: [servico] })
+      expect(recusado).toMatchObject({ codigo: 1, eventos: [{ evento: "FALHA_BOOTSTRAP", codigo: "CONFIG_INVALIDA" }] })
+
+      const c = await cenarioG007()
+      const d = await iniciarPareamento(owner, { userId: c.U1, telefoneE164: c.T1, consentimentoVersao: CONSENTIMENTO_VERSAO_ATUAL })
+      const atender = async () => {
+        writeFileSync(sinal, "")
+        const r = await entrypoint({ GASTOS_WORKER_OCIOSO_MS: "2500", GASTOS_WORKER_POLL_MS: "200", GESTOR_MONEY_WHATSAPP_SINAL: sinal }, { pacote: [servico] })
+        expect(r.codigo, r.saida.slice(-400)).toBe(0)
+        expect(r.eventos.map(e => e.evento)).toEqual(expect.arrayContaining(["ASSISTENTE_PRONTO", "INICIO", "OCIOSO", "PARADA"]))
+        expect(existsSync(sinal)).toBe(false)
+      }
+      await receber(c, c.T1, d.codigo); await atender()
+      await receber(c, c.T1, "gastei 42 no mercado no pix pelo itau na loja centro"); await atender()
+      await receber(c, c.T1, "sim"); await atender()
+      const m = await dinheiro([c.E1])
+      expect(m.ops).toHaveLength(1)
+      expect(String(m.gastos[0].valorCentavos)).toBe("4200")
+      expect(await codigos(c.U1)).toEqual(["aguardando_confirmacao", "registrado"])
+
+      const operador = { GASTOS_OPERATOR_DATABASE_URL: url("omni_gastos_operator") }
+      const operar = async (cmd: string, versao: number) =>
+        (await entrypoint(operador, { pacote: [ops, cmd, `--canal-id=${c.canal.canalId}`, `--versao=${versao}`] })).eventos[0]
+      expect(await operar("deactivate-channel", c.canal.versao)).toMatchObject({ ok: true, ativo: false })
+      expect(await operar("activate-channel", c.canal.versao + 1)).toMatchObject({ ok: true, ativo: true })
+      expect(await operar("activate-channel", 1)).toMatchObject({ ok: false }) // versão velha não religa
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   it("sem o opt-in do assistente o entrypoint é o G006 original (inbox fica AGUARDANDO_VINCULO)", async () => {

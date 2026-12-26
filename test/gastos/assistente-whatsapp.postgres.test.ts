@@ -131,6 +131,20 @@ suite("G007 vínculo + G008 conversa persistente (PostgreSQL descartável)", () 
     expect(await owner.whatsAppGestaoInbox.count()).toBe(antes)
   })
 
+  it("lista de telefones liberados: quem saiu dela não recebe resposta nem grava, mesmo com mensagem já na fila", async () => {
+    const c = await cenarioG007(), ler = leitor(c)
+    await parear(c, c.U1, c.T1); ler(c.T1)
+    await receber(c, c.T1, "gastei 19 no mercado no pix pelo itau na loja centro")
+    await drenar(c, { env: { ...ENV, GESTOR_MONEY_WHATSAPP_REMETENTES: c.T2 } })
+    expect(ler(c.T1)).toEqual([])
+    expect((await dinheiro([c.E1])).ops).toHaveLength(0)
+    const [ultima] = await owner.whatsAppGestaoInbox.findMany({ where: { remetenteE164: c.T1 }, orderBy: { ocorridoEm: "desc" }, take: 1 })
+    expect(await owner.gastoJob.findFirstOrThrow({ where: { inboxId: ultima.id } })).toMatchObject({ estado: "CONCLUIDO" })
+    await receber(c, c.T1, "gastei 19 no mercado no pix pelo itau na loja centro")
+    await drenar(c, { env: { ...ENV, GESTOR_MONEY_WHATSAPP_REMETENTES: `${c.T1},${c.T2}` } })
+    expect(ler(c.T1).length).toBeGreaterThan(0)
+  })
+
   it("despesa pelo chat, correção antes da confirmação e confirmação antiga recusada; resultado pós-COMMIT", async () => {
     const c = await cenarioG007(), ler = leitor(c)
     await parear(c, c.U1, c.T1); ler(c.T1)

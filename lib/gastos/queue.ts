@@ -59,7 +59,7 @@ export async function concluirStaging(db: MensageriaClient, claim: Claim, opcoes
     const inbox = await tx.whatsAppGestaoInbox.findUniqueOrThrow({ where: { id: row.inboxId }, select: { conteudo: true } })
     const conteudo = inbox.conteudo
     if (!conteudo || typeof conteudo !== "object" || Array.isArray(conteudo)
-      || !["texto", "audio", "foto", "tecnico"].includes(String(conteudo.tipo))) throw new MensageriaError("POISON_JOB")
+      || !["texto", "audio", "foto", "documento", "tecnico"].includes(String(conteudo.tipo))) throw new MensageriaError("POISON_JOB")
     await tx.whatsAppGestaoInbox.update({ where: { id: row.inboxId }, data: { estado: estadoInbox } })
     const n = await tx.$executeRaw`UPDATE gastos_jobs SET estado='CONCLUIDO',resultado='{"codigo":"STAGING_PRIVADO"}'::jsonb,
       "falhaCodigo"=NULL,"leaseOwner"=NULL,"leaseToken"=NULL,"leaseUntil"=NULL,"updatedAt"=clock_timestamp()

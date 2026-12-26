@@ -59,6 +59,7 @@ import type { DependenciasMotor, PortaAutorizacao, PortaExecucao, RespostaAssist
 import { conversasPendentes, emitirPrincipalVinculo, repositorioConversaPg, verificadorDoPrincipal, vinculoDoPrincipal, VinculoRevogadoError } from "./persistencia"
 import { enfileirarRespostas, enviarRespostasPendentes, respostaIdPorMensagemExterna, type TransporteConversa } from "./respostas"
 import { canalDesconectado, ehMarcadorDesconexao } from "./coexistencia/desconexao"
+import { remetentePermitido } from "./remetentes"
 import { CONSENTIMENTO_PILOTO_FOUNDER, confirmarPareamentoPorMensagem, extrairCodigo, vinculoAtivoPorTelefone, vinculoVigente,
   type GmDb, type ResultadoPareamento, type VinculoAtivo } from "./vinculo"
 
@@ -284,6 +285,8 @@ async function processar(
   const reservado = canalReservadoAoPiloto(canal, env)
   const piloto = reservado ? configuracaoPilotoFounder(env) : null
   if (reservado && (!canalDoPiloto(canal, piloto) || piloto.remetente !== inbox.remetenteE164)) return
+  // Mesma regra do webhook, conferida de novo: lista reduzida depois do recebimento também vale.
+  if (!reservado && !remetentePermitido(env, inbox.remetenteE164)) return
   const conteudo = inbox.conteudo as {
     tipo?: unknown
     texto?: unknown
@@ -579,5 +582,7 @@ export function cicloGestao(fila: PrismaClient, transporte: TransporteConversa, 
   return async () => {
     await reconciliarConversasGestao(fila, d)
     await enviarRespostasPendentes(app, fila, transporte, { env })
+    // Resposta com nova tentativa marcada: o worker sob demanda não pode dormir antes de enviá-la.
+    return { pendentes: await app.gmAssistResposta.count({ where: { estado: "PENDENTE" } }) }
   }
 }

@@ -24,6 +24,7 @@ test('build: inventário de migrations lista pastas com migration.sql e marca CO
   assert.deepEqual(real.contract, [])
 })
 import { evaluatePreflight } from './preflight.mjs'
+import { buildWorker } from './build-gestor-money-worker.mjs'
 import { stockLaboratoryEnvironmentAllowed } from '../../lib/estoque/position/lab-env.mjs'
 import { verifyClientBundle } from './verify-client-bundle.mjs'
 import { stagingRefusals } from './homologate-staging.mjs'
@@ -87,6 +88,16 @@ const runtime = {
   DATABASE_URL: 'postgresql://u:p@db.example.test/db?sslmode=require', HOSTNAME: '127.0.0.1', PORT: '3000', TZ: 'UTC',
   SALE_SERVER_NUMBERING_ENABLED: 'true',
 }
+
+test('build: serviço do Gestor Money sai em arquivos únicos, sem segredo e sem dependência solta', () => {
+  const root = path.resolve(import.meta.dirname, '..', '..')
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-gm-'))
+  try {
+    assert.equal(buildWorker({ root, outDir: out }).length, 2)
+    assert.deepEqual(fs.readdirSync(path.join(out, 'workers', 'gastos')).sort(), ['index.cjs', 'ops.cjs'])
+    assert.deepEqual(scanForSecrets(out), [])
+  } finally { fs.rmSync(out, { recursive: true, force: true }) }
+})
 
 test('preflight: produção completa passa sem tocar banco', () => {
   const r = evaluatePreflight(runtime, { release: { commit: SHA } })
