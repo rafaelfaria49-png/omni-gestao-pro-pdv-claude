@@ -382,7 +382,7 @@ export async function decidirCaptura(
         return { estado: "CONFIRMADA" as const }
       })
     } catch (e) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new DispositivoError("OPERACAO_JA_VINCULADA")
+      if (ehViolacaoUnica(e)) throw new DispositivoError("OPERACAO_JA_VINCULADA")
       throw e
     }
   }
