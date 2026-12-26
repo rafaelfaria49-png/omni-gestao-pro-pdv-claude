@@ -24,7 +24,7 @@ describe("logins do banco", () => {
     }
   })
 
-  it("arquivo de permissões: só GRANT para os três logins; qualquer outro comando é recusado", () => {
+  it("arquivo de permissões: só GRANT para os logins da fila; qualquer outro comando é recusado", () => {
     const comandos = comandosGrant(readFileSync("scripts/ci/gestor-money/g006-qa-grants.sql", "utf8"))
     expect(comandos.length).toBeGreaterThan(5)
     expect(comandos.some((c: string) => /\b(DELETE|TRUNCATE|ALL)\b/.test(c))).toBe(false)
@@ -45,7 +45,7 @@ describe("logins do banco", () => {
 describe.skipIf(process.platform === "win32" && !process.env.MSYSTEM)("configurar", () => {
   const dirs: string[] = []
   afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
-  const LOJA = [`DATABASE_URL="postgresql://omni_runtime:${SENHA}@ep-sintetico-123-pooler.sa-east-1.aws.neon.tech/banco_sintetico?sslmode=require&pgbouncer=true&connect_timeout=15&connection_limit=10"`,
+  const LOJA = [`DATABASE_URL="postgresql://dono_do_banco:senha-da-loja@ep-sintetico-123-pooler.sa-east-1.aws.neon.tech/banco_sintetico?sslmode=require&pgbouncer=true&connect_timeout=15&connection_limit=10"`,
     "DIRECT_URL=postgresql://nao-deve-sair", "AUTH_SECRET=nao-deve-sair", "WHATSAPP_ACCESS_TOKEN=token-da-loja", "WHATSAPP_APP_SECRET=segredo-da-loja", "OPENAI_API_KEY=chave-ia",
     "GESTOR_MONEY_ENABLED=true", "GESTOR_MONEY_TEXTO_IA=ligado", "GESTOR_MONEY_PILOT_STORE_IDS=loja-1", "R2_BUCKET=balde"]
   const pasta = (loja = LOJA) => { const d = mkdtempSync(join(tmpdir(), "gm-etc-")); dirs.push(d); writeFileSync(join(d, "runtime.env"), loja.join("\n") + "\n"); return d }
@@ -57,10 +57,13 @@ describe.skipIf(process.platform === "win32" && !process.env.MSYSTEM)("configura
   it("gera ambiente que o serviço aceita em produção, sem imprimir valor nem levar segredo alheio", () => {
     const etc = pasta(), r = configurar(etc, COMPLETO)
     expect(r.status, r.stderr).toBe(0)
-    expect(r.stdout + r.stderr).not.toMatch(/Senha_Sintetica|token-da-loja|segredo-da-loja|chave-ia|postgres|\+55/)
+    expect(r.stdout + r.stderr).not.toMatch(/Senha_Sintetica|senha-da-loja|token-da-loja|segredo-da-loja|chave-ia|postgres|\+55/)
     const worker = ler(etc, "gestor-money-worker.env"), web = ler(etc, "gestor-money-whatsapp.env"), ops = ler(etc, "gestor-money-operador.env")
     expect(carregarConfigWorker(worker, "24.24.0")).toMatchObject({ ambiente: "producao", modo: "OFICIAL", ociosoMs: 180_000 })
     expect(() => autorizarDatasourceWorker("producao", worker.GASTOS_WORKER_APP_DATABASE_URL)).not.toThrow()
+    // A loja pode entrar como dona do banco; o serviço nunca herda esse login.
+    expect(new URL(worker.GASTOS_WORKER_APP_DATABASE_URL).username).toBe("omni_gestor_app")
+    expect(JSON.stringify([worker, web, ops])).not.toMatch(/dono_do_banco|senha-da-loja/)
     expect(mesmaBaseWorkerEApp(worker.GASTOS_WORKER_DATABASE_URL, worker.GASTOS_WORKER_APP_DATABASE_URL)).toBe(true)
     expect(worker).toMatchObject({ OPENAI_API_KEY: "chave-ia", GESTOR_MONEY_TEXTO_IA: "ligado", GESTOR_MONEY_PILOT_STORE_IDS: "loja-1", R2_BUCKET: "balde",
       WHATSAPP_CANAL_TOKEN_GESTAO_PROD: "token-da-loja" })
@@ -92,6 +95,8 @@ describe.skipIf(process.platform === "win32" && !process.env.MSYSTEM)("configura
       [COMPLETO.map(l => l.replace(DONO_TEL, "todos")), undefined, /REMETENTES fora do formato/],
       [COMPLETO.map(l => l.replace("/banco_sintetico", "/outro_banco")), undefined, /outro banco ou papel/],
       [COMPLETO.map(l => l.replace("//omni_gastos_ingress:", "//dono:")), undefined, /outro banco ou papel: ingress/],
+      [COMPLETO.map(l => l.replace("//omni_gestor_app:", "//dono:")), undefined, /outro banco ou papel: app/],
+      [COMPLETO.filter(l => !l.startsWith("GASTOS_WORKER_APP_DATABASE_URL")), undefined, /faltam: GASTOS_WORKER_APP_DATABASE_URL/],
       [COMPLETO, LOJA.filter(l => !l.startsWith("GESTOR_MONEY_ENABLED")), /GESTOR_MONEY_ENABLED \(na loja\)/],
     ]
     for (const [linhas, loja, esperado] of casos) {

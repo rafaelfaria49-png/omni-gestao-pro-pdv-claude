@@ -40,7 +40,7 @@ espera '[ "$(web /api/version)" = 200 ]' 20 "loja não subiu"
 
 passo "configurar, instalar, verificar, ops"
 printf '%s\n' "GESTOR_MONEY_INGRESS_DATABASE_URL=postgresql://omni_gastos_ingress:x@$B" "GASTOS_WORKER_DATABASE_URL=postgresql://omni_gastos_worker:x@$B" \
-  "GASTOS_OPERATOR_DATABASE_URL=postgresql://omni_gastos_operator:x@$B" GESTOR_MONEY_WHATSAPP_REMETENTES=+5511999990000 GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO=+5511999990001 | "${CTL[@]}" configurar
+  "GASTOS_OPERATOR_DATABASE_URL=postgresql://omni_gastos_operator:x@$B" "GASTOS_WORKER_APP_DATABASE_URL=postgresql://omni_gestor_app:x@$B" GESTOR_MONEY_WHATSAPP_REMETENTES=+5511999990000 GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO=+5511999990001 | "${CTL[@]}" configurar
 [ "$(stat -c '%a %U' /etc/omni-gestao/gestor-money-worker.env)" = "600 root" ] || falha "arquivo de ambiente exposto"
 "${CTL[@]}" instalar
 [ "$("${CTL[@]}" verificar)" = "UMA_VEZ OFICIAL" ] || falha "verificar"

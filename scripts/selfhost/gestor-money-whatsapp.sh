@@ -43,7 +43,7 @@ const arq = { web: path.join(ETC, 'gestor-money-whatsapp.env'), worker: path.joi
 const loja = ler(path.join(ETC, 'runtime.env'))
 const antes = { web: ler(arq.web), worker: ler(arq.worker), ops: ler(arq.ops) }
 
-const ACEITAS = ['GESTOR_MONEY_INGRESS_DATABASE_URL', 'GASTOS_WORKER_DATABASE_URL', 'GASTOS_OPERATOR_DATABASE_URL', 'GESTOR_MONEY_WHATSAPP_REMETENTES',
+const ACEITAS = ['GESTOR_MONEY_INGRESS_DATABASE_URL', 'GASTOS_WORKER_DATABASE_URL', 'GASTOS_OPERATOR_DATABASE_URL', 'GASTOS_WORKER_APP_DATABASE_URL', 'GESTOR_MONEY_WHATSAPP_REMETENTES',
   'GESTOR_MONEY_WHATSAPP_NUMERO_EXIBICAO', 'GESTOR_MONEY_WHATSAPP_APP_SECRET', 'WHATSAPP_CANAL_TOKEN_GESTAO_PROD']
 const nova = new Map()
 for (const l of process.env.ENTRADA.split(/\r?\n/).filter((x) => x.trim())) {
@@ -57,10 +57,7 @@ const valor = (nome, onde, ...daLoja) => nova.get(nome) ?? antes[onde].get(nome)
 const bancoLoja = semAspas(loja.get('DATABASE_URL') ?? '')
 let app
 try { app = new URL(bancoLoja) } catch { erro('DATABASE_URL da loja ausente ou inválida') }
-// O serviço só aceita estes parâmetros; os demais (ex.: connect_timeout) são da conexão da loja.
-const aceitos = ['channel_binding', 'pgbouncer', 'schema'].filter((k) => app.searchParams.has(k)).map((k) => [k, app.searchParams.get(k)])
-app.search = new URLSearchParams([['sslmode', app.searchParams.get('sslmode') === 'verify-full' ? 'verify-full' : 'require'],
-  ...aceitos, ['connection_limit', '3'], ['pool_timeout', '20']]).toString()
+// Da loja sai só o endereço, para conferir que é o mesmo banco. O login dela nunca vai para o serviço: pode ser o do dono.
 
 const segredoVerificacao = antes.web.get('GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN') ?? crypto.randomBytes(32).toString('base64url')
 const comum = {
@@ -79,7 +76,7 @@ const herdadas = Object.fromEntries([...loja].filter(([k]) => /^(GESTOR_MONEY_(?
 const worker = { ...herdadas, ...comum,
   GASTOS_WORKER_ENV: 'producao', GASTOS_WORKER_MODE: 'OFICIAL', GASTOS_WORKER_PROD_CONFIRMED: 'true', GASTOS_WORKER_ASSISTENTE: 'ligado',
   GASTOS_WORKER_APPROVED_DATABASE: app.pathname.slice(1), GASTOS_WORKER_OCIOSO_MS: '180000',
-  GASTOS_WORKER_DATABASE_URL: valor('GASTOS_WORKER_DATABASE_URL', 'worker'), GASTOS_WORKER_APP_DATABASE_URL: app.toString(),
+  GASTOS_WORKER_DATABASE_URL: valor('GASTOS_WORKER_DATABASE_URL', 'worker'), GASTOS_WORKER_APP_DATABASE_URL: valor('GASTOS_WORKER_APP_DATABASE_URL', 'worker'),
   GESTOR_MONEY_WHATSAPP_ENVIO_REAL: 'habilitado', WHATSAPP_CANAL_TOKEN_GESTAO_PROD: token, WHATSAPP_API_VERSION: 'v25.0' }
 const ops = { GASTOS_OPERATOR_DATABASE_URL: valor('GASTOS_OPERATOR_DATABASE_URL', 'ops'), WHATSAPP_CANAL_TOKEN_GESTAO_PROD: token,
   GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN: segredoVerificacao, GESTOR_MONEY_COEX_GRAPH_VERSION: 'v25.0' }
@@ -89,7 +86,8 @@ if (worker.GESTOR_MONEY_ENABLED === undefined) faltando.push('GESTOR_MONEY_ENABL
 if (faltando.length) erro('faltam: ' + [...new Set(faltando)].sort().join(', '))
 if (!semAspas(comum.GESTOR_MONEY_WHATSAPP_REMETENTES).split(',').every((t) => /^\+[1-9]\d{7,14}$/.test(t))) erro('REMETENTES fora do formato +55...')
 for (const [quem, u, papel] of [['ingress', web.GESTOR_MONEY_INGRESS_DATABASE_URL, 'omni_gastos_ingress'],
-  ['worker', worker.GASTOS_WORKER_DATABASE_URL, 'omni_gastos_worker'], ['operator', ops.GASTOS_OPERATOR_DATABASE_URL, 'omni_gastos_operator']]) {
+  ['worker', worker.GASTOS_WORKER_DATABASE_URL, 'omni_gastos_worker'], ['operator', ops.GASTOS_OPERATOR_DATABASE_URL, 'omni_gastos_operator'],
+  ['app', worker.GASTOS_WORKER_APP_DATABASE_URL, 'omni_gestor_app']]) {
   let url; try { url = new URL(u) } catch { erro('conexão inválida: ' + quem) }
   const base = (h) => h.replace(/-pooler\./, '.')
   if (url.username !== papel || url.pathname !== app.pathname || base(url.hostname) !== base(app.hostname)) erro('conexão de outro banco ou papel: ' + quem)

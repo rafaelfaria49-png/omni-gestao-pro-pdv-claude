@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
- * Cria (ou troca a senha de) os três logins de banco do Gestor Money no WhatsApp:
+ * Cria (ou troca a senha de) os quatro logins de banco do Gestor Money no WhatsApp:
  *   omni_gastos_ingress   web: só grava a mensagem recebida
- *   omni_gastos_worker    serviço: só a fila (o dinheiro passa pelo runtime comum da aplicação)
+ *   omni_gastos_worker    serviço: só a fila
  *   omni_gastos_operator  operador: cadastra e liga o canal
- * Permissões = `scripts/ci/gestor-money/g006-qa-grants.sql`, o MESMO arquivo provado na CI a cada mudança.
+ *   omni_gestor_app       serviço: a parte do dinheiro. Herda `omni_runtime_v2` (não é dono, o RLS vale). Existe porque a
+ *                         conexão da loja pode ser a do dono do banco, que o serviço recusa, e porque trocar a senha do
+ *                         próprio `omni_runtime_v2` derrubaria quem já o usa.
+ * Permissões dos três primeiros = `scripts/ci/gestor-money/g006-qa-grants.sql`, o MESMO arquivo provado na CI a cada mudança.
  *
  * ESCREVE NO BANCO (papéis e permissões; nenhuma tabela, linha ou migration): em produção, só com autorização específica.
  *
@@ -25,7 +28,9 @@ export const PAPEIS = Object.freeze([
   { papel: 'omni_gastos_ingress', env: 'GESTOR_MONEY_INGRESS_DATABASE_URL', conexoes: 2 },
   { papel: 'omni_gastos_worker', env: 'GASTOS_WORKER_DATABASE_URL', conexoes: 3 },
   { papel: 'omni_gastos_operator', env: 'GASTOS_OPERATOR_DATABASE_URL', conexoes: 1 },
+  { papel: 'omni_gestor_app', env: 'GASTOS_WORKER_APP_DATABASE_URL', conexoes: 3 },
 ])
+export const RUNTIME_RESTRITO = 'omni_runtime_v2'
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const GRANTS = path.join(RAIZ, 'scripts', 'ci', 'gestor-money', 'g006-qa-grants.sql')
 const TABELAS = ['whatsapp_canais', 'whatsapp_gestao_inbox', 'gastos_origens_canal', 'gastos_jobs', 'gastos_job_eventos',
@@ -53,7 +58,7 @@ export function comandosGrant(sql) {
 
 async function estado(db) {
   const papeis = await db.$queryRawUnsafe(`SELECT rolname AS papel, rolcanlogin AS login, (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole) AS excesso
-    FROM pg_roles WHERE rolname LIKE 'omni\\_gastos\\_%' ORDER BY 1`)
+    FROM pg_roles WHERE rolname = ANY($1::text[]) ORDER BY 1`, PAPEIS.map((p) => p.papel))
   const [{ faltam }] = await db.$queryRawUnsafe(`SELECT count(*)::int AS faltam FROM unnest($1::text[]) t WHERE to_regclass('public.'||t) IS NULL`, TABELAS)
   return { papeis, tabelasFaltando: faltam }
 }
@@ -62,6 +67,11 @@ export async function criarPapeis(db, urlDono, { gerarSenha = () => randomBytes(
   const grants = comandosGrant(fs.readFileSync(GRANTS, 'utf8'))
   const antes = await estado(db)
   if (antes.tabelasFaltando) throw new Error('MIGRATIONS_GESTOR_MONEY_AUSENTES')
+  // Papel herdado: nunca dono, nunca acima do RLS, e sem outra herança por trás.
+  const [base] = await db.$queryRawUnsafe(`SELECT (r.rolsuper OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole
+      OR EXISTS(SELECT 1 FROM pg_class c WHERE c.relowner=r.oid) OR EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid)) AS excesso
+    FROM pg_roles r WHERE r.rolname=$1`, RUNTIME_RESTRITO)
+  if (!base || base.excesso) throw new Error('RUNTIME_RESTRITO_INVALIDO')
   const [{ banco }] = await db.$queryRawUnsafe('SELECT current_database() AS banco')
   if (!/^[a-z0-9_]{1,63}$/.test(banco)) throw new Error('BANCO_INVALIDO')
   const saida = PAPEIS.map((p) => ({ ...p, senha: gerarSenha() }))
@@ -75,6 +85,7 @@ export async function criarPapeis(db, urlDono, { gerarSenha = () => randomBytes(
       await tx.$executeRawUnsafe(`GRANT CONNECT ON DATABASE "${banco}" TO ${papel}`)
     }
     for (const c of grants) await tx.$executeRawUnsafe(c)
+    await tx.$executeRawUnsafe(`GRANT ${RUNTIME_RESTRITO} TO omni_gestor_app WITH INHERIT TRUE, SET FALSE`)
   }, { timeout: 60_000, maxWait: 20_000 })
   const depois = await estado(db)
   if (depois.papeis.length !== PAPEIS.length || depois.papeis.some((p) => !p.login || p.excesso)) throw new Error('PAPEL_COM_EXCESSO')

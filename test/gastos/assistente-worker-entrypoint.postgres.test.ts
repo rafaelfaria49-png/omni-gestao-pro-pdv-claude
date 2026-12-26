@@ -1,7 +1,7 @@
 /**
  * Entrypoint OFICIAL do worker G006 (`workers/gastos/index.ts`) com o assistente G007/G008, em PROCESSO REAL:
  * Node 24 + `--conditions=react-server` + preload `server-only` + tsx, contra PostgreSQL descartável.
- * Duas conexões: papel `omni_gastos_worker` (fila) e runtime restrito `gm_g007_runtime` (não dono, sem BYPASSRLS).
+ * Duas conexões: papel `omni_gastos_worker` (fila) e runtime restrito `omni_gestor_app` (não dono, sem BYPASSRLS).
  * Transporte SIMULADO dentro do processo filho; nada sai da máquina.
  * O arquivo único do pacote Linux (`scripts/selfhost/build-gestor-money-worker.mjs`) passa pela mesma conversa, no modo
  * sob demanda: acorda com o sinal, atende e sai sozinho.
@@ -34,7 +34,7 @@ function entrypoint(env: Record<string, string>, opcoes: { reactServer?: boolean
     const filho = spawn(NODE, args, { cwd: RAIZ, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: {
       PATH: process.env.PATH ?? "", SYSTEMROOT: process.env.SYSTEMROOT ?? "", GESTOR_MONEY_ENABLED: "true",
       GASTOS_WORKER_ENV: "teste", GASTOS_WORKER_MODE: "SIMULADO", GASTOS_WORKER_DATABASE_URL: url("omni_gastos_worker"),
-      GASTOS_WORKER_ASSISTENTE: "ligado", GASTOS_WORKER_APP_DATABASE_URL: url("gm_g007_runtime"),
+      GASTOS_WORKER_ASSISTENTE: "ligado", GASTOS_WORKER_APP_DATABASE_URL: url("omni_gestor_app"),
       GASTOS_WORKER_CONCURRENCY: "2", WHATSAPP_CANAL_TOKEN_G007_SYNTHETIC: "synthetic-only-token", ...env } as unknown as NodeJS.ProcessEnv })
     let saida = ""
     filho.stdout!.on("data", (b: Buffer) => { saida += b.toString() }); filho.stderr!.on("data", (b: Buffer) => { saida += b.toString() })
@@ -72,7 +72,7 @@ suite("entrypoint real do worker G006 + assistente G007/G008", () => {
   beforeAll(async () => {
     await bancoG007()
     const [r] = await owner.$queryRaw<Array<{ sup: boolean; byp: boolean; dono: boolean }>>`SELECT rolsuper sup, rolbypassrls byp,
-      EXISTS(SELECT 1 FROM pg_class c WHERE c.relowner=r.oid) dono FROM pg_roles r WHERE rolname='gm_g007_runtime'`
+      EXISTS(SELECT 1 FROM pg_class c WHERE c.relowner=r.oid) dono FROM pg_roles r WHERE rolname='omni_gestor_app'`
     expect(r).toEqual({ sup: false, byp: false, dono: false }) // segunda conexão: papel restrito de verdade
   })
   afterAll(async () => { await encerrarG007() })
@@ -80,10 +80,10 @@ suite("entrypoint real do worker G006 + assistente G007/G008", () => {
   it("falha fechada: sem react-server, runtime dono do schema, mesma URL do worker ou modo STAGING", async () => {
     for (const [env, opcoes] of [[{}, { reactServer: false }], [{ GASTOS_WORKER_APP_DATABASE_URL: url("gm_g007_owner") }, {}],
       [{ GASTOS_WORKER_APP_DATABASE_URL: url("omni_gastos_worker") }, {}], [{ GASTOS_WORKER_MODE: "STAGING" }, {}],
-      [{ GASTOS_WORKER_APP_DATABASE_URL: "postgresql://gm_g007_runtime@db.example.com:5432/gastos_g006_test" }, {}]] as const) {
+      [{ GASTOS_WORKER_APP_DATABASE_URL: "postgresql://omni_gestor_app@db.example.com:5432/gastos_g006_test" }, {}]] as const) {
       const r = await entrypoint(env as Record<string, string>, opcoes)
       expect(r.eventos).toContainEqual({ evento: "FALHA_BOOTSTRAP", codigo: "CONFIG_INVALIDA" })
-      expect(r.saida).not.toMatch(/gm_g007_runtime@|password|token/i) // erro redigido
+      expect(r.saida).not.toMatch(/omni_gestor_app@|password|token/i) // erro redigido
     }
   })
 
