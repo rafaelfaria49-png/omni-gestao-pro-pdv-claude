@@ -71,6 +71,11 @@ beforeAll(async () => {
   writeFileSync(join(dir, "base.prisma"), execFileSync("git", ["show", `${BASE_REF}:prisma/schema.prisma`]).toString())
   writeFileSync(join(dir, "baseline.sql"), prismaCli(["migrate", "diff", "--from-empty", "--to-schema-datamodel", join(dir, "base.prisma"), "--script"]))
   prismaCli(["db", "execute", "--url", url, "--file", join(dir, "baseline.sql")])
+  // O datamodel não traz funções nem gatilhos. A paridade do Marketplace depende dos do estoque,
+  // que a base já tem: reaplica o SQL real para o ponto de partida ser o banco de verdade.
+  const estoqueBase = ["20261213103000_omni_stock_position_foundation", "20261213113000_omni_stock_atomic_holds"]
+  for (const n of [...estoqueBase].reverse()) prismaCli(["db", "execute", "--url", url, "--file", join(MIG_DIR, n, "down.sql")])
+  for (const n of estoqueBase) prismaCli(["db", "execute", "--url", url, "--file", join(MIG_DIR, n, "migration.sql")])
 
   // Dados legados (só colunas do schema da base).
   const seed = [
