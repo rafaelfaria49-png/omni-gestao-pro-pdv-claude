@@ -183,6 +183,7 @@ test("autoriza pelo HUB, identifica vendedor e pagina clássico e User Products 
   await expect(section.getByText("Conectado e validado")).toBeVisible()
   await expect(section.getByText("VENDEDOR-QA-745001 · 745001")).toBeVisible()
   await expect(section.getByText("Leitura e acesso offline")).toBeVisible()
+  await expect(section.getByText("O Mercado Livre inclui alterar dados da conta. O OmniGestão não usa.")).toBeVisible()
   await expect(page).not.toHaveURL(/code=|state=/)
 
   const publicPayload = await (await page.request.post(connections, { headers: headers(storeA) })).text()

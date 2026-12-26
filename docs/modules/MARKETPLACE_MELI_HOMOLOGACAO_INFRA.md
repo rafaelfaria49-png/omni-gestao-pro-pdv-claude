@@ -219,7 +219,7 @@ Depois do aceite do ingresso (nunca antes), na aplicação **de QA** do Mercado 
 | Redirect URI | `https://<host-qa-certificado>/api/marketplace/mercado-livre/callback`, exatamente igual a `MELI_OAUTH_REDIRECT_URI` |
 | PKCE | Ativado (S256) |
 | Permissões funcionais | **Usuários** (padrão) e **Publicação e sincronização** em **Somente leitura** |
-| Escopos | `read` + `offline_access` + URNs funcionais `:/read-only` (o backend recusa `write`, `:/read-write` e escopos desconhecidos) |
+| Escopos | `read` + `offline_access` + URNs funcionais `:/read-only` + escrita padrão da permissão **Usuários** (`urn:global:admin:{info,oauth,users}:/read-write` e o `write` que a acompanha); o backend recusa escrita em qualquer outra área e escopos desconhecidos |
 | Notificações | Desligadas nesta fase |
 | Vendedor | Usuário de teste `MLB` (`POST /users/test_user` com `{"site_id":"MLB"}`), credenciais no cofre |
 

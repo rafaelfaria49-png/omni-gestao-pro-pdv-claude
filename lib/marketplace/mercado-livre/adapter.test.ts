@@ -126,6 +126,21 @@ describe("contrato OAuth Mercado Livre", () => {
     await expect(adapter.refresh("previous-refresh")).resolves.toMatchObject({ sellerId, scopes })
   })
 
+  it("aceita a escrita padrão da permissão Usuários quando as demais áreas vêm só em leitura", async () => {
+    const scopes = [
+      "offline_access", "read",
+      "urn:global:admin:info:/read-only", "urn:global:admin:info:/read-write",
+      "urn:global:admin:oauth:/read-only", "urn:global:admin:oauth:/read-write",
+      "urn:global:admin:users:/read-only", "urn:global:admin:users:/read-write",
+      "urn:ml:mktp:publish-sync:/read-only", "write",
+    ]
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    request.mockResolvedValueOnce(tokenJson(scopes.join(" "))).mockResolvedValueOnce(tokenJson(scopes.join(" ")))
+    await expect(adapter.exchangeCode("test-code", "test-verifier")).resolves.toMatchObject({ sellerId, scopes })
+    await expect(adapter.refresh("previous-refresh")).resolves.toMatchObject({ sellerId, scopes })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
   it.each([
     ["offline_access", ["missing:read"]],
     ["read", ["missing:offline_access"]],
@@ -137,7 +152,15 @@ describe("contrato OAuth Mercado Livre", () => {
     ["read offline_access urn:ml:mktp:publish-sync:/read-only:/read-write", ["urn:ml:mktp:publish-sync:/read-only:/read-write"]],
     ["offline_access urn:ml:mktp:publish-sync:/read-only", ["missing:read"]],
     ["read offline_access <b>segredo</b>", ["[omitido]"]],
-  ])("recusa grant fora de somente leitura e registra só o nome do escopo (%s)", async (scope, details) => {
+    ["read offline_access write urn:global:admin:users:/read-only", ["write"]],
+    ["read offline_access write urn:global:admin:payments:/read-write", ["urn:global:admin:payments:/read-write", "write"]],
+    ["read offline_access write urn:ml:admin:users:/read-write", ["urn:ml:admin:users:/read-write", "write"]],
+    [
+      "read offline_access write urn:global:admin:users:/read-write urn:ml:mktp:publish-sync:/read-write",
+      ["urn:ml:mktp:publish-sync:/read-write", "write"],
+    ],
+    ["offline_access write urn:global:admin:users:/read-write", ["missing:read"]],
+  ])("recusa grant com escrita fora dos dados da conta ou incompleto e registra só o nome do escopo (%s)", async (scope, details) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     request.mockResolvedValueOnce(tokenJson(scope))
     await expect(adapter.exchangeCode("test-code", "test-verifier")).rejects.toMatchObject({ code: "insufficient_permissions" })
@@ -171,6 +194,7 @@ describe("contrato OAuth Mercado Livre", () => {
     await expect(adapter.identifySeller("fake-access")).resolves.toEqual({ id: sellerId, nickname: "QA", testAccount: true, siteStatus: "active" })
     expect(String(request.mock.calls[0][0])).toBe("https://api.mercadolibre.com/users/me")
     expect(request.mock.calls[0][1]?.headers).toMatchObject({ Authorization: "Bearer fake-access" })
+    expect(request.mock.calls[0][1]?.method).toBe("GET")
     request.mockResolvedValueOnce(Response.json({ id: "12", site_id: "MLA" }))
     await expect(adapter.identifySeller("fake-access")).rejects.toMatchObject({ code: "account_mismatch" })
   })

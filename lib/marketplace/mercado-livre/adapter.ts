@@ -75,6 +75,17 @@ const itemFields = Object.keys(itemResponse.shape).join(",")
 // domínio (ex.: urn:ml:mktp:publish-sync:/read-only). Escrita e Mercado Pago ficam de fora.
 const readOnlyScope = /^(?:read|offline_access|urn:(?:ml|global):[a-z0-9:_-]+:\/read-only)$/
 
+// Única escrita tolerada: a da permissão "Usuários" (dados da conta), que o canal liga por padrão
+// em todo app e devolve junto do `write` genérico. Este adapter não envia escrita a nenhuma rota.
+const accountDefaultScopes = new Set(["info", "oauth", "users"].map((area) => `urn:global:admin:${area}:/read-write`))
+
+// `write` só passa quando é explicado por esses padrões; com escrita em outra área, ou sozinho, é recusado.
+function refusedScopes(scopes: string[]) {
+  const refused = scopes.filter((scope) => scope !== "write" && !readOnlyScope.test(scope) && !accountDefaultScopes.has(scope))
+  const explained = !refused.length && scopes.some((scope) => accountDefaultScopes.has(scope))
+  return scopes.includes("write") && !explained ? [...refused, "write"] : refused
+}
+
 // Só nomes técnicos do provedor chegam ao log: nunca token, code, state, conta ou corpo da resposta.
 function logDenied(reason: "scope" | "http_403" | "unauthorized_client", details: string[]) {
   const names = details.slice(0, 30).map((name) => /^[A-Za-z0-9:/_.-]{1,80}$/.test(name) ? name : "[omitido]")
@@ -222,7 +233,7 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
     const body = new URLSearchParams({ ...params, client_id: this.config.clientId, client_secret: this.config.clientSecret })
     const grant = parse(grantResponse, await this.request("/oauth/token", { body }))
     const scopes = [...new Set(grant.scope.split(/\s+/).filter(Boolean))].sort()
-    const refused = scopes.filter((scope) => !readOnlyScope.test(scope))
+    const refused = refusedScopes(scopes)
     const missing = ["read", "offline_access"].filter((scope) => !scopes.includes(scope))
     if (refused.length || missing.length) {
       logDenied("scope", [...refused, ...missing.map((scope) => `missing:${scope}`)])

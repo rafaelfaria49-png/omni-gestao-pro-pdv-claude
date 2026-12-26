@@ -213,7 +213,11 @@ export function MercadoLivreConnection({ storeId, connection, refetch }: {
             {connection.seller.testAccount && <dd className="text-xs text-muted-foreground">Usuário de teste Mercado Livre</dd>}
           </div>
           {connection.seller.siteStatus && <div><dt className="text-xs text-muted-foreground">Status da conta</dt><dd>{connection.seller.siteStatus}</dd></div>}
-          {connection.scopes.length > 0 && <div><dt className="text-xs text-muted-foreground">Permissões</dt><dd>Leitura e acesso offline</dd></div>}
+          {connection.scopes.length > 0 && <div className="min-w-0">
+            <dt className="text-xs text-muted-foreground">Permissões</dt>
+            <dd>Leitura e acesso offline</dd>
+            {connection.scopes.includes("write") && <dd className="text-xs text-muted-foreground">O Mercado Livre inclui alterar dados da conta. O OmniGestão não usa.</dd>}
+          </div>}
         </dl>
       )}
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
