@@ -45,6 +45,7 @@ vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLiv
 vi.mock("@/app/actions/estoque", () => ({ getEstoqueResumo: vi.fn(async () => null) }))
 vi.mock("@/app/actions/cadastro-nomes", () => ({ carregarNomesDaLoja: vi.fn(async () => ({ podeMudar: false, nomes: { categoria: [], marca: [], fornecedor: [], servico: [] }, feitas: [] })), juntarNomesDaLoja: vi.fn(), desfazerNomesDaLoja: vi.fn() }))
 vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEmpresaPorCnpj: vi.fn(), buscarEnderecoPorCep: vi.fn() }))
+vi.mock("@/app/actions/cadastro-clube", () => ({ carregarClubeDasCategorias: vi.fn(async () => null), ligarCategoriaAoClube: vi.fn() }))
 vi.mock("@/app/actions/cadastros", () => ({
   listCategorias: vi.fn(async () => []), listMarcas: vi.fn(async () => []),
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),

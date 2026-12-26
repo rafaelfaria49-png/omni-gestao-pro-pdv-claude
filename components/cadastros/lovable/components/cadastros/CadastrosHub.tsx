@@ -23,6 +23,9 @@ import {
 import { ProductAIModal, InteligenciaCadastros } from "./produto-ia";
 import { NomesRepetidosCartao, useNomesDaLoja } from "./NomesRepetidos";
 import { SugestoesNomes } from "./sugestoes-nomes";
+import { ESCOLHA_O_GRUPO, GRUPO_NO_CLUBE, OpcoesDoClube, PerguntaClube, precisaDeGrupo, SEM_CASHBACK } from "./clube-categoria";
+import { grupoDoNome } from "@/lib/loyalty/category-groups";
+import { ligarCategoriaAoClube } from "@/app/actions/cadastro-clube";
 import { juntarNomesDaLoja } from "@/app/actions/cadastro-nomes";
 import type { ProdutoExistenteResumo } from "@/lib/cadastros/produto-ficha/conferencia";
 import { MovimentacaoEstoqueModal, HistoricoEstoqueGeralModal } from "./MovimentacaoEstoqueModal";
@@ -2074,6 +2077,8 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
   const [mode, setMode] = useState<"categoria" | "marca">("categoria");
   const [catType, setCatType] = useState<"produto" | "servico" | "equipamento" | "geral">("produto");
   const [editingId, setEditingId] = useState<string | null>(null);
+  /** O que já foi mexido na janela aberta; `undefined` = continua como abriu. */
+  const [rascunho, setRascunho] = useState<{ nome?: string; tipo?: string; grupo?: string }>({});
 
   const nomeRef = useRef<HTMLInputElement | null>(null);
   const typeRef = useRef<HTMLSelectElement | null>(null);
@@ -2094,6 +2099,24 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
     mode === "marca"
       ? (editingMarca?.active === false ? "Inativo" : "Ativo")
       : (editingCategoria?.active === false ? "Inativo" : "Ativo");
+
+  const abrir = (kind: "categoria" | "marca", tipo: typeof catType, id: string | null) => {
+    setMode(kind);
+    setCatType(tipo);
+    setEditingId(id);
+    setRascunho({});
+    m.openIt();
+  };
+
+  // Clube: categoria de produto fora de um grupo deixa os produtos sem cashback.
+  const clube = nomes.dados?.clube;
+  const tipoNaJanela = rascunho.tipo ?? modalTypeDefault;
+  const nomeNaJanela = (rascunho.nome ?? modalNameDefault).trim();
+  /** Repetir um nome da lista reativa a categoria que já existe, com a grafia dela. */
+  const nomeQueFica = (nome: string) => (editingId ? nome : encontrarNomeDuplicado(nome, cats.filter((c) => c.type === "produto"), (c) => c.name)?.name ?? nome);
+  // Categoria que já é de produto abre na situação de hoje; nova abre sem escolha.
+  const grupoDeHoje = clube && editingCategoria?.type === "produto" ? grupoDoNome(clube, editingCategoria.name)?.code ?? SEM_CASHBACK : "";
+  const grupoEscolhido = rascunho.grupo ?? grupoDeHoje;
 
   const refresh = useMemo(
     () => async () => {
@@ -2139,12 +2162,7 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
             action={
               <button
                 className="flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"
-                onClick={() => {
-                  setMode(g.kind);
-                  setCatType(g.catType);
-                  setEditingId(null);
-                  m.openIt();
-                }}
+                onClick={() => abrir(g.kind, g.catType, null)}
               >
                 <Plus className="h-3 w-3" /> Novo
               </button>
@@ -2163,12 +2181,7 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
                   type="button"
                   className="flex min-h-9 min-w-0 items-center gap-1 rounded-l-lg py-1.5 pl-3 pr-1 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   title={`Editar ${i.name}`}
-                  onClick={() => {
-                    setMode(g.kind);
-                    setEditingId(i.id);
-                    setCatType(g.catType);
-                    m.openIt();
-                  }}
+                  onClick={() => abrir(g.kind, g.catType, i.id)}
                 >
                   <Badge tone={g.t}>•</Badge>
                   <span className="truncate">{i.name}</span>
@@ -2238,17 +2251,26 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" key={m.open ? "open" : "closed"}>
           <Field label="Nome" span={2} required>
-            <Input ref={nomeRef} defaultValue={modalNameDefault} />
+            <Input ref={nomeRef} defaultValue={modalNameDefault} onChange={(e) => { const nome = e.target.value; setRascunho((r) => ({ ...r, nome })); }} />
           </Field>
           {mode === "categoria" && (
             <Field label="Tipo" span={2}>
-              <Select ref={typeRef} defaultValue={modalTypeDefault}>
+              <Select ref={typeRef} defaultValue={modalTypeDefault} onChange={(e) => { const tipo = e.target.value; setRascunho((r) => ({ ...r, tipo })); }}>
                 <option value="produto">Produto</option>
                 <option value="servico">Serviço</option>
                 {technical && <option value="equipamento">Linha de equipamento</option>}
                 <option value="geral">Tag geral</option>
               </Select>
             </Field>
+          )}
+          {mode === "categoria" && tipoNaJanela === "produto" && clube && (
+            grupoDoNome(clube, nomeQueFica(nomeNaJanela)) || !clube.podeLigar ? (
+              <div className="col-span-full min-w-0"><PerguntaClube clube={clube} nome={nomeQueFica(nomeNaJanela)} valor="" onMudar={() => {}} /></div>
+            ) : (
+              <Field label={GRUPO_NO_CLUBE} span={2}>
+                <Select value={grupoEscolhido} disabled={saving} onChange={(e) => { const grupo = e.target.value; setRascunho((r) => ({ ...r, grupo })); }}><OpcoesDoClube clube={clube} /></Select>
+              </Field>
+            )
           )}
           <Field label="Status" span={2}>
             <Select ref={statusRef} defaultValue={modalStatusDefault}>
@@ -2296,11 +2318,19 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
                     nomeRef.current?.focus();
                     return;
                   }
+                  // Salvou antes de o Clube responder: espera, e a pergunta aparece se for preciso.
+                  const doProduto = mode === "categoria" && tipoAlvo === "produto";
+                  const noClube = doProduto ? (nomes.dados ?? (await nomes.recarregar()))?.clube : null;
+                  const faltaGrupo = active && precisaDeGrupo(noClube, nomeQueFica(name));
+                  if (faltaGrupo && !grupoEscolhido) {
+                    toast.error(ESCOLHA_O_GRUPO);
+                    return;
+                  }
                   // Só o nome mudou: os produtos que o usam mudam junto, na mesma gravação.
                   const emUso = mode === "marca" ? "marca" : tipoAlvo === "produto" ? "categoria" : tipoAlvo === "servico" ? "servico" : null;
                   const eraAtivo = mode === "marca" ? editingMarca?.active : editingCategoria?.active;
                   if (editingId && atualNome && emUso && nomes.dados?.podeMudar && atualNome !== name && active && eraAtivo && (mode === "marca" || editingCategoria?.type === tipoAlvo)) {
-                    const r = await juntarNomesDaLoja(storeId, { tipo: emUso, trocas: [{ de: [atualNome], para: name }] });
+                    const r = await juntarNomesDaLoja(storeId, { tipo: emUso, trocas: [{ de: [atualNome], para: name, ...(faltaGrupo ? { grupo: grupoEscolhido === SEM_CASHBACK ? null : grupoEscolhido } : {}) }] });
                     if (!r.ok) { toast.error(r.message); return; }
                     notifyCatalogChanged(storeId);
                     await Promise.all([refresh(), nomes.recarregar()]);
@@ -2323,12 +2353,22 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
                       rawType === "produto" || rawType === "servico" || rawType === "equipamento" || rawType === "geral"
                         ? rawType
                         : "geral";
-                    await upsertCategoria(storeId, {
+                    const salva = await upsertCategoria(storeId, {
                       id: editingCategoria?.id,
                       name,
                       type: t,
                       active,
                     });
+                    if (faltaGrupo && grupoEscolhido !== SEM_CASHBACK) {
+                      const r = await ligarCategoriaAoClube(storeId, { nome: salva.name, grupo: grupoEscolhido });
+                      if (!r.ok) {
+                        await Promise.all([refresh(), nomes.recarregar()]);
+                        setEditingId(null);
+                        m.close();
+                        toast.error(`A categoria foi salva, mas não entrou no Clube. ${r.message} Depois, abra a categoria e escolha o grupo.`);
+                        return;
+                      }
+                    }
                   }
                   await Promise.all([refresh(), nomes.recarregar()]);
                   setEditingId(null);

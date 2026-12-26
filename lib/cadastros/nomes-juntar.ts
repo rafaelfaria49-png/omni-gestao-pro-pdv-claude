@@ -16,7 +16,8 @@ import type { Prisma } from "@/generated/prisma"
 
 export const TIPOS_DE_NOME = ["categoria", "marca", "fornecedor", "servico"] as const
 export type TipoNome = (typeof TIPOS_DE_NOME)[number]
-export type TrocaDeNome = { de: string[]; para: string }
+/** `grupo` (só categoria): grupo do Clube escolhido para o nome final; `null` = sem cashback, escolhido pela pessoa. */
+export type TrocaDeNome = { de: string[]; para: string; grupo?: string | null }
 export type JuncaoFeita = { id: string; tipo: TipoNome; quando: string; quem: string; trocas: TrocaDeNome[]; registros: number; desfeita: boolean }
 export type ResultadoNomes = { ok: true; registros: number } | { ok: false; message: string }
 
@@ -83,7 +84,7 @@ function lerTrocas(tipo: TipoNome, bruto: unknown): TrocaDeNome[] {
       if (vistos.has(nome)) throw new NomesInvalidos(`“${nome}” aparece em duas mudanças. Deixe em uma só.`)
       vistos.add(nome)
     }
-    return { de, para }
+    return { de, para, ...(tipo === "categoria" && (t?.grupo === null || typeof t?.grupo === "string") ? { grupo: t.grupo } : {}) }
   })
   // A vira B e B vira C na mesma leva: o resultado dependeria da ordem.
   for (const t of trocas) {
@@ -186,9 +187,12 @@ function resposta(e: unknown): ResultadoNomes {
   return { ok: false, message: FALHOU }
 }
 
-export async function juntarNomes(ctx: Contexto, tipo: TipoNome, entrada: unknown): Promise<ResultadoNomes> {
+/** `antes` roda com as trocas já conferidas e fora da transação; a mensagem que ele devolver cancela tudo. */
+export async function juntarNomes(ctx: Contexto, tipo: TipoNome, entrada: unknown, antes?: (trocas: TrocaDeNome[]) => Promise<string | null>): Promise<ResultadoNomes> {
   try {
     const trocas = lerTrocas(tipo, entrada)
+    const impedimento = await antes?.(trocas)
+    if (impedimento) throw new NomesInvalidos(impedimento)
     const destino = new Map(trocas.flatMap((t) => t.de.map((nome) => [nome, t.para] as const)))
     return await prisma.$transaction(async (tx) => {
       const itens = (await lerItens(tx, ctx.storeId, tipo, { nomes: [...destino.keys()] }))
