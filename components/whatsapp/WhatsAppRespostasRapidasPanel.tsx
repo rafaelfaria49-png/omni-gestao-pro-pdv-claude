@@ -1,314 +1,134 @@
 "use client"
 
+/** WhatsApp HUB · Respostas prontas: textos que o atendente escolhe na conversa. Nenhuma sai sozinha. */
 import { useCallback, useEffect, useState } from "react"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Switch } from "@/components/ui/switch"
-import { Textarea } from "@/components/ui/textarea"
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { Hash, Pencil, Plus } from "lucide-react"
-import { toast } from "sonner"
-import { PremiumEmptyState } from "./agentic-ui"
-import { PreviewDrawer } from "./whatsapp-preview-ui"
+import { cn } from "@/lib/utils"
+import { botao, campo, corDoTom, type WaQuickReply } from "./hub/comum"
 
-type WaQuickReply = {
-  id: string
-  shortcut: string
-  title: string
-  body: string
-  category: string
-  ativo: boolean
-}
+type Formulario = Omit<WaQuickReply, "id">
+const VAZIO: Formulario = { shortcut: "", title: "", body: "", category: "", ativo: true }
+const semBarra = (s: string) => s.replace(/^\//, "")
+const rotulo = "block min-w-0 text-sm font-medium text-foreground"
+const entrada = cn(campo, "mt-1.5 h-11 w-full px-3.5 font-normal")
 
-type FormState = { shortcut: string; title: string; body: string; category: string; ativo: boolean }
-
-const EMPTY_FORM: FormState = { shortcut: "", title: "", body: "", category: "", ativo: true }
-
-export function WhatsAppRespostasRapidasPanel({
-  apiHeaders,
-}: {
-  apiHeaders: Record<string, string> | null
-}) {
-  const [replies, setReplies] = useState<WaQuickReply[]>([])
-  const [loading, setLoading] = useState(true)
-  const [drawer, setDrawer] = useState<{ mode: "new" | "edit"; reply?: WaQuickReply } | null>(null)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-
-  const load = useCallback(async () => {
-    if (!apiHeaders) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    try {
-      const res = await fetch("/api/whatsapp/quick-replies", { headers: apiHeaders })
-      const data = (await res.json()) as { ok?: boolean; quickReplies?: WaQuickReply[] }
-      if (data.ok && Array.isArray(data.quickReplies)) setReplies(data.quickReplies)
-    } catch {
-      /* keep previous */
-    } finally {
-      setLoading(false)
-    }
-  }, [apiHeaders])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  async function remove(id: string) {
-    if (!apiHeaders) return
-    const res = await fetch(`/api/whatsapp/quick-replies/${id}`, { method: "DELETE", headers: apiHeaders })
-    if (res.ok) {
-      setReplies((prev) => prev.filter((r) => r.id !== id))
-      toast.success("Resposta rápida removida")
-    } else {
-      toast.error("Falha ao excluir resposta")
-    }
-  }
-
-  if (!apiHeaders) {
-    return <p className="p-6 text-sm text-muted-foreground">Selecione uma loja ativa.</p>
-  }
-
-  if (loading) {
-    return (
-      <div className="space-y-3 p-4 md:p-6">
-        {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="glass-card h-14 animate-pulse rounded-xl" />
-        ))}
-      </div>
-    )
-  }
-
-  return (
-    <div className="space-y-4 p-4 md:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-foreground">Respostas Rápidas</h2>
-          <p className="text-sm text-muted-foreground">
-            Mensagens prontas com atalho, usadas manualmente pelo atendente na Caixa de Entrada.
-          </p>
-        </div>
-        <Button size="sm" onClick={() => setDrawer({ mode: "new" })}>
-          <Plus className="mr-1 h-3.5 w-3.5" />
-          Nova resposta rápida
-        </Button>
-      </div>
-
-      {replies.length === 0 ? (
-        <PremiumEmptyState
-          icon={Hash}
-          title="Nenhuma resposta rápida ainda"
-          description="Crie atalhos para agilizar o atendimento manual (ex.: /garantia, /horario)."
-        />
-      ) : (
-        <div className="glass-card overflow-hidden rounded-xl">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-border/60 bg-muted/20 text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Título / atalho</th>
-                <th className="px-4 py-2.5 font-medium">Prévia</th>
-                <th className="px-4 py-2.5 font-medium">Categoria</th>
-                <th className="px-4 py-2.5 font-medium">Status</th>
-                <th className="px-4 py-2.5" />
-              </tr>
-            </thead>
-            <tbody>
-              {replies.map((r) => (
-                <tr key={r.id} className="border-b border-border/40 last:border-0 hover:bg-muted/20">
-                  <td className="px-4 py-3">
-                    <p className="font-medium text-foreground">{r.title}</p>
-                    <code className="text-[11px] text-muted-foreground">/{r.shortcut.replace(/^\//, "")}</code>
-                  </td>
-                  <td className="max-w-xs truncate px-4 py-3 text-xs text-muted-foreground">{r.body}</td>
-                  <td className="px-4 py-3">
-                    <Badge variant="secondary" className="text-[10px]">{r.category || "Geral"}</Badge>
-                  </td>
-                  <td className="px-4 py-3">
-                    <Badge variant={r.ativo ? "default" : "outline"} className="text-[10px]">
-                      {r.ativo ? "Ativo" : "Inativo"}
-                    </Badge>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setDrawer({ mode: "edit", reply: r })}>
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <p className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/20 p-3 text-[11px] leading-relaxed text-muted-foreground">
-        💬 Respostas rápidas são usadas manualmente pelo atendente. Não disparam automações sozinhas. Ação
-        real — criar, editar, ativar/inativar e excluir persistem de verdade.
-      </p>
-
-      {drawer && (
-        <QuickReplyDrawer
-          mode={drawer.mode}
-          reply={drawer.reply}
-          apiHeaders={apiHeaders}
-          onClose={() => setDrawer(null)}
-          onSaved={load}
-          onRequestDelete={(id) => setDeleteId(id)}
-        />
-      )}
-
-      <AlertDialog open={!!deleteId} onOpenChange={(open) => !open && setDeleteId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remover resposta rápida?</AlertDialogTitle>
-            <AlertDialogDescription>Esta ação não pode ser desfeita.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <Button
-              variant="destructive"
-              onClick={async () => {
-                if (deleteId) {
-                  await remove(deleteId)
-                  setDeleteId(null)
-                  setDrawer(null)
-                }
-              }}
-            >
-              Remover
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
-  )
-}
-
-function QuickReplyDrawer({
-  mode,
-  reply,
-  apiHeaders,
-  onClose,
-  onSaved,
-  onRequestDelete,
-}: {
-  mode: "new" | "edit"
-  reply?: WaQuickReply
+function FormularioResposta({ resposta, apiHeaders, onFechar, onSalvou }: {
+  resposta: WaQuickReply | null
   apiHeaders: Record<string, string>
-  onClose: () => void
-  onSaved: () => void
-  onRequestDelete: (id: string) => void
+  onFechar: () => void
+  onSalvou: () => void
 }) {
-  const [form, setForm] = useState<FormState>(
-    reply
-      ? { shortcut: reply.shortcut, title: reply.title, body: reply.body, category: reply.category, ativo: reply.ativo }
-      : EMPTY_FORM
-  )
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState("")
+  const [form, setForm] = useState<Formulario>(resposta ?? VAZIO)
+  const [ocupado, setOcupado] = useState(false)
+  const [erro, setErro] = useState("")
+  const [excluindo, setExcluindo] = useState(false)
+  const mudar = (parte: Partial<Formulario>) => setForm((f) => ({ ...f, ...parte }))
 
-  async function save() {
-    const shortcut = form.shortcut.replace(/^\//, "").trim()
-    if (!shortcut) return setError("Atalho obrigatório.")
-    if (!form.title.trim()) return setError("Título obrigatório.")
-    if (!form.body.trim()) return setError("Mensagem obrigatória.")
-
-    setSaving(true)
-    setError("")
+  async function chamar(metodo: "POST" | "PATCH" | "DELETE", corpo?: Formulario) {
+    setOcupado(true)
+    setErro("")
     try {
-      const url = mode === "edit" && reply ? `/api/whatsapp/quick-replies/${reply.id}` : "/api/whatsapp/quick-replies"
-      const method = mode === "edit" ? "PATCH" : "POST"
-      const res = await fetch(url, {
-        method,
-        headers: apiHeaders,
-        body: JSON.stringify({
-          shortcut,
-          title: form.title.trim(),
-          body: form.body,
-          category: form.category.trim(),
-          ativo: form.ativo,
-        }),
+      const res = await fetch(resposta ? `/api/whatsapp/quick-replies/${resposta.id}` : "/api/whatsapp/quick-replies", {
+        method: metodo, headers: apiHeaders, ...(corpo ? { body: JSON.stringify(corpo) } : {}),
       })
-      const data = (await res.json()) as { error?: string }
-      if (!res.ok) {
-        setError(data.error ?? "Erro ao salvar.")
-        return
-      }
-      toast.success(mode === "edit" ? "Resposta atualizada" : "Resposta criada")
-      onSaved()
-      onClose()
+      if (res.ok) { onSalvou(); return onFechar() }
+      setErro(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Não consegui salvar. Tente de novo.")
+    } catch {
+      setErro("Sem conexão. Tente de novo.")
     } finally {
-      setSaving(false)
+      setOcupado(false)
     }
+  }
+  function salvar() {
+    const corpo = {
+      title: form.title.trim(), shortcut: semBarra(form.shortcut).trim(), body: form.body.trim(), category: form.category.trim(), ativo: form.ativo,
+    }
+    if (!corpo.title) return setErro("Escreva o nome da resposta.")
+    if (!corpo.shortcut) return setErro("Escreva o atalho.")
+    if (!corpo.body) return setErro("Escreva a mensagem.")
+    void chamar(resposta ? "PATCH" : "POST", corpo)
   }
 
   return (
-    <PreviewDrawer
-      title={mode === "new" ? "Nova resposta rápida" : "Editar resposta rápida"}
-      badge="Ação real"
-      subtitle="Atalho reutilizável pelo atendente"
-      onClose={onClose}
-      footer={
-        <>
-          {mode === "edit" && reply && (
-            <Button variant="outline" className="mr-auto text-destructive" onClick={() => onRequestDelete(reply.id)}>
-              Excluir
-            </Button>
-          )}
-          <Button variant="outline" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button onClick={() => void save()} disabled={saving}>
-            {saving ? "Salvando…" : mode === "new" ? "Criar resposta" : "Salvar alterações"}
-          </Button>
-        </>
-      }
-    >
-      <p className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/20 p-3 text-[11px] leading-relaxed text-muted-foreground">
-        💬 Usada manualmente pelo atendente. Não dispara automação — ação real, persiste ao salvar.
-      </p>
-      {error && <p className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-600">{error}</p>}
-      <div className="space-y-1.5">
-        <Label className="text-xs">Título</Label>
-        <Input value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder="Garantia" />
-      </div>
-      <div className="space-y-1.5">
-        <Label className="text-xs">Atalho</Label>
-        <div className="relative">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-sm text-muted-foreground">/</span>
-          <Input
-            className="pl-6 font-mono"
-            value={form.shortcut.replace(/^\//, "")}
-            onChange={(e) => setForm((f) => ({ ...f, shortcut: e.target.value.replace(/\s/g, "") }))}
-            placeholder="garantia"
-          />
+    <Dialog open onOpenChange={(aberto) => { if (!aberto) onFechar() }}>
+      <DialogContent className="max-h-[88dvh] overflow-y-auto bg-card sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{excluindo ? "Excluir resposta?" : resposta ? "Editar resposta" : "Nova resposta"}</DialogTitle>
+          <DialogDescription>{excluindo ? `"${resposta?.title}" some da lista. Não dá para desfazer.` : "Só sai quando alguém escolher e enviar na conversa."}</DialogDescription>
+        </DialogHeader>
+        {erro && <p role="alert" className={cn("text-sm font-medium", corDoTom.problema)}>{erro}</p>}
+        {excluindo ? (
+          <div className="flex min-w-0 gap-2">
+            <button type="button" disabled={ocupado} onClick={() => setExcluindo(false)} className={cn(botao.contorno, "flex-1")}>Cancelar</button>
+            <button type="button" disabled={ocupado} onClick={() => void chamar("DELETE")} className={cn(botao.principal, "flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90")}>Excluir</button>
+          </div>
+        ) : (
+          <form className="min-w-0 space-y-4" onSubmit={(e) => { e.preventDefault(); salvar() }}>
+            <label className={rotulo}>Nome<input className={entrada} value={form.title} placeholder="Garantia" onChange={(e) => mudar({ title: e.target.value })} /></label>
+            <label className={rotulo}>Atalho
+              <input className={entrada} value={semBarra(form.shortcut)} placeholder="garantia" onChange={(e) => mudar({ shortcut: e.target.value.replace(/\s/g, "") })} />
+              <span className="mt-1 block text-[13px] font-normal text-muted-foreground">Na conversa, escreva /{semBarra(form.shortcut) || "garantia"} para achar rápido.</span>
+            </label>
+            <label className={rotulo}>Mensagem<textarea rows={5} className={cn(campo, "field-sizing-content mt-1.5 max-h-[40vh] w-full px-3.5 py-2.5 font-normal leading-normal")} value={form.body} onChange={(e) => mudar({ body: e.target.value })} /></label>
+            <label className="flex min-h-11 min-w-0 cursor-pointer items-center justify-between gap-4 text-sm font-medium text-foreground">Mostrar na conversa<Switch checked={form.ativo} onCheckedChange={(v) => mudar({ ativo: v })} /></label>
+            <div className="flex min-w-0 gap-2">
+              <button type="submit" disabled={ocupado} className={cn(botao.principal, "flex-1")}>{ocupado ? "Salvando…" : "Salvar"}</button>
+              {resposta && <button type="button" disabled={ocupado} onClick={() => setExcluindo(true)} className={botao.texto}>Excluir</button>}
+            </div>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function WhatsAppRespostasRapidasPanel({ apiHeaders }: { apiHeaders: Record<string, string> }) {
+  const [respostas, setRespostas] = useState<WaQuickReply[] | null>(null)
+  const [falhou, setFalhou] = useState(false)
+  const [aberta, setAberta] = useState<WaQuickReply | "nova" | null>(null)
+
+  const carregar = useCallback(async () => {
+    setFalhou(false)
+    const dados = await fetch("/api/whatsapp/quick-replies", { headers: apiHeaders })
+      .then((r) => (r.ok ? (r.json() as Promise<{ quickReplies?: WaQuickReply[] }>) : null), () => null)
+      .catch(() => null)
+    if (dados) setRespostas(dados.quickReplies ?? [])
+    else setFalhou(true)
+  }, [apiHeaders])
+  useEffect(() => { void carregar() }, [carregar])
+
+  return (
+    <div className="min-w-0 space-y-4">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-60">
+          <h2 className="text-lg font-semibold text-foreground">Respostas prontas</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Textos para usar na conversa sem digitar tudo de novo.</p>
         </div>
+        <button type="button" onClick={() => setAberta("nova")} className={botao.principal}>Nova resposta</button>
       </div>
-      <div className="space-y-1.5">
-        <Label className="text-xs">Categoria</Label>
-        <Input value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))} placeholder="Geral, Assistência, Vendas, Pós-venda…" />
-      </div>
-      <div className="space-y-1.5">
-        <Label className="text-xs">Mensagem</Label>
-        <Textarea rows={5} value={form.body} onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))} />
-      </div>
-      <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5">
-        <div>
-          <p className="text-sm font-medium">Ativa</p>
-          <p className="text-[11px] text-muted-foreground">Disponível na lista de respostas rápidas.</p>
+      {falhou ? (
+        <div className="py-8 text-center text-sm text-muted-foreground">
+          <p>Não consegui abrir as respostas.</p>
+          <button type="button" onClick={() => void carregar()} className={cn(botao.contorno, "mt-3")}>Tentar de novo</button>
         </div>
-        <Switch checked={form.ativo} onCheckedChange={(v) => setForm((f) => ({ ...f, ativo: v }))} />
-      </div>
-    </PreviewDrawer>
+      ) : !respostas ? <p role="status" className="py-8 text-center text-sm text-muted-foreground">Carregando…</p>
+        : !respostas.length ? <p className="py-8 text-center text-sm text-muted-foreground">Crie a primeira: horário de funcionamento, endereço ou garantia costumam ajudar.</p> : (
+          <ul className="min-w-0 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+            {respostas.map((r) => (
+              <li key={r.id} className="min-w-0">
+                <button type="button" onClick={() => setAberta(r)} className="block w-full min-w-0 px-4 py-3.5 text-left hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                  <span className="flex min-w-0 items-baseline justify-between gap-3">
+                    <span className="truncate text-[15px] font-semibold text-foreground">{r.title}</span>
+                    <span className="shrink-0 text-[13px] text-muted-foreground">{r.ativo ? `/${semBarra(r.shortcut)}` : "Escondida"}</span>
+                  </span>
+                  <span className="mt-0.5 line-clamp-2 break-words text-sm text-muted-foreground">{r.body}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      {aberta && <FormularioResposta resposta={aberta === "nova" ? null : aberta} apiHeaders={apiHeaders} onFechar={() => setAberta(null)} onSalvou={() => void carregar()} />}
+    </div>
   )
 }

@@ -177,7 +177,7 @@ export async function prepararArquivo(arquivo: File): Promise<FotoNova> {
   let bitmap: ImageBitmap
   try { bitmap = await createImageBitmap(arquivo, { imageOrientation: "from-image" }) } catch { throw new Error(`"${arquivo.name}" não é uma foto que este navegador consiga abrir. Use JPG, PNG ou WebP.`) }
   try {
-    if (Math.max(bitmap.width, bitmap.height) < FOTO_LADO_MIN) throw new Error(`"${arquivo.name}" é pequena demais para o anúncio.`)
+    if (Math.max(bitmap.width, bitmap.height) < FOTO_LADO_MIN) throw new Error(`"${arquivo.name}" é pequena demais. Use uma maior.`)
     const { width, height } = medidaReduzida(bitmap.width, bitmap.height)
     return await paraJpeg(desenhar(width, height, (ctx) => ctx.drawImage(bitmap, 0, 0, width, height)))
   } finally { bitmap.close() }

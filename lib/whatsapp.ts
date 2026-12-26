@@ -270,6 +270,19 @@ export async function sendDocumentByMediaId(
   )
 }
 
+/** Foto já enviada à Meta por `uploadMedia` (por id, nunca por link). */
+export async function sendImageByMediaId(
+  creds: WhatsAppCloudCredentials,
+  input: { toDigits: string; mediaId: string; caption?: string },
+  signal?: AbortSignal
+): Promise<GraphSendResponse> {
+  const to = assertValidWhatsAppRecipientDigits(input.toDigits)
+  const id = (input.mediaId ?? "").trim()
+  if (!id) throw new Error("mediaId obrigatório")
+  const cap = (input.caption ?? "").trim()
+  return postMessages(creds, { messaging_product: "whatsapp", to, type: "image", image: { id, ...(cap ? { caption: cap } : {}) } }, signal)
+}
+
 export function firstOutboundWamid(res: GraphSendResponse): string {
   const id = res.messages?.[0]?.id
   return typeof id === "string" ? id : ""
