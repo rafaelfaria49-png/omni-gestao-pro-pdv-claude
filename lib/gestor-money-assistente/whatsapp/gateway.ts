@@ -351,6 +351,8 @@ async function processar(
     }
 
     const ehAudio = conteudo.tipo === "audio"
+    // Na última tentativa a falha passageira vira resposta: a pessoa nunca fica no silêncio.
+    const tentarDeNovo = claim.tentativasCiclo < claim.limiteTentativas
     const downloader = d.downloaderMidia ?? criarDownloaderMidiaMeta()
     let credenciais: { phoneNumberId: string; accessToken: string } | undefined
     if (!d.downloaderMidia) {
@@ -377,7 +379,7 @@ async function processar(
     })
 
     if (!dl.ok) {
-      if (dl.transitorio) throw new ErroMidiaTransitorio(dl.codigo)
+      if (dl.transitorio && tentarDeNovo) throw new ErroMidiaTransitorio(dl.codigo)
       await auditarMidia(app, "MIDIA_REJEITADA", vinculo.adminUserId, vinculo.id)
       await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: null, mensagens: [dl.mensagemUsuario] })
       return
@@ -406,7 +408,7 @@ async function processar(
           providerAudio
         )
         if (!resAudio.ok) {
-          if (resAudio.transitorio) throw new ErroMidiaTransitorio(resAudio.codigo)
+          if (resAudio.transitorio && tentarDeNovo) throw new ErroMidiaTransitorio(resAudio.codigo)
           await auditarMidia(
             app,
             resAudio.codigo === "INJECAO_DETECTADA" ? "MIDIA_INJECAO_BLOQUEADA" : "MIDIA_REJEITADA",
@@ -442,7 +444,7 @@ async function processar(
           providerDoc
         )
         if (!resDoc.ok) {
-          if (resDoc.transitorio) throw new ErroMidiaTransitorio(resDoc.codigo)
+          if (resDoc.transitorio && tentarDeNovo) throw new ErroMidiaTransitorio(resDoc.codigo)
           await auditarMidia(
             app,
             resDoc.codigo === "INJECAO_DETECTADA" ? "MIDIA_INJECAO_BLOQUEADA" : "MIDIA_REJEITADA",

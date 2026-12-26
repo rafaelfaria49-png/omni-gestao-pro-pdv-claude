@@ -480,6 +480,13 @@ export function efeitoFinanceiroDoDocumento(
 }
 
 /** Diagnostica honestamente as capacidades multimodais a partir das variáveis de ambiente. */
+/** 429 por falta de crédito não se resolve sozinho: repetir só atrasa a resposta à pessoa. */
+export async function semCreditoNoProvedor(res: Response): Promise<boolean> {
+  if (res.status !== 429) return false
+  const corpo = (await res.json().catch(() => null)) as { error?: { type?: unknown } } | null
+  return corpo?.error?.type === "insufficient_quota"
+}
+
 export function diagnosticarCapacidadesMultimodais(
   env: Record<string, string | undefined>,
   opcoes: {
