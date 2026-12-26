@@ -38,6 +38,7 @@ const sellerResponse = z.object({
 const scanResponse = z.object({
   results: z.array(itemId).max(PAGE_SIZE),
   scroll_id: z.string().min(1).max(2048).nullish(),
+  paging: z.object({ total: z.number().int().nonnegative().safe() }).nullish(),
 })
 
 const itemResponse = z.object({
@@ -70,6 +71,27 @@ const itemResponse = z.object({
 const multigetResponse = z.array(z.object({ code: z.number().int(), body: z.unknown() })).max(PAGE_SIZE)
 const itemFields = Object.keys(itemResponse.shape).join(",")
 
+// Apps com permissões funcionais recebem, além de read e offline_access, uma URN por
+// domínio (ex.: urn:ml:mktp:publish-sync:/read-only). Escrita e Mercado Pago ficam de fora.
+const readOnlyScope = /^(?:read|offline_access|urn:(?:ml|global):[a-z0-9:_-]+:\/read-only)$/
+
+// Única escrita tolerada: a da permissão "Usuários" (dados da conta), que o canal liga por padrão
+// em todo app e devolve junto do `write` genérico. Este adapter não envia escrita a nenhuma rota.
+const accountDefaultScopes = new Set(["info", "oauth", "users"].map((area) => `urn:global:admin:${area}:/read-write`))
+
+// `write` só passa quando é explicado por esses padrões; com escrita em outra área, ou sozinho, é recusado.
+function refusedScopes(scopes: string[]) {
+  const refused = scopes.filter((scope) => scope !== "write" && !readOnlyScope.test(scope) && !accountDefaultScopes.has(scope))
+  const explained = !refused.length && scopes.some((scope) => accountDefaultScopes.has(scope))
+  return scopes.includes("write") && !explained ? [...refused, "write"] : refused
+}
+
+// Só nomes técnicos do provedor chegam ao log: nunca token, code, state, conta ou corpo da resposta.
+function logDenied(reason: "scope" | "http_403" | "unauthorized_client", details: string[]) {
+  const names = details.slice(0, 30).map((name) => /^[A-Za-z0-9:/_.-]{1,80}$/.test(name) ? name : "[omitido]")
+  console.warn(JSON.stringify({ event: "marketplace.mercado_livre.permission_denied", reason, details: names }))
+}
+
 function parse<T>(schema: z.ZodType<T>, payload: unknown): T {
   const result = schema.safeParse(payload)
   if (!result.success) throw new MeliFailure("communication_error")
@@ -100,6 +122,7 @@ function listingAttributes(fields: z.infer<typeof attributes>, sellerCustomField
     sellerCustomField: sellerCustomField?.trim() || null,
     color: valueOf("COLOR") ?? valueOf("MAIN_COLOR"),
     size: valueOf("SIZE"),
+    gtin: valueOf("GTIN"),
   }
 }
 
@@ -183,7 +206,8 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
       accessToken,
       pagination: Boolean(cursor),
     }))
-    if (!page.results.length) return { listings: [], nextCursor: null, unavailable: 0 }
+    const total = page.paging ? { total: page.paging.total } : {}
+    if (!page.results.length) return { listings: [], nextCursor: null, unavailable: 0, ...total }
     if (!page.scroll_id || new Set(page.results).size !== page.results.length) throw new MeliFailure("communication_error")
     const lookup = new URLSearchParams({ ids: page.results.join(","), attributes: itemFields })
     const batch = parse(multigetResponse, await this.request(`/items?${lookup}`, { accessToken }))
@@ -202,14 +226,17 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
       items.set(item.id, projectListing(item))
     }
     const listings = page.results.flatMap((id) => items.get(id) ?? [])
-    return { listings, nextCursor: page.scroll_id, unavailable: page.results.length - listings.length }
+    return { listings, nextCursor: page.scroll_id, unavailable: page.results.length - listings.length, ...total }
   }
 
   private async token(params: Record<string, string>): Promise<MarketplaceGrant> {
     const body = new URLSearchParams({ ...params, client_id: this.config.clientId, client_secret: this.config.clientSecret })
     const grant = parse(grantResponse, await this.request("/oauth/token", { body }))
     const scopes = [...new Set(grant.scope.split(/\s+/).filter(Boolean))].sort()
-    if (scopes.length !== 2 || !scopes.includes("read") || !scopes.includes("offline_access")) {
+    const refused = refusedScopes(scopes)
+    const missing = ["read", "offline_access"].filter((scope) => !scopes.includes(scope))
+    if (refused.length || missing.length) {
+      logDenied("scope", [...refused, ...missing.map((scope) => `missing:${scope}`)])
       throw new MeliFailure("insufficient_permissions")
     }
     return {
@@ -247,7 +274,11 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
 
     if (response.status === 429) throw new MeliFailure("rate_limited", retrySeconds(response.headers.get("Retry-After")))
     if (response.status === 401) throw new MeliFailure("reconnect_required")
-    if (response.status === 403) throw new MeliFailure("insufficient_permissions")
+    if (response.status === 403) {
+      const code = /"(?:code|error)"\s*:\s*"([A-Za-z_]{1,60})"/.exec(raw)?.[1]
+      logDenied("http_403", [path.split("?")[0].replace(/\d+/g, "id"), ...(code ? [code] : [])])
+      throw new MeliFailure("insufficient_permissions")
+    }
     if (response.status === 400 && pagination) throw new MeliFailure("invalid_cursor")
     let payload: unknown
     try {
@@ -258,7 +289,10 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
     if (!response.ok) {
       const error = z.object({ error: z.string() }).safeParse(payload)
       if (error.success && error.data.error === "invalid_grant") throw new MeliFailure("reconnect_required")
-      if (error.success && error.data.error === "unauthorized_client") throw new MeliFailure("insufficient_permissions")
+      if (error.success && error.data.error === "unauthorized_client") {
+        logDenied("unauthorized_client", [])
+        throw new MeliFailure("insufficient_permissions")
+      }
       throw new MeliFailure("communication_error")
     }
     return payload
