@@ -27,7 +27,7 @@ describe("logins do banco", () => {
   it("arquivo de permissões: só GRANT para os três logins; qualquer outro comando é recusado", () => {
     const comandos = comandosGrant(readFileSync("scripts/ci/gestor-money/g006-qa-grants.sql", "utf8"))
     expect(comandos.length).toBeGreaterThan(5)
-    expect(comandos.some(c => /\b(DELETE|TRUNCATE|ALL)\b/.test(c))).toBe(false)
+    expect(comandos.some((c: string) => /\b(DELETE|TRUNCATE|ALL)\b/.test(c))).toBe(false)
     for (const ruim of ["DROP TABLE x;", "GRANT SELECT ON x TO outro;", "GRANT SELECT ON x TO omni_gastos_worker; ALTER ROLE omni_gastos_worker SUPERUSER;"]) {
       expect(() => comandosGrant(ruim)).toThrow("GRANT_INESPERADO")
     }

@@ -49,7 +49,9 @@ printf '%s\n' "GESTOR_MONEY_INGRESS_DATABASE_URL=postgresql://omni_gastos_ingres
 
 passo "ligar; mensagem acorda, serviço dorme sozinho"
 "${CTL[@]}" ligar
-[ "$(systemctl is-active "$SVC.service" || true)" = inactive ] || falha "serviço deveria estar dormindo"
+# Ao ligar, o timer dá uma passada na hora (a máquina já passou dos 3 min de OnBootSec) e o serviço dorme.
+espera '[ "$(systemctl is-active '"$SVC"'.service || true)" = inactive ]' 10 "não dormiu depois da passada inicial"
+[ "$(atendidos)" = 0 ] || falha "atendeu sem mensagem"
 [ "$(web /avisar)" = 204 ] || falha "a loja não consegue criar o aviso"
 espera '[ "$(atendidos)" -ge 1 ]' 10 "não acordou"
 espera '[ "$(systemctl is-active '"$SVC"'.service || true)" = inactive ]' 10 "não dormiu"

@@ -159,7 +159,7 @@ Unit=$SVC.service
 WantedBy=multi-user.target
 EOF
   cat > "$UNIT/$SVC.timer" <<EOF
-# Gerado por omni-gestor-whatsapp. Rede de segurança: uma passada por dia e outra ao ligar a máquina.
+# Gerado por omni-gestor-whatsapp. Rede de segurança: uma passada por dia, ao ligar a máquina e ao ligar o assistente.
 [Unit]
 Description=Conferência diária da fila do Gestor Money
 

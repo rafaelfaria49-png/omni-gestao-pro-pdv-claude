@@ -20,7 +20,7 @@ Meta → webhook da loja → grava mensagem (login ingress) → cria /var/lib/om
 ```
 
 O serviço não fica de plantão de propósito: consultar a fila a cada segundo manteria o Neon ligado (e cobrando) 24 horas.
-Um `.timer` diário (11:30 UTC) e outro ao ligar a máquina recolhem o que tiver sobrado. Se o aviso falhar, a mensagem já está
+Um `.timer` (diário às 11:30 UTC, ao ligar a máquina e ao ligar o assistente) recolhe o que tiver sobrado. Se o aviso falhar, a mensagem já está
 na fila do banco. Falha que não passa: novas tentativas espaçadas até 15 min.
 
 | Peça | Onde |
