@@ -49,13 +49,13 @@ describe("quem pode falar com o canal de gestão", () => {
       return processarWebhookGestao({ rawBody: raw, assinatura: "sha256=" + createHmac("sha256", segredo).update(raw).digest("hex"), env, ingress })
     }
     expect(await enviar("5511988887777")).toEqual({ status: 200, body: { ok: true, persistidas: 0, ignoradas: 1 }, motivos: ["REMETENTE_NAO_LIBERADO"] })
-    expect((await enviar()).motivos).toEqual(["REMETENTE_AUSENTE"])
+    expect(await enviar()).toMatchObject({ motivos: ["REMETENTE_AUSENTE"] })
     expect(transacao).not.toHaveBeenCalled()
     expect(await enviar("551490000001")).toEqual({ status: 200, body: { ok: true, persistidas: 1, ignoradas: 0 } })
     expect(createMany.mock.lastCall![0].data[0].remetenteE164).toBe(DONO)
     // Formato real da Meta: base64, com `=`, `+` e `/`, também na mensagem respondida.
     const id = "wamid.HBgNNTUxNDk5MDAwMDAwMRUCABIYIEE1QzNE+0/GQTkyMzQ1Njc4OTBBQkNERUY1Njc4OQA=="
     expect(await enviar("5514990000001", { id, context: { id } })).toEqual({ status: 200, body: { ok: true, persistidas: 1, ignoradas: 0 } })
-    expect((await enviar("5514990000001", { id: "wamid com espaço" })).motivos).toEqual(["INGRESSO_INVALIDO"])
+    expect(await enviar("5514990000001", { id: "wamid com espaço" })).toMatchObject({ motivos: ["INGRESSO_INVALIDO"] })
   })
 })
