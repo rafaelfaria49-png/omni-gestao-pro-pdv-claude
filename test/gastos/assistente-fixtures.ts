@@ -90,7 +90,8 @@ export type ExtraMensagemMeta = {
 
 /** Corpo Meta assinado com o App Secret de gestão, como a Meta envia. */
 export function corpoMeta(c: CenarioG007, de: string, texto: string, extra: ExtraMensagemMeta = {}) {
-  const wamid = extra.wamid ?? `wamid.${randomUUID()}`
+  // Formato real: base64 com `==` no fim, não um UUID.
+  const wamid = extra.wamid ?? `wamid.HBgN${Buffer.from(randomUUID() + "0").toString("base64")}`
   const tipo = extra.tipo ?? (extra.audio ? "audio" : extra.image ? "image" : extra.document ? "document" : "text")
   const mensagem: Record<string, unknown> = { id: wamid, from: de.slice(1), timestamp: String(Math.floor(Date.now() / 1000)), type: tipo }
   if (tipo === "text") mensagem.text = { body: texto }

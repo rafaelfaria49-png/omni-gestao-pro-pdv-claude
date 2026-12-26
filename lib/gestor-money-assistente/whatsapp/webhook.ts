@@ -127,6 +127,9 @@ export async function processarWebhookGestao(input: { rawBody: string | Buffer; 
   } catch { return { status: 400, body: { ok: false } } }
   if (payload?.object !== "whatsapp_business_account" || !Array.isArray(payload.entry)) return { status: 200, body: { ok: true, persistidas: 0 } }
   let persistidas = 0, ignoradas = 0, papelPilotoValidado = false
+  // Por que cada mensagem foi descartada, só em código (nunca telefone, texto ou id): vai para o log, não para a Meta.
+  const motivos: string[] = []
+  const ignorar = (motivo: string, n = 1) => { ignoradas += n; if (n) motivos.push(motivo) }
   let desconexoes = 0
   for (const entry of payload.entry) {
     if (!Array.isArray(entry?.changes)) continue
@@ -141,29 +144,29 @@ export async function processarWebhookGestao(input: { rawBody: string | Buffer; 
       const mensagens = change.value?.messages ?? []
       // Allowlist de campos: só `messages` carrega conteúdo de usuário. `history`, `smb_message_echoes`,
       // `smb_app_state_sync` e demais nunca iniciam conversa, resposta ou registro financeiro.
-      if (change.field !== "messages") { if (Array.isArray(mensagens)) ignoradas += mensagens.length; continue }
+      if (change.field !== "messages") { if (Array.isArray(mensagens)) ignorar("CAMPO_IGNORADO", mensagens.length); continue }
       const phoneNumberId = String(change.value?.metadata?.phone_number_id ?? "")
       if (!Array.isArray(mensagens) || !mensagens.length) continue // statuses (entregue/lido): sem conteúdo do usuário
       const canal = /^[0-9]{1,64}$/.test(phoneNumberId)
         ? await input.ingress.whatsAppCanal.findUnique({ where: { phoneNumberId } }) : null
-      if (!canal || canal.papel !== "GESTAO" || !canal.ativo || String(entry.id ?? "") !== canal.wabaId) { ignoradas += mensagens.length; continue }
-      if (await canalDesconectado(input.ingress, canal.canalId, canal.versao)) { ignoradas += mensagens.length; continue }
+      if (!canal || canal.papel !== "GESTAO" || !canal.ativo || String(entry.id ?? "") !== canal.wabaId) { ignorar("CANAL_INVALIDO", mensagens.length); continue }
+      if (await canalDesconectado(input.ingress, canal.canalId, canal.versao)) { ignorar("CANAL_DESCONECTADO", mensagens.length); continue }
       const reservadoAoPiloto = canalReservadoAoPiloto(canal, input.env)
       const piloto = reservadoAoPiloto ? configuracaoPilotoFounder(input.env) : null
       if (reservadoAoPiloto && (!canalDoPiloto(canal, piloto) || change.field !== "messages" ||
-        entry.id !== piloto.wabaId || change.value?.metadata?.phone_number_id !== piloto.phoneNumberId)) { ignoradas += mensagens.length; continue }
+        entry.id !== piloto.wabaId || change.value?.metadata?.phone_number_id !== piloto.phoneNumberId)) { ignorar("PILOTO", mensagens.length); continue }
       for (const m of mensagens) {
-        if (!m || typeof m !== "object") { ignoradas++; continue }
+        if (!m || typeof m !== "object") { ignorar("INGRESSO_INVALIDO"); continue }
         const ts = Number(m.timestamp)
         const mediaId = extrairMidiaId(m)
         const remetenteE164 = telefoneCanonico("+" + String(m.from ?? "").replace(/\D/g, ""))
-        if (!piloto && !remetentePermitido(input.env, remetenteE164)) { ignoradas++; continue }
+        if (!piloto && !remetentePermitido(input.env, remetenteE164)) { ignorar(m.from ? "REMETENTE_NAO_LIBERADO" : "REMETENTE_AUSENTE"); continue }
         try {
           const ocorridoEm = new Date(Number.isFinite(ts) && ts > 0 ? ts * 1000 : Date.now())
           let conteudo = conteudoDe(m)
           if (piloto) {
             if (m.from !== piloto.remetente.slice(1) || !Number.isSafeInteger(ts) || ts <= 0 || !Number.isFinite(ocorridoEm.getTime())) {
-              ignoradas++
+              ignorar("PILOTO")
               continue
             }
             if (!input.appPiloto) return { status: 503, body: { ok: false, error: "misconfigured" } }
@@ -174,7 +177,7 @@ export async function processarWebhookGestao(input: { rawBody: string | Buffer; 
               papelPilotoValidado = true
             }
             const entrada = await entradaPiloto(await input.appPiloto(), piloto, canal.canalId, m, ocorridoEm)
-            if (!entrada) { ignoradas++; continue }
+            if (!entrada) { ignorar("PILOTO"); continue }
             conteudo = entrada
           }
           await persistirIngresso(input.ingress, { provedor: "META", canalId: canal.canalId, phoneNumberId, wabaId: canal.wabaId, appId: canal.appId,
@@ -185,13 +188,13 @@ export async function processarWebhookGestao(input: { rawBody: string | Buffer; 
           persistidas++
         } catch (e) {
           // Envelope malformado não vira retry eterno; demais falhas pedem reentrega à Meta.
-          if (e instanceof MensageriaError && (e.codigo === "INGRESSO_INVALIDO" || e.codigo === "REPLAY_DIVERGENTE")) { ignoradas++; continue }
+          if (e instanceof MensageriaError && (e.codigo === "INGRESSO_INVALIDO" || e.codigo === "REPLAY_DIVERGENTE")) { ignorar(e.codigo); continue }
           return { status: 500, body: { ok: false } }
         }
       }
     }
   }
-  return { status: 200, body: { ok: true, persistidas, ignoradas, ...(desconexoes ? { desconexoes } : {}) } }
+  return { status: 200, body: { ok: true, persistidas, ignoradas, ...(desconexoes ? { desconexoes } : {}) }, ...(motivos.length ? { motivos } : {}) }
 }
 
 function tokenIgualTempoConstante(a: string, b: string): boolean {
