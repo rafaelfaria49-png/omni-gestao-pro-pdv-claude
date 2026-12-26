@@ -42,7 +42,7 @@ export function CaixaDashboard({ className }: { className?: string }) {
   const { sessaoId } = useCaixa()
   const { devolucoes, sales } = useOperationsStore()
   // Fonte ÚNICA e autoritativa (mesma do fechamento): vendas canceladas NUNCA contam.
-  const { resumo, entradas, saidas, saldoEsperado, qtdCanceladas, totalCanceladas } =
+  const { resumo, tela: { entradas, saidas }, saldoEsperado, qtdCanceladas, totalCanceladas } =
     useCaixaResumo(open)
   const today = new Date().toISOString().split("T")[0]
 
@@ -109,7 +109,7 @@ export function CaixaDashboard({ className }: { className?: string }) {
               <p className="text-sm font-semibold text-primary">{fmt(entradas)}</p>
             </div>
             <div className="rounded-md border border-border bg-background/80 p-2">
-              <p className="text-muted-foreground">Saídas (sangrias)</p>
+              <p className="text-muted-foreground">{resumo.gastosDinheiro ? "Saídas (sangrias + gastos)" : "Saídas (sangrias)"}</p>
               <p className="text-sm font-semibold text-destructive">{fmt(saidas)}</p>
             </div>
           </div>

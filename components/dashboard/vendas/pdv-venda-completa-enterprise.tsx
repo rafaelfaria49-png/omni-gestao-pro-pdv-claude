@@ -77,6 +77,7 @@ import { displaySaleNumber } from "@/lib/vendas/local-sale-identity"
 import { appendAuditLog } from "@/lib/audit-log"
 import {
   PaymentModal,
+  type ParcelasCredito,
   type PaymentMethod,
   type PaymentMethodType,
 } from "./payment-modal"
@@ -467,6 +468,7 @@ export function PdvVendaCompletaEnterprise({
       discountPercent?: number
       pixQrKind?: string
       cashTendered?: number
+      cartaoCreditoParcelas?: ParcelasCredito[]
     }
   ) {
     const saleLines = cart
@@ -530,6 +532,7 @@ export function PdvVendaCompletaEnterprise({
       aPrazoConfig,
       pixQrKind: meta?.pixQrKind,
       cashTendered: meta?.cashTendered,
+      cartaoCreditoParcelas: meta?.cartaoCreditoParcelas,
     })
 
     if (!result.ok) {

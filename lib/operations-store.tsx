@@ -701,6 +701,8 @@ interface OperationsContextType {
      * Ausente: sem troco fiscal.
      */
     cashTendered?: unknown
+    /** Em quantas vezes passou cada crédito. Só informa a taxa; não altera valores. */
+    cartaoCreditoParcelas?: { valor: number; parcelas: number }[]
     customerCpf?: string
     customerName?: string
     /** FK real para o cliente cadastrado (cuid de Cliente). Nulo em consumidor final. */
@@ -3403,6 +3405,7 @@ export function OperationsProvider({
       aPrazoConfig,
       pixQrKind,
       cashTendered,
+      cartaoCreditoParcelas,
       comercial,
       regularizacao,
       loyaltyRequest,
@@ -3678,6 +3681,7 @@ export function OperationsProvider({
         cashTendered + 0.001 >= pb.dinheiro
           ? { cashTendered: Math.round(cashTendered * 100) / 100 }
           : {}),
+        ...(pb.cartaoCredito > 0.02 && cartaoCreditoParcelas?.length ? { cartaoCreditoParcelas } : {}),
         cashierId: auditMeta?.cashierId,
         // C: sem vínculo à sessão de hoje — a venda não entra nos totais nem no fechamento desta gaveta,
         // e um cancelamento dela também não mexe nesses totais (ela nunca esteve lá).

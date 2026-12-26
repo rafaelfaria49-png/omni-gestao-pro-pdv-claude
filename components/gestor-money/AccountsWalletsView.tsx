@@ -1,18 +1,20 @@
 "use client"
 
 import * as React from "react"
-import { ArrowLeftRight, ArrowRight, Banknote, Building, Check, Landmark, Loader2, Plus, QrCode, Smartphone, Wallet } from "lucide-react"
+import { ArrowLeftRight, ArrowRight, Banknote, Building, Check, Landmark, Loader2, PenLine, Plus, QrCode, Smartphone, Wallet } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { TIPOS_CONTA_CARTEIRA, type ConsultaFinanceiraSnapshot, type ContaCarteira, type EventoFinanceiroResumo, type OperacaoFeedback, type TipoContaCarteira } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
 import { formatarCentavosBRL, parseBigIntCentavos, parseBRLParaCentavos, rotuloTipoConta, somarCentavos } from "@/lib/gestor-money/money"
 import { diaCurto } from "@/lib/gestor-money/transactions"
+import { ORIGEM_ACERTO_SALDO } from "@/lib/gastos/recebimentos-contas"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Campo, CARTAO, Erro, Folha, Linha, Recolhido, Secao, TituloTela } from "./pecas"
 import type { QuickEntryTab } from "./QuickEntrySheet"
 import { CaixaSelecao, EmptyStateCard, VALOR_OCULTO, ValorGrande } from "./shared"
 import { seletorDoPerfil } from "./TransactionSheet"
+import { VendasDaLoja } from "./VendasDaLoja"
 
 const ICONES: Record<TipoContaCarteira, React.ComponentType> = {
   dinheiro: Banknote, banco: Landmark, pix: QrCode, carteira_digital: Smartphone, caixa: Building, investimento: Wallet,
@@ -26,7 +28,7 @@ const ENTRADA = "bg-card dark:bg-card"
 function transferenciasRecentes(eventos: EventoFinanceiroResumo[]) {
   const grupos = new Map<string, EventoFinanceiroResumo[]>()
   for (const e of eventos) {
-    if (!e.transferencia) continue
+    if (!e.transferencia || e.origem === ORIGEM_ACERTO_SALDO) continue
     const chave = e.grupoTransferenciaId ?? e.movimentoId
     grupos.set(chave, [...(grupos.get(chave) ?? []), e])
   }
@@ -44,7 +46,7 @@ export function AccountsWalletsView({ snapshot, gateway, oculto = false, onOpenQ
   onOpenQuickEntry: (tab: QuickEntryTab) => void
   onMutationSuccess: (feedback: OperacaoFeedback) => Promise<void> | void
 }) {
-  const [nova, setNova] = React.useState(false)
+  const [nova, setNova] = React.useState<TipoContaCarteira | null>(null)
   const [abertaId, setAbertaId] = React.useState<string | null>(null)
   const valor = (centavos: string) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
 
@@ -68,10 +70,10 @@ export function AccountsWalletsView({ snapshot, gateway, oculto = false, onOpenQ
 
   return (
     <div className="gm-toque mx-auto min-w-0 max-w-3xl" data-testid="gestor-money-contas">
-      <TituloTela titulo="Contas" acao="Nova" icone={Plus} testid="btn-nova-conta" onAcao={() => setNova(true)} />
+      <TituloTela titulo="Contas" acao="Nova" icone={Plus} testid="btn-nova-conta" onAcao={() => setNova("banco")} />
 
       {snapshot.contas.length === 0 ? (
-        <EmptyStateCard icon={<Wallet className="size-5" />} title="Nenhuma conta" description="Cadastre o banco, a carteira ou o caixa onde o seu dinheiro fica." actionLabel="Cadastrar conta" onAction={() => setNova(true)} />
+        <EmptyStateCard icon={<Wallet className="size-5" />} title="Nenhuma conta" description="Cadastre o banco, a carteira ou o caixa onde o seu dinheiro fica." actionLabel="Cadastrar conta" onAction={() => setNova("banco")} />
       ) : (
         <>
           <section aria-label="Saldo de todas as contas" className="px-0.5">
@@ -85,6 +87,12 @@ export function AccountsWalletsView({ snapshot, gateway, oculto = false, onOpenQ
           </section>
 
           {ativas.length > 0 && <ul aria-label="Contas" className={cn(CARTAO, "mt-4 divide-y divide-border")}>{ativas.map(c => linha(c, corDe(c)))}</ul>}
+
+          {snapshot.perfil.tipo === "EMPRESA" && ativas.length > 0 && (
+            <div className={cn(CARTAO, "mt-3")}>
+              <VendasDaLoja snapshot={snapshot} gateway={gateway} onCadastrarCaixa={() => setNova("dinheiro")} onPronto={onMutationSuccess} />
+            </div>
+          )}
 
           {ativas.length > 1 && (
             <Button type="button" variant="outline" data-testid="btn-transferir-contas" className="mt-3 w-full bg-card font-semibold" onClick={() => onOpenQuickEntry("transferencia")}>
@@ -112,8 +120,8 @@ export function AccountsWalletsView({ snapshot, gateway, oculto = false, onOpenQ
         </>
       )}
 
-      <Folha aberta={nova} onFechar={() => setNova(false)} titulo="Nova conta" descricao="Banco, carteira ou caixa onde o dinheiro fica." testid="dialog-nova-conta">
-        <NovaConta snapshot={snapshot} gateway={gateway} onPronto={async feedback => { setNova(false); await onMutationSuccess(feedback) }} />
+      <Folha aberta={nova !== null} onFechar={() => setNova(null)} titulo="Nova conta" descricao="Banco, carteira ou caixa onde o dinheiro fica." testid="dialog-nova-conta">
+        <NovaConta tipoInicial={nova ?? "banco"} snapshot={snapshot} gateway={gateway} onPronto={async feedback => { setNova(null); await onMutationSuccess(feedback) }} />
       </Folha>
       <DetalheConta conta={aberta} snapshot={snapshot} gateway={gateway} valor={valor} oculto={oculto} onFechar={() => setAbertaId(null)} onMutationSuccess={onMutationSuccess} />
     </div>
@@ -150,7 +158,10 @@ function DetalheConta({ conta, snapshot, gateway, valor, oculto, onFechar, onMut
     }
   }
 
-  const linhas = [["Entrou no mês", valor(atual.entradasCentavos)], ["Saiu no mês", valor(atual.saidasCentavos)], ["Saldo de quando foi cadastrada", valor(atual.saldoInicialCentavos)]]
+  const linhas = [["Entrou no mês", valor(atual.entradasCentavos)], ["Saiu no mês", valor(atual.saidasCentavos)]]
+  if (atual.taxasCentavos && atual.taxasCentavos !== "0") linhas.push(["Taxas de cartão e Pix no mês", valor(atual.taxasCentavos)])
+  if (atual.aCairCentavos && atual.aCairCentavos !== "0") linhas.push(["Cartão que ainda vai cair", valor(atual.aCairCentavos)])
+  linhas.push(["Saldo de quando foi cadastrada", valor(atual.saldoInicialCentavos)])
   if (atual.instituicao) linhas.push(["Banco", atual.instituicao])
   if (atual.identificadorInstrumento) linhas.push(["Identificação", atual.identificadorInstrumento])
   return (
@@ -160,8 +171,11 @@ function DetalheConta({ conta, snapshot, gateway, valor, oculto, onFechar, onMut
       <dl className="my-4 grid gap-2.5 text-[15px]">
         {linhas.map(([rotulo, texto]) => <div key={rotulo} className="flex justify-between gap-4"><dt className="text-muted-foreground">{rotulo}</dt><dd className="min-w-0 text-right font-semibold tabular-nums [overflow-wrap:anywhere]">{texto}</dd></div>)}
       </dl>
+      {atual.ativo && atual.tipoG002 !== "credito" && !oculto && (
+        <AcertarSaldo key={`${atual.id}:${atual.saldoCentavos}`} conta={atual} snapshot={snapshot} gateway={gateway} onPronto={async feedback => { onFechar(); await onMutationSuccess(feedback) }} />
+      )}
       {erro && <Erro>{erro}</Erro>}
-      <Button type="button" variant="outline" disabled={enviando} className="mt-1 w-full bg-card font-semibold" onClick={() => void alternar()}>
+      <Button type="button" variant="outline" disabled={enviando} className="mt-3 w-full bg-card font-semibold" onClick={() => void alternar()}>
         {enviando && <Loader2 className="size-5 motion-safe:animate-spin" />}{atual.ativo ? "Desligar esta conta" : "Ligar de novo"}
       </Button>
       {atual.ativo && <p className="mt-2 text-center text-sm text-muted-foreground">Ela sai das escolhas e do total. O histórico continua guardado.</p>}
@@ -169,9 +183,44 @@ function DetalheConta({ conta, snapshot, gateway, valor, oculto, onFechar, onMut
   )
 }
 
-function NovaConta({ snapshot, gateway, onPronto }: { snapshot: ConsultaFinanceiraSnapshot; gateway: GestorMoneyGateway; onPronto: (feedback: OperacaoFeedback) => Promise<void> }) {
+/** Põe a conta no valor conferido no banco ou contado na gaveta. */
+function AcertarSaldo({ conta, snapshot, gateway, onPronto }: { conta: ContaCarteira; snapshot: ConsultaFinanceiraSnapshot; gateway: GestorMoneyGateway; onPronto: (feedback: OperacaoFeedback) => Promise<void> }) {
+  const [aberto, setAberto] = React.useState(false)
+  const [saldo, setSaldo] = React.useState("")
+  const [enviando, setEnviando] = React.useState(false)
+  const [erro, setErro] = React.useState<string | null>(null)
+
+  const salvar = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const saldoCentavos = parseBRLParaCentavos(saldo)
+    if (saldoCentavos === null) return setErro("Informe um saldo válido, como 1.250,00.")
+    setErro(null)
+    setEnviando(true)
+    try {
+      await onPronto(await gateway.acertarSaldo(seletorDoPerfil(snapshot), { contaId: conta.id, saldoCentavos, saldoVistoCentavos: conta.saldoCentavos }))
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Não foi possível acertar o saldo.")
+      setEnviando(false)
+    }
+  }
+
+  if (!aberto) return (
+    <Button type="button" variant="outline" data-testid="btn-acertar-saldo" className="w-full bg-card font-semibold" onClick={() => setAberto(true)}><PenLine className="size-5 text-primary" />Acertar saldo</Button>
+  )
+  return (
+    <form onSubmit={salvar} className="grid gap-3 border-t border-border pt-4">
+      <Campo rotulo="Quanto tem de verdade hoje (R$)" dica="A diferença entra como “Acerto de saldo”. Não conta como gasto nem como receita.">
+        {id => <Input id={id} autoFocus inputMode="decimal" placeholder="0,00" value={saldo} onChange={e => setSaldo(e.target.value)} className={ENTRADA} />}
+      </Campo>
+      {erro && <Erro>{erro}</Erro>}
+      <Button type="submit" disabled={enviando} className="gm-toque-principal w-full font-semibold">{enviando ? <Loader2 className="size-5 motion-safe:animate-spin" /> : <Check className="size-5" />}Salvar saldo</Button>
+    </form>
+  )
+}
+
+function NovaConta({ tipoInicial, snapshot, gateway, onPronto }: { tipoInicial: TipoContaCarteira; snapshot: ConsultaFinanceiraSnapshot; gateway: GestorMoneyGateway; onPronto: (feedback: OperacaoFeedback) => Promise<void> }) {
   const [nome, setNome] = React.useState("")
-  const [tipo, setTipo] = React.useState<TipoContaCarteira>("banco")
+  const [tipo, setTipo] = React.useState(tipoInicial)
   const [saldo, setSaldo] = React.useState("")
   const [instituicao, setInstituicao] = React.useState("")
   const [identificador, setIdentificador] = React.useState("")

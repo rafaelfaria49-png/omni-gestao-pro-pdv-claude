@@ -40,6 +40,8 @@ export interface CaixaResumoView {
   entradas: number
   /** Saídas = sangrias. */
   saidas: number
+  /** Entradas e saídas como aparecem no topo: somam o que o Gestor Money pôs ou tirou do caixa, para a conta fechar com o saldo. */
+  tela: { entradas: number; saidas: number }
   /** Saldo movimentado esperado (abertura + recebido + supr. + CR − sangrias). */
   saldoEsperado: number
   opsCarregando: boolean
@@ -67,7 +69,7 @@ export function useCaixaResumo(active: boolean, refreshKey = 0): CaixaResumoView
   const [vendasSessao, setVendasSessao] = useState<VendaSessaoDetalheItem[]>([])
   const [opsOk, setOpsOk] = useState(false)
   /** Reembolsos de devolução da sessão por forma (servidor) — OMNI-PDV-TROCAS-…-P1-002. */
-  const [devCaixa, setDevCaixa] = useState<{ reembolsosDinheiro: number; reembolsosPix: number }>({ reembolsosDinheiro: 0, reembolsosPix: 0 })
+  const [devCaixa, setDevCaixa] = useState<{ reembolsosDinheiro: number; reembolsosPix: number; gastosDinheiro?: number }>({ reembolsosDinheiro: 0, reembolsosPix: 0 })
   const [opsCarregando, setOpsCarregando] = useState(false)
 
   // Reconcilia o status autoritativo das vendas (cancelamentos feitos na tela Vendas).
@@ -96,12 +98,13 @@ export function useCaixaResumo(active: boolean, refreshKey = 0): CaixaResumoView
       .then((j: {
         sessao?: { operacoes?: CaixaOperacaoDetalhe[] }
         vendas?: VendaSessaoDetalheItem[]
-        totais?: { devolucoesCaixa?: { reembolsosDinheiro?: number; reembolsosPix?: number } }
+        totais?: { gastosDinheiro?: number; devolucoesCaixa?: { reembolsosDinheiro?: number; reembolsosPix?: number } }
       }) => {
         if (cancelled) return
         setDevCaixa({
           reembolsosDinheiro: Number(j.totais?.devolucoesCaixa?.reembolsosDinheiro) || 0,
           reembolsosPix: Number(j.totais?.devolucoesCaixa?.reembolsosPix) || 0,
+          ...(typeof j.totais?.gastosDinheiro === "number" ? { gastosDinheiro: j.totais.gastosDinheiro } : {}),
         })
         const o = j.sessao?.operacoes
         setOps(
@@ -167,6 +170,7 @@ export function useCaixaResumo(active: boolean, refreshKey = 0): CaixaResumoView
     const canceladas = sessionSales.filter((s) => s.status === "cancelada")
     const totalCanceladas = round2(canceladas.reduce((s, v) => s + (v.total ?? 0), 0))
     const entradas = round2(resumo.totalRecebido + resumo.suprimentos + resumo.recebimentosContas)
+    const gastos = resumo.gastosDinheiro ?? 0
     return {
       resumo,
       sessionSales,
@@ -175,6 +179,7 @@ export function useCaixaResumo(active: boolean, refreshKey = 0): CaixaResumoView
       totalCanceladas,
       entradas,
       saidas: resumo.sangrias,
+      tela: { entradas: round2(entradas + Math.max(0, -gastos)), saidas: round2(resumo.sangrias + Math.max(0, gastos)) },
       saldoEsperado: resumo.saldoMovimentadoEsperado,
       opsCarregando,
       operacoesSessao: ops,

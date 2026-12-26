@@ -1,4 +1,4 @@
-import { GESTOR_MONEY_TIMEZONE, type CentavosString } from "./contracts"
+import { GESTOR_MONEY_TIMEZONE, type CentavosString, type MeioPagamentoGasto } from "./contracts"
 import { ConsultaFinanceiraError, inicioDiaConsulta } from "@/lib/gastos/query-calculo"
 
 const brlFormatter = new Intl.NumberFormat("pt-BR", {
@@ -171,4 +171,19 @@ export function rotuloTipoConta(tipo: string): string {
     investimento: "Investimento",
   }
   return mapa[tipo] ?? tipo
+}
+
+type ContaDoMeio = { id: string; tipo: string }
+const contaEmEspecie = (contas: readonly ContaDoMeio[], contaId: string) => ["dinheiro", "caixa"].includes(contas.find(c => c.id === contaId)?.tipo ?? "")
+
+/** Dinheiro vivo sai do caixa e o resto sai do banco: a conta escolhida ajusta o meio de pagamento... */
+export function meioParaConta(contas: readonly ContaDoMeio[], contaId: string, meio: MeioPagamentoGasto): MeioPagamentoGasto {
+  if (contaEmEspecie(contas, contaId)) return "dinheiro"
+  return meio === "dinheiro" ? "pix" : meio
+}
+/** ...e o meio escolhido ajusta a conta. Sem conta do tipo certo, fica a que estava. */
+export function contaParaMeio(contas: readonly ContaDoMeio[], contaId: string, meio: MeioPagamentoGasto): string {
+  const emEspecie = meio === "dinheiro"
+  if (contaEmEspecie(contas, contaId) === emEspecie) return contaId
+  return contas.find(c => contaEmEspecie(contas, c.id) === emEspecie)?.id ?? contaId
 }

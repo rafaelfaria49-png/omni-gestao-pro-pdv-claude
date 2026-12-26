@@ -2585,6 +2585,7 @@ export function PdvClassic({
             aPrazoConfig,
             pixQrKind: meta?.pixQrKind,
             cashTendered: meta?.cashTendered,
+            cartaoCreditoParcelas: meta?.cartaoCreditoParcelas,
           })
           if (!result.ok) {
             toast({ title: "Falha transacional", description: result.reason })

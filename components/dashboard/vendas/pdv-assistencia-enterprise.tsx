@@ -94,7 +94,7 @@ import { useLojaAtiva } from "@/lib/loja-ativa"
 import { appendAuditLog, getAuditLogs } from "@/lib/audit-log"
 import { useClienteSearch } from "@/lib/hooks/use-cliente-search"
 import { PdvClientePicker, type PdvClienteResult } from "./pdv-cliente-picker"
-import { PaymentModal, type PaymentMethod, type PaymentMethodType } from "./payment-modal"
+import { PaymentModal, type ParcelasCredito, type PaymentMethod, type PaymentMethodType } from "./payment-modal"
 import { appendContaReceberTituloPdvAprazo } from "@/lib/pdv-append-conta-receber"
 import { displaySaleNumber } from "@/lib/vendas/local-sale-identity"
 import { TrocasDevolucao } from "./trocas-devolucao"
@@ -2042,6 +2042,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       discountPercent?: number
       pixQrKind?: string
       cashTendered?: number
+      cartaoCreditoParcelas?: ParcelasCredito[]
       creditDoc?: string
       creditNome?: string
       creditSaldo?: number
@@ -2197,6 +2198,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       aPrazoConfig,
       pixQrKind: meta?.pixQrKind,
       cashTendered: meta?.cashTendered,
+      cartaoCreditoParcelas: meta?.cartaoCreditoParcelas,
       loyaltyRequest: loyaltySelection.loyaltyRequest ?? undefined,
     }
     const result = await finalizeSaleTransaction(finalizeInput)

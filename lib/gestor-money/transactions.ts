@@ -1,5 +1,6 @@
 import type { ConsultaFinanceiraSnapshot, DocumentoComprovante, StatusTitulo } from "./contracts"
 import { GESTOR_MONEY_TIMEZONE } from "./contracts"
+import { ORIGEM_ACERTO_SALDO } from "@/lib/gastos/recebimentos-contas"
 import { diasEntreDatasCivil, formatarDataBR, hojeSaoPaulo, parseBigIntCentavos, rotuloMeioPagamento, somarCentavos } from "./money"
 
 export const rotulosMovimentacao = {
@@ -9,6 +10,7 @@ export const rotulosMovimentacao = {
   pagamento: "Pagamento",
   recebimento: "Recebimento",
   estorno: "Estorno",
+  acerto: "Acerto de saldo",
   a_pagar: "Conta a pagar",
   a_receber: "Conta a receber",
 } as const
@@ -132,14 +134,14 @@ export function rotuloDia(dia: string, hoje: string) {
   return `${Number(dia.slice(8, 10))} de ${nomeDoMes(dia)}${anoDiferente(dia, hoje)}`
 }
 
-/** Entrou, saiu e o que falta quitar. Transferência entre contas próprias não conta; estorno abate o lado que desfaz. */
+/** Entrou, saiu e o que falta quitar. Transferência entre contas próprias e acerto de saldo não contam; estorno abate o lado que desfaz. */
 export function totaisMovimentacoes(linhas: MovimentacaoHistorico[]) {
   let entrou = BigInt(0), saiu = BigInt(0), emAberto = BigInt(0)
   for (const linha of linhas) {
     const valor = parseBigIntCentavos(linha.valorCentavos)
     if (linha.classe === "a_pagar" || linha.classe === "a_receber") {
       if (linha.situacao !== "cancelado") emAberto += valor
-    } else if (linha.classe !== "transferencia") {
+    } else if (linha.classe !== "transferencia" && linha.classe !== "acerto") {
       const entrada = linha.sentidos[0].sentido === "entrada"
       if (linha.classe === "estorno") {
         if (entrada) saiu -= valor
@@ -152,6 +154,7 @@ export function totaisMovimentacoes(linhas: MovimentacaoHistorico[]) {
 }
 
 function classificarMovimento(evento: EventoHistoricoFonte): ClasseMovimentacao {
+  if (evento.origem === ORIGEM_ACERTO_SALDO) return "acerto"
   if (evento.transferencia) return "transferencia"
   if (evento.compensaMovimentoId || evento.despesaCentavos.startsWith("-") || evento.receitaCentavos.startsWith("-")) return "estorno"
   const origem = evento.origem.toLowerCase()
@@ -228,9 +231,10 @@ export function projetarHistoricoMovimentacoes({
       dia: primeiro.dia, ocorridoEm: primeiro.ocorridoEm, descricao: primeiro.descricao,
       situacao: disponivel === BigInt(0) ? "estornado" : compensadoCentavos === "0" ? "realizado" : "parcialmente_estornado",
       pagoCentavos: null,
-      sentidos: [conta(primeiro.carteiraId, primeiro.tipo === "entrada" ? "entrada" : "saida")],
+      // Venda paga de duas formas pode entrar em duas contas.
+      sentidos: unicos(partes.map(parte => conta(parte.carteiraId, primeiro.tipo === "entrada" ? "entrada" : "saida")), c => c.id),
       categorias: unicos(partes.map(parte => ({ id: parte.categoriaId, nome: parte.categoria })), categoria => categoria.id),
-      formaPagamento: primeiro.formaPagamento ?? null,
+      formaPagamento: new Set(partes.map(parte => parte.formaPagamento ?? null)).size > 1 ? "misto" : primeiro.formaPagamento ?? null,
       documentos: unicos([
         ...docsDoAlvo("MOVIMENTACAO", id),
         ...partes.flatMap(parte => [...docsDoAlvo("PAGAR", parte.pagarTituloId), ...docsDoAlvo("RECEBER", parte.receberTituloId)]),
@@ -337,6 +341,7 @@ export function horaMovimentacao(ocorridoEm: string) {
 
 export function rotuloFormaMovimentacao(forma: string) {
   const formaNormalizada = forma.trim().toLowerCase()
+  if (formaNormalizada === "misto") return "Mais de uma forma"
   if (["credito", "crédito", "cartao_credito", "cartão de crédito"].includes(formaNormalizada)) return "Cartão de crédito"
   return rotuloMeioPagamento(formaNormalizada)
 }
