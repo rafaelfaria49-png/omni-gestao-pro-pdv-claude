@@ -15,6 +15,7 @@ import {
   LIMITES_MIDIA,
   MIMES_AUDIO_ACEITOS,
   inspecionarPromptInjectionMidia,
+  semCreditoNoProvedor,
   type CodigoErroMidia,
   type MimeAudioAceito,
   type PortaTranscricaoAudio,
@@ -123,7 +124,8 @@ export function criarProviderTranscricaoOpenAI(
           signal: controller.signal,
         })
 
-        if (res.status === 429 || res.status >= 500) {
+        const semCredito = await semCreditoNoProvedor(res)
+        if (!semCredito && (res.status === 429 || res.status >= 500)) {
           return {
             ok: false,
             codigo: "PROVEDOR_ERRO_TEMPORARIO",
@@ -132,7 +134,7 @@ export function criarProviderTranscricaoOpenAI(
           }
         }
 
-        if (res.status === 401 || res.status === 403) {
+        if (semCredito || res.status === 401 || res.status === 403) {
           return {
             ok: false,
             codigo: "PROVEDOR_INDISPONIVEL",

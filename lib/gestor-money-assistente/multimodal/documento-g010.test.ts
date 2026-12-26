@@ -712,6 +712,13 @@ describe("documento-g010 — criarProviderDocumentoOpenAI", () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it("429 por falta de crédito não é passageiro: responde na hora", async () => {
+    const provider = criarProviderDocumentoOpenAI({ OPENAI_API_KEY: "sk-test" }, { fetchFn: (async () =>
+      Response.json({ error: { type: "insufficient_quota", code: "credit_balance_exhausted" } }, { status: 429 })) as unknown as typeof fetch })
+    expect(await provider.extrair({ bytes: IMG_BYTES, mime: "image/png", nomeArquivo: "nota.png" }))
+      .toMatchObject({ ok: false, codigo: "PROVEDOR_INDISPONIVEL", transitorio: false })
+  })
+
   it("trata HTTP 429 como PROVEDOR_ERRO_TEMPORARIO (transitorio: true)", async () => {
     const fetchMock = vi
       .fn()

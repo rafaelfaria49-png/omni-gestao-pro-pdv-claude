@@ -784,7 +784,7 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
       if (!contas.length) {
         t.estado.rascunho = undefined
         t.codigo = "sem_conta"
-        t.mensagens.push("Não há conta ativa cadastrada neste perfil para registrar o pagamento. Nada foi registrado.")
+        t.mensagens.push("Não há conta ativa cadastrada neste perfil para registrar o pagamento. No Gestor Money, abra Contas, toque em Nova e depois me mande de novo. Nada foi registrado.")
         return
       }
       if (d.formaPagamento === "dinheiro" && !contas.some(c => ["dinheiro", "caixa"].includes(c.tipo))) {
