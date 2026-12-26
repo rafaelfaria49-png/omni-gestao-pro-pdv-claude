@@ -2,9 +2,10 @@ import assert from "node:assert/strict"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import { request } from "node:https"
+import { PassThrough } from "node:stream"
 import test from "node:test"
 import forge from "node-forge"
-import { createMarketplaceQaIngress } from "./qa-ingress.mjs"
+import { createMarketplaceQaIngress, forwardPermissionDenials } from "./qa-ingress.mjs"
 
 function loopbackCertificate(hostname) {
   const keys = forge.pki.rsa.generateKeyPair(2048)
@@ -25,6 +26,29 @@ async function listen(server) {
   await once(server, "listening")
   return server.address().port
 }
+
+test("da saída do Next só passa a recusa de permissão, sem conta nem credencial", async () => {
+  const event = "marketplace.mercado_livre.permission_denied"
+  const stderr = new PassThrough()
+  const events = []
+  forwardPermissionDenials(stderr, (denial) => events.push(denial))
+  for (const line of [
+    "Error: qa-access-fixture ?code=qa-ingress-code",
+    JSON.stringify({ event: "outro", reason: "scope", details: ["write"] }),
+    JSON.stringify({ event, reason: "scope", details: ["write", "urn:ml:mktp:publish-sync:/read-write"], extra: "qa-access-fixture" }),
+    JSON.stringify({ event, reason: "http_403", details: ["/users/me", "APP_USR-qa", "TG-qa", "/users/201753197", "a b", 7] }),
+    JSON.stringify({ event, reason: "inventado", details: ["write"] }),
+    JSON.stringify({ event, reason: "scope", details: "write" }),
+    JSON.stringify({ event, reason: "scope", details: ["x".repeat(5_000)] }),
+    `{"event":"${event}","reason":"scope","details":["wri`,
+  ]) stderr.write(line + "\n")
+  stderr.end()
+  await once(stderr, "close")
+  assert.deepEqual(events, [
+    { event, reason: "scope", details: ["write", "urn:ml:mktp:publish-sync:/read-write"] },
+    { event, reason: "http_403", details: ["/users/me", "[omitido]", "[omitido]", "[omitido]", "[omitido]", "[omitido]"] },
+  ])
+})
 
 test("o ingresso HTTPS persiste só metadados fixos e mantém o retorno autenticado na mesma origem", async (context) => {
   const origin = "https://marketplace-qa.example.invalid"

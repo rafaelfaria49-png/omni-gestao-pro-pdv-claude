@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { readFile } from "node:fs/promises"
 import { isIP } from "node:net"
-import { createMarketplaceQaIngress, waitForQaNext } from "./qa-ingress.mjs"
+import { createMarketplaceQaIngress, forwardPermissionDenials, waitForQaNext } from "./qa-ingress.mjs"
 import { attestMarketplaceQaDatasource } from "./qa-datasource.mjs"
 
 async function serve() {
@@ -36,10 +36,12 @@ async function serve() {
     record: (event) => console.log(JSON.stringify(event)),
   })
   // Saída arbitrária de Next.js, instrumentação e erros do provedor não passam para o supervisor do host.
+  // Só a recusa de permissão do Mercado Livre é repassada, em formato fechado.
   const app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(appPort)], {
     env,
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", "pipe"],
   })
+  forwardPermissionDenials(app.stderr, (event) => console.log(JSON.stringify(event)))
   const ready = waitForQaNext(app)
   app.stdout.resume()
   const done = new Promise((resolve) => app.once("exit", (...result) => resolve(result)))
