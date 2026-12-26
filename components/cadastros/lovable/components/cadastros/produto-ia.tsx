@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
-  Sparkles, Barcode, Type, Check, Loader2,
+  Sparkles, Barcode, Type, Loader2,
   Wand2, Layers, Tag as TagIcon, Store,
   AlertCircle, Image as ImageIcon,
-  Send, Plus, ChevronDown, Mic, MessageSquareText, PackagePlus,
+  Send, Mic, MessageSquareText, PackagePlus,
 } from "lucide-react";
 import { Badge, Card, SectionTitle } from "./ui-kit";
 import { MovimentacaoEstoqueModal } from "./MovimentacaoEstoqueModal";
 import { AvisoRepetido, BarraCaptura, EscreverFrase, InicioCelular, Ouvindo } from "./produto-ficha/captura";
 import { CameraFotos, LeitorCodigo } from "./produto-ficha/camera";
-import { AreaTexto, botao, Campo, classeCampo, Entrada, FichaJanela, Linha, Seletor, TituloSecao, useCelular } from "./produto-ficha/estrutura";
+import { AreaTexto, botao, Campo, Entrada, FichaJanela, Linha, Seletor, TituloSecao, useCelular } from "./produto-ficha/estrutura";
+import { EscolhaNome, TEXTOS, type NomePendente, type OpcaoNome, type TipoEscolha } from "./produto-ficha/escolha-nome";
 import { FotosDoProduto } from "./produto-ficha/fotos";
 import { PreviaProduto, ProntidaoLateral, ProntidaoLinha } from "./produto-ficha/previa";
 import { useConferencia } from "./produto-ficha/use-conferencia";
@@ -21,6 +22,7 @@ import {
   listProdutosPaginado,
   resolverCodigoBarras,
   upsertCategoria,
+  upsertFornecedor,
   upsertMarca,
   upsertProduto,
   type ResolverCodigoBarrasResult,
@@ -85,14 +87,12 @@ import { toast } from "sonner";
 import { useStoreBusiness } from "@/lib/use-store-business";
 import { hasInvalidProductCommercial, productCommercialFromMetadata, productSpecificApplicability, productStockMovementAvailability, type ProductCommercialV1 } from "@/lib/cadastros/product-commercial-contract";
 import { manualProductNumberText, parseManualProductNumber } from "@/lib/cadastros/manual-product-input";
-import { usesClientExperience } from "@/lib/navigation/client-experience";
 import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync";
-import { NovaCategoriaDialog, type NovaCategoriaResult } from "./NovaCategoriaDialog";
-import {
-  chaveNomeCadastro,
-  correspondeBuscaCadastro,
-  unirNomesCadastro,
-} from "@/lib/cadastros/nome-cadastro";
+import { NovoNomeDialog, type NovoNome, type NovoNomeResult } from "./NovaCategoriaDialog";
+import { SugestoesNomes } from "./sugestoes-nomes";
+import { chaveNomeCadastro, digitosCadastro, padronizarNomeCadastro, unirNomesCadastro } from "@/lib/cadastros/nome-cadastro";
+import { compararNomes } from "@/lib/cadastros/nomes-parecidos";
+import type { FornecedorOpcao } from "@/lib/cadastros/produto-ficha/escolhas";
 
 /** União sem caixa/acento/espaço: a primeira lista tem precedência para o nome canônico. */
 function mergeCatalogNames(preferred: string[], fallback: string[]): string[] {
@@ -132,278 +132,6 @@ const CONSULTA_SEM_DADOS: Record<string, string> = {
   limite_excedido: "A consulta externa atingiu o limite de hoje. Preencha à mão.",
   erro_config: "A consulta externa ainda não está ligada neste servidor. Preencha à mão.",
 };
-
-/* ── Combobox com autocomplete + "criar novo" (Categoria/Marca) ── */
-/**
- * Compatível com o legado: trabalha em cima de string (nome).
- * Não força vínculo por id — apenas grava o nome canônico em Produto.category/brand.
- *
- * Com `explicitCreate` (experiência do cliente) o campo só busca e seleciona: Enter e
- * saída do campo nunca gravam nem aceitam texto fora da lista; criar exige a janela
- * explícita aberta por `explicitCreate.onRequest`.
- */
-function CategoriaMarcaCombobox({
-  value,
-  onChange,
-  options,
-  onCreate,
-  placeholder,
-  loading,
-  inputId,
-  inputLabel,
-  azul,
-  explicitCreate,
-}: {
-  value: string;
-  onChange: (next: string) => void;
-  options: string[];
-  onCreate: (name: string) => Promise<string | null>;
-  placeholder: string;
-  loading?: boolean;
-  inputId?: string;
-  inputLabel?: string;
-  /** Preenchido pela fala ou pela IA, ainda não conferido. */
-  azul?: boolean;
-  explicitCreate?: {
-    label: string;
-    onRequest: (draft: string) => void;
-    onUnmatched: (draft: string) => void;
-    describedBy?: string;
-  };
-}) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(value);
-  const [creating, setCreating] = useState(false);
-  const [active, setActive] = useState(-1);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    setDraft(value);
-  }, [value]);
-
-  // Setas: a opção ativa fica visível na lista rolável (max-h-64) antes do Enter.
-  useEffect(() => {
-    if (active < 0) return;
-    wrapRef.current?.querySelector<HTMLElement>('[data-active="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [active]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (!wrapRef.current) return;
-      if (!wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, [open]);
-
-  // Padrão global: comparação sem caixa, acento e espaço extra ("pelicula" acha "Películas").
-  const normalized = chaveNomeCadastro(draft);
-  const filtered = useMemo(() => {
-    if (!normalized) return options.slice(0, 50);
-    return options
-      .filter((o) => correspondeBuscaCadastro([o], draft))
-      .slice(0, 50);
-  }, [options, normalized, draft]);
-
-  const hasExact = useMemo(
-    () => options.some((o) => chaveNomeCadastro(o) === normalized),
-    [options, normalized]
-  );
-
-  const commit = (next: string) => {
-    const trimmed = next.trim();
-    onChange(trimmed);
-    setDraft(trimmed);
-    setOpen(false);
-  };
-
-  // Seleção estrita: devolve o nome canônico da lista (sem diferenciar caixa/acento/espaços).
-  const matchOption = (candidate: string) => {
-    const key = chaveNomeCadastro(candidate);
-    return key ? options.find((o) => chaveNomeCadastro(o) === key) : undefined;
-  };
-
-  const handleCreate = async () => {
-    const candidate = draft.trim();
-    if (!candidate || creating) return;
-    setCreating(true);
-    try {
-      const canonical = await onCreate(candidate);
-      if (!wrapRef.current?.isConnected) return;
-      if (canonical) commit(canonical);
-      else commit(candidate);
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  return (
-    <div ref={wrapRef} className="relative">
-      <div className="relative">
-        <input
-          ref={inputRef}
-          id={inputId}
-          aria-label={inputLabel}
-          value={draft}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            setActive(-1);
-            if (!open) setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => {
-            if (explicitCreate) {
-              const trimmed = draft.trim();
-              if (trimmed === value.trim()) {
-                setDraft(value);
-                setOpen(false);
-                setActive(-1);
-                return;
-              }
-              const match = trimmed ? matchOption(trimmed) : "";
-              if (match !== undefined) {
-                if (match !== value) onChange(match);
-                setDraft(match);
-              } else {
-                // Texto fora da lista não vira categoria: volta ao valor selecionado.
-                setDraft(value);
-                explicitCreate.onUnmatched(trimmed);
-              }
-              // Fecha a lista: com itens fora da ordem de Tab, o foco segue para o próximo controle.
-              setOpen(false);
-              setActive(-1);
-              return;
-            }
-            // Commit do nome digitado (texto livre permitido p/ manter compat com strings legadas)
-            onChange(draft.trim());
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              setOpen(false);
-              return;
-            }
-            if (explicitCreate && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-              e.preventDefault();
-              setOpen(true);
-              setActive((i) => e.key === "ArrowDown" ? Math.min(i + 1, filtered.length - 1) : Math.max(i - 1, 0));
-              return;
-            }
-            if (e.key === "Enter" && explicitCreate) {
-              e.preventDefault();
-              const match = active >= 0 && filtered[active] ? filtered[active] : matchOption(draft);
-              if (match !== undefined) commit(match);
-              else if (filtered.length === 1) commit(filtered[0]);
-              setActive(-1);
-              return;
-            }
-            if (e.key === "Enter") {
-              if (!hasExact && draft.trim()) {
-                e.preventDefault();
-                void handleCreate();
-              } else {
-                e.preventDefault();
-                commit(draft);
-              }
-            }
-            if (e.key === "ArrowDown" && !open) setOpen(true);
-          }}
-          placeholder={placeholder}
-          aria-describedby={explicitCreate?.describedBy}
-          autoComplete="off"
-          data-preenchido={azul || undefined}
-          className={cn(classeCampo(azul), "h-[46px] pr-10")}
-        />
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={() => {
-            setOpen((v) => !v);
-            inputRef.current?.focus();
-          }}
-          className="absolute right-2 top-1/2 -translate-y-1/2 grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label="Abrir lista"
-        >
-          <ChevronDown className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      {open && (
-        <div className="absolute z-50 mt-1 w-full max-h-64 overflow-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-lg">
-          {loading ? (
-            <div className="px-3 py-2 text-xs text-muted-foreground">Carregando…</div>
-          ) : (
-            <>
-              {filtered.length === 0 && !draft.trim() ? (
-                <div className="px-3 py-2 text-xs text-muted-foreground">Nenhum cadastro ainda.</div>
-              ) : null}
-              {explicitCreate && filtered.length === 0 && draft.trim() ? (
-                <div className="px-3 py-2 text-xs text-muted-foreground">Nenhuma categoria encontrada.</div>
-              ) : null}
-              {filtered.map((o, index) => (
-                <button
-                  key={o}
-                  type="button"
-                  // Modo explícito: itens só por mouse/setas; Tab vai direto ao próximo controle.
-                  tabIndex={explicitCreate ? -1 : undefined}
-                  data-active={explicitCreate && index === active ? "true" : undefined}
-                  onMouseDown={(e) => {
-                    // mousedown para vencer o onBlur do input
-                    e.preventDefault();
-                    commit(o);
-                  }}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground ${
-                    chaveNomeCadastro(o) === normalized || (explicitCreate && index === active) ? "bg-accent/60 text-accent-foreground" : "text-foreground"
-                  }`}
-                >
-                  <span className="truncate">{o}</span>
-                  {chaveNomeCadastro(o) === normalized && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
-                </button>
-              ))}
-              {explicitCreate && draft.trim() && !hasExact && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onMouseDown={(e) => {
-                    // Só abre a janela de confirmação; nada é gravado aqui.
-                    e.preventDefault();
-                    const candidate = draft.trim();
-                    setDraft(value);
-                    setOpen(false);
-                    explicitCreate.onRequest(candidate);
-                  }}
-                  className="flex w-full items-center gap-2 border-t border-border bg-primary/5 px-3 py-2 text-left text-sm text-primary hover:bg-primary/10"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span className="truncate">{explicitCreate.label} &quot;{draft.trim()}&quot;…</span>
-                </button>
-              )}
-              {!explicitCreate && draft.trim() && !hasExact && (
-                <button
-                  type="button"
-                  disabled={creating}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    void handleCreate();
-                  }}
-                  className="flex w-full items-center gap-2 border-t border-border bg-primary/5 px-3 py-2 text-left text-sm text-primary hover:bg-primary/10 disabled:opacity-60"
-                >
-                  {creating ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Plus className="h-3.5 w-3.5" />
-                  )}
-                  <span className="truncate">Criar &quot;{draft.trim()}&quot;</span>
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
 /** Model key (`samsung_galaxy_a05`) → rótulo legível (`Samsung Galaxy A05`) para o chip reidratado. */
 function humanizeModelKey(key: string): string {
@@ -482,12 +210,12 @@ export function ProductAIModal(props: ProductAIModalProps) {
 
 function ProductAIModalSession(props: ProductAIModalProps) {
   const [generation, setGeneration] = useState(0);
-  const [lastSaved, setLastSaved] = useState("");
+  const [lastSaved, setLastSaved] = useState({ nome: "", fornecedor: "" });
   return <ProductAIEditor key={generation} {...props}
     productId={generation ? undefined : props.productId}
     initial={generation ? undefined : props.initial}
     lastSaved={lastSaved}
-    onCreateAnother={(name) => { setLastSaved(name); setGeneration((value) => value + 1); }} />;
+    onCreateAnother={(nome, fornecedor) => { setLastSaved({ nome, fornecedor }); setGeneration((value) => value + 1); }} />;
 }
 
 function ProductAIEditor({
@@ -500,7 +228,7 @@ function ProductAIEditor({
   productId,
   onCreateAnother,
   lastSaved,
-}: ProductAIModalProps & { onCreateAnother: (name: string) => void; lastSaved: string }) {
+}: ProductAIModalProps & { onCreateAnother: (nome: string, fornecedor: string) => void; lastSaved: { nome: string; fornecedor: string } }) {
   const business = useStoreBusiness();
   const storeReady = business.ready && business.storeId === storeId;
   const bakery = storeReady && business.branch === "padaria";
@@ -517,17 +245,15 @@ function ProductAIEditor({
   const [commercial, setCommercial] = useState<ProductCommercialV1>(() => productCommercialFromMetadata(initial?.metadata));
   const [commercialTouched, setCommercialTouched] = useState(false);
   const priceBasisLabel = invalidCommercial ? "R$ — base a revisar" : `R$ / ${commercial.basePreco}`;
-  // Apresentação: plataforma e lojas legadas mantêm o combobox histórico; o cliente cria só pela janela explícita.
-  const explicitCategoryCreation = usesClientExperience(business.permissions) !== false;
-  const [novaCategoriaOpen, setNovaCategoriaOpen] = useState(false);
-  const [novaCategoriaNome, setNovaCategoriaNome] = useState("");
-  const [categoriaPendente, setCategoriaPendente] = useState("");
-  const categoriaPendenteRef = useRef("");
+  // Categoria, marca e fornecedor: nome fora da lista fica pendente até a pessoa decidir.
+  const [pendentes, setPendentes] = useState<Partial<Record<TipoEscolha, NomePendente>>>({});
+  const pendentesRef = useRef(pendentes);
+  const [avisosNome, setAvisosNome] = useState<Partial<Record<TipoEscolha, string>>>({});
+  const [novoNome, setNovoNome] = useState<{ tipo: TipoEscolha; nome: string } | null>(null);
   // Ao fechar a janela o foco volta ao botão (também quando aberta pelo item da lista,
   // para não reabrir a lista do campo por cima da ficha).
-  const novaCategoriaButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [categoriaStatus, setCategoriaStatus] = useState<string | null>(null);
-  const [categoriaLoadError, setCategoriaLoadError] = useState(false);
+  const novoBotoesRef = useRef<Partial<Record<TipoEscolha, HTMLButtonElement | null>>>({});
+  const [optsFalhou, setOptsFalhou] = useState(false);
   // Leitura da projeção comercial canônica; o writer de estoque mantém o próprio guard.
   const stockMovement = productStockMovementAvailability(initial?.metadata);
   const [estoqueAtual, setEstoqueAtual] = useState(initial?.estoque ?? 0);
@@ -558,7 +284,8 @@ function ProductAIEditor({
   const barcodeLookupRequestRef = useRef(0);
 
   // Todos os textos num só lugar: a fala escreve em vários de uma vez e "Desfazer" devolve.
-  const [campos, setCampos] = useState<Campos>(() => camposIniciais(initial));
+  // "Salvar e cadastrar outro": a nota costuma ser do mesmo fornecedor, então ele continua.
+  const [campos, setCampos] = useState<Campos>(() => ({ ...camposIniciais(initial), ...(lastSaved.fornecedor ? { fornecedor: lastSaved.fornecedor } : {}) }));
   const camposRef = useRef(campos);
   const [azuis, setAzuis] = useState<ReadonlySet<NomeCampoTextoLivre>>(() => new Set());
   const [resultado, setResultado] = useState<Resultado | null>(null);
@@ -582,7 +309,7 @@ function ProductAIEditor({
     const antes: Partial<Campos> = Object.fromEntries(chaves.map((c) => [c, camposRef.current[c]]));
     trocarCampos(depois);
     setAzuis((atual) => new Set([...atual, ...chaves]));
-    if (depois.categoria) limparCategoriaPendente();
+    for (const tipo of ["categoria", "marca", "fornecedor"] as const) if (depois[tipo]) marcarPendente(tipo);
     setResultado({ titulo, detalhe, mudanca: { antes, depois } });
   };
   const desfazer = () => {
@@ -598,6 +325,7 @@ function ProductAIEditor({
 
   const [categoriaOpts, setCategoriaOpts] = useState<string[]>([]);
   const [marcaOpts, setMarcaOpts] = useState<string[]>([]);
+  const [fornecedores, setFornecedores] = useState<FornecedorOpcao[]>([]);
   const [optsLoading, setOptsLoading] = useState(false);
 
   const atributosSalvos = metadataRecord(metadataRecord(initial?.metadata)?.atributos);
@@ -732,6 +460,7 @@ function ProductAIEditor({
       .then((r) => {
         if (!vivo) return;
         setApoio(r);
+        if (r.fornecedores) setFornecedores(r.fornecedores);
         if (r.fotos.length) trocarFotos(fotosDaFicha(r.fotos));
       })
       .catch(() => { if (vivo) setApoioFalhou(true); });
@@ -796,13 +525,13 @@ function ProductAIEditor({
         const brandDic = brs.filter((b) => b.active).map((b) => b.name);
         setCategoriaOpts(mergeCatalogNames(productCategoryNames(cats), usadas.categorias));
         setMarcaOpts(mergeCatalogNames(brandDic, usadas.marcas));
-        setCategoriaLoadError(false);
+        setOptsFalhou(false);
       })
       .catch(() => {
         if (cancelled) return;
         setCategoriaOpts([]);
         setMarcaOpts([]);
-        setCategoriaLoadError(true);
+        setOptsFalhou(true);
       })
       .finally(() => {
         if (!cancelled) setOptsLoading(false);
@@ -812,80 +541,104 @@ function ProductAIEditor({
     };
   }, [open, storeId]);
 
-  const createCategoria = async (name: string): Promise<string | null> => {
-    try {
-      const res = await upsertCategoria(storeId, { name, type: "produto", active: true });
-      if (!mountedRef.current) return null;
-      setCategoriaOpts((prev) => (unirNomesCadastro(prev, [res.name])));
-      return res.name;
-    } catch (e) {
-      if (mountedRef.current) toast.error("Não foi possível criar categoria.");
-      return null;
-    }
+  const nomesDe: Record<TipoEscolha, string[]> = {
+    categoria: categoriaOpts,
+    marca: marcaOpts,
+    fornecedor: fornecedores.filter((f) => f.ativo).map((f) => f.nome),
+  };
+  const opcoesDe = (tipo: TipoEscolha): OpcaoNome[] => tipo !== "fornecedor" ? nomesDe[tipo].map((nome) => ({ nome }))
+    : fornecedores.filter((f) => f.ativo).map((f) => ({
+        nome: f.nome,
+        detalhe: [f.total ? quantos(f.total, "produto", "produtos") : "", f.cadastrado ? "" : "sem cadastro"].filter(Boolean).join(" · ") || undefined,
+      }));
+
+  /** Sem `pendente`, limpa. O recado de "salvo" sai junto: já não fala do que está no campo. */
+  const marcarPendente = (tipo: TipoEscolha, pendente?: NomePendente) => {
+    pendentesRef.current = { ...pendentesRef.current, [tipo]: pendente };
+    setPendentes(pendentesRef.current);
+    setAvisosNome((atual) => ({ ...atual, [tipo]: undefined }));
+  };
+
+  const abrirNovoNome = (tipo: TipoEscolha, rascunho?: string) => {
+    // Ref: o blur do campo (que registra o texto digitado) roda no mousedown, antes do clique no botão.
+    const nome = rascunho ?? pendentesRef.current[tipo]?.nome ?? "";
+    setNovoNome({ tipo, nome: nome.trim() });
+  };
+
+  const usarNome = (tipo: TipoEscolha, nome: string) => {
+    if (nome !== camposRef.current[tipo]) editar(tipo, nome);
+    marcarPendente(tipo);
   };
 
   /**
-   * Criação explícita (experiência do cliente) pelo writer canônico `upsertCategoria`,
-   * que normaliza, deduplica sem diferenciar caixa e escopa pela loja. Só seleciona o
-   * nome devolvido depois da confirmação; em seguida relê a lista da loja.
+   * Criação explícita pelos gravadores canônicos, que normalizam, deduplicam e escopam pela
+   * loja. Só seleciona o nome depois da confirmação; em seguida relê a lista.
    */
-  const submitNovaCategoria = async (name: string): Promise<NovaCategoriaResult> => {
-    let canonical: string;
+  const cadastrarNome = async (tipo: TipoEscolha, novo: NovoNome): Promise<NovoNomeResult> => {
+    let nome: string;
     try {
-      const res = await upsertCategoria(storeId, { name, type: "produto", active: true });
-      if (!res || typeof res.name !== "string" || !res.name.trim()) throw new Error("Resposta sem categoria");
-      canonical = res.name.trim();
+      if (tipo === "fornecedor") {
+        nome = padronizarNomeCadastro(novo.nome, "preservar");
+        const cnpj = digitosCadastro(novo.cnpj ?? "");
+        const existente = fornecedores.find((f) => f.cadastrado && (cnpj.length === 14 ? digitosCadastro(f.cnpj) === cnpj : chaveNomeCadastro(f.nome) === chaveNomeCadastro(nome)));
+        if (existente && !existente.ativo) return { ok: false, message: `${existente.nome} já está cadastrado, mas inativo. Reative em Fornecedores para usar aqui.` };
+        if (existente && chaveNomeCadastro(existente.nome) !== chaveNomeCadastro(nome)) return { ok: false, message: `Esse CNPJ já é de ${existente.nome}. Escolha esse fornecedor na lista.` };
+        if (existente) nome = existente.nome;
+        else await upsertFornecedor(storeId, {
+          nome, cnpj: novo.cnpj, whatsapp: novo.whatsapp,
+          razaoSocial: novo.empresa?.razaoSocial, endereco: novo.empresa?.endereco, email: novo.empresa?.email,
+        });
+      } else {
+        const res = tipo === "categoria"
+          ? await upsertCategoria(storeId, { name: novo.nome, type: "produto", active: true })
+          : await upsertMarca(storeId, { name: novo.nome, type: "", active: true });
+        nome = typeof res?.name === "string" ? res.name.trim() : "";
+        if (!nome) throw new Error("Resposta sem nome");
+      }
     } catch {
-      if (mountedRef.current) void reloadCategoriaOpts();
-      return { ok: false, message: "Não foi possível confirmar a criação da categoria. Nenhuma categoria foi selecionada; confira a lista e tente novamente." };
+      if (mountedRef.current && tipo !== "fornecedor") void recarregarNomes(tipo);
+      const oque = { categoria: "a criação da categoria. Nenhuma categoria foi selecionada", marca: "a criação da marca. Nenhuma marca foi selecionada", fornecedor: "o cadastro do fornecedor. Nenhum fornecedor foi selecionado" }[tipo];
+      return { ok: false, message: `Não foi possível confirmar ${oque}; confira a lista e tente novamente.` };
     }
-    if (!mountedRef.current) return { ok: true, name: canonical };
-    setCategoriaOpts((prev) => mergeCatalogNames([canonical], prev));
-    editar("categoria", canonical);
-    categoriaPendenteRef.current = "";
-    setCategoriaPendente("");
-    setCategoriaStatus(`Categoria "${canonical}" salva nesta loja e selecionada.`);
-    void reloadCategoriaOpts(canonical);
-    return { ok: true, name: canonical };
+    if (!mountedRef.current) return { ok: true };
+    if (tipo === "categoria") setCategoriaOpts((prev) => mergeCatalogNames([nome], prev));
+    else if (tipo === "marca") setMarcaOpts((prev) => mergeCatalogNames([nome], prev));
+    else setFornecedores((prev) => {
+      const chave = chaveNomeCadastro(nome);
+      const usado = prev.find((f) => chaveNomeCadastro(f.nome) === chave);
+      if (usado?.cadastrado) return prev;
+      return [{ nome, cnpj: novo.cnpj ?? "", total: usado?.total ?? 0, cadastrado: true, ativo: true }, ...prev.filter((f) => f !== usado)];
+    });
+    editar(tipo, nome);
+    marcarPendente(tipo);
+    setAvisosNome((atual) => ({ ...atual, [tipo]: `${TEXTOS[tipo].rotulo} "${nome}" ${tipo === "fornecedor" ? "salvo nesta loja e selecionado" : "salva nesta loja e selecionada"}.` }));
+    if (tipo !== "fornecedor") void recarregarNomes(tipo, nome);
+    return { ok: true };
   };
 
-  const reloadCategoriaOpts = async (ensure?: string) => {
+  const recarregarNomes = async (tipo: "categoria" | "marca", garantir?: string) => {
     try {
-      const [cats, usadas] = await Promise.all([listCategorias(storeId), listCategoriasMarcasUsadasEmProduto(storeId)]);
+      const [cadastrados, usadas] = await Promise.all([
+        tipo === "categoria" ? listCategorias(storeId).then(productCategoryNames) : listMarcas(storeId).then((lista) => lista.filter((b) => b.active).map((b) => b.name)),
+        listCategoriasMarcasUsadasEmProduto(storeId),
+      ]);
       if (!mountedRef.current) return;
-      setCategoriaOpts(mergeCatalogNames([...(ensure ? [ensure] : []), ...productCategoryNames(cats)], usadas.categorias));
-      setCategoriaLoadError(false);
+      const nomes = mergeCatalogNames([...(garantir ? [garantir] : []), ...cadastrados], tipo === "categoria" ? usadas.categorias : usadas.marcas);
+      if (tipo === "categoria") setCategoriaOpts(nomes); else setMarcaOpts(nomes);
+      setOptsFalhou(false);
     } catch {
-      // Lista anterior permanece; a categoria confirmada já foi incluída acima.
+      // Lista anterior permanece; o nome confirmado já foi incluído acima.
     }
   };
 
-  const openNovaCategoria = (draft: string) => {
-    const known = categoriaOpts.some((o) => chaveNomeCadastro(o) === chaveNomeCadastro(draft));
-    setNovaCategoriaNome(known ? "" : draft.trim());
-    setNovaCategoriaOpen(true);
-  };
-
-  const createMarca = async (name: string): Promise<string | null> => {
-    try {
-      const res = await upsertMarca(storeId, { name, type: "", active: true });
-      if (!mountedRef.current) return null;
-      setMarcaOpts((prev) => (unirNomesCadastro(prev, [res.name])));
-      return res.name;
-    } catch (e) {
-      if (mountedRef.current) toast.error("Não foi possível criar marca.");
-      return null;
+  /** Nome falado ou sugerido → nome da lista da loja; fora da lista nunca é cadastrado sozinho. */
+  const resolverNome = (tipo: TipoEscolha, dito: string, frase = ""): string => {
+    const chave = chaveNomeCadastro(dito);
+    if (chave) {
+      const igual = nomesDe[tipo].find((o) => chaveNomeCadastro(o) === chave) ?? nomesDe[tipo].find((o) => compararNomes(o, dito) === "igual");
+      if (igual) return igual;
     }
-  };
-
-  const limparCategoriaPendente = () => { categoriaPendenteRef.current = ""; setCategoriaPendente(""); setCategoriaStatus(null); };
-  const marcarCategoriaPendente = (nome: string) => { categoriaPendenteRef.current = nome; setCategoriaPendente(nome); setCategoriaStatus(null); };
-
-  /** Categoria falada ou sugerida → nome da lista da loja; fora da lista nunca vira categoria sozinha. */
-  const resolverCategoria = (dita: string, frase: string): string => {
-    const chave = chaveNomeCadastro(dita);
-    const igual = chave ? categoriaOpts.find((o) => chaveNomeCadastro(o) === chave) : undefined;
-    return igual ?? (categoriaNaFala(`${dita} ${frase}`, categoriaOpts) || (explicitCategoryCreation ? "" : dita.trim()));
+    return tipo === "categoria" ? categoriaNaFala(`${dito} ${frase}`, categoriaOpts) : "";
   };
 
   const mudarCodigo = (valor: string) => {
@@ -947,9 +700,9 @@ function ProductAIEditor({
     const novos: Partial<Campos> = {};
     for (const item of calcularCamposAplicaveis(provedor, dados, atual)) {
       if (item.campo !== "categoria") { novos[item.campo] = item.valor; continue; }
-      const canonica = resolverCategoria(item.valor, "");
+      const canonica = resolverNome("categoria", item.valor);
       if (canonica) novos.categoria = canonica;
-      else marcarCategoriaPendente(item.valor.trim());
+      else marcarPendente("categoria", { nome: item.valor.trim(), digitado: false });
     }
     const aplicados = Object.keys(novos);
     setBarcodeSuggestionApplication((antes) => ({
@@ -965,7 +718,12 @@ function ProductAIEditor({
     const atual = camposRef.current;
     const { aplicacoes, ignorados } = calcularAplicacaoTextoLivre(
       sugestao,
-      { ...atual, estoque: atual.estoque === "0" && !estoqueTocadoRef.current ? "" : atual.estoque },
+      {
+        ...atual,
+        estoque: atual.estoque === "0" && !estoqueTocadoRef.current ? "" : atual.estoque,
+        // Mantido do produto anterior é ponto de partida, não escolha: a fala pode trocar.
+        fornecedor: atual.fornecedor === lastSaved.fornecedor ? "" : atual.fornecedor,
+      },
       { modoEdicao: Boolean(productId) },
     );
     const novos: Partial<Campos> = {};
@@ -975,11 +733,16 @@ function ProductAIEditor({
     if (!novos.nome) delete novos.nome;
     if (!atual.categoria) {
       const dita = novos.categoria ?? "";
-      const canonica = resolverCategoria(dita, frase);
+      const canonica = resolverNome("categoria", dita, frase);
       if (canonica) novos.categoria = canonica;
-      else { delete novos.categoria; if (dita) marcarCategoriaPendente(dita); }
+      else { delete novos.categoria; if (dita) marcarPendente("categoria", { nome: dita, digitado: false }); }
     }
-    if (novos.marca) novos.marca = marcaOpts.find((o) => chaveNomeCadastro(o) === chaveNomeCadastro(novos.marca ?? "")) ?? novos.marca;
+    if (novos.marca) novos.marca = resolverNome("marca", novos.marca) || novos.marca;
+    if (novos.fornecedor) {
+      const canonico = resolverNome("fornecedor", novos.fornecedor);
+      if (canonico) novos.fornecedor = canonico;
+      else { marcarPendente("fornecedor", { nome: novos.fornecedor, digitado: false }); delete novos.fornecedor; }
+    }
 
     const mantidos = ignorados.filter(({ campo, motivo }) => motivo === "ja-preenchido" && CAMPOS_SENSIVEIS_TEXTO_LIVRE.includes(campo)
       && valorParaCampo(campo, String(sugestao.campos[campo].valor)) !== atual[campo]).map(({ campo }) => ROTULO_CAMPO[campo]);
@@ -997,9 +760,10 @@ function ProductAIEditor({
     const avisos: string[] = [];
     for (const { campo, valor } of correcoes) {
       if (campo === "estoque" && productId) { avisos.push("O estoque deste produto muda em Movimentar estoque."); continue; }
-      const canonico = campo === "categoria" ? resolverCategoria(valor, "") : valor;
+      if (campo !== "categoria" && campo !== "marca" && campo !== "fornecedor") { novos[campo] = valor; continue; }
+      const canonico = resolverNome(campo, valor) || (campo === "marca" ? valor : "");
       if (canonico) novos[campo] = canonico;
-      else { marcarCategoriaPendente(valor); avisos.push(`A categoria “${valor}” não está na lista da loja.`); }
+      else { marcarPendente(campo, { nome: valor, digitado: false }); avisos.push(`${campo === "categoria" ? "A categoria" : "O fornecedor"} “${valor}” não está na lista da loja.`); }
     }
     const trocados = (Object.keys(novos) as NomeCampoTextoLivre[]).map((c) => ROTULO_CAMPO[c]);
     if (trocados.length) preencher(novos, `Troquei ${lista(trocados)}.`, ["Confira antes de salvar.", ...avisos].join(" "));
@@ -1085,7 +849,7 @@ function ProductAIEditor({
     });
   };
 
-  const concluir = (nome: string, another: boolean) => { if (another) onCreateAnother(nome); else onClose(); };
+  const concluir = (nome: string, another: boolean) => { if (another) onCreateAnother(nome, camposRef.current.fornecedor.trim()); else onClose(); };
 
   /** O produto já está gravado. Fotos que falharem não desfazem nada e podem ser tentadas de novo. */
   const guardarFotos = async (id: string, nome: string, another: boolean) => {
@@ -1120,6 +884,13 @@ function ProductAIEditor({
       try {
         const name = campos.nome.trim();
         if (!name) { report("Informe o nome do produto.", nomeRef.current); return; }
+        // Texto digitado fora da lista não some calado: a pessoa escolhe, cadastra ou descarta.
+        for (const tipo of ["categoria", "marca", "fornecedor"] as const) {
+          const pendente = pendentesRef.current[tipo];
+          if (!pendente?.digitado) continue;
+          report(`${TEXTOS[tipo].rotulo} “${pendente.nome}” não está na lista. Escolha uma das opções antes de salvar.`, document.querySelector<HTMLElement>(`#produto-${tipo}-aviso button`));
+          return;
+        }
         const changed = (value: string, previous: string | undefined) => value.trim() !== (previous ?? "").trim();
         const textPatch: Record<string, string> = {};
         const texts = [
@@ -1414,81 +1185,16 @@ function ProductAIEditor({
     </Campo>
   );
 
-  const campoCategoria = (
-    <Campo rotulo="Categoria" htmlFor="produto-categoria">
-      {explicitCategoryCreation ? (
-        <>
-          <div className="flex min-w-0 flex-wrap items-start gap-2">
-            <div className="min-w-[9.5rem] flex-1">
-              <CategoriaMarcaCombobox
-                inputId="produto-categoria"
-                inputLabel="Categoria"
-                value={vista.categoria}
-                azul={azuis.has("categoria") || "categoria" in aoVivo}
-                onChange={(next) => { if (next !== categoria) editar("categoria", next); limparCategoriaPendente(); }}
-                options={categoriaOpts}
-                onCreate={async () => null}
-                placeholder={celular ? "Escolha ou crie" : business.presentation.categoryExample}
-                loading={optsLoading}
-                explicitCreate={{
-                  label: "Nova categoria",
-                  onRequest: openNovaCategoria,
-                  onUnmatched: marcarCategoriaPendente,
-                  describedBy: "produto-categoria-ajuda",
-                }}
-              />
-            </div>
-            <button
-              ref={novaCategoriaButtonRef}
-              type="button"
-              aria-haspopup="dialog"
-              // Ref: o blur do campo (que registra o texto digitado) roda no mousedown, antes deste clique.
-              onClick={() => openNovaCategoria(categoriaPendenteRef.current)}
-              className={cn(botao.contorno, "h-[46px] shrink-0 gap-1.5 px-3 font-medium")}
-            >
-              <Plus className="h-4 w-4" aria-hidden /> Nova categoria
-            </button>
-          </div>
-          <p id="produto-categoria-ajuda" className={cn("mt-1.5 text-[13px] leading-[18px] text-muted-foreground", !categoriaPendente && !categoriaLoadError && "sr-only")}>
-            {categoriaPendente
-              ? `"${categoriaPendente}" não está na lista desta loja. Escolha uma categoria existente ou use Nova categoria para criá-la.`
-              : categoriaLoadError
-                ? "Não foi possível carregar as categorias desta loja. Você ainda pode criar uma pela Nova categoria."
-                : "Busque e escolha uma categoria da loja."}
-          </p>
-          {categoriaStatus && <p role="status" className="mt-1.5 text-[13px] font-medium text-foreground">{categoriaStatus}</p>}
-        </>
-      ) : (
-        <CategoriaMarcaCombobox
-          inputId="produto-categoria"
-          inputLabel="Categoria"
-          value={vista.categoria}
-          azul={azuis.has("categoria") || "categoria" in aoVivo}
-          onChange={(next) => { if (next !== categoria) editar("categoria", next); }}
-          options={categoriaOpts}
-          onCreate={createCategoria}
-          placeholder={celular ? "Escolha ou crie" : business.presentation.categoryExample}
-          loading={optsLoading}
-        />
-      )}
-    </Campo>
+  const escolhaNome = (tipo: TipoEscolha, placeholder: string) => (
+    <EscolhaNome
+      tipo={tipo} valor={vista[tipo]} azul={azuis.has(tipo) || tipo in aoVivo} opcoes={opcoesDe(tipo)} placeholder={placeholder}
+      carregando={tipo === "fornecedor" ? !apoio && !apoioFalhou : optsLoading} falhou={tipo === "fornecedor" ? apoioFalhou || (apoio !== null && !apoio.fornecedores) : optsFalhou}
+      pendente={pendentes[tipo]} aviso={avisosNome[tipo]} novoRef={(el) => { novoBotoesRef.current[tipo] = el; }}
+      onEscolher={(nome) => usarNome(tipo, nome)} onPendente={(nome) => marcarPendente(tipo, { nome, digitado: true })} onNovo={(nome) => abrirNovoNome(tipo, nome)}
+    />
   );
-
-  const campoMarca = (
-    <Campo rotulo="Marca" htmlFor="produto-marca">
-      <CategoriaMarcaCombobox
-        inputId="produto-marca"
-        inputLabel="Marca"
-        value={vista.marca}
-        azul={azuis.has("marca") || "marca" in aoVivo}
-        onChange={(next) => { if (next !== marca) editar("marca", next); }}
-        options={marcaOpts}
-        onCreate={createMarca}
-        placeholder={business.presentation.brandExample}
-        loading={optsLoading}
-      />
-    </Campo>
-  );
+  const campoCategoria = escolhaNome("categoria", celular ? "Escolha ou crie" : business.presentation.categoryExample);
+  const campoMarca = escolhaNome("marca", business.presentation.brandExample);
 
   const campoCusto = (
     <Campo rotulo={`Custo (${priceBasisLabel})`} htmlFor="ficha-custo">
@@ -1677,13 +1383,13 @@ function ProductAIEditor({
         <p className="mt-2.5 text-[13px] text-muted-foreground">O regime tributário é da loja e fica na Identidade Fiscal.</p>
       </Linha>
       <Linha
-        titulo="Fornecedor, garantia e tags" preenchida={azuis.has("fornecedor") || azuis.has("garantia")}
+        titulo="Fornecedor, garantia e tags" preenchida={azuis.has("fornecedor") || azuis.has("garantia") || pendentes.fornecedor !== undefined}
         resumo={[campos.fornecedor.trim(), campos.garantia.trim() && `${campos.garantia.trim()} dias`, tags.trim()].filter(Boolean).join(" · ") || "Opcional"}
       >
         <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-          <Campo rotulo="Fornecedor" htmlFor="ficha-fornecedor"><Entrada {...campo("fornecedor")} aria-label="Fornecedor" placeholder="Nome do fornecedor" /></Campo>
+          {escolhaNome("fornecedor", "Escolha ou cadastre")}
           <Campo rotulo="Garantia (dias)" htmlFor="ficha-garantia"><Entrada {...campo("garantia")} ref={garantiaRef} aria-label="Garantia (dias)" inputMode="numeric" placeholder="90" /></Campo>
-          <Campo rotulo="Tags" htmlFor="ficha-tags" className="sm:col-span-2"><Entrada id="ficha-tags" aria-label="Tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="Separadas por vírgula" /></Campo>
+          <Campo rotulo="Tags" htmlFor="ficha-tags" className="sm:col-span-2"><Entrada id="ficha-tags" aria-label="Tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="Separadas por vírgula" /><SugestoesNomes varios nome="Tags já usadas" opcoes={apoio?.tags ?? []} valor={tags} onChange={setTags} /></Campo>
         </div>
       </Linha>
     </div>
@@ -1721,12 +1427,13 @@ function ProductAIEditor({
           <div className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-4 min-[360px]:grid-cols-2">
             {campoCusto}{campoPreco}
             {notaDoLucro && <div className="-mt-1.5 min-w-0 min-[360px]:col-span-2">{notaDoLucro}</div>}
-            {campoEstoque}{campoCategoria}
+            <div className="min-w-0 min-[360px]:col-span-2">{campoEstoque}</div>
+            <div className="min-w-0 min-[360px]:col-span-2">{campoCategoria}</div>
           </div>
           {notasDePreco}
           <div className="min-w-0 border-t border-border">
             {mostrarAnuncio && <ProntidaoLinha itens={prontidao} onIr={irParaCampo} />}
-            <Linha titulo="Mais detalhes" resumo="Marca, SKU, descrição, fiscal e mais" preenchida={(["marca", "sku", "descricao", "fornecedor", "garantia", "ncm", "cest"] as const).some((c) => azuis.has(c))} aberta={showCompatibility || showAccessories}>
+            <Linha titulo="Mais detalhes" resumo="Marca, SKU, descrição, fiscal e mais" preenchida={(["marca", "sku", "descricao", "fornecedor", "garantia", "ncm", "cest"] as const).some((c) => azuis.has(c)) || pendentes.fornecedor !== undefined} aberta={showCompatibility || showAccessories}>
               <div className="min-w-0 space-y-4">{campoMarca}{campoSku}{campoDescricao}{linhas}</div>
             </Linha>
           </div>
@@ -1823,7 +1530,7 @@ function ProductAIEditor({
   return (
     <>
       <FichaJanela titulo={title} onClose={requestClose} janelaRef={janelaRef} sobreposicao={sobreposicao} rodape={noInicio || soRepetido ? undefined : rodape}>
-        {lastSaved && !soRepetido && <p role="status" className="mb-3 rounded-[10px] bg-success/15 px-3.5 py-2.5 text-sm text-foreground">{lastSaved} foi salvo. Preencha o próximo produto.</p>}
+        {lastSaved.nome && !soRepetido && <p role="status" className="mb-3 rounded-[10px] bg-success/15 px-3.5 py-2.5 text-sm text-foreground">{lastSaved.nome} foi salvo. Preencha o próximo produto.{lastSaved.fornecedor && ` O fornecedor ${lastSaved.fornecedor} foi mantido.`}</p>}
         {soRepetido && avisoRepetido}
         {noInicio && !soRepetido && (
           <>
@@ -1863,13 +1570,13 @@ function ProductAIEditor({
           }}
         />
       )}
-      {explicitCategoryCreation && (
-        <NovaCategoriaDialog
-          open={novaCategoriaOpen}
-          initialName={novaCategoriaNome}
-          onOpenChange={setNovaCategoriaOpen}
-          onSubmit={submitNovaCategoria}
-          returnFocusTo={() => novaCategoriaButtonRef.current}
+      {novoNome && (
+        <NovoNomeDialog
+          open tipo={novoNome.tipo} initialName={novoNome.nome} storeId={storeId} opcoes={nomesDe[novoNome.tipo]}
+          onOpenChange={(aberta) => { if (!aberta) setNovoNome(null); }}
+          onUsar={(nome) => usarNome(novoNome.tipo, nome)}
+          onSubmit={(novo) => cadastrarNome(novoNome.tipo, novo)}
+          returnFocusTo={() => novoBotoesRef.current[novoNome.tipo] ?? null}
         />
       )}
     </>

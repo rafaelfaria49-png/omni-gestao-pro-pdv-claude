@@ -399,17 +399,22 @@ test("estoque bloqueado: KG em preparação e declaração inválida explicam o 
   expect(stocks.map((p) => p.metadata)).toEqual(expect.arrayContaining([PRODUCTS.kg.metadata, PRODUCTS.invalid.metadata]))
 })
 
-test("visão interna (proprietário/A01) preservada: sem botão novo, criação histórica continua", async ({ page }) => {
+test("visão interna (proprietário/A01): mesmo botão Nova categoria; digitar e dar Enter não cria", async ({ page }) => {
   await setupPage(page, await loginOwner(A))
   await openProdutos(page)
   const editor = await openNew(page)
-  await expect(editor.getByRole("button", { name: "Nova categoria", exact: true })).toHaveCount(0)
   await field(editor, "Nome").fill("Produto interno CC")
   const categoria = editor.getByRole("textbox", { name: "Categoria", exact: true })
   await categoria.fill("Interna CC")
   await categoria.press("Enter")
+  await categoria.press("Tab")
+  expect(await categoryCount(A, "Interna CC")).toBe(0)
+  await editor.getByRole("button", { name: "Nova categoria", exact: true }).click()
+  const dialog = categoryDialog(page)
+  await dialog.getByRole("button", { name: "Salvar categoria" }).click()
+  await expect(dialog).toHaveCount(0)
   await expect(categoria).toHaveValue("Interna CC")
-  await expect.poll(() => categoryCount(A, "Interna CC")).toBe(1)
+  expect(await categoryCount(A, "Interna CC")).toBe(1)
   await editor.getByRole("button", { name: "Cancelar" }).click()
 })
 

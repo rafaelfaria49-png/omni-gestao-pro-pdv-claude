@@ -207,6 +207,7 @@ export function ClientesPanel({ storeId, autoOpen, onAutoOpenConsumed }: { store
         open={ficha.open}
         storeId={storeId}
         editing={editing}
+        etiquetas={etiquetas}
         onOpenCliente={setEditing}
         onClose={fechar}
         onSaved={async () => { await refresh(); fechar(); toast.success("Cliente salvo"); }}

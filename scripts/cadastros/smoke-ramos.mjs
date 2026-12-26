@@ -43,13 +43,14 @@ const bundle = await build({
       "@/app/actions/cadastros": `export const listCategorias=async()=>[];export const listMarcas=async()=>[];
         export const listProdutosPaginado=async()=>({produtos:[],total:0});
         export const listCategoriasMarcasUsadasEmProduto=async()=>({categorias:[],marcas:[]});
-        export const upsertCategoria=async()=>({id:'cat',name:'Categoria'});export const upsertMarca=upsertCategoria;
+        export const upsertCategoria=async()=>({id:'cat',name:'Categoria'});export const upsertMarca=upsertCategoria;export const upsertFornecedor=upsertCategoria;
         export const lookupProdutoPorBarcodeLocal=async()=>({ok:true,produto:null});export const resolverCodigoBarras=lookupProdutoPorBarcodeLocal;
         export async function upsertProduto(store,input){window.__products.push({store,input});return {ok:true,id:'synthetic-product'}};`,
       "@/app/actions/produto-ficha": `export const conferirProdutoExistente=async()=>({ok:true,porCodigo:null,porSku:null});
         export const carregarApoioFicha=async()=>({fotosLigadas:false,iaLigada:false,fotos:[]});
         export const removerFotoProduto=async()=>({ok:true});export const definirCapaProduto=removerFotoProduto;
         export const escreverDescricaoProduto=async()=>({ok:false,message:'Não exercitado neste smoke'});`,
+      "@/app/actions/cadastro-consultas": `export const buscarEmpresaPorCnpj=async()=>({ok:false,message:'Não exercitado neste smoke'});`,
       "@/app/actions/produto-texto-livre": `export const interpretarProdutoTextoLivre=async()=>({ok:false,message:'Não exercitado neste smoke'});`,
       "@/components/configuracoes-v3/hooks/use-toast": `export const useToast=()=>({toast:()=>{}});`,
       "./MovimentacaoEstoqueModal": `export const MovimentacaoEstoqueModal=()=>null;`,

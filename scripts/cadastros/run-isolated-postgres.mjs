@@ -47,8 +47,9 @@ await mkdir(evidence, { recursive: true })
 run(["node_modules/vitest/vitest.mjs", "run",
   "lib/cadastros/client-document-unique-concurrency.integration.test.ts",
   "lib/cadastros/produtos-listagem-sql.integration.test.ts",
-  "lib/cadastros/clientes-listagem-sql.integration.test.ts", "--maxWorkers=1", "--reporter=default", "--reporter=json", `--outputFile=${evidence}/postgres-integration.json`,
-], { ...process.env, CAD_R2_019_TEST_DATABASE_URL: database, PRODUTOS_LISTAGEM_SQL_IT: "1", CLIENTES_LISTAGEM_SQL_IT: "1" })
+  "lib/cadastros/clientes-listagem-sql.integration.test.ts",
+  "lib/cadastros/nomes-juntar.integration.test.ts", "--maxWorkers=1", "--reporter=default", "--reporter=json", `--outputFile=${evidence}/postgres-integration.json`,
+], { ...process.env, CAD_R2_019_TEST_DATABASE_URL: database, PRODUTOS_LISTAGEM_SQL_IT: "1", CLIENTES_LISTAGEM_SQL_IT: "1", NOMES_JUNTAR_IT: "1" })
 await writeFile(`${evidence}/postgres-isolation.json`, JSON.stringify({
   target: "Fresh GitHub Actions PostgreSQL service on loopback", syntheticProducts: 5103,
   schemaSourceChanged: false, schemaMaterialization: "prisma db push in disposable CI only",

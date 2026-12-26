@@ -10,60 +10,99 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { buscarEmpresaPorCnpj } from "@/app/actions/cadastro-consultas";
+import { mascararCnpj, type EmpresaPorCnpj } from "@/lib/cadastros/consulta-publica";
+import { digitosCadastro, padronizarNomeCadastro } from "@/lib/cadastros/nome-cadastro";
+import { nomePadrao, nomesParecidos } from "@/lib/cadastros/nomes-parecidos";
+import { isValidCnpj } from "@/lib/fiscal/fiscal-validators";
+import { cn } from "@/lib/utils";
+import { botao, Campo, Entrada } from "./produto-ficha/estrutura";
+import { TEXTOS, type TipoEscolha } from "./produto-ficha/escolha-nome";
 
-export type NovaCategoriaResult = { ok: true; name: string } | { ok: false; message: string };
+export type NovoNome = { nome: string; cnpj?: string; whatsapp?: string; empresa?: EmpresaPorCnpj };
+export type NovoNomeResult = { ok: true } | { ok: false; message: string };
+
+const DO_NOME: Record<TipoEscolha, { campo: string; vazio: string; salvar: string; descricao: string }> = {
+  categoria: { campo: "Nome da categoria", vazio: "Informe o nome da categoria.", salvar: "Salvar categoria", descricao: "A categoria fica salva nesta loja e passa a aparecer na lista." },
+  marca: { campo: "Nome da marca", vazio: "Informe o nome da marca.", salvar: "Salvar marca", descricao: "A marca fica salva nesta loja e passa a aparecer na lista." },
+  fornecedor: { campo: "Nome do fornecedor", vazio: "Informe o nome do fornecedor.", salvar: "Salvar fornecedor", descricao: "Só o nome é obrigatório. O resto você completa depois, em Fornecedores." },
+};
 
 /**
- * Criação explícita de categoria (experiência do cliente). Só informa sucesso depois
- * que `onSubmit` devolve o nome canônico confirmado pelo writer; a ficha do produto
- * por trás continua montada, então o rascunho não se perde ao abrir ou cancelar.
+ * Cadastro rápido de categoria, marca ou fornecedor sem sair do produto. Só informa sucesso
+ * depois que `onSubmit` confirma a gravação; a ficha por trás continua montada, então o
+ * rascunho não se perde ao abrir ou cancelar.
  */
-export function NovaCategoriaDialog({
-  open,
-  initialName,
-  onOpenChange,
-  onSubmit,
-  returnFocusTo,
-}: {
-  open: boolean;
-  initialName: string;
+export function NovoNomeDialog({ tipo, open, initialName, storeId, opcoes, onOpenChange, onUsar, onSubmit, returnFocusTo }: {
+  tipo: TipoEscolha; open: boolean; initialName: string; storeId: string; opcoes: readonly string[];
   onOpenChange: (open: boolean) => void;
-  onSubmit: (name: string) => Promise<NovaCategoriaResult>;
+  /** Escolher um nome que já existe no lugar de criar outro parecido. */
+  onUsar: (nome: string) => void;
+  onSubmit: (novo: NovoNome) => Promise<NovoNomeResult>;
   /** Sem `DialogTrigger` o Radix não sabe quem abriu a janela; o foco volta para este elemento. */
   returnFocusTo?: () => HTMLElement | null;
 }) {
-  const inputId = useId();
-  const descriptionId = useId();
-  const errorId = useId();
+  const id = useId();
+  const texto = DO_NOME[tipo];
   const [name, setName] = useState(initialName);
+  const [comoDigitei, setComoDigitei] = useState(false);
+  const [cnpj, setCnpj] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
+  const [empresa, setEmpresa] = useState<EmpresaPorCnpj | null>(null);
+  const [recadoCnpj, setRecadoCnpj] = useState("");
+  const [buscando, setBuscando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   // Trava síncrona: dois cliques/Enter no mesmo tick não disparam duas gravações.
   const lockRef = useRef(false);
+  const buscaRef = useRef(0);
 
   useEffect(() => {
     if (!open) return;
-    setName(initialName);
-    setError(null);
+    setName(initialName); setComoDigitei(false); setCnpj(""); setWhatsapp(""); setEmpresa(null); setRecadoCnpj(""); setError(null);
+    return () => { buscaRef.current += 1; setBuscando(false); };
   }, [open, initialName]);
+
+  const digitado = name.trim();
+  // Marca e fornecedor são nomes próprios: ficam como a pessoa escreveu.
+  const padrao = tipo === "categoria" ? nomePadrao(digitado) : digitado;
+  const final = comoDigitei ? digitado : padrao;
+  const mostrarEscrita = padrao !== digitado && padronizarNomeCadastro(digitado, "rotulo") !== padrao;
+  const parecidos = nomesParecidos(digitado, opcoes, 2);
 
   const close = (next: boolean) => {
     if (!next && lockRef.current) return;
     onOpenChange(next);
   };
 
+  const buscarEmpresa = async () => {
+    const doc = digitosCadastro(cnpj);
+    if (!isValidCnpj(doc)) { setRecadoCnpj(doc ? "Esse CNPJ não é válido. Confira os 14 números." : "Digite o CNPJ para buscar."); return; }
+    const pedido = ++buscaRef.current;
+    setBuscando(true); setRecadoCnpj("");
+    try {
+      const r = await buscarEmpresaPorCnpj(storeId, doc);
+      if (pedido !== buscaRef.current) return;
+      if (!r.ok) { setRecadoCnpj(r.message); return; }
+      setEmpresa(r.empresa);
+      if (!digitado) setName(r.empresa.nomeFantasia || r.empresa.razaoSocial);
+      setRecadoCnpj(`Empresa encontrada: ${r.empresa.razaoSocial}.`);
+      setError(null);
+    } catch {
+      if (pedido === buscaRef.current) setRecadoCnpj("A busca de empresa não respondeu. Salve só com o nome ou tente de novo.");
+    } finally {
+      if (pedido === buscaRef.current) setBuscando(false);
+    }
+  };
+
   const submit = async () => {
     if (lockRef.current) return;
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setError("Informe o nome da categoria.");
-      return;
-    }
+    if (!final) { setError(texto.vazio); return; }
     lockRef.current = true;
     setPending(true);
     setError(null);
     try {
-      const result = await onSubmit(trimmed);
+      const result = await onSubmit({ nome: final, ...(tipo === "fornecedor" ? { cnpj: cnpj.trim(), whatsapp: whatsapp.trim(), ...(empresa ? { empresa } : {}) } : {}) });
       if (result.ok) {
         lockRef.current = false;
         onOpenChange(false);
@@ -80,7 +119,7 @@ export function NovaCategoriaDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
         className="sm:max-w-md"
-        aria-describedby={descriptionId}
+        aria-describedby={`${id}-descricao`}
         showCloseButton={!pending}
         onEscapeKeyDown={(event) => { if (lockRef.current) event.preventDefault(); }}
         onInteractOutside={(event) => { if (lockRef.current) event.preventDefault(); }}
@@ -92,62 +131,57 @@ export function NovaCategoriaDialog({
           }
         }}
       >
-        <form
-          className="grid min-w-0 gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            void submit();
-          }}
-        >
+        <form className="grid min-w-0 gap-4" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); void submit(); }}>
           <DialogHeader>
-            <DialogTitle>Nova categoria</DialogTitle>
-            <DialogDescription id={descriptionId}>
-              A categoria fica salva nesta loja e passa a aparecer na lista. O produto em edição continua aberto.
-            </DialogDescription>
+            <DialogTitle className="font-display text-lg">{TEXTOS[tipo].novo}</DialogTitle>
+            <DialogDescription id={`${id}-descricao`}>{texto.descricao} O produto em edição continua aberto.</DialogDescription>
           </DialogHeader>
-          <div className="grid min-w-0 gap-1.5">
-            <label htmlFor={inputId} className="text-sm font-medium text-foreground">
-              Nome da categoria
-            </label>
-            <input
-              id={inputId}
-              autoFocus
-              autoComplete="off"
-              maxLength={120}
-              value={name}
-              disabled={pending}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? errorId : undefined}
-              onChange={(event) => {
-                setName(event.target.value);
-                if (error) setError(null);
-              }}
-              className="h-10 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors focus:ring-2 focus:ring-ring disabled:opacity-60"
+          <Campo rotulo={texto.campo} htmlFor={`${id}-nome`}>
+            <Entrada
+              id={`${id}-nome`} autoFocus maxLength={120} value={name} disabled={pending} erro={error !== null} aria-describedby={error ? `${id}-erro` : undefined}
+              onChange={(event) => { setName(event.target.value); if (error) setError(null); }}
             />
-            {error && (
-              <p id={errorId} role="alert" className="text-sm text-destructive">
-                {error}
+            {mostrarEscrita && (
+              <p className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 text-[13px] leading-[18px] text-muted-foreground">
+                <span className="min-w-0">Vai ficar <strong className="font-semibold text-foreground">{final}</strong></span>
+                <button type="button" onClick={() => setComoDigitei((v) => !v)} className="min-h-6 font-medium text-foreground underline underline-offset-2">{comoDigitei ? "Usar a escrita padrão" : "Manter como digitei"}</button>
               </p>
             )}
-          </div>
+            {parecidos.length > 0 && (
+              <div role="status" className="mt-2 min-w-0 rounded-[10px] bg-warning/15 px-3 py-2.5 text-[13px] leading-[19px] text-foreground">
+                <p>Já existe um nome parecido. Se for o mesmo, use o que já está na lista.</p>
+                <div className="mt-2 flex min-w-0 flex-wrap gap-2">
+                  {parecidos.map((nome) => <button key={nome} type="button" disabled={pending} onClick={() => { onUsar(nome); onOpenChange(false); }} className={cn(botao.escuro, "h-9 max-w-full px-3 text-[13px]")}><span className="truncate">Usar {nome}</span></button>)}
+                </div>
+              </div>
+            )}
+          </Campo>
+          {tipo === "fornecedor" && (
+            <>
+              <Campo rotulo="CNPJ (opcional)" htmlFor={`${id}-cnpj`}>
+                <div className="flex min-w-0 gap-2">
+                  <Entrada
+                    id={`${id}-cnpj`} value={cnpj} disabled={pending} inputMode="numeric" placeholder="00.000.000/0000-00" aria-describedby={`${id}-cnpj-recado`}
+                    onChange={(event) => { buscaRef.current += 1; setBuscando(false); setEmpresa(null); setRecadoCnpj(""); setCnpj(mascararCnpj(event.target.value)); }}
+                    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void buscarEmpresa(); } }}
+                  />
+                  <button type="button" disabled={pending || buscando} onClick={() => void buscarEmpresa()} className={cn(botao.contorno, "h-[46px] shrink-0 gap-2 px-4")}>
+                    {buscando && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}{buscando ? "Buscando" : "Buscar"}
+                  </button>
+                </div>
+                <p id={`${id}-cnpj-recado`} role="status" className="mt-1.5 min-w-0 break-words text-[13px] leading-[18px] text-muted-foreground empty:hidden">{recadoCnpj}</p>
+              </Campo>
+              <Campo rotulo="WhatsApp (opcional)" htmlFor={`${id}-whatsapp`}>
+                <Entrada id={`${id}-whatsapp`} value={whatsapp} disabled={pending} inputMode="tel" placeholder="(00) 00000-0000" onChange={(event) => setWhatsapp(event.target.value)} />
+              </Campo>
+            </>
+          )}
+          {error && <p id={`${id}-erro`} role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter className="gap-2">
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => close(false)}
-              className="rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground hover:bg-accent disabled:opacity-60"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={pending}
-              aria-busy={pending || undefined}
-              className="flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-            >
-              {pending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-              {pending ? "Salvando…" : "Salvar categoria"}
+            <button type="button" disabled={pending} onClick={() => close(false)} className={cn(botao.leve, "h-11 px-4")}>Cancelar</button>
+            <button type="submit" disabled={pending} aria-busy={pending || undefined} className={cn(botao.primario, "h-11 px-5")}>
+              {pending && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}
+              {pending ? "Salvando…" : texto.salvar}
             </button>
           </DialogFooter>
         </form>

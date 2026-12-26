@@ -1,4 +1,4 @@
-import { cloneElement, forwardRef, isValidElement, type ReactElement, type ReactNode, useId, useState } from "react";
+import { Children, cloneElement, forwardRef, isValidElement, type ReactElement, type ReactNode, useId, useState } from "react";
 import { X } from "lucide-react";
 
 export function Modal({ open, onClose, title, subtitle, children, size = "lg", accessible = false }: {
@@ -39,16 +39,13 @@ export function Modal({ open, onClose, title, subtitle, children, size = "lg", a
  */
 export function Field({ label, children, span = 1, required = false }: { label: string; children: ReactNode; span?: 1 | 2; required?: boolean }) {
   const autoId = useId();
-  let control = children;
   let htmlFor: string | undefined;
-  if (isValidElement(children) && (children.type === Input || children.type === Select || children.type === Textarea)) {
-    const props = children.props as { id?: string };
-    htmlFor = props.id ?? autoId;
-    control = cloneElement(children as ReactElement<Record<string, unknown>>, {
-      id: htmlFor,
-      ...(required ? { "aria-required": true } : {}),
-    });
-  }
+  // O rótulo é do primeiro campo; o que vier depois dele (sugestões, ajuda) fica como está.
+  const control = Children.map(children, (child) => {
+    if (htmlFor || !isValidElement(child) || (child.type !== Input && child.type !== Select && child.type !== Textarea)) return child;
+    htmlFor = (child.props as { id?: string }).id ?? autoId;
+    return cloneElement(child as ReactElement<Record<string, unknown>>, { id: htmlFor, ...(required ? { "aria-required": true } : {}) });
+  });
   return (
     <div className={span === 2 ? "col-span-full min-w-0 space-y-1.5" : "min-w-0 space-y-1.5"}>
       <label htmlFor={htmlFor} className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">

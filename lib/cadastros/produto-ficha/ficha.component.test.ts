@@ -32,10 +32,11 @@ vi.mock("@/lib/use-store-business", () => ({ useStoreBusiness: () => {
 } }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: h.interpretar }))
+vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEmpresaPorCnpj: vi.fn() }))
 vi.mock("@/app/actions/cadastros", () => ({
   listCategorias: async () => [{ id: "c1", name: "Capinhas", active: true, type: "produto" }], listMarcas: async () => [],
   listCategoriasMarcasUsadasEmProduto: async () => ({ categorias: [], marcas: [] }), listProdutosPaginado: vi.fn(),
-  upsertCategoria: vi.fn(), upsertMarca: vi.fn(), upsertProduto: h.upsert, resolverCodigoBarras: h.consultar,
+  upsertCategoria: vi.fn(), upsertMarca: vi.fn(), upsertFornecedor: vi.fn(), upsertProduto: h.upsert, resolverCodigoBarras: h.consultar,
 }))
 vi.mock("@/app/actions/produto-ficha", () => ({
   conferirProdutoExistente: h.conferir, carregarApoioFicha: async () => h.apoio as ApoioFicha,

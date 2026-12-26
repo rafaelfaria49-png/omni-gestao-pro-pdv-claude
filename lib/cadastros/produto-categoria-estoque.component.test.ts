@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event"
 import { businessPresentation, resolveBusinessResource } from "@/lib/store-business-capabilities"
 import { getEnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import { MODULES } from "@/lib/auth/access-policy"
+import type { ApoioFicha } from "@/app/actions/produto-ficha"
 import type { StoreCapabilitiesV1 } from "@/lib/capabilities-persistence-v1"
 
 /**
@@ -19,6 +20,10 @@ const h = vi.hoisted(() => ({
   dictionary: [] as Array<{ id: string; name: string; type: string; active: boolean }>,
   listCategorias: vi.fn(),
   upsertCategoria: vi.fn(),
+  upsertMarca: vi.fn(),
+  upsertFornecedor: vi.fn(),
+  buscarEmpresa: vi.fn(),
+  apoio: {} as Partial<ApoioFicha>,
   upsertProduto: vi.fn(),
   movementProps: null as null | { open: boolean; produto: { estoque: number; metadata?: unknown } | null; onSaved?: (r: { estoqueDepois: number }) => void },
 }))
@@ -39,14 +44,15 @@ vi.mock("@/lib/use-store-business", () => ({ useStoreBusiness: () => ({
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock("@/app/actions/produto-ficha", () => ({
   conferirProdutoExistente: vi.fn(async () => ({ ok: true, porCodigo: null, porSku: null })),
-  carregarApoioFicha: vi.fn(async () => ({ fotosLigadas: false, iaLigada: false, fotos: [] })),
+  carregarApoioFicha: vi.fn(async () => ({ fotosLigadas: false, iaLigada: false, fotos: [], ...h.apoio })),
   removerFotoProduto: vi.fn(), definirCapaProduto: vi.fn(), escreverDescricaoProduto: vi.fn(),
 }))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
+vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEmpresaPorCnpj: h.buscarEmpresa }))
 vi.mock("@/app/actions/cadastros", () => ({
-  listCategorias: h.listCategorias, listMarcas: vi.fn(async () => []),
+  listCategorias: h.listCategorias, listMarcas: vi.fn(async () => [{ id: "m1", name: "KAIDI", type: "", active: true }]),
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),
-  upsertCategoria: h.upsertCategoria, upsertMarca: vi.fn(), upsertProduto: h.upsertProduto,
+  upsertCategoria: h.upsertCategoria, upsertMarca: h.upsertMarca, upsertFornecedor: h.upsertFornecedor, upsertProduto: h.upsertProduto,
   listProdutosPaginado: vi.fn(), lookupProdutoPorBarcodeLocal: vi.fn(), resolverCodigoBarras: vi.fn(),
 }))
 vi.mock("@/components/cadastros/lovable/components/cadastros/MovimentacaoEstoqueModal", () => ({
@@ -68,7 +74,8 @@ beforeEach(() => {
   h.capabilities = { version: 1, business: { primaryBranch: "padaria" } }
   h.dictionary = [{ id: "c1", name: "Bolos", type: "produto", active: true }]
   h.listCategorias.mockReset().mockImplementation(async () => h.dictionary)
-  h.upsertCategoria.mockReset()
+  for (const f of [h.upsertCategoria, h.upsertMarca, h.upsertFornecedor, h.buscarEmpresa]) f.mockReset()
+  h.apoio = {}
   h.upsertProduto.mockReset().mockResolvedValue({ ok: true, id: "p-new" })
   h.movementProps = null
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) })))
@@ -93,8 +100,12 @@ describe("Categoria explícita na experiência do cliente", () => {
     expect(h.upsertCategoria).not.toHaveBeenCalled()
     expect(categoria().value).toBe("")
     expect(screen.getByText(/"Pães" não está na lista desta loja/)).toBeTruthy()
-    // Salvar o produto não envia o texto descartado como categoria.
+    // O texto não some calado: salvar espera a decisão, e "Deixar em branco" não o envia.
     fireEvent.change(nome(), { target: { value: "Pão francês" } })
+    fireEvent.click(screen.getByRole("button", { name: "Salvar produto" }))
+    expect((await screen.findByRole("alert")).textContent).toBe("Categoria “Pães” não está na lista. Escolha uma das opções antes de salvar.")
+    expect(h.upsertProduto).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "Deixar em branco" }))
     fireEvent.click(screen.getByRole("button", { name: "Salvar produto" }))
     await waitFor(() => expect(h.upsertProduto).toHaveBeenCalledOnce())
     expect(h.upsertProduto.mock.calls[0][1]).not.toHaveProperty("categoria")
@@ -181,7 +192,7 @@ describe("Categoria explícita na experiência do cliente", () => {
     fireEvent.click(save)
     fireEvent.submit(input.form!)
     expect(h.upsertCategoria).toHaveBeenCalledTimes(1)
-    expect(h.upsertCategoria).toHaveBeenCalledWith("loja-a", { name: "pães", type: "produto", active: true })
+    expect(h.upsertCategoria).toHaveBeenCalledWith("loja-a", { name: "Pães", type: "produto", active: true })
     // Antes da confirmação não há sucesso nem seleção.
     expect(screen.queryByText(/salva nesta loja e selecionada/)).toBeNull()
     expect(categoria().value).toBe("")
@@ -235,17 +246,120 @@ describe("Categoria explícita na experiência do cliente", () => {
   })
 })
 
-describe("Visão interna (A01 / lojas legadas) preservada", () => {
-  it("sem botão novo; Enter continua criando pelo writer como antes", async () => {
-    h.internal = true
-    h.upsertCategoria.mockResolvedValue({ id: "c9", name: "Pães" })
+describe("Marca e fornecedor escolhidos da lista", () => {
+  const texto = (rotulo: string) => screen.getByRole("textbox", { name: rotulo, hidden: true }) as HTMLInputElement
+  const botao = (name: string | RegExp) => screen.getByRole("button", { name, hidden: true })
+  const FORNECEDORES = [
+    { nome: "WORD CELL PRIME", cnpj: "11.222.333/0001-81", total: 27, cadastrado: true, ativo: true },
+    { nome: "Atacado Parado", cnpj: "", total: 0, cadastrado: true, ativo: false },
+    { nome: "MATHEUS", cnpj: "", total: 39, cadastrado: false, ativo: true },
+  ]
+  async function comFornecedores() {
+    h.apoio = { fornecedores: FORNECEDORES, tags: ["Promoção", "Copa"] }
     editor()
     await loaded()
-    expect(screen.queryByRole("button", { name: "Nova categoria" })).toBeNull()
+    fireEvent.focus(texto("Fornecedor"))
+    await waitFor(() => expect(botao("WORD CELL PRIME")).toBeTruthy())
+  }
+
+  it("a conta de administrador tem os mesmos botões, e Enter também não cria", async () => {
+    h.internal = true
+    editor()
+    await loaded()
     fireEvent.change(categoria(), { target: { value: "Pães" } })
     fireEvent.keyDown(categoria(), { key: "Enter" })
-    await waitFor(() => expect(h.upsertCategoria).toHaveBeenCalledWith("loja-a", { name: "Pães", type: "produto", active: true }))
-    await waitFor(() => expect(categoria().value).toBe("Pães"))
+    fireEvent.change(texto("Marca"), { target: { value: "Altomex" } })
+    fireEvent.blur(texto("Marca"))
+    for (const nome of ["Nova categoria", "Nova marca", "Novo fornecedor"]) expect(botao(nome)).toBeTruthy()
+    expect(h.upsertCategoria).not.toHaveBeenCalled()
+    expect(h.upsertMarca).not.toHaveBeenCalled()
+  })
+
+  it("marca nova é salva como foi escrita e fica selecionada", async () => {
+    h.upsertMarca.mockResolvedValue({ id: "m2", name: "ALTOMEX" })
+    editor()
+    await loaded()
+    fireEvent.click(botao("Nova marca"))
+    const dialog = await screen.findByRole("dialog", { name: "Nova marca" })
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nome da marca" }), { target: { value: "ALTOMEX" } })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Salvar marca" }))
+    await waitFor(() => expect(texto("Marca").value).toBe("ALTOMEX"))
+    expect(h.upsertMarca).toHaveBeenCalledExactlyOnceWith("loja-a", { name: "ALTOMEX", type: "", active: true })
+  })
+
+  it("“wordcell” pergunta se é WORD CELL PRIME, e um toque resolve", async () => {
+    await comFornecedores()
+    expect(screen.queryByRole("button", { name: "Atacado Parado", hidden: true })).toBeNull()
+    fireEvent.change(texto("Fornecedor"), { target: { value: "wordcell" } })
+    fireEvent.blur(texto("Fornecedor"))
+    expect(screen.getByText(/"wordcell" não está na lista desta loja\. Seria um destes\?/)).toBeTruthy()
+    fireEvent.click(botao("Usar WORD CELL PRIME"))
+    expect(texto("Fornecedor").value).toBe("WORD CELL PRIME")
+    expect(screen.queryByText(/não está na lista/)).toBeNull()
+    fireEvent.change(nome(), { target: { value: "Cabo" } })
+    fireEvent.click(botao("Salvar produto"))
+    await waitFor(() => expect(h.upsertProduto).toHaveBeenCalledOnce())
+    expect(h.upsertProduto.mock.calls[0][1]).toMatchObject({ fornecedor: "WORD CELL PRIME" })
+  })
+
+  it("novo fornecedor pelo CNPJ: preenche, avisa do parecido, salva e seleciona", async () => {
+    await comFornecedores()
+    h.buscarEmpresa.mockResolvedValue({ ok: true, empresa: { cnpj: "19131243000197", nomeFantasia: "Distribuidora Aurora", razaoSocial: "AURORA LTDA", endereco: "Rua Um, 10", telefone: "", email: "compras@aurora.test", situacao: "Ativa" } })
+    h.upsertFornecedor.mockResolvedValue({ id: "f9" })
+    fireEvent.click(botao("Novo fornecedor"))
+    const dialog = await screen.findByRole("dialog", { name: "Novo fornecedor" })
+    const campo = (name: string) => within(dialog).getByRole("textbox", { name }) as HTMLInputElement
+    fireEvent.change(campo("Nome do fornecedor"), { target: { value: "Word Cell" } })
+    expect(within(dialog).getByRole("button", { name: "Usar WORD CELL PRIME" })).toBeTruthy()
+    fireEvent.change(campo("Nome do fornecedor"), { target: { value: "" } })
+    fireEvent.change(campo("CNPJ (opcional)"), { target: { value: "19131243000197" } })
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Buscar" })) })
+    expect(campo("Nome do fornecedor").value).toBe("Distribuidora Aurora")
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Salvar fornecedor" })) })
+    expect(h.upsertFornecedor).toHaveBeenCalledExactlyOnceWith("loja-a", {
+      nome: "Distribuidora Aurora", cnpj: "19.131.243/0001-97", whatsapp: "", razaoSocial: "AURORA LTDA", endereco: "Rua Um, 10", email: "compras@aurora.test",
+    })
+    expect(texto("Fornecedor").value).toBe("Distribuidora Aurora")
+    expect(screen.getByText('Fornecedor "Distribuidora Aurora" salvo nesta loja e selecionado.')).toBeTruthy()
+  })
+
+  it("fornecedor repetido não é gravado de novo: inativo e CNPJ de outro avisam", async () => {
+    await comFornecedores()
+    fireEvent.click(botao("Novo fornecedor"))
+    const dialog = await screen.findByRole("dialog", { name: "Novo fornecedor" })
+    const salvar = () => act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Salvar fornecedor" })) })
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nome do fornecedor" }), { target: { value: "atacado parado" } })
+    await salvar()
+    expect(within(dialog).getByRole("alert").textContent).toMatch(/inativo\. Reative em Fornecedores/)
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nome do fornecedor" }), { target: { value: "Outro nome" } })
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "CNPJ (opcional)" }), { target: { value: "11222333000181" } })
+    await salvar()
+    expect(within(dialog).getByRole("alert").textContent).toMatch(/Esse CNPJ já é de WORD CELL PRIME/)
+    expect(h.upsertFornecedor).not.toHaveBeenCalled()
+  })
+
+  it("“Salvar e cadastrar outro” mantém o fornecedor e envia no próximo produto", async () => {
+    await comFornecedores()
+    fireEvent.mouseDown(botao("MATHEUS"))
+    fireEvent.change(nome(), { target: { value: "Primeiro" } })
+    fireEvent.click(botao("Salvar e cadastrar outro"))
+    expect(await screen.findByText("Primeiro foi salvo. Preencha o próximo produto. O fornecedor MATHEUS foi mantido.")).toBeTruthy()
+    expect(texto("Fornecedor").value).toBe("MATHEUS")
+    expect(categoria().value).toBe("")
+    fireEvent.change(nome(), { target: { value: "Segundo" } })
+    fireEvent.click(botao("Salvar produto"))
+    await waitFor(() => expect(h.upsertProduto).toHaveBeenCalledTimes(2))
+    expect(h.upsertProduto.mock.calls[1][1]).toMatchObject({ nome: "Segundo", fornecedor: "MATHEUS" })
+  })
+
+  it("tags já usadas entram com um toque, sem repetir", async () => {
+    await comFornecedores()
+    fireEvent.change(texto("Tags"), { target: { value: "natal, prom" } })
+    fireEvent.click(botao("Promoção"))
+    expect(texto("Tags").value).toBe("natal, Promoção")
+    fireEvent.click(botao("Copa"))
+    fireEvent.click(botao("Promoção"))
+    expect(texto("Tags").value).toBe("natal, Copa")
   })
 })
 
