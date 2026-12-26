@@ -105,7 +105,7 @@ test("Multiloja: produtos e ramo de A não aparecem em B; resposta atrasada de A
     await openCadastrosProdutos(page)
     await expect(ramoNoTopo(page, "Variedades / Brinquedos")).toBeVisible()
     await searchProduct(page, "Pão sintético")
-    await expect(page.getByText("Nenhum produto corresponde aos filtros e busca ativos. Ajuste os termos.")).toBeVisible()
+    await expect(page.getByText("Nada encontrado em produtos com essa busca e esses filtros.")).toBeVisible()
     await searchProduct(page, "Capa sintética legado B")
     await expect(rowOf(page, "Capa sintética legado B")).toHaveCount(1)
   })
