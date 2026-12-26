@@ -2360,6 +2360,10 @@ model AdminUserStore {
 model AdminUser {
   gastosOrigensCanal GastoOrigemCanal[]
   conversasGestorMoney GmAssistWebConversa[]
+  gmDispositivos           GmDispositivo[]
+  gmDispositivoPareamentos GmDispositivoPareamento[]
+  gmDispositivoEventos     GmDispositivoEvento[]
+  gmCapturasNotificacao    GmCapturaNotificacao[]
   id        String   @id @default(cuid())
   name      String   @default("")
   email     String   @unique
@@ -6201,6 +6205,102 @@ model StockAtomicCommand {
   @@unique([id, storeId, productId], map: "stock_atomic_command_scope_key")
   @@index([storeId, productId, txTag], map: "stock_atomic_pending_idx")
   @@map("stock_atomic_commands")
+}
+
+// ---------------------------------------------------------------------------
+// Gestor Money · Central de Conexões (GM-CONEXOES-ANDROID-001) — desligado sem
+// GESTOR_MONEY_DISPOSITIVOS=ligado. Escopo por usuário (adminUserId); o perfil
+// financeiro (Pessoal/Empresa) só é escolhido na confirmação, pela fronteira G001.
+// ---------------------------------------------------------------------------
+
+/// Código temporário de pareamento de celular. Só o hash é guardado; uso único; 10 min.
+model GmDispositivoPareamento {
+  id              String         @id
+  adminUserId     String
+  usuario         AdminUser      @relation(fields: [adminUserId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  codigoHash      String         @unique @db.Char(64)
+  estado          String         @default("PENDENTE")
+  /// = adminUserId enquanto PENDENTE (um código aberto por usuário); NULL depois.
+  pendenteUsuario String?        @unique
+  expiraEm        DateTime       @db.Timestamptz(3)
+  criadoEm        DateTime       @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  decididoEm      DateTime?      @db.Timestamptz(3)
+  dispositivo     GmDispositivo?
+
+  @@index([adminUserId, criadoEm])
+  @@map("gm_dispositivo_pareamentos")
+}
+
+/// Celular vinculado. Token de acesso só como hash; revogação é definitiva (novo pareamento = novo registro).
+model GmDispositivo {
+  id                    String                  @id
+  adminUserId           String
+  usuario               AdminUser               @relation(fields: [adminUserId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  pareamentoId          String                  @unique
+  pareamento            GmDispositivoPareamento @relation(fields: [pareamentoId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  tokenHash             String                  @unique @db.Char(64)
+  nome                  String
+  plataforma            String
+  modelo                String?
+  appVersao             String?
+  estado                String                  @default("ATIVO")
+  /// { notificacoes: boolean, apps: string[] } informado pelo próprio aparelho.
+  permissoes            Json                    @default("{}")
+  criadoEm              DateTime                @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  ultimoAcessoEm        DateTime?               @db.Timestamptz(3)
+  ultimaSincronizacaoEm DateTime?               @db.Timestamptz(3)
+  revogadoEm            DateTime?               @db.Timestamptz(3)
+  revogacaoMotivo       String?
+  /// Hash (por usuário) do identificador de instalação do app; permite substituir o registro após reinstalação.
+  aparelhoHash          String?                 @db.Char(64)
+  capturas              GmCapturaNotificacao[]
+
+  @@index([adminUserId, estado])
+  @@index([adminUserId, aparelhoHash])
+  @@map("gm_dispositivos")
+}
+
+/// Histórico de conexões e diagnóstico. Sem conteúdo financeiro nem segredo. Imutável.
+model GmDispositivoEvento {
+  id            String    @id
+  adminUserId   String
+  usuario       AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  dispositivoId String?
+  tipo          String
+  detalhe       String?
+  criadoEm      DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+
+  @@index([adminUserId, criadoEm])
+  @@map("gm_dispositivo_eventos")
+}
+
+/// Movimentação sugerida a partir de notificação bancária (dados mínimos, sem texto bruto).
+/// Só vira lançamento quando o usuário confirma pela fronteira G001/G004 já existente.
+model GmCapturaNotificacao {
+  id                  String        @id
+  adminUserId         String
+  usuario             AdminUser     @relation(fields: [adminUserId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  dispositivoId       String
+  dispositivo         GmDispositivo @relation(fields: [dispositivoId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  chaveIdempotencia   String        @db.Char(64)
+  appPacote           String
+  instituicao         String
+  tipo                String
+  direcao             String
+  valorCentavos       BigInt
+  ocorridoEm          DateTime      @db.Timestamptz(3)
+  descricao           String?
+  estado              String        @default("PENDENTE")
+  possivelDuplicataDe String?
+  operacaoRef         String?
+  criadoEm            DateTime      @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  decididoEm          DateTime?     @db.Timestamptz(3)
+
+  @@unique([adminUserId, chaveIdempotencia])
+  @@unique([operacaoRef])
+  @@index([adminUserId, estado, ocorridoEm])
+  @@index([dispositivoId])
+  @@map("gm_capturas_notificacao")
 }
 
 /// TABELA-TELAS-001 — regra de preço, brindes e qualidades de tela, uma por loja.

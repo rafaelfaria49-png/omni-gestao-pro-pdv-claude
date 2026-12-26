@@ -75,21 +75,56 @@ export type Extracao = {
   itensDocumento?: ItemDocumentoExtraido[]
   referenciaIntegracaoFutura?: ReferenciaIntegracaoDocumento
   vendaNoDocumento?: EvidenciaVendaDocumento
+  /** Só informativo: o valor do gasto já é a diferença. */
+  pagoComTroco?: { entregueCentavos: string; trocoCentavos: string }
 }
 
 export type PlanoConsulta = {
   tipo: "GASTOS" | "RECEITAS" | "RECEITAS_DESPESAS" | "SALDO" | "DIVIDAS" | "VENCIMENTOS"
     | "FATURAS" | "LIMITES" | "COMPARATIVO" | "A_RECEBER" | "POR_CATEGORIA"
+    /** Vira VENDAS na loja e RECEITAS no Pessoal: só o perfil escolhido decide. */
+    | "FATURAMENTO"
+    | "DEVEDORES" | "CLIENTE_DEVE"
+    | TipoConsultaLoja
   dataInicio: string
   dataFim: string
   rotulo: string
   categoria?: string
+  /** Nome dito na pergunta ("quanto a Maria está devendo?"). */
+  cliente?: string
+  /** Termo de busca (sem acento, no singular) e como a pessoa escreveu. */
+  produto?: string
+  produtoDito?: string
+  /** Nenhum período dito: compras do cliente contam desde o início, em vez do mês. */
+  semPeriodo?: boolean
+  formaVenda?: FormaVenda
+  /** "quanto deu de ordem de serviço": responde só a parte das OS. */
+  soOrdens?: boolean
+  comparar?: boolean
+  somenteAtrasados?: boolean
+  ordens?: FiltroOrdens
+}
+
+/** Perguntas respondidas pelos registros da loja (PortaLoja): só existem no perfil EMPRESA. */
+export const CONSULTAS_LOJA = ["VENDAS", "PRODUTOS", "ORDENS", "COMPRAS_CLIENTE"] as const
+export type TipoConsultaLoja = typeof CONSULTAS_LOJA[number]
+export type FormaVenda = "pix" | "dinheiro" | "debito" | "credito" | "cartao" | "a prazo" | "a vista"
+export type SituacaoOrdem = "aberta" | "diagnostico" | "aguardando_aprovacao" | "aprovado" | "aguardando_peca"
+  | "em_execucao" | "pronta" | "recebida" | "entregue" | "cancelada"
+export type FiltroOrdens = {
+  /** ABERTAS = não entregue nem cancelada; ENTRARAM/ENTREGUES usam o período do plano. */
+  recorte: "ABERTAS" | "PRONTAS" | "ATRASADAS" | "ENTREGUES" | "ENTRARAM" | "TODAS"
+  situacao?: SituacaoOrdem
+  cliente?: string
+  numero?: string
 }
 
 export type Interpretacao = {
   intencao: Intencao
   extracao: Extracao
   consulta?: PlanoConsulta
+  /** É pergunta, mas nenhuma consulta existente a responde: nunca vira lançamento. */
+  perguntaSemResposta?: boolean
   /** Sinais de comando suspeito — bloqueiam a criação de rascunho. */
   sinaisSuspeitos: string[]
 }
@@ -194,7 +229,7 @@ export type RespostaAssistente = {
     arquivadoPermanente: boolean
     motivoStorage?: string
   }
-  consulta?: { tipo: PlanoConsulta["tipo"]; fonte: "G005_CONSULTA_CANONICA"; asOf: string; versaoCalculo?: string }
+  consulta?: { tipo: PlanoConsulta["tipo"]; fonte: "G005_CONSULTA_CANONICA" | "REGISTROS_DA_LOJA"; asOf: string; versaoCalculo?: string }
   duplicada?: boolean
   /** Id da mensagem de saída (para vínculo de reply/botão no canal). */
   respostaId: string
@@ -254,6 +289,8 @@ export type ResumoConsulta = {
   receberAbertoCentavos: string
   contas: Array<{ nome: string; tipo: string; ativo: boolean; saldoCentavos: string }>
   pagar: Array<{ descricao: string; contraparte: string; restanteCentavos: string; vencimento: string; cancelado: boolean }>
+  /** Títulos a receber. `vencimento` vem como foi gravado: aaaa-mm-dd ou dd/mm/aaaa (venda a prazo do PDV). */
+  receber?: Array<{ descricao: string; contraparte: string; restanteCentavos: string; vencimento: string; cancelado: boolean }>
   /** G005 `ConsultaFinanceiraDTO.cartoes` (limites + faturas por ciclo). Ausente = projeção indisponível. */
   cartoes?: readonly CartaoComFaturas[]
 }
@@ -264,6 +301,50 @@ export type FiltroConsulta = {
 
 export interface PortaConsulta {
   consultar(ctx: unknown, filtro: FiltroConsulta): Promise<ResumoConsulta>
+}
+
+export type PeriodoLoja = { dataInicio: string; dataFim: string }
+export type VendasLoja = {
+  /** Vendas não canceladas do período (mesma base do Relatório Geral da loja). */
+  quantidade: number
+  totalCentavos: string
+  /** Títulos a prazo gerados por essas vendas. */
+  aPrazoCentavos: string
+  /** Formas declaradas no PDV para essas vendas. */
+  formasCentavos: Record<"pix" | "dinheiro" | "debito" | "credito", string>
+  /** OS cobradas no período por título próprio, sem as que já estão dentro de uma venda. */
+  ordensQuantidade: number
+  ordensCentavos: string
+  /** Devoluções com data no período; não são descontadas de `totalCentavos`. */
+  devolvidoCentavos: string
+}
+export type ProdutosLoja = { itens: Array<{ nome: string; quantidade: number; valorCentavos: string }>; quantidade: number; valorCentavos: string }
+export type OrdemLoja = { numero: string; cliente: string; aparelho: string; situacao: SituacaoOrdem; atrasada: boolean }
+export type OrdensLoja = {
+  total: number
+  atrasadas: number
+  porSituacao: Partial<Record<SituacaoOrdem, number>>
+  /** Orçamentos que ainda não viraram OS: contados à parte. */
+  orcamentos: number
+  lista: OrdemLoja[]
+}
+export type ComprasClienteLoja = {
+  nome: string
+  /** Cadastros diferentes com exatamente o mesmo nome somados nesta linha. */
+  cadastros: number
+  compras: number
+  /** Líquido de devoluções. */
+  totalCentavos: string
+  ultimaEm: string
+  ultimosItens: Array<{ nome: string; quantidade: number }>
+}
+
+/** Registros da loja, somente leitura. `null` = o usuário não tem acesso a esse assunto nesta loja. */
+export interface PortaLoja {
+  vendas(ctx: unknown, periodo: PeriodoLoja): Promise<VendasLoja | null>
+  produtos(ctx: unknown, periodo: PeriodoLoja, busca?: string): Promise<ProdutosLoja | null>
+  ordens(ctx: unknown, periodo: PeriodoLoja, filtro: FiltroOrdens): Promise<OrdensLoja | null>
+  compras(ctx: unknown, cliente: string, periodo: PeriodoLoja | null): Promise<ComprasClienteLoja[] | null>
 }
 
 export type ResultadoExecucao =
@@ -297,6 +378,8 @@ export type DependenciasMotor = {
   autorizacao: PortaAutorizacao
   cadastros: PortaCadastros
   consulta: PortaConsulta
+  /** Ausente = canal que não consulta os registros da loja. */
+  loja?: PortaLoja
   execucao: PortaExecucao
   repositorio: RepositorioConversa
   agora: () => Date
@@ -306,6 +389,11 @@ export type DependenciasMotor = {
   /** O navegador confirma por ação vinculada ao resumo exibido. */
   exigirTokenConfirmacao?: boolean
   exigirRespostaConfirmacao?: boolean
+  /**
+   * Aba aberta no app. Serve só de padrão para CONSULTAS sem perfil; lançamento sem perfil dito
+   * sempre pergunta (nem a aba nem o último perfil usado decidem onde gravar).
+   */
+  perfilDaTela?: PerfilRef
   /** G009/G010: detecção de duplicidade isolada ao perfil/loja autorizado (`ctx`). */
   duplicidade?: PortaDuplicidadeFinanceira
   vendasComerciais?: PortaVendasComerciais

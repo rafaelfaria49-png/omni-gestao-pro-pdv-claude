@@ -58,6 +58,54 @@ export function meioDiaSaoPaulo(dia: string): string {
   return `${dia}T12:00:00-03:00`
 }
 
+export type PeriodoConsulta = { dataInicio: string; dataFim: string; rotulo: string }
+const MESES = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+const MES_DITO = new RegExp(`\\b(?:em|de|do|no) (?:mes de )?(${MESES.join("|")})(?: (?:de |do )?(20\\d{2}))?\\b`)
+
+/** Período dito na pergunta (texto normalizado), ou null quando nenhum foi dito. Nunca passa de hoje. */
+export function periodoDito(texto: string, hoje: string): PeriodoConsulta | null {
+  if (/\bhoje\b|\b(?:do|no) dia\b(?! \d)/.test(texto)) return { dataInicio: hoje, dataFim: hoje, rotulo: "hoje" }
+  if (/\bontem\b/.test(texto)) { const d = somarDias(hoje, -1); return { dataInicio: d, dataFim: d, rotulo: "ontem" } }
+  if (/\bsemana passada\b/.test(texto)) {
+    const ini = somarDias(inicioSemana(hoje), -7)
+    return { dataInicio: ini, dataFim: somarDias(ini, 6), rotulo: "na semana passada" }
+  }
+  if (/\b(esta|essa|nesta|nessa|da|na) semana\b|\bsemanal\b/.test(texto)) return { dataInicio: inicioSemana(hoje), dataFim: hoje, rotulo: "nesta semana" }
+  if (/\bmes passado\b|\bmes anterior\b|\bultimo mes\b/.test(texto)) {
+    const m = mesAnterior(hoje); return { dataInicio: m.inicio, dataFim: m.fim, rotulo: "no mês passado" }
+  }
+  const dias = Number(texto.match(/\bultimos (\d{1,3}) dias\b/)?.[1] ?? 0)
+  if (dias >= 1 && dias <= 365) return { dataInicio: somarDias(hoje, 1 - dias), dataFim: hoje, rotulo: `nos últimos ${dias} dias` }
+  const ano = Number(hoje.slice(0, 4))
+  if (/\bano passado\b/.test(texto)) return { dataInicio: `${ano - 1}-01-01`, dataFim: `${ano - 1}-12-31`, rotulo: "no ano passado" }
+  if (/\b(este|esse|neste|nesse|no) ano\b/.test(texto)) return { dataInicio: `${ano}-01-01`, dataFim: hoje, rotulo: "neste ano" }
+  const mes = texto.match(MES_DITO)
+  if (mes) {
+    const n = MESES.indexOf(mes[1]) + 1
+    const doAno = mes[2] ? Number(mes[2]) : n > Number(hoje.slice(5, 7)) ? ano - 1 : ano
+    const inicio = `${doAno}-${String(n).padStart(2, "0")}-01`, fim = fimMes(inicio)
+    if (inicio > hoje) return null
+    return { dataInicio: inicio, dataFim: fim > hoje ? hoje : fim,
+      rotulo: `em ${mes[1] === "marco" ? "março" : mes[1]}${doAno === ano ? "" : ` de ${doAno}`}` }
+  }
+  if (/\bmes\b/.test(texto)) return { dataInicio: inicioMes(hoje), dataFim: hoje, rotulo: "neste mês" }
+  const br = (dia: string) => dia.split("-").reverse().join("/")
+  // "de 01/11 a 15/11", "do dia 1 ao dia 15": sem isso a resposta sairia só do primeiro dia.
+  const faixa = texto.match(/\b(\d{1,2}(?:\/\d{1,2}(?:\/\d{2,4})?)?) (?:a|ao|ate|ate o|e) (?:o )?(?:dia )?(\d{1,2}(?:\/\d{1,2}(?:\/\d{2,4})?)?)\b/)
+  if (faixa) {
+    const fim = extrairData(`dia ${faixa[2]}`, hoje, "PASSADO")?.dia
+    const inicio = faixa[1].includes("/") ? extrairData(`dia ${faixa[1]}`, hoje, "PASSADO")?.dia
+      : fim && `${fim.slice(0, 8)}${faixa[1].padStart(2, "0")}`
+    if (!inicio || !fim || !diaValido(inicio) || inicio > fim || fim > hoje) return null
+    return { dataInicio: inicio, dataFim: fim, rotulo: `de ${br(inicio)} a ${br(fim)}` }
+  }
+  const dia = extrairData(texto, hoje, "PASSADO")?.dia
+  if (!dia || dia > hoje) return null
+  if (/\b(?:desde|a partir d[eo])\b/.test(texto)) return { dataInicio: dia, dataFim: hoje, rotulo: `desde ${br(dia)}` }
+  if (/\bate (?:o )?(?:dia )?\d/.test(texto)) return { dataInicio: inicioMes(dia), dataFim: dia, rotulo: `de ${br(inicioMes(dia))} a ${br(dia)}` }
+  return { dataInicio: dia, dataFim: dia, rotulo: `em ${br(dia)}` }
+}
+
 export type SentidoData = "PASSADO" | "FUTURO"
 
 /**

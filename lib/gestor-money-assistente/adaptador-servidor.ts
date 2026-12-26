@@ -26,6 +26,7 @@ import { declararDonoPessoalRls } from "@/lib/gastos/rls-contexto"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import { filtroDoPlano } from "./consultas"
 import { diaCivil, somarDias } from "./datas"
+import { lojaServidor } from "./loja-servidor"
 import { normalizarTexto } from "./texto"
 import type {
   CandidatoDuplicidade,
@@ -110,8 +111,21 @@ export const cadastrosGestorMoney: PortaCadastros = {
   async listarTitulosAbertos(ctx) {
     const hoje = diaCivil(new Date())
     const q = await consultarFinanceiro(ctx, filtroDoPlano(hoje.slice(0, 7) + "-01", hoje))
-    return q.pagar.filter(t => !t.cancelado && BigInt(t.restanteCentavos) > BigInt(0))
-      .map(t => ({ id: t.id, descricao: t.descricao, contraparte: t.contraparte, restanteCentavos: t.restanteCentavos, vencimento: t.vencimento }))
+    const abertos = q.pagar.filter(t => !t.cancelado && BigInt(t.restanteCentavos) > BigInt(0))
+      .sort((a, b) => a.vencimento.localeCompare(b.vencimento))
+    const fatos = new Map((await comLeituraFinanceira(ctx, (db, c) => db.contaPagarTitulo.findMany({
+      where: { ...leituraPerfilWhere(c), id: { in: abertos.map(t => t.id) }, gastoId: { not: null }, cartaoCicloId: null },
+      select: { id: true, gastoId: true, gasto: { select: { contraparteTexto: true } } },
+    }))).map(t => [t.id, t]))
+    // Dívida em parcelas é oferecida uma vez só, pela próxima parcela em aberto.
+    const oferecidos = new Set<string>()
+    return abertos.flatMap(t => {
+      const fato = fatos.get(t.id)
+      if (fato?.gastoId && oferecidos.has(fato.gastoId)) return []
+      if (fato?.gastoId) oferecidos.add(fato.gastoId)
+      return [{ id: t.id, descricao: fato && t.apresentacao.parcela ? `${t.descricao} (parcela ${t.apresentacao.parcela})` : t.descricao,
+        contraparte: t.contraparte || fato?.gasto?.contraparteTexto || "", restanteCentavos: t.restanteCentavos, vencimento: t.vencimento }]
+    })
   },
 }
 
@@ -328,7 +342,7 @@ export const execucaoG004: PortaExecucao = {
       const revisao = await prepararRevisaoGasto(ctx, { grupoChave: input.grupoChave, proposta: input.proposta })
       const r = await aplicarOperacaoGasto(ctx, { revisaoId: revisao.id, versaoEsperada: revisao.versao, chave: input.chave })
       const alvoDocumento = r.movimentoIds.length === 1 ? { tipo: "MOVIMENTACAO" as const, id: r.movimentoIds[0] }
-        : r.tituloIds.length === 1 && ["CONTA_PAGAR", "COMPRA_CREDITO"].includes(input.proposta.tipo)
+        : input.proposta.tipo === "CONTA_PAGAR" || (input.proposta.tipo === "COMPRA_CREDITO" && r.tituloIds.length === 1)
           ? { tipo: "PAGAR" as const, id: r.tituloIds[0] }
           : undefined
       return { ok: true, operacaoId: r.operacaoId, valorCentavos: r.valorCentavos, ...(alvoDocumento ? { alvoDocumento } : {}) }
@@ -344,7 +358,7 @@ export const execucaoG004: PortaExecucao = {
  * não há tabela de estado conversacional (schema compartilhado congelado nesta etapa).
  */
 export function dependenciasServidor(repositorio: RepositorioConversa, novoId: () => string): DependenciasMotor {
-  return { autorizacao: autorizacaoSessaoWeb, cadastros: cadastrosGestorMoney, consulta: consultaG005,
+  return { autorizacao: autorizacaoSessaoWeb, cadastros: cadastrosGestorMoney, consulta: consultaG005, loja: lojaServidor,
     execucao: execucaoG004, duplicidade: duplicidadeG005, vendasComerciais: vendasComerciaisGestorMoney,
     repositorio, agora: () => new Date(), novoId }
 }

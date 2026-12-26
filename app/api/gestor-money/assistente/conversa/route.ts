@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { requireGestorMoneyApiContext, respostaPrivadaJson } from "@/lib/gestor-money/server/auth-boundary"
+import { listarPerfisAutorizadosServidor, requireGestorMoneyApiContext, respostaPrivadaJson } from "@/lib/gestor-money/server/auth-boundary"
 import { dependenciasServidor } from "@/lib/gestor-money-assistente/adaptador-servidor"
 import { criarProviderTranscricaoOpenAI } from "@/lib/gestor-money-assistente/multimodal/audio-g009"
 import { criarProviderDocumentoOpenAI } from "@/lib/gestor-money-assistente/multimodal/documento-g010"
@@ -75,8 +75,14 @@ export async function POST(req: Request) {
     const perfil: PerfilAutorizado = contexto.tipo === "PESSOAL"
       ? { ref: { tipo: contexto.tipo, perfilId: contexto.perfilId }, rotulo: "Pessoal" }
       : { ref: { tipo: contexto.tipo, perfilId: contexto.perfilId, storeId: contexto.storeId }, rotulo: "Empresa" }
+    // Mesma lista das abas do app: vínculo vigente, loja liberada e módulo contratado.
+    const autorizados = await listarPerfisAutorizadosServidor()
+    if (!autorizados.ok) return autorizados.response
+    const perfis = autorizados.perfis.flatMap((p): PerfilAutorizado[] =>
+      p.tipo === "PESSOAL" ? [{ ref: { tipo: "PESSOAL", perfilId: p.perfilId }, rotulo: "Pessoal" }]
+        : p.storeId ? [{ ref: { tipo: "EMPRESA", perfilId: p.perfilId, storeId: p.storeId }, rotulo: p.nomeExibicao }] : [])
     const deps = dependenciasServidor(conversa.repositorio, randomUUID)
-    const resultado = await processarTurnoWeb(principal, perfil, turno, deps, midia)
+    const resultado = await processarTurnoWeb(principal, perfil, turno, deps, midia, perfis)
     if (resultado.codigo === "conflito_concorrente") {
       throw new ErroConversaWeb(409, "Outra mensagem foi processada ao mesmo tempo. Tente novamente.")
     }

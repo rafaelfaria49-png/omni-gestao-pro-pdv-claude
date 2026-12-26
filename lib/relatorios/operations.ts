@@ -3,7 +3,8 @@ import { Prisma } from "@/generated/prisma"
 import { bucket, instant, like, paginate, utcText, type ReportDb } from "./sql"
 import type { Report, ReportQuery } from "./contracts"
 
-function operations(storeId: string, q: ReportQuery) {
+/** CTEs de OS com o status normalizado (V3 antes dos espelhos). Também usadas pelo Assistente do Gestor Money. */
+export function operations(storeId: string, q: ReportQuery) {
   const rawEntry=instant(Prisma.sql`p#>>'{aberturaV3,recepcao,dataEntrada}'`)
   const entry = Prisma.sql`CASE WHEN p#>>'{comercialV4,tipo}'='orcamento_pre_os' AND NOT coalesce(
     p#>>'{aberturaV3,recepcao,dataEntradaMeta,precisao}' IN ('dia','data_hora') AND

@@ -6,10 +6,27 @@ export type EntradaConversaWeb =
   | { tipo: "audio" | "documento"; arquivo: File }
   | { tipo: "confirmar"; token: string; respondendoA: string }
 
+/** Proposta em campos, para conferência antes de gravar. */
+export type CartaoConfirmacaoWeb = {
+  tipo: "saida" | "entrada" | "transferencia"
+  titulo: string
+  acao: string
+  valorCentavos: string
+  contraparte?: string
+  linhas: Array<{ rotulo: string; valor: string }>
+  avisos: string[]
+  /** Exige atenção antes de confirmar (ex.: operação igual registrada há pouco). */
+  alerta?: string
+}
+
 export type MensagemConversaWeb = {
   id: string
   entrada: string
+  /** Como a mensagem foi enviada; as do botão Confirmar vêm como "acao". */
+  origem: "texto" | "audio" | "documento" | "acao"
   resposta: string[]
+  /** Só na proposta em aberto; as linhas do resumo saem de `resposta`. */
+  cartao?: CartaoConfirmacaoWeb
 }
 
 export type ConversaWebSnapshot = {

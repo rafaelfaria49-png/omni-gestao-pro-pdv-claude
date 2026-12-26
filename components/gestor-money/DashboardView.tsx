@@ -1,584 +1,280 @@
 "use client"
 
 import * as React from "react"
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts"
-import {
-  AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
-  CalendarClock,
-  CreditCard,
-  Landmark,
-  Plus,
-  Receipt,
-  Scale,
-  TrendingDown,
-  TrendingUp,
-  Wallet,
-} from "lucide-react"
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, Eye, EyeOff, Inbox, LoaderCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { ConsultaFinanceiraSnapshot } from "@/lib/gestor-money/contracts"
-import {
-  centavosParaReais,
-  formatarCentavosBRL,
-  formatarCentavosCompacto,
-  formatarDataBR,
-  parseBigIntCentavos,
-} from "@/lib/gestor-money/money"
+import type { ConsultaFinanceiraSnapshot, OperacaoFeedback, ProximoVencimentoItem } from "@/lib/gestor-money/contracts"
+import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
+import { contasDoMes, maioresGastos, rotuloPrazo } from "@/lib/gestor-money/inicio"
+import { centavosParaReais, formatarCentavosBRL, hojeSaoPaulo, parseBigIntCentavos } from "@/lib/gestor-money/money"
+import { nomeDoMes, type FiltrosMovimentacoes, type MovimentacaoHistorico } from "@/lib/gestor-money/transactions"
 import { Button } from "@/components/ui/button"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { EmptyStateCard, StatusPill } from "./shared"
+import { CARTAO, Secao } from "./pecas"
+import { VALOR_OCULTO, ValorGrande } from "./shared"
+import { TransactionRow, TransactionSheet, useMovimentacoes } from "./TransactionSheet"
 import type { QuickEntryTab } from "./QuickEntrySheet"
 
-export function DashboardView({
-  snapshot,
-  onOpenQuickEntry,
-  onNavigate,
-}: {
+const ACOES: Array<{ aba: QuickEntryTab; rotulo: string; icone: React.ComponentType<{ className?: string }> }> = [
+  { aba: "despesa", rotulo: "Gasto", icone: ArrowUpRight },
+  { aba: "receita", rotulo: "Entrada", icone: ArrowDownLeft },
+  { aba: "transferencia", rotulo: "Transferir", icone: ArrowLeftRight },
+]
+
+export function DashboardView({ snapshot, gateway, paraConferir, oculto, onAlternarOculto, onOpenQuickEntry, onNavigate, onAbrirMovimentos, onChanged }: {
   snapshot: ConsultaFinanceiraSnapshot
-  onOpenQuickEntry: (tab: QuickEntryTab, preset?: { dividaId?: string; descricao?: string; valorCentavos?: string }) => void
-  onNavigate: (section: "dividas" | "cartoes" | "contas" | "categorias" | "relatorios") => void
+  gateway: GestorMoneyGateway
+  /** Movimentações do banco aguardando conferência. */
+  paraConferir: number
+  oculto: boolean
+  onAlternarOculto: () => void
+  onOpenQuickEntry: (tab: QuickEntryTab, preset?: { dividaId?: string }) => void
+  onNavigate: (section: "cartoes" | "conexoes" | "relatorios") => void
+  onAbrirMovimentos: (tipo?: FiltrosMovimentacoes["tipo"]) => void
+  onChanged: (feedback: OperacaoFeedback) => Promise<void> | void
 }) {
-  const evolucaoData = React.useMemo(
-    () =>
-      snapshot.evolucaoMensal.map((p) => ({
-        label: p.label,
-        receitas: centavosParaReais(p.receitaCentavos),
-        despesas: centavosParaReais(p.despesaCentavos),
-        resultado: centavosParaReais(p.resultadoCentavos),
-      })),
-    [snapshot.evolucaoMensal]
-  )
-
-  const categoriasData = React.useMemo(
-    () =>
-      snapshot.gastosPorCategoria.slice(0, 6).map((c) => ({
-        name: c.categoria,
-        value: centavosParaReais(c.despesaCentavos),
-        centavos: c.despesaCentavos,
-        color: c.cor,
-        pct: c.participacaoPercentual,
-        quantidade: c.quantidade,
-      })),
-    [snapshot.gastosPorCategoria]
-  )
-
-  const resultadoPositivo = parseBigIntCentavos(snapshot.resultadoCentavos) >= BigInt(0)
-
-  const kpis = [
-    {
-      id: "saldo",
-      label: "Saldo disponível",
-      value: formatarCentavosBRL(snapshot.saldoDisponivelCentavos),
-      hint: `${snapshot.contas.filter((c) => c.ativo).length} contas ativas · exclui crédito`,
-      icon: Wallet,
-      accent: "from-emerald-500/15 via-emerald-500/5 to-transparent border-emerald-500/25",
-      iconClass: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-    },
-    {
-      id: "receitas",
-      label: "Receitas realizadas",
-      value: formatarCentavosBRL(snapshot.receitasCentavos),
-      hint: "Entradas recebidas no período",
-      icon: TrendingUp,
-      accent: "from-sky-500/15 via-sky-500/5 to-transparent border-sky-500/25",
-      iconClass: "bg-sky-500/15 text-sky-600 dark:text-sky-400",
-    },
-    {
-      id: "despesas",
-      label: "Despesas realizadas",
-      value: formatarCentavosBRL(snapshot.despesasCentavos),
-      hint: `${snapshot.quantidadeRegistros} lançamentos contabilizados`,
-      icon: TrendingDown,
-      accent: "from-rose-500/15 via-rose-500/5 to-transparent border-rose-500/25",
-      iconClass: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
-    },
-    {
-      id: "dividas",
-      label: "Dívidas em aberto",
-      value: formatarCentavosBRL(snapshot.dividasAbertasCentavos),
-      hint: `${snapshot.dividas.filter((d) => d.status !== "quitada").length} compromissos ativos`,
-      icon: Scale,
-      accent: "from-amber-500/15 via-amber-500/5 to-transparent border-amber-500/25",
-      iconClass: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-    },
-  ]
+  const resumo = React.useMemo(() => contasDoMes(snapshot), [snapshot])
+  const valor = (centavos: string) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
+  const abrirConta = (conta: ProximoVencimentoItem) => {
+    if (conta.origem === "DIVIDA") onOpenQuickEntry("pagamento", { dividaId: conta.dividaId ?? conta.id })
+    else if (conta.origem === "FATURA") onNavigate("cartoes")
+    else onAbrirMovimentos("a_pagar")
+  }
 
   return (
-    <div className="space-y-6" data-testid="gestor-money-dashboard">
-      {/* KPI Hero Grid */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-        {kpis.map((kpi) => {
-          const Icon = kpi.icon
-          return (
-            <div
-              key={kpi.id}
-              data-testid={`kpi-${kpi.id}`}
-              className={cn(
-                "relative overflow-hidden rounded-2xl border bg-gradient-to-br bg-card p-4 sm:p-5 shadow-sm transition-all hover:shadow-md",
-                kpi.accent
-              )}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-muted-foreground">{kpi.label}</p>
-                  <p className="mt-2 font-display text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                    {kpi.value}
-                  </p>
-                </div>
-                <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", kpi.iconClass)}>
-                  <Icon className="h-5 w-5" />
-                </div>
-              </div>
-              <p className="mt-3 truncate text-[11px] text-muted-foreground">{kpi.hint}</p>
-            </div>
-          )
-        })}
-      </div>
+    <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8" data-testid="gestor-money-dashboard">
+      <div className="min-w-0">
+        <Saldo resumo={resumo} saldoCentavos={snapshot.saldoDisponivelCentavos} oculto={oculto} onAlternarOculto={onAlternarOculto} />
 
-      {/* Secondary strip: Contas a pagar, Contas a receber, Resultado líquido */}
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
-        <div className="flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-3.5 shadow-sm">
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">Contas a pagar</p>
-            <p className="mt-1 font-display text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400">
-              {formatarCentavosBRL(snapshot.contasPagarCentavos)}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {snapshot.pagar.filter((t) => t.status !== "pago").length} títulos pendentes
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="rounded-xl text-xs"
-            onClick={() => onOpenQuickEntry("despesa")}
-          >
-            <ArrowDownRight className="mr-1 h-3.5 w-3.5 text-rose-500" />
-            Lançar
-          </Button>
-        </div>
-
-        <div className="flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-3.5 shadow-sm">
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">Contas a receber</p>
-            <p className="mt-1 font-display text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-              {formatarCentavosBRL(snapshot.contasReceberCentavos)}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {snapshot.receber.filter((t) => t.status !== "pago").length} entradas previstas
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="rounded-xl text-xs"
-            onClick={() => onOpenQuickEntry("receita")}
-          >
-            <ArrowUpRight className="mr-1 h-3.5 w-3.5 text-emerald-500" />
-            Receber
-          </Button>
-        </div>
-
-        <div className="flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-3.5 shadow-sm">
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">Resultado líquido (período)</p>
-            <p
-              className={cn(
-                "mt-1 font-display text-lg font-bold tabular-nums",
-                resultadoPositivo
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-rose-600 dark:text-rose-400"
-              )}
-            >
-              {resultadoPositivo ? "+" : ""}
-              {formatarCentavosBRL(snapshot.resultadoCentavos)}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {formatarDataBR(snapshot.periodo.dataInicio)} a {formatarDataBR(snapshot.periodo.dataFim)}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="rounded-xl text-xs"
-            onClick={() => onNavigate("relatorios")}
-          >
-            Relatórios
-          </Button>
-        </div>
-      </div>
-
-      {/* Charts Row: Evolução mensal + Gastos por categoria */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm lg:col-span-7">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display text-base font-semibold text-foreground">Evolução mensal</h2>
-              <p className="text-xs text-muted-foreground">
-                Receitas vs. despesas realizadas nos últimos 6 meses ({snapshot.moeda})
-              </p>
-            </div>
-            <div className="flex items-center gap-3 text-xs">
-              <span className="flex items-center gap-1.5 text-muted-foreground">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-                Receitas
-              </span>
-              <span className="flex items-center gap-1.5 text-muted-foreground">
-                <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
-                Despesas
-              </span>
-            </div>
-          </div>
-
-          <div className="h-[250px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={evolucaoData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="gmReceitas" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.32} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
-                  </linearGradient>
-                  <linearGradient id="gmDespesas" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.28} />
-                    <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" className="stroke-border/60" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontSize: 11 }}
-                  className="fill-muted-foreground"
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  tick={{ fontSize: 11 }}
-                  className="fill-muted-foreground"
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => formatarCentavosCompacto(String(Math.round(Number(v) * 100)))}
-                />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: 12,
-                    border: "1px solid var(--border)",
-                    backgroundColor: "var(--card)",
-                    color: "var(--foreground)",
-                    fontSize: 12,
-                  }}
-                  formatter={(value: number, name: string) => [
-                    formatarCentavosBRL(String(Math.round(value * 100))),
-                    name === "receitas" ? "Receitas" : "Despesas",
-                  ]}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="receitas"
-                  stroke="#10b981"
-                  strokeWidth={2.5}
-                  fill="url(#gmReceitas)"
-                />
-                <Area
-                  type="monotone"
-                  dataKey="despesas"
-                  stroke="#f43f5e"
-                  strokeWidth={2.5}
-                  fill="url(#gmDespesas)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm lg:col-span-5">
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display text-base font-semibold text-foreground">Gastos por categoria</h2>
-              <p className="text-xs text-muted-foreground">Distribuição das despesas no período</p>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 rounded-lg text-xs"
-              onClick={() => onNavigate("categorias")}
-            >
-              Gerenciar
+        <div className="gm-toque mt-3 flex gap-2 [--density-control-text:0.875rem]">
+          {ACOES.map(({ aba, rotulo, icone: Icone }) => (
+            <Button key={aba} type="button" variant="outline" className="min-w-0 flex-auto gap-1.5 bg-card px-1.5 font-semibold has-[>svg]:px-1.5" onClick={() => onOpenQuickEntry(aba)}>
+              <Icone className="size-[1.125rem] text-primary" />{rotulo}
             </Button>
-          </div>
-
-          {categoriasData.length === 0 ? (
-            <EmptyStateCard
-              icon={<Receipt className="h-5 w-5" />}
-              title="Sem despesas categorizadas"
-              description="Registre sua primeira despesa para visualizar a distribuição por categoria."
-              actionLabel="Registrar despesa"
-              onAction={() => onOpenQuickEntry("despesa")}
-            />
-          ) : (
-            <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-5">
-              <div className="h-[190px] sm:col-span-2">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={categoriasData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={48}
-                      outerRadius={76}
-                      paddingAngle={3}
-                    >
-                      {categoriasData.map((entry) => (
-                        <Cell key={entry.name} fill={entry.color} stroke="transparent" />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: 12,
-                        border: "1px solid var(--border)",
-                        backgroundColor: "var(--card)",
-                        color: "var(--foreground)",
-                        fontSize: 12,
-                      }}
-                      formatter={(val: number) => formatarCentavosBRL(String(Math.round(val * 100)))}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="space-y-2.5 sm:col-span-3">
-                {categoriasData.map((item) => (
-                  <div key={item.name} className="space-y-1">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: item.color }}
-                        />
-                        <span className="truncate">{item.name}</span>
-                      </span>
-                      <span className="shrink-0 font-semibold tabular-nums text-foreground">
-                        {formatarCentavosBRL(item.centavos)}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${Math.max(4, item.pct)}%`,
-                          backgroundColor: item.color,
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          ))}
         </div>
+
+        {paraConferir > 0 && (
+          <button type="button" data-testid="aviso-conferir" onClick={() => onNavigate("conexoes")}
+            className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-2xl bg-(--gm-aviso) px-4 py-2 text-left text-(--gm-aviso-texto) focus-visible:outline-2 focus-visible:outline-ring">
+            <Inbox aria-hidden="true" className="size-6 shrink-0" />
+            <span className="min-w-0 flex-1 text-sm"><strong className="block text-base font-semibold">{paraConferir} para conferir</strong>Do seu banco</span>
+            <ChevronRight aria-hidden="true" className="size-5 shrink-0" />
+          </button>
+        )}
+
+        <ProximasContas contas={resumo.contas} valor={valor} aReceberCentavos={snapshot.contasReceberCentavos}
+          onAbrir={abrirConta} onAReceber={() => onAbrirMovimentos("a_receber")} />
       </div>
 
-      {/* Bottom Row: Próximos vencimentos + Contas a pagar e receber */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm lg:col-span-6">
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <CalendarClock className="h-4 w-4 text-primary" />
-              <h2 className="font-display text-base font-semibold text-foreground">Próximos vencimentos</h2>
-            </div>
-            <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-              {snapshot.proximosVencimentos.length} itens
-            </span>
-          </div>
-
-          {snapshot.proximosVencimentos.length === 0 ? (
-            <EmptyStateCard
-              icon={<CalendarClock className="h-5 w-5" />}
-              title="Nenhum vencimento pendente"
-              description="Todas as contas, dívidas e faturas estão em dia neste perfil."
-            />
-          ) : (
-            <div className="space-y-2.5">
-              {snapshot.proximosVencimentos.slice(0, 6).map((item) => (
-                <div
-                  key={`${item.origem}-${item.id}`}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/25 px-3.5 py-3 transition-colors hover:bg-muted/50"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-sm font-medium text-foreground">{item.titulo}</p>
-                      <StatusPill status={item.vencido ? "vencido" : item.status} />
-                    </div>
-                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                      {item.contraparte} · Vence em {formatarDataBR(item.vencimento)}
-                      {item.vencido
-                        ? ` (${Math.abs(item.diasRestantes)}d em atraso)`
-                        : item.diasRestantes === 0
-                          ? " (hoje)"
-                          : ` (em ${item.diasRestantes}d)`}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <div className="text-right">
-                      <p className="font-display text-sm font-bold tabular-nums text-foreground">
-                        {formatarCentavosBRL(item.valorCentavos)}
-                      </p>
-                      <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                        {item.origem}
-                      </span>
-                    </div>
-                    {item.origem === "DIVIDA" ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        className="h-8 rounded-lg px-2.5 text-xs"
-                        onClick={() => onOpenQuickEntry("pagamento", { dividaId: item.id })}
-                      >
-                        Pagar
-                      </Button>
-                    ) : item.origem === "FATURA" ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        className="h-8 rounded-lg px-2.5 text-xs"
-                        onClick={() => onNavigate("cartoes")}
-                      >
-                        Fatura
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm lg:col-span-6">
-          <Tabs defaultValue="pagar" className="w-full">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-base font-semibold text-foreground">
-                Contas a pagar e receber
-              </h2>
-              <TabsList className="h-8 rounded-xl">
-                <TabsTrigger value="pagar" className="rounded-lg text-xs">
-                  A pagar ({snapshot.pagar.length})
-                </TabsTrigger>
-                <TabsTrigger value="receber" className="rounded-lg text-xs">
-                  A receber ({snapshot.receber.length})
-                </TabsTrigger>
-              </TabsList>
-            </div>
-
-            <TabsContent value="pagar" className="mt-0 space-y-2.5">
-              {snapshot.pagar.length === 0 ? (
-                <EmptyStateCard
-                  icon={<Receipt className="h-5 w-5" />}
-                  title="Nenhuma conta a pagar"
-                  description="Cadastre uma despesa agendada para acompanhar vencimentos."
-                  actionLabel="Agendar conta"
-                  onAction={() => onOpenQuickEntry("despesa")}
-                />
-              ) : (
-                snapshot.pagar.map((t) => (
-                  <div
-                    key={t.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/20 px-3.5 py-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-sm font-medium text-foreground">{t.descricao}</p>
-                        <StatusPill status={t.status} />
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {t.contraparte} · {t.categoriaNome} · Venc. {formatarDataBR(t.vencimento)}
-                      </p>
-                    </div>
-                    <span className="shrink-0 font-display text-sm font-bold tabular-nums text-rose-600 dark:text-rose-400">
-                      {formatarCentavosBRL(t.restanteCentavos)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </TabsContent>
-
-            <TabsContent value="receber" className="mt-0 space-y-2.5">
-              {snapshot.receber.length === 0 ? (
-                <EmptyStateCard
-                  icon={<Landmark className="h-5 w-5" />}
-                  title="Nenhuma conta a receber"
-                  description="Registre recebimentos previstos para projetar seu fluxo de caixa."
-                  actionLabel="Nova receita"
-                  onAction={() => onOpenQuickEntry("receita")}
-                />
-              ) : (
-                snapshot.receber.map((t) => (
-                  <div
-                    key={t.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/20 px-3.5 py-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-sm font-medium text-foreground">{t.descricao}</p>
-                        <StatusPill status={t.status} />
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {t.contraparte} · {t.categoriaNome} · Prev. {formatarDataBR(t.vencimento)}
-                      </p>
-                    </div>
-                    <span className="shrink-0 font-display text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                      {formatarCentavosBRL(t.restanteCentavos)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </TabsContent>
-          </Tabs>
-
-          {/* Quick shortcut footer */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              {snapshot.proximosVencimentos.some((v) => v.vencido) ? (
-                <>
-                  <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
-                  <span>Existem títulos vencidos aguardando baixa.</span>
-                </>
-              ) : (
-                <>
-                  <CreditCard className="h-3.5 w-3.5 text-emerald-500" />
-                  <span>Compromissos dentro do prazo.</span>
-                </>
-              )}
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 rounded-xl text-xs"
-              onClick={() => onOpenQuickEntry("despesa")}
-            >
-              <Plus className="mr-1 h-3.5 w-3.5" />
-              Lançamento rápido
-            </Button>
-          </div>
-        </div>
+      <div className="min-w-0">
+        <UltimosMovimentos snapshot={snapshot} gateway={gateway} oculto={oculto} onVerTudo={() => onAbrirMovimentos()}
+          onLancar={() => onOpenQuickEntry("despesa")} onChanged={onChanged} />
+        <PorCategoria snapshot={snapshot} valor={valor} />
+        <PorMes snapshot={snapshot} valor={valor} oculto={oculto} onRelatorios={() => onNavigate("relatorios")} />
       </div>
     </div>
+  )
+}
+
+function Saldo({ resumo, saldoCentavos, oculto, onAlternarOculto }: {
+  resumo: ReturnType<typeof contasDoMes>
+  saldoCentavos: string
+  oculto: boolean
+  onAlternarOculto: () => void
+}) {
+  const Olho = oculto ? EyeOff : Eye
+  const falta = resumo.sobraCentavos.startsWith("-")
+  const partes = [
+    { rotulo: `A pagar até ${resumo.ate}`, centavos: resumo.aPagarCentavos },
+    { rotulo: falta ? "Falta para pagar" : "Sobra depois", centavos: resumo.sobraCentavos.replace("-", "") },
+  ]
+  return (
+    <section aria-label="Saldo" className="rounded-[1.75rem] bg-(--gm-destaque) px-5 pb-5 pt-2 text-(--gm-destaque-texto)">
+      <div className="flex items-center justify-between">
+        <p className="text-[15px] text-(--gm-destaque-suave)">Saldo disponível</p>
+        <button type="button" data-testid="ocultar-valores" aria-label={oculto ? "Mostrar valores" : "Esconder valores"} onClick={onAlternarOculto}
+          className="-mr-3 grid size-12 place-items-center rounded-full text-(--gm-destaque-suave) focus-visible:outline-2 focus-visible:outline-current">
+          <Olho className="size-[1.375rem]" />
+        </button>
+      </div>
+      <div data-testid="kpi-saldo">
+        <ValorGrande centavos={saldoCentavos} oculto={oculto} className={cn("leading-tight", saldoCentavos.length > 8 ? "text-4xl" : "text-[2.75rem]")}
+          classeCifra="text-2xl text-(--gm-destaque-suave)" />
+      </div>
+      {resumo.aPagarCentavos === "0" ? (
+        <p className="mt-2 text-[15px] text-(--gm-destaque-suave)">Nada a pagar até {resumo.ate}</p>
+      ) : (
+        <>
+          <div role="img" className="mt-3.5 flex h-2.5 gap-[3px] overflow-hidden rounded-full"
+            aria-label={oculto ? "Parte do saldo já comprometida" : `${Math.round(resumo.comprometidoPercentual)}% do saldo já está comprometido até ${resumo.ate}`}>
+            <span className="rounded-r-[3px] bg-(--gm-comprometido)" style={{ width: oculto ? "50%" : `${Math.max(3, resumo.comprometidoPercentual)}%` }} />
+            {resumo.comprometidoPercentual < 100 && <span className="min-w-0 flex-1 rounded-l-[3px] bg-(--gm-livre)" />}
+          </div>
+          <dl className="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-2">
+            {partes.map(({ rotulo, centavos }) => (
+              <div key={rotulo} className="min-w-0">
+                <dt className="text-sm text-(--gm-destaque-suave)">{rotulo}</dt>
+                <dd className="text-lg font-semibold tabular-nums">{oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
+    </section>
+  )
+}
+
+const mesCurto = new Intl.DateTimeFormat("pt-BR", { month: "short", timeZone: "UTC" })
+const abreviarMes = (dia: string) => mesCurto.format(new Date(`${dia.slice(0, 7)}-01T00:00:00Z`)).replace(".", "")
+
+function ProximasContas({ contas, valor, aReceberCentavos, onAbrir, onAReceber }: {
+  contas: ProximoVencimentoItem[]
+  valor: (centavos: string) => string
+  aReceberCentavos: string
+  onAbrir: (conta: ProximoVencimentoItem) => void
+  onAReceber: () => void
+}) {
+  const [todas, setTodas] = React.useState(false)
+  const temAReceber = parseBigIntCentavos(aReceberCentavos) > BigInt(0)
+  return (
+    <Secao titulo="Próximas contas" acao={contas.length > 3 ? (todas ? "Ver menos" : `Ver todas (${contas.length})`) : undefined} onAcao={() => setTodas(!todas)}>
+      <ul className={cn(CARTAO, "divide-y divide-border")}>
+        {contas.length === 0 && <li className="py-4 text-[15px] text-muted-foreground">Nenhuma conta para pagar.</li>}
+        {(todas ? contas : contas.slice(0, 3)).map(conta => {
+          const temData = /^\d{4}-\d{2}-\d{2}/.test(conta.vencimento)
+          return (
+            <li key={`${conta.origem}-${conta.id}`}>
+              <button type="button" onClick={() => onAbrir(conta)} className="flex min-h-16 w-full min-w-0 items-center gap-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring">
+                <span aria-hidden="true" className={cn("grid size-11 shrink-0 place-content-center rounded-2xl text-center text-[11px] leading-none", conta.vencido ? "bg-(--gm-atraso) text-(--gm-atraso-texto)" : "bg-muted")}>
+                  <span className="text-lg font-bold leading-none tabular-nums">{temData ? conta.vencimento.slice(8, 10) : "?"}</span>
+                  {temData && abreviarMes(conta.vencimento)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex justify-between gap-3 text-[15px] font-semibold leading-snug">
+                    <span className="line-clamp-3 min-w-0 [overflow-wrap:anywhere]">{conta.titulo}</span>
+                    <span className="shrink-0 whitespace-nowrap tabular-nums">{valor(conta.valorCentavos)}</span>
+                  </span>
+                  <span className={cn("block text-sm", conta.vencido ? "font-semibold text-(--gm-atraso-texto)" : "text-muted-foreground")}>
+                    {rotuloPrazo(conta)}{conta.origem === "FATURA" && " · cartão"}
+                  </span>
+                </span>
+              </button>
+            </li>
+          )
+        })}
+        {temAReceber && (
+          <li>
+            <button type="button" onClick={onAReceber} className="flex min-h-13 w-full items-center gap-2 py-2 text-left text-[15px] focus-visible:outline-2 focus-visible:outline-ring">
+              <span className="min-w-0 flex-1 text-muted-foreground">A receber</span>
+              <span className="font-semibold tabular-nums">{valor(aReceberCentavos)}</span>
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          </li>
+        )}
+      </ul>
+    </Secao>
+  )
+}
+
+/** Dias que o Início olha para trás: na virada do mês a lista não fica vazia. */
+const DIAS_RECENTES = 30
+
+function UltimosMovimentos({ snapshot, gateway, oculto, onVerTudo, onLancar, onChanged }: {
+  snapshot: ConsultaFinanceiraSnapshot
+  gateway: GestorMoneyGateway
+  oculto: boolean
+  onVerTudo: () => void
+  onLancar: () => void
+  onChanged: (feedback: OperacaoFeedback) => Promise<void> | void
+}) {
+  const periodo = React.useMemo(() => {
+    const agora = new Date(snapshot.asOf)
+    return { dataInicio: hojeSaoPaulo(new Date(agora.getTime() - DIAS_RECENTES * 86_400_000)), dataFim: hojeSaoPaulo(agora) }
+  }, [snapshot.asOf])
+  const { linhas, erro, tentarNovamente } = useMovimentacoes(snapshot, gateway, periodo)
+  const [aberta, setAberta] = React.useState<MovimentacaoHistorico | null>(null)
+  const icones = React.useMemo(() => new Map(snapshot.categorias.map(c => [c.id, c.icone])), [snapshot.categorias])
+  const recentes = linhas?.filter(linha => linha.ocorridoEm).slice(0, 4) ?? []
+  return (
+    <Secao primeira titulo="Últimos movimentos" acao="Ver tudo" onAcao={onVerTudo}>
+      <div className={cn(CARTAO, "divide-y divide-border")}>
+        {!linhas ? (
+          <p role="status" className="flex min-h-16 items-center gap-2 text-[15px] text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />Carregando…</p>
+        ) : erro ? (
+          <p className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 text-[15px] text-muted-foreground">Não foi possível carregar.
+            <button type="button" className="min-h-12 font-semibold text-primary" onClick={tentarNovamente}>Tentar de novo</button></p>
+        ) : recentes.length === 0 ? (
+          <p className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 text-[15px] text-muted-foreground">Nada nos últimos {DIAS_RECENTES} dias.
+            <button type="button" className="min-h-12 font-semibold text-primary" onClick={onLancar}>Lançar gasto</button></p>
+        ) : recentes.map(linha => <TransactionRow key={linha.id} linha={linha} icones={icones} oculto={oculto} onAbrir={() => setAberta(linha)} />)}
+      </div>
+      <TransactionSheet linha={aberta} onFechar={() => setAberta(null)} snapshot={snapshot} gateway={gateway} onChanged={onChanged} />
+    </Secao>
+  )
+}
+
+function PorCategoria({ snapshot, valor }: { snapshot: ConsultaFinanceiraSnapshot; valor: (centavos: string) => string }) {
+  const gastos = maioresGastos(snapshot)
+  if (gastos.length === 0) return null
+  return (
+    <Secao titulo={`Para onde foi em ${nomeDoMes(snapshot.periodo.dataFim)}`}>
+      <ul className={cn(CARTAO, "space-y-3 py-3.5")}>
+        {gastos.map(gasto => (
+          <li key={gasto.nome}>
+            <div className="flex justify-between gap-3 text-[15px]">
+              <span className="min-w-0 truncate">{gasto.nome}</span>
+              <span className="shrink-0 font-semibold tabular-nums">{valor(gasto.centavos)}</span>
+            </div>
+            <div aria-hidden="true" className="mt-1.5 h-2 overflow-hidden rounded bg-muted">
+              <div className="h-full rounded-r bg-primary" style={{ width: `${Math.max(2, gasto.percentual)}%` }} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Secao>
+  )
+}
+
+const semCentavos = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 })
+
+function PorMes({ snapshot, valor, oculto, onRelatorios }: {
+  snapshot: ConsultaFinanceiraSnapshot
+  valor: (centavos: string) => string
+  oculto: boolean
+  onRelatorios: () => void
+}) {
+  const meses = snapshot.evolucaoMensal
+  const [escolhido, setEscolhido] = React.useState<string | null>(null)
+  const maior = Math.max(...meses.map(mes => centavosParaReais(mes.despesaCentavos)), 0)
+  if (maior <= 0) return null
+  const atual = meses[meses.length - 1]
+  const anterior = meses[meses.length - 2]
+  const diferenca = anterior ? parseBigIntCentavos(atual.despesaCentavos) - parseBigIntCentavos(anterior.despesaCentavos) : BigInt(0)
+  const destaque = escolhido ?? atual.mes
+  return (
+    <Secao titulo="Gastos por mês" acao="Relatórios" onAcao={onRelatorios}>
+      <div className={cn(CARTAO, "py-3.5")}>
+        {anterior && anterior.despesaCentavos !== "0" && !oculto && (
+          <p className="text-[15px]">
+            {diferenca === BigInt(0) ? "Até agora, o mesmo que " : <>Até agora, <strong className="font-semibold">{valor((diferenca < BigInt(0) ? -diferenca : diferenca).toString())} a {diferenca < BigInt(0) ? "menos" : "mais"}</strong> que </>}
+            {`em ${nomeDoMes(anterior.mes)} inteiro.`}
+          </p>
+        )}
+        <div role="group" aria-label="Escolha um mês para ver o valor" className="mt-1 flex h-32 items-stretch">
+          {meses.map(mes => {
+            const reais = centavosParaReais(mes.despesaCentavos)
+            const ativo = mes.mes === destaque
+            return (
+              <button key={mes.mes} type="button" aria-pressed={ativo} aria-label={`${nomeDoMes(mes.mes)}: ${oculto ? "valor oculto" : formatarCentavosBRL(mes.despesaCentavos)}`}
+                onClick={() => setEscolhido(mes.mes)} className="flex min-w-0 flex-1 flex-col items-center justify-end text-[13px] text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                {ativo && !oculto && <span className="whitespace-nowrap font-semibold tabular-nums text-foreground">{semCentavos.format(reais)}</span>}
+                <span className={cn("mb-1.5 mt-1 w-6 rounded-t", ativo ? "bg-primary" : "bg-(--gm-barra)")} style={{ height: `${Math.max(2, reais / maior * 68)}px` }} />
+                <span className={cn(ativo && "font-bold text-foreground")}>{abreviarMes(mes.mes)}</span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    </Secao>
   )
 }
