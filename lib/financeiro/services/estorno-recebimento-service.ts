@@ -17,6 +17,8 @@
  */
 import { prisma } from "@/lib/prisma"
 import type { ContaReceberTitulo, Prisma } from "@/generated/prisma"
+import { enqueueOsLoyaltyReversalInTx, extractOsIdFromTitulo } from "@/lib/loyalty/server/os-hook"
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 import {
   buildContaReceberAuditTrail,
   estornarContaReceber,
@@ -471,6 +473,25 @@ async function executarEstorno(input: EstornoRecebimentoInput): Promise<EstornoR
       pagamentos.push({ pagamentoIndex: p.pagamento.index, valor: p.pagamento.valor, caixa })
     }
 
-    return { titulo: res.data, jaEstornado: false, pagamentos, valorEstornado, movimentacao: mov }
-  }, TX_ESTORNO)
+    // 4. Omni Loyalty (C8): se o título pertence a uma OS, enfileira estorno idempotente na mesma transação.
+    const osId = extractOsIdFromTitulo(titulo, storeId)
+    let loyaltyReversed = false
+    if (osId && valorEstornado > EPS) {
+      const rev = await enqueueOsLoyaltyReversalInTx(tx, {
+        storeId,
+        osId,
+        reversalId: `cr-estorno:${titulo.id}:${alvos.map((a) => a.index).join("-")}`,
+      })
+      loyaltyReversed = rev.enqueued
+    }
+
+    return { titulo: res.data, jaEstornado: false, pagamentos, valorEstornado, movimentacao: mov, _loyaltyReversed: loyaltyReversed }
+  }, TX_ESTORNO).then(async (out) => {
+    const flag = (out as { _loyaltyReversed?: boolean })._loyaltyReversed
+    if (flag) {
+      await triggerLoyaltyQueueBestEffort(storeId, { workerTag: "cr-estorno" })
+    }
+    const { _loyaltyReversed: _omit, ...clean } = out as typeof out & { _loyaltyReversed?: boolean }
+    return clean
+  })
 }

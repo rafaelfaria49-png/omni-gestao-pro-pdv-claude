@@ -155,6 +155,9 @@ export interface DocumentoComprovante {
   criadoEm: string
   alvoTipo?: "PAGAR" | "RECEBER" | "CONTA" | "MOVIMENTACAO"
   alvoId?: string
+  /** Lançamento ou conta a que o arquivo está ligado. */
+  alvoTitulo?: string
+  alvoValorCentavos?: CentavosString
 }
 
 export interface ComprovanteUploadDraft {
@@ -243,6 +246,18 @@ export interface PagamentoDividaHistoricoItem {
   documentoId?: string
 }
 
+export interface ParcelaAberta {
+  numero: number
+  restanteCentavos: CentavosString
+  vencimento: string // YYYY-MM-DD
+}
+
+export interface ParcelaQuitada {
+  numero: number
+  valorCentavos: CentavosString
+  pagaEm?: string // YYYY-MM-DD
+}
+
 export interface DividaResumo {
   id: string
   perfilId: string
@@ -256,6 +271,9 @@ export interface DividaResumo {
   vencimento: string // YYYY-MM-DD
   parcelasPagas: number
   parcelasTotal: number
+  /** Uma conta por mês, da mais antiga para a mais nova. Ausente na dívida sem parcelas. */
+  parcelasAbertas?: ParcelaAberta[]
+  parcelasQuitadas?: ParcelaQuitada[]
   status: "aberta" | "parcial" | "vencida" | "quitada"
   observacao?: string
   createdAt: string
@@ -396,6 +414,8 @@ export interface ComparativosFinanceiros {
 
 export interface ProximoVencimentoItem {
   id: string
+  /** Dívida que recebe o pagamento (várias parcelas podem apontar para a mesma). */
+  dividaId?: string
   origem: "PAGAR" | "RECEBER" | "DIVIDA" | "FATURA"
   titulo: string
   contraparte: string
@@ -700,13 +720,16 @@ const documentoIdOpcionalSchema = z
   .regex(/^[a-zA-Z0-9_-]{1,191}$/)
   .optional()
 
+/** Vazio = "Sem categoria": quem ainda não criou categorias também lança (o Assistente já faz assim). */
+const categoriaIdOpcionalSchema = z.string().max(191).transform((id) => id || undefined).optional()
+
 export const registrarDespesaInputSchema = z.object({
   descricao: z.string().trim().min(2, "Informe a descrição.").max(500),
   valorCentavos: centavosPositivosSchema,
   dataGasto: dataCivilSchema,
   pagoAgora: z.boolean().default(true),
   vencimento: dataCivilSchema.optional(),
-  categoriaId: z.string().min(1, "Selecione uma categoria."),
+  categoriaId: categoriaIdOpcionalSchema,
   carteiraId: z.string().min(1, "Selecione uma conta."),
   formaPagamento: z.enum(MEIOS_PAGAMENTO_GASTO),
   contraparte: z.string().trim().max(180).optional(),
@@ -722,7 +745,7 @@ export const registrarReceitaInputSchema = z.object({
   dataRecebimento: dataCivilSchema,
   recebidoAgora: z.boolean().default(true),
   vencimento: dataCivilSchema.optional(),
-  categoriaId: z.string().min(1, "Selecione uma categoria."),
+  categoriaId: categoriaIdOpcionalSchema,
   carteiraId: z.string().min(1, "Selecione uma conta."),
   formaPagamento: z.enum(MEIOS_PAGAMENTO_GASTO),
   contraparte: z.string().trim().max(180).optional(),
@@ -736,11 +759,14 @@ export const registrarDividaInputSchema = z.object({
   descricao: z.string().trim().min(2, "Informe a descrição.").max(500),
   valorOriginalCentavos: centavosPositivosSchema,
   vencimento: dataCivilSchema,
-  parcelasTotal: z.number().int().min(1).max(120),
-  categoriaId: z.string().min(1, "Selecione uma categoria."),
+  parcelasTotal: z.number().int("Informe o número de parcelas.").min(1, "Informe o número de parcelas.").max(120, "Use no máximo 120 parcelas."),
+  categoriaId: categoriaIdOpcionalSchema,
   observacao: z.string().trim().max(500).optional(),
   comprovante: comprovanteDraftSchema,
   documentoId: documentoIdOpcionalSchema,
+}).refine((d) => Number(d.valorOriginalCentavos) >= d.parcelasTotal, {
+  message: "O valor é pequeno demais para esse número de parcelas.",
+  path: ["parcelasTotal"],
 })
 
 export type RegistrarDividaInput = z.infer<typeof registrarDividaInputSchema>
@@ -792,7 +818,8 @@ export const criarCategoriaInputSchema = z.object({
   icone: z.string().trim().min(1).max(40).default("Tag"),
 })
 
-export type CriarCategoriaInput = z.infer<typeof criarCategoriaInputSchema>
+/** Cor e ícone são opcionais: sem eles, vale o visual padrão. */
+export type CriarCategoriaInput = z.input<typeof criarCategoriaInputSchema>
 
 export const criarCartaoInputSchema = z.object({
   nome: z.string().trim().min(2, "Informe o nome do cartão.").max(120),
@@ -834,7 +861,7 @@ export const registrarCompraCartaoInputSchema = z.object({
   estabelecimento: z.string().trim().min(2, "Informe o estabelecimento.").max(180),
   valorTotalCentavos: centavosPositivosSchema,
   parcelasTotal: z.number().int().min(1).max(24),
-  categoriaId: z.string().min(1, "Selecione uma categoria."),
+  categoriaId: categoriaIdOpcionalSchema,
   dataCompra: dataCivilSchema,
 })
 

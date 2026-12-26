@@ -21,6 +21,17 @@ export async function travarTitulosGasto(tx: FinanceiroDb, ctx: FinanceiroContex
   return rows
 }
 
+/** Parcelas não encerradas do mesmo fato do título, da mais antiga para a mais nova. */
+export async function parcelasDoTituloGasto(tx: FinanceiroDb, ctx: FinanceiroContextoAutorizado, tituloId: string): Promise<string[]> {
+  const escopo = { perfilId: ctx.perfilId, storeId: storeDoContexto(ctx), ativo: true, cartaoCicloId: null }
+  const titulo = await tx.contaPagarTitulo.findFirst({ where: { ...escopo, id: tituloId }, select: { gastoId: true } })
+  if (!titulo?.gastoId) throw new OperacaoGastoError("titulo_indisponivel", 404)
+  const parcelas = await tx.contaPagarTitulo.findMany({ where: { ...escopo, gastoId: titulo.gastoId, status: { notIn: ["cancelado", "estornado"] } },
+    select: { id: true }, orderBy: [{ vencimento: "asc" }, { id: "asc" }] })
+  if (!parcelas.length) throw new OperacaoGastoError("titulo_encerrado", 409)
+  return parcelas.map(p => p.id)
+}
+
 /** Só os eventos sem pagamentoId são legado. A projeção G004 nunca entra duas vezes. */
 export async function saldoTituloGasto(tx: FinanceiroDb, row: ContaPagarTitulo) {
   if (!row.ativo || ["cancelado", "estornado"].includes(row.status)) throw new OperacaoGastoError("titulo_encerrado", 409)

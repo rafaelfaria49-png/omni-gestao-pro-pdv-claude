@@ -6,7 +6,7 @@ AEP opt-in inativo na worktree; nenhum state, ledger ou registry alterado.
 
 ## O que o operador faz
 
-Em **Clientes → Novo → Importar contato (vCard)**:
+Em **Clientes → Novo cliente → Importar contato**:
 
 1. Seleciona um arquivo `.vcf` **ou** cola o conteúdo e clica em "Ler conteúdo colado".
 2. Se o arquivo tiver vários contatos, escolhe **um** (rótulo = nome; final do
@@ -17,8 +17,8 @@ Em **Clientes → Novo → Importar contato (vCard)**:
 4. **Aplicar aos campos vazios** só preenche campos vazios do formulário. Campo já
    digitado com valor diferente aparece em "Divergências com o formulário" e só muda
    com "Substituir … pelo do contato".
-5. O cadastro segue o fluxo existente: revisão, "Revisei os dados e confirmo o
-   cadastro.", **Salvar cliente** → `salvarClienteRevisado` → `ClientWriteService`.
+5. O cadastro segue o fluxo existente: revisão, "Revisei os dados",
+   **Salvar cliente** → `salvarClienteRevisado` → `ClientWriteService`.
 
 Nada é salvo ao selecionar, interpretar ou aplicar. Texto/voz e o cadastro manual
 continuam disponíveis; a importação é uma seção própria, fechada por padrão e

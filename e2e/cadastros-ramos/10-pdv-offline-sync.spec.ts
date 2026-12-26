@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import {
-  STORES, USERS, closeDb, field, guardOnboarding, login, openCadastrosProdutos, openNewProduct, readDb,
+  STORES, USERS, closeDb, criarNome, field, guardOnboarding, login, openCadastrosProdutos, openNewProduct, readDb,
   saveProductAndConfirm, switchStore,
 } from "./support"
 
@@ -129,8 +129,7 @@ test("Vendas offline ficam só no terminal, o Reenviar é honesto e a volta da r
     const modal = await openNewProduct(page)
     await field(modal, "Nome").fill(NOME)
     await field(modal, "SKU").fill(SKU)
-    await field(modal, "Categoria").fill("Sintéticos offline")
-    await field(modal, "Categoria").press("Enter")
+    await criarNome(modal, "categoria", "Sintéticos offline")
     await field(modal, "Preço venda (R$)").fill("5,00")
     await field(modal, "Estoque inicial").fill("20")
     await saveProductAndConfirm(page)

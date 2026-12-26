@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="gm_fundo">#0C1412</color>
+    <color name="gm_cartao">#14201C</color>
+    <color name="gm_texto">#EAF3EF</color>
+    <color name="gm_suave">#9DB3AA</color>
+    <color name="gm_borda">#283A34</color>
+    <color name="gm_neutro">#1B2A25</color>
+    <color name="gm_primaria">#34D399</color>
+    <color name="gm_sobre_primaria">#04231B</color>
+    <color name="gm_desligado">#4B6359</color>
+    <color name="gm_aviso">#33270F</color>
+    <color name="gm_aviso_texto">#FBD58A</color>
+    <color name="gm_perigo">#FB7185</color>
+</resources>

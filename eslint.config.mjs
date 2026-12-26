@@ -11,6 +11,7 @@ const eslintConfig = [
       "node_modules/**",
       "generated/**",
       ".vercel/**",
+      "dist/selfhost/**",
       // Referência arquivada, também excluída do TypeScript e do Vitest.
       "components/pdv-github-original/**",
       ".next/**",

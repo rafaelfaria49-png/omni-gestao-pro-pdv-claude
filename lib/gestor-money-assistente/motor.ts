@@ -13,16 +13,18 @@
 import { createHash } from "node:crypto"
 import { mesmaCategoria } from "./categorias"
 import { executarConsulta } from "./consultas"
+import { ehConsultaLoja, executarConsultaLoja } from "./consultas-loja"
 import { diaCivil } from "./datas"
 import { entradaSchema, normalizarEntrada, type EntradaNormalizada } from "./entradas"
-import { extrairCampos, interpretar } from "./interpretacao"
+import { extrairCampos, interpretar, pareceGastoSemVerbo, pedeParaApagar, pedidoDeAjuda } from "./interpretacao"
+import { conferirLeituraIA } from "./interpretacao-ia"
 import { propostaDoRascunho, rotuloIntencao, dividirParcelas } from "./mapeamento-g004"
 import { detectarCandidatosDuplicidade, rotuloMotivoDuplicidade } from "./multimodal/duplicidade"
-import { formatarCentavos, formatarDataCivil, normalizarTexto } from "./texto"
+import { formatarCentavos, formatarDataCivil, maiuscula, normalizarTexto } from "./texto"
 import {
   INTENCOES_COM_CONTRATO_G004, INTENCOES_ESCRITA,
   type Campo, type DadosRascunho, type DependenciasMotor, type FaturaCiclo, type EstadoConversa, type Extracao, type IntencaoEscrita,
-  type Interpretacao, type PerfilAutorizado, type PerfilRef, type Principal, type Rascunho, type RespostaAssistente,
+  type Interpretacao, type PagamentoRecente, type PerfilAutorizado, type PerfilRef, type PlanoConsulta, type Principal, type Rascunho, type RespostaAssistente,
 } from "./tipos"
 
 const TTL_PADRAO_MS = 15 * 60_000
@@ -49,8 +51,10 @@ type Turno = {
 
 class ConflitoConcorrente extends Error {}
 
-const FORMA_ROTULO: Record<string, string> = { pix: "Pix", dinheiro: "dinheiro", debito: "débito",
+export const FORMA_ROTULO: Record<string, string> = { pix: "Pix", dinheiro: "dinheiro", debito: "débito",
   transferencia: "transferência", boleto: "boleto", credito: "cartão de crédito" }
+
+const FORMAS_PERGUNTADAS = ["pix", "dinheiro", "debito", "transferencia", "boleto"] as const
 
 export function chaveConversa(principal: Principal, conversaId: string) {
   return `${principal.userId}::${conversaId}`
@@ -131,6 +135,7 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
     return
   }
   const interp = interpretar(norm.texto, t.hoje)
+  if (norm.textoDoDocumento) respeitarDocumento(interp, norm)
   combinarCampos(interp, norm)
   if (interp.sinaisSuspeitos.length) {
     t.codigo = "comando_recusado"
@@ -214,18 +219,85 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
 
   if (r) return complementar(t, r, interp, norm)
 
+  // "foi 45 de lanche" conta um gasto; logo depois de um lançamento, é tentativa de corrigir o que já foi gravado.
+  const recente = t.estado.aplicadosRecentes.some(a => t.agora.getTime() - new Date(a.em).getTime() < JANELA_DUPLICIDADE_MS)
+  if (interp.intencao === "CORRECAO" && !recente && interp.extracao.categoria && /^fo(?:i|ram)\b/i.test(norm.texto.trim()) && pareceGastoSemVerbo(norm.texto, interp.extracao)) {
+    interp.intencao = "DESCONHECIDO"
+  }
   if (interp.intencao === "CORRECAO") {
     t.codigo = "correcao_sem_rascunho"
     t.mensagens.push("Não há operação pendente para corrigir. Lançamentos já registrados são corrigidos por estorno no HUB Financeiro — nada foi alterado.")
     return
   }
+  if (interp.intencao === "DESCONHECIDO" && pedeParaApagar(norm.texto)) {
+    t.codigo = "apagar_nao_suportado"
+    t.mensagens.push("Por aqui eu não apago lançamentos já registrados: a correção é por estorno, em Gestor Money › Movimentos. Nada foi alterado.")
+    return
+  }
+  const comLoja = async () => Boolean(t.deps.loja) && (await t.deps.autorizacao.listarPerfis(t.principal)).some(p => p.ref.tipo === "EMPRESA")
+  const pedido = norm.textoDoDocumento ? null : pedidoDeAjuda(norm.texto)
+  if (pedido === "AJUDA") {
+    t.codigo = "ajuda"
+    t.mensagens.push(...textoDeAjuda(await comLoja()))
+    return
+  }
+  if (pedido === "OBRIGADO") {
+    t.codigo = "ok"
+    t.mensagens.push("Por nada! Quando quiser, é só contar o próximo.")
+    return
+  }
+  if (pedido === "LEMBRETE") {
+    t.codigo = "lembrete_nao_suportado"
+    t.mensagens.push("Ainda não consigo te avisar na hora. O que eu faço é guardar a conta com o vencimento: diga, por exemplo, “tenho que pagar 1500 de aluguel dia 10”. Depois é só perguntar “quais contas vencem esta semana?”. Nada foi registrado.")
+    return
+  }
+  const semVerbo = interp.intencao === "DESCONHECIDO" && !interp.perguntaSemResposta && pareceGastoSemVerbo(norm.texto, interp.extracao)
+  if (t.deps.interpreteIA && !norm.textoDoDocumento && !semVerbo
+    && (interp.perguntaSemResposta || interp.intencao === "DESCONHECIDO")) {
+    const lida = conferirLeituraIA(await t.deps.interpreteIA.ler({ userId: t.principal.userId, texto: norm.texto, hoje: t.hoje }), norm.texto, t.hoje)
+    if (lida === "AJUDA") {
+      t.codigo = "ajuda"
+      t.mensagens.push(...textoDeAjuda(await comLoja()))
+      return
+    }
+    if (lida?.consulta) return responderConsulta(t, lida, norm.texto)
+    if (lida) Object.assign(interp, lida, { perguntaSemResposta: false })
+  }
+  if (interp.perguntaSemResposta && !norm.textoDoDocumento) {
+    t.codigo = "pergunta_sem_resposta"
+    t.mensagens.push(`Ainda não sei responder essa pergunta. Pode perguntar, por exemplo: ${await comLoja()
+      ? "“quanto vendi hoje?”, “qual o produto mais vendido?”, “quantas OS estão abertas?”, “quanto a Maria deve?” ou “quanto gastei no mês?”"
+      : "“quanto gastei no mês?”, “quais contas vão vencer?” ou “quanto tenho a receber?”"}. Nada foi registrado.`)
+    return
+  }
+  if (semVerbo) interp.intencao = "DESPESA"
   const intencao = norm.aguardandoConfirmacaoPagamento ? "DESPESA" : intencaoEscrita(interp)
   if (!intencao) {
     t.codigo = "nao_entendi"
-    t.mensagens.push("Não entendi. Posso registrar, por exemplo: “gastei 250 no mercado no Pix”, “estou devendo 800 para o fornecedor, vence dia 10”, “comprei 600 em 3 vezes no cartão” — ou responder “quanto gastei este mês?”.")
+    t.mensagens.push("Não entendi. Posso registrar, por exemplo: “gastei 250 no mercado no Pix”, “estou devendo 800 para o fornecedor, vence dia 10”, “comprei 600 em 3 vezes no cartão” — ou responder “quanto gastei este mês?”. Para ver tudo, diga “ajuda”.")
     return
   }
   return iniciarRascunho(t, intencao, interp.extracao, norm)
+}
+
+function textoDeAjuda(comLoja: boolean): string[] {
+  return ["É só contar do seu jeito, por texto, voz ou foto. Eu monto o lançamento e você confirma antes de salvar.",
+    "Para lançar:\n• “gastei 50 no posto no Pix”\n• “comprei 600 em 3 vezes no cartão”\n• “tenho que pagar 1500 de aluguel dia 10”\n• “recebi 200 de um cliente”",
+    "Para consultar:\n• “extrato da semana”\n• “resumo do mês”\n• “qual meu saldo?”\n• “quais contas vencem esta semana?”",
+    ...(comLoja ? ["Da loja:\n• “quanto vendi hoje?”\n• “quantas OS estão abertas?”\n• “quanto a Maria deve?”"] : [])]
+}
+
+/** Texto lido do papel é dado: não escolhe o perfil ("Loja X" é o vendedor) nem inverte entrada e saída. */
+function respeitarDocumento(interp: Interpretacao, norm: EntradaNormalizada) {
+  delete interp.extracao.perfil
+  delete interp.extracao.perfilTexto
+  if (interp.intencao === "CONFIRMACAO" || interp.intencao === "CANCELAMENTO") return
+  if (norm.efeitoDocumento === "RECEBIMENTO_DECLARADO") {
+    interp.intencao = "RECEITA"
+    delete interp.extracao.categoria
+  } else if (norm.efeitoDocumento === "OBRIGACAO_NAO_PAGA") interp.intencao = "DIVIDA"
+  else if (norm.efeitoDocumento === "COMPROVANTE_PAGAMENTO_DECLARADO"
+    && !["DESPESA", "PAGAMENTO", "PAGAMENTO_FATURA"].includes(interp.intencao)) interp.intencao = "DESPESA"
 }
 
 function combinarCampos(interp: Interpretacao, norm: EntradaNormalizada) {
@@ -293,13 +365,19 @@ async function iniciarRascunho(t: Turno, intencao: IntencaoEscrita, extracao: Ex
     expiraEm: new Date(t.agora.getTime() + (t.deps.ttlRascunhoMs ?? TTL_PADRAO_MS)).toISOString(),
     mensagemOrigemId: t.entrada.mensagemId,
   }
-  const escolhido = escolherPerfil(perfis, extracao, t.estado.ultimoPerfil)
+  // Comprovante de venda depende do lado (compra ou venda), então o perfil dele continua sendo perguntado.
+  const sugerido = extracao.perfilAmbiguo || (t.deps.perfilDaTela && extracao.vendaNoDocumento) ? undefined
+    : t.deps.perfilDaTela ?? t.estado.ultimoPerfil
+  const escolhido = escolherPerfil(perfis, extracao, sugerido)
   if (escolhido === "INDISPONIVEL") {
     t.codigo = "perfil_indisponivel"
     t.mensagens.push("Não encontrei esse perfil entre os que você pode usar. Nada foi registrado.")
     return
   }
-  if (escolhido) { r.perfil = escolhido.ref; r.perfilRotulo = escolhido.rotulo }
+  if (escolhido) {
+    r.perfil = escolhido.ref; r.perfilRotulo = escolhido.rotulo
+    if (!escolherPerfil(perfis, extracao)) r.dados.presumidos = { perfil: t.deps.perfilDaTela ? "TELA" : "ULTIMO" }
+  }
   t.estado.rascunho = r
   await resolverDados(t, r)
   if (t.estado.rascunho) await perguntarOuResumir(t, t.estado.rascunho)
@@ -315,10 +393,11 @@ function escolherPerfil(perfis: PerfilAutorizado[], e: Extracao, ultimo?: Perfil
       return achados.length === 1 ? achados[0] : achados.length ? null : "INDISPONIVEL"
     }
     if (!empresas.length) return "INDISPONIVEL"
-    return empresas.length === 1 ? empresas[0] : null
+    // "da loja" com mais de uma loja: vale a sugerida (aberta na tela ou usada por último).
+    return empresas.length === 1 ? empresas[0] : empresas.find(p => p.ref.perfilId === ultimo?.perfilId) ?? null
   }
   if (perfis.length === 1) return perfis[0]
-  // Perfil escolhido antes nesta conversa: aparece no resumo e pode ser trocado antes de confirmar.
+  // Perfil aberto na tela ou usado antes: aparece no resumo e pode ser trocado antes de confirmar.
   return ultimo ? perfis.find(p => p.ref.perfilId === ultimo.perfilId) ?? null : null
 }
 
@@ -326,12 +405,30 @@ function perfisOrdenados(perfis: PerfilAutorizado[]) {
   return [...perfis].sort((a, b) => (a.ref.tipo === b.ref.tipo ? a.rotulo.localeCompare(b.rotulo) : a.ref.tipo === "PESSOAL" ? -1 : 1))
 }
 
+const sentidoDoDinheiro = (i: IntencaoEscrita) => (i === "RECEITA" || i === "RECEBIMENTO" ? "entrada" as const : "saida" as const)
+
+/** Completa forma e conta não ditas com o último lançamento confirmado que combina com o que foi dito. */
+function lembrarPagamento(t: Turno, r: Rascunho, contas: ReadonlyArray<{ id: string; nome: string }>) {
+  const d = r.dados
+  // Em comprovante, o que não está legível é perguntado.
+  if (d.tipoDocumento || d.documentoHash || d.semSugestaoPagamento || d.formaPagamento === "credito") return
+  const m = (t.estado.pagamentosRecentes ?? []).find(p => p.perfilId === r.perfil?.perfilId && p.sentido === sentidoDoDinheiro(r.intencao)
+    && (!d.formaPagamento || p.forma === d.formaPagamento) && (!d.carteiraId || p.carteiraId === d.carteiraId) && contas.some(c => c.id === p.carteiraId))
+  if (!m) return
+  d.formaPagamento = m.forma
+  d.carteiraId = m.carteiraId
+  d.carteiraNome = contas.find(c => c.id === m.carteiraId)!.nome
+  d.presumidos = { ...d.presumidos, pagamento: true }
+}
+
 /** Limpa tudo que pertence ao perfil anterior — nada é copiado entre perfis. */
 function limparResolvidos(d: DadosRascunho) {
   delete d.carteiraId; delete d.carteiraNome; delete d.carteiraDestinoId; delete d.carteiraDestinoNome; delete d.cicloId; delete d.cicloRotulo
   delete d.cicloRestanteCentavos; delete d.alocacoesFatura; delete d.cartaoDica; delete d.categoriaId; delete d.cartaoId; delete d.cartaoNome
   delete d.cicloIds; delete d.tituloId; delete d.tituloDescricao; delete d.tituloRestanteCentavos; delete d.opcoes
-  delete d.duplicidadeCandidatos; delete d.duplicidadeVerificadaChave; delete d.duplicidadeIgnorada
+  delete d.duplicidadeCandidatos; delete d.duplicidadeVerificadaChave; delete d.duplicidadeIgnorada; delete d.semSugestaoPagamento
+  if (d.presumidos?.pagamento) delete d.formaPagamento
+  delete d.presumidos
   if (d.vendaNoDocumento) {
     delete d.perspectivaComercial
     delete d.aguardandoConfirmacaoPagamento
@@ -393,14 +490,22 @@ async function resolverDados(t: Turno, r: Rascunho) {
     if (!d.carteiraId) {
       const contas = (await t.deps.cadastros.listarContas(ctx)).filter(c => c.ativo && c.tipo !== "credito")
       const alvo = d.conta ? normalizarTexto(d.conta) : null
-      const candidatas = alvo ? contas.filter(c => normalizarTexto(c.nome).includes(alvo))
+      if (!alvo) lembrarPagamento(t, r, contas)
+      const candidatas = d.carteiraId ? [] : alvo ? contas.filter(c => normalizarTexto(c.nome).includes(alvo))
         : d.formaPagamento === "dinheiro" ? contas.filter(c => ["dinheiro", "caixa"].includes(c.tipo)) : contas
-      const escolha = candidatas.length === 1 ? candidatas[0] : !alvo && contas.length === 1 ? contas[0] : null
+      // Dinheiro vivo nunca é atribuído sozinho a uma conta de banco: sem caixa cadastrado, pergunta.
+      const escolha = candidatas.length === 1 ? candidatas[0] : !d.carteiraId && !alvo && contas.length === 1 && d.formaPagamento !== "dinheiro" ? contas[0] : null
       if (escolha) { d.carteiraId = escolha.id; d.carteiraNome = escolha.nome }
       else if (alvo && !candidatas.length) {
         t.mensagens.push(`Não encontrei a conta “${d.conta}” neste perfil.`)
         delete d.conta
+        d.semSugestaoPagamento = true
       }
+    }
+    if (d.carteiraId && !d.formaPagamento) {
+      const contas = (await t.deps.cadastros.listarContas(ctx)).filter(c => c.ativo && c.tipo !== "credito")
+      if (["dinheiro", "caixa"].includes(contas.find(c => c.id === d.carteiraId)?.tipo ?? "")) d.formaPagamento = "dinheiro"
+      else lembrarPagamento(t, r, contas)
     }
   }
   if (r.intencao === "TRANSFERENCIA") {
@@ -561,6 +666,12 @@ async function resolverDados(t: Turno, r: Rascunho) {
   }
 }
 
+function rotuloParcelas(totalCentavos: string, n: number) {
+  const partes = dividirParcelas(totalCentavos, n)
+  return n === 1 ? "à vista" : partes[0] === partes[n - 1]
+    ? `em ${n}x de ${formatarCentavos(partes[0])}` : `em ${n}x (1ª de ${formatarCentavos(partes[0])}, demais de ${formatarCentavos(partes[n - 1])})`
+}
+
 function rotuloFatura(c: FaturaCiclo) {
   return `Fatura ${c.competencia} — vence ${formatarDataCivil(c.vencimento)} — em aberto ${formatarCentavos(c.restanteCentavos)}`
 }
@@ -607,6 +718,7 @@ async function perguntarOuResumir(t: Turno, r: Rascunho) {
     r.estado = "COLETANDO"
     r.confirmacaoToken = undefined
     r.confirmacaoMensagemId = undefined
+    if (r.versao === 1 && r.dados.presumidos?.perfil) t.mensagens.push(`Vou lançar em ${r.perfilRotulo}.`)
     await perguntar(t, r, r.pendencias[0])
     if (t.codigo === "ok") t.codigo = "pergunta"
     return
@@ -662,8 +774,8 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
       t.mensagens.push(`Qual fatura você pagou?\n${opcoes(d.opcoes ?? [])}`)
       return
     case "formaPagamento":
-      delete d.opcoes
-      t.mensagens.push("Como foi pago? Pix, dinheiro, débito, transferência ou boleto?")
+      t.mensagens.push(`${r.intencao === "RECEITA" || r.intencao === "RECEBIMENTO" ? "Como você recebeu?" : "Como foi pago?"}\n${
+        opcoes(FORMAS_PERGUNTADAS.map(id => ({ id, rotulo: maiuscula(FORMA_ROTULO[id]) })))}`)
       return
     case "conta": {
       const ctx = await contextoLeitura(t, r)
@@ -674,6 +786,9 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
         t.codigo = "sem_conta"
         t.mensagens.push("Não há conta ativa cadastrada neste perfil para registrar o pagamento. Nada foi registrado.")
         return
+      }
+      if (d.formaPagamento === "dinheiro" && !contas.some(c => ["dinheiro", "caixa"].includes(c.tipo))) {
+        t.mensagens.push("Este perfil não tem uma conta de dinheiro (caixa) cadastrada.")
       }
       t.mensagens.push(`${r.intencao === "RECEITA" || r.intencao === "RECEBIMENTO" ? "Em qual conta entrou o dinheiro?" : "De qual conta saiu o dinheiro?"}\n${opcoes(contas.map(c => ({ id: c.id, rotulo: c.nome })))}`)
       return
@@ -743,7 +858,7 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
   }
 }
 
-function resumo(r: Rascunho, hoje: string): string[] {
+export function resumo(r: Rascunho, hoje: string): string[] {
   const d = r.dados
   const valor = formatarCentavos(d.valorCentavos!)
   const data = d.dataEconomica && d.dataEconomica !== hoje ? formatarDataCivil(d.dataEconomica) : `hoje (${formatarDataCivil(hoje)})`
@@ -752,9 +867,11 @@ function resumo(r: Rascunho, hoje: string): string[] {
   const perfil = `Perfil: ${r.perfilRotulo ?? "—"}`
   const semCategoria = d.categoria && !d.categoriaId ? ` · Categoria “${d.categoria}” não cadastrada: ficará sem categoria` : ""
   const notasExtras: string[] = []
-  if (d.naturezaMercadoria) {
+  if (d.naturezaMercadoria && r.intencao !== "RECEITA" && r.intencao !== "RECEBIMENTO") {
     notasExtras.push("Classificação: compra de mercadoria/peça (referência preparada para integração futura de compras/estoque; nenhuma entrada de estoque fictícia foi criada).")
   }
+  const presumido = presumidoNoRascunho(r)
+  if (presumido) notasExtras.push(`${presumido.texto} Se mudou, diga ${presumido.trocas.map(x => `“${x.toLowerCase()}”`).join(" ou ")}.`)
   if (d.documentoHash && !d.documentoId) {
     notasExtras.push("O arquivo foi usado para leitura temporária. O arquivamento depende da disponibilidade de armazenamento privado.")
   }
@@ -765,13 +882,14 @@ function resumo(r: Rascunho, hoje: string): string[] {
         `Conta: ${d.carteiraNome} · Data: ${data} · ${perfil}${semCategoria}`]
       break
     case "DIVIDA":
-      linhas = [`Conta a pagar de ${valor}${cat}${quem}.`, `Vencimento: ${formatarDataCivil(d.vencimento!)}.`, `${perfil}${semCategoria}`]
+      linhas = (d.parcelas ?? 1) > 1
+        ? [`Conta a pagar de ${valor}${cat}${quem}, ${rotuloParcelas(d.valorCentavos!, d.parcelas!)}, uma por mês.`,
+          `Primeiro vencimento: ${formatarDataCivil(d.vencimento!)}.`, `${perfil}${semCategoria}`]
+        : [`Conta a pagar de ${valor}${cat}${quem}.`, `Vencimento: ${formatarDataCivil(d.vencimento!)}.`, `${perfil}${semCategoria}`]
       break
     case "COMPRA_CREDITO":
     case "PARCELAMENTO": {
-      const n = d.parcelas ?? 1, partes = dividirParcelas(d.valorCentavos!, n)
-      const parc = n === 1 ? "à vista" : partes[0] === partes[n - 1]
-        ? `em ${n}x de ${formatarCentavos(partes[0])}` : `em ${n}x (1ª de ${formatarCentavos(partes[0])}, demais de ${formatarCentavos(partes[n - 1])})`
+      const parc = rotuloParcelas(d.valorCentavos!, d.parcelas ?? 1)
       linhas = [`Compra no crédito de ${valor}${cat}${quem}, ${parc}.`, `Cartão: ${d.cartaoNome} · Data: ${data} · ${perfil}${semCategoria}`]
       break
     }
@@ -801,12 +919,25 @@ function resumo(r: Rascunho, hoje: string): string[] {
   return [...linhas, ...notasExtras]
 }
 
+/** O que foi completado sem a pessoa ter dito, e as frases que trocam cada parte. */
+export function presumidoNoRascunho(r: Rascunho): { texto: string; trocas: string[] } | undefined {
+  const p = r.dados.presumidos
+  if (!p?.perfil && !p?.pagamento) return undefined
+  const partes = [p.perfil && (p.perfil === "TELA" ? "o perfil aberto na tela" : "o último perfil"), p.pagamento && "o pagamento da última vez"]
+  return {
+    texto: `Usei ${partes.filter(Boolean).join(" e ")}.`,
+    trocas: [...(p.perfil ? [r.perfil?.tipo === "PESSOAL" ? "É da empresa" : "É pessoal"] : []), ...(p.pagamento ? ["Outro pagamento"] : [])],
+  }
+}
+
 function assinaturaRascunho(r: Rascunho, hoje: string) {
   const d = r.dados
   return [r.perfil?.perfilId, r.intencao, d.valorCentavos, d.categoria ?? "", d.tituloId ?? "", d.carteiraDestinoId ?? "", d.cicloId ?? "", d.dataEconomica ?? hoje].join("|")
 }
 
 /** Resposta complementar, correção ou nova intenção enquanto há rascunho aberto. */
+const OUTRO_PAGAMENTO = /^(?:foi (?:em |n)?)?(?:outr[oa]|mudar|trocar|muda|troca)(?: [oa])? (?:pagamento|forma(?: de pagamento)?|conta)$/
+
 async function complementar(t: Turno, r: Rascunho, interp: Interpretacao, norm: EntradaNormalizada) {
   const texto = normalizarTexto(norm.texto)
   // Em conta a pagar, data solta na conversa é vencimento (futuro); nos demais, data do fato (passado).
@@ -905,16 +1036,25 @@ async function complementar(t: Turno, r: Rascunho, interp: Interpretacao, norm: 
   const opcao = perspectiva ? r.dados.opcoes?.find(x => x.id === perspectiva)
     : /^\d{1,2}$/.test(texto) ? r.dados.opcoes?.[Number(texto) - 1] : undefined
   let mudou = false
-  if (opcao && r.perguntaAtual) {
+  if (OUTRO_PAGAMENTO.test(texto) && r.dados.carteiraId && ["DESPESA", "PAGAMENTO", "PAGAMENTO_FATURA", "RECEITA", "RECEBIMENTO"].includes(r.intencao)) {
+    const d = r.dados
+    delete d.formaPagamento; delete d.conta; delete d.carteiraId; delete d.carteiraNome; delete d.presumidos?.pagamento
+    d.semSugestaoPagamento = true
+    mudou = true
+  } else if (opcao && r.perguntaAtual) {
     mudou = await aplicarOpcao(t, r, r.perguntaAtual, opcao)
     if (t.estado.rascunho !== r) return
   } else if (r.perguntaAtual === "perfil" || campos.perfil) {
     const perfis = await t.deps.autorizacao.listarPerfis(t.principal)
     const e: Extracao = campos.perfil ? campos : { ...campos, perfil: "EMPRESA", perfilTexto: texto }
-    const p = escolherPerfil(perfis, /pessoal|particular|casa/.test(texto) ? { perfil: "PESSOAL" } : e, undefined)
+    const p = escolherPerfil(perfis, /pessoal|particular|casa/.test(texto) ? { perfil: "PESSOAL" } : e, t.deps.perfilDaTela)
     if (p && p !== "INDISPONIVEL") {
+      if (r.dados.presumidos?.perfil) { delete r.dados.presumidos.perfil; mudou = true }
       if (p.ref.perfilId !== r.perfil?.perfilId) { limparResolvidos(r.dados); r.perfil = p.ref; r.perfilRotulo = p.rotulo; mudou = true }
-    } else if (r.perguntaAtual === "perfil") {
+    } else if (p === null && r.perfil && campos.perfil && !campos.perfilTexto) {
+      // "é da empresa" com mais de uma loja: pergunta qual.
+      limparResolvidos(r.dados); r.perfil = undefined; r.perfilRotulo = undefined; mudou = true
+    } else if (r.perguntaAtual === "perfil" || p === "INDISPONIVEL") {
       t.mensagens.push("Não identifiquei esse perfil.")
     }
   }
@@ -944,6 +1084,12 @@ async function aplicarOpcao(t: Turno, r: Rascunho, campo: Campo, opcao: { id: st
     }
     case "valor": d.valorCentavos = opcao.id; delete d.valoresAmbiguos; delete d.opcoes; return true
     case "conta": d.carteiraId = opcao.id; d.carteiraNome = opcao.rotulo; delete d.opcoes; return true
+    case "formaPagamento": {
+      const nova = opcao.id as DadosRascunho["formaPagamento"]
+      soltarConta(d, nova)
+      d.formaPagamento = nova; delete d.opcoes
+      return true
+    }
     case "contaDestino": d.carteiraDestinoId = opcao.id; d.carteiraDestinoNome = opcao.rotulo; delete d.opcoes; return true
     case "cartao": d.cartaoId = opcao.id; d.cartaoNome = opcao.rotulo; delete d.cicloIds; delete d.opcoes
       delete d.cicloId; delete d.cicloRotulo; delete d.cicloRestanteCentavos; delete d.alocacoesFatura; return true
@@ -1053,12 +1199,20 @@ async function aplicarOpcao(t: Turno, r: Rascunho, campo: Campo, opcao: { id: st
 const CAMPOS_MESCLAVEIS: Array<keyof Extracao> = ["valorCentavos", "categoria", "descricao", "dataEconomica", "vencimento",
   "formaPagamento", "conta", "contaDestino", "parcelas", "contraparte", "quitar", "documentoId"]
 
+/** Dinheiro vivo e banco não dividem a mesma conta: ao trocar entre eles, a conta que a pessoa não disse é escolhida de novo. */
+function soltarConta(d: DadosRascunho, nova: DadosRascunho["formaPagamento"]) {
+  if (!d.conta && nova !== d.formaPagamento && (nova === "dinheiro" || d.formaPagamento === "dinheiro")) { delete d.carteiraId; delete d.carteiraNome }
+}
+
 function mesclar(r: Rascunho, campos: Extracao): boolean {
   const d = r.dados
   let mudou = false
   for (const k of CAMPOS_MESCLAVEIS) {
     const v = campos[k]
-    if (v === undefined || d[k] === v) continue
+    if (v === undefined) continue
+    if ((k === "formaPagamento" || k === "conta") && d.presumidos?.pagamento) { delete d.presumidos.pagamento; mudou = true }
+    if (d[k] === v) continue
+    if (k === "formaPagamento") soltarConta(d, v as DadosRascunho["formaPagamento"])
     ;(d as Record<string, unknown>)[k] = v
     mudou = true
     if (k === "valorCentavos" || k === "quitar") { delete d.valoresAmbiguos; delete d.cicloIds; delete d.alocacoesFatura }
@@ -1082,7 +1236,7 @@ async function confirmar(t: Turno, r: Rascunho) {
   const { confirmacaoToken, respondendoA } = t.entrada
   if (t.deps.exigirTokenConfirmacao && (!confirmacaoToken || !respondendoA)) {
     t.codigo = "confirmacao_explicita_necessaria"
-    t.mensagens.push("Use o botão Confirmar lançamento depois de conferir os dados.")
+    t.mensagens.push("Confira os dados e toque no botão Confirmar do cartão.")
     return perguntarOuResumir(t, r)
   }
   if ((t.deps.exigirRespostaConfirmacao && !respondendoA) || (confirmacaoToken && confirmacaoToken !== r.confirmacaoToken)
@@ -1140,6 +1294,12 @@ async function executar(t: Turno, r: Rascunho) {
   if (res.ok) {
     t.estado.rascunho = undefined
     t.estado.ultimoPerfil = r.perfil
+    const { formaPagamento: forma, carteiraId } = r.dados
+    if (forma && forma !== "credito" && carteiraId && r.intencao !== "TRANSFERENCIA") {
+      const novo: PagamentoRecente = { perfilId: r.perfil.perfilId, sentido: sentidoDoDinheiro(r.intencao), forma, carteiraId }
+      const igual = (p: PagamentoRecente) => p.perfilId === novo.perfilId && p.sentido === novo.sentido && p.forma === forma && p.carteiraId === carteiraId
+      t.estado.pagamentosRecentes = [novo, ...(t.estado.pagamentosRecentes ?? []).filter(p => !igual(p))].slice(0, 20)
+    }
     t.estado.aplicadosRecentes = [...t.estado.aplicadosRecentes
       .filter(a => t.agora.getTime() - new Date(a.em).getTime() < JANELA_DUPLICIDADE_MS),
       {
@@ -1209,11 +1369,46 @@ const MOTIVOS_DEFINITIVOS: Record<string, { texto: string; encerra?: boolean }> 
 
 // ─── Consulta ──────────────────────────────────────────────────────────────
 
+/** Vendas, produtos, OS e compras só existem na loja: valem mesmo com a aba Pessoal aberta, e a resposta diz de qual loja são. */
+async function responderSobreLoja(t: Turno, plano: PlanoConsulta, lojas: PerfilAutorizado[], e: Extracao, daTela?: PerfilRef) {
+  const lembrete = () => {
+    if (t.estado.rascunho) t.mensagens.push("Lembrete: ainda há uma operação em andamento.")
+  }
+  if (!ehConsultaLoja(plano)) return
+  if (!t.deps.loja) { t.codigo = "loja_so_no_app"; t.mensagens.push("Vendas, ordens de serviço e clientes da loja eu consulto só no aplicativo Gestor Money."); return lembrete() }
+  if (e.perfil === "PESSOAL") { t.codigo = "consulta_so_da_loja"; t.mensagens.push("Vendas, ordens de serviço e compras de clientes são da loja; no Pessoal não há esse registro."); return lembrete() }
+  if (!lojas.length) { t.codigo = "consulta_so_da_loja"; t.mensagens.push("Essa pergunta é sobre a loja, e o seu usuário não tem nenhuma loja liberada no Gestor Money."); return lembrete() }
+  // "da loja" sem nome não desempata duas lojas: vale a que está aberta na tela.
+  const loja = lojas.length === 1 && !e.perfilTexto ? lojas[0] : escolherPerfil(lojas, e.perfilTexto ? e : {}, daTela)
+  if (loja === "INDISPONIVEL") { t.codigo = "perfil_indisponivel"; t.mensagens.push("Não encontrei essa loja entre as que você pode consultar."); return lembrete() }
+  if (!loja) {
+    t.codigo = "consulta_perfil_ambiguo"
+    t.mensagens.push(`De qual loja? ${perfisOrdenados(lojas).map(p => p.rotulo).join(", ")}. Abra a loja no topo da tela e pergunte de novo.`)
+    return lembrete()
+  }
+  const acesso = await t.deps.autorizacao.contexto(t.principal, loja.ref, "view")
+  if (!acesso.ok) { t.codigo = "acesso_revogado"; t.mensagens.push("Seu acesso a esse perfil não está autorizado."); return lembrete() }
+  try {
+    const res = await executarConsultaLoja(plano, acesso.contexto, t.deps.loja, t.hoje, loja.rotulo)
+    t.mensagens.push(...res.mensagens)
+    t.codigo = res.semAcesso ? "loja_sem_acesso" : "consulta"
+    if (!res.semAcesso) t.consulta = { tipo: plano.tipo, fonte: "REGISTROS_DA_LOJA", asOf: t.agora.toISOString() }
+  } catch {
+    t.codigo = "consulta_indisponivel"
+    t.mensagens.push("Não consegui consultar os registros da loja com segurança agora. Tente de novo em instantes.")
+  }
+  lembrete()
+}
+
 async function responderConsulta(t: Turno, interp: Interpretacao, texto: string) {
   const perfis = await t.deps.autorizacao.listarPerfis(t.principal)
   if (!perfis.length) { t.codigo = "sem_perfil"; t.mensagens.push("Você não tem um perfil financeiro autorizado para consultar."); return }
   const e = extrairCampos(texto, t.hoje)
-  const escolhido = escolherPerfil(perfis, e, t.estado.ultimoPerfil)
+  // Em pergunta, "na loja" é a própria loja ("quanto gastei na loja?"); "na loja de roupas" continua sendo lugar.
+  if (!e.perfil && /\b(?:na|a|minha) loja\b(?! de\b)/.test(normalizarTexto(texto)) && !/\bpessoal\b/.test(normalizarTexto(texto))) e.perfil = "EMPRESA"
+  const daTela = t.deps.perfilDaTela ?? t.estado.ultimoPerfil
+  if (ehConsultaLoja(interp.consulta!)) return responderSobreLoja(t, interp.consulta, perfis.filter(p => p.ref.tipo === "EMPRESA"), e, daTela)
+  const escolhido = escolherPerfil(perfis, e, daTela)
   if (escolhido === "INDISPONIVEL") { t.codigo = "perfil_indisponivel"; t.mensagens.push("Não encontrei esse perfil entre os que você pode consultar."); return }
   if (!escolhido) {
     t.codigo = "consulta_perfil_ambiguo"
@@ -1222,11 +1417,20 @@ async function responderConsulta(t: Turno, interp: Interpretacao, texto: string)
   }
   const acesso = await t.deps.autorizacao.contexto(t.principal, escolhido.ref, "view")
   if (!acesso.ok) { t.codigo = "acesso_revogado"; t.mensagens.push("Seu acesso a esse perfil não está autorizado."); return }
+  let plano = interp.consulta!
+  if (plano.tipo === "FATURAMENTO") {
+    // "Faturei" é venda na loja e dinheiro recebido no Pessoal.
+    if (escolhido.ref.tipo === "EMPRESA" && t.deps.loja) return responderSobreLoja(t, { ...plano, tipo: "VENDAS" }, [escolhido], {}, daTela)
+    plano = { ...plano, tipo: "RECEITAS" }
+  }
   try {
-    const res = await executarConsulta(interp.consulta!, acesso.contexto, t.deps.consulta, t.hoje, escolhido.rotulo)
+    const res = await executarConsulta(plano, acesso.contexto, t.deps.consulta, t.hoje, escolhido.rotulo)
     t.mensagens.push(...res.mensagens)
+    if (plano.tipo === "CLIENTE_DEVE" && escolhido.ref.tipo === "PESSOAL" && perfis.some(p => p.ref.tipo === "EMPRESA")) {
+      t.mensagens.push("Olhei só no Pessoal. Se for cliente da loja, pergunte na aba Empresa.")
+    }
     t.codigo = "consulta"
-    t.consulta = { tipo: interp.consulta!.tipo, fonte: "G005_CONSULTA_CANONICA", asOf: res.asOf, versaoCalculo: res.versaoCalculo }
+    t.consulta = { tipo: plano.tipo, fonte: "G005_CONSULTA_CANONICA", asOf: res.asOf, versaoCalculo: res.versaoCalculo }
     t.estado.ultimoPerfil = escolhido.ref
   } catch {
     t.codigo = "consulta_indisponivel"

@@ -7,9 +7,13 @@ import type { ClienteDTO } from "@/app/actions/cadastros"
 
 type Interpretation = { ok: true; sugestao: ClientTextSuggestion } | { ok: false; message: string }
 const h = vi.hoisted(() => ({
+  conferir: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ ok: true, cliente: null })),
+  cep: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ ok: false, motivo: "indisponivel", message: "sem rede no teste" })),
   interpret: vi.fn<(store: string, text: string, source: string) => Promise<Interpretation>>(),
   save: vi.fn<(...args: unknown[]) => Promise<{ ok: true; id: string } | { ok: false; message: string }>>(),
 }))
+vi.mock("@/app/actions/cadastros", () => ({ conferirTelefoneCliente: h.conferir }))
+vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEnderecoPorCep: h.cep }))
 vi.mock("@/app/actions/cliente-texto-livre", () => ({ interpretarClienteTextoLivre: h.interpret, salvarClienteRevisado: h.save }))
 import { interpretarTextoCliente } from "@/lib/cadastros/natural-text/cliente"
 import { ClienteEditor, ClienteEditorDialog } from "./ClienteEditor"
@@ -27,8 +31,16 @@ function atCommit<T extends Element>(find: () => T | null): Promise<T> {
   })
 }
 const props = () => ({ storeId: "loja-a", editing: null, onClose: vi.fn(), onSaved: vi.fn() })
-const edit = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
+/** O campo de texto fica atrás de "Colar texto"; o ditado o abre sozinho. */
+function descricao() {
+  if (!screen.queryByLabelText("Descreva o novo cliente")) click("Colar texto")
+  return screen.getByLabelText("Descreva o novo cliente") as HTMLTextAreaElement
+}
+/** O botão já aparece enquanto o suporte é conferido; só vale depois de ligado. */
+const botaoVozLigado = () => screen.queryAllByRole("button", { name: "Falar o cliente" }).find((b) => !b.hasAttribute("disabled")) ?? null
+const vozPronta = () => waitFor(() => { const b = botaoVozLigado(); if (!b) throw new Error("voz ainda não pronta"); return b })
+const edit = (label: string, value: string) => fireEvent.change(label === "Descreva o novo cliente" ? descricao() : screen.getByLabelText(label), { target: { value } })
 async function suggest(text = "Novo cliente Lia de Teste, telefone 14999998888, mora em Itaí") {
   edit("Descreva o novo cliente", text)
   click("Interpretar texto")
@@ -39,6 +51,7 @@ beforeEach(() => {
   vi.stubGlobal("React", React)
   h.interpret.mockImplementation(async (_, text) => ({ ok: true, sugestao: interpretarTextoCliente(text) }))
   h.save.mockResolvedValue({ ok: true, id: "synthetic" })
+  h.conferir.mockResolvedValue({ ok: true, cliente: null })
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/"); vi.unstubAllGlobals() })
 
@@ -47,11 +60,11 @@ describe("HUB real client editor: human review and temporary capture", () => {
     const p = props(); render(React.createElement(ClienteEditor, p))
     await suggest()
     expect(h.save).not.toHaveBeenCalled()
-    expect((screen.getByLabelText("Nome *") as HTMLInputElement).value).toBe("")
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("")
     edit("Sugestão: Nome", "Lia Corrigida de Teste")
     click("Aplicar aos campos vazios")
-    expect((screen.getByLabelText("Nome *") as HTMLInputElement).value).toBe("Lia Corrigida de Teste")
-    expect((screen.getByLabelText("Telefone / WhatsApp") as HTMLInputElement).value).toBe("(14) 99999-8888")
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("Lia Corrigida de Teste")
+    expect((screen.getByLabelText("Telefone ou WhatsApp") as HTMLInputElement).value).toBe("(14) 99999-8888")
     expect(screen.getByRole("button", { name: "Salvar cliente" }).hasAttribute("disabled")).toBe(true)
     fireEvent.click(screen.getByRole("checkbox"))
     edit("Cidade", "Cidade de Teste")
@@ -65,11 +78,11 @@ describe("HUB real client editor: human review and temporary capture", () => {
   })
   it("preserves manual data and does not apply ambiguous documents", async () => {
     render(React.createElement(ClienteEditor, props()))
-    edit("Nome *", "Operador de Teste")
+    edit("Nome", "Operador de Teste")
     await suggest("Nome Lia de Teste, CPF 11111111111")
     click("Aplicar aos campos vazios")
-    expect((screen.getByLabelText("Nome *") as HTMLInputElement).value).toBe("Operador de Teste")
-    expect((screen.getByLabelText("CPF / CNPJ") as HTMLInputElement).value).toBe("")
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("Operador de Teste")
+    expect((screen.getByLabelText("CPF") as HTMLInputElement).value).toBe("")
     expect(h.save).not.toHaveBeenCalled()
   })
   it("cancels and discards without writing, including a response arriving after discard", async () => {
@@ -100,17 +113,17 @@ describe("HUB real client editor: human review and temporary capture", () => {
     edit("Descreva o novo cliente", "Lia de Teste"); click("Interpretar texto")
     view.rerender(React.createElement(ClienteEditor, { ...p, key: "loja-b", storeId: "loja-b" }))
     await act(async () => resolve({ ok: true, sugestao: interpretarTextoCliente("Lia de Teste") }))
-    expect((screen.getByLabelText("Descreva o novo cliente") as HTMLTextAreaElement).value).toBe("")
+    expect(descricao().value).toBe("")
     expect(screen.queryByLabelText("Sugestão: Nome")).toBeNull()
     expect(h.save).not.toHaveBeenCalled()
   })
   it("blocks invalid human corrections and displays duplicate refusal without automatically merging", async () => {
     render(React.createElement(ClienteEditor, props()))
-    edit("Nome *", "Lia de Teste"); edit("CPF / CNPJ", "11111111111")
+    edit("Nome", "Lia de Teste"); edit("CPF", "11111111111")
     fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
     expect(h.save).not.toHaveBeenCalled()
     expect(screen.getByText(/CPF\/CNPJ inválido/)).toBeTruthy()
-    edit("CPF / CNPJ", "52998224725")
+    edit("CPF", "52998224725")
     h.save.mockResolvedValueOnce({ ok: false, message: "Conflito de identidade nesta loja. Operação bloqueada." })
     fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
     await screen.findByText("Conflito de identidade nesta loja. Operação bloqueada.")
@@ -143,11 +156,11 @@ describe("HUB real client editor: human review and temporary capture", () => {
     edit("Descreva o novo cliente", "Nome: Sintética Encerrada"); click("Interpretar texto")
     view.rerender(React.createElement(ClienteEditorDialog, { ...p, open: false }))
     view.rerender(React.createElement(ClienteEditorDialog, { ...p, open: true }))
-    edit("Nome *", "Manual preservado")
+    edit("Nome", "Manual preservado")
     await act(async () => resolve({ ok: true, sugestao: interpretarTextoCliente("Nome: Sintética Encerrada") }))
     expect(screen.queryByLabelText("Sugestão: Nome")).toBeNull()
-    expect((screen.getByLabelText("Descreva o novo cliente") as HTMLTextAreaElement).value).toBe("")
-    expect((screen.getByLabelText("Nome *") as HTMLInputElement).value).toBe("Manual preservado")
+    expect(descricao().value).toBe("")
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("Manual preservado")
     expect(h.save).not.toHaveBeenCalled()
   })
   it("ignores a rejected request after store switch and preserves new manual fields", async () => {
@@ -156,22 +169,22 @@ describe("HUB real client editor: human review and temporary capture", () => {
     const p = props(); const view = render(React.createElement(ClienteEditorDialog, { ...p, open: true }))
     edit("Descreva o novo cliente", "Sintética loja anterior"); click("Interpretar texto")
     view.rerender(React.createElement(ClienteEditorDialog, { ...p, storeId: "loja-b", open: true }))
-    edit("Nome *", "Manual da loja B")
+    edit("Nome", "Manual da loja B")
     await act(async () => reject(new Error("SYNTHETIC-RAW-ERROR-DO-NOT-DISPLAY")))
     expect(screen.queryByText(/SYNTHETIC-RAW-ERROR|Não foi possível interpretar/)).toBeNull()
-    expect((screen.getByLabelText("Nome *") as HTMLInputElement).value).toBe("Manual da loja B")
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("Manual da loja B")
     expect(h.save).not.toHaveBeenCalled()
   })
   it("shows a constant error without exposing the raw rejection or losing manual fields", async () => {
     h.interpret.mockRejectedValueOnce(new Error("SYNTHETIC-RAW-ERROR-DO-NOT-DISPLAY"))
     render(React.createElement(ClienteEditor, props()))
-    edit("Nome *", "Manual de Teste")
+    edit("Nome", "Manual de Teste")
     edit("Descreva o novo cliente", "Descrição sintética"); click("Interpretar texto")
     await screen.findByText("Não foi possível interpretar. Verifique o acesso à loja e tente novamente.")
     expect(screen.queryByText(/SYNTHETIC-RAW-ERROR/)).toBeNull()
-    expect((screen.getByLabelText("Nome *") as HTMLInputElement).value).toBe("Manual de Teste")
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("Manual de Teste")
     click("Descartar sugestões")
-    expect((screen.getByLabelText("Descreva o novo cliente") as HTMLTextAreaElement).value).toBe("")
+    expect(descricao().value).toBe("")
     expect(h.save).not.toHaveBeenCalled()
   })
   it("uses an accessible dialog and clears fields after close/reopen", async () => {
@@ -181,12 +194,12 @@ describe("HUB real client editor: human review and temporary capture", () => {
     view.rerender(React.createElement(ClienteEditorDialog, { ...p, open: false }))
     view.rerender(React.createElement(ClienteEditorDialog, { ...p, open: true }))
     expect(screen.queryByLabelText("Sugestão: Nome")).toBeNull()
-    expect((screen.getByLabelText("Descreva o novo cliente") as HTMLTextAreaElement).value).toBe("")
+    expect(descricao().value).toBe("")
   })
   it("revalidates document compatibility when type changes during editing", () => {
     const editing = { id: "synthetic", nome: "Lia de Teste", tipo: "PF", documento: "52998224725", telefone: "14999998888", email: "", tags: [], status: "Ativo" } as unknown as ClienteDTO
     render(React.createElement(ClienteEditor, { ...props(), editing }))
-    edit("Tipo", "PJ"); fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
+    fireEvent.click(screen.getByLabelText("Empresa")); fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
     expect(h.save).not.toHaveBeenCalled()
     expect(screen.getByText(/CPF\/CNPJ inválido ou incompatível/)).toBeTruthy()
   })
@@ -197,11 +210,100 @@ describe("HUB real client editor: human review and temporary capture", () => {
     await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
   })
 })
+describe("Ficha de cliente: telefone conferido e endereço pelo CEP", () => {
+  const paulista = { ok: true, endereco: { cep: "01310-100", rua: "Avenida Paulista", bairro: "Bela Vista", cidade: "São Paulo", uf: "SP" } }
+  const value = (rotulo: string) => (screen.getByLabelText(rotulo) as HTMLInputElement).value
+  const azul = (rotulo: string) => screen.getByLabelText(rotulo).hasAttribute("data-preenchido")
+
+  it("telefone sem cadastro mostra que é novo; incompleto nem consulta", async () => {
+    render(React.createElement(ClienteEditor, props()))
+    edit("Telefone ou WhatsApp", "14 9999")
+    await new Promise((r) => setTimeout(r, 450))
+    expect(h.conferir).not.toHaveBeenCalled()
+    edit("Telefone ou WhatsApp", "14 99999-8888")
+    expect(await screen.findByText("Telefone novo")).toBeTruthy()
+    expect(h.conferir).toHaveBeenCalledExactlyOnceWith("loja-a", "14999998888", undefined)
+    expect(screen.getByText("Telefone ainda não cadastrado")).toBeTruthy()
+  })
+  it("telefone repetido diz de quem é e leva ao cadastro; outro número limpa o aviso", async () => {
+    const dona = { id: "c9", nome: "Mariana Sintética", cidade: "Itaí", ultimaCompra: "12/12/2026", telefone: "(14) 99999-1001" }
+    h.conferir.mockResolvedValue({ ok: true, cliente: dona })
+    const onOpenCliente = vi.fn()
+    render(React.createElement(ClienteEditor, { ...props(), onOpenCliente }))
+    edit("Telefone ou WhatsApp", "14999991001")
+    expect((await screen.findByRole("alert")).textContent).toContain("Este telefone já é de Mariana Sintética")
+    expect(screen.getByRole("alert").textContent).toContain("Itaí, última compra em 12/12/2026")
+    click("Usar outro telefone")
+    expect(screen.queryByRole("alert")).toBeNull(); expect(value("Telefone ou WhatsApp")).toBe("")
+    edit("Telefone ou WhatsApp", "14999991001"); await screen.findByRole("alert")
+    click("Abrir cadastro")
+    expect(onOpenCliente).toHaveBeenCalledExactlyOnceWith(dona); expect(h.save).not.toHaveBeenCalled()
+  })
+  it("na edição, o próprio telefone não é conferido e falha na consulta não trava a ficha", async () => {
+    h.conferir.mockRejectedValue(new Error("SYNTHETIC-RAW"))
+    const editing = { id: "c1", nome: "Lia de Teste", tipo: "PF", documento: "", telefone: "(14) 99999-8888", email: "", tags: [], status: "Ativo" } as unknown as ClienteDTO
+    render(React.createElement(ClienteEditor, { ...props(), editing }))
+    await new Promise((r) => setTimeout(r, 450))
+    expect(h.conferir).not.toHaveBeenCalled(); expect(screen.getByText("Telefone informado")).toBeTruthy()
+    edit("Telefone ou WhatsApp", "14 99999-7777")
+    expect(await screen.findByText("Não deu para conferir o telefone")).toBeTruthy()
+    expect(screen.queryByText(/SYNTHETIC-RAW/)).toBeNull()
+    fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
+    await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
+  })
+  it("CEP preenche os campos vazios em azul, mantém o que foi digitado e vai separado ao salvar", async () => {
+    h.cep.mockResolvedValue(paulista)
+    render(React.createElement(ClienteEditor, props()))
+    edit("Nome", "Lia de Teste"); edit("Cidade", "Digitada")
+    edit("CEP", "013")
+    click("Buscar")
+    expect(h.cep).not.toHaveBeenCalled(); expect(screen.getByText("O CEP tem 8 números.")).toBeTruthy()
+    edit("CEP", "01310100"); expect(value("CEP")).toBe("01310-100")
+    fireEvent.keyDown(screen.getByLabelText("CEP"), { key: "Enter" })
+    expect(await screen.findByText("Preenchido pelo CEP. Confira os azuis.")).toBeTruthy()
+    expect(h.cep).toHaveBeenCalledExactlyOnceWith("loja-a", "01310-100")
+    expect([value("Rua"), value("Bairro"), value("Cidade"), value("UF")]).toEqual(["Avenida Paulista", "Bela Vista", "Digitada", "SP"])
+    expect([azul("Rua"), azul("Bairro"), azul("Cidade")]).toEqual([true, true, false])
+    expect(document.activeElement).toBe(screen.getByLabelText("Número"))
+    edit("Rua", "Avenida Paulista, lado par"); expect(azul("Rua")).toBe(false)
+    edit("Número", "1000")
+    fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
+    await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
+    expect(h.save).toHaveBeenCalledWith("loja-a", null, expect.objectContaining({ endereco: "Avenida Paulista, lado par", numero: "1000", bairro: "Bela Vista", cep: "01310-100", cidade: "Digitada", uf: "SP" }), true)
+  })
+  it("resposta de um CEP que já foi trocado é descartada; falha explica e não apaga nada", async () => {
+    let responder!: (v: unknown) => void
+    h.cep.mockImplementationOnce(() => new Promise((r) => { responder = r }))
+    render(React.createElement(ClienteEditor, props()))
+    edit("CEP", "01310100"); click("Buscar"); edit("CEP", "18730000")
+    await act(async () => responder(paulista))
+    expect(value("Rua")).toBe(""); expect(value("CEP")).toBe("18730-000")
+    h.cep.mockResolvedValueOnce({ ok: false, motivo: "nao-encontrado", message: "CEP não encontrado." })
+    edit("Rua", "Rua Manual"); click("Buscar")
+    expect(await screen.findByText("CEP não encontrado.")).toBeTruthy(); expect(value("Rua")).toBe("Rua Manual")
+  })
+  it("edição abre o endereço em partes, sem repetir o número na rua", () => {
+    const editing = { id: "c1", nome: "Lia de Teste", tipo: "PF", documento: "", telefone: "", email: "", tags: [], status: "Ativo", endereco: "Rua A, 45", cidade: "Itaí", uf: "SP", enderecoPartes: { rua: "Rua A", numero: "45", bairro: "Centro", cep: "18730-000" } } as unknown as ClienteDTO
+    render(React.createElement(ClienteEditor, { ...props(), editing }))
+    expect(["Rua", "Número", "Bairro", "CEP"].map(value)).toEqual(["Rua A", "45", "Centro", "18730-000"])
+    expect(screen.queryByRole("button", { name: "Importar contato" })).toBeNull()
+  })
+  it("no celular começa pelo telefone e pelos atalhos; os dados vêm depois", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    render(React.createElement(ClienteEditor, props()))
+    expect(screen.queryByLabelText("Nome")).toBeNull(); expect(screen.queryByRole("button", { name: "Salvar cliente" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Ler QR Code do contato" })).toBeTruthy()
+    edit("Telefone ou WhatsApp", "14999998888"); await screen.findByText("Telefone novo")
+    click("Importar contato"); expect(screen.getByRole("region", { name: "Importar contato (vCard)" })).toBeTruthy()
+    click("Voltar"); click("Continuar")
+    expect(value("Telefone")).toBe("14999998888"); expect(screen.getByRole("button", { name: "Salvar cliente" }).hasAttribute("disabled")).toBe(true)
+  })
+})
 
 // SIMULATED local engine (fixture): proves UI lifecycle and privacy contract, never recognition quality.
 describe("HUB real client editor: local voice dictation", () => {
   type Fake = ReturnType<typeof createFakeLocalSpeech>
-  const label = () => screen.getByLabelText("Descreva o novo cliente") as HTMLTextAreaElement
+  const label = () => descricao()
   function useEngine(options: Parameters<typeof createFakeLocalSpeech>[0] = {}): Fake {
     const fake = createFakeLocalSpeech(options)
     vi.stubGlobal("isSecureContext", true)
@@ -209,7 +311,7 @@ describe("HUB real client editor: local voice dictation", () => {
     return fake
   }
   async function dictate(fake: Fake, chunks: string[]) {
-    click("Ditar por voz")
+    click("Falar o cliente")
     const rec = fake.last()
     for (const chunk of chunks) act(() => rec.result(chunk, true))
     return rec
@@ -220,7 +322,7 @@ describe("HUB real client editor: local voice dictation", () => {
     const microphone = vi.fn()
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { mediaDevices: { getUserMedia: microphone } }))
     const p = props(); render(React.createElement(ClienteEditor, p))
-    const start = await screen.findByRole("button", { name: "Ditar por voz" })
+    const start = await vozPronta()
     expect(fake.calls.available).toContainEqual({ langs: ["pt-BR"], processLocally: true })
     expect(fake.instances).toHaveLength(0); expect(microphone).not.toHaveBeenCalled()
     // Eventos sintéticos não devem perder a sessão por latência do runner.
@@ -259,7 +361,7 @@ describe("HUB real client editor: local voice dictation", () => {
     expect(h.interpret).toHaveBeenCalledWith("loja-a", "Nome: Lia Corrigida de Teste, telefone 14 99999 8888, mora em Itaí", "voice")
     expect(screen.getAllByText("Extraído da transcrição por voz").length).toBeGreaterThan(0)
     click("Aplicar aos campos vazios")
-    expect((screen.getByLabelText("Nome *") as HTMLInputElement).value).toBe("Lia Corrigida de Teste")
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("Lia Corrigida de Teste")
     expect(h.save).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
     await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
@@ -270,7 +372,7 @@ describe("HUB real client editor: local voice dictation", () => {
     const fake = useEngine()
     render(React.createElement(ClienteEditor, props()))
     edit("Descreva o novo cliente", "Nome: Manual de Teste")
-    await screen.findByRole("button", { name: "Ditar por voz" })
+    await vozPronta()
     const rec = await dictate(fake, ["SYNTHETIC-CANCELLED telefone 14999998888"])
     expect(label().value).toBe("Nome: Manual de Teste\nSYNTHETIC-CANCELLED telefone 14999998888")
     click("Cancelar ditado")
@@ -285,7 +387,7 @@ describe("HUB real client editor: local voice dictation", () => {
     const fake = useEngine()
     render(React.createElement(ClienteEditor, props()))
     edit("Descreva o novo cliente", "Nome: Manual de Teste")
-    fireEvent.click(await atCommit(() => screen.queryByRole("button", { name: "Ditar por voz" })))
+    fireEvent.click(await atCommit(botaoVozLigado))
     const rec = fake.last()
     act(() => rec.result("SYNTHETIC-RACE", true))
     expect(label().readOnly).toBe(true)
@@ -299,15 +401,15 @@ describe("HUB real client editor: local voice dictation", () => {
     "browser %s keeps text capture and discards the partial transcript", async (code, message) => {
       const fake = useEngine()
       render(React.createElement(ClienteEditor, props()))
-      edit("Nome *", "Manual preservado")
-      await screen.findByRole("button", { name: "Ditar por voz" })
+      edit("Nome", "Manual preservado")
+      await vozPronta()
       const rec = await dictate(fake, ["SYNTHETIC-PARTIAL"])
       act(() => { rec.error(code); rec.end() })
       // service-not-allowed also re-checks local support (never falls back to remote).
       expect(await screen.findByText(message)).toBeTruthy()
       expect(label().value).toBe("")
-      expect((screen.getByLabelText("Nome *") as HTMLInputElement).value).toBe("Manual preservado")
-      expect((await screen.findByRole("button", { name: "Ditar por voz" })).hasAttribute("disabled")).toBe(false)
+      expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("Manual preservado")
+      expect((await vozPronta()).hasAttribute("disabled")).toBe(false)
       expect(fake.instances).toHaveLength(1)
       expect(screen.queryByText(/SYNTHETIC-PARTIAL/)).toBeNull()
     })
@@ -347,13 +449,13 @@ describe("HUB real client editor: local voice dictation", () => {
     expect(screen.getByText(/nenhum áudio é enviado/)).toBeTruthy()
     fireEvent.click(install)
     expect(fake.calls.install).toEqual([{ langs: ["pt-BR"], processLocally: true }])
-    await screen.findByRole("button", { name: "Ditar por voz" })
+    await vozPronta()
     expect(fake.instances).toHaveLength(0)
   })
   it("an engine that ignores processLocally is never started (no remote fallback)", async () => {
     const fake = useEngine({ acceptsProcessLocally: false })
     render(React.createElement(ClienteEditor, props()))
-    fireEvent.click(await screen.findByRole("button", { name: "Ditar por voz" }))
+    fireEvent.click(await vozPronta())
     expect(fake.instances).toHaveLength(1)
     expect(fake.instances[0].started).toBe(false)
     expect(await screen.findByText(/pode enviar o áudio a serviços externos/)).toBeTruthy()
@@ -362,13 +464,13 @@ describe("HUB real client editor: local voice dictation", () => {
   it("closing the dialog aborts the engine and drops late results; reopening starts clean", async () => {
     const fake = useEngine()
     const p = props(); const view = render(React.createElement(ClienteEditorDialog, { ...p, open: true }))
-    await screen.findByRole("button", { name: "Ditar por voz" })
+    await vozPronta()
     const rec = await dictate(fake, ["SYNTHETIC-CLOSED"])
     view.rerender(React.createElement(ClienteEditorDialog, { ...p, open: false }))
     expect(rec.aborted).toBe(true)
     act(() => { rec.result("SYNTHETIC-LATE", true); rec.end() })
     view.rerender(React.createElement(ClienteEditorDialog, { ...p, open: true }))
-    await screen.findByRole("button", { name: "Ditar por voz" })
+    await vozPronta()
     expect(label().value).toBe("")
     expect(screen.queryByText(/SYNTHETIC-/)).toBeNull()
     expect(h.interpret).not.toHaveBeenCalled(); expect(h.save).not.toHaveBeenCalled()
@@ -376,12 +478,12 @@ describe("HUB real client editor: local voice dictation", () => {
   it("switching store aborts capture and the old session cannot reach the new store's editor", async () => {
     const fake = useEngine()
     const p = props(); const view = render(React.createElement(ClienteEditorDialog, { ...p, open: true }))
-    await screen.findByRole("button", { name: "Ditar por voz" })
+    await vozPronta()
     const rec = await dictate(fake, ["SYNTHETIC-LOJA-A"])
     view.rerender(React.createElement(ClienteEditorDialog, { ...p, storeId: "loja-b", open: true }))
     expect(rec.aborted).toBe(true)
     act(() => { rec.result("SYNTHETIC-LATE", true); rec.end() })
-    await screen.findByRole("button", { name: "Ditar por voz" })
+    await vozPronta()
     expect(label().value).toBe("")
     edit("Descreva o novo cliente", "Nome: Loja B"); click("Interpretar texto")
     await screen.findByLabelText("Sugestão: Nome")
@@ -391,7 +493,7 @@ describe("HUB real client editor: local voice dictation", () => {
     "an errored session still waiting for the engine's end is aborted on %s, never left running", async (action) => {
       const fake = useEngine()
       const p = props(); const view = render(React.createElement(ClienteEditorDialog, { ...p, open: true }))
-      await screen.findByRole("button", { name: "Ditar por voz" })
+      await vozPronta()
       const rec = await dictate(fake, ["SYNTHETIC-ERRORED"])
       act(() => rec.error("network"))
       // Grace interval: error reported, engine has not ended yet.
@@ -399,7 +501,7 @@ describe("HUB real client editor: local voice dictation", () => {
       if (action === "close") view.rerender(React.createElement(ClienteEditorDialog, { ...p, open: false }))
       if (action === "store") view.rerender(React.createElement(ClienteEditorDialog, { ...p, storeId: "loja-b", open: true }))
       if (action === "hide") act(() => { window.dispatchEvent(new Event("pagehide")) })
-      if (action === "restart") click("Ditar por voz")
+      if (action === "restart") click("Falar o cliente")
       expect(rec.aborted).toBe(true)
       act(() => { rec.result("SYNTHETIC-LATE", true); rec.end() })
       expect(screen.queryByText(/SYNTHETIC-/)).toBeNull()
@@ -416,7 +518,7 @@ describe("HUB real client editor: local voice dictation", () => {
   it("hiding the tab or leaving the page cancels an active capture", async () => {
     const fake = useEngine()
     render(React.createElement(ClienteEditor, props()))
-    await screen.findByRole("button", { name: "Ditar por voz" })
+    await vozPronta()
     const rec = await dictate(fake, ["SYNTHETIC-HIDDEN"])
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" })
     try { act(() => { document.dispatchEvent(new Event("visibilitychange")) }) }
@@ -433,7 +535,7 @@ describe("HUB real client editor: local voice dictation", () => {
     const logs = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m))
     render(React.createElement(ClienteEditor, props()))
     edit("Descreva o novo cliente", "SYNTHETIC-TYPED")
-    await screen.findByRole("button", { name: "Ditar por voz" })
+    await vozPronta()
     const rec = await dictate(fake, ["SYNTHETIC-PII 52998224725"])
     expect(screen.queryByRole("button", { name: "Descartar sugestões" })).toBeNull()
     click("Cancelar ditado")
@@ -445,32 +547,29 @@ describe("HUB real client editor: local voice dictation", () => {
     for (const spy of logs) expect(JSON.stringify(spy.mock.calls)).not.toMatch(/SYNTHETIC|52998224725/)
     logs.forEach((spy) => spy.mockRestore())
   })
-  it("places the microphone inside the description field with an accessible name and reserved padding", async () => {
+  it("opens the description field on dictation and keeps the controls inside it, over reserved padding", async () => {
     useEngine()
     render(React.createElement(ClienteEditor, props()))
-    const mic = await screen.findByRole("button", { name: "Ditar por voz" })
-    const field = label().parentElement!
-    expect(field.contains(mic)).toBe(true)
-    expect(field.className).toMatch(/relative/)
-    expect(mic.parentElement?.className).toMatch(/absolute bottom-2 right-2/)
-    expect(mic.className).toMatch(/h-11 w-11/)
-    expect(label().className).toMatch(/pr-16/)
+    const mic = await vozPronta()
+    expect(screen.queryByLabelText("Descreva o novo cliente")).toBeNull()
     expect(mic.getAttribute("aria-describedby")).toBeTruthy()
     // One microphone only: it feeds the description, never individual fields.
-    expect(screen.getAllByRole("button", { name: /Ditar por voz/ })).toHaveLength(1)
+    expect(screen.getAllByRole("button", { name: /Falar o cliente/ })).toHaveLength(1)
     fireEvent.click(mic)
+    const field = label().parentElement!
+    expect(field.className).toMatch(/relative/)
     const controls = screen.getByRole("group", { name: "Controles do ditado" })
     expect(field.contains(controls)).toBe(true)
     expect(field.contains(screen.getByRole("button", { name: "Parar ditado" }))).toBe(true)
     expect(field.contains(screen.getByRole("button", { name: "Cancelar ditado" }))).toBe(true)
-    expect(label().className).toMatch(/pb-20/)
+    expect(label().className).toMatch(/pb-24/)
   })
   it("offers explicit recovery when the browser only produced provisional text, never interpreting it alone", async () => {
     const fake = useEngine()
     render(React.createElement(ClienteEditor, props()))
     edit("Descreva o novo cliente", "Nome: Manual")
-    await screen.findByRole("button", { name: "Ditar por voz" })
-    click("Ditar por voz")
+    await vozPronta()
+    click("Falar o cliente")
     const rec = fake.last()
     act(() => { rec.audio("audiostart", "soundstart", "speechstart"); rec.result("telefone 14 99999 8888", false) })
     click("Parar ditado")
@@ -491,8 +590,8 @@ describe("HUB real client editor: local voice dictation", () => {
   it("keeps a provisional tail after confirmed text apart; discarding it leaves the confirmed text", async () => {
     const fake = useEngine()
     render(React.createElement(ClienteEditor, props()))
-    await screen.findByRole("button", { name: "Ditar por voz" })
-    click("Ditar por voz")
+    await vozPronta()
+    click("Falar o cliente")
     const rec = fake.last()
     act(() => { rec.audio("audiostart", "soundstart", "speechstart"); rec.mixed("Nome Lia de Teste", "SYNTHETIC-TAIL") })
     expect(label().value).toBe("Nome Lia de Teste")
@@ -507,8 +606,8 @@ describe("HUB real client editor: local voice dictation", () => {
   it("shows the stage-level diagnostic when speech was detected but nothing was recognized", async () => {
     const fake = useEngine()
     render(React.createElement(ClienteEditor, props()))
-    await screen.findByRole("button", { name: "Ditar por voz" })
-    click("Ditar por voz")
+    await vozPronta()
+    click("Falar o cliente")
     const rec = fake.last()
     act(() => rec.audio("audiostart", "soundstart", "speechstart", "speechend", "soundend", "audioend"))
     click("Parar ditado")
@@ -521,11 +620,11 @@ describe("HUB real client editor: local voice dictation", () => {
     const fake = useEngine()
     const logs = (["log", "info", "warn", "error"] as const).map((m) => vi.spyOn(console, m))
     render(React.createElement(ClienteEditor, props()))
-    await screen.findByRole("button", { name: "Ditar por voz" })
-    fireEvent.click(screen.getByText("Diagnóstico da voz"))
+    await vozPronta()
+    click("Colar texto"); fireEvent.click(screen.getByText("Diagnóstico da voz"))
     click("Testar o navegador (8 s)")
     expect(await screen.findByRole("button", { name: /Testando o navegador/ })).toBeTruthy()
-    expect(screen.getByRole("button", { name: "Ditar por voz" }).hasAttribute("disabled")).toBe(true)
+    expect(screen.getByRole("button", { name: "Falar o cliente" }).hasAttribute("disabled")).toBe(true)
     const rec = fake.last()
     expect(rec.configAtStart).toMatchObject({ processLocally: true, lang: "pt-BR" })
     act(() => { rec.audio("audiostart", "soundstart", "speechstart"); rec.result("SYNTHETIC-PII Lia", true); rec.end() })
@@ -538,8 +637,8 @@ describe("HUB real client editor: local voice dictation", () => {
   it("closing the dialog during the browser test aborts it", async () => {
     const fake = useEngine()
     const p = props(); const view = render(React.createElement(ClienteEditorDialog, { ...p, open: true }))
-    await screen.findByRole("button", { name: "Ditar por voz" })
-    fireEvent.click(screen.getByText("Diagnóstico da voz"))
+    await vozPronta()
+    click("Colar texto"); fireEvent.click(screen.getByText("Diagnóstico da voz"))
     click("Testar o navegador (8 s)")
     const rec = fake.last()
     view.rerender(React.createElement(ClienteEditorDialog, { ...p, open: false }))
@@ -548,20 +647,20 @@ describe("HUB real client editor: local voice dictation", () => {
   it("uses dictation quality only when the browser declares it local for pt-BR", async () => {
     const fake = useEngine({ qualities: { dictation: "available" } })
     render(React.createElement(ClienteEditor, props()))
-    click((await screen.findByRole("button", { name: "Ditar por voz" })).getAttribute("aria-label")!)
+    click((await vozPronta()).textContent!)
     expect(fake.last().configAtStart).toMatchObject({ processLocally: true, quality: "dictation" })
     const command = createFakeLocalSpeech({ qualities: { dictation: "unavailable" } })
     cleanup()
     vi.stubGlobal("SpeechRecognition", command.Ctor)
     render(React.createElement(ClienteEditor, props()))
-    click((await screen.findByRole("button", { name: "Ditar por voz" })).getAttribute("aria-label")!)
+    click((await vozPronta()).textContent!)
     expect(command.last().configAtStart).toMatchObject({ processLocally: true, quality: "command" })
   })
   it("editing an existing client neither offers voice nor queries the engine", () => {
     const fake = useEngine()
     const editing = { id: "synthetic", nome: "Lia de Teste", tipo: "PF", documento: "", telefone: "", email: "", tags: [], status: "Ativo" } as unknown as ClienteDTO
     render(React.createElement(ClienteEditor, { ...props(), editing }))
-    expect(screen.queryByRole("button", { name: /Ditar por voz|Voz indisponível/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /Falar o cliente|Voz indisponível/ })).toBeNull()
     expect(fake.calls.available).toHaveLength(0)
   })
 })

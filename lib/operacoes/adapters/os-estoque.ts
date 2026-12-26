@@ -5,6 +5,7 @@ import { nowIso } from "@/lib/operacoes/services/os-helpers";
 import { selectEstoquePecaSource } from "@/lib/operacoes/services/orcamento-builder";
 import { StockIdempotency } from "@/lib/estoque/stock-ledger-contract";
 import { applyStockMutationTx, type StockLedgerTx } from "@/lib/estoque/stock-ledger-service";
+import { atomicFixtureConfigured } from "@/lib/estoque/position/atomic-stock";
 import { lerOSTravadaV3 } from "@/lib/operacoes-v3/os-payload-lock";
 import { assertProductCommercialSaleSupported } from "@/lib/cadastros/product-commercial-contract";
 import { pecaPodeMovimentarEstoqueV3 } from "@/lib/operacoes-v3/movimenta-estoque-model";
@@ -192,206 +193,203 @@ function ledgerContext(storeId: string, operador?: string | null) {
   } as const;
 }
 
-export async function consumeEstoqueFromOS(params: { storeId: string; osId: string; osPayload?: OrdemServico; operador?: string | null }): Promise<ConsumeResult> {
-  if (!params.storeId || !params.osId) return { ok: false, status: "error", error: "Parâmetros inválidos", ignored: [] };
+type ConsumeStockParams = { storeId: string; osId: string; osPayload?: OrdemServico; operador?: string | null };
+type RestoreStockParams = { storeId: string; osId: string; motivo?: "manual" | "automatico"; operador?: string | null };
 
-  try {
-    const result = await prisma.$transaction(async (tx) => {
-      // Trava da OS ANTES de ler (ordem: OS → produtos). O payload gravado no fim é o MAIS
-      // RECENTE desta linha; `osPayload` do chamador só define as peças a consumir.
-      const row = await lerOSTravadaV3(tx, params.storeId, params.osId);
-      if (!row) throw new Error("OS não encontrada");
-      const osNumero = row.numero ?? null;
-      const latest = row.payload as OrdemServico & Record<string, unknown>;
+export async function consumeEstoqueFromOSTx(tx: Prisma.TransactionClient, params: ConsumeStockParams): Promise<ConsumeResult> {
+  // Trava da OS ANTES de ler (ordem: OS → produtos). O payload gravado no fim é o MAIS
+  // RECENTE desta linha; `osPayload` do chamador só define as peças a consumir.
+  const row = await lerOSTravadaV3(tx, params.storeId, params.osId);
+  if (!row) throw new Error("OS não encontrada");
+  const osNumero = row.numero ?? null;
+  const latest = row.payload as OrdemServico & Record<string, unknown>;
 
-      const payload = (params.osPayload ?? (latest as OrdemServico)) as OrdemServico;
-      if (!isOSEstoqueConsumivel(payload)) throw new Error("OS inválida para consumo de estoque");
+  const payload = atomicFixtureConfigured() ? latest : params.osPayload ?? latest;
+  if (!isOSEstoqueConsumivel(payload)) throw new Error("OS inválida para consumo de estoque");
 
-      if (hasEstoqueAlreadyConsumed(latest) || hasEstoqueAlreadyConsumed(payload)) {
-        return { ok: true as const, status: "already_consumed" as const, movimentos: [] as EstoqueMovimentoPayload[], ignored: [] as EstoqueBuildIgnored[] };
+  if (hasEstoqueAlreadyConsumed(latest) || hasEstoqueAlreadyConsumed(payload)) {
+    return { ok: true as const, status: "already_consumed" as const, movimentos: [] as EstoqueMovimentoPayload[], ignored: [] as EstoqueBuildIgnored[] };
+  }
+
+  const { items, ignored } = await buildEstoqueMovimentosFromOS(payload, tx);
+  if (items.length === 0) {
+    // Marca como consumido só se não houver nada para consumir? Nesta fase, não: evita bloquear consumo futuro quando IDs forem normalizados.
+    return { ok: true as const, status: "nothing_to_consume" as const, movimentos: [] as EstoqueMovimentoPayload[], ignored };
+  }
+
+  const movimentos: EstoqueMovimentoPayload[] = [];
+
+  // Antes da baixa, itens com produto são só rascunho da sync (pré-baixa). A baixa os
+  // SUBSTITUI pelo ledger real: a restauração/delta somam os itens com produto, e um
+  // rascunho que sobrasse ao lado do ledger seria devolvido ao estoque como consumido.
+  await tx.ordemServicoItem.deleteMany({ where: { ordemServicoId: params.osId, produtoId: { not: null } } });
+
+  // Aplica baixa pelo boundary canônico (uma chamada por produto — items já
+  // vêm agregados de buildEstoqueMovimentosFromOS). Tudo na mesma tx: falha
+  // em qualquer item aborta a OS inteira (sem baixa parcial).
+  for (const it of items) {
+    const docLabel = osNumero?.trim() || `OS ${params.osId}`;
+    // Preço é dado de negócio (não autoridade de estoque): leitura simples
+    // para compor o OrdemServicoItem, como antes.
+    const catalog = await tx.produto.findFirst({
+      where: { id: it.produtoId, storeId: params.storeId },
+      select: { id: true, name: true, price: true, metadata: true },
+    });
+    if (!catalog) throw new Error(`Produto não encontrado: ${it.produtoId}`);
+    assertProductCommercialSaleSupported(catalog.metadata);
+    const r = await applyStockMutationTx(
+      tx as unknown as StockLedgerTx,
+      ledgerContext(params.storeId, params.operador),
+      {
+        kind: "saida",
+        produtoId: it.produtoId,
+        quantidade: it.quantidade,
+        origem: "os",
+        documento: docLabel,
+        motivo: docLabel,
+        idempotencyKey: StockIdempotency.osConsumo(params.osId, it.produtoId),
+      },
+    );
+    if (!r.ok) {
+      if (r.code === "INSUFFICIENT_STOCK") {
+        throw new Error(`Estoque insuficiente para "${catalog.name}" (disponível: ${r.estoqueAntes ?? 0}).`);
       }
-
-      const { items, ignored } = await buildEstoqueMovimentosFromOS(payload, tx);
-      if (items.length === 0) {
-        // Marca como consumido só se não houver nada para consumir? Nesta fase, não: evita bloquear consumo futuro quando IDs forem normalizados.
-        return { ok: true as const, status: "nothing_to_consume" as const, movimentos: [] as EstoqueMovimentoPayload[], ignored };
-      }
-
-      const movimentos: EstoqueMovimentoPayload[] = [];
-
-      // Antes da baixa, itens com produto são só rascunho da sync (pré-baixa). A baixa os
-      // SUBSTITUI pelo ledger real: a restauração/delta somam os itens com produto, e um
-      // rascunho que sobrasse ao lado do ledger seria devolvido ao estoque como consumido.
-      await tx.ordemServicoItem.deleteMany({ where: { ordemServicoId: params.osId, produtoId: { not: null } } });
-
-      // Aplica baixa pelo boundary canônico (uma chamada por produto — items já
-      // vêm agregados de buildEstoqueMovimentosFromOS). Tudo na mesma tx: falha
-      // em qualquer item aborta a OS inteira (sem baixa parcial).
-      for (const it of items) {
-        const docLabel = osNumero?.trim() || `OS ${params.osId}`;
-        // Preço é dado de negócio (não autoridade de estoque): leitura simples
-        // para compor o OrdemServicoItem, como antes.
-        const catalog = await tx.produto.findFirst({
-          where: { id: it.produtoId, storeId: params.storeId },
-          select: { id: true, name: true, price: true, metadata: true },
-        });
-        if (!catalog) throw new Error(`Produto não encontrado: ${it.produtoId}`);
-        assertProductCommercialSaleSupported(catalog.metadata);
-        const r = await applyStockMutationTx(
-          tx as unknown as StockLedgerTx,
-          ledgerContext(params.storeId, params.operador),
-          {
-            kind: "saida",
-            produtoId: it.produtoId,
-            quantidade: it.quantidade,
-            origem: "os",
-            documento: docLabel,
-            motivo: docLabel,
-            idempotencyKey: StockIdempotency.osConsumo(params.osId, it.produtoId),
-          },
-        );
-        if (!r.ok) {
-          if (r.code === "INSUFFICIENT_STOCK") {
-            throw new Error(`Estoque insuficiente para "${catalog.name}" (disponível: ${r.estoqueAntes ?? 0}).`);
-          }
-          throw new Error(`[os-estoque] baixa falhou: ${r.code} ${r.message}`);
-        }
-        const unit =
-          typeof it.precoUnitario === "number" && Number.isFinite(it.precoUnitario) && it.precoUnitario >= 0
-            ? it.precoUnitario
-            : catalog.price;
-        await tx.ordemServicoItem.create({
-          data: {
-            ordemServicoId: params.osId,
-            produtoId: catalog.id,
-            tipo: "peca",
-            descricao: it.nome || catalog.name,
-            quantidade: it.quantidade,
-            precoUnitario: unit,
-            observacao: "",
-          },
-        });
-
-        movimentos.push({
-          id: newId("mov"),
-          produtoId: catalog.id,
-          nome: catalog.name,
-          quantidade: it.quantidade,
-          estoqueAnterior: r.estoqueAntes,
-          estoqueDepois: r.estoqueDepois,
-          origem: "operacoes-hub-v2",
-          ordemServicoId: params.osId,
-          createdAt: nowIso(),
-        });
-      }
-
-      const ts = nowIso();
-      const nextPayload: OrdemServico & Record<string, unknown> = {
-        ...latest,
-        estoqueConsumido: true,
-        estoqueConsumidoEm: ts,
-        estoqueMovimentos: [...(Array.isArray(latest.estoqueMovimentos) ? latest.estoqueMovimentos : []), ...movimentos],
-        atualizadoEm: ts,
-      };
-
-      const timeline = Array.isArray((nextPayload as any).timeline) ? ((nextPayload as any).timeline as EventoTimeline[]) : [];
-      const evs: EventoTimeline[] = [
-        makeEv("estoque_consumido", "Estoque consumido (baixa real) da OS.", { count: movimentos.length, ignored: ignored.length, origem: "os" }),
-        ...movimentos.map((m) => makeEv("estoque_item_consumido", `Item consumido: ${m.quantidade}× ${m.nome}.`, { produtoId: m.produtoId, quantidade: m.quantidade })),
-      ];
-      (nextPayload as any).timeline = [...timeline, ...evs];
-
-      await tx.ordemServico.update({
-        where: { id: params.osId },
-        data: { payload: nextPayload as unknown as Prisma.InputJsonValue },
-      });
-
-      return { ok: true as const, status: "consumed" as const, movimentos, ignored };
+      throw new Error(`[os-estoque] baixa falhou: ${r.code} ${r.message}`);
+    }
+    const unit =
+      typeof it.precoUnitario === "number" && Number.isFinite(it.precoUnitario) && it.precoUnitario >= 0
+        ? it.precoUnitario
+        : catalog.price;
+    await tx.ordemServicoItem.create({
+      data: {
+        ordemServicoId: params.osId,
+        produtoId: catalog.id,
+        tipo: "peca",
+        descricao: it.nome || catalog.name,
+        quantidade: it.quantidade,
+        precoUnitario: unit,
+        observacao: "",
+      },
     });
 
-    return result;
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    // Não quebra o fluxo: quem chama decide como registrar.
-    return { ok: false, status: "error", error: msg, ignored: [] };
+    movimentos.push({
+      id: newId("mov"),
+      produtoId: catalog.id,
+      nome: catalog.name,
+      quantidade: it.quantidade,
+      estoqueAnterior: r.estoqueAntes,
+      estoqueDepois: r.estoqueDepois,
+      origem: "operacoes-hub-v2",
+      ordemServicoId: params.osId,
+      createdAt: nowIso(),
+    });
+  }
+
+  const ts = nowIso();
+  const nextPayload: OrdemServico & Record<string, unknown> = {
+    ...latest,
+    estoqueConsumido: true,
+    estoqueConsumidoEm: ts,
+    estoqueMovimentos: [...(Array.isArray(latest.estoqueMovimentos) ? latest.estoqueMovimentos : []), ...movimentos],
+    atualizadoEm: ts,
+  };
+
+  const timeline = Array.isArray((nextPayload as any).timeline) ? ((nextPayload as any).timeline as EventoTimeline[]) : [];
+  const evs: EventoTimeline[] = [
+    makeEv("estoque_consumido", "Estoque consumido (baixa real) da OS.", { count: movimentos.length, ignored: ignored.length, origem: "os" }),
+    ...movimentos.map((m) => makeEv("estoque_item_consumido", `Item consumido: ${m.quantidade}× ${m.nome}.`, { produtoId: m.produtoId, quantidade: m.quantidade })),
+  ];
+  (nextPayload as any).timeline = [...timeline, ...evs];
+
+  await tx.ordemServico.update({
+    where: { id: params.osId },
+    data: { payload: nextPayload as unknown as Prisma.InputJsonValue },
+  });
+
+  return { ok: true as const, status: "consumed" as const, movimentos, ignored };
+}
+
+export async function consumeEstoqueFromOS(params: ConsumeStockParams): Promise<ConsumeResult> {
+  if (!params.storeId || !params.osId) return { ok: false, status: "error", error: "Parâmetros inválidos", ignored: [] };
+  try {
+    return await prisma.$transaction((tx) => consumeEstoqueFromOSTx(tx, params));
+  } catch (error) {
+    return { ok: false, status: "error", error: error instanceof Error ? error.message : String(error), ignored: [] };
   }
 }
 
-export async function restoreEstoqueFromOS(params: {
-  storeId: string;
-  osId: string;
-  motivo?: "manual" | "automatico";
-  operador?: string | null;
-}): Promise<{ ok: boolean; status: string; error?: string }> {
+export async function restoreEstoqueFromOSTx(tx: Prisma.TransactionClient, params: RestoreStockParams) {
+  // Trava da OS ANTES de ler (ordem: OS → produtos); decide e grava sobre o payload MAIS RECENTE.
+  const row = await lerOSTravadaV3(tx, params.storeId, params.osId);
+  if (!row) throw new Error("OS não encontrada");
+  const osNumero = row.numero ?? null;
+  const payload = row.payload as OrdemServico & Record<string, unknown>;
+  if (payload.estoqueConsumido !== true) {
+    return;
+  }
+  if (payload.estoqueRestaurado === true) {
+    return;
+  }
+
+  // Restaura estoque a partir de OrdemServicoItem real, agregado por produto
+  // (uma entrada compensatória por produto — retry dedupeia pela chave).
+  const itens = await tx.ordemServicoItem.findMany({ where: { ordemServicoId: params.osId } });
+  const qtdPorProduto = new Map<string, number>();
+  for (const it of itens) {
+    const pid = typeof it.produtoId === "string" ? it.produtoId.trim() : "";
+    if (!pid) continue;
+    const q = Math.floor(Number(it.quantidade) || 0);
+    if (q <= 0) continue;
+    qtdPorProduto.set(pid, (qtdPorProduto.get(pid) ?? 0) + q);
+  }
+  const docLabel = (osNumero ?? "").trim() || `OS ${params.osId}`;
+  for (const [produtoId, qtd] of qtdPorProduto) {
+    const r = await applyStockMutationTx(
+      tx as unknown as StockLedgerTx,
+      { ...ledgerContext(params.storeId, params.operador), atomicStock: { reversalSaleRef: docLabel, reversalOrigin: "os" } },
+      {
+        kind: "entrada",
+        produtoId,
+        quantidade: qtd,
+        origem: "os",
+        documento: docLabel,
+        motivo: docLabel,
+        idempotencyKey: StockIdempotency.osEstorno(params.osId, produtoId),
+      },
+    );
+    if (!r.ok) {
+      throw new Error(`[os-estoque] estorno falhou: ${r.code} ${r.message}`);
+    }
+  }
+  await tx.ordemServicoItem.deleteMany({ where: { ordemServicoId: params.osId } });
+
+  const ts = nowIso();
+  const timeline = Array.isArray(payload.timeline) ? (payload.timeline as EventoTimeline[]) : [];
+  const nextPayload = {
+    ...payload,
+    estoqueRestaurado: true,
+    estoqueRestauradoEm: ts,
+    atualizadoEm: ts,
+    timeline: [
+      ...timeline,
+      makeEv(
+        params.motivo === "automatico" ? "estoque_restaurado_automaticamente" : "estoque_restaurado",
+        params.motivo === "automatico"
+          ? "Estoque restaurado automaticamente ao reabrir/cancelar a OS."
+          : "Estoque restaurado (estorno) para a OS.",
+        { count: itens.length }
+      ),
+    ],
+  };
+  await tx.ordemServico.update({ where: { id: params.osId }, data: { payload: nextPayload as unknown as Prisma.InputJsonValue } });
+}
+
+export async function restoreEstoqueFromOS(params: RestoreStockParams): Promise<{ ok: boolean; status: string; error?: string }> {
   try {
-    await prisma.$transaction(async (tx) => {
-      // Trava da OS ANTES de ler (ordem: OS → produtos); decide e grava sobre o payload MAIS RECENTE.
-      const row = await lerOSTravadaV3(tx, params.storeId, params.osId);
-      if (!row) throw new Error("OS não encontrada");
-      const osNumero = row.numero ?? null;
-      const payload = row.payload as OrdemServico & Record<string, unknown>;
-      if (payload.estoqueConsumido !== true) {
-        return;
-      }
-      if (payload.estoqueRestaurado === true) {
-        return;
-      }
-
-      // Restaura estoque a partir de OrdemServicoItem real, agregado por produto
-      // (uma entrada compensatória por produto — retry dedupeia pela chave).
-      const itens = await tx.ordemServicoItem.findMany({ where: { ordemServicoId: params.osId } });
-      const qtdPorProduto = new Map<string, number>();
-      for (const it of itens) {
-        const pid = typeof it.produtoId === "string" ? it.produtoId.trim() : "";
-        if (!pid) continue;
-        const q = Math.floor(Number(it.quantidade) || 0);
-        if (q <= 0) continue;
-        qtdPorProduto.set(pid, (qtdPorProduto.get(pid) ?? 0) + q);
-      }
-      const docLabel = (osNumero ?? "").trim() || `OS ${params.osId}`;
-      for (const [produtoId, qtd] of qtdPorProduto) {
-        const r = await applyStockMutationTx(
-          tx as unknown as StockLedgerTx,
-          ledgerContext(params.storeId, params.operador),
-          {
-            kind: "entrada",
-            produtoId,
-            quantidade: qtd,
-            origem: "os",
-            documento: docLabel,
-            motivo: docLabel,
-            idempotencyKey: StockIdempotency.osEstorno(params.osId, produtoId),
-          },
-        );
-        if (!r.ok) {
-          throw new Error(`[os-estoque] estorno falhou: ${r.code} ${r.message}`);
-        }
-      }
-      await tx.ordemServicoItem.deleteMany({ where: { ordemServicoId: params.osId } });
-
-      const ts = nowIso();
-      const timeline = Array.isArray(payload.timeline) ? (payload.timeline as EventoTimeline[]) : [];
-      const nextPayload = {
-        ...payload,
-        estoqueRestaurado: true,
-        estoqueRestauradoEm: ts,
-        atualizadoEm: ts,
-        timeline: [
-          ...timeline,
-          makeEv(
-            params.motivo === "automatico" ? "estoque_restaurado_automaticamente" : "estoque_restaurado",
-            params.motivo === "automatico"
-              ? "Estoque restaurado automaticamente ao reabrir/cancelar a OS."
-              : "Estoque restaurado (estorno) para a OS.",
-            { count: itens.length }
-          ),
-        ],
-      };
-      await tx.ordemServico.update({ where: { id: params.osId }, data: { payload: nextPayload as unknown as Prisma.InputJsonValue } });
-    });
+    await prisma.$transaction((tx) => restoreEstoqueFromOSTx(tx, params));
     return { ok: true, status: "restored" };
-  } catch (e) {
-    return { ok: false, status: "error", error: e instanceof Error ? e.message : String(e) };
+  } catch (error) {
+    return { ok: false, status: "error", error: error instanceof Error ? error.message : String(error) };
   }
 }
 

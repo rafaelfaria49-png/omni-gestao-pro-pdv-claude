@@ -31,7 +31,7 @@ try {
       sku: i === 1 ? "IMP-4471" : i === 2 ? "IMP-9902" : i < 8 ? `gc-linha-${i}` : `CI${i}`,
       barcode: i === 0 ? "7892840819170" : i % 5 ? `999${String(i).padStart(10, "0")}` : null,
       category: "CI", brand: i === 1 ? "PILH Marca" : "Synthetic", supplierName: i % 2 ? "FORNECEDOR ALFA CORR001" : "CI Supplier",
-      price: i % 3 ? 10 : 0, stock: 0,
+      price: i % 3 ? 10 : 0, precoCusto: i % 3 === 1 ? 9 : i % 3 ? 5 : 0, stock: 0,
       metadata: i % 17 === 0 ? { ncm: "85061020", importacao: { ultimoLote: lote } } : { fiscal, importacao: { ultimoLote: lote } },
     }
   })
@@ -46,8 +46,11 @@ const evidence = "docs/ai-execution/_evidence/CAD-R2-021-CLIENTE-TEXTO-VOZ"
 await mkdir(evidence, { recursive: true })
 run(["node_modules/vitest/vitest.mjs", "run",
   "lib/cadastros/client-document-unique-concurrency.integration.test.ts",
-  "lib/cadastros/produtos-listagem-sql.integration.test.ts", "--maxWorkers=1", "--reporter=default", "--reporter=json", `--outputFile=${evidence}/postgres-integration.json`,
-], { ...process.env, CAD_R2_019_TEST_DATABASE_URL: database, PRODUTOS_LISTAGEM_SQL_IT: "1" })
+  "lib/cadastros/produtos-listagem-sql.integration.test.ts",
+  "lib/cadastros/clientes-listagem-sql.integration.test.ts",
+  "lib/cadastros/nomes-juntar.integration.test.ts",
+  "lib/loyalty/server/category-mapping.integration.test.ts", "--maxWorkers=1", "--reporter=default", "--reporter=json", `--outputFile=${evidence}/postgres-integration.json`,
+], { ...process.env, CAD_R2_019_TEST_DATABASE_URL: database, PRODUTOS_LISTAGEM_SQL_IT: "1", CLIENTES_LISTAGEM_SQL_IT: "1", NOMES_JUNTAR_IT: "1", CLUBE_CATEGORIAS_IT: "1" })
 await writeFile(`${evidence}/postgres-isolation.json`, JSON.stringify({
   target: "Fresh GitHub Actions PostgreSQL service on loopback", syntheticProducts: 5103,
   schemaSourceChanged: false, schemaMaterialization: "prisma db push in disposable CI only",

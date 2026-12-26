@@ -40,13 +40,17 @@ const estorno = { valorCentavos: positivo, moeda, dataPagamento: instante, motiv
 const alocacao = z.object({ tituloId: identificadorOperacao, valorCentavos: positivo }).strict()
 const parcela = z.object({ cicloId: identificadorOperacao, valorCentavos: positivo,
   numero: z.number().int().min(1).max(120), total: z.number().int().min(1).max(120) }).strict()
+const parcelaMensal = parcela.omit({ cicloId: true }).extend({ vencimento: dataCivil }).strict()
 
 const propostaSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("GASTO_PAGO"), ...fato, carteiraId: identificadorOperacao,
     formaPagamento: meio, dataPagamento: instante }).strict(),
+  // `parcelas`: um título por vencimento, todos do mesmo fato. Sem elas, um único título.
   z.object({ tipo: z.literal("CONTA_PAGAR"), ...fato, vencimento: dataCivil,
+    parcelas: z.array(parcelaMensal).min(2).max(120).optional(),
     carteiraId: identificadorOperacao.optional() }).strict(),
-  z.object({ tipo: z.literal("PAGAR_TITULO"), tituloId: identificadorOperacao,
+  // `parcelamento`: o valor (ou a quitação) alcança as parcelas do mesmo fato, da mais antiga para a mais nova.
+  z.object({ tipo: z.literal("PAGAR_TITULO"), tituloId: identificadorOperacao, parcelamento: z.literal(true).optional(),
     valorCentavos: positivo.optional(), quitar: z.boolean().default(false), moeda,
     carteiraId: identificadorOperacao, formaPagamento: meio, dataPagamento: instante,
     documentoId: identificadorOperacao.optional() }).strict(),
@@ -91,6 +95,14 @@ export type ResultadoOperacaoGasto = {
   estado: "APLICADA"
 }
 
+function conferirParcelas(parcelas: Array<{ numero: number; total: number; valorCentavos: string }>, totalCentavos: string) {
+  parcelas.sort((a, b) => a.numero - b.numero)
+  if (parcelas.some((a, i) => a.total !== parcelas.length || a.numero !== i + 1)
+    || parcelas.reduce((s, a) => s + BigInt(a.valorCentavos), BigInt(0)) !== BigInt(totalCentavos)) {
+    throw new OperacaoGastoError("parcelamento_incompleto")
+  }
+}
+
 export function normalizarPropostaGasto(input: unknown): PropostaGasto {
   const parsed = propostaSchema.safeParse(input)
   if (!parsed.success) throw new OperacaoGastoError("proposta_invalida")
@@ -110,13 +122,13 @@ export function normalizarPropostaGasto(input: unknown): PropostaGasto {
   }
   if (p.tipo === "COMPRA_CREDITO") {
     if (Boolean(p.cicloId) === Boolean(p.parcelas)) throw new OperacaoGastoError("ciclo_ou_parcelas_obrigatorio")
-    if (p.parcelas) {
-      const parcelas = p.parcelas
-      parcelas.sort((a, b) => a.numero - b.numero)
-      if (parcelas.some((a, i) => a.total !== parcelas.length || a.numero !== i + 1)
-        || parcelas.reduce((s, a) => s + BigInt(a.valorCentavos), BigInt(0)) !== BigInt(p.valorCentavos)) {
-        throw new OperacaoGastoError("parcelamento_incompleto")
-      }
+    if (p.parcelas) conferirParcelas(p.parcelas, p.valorCentavos)
+  }
+  if (p.tipo === "CONTA_PAGAR" && p.parcelas) {
+    const parcelas = p.parcelas
+    conferirParcelas(parcelas, p.valorCentavos)
+    if (parcelas[0].vencimento !== p.vencimento || parcelas.some((a, i) => i > 0 && a.vencimento <= parcelas[i - 1].vencimento)) {
+      throw new OperacaoGastoError("parcelamento_incompleto")
     }
   }
   if (p.tipo === "ESTORNAR_PAGAMENTO" && p.alocacoes) {

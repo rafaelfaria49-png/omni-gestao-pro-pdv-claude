@@ -97,7 +97,7 @@ test("cliente básico: desktop, busca, cadastros e menu móvel usam o pacote lib
   await expect(page.getByRole("dialog")).not.toContainText(/Nova OS|WhatsApp|IA Mestre|Financeiro HUB/)
   await page.keyboard.press("Escape")
   await page.goto("/dashboard/cadastros-v2")
-  await expect(page.getByRole("heading", { name: "Cadastros HUB", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Cadastros", exact: true })).toBeVisible()
   for (const label of ["Serviços", "Técnicos", "Equipamentos", "Importação", "Auditoria"]) await expect(page.getByRole("button", { name: label, exact: true })).toHaveCount(0)
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto("/dashboard")
   await page.getByRole("button", { name: "Abrir menu de navegação" }).click()

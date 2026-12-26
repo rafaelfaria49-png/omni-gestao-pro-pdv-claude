@@ -16,7 +16,7 @@ vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "un
 vi.mock("@/lib/auth/use-enterprise-permissions", () => ({
   useEnterprisePermissions: () => ({ hubs: { operacoes: true } }),
 }))
-vi.mock("@/lib/automation/automation-engine", () => ({ initAutomationEngineClient: () => {} }))
+vi.mock("@/lib/automation/automation-engine-client", () => ({ initAutomationEngineClient: () => {} }))
 
 type Call = { url: string; method: string; store: string | null }
 let calls: Call[] = []

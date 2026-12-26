@@ -37,6 +37,8 @@ import {
   vendasComerciaisGestorMoney,
 } from "../adaptador-servidor"
 import type { EntradaConversa } from "../entradas"
+import { criarInterpreteOpenAI } from "../interpretacao-ia"
+import { comLimiteHorario } from "../limite-ia"
 import { processarMensagem, reconciliarPendencia } from "../motor"
 import { canalDoPiloto, canalReservadoAoPiloto, CHAVE_RESPOSTA_PILOTO, configuracaoPilotoFounder, origemVigenteDoPiloto, respostaDoPiloto,
   sessaoFounder, travarSessaoFounder, type PilotoFounder } from "./piloto-founder"
@@ -207,6 +209,7 @@ function dependenciasMotor(
     autorizacao: autorizacaoVinculo(app, piloto, d.somenteTestePerfisWhatsApp ?? PERFIS_CANAL_WHATSAPP),
     cadastros: cadastrosGestorMoney,
     consulta: consultaG005,
+    interpreteIA: comLimiteHorario(app, criarInterpreteOpenAI(d.env ?? process.env), d.agora),
     execucao: execucaoComOrigem(fila, app, inboxId, d.execucao ?? execucaoG004, d.env ?? process.env, piloto),
     ...(piloto ? { exigirRespostaConfirmacao: true } : {}),
     repositorio: repositorioConversaPg(app),

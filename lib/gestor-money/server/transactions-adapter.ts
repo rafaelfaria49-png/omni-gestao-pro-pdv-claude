@@ -63,7 +63,8 @@ export async function obterHistoricoMovimentacoes(ctx: FinanceiroContextoAutoriz
     try { vencimento = dataCivilConsulta(t.vencimento) } catch { vencimento = "" }
     const status = t.cancelado ? "cancelado" : BigInt(t.restanteCentavos) === BigInt(0) ? "pago"
       : vencimento && vencimento < hoje ? "vencido" : BigInt(t.pagoCentavos) > BigInt(0) ? "parcial" : "aberto"
-    return [{ ...t, vencimento, status, categoriaNome: t.apresentacao.categoria }]
+    const descricao = t.apresentacao.parcela ? `${t.descricao} (${t.apresentacao.parcela})` : t.descricao
+    return [{ ...t, descricao, vencimento, status, categoriaNome: t.apresentacao.categoria }]
   })
   return projetarHistoricoMovimentacoes({
     eventos: consulta.eventos, titulos, contas: consulta.contas, periodo, asOf: consulta.asOf, podeEditar: acessoEdicao.ok,

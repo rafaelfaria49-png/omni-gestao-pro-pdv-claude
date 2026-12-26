@@ -37,15 +37,23 @@ vi.mock("@/lib/auth/use-enterprise-permissions", () => ({ useEnterprisePermissio
 vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: "loja-a" }) }))
 vi.mock("@/components/configuracoes-v3/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock("sonner", () => ({ toast: { error: h.toastError, success: h.toastSuccess, info: h.toastInfo } }))
+vi.mock("@/app/actions/produto-ficha", () => ({
+  conferirProdutoExistente: vi.fn(async () => ({ ok: true, porCodigo: null, porSku: null })),
+  carregarApoioFicha: vi.fn(async () => ({ fotosLigadas: false, iaLigada: false, fotos: [] })),
+  removerFotoProduto: vi.fn(), definirCapaProduto: vi.fn(), escreverDescricaoProduto: vi.fn(),
+}))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
 vi.mock("@/app/actions/estoque", () => ({ getEstoqueResumo: vi.fn(async () => ({})) }))
+vi.mock("@/app/actions/cadastro-nomes", () => ({ carregarNomesDaLoja: vi.fn(async () => ({ podeMudar: false, nomes: { categoria: [], marca: [], fornecedor: [], servico: [] }, feitas: [] })), juntarNomesDaLoja: vi.fn(), desfazerNomesDaLoja: vi.fn() }))
+vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEmpresaPorCnpj: vi.fn(), buscarEnderecoPorCep: vi.fn() }))
+vi.mock("@/app/actions/cadastro-clube", () => ({ carregarClubeDasCategorias: vi.fn(async () => null), ligarCategoriaAoClube: vi.fn() }))
 vi.mock("@/app/actions/cadastros", () => ({
   listCategorias: h.listCategorias, listMarcas: h.listMarcas,
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),
   upsertCategoria: h.upsertCategoria, upsertMarca: h.upsertMarca, upsertProduto: vi.fn(),
   lookupProdutoPorBarcodeLocal: vi.fn(), resolverCodigoBarras: vi.fn(),
   getCadastrosDashboardStats: vi.fn(async () => ({ kpis: [], saude: [] })),
-  listEquipamentosModelos: vi.fn(async () => []), listClientes: vi.fn(async () => []), listFornecedores: h.listFornecedores,
+  listEquipamentosModelos: vi.fn(async () => []), listClientesPaginado: vi.fn(async () => ({ clientes: [], total: 0, etiquetas: [] })), contarOrdensPorTecnico: vi.fn(async () => ({})), listFornecedores: h.listFornecedores,
   listProdutosPaginado: vi.fn(async () => ({ produtos: [], total: 0 })), listServicos: vi.fn(async () => []),
   listTecnicos: h.listTecnicos, listLogsAuditoriaCadastros: vi.fn(async () => []),
   upsertEquipamentoModelo: vi.fn(), upsertFornecedor: h.upsertFornecedor, upsertTecnico: h.upsertTecnico, updateCliente: vi.fn(),
@@ -65,7 +73,7 @@ import { CadastrosHub } from "@/components/cadastros/lovable/components/cadastro
 
 const fornecedor = (id: string, nome: string, cnpj = "—") => ({
   id, nome, razaoSocial: "", cnpj, contato: "—", whatsapp: "—", email: "—", endereco: "", produtos: "",
-  prazo: "—", pagamento: "—", observacoes: "", ultima: "—", status: "Ativo",
+  prazo: "—", pagamento: "—", observacoes: "", alteradoEm: "—", status: "Ativo",
 })
 
 beforeEach(() => {
@@ -95,9 +103,9 @@ describe("Fornecedores — padrão global", () => {
   it("lista em ordem pt-BR e busca sem acento e por dígitos do CNPJ", async () => {
     await abrirAba("Fornecedores")
     await screen.findByText("Óticas Brasil")
-    const nomes = [...document.querySelectorAll("tbody tr td:first-child")].map((td) => td.textContent)
+    const nomes = [...document.querySelectorAll("tbody tr td:first-child .font-semibold.break-words")].map((td) => td.textContent)
     expect(nomes).toEqual(["acessórios centro", "Cerâmica Paulista", "Óticas Brasil"])
-    const busca = screen.getByPlaceholderText("Buscar em fornecedores…")
+    const busca = screen.getByPlaceholderText("Nome, CNPJ ou o que fornece")
     fireEvent.change(busca, { target: { value: "ceramica" } })
     expect(screen.queryByText("Óticas Brasil")).toBeNull()
     expect(screen.getByText("Cerâmica Paulista")).toBeTruthy()
@@ -110,7 +118,7 @@ describe("Fornecedores — padrão global", () => {
   it("bloqueia duplicado no formulário sem chamar o servidor, com mensagem clara", async () => {
     await abrirAba("Fornecedores")
     await screen.findByText("Óticas Brasil")
-    fireEvent.click(screen.getByRole("button", { name: /Novo$/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Novo fornecedor" }))
     const nome = screen.getByLabelText(/Nome fantasia/)
     expect(nome.getAttribute("aria-required")).toBe("true")
     fireEvent.change(nome, { target: { value: "  OTICAS   brasil " } })
@@ -125,7 +133,7 @@ describe("Fornecedores — padrão global", () => {
     vi.stubGlobal("alert", alert)
     await abrirAba("Fornecedores")
     await screen.findByText("Óticas Brasil")
-    fireEvent.click(screen.getByRole("button", { name: /Novo$/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Novo fornecedor" }))
     fireEvent.change(screen.getByLabelText(/Nome fantasia/), { target: { value: "Nova Distribuidora" } })
     fireEvent.click(screen.getByRole("button", { name: "Salvar fornecedor" }))
     await waitFor(() => expect(h.upsertFornecedor).toHaveBeenCalledOnce())
@@ -136,7 +144,7 @@ describe("Fornecedores — padrão global", () => {
   it("campo obrigatório vazio é recusado no formulário", async () => {
     await abrirAba("Fornecedores")
     await screen.findByText("Óticas Brasil")
-    fireEvent.click(screen.getByRole("button", { name: /Novo$/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Novo fornecedor" }))
     fireEvent.click(screen.getByRole("button", { name: "Salvar fornecedor" }))
     await waitFor(() => expect(h.toastError).toHaveBeenCalledWith("Informe o nome fantasia do fornecedor."))
     expect(h.upsertFornecedor).not.toHaveBeenCalled()
@@ -145,7 +153,7 @@ describe("Fornecedores — padrão global", () => {
 
 describe("Categorias / Marcas — padrão global", () => {
   it("chips em ordem pt-BR, por id (legado duplicado não se confunde) e inativação acessível", async () => {
-    await abrirAba("Categorias / Marcas")
+    await abrirAba("Categorias e marcas")
     const card = (await screen.findByText("Categorias de produtos")).closest("div.rounded-2xl") as HTMLElement
     const inativar = await within(card).findAllByRole("button", { name: /^Inativar / })
     expect(inativar.map((b) => b.getAttribute("aria-label"))).toEqual([
@@ -158,7 +166,7 @@ describe("Categorias / Marcas — padrão global", () => {
   })
 
   it("nova categoria equivalente a uma ativa é recusada sem chamar o servidor", async () => {
-    await abrirAba("Categorias / Marcas")
+    await abrirAba("Categorias e marcas")
     const card = (await screen.findByText("Categorias de produtos")).closest("div.rounded-2xl") as HTMLElement
     fireEvent.click(within(card).getByRole("button", { name: /Novo/ }))
     fireEvent.change(screen.getByLabelText(/^Nome/), { target: { value: "PELICULAS" } })
@@ -177,7 +185,7 @@ describe("Técnicos — padrão global", () => {
     ])
     await abrirAba("Técnicos")
     await screen.findByText("José Antônio")
-    fireEvent.click(screen.getByRole("button", { name: /Novo$/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Novo técnico" }))
     fireEvent.change(screen.getByLabelText(/^Nome/), { target: { value: "JOSE ANTONIO" } })
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
     await waitFor(() => expect(h.toastError).toHaveBeenCalled())

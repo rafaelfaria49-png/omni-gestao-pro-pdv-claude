@@ -183,8 +183,11 @@ for (const caso of casos) {
         expect(c.empilhado, `bloco empilhado: ${c.linhas.join(" | ")}`).toBe(true)
         expect(c.linhas).toHaveLength(3)
       }
-      expect(m.coberturas.map((c) => c.linhas[0])).toEqual(["Garantia legal", "Garantia contratual adicional", "Cobertura total até"])
+      // PDV-APARELHO-IMEI-OPCIONAL-001: 90 legais (inclusos) × contratual adicional × total, cada um em seu bloco.
+      expect(m.coberturas.map((c) => c.linhas[0])).toEqual(["Garantia legal (inclusa)", "Garantia contratual adicional", "Garantia total"])
       expect(m.coberturas[0].linhas[1]).toBe("90 dias")
+      expect(m.coberturas[0].linhas[2]).toBe("CDC art. 26, II — sempre garantida, não é adicional")
+      expect(m.coberturas[2].linhas[1]).toMatch(/^\d+ dias — até \d{2}\/\d{2}\/\d{4}$/)
     }
   })
 }
@@ -197,14 +200,15 @@ test("A4 intacto: cobertura em 3 colunas com rótulo e valor em linhas próprias
     Array.from(document.querySelectorAll(".cover > div")).map((d) => ({ left: Math.round(d.getBoundingClientRect().left), linhas: (d as HTMLElement).innerText.split("\n").filter(Boolean) })),
   )
   expect(new Set(cols.map((c) => c.left)).size).toBe(3)
-  expect(cols[0].linhas).toEqual(["Garantia legal", "90 dias", "CDC art. 26, II — sempre garantida"])
+  expect(cols[0].linhas).toEqual(["Garantia legal (inclusa)", "90 dias", "CDC art. 26, II — sempre garantida, não é adicional"])
+  expect(cols[2].linhas).toEqual(["Garantia total", "455 dias — até 18/02/2028", "365 contratuais adicionais + 90 legais, a partir da entrega em 20/11/2026"])
 })
 
 test("conteúdo de garantia e acentos preservados no fragmento", async ({ page }) => {
   await montarComoNaPonte(page, casos.find((c) => c.nome === "termo-com-adicional-365")!.html)
   const m = await medir(page)
   expect(m.coberturas[1].linhas).toEqual(["Garantia contratual adicional", "1 ano (365 dias)", "de 20/11/2026 a 20/11/2027"])
-  expect(m.coberturas[2].linhas).toEqual(["Cobertura total até", "18/02/2028", "contratual + legal, a partir da entrega em 20/11/2026"])
+  expect(m.coberturas[2].linhas).toEqual(["Garantia total", "455 dias — até 18/02/2028", "365 contratuais adicionais + 90 legais, a partir da entrega em 20/11/2026"])
   expect(m.linhasTabela).toContain("Valor: R$ 3.299,90")
   expect(m.linhasTabela).toContain("Entrega: 20/11/2026")
   expect(m.linhasTabela).toContain("Venda: VDA-2026-0042 — 20/11/2026")

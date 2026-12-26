@@ -156,6 +156,12 @@ describe.skipIf(!LIGADO)("listagem de produtos contra PostgreSQL real", () => {
     ).toBe(esperadoForn)
   })
 
+  it('"margem baixa" fica acima de zero e abaixo de 20%, e bate com o SQL independente', async () => {
+    const esperado = await contar(`p."price" > 0 AND (p."price" - COALESCE(p."price_cost", 0)) / p."price" > 0 AND (p."price" - COALESCE(p."price_cost", 0)) / p."price" < 0.2`)
+    expect(await totalPelaCamada({ storeId: STORE, filters: { margem: "baixa" } })).toBe(esperado)
+    expect(esperado).toBeGreaterThan(0)
+  })
+
   it("combinação de filtros é interseção, não união", async () => {
     const semCestSemPreco = await contar(
       `COALESCE(NULLIF(p."metadata"->'fiscal'->>'cest',''), NULLIF(p."metadata"->>'cest','')) IS NULL AND p."price" <= 0`,

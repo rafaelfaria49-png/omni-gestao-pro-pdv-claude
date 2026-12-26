@@ -2,13 +2,10 @@ import { describe, expect, it } from "vitest"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-const source = readFileSync(
-  resolve(process.cwd(), "components/cadastros/lovable/components/cadastros/CadastrosHub.tsx"),
+const servicosPanel = readFileSync(
+  resolve(process.cwd(), "components/cadastros/lovable/components/cadastros/ServicoFicha.tsx"),
   "utf8",
 )
-const start = source.indexOf("function ServicosPanel")
-const end = source.indexOf("function Stat", start)
-const servicosPanel = source.slice(start, end)
 
 describe("formulário real de Serviço no Cadastros HUB", () => {
   it("cria CategoriaCadastro type=servico inline e controla a seleção", () => {

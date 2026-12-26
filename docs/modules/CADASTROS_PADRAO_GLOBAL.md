@@ -75,15 +75,26 @@ documento, telefone, e-mail. Esses seguem os normalizadores próprios já existe
 4. **Erro de Server Action mascarado em produção**: a pré-checagem no formulário cobre o caso comum; quando o servidor recusa (corrida), o usuário vê a mensagem genérica em português de `mensagemErroCadastro`.
 5. `components/pdv-github-original/**` é cópia arquivada — não recebeu o padrão.
 6. Lista de categorias inativas não é exibida na aba; reativar = cadastrar de novo com o mesmo nome (o servidor reativa o existente e a UI informa).
+7. **Clientes** são buscados, filtrados, ordenados e paginados no servidor (`lib/cadastros/clientes-listagem-sql.ts`, sem acento via `translate()`, sem migration). `listClientes` (Operações, vendas e agente) continua limitada aos 500 alterados por último.
+8. **Exportar** existe em produtos, serviços e equipamentos (`lib/cadastros/planilha-cadastros.ts`). Clientes, fornecedores e técnicos ficam sem o botão: são dados pessoais e a exportação em massa depende da autorização prevista em `CAD-R2-020` (`GOVERNANCE.md`).
 
-## 5. Evidências de validação (2026-11-23)
+## 5. Listas e fichas (2026-12-25)
+
+- **Peças comuns.** `listas.tsx` (busca, filtros, tabela, lista do celular, páginas, seleção, selos) e `ficha-comum.tsx` (campo, opções, linha recolhida, conferência, rodapé), sobre a moldura `produto-ficha/estrutura.tsx`. Lista nova usa essas peças; não criar outra barra ou outro diálogo.
+- **Celular é outra tela, não a tabela apertada.** `useCelular()` (menos de 640 px) troca a tabela por lista, os filtros por uma tela cheia e a ficha de cliente por dois passos (telefone, depois os dados).
+- **`styles/operational-density.css` encolhe tudo.** Por isso as peças usam `!` em tamanhos e espaços; conferir telas sempre com `data-density="operational"` no `<html>`.
+- **O que falta no produto** vem de `lib/cadastros/produto-faltas.ts`: preço, categoria, fornecedor e foto (foto só é cobrada quando a loja usa fotos).
+- **CEP e CNPJ** (`lib/cadastros/consulta-publica.ts`): consulta só quando a pessoa pede, pelo servidor, com só o número; prazo de 8 s; falha vira aviso e nunca impede salvar. O CEP preenche campo vazio ou preenchido por outra busca, nunca o que foi digitado. Sócios e demais dados devolvidos pela base do CNPJ são descartados.
+- **Telefone repetido** avisa enquanto se digita; quem recusa a duplicidade continua sendo o `ClientWriteService`.
+
+## 6. Evidências de validação (2026-11-23)
 
 - `lib/cadastros/nome-cadastro.test.ts` — regras puras (nomes especiais: acentos decompostos, NBSP, hífen/apóstrofo, romanos, siglas, códigos).
 - `app/actions/cadastros.nome-padrao.test.ts` — Server Actions com Prisma em memória: dedup sem acento, reativação de inativo, isolamento por loja e tipo, rename bloqueado, legado preservado ao inativar/editar, filial com CNPJ distinto aceita.
 - `lib/cadastros/cadastros-padrao-ux.component.test.ts` — HUB real em jsdom: ordem pt-BR, busca sem acento/por dígitos, duplicidade recusada sem chamar o servidor, toast no lugar de `alert`, campo obrigatório, chips por id.
 - Navegador (dev server da worktree, página descartável fora do commit): formulário de fornecedor em 2 colunas no desktop (1280 px) com 12/12 rótulos ligados aos campos e aviso "Informe o nome fantasia do fornecedor."; formulário de categoria em 1 coluna no celular (390 px) sem rolagem horizontal. Sem banco nem sessão: listas vazias; dados reais não foram tocados.
 
-## 6. Auditoria: fotos de produto e captura por QR Code (não implementado neste GOAL)
+## 7. Auditoria: fotos de produto e captura por QR Code (não implementado neste GOAL)
 
 **Estado atual**
 

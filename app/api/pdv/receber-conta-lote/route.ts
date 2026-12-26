@@ -1,5 +1,6 @@
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { momentoDaOperacao } from "@/lib/financeiro/recibo-recebimento"
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 /**
  * POST /api/pdv/receber-conta-lote
  *
@@ -167,6 +168,7 @@ export async function POST(request: Request) {
     )
 
     if (!outcome.jaRegistrado) {
+      await triggerLoyaltyQueueBestEffort(storeId, { workerTag: "os-lote" })
       // Fora da transação e sem `await`: auditoria nunca derruba um recebimento gravado.
       for (const item of outcome.itens) {
         void logAuditoriaFinanceira({

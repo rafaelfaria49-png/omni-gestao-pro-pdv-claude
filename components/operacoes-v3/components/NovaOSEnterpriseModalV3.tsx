@@ -144,6 +144,7 @@ import {
   type ManualItemDraftV3,
 } from "./ServiceItemLauncherV3";
 import { formatBRL } from "../lib/format";
+import { OsLoyaltyReceptionLive } from "@/components/fidelizacao/os/OsLoyaltyLiveMount";
 import styles from "../operacoes-v3-skin.module.css";
 
 interface ClienteOpcao {
@@ -1022,6 +1023,18 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   ) : null}
                 </div>
               )}
+
+              {/* Clube / Fidelização na Recepção (C8 · fail-closed quando loja desligada, nunca bloqueia a OS) */}
+              {draft.cliente.id ? (
+                <OsLoyaltyReceptionLive
+                  storeId={storeId}
+                  clienteId={draft.cliente.id}
+                  customerName={draft.cliente.nome}
+                  customerPhone={draft.cliente.telefone}
+                  osTotalCentavos={Math.round((totais.total || 0) * 100)}
+                  serviceDescription={draft.problema.defeitoRelatado || null}
+                />
+              ) : null}
 
               {/* Proteção contra duplicidade */}
               {possivelDuplicado ? (
