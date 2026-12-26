@@ -90,7 +90,7 @@ export const MANIFESTO = [
   // Preparo "aparelhos" = migrations REAIS (os gatilhos não estão no datamodel).
   // MARKETPLACE-MELI-M01-CLOSURE-M02-FOUNDATION-002: importação paginada, sugestões, vínculos e isolamento.
   // Preparo "aparelhos" = migrations REAIS (prova a migration M02 com drift zero).
-  { db: "omni_meli_lifecycle_ci", envs: ["MELI_LIFECYCLE_TEST_DATABASE_URL"], preparo: "meli-lifecycle", arquivos: ["test/marketplace/meli-lifecycle.pg.test.ts"] },
+  { db: "omni_meli_lifecycle_ci", envs: ["MELI_LIFECYCLE_TEST_DATABASE_URL"], preparo: "meli-lifecycle", arquivos: ["test/marketplace/meli-lifecycle.pg.test.ts", "test/marketplace/meli-commercial.pg.test.ts"] },
   { db: "marketplace_meli_m02_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/marketplace/meli-m02.pg.test.ts"] },
   { db: "omni_stock_position_ci", envs: ["STOCK_POSITION_TEST_DATABASE_URL"], preparo: "stock-position", arquivos: ["test/estoque/stock-position.pg.test.ts"] },
   { db: "omni_stock_position_atomicci", envs: ["STOCK_POSITION_TEST_DATABASE_URL"], preparo: "stock-atomic", arquivos: ["test/estoque/stock-atomic-holds.pg.test.ts"] },
@@ -192,13 +192,14 @@ function main() {
             env.STOCK_ATOMIC_HOLDS_LAB = grupo.preparo === "stock-atomic" ? "1" : "0"
           }
           const lifecycle = "prisma/migrations/20261212100000_marketplace_meli_lifecycle"
+          const commercial = "prisma/migrations/20261212170000_marketplace_meli_commercial"
           const foundation = "prisma/migrations/20261213103000_omni_stock_position_foundation"
           const atomic = "prisma/migrations/20261213113000_omni_stock_atomic_holds"
           const execute = (folder, file) => prisma(["db", "execute", "--schema", "prisma/schema.prisma", "--file", join(folder, file)], env)
           // O datamodel instala tabelas e FKs, mas as proteções SQL são reaplicadas aqui.
           // Em um datamodel vazio, a FK do Marketplace pode escolher o índice de depósito da fundação.
-          for (const migration of [lifecycle, atomic, foundation]) execute(migration, "down.sql")
-          for (const migration of [lifecycle, foundation, atomic]) execute(migration, "migration.sql")
+          for (const migration of [commercial, lifecycle, atomic, foundation]) execute(migration, "down.sql")
+          for (const migration of [lifecycle, commercial, foundation, atomic]) execute(migration, "migration.sql")
           if (grupo.preparo === "stock-atomic") {
             execute(atomic, "down.sql")
             execute(atomic, "migration.sql")

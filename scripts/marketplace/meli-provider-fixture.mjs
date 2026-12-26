@@ -11,7 +11,7 @@ Reflect.set(globalThis, Symbol.for("omni.meli.fixture-transport"), true)
 const liveFetch = globalThis.fetch
 const codes = new Set()
 const activeRefresh = new Map()
-const sellers = { classic: 745001, different: 745002, slow: 745002, expiring: 745003, revoked: 745003, limited: 745003, lost: 745003, commercial: 745004, fault: 745005, catalog: 745006, lifecycle: 745007 }
+const sellers = { classic: 745001, different: 745002, slow: 745002, expiring: 745003, revoked: 745003, limited: 745003, lost: 745003, commercial: 745004, fault: 745005, catalog: 745006, lifecycle: 745007, publishing: 745008 }
 // M02: catálogo próprio do vendedor 745006 (importação, sugestões por SKU/GTIN e variações).
 const catalogPages = { "": ["MLB8101", "MLB8102"], "cat-1": ["MLB8103"], "cat-2": [] }
 const catalogNext = { "": "cat-1", "cat-1": "cat-2", "cat-2": null }

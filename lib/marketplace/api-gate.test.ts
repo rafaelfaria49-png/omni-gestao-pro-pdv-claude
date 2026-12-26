@@ -263,8 +263,8 @@ describe("rotas HTTP Marketplace — todos os handlers passam pelo gate", () => 
 
     expect(files.length).toBeGreaterThanOrEqual(1)
     expect(machineHandlers).toBe(2)
-    expect(handlers).toBe(18)
-    expect(gateCalls).toBe(18)
+    expect(handlers).toBe(19)
+    expect(gateCalls).toBe(19)
   })
 })
 
