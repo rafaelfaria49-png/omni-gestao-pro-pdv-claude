@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { PRODUCTION_ORIGIN, validateBuildConfig, validateOriginForChannel, windowTitle } from "../../src/shared/build-config"
+import { LEGACY_PRODUCTION_ORIGIN, PRODUCTION_ORIGIN, validateBuildConfig, validateOriginForChannel, windowTitle } from "../../src/shared/build-config"
 
 describe("validateOriginForChannel", () => {
   it("produção aceita só a origem canônica", () => {
@@ -8,10 +8,14 @@ describe("validateOriginForChannel", () => {
     expect(() => validateOriginForChannel("production", "https://omni-gestao-pi.vercel.app")).toThrow(/legado/)
     expect(() => validateOriginForChannel("production", "https://omni-gestao-pro-git-x.vercel.app")).toThrow()
     expect(() => validateOriginForChannel("production", "http://omni-gestao-pro.vercel.app")).toThrow()
+    // Domínio próprio é a origem de Produção; a origem anterior não é aceita como origem de build.
+    expect(PRODUCTION_ORIGIN).toBe("https://app.omnigestaopro.tech")
+    expect(() => validateOriginForChannel("production", LEGACY_PRODUCTION_ORIGIN)).toThrow()
   })
 
   it("QA nunca se passa por produção", () => {
     expect(() => validateOriginForChannel("qa", PRODUCTION_ORIGIN)).toThrow(/Produção/)
+    expect(() => validateOriginForChannel("qa", LEGACY_PRODUCTION_ORIGIN)).toThrow()
     const preview = "https://omni-gestao-ianimio1i-rafaelfaria49-4373s-projects.vercel.app"
     expect(validateOriginForChannel("qa", preview)).toBe(preview)
     // Preview de outro projeto/time na Vercel não é QA autorizado.

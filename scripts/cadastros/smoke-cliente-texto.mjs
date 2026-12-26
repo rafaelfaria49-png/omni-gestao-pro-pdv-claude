@@ -58,6 +58,7 @@ try {
   browser = await chromium.launch({ headless: true })
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }, { width: 320, height: 740 }]) {
     const page = await browser.newPage({ viewport })
+    const phone = viewport.width < 640
     const errors = [], externalRequests = []
     page.on("pageerror", (error) => errors.push(error.message))
     page.on("request", (req) => { if (!req.url().startsWith(origin)) externalRequests.push(req.url()) })
@@ -66,16 +67,13 @@ try {
     await page.getByRole("dialog", { name: "Novo cliente", exact: true }).waitFor()
     // Explicit pack install, then dictation (simulated engine).
     await page.getByRole("button", { name: "Instalar voz local pt-BR" }).click()
-    // Microphone inside the description field: real layout, not a class-name check.
+    // The mic is a shortcut of the form; the dictation controls live inside the description field.
     const field = page.getByLabel("Descreva o novo cliente")
-    const mic = page.getByRole("button", { name: "Ditar por voz" })
-    await mic.waitFor()
+    const mic = page.getByRole("button", { name: "Falar o cliente" })
+    await expect(mic).toBeEnabled()
     const inside = (outer, inner, tol = 1) => inner.x >= outer.x - tol && inner.y >= outer.y - tol && inner.x + inner.width <= outer.x + outer.width + tol && inner.y + inner.height <= outer.y + outer.height + tol
-    const fieldBox = await field.boundingBox(), micBox = await mic.boundingBox()
-    const padRight = await field.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight))
-    assert.equal(inside(fieldBox, micBox), true, "microphone must sit inside the description field")
+    const micBox = await mic.boundingBox()
     assert.ok(micBox.width >= 44 && micBox.height >= 44, "microphone touch target >= 44px")
-    assert.ok(fieldBox.x + fieldBox.width - padRight <= micBox.x + 1, "text area must not run under the microphone")
     await mic.click()
     const config = await page.evaluate(() => ({ local: window.__rec.startedLocal, lang: window.__rec.startedLang }))
     assert.deepEqual(config, { local: true, lang: "pt-BR" })
@@ -116,38 +114,52 @@ try {
     await page.screenshot({ path: path.join(evidence, `review-${viewport.width}.png`), fullPage: true })
     await page.getByLabel("Sugestão: Nome", { exact: true }).fill("Lia Corrigida de Teste")
     await page.getByRole("button", { name: "Aplicar aos campos vazios" }).click()
-    assert.equal(await page.getByLabel("Nome *", { exact: true }).inputValue(), "Lia Corrigida de Teste")
-    assert.equal(await page.getByLabel("Telefone / WhatsApp", { exact: true }).inputValue(), "(14) 99999-8888")
+    assert.equal(await page.getByLabel("Nome", { exact: true }).inputValue(), "Lia Corrigida de Teste")
+    assert.equal(await page.getByLabel(phone ? "Telefone" : "Telefone ou WhatsApp", { exact: true }).inputValue(), "(14) 99999-8888")
     assert.equal(await page.getByRole("button", { name: "Salvar cliente" }).isDisabled(), true)
+    await page.getByRole("checkbox").check()
+    // CEP fills only what is empty (city came from the text) and needs a new review.
+    await page.getByLabel("CEP", { exact: true }).fill("01310100")
+    await page.getByLabel("CEP", { exact: true }).press("Enter")
+    await expect(page.getByLabel("Rua", { exact: true })).toHaveValue("Avenida Sintética")
+    assert.equal(await page.getByLabel("Cidade", { exact: true }).inputValue(), "Itaí")
+    assert.equal(await page.getByRole("checkbox").isChecked(), false)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+    await page.screenshot({ path: path.join(evidence, `form-${viewport.width}.png`) })
     await page.getByRole("checkbox").check()
     await page.getByLabel("Cidade", { exact: true }).fill("Cidade de Teste")
     assert.equal(await page.getByRole("checkbox").isChecked(), false)
     await page.getByRole("checkbox").check()
     await page.getByRole("button", { name: "Salvar cliente" }).click()
     await expect.poll(() => page.evaluate(() => window.__saves.length)).toBe(1)
+    assert.deepEqual(await page.evaluate(() => { const { endereco, bairro, cep, cidade } = window.__saves[0].values; return { endereco, bairro, cep, cidade } }), { endereco: "Avenida Sintética", bairro: "Bairro de Teste", cep: "01310-100", cidade: "Cidade de Teste" })
     assert.equal(await page.evaluate(() => /novo cliente|voice|transcri/i.test(JSON.stringify(window.__saves))), false)
     // Reopen: cancel a dictation, then a late engine event must not reach the editor.
     await page.getByRole("button", { name: "Novo cliente isolado" }).click()
-    assert.equal(await page.getByLabel("Descreva o novo cliente").inputValue(), "")
-    await page.getByRole("button", { name: "Ditar por voz" }).click()
+    assert.equal(await page.getByLabel("Descreva o novo cliente").count(), 0)
+    await page.getByRole("button", { name: "Falar o cliente" }).click()
     await page.evaluate(() => window.__say("SYNTHETIC-CANCELLED", true))
     await page.getByRole("button", { name: "Cancelar ditado" }).click()
     assert.equal(await page.evaluate(() => { const r = window.__rec; r.onresult?.({ resultIndex: 0, results: { length: 1, 0: { length: 1, isFinal: true, 0: { transcript: "SYNTHETIC-LATE" } } } }); return r.aborted }), true)
     assert.equal(await page.getByLabel("Descreva o novo cliente").inputValue(), "")
     // Store switch during dictation aborts the engine; the new store's editor starts clean.
-    await page.getByRole("button", { name: "Ditar por voz" }).click()
+    await page.getByRole("button", { name: "Falar o cliente" }).click()
     await page.evaluate(() => window.__say("SYNTHETIC-LOJA-A", true))
     const oldRec = await page.evaluateHandle(() => window.__rec)
     await page.evaluate(() => window.__switchStore())
-    assert.equal(await oldRec.evaluate((r) => r.aborted), true)
-    await page.getByRole("button", { name: "Ditar por voz" }).waitFor()
-    assert.equal(await page.getByLabel("Descreva o novo cliente").inputValue(), "")
+    await expect.poll(() => oldRec.evaluate((r) => r.aborted), { timeout: 2_000 }).toBe(true)
+    await expect(mic).toBeEnabled()
+    assert.equal(await page.getByLabel("Descreva o novo cliente").count(), 0)
     assert.equal(await page.getByText(/SYNTHETIC-/).count(), 0)
     // Text path and stale interpretation after store switch remain covered.
     await page.evaluate(() => { window.__delayMs = 300 })
+    // On phones the text panel opens from the voice shortcut; on desktop, from its own button.
+    if (phone) { await mic.click(); await page.getByRole("button", { name: "Cancelar ditado" }).click() }
+    else await page.getByRole("button", { name: "Colar texto" }).click()
+    assert.equal(await field.inputValue(), "")
     await page.getByLabel("Descreva o novo cliente").fill("Lia Antiga de Teste")
     await page.getByRole("button", { name: "Interpretar texto", exact: true }).click()
-    await page.getByRole("button", { name: "Cancelar", exact: true }).click()
+    await page.getByRole("button", { name: phone ? "Fechar cadastro" : "Cancelar", exact: true }).click()
     await expect.poll(() => page.evaluate(() => window.__interpretations.length)).toBe(2)
     assert.equal(await page.evaluate(() => window.__saves.length), 1)
     const attempts = await page.evaluate(() => window.__voiceAttempts)
@@ -165,7 +177,9 @@ try {
     await generic.addInitScript(instrument, "generic")
     await generic.goto(origin)
     await generic.getByRole("dialog", { name: "Novo cliente", exact: true }).waitFor()
-    assert.equal(await generic.getByRole("button", { name: "Voz indisponível" }).isDisabled(), true)
+    if (phone) assert.equal(await generic.getByRole("button", { name: "Falar o cliente" }).count(), 0)
+    else assert.equal(await generic.getByRole("button", { name: "Voz indisponível" }).isDisabled(), true)
+    await generic.getByRole("button", { name: "Colar texto" }).click()
     assert.equal(await generic.getByText(/pode enviar o áudio a serviços externos/).isVisible(), true)
     await generic.getByLabel("Descreva o novo cliente").fill("Nome: Lia de Teste")
     await generic.getByRole("button", { name: "Interpretar texto", exact: true }).click()
@@ -177,7 +191,7 @@ try {
     await generic.close()
 
     results.push({
-      viewport, engine: "SIMULATED_LOCAL", inlineMicrophone: "PASS", touchTargets44px: "PASS", stagesRequireEvents: "PASS", provisionalLabelledNotMerged: "PASS", installExplicit: "PASS", startLocalPtBR: "PASS", stopToEditableTranscript: "PASS",
+      viewport, engine: "SIMULATED_LOCAL", inlineControls: "PASS", cepFillsEmptyOnly: "PASS", touchTargets44px: "PASS", stagesRequireEvents: "PASS", provisionalLabelledNotMerged: "PASS", installExplicit: "PASS", startLocalPtBR: "PASS", stopToEditableTranscript: "PASS",
       interpretSource: "voice", review: "PASS", save: "SIMULATED_IO_ONLY", cancelDiscardsLateEvents: "PASS", storeSwitchAbortsEngine: "PASS",
       genericEngineRefused: "PASS", microphoneOrPermissionApiByApp: 0, forgedQueryIgnored: true, overflow: false,
       externalRequests: 0, storageEntries: 0, pageErrors: 0,

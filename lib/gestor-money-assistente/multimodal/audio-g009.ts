@@ -22,6 +22,8 @@ import {
   type ResultadoTranscricaoProvider,
 } from "./contratos"
 
+import { MODELO_VOZ } from "../modelos-ia"
+
 const OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions"
 
 const PROMPT_FINANCEIRO_PT_BR =
@@ -53,7 +55,7 @@ function mensagemPadraoErroProvider(codigo: CodigoErroMidia): string {
   }
 }
 
-// ─── Provider real: OpenAI Whisper API (mesmo provedor de lib/transcribe-openai.ts) ──
+// ─── Provider real: transcrição da OpenAI ("OPENAI_WHISPER" é só o nome do provedor já gravado nas conversas) ──
 
 export function criarProviderTranscricaoOpenAI(
   env?: Record<string, string | undefined>,
@@ -108,9 +110,9 @@ export function criarProviderTranscricaoOpenAI(
           new Blob([new Uint8Array(input.bytes)], { type: input.mime }),
           input.nomeArquivo
         )
-        form.append("model", "whisper-1")
-        form.append("language", "pt")
-        form.append("response_format", "verbose_json")
+        form.append("model", MODELO_VOZ)
+        form.append("languages[]", "pt")
+        form.append("response_format", "json")
         form.append("prompt", PROMPT_FINANCEIRO_PT_BR)
 
         const res = await fetchFn(OPENAI_TRANSCRIPTIONS_URL, {
@@ -148,13 +150,9 @@ export function criarProviderTranscricaoOpenAI(
           }
         }
 
-        let payload: { text?: unknown; duration?: unknown; confidence?: unknown }
+        let payload: { text?: unknown; usage?: { type?: unknown; seconds?: unknown }; confidence?: unknown }
         try {
-          payload = (await res.json()) as {
-            text?: unknown
-            duration?: unknown
-            confidence?: unknown
-          }
+          payload = (await res.json()) as typeof payload
         } catch {
           return {
             ok: false,
@@ -173,12 +171,10 @@ export function criarProviderTranscricaoOpenAI(
           }
         }
 
+        // Este modelo só informa a duração quando cobra por tempo; sem ela vale a que o canal mediu.
+        const segundos = payload.usage?.type === "duration" ? payload.usage.seconds : undefined
         const duracaoSegundos =
-          typeof payload.duration === "number" &&
-          Number.isFinite(payload.duration) &&
-          payload.duration > 0
-            ? payload.duration
-            : input.duracaoSegundos
+          typeof segundos === "number" && Number.isFinite(segundos) && segundos > 0 ? segundos : input.duracaoSegundos
 
         const confianca =
           typeof payload.confidence === "number" &&
@@ -593,6 +589,10 @@ const TOKENS_RUIDO = new Set([
   "music",
 ])
 
+/** Frases que o Whisper inventa quando só há silêncio ou ruído. */
+const FRASES_DE_SILENCIO =
+  /^(?:legendas? (?:pela|por|da) (?:a )?comunidade.*|legendado por .*|transcricao (?:e legendas )?(?:por|de) .*|.*amara org.*|obrigad[oa] por assistir.*|(?:inscreva se|se inscreva) .*|tchau tchau|e ai)$/
+
 function ehTranscricaoIlegivel(transcricao: string, confianca?: number): boolean {
   if (confianca !== undefined && confianca < LIMIAR_AUDIO_ILEGIVEL) {
     return true
@@ -605,7 +605,7 @@ function ehTranscricaoIlegivel(transcricao: string, confianca?: number): boolean
     .trim()
 
   const norm = normalizarTexto(semMarcadoresRuido)
-  if (!norm) return true
+  if (!norm || FRASES_DE_SILENCIO.test(norm.replace(/[^a-z0-9 ]+/g, " ").trim())) return true
 
   const apenasAlfanum = norm.replace(/[^a-z0-9]/g, "")
   if (apenasAlfanum.length < 3) return true

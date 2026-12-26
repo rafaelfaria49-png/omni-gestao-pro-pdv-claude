@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { jsonResult, resolveAparelhoApi } from "@/lib/aparelhos/api-gate"
 import { errorPage } from "@/lib/aparelhos/documents"
-import { documentoDaAquisicao, documentoDaVenda, garantiasDaVenda, parseFormato, previaTermo } from "@/lib/aparelhos/documents-service"
+import { comprovanteDaVenda, documentoAparelhoPendente, documentoDaAquisicao, documentoDaVenda, garantiasDaVenda, parseFormato, previaTermo } from "@/lib/aparelhos/documents-service"
 import { fail, type Fail } from "@/lib/aparelhos/service"
 import type { DocTipo } from "@/lib/aparelhos/documents"
 
@@ -24,7 +24,9 @@ function htmlFail(f: Fail): NextResponse {
  * Navegado direto pelo popup (a CSP restritiva desta resposta vale no documento):
  * GET ?tipo=…&formato=a4|80mm&aparelhoVendaId=… → HTML pronto para imprimir (reimpressão = mesma versão).
  * GET ?previa=1&aparelhoId=…&contratualDias=… → prévia RASCUNHO (nada é gravado).
- * GET ?vendaId=… | ?pedidoId=… → JSON com as garantias da venda (pós-venda).
+ * GET ?vendaId=… | ?pedidoId=… → JSON com as garantias da venda (pós-venda), inclusive aparelhos sem IMEI.
+ * GET ?tipo=comprovante_venda&pedidoId=…&formato=… → comprovante ÚNICO da venda (pagamentos uma vez).
+ * GET ?tipo=termo_garantia|termo_entrega&pedidoId=…&linha=N&formato=… → termo do aparelho vendido sem IMEI.
  */
 export async function GET(req: Request): Promise<NextResponse> {
   const u = new URL(req.url)
@@ -42,11 +44,17 @@ export async function GET(req: Request): Promise<NextResponse> {
   }
   const vendaId = u.searchParams.get("vendaId") ?? undefined
   const pedidoId = u.searchParams.get("pedidoId") ?? undefined
-  if (vendaId || pedidoId) return jsonResult(await garantiasDaVenda(gate.ctx, { vendaId, pedidoId }))
-  const tipo = u.searchParams.get("tipo") as DocTipo
+  const tipoParam = u.searchParams.get("tipo")
+  if ((vendaId || pedidoId) && !tipoParam) return jsonResult(await garantiasDaVenda(gate.ctx, { vendaId, pedidoId }))
+  const tipo = tipoParam as DocTipo
   const formato = parseFormato(u.searchParams.get("formato"))
   if (!TIPOS.includes(tipo) || !formato) return htmlFail(fail(400, "VALIDACAO", "Documento ou formato inválido."))
-  const r = tipo === "protocolo_aquisicao"
+  const linha = u.searchParams.get("linha")
+  const r = pedidoId && linha !== null && /^\d{1,4}$/.test(linha)
+    ? await documentoAparelhoPendente(gate.ctx, pedidoId, Number(linha), tipo, formato)
+    : pedidoId && tipo === "comprovante_venda"
+      ? await comprovanteDaVenda(gate.ctx, pedidoId, formato)
+      : tipo === "protocolo_aquisicao"
     ? await documentoDaAquisicao(gate.ctx, u.searchParams.get("aquisicaoId") ?? "", formato)
     : await documentoDaVenda(gate.ctx, u.searchParams.get("aparelhoVendaId") ?? "", tipo, formato)
   if (!r.ok) return htmlFail(r)

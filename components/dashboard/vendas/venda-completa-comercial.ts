@@ -29,7 +29,11 @@ export const BRINDE_MOTIVO_MIN = 3
 export const BRINDE_MOTIVO_MAX = 160
 
 /** Marca de brinde numa linha do carrinho (preço original guardado para desfazer). */
-export type BrindeLinha = { motivo: string; precoOriginal: number; descontoOriginal: number }
+export type BrindeLinha = {
+  motivo: string; precoOriginal: number; descontoOriginal: number
+  /** Cortesia do aparelho desta linha do carrinho (com IMEI ou sem IMEI). */
+  aparelhoLineId?: string
+}
 
 /** Recorte da linha do carrinho que a lógica comercial precisa. */
 export type ComercialCartLine = {
@@ -359,7 +363,10 @@ export function buildComercialPayload(
       if (input.sentUnitPrices[lineIndex] !== 0) {
         return { ok: false, error: "Brinde é entregue sem cobrança: o preço da linha deve ser zero.", field: "brindes" }
       }
-      brindes.push({ lineIndex, motivo })
+      const aparelhoLineId = line.brinde?.aparelhoLineId
+      const aparelhoLineIndex = aparelhoLineId ? input.sentLineIds.indexOf(aparelhoLineId) : -1
+      if (aparelhoLineId && aparelhoLineIndex < 0) return { ok: false, error: "O aparelho da cortesia não está mais na venda. Escolha outro aparelho ou remova o vínculo.", field: "brindes" }
+      brindes.push({ lineIndex, motivo, ...(aparelhoLineIndex >= 0 ? { aparelhoLineIndex } : {}) })
     }
     comercial.brindes = brindes
   }

@@ -58,6 +58,9 @@ import {
   type StockDriftClassification,
 } from "@/lib/estoque/stock-drift-reconcile"
 
+/** Reposição do cancelamento para linha de aparelho vendida sem IMEI (só `entrada`). */
+export const STOCK_SOURCE_CANCELAR_SEM_IMEI = "vendas-cancelar-sem-imei"
+
 /** Subconjunto do TransactionClient usado pelo boundary (falsificável em testes). */
 export type StockLedgerTx = {
   $queryRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>
@@ -285,7 +288,10 @@ export async function applyStockMutationTx(
   // escritores autorizados são internos e fazem o vínculo na mesma transação.
   if (serializedDevice && !(
     (context.source === "aparelhos" && cmd.kind !== "ajuste") ||
-    (context.source === "pdv" && cmd.kind === "saida")
+    (context.source === "pdv" && cmd.kind === "saida") ||
+    // PDV-APARELHO-IMEI-OPCIONAL-001: cancelar venda cuja linha saiu SEM IMEI devolve o saldo
+    // comercial que só a baixa do PDV tirou (nenhuma unidade foi vinculada). Só entrada.
+    (context.source === STOCK_SOURCE_CANCELAR_SEM_IMEI && cmd.kind === "entrada")
   )) {
     return stockFail("APARELHO_ESTOQUE_INDIVIDUAL", "Estoque de aparelho por IMEI deve ser movimentado pela unidade física no módulo Aparelhos.")
   }

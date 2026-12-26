@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GestorMoney.Abertura">
+        <item name="android:windowBackground">@color/gm_marca</item>
+        <item name="android:statusBarColor">@color/gm_marca</item>
+        <item name="android:navigationBarColor">@color/gm_marca</item>
+        <item name="android:windowSplashScreenBackground">@color/gm_marca</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/marca_abertura</item>
+        <item name="android:windowSplashScreenBrandingImage">@drawable/marca_nome</item>
+    </style>
+</resources>

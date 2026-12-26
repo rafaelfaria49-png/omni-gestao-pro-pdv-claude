@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import {
-  STORES, USERS, closeDb, field, login, logoutViaSeguranca, openCadastrosProdutos,
+  STORES, USERS, closeDb, criarNome, field, login, logoutViaSeguranca, openCadastrosProdutos,
   openNewProduct, productModal, readDb, rowOf, saveProductAndConfirm, searchProduct, switchStore,
 } from "./support"
 
@@ -16,7 +16,7 @@ async function bakery(page: Page) {
 
 async function reopen(page: Page, name: string) {
   await searchProduct(page, name)
-  await rowOf(page, name).getByRole("button", { name: /Editar/ }).click()
+  await rowOf(page, name).getByRole("button", { name: /^Abrir/ }).click()
   return productModal(page)
 }
 
@@ -26,9 +26,7 @@ test("Cadastro manual sem SKU/EAN: categoria pela UI, edição e nova sessão", 
   const modal = await openNewProduct(page)
   await expect(modal.getByLabel("Nome", { exact: true })).toBeFocused()
   await field(modal, "Nome").fill(name)
-  await field(modal, "Categoria").fill("Manual 08 Pães do balcão")
-  await field(modal, "Categoria").press("Enter")
-  await expect(field(modal, "Categoria")).toHaveValue("Manual 08 Pães do balcão")
+  await criarNome(modal, "categoria", "Manual 08 Pães do balcão")
   await field(modal, "Preço venda (R$)").fill("1,23")
   await saveProductAndConfirm(page)
   const db = await readDb()
@@ -42,7 +40,7 @@ test("Cadastro manual sem SKU/EAN: categoria pela UI, edição e nova sessão", 
   await expect(editor.getByText("Garantia (dias)")).toBeHidden()
   await field(editor, "Preço venda (R$)").fill("1,35")
   await saveProductAndConfirm(page)
-  await expect(rowOf(page, name)).not.toContainText("100.0%")
+  await expect(rowOf(page, name)).not.toContainText("100,0%")
   await logoutViaSeguranca(page)
   await login(page, USERS.admin)
   await openCadastrosProdutos(page)
@@ -65,10 +63,9 @@ test("Embalados e cadastro consecutivo: confirmação, códigos opcionais e dupl
   await field(editor, "Preço venda (R$)").fill("1.234,56")
   await field(editor, "Custo (R$)").fill("234,56")
   await field(editor, "Estoque inicial").fill("2")
-  await editor.getByText("Informações complementares", { exact: true }).click()
-  await field(editor, "Marca").fill("Manual 08 Marca")
-  await field(editor, "Marca").press("Enter")
-  await field(editor, "Fornecedor").fill("Fornecedor sintético 08")
+  await editor.getByText("Fornecedor, garantia e tags", { exact: true }).click()
+  await criarNome(editor, "marca", "Manual 08 Marca")
+  await criarNome(editor, "fornecedor", "Fornecedor sintético 08")
   await field(editor, "Garantia (dias)").fill("30")
   await field(editor, "Descrição").fill("Descrição do primeiro embalado")
   await editor.getByText("Dados fiscais do produto", { exact: true }).click()
@@ -95,7 +92,9 @@ test("Embalados e cadastro consecutivo: confirmação, códigos opcionais e dupl
   editor = productModal(page)
   await expect(field(editor, "Nome")).toHaveValue("")
   await expect(editor.getByLabel("Nome", { exact: true })).toBeFocused()
-  for (const label of ["SKU", "Código de barras", "Preço venda (R$)", "Custo (R$)", "Marca", "Fornecedor", "Garantia (dias)", "Descrição", "NCM"]) await expect(field(editor, label)).toHaveValue("")
+  for (const label of ["SKU", "Código de barras", "Preço venda (R$)", "Custo (R$)", "Marca", "Garantia (dias)", "Descrição", "NCM"]) await expect(field(editor, label)).toHaveValue("")
+  // Quem cadastra em sequência costuma estar com a mesma nota na mão: só o fornecedor continua.
+  await expect(field(editor, "Fornecedor")).toHaveValue("Fornecedor sintético 08")
   await expect(field(editor, "Estoque inicial")).toHaveValue("0")
   await field(editor, "Nome").fill("Manual 08 segundo distinto")
   await field(editor, "Preço venda (R$)").fill("0")
@@ -106,7 +105,8 @@ test("Embalados e cadastro consecutivo: confirmação, códigos opcionais e dupl
   const second = await db.produto.findFirstOrThrow({ where: { storeId: A, name: "Manual 08 segundo distinto" } })
   expect(first).toMatchObject({ barcode: BARCODE, price: 1234.56, precoCusto: 234.56, stock: 2 })
   expect(second.id).not.toBe(first.id)
-  expect(second).toMatchObject({ sku: null, barcode: null, stock: 0, price: 0, precoCusto: 0, warrantyDays: 0, supplierName: "", brand: "" })
+  expect(second).toMatchObject({ sku: null, barcode: null, stock: 0, price: 0, precoCusto: 0, warrantyDays: 0, supplierName: "Fornecedor sintético 08", brand: "" })
+  expect(await db.fornecedor.count({ where: { storeId: A, name: "Fornecedor sintético 08" } })).toBe(1)
   expect(second.metadata).not.toMatchObject({ atributos: { descricao: "Descrição do primeiro embalado" } })
   // Reabrir com seções recolhidas e editar só preço preserva seus campos completos.
   editor = await reopen(page, name)
@@ -119,8 +119,18 @@ test("Embalados e cadastro consecutivo: confirmação, códigos opcionais e dupl
   editor = await openNewProduct(page)
   await field(editor, "Nome").fill("Manual 08 duplicado recusado")
   await field(editor, "Código de barras").fill(BARCODE)
-  await editor.getByRole("button", { name: "Salvar produto", exact: true }).click()
-  await expect(editor.getByRole("alert")).toContainText(/já|duplic|existe/i)
+  // O aviso vem da conferência na loja, antes de qualquer tentativa de salvar.
+  await expect(editor.getByRole("alert")).toContainText("Este código já está cadastrado")
+  await expect(editor.getByRole("alert")).toContainText(name)
+  await expect(editor.getByRole("button", { name: "Salvar produto", exact: true })).toBeDisabled()
+  await editor.getByRole("button", { name: "Abrir produto", exact: true }).click()
+  await expect(page.getByRole("dialog", { name: "Editar produto", exact: true })).toBeVisible()
+  await expect(field(productModal(page), "Nome")).toHaveValue(name)
+  await productModal(page).getByRole("button", { name: "Cancelar" }).click()
+  editor = await openNewProduct(page)
+  await field(editor, "Nome").fill("Manual 08 duplicado recusado")
+  await field(editor, "Código de barras").fill(BARCODE)
+  await expect(editor.getByRole("alert")).toBeVisible()
   await expect(field(editor, "Nome")).toHaveValue("Manual 08 duplicado recusado")
   expect(await db.produto.count({ where: { storeId: A, barcode: BARCODE } })).toBe(1)
   await editor.getByRole("button", { name: "Cancelar" }).click()
@@ -188,7 +198,7 @@ test("Valores inválidos mantêm o texto; vazio e zero não simulam preço ou sa
   const saved = await (await readDb()).produto.findFirstOrThrow({ where: { storeId: A, name } })
   expect(saved).toMatchObject({ price: 0, precoCusto: 0, stock: 0 })
   await searchProduct(page, name)
-  await expect(rowOf(page, name)).toContainText("Incompleto")
+  await expect(rowOf(page, name)).toContainText("Falta preço")
 })
 
 test("Resposta perdida após commit real: consulta canônica sem segunda submissão", async ({ page }) => {

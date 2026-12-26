@@ -38,42 +38,6 @@ export function ComingSoonBadge({ className }: { className?: string }) {
   )
 }
 
-export type RiskLevel = "safe" | "ai" | "approval"
-
-export const RISK_META: Record<RiskLevel, { label: string; dot: string; className: string }> = {
-  safe: {
-    label: "Consulta segura",
-    dot: "bg-emerald-500",
-    className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  },
-  ai: {
-    label: "IA / Orçamento",
-    dot: "bg-amber-500",
-    className: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  },
-  approval: {
-    label: "Aprovação humana",
-    dot: "bg-red-500",
-    className: "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300",
-  },
-}
-
-export function RiskBadge({ level, className }: { level: RiskLevel; className?: string }) {
-  const meta = RISK_META[level]
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
-        meta.className,
-        className
-      )}
-    >
-      <span className={cn("h-1.5 w-1.5 rounded-full", meta.dot)} />
-      {meta.label}
-    </span>
-  )
-}
-
 /** Nota de rodapé honesta, padrão em telas preview/protótipo. */
 export function PreviewFootnote({ children }: { children: ReactNode }) {
   return (

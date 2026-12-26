@@ -74,6 +74,7 @@ import {
 } from "./recebimento-misto-model";
 import { exigirSessaoCaixaAutorizadaV3, SessaoCaixaNaoAutorizadaV3, type AutorizacaoSessaoCaixaV3 } from "./caixa-sessao-autorizacao";
 import type { SupervisorRef } from "@/lib/auth/supervisor-credentials";
+import { syncOsLoyaltyAccrualInTx } from "@/lib/loyalty/server/os-hook";
 
 export type RecebimentoMistoTxV3 = Prisma.TransactionClient;
 
@@ -809,6 +810,17 @@ async function executarSobATrava(
     atualizadoEm: ctx.agora,
   } as OSPayloadFull;
   await tx.ordemServico.update({ where: { id: osRow.id }, data: { payload: nextPayload as unknown as Prisma.InputJsonValue } });
+
+  // Omni Loyalty (C8): no recebimento misto, só pontua se não restar saldo a prazo (saldo <= 0,009) e a OS estiver entregue.
+  if (pagamento.saldo <= 0.009) {
+    await syncOsLoyaltyAccrualInTx(tx, {
+      storeId: ctx.storeId,
+      osId: ctx.osId,
+      osPayload: nextPayload,
+      titulo: tituloAtual,
+      actorUserId: ctx.operadorId,
+    });
+  }
 
   return {
     jaRegistrado: false,

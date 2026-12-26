@@ -32,15 +32,23 @@ vi.mock("@/lib/auth/use-enterprise-permissions", () => ({ useEnterprisePermissio
 vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: h.storeId }) }))
 vi.mock("@/components/configuracoes-v3/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+vi.mock("@/app/actions/produto-ficha", () => ({
+  conferirProdutoExistente: vi.fn(async () => ({ ok: true, porCodigo: null, porSku: null })),
+  carregarApoioFicha: vi.fn(async () => ({ fotosLigadas: false, iaLigada: false, fotos: [] })),
+  removerFotoProduto: vi.fn(), definirCapaProduto: vi.fn(), escreverDescricaoProduto: vi.fn(),
+}))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
 vi.mock("@/app/actions/estoque", () => ({ getEstoqueResumo: vi.fn(async () => ({})) }))
+vi.mock("@/app/actions/cadastro-nomes", () => ({ carregarNomesDaLoja: vi.fn(async () => ({ podeMudar: false, nomes: { categoria: [], marca: [], fornecedor: [], servico: [] }, feitas: [] })), juntarNomesDaLoja: vi.fn(), desfazerNomesDaLoja: vi.fn() }))
+vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEmpresaPorCnpj: vi.fn(), buscarEnderecoPorCep: vi.fn() }))
+vi.mock("@/app/actions/cadastro-clube", () => ({ carregarClubeDasCategorias: vi.fn(async () => null), ligarCategoriaAoClube: vi.fn() }))
 vi.mock("@/app/actions/cadastros", () => ({
   listCategorias: vi.fn(async () => []), listMarcas: vi.fn(async () => []),
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),
   upsertCategoria: vi.fn(), upsertMarca: vi.fn(), upsertProduto: h.upsert,
   lookupProdutoPorBarcodeLocal: vi.fn(), resolverCodigoBarras: vi.fn(),
   getCadastrosDashboardStats: h.dashboardStats,
-  listEquipamentosModelos: vi.fn(), listClientes: vi.fn(), listFornecedores: vi.fn(),
+  listEquipamentosModelos: vi.fn(), listClientesPaginado: vi.fn(), contarOrdensPorTecnico: vi.fn(), listFornecedores: vi.fn(),
   listProdutosPaginado: h.readProducts, listServicos: vi.fn(), listTecnicos: vi.fn(), listLogsAuditoriaCadastros: vi.fn(),
   upsertEquipamentoModelo: vi.fn(), upsertFornecedor: vi.fn(), upsertTecnico: vi.fn(), updateCliente: vi.fn(),
   upsertServico: vi.fn(), deleteProduto: vi.fn(), getUltimoBatchProdutos: vi.fn(),
@@ -115,8 +123,8 @@ describe("Cadastros adaptados por recursos e produto", () => {
   })
   it("audita também navegação, novo cadastro e atalhos do HUB", async () => {
     render(React.createElement(CadastrosHub))
-    await screen.findByText("Cadastros: Padaria / Confeitaria")
-    expect(screen.getByRole("link", { name: /Configurar ramo/ }).getAttribute("href")).toContain("?sec=geral#ramo-recursos")
+    await screen.findByText("Padaria / Confeitaria")
+    expect(screen.getByRole("link", { name: /configurar ramo/ }).getAttribute("href")).toContain("?sec=geral#ramo-recursos")
     fireEvent.click(screen.getByRole("button", { name: "Novo cadastro" }))
     expect(document.body.textContent).not.toMatch(/técnicos|novo técnico|equipamentos|modelo para OS|diagnóstico/i)
   })
@@ -153,14 +161,14 @@ describe("Cadastros adaptados por recursos e produto", () => {
   })
   it("categorias não expõem linhas de equipamentos quando assistência está desabilitada", async () => {
     render(React.createElement(CadastrosHub))
-    fireEvent.click(screen.getByRole("button", { name: "Categorias / Marcas" }))
+    fireEvent.click(screen.getByRole("button", { name: "Categorias e marcas" }))
     expect(await screen.findByText("Categorias de produtos")).toBeTruthy()
     expect(screen.queryByText("Linhas de equipamentos")).toBeNull()
   })
   it("compatibilidade para acessórios não abre cadastros de equipamentos de assistência", async () => {
     h.capabilities = { version: 1, business: { primaryBranch: "acessorios" } }
     render(React.createElement(CadastrosHub))
-    await screen.findByText("Cadastros: Acessórios para aparelhos")
+    await screen.findByText("Acessórios para aparelhos")
     expect(screen.queryByRole("button", { name: "Equipamentos" })).toBeNull()
     expect(screen.queryByRole("button", { name: "Técnicos" })).toBeNull()
   })
@@ -168,7 +176,7 @@ describe("Cadastros adaptados por recursos e produto", () => {
     h.capabilities = { version: 1, business: { primaryBranch: "assistencia" } }
     h.deviceCatalog = false
     render(React.createElement(CadastrosHub))
-    await screen.findByText("Cadastros: Assistência técnica")
+    await screen.findByText("Assistência técnica")
     expect(screen.getByRole("button", { name: "Técnicos" })).toBeTruthy()
     expect(screen.queryByRole("button", { name: "Equipamentos" })).toBeNull()
   })
@@ -287,8 +295,8 @@ describe("Editor oficial de configuração", () => {
     fireEvent.click(box)
     fireEvent.click(box)
     expect(screen.getAllByText("Sugestão do ramo").length).toBe(5)
-    // IMEI + 9 recursos comerciais avançados (inclui custos e margem por OS): todos só por ativação manual.
-    expect(screen.getAllByText("Ativação manual").length).toBe(10)
+    // IMEI + 9 recursos comerciais avançados + loyalty.hub (Fidelização HUB): todos só por ativação manual.
+    expect(screen.getAllByText("Ativação manual").length).toBe(11)
     expect((screen.getByRole("button", { name: "Salvar ramo e recursos" }) as HTMLButtonElement).disabled).toBe(true)
   })
   it.each(["padaria", "assistencia", "acessorios"] as const)("%s: aparelhos por IMEI aparece desligado e como ativação manual, não como sugestão", (branch) => {
@@ -320,7 +328,7 @@ describe("Editor oficial de configuração", () => {
     render(React.createElement(BusinessResourcesCard))
     expect(screen.getByRole("button", { name: /Vendas e atendimento/ })).toBeTruthy()
     expect(screen.getByRole("button", { name: /Assistência técnicas*1 de 2 ativos/ })).toBeTruthy()
-    expect(screen.getByTestId("business-resources-total").textContent).toMatch(/^3 de 15 ativos$/)
+    expect(screen.getByTestId("business-resources-total").textContent).toMatch(/^3 de 16 ativos$/)
     const trigger = screen.getByRole("button", { name: /Assistência técnicas*1 de 2 ativos/ })
     fireEvent.click(trigger)
     expect(screen.queryByRole("checkbox", { name: /^Assistência técnica/ })).toBeNull()
@@ -423,7 +431,7 @@ describe("Cadastro manual: números, patch e confirmação", () => {
 
   it("padaria recolhe complementos e fiscal, identifica UN e foca o nome", () => {
     product()
-    expect(screen.getByText("Informações complementares").closest("details")?.open).toBe(false)
+    expect(screen.getByText("Fornecedor, garantia e tags").closest("details")?.open).toBe(false)
     expect(screen.getByText("Dados fiscais do produto").closest("details")?.open).toBe(false)
     expect(input("Código interno (SKU)").placeholder).toBe("Opcional")
     expect(screen.queryByText("Margem")).toBeNull()

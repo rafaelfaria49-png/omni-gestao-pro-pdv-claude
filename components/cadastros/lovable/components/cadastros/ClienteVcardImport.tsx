@@ -1,7 +1,8 @@
 "use client"
 
 import React, { useEffect, useId, useRef, useState } from "react"
-import { Camera, Contact, QrCode } from "lucide-react"
+import { Camera } from "lucide-react"
+import { cn } from "@/lib/utils"
 import type { ClientEditorValues } from "@/lib/cadastros/natural-text/cliente"
 import { CLIENT_TEXT_LABELS } from "@/lib/cadastros/natural-text/cliente-types"
 import { VCARD_ERROR_MESSAGES, VCARD_LIMITS, parseVcardBytes, parseVcardText, type VcardContact } from "@/lib/cadastros/vcard/parser"
@@ -11,19 +12,24 @@ import {
   aplicaveisAosVazios, avisoTelefone, divergencias, previewContato, problemasRascunho, rascunhoInicial, rotulosContatos,
   type VcardClientField, type VcardClientPreview, type VcardDraft, type VcardOption,
 } from "@/lib/cadastros/vcard/cliente"
-import { Input, Textarea } from "./ui-kit"
+import { AreaTexto, botao, Campo, Entrada, Seletor, TituloSecao } from "./produto-ficha/estrutura"
 
 type Props = {
   values: ClientEditorValues
   disabled?: boolean
   /** "empty" preenche só campos vazios; "replace" é a decisão explícita do operador numa divergência. */
   onApply: (patch: Partial<VcardDraft>, mode: "empty" | "replace") => void
+  /** `true` quando os dados do contato foram para o formulário. */
+  onClose: (aplicado: boolean) => void
+  /** O atalho "Ler QR Code" do celular já abre com a câmera. */
+  abrirCamera?: boolean
 }
 type ChoiceField = "nome" | "telefone" | "email" | "endereco"
 /** Leitura de QR em andamento: câmera abrindo, câmera lendo quadros ou imagem sendo lida. */
 type QrStatus = "idle" | "starting" | "scanning" | "image"
-const button = "min-h-10 rounded-lg border border-border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-const select = "w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring"
+const button = cn(botao.contorno, "min-h-11 px-4 py-2")
+const arquivo = "block w-full min-w-0 text-sm text-muted-foreground file:mr-3 file:h-11 file:cursor-pointer file:rounded-[10px] file:border file:border-solid file:border-foreground/15 file:bg-card file:px-4 file:text-sm file:font-semibold file:text-foreground"
+const apoio = "text-[13px] leading-[18px] text-muted-foreground"
 const kib = (bytes: number) => `${Math.max(1, Math.ceil(bytes / 1024))} KiB`
 
 function readFileBytes(file: File): Promise<ArrayBuffer> {
@@ -42,9 +48,8 @@ function readFileBytes(file: File): Promise<ArrayBuffer> {
  * montagem e é descartada ao cancelar, fechar, trocar de loja (o editor remonta),
  * trocar de arquivo ou aplicar. A câmera só abre por clique e desliga em toda saída.
  */
-export function ClienteVcardImport({ values, disabled, onApply }: Props) {
+export function ClienteVcardImport({ values, disabled, onApply, onClose, abrirCamera = false }: Props) {
   const id = useId()
-  const [open, setOpen] = useState(false)
   const [pasted, setPasted] = useState("")
   const [loadedFrom, setLoadedFrom] = useState("")
   const [reading, setReading] = useState(false)
@@ -68,6 +73,8 @@ export function ClienteVcardImport({ values, disabled, onApply }: Props) {
     // Fechar o editor, trocar de loja ou sair da tela invalida leituras e desliga a câmera.
     return () => { lifecycle.current = false; reads.current++; capture.current?.stop(); capture.current = null }
   }, [])
+  // A pessoa já tocou em "Ler QR Code": abre a câmera sem pedir outro toque.
+  useEffect(() => { if (abrirCamera) startCamera() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // Aba oculta ou saída da página nunca mantém a câmera ligada.
     const onHide = (event: Event) => {
@@ -95,7 +102,6 @@ export function ClienteVcardImport({ values, disabled, onApply }: Props) {
     setContacts(null); setSelected(null); setPreview(null); setDraft(null); setChoice({}); setEdited(new Set())
   }
   function reset() { clearLoaded(); setPasted("") }
-  function close() { reset(); setOpen(false) }
   function selectContact(list: VcardContact[], index: number) {
     // Trocar de contato descarta a prévia anterior inteira: nunca mistura duas pessoas.
     const next = previewContato(list[index])
@@ -208,7 +214,7 @@ export function ClienteVcardImport({ values, disabled, onApply }: Props) {
       return
     }
     onApply(patch, "empty")
-    close()
+    onClose(true)
   }
   function replace(field: VcardClientField) {
     if (!draft) return
@@ -231,135 +237,124 @@ export function ClienteVcardImport({ values, disabled, onApply }: Props) {
   function previewInput(field: VcardClientField, options: { length: number }, choiceField?: ChoiceField) {
     if (!draft) return null
     const note = field === "telefone" ? avisoTelefone(draft.telefone) : null
-    return <div className={`min-w-0 space-y-1 ${field === "nome" || field === "endereco" ? "sm:col-span-2" : ""}`}>
-      <label htmlFor={`${id}-preview-${field}`} className="block text-sm">Prévia: {CLIENT_TEXT_LABELS[field]}</label>
-      <Input id={`${id}-preview-${field}`} value={draft[field]} aria-invalid={!!issues[field]} aria-describedby={`${id}-preview-${field}-help`}
+    return <Campo rotulo={`Prévia: ${CLIENT_TEXT_LABELS[field]}`} htmlFor={`${id}-preview-${field}`} className={field === "nome" || field === "endereco" ? "sm:col-span-2" : ""}>
+      <Entrada id={`${id}-preview-${field}`} value={draft[field]} erro={!!issues[field]} aria-describedby={`${id}-preview-${field}-help`}
         onChange={(e) => edit(field, e.target.value)} />
-      <p id={`${id}-preview-${field}-help`} className="text-xs text-muted-foreground">
+      <p id={`${id}-preview-${field}-help`} className={cn("mt-1.5", apoio)}>
         {status(field, options, choiceField)}
         {issues[field] && <span className="block text-destructive">{issues[field]}</span>}
         {!issues[field] && note && <span className="block">{note}</span>}
       </p>
-    </div>
+    </Campo>
   }
   function chooser(field: Exclude<ChoiceField, "endereco">, options: VcardOption[]) {
     if (options.length < 2) return null
-    return <div className="min-w-0 space-y-1 sm:col-span-2">
-      <label htmlFor={`${id}-choice-${field}`} className="block text-sm">{CLIENT_TEXT_LABELS[field]}: o contato tem {options.length} valores</label>
-      <select id={`${id}-choice-${field}`} className={select} value={choice[field] ?? ""} onChange={(e) => choose(field, e.target.value)}>
+    return <Campo rotulo={`${CLIENT_TEXT_LABELS[field]}: o contato tem ${options.length} valores`} htmlFor={`${id}-choice-${field}`} className="sm:col-span-2">
+      <Seletor id={`${id}-choice-${field}`} value={choice[field] ?? ""} onChange={(e) => choose(field, e.target.value)}>
         <option value="">Escolha um valor…</option>
         {options.map((o) => <option key={o.id} value={o.id}>{o.value}{o.label ? ` (${o.label})` : ""}</option>)}
         <option value="none">Não usar</option>
-      </select>
-    </div>
+      </Seletor>
+    </Campo>
   }
 
-  return <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3 rounded-lg border border-border bg-muted/30 p-3 sm:p-4"
+  return <section aria-labelledby={`${id}-title`} className="min-w-0"
     // Enter numa caixa da prévia não pode submeter o cadastro.
     onKeyDown={(e) => { if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") e.preventDefault() }}>
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <h3 id={`${id}-title`} className="flex min-w-0 items-center gap-2 text-sm font-semibold"><Contact aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />Importar contato (vCard)</h3>
-      {!open && <button type="button" className={button} disabled={disabled} aria-expanded={false} aria-controls={`${id}-panel`} onClick={() => setOpen(true)}>Importar contato</button>}
-    </div>
-    <p className="text-xs text-muted-foreground">Preenche este cadastro com os dados de UM contato (.vcf, texto ou QR Code; vCard 3.0 ou 4.0 em UTF-8). Não importa agenda completa, clientes em lote nem backup do sistema.</p>
-    {open && <fieldset id={`${id}-panel`} disabled={disabled} className="min-w-0 space-y-3">
-      <p className="text-xs text-muted-foreground">Limites: até {VCARD_LIMITS.maxBytes / 1024} KiB e {VCARD_LIMITS.maxContacts} contatos por arquivo, {VCARD_LIMITS.maxValueChars.toLocaleString("pt-BR")} caracteres por campo. O conteúdo é lido somente neste navegador: não é enviado ao servidor, guardado nem registrado.</p>
-      <div role="group" aria-labelledby={`${id}-qr-title`} className="min-w-0 space-y-2 rounded-md border border-border bg-background p-2 sm:p-3">
-        <p id={`${id}-qr-title`} className="flex min-w-0 items-center gap-2 text-sm font-medium"><QrCode aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />QR Code do contato</p>
-        <p className="text-xs text-muted-foreground">Só QR Code com vCard. Imagem PNG, JPG ou WebP até {QR_LIMITS.maxImageBytes / 1024 / 1024} MiB. Imagem e câmera são lidas só neste navegador: nada é enviado, guardado nem gravado, e links do QR não são abertos.</p>
-        <div className="flex flex-wrap gap-2">
-          {(qr === "idle" || qr === "image") && <button type="button" className={`${button} inline-flex items-center gap-2`} disabled={qr === "image"} onClick={startCamera}>
-            <Camera aria-hidden="true" className="h-4 w-4 shrink-0" />{qrRetry ? "Repetir tentativa" : "Ler QR Code com câmera"}
+    <h3 id={`${id}-title`} className="font-display text-base font-semibold leading-[22px] text-foreground">Importar contato (vCard)</h3>
+    <p className={cn("mb-4 mt-1", apoio)}>Preenche este cadastro com os dados de UM contato. Não importa agenda completa, clientes em lote nem backup do sistema.</p>
+    <fieldset disabled={disabled} className="min-w-0 space-y-4">
+      <p className={apoio}>Limites: até {VCARD_LIMITS.maxBytes / 1024} KiB e {VCARD_LIMITS.maxContacts} contatos por arquivo, {VCARD_LIMITS.maxValueChars.toLocaleString("pt-BR")} caracteres por campo. O conteúdo é lido somente neste navegador: não é enviado ao servidor, guardado nem registrado.</p>
+      <div role="group" aria-labelledby={`${id}-qr-title`} className="min-w-0 space-y-3 rounded-xl border border-border p-4">
+        <p id={`${id}-qr-title`} className="text-sm font-semibold">QR Code do contato</p>
+        <p className={apoio}>Só QR Code com vCard. Imagem PNG, JPG ou WebP até {QR_LIMITS.maxImageBytes / 1024 / 1024} MiB. Imagem e câmera são lidas só neste navegador: nada é enviado, guardado nem gravado, e links do QR não são abertos.</p>
+        <div className="flex min-w-0 flex-wrap gap-2">
+          {(qr === "idle" || qr === "image") && <button type="button" className={cn(botao.escuro, "min-h-11 px-4 py-2")} disabled={qr === "image"} onClick={startCamera}>
+            <Camera aria-hidden="true" className="h-5 w-5 shrink-0" />{qrRetry ? "Repetir tentativa" : "Ler QR Code com câmera"}
           </button>}
           {qr !== "idle" && <button type="button" className={button} onClick={clearLoaded}>Cancelar leitura</button>}
         </div>
         {/* A prévia só aparece enquanto a câmera está ligada; fora disso o elemento fica sem fonte. */}
         <video ref={video} hidden={qr !== "starting" && qr !== "scanning"} aria-label="Prévia da câmera" muted playsInline
-          className="aspect-video w-full min-w-0 max-w-sm rounded-md border border-border bg-muted object-cover" />
-        {qr === "starting" && <p role="status" className="text-xs text-muted-foreground">Abrindo a câmera… autorize o acesso se o navegador pedir.</p>}
-        {qr === "scanning" && <p role="status" className="flex min-w-0 items-center gap-2 text-xs">
-          <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-destructive" />
+          className="aspect-square w-full min-w-0 max-w-sm rounded-2xl bg-muted object-cover sm:aspect-video" />
+        {qr === "starting" && <p role="status" className={apoio}>Abrindo a câmera… autorize o acesso se o navegador pedir.</p>}
+        {qr === "scanning" && <p role="status" className="flex min-w-0 items-center gap-2 text-[13px] leading-[18px]">
+          <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-destructive motion-reduce:animate-none" />
           <span className="min-w-0">Câmera ligada: aponte para o QR Code do contato. Ela desliga sozinha ao reconhecer o QR ou em {QR_LIMITS.maxCameraMs / 1000} s.</span>
         </p>}
-        <div className="min-w-0 space-y-1">
-          <label htmlFor={`${id}-qr-image`} className="block text-sm">Escolher imagem de QR Code</label>
-          <input id={`${id}-qr-image`} type="file" accept="image/png,image/jpeg,image/webp" onChange={onQrImage}
-            className="block w-full min-w-0 text-sm text-foreground file:mr-3 file:min-h-10 file:rounded-lg file:border file:border-border file:bg-background file:px-3 file:py-2 file:text-sm file:text-foreground" />
-        </div>
-        {qr === "image" && <p role="status" className="text-xs text-muted-foreground">Procurando o QR Code na imagem, neste navegador…</p>}
+        <Campo rotulo="Escolher imagem de QR Code" htmlFor={`${id}-qr-image`}>
+          <input id={`${id}-qr-image`} type="file" accept="image/png,image/jpeg,image/webp" onChange={onQrImage} className={arquivo} />
+        </Campo>
+        {qr === "image" && <p role="status" className={apoio}>Procurando o QR Code na imagem, neste navegador…</p>}
       </div>
-      <div className="min-w-0 space-y-1">
-        <label htmlFor={`${id}-file`} className="block text-sm">Arquivo de contato (.vcf)</label>
-        <input id={`${id}-file`} type="file" accept=".vcf,.vcard,text/vcard,text/x-vcard" onChange={onFile}
-          className="block w-full min-w-0 text-sm text-foreground file:mr-3 file:min-h-10 file:rounded-lg file:border file:border-border file:bg-background file:px-3 file:py-2 file:text-sm file:text-foreground" />
-      </div>
-      <div className="min-w-0 space-y-1">
-        <label htmlFor={`${id}-paste`} className="block text-sm">Ou cole o conteúdo do vCard</label>
-        <Textarea id={`${id}-paste`} value={pasted} rows={4} spellCheck={false} placeholder={"BEGIN:VCARD\nVERSION:3.0\nFN:…\nEND:VCARD"}
+      <Campo rotulo="Arquivo de contato (.vcf)" htmlFor={`${id}-file`}>
+        <input id={`${id}-file`} type="file" accept=".vcf,.vcard,text/vcard,text/x-vcard" onChange={onFile} className={arquivo} />
+      </Campo>
+      <Campo rotulo="Ou cole o conteúdo do vCard" htmlFor={`${id}-paste`}>
+        <AreaTexto id={`${id}-paste`} value={pasted} rows={4} spellCheck={false} placeholder={"BEGIN:VCARD\nVERSION:3.0\nFN:…\nEND:VCARD"}
           // Qualquer edição invalida a prévia e leituras de arquivo ainda pendentes.
           onChange={(e) => { clearLoaded(); setPasted(e.target.value) }} />
-      </div>
+      </Campo>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={!pasted.trim() || reading} onClick={readPasted}>Ler conteúdo colado</button>
         {(pasted || contacts || error || loadedFrom || reading) && <button type="button" className={button} onClick={reset}>Remover arquivo ou conteúdo</button>}
       </div>
-      {reading && <p role="status" className="text-xs text-muted-foreground">Lendo o arquivo neste navegador…</p>}
+      {reading && <p role="status" className={apoio}>Lendo o arquivo neste navegador…</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {loadedFrom && contacts && <p role="status" className="break-words text-xs text-muted-foreground">{loadedFrom}: {contacts.length === 1 ? "1 contato reconhecido" : `${contacts.length} contatos reconhecidos`}.</p>}
+      {loadedFrom && contacts && <p role="status" className={cn("break-words", apoio)}>{loadedFrom}: {contacts.length === 1 ? "1 contato reconhecido" : `${contacts.length} contatos reconhecidos`}.</p>}
 
       {contacts && contacts.length > 1 && <fieldset className="min-w-0 space-y-2">
-        <legend className="text-sm font-medium">Escolha o contato deste cadastro</legend>
-        <p className="text-xs text-muted-foreground">Só o contato escolhido é usado. Os demais não são importados nem enviados.</p>
-        <div className="max-h-48 min-w-0 space-y-1 overflow-y-auto rounded-md border border-border bg-background p-2">
-          {labels.map((label, i) => <label key={i} className="flex min-h-10 min-w-0 items-center gap-2 text-sm">
-            <input type="radio" name={`${id}-contact`} className="h-4 w-4 shrink-0" checked={selected === i} onChange={() => selectContact(contacts, i)} />
+        <legend className="text-sm font-semibold">Escolha o contato deste cadastro</legend>
+        <p className={apoio}>Só o contato escolhido é usado. Os demais não são importados nem enviados.</p>
+        <div className="max-h-52 min-w-0 overflow-y-auto rounded-xl border border-border px-3 py-1">
+          {labels.map((label, i) => <label key={i} className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 text-sm">
+            <input type="radio" name={`${id}-contact`} className="h-[18px] w-[18px] shrink-0 accent-foreground" checked={selected === i} onChange={() => selectContact(contacts, i)} />
             <span className="min-w-0 break-words">{label}</span>
           </label>)}
         </div>
       </fieldset>}
 
-      {preview && draft && <div role="group" aria-label="Prévia do contato" className="min-w-0 space-y-3 border-t border-border pt-3">
-        <p className="text-sm font-medium">Revise os dados do contato</p>
-        <p className="text-xs text-muted-foreground">Nada é salvo nesta etapa. “Aplicar aos campos vazios” só preenche campos vazios do formulário; o cadastro continua exigindo sua revisão, a confirmação e o botão Salvar cliente. CPF/CNPJ e tipo PF/PJ não vêm do arquivo.</p>
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+      {preview && draft && <div role="group" aria-label="Prévia do contato" className="min-w-0 space-y-3.5 border-t border-border pt-4">
+        <TituloSecao>Revise os dados do contato</TituloSecao>
+        <p className={apoio}>Nada é salvo nesta etapa. “Aplicar aos campos vazios” só preenche campos vazios do formulário; o cadastro continua exigindo sua revisão, a confirmação e o botão Salvar cliente. CPF/CNPJ e tipo PF/PJ não vêm do arquivo.</p>
+        <div className="grid min-w-0 grid-cols-1 gap-3.5 sm:grid-cols-2">
           {chooser("nome", preview.names)}
           {previewInput("nome", preview.names, "nome")}
           {chooser("telefone", preview.phones)}
           {previewInput("telefone", preview.phones, "telefone")}
           {chooser("email", preview.emails)}
           {previewInput("email", preview.emails, "email")}
-          {preview.addresses.length > 1 && <div className="min-w-0 space-y-1 sm:col-span-2">
-            <label htmlFor={`${id}-choice-endereco`} className="block text-sm">Endereço: o contato tem {preview.addresses.length} endereços</label>
-            <select id={`${id}-choice-endereco`} className={select} value={choice.endereco ?? ""} onChange={(e) => choose("endereco", e.target.value)}>
+          {preview.addresses.length > 1 && <Campo rotulo={`Endereço: o contato tem ${preview.addresses.length} endereços`} htmlFor={`${id}-choice-endereco`} className="sm:col-span-2">
+            <Seletor id={`${id}-choice-endereco`} value={choice.endereco ?? ""} onChange={(e) => choose("endereco", e.target.value)}>
               <option value="">Escolha um endereço…</option>
               {preview.addresses.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
               <option value="none">Não usar</option>
-            </select>
-          </div>}
+            </Seletor>
+          </Campo>}
           {previewInput("endereco", preview.addresses, "endereco")}
           {previewInput("cidade", preview.addresses, "endereco")}
           {previewInput("uf", preview.addresses, "endereco")}
         </div>
-        {address && address.notImported.length > 0 && <p className="break-words text-xs text-muted-foreground">Não importado deste endereço (sem campo no cadastro): {address.notImported.join("; ")}.</p>}
-        {preview.ignored.length > 0 && <p className="break-words text-xs text-muted-foreground">Não utilizados deste contato: {preview.ignored.join(", ")}. Esses dados não são importados nem guardados.</p>}
-        {conflicts.length > 0 && <div role="group" aria-label="Divergências com o formulário" className="min-w-0 space-y-2 rounded-md border border-border bg-background p-2">
-          <p className="text-sm font-medium">Divergências com o que já está no formulário</p>
-          <p className="text-xs text-muted-foreground">O valor do formulário é mantido, a menos que você escolha substituí-lo.</p>
+        {address && address.notImported.length > 0 && <p className={cn("break-words", apoio)}>Não importado deste endereço: {address.notImported.join("; ")}.</p>}
+        {preview.ignored.length > 0 && <p className={cn("break-words", apoio)}>Não utilizados deste contato: {preview.ignored.join(", ")}. Esses dados não são importados nem guardados.</p>}
+        {conflicts.length > 0 && <div role="group" aria-label="Divergências com o formulário" className="min-w-0 space-y-2 rounded-xl bg-warning/15 p-4">
+          <p className="text-sm font-semibold">Divergências com o que já está no formulário</p>
+          <p className="text-[13px] leading-[18px]">O valor do formulário é mantido, a menos que você escolha substituí-lo.</p>
           <ul className="min-w-0 space-y-2">
-            {conflicts.map((field) => <li key={field} className="min-w-0 space-y-1">
-              <p className="break-words text-xs"><span className="font-medium">{CLIENT_TEXT_LABELS[field]}</span> — no formulário: “{values[field]}”; no contato: “{draft[field]}”</p>
+            {conflicts.map((field) => <li key={field} className="min-w-0 space-y-2">
+              <p className="break-words text-sm"><span className="font-medium">{CLIENT_TEXT_LABELS[field]}</span> — no formulário: “{values[field]}”; no contato: “{draft[field]}”</p>
               <button type="button" className={button} onClick={() => replace(field)}>Substituir {CLIENT_TEXT_LABELS[field]} pelo do contato</button>
             </li>)}
           </ul>
         </div>}
-        <button type="button" className={button} onClick={applyEmpty}>Aplicar aos campos vazios</button>
-        {info && <p role="status" className="text-xs">{info}</p>}
+        <button type="button" className={cn(botao.escuro, "min-h-11 px-4 max-sm:w-full")} onClick={applyEmpty}>Aplicar aos campos vazios</button>
+        {info && <p role="status" className="text-sm">{info}</p>}
       </div>}
 
-      <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-        <button type="button" className={button} onClick={close}>Cancelar importação</button>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-4">
+        <button type="button" className={cn(botao.leve, "min-h-11 px-4 max-sm:w-full")} onClick={() => onClose(false)}>Cancelar importação</button>
+        <p className={cn("min-w-0 basis-60 grow", apoio)}>Cancelar descarta o arquivo, a imagem e a prévia e desliga a câmera, sem mudar o formulário; permanece apenas o que você já aplicou ou substituiu.</p>
       </div>
-      <p className="text-xs text-muted-foreground">Cancelar descarta o arquivo, a imagem e a prévia e desliga a câmera, sem mudar o formulário; permanece apenas o que você já aplicou ou substituiu.</p>
-    </fieldset>}
+    </fieldset>
   </section>
 }

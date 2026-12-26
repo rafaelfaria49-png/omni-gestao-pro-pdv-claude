@@ -1,0 +1,149 @@
+# Pacote self-host Linux do OmniGestão Pro (INFRA-OMNI-LINUX-RELEASE-004).
+#
+# Disparo manual (workflow_dispatch) ou push NA BRANCH DE INFRAESTRUTURA abaixo — o
+# GitHub só aceita dispatch de workflow que já existe na branch padrão, e este ainda
+# não foi mergeado. O push usa x64 + preview. Nunca roda em PR nem na main; não publica,
+# não faz deploy, não executa migrations e não lê nenhum secret do repositório.
+# Runners GitHub-hosted padrão (repositório público ⇒ minutos sem custo);
+# nenhum runner pago/larger. Artefato com retenção curta (3 dias).
+#
+# Saída: omni-selfhost-<sha12>-linux-<arch>.tar.gz + .sha256 + RELEASE.json.
+name: selfhost-linux-release
+
+on:
+  push:
+    branches: [infra/omni-self-hosting-003]
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "Arquitetura do servidor alvo (x64 = EC2 t3/m6i; arm64 = EC2 t4g/m7g)"
+        type: choice
+        options: [x64, arm64]
+        default: x64
+      deploy_env:
+        description: "OMNI_DEPLOY_ENV gravado no build (preview = staging; production só com GOAL autorizado)"
+        type: choice
+        options: [preview, production]
+        default: preview
+      loyalty_hub_nav:
+        description: "Incluir atalho do Clube no bundle (não ativa loja; produção requer gate autorizado)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfhost-linux-release-${{ github.ref }}-${{ inputs.arch || 'x64' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ inputs.arch || 'x64' }}, ${{ inputs.deploy_env || 'preview' }})
+    runs-on: ${{ (inputs.arch || 'x64') == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    env:
+      OMNI_DEPLOY_PLATFORM: selfhost
+      OMNI_DEPLOY_ENV: ${{ inputs.deploy_env || 'preview' }}
+      NEXT_PUBLIC_LOYALTY_HUB_NAV: ${{ inputs.loyalty_hub_nav && '1' || '0' }}
+      OMNI_GIT_COMMIT_SHA: ${{ github.sha }}
+      OMNI_GIT_COMMIT_REF: ${{ github.ref_name }}
+      NEXT_TELEMETRY_DISABLED: "1"
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Ambiente limpo (sem VERCEL*, sem credencial de banco)
+        run: |
+          set -euo pipefail
+          if env | grep -E '^(NEXT_PUBLIC_)?VERCEL' >/dev/null; then echo "VERCEL_VARIABLES_PRESENT"; exit 1; fi
+          for v in DATABASE_URL DIRECT_URL MIGRATION_AUTHORITY_ENABLED; do
+            if [ -n "${!v:-}" ]; then echo "FORBIDDEN_BUILD_ENV $v"; exit 1; fi
+          done
+          echo "runner=$(uname -m) node=$(node -v)"
+
+      - name: Instalar dependências
+        run: npm ci --no-audit --no-fund
+
+      - name: Testes dos contratos self-host
+        run: |
+          node --test lib/deploy/deployment-runtime.test.mjs lib/db/datasource-policy.selfhost.test.mjs scripts/selfhost/selfhost.test.mjs
+
+      # build-release.mjs: prisma generate → next build (standalone) → verificação do
+      # artefato do proxy → gate do bundle público → montagem → varredura de segredos.
+      - name: Build do pacote
+        run: node scripts/selfhost/build-release.mjs
+
+      - name: Validar pacote Linux
+        id: pkg
+        run: |
+          set -euo pipefail
+          SHA12="${OMNI_GIT_COMMIT_SHA:0:12}"
+          REL="dist/selfhost/${SHA12}"
+          test -f "$REL/server.js" && test -f "$REL/RELEASE.json"
+          ENGINES=$(find "$REL" -name 'libquery_engine-*.so.node' | wc -l)
+          [ "$ENGINES" -ge 1 ] || { echo "PRISMA_LINUX_ENGINE_MISSING"; exit 1; }
+          if find "$REL" -name '*.dll.node' -o -name '*.dylib.node' | grep -q .; then echo "FOREIGN_ENGINE_PRESENT"; exit 1; fi
+          find "$REL" -name 'libquery_engine-*.so.node' -exec file {} \;
+          if find "$REL" -name '.env*' ! -name '.env.example' | grep -q .; then echo "ENV_FILE_IN_PACKAGE"; exit 1; fi
+          node -e "const r=require('./$REL/RELEASE.json'); if(r.commit!==process.env.OMNI_GIT_COMMIT_SHA||r.migrations!=='not-executed')process.exit(1); console.log(JSON.stringify({commit:r.commit,buildId:r.buildId,platform:r.platform,node:r.node}))"
+          echo "sha12=$SHA12" >> "$GITHUB_OUTPUT"
+
+      # Sobe o server.js do pacote com env sintético (banco inexistente, segredo
+      # aleatório efêmero) e prova que inicia sem nenhuma variável Vercel.
+      - name: Smoke de inicialização sem Vercel
+        run: |
+          set -euo pipefail
+          REL="dist/selfhost/${{ steps.pkg.outputs.sha12 }}"
+          if [ "$OMNI_DEPLOY_ENV" = production ]; then DEP_ID=omni-gestao-pro-selfhost-production; else DEP_ID=omni-gestao-pro-selfhost-ci-smoke; fi
+          SMOKE_ENV=(
+            PATH="$PATH" HOME="$HOME" NODE_ENV=production TZ=UTC
+            OMNI_DEPLOY_PLATFORM=selfhost OMNI_DEPLOY_ENV="$OMNI_DEPLOY_ENV"
+            OMNI_DEPLOYMENT_ID="$DEP_ID" OMNI_GIT_COMMIT_SHA="$OMNI_GIT_COMMIT_SHA"
+            OMNI_PUBLIC_URL=https://omni-selfhost-smoke.test NEXTAUTH_URL=https://omni-selfhost-smoke.test
+            SALE_SERVER_NUMBERING_ENABLED=true
+            AUTH_TRUST_HOST=true AUTH_SECRET="$(openssl rand -base64 32)"
+            HOSTNAME=127.0.0.1 PORT=3100
+            DATABASE_URL="postgresql://smoke:smoke@127.0.0.1:1/omni_smoke?schema=public"
+          )
+          cd "$REL"
+          # Staging/preview: a política de datasource exige um perfil atestado, que o CI
+          # não tem (e não deve ter). O preflight é validado só em production; em preview o
+          # smoke prova apenas a inicialização HTTP.
+          if [ "$OMNI_DEPLOY_ENV" = production ]; then env -i "${SMOKE_ENV[@]}" node scripts/selfhost/preflight.mjs; fi
+          env -i "${SMOKE_ENV[@]}" node server.js > ../server.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:3100/api/version >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3100/api/version | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);console.log('buildId',j.buildId);if(!process.env.OMNI_GIT_COMMIT_SHA.startsWith(String(j.buildId).slice(0,12)))process.exit(1)})"
+          for p in /login /sw.js /manifest.webmanifest; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3100$p"); echo "$p $code"; [ "$code" = 200 ] || { kill $PID; exit 1; }
+          done
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/dashboard); echo "/dashboard $code"
+          kill $PID
+          if grep -E 'postgres(ql)?://[^:@/]+:[^@/]+@' ../server.log; then echo "SECRET_IN_LOG"; exit 1; fi
+
+      - name: Empacotar + SHA-256
+        run: |
+          set -euo pipefail
+          SHA12="${{ steps.pkg.outputs.sha12 }}"
+          NAME="omni-selfhost-${SHA12}-linux-${{ inputs.arch || 'x64' }}"
+          mkdir -p out
+          tar -C dist/selfhost -czf "out/${NAME}.tar.gz" "$SHA12"
+          cp "dist/selfhost/${SHA12}/RELEASE.json" "out/${NAME}.RELEASE.json"
+          (cd out && sha256sum "${NAME}.tar.gz" > "${NAME}.tar.gz.sha256" && cat "${NAME}.tar.gz.sha256")
+          du -h "out/${NAME}.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omni-selfhost-${{ steps.pkg.outputs.sha12 }}-linux-${{ inputs.arch || 'x64' }}-${{ inputs.deploy_env || 'preview' }}
+          path: out/
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0

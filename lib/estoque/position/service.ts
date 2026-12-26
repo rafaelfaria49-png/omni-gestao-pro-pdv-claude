@@ -1,5 +1,6 @@
 import "server-only"
 import { createHash } from "node:crypto"
+import { stockLaboratoryEnvironmentAllowed } from "./lab-env.mjs"
 import { validateImei } from "@/lib/aparelhos/imei"
 import { classifyPositionProduct } from "./profile"
 import type { Prisma, PrismaClient } from "@/generated/prisma"
@@ -31,7 +32,7 @@ export function foundationFixtureUrl() {
   const local = url?.protocol === "postgresql:" && url.hostname === "127.0.0.1" && Boolean(url.port) &&
     /^\/omni_stock_position(?:_[a-z0-9]{1,24})?$/.test(url.pathname) && !url.search && !url.hash
   if (!url || !local || !token || !/^[a-f0-9]{32}$/.test(token) || process.env.DATABASE_URL !== raw || process.env.DIRECT_URL !== raw ||
-    process.env.VERCEL === "1" || process.env.VERCEL_ENV === "production") throw new StockPositionError("FIXTURE_REQUIRED")
+    !stockLaboratoryEnvironmentAllowed()) throw new StockPositionError("FIXTURE_REQUIRED")
   return { url, token }
 }
 

@@ -1,361 +1,221 @@
 "use client"
 
 import * as React from "react"
-import {
-  Download,
-  FileText,
-  Loader2,
-  Lock,
-  Paperclip,
-  ShieldAlert,
-  ShieldCheck,
-  Upload,
-} from "lucide-react"
+import { Camera, Check, FileText, FileUp, ImageIcon, Link2Off, Loader2, LoaderCircle, Lock, ShieldCheck } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type {
-  ComprovanteUploadDraft,
-  ConsultaFinanceiraSnapshot,
-  DocumentoComprovante,
-  OperacaoFeedback,
-} from "@/lib/gestor-money/contracts"
-import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
-import { formatarDataBR, formatarTamanhoArquivo } from "@/lib/gestor-money/money"
-import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { EmptyStateCard, ReceiptAttachmentInput, rotuloFormatoComprovante, StatusPill } from "./shared"
+  DOCUMENTO_MAX_BYTES, DOCUMENTO_UPLOAD_WEB_MAX_BYTES,
+  type ComprovanteUploadDraft, type ConsultaFinanceiraSnapshot, type DocumentoComprovante, type OperacaoFeedback,
+} from "@/lib/gestor-money/contracts"
+import type { AlvoComprovante, GestorMoneyGateway } from "@/lib/gestor-money/gateway"
+import { formatarCentavosBRL, formatarTamanhoArquivo, hojeSaoPaulo } from "@/lib/gestor-money/money"
+import { diaCurto, nomeDoMes } from "@/lib/gestor-money/transactions"
+import { Button } from "@/components/ui/button"
+import { reduzirImagem } from "./arquivos"
+import { Campo, CARTAO, Erro, Folha, Linha, Secao, TituloTela } from "./pecas"
+import { CaixaSelecao, EmptyStateCard, lerComprovante, rotuloFormatoComprovante, VALOR_OCULTO } from "./shared"
+import { seletorDoPerfil } from "./TransactionSheet"
 
-export function ReceiptsView({
-  snapshot,
-  gateway,
-  onMutationSuccess,
-}: {
+const semSinal = (centavos: string) => centavos.replace("-", "")
+
+export function ReceiptsView({ snapshot, gateway, oculto = false, onMutationSuccess }: {
   snapshot: ConsultaFinanceiraSnapshot
   gateway: GestorMoneyGateway
+  oculto?: boolean
   onMutationSuccess: (feedback: OperacaoFeedback) => Promise<void> | void
 }) {
-  const [draft, setDraft] = React.useState<ComprovanteUploadDraft | undefined>(undefined)
-  const [alvoSelecao, setAlvoSelecao] = React.useState<string>("nenhum")
-  const [uploading, setUploading] = React.useState(false)
-  const [downloadingId, setDownloadingId] = React.useState<string | null>(null)
-  const [error, setError] = React.useState<string | null>(null)
-  const [downloadStatus, setDownloadStatus] = React.useState<string | null>(null)
+  const camera = React.useRef<HTMLInputElement>(null)
+  const arquivo = React.useRef<HTMLInputElement>(null)
+  const [lendo, setLendo] = React.useState(false)
+  const [rascunho, setRascunho] = React.useState<ComprovanteUploadDraft | null>(null)
+  const [ligandoId, setLigandoId] = React.useState<string | null>(null)
+  const [abrindoId, setAbrindoId] = React.useState<string | null>(null)
+  const [aviso, setAviso] = React.useState<string | null>(null)
+  const [erro, setErro] = React.useState<string | null>(null)
 
-  const diag = snapshot.storageDiagnostico
-  const storageBloqueadoReal = gateway.mode === "real" && !(diag?.runtimeLiberado ?? false)
-  const modoDemonstracao = gateway.mode === "synthetic"
-  const movimentosRecentes = [...new Map(snapshot.eventos.map(evento => [evento.movimentoId, evento])).values()]
-    .sort((a, b) => b.ocorridoEm.localeCompare(a.ocorridoEm))
-    .slice(0, 10)
+  const bloqueado = gateway.mode === "real" && !(snapshot.storageDiagnostico?.runtimeLiberado ?? false)
+  const hoje = hojeSaoPaulo(new Date(snapshot.asOf))
+  const dia = (doc: DocumentoComprovante) => hojeSaoPaulo(new Date(doc.criadoEm))
+  const documentos = [...snapshot.documentos].sort((a, b) => b.criadoEm.localeCompare(a.criadoEm))
+  const soltos = documentos.filter(doc => !doc.alvoId && doc.estado !== "QUARENTENA")
+  const meses = [...new Set(documentos.map(doc => dia(doc).slice(0, 7)))]
+  const ligando = documentos.find(doc => doc.id === ligandoId)
 
-  const seletor =
-    snapshot.perfil.tipo === "PESSOAL"
-      ? ({ tipo: "PESSOAL", perfilId: snapshot.perfil.perfilId } as const)
-      : ({ tipo: "EMPRESA", perfilId: snapshot.perfil.perfilId, storeId: snapshot.perfil.storeId } as const)
+  const receber = async (escolhido: File | undefined) => {
+    if (!escolhido) return
+    setErro(null)
+    setAviso(null)
+    setLendo(true)
+    const lido = await lerComprovante(await reduzirImagem(escolhido), gateway.mode === "real" ? DOCUMENTO_UPLOAD_WEB_MAX_BYTES : DOCUMENTO_MAX_BYTES)
+    setLendo(false)
+    if (lido.ok) setRascunho(lido.rascunho)
+    else setErro(lido.erro)
+  }
 
-  const handleUpload = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!draft?.conteudoBase64) {
-      setError("Selecione um comprovante válido para enviar.")
-      return
-    }
-    setError(null)
-    setDownloadStatus(null)
-    setUploading(true)
+  const abrir = async (doc: DocumentoComprovante) => {
+    setErro(null)
+    setAviso(null)
+    setAbrindoId(doc.id)
     try {
-      let alvo: { tipo: "PAGAR" | "RECEBER" | "CONTA" | "MOVIMENTACAO"; id: string } | undefined
-      if (alvoSelecao !== "nenhum") {
-        const [tipo, ...rest] = alvoSelecao.split(":")
-        const id = rest.join(":")
-        if (id && (tipo === "CONTA" || tipo === "PAGAR" || tipo === "RECEBER" || tipo === "MOVIMENTACAO")) {
-          alvo = { tipo, id }
-        }
-      }
-      const doc = await gateway.enviarComprovante(seletor, {
-        nomeArquivo: draft.nomeArquivo,
-        conteudoBase64: draft.conteudoBase64,
-        ...(alvo ? { alvo } : {}),
-      })
-      setDraft(undefined)
-      setAlvoSelecao("nenhum")
-      await onMutationSuccess({
-        ok: true,
-        operacaoId: doc.id,
-        contratoG004: "G003_DOCUMENTO_REGISTRAR",
-        mensagem: `Comprovante “${doc.nomeArquivo}” guardado neste perfil.`,
-      })
+      const pronto = await gateway.obterDownloadComprovante(seletorDoPerfil(snapshot), doc.id)
+      const link = document.createElement("a")
+      link.href = pronto.signedUrl
+      link.download = pronto.documento.nomeArquivo
+      link.rel = "noopener noreferrer"
+      link.target = "_blank"
+      link.click()
+      setAviso(`Baixando “${pronto.documento.nomeArquivo}”.`)
     } catch {
-      setError("Não foi possível guardar o comprovante. Confira o arquivo e tente novamente.")
+      setErro("Não foi possível baixar o comprovante agora. Tente de novo.")
     } finally {
-      setUploading(false)
+      setAbrindoId(null)
     }
   }
 
-  const handleDownload = async (doc: DocumentoComprovante) => {
-    setError(null)
-    setDownloadStatus(null)
-    setDownloadingId(doc.id)
+  const guardar = async (alvo?: AlvoComprovante) => {
+    if (!rascunho?.conteudoBase64) return
+    const doc = await gateway.enviarComprovante(seletorDoPerfil(snapshot), { nomeArquivo: rascunho.nomeArquivo, conteudoBase64: rascunho.conteudoBase64, ...(alvo ? { alvo } : {}) })
+    setRascunho(null)
+    await onMutationSuccess({ ok: true, operacaoId: doc.id, contratoG004: "G003_DOCUMENTO_REGISTRAR", mensagem: "Comprovante guardado." })
+  }
+
+  const ligar = async (alvo?: AlvoComprovante) => {
+    if (!ligando || !alvo) return
+    await gateway.vincularComprovante(seletorDoPerfil(snapshot), ligando.id, alvo)
+    setLigandoId(null)
+    await onMutationSuccess({ ok: true, operacaoId: ligando.id, contratoG004: "G003_DOCUMENTO_REGISTRAR", mensagem: "Comprovante ligado ao lançamento." })
+  }
+
+  const entradaDeArquivo = { type: "file", className: "hidden", onChange: (e: React.ChangeEvent<HTMLInputElement>) => { void receber(e.target.files?.[0]); e.target.value = "" } } as const
+  return (
+    <div className="gm-toque mx-auto min-w-0 max-w-3xl" data-testid="gestor-money-comprovantes">
+      <TituloTela titulo="Comprovantes" />
+
+      <div data-testid="receipts-upload-card" className="grid grid-cols-[5fr_6fr] gap-2">
+        <input ref={camera} {...entradaDeArquivo} accept="image/*" capture="environment" />
+        <input ref={arquivo} {...entradaDeArquivo} accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" />
+        <Button type="button" variant="outline" disabled={bloqueado || lendo} className="min-w-0 bg-card px-1.5 font-semibold" onClick={() => camera.current?.click()}><Camera className="size-5 text-primary" />Tirar foto</Button>
+        <Button type="button" variant="outline" disabled={bloqueado || lendo} data-testid="btn-upload-comprovante" className="min-w-0 bg-card px-1.5 font-semibold" onClick={() => arquivo.current?.click()}><FileUp className="size-5 text-primary" />Escolher arquivo</Button>
+      </div>
+
+      {bloqueado && (
+        <div data-testid="storage-g003-status-card" className="mt-3 flex gap-3 rounded-[1.25rem] bg-(--gm-aviso) px-3.5 py-3 text-(--gm-aviso-texto)">
+          <Lock aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+          <div className="text-sm">
+            <p data-testid="storage-g003-status-badge" className="text-[15px] font-semibold">Indisponível</p>
+            <p data-testid="receipt-storage-blocked-notice">Guardar e baixar comprovantes está suspenso por segurança. Os seus arquivos continuam guardados.</p>
+          </div>
+        </div>
+      )}
+      {lendo && <p role="status" className="mt-3 flex items-center gap-2 text-[15px] text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-5 motion-safe:animate-spin" />Preparando o arquivo…</p>}
+      {aviso && <p role="status" data-testid="receipt-download-status" className="mt-3 rounded-2xl bg-accent px-3.5 py-3 text-sm text-accent-foreground [overflow-wrap:anywhere]">{aviso}</p>}
+      {erro && <div className="mt-3"><Erro testid="receipt-error-alert">{erro}</Erro></div>}
+
+      {soltos.length > 0 && !bloqueado && (
+        <button type="button" data-testid="receipt-link-notice" onClick={() => setLigandoId(soltos[0].id)}
+          className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-[1.25rem] bg-(--gm-aviso) px-3.5 py-2.5 text-left text-(--gm-aviso-texto) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          <Link2Off aria-hidden="true" className="size-5 shrink-0" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold">{soltos.length} sem lançamento</span>
+            <span className="block truncate text-sm">{soltos[0].nomeArquivo}, {diaCurto(dia(soltos[0]))}</span>
+          </span>
+          <span className="shrink-0 text-[15px] font-semibold">Ligar</span>
+        </button>
+      )}
+
+      <div data-testid="receipts-list">
+        {documentos.length === 0 ? (
+          <div className="mt-4">
+            <EmptyStateCard icon={<FileText className="size-5" />} title="Nenhum comprovante" description={bloqueado ? "Eles aparecem aqui quando o envio estiver disponível." : "Tire uma foto do recibo ou escolha um arquivo para guardar junto do lançamento."} />
+          </div>
+        ) : meses.map(mes => {
+          const doMes = documentos.filter(doc => dia(doc).startsWith(mes))
+          const nome = nomeDoMes(`${mes}-01`)
+          return (
+            <Secao key={mes} titulo={nome[0].toUpperCase() + nome.slice(1) + (mes.slice(0, 4) === hoje.slice(0, 4) ? "" : ` de ${mes.slice(0, 4)}`)} lado={`${doMes.length} ${doMes.length === 1 ? "arquivo" : "arquivos"}`}>
+              <ul className={cn(CARTAO, "divide-y divide-border")}>
+                {doMes.map(doc => {
+                  const Icone = abrindoId === doc.id ? Loader2 : doc.mime.startsWith("image/") ? ImageIcon : FileText
+                  const emAnalise = doc.estado === "QUARENTENA"
+                  return (
+                    <li key={doc.id} data-testid={`receipt-row-${doc.id}`}>
+                      <Linha testid={`download-receipt-${doc.id}`} semSeta disabled={bloqueado || emAnalise || abrindoId !== null} onClick={() => void abrir(doc)}
+                        icone={<Icone className={cn(abrindoId === doc.id && "motion-safe:animate-spin")} />} titulo={doc.alvoTitulo ?? doc.nomeArquivo}
+                        detalhe={`${doc.mime.startsWith("image/") ? "Foto" : rotuloFormatoComprovante(doc.mime)} · ${diaCurto(dia(doc))}${emAnalise ? " · em análise" : ""}`}
+                        valor={doc.alvoValorCentavos ? oculto ? VALOR_OCULTO : formatarCentavosBRL(semSinal(doc.alvoValorCentavos)) : undefined} />
+                    </li>
+                  )
+                })}
+              </ul>
+            </Secao>
+          )
+        })}
+      </div>
+
+      {!bloqueado && (
+        <p data-testid="storage-g003-status-card" className="mt-4 flex items-start gap-2 px-1 text-sm text-muted-foreground">
+          <ShieldCheck aria-hidden="true" className="mt-0.5 size-[1.125rem] shrink-0" />
+          {gateway.mode === "synthetic" ? "Na demonstração, os arquivos de teste somem quando você sai." : "Só quem tem acesso a este perfil vê os arquivos. Toque em um para baixar."}
+        </p>
+      )}
+
+      <Folha aberta={Boolean(rascunho)} onFechar={() => setRascunho(null)} titulo="Guardar comprovante" descricao="Escolha o lançamento deste comprovante." testid="dialog-guardar-comprovante">
+        {rascunho && <EscolherLancamento snapshot={snapshot} arquivo={rascunho} botao="Guardar" onConfirmar={guardar} />}
+      </Folha>
+      <Folha aberta={Boolean(ligando)} onFechar={() => setLigandoId(null)} titulo="Ligar a um lançamento" descricao="Escolha o lançamento deste comprovante." testid="dialog-ligar-comprovante">
+        {ligando && <EscolherLancamento key={ligando.id} snapshot={snapshot} arquivo={ligando} obrigatorio botao="Ligar" onConfirmar={ligar} />}
+      </Folha>
+    </div>
+  )
+}
+
+function EscolherLancamento({ snapshot, arquivo, obrigatorio, botao, onConfirmar }: {
+  snapshot: ConsultaFinanceiraSnapshot
+  arquivo: { nomeArquivo: string; mime: DocumentoComprovante["mime"]; bytes: number; conteudoBase64?: string }
+  obrigatorio?: boolean
+  botao: string
+  onConfirmar: (alvo?: AlvoComprovante) => Promise<void>
+}) {
+  const [escolha, setEscolha] = React.useState("")
+  const [enviando, setEnviando] = React.useState(false)
+  const [erro, setErro] = React.useState<string | null>(null)
+  const movimentos = [...new Map(snapshot.eventos.filter(e => !e.transferencia).map(e => [e.movimentoId, e])).values()].sort((a, b) => b.ocorridoEm.localeCompare(a.ocorridoEm)).slice(0, 40)
+  const imagem = arquivo.mime.startsWith("image/") && arquivo.conteudoBase64
+
+  const confirmar = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const corte = escolha.indexOf(":")
+    setErro(null)
+    setEnviando(true)
     try {
-      const res = await gateway.obterDownloadComprovante(seletor, doc.id)
-      setDownloadStatus(
-        `O download de “${res.documento.nomeArquivo}” fica disponível por ${res.expiresInSec} segundos.`
-      )
-      if (typeof window !== "undefined" && res.signedUrl) {
-        const anchor = document.createElement("a")
-        anchor.href = res.signedUrl
-        anchor.download = res.documento.nomeArquivo
-        anchor.rel = "noopener noreferrer"
-        anchor.target = "_blank"
-        anchor.click()
-      }
+      await onConfirmar(escolha ? { tipo: escolha.slice(0, corte) as AlvoComprovante["tipo"], id: escolha.slice(corte + 1) } : undefined)
     } catch {
-      setError("Não foi possível baixar o comprovante neste perfil.")
-    } finally {
-      setDownloadingId(null)
+      setErro("Não foi possível guardar agora. Confira a conexão e tente de novo.")
+      setEnviando(false)
     }
   }
 
   return (
-    <div className="space-y-6" data-testid="gestor-money-comprovantes">
-      <div>
-        <h2 className="font-display text-lg font-semibold text-foreground">Comprovantes privados</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Guarde recibos e documentos junto dos seus lançamentos.</p>
+    <form onSubmit={confirmar} className="mt-3 grid gap-4">
+      <div className="flex items-center gap-3">
+        {imagem
+          // eslint-disable-next-line @next/next/no-img-element -- prévia local do arquivo escolhido
+          ? <img src={`data:${arquivo.mime};base64,${arquivo.conteudoBase64}`} alt="Prévia do comprovante" className="size-20 shrink-0 rounded-2xl border border-border object-cover" />
+          : <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-2xl bg-muted">{arquivo.mime.startsWith("image/") ? <ImageIcon className="size-6" /> : <FileText className="size-6" />}</span>}
+        <p className="min-w-0 text-[15px]"><span className="block font-semibold [overflow-wrap:anywhere]">{arquivo.nomeArquivo}</span><span className="text-sm text-muted-foreground">{rotuloFormatoComprovante(arquivo.mime)} · {formatarTamanhoArquivo(arquivo.bytes)}</span></p>
       </div>
-
-      <div
-        data-testid="storage-g003-status-card"
-        className={cn(
-          "rounded-2xl border bg-card p-5 shadow-sm",
-          gateway.mode === "real" && !storageBloqueadoReal
-            ? "border-emerald-500/35"
-            : "border-amber-500/35"
+      <Campo rotulo="De qual lançamento é?" dica={obrigatorio ? undefined : "Se preferir, guarde agora e ligue depois."}>
+        {id => (
+          <CaixaSelecao id={id} data-testid="receipt-target" required={obrigatorio} value={escolha} onChange={e => setEscolha(e.target.value)}>
+            <option value="">{obrigatorio ? "Escolha o lançamento" : "Ligar depois"}</option>
+            {movimentos.length > 0 && <optgroup label="Movimentos deste mês">{movimentos.map(m => <option key={m.movimentoId} value={`MOVIMENTACAO:${m.movimentoId}`}>{diaCurto(m.dia)} · {m.descricao} · {formatarCentavosBRL(semSinal(m.valorCentavos))}</option>)}</optgroup>}
+            {snapshot.pagar.length > 0 && <optgroup label="Contas a pagar">{snapshot.pagar.slice(0, 40).map(t => <option key={t.id} value={`PAGAR:${t.id}`}>{t.descricao} · {formatarCentavosBRL(t.valorCentavos)}</option>)}</optgroup>}
+            {snapshot.receber.length > 0 && <optgroup label="Contas a receber">{snapshot.receber.slice(0, 40).map(t => <option key={t.id} value={`RECEBER:${t.id}`}>{t.descricao} · {formatarCentavosBRL(t.valorCentavos)}</option>)}</optgroup>}
+          </CaixaSelecao>
         )}
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-3">
-            <div
-              className={cn(
-                "flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl",
-                gateway.mode === "real" && !storageBloqueadoReal
-                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                  : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-              )}
-            >
-              {gateway.mode === "real" && !storageBloqueadoReal ? (
-                <ShieldCheck className="h-5 w-5" />
-              ) : (
-                <ShieldAlert className="h-5 w-5" />
-              )}
-            </div>
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-display text-sm font-semibold text-foreground">
-                  Armazenamento de comprovantes
-                </h3>
-                <span
-                  data-testid="storage-g003-status-badge"
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold",
-                    gateway.mode === "synthetic"
-                      ? "border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                      : storageBloqueadoReal
-                        ? "border-rose-500/30 bg-rose-500/12 text-rose-700 dark:text-rose-300"
-                        : "border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                  )}
-                >
-                  {storageBloqueadoReal && <Lock className="h-3 w-3" />}
-                  {modoDemonstracao
-                    ? "Demonstração"
-                    : storageBloqueadoReal
-                      ? "Indisponível"
-                      : "Disponível"}
-                </span>
-              </div>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                {modoDemonstracao
-                  ? "Arquivos de teste ficam disponíveis apenas durante a demonstração."
-                  : storageBloqueadoReal
-                    ? "Por segurança, o envio e o download estão suspensos neste ambiente."
-                    : "Seus arquivos ficam restritos ao perfil selecionado. Os links para download são temporários."}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Authenticated Upload Box */}
-      <div className="rounded-2xl border border-border bg-card p-5 shadow-sm" data-testid="receipts-upload-card">
-        <div className="mb-3 flex items-center gap-2">
-          <Upload className="h-4 w-4 text-primary" />
-          <h3 className="font-display text-sm font-semibold text-foreground">
-            Novo comprovante
-          </h3>
-        </div>
-        <form onSubmit={handleUpload} className="space-y-3.5">
-          <ReceiptAttachmentInput
-            value={draft}
-            onChange={setDraft}
-            disabled={uploading || storageBloqueadoReal}
-            storageDiagnostico={diag}
-            mode={gateway.mode}
-          />
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="gm-receipt-target" className="text-xs">Vincular a um registro (opcional)</Label>
-              <Select
-                value={alvoSelecao}
-                onValueChange={setAlvoSelecao}
-                disabled={uploading || storageBloqueadoReal}
-              >
-                <SelectTrigger id="gm-receipt-target" className="min-h-11 w-full rounded-xl text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="nenhum">Sem vínculo</SelectItem>
-                  {snapshot.contas
-                    .filter((c) => c.ativo)
-                    .map((c) => (
-                      <SelectItem key={`CONTA:${c.id}`} value={`CONTA:${c.id}`}>
-                        Conta · {c.nome}
-                      </SelectItem>
-                    ))}
-                  {snapshot.pagar.slice(0, 10).map((t) => (
-                    <SelectItem key={`PAGAR:${t.id}`} value={`PAGAR:${t.id}`}>
-                      Conta a pagar · {t.descricao}
-                    </SelectItem>
-                  ))}
-                  {snapshot.receber.slice(0, 10).map((t) => (
-                    <SelectItem key={`RECEBER:${t.id}`} value={`RECEBER:${t.id}`}>
-                      Conta a receber · {t.descricao}
-                    </SelectItem>
-                  ))}
-                  {movimentosRecentes.map((movimento) => (
-                    <SelectItem key={`MOVIMENTACAO:${movimento.movimentoId}`} value={`MOVIMENTACAO:${movimento.movimentoId}`}>
-                      Movimentação · {movimento.descricao}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-end justify-end">
-              <Button
-                type="submit"
-                size="sm"
-                className="min-h-11 w-full rounded-xl text-xs sm:w-auto"
-                disabled={uploading || storageBloqueadoReal || !draft?.conteudoBase64}
-                data-testid="btn-upload-comprovante"
-              >
-                {uploading ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                ) : storageBloqueadoReal ? (
-                  <Lock className="mr-1.5 h-3.5 w-3.5" />
-                ) : (
-                  <Upload className="mr-1.5 h-3.5 w-3.5" />
-                )}
-                {storageBloqueadoReal ? "Envio indisponível" : "Enviar comprovante"}
-              </Button>
-            </div>
-          </div>
-        </form>
-      </div>
-
-      {downloadStatus && (
-        <div
-          role="status"
-          data-testid="receipt-download-status"
-          className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
-        >
-          {downloadStatus}
-        </div>
-      )}
-
-      {error && (
-        <div
-          role="alert"
-          data-testid="receipt-error-alert"
-          className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300"
-        >
-          {error}
-        </div>
-      )}
-
-      {/* Private Receipts List */}
-      <div className="rounded-2xl border border-border bg-card p-5 shadow-sm" data-testid="receipts-list">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Paperclip className="h-4 w-4 text-primary" />
-            <h3 className="font-display text-sm font-semibold text-foreground">
-              Documentos do perfil ({snapshot.documentos.length})
-            </h3>
-          </div>
-        </div>
-
-        {snapshot.documentos.length === 0 ? (
-          <EmptyStateCard
-            icon={<FileText className="h-5 w-5" />}
-            title="Nenhum comprovante registrado"
-            description={
-              storageBloqueadoReal
-                ? "Seus comprovantes aparecerão aqui quando o envio estiver disponível."
-                : "Envie um comprovante acima ou anexe durante um lançamento para mantê-lo protegido neste perfil."
-            }
-          />
-        ) : (
-          <div className="space-y-2.5">
-            {snapshot.documentos.map((doc) => {
-              const emQuarentena = doc.estado === "QUARENTENA"
-              const bloqueado = emQuarentena || storageBloqueadoReal
-              return (
-                <div
-                  key={doc.id}
-                  data-testid={`receipt-row-${doc.id}`}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/20 px-4 py-3 text-xs"
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="min-w-0 break-words font-semibold text-foreground">{doc.nomeArquivo}</p>
-                      <StatusPill status={doc.estado} />
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      {rotuloFormatoComprovante(doc.mime)} · {formatarTamanhoArquivo(doc.bytes)} · Enviado em{" "}
-                      {formatarDataBR(doc.criadoEm)}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="min-h-11 shrink-0 rounded-xl text-xs"
-                    disabled={bloqueado || downloadingId === doc.id}
-                    data-testid={`download-receipt-${doc.id}`}
-                    onClick={() => void handleDownload(doc)}
-                  >
-                    {downloadingId === doc.id ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : bloqueado ? (
-                      <Lock className="mr-1.5 h-3.5 w-3.5" />
-                    ) : (
-                      <Download className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    {emQuarentena
-                      ? "Em análise"
-                      : storageBloqueadoReal
-                        ? "Download indisponível"
-                        : "Baixar"}
-                  </Button>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
-    </div>
+      </Campo>
+      {erro && <Erro>{erro}</Erro>}
+      <Button type="submit" data-testid="receipt-save" disabled={enviando} className="gm-toque-principal w-full font-semibold">{enviando ? <Loader2 className="size-5 motion-safe:animate-spin" /> : <Check className="size-5" />}{botao}</Button>
+    </form>
   )
 }

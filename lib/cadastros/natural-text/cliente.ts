@@ -103,6 +103,8 @@ export function interpretarTextoCliente(texto: unknown): ClientTextSuggestion {
 
 export type ClientEditorValues = Record<ClientTextField, string> & {
   tipo: "PF" | "PJ"; tags: string; observacoes: string; active: boolean
+  /** Partes do endereço que a fala e o contato importado não separam: `endereco` é a rua. */
+  numero?: string; bairro?: string; cep?: string
 }
 export type ClientEditorIdentity = Pick<ClientEditorValues, "tipo" | "documento" | "telefone" | "email">
 export function validateClientEditor(values: ClientEditorValues, original?: ClientEditorIdentity): Partial<Record<keyof ClientEditorValues, string>> {
@@ -112,6 +114,8 @@ export function validateClientEditor(values: ClientEditorValues, original?: Clie
   if (values.documento && (!/^[\d\s./-]+$/.test(values.documento) || !isValidClientDocument(values.documento) || normalizeDocumentDigits(values.documento).length !== (values.tipo === "PF" ? 11 : 14))) errors.documento = "CPF/CNPJ inválido ou incompatível com o tipo. Revise os dígitos."
   if (values.email && !validClientEmail(values.email)) errors.email = "Revise o email."
   if (values.uf && !UFS.has(values.uf.toUpperCase())) errors.uf = "Informe uma UF válida."
+  if (values.cep && values.cep.replace(/\D/g, "").length !== 8) errors.cep = "O CEP tem 8 números."
+  for (const [field, limit] of [["numero", 20], ["bairro", 120]] as const) if ((values[field] ?? "").length > limit) errors[field] = `Use até ${limit} caracteres.`
   for (const [field, limit] of [["email", 254], ["cidade", 120], ["endereco", 240], ["tags", 500], ["observacoes", 1000]] as const) if (values[field].length > limit) errors[field] = `Use até ${limit} caracteres.`
   if (original) {
     // Historical values may be represented without repair. Changed identity must be valid;

@@ -18,7 +18,15 @@ export interface DesktopBuildConfig {
   buildTime: string
 }
 
-export const PRODUCTION_ORIGIN = "https://omni-gestao-pro.vercel.app"
+/** Origem de Produção (domínio próprio, INFRA-OMNI-PRODUCTION-CUTOVER-007). */
+export const PRODUCTION_ORIGIN = "https://app.omnigestaopro.tech"
+
+/**
+ * Origem de Produção anterior. Nenhum build a usa como origem; ela só é aberta, no mesmo perfil,
+ * enquanto houver vendas pendentes gravadas nela (ver `legacy-drain.ts`), para que sincronizem
+ * antes da troca de domínio.
+ */
+export const LEGACY_PRODUCTION_ORIGIN = "https://omni-gestao-pro.vercel.app"
 
 /** Domínio legado: nunca pode ser carregado por nenhum canal. */
 export const FORBIDDEN_HOSTS = new Set(["omni-gestao-pi.vercel.app"])
@@ -63,7 +71,7 @@ export function validateOriginForChannel(channel: DesktopChannel, rawOrigin: unk
       return url.origin
     case "qa": {
       if (url.protocol !== "https:") throw new BuildConfigError("canal qa exige https")
-      if (url.origin === PRODUCTION_ORIGIN) {
+      if (url.origin === PRODUCTION_ORIGIN || url.origin === LEGACY_PRODUCTION_ORIGIN) {
         throw new BuildConfigError("canal qa não pode apontar para a origem de Produção")
       }
       if (

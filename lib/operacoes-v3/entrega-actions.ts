@@ -70,6 +70,8 @@ import {
   recursoEntregaSemCobrancaV3,
   supervisorRefDaDispensaV3,
 } from "./caixa-sessao-autorizacao";
+import { syncOsLoyaltyAccrualInTx } from "@/lib/loyalty/server/os-hook";
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger";
 
 type OSPayloadFull = OrdemServico & Record<string, unknown>;
 
@@ -677,7 +679,25 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
       next = current.payload as unknown as OSPayloadFull;
       protectedStock = { status: result.status, itens: result.movimentos.length };
     }
-    return { entregou: true as const, next, from, recebidoPor, projecaoFinanceira, autorizacaoSemCobranca, protectedStock };
+    // Omni Loyalty (C8): enfileira acúmulo da OS na entrega somente se quitada integralmente (deduped por os:{id}).
+    const loyaltyOs = await syncOsLoyaltyAccrualInTx(tx, {
+      storeId: sid,
+      osId: id,
+      osPayload: next,
+      titulo,
+      actorUserId: session.user.id,
+      now: agoraEntrega,
+    });
+    return {
+      entregou: true as const,
+      next,
+      from,
+      recebidoPor,
+      projecaoFinanceira,
+      autorizacaoSemCobranca,
+      protectedStock,
+      loyaltyEnqueued: loyaltyOs.enqueued,
+    };
   });
 
   if (!resultado.entregou) {
@@ -739,6 +759,10 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
     operador,
   });
 
+  if (resultado.loyaltyEnqueued) {
+    await triggerLoyaltyQueueBestEffort(sid, { workerTag: "os-entrega" });
+  }
+
   return redigirOSDoResultadoV3(next as unknown as OrdemServico, await podeVerCustosV3(storeId));
 }
 
@@ -786,6 +810,7 @@ export async function salvarAssinaturaRetiradaV3(storeId: string, osId: string, 
   });
   revalidatePath("/dashboard/operacoes-v3");
   revalidatePath("/dashboard/operacoes-v4-preview");
+
   return redigirOSDoResultadoV3(next as unknown as OrdemServico, await podeVerCustosV3(storeId));
 }
 
@@ -852,6 +877,7 @@ export async function adicionarFotoSaidaV3(
   });
   revalidatePath("/dashboard/operacoes-v3");
   revalidatePath("/dashboard/operacoes-v4-preview");
+
   return redigirOSDoResultadoV3(next as unknown as OrdemServico, await podeVerCustosV3(storeId));
 }
 
@@ -889,5 +915,6 @@ export async function removerFotoSaidaV3(storeId: string, osId: string, fotoId: 
   });
   revalidatePath("/dashboard/operacoes-v3");
   revalidatePath("/dashboard/operacoes-v4-preview");
+
   return redigirOSDoResultadoV3(next as unknown as OrdemServico, await podeVerCustosV3(storeId));
 }

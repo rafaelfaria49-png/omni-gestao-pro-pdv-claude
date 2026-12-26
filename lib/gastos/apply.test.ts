@@ -34,4 +34,16 @@ describe("G004 contratos puros", () => {
     expect(() => normalizarPropostaGasto({ ...p, quitar: true, valorCentavos: 1 })).toThrow()
     expect(normalizarPropostaGasto({ ...p, quitar: true }).tipo).toBe("PAGAR_TITULO")
   })
+  it("conta a pagar em parcelas exige soma exata, numeração completa e vencimentos em ordem", () => {
+    const parcela = (numero: number, valorCentavos: string, vencimento: string) => ({ numero, total: 2, valorCentavos, vencimento })
+    const conta = { tipo: "CONTA_PAGAR", descricao: "Fixture", valorCentavos: "101", dataGasto: "2026-12-01", vencimento: "2026-12-10" }
+    const [a, b] = [parcela(1, "51", "2026-12-10"), parcela(2, "50", "2027-01-10")]
+    expect(normalizarPropostaGasto({ ...conta, parcelas: [b, a] })).toMatchObject({ parcelas: [a, b] })
+    // Sem parcelas, a proposta (e o hash dela) continua igual à de antes.
+    expect(normalizarPropostaGasto(conta)).toEqual({ ...conta, moeda: "BRL" })
+    for (const parcelas of [[a], [a, { ...b, valorCentavos: "49" }], [a, { ...b, numero: 3 }], [a, { ...b, vencimento: "2026-12-10" }],
+      [{ ...a, vencimento: "2026-12-09" }, b], [{ ...a, cicloId: "ciclo" }, b]]) {
+      expect(() => normalizarPropostaGasto({ ...conta, parcelas })).toThrow()
+    }
+  })
 })

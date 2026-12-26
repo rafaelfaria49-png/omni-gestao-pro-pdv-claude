@@ -10,6 +10,8 @@
  * aqui — a UI mostra "não registrado" em vez de inventar.
  */
 
+import type { PdvReceiptLoyaltySummary } from "@/lib/loyalty/contracts"
+
 /** Item da venda. `acessorio` só existe quando houve seleção de modelo/cor (004C). */
 export type VendaDetalheItem = {
   id: string
@@ -135,6 +137,8 @@ export type VendaDetalhe = {
     document: string | null
     phone: string | null
   } | null
+  /** Resumo seguro do Clube persistido na venda (C7 · zero tokens secretos). */
+  loyalty?: PdvReceiptLoyaltySummary | null
 }
 
 /** URL canônica do detalhe. `full` liga o enriquecimento Enterprise (read-only). */

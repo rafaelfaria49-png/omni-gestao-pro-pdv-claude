@@ -71,7 +71,9 @@ export const MANIFESTO = [
   { db: "ops_v3_a2_qa_ci", envs: ["OPS_V3_A2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-foundation-a2-001/entrega-cancelamento.pg.test.ts"] },
   // OPS-V3-PRODUCT-CLOSURE-A3-001: corrida recusa do orçamento (HUB) × recebimento em lote do PDV no mesmo título.
   { db: "ops_v3_a3_qa_ci", envs: ["OPS_V3_A3_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-product-closure-a3-001/recusa-x-recebimento-lote.pg.test.ts"] },
-  { db: "aparelhos_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/aparelhos/aparelhos.pg.test.ts"] },
+  { db: "aparelhos_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/aparelhos/aparelhos.pg.test.ts", "test/aparelhos/imei-opcional.pg.test.ts"] },
+  // OMNI-PDV-DOCUMENTOS-WHATSAPP-001: central de documentos (PDF/WhatsApp) sem efeito em estoque/caixa/financeiro/garantia.
+  { db: "vendas_documentos_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/vendas-documentos/documentos-whatsapp.pg.test.ts"] },
   // OMNI-COMMERCIAL-ENTERPRISE-EVOLUTION-001: custos comerciais, preparação, implantação, brindes e retroativa.
   { db: "comercial_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/comercial/comercial.pg.test.ts", "test/comercial/negociacao.pg.test.ts", "test/comercial/cadastro-rapido.pg.test.ts", "test/comercial/os-aquisicao.pg.test.ts", "test/comercial/os-custos.pg.test.ts"] },
   // Compatibilidade com o banco ANTERIOR à migration comercial (o teste aplica o down.sql no banco próprio).
@@ -99,6 +101,11 @@ export const MANIFESTO = [
   // OPS-V3-PREMIUM-PRODUCTION-POLISH-001: regra canônica da garantia na abertura (servidor × cadastro real).
   { db: "ops_v3_polish_qa_ci", envs: ["OPS_V3_POLISH_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-production-polish-001/garantia-abertura.pg.test.ts"] },
   { db: "caixa_sessao_b2_qa_ci", envs: ["CAIXA_SESSAO_B2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/caixa-sessao-b2/sessao-posse.pg.test.ts"] },
+  // TABELA-TELAS-001: preços de telas por loja; a suíte reaplica a migration real (down + up) sobre o datamodel.
+  { db: "tabela_telas_ci", envs: ["TELAS_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/telas/telas.pg.test.ts"] },
+  // OMNI-LOYALTY GOAL 003 · C2/C3/C4-C8: carteira, ledger append-only, campanhas, fila, PDV, OS e reconciliação.
+  // Preparo "aparelhos" = migrations REAIS (CHECKs e gatilhos do Clube não estão no datamodel). Banco loyalty_* exigido pela fixture.
+  { db: "loyalty_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "LOYALTY_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/loyalty/c2-carteira.pg.test.ts", "test/loyalty/c3-fila.pg.test.ts", "test/loyalty/c4-c9-integration.pg.test.ts", "test/loyalty/c4-c8-core-integration.pg.test.ts", "test/loyalty/goal004-audit-hardening.pg.test.ts"] },
 ]
 
 const npx = process.platform === "win32" ? "npx.cmd" : "npx"
@@ -206,9 +213,16 @@ function main() {
           console.log("STOCK_MARKETPLACE_MIGRATION_DRIFT_ZERO")
         }
       }
+      const childEnv = { ...process.env, ...env }
+      if (["stock-position", "stock-atomic", "meli-parity"].includes(grupo.preparo)) {
+        // O laboratório de estoque recusa QUALQUER marcador VERCEL* (lab-env.mjs). O workflow
+        // declara VERCEL=0/VERCEL_ENV=development para as demais suítes; aqui o banco é
+        // descartável no loopback, então os marcadores saem só do processo destas suítes.
+        for (const k of Object.keys(childEnv)) if (/^(NEXT_PUBLIC_)?VERCEL(_|$)/.test(k)) delete childEnv[k]
+      }
       const r = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...grupo.arquivos, "--maxWorkers=1",
           "--testTimeout=" + (grupo.preparo === "stock-atomic" ? "180000" : "120000"), "--hookTimeout=120000"], {
-        env: { ...process.env, ...env },
+        env: childEnv,
         stdio: "inherit",
       })
       if (r.status !== 0) {

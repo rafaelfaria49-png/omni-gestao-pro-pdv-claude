@@ -96,7 +96,7 @@ try {
     report.availabilityBeforeInstall = await supportOf(page)
     if (report.availabilityBeforeInstall === "downloadable") {
       await page.getByRole("button", { name: "Instalar voz local pt-BR" }).click()
-      await page.getByRole("button", { name: "Ditar por voz" }).waitFor({ timeout: 10 * 60_000 })
+      await page.getByRole("button", { name: "Falar o cliente" }).waitFor({ timeout: 10 * 60_000 })
       report.installPerformed = true
     }
     report.availabilityAfterInstall = await supportOf(page)
@@ -132,20 +132,20 @@ try {
     await activate.click()
     report.offlineActivationClicked = true
   }
-  await page.getByRole("button", { name: "Ditar por voz" }).waitFor({ timeout: 30_000 }).catch(() => {})
+  await page.getByRole("button", { name: "Falar o cliente" }).waitFor({ timeout: 30_000 }).catch(() => {})
   report.availabilityOfflineAfterActivation = await supportOf(page)
   if (report.availabilityOfflineAfterActivation !== "available") {
     report.result = "NOT_RUN_LOCAL_PACK_UNAVAILABLE"
     throw Object.assign(new Error(`pt-BR on-device pack is ${report.availabilityOfflineAfterActivation}`), { expected: true })
   }
-  await page.getByRole("button", { name: "Ditar por voz" }).click()
+  await page.getByRole("button", { name: "Falar o cliente" }).click()
   const startedAt = Date.now()
   await page.waitForTimeout(Math.ceil(wavSeconds * 1000) + 1500)
   if (await page.getByRole("button", { name: "Parar ditado" }).isEnabled().catch(() => false)) await page.getByRole("button", { name: "Parar ditado" }).click()
-  await page.getByRole("button", { name: "Ditar por voz" }).waitFor({ timeout: 20_000 })
+  await page.getByRole("button", { name: "Falar o cliente" }).waitFor({ timeout: 20_000 })
   report.captureMs = Date.now() - startedAt
   report.engineStarts = await page.evaluate(() => window.__engineStarts)
-  report.statusMessage = await page.locator("[aria-live=polite]").first().innerText()
+  report.statusMessage = await page.locator("[id$=voice-status]").first().innerText()
   report.transcriptInEditor = await page.getByLabel("Descreva o novo cliente").inputValue()
   report.autoInterpretedOrSaved = await page.evaluate(() => window.__interpretations.length + window.__saves.length)
   if (report.transcriptInEditor.trim()) {

@@ -1,6 +1,7 @@
 import "server-only"
 import { createHash } from "node:crypto"
 import type { Prisma, PrismaClient } from "@/generated/prisma"
+import { stockLaboratoryEnvironmentAllowed } from "./lab-env.mjs"
 import { validateImei } from "@/lib/aparelhos/imei"
 import { abs, quantityLimit, unitFor, type Measure } from "./contracts"
 import { classifyPositionProduct } from "./profile"
@@ -26,7 +27,7 @@ export function atomicFixtureConfigured() {
 }
 
 export async function openAtomicStockTx(tx: StockAtomicTx, storeId: string): Promise<AtomicScope> {
-  if (!atomicFixtureConfigured() || !storeId.trim() || ["preview", "production"].includes(process.env.VERCEL_ENV ?? "")) {
+  if (!atomicFixtureConfigured() || !storeId.trim() || !stockLaboratoryEnvironmentAllowed()) {
     throw new AtomicStockError("ATOMIC_FIXTURE_REQUIRED")
   }
   const fixture = foundationFixtureUrl()

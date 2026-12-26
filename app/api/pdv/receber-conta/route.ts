@@ -30,6 +30,8 @@ import {
 import { createMovimentacaoEntradaFromReceber } from "@/lib/financeiro/services/movimentacoes-service"
 import { verificarPeriodoFechado } from "@/lib/financeiro/services/fechamento-service"
 import { logAuditoriaFinanceira, extractAuditoriaActor } from "@/lib/financeiro/services/auditoria-actor"
+import { syncOsLoyaltyFromSettledTituloInTx } from "@/lib/loyalty/server/os-hook"
+import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 import { PAY_EPS } from "@/lib/financeiro/contracts/valores"
 import { momentoDaOperacao, operacaoEstornadaNoLedger } from "@/lib/financeiro/recibo-recebimento"
 import type { Prisma } from "@/generated/prisma"
@@ -315,7 +317,13 @@ export async function POST(request: Request) {
         },
       })
 
-      return { kind: "ok" as const, titulo: res.data, valorMov }
+      const loyaltyOs = await syncOsLoyaltyFromSettledTituloInTx(tx, {
+        storeId,
+        titulo: res.data,
+        actorUserId: session?.user?.id || userLabel || "pdv-receber-conta",
+      })
+
+      return { kind: "ok" as const, titulo: res.data, valorMov, loyaltyEnqueued: loyaltyOs.enqueued }
     }, TX_OPTS)
 
     if (outcome.kind === "erro") {
@@ -334,6 +342,9 @@ export async function POST(request: Request) {
     const replay = outcome.kind === "replay"
 
     if (!replay) {
+      if ("loyaltyEnqueued" in outcome && outcome.loyaltyEnqueued) {
+        await triggerLoyaltyQueueBestEffort(storeId, { workerTag: "pdv-receber-conta" })
+      }
       void logAuditoriaFinanceira({
         storeId,
         entidade: "receber",

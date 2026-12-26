@@ -124,6 +124,7 @@
   ],
   "exclude": [
     "node_modules",
+    "dist/selfhost",
     "apps/desktop",
     ".next/types/**",
     ".next/dev/types/**",

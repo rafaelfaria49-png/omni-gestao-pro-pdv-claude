@@ -12,6 +12,13 @@
  * Nenhuma prova sozinha basta. Ausência, Preview, URL única, projeto legado,
  * localhost e qualquer identidade incompleta recusam. Não existe flag operacional
  * fiscal para ligar ou desligar esta barreira.
+ *
+ * SELF-HOST (INFRA-OMNI-LINUX-RELEASE-004): equivalência com as MESMAS duas provas —
+ * (1) host do request === `WSDL_CANONICAL_SELFHOST_HOST`, constante VERSIONADA em código
+ * (nunca env), e (2) `selfhostProductionAuthority === true` (= `isSelfhostProductionAuthority`:
+ * NODE_ENV, plataforma selfhost sem VERCEL*, env production, deployment canônico, SHA da
+ * release). A constante nasce `null` ⇒ o self-host recusa até o domínio canônico ser
+ * decidido e gravado por commit revisado. O caminho Vercel não muda.
  */
 import {
   isCanonicalVercelProject,
@@ -21,10 +28,17 @@ import {
 
 export const WSDL_CANONICAL_PRODUCTION_HOST = "omni-gestao-pro.vercel.app" as const
 
+/** Host canônico de produção self-host. `null` = superfície WSDL fechada no self-host. */
+export const WSDL_CANONICAL_SELFHOST_HOST: string | null = null
+
 export type WsdlCanonicalProductionSurfaceInput = {
   readonly requestUrl: string
   readonly vercelEnv: unknown
   readonly vercelProjectId: unknown
+  /** Resultado de `isSelfhostProductionAuthority` sobre o ambiente do processo; ausente/false = caminho Vercel. */
+  readonly selfhostProductionAuthority?: boolean
+  /** Só para testes: substitui `WSDL_CANONICAL_SELFHOST_HOST`. */
+  readonly selfhostCanonicalHost?: string | null
 }
 
 export const WSDL_CANONICAL_PRODUCTION_SURFACE_REASON = Object.freeze({
@@ -69,6 +83,7 @@ function decision(
 
 function inspectRequestIdentity(
   requestUrl: string,
+  expectedHost: string = WSDL_CANONICAL_PRODUCTION_HOST,
 ):
   | { readonly ok: true }
   | {
@@ -91,7 +106,7 @@ function inspectRequestIdentity(
   ) {
     return { ok: false, reason: WSDL_CANONICAL_PRODUCTION_SURFACE_REASON.REQUEST_IDENTITY_UNPROVEN }
   }
-  if (parsed.hostname !== WSDL_CANONICAL_PRODUCTION_HOST) {
+  if (parsed.hostname !== expectedHost) {
     return { ok: false, reason: WSDL_CANONICAL_PRODUCTION_SURFACE_REASON.REQUEST_HOST_NOT_CANONICAL }
   }
   return { ok: true }
@@ -104,6 +119,20 @@ function inspectRequestIdentity(
 export function evaluateWsdlCanonicalProductionSurface(
   input: WsdlCanonicalProductionSurfaceInput,
 ): WsdlCanonicalProductionSurfaceDecision {
+  if (input.selfhostProductionAuthority === true) {
+    const host = input.selfhostCanonicalHost !== undefined ? input.selfhostCanonicalHost : WSDL_CANONICAL_SELFHOST_HOST
+    if (typeof host !== "string" || host === "" || host === WSDL_CANONICAL_PRODUCTION_HOST) {
+      return decision(false, WSDL_CANONICAL_PRODUCTION_SURFACE_REASON.REQUEST_HOST_NOT_CANONICAL)
+    }
+    const selfhostRequest = inspectRequestIdentity(input.requestUrl, host)
+    if (!selfhostRequest.ok) return decision(false, selfhostRequest.reason)
+    // Self-host nunca herda identidade Vercel: qualquer VERCEL_* junto invalida.
+    if (input.vercelEnv !== undefined || input.vercelProjectId !== undefined) {
+      return decision(false, WSDL_CANONICAL_PRODUCTION_SURFACE_REASON.RUNTIME_IDENTITY_UNPROVEN)
+    }
+    return decision(true, WSDL_CANONICAL_PRODUCTION_SURFACE_REASON.ALLOWED)
+  }
+
   const requestIdentity = inspectRequestIdentity(input.requestUrl)
   if (!requestIdentity.ok) return decision(false, requestIdentity.reason)
 

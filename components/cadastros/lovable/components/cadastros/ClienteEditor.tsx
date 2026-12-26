@@ -1,13 +1,20 @@
 "use client"
 
-import React, { useEffect, useId, useRef, useState } from "react"
-import { Download, Loader2, Mic, MicOff, RefreshCw, Square, WandSparkles, X } from "lucide-react"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import type { ClienteDTO } from "@/app/actions/cadastros"
+import React, { useEffect, useId, useRef, useState, type ReactNode } from "react"
+import { ClipboardList, ContactRound, Download, Loader2, Mic, MicOff, Phone, QrCode, RefreshCw, Square, X } from "lucide-react"
+import { cn } from "@/lib/utils"
+import { conferirTelefoneCliente, type ClienteDTO } from "@/app/actions/cadastros"
+import { buscarEnderecoPorCep } from "@/app/actions/cadastro-consultas"
 import { interpretarClienteTextoLivre, salvarClienteRevisado } from "@/app/actions/cliente-texto-livre"
-import { aplicarSugestaoCliente, validateClientEditor, type ClientEditorValues } from "@/lib/cadastros/natural-text/cliente"
+import { normalizeClientPhoneDigits, toPhoneSignal } from "@/lib/cadastros/client-identity/phone"
+import { cepCompleto, mascararCep } from "@/lib/cadastros/consulta-publica"
+import { aplicarSugestaoCliente, validateClientEditor, validClientPhone, type ClientEditorValues } from "@/lib/cadastros/natural-text/cliente"
 import { CLIENT_TEXT_FIELDS, CLIENT_TEXT_LABELS, CLIENT_TEXT_LIMIT, type ClientTextField, type ClientTextSuggestion } from "@/lib/cadastros/natural-text/cliente-types"
-import { Input, Select, Textarea } from "./ui-kit"
+import { formatPhoneBrDisplay } from "@/lib/phone-br"
+import { AvisoExistente, CampoGrande, CartaoFicha, Conferencia, Escolhas, FaixaCaptura, FichaColunas, RodapeFicha, type ItemConferencia } from "./ficha-comum"
+import { Avatar, semTraco } from "./listas"
+import { AreaTexto, botao, Campo, Entrada, FichaJanela, Linha, TituloSecao, useCelular, useFocoPreso } from "./produto-ficha/estrutura"
+import { SugestoesNomes } from "./sugestoes-nomes"
 import { ClienteVcardImport } from "./ClienteVcardImport"
 import type { VcardDraft } from "@/lib/cadastros/vcard/cliente"
 import {
@@ -19,12 +26,23 @@ import { classifyVoiceDiagnostic, runNativeLocalProbe, type VoiceDiagnostic } fr
 import type { VoiceBrowserSession } from "@/lib/cadastros/voice-capture/browser"
 import type { VoiceCaptureEvent } from "@/lib/cadastros/voice-capture/types"
 
-type Props = { storeId: string; editing: ClienteDTO | null; onClose: () => void; onSaved: () => void | Promise<void> }
+type Props = {
+  storeId: string; editing: ClienteDTO | null; onClose: () => void; onSaved: () => void | Promise<void>
+  /** Etiquetas já usadas nos clientes da loja, para escolher em vez de digitar. */
+  etiquetas?: readonly string[]
+  /** Leva ao cadastro que já usa o telefone digitado. */
+  onOpenCliente?: (cliente: ClienteDTO) => void
+}
 type VoiceSupport = LocalVoiceSupport | { status: "checking" } | { status: "disabled" }
-const empty = (value?: string) => value === "—" ? "" : value ?? ""
-const button = "min-h-10 rounded-lg border border-border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+type CampoFicha = ClientTextField | "numero" | "bairro" | "cep"
+type TelefoneConferido = { digitos: string; estado: "conferindo" | "novo" | "falhou" } | { digitos: string; estado: "repetido"; cliente: ClienteDTO }
+/** Origem dos campos que a busca de CEP preencheu; os outros dizem de onde vieram embaixo do campo. */
+const PELO_CEP = "Preenchido pelo CEP"
+const CAMPOS_CEP = ["endereco", "bairro", "cidade", "uf"] as const
+const button = cn(botao.contorno, "h-11 shrink-0 px-4")
 // 44 px touch target for the controls that live inside the description field.
-const fieldButton = "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+const fieldButton = cn(botao.contorno, "h-11 w-11 shrink-0 rounded-full")
+const atalho = "h-[60px] shrink-0 rounded-xl px-[18px]"
 const seconds = (ms: number) => `0:${String(Math.min(59, Math.floor(ms / 1000))).padStart(2, "0")}`
 const supportQuery = { lang: CLIENT_VOICE_POLICY.lang, timeoutMs: CLIENT_VOICE_POLICY.availabilityTimeoutMs }
 const ms = (value: number | undefined) => value === undefined ? "—" : `${value} ms`
@@ -37,30 +55,35 @@ function diagnosticDetails(d: VoiceDiagnostic) {
 }
 
 export function ClienteEditorDialog({ open, ...props }: Props & { open: boolean }) {
-  const descriptionId = useId()
-  return <Dialog open={open} onOpenChange={(next) => { if (!next) props.onClose() }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl" aria-describedby={descriptionId}>
-      <DialogHeader>
-        <DialogTitle>{props.editing ? "Editar cliente" : "Novo cliente"}</DialogTitle>
-        <DialogDescription><span id={descriptionId}>Colete apenas os dados necessários ao atendimento. Revise antes de salvar.</span></DialogDescription>
-      </DialogHeader>
-      {open && <ClienteEditor key={`${props.storeId}:${props.editing?.id ?? "new"}`} {...props} />}
-    </DialogContent>
-  </Dialog>
+  return open ? <ClienteEditor key={`${props.storeId}:${props.editing?.id ?? "new"}`} {...props} /> : null
 }
 
 /** This is the real HUB editor. Captures and suggestions live only in this mount. */
-export function ClienteEditor({ storeId, editing, onClose, onSaved }: Props) {
+export function ClienteEditor({ storeId, editing, etiquetas, onClose, onSaved, onOpenCliente }: Props) {
   const id = useId()
-  const [values, setValues] = useState<ClientEditorValues>(() => ({
-    nome: empty(editing?.nome), telefone: empty(editing?.telefone), documento: empty(editing?.documento),
-    email: empty(editing?.email), cidade: empty(editing?.cidade), endereco: empty(editing?.endereco), uf: empty(editing?.uf),
-    tipo: editing?.tipo ?? "PF", tags: editing?.tags?.join(", ") ?? "", observacoes: empty(editing?.observacoes), active: editing?.status !== "Inativo",
-  }))
+  const celular = useCelular()
+  const [values, setValues] = useState<ClientEditorValues>(() => {
+    // Endereço em partes quando o cadastro as tem; senão a linha única antiga fica em Rua.
+    const { rua, ...partes } = editing?.enderecoPartes ?? { rua: semTraco(editing?.endereco) }
+    return {
+      nome: semTraco(editing?.nome), telefone: semTraco(editing?.telefone), documento: semTraco(editing?.documento),
+      email: semTraco(editing?.email), cidade: semTraco(editing?.cidade), endereco: rua, uf: semTraco(editing?.uf), ...partes,
+      tipo: editing?.tipo ?? "PF", tags: editing?.tags?.join(", ") ?? "", observacoes: semTraco(editing?.observacoes), active: editing?.status !== "Inativo",
+    }
+  })
+  /** No celular o cadastro novo começa só pelo telefone e pelos atalhos. */
+  const [passo, setPasso] = useState<"inicio" | "dados">(editing ? "dados" : "inicio")
+  const [painel, setPainel] = useState<"texto" | "contato" | "qr" | null>(null)
+  const [conferido, setConferido] = useState<TelefoneConferido | null>(null)
+  const [buscandoCep, setBuscandoCep] = useState(false)
+  const [avisoCep, setAvisoCep] = useState("")
+  const cepSerial = useRef(0)
+  const janelaRef = useRef<HTMLDivElement | null>(null)
+  useFocoPreso(janelaRef)
   const [text, setText] = useState("")
   const [suggestion, setSuggestion] = useState<ClientTextSuggestion | null>(null)
   const [revised, setRevised] = useState<Set<ClientTextField>>(new Set())
-  const [origins, setOrigins] = useState<Partial<Record<ClientTextField, string>>>({})
+  const [origins, setOrigins] = useState<Partial<Record<CampoFicha, string>>>({})
   const [interpreting, setInterpreting] = useState(false)
   const [saving, setSaving] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
@@ -100,12 +123,12 @@ export function ClienteEditor({ storeId, editing, onClose, onSaved }: Props) {
   const extractedLabel = source === "voice" ? "Extraído da transcrição por voz" : "Extraído do texto"
   useEffect(() => {
     const lifecycle = mounted, pending = request, session = voiceSession, draining = voiceDraining, sessions = voiceSerial, supports = supportSerial
-    const probing = probeHandle, probes = probeSerial
+    const probing = probeHandle, probes = probeSerial, ceps = cepSerial
     lifecycle.current = true
     return () => {
       lifecycle.current = false; pending.current++
       // Close, store switch, cancel and navigation unmount the editor: stop the engine silently.
-      sessions.current++; supports.current++; probes.current++
+      sessions.current++; supports.current++; probes.current++; ceps.current++
       session.current?.dispose(); session.current = null
       draining.current?.dispose(); draining.current = null
       probing.current?.cancel(); probing.current = null
@@ -150,6 +173,52 @@ export function ClienteEditor({ storeId, editing, onClose, onSaved }: Props) {
     setVoice((v) => ({ ...v, sessionTranscript: "", interim: "" }))
   }, [voice.status, voice.sessionTranscript])
 
+  useEffect(() => { if (!editing && !celular) document.getElementById(`${id}-telefone`)?.focus() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Telefone completo e diferente do gravado: pergunta à loja se alguém já o usa.
+  const sinal = toPhoneSignal(values.telefone)
+  const telefoneNovo = sinal.present && sinal.digits !== normalizeClientPhoneDigits(editing?.telefone) ? sinal.digits : ""
+  useEffect(() => {
+    if (!telefoneNovo) { setConferido(null); return }
+    let atual = true
+    setConferido({ digitos: telefoneNovo, estado: "conferindo" })
+    const espera = setTimeout(() => {
+      conferirTelefoneCliente(storeId, telefoneNovo, editing?.id).then(
+        (r) => {
+          if (!atual) return
+          setConferido(!r.ok ? { digitos: telefoneNovo, estado: "falhou" }
+            : r.cliente ? { digitos: telefoneNovo, estado: "repetido", cliente: r.cliente } : { digitos: telefoneNovo, estado: "novo" })
+        },
+        () => { if (atual) setConferido({ digitos: telefoneNovo, estado: "falhou" }) },
+      )
+    }, 350)
+    return () => { atual = false; clearTimeout(espera) }
+  }, [telefoneNovo, storeId, editing?.id])
+  const conferencia = conferido?.digitos === telefoneNovo ? conferido : null
+  const repetido = conferencia?.estado === "repetido" ? conferencia.cliente : null
+
+  /** O CEP preenche campo vazio, ou que outra busca tinha preenchido. O que a pessoa escreveu fica. */
+  async function buscarCep() {
+    if (!cepCompleto(values.cep)) { setErrors((e) => ({ ...e, cep: "O CEP tem 8 números." })); document.getElementById(`${id}-cep`)?.focus(); return }
+    const serial = ++cepSerial.current
+    setBuscandoCep(true)
+    setAvisoCep("")
+    try {
+      const r = await buscarEnderecoPorCep(storeId, values.cep!)
+      if (serial !== cepSerial.current) return
+      if (!r.ok) { setAvisoCep(r.message); return }
+      const achado = { endereco: r.endereco.rua, bairro: r.endereco.bairro, cidade: r.endereco.cidade, uf: r.endereco.uf }
+      const campos = CAMPOS_CEP.filter((f) => achado[f] && (!(values[f] ?? "").trim() || origins[f] === PELO_CEP))
+      setValues((v) => ({ ...v, cep: r.endereco.cep, ...Object.fromEntries(campos.map((f) => [f, achado[f]])) }))
+      setOrigins((o) => ({ ...o, ...Object.fromEntries(campos.map((f) => [f, PELO_CEP])) }))
+      setErrors((e) => ({ ...e, ...Object.fromEntries(campos.map((f) => [f, undefined])) }))
+      setConfirmed(false)
+      setAvisoCep(campos.length ? "Preenchido pelo CEP. Confira os azuis." : "Achei o CEP. O que você já escreveu foi mantido.")
+      document.getElementById(`${id}-${achado.endereco ? "numero" : "endereco"}`)?.focus()
+    } catch { if (serial === cepSerial.current) setAvisoCep("A busca de CEP não respondeu. Preencha o endereço à mão ou tente de novo.") }
+    finally { if (serial === cepSerial.current) setBuscandoCep(false) }
+  }
+
   function refreshSupport() {
     if (editing || !CLIENT_VOICE_POLICY.enabled) return
     const serial = ++supportSerial.current
@@ -184,6 +253,7 @@ export function ClienteEditor({ storeId, editing, onClose, onSaved }: Props) {
     setAutoStopped(false)
     setElapsedMs(0)
     setDiag(null)
+    setPainel("texto")
     textBeforeVoice.current = text
     voiceStartedAt.current = Date.now()
     const current = () => mounted.current && serial === voiceSerial.current
@@ -277,7 +347,9 @@ export function ClienteEditor({ storeId, editing, onClose, onSaved }: Props) {
     setValues((v) => ({ ...v, [field]: value }))
     setConfirmed(false)
     setErrors((e) => ({ ...e, [field]: undefined }))
-    if (CLIENT_TEXT_FIELDS.includes(field as ClientTextField)) setOrigins((o) => ({ ...o, [field]: "Editado pelo operador" }))
+    // Mexeu no campo: deixa de ser azul, o texto passa a ser da pessoa.
+    setOrigins((o) => ({ ...o, [field]: undefined }))
+    if (field === "cep") { cepSerial.current++; setBuscandoCep(false); setAvisoCep("") }
   }
   async function interpret() {
     const serial = ++request.current
@@ -302,6 +374,8 @@ export function ClienteEditor({ storeId, editing, onClose, onSaved }: Props) {
     setOrigins(nextOrigins)
     setConfirmed(false)
     discard()
+    setPainel(null)
+    setPasso("dados")
     setMessage("Sugestões aplicadas aos campos vazios. Revise e confirme os dados abaixo.")
   }
   /** Contato importado (vCard): só preenche o formulário; a revisão e o salvar seguem os mesmos. */
@@ -318,10 +392,11 @@ export function ClienteEditor({ storeId, editing, onClose, onSaved }: Props) {
     event.preventDefault()
     if (submitting.current || interpreting || voiceActive || !confirmed) return
     const nextErrors = validateClientEditor(values, editing ? {
-      tipo: editing.tipo, documento: empty(editing.documento), telefone: empty(editing.telefone), email: empty(editing.email),
+      tipo: editing.tipo, documento: semTraco(editing.documento), telefone: semTraco(editing.telefone), email: semTraco(editing.email),
     } : undefined)
     setErrors(nextErrors)
-    if (Object.keys(nextErrors).length) { setMessage("Corrija os campos indicados antes de salvar."); return }
+    const comErro = Object.keys(nextErrors)[0]
+    if (comErro) { setMessage("Corrija os campos indicados antes de salvar."); document.getElementById(`${id}-${comErro}`)?.focus(); return }
     submitting.current = true
     request.current++
     setSaving(true)
@@ -342,113 +417,260 @@ export function ClienteEditor({ storeId, editing, onClose, onSaved }: Props) {
     finally { submitting.current = false; if (mounted.current) setSaving(false) }
   }
 
-  return <form onSubmit={save} noValidate autoComplete="off" className="min-w-0 space-y-5">
-    {!editing && <section aria-label="Cadastro assistido por texto ou voz" className="space-y-3 rounded-lg border border-border bg-muted/30 p-3 sm:p-4">
-      <div className="flex items-center gap-2 text-sm font-semibold"><WandSparkles aria-hidden="true" className="h-4 w-4 text-primary" />Preencher por descrição</div>
-      <label htmlFor={`${id}-text`} className="block text-sm">Descreva o novo cliente</label>
-      {/* The microphone lives inside the description field; it only feeds this text. */}
-      <div className="relative min-w-0" data-voice-field={voice.status}>
-        <Textarea id={`${id}-text`} value={displayedText} maxLength={CLIENT_TEXT_LIMIT} rows={4} disabled={saving} readOnly={voiceActive}
-          placeholder="Novo cliente…, telefone…, mora em…; Endereço:…; Cidade:…" aria-describedby={`${id}-capture-help ${id}-voice-status`}
-          className={`pr-16 ${voiceActive ? (voice.provisional ? "pb-28" : "pb-20") : ""}`}
-          onChange={(e) => {
-            if (voiceActive) return
-            request.current++; setInterpreting(false); setSuggestion(null); setText(e.target.value); setMessage("")
-            if (!e.target.value.trim()) setSource("text")
-          }} />
-        {voiceActive ? <div role="group" aria-label="Controles do ditado" className="absolute inset-x-2 bottom-2 min-w-0 space-y-1 rounded-md border border-border bg-background/95 p-1.5">
-          {voice.provisional && <div className="min-w-0 px-1" title="Texto provisório, ainda não confirmado pelo navegador">
-            <p className="text-[11px] font-medium text-muted-foreground">Provisório · ainda não confirmado</p>
-            <p className="min-w-0 truncate text-xs italic text-foreground">{voice.provisional}</p>
-          </div>}
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span aria-hidden="true" className="ml-1 h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-destructive" />
-            <span className="min-w-0 flex-1 leading-tight">
-              <span className="block truncate text-xs font-medium" aria-live="polite">{voice.status === "listening" ? clientVoiceStage(diag) : "Finalizando no dispositivo…"}</span>
-              <span className="block text-[11px] tabular-nums text-muted-foreground" aria-hidden="true">{seconds(elapsedMs)}/{seconds(CLIENT_VOICE_POLICY.maxDurationMs)}</span>
-            </span>
-            <button type="button" className={fieldButton} aria-label="Parar ditado" title="Parar ditado" disabled={voice.status !== "listening"} onClick={() => voiceSession.current?.stop()}><Square aria-hidden="true" className="h-4 w-4" /></button>
-            <button type="button" className={fieldButton} aria-label="Cancelar ditado" title="Cancelar ditado" onClick={cancelVoice}><X aria-hidden="true" className="h-4 w-4" /></button>
-          </div>
-        </div> : <div className="absolute bottom-2 right-2">
-          {support.status === "downloadable" ? <button type="button" className={fieldButton} aria-label={installing ? "Instalando voz local…" : "Instalar voz local pt-BR"} title="Instalar voz local pt-BR" disabled={installing || saving} onClick={installVoice} aria-describedby={`${id}-voice-status`}>
-            {installing ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Download aria-hidden="true" className="h-4 w-4" />}
-          </button> : support.status === "downloading" ? <button type="button" className={fieldButton} aria-label="Verificar voz local" title="Verificar voz local" disabled={saving} onClick={refreshSupport} aria-describedby={`${id}-voice-status`}>
-            <RefreshCw aria-hidden="true" className="h-4 w-4" />
-          </button> : <button type="button" className={`${fieldButton} ${support.status === "available" ? "border-primary text-primary" : ""}`}
-            aria-label={support.status === "checking" ? "Verificando voz local…" : support.status === "available" ? "Ditar por voz" : "Voz indisponível"}
-            title={support.status === "available" ? "Ditar por voz (reconhecimento no dispositivo)" : "Voz indisponível"}
-            disabled={support.status !== "available" || interpreting || saving || probe.running} onClick={startVoice} data-voice-status={voice.status} aria-describedby={`${id}-voice-status`}>
-            {support.status === "checking" ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : support.status === "available" ? <Mic aria-hidden="true" className="h-5 w-5" /> : <MicOff aria-hidden="true" className="h-4 w-4" />}
-          </button>}
+  const ocupado = saving || interpreting || voiceActive
+  const fecharPainel = () => { if (voiceActive) cancelVoice(); setPainel(null) }
+  const alternarPainel = (qual: "texto" | "contato") => painel === qual ? fecharPainel() : setPainel(qual)
+
+  const campo = (field: CampoFicha, rotulo: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => {
+    const dica = errors[field] ?? (origins[field] === PELO_CEP ? undefined : origins[field])
+    return <Campo rotulo={rotulo} htmlFor={`${id}-${field}`}>
+      <Entrada id={`${id}-${field}`} value={values[field] ?? ""} azul={!!origins[field]} erro={!!errors[field]} disabled={saving} aria-describedby={dica ? `${id}-${field}-help` : undefined}
+        onChange={(e) => change(field, e.target.value)} {...extra} />
+      {dica && <p id={`${id}-${field}-help`} className={cn("mt-1.5 text-[13px] leading-[18px]", errors[field] ? "text-destructive" : "text-muted-foreground")}>{dica}</p>}
+    </Campo>
+  }
+  const documento = values.tipo === "PJ" ? "CNPJ" : "CPF"
+  // Enter salvaria a ficha: nestes dois campos ele faz o que a pessoa espera.
+  const noEnter = (acao: () => void) => (e: React.KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); acao() } }
+  const formatarTelefone = () => {
+    if (values.telefone.trim() !== semTraco(editing?.telefone).trim() && validClientPhone(values.telefone))
+      setValues((v) => ({ ...v, telefone: formatPhoneBrDisplay(normalizeClientPhoneDigits(v.telefone)) }))
+  }
+  const ajudaTelefone = errors.telefone ?? origins.telefone
+
+  const campoTelefone = <CampoGrande id={`${id}-telefone`} celular={celular} rotulo="Telefone ou WhatsApp" icone={<Phone strokeWidth={1.8} />} value={values.telefone} azul={!!origins.telefone}
+    type="tel" inputMode="tel" enterKeyHint={celular ? "next" : undefined} placeholder={celular ? "(00) 00000-0000" : "Digite o telefone"} disabled={saving} ocupado={conferencia?.estado === "conferindo"}
+    selo={conferencia?.estado === "novo" ? "Telefone novo" : undefined} aria-invalid={!!errors.telefone || undefined} aria-describedby={ajudaTelefone ? `${id}-telefone-help` : undefined}
+    onChange={(e) => change("telefone", e.target.value)} onBlur={formatarTelefone} onKeyDown={noEnter(() => { if (celular && !repetido) setPasso("dados") })} />
+  const erroTelefone = ajudaTelefone && <p id={`${id}-telefone-help`} className={cn("mt-2 text-[13px]", !celular && "pl-[18px]", errors.telefone ? "text-destructive" : "text-muted-foreground")}>{ajudaTelefone}</p>
+  const avisoRepetido = repetido && <AvisoExistente celular={celular} titulo={celular ? "Este telefone já tem cadastro" : `Este telefone já é de ${repetido.nome}`}
+    figura={<Avatar nome={repetido.nome} grande={celular} />}
+    detalhe={<>{celular && <span className="block text-[17px] font-semibold leading-[23px]">{repetido.nome}</span>}{[semTraco(repetido.cidade), semTraco(repetido.ultimaCompra) ? `última compra em ${repetido.ultimaCompra}` : "nenhuma compra ainda"].filter(Boolean).join(", ")}</>}
+    abrir="Abrir cadastro" onAbrir={() => { discard(); onOpenCliente?.(repetido) }}
+    outro="Usar outro telefone" onOutro={() => { change("telefone", ""); document.getElementById(`${id}-telefone`)?.focus() }} />
+
+  const avisoVoz = <p id={`${id}-voice-status`} aria-live="polite" className="text-[13px] leading-[18px] text-muted-foreground">{voiceMessage}{autoStopped && voice.status === "completed" ? " Limite do ditado atingido." : ""}</p>
+  const botaoVoz = (() => {
+    const grande = celular ? "h-[118px] flex-col items-start justify-between rounded-[18px] p-[18px] text-base" : atalho
+    const icone = celular ? "h-6 w-6" : "h-5 w-5"
+    if (support.status === "downloadable") return <button type="button" className={cn(botao.contorno, grande)} disabled={installing || saving} onClick={() => { setPainel("texto"); installVoice() }} aria-describedby={`${id}-voice-status`}>
+      {installing ? <Loader2 aria-hidden="true" className={cn(icone, "animate-spin motion-reduce:animate-none")} /> : <Download aria-hidden="true" className={icone} />}{installing ? "Instalando voz local…" : "Instalar voz local pt-BR"}
+    </button>
+    if (support.status === "downloading") return <button type="button" className={cn(botao.contorno, grande)} disabled={saving} onClick={refreshSupport} aria-describedby={`${id}-voice-status`}><RefreshCw aria-hidden="true" className={icone} />Verificar voz local</button>
+    if (support.status === "unavailable" || support.status === "disabled") return celular
+      ? <button type="button" className={cn(botao.contorno, grande)} onClick={() => setPainel("texto")}><ClipboardList aria-hidden="true" className={icone} />Colar texto</button>
+      : <button type="button" className={cn(botao.contorno, grande)} disabled aria-describedby={`${id}-voice-status`}><MicOff aria-hidden="true" className={icone} />Voz indisponível</button>
+    return <button type="button" className={cn(botao.primario, grande)} disabled={support.status !== "available" || ocupado || probe.running} onClick={startVoice} data-voice-status={voice.status} aria-describedby={`${id}-voice-status`}>
+      {support.status === "checking" ? <Loader2 aria-hidden="true" className={cn(icone, "animate-spin motion-reduce:animate-none")} /> : <Mic aria-hidden="true" className={icone} />}Falar o cliente
+    </button>
+  })()
+
+  const painelTexto = <section aria-label="Cadastro assistido por texto ou voz" className="min-w-0 space-y-3">
+    <label htmlFor={`${id}-text`} className="block text-sm font-medium">Descreva o novo cliente</label>
+    {/* The dictation controls live inside the description field; they only feed this text. */}
+    <div className="relative min-w-0" data-voice-field={voice.status}>
+      <AreaTexto id={`${id}-text`} value={displayedText} maxLength={CLIENT_TEXT_LIMIT} rows={4} disabled={saving} readOnly={voiceActive}
+        placeholder="Novo cliente…, telefone…, mora em…; Endereço:…; Cidade:…" aria-describedby={`${id}-capture-help ${id}-voice-status`}
+        className={voiceActive ? (voice.provisional ? "pb-32" : "pb-24") : ""}
+        onChange={(e) => {
+          if (voiceActive) return
+          request.current++; setInterpreting(false); setSuggestion(null); setText(e.target.value); setMessage("")
+          if (!e.target.value.trim()) setSource("text")
+        }} />
+      {voiceActive && <div role="group" aria-label="Controles do ditado" className="absolute inset-x-2 bottom-2 min-w-0 space-y-1 rounded-[10px] border border-border bg-card/95 p-2">
+        {voice.provisional && <div className="min-w-0 px-1" title="Texto provisório, ainda não confirmado pelo navegador">
+          <p className="text-xs font-medium text-muted-foreground">Provisório · ainda não confirmado</p>
+          <p className="min-w-0 truncate text-[13px] italic text-foreground">{voice.provisional}</p>
         </div>}
-      </div>
-      <p id={`${id}-capture-help`} className="text-xs text-muted-foreground">Extração determinística, sem enviar o texto a provedores externos de IA. A sugestão é temporária e não salva o cadastro.</p>
-      {!voiceActive && voice.provisional && <div className="min-w-0 space-y-2 rounded-md border border-border bg-background p-2 text-xs" role="group" aria-label="Trecho provisório">
-        <p className="min-w-0 break-words"><span className="font-medium">Trecho provisório, não confirmado pelo navegador:</span> <span className="italic">{voice.provisional}</span></p>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} disabled={saving} onClick={applyProvisional}>Usar trecho provisório</button>
-          <button type="button" className={button} disabled={saving} onClick={dropProvisional}>Descartar trecho</button>
+        <div className="flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" className="ml-1 h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-destructive motion-reduce:animate-none" />
+          <span className="min-w-0 flex-1 leading-tight">
+            <span className="block truncate text-[13px] font-medium" aria-live="polite">{voice.status === "listening" ? clientVoiceStage(diag) : "Finalizando no dispositivo…"}</span>
+            <span className="block text-xs tabular-nums text-muted-foreground" aria-hidden="true">{seconds(elapsedMs)}/{seconds(CLIENT_VOICE_POLICY.maxDurationMs)}</span>
+          </span>
+          <button type="button" className={fieldButton} aria-label="Parar ditado" title="Parar ditado" disabled={voice.status !== "listening"} onClick={() => voiceSession.current?.stop()}><Square aria-hidden="true" className="h-4 w-4" /></button>
+          <button type="button" className={fieldButton} aria-label="Cancelar ditado" title="Cancelar ditado" onClick={cancelVoice}><X aria-hidden="true" className="h-4 w-4" /></button>
         </div>
       </div>}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} disabled={!text.trim() || interpreting || saving || voiceActive} onClick={() => void interpret()}>{interpreting ? "Interpretando…" : "Interpretar texto"}</button>
-        {(text || suggestion || interpreting) && !voiceActive && <button type="button" className={button} disabled={saving} onClick={discard}>Descartar sugestões</button>}
-      </div>
-      <p id={`${id}-voice-status`} aria-live="polite" className="text-xs text-muted-foreground">{voiceMessage}{autoStopped && voice.status === "completed" ? " Limite do ditado atingido." : ""}</p>
-      {!voiceActive && diagCode && diagCode !== "FINAL_RECEIVED" && diagCode !== "CANCELLED" && <p className="text-xs">Diagnóstico do ditado: {CLIENT_VOICE_DIAGNOSTIC_TEXT[diagCode]}</p>}
-      {(support.status === "available" || support.status === "downloadable") && <p className="text-xs text-muted-foreground">Voz processada no próprio dispositivo (pt-BR), sem envio de áudio. O OmniGestão não grava áudio nem transcrição; cada ditado dura até {CLIENT_VOICE_POLICY.maxDurationMs / 1000} s e só vira cadastro depois da sua revisão e confirmação.</p>}
-      {support.status === "available" && <details className="min-w-0 text-xs text-muted-foreground">
-        <summary className="cursor-pointer select-none">Diagnóstico da voz</summary>
-        <div className="mt-2 min-w-0 space-y-2">
-          <p>Mostra só etapas, contagens e tempos. Nenhum áudio ou texto é guardado, registrado ou enviado.</p>
-          {diag?.endReason && <p className="break-words">Último ditado: {diagnosticDetails(diag)}</p>}
-          <button type="button" className={button} disabled={probe.running || voiceActive || saving} onClick={runBrowserProbe}>
-            {probe.running ? "Testando o navegador… fale uma frase curta" : `Testar o navegador (${CLIENT_VOICE_POLICY.probeListenMs / 1000} s)`}
-          </button>
-          {probe.result && <p className="break-words text-foreground">Teste mínimo do navegador: {CLIENT_VOICE_DIAGNOSTIC_TEXT[classifyVoiceDiagnostic(probe.result)]} ({diagnosticDetails(probe.result)})</p>}
-        </div>
-      </details>}
-      {suggestion && <div className="space-y-3 border-t border-border pt-3" aria-label="Revisar sugestões">
-        <p className="text-sm font-medium">Revise ou corrija cada sugestão</p>
-        <p className="text-xs text-muted-foreground">Campos já preenchidos no formulário serão preservados. Campos ambíguos só serão aplicados se você os corrigir.</p>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {CLIENT_TEXT_FIELDS.map((field) => {
-            const proposed = suggestion.campos[field]
-            return <div key={field} className="min-w-0 space-y-1">
-              <label htmlFor={`${id}-suggest-${field}`} className="block text-sm">Sugestão: {CLIENT_TEXT_LABELS[field]}</label>
-              <Input id={`${id}-suggest-${field}`} value={proposed.valor ?? ""} onChange={(e) => {
-                const value = e.target.value
-                setSuggestion((s) => s ? { ...s, campos: { ...s.campos, [field]: { valor: value || null, estado: value ? "extraido" : "ausente" } } } : s)
-                setRevised((r) => new Set(r).add(field))
-              }} />
-              <p className="text-xs text-muted-foreground">{revised.has(field) ? "Revisado pelo operador" : proposed.estado === "extraido" ? extractedLabel : proposed.estado === "ausente" ? "Ausente: revisão manual" : "Ambíguo: requer correção"}{proposed.aviso ? ` — ${proposed.aviso}` : ""}</p>
-            </div>
-          })}
-        </div>
-        <button type="button" className={button} onClick={apply}>Aplicar aos campos vazios</button>
-      </div>}
-    </section>}
-    {!editing && <ClienteVcardImport key={storeId} values={values} disabled={saving} onApply={applyContact} />}
-    <fieldset disabled={saving} className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
-      <legend className="mb-3 text-sm font-semibold">Dados do cliente</legend>
-      {CLIENT_TEXT_FIELDS.map((field) => <div key={field} className={`min-w-0 space-y-1.5 ${field === "nome" || field === "endereco" ? "sm:col-span-2" : ""}`}>
-        <label htmlFor={`${id}-${field}`} className="block text-sm font-medium">{CLIENT_TEXT_LABELS[field]}{field === "nome" ? " *" : ""}</label>
-        <Input id={`${id}-${field}`} value={values[field]} required={field === "nome"} type={field === "email" ? "email" : "text"} inputMode={field === "telefone" ? "tel" : field === "documento" ? "numeric" : undefined}
-          aria-invalid={!!errors[field]} aria-describedby={errors[field] || origins[field] ? `${id}-${field}-help` : undefined} onChange={(e) => change(field, e.target.value)} />
-        {(errors[field] || origins[field]) && <p id={`${id}-${field}-help`} className={`text-xs ${errors[field] ? "text-destructive" : "text-muted-foreground"}`}>{errors[field] ?? origins[field]}</p>}
-      </div>)}
-      <div className="space-y-1.5"><label htmlFor={`${id}-tipo`} className="block text-sm font-medium">Tipo</label><Select id={`${id}-tipo`} value={values.tipo} onChange={(e) => change("tipo", e.target.value as "PF" | "PJ")}><option value="PF">PF — Pessoa Física</option><option value="PJ">PJ — Pessoa Jurídica</option></Select></div>
-      <div className="space-y-1.5"><label htmlFor={`${id}-active`} className="block text-sm font-medium">Status</label><Select id={`${id}-active`} value={values.active ? "Ativo" : "Inativo"} onChange={(e) => change("active", e.target.value === "Ativo")}><option>Ativo</option><option>Inativo</option></Select></div>
-      <div className="space-y-1.5 sm:col-span-2"><label htmlFor={`${id}-tags`} className="block text-sm font-medium">Tags</label><Input id={`${id}-tags`} value={values.tags} maxLength={500} onChange={(e) => change("tags", e.target.value)} /></div>
-      <div className="space-y-1.5 sm:col-span-2"><label htmlFor={`${id}-notes`} className="block text-sm font-medium">Observações</label><Textarea id={`${id}-notes`} value={values.observacoes} maxLength={1000} rows={3} onChange={(e) => change("observacoes", e.target.value)} /></div>
-    </fieldset>
-    <p className="text-xs text-muted-foreground">Este formulário não registra consentimento. Solicitações de acesso, correção ou exclusão dependem de verificação de identidade, autorização e análise de retenção.</p>
-    <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={saving || interpreting} onChange={(e) => setConfirmed(e.target.checked)} className="h-4 w-4 shrink-0" />Revisei os dados e confirmo o cadastro.</label>
-    {message && <p role="status" aria-live="polite" className="text-sm">{message}</p>}
-    <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
-      <button type="button" className={button} onClick={() => { discard(); onClose() }}>Cancelar</button>
-      <button type="submit" className={`${button} bg-primary font-medium text-primary-foreground`} disabled={saving || interpreting || voiceActive || !confirmed}>{saving ? "Salvando…" : "Salvar cliente"}</button>
     </div>
+    {!voiceActive && voice.provisional && <div className="min-w-0 space-y-2 rounded-[10px] border border-border p-3 text-sm" role="group" aria-label="Trecho provisório">
+      <p className="min-w-0 break-words"><span className="font-medium">Trecho provisório, não confirmado pelo navegador:</span> <span className="italic">{voice.provisional}</span></p>
+      <div className="flex min-w-0 flex-wrap gap-2">
+        <button type="button" className={button} disabled={saving} onClick={applyProvisional}>Usar trecho provisório</button>
+        <button type="button" className={button} disabled={saving} onClick={dropProvisional}>Descartar trecho</button>
+      </div>
+    </div>}
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <button type="button" className={cn(botao.escuro, "h-11 px-4 max-sm:w-full")} disabled={!text.trim() || ocupado} onClick={() => void interpret()}>{interpreting ? "Interpretando…" : "Interpretar texto"}</button>
+      {/* No celular o painel cobre os atalhos: falar de novo fica aqui. */}
+      {celular && support.status === "available" && !voiceActive && <button type="button" className={cn(botao.contorno, "h-11 w-full px-4")} disabled={ocupado || probe.running} onClick={startVoice}><Mic aria-hidden="true" className="h-5 w-5" />Falar o cliente</button>}
+      {(text || suggestion || interpreting) && !voiceActive && <button type="button" className={cn(botao.leve, "h-11 px-4 max-sm:w-full")} disabled={saving} onClick={discard}>Descartar sugestões</button>}
+      <p id={`${id}-capture-help`} className="min-w-0 basis-60 grow text-[13px] leading-[18px] text-muted-foreground">O texto é separado em campos sem IA de fora. Você revisa antes de aplicar.</p>
+    </div>
+    {avisoVoz}
+    {!voiceActive && diagCode && diagCode !== "FINAL_RECEIVED" && diagCode !== "CANCELLED" && <p className="text-[13px]">Diagnóstico do ditado: {CLIENT_VOICE_DIAGNOSTIC_TEXT[diagCode]}</p>}
+    {suggestion && <div className="min-w-0 space-y-3 border-t border-border pt-4" role="group" aria-label="Revisar sugestões">
+      <p className="text-sm font-semibold">Revise ou corrija cada sugestão</p>
+      <p className="text-[13px] leading-[18px] text-muted-foreground">O que já está no formulário fica como está. Campo ambíguo só entra se você corrigir.</p>
+      <div className="grid min-w-0 grid-cols-1 gap-3.5 sm:grid-cols-2">
+        {CLIENT_TEXT_FIELDS.map((field) => {
+          const proposed = suggestion.campos[field]
+          return <Campo key={field} rotulo={`Sugestão: ${CLIENT_TEXT_LABELS[field]}`} htmlFor={`${id}-suggest-${field}`}>
+            <Entrada id={`${id}-suggest-${field}`} value={proposed.valor ?? ""} azul={proposed.estado === "extraido" && !revised.has(field)} onKeyDown={noEnter(() => {})} onChange={(e) => {
+              const value = e.target.value
+              setSuggestion((s) => s ? { ...s, campos: { ...s.campos, [field]: { valor: value || null, estado: value ? "extraido" : "ausente" } } } : s)
+              setRevised((r) => new Set(r).add(field))
+            }} />
+            <p className="mt-1.5 text-[13px] leading-[18px] text-muted-foreground">{revised.has(field) ? "Revisado pelo operador" : proposed.estado === "extraido" ? extractedLabel : proposed.estado === "ausente" ? "Ausente: revisão manual" : "Ambíguo: requer correção"}{proposed.aviso ? ` — ${proposed.aviso}` : ""}</p>
+          </Campo>
+        })}
+      </div>
+      <button type="button" className={cn(botao.escuro, "h-11 px-4 max-sm:w-full")} onClick={apply}>Aplicar aos campos vazios</button>
+    </div>}
+    {support.status === "available" && <details className="min-w-0 text-[13px] text-muted-foreground">
+      <summary className="cursor-pointer select-none rounded-md py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70">Diagnóstico da voz</summary>
+      <div className="mt-2 min-w-0 space-y-2">
+        <p>Voz processada no próprio dispositivo (pt-BR), sem envio de áudio. O OmniGestão não grava áudio nem transcrição; cada ditado dura até {CLIENT_VOICE_POLICY.maxDurationMs / 1000} s.</p>
+        <p>Mostra só etapas, contagens e tempos. Nenhum áudio ou texto é guardado, registrado ou enviado.</p>
+        {diag?.endReason && <p className="break-words">Último ditado: {diagnosticDetails(diag)}</p>}
+        <button type="button" className={button} disabled={probe.running || voiceActive || saving} onClick={runBrowserProbe}>
+          {probe.running ? "Testando o navegador… fale uma frase curta" : `Testar o navegador (${CLIENT_VOICE_POLICY.probeListenMs / 1000} s)`}
+        </button>
+        {probe.result && <p className="break-words text-foreground">Teste mínimo do navegador: {CLIENT_VOICE_DIAGNOSTIC_TEXT[classifyVoiceDiagnostic(probe.result)]} ({diagnosticDetails(probe.result)})</p>}
+      </div>
+    </details>}
+  </section>
+  const painelAberto = painel === "texto" ? painelTexto : painel && <ClienteVcardImport key={painel} values={values} disabled={saving} abrirCamera={painel === "qr"} onApply={applyContact}
+    onClose={(aplicado) => { setPainel(null); if (aplicado) setPasso("dados") }} />
+
+  const itens: ItemConferencia[] = [
+    !values.telefone.trim() ? { texto: "Telefone não informado", pronto: false }
+      : !sinal.present ? { texto: "Telefone incompleto", pronto: false }
+      : repetido ? { texto: "Telefone já cadastrado", pronto: false }
+      : conferencia?.estado === "novo" ? { texto: "Telefone ainda não cadastrado", pronto: true }
+      : !telefoneNovo ? { texto: "Telefone informado", pronto: true }
+      : { texto: conferencia?.estado === "falhou" ? "Não deu para conferir o telefone" : "Conferindo o telefone", pronto: false },
+    [values.endereco, values.cidade, values.uf].every((x) => x.trim()) ? { texto: "Endereço completo", pronto: true }
+      : { texto: [values.endereco, values.bairro ?? "", values.cidade].some((x) => x.trim()) ? "Endereço incompleto" : "Endereço não informado", pronto: false },
+    !values.documento.trim() ? { texto: `${documento} não informado`, pronto: false }
+      : errors.documento || validateClientEditor(values).documento ? { texto: `Confira o ${documento}`, pronto: false } : { texto: `${documento} informado`, pronto: true },
+  ]
+  const lateral = <>
+    <CartaoFicha>
+      <div className="flex min-w-0 items-center gap-3.5">
+        <Avatar nome={values.nome.trim() || "?"} empresa={values.tipo === "PJ"} ficha />
+        <div className="min-w-0">
+          <p className={cn("font-display break-words text-lg font-semibold leading-6", !values.nome.trim() && "text-muted-foreground")}>{values.nome.trim() || "Nome do cliente"}</p>
+          {values.cidade.trim() && <p className="mt-0.5 break-words text-sm text-muted-foreground">{[values.cidade.trim(), values.uf.trim().toUpperCase()].filter(Boolean).join(", ")}</p>}
+        </div>
+      </div>
+      {values.telefone.trim() && <p className="font-display mt-4 break-words text-lg font-medium leading-6 tabular-nums">{values.telefone}</p>}
+    </CartaoFicha>
+    <Conferencia itens={itens} />
+  </>
+
+  const dados = <FichaColunas lateral={lateral}>
+    <div className={cn("grid min-w-0 gap-3.5", !celular && "grid-cols-[minmax(0,2fr)_minmax(0,1fr)]")}>
+      {campo("nome", "Nome", { "aria-required": true })}
+      {!celular && campo("documento", documento, { placeholder: "Opcional", inputMode: "numeric" })}
+    </div>
+    {celular && <>
+      <div className="grid min-w-0 grid-cols-2 gap-3">
+        {campo("telefone", "Telefone", { type: "tel", inputMode: "tel", onBlur: formatarTelefone })}
+        {campo("documento", documento, { placeholder: "Opcional", inputMode: "numeric" })}
+      </div>
+      {avisoRepetido}
+    </>}
+    <div className="grid min-w-0 gap-3.5 sm:grid-cols-2">
+      <Escolhas rotulo="Tipo" valor={values.tipo} onMudar={(t) => change("tipo", t as "PF" | "PJ")} desabilitado={saving} opcoes={[{ value: "PF", label: "Pessoa" }, { value: "PJ", label: "Empresa" }]} />
+      {campo("email", "E-mail", { type: "email", placeholder: "Opcional" })}
+    </div>
+    <div className="mt-2.5 flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+      <TituloSecao>Endereço</TituloSecao>
+      <p role="status" className="min-w-0 text-[13px] leading-[18px] text-muted-foreground">{avisoCep}</p>
+    </div>
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_100px] items-start gap-3 sm:grid-cols-[170px_auto_minmax(0,1fr)_110px] sm:gap-3.5">
+      {campo("cep", "CEP", { placeholder: "00000-000", inputMode: "numeric", enterKeyHint: "search", onChange: (e) => change("cep", mascararCep(e.target.value)), onKeyDown: noEnter(() => void buscarCep()) })}
+      <button type="button" onClick={() => void buscarCep()} disabled={buscandoCep || saving} className={cn(botao.contorno, "mt-6 h-[46px] px-4")}>
+        {buscandoCep && <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin motion-reduce:animate-none" />}{buscandoCep ? "Buscando" : "Buscar"}
+      </button>
+      {campo("endereco", "Rua")}
+      {campo("numero", "Número")}
+    </div>
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_100px] items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_110px] sm:gap-3.5">
+      <div className="min-w-0 max-sm:col-span-2">{campo("bairro", "Bairro")}</div>
+      {campo("cidade", "Cidade")}
+      {campo("uf", "UF", { maxLength: 2, autoCapitalize: "characters" })}
+    </div>
+    <div className="min-w-0">
+      <Linha titulo="Etiquetas" resumo={values.tags.trim() || "Nenhuma"}>
+        <Entrada id={`${id}-tags`} aria-label="Etiquetas" value={values.tags} maxLength={500} erro={!!errors.tags} disabled={saving} placeholder="VIP, Atacado" onChange={(e) => change("tags", e.target.value)} />
+        <p className="mt-1.5 text-[13px] text-muted-foreground">Separe por vírgula.</p>
+        {!saving && <SugestoesNomes varios nome="Etiquetas já usadas" opcoes={etiquetas ?? []} valor={values.tags} onChange={(v) => change("tags", v)} />}
+      </Linha>
+      <Linha titulo="Observações" resumo={values.observacoes.trim() || "Nenhuma"}>
+        <AreaTexto id={`${id}-observacoes`} aria-label="Observações" value={values.observacoes} maxLength={1000} rows={3} disabled={saving} onChange={(e) => change("observacoes", e.target.value)} />
+      </Linha>
+      <Linha titulo="Situação" resumo={values.active ? "Ativo" : "Inativo"}>
+        <Escolhas rotulo="Situação do cliente" valor={values.active ? "Ativo" : "Inativo"} onMudar={(s) => change("active", s === "Ativo")} desabilitado={saving} opcoes={[{ value: "Ativo", label: "Ativo" }, { value: "Inativo", label: "Inativo" }]} />
+      </Linha>
+      <Linha titulo="Privacidade" resumo="Este cadastro não registra consentimento">
+        <p className="text-sm text-muted-foreground">Colete só os dados necessários ao atendimento. Pedidos de acesso, correção ou exclusão dependem de confirmar a identidade da pessoa, de autorização e do prazo de guarda dos dados.</p>
+      </Linha>
+    </div>
+  </FichaColunas>
+
+  const faixa = <FaixaCaptura rotulo="Telefone e atalhos" celular={false}>
+    <div className="flex min-w-0 flex-wrap gap-2">
+      {campoTelefone}
+      {!editing && <div className="flex min-w-0 flex-wrap gap-2 max-lg:basis-full">
+        <button type="button" className={cn(botao.contorno, atalho)} disabled={saving || voiceActive} aria-expanded={painel === "texto"} onClick={() => alternarPainel("texto")}><ClipboardList aria-hidden="true" className="h-5 w-5" />Colar texto</button>
+        <button type="button" className={cn(botao.contorno, atalho)} disabled={saving || voiceActive} aria-expanded={painel === "contato"} onClick={() => alternarPainel("contato")}><ContactRound aria-hidden="true" className="h-5 w-5" />Importar contato</button>
+        {botaoVoz}
+      </div>}
+    </div>
+    {erroTelefone}
+    {avisoRepetido || <div className="min-w-0 space-y-1 px-[18px] pb-2 pt-3">
+      <p className="text-[13px] leading-[18px] text-muted-foreground">O telefone mostra na hora se a pessoa já é cliente.{support.status === "available" && !editing && " A fala fica só neste aparelho."}</p>
+      {!editing && painel !== "texto" && support.status !== "available" && avisoVoz}
+    </div>}
+    {painelAberto && <div className="mt-2 min-w-0 rounded-xl border border-border bg-card p-4 text-card-foreground">{painelAberto}</div>}
+  </FaixaCaptura>
+
+  const inicio = <div className="flex min-w-0 flex-col gap-[18px]">
+    {painelAberto ? <>
+      <button type="button" onClick={fecharPainel} className={cn(botao.leve, "-ml-3 h-11 self-start px-3")}>Voltar</button>
+      {painelAberto}
+    </> : <>
+      <div className="min-w-0">{campoTelefone}{erroTelefone}</div>
+      {avisoRepetido || <>
+        <button type="button" onClick={() => setPainel("qr")} className={cn(botao.escuro, "font-display flex-col gap-4 rounded-[22px] px-6 py-8 text-xl")}><QrCode aria-hidden="true" className="h-24 w-24" strokeWidth={1.3} />Ler QR Code do contato</button>
+        <div className="grid min-w-0 grid-cols-2 gap-3">
+          {botaoVoz}
+          <button type="button" className={cn(botao.leve, "h-[118px] flex-col items-start justify-between rounded-[18px] bg-foreground/[0.05] p-[18px] text-base")} onClick={() => setPainel("contato")}><ContactRound aria-hidden="true" className="h-6 w-6" />Importar contato</button>
+        </div>
+        {support.status === "downloadable" && avisoVoz}
+        <button type="button" onClick={() => setPasso("dados")} className={cn(botao.leve, "h-11 self-center px-3 text-[15px] underline underline-offset-4")}>Preencher sem telefone</button>
+      </>}
+    </>}
+  </div>
+
+  const noInicio = celular && passo === "inicio"
+  const continuar = noInicio && !painelAberto && !repetido
+  const rodape: ReactNode = (message || !noInicio || continuar) && <>
+    {message && <p role="status" aria-live="polite" className={cn("min-w-0 text-sm font-medium", (continuar || !noInicio) && "mb-3")}>{message}</p>}
+    {continuar && <button type="button" onClick={() => setPasso("dados")} className={cn(botao.escuro, "h-[52px] w-full rounded-xl text-base")}>Continuar</button>}
+    {!noInicio && <RodapeFicha celular={celular} salvar="Salvar cliente" salvando={saving} bloqueado={ocupado || !confirmed} onCancelar={() => { discard(); onClose() }}
+      aviso={<label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-foreground">
+        <input type="checkbox" checked={confirmed} disabled={saving || interpreting} onChange={(e) => setConfirmed(e.target.checked)} className="h-[18px] w-[18px] shrink-0 accent-foreground" />Revisei os dados
+      </label>} />}
+  </>
+  return <form onSubmit={save} noValidate autoComplete="off" className="contents">
+    <FichaJanela titulo={editing ? "Editar cliente" : "Novo cliente"} janelaRef={janelaRef} onClose={() => { if (!saving) { discard(); onClose() } }} rodape={rodape}>
+      {noInicio ? inicio : <>
+        {!celular && <div className="mb-[26px] min-w-0">{faixa}</div>}
+        {dados}
+      </>}
+    </FichaJanela>
   </form>
 }

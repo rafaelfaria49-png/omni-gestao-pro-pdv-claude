@@ -38,6 +38,7 @@ import { SignaturePadV3 } from "./SignaturePadV3";
 import { DataOperacionalCampoV3 } from "./DataOperacionalCampoV3";
 import { usePosVendaV3 } from "../hooks/use-pos-venda-v3";
 import { formatData, formatDataHora } from "../lib/format";
+import { OsLoyaltyDeliveryLive } from "@/components/fidelizacao/os/OsLoyaltyLiveMount";
 
 const inputCls =
   "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
@@ -256,6 +257,38 @@ export function PosVendaV3({
           </p>
         )}
       </section>
+
+      {/* ---- Clube / Fidelização na OS (C8 · fail-closed quando loja desligada) ---- */}
+      {(() => {
+        const osRaw = os as unknown as Record<string, unknown>;
+        const clienteObj = osRaw.cliente && typeof osRaw.cliente === "object" ? (osRaw.cliente as Record<string, unknown>) : null;
+        const clienteId =
+          (typeof osRaw.clienteId === "string" && osRaw.clienteId.trim()) ||
+          (clienteObj && typeof clienteObj.id === "string" && clienteObj.id.trim()) ||
+          null;
+        const pag = osRaw.pagamentoV3 && typeof osRaw.pagamentoV3 === "object" ? (osRaw.pagamentoV3 as Record<string, unknown>) : null;
+        const totalReais = Number(pag?.total ?? osRaw.valorTotal ?? osRaw.prismaValorTotal ?? 0) || 0;
+        const recebidoReais = Number(pag?.recebido ?? 0) || 0;
+        const saldoReais = Number(pag?.saldo ?? Math.max(0, totalReais - recebidoReais)) || 0;
+        const ultimaForma = typeof pag?.ultimaForma === "string" ? pag.ultimaForma : "Pago";
+        const aparelho = osRaw.aparelho && typeof osRaw.aparelho === "object" ? (osRaw.aparelho as Record<string, unknown>) : null;
+        const device = [aparelho?.marca, aparelho?.modelo].filter((x): x is string => typeof x === "string" && x.trim().length > 0).join(" ") || undefined;
+        return (
+          <OsLoyaltyDeliveryLive
+            storeId={storeId}
+            osId={os.id}
+            clienteId={clienteId}
+            memberName={os.cliente?.nome ?? "Cliente"}
+            osTotalCentavos={Math.round(totalReais * 100)}
+            paidCentavos={Math.round(recebidoReais * 100)}
+            paidLabel={ultimaForma}
+            remainingCentavos={Math.round(saldoReais * 100)}
+            device={device}
+            serviceDescription={typeof osRaw.defeito === "string" ? osRaw.defeito : null}
+            onFeedback={notificar}
+          />
+        );
+      })()}
 
       {/* ---- Garantia ---- */}
       <section className="mt-4">

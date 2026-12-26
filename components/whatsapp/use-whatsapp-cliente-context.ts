@@ -113,7 +113,7 @@ function mapClientePayload(cliente: Record<string, unknown>): ClienteContextSnap
   const lastVenda = vendas.find((v) => v.status === "concluida") ?? vendas[0] ?? null
   const createdAt = String(cliente.createdAt ?? "")
   const clientSince = createdAt
-    ? new Date(createdAt).toLocaleDateString("pt-BR", { month: "short", year: "numeric" })
+    ? new Date(createdAt).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })
     : "—"
 
   return {

@@ -1,251 +1,82 @@
 "use client"
 
 /**
- * WhatsApp IA — F2/F3 · Cartão de classificação + consulta de catálogo assistida.
+ * WhatsApp HUB · resposta pronta, no lugar da conversa em que ela vai sair.
  *
- * F2: roda o classificador puro (`classifyWhatsAppIntent`) em tempo de leitura sobre a
- * última mensagem recebida e exibe intenção, confiança, entidades e uma sugestão segura.
+ * Lê a última mensagem do cliente (classificador puro) e busca só o que é da loja: a tabela de telas, o
+ * catálogo ou um orçamento. Somente leitura: não mexe em estoque nem em preço.
  *
- * F3: quando a intenção é CONSULTA_PRODUTO_ESTOQUE, busca produtos REAIS da loja ativa
- * (via API read-only escopada por loja) e mostra cards (foto/nome/preço/estoque) + uma
- * resposta sugerida orientada pelos dados. SOMENTE LEITURA — não altera estoque.
- *
- * Nada é enviado automaticamente. "Usar resposta" apenas preenche o campo de mensagem
- * (via `onUseReply`); o operador confirma o envio manualmente.
- *
- * Cores de domínio (violet/sky/emerald/amber/orange/rose) são intencionais e seguem o
- * mesmo vocabulário visual de `agentic-ui.tsx` (CORE_RULES §7 — exceção documentada).
+ * Nada sai sozinho. "Enviar" existe apenas para a resposta da tabela de telas, cujo preço a loja cadastrou;
+ * as outras vão para o campo de mensagem ("Usar resposta") e a foto do produto sai do toque em "Enviar foto".
+ * Na dúvida entre aparelhos, a pessoa escolhe e só então aparece o preço.
  */
 
 import { useEffect, useMemo, useState } from "react"
-import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
-import { Textarea } from "@/components/ui/textarea"
-import {
-  Activity,
-  DollarSign,
-  ImageOff,
-  MessageCircle,
-  Package,
-  Pencil,
-  Receipt,
-  ShieldCheck,
-  ShoppingBag,
-  Smartphone,
-  Sparkles,
-  Truck,
-  Wrench,
-  X,
-  type LucideIcon,
-} from "lucide-react"
+import { ImageOff } from "lucide-react"
 import { cn } from "@/lib/utils"
-import {
-  classifyWhatsAppIntent,
-  INTENT_LABEL_PT,
-  type WhatsAppIntentEntities,
-  type WhatsAppIntentKind,
-} from "@/lib/whatsapp/whatsapp-intent-classifier"
-import type {
-  WhatsAppResolvedProduct,
-  WhatsAppStockStatus,
-} from "@/lib/whatsapp/whatsapp-product-resolver"
-import type {
-  WhatsAppAssistanceQuote,
-  WhatsAppQuoteBadge,
-} from "@/lib/whatsapp/whatsapp-assistance-quote"
+import { falaDeTela } from "@/lib/cadastros/telas/modelo"
+import { dinheiroCurto } from "@/lib/cadastros/telas/regra"
+import { classifyWhatsAppIntent } from "@/lib/whatsapp/whatsapp-intent-classifier"
+import type { WhatsAppResolvedProduct, WhatsAppStockStatus } from "@/lib/whatsapp/whatsapp-product-resolver"
+import type { WhatsAppAssistanceQuote } from "@/lib/whatsapp/whatsapp-assistance-quote"
+import { botao, campo, corDoTom, corPrincipal, link, TextoWhatsApp } from "./hub/comum"
 import { useWhatsAppProductSuggestion } from "./use-whatsapp-product-suggestion"
 import { useWhatsAppAssistanceQuote } from "./use-whatsapp-assistance-quote"
 
-const INTENT_META: Record<WhatsAppIntentKind, { icon: LucideIcon; className: string }> = {
-  CONSULTA_PRODUTO_ESTOQUE: {
-    icon: ShoppingBag,
-    className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  },
-  ORCAMENTO_ASSISTENCIA: {
-    icon: Wrench,
-    className: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  },
-  STATUS_OS: {
-    icon: Activity,
-    className: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300",
-  },
-  GARANTIA: {
-    icon: ShieldCheck,
-    className: "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
-  },
-  FINANCEIRO_CLIENTE: {
-    icon: DollarSign,
-    className: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  },
-  FORNECEDOR_COTACAO: {
-    icon: Truck,
-    className: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300",
-  },
-  OUTRO: {
-    icon: MessageCircle,
-    className: "border-border bg-muted/40 text-muted-foreground",
-  },
+const ESTOQUE: Record<WhatsAppStockStatus, { nome: string; cor: string }> = {
+  EM_ESTOQUE: { nome: "Tem no estoque", cor: corDoTom.bom },
+  BAIXO_ESTOQUE: { nome: "Últimas unidades", cor: corDoTom.atencao },
+  SEM_ESTOQUE: { nome: "Sem estoque", cor: corDoTom.problema },
 }
 
-const ENTITY_LABELS: { key: keyof WhatsAppIntentEntities; label: string }[] = [
-  { key: "termoProduto", label: "Produto" },
-  { key: "categoria", label: "Categoria" },
-  { key: "marca", label: "Marca" },
-  { key: "modeloAparelho", label: "Aparelho" },
-  { key: "aparelhoTexto", label: "Aparelho" },
-  { key: "servico", label: "Serviço" },
-  { key: "peca", label: "Peça" },
-  { key: "possivelCodigoOS", label: "OS" },
-  { key: "tipoSolicitacaoFinanceira", label: "Tipo" },
-  { key: "contextoGarantia", label: "Garantia" },
-  { key: "telefone", label: "Telefone" },
-  { key: "nome", label: "Nome" },
-]
+const reais = (v: number | null | undefined) => (v != null && Number.isFinite(v) && v > 0 ? dinheiroCurto(Math.round(v * 100)) : "")
 
-const STOCK_META: Record<WhatsAppStockStatus, { label: string; className: string }> = {
-  EM_ESTOQUE: {
-    label: "Disponível",
-    className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  },
-  BAIXO_ESTOQUE: {
-    label: "Baixo estoque",
-    className: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  },
-  SEM_ESTOQUE: {
-    label: "Sem estoque",
-    className: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-  },
-}
-
-const QUOTE_BADGE_META: Record<WhatsAppQuoteBadge, string> = {
-  Real: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  Estimado: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  Revisar: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-}
-
-const QUOTE_ORIGIN_LABEL: Record<WhatsAppAssistanceQuote["origem"], string> = {
-  SERVICO_CADASTRADO: "Serviço cadastrado",
-  PRODUTO_COMPATIVEL: "Peça compatível",
-  ESTIMATIVA: "Estimativa",
-  SEM_DADOS: "Sem dados",
-}
-
-function formatBRL(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return "—"
-  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value)
-}
-
-function priceDisplay(q: WhatsAppAssistanceQuote): string {
-  if (q.valorSugerido != null && q.valorSugerido > 0) return formatBRL(q.valorSugerido)
+function valorDoOrcamento(q: WhatsAppAssistanceQuote): string {
   const { min, max } = q.faixaPreco
-  if (min != null && max != null && min !== max) return `${formatBRL(min)} – ${formatBRL(max)}`
-  if (min != null) return `a partir de ${formatBRL(min)}`
-  if (max != null) return `até ${formatBRL(max)}`
-  return "a confirmar"
+  if (reais(q.valorSugerido)) return reais(q.valorSugerido)
+  if (reais(min) && reais(max) && min !== max) return `${reais(min)} a ${reais(max)}`
+  return reais(min) ? `A partir de ${reais(min)}` : reais(max) ? `Até ${reais(max)}` : "Falta confirmar o valor"
 }
 
-function QuoteBlock({ quote }: { quote: WhatsAppAssistanceQuote }) {
-  const aparelho = quote.device.modelo || quote.device.marca || "Aparelho a confirmar"
-  const servico = quote.service.label || "Serviço a identificar"
+function Orcamento({ quote: q }: { quote: WhatsAppAssistanceQuote }) {
   return (
-    <div className="space-y-1.5">
-      <div className="grid grid-cols-2 gap-1.5">
-        <div className="rounded-md border border-border/60 bg-card/50 p-1.5">
-          <p className="flex items-center gap-1 text-[9px] uppercase tracking-wide text-muted-foreground">
-            <Smartphone className="h-2.5 w-2.5" /> Aparelho
-          </p>
-          <p className="mt-0.5 truncate text-[11px] font-medium text-foreground">{aparelho}</p>
-        </div>
-        <div className="rounded-md border border-border/60 bg-card/50 p-1.5">
-          <p className="flex items-center gap-1 text-[9px] uppercase tracking-wide text-muted-foreground">
-            <Wrench className="h-2.5 w-2.5" /> Serviço
-          </p>
-          <p className="mt-0.5 truncate text-[11px] font-medium text-foreground">{servico}</p>
-        </div>
-      </div>
-      <div className="flex items-center justify-between rounded-md border border-border/60 bg-muted/20 px-2 py-1.5">
-        <span className="text-[10px] text-muted-foreground">Valor sugerido</span>
-        <span className="text-sm font-semibold text-foreground">{priceDisplay(quote)}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span
-          className={cn(
-            "inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9px] font-semibold",
-            QUOTE_BADGE_META[quote.badge]
-          )}
-        >
-          {quote.badge}
-        </span>
-        <span className="rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 text-[9px] text-muted-foreground">
-          {QUOTE_ORIGIN_LABEL[quote.origem]}
-        </span>
-        <span className="text-[9px] text-muted-foreground">
-          Confiança {Math.round(quote.confidence * 100)}%
-        </span>
-      </div>
-      <p className="text-[10px] leading-snug text-muted-foreground">{quote.resumo}</p>
+    <div className="mb-3 min-w-0 rounded-xl border border-border p-3">
+      <p className="text-[13px] text-muted-foreground">Só para a equipe</p>
+      <p className="break-words text-sm text-foreground">{[q.service.label || "Serviço a confirmar", q.device.modelo || q.device.marca || "aparelho a confirmar"].join(", ")}</p>
+      <p className="font-display text-[17px] font-semibold tabular-nums text-foreground">{valorDoOrcamento(q)}</p>
+      {q.badge !== "Real" && <p className={cn("text-[13px]", corDoTom.atencao)}>Valor estimado. Confira antes de passar ao cliente.</p>}
     </div>
   )
 }
 
-function entityChips(entities: WhatsAppIntentEntities): { label: string; value: string }[] {
-  const seen = new Set<string>()
-  const chips: { label: string; value: string }[] = []
-  for (const { key, label } of ENTITY_LABELS) {
-    const value = entities[key]?.trim()
-    if (!value) continue
-    const dedupeKey = `${label}:${value.toLowerCase()}`
-    if (seen.has(dedupeKey)) continue
-    seen.add(dedupeKey)
-    chips.push({ label, value })
+function Produto({ p, onSendPhoto }: { p: WhatsAppResolvedProduct; onSendPhoto?: (productId: string) => Promise<boolean> }) {
+  const [foto, setFoto] = useState<"parada" | "enviando" | "enviada">("parada")
+  async function enviarFoto() {
+    if (!onSendPhoto || foto !== "parada") return
+    setFoto("enviando")
+    setFoto((await onSendPhoto(p.id)) ? "enviada" : "parada")
   }
-  return chips
-}
-
-function ProductRow({ p }: { p: WhatsAppResolvedProduct }) {
-  const stock = STOCK_META[p.estoqueStatus]
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-card/50 p-2">
-      {p.imagemPrincipalUrl ? (
+    <li className="flex min-w-0 flex-wrap items-center gap-3 py-2">
+      {p.imagemPrincipalUrl
         // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={p.imagemPrincipalUrl}
-          alt={p.nome}
-          className="h-10 w-10 shrink-0 rounded-md object-cover"
-        />
-      ) : (
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40">
-          <ImageOff className="h-4 w-4 text-muted-foreground/60" />
-        </div>
+        ? <img src={p.imagemPrincipalUrl} alt="" className="size-12 shrink-0 rounded-lg object-cover" />
+        : <span className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06]"><ImageOff aria-hidden className="size-4 text-muted-foreground" /></span>}
+      <span className="min-w-0 flex-1 basis-40">
+        <span className="block truncate text-sm text-foreground">{p.nome}</span>
+        <span className="text-sm font-semibold tabular-nums text-foreground">{reais(p.preco) || "Sem preço"}</span>
+        <span className={cn("ml-2 text-[13px]", ESTOQUE[p.estoqueStatus].cor)}>{ESTOQUE[p.estoqueStatus].nome}</span>
+      </span>
+      {onSendPhoto && p.imagemPrincipalUrl && (
+        <button type="button" className={cn(botao.contorno, "shrink-0")} disabled={foto !== "parada"} onClick={() => void enviarFoto()}>
+          {foto === "enviada" ? "Foto enviada" : foto === "enviando" ? "Enviando…" : "Enviar foto"}
+        </button>
       )}
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[11px] font-medium text-foreground">{p.nome}</p>
-        <div className="mt-0.5 flex items-center gap-1.5">
-          <span className="text-[11px] font-semibold text-foreground">{formatBRL(p.preco)}</span>
-          <span
-            className={cn(
-              "inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9px] font-medium",
-              stock.className
-            )}
-          >
-            {stock.label}
-          </span>
-        </div>
-      </div>
-    </div>
+    </li>
   )
 }
 
-export function WhatsAppIntentSuggestion({
-  lastInboundText,
-  storeId,
-  phone,
-  conversationId,
-  apiHeaders,
-  isSupplierConversation,
-  onUseReply,
-  className,
-}: {
+type WhatsAppIntentSuggestionProps = {
   lastInboundText: string
   storeId?: string
   phone?: string
@@ -253,20 +84,24 @@ export function WhatsAppIntentSuggestion({
   apiHeaders?: Record<string, string> | null
   isSupplierConversation?: boolean
   onUseReply?: (text: string) => void
-  className?: string
-}) {
+  /** Envia o texto revisado agora. Devolve `true` quando a mensagem saiu. */
+  onSendReply?: (text: string) => Promise<boolean>
+  /** Envia a foto de capa e o preço do produto. O servidor lê os dois do cadastro. */
+  onSendPhoto?: (productId: string) => Promise<boolean>
+}
+
+/** Um cartão por conversa e mensagem: preço, escolha e "Enviada" de um cliente nunca passam para outro. */
+export function WhatsAppIntentSuggestion(props: WhatsAppIntentSuggestionProps) {
+  return <CartaoSugestao key={`${props.conversationId ?? ""}|${props.lastInboundText?.trim() ?? ""}`} {...props} />
+}
+
+function CartaoSugestao({
+  lastInboundText, storeId, phone, conversationId, apiHeaders, isSupplierConversation, onUseReply, onSendReply, onSendPhoto,
+}: WhatsAppIntentSuggestionProps) {
   const text = lastInboundText?.trim() ?? ""
 
   const classification = useMemo(
-    () =>
-      text
-        ? classifyWhatsAppIntent({
-            text,
-            storeId,
-            phone,
-            context: { isSupplierConversation },
-          })
-        : null,
+    () => (text ? classifyWhatsAppIntent({ text, storeId, phone, context: { isSupplierConversation } }) : null),
     [text, storeId, phone, isSupplierConversation]
   )
 
@@ -280,223 +115,138 @@ export function WhatsAppIntentSuggestion({
   })
 
   const isQuote = classification?.intent === "ORCAMENTO_ASSISTENCIA"
+  // "vocês têm tela pro A54?" chega como produto ou como outro assunto; a tabela de telas responde igual.
+  const perguntaTela =
+    !!classification && ["CONSULTA_PRODUTO_ESTOQUE", "OUTRO"].includes(classification.intent) && falaDeTela(text)
   const quoteState = useWhatsAppAssistanceQuote({
     conversationId: conversationId ?? null,
     apiHeaders: apiHeaders ?? null,
-    enabled: !!isQuote,
+    enabled: !!isQuote || perguntaTela,
     text,
   })
+  const telas = quoteState.quote?.telas
 
-  const [dismissed, setDismissed] = useState(false)
-  const [editing, setEditing] = useState(false)
-  const [replyText, setReplyText] = useState("")
+  // Guardam a resposta a que se referem: se chega outra (preço, outro aparelho), o cartão reabre fora da edição.
+  const [descartada, setDescartada] = useState<string | null>(null)
+  const [emEdicao, setEmEdicao] = useState<string | null>(null)
+  const [edicao, setEdicao] = useState<{ base: string; texto: string } | null>(null)
+  const [telaEscolhida, setTelaEscolhida] = useState<string | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  const [enviado, setEnviado] = useState<string | null>(null)
+  // As buscas começam depois do primeiro desenho; sem isto a resposta genérica piscaria antes do preço.
+  const [comecou, setComecou] = useState(false)
+  useEffect(() => setComecou(true), [])
 
-  // Prefere a resposta orientada pelos dados (F3 produto / F4 orçamento) quando disponível.
+  // Prefere a resposta orientada pelos dados (telas / produto / orçamento) quando disponível.
   const effectiveReply =
+    (telas && (telas.modelos.find((m) => m.id === telaEscolhida)?.resposta ?? quoteState.quote?.suggestedReply)) ||
     productState.resolution?.suggestedReply?.trim() ||
     quoteState.quote?.suggestedReply?.trim() ||
     classification?.suggestedReply ||
     ""
 
-  // Reset ao trocar a mensagem/conversa ou quando a resposta efetiva muda.
-  useEffect(() => {
-    setDismissed(false)
-    setEditing(false)
-    setReplyText(effectiveReply)
-  }, [effectiveReply, text])
+  // O texto é derivado, não copiado por efeito: o que o botão envia é sempre o que está na tela.
+  const replyText = edicao?.base === effectiveReply ? edicao.texto : effectiveReply
+  const envio = enviando ? "enviando" : enviado !== null && enviado === replyText.trim() ? "enviado" : "parado"
+
+  const dismissed = descartada === effectiveReply
+  const editing = emEdicao === effectiveReply
 
   if (!classification) return null
+  const consulta = isProduct || isQuote || perguntaTela
+  // "Oi, boa tarde" não precisa de sugestão: as respostas prontas estão ao lado do campo.
+  if (classification.intent === "OUTRO" && !consulta) return null
 
-  if (dismissed) {
+  if (consulta && (!comecou || quoteState.loading || productState.loading)) {
     return (
-      <div className={cn("text-[10px] text-muted-foreground", className)}>
-        Sugestão de intenção descartada.{" "}
-        <button
-          type="button"
-          onClick={() => setDismissed(false)}
-          className="font-medium text-primary hover:underline"
-        >
-          Reabrir
-        </button>
+      <div role="status" className="ml-auto w-full min-w-0 max-w-[446px] animate-pulse rounded-[18px] rounded-br-[4px] border border-dashed border-border p-4">
+        <p className="text-[13px] text-muted-foreground">Procurando a resposta nos dados da loja…</p>
+        <span className="mt-3 block h-4 w-3/4 rounded bg-foreground/10" />
+        <span className="mt-2 block h-4 w-1/2 rounded bg-foreground/10" />
       </div>
     )
   }
 
-  const meta = INTENT_META[classification.intent]
-  const Icon = meta.icon
-  const confidencePct = Math.round(classification.confidence * 100)
-  const chips = entityChips(classification.entities)
-  const canUse = !!onUseReply && replyText.trim().length > 0
+  if (dismissed) {
+    return (
+      <p className="text-right text-[13px] text-muted-foreground">
+        Resposta descartada. <button type="button" onClick={() => setDescartada(null)} className={cn(link, "min-h-11")}>Mostrar de novo</button>
+      </p>
+    )
+  }
 
-  const resolution = productState.resolution
+  const enviarResposta = async () => {
+    const enviar = replyText.trim()
+    if (!onSendReply || envio !== "parado" || !enviar) return
+    setEnviando(true)
+    const ok = await onSendReply(enviar)
+    setEnviando(false)
+    if (ok) setEnviado(enviar)
+  }
+  const produtos = productState.resolution?.produtos ?? []
+  const semBusca = !telas && ((isProduct && productState.error) || (isQuote && quoteState.error))
 
   return (
-    <div className={cn("rounded-xl border border-primary/25 bg-card/50 p-3", className)}>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-          <Sparkles className="h-3.5 w-3.5 text-primary" />
-          Classificação assistida
-        </div>
-        <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-medium text-amber-700 dark:text-amber-300">
-          Aguardando aprovação
-        </span>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span
-          className={cn(
-            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium",
-            meta.className
-          )}
-        >
-          <Icon className="h-3 w-3" />
-          {INTENT_LABEL_PT[classification.intent]}
-        </span>
-        <span className="text-[10px] text-muted-foreground">Confiança {confidencePct}%</span>
-      </div>
-
-      {chips.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1">
-          {chips.map((c) => (
-            <span
-              key={`${c.label}-${c.value}`}
-              className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 text-[10px] text-foreground/80"
-            >
-              <span className="text-muted-foreground">{c.label}:</span>
-              {c.value}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* ── F3 · Produtos encontrados (só CONSULTA_PRODUTO_ESTOQUE) ── */}
-      {isProduct && (
-        <div className="mt-3 rounded-lg border border-border/60 bg-muted/15 p-2">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-              <Package className="h-3 w-3 text-primary" />
-              Produtos no catálogo
-            </span>
-            {resolution && resolution.total > 0 && (
-              <span className="text-[9px] text-muted-foreground">
-                Busca {Math.round(resolution.confidence * 100)}%
-              </span>
-            )}
-          </div>
-
-          {productState.loading ? (
-            <div className="space-y-1.5">
-              <Skeleton className="h-12 w-full rounded-lg" />
-              <Skeleton className="h-12 w-full rounded-lg" />
-            </div>
-          ) : productState.error ? (
-            <p className="text-[10px] text-muted-foreground">
-              Não foi possível consultar o catálogo agora ({productState.error}).
-            </p>
-          ) : resolution && resolution.produtos.length > 0 ? (
-            <div className="space-y-1.5">
-              {resolution.produtos.map((p) => (
-                <ProductRow key={p.id} p={p} />
-              ))}
-              {resolution.overflow > 0 && (
-                <p className="pt-0.5 text-center text-[10px] font-medium text-muted-foreground">
-                  + {resolution.overflow} produto{resolution.overflow > 1 ? "s" : ""} encontrado
-                  {resolution.overflow > 1 ? "s" : ""}
-                </p>
-              )}
-            </div>
-          ) : (
-            <p className="text-[10px] text-muted-foreground">
-              Nenhum produto compatível no catálogo desta loja. Verifique manualmente antes de responder.
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* ── F4 · Orçamento sugerido (só ORCAMENTO_ASSISTENCIA) ── */}
-      {isQuote && (
-        <div className="mt-3 rounded-lg border border-border/60 bg-muted/15 p-2">
-          <div className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            <Receipt className="h-3 w-3 text-primary" />
-            Orçamento sugerido
-          </div>
-          {quoteState.loading ? (
-            <div className="space-y-1.5">
-              <Skeleton className="h-10 w-full rounded-lg" />
-              <Skeleton className="h-6 w-2/3 rounded-lg" />
-            </div>
-          ) : quoteState.error ? (
-            <p className="text-[10px] text-muted-foreground">
-              Não foi possível montar o orçamento agora ({quoteState.error}).
-            </p>
-          ) : quoteState.quote ? (
-            <QuoteBlock quote={quoteState.quote} />
-          ) : (
-            <p className="text-[10px] text-muted-foreground">
-              Confirme o aparelho e o serviço para montar o orçamento manualmente.
-            </p>
-          )}
-        </div>
-      )}
-
-      <p className="mt-2 text-[10px] text-muted-foreground">
-        Próxima ação sugerida: {classification.suggestedAction}
+    <section
+      aria-label="Resposta pronta"
+      className="ml-auto w-full min-w-0 max-w-[446px] rounded-[18px] rounded-br-[4px] border border-dashed border-primary bg-card p-4 @min-[720px]/hub:px-[18px]"
+    >
+      <p className={cn("mb-2 text-[13px] font-semibold", corPrincipal)}>
+        {telas ? "Resposta pronta. Só sai quando você enviar." : "Sugestão. Confira antes de usar."}
       </p>
 
-      <div className="mt-2">
-        <p className="mb-1 text-[10px] font-medium text-muted-foreground">
-          Sugestão de resposta (revise antes de enviar):
-        </p>
-        {editing ? (
-          <Textarea
-            value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
-            rows={3}
-            className="text-xs"
-          />
+      {telas?.tipo === "duvida" && (
+        <div role="group" aria-label="Qual é o aparelho?" className="mb-3 min-w-0">
+          <p className="text-sm text-muted-foreground">Pergunte ao cliente ou escolha o aparelho:</p>
+          <div className="mt-2 flex min-w-0 flex-wrap gap-2">
+            {telas.modelos.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={m.id === telaEscolhida}
+                onClick={() => setTelaEscolhida(m.id)}
+                className={cn(botao.contorno, m.id === telaEscolhida && "border-foreground bg-foreground text-background hover:bg-foreground/90")}
+              >
+                {m.modelo}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {semBusca && <p className={cn("mb-2 text-[13px]", corDoTom.atencao)}>Não consegui consultar os dados da loja agora.</p>}
+      {isProduct && !telas && produtos.length > 0 && (
+        <ul className="mb-3 min-w-0 divide-y divide-border border-y border-border">{produtos.map((p) => <Produto key={p.id} p={p} onSendPhoto={onSendPhoto} />)}</ul>
+      )}
+      {isProduct && !telas && !semBusca && produtos.length === 0 && <p className={cn("mb-2 text-[13px]", corDoTom.atencao)}>Não achei esse produto no cadastro da loja.</p>}
+      {isQuote && !telas && quoteState.quote && <Orcamento quote={quoteState.quote} />}
+
+      {editing ? (
+        <textarea
+          value={replyText}
+          onChange={(e) => setEdicao({ base: effectiveReply, texto: e.target.value })}
+          aria-label="Texto da resposta"
+          rows={telas ? 10 : 3}
+          className={cn(campo, "field-sizing-content max-h-[50vh] w-full px-3 py-2.5 leading-normal")}
+        />
+      ) : (
+        <div className="min-w-0 text-[15px] leading-normal text-foreground"><TextoWhatsApp texto={replyText} /></div>
+      )}
+
+      <div className="mt-3.5 flex min-w-0 flex-wrap gap-2">
+        {telas && onSendReply ? (
+          <>
+            <button type="button" className={cn(botao.principal, "min-w-28 flex-1")} disabled={envio !== "parado" || !replyText.trim()} onClick={() => void enviarResposta()}>
+              {envio === "enviado" ? "Enviada" : envio === "enviando" ? "Enviando…" : "Enviar"}
+            </button>
+            <button type="button" className={botao.contorno} disabled={envio === "enviando"} aria-label={editing ? "Concluir edição" : "Editar resposta"} onClick={() => setEmEdicao(editing ? null : effectiveReply)}>
+              {editing ? "Concluir" : "Editar"}
+            </button>
+          </>
         ) : (
-          <p className="rounded-lg border border-border/60 bg-muted/20 p-2 text-[11px] leading-relaxed text-foreground/90">
-            {replyText}
-          </p>
+          <button type="button" className={cn(botao.contorno, "flex-1")} disabled={!onUseReply || !replyText.trim()} onClick={() => onUseReply?.(replyText.trim())}>Usar resposta</button>
         )}
+        <button type="button" className={botao.texto} disabled={envio === "enviando"} onClick={() => setDescartada(effectiveReply)}>Descartar</button>
       </div>
-
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="h-7 text-[10px]"
-          disabled={!canUse}
-          onClick={() => onUseReply?.(replyText.trim())}
-        >
-          Usar resposta
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 gap-1 text-[10px]"
-          onClick={() => setEditing((v) => !v)}
-        >
-          <Pencil className="h-3 w-3" />
-          {editing ? "Concluir edição" : "Editar resposta"}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="h-7 gap-1 text-[10px] text-muted-foreground"
-          onClick={() => setDismissed(true)}
-        >
-          <X className="h-3 w-3" />
-          Descartar
-        </Button>
-      </div>
-
-      <p className="mt-2 text-[9px] text-muted-foreground">
-        Nada é enviado automaticamente — o operador revisa e confirma o envio.
-      </p>
-    </div>
+    </section>
   )
 }

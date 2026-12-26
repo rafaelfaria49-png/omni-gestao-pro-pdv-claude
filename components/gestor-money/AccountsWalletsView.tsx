@@ -1,398 +1,217 @@
 "use client"
 
 import * as React from "react"
-import {
-  ArrowLeftRight,
-  Banknote,
-  Building,
-  Landmark,
-  Plus,
-  QrCode,
-  Smartphone,
-  Wallet,
-} from "lucide-react"
+import { ArrowLeftRight, ArrowRight, Banknote, Building, Check, Landmark, Loader2, Plus, QrCode, Smartphone, Wallet } from "lucide-react"
 import { cn } from "@/lib/utils"
-import {
-  TIPOS_CONTA_CARTEIRA,
-  type ConsultaFinanceiraSnapshot,
-  type OperacaoFeedback,
-  type TipoContaCarteira,
-} from "@/lib/gestor-money/contracts"
+import { TIPOS_CONTA_CARTEIRA, type ConsultaFinanceiraSnapshot, type ContaCarteira, type EventoFinanceiroResumo, type OperacaoFeedback, type TipoContaCarteira } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
-import {
-  formatarCentavosBRL,
-  formatarDataBR,
-  parseBRLParaCentavos,
-  rotuloTipoConta,
-} from "@/lib/gestor-money/money"
+import { formatarCentavosBRL, parseBigIntCentavos, parseBRLParaCentavos, rotuloTipoConta, somarCentavos } from "@/lib/gestor-money/money"
+import { diaCurto } from "@/lib/gestor-money/transactions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { EmptyStateCard } from "./shared"
+import { Campo, CARTAO, Erro, Folha, Linha, Recolhido, Secao, TituloTela } from "./pecas"
 import type { QuickEntryTab } from "./QuickEntrySheet"
+import { CaixaSelecao, EmptyStateCard, VALOR_OCULTO, ValorGrande } from "./shared"
+import { seletorDoPerfil } from "./TransactionSheet"
 
-function tipoIcon(tipo: TipoContaCarteira) {
-  switch (tipo) {
-    case "dinheiro":
-      return Banknote
-    case "banco":
-      return Landmark
-    case "pix":
-      return QrCode
-    case "carteira_digital":
-      return Smartphone
-    case "caixa":
-      return Building
-    default:
-      return Wallet
+const ICONES: Record<TipoContaCarteira, React.ComponentType> = {
+  dinheiro: Banknote, banco: Landmark, pix: QrCode, carteira_digital: Smartphone, caixa: Building, investimento: Wallet,
+}
+/** Cada conta mantém a sua cor na barra e na lista; da quarta em diante, uma cor só. */
+const CORES = ["bg-primary", "bg-(--gm-barra)", "bg-(--gm-ambar)"]
+const OUTRAS = "bg-muted-foreground/60"
+const ENTRADA = "bg-card dark:bg-card"
+
+/** Uma linha por transferência: a saída de uma conta e a entrada na outra são a mesma operação. */
+function transferenciasRecentes(eventos: EventoFinanceiroResumo[]) {
+  const grupos = new Map<string, EventoFinanceiroResumo[]>()
+  for (const e of eventos) {
+    if (!e.transferencia) continue
+    const chave = e.grupoTransferenciaId ?? e.movimentoId
+    grupos.set(chave, [...(grupos.get(chave) ?? []), e])
   }
+  return [...grupos].slice(0, 5).map(([id, lados]) => {
+    const saida = lados.find(e => e.tipo === "saida")
+    const entrada = lados.find(e => e.tipo === "entrada")
+    return { id, dia: lados[0].dia, valorCentavos: lados[0].valorCentavos.replace("-", ""), titulo: saida && entrada ? `${saida.carteiraNome} para ${entrada.carteiraNome}` : lados[0].descricao }
+  })
 }
 
-export function AccountsWalletsView({
-  snapshot,
-  gateway,
-  onOpenQuickEntry,
-  onMutationSuccess,
-}: {
+export function AccountsWalletsView({ snapshot, gateway, oculto = false, onOpenQuickEntry, onMutationSuccess }: {
   snapshot: ConsultaFinanceiraSnapshot
   gateway: GestorMoneyGateway
+  oculto?: boolean
   onOpenQuickEntry: (tab: QuickEntryTab) => void
   onMutationSuccess: (feedback: OperacaoFeedback) => Promise<void> | void
 }) {
-  const [filtroTipo, setFiltroTipo] = React.useState<"todos" | TipoContaCarteira>("todos")
-  const [modalOpen, setModalOpen] = React.useState(false)
-  const [nome, setNome] = React.useState("")
-  const [tipo, setTipo] = React.useState<TipoContaCarteira>("banco")
-  const [instituicao, setInstituicao] = React.useState("")
-  const [identificador, setIdentificador] = React.useState("")
-  const [saldoInicial, setSaldoInicial] = React.useState("0,00")
-  const [submitting, setSubmitting] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
+  const [nova, setNova] = React.useState(false)
+  const [abertaId, setAbertaId] = React.useState<string | null>(null)
+  const valor = (centavos: string) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
 
-  const contasFiltradas = React.useMemo(
-    () => snapshot.contas.filter((c) => filtroTipo === "todos" || c.tipo === filtroTipo),
-    [snapshot.contas, filtroTipo]
+  const ativas = snapshot.contas.filter(c => c.ativo)
+  const desligadas = snapshot.contas.filter(c => !c.ativo)
+  const transferencias = transferenciasRecentes(snapshot.eventos)
+  const total = somarCentavos(ativas.map(c => c.saldoCentavos))
+  const corDe = (conta: ContaCarteira) => CORES[ativas.indexOf(conta)] ?? OUTRAS
+  const positivas = ativas.filter(c => parseBigIntCentavos(c.saldoCentavos) > BigInt(0))
+  const aberta = snapshot.contas.find(c => c.id === abertaId)
+
+  const linha = (conta: ContaCarteira, cor?: string) => {
+    const Icone = ICONES[conta.tipo] ?? Wallet
+    return (
+      <li key={conta.id} className={cn(!conta.ativo && "opacity-70")}>
+        <Linha testid={`wallet-card-${conta.id}`} icone={<Icone />} titulo={conta.nome} valor={valor(conta.saldoCentavos)} onClick={() => setAbertaId(conta.id)}
+          detalhe={<span className="flex items-center gap-1.5">{cor && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", cor)} />}{rotuloTipoConta(conta.tipo)}</span>} />
+      </li>
+    )
+  }
+
+  return (
+    <div className="gm-toque mx-auto min-w-0 max-w-3xl" data-testid="gestor-money-contas">
+      <TituloTela titulo="Contas" acao="Nova" icone={Plus} testid="btn-nova-conta" onAcao={() => setNova(true)} />
+
+      {snapshot.contas.length === 0 ? (
+        <EmptyStateCard icon={<Wallet className="size-5" />} title="Nenhuma conta" description="Cadastre o banco, a carteira ou o caixa onde o seu dinheiro fica." actionLabel="Cadastrar conta" onAction={() => setNova(true)} />
+      ) : (
+        <>
+          <section aria-label="Saldo de todas as contas" className="px-0.5">
+            <p className="text-[15px] text-muted-foreground">Você tem ao todo</p>
+            <ValorGrande centavos={total} oculto={oculto} className="text-[2.75rem] leading-tight" classeCifra="text-2xl text-muted-foreground" />
+            {positivas.length > 1 && !oculto && (
+              <div aria-hidden="true" className="mt-3 flex h-2.5 gap-[3px]">
+                {positivas.map(c => <span key={c.id} className={cn("min-w-1.5 first:rounded-l-full last:rounded-r-full", corDe(c))} style={{ flexGrow: Number(parseBigIntCentavos(c.saldoCentavos)), flexBasis: 0 }} />)}
+              </div>
+            )}
+          </section>
+
+          {ativas.length > 0 && <ul aria-label="Contas" className={cn(CARTAO, "mt-4 divide-y divide-border")}>{ativas.map(c => linha(c, corDe(c)))}</ul>}
+
+          {ativas.length > 1 && (
+            <Button type="button" variant="outline" data-testid="btn-transferir-contas" className="mt-3 w-full bg-card font-semibold" onClick={() => onOpenQuickEntry("transferencia")}>
+              <ArrowLeftRight className="size-5 text-primary" />Transferir entre contas
+            </Button>
+          )}
+
+          {transferencias.length > 0 && (
+            <Secao titulo="Últimas transferências">
+              <ul className={cn(CARTAO, "divide-y divide-border")}>
+                {transferencias.map(t => (
+                  <li key={t.id}>
+                    <Linha icone={<ArrowRight />} titulo={t.titulo} detalhe={diaCurto(t.dia)} valor={valor(t.valorCentavos)} />
+                  </li>
+                ))}
+              </ul>
+            </Secao>
+          )}
+
+          {desligadas.length > 0 && (
+            <Recolhido rotulo={desligadas.length === 1 ? "1 conta desligada" : `${desligadas.length} contas desligadas`} aberto={ativas.length === 0}>
+              <ul className={cn(CARTAO, "divide-y divide-border")}>{desligadas.map(c => linha(c))}</ul>
+            </Recolhido>
+          )}
+        </>
+      )}
+
+      <Folha aberta={nova} onFechar={() => setNova(false)} titulo="Nova conta" descricao="Banco, carteira ou caixa onde o dinheiro fica." testid="dialog-nova-conta">
+        <NovaConta snapshot={snapshot} gateway={gateway} onPronto={async feedback => { setNova(false); await onMutationSuccess(feedback) }} />
+      </Folha>
+      <DetalheConta conta={aberta} snapshot={snapshot} gateway={gateway} valor={valor} oculto={oculto} onFechar={() => setAbertaId(null)} onMutationSuccess={onMutationSuccess} />
+    </div>
   )
+}
 
-  const transferencias = React.useMemo(
-    () => snapshot.eventos.filter((e) => e.transferencia).slice(0, 8),
-    [snapshot.eventos]
-  )
+function DetalheConta({ conta, snapshot, gateway, valor, oculto, onFechar, onMutationSuccess }: {
+  conta: ContaCarteira | undefined
+  snapshot: ConsultaFinanceiraSnapshot
+  gateway: GestorMoneyGateway
+  valor: (centavos: string) => string
+  oculto: boolean
+  onFechar: () => void
+  onMutationSuccess: (feedback: OperacaoFeedback) => Promise<void> | void
+}) {
+  const ultima = React.useRef(conta)
+  if (conta) ultima.current = conta
+  const atual = conta ?? ultima.current
+  const [erro, setErro] = React.useState<string | null>(null)
+  const [enviando, setEnviando] = React.useState(false)
+  if (!atual) return null
 
-  const seletor =
-    snapshot.perfil.tipo === "PESSOAL"
-      ? ({ tipo: "PESSOAL", perfilId: snapshot.perfil.perfilId } as const)
-      : ({ tipo: "EMPRESA", perfilId: snapshot.perfil.perfilId, storeId: snapshot.perfil.storeId } as const)
-
-  const handleCriarConta = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError(null)
-    setSubmitting(true)
+  const alternar = async () => {
+    setErro(null)
+    setEnviando(true)
     try {
-      const centavos = parseBRLParaCentavos(saldoInicial) ?? "0"
-      const fb = await gateway.criarConta(seletor, {
-        nome,
-        tipo,
-        saldoInicialCentavos: centavos,
-        instituicao: instituicao || undefined,
-        identificadorInstrumento: identificador || undefined,
-      })
-      await onMutationSuccess(fb)
-      setModalOpen(false)
-      setNome("")
-      setInstituicao("")
-      setIdentificador("")
-      setSaldoInicial("0,00")
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao criar conta.")
+      const feedback = await gateway.alternarContaAtiva(seletorDoPerfil(snapshot), atual.id, !atual.ativo)
+      onFechar()
+      await onMutationSuccess(feedback)
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Não foi possível mudar a conta.")
     } finally {
-      setSubmitting(false)
+      setEnviando(false)
     }
   }
 
-  const handleToggleAtiva = async (contaId: string, ativo: boolean) => {
+  const linhas = [["Entrou no mês", valor(atual.entradasCentavos)], ["Saiu no mês", valor(atual.saidasCentavos)], ["Saldo de quando foi cadastrada", valor(atual.saldoInicialCentavos)]]
+  if (atual.instituicao) linhas.push(["Banco", atual.instituicao])
+  if (atual.identificadorInstrumento) linhas.push(["Identificação", atual.identificadorInstrumento])
+  return (
+    <Folha aberta={Boolean(conta)} onFechar={() => { setErro(null); onFechar() }} titulo={atual.nome} descricao="Saldo e movimento desta conta.">
+      <p className="text-sm text-muted-foreground">{rotuloTipoConta(atual.tipo)}</p>
+      <ValorGrande centavos={atual.saldoCentavos} oculto={oculto} className="mt-2 text-[2.5rem] leading-tight" classeCifra="text-2xl text-muted-foreground" />
+      <dl className="my-4 grid gap-2.5 text-[15px]">
+        {linhas.map(([rotulo, texto]) => <div key={rotulo} className="flex justify-between gap-4"><dt className="text-muted-foreground">{rotulo}</dt><dd className="min-w-0 text-right font-semibold tabular-nums [overflow-wrap:anywhere]">{texto}</dd></div>)}
+      </dl>
+      {erro && <Erro>{erro}</Erro>}
+      <Button type="button" variant="outline" disabled={enviando} className="mt-1 w-full bg-card font-semibold" onClick={() => void alternar()}>
+        {enviando && <Loader2 className="size-5 motion-safe:animate-spin" />}{atual.ativo ? "Desligar esta conta" : "Ligar de novo"}
+      </Button>
+      {atual.ativo && <p className="mt-2 text-center text-sm text-muted-foreground">Ela sai das escolhas e do total. O histórico continua guardado.</p>}
+    </Folha>
+  )
+}
+
+function NovaConta({ snapshot, gateway, onPronto }: { snapshot: ConsultaFinanceiraSnapshot; gateway: GestorMoneyGateway; onPronto: (feedback: OperacaoFeedback) => Promise<void> }) {
+  const [nome, setNome] = React.useState("")
+  const [tipo, setTipo] = React.useState<TipoContaCarteira>("banco")
+  const [saldo, setSaldo] = React.useState("")
+  const [instituicao, setInstituicao] = React.useState("")
+  const [identificador, setIdentificador] = React.useState("")
+  const [enviando, setEnviando] = React.useState(false)
+  const [erro, setErro] = React.useState<string | null>(null)
+
+  const salvar = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const saldoInicialCentavos = saldo.trim() ? parseBRLParaCentavos(saldo) : "0"
+    if (saldoInicialCentavos === null) return setErro("Informe um saldo válido, como 1.250,00.")
+    setErro(null)
+    setEnviando(true)
     try {
-      const fb = await gateway.alternarContaAtiva(seletor, contaId, ativo)
-      await onMutationSuccess(fb)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao atualizar status.")
+      await onPronto(await gateway.criarConta(seletorDoPerfil(snapshot), {
+        nome, tipo, saldoInicialCentavos, instituicao: instituicao.trim() || undefined, identificadorInstrumento: identificador.trim() || undefined,
+      }))
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Não foi possível criar a conta.")
+    } finally {
+      setEnviando(false)
     }
   }
 
   return (
-    <div className="space-y-6" data-testid="gestor-money-contas">
-      {/* Header consolidated balance */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/12 via-card to-card p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-xs font-medium text-muted-foreground">
-            Saldo consolidado em contas e carteiras ({snapshot.perfil.tipo})
-          </p>
-          <p className="mt-1 font-display text-3xl font-bold tracking-tight tabular-nums text-foreground">
-            {formatarCentavosBRL(snapshot.saldoDisponivelCentavos)}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {snapshot.contas.filter((c) => c.ativo).length} contas ativas · Escopo{" "}
-            {snapshot.perfil.tipo === "PESSOAL" ? "pessoal global (sem loja)" : "empresarial da loja"}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="rounded-xl text-xs"
-            data-testid="btn-transferir-contas"
-            onClick={() => onOpenQuickEntry("transferencia")}
-          >
-            <ArrowLeftRight className="mr-1.5 h-3.5 w-3.5" />
-            Transferir
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            className="rounded-xl text-xs"
-            data-testid="btn-nova-conta"
-            onClick={() => {
-              setError(null)
-              setModalOpen(true)
-            }}
-          >
-            <Plus className="mr-1.5 h-3.5 w-3.5" />
-            Nova conta / carteira
-          </Button>
-        </div>
+    <form onSubmit={salvar} className="mt-3 grid gap-4">
+      <Campo rotulo="Nome da conta">{id => <Input id={id} required placeholder="Ex.: Itaú" value={nome} onChange={e => setNome(e.target.value)} className={ENTRADA} />}</Campo>
+      <div className="grid grid-cols-2 gap-3">
+        <Campo rotulo="Tipo">
+          {id => <CaixaSelecao id={id} value={tipo} onChange={e => setTipo(e.target.value as TipoContaCarteira)}>{TIPOS_CONTA_CARTEIRA.map(t => <option key={t} value={t}>{rotuloTipoConta(t)}</option>)}</CaixaSelecao>}
+        </Campo>
+        <Campo rotulo="Quanto tem hoje (R$)">{id => <Input id={id} inputMode="decimal" placeholder="0,00" value={saldo} onChange={e => setSaldo(e.target.value)} className={ENTRADA} />}</Campo>
       </div>
-
-      {/* Type filter pills */}
-      <div className="flex flex-wrap items-center gap-2">
-        {(["todos", "dinheiro", "banco", "pix", "carteira_digital"] as const).map((t) => (
-          <Button
-            key={t}
-            type="button"
-            size="sm"
-            variant={filtroTipo === t ? "default" : "outline"}
-            className="rounded-xl text-xs"
-            onClick={() => setFiltroTipo(t)}
-          >
-            {t === "todos" ? "Todas" : rotuloTipoConta(t)}
-          </Button>
-        ))}
-      </div>
-
-      {/* Wallets grid */}
-      {contasFiltradas.length === 0 ? (
-        <EmptyStateCard
-          icon={<Wallet className="h-5 w-5" />}
-          title="Nenhuma conta neste filtro"
-          description="Cadastre uma conta bancária, chave Pix, dinheiro ou carteira digital para acompanhar saldos e transferências."
-          actionLabel="Criar conta"
-          onAction={() => setModalOpen(true)}
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {contasFiltradas.map((conta) => {
-            const Icon = tipoIcon(conta.tipo)
-            return (
-              <div
-                key={conta.id}
-                data-testid={`wallet-card-${conta.id}`}
-                className={cn(
-                  "rounded-2xl border border-border bg-card p-5 shadow-sm transition-all",
-                  !conta.ativo && "bg-muted/25"
-                )}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
-                      style={{ backgroundColor: conta.cor }}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="break-words font-display text-base font-semibold text-foreground">{conta.nome}</h3>
-                        <span className="rounded-md bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
-                          {rotuloTipoConta(conta.tipo)}
-                        </span>
-                      </div>
-                      <p className="break-words text-xs text-muted-foreground">
-                        {conta.instituicao || "Conta própria"}
-                        {conta.identificadorInstrumento ? ` · ${conta.identificadorInstrumento}` : ""}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="text-[11px] text-muted-foreground">{conta.ativo ? "Ativa" : "Inativa"}</span>
-                    <Switch
-                      checked={conta.ativo}
-                      onCheckedChange={(checked) => handleToggleAtiva(conta.id, checked)}
-                      aria-label={`Alternar status da conta ${conta.nome}`}
-                    />
-                  </div>
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-end justify-between gap-4 border-t border-border/70 pt-4">
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">Saldo atual</p>
-                    <p className="font-display text-2xl font-bold tabular-nums text-foreground">
-                      {formatarCentavosBRL(conta.saldoCentavos)}
-                    </p>
-                  </div>
-                  <div className="flex gap-4 text-right text-xs">
-                    <div>
-                      <p className="text-[10px] text-muted-foreground">Entradas</p>
-                      <p className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                        +{formatarCentavosBRL(conta.entradasCentavos)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-muted-foreground">Saídas</p>
-                      <p className="font-semibold tabular-nums text-rose-700 dark:text-rose-400">
-                        −{formatarCentavosBRL(conta.saidasCentavos)}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )
-          })}
+      <Recolhido rotulo="Banco e identificação (opcional)">
+        <div className="grid gap-4 pb-2">
+          <Campo rotulo="Banco">{id => <Input id={id} maxLength={120} value={instituicao} onChange={e => setInstituicao(e.target.value)} className={ENTRADA} />}</Campo>
+          <Campo rotulo="Como identificar" dica="Um apelido ou o final da conta. Não informe senhas.">{id => <Input id={id} maxLength={120} value={identificador} onChange={e => setIdentificador(e.target.value)} className={ENTRADA} />}</Campo>
         </div>
-      )}
-
-      {/* Recent internal transfers */}
-      <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ArrowLeftRight className="h-4 w-4 text-primary" />
-            <h3 className="font-display text-sm font-semibold text-foreground">
-              Transferências internas recentes
-            </h3>
-          </div>
-          <span className="text-[11px] text-muted-foreground">
-            Movimentam o saldo entre contas
-          </span>
-        </div>
-        {transferencias.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            Nenhuma transferência interna registrada neste período. Use o botão &ldquo;Transferir&rdquo; para movimentar saldo entre contas do mesmo perfil.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {transferencias.map((tr) => (
-              <div
-                key={tr.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5 text-xs"
-              >
-                <div>
-                  <p className="font-medium text-foreground">{tr.descricao}</p>
-                  <p className="text-muted-foreground">
-                    {formatarDataBR(tr.dia)} · {tr.carteiraNome}
-                  </p>
-                </div>
-                <span className="font-display font-bold tabular-nums text-foreground">
-                  {tr.tipo === "entrada" ? "+" : "−"}
-                  {formatarCentavosBRL(tr.valorCentavos)}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Create account modal */}
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="rounded-2xl sm:max-w-[440px]">
-          <DialogHeader>
-            <DialogTitle className="font-display">Nova conta ou carteira</DialogTitle>
-            <DialogDescription className="text-xs">
-              A conta pertence ao perfil selecionado.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCriarConta} className="space-y-3.5">
-            <div className="space-y-1.5">
-              <Label>Nome da conta</Label>
-              <Input
-                value={nome}
-                onChange={(e) => setNome(e.target.value)}
-                placeholder="Ex: Conta Corrente Itaú"
-                required
-                className="rounded-xl"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Tipo</Label>
-                <Select value={tipo} onValueChange={(v) => setTipo(v as TipoContaCarteira)}>
-                  <SelectTrigger className="rounded-xl">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {TIPOS_CONTA_CARTEIRA.map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {rotuloTipoConta(t)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Saldo inicial (R$)</Label>
-                <Input
-                  value={saldoInicial}
-                  onChange={(e) => setSaldoInicial(e.target.value)}
-                  placeholder="0,00"
-                  className="rounded-xl"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Instituição (opcional)</Label>
-                <Input
-                  value={instituicao}
-                  onChange={(e) => setInstituicao(e.target.value)}
-                  placeholder="Ex: Nubank, Inter..."
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Identificador / Chave</Label>
-                <Input
-                  value={identificador}
-                  onChange={(e) => setIdentificador(e.target.value)}
-                  placeholder="Chave Pix ou Agência"
-                  className="rounded-xl"
-                />
-              </div>
-            </div>
-            {error && <p className="text-xs text-rose-500">{error}</p>}
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" className="rounded-xl" onClick={() => setModalOpen(false)}>
-                Cancelar
-              </Button>
-              <Button type="submit" className="rounded-xl" disabled={submitting}>
-                Salvar conta
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </div>
+      </Recolhido>
+      {erro && <Erro>{erro}</Erro>}
+      <Button type="submit" disabled={enviando} className="gm-toque-principal w-full font-semibold">{enviando ? <Loader2 className="size-5 motion-safe:animate-spin" /> : <Check className="size-5" />}Salvar conta</Button>
+    </form>
   )
 }

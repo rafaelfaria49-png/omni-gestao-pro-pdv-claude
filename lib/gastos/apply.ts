@@ -10,7 +10,7 @@ import type { FinanceiroContextoAutorizado } from "./types"
 import { agoraDoBanco, autorizarOperacaoNaTransacao, emTransacaoGasto, exigirRevisaoPronta, lockGasto, travarRevisaoGasto } from "./operacoes"
 import { chaveOperacao, identificadorOperacao, hashOperacaoGasto, normalizarPropostaGasto, OperacaoGastoError,
   type PropostaGasto, type ResultadoOperacaoGasto, valorPropostaGasto, ordemBinaria, meioCompensacaoGasto, MEIOS_PAGAMENTO_GASTO } from "./operacao-schema"
-import { centavosLegadosExatos, saldoTituloGasto, travarTitulosGasto, type AlocacaoPlanejada } from "./pagamentos"
+import { centavosLegadosExatos, parcelasDoTituloGasto, saldoTituloGasto, travarTitulosGasto, type AlocacaoPlanejada } from "./pagamentos"
 import { limiteUtilizadoCartaoNaTransacao, travarCiclosGasto, verificarLimiteDisponivelParaCompra } from "./cartoes"
 import { resolverFornecedorGasto } from "./fornecedores"
 import { datasDaProposta, exigirPeriodosAbertosGasto, travarPeriodosGasto } from "./periodo"
@@ -78,6 +78,7 @@ export async function aplicarOperacaoGasto(contexto: unknown, input: unknown): P
     exigirRevisaoPronta(revisao, command.versaoEsperada, agora)
     const datas = datasDaProposta(p)
     await travarPeriodosGasto(tx, ctx, datas)
+    const titulosPagos = p.tipo !== "PAGAR_TITULO" ? [] : p.parcelamento ? await parcelasDoTituloGasto(tx, ctx, p.tituloId) : [p.tituloId]
     const documentoId = "documentoId" in p ? p.documentoId : undefined
     if (documentoId) {
       await tx.$queryRaw`SELECT id FROM documentos_gastos WHERE id=${documentoId} AND "perfilId"=${ctx.perfilId} FOR UPDATE`
@@ -85,7 +86,7 @@ export async function aplicarOperacaoGasto(contexto: unknown, input: unknown): P
         storeId: storeDoContexto(ctx), estado: { not: "QUARENTENA" } }, include: { vinculos: true } })
       if (!doc) throw new OperacaoGastoError("documento_indisponivel", 404)
       const titulos = doc.vinculos.flatMap(v => v.pagarTituloId ? [v.pagarTituloId] : [])
-      if (titulos.length && (p.tipo !== "PAGAR_TITULO" || titulos.some(id => id !== p.tituloId))) {
+      if (titulos.some(id => !titulosPagos.includes(id))) {
         throw new OperacaoGastoError("documento_ja_vinculado_titulo", 409)
       }
     }
@@ -101,7 +102,7 @@ export async function aplicarOperacaoGasto(contexto: unknown, input: unknown): P
       if (cartaoIds.size !== 1) throw new OperacaoGastoError("ciclo_cartao_divergente", 422)
     }
     const fonteBase = await fontesEstorno(tx, ctx, p)
-    const ids = p.tipo === "PAGAR_TITULO" || p.tipo === "ESTORNAR_LEGADO" ? [p.tituloId]
+    const ids = p.tipo === "PAGAR_TITULO" ? titulosPagos : p.tipo === "ESTORNAR_LEGADO" ? [p.tituloId]
       : p.tipo === "PAGAR_FATURA" ? p.alocacoes.map(a => a.tituloId)
         : fonteBase?.pagamento ? fonteBase.pagamento.alocacoes.flatMap(a => a.pagarTituloId ? [a.pagarTituloId] : []) : []
     let titulos = await travarTitulosGasto(tx, ctx, ids)
@@ -133,10 +134,15 @@ export async function aplicarOperacaoGasto(contexto: unknown, input: unknown): P
     for (const t of titulos) saldos.set(t.id, await saldoTituloGasto(tx, t))
     let valor = valorPropostaGasto(p), alocacoes: AlocacaoPlanejada[] = []
     if (p.tipo === "PAGAR_TITULO") {
-      const saldo = saldos.get(p.tituloId)!
-      valor = p.quitar ? saldo.restante : BigInt(p.valorCentavos!)
-      if (valor <= BigInt(0) || valor > saldo.restante) throw new OperacaoGastoError("valor_acima_saldo_titulo", 409)
-      alocacoes = [{ tituloId: p.tituloId, valor }]
+      const restante = titulosPagos.reduce((s, id) => s + saldos.get(id)!.restante, BigInt(0))
+      valor = p.quitar ? restante : BigInt(p.valorCentavos!)
+      if (valor <= BigInt(0) || valor > restante) throw new OperacaoGastoError("valor_acima_saldo_titulo", 409)
+      let falta = valor
+      for (const tituloId of titulosPagos) {
+        const aberto = saldos.get(tituloId)!.restante, parte = aberto < falta ? aberto : falta
+        if (parte > BigInt(0)) alocacoes.push({ tituloId, valor: parte })
+        falta -= parte
+      }
     } else if (p.tipo === "PAGAR_FATURA") {
       alocacoes = p.alocacoes.map(a => {
         if (titulos.find(t => t.id === a.tituloId)?.cartaoCicloId !== p.cicloId
@@ -182,7 +188,9 @@ export async function aplicarOperacaoGasto(contexto: unknown, input: unknown): P
         contraparteTexto: fato.contraparteTexto, documentoId } })
       gastoId = gasto.id
       if (p.tipo === "GASTO_PAGO") alocacoes = [{ gastoId, valor: valor! }]
-      const parcelas = p.tipo === "CONTA_PAGAR" ? [{ valor: valor!, vencimento: p.vencimento, cicloId: null, numero: null, total: null }]
+      const parcelas = p.tipo === "CONTA_PAGAR"
+        ? (p.parcelas ?? [{ valorCentavos: p.valorCentavos, vencimento: p.vencimento, numero: null, total: null }]).map(a => ({
+          valor: BigInt(a.valorCentavos), vencimento: a.vencimento, cicloId: null, numero: a.numero, total: a.total }))
         : p.tipo === "COMPRA_CREDITO" ? (p.parcelas ?? [{ cicloId: p.cicloId!, valorCentavos: p.valorCentavos, numero: null, total: null }]).map(a => ({
           valor: BigInt(a.valorCentavos), vencimento: ciclos.find(c => c.id === a.cicloId)!.vencimento.toISOString().slice(0, 10),
           cicloId: a.cicloId, numero: a.numero, total: a.total })) : []
@@ -213,7 +221,8 @@ export async function aplicarOperacaoGasto(contexto: unknown, input: unknown): P
       const unicoTitulo = alocacoes.length === 1 ? alocacoes[0].tituloId : undefined
       await criarMovimentoOperacaoGasto(tx, ctx, { id: movimentoId, operacaoId: op.id, carteiraId: carteiraId!, valor: valor!,
         pagoEm, formaPagamento, estorno, descricao: fato?.descricao ?? (estorno ? "Compensação de pagamento" : "Pagamento de obrigação"),
-        tituloId: unicoTitulo, categoriaId: fato?.categoriaId ?? (unicoTitulo ? titulos.find(t => t.id === unicoTitulo)?.categoriaId ?? undefined : undefined),
+        tituloId: unicoTitulo, categoriaId: fato?.categoriaId ?? (unicoTitulo || p.tipo === "PAGAR_TITULO"
+          ? titulos.find(t => t.id === alocacoes[0].tituloId)?.categoriaId ?? undefined : undefined),
         compensaMovimentacaoId: fonte?.movimento.id })
       movimentoIds.push(movimentoId)
       await saldoCarteiraGasto(tx, ctx, contas.get(carteiraId!)!, true)
