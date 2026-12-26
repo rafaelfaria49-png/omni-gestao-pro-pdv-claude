@@ -90,7 +90,8 @@ test("da segunda vez já vem pronto, e um toque troca o que foi completado", asy
   await conversa.getByRole("button", { name: "Itaú PJ", exact: true }).click()
   await expect(cartao).toContainText("Loja Centro")
   await expect(cartao).not.toContainText("Usei o perfil")
-  await expect(conversa.getByRole("log")).not.toContainText(/Registrado ✅.*32,00/)
+  // Só o primeiro gasto foi gravado: o segundo continua esperando a confirmação.
+  await expect(conversa.getByRole("log").getByText(/Registrado ✅/)).toHaveCount(1)
 })
 
 test.describe("dispositivos virtuais do Chromium", () => {
