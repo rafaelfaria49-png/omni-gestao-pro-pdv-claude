@@ -15,6 +15,7 @@ import {
   type MetaStatusEvent,
 } from "@/lib/whatsapp/delivery-status"
 import { handleCoexistenceChange } from "@/lib/whatsapp/coexistence-webhook"
+import { mediaDaMeta } from "@/lib/whatsapp/midia-mensagem"
 
 const MAX_AUDIT = 4000
 
@@ -26,9 +27,9 @@ type MetaMsg = {
   text?: { body?: string }
   image?: { caption?: string; mime_type?: string; sha256?: string; id?: string }
   video?: { caption?: string }
-  audio?: { mime_type?: string }
+  audio?: { mime_type?: string; id?: string }
   document?: { caption?: string; filename?: string }
-  sticker?: { mime_type?: string }
+  sticker?: { mime_type?: string; id?: string }
   interactive?: { type?: string; button_reply?: { title?: string; id?: string }; list_reply?: { title?: string; id?: string } }
   button?: { text?: string; payload?: string }
 }
@@ -213,6 +214,7 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
 
         const payload: Prisma.InputJsonValue = {
           meta: { rawType: msg.type, timestamp: msg.timestamp },
+          ...mediaDaMeta(msg),
         } as Prisma.InputJsonValue
 
         console.info("[whatsapp-webhook:REAL_SAVE_ATTEMPT]", JSON.stringify({

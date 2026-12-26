@@ -37,11 +37,12 @@ export async function GET(req: Request) {
 
     const take = Math.min(200, Math.max(10, Number(url.searchParams.get("take") ?? "80") || 80))
 
-    const rows = await prisma.whatsAppMessage.findMany({
+    // As mais recentes, em ordem de leitura: com "asc" + take, conversa longa nunca mostrava o que acabou de chegar.
+    const rows = (await prisma.whatsAppMessage.findMany({
       where: { storeId, conversationId },
-      orderBy: { createdAt: "asc" },
+      orderBy: { createdAt: "desc" },
       take,
-    })
+    })).reverse()
     console.info("[whatsapp/messages:GET] storeId=%s conversationId=%s rows=%d", storeId, conversationId, rows.length)
     return json({ ok: true, messages: rows })
   } catch (e) {

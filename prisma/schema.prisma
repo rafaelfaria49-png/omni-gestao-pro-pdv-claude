@@ -160,6 +160,9 @@ model Store {
   compatLocalizacoes       CompatLocalizacao[]
   compatCores              CompatCorLoja[]
   compatPreferencias       CompatPreferenciasLoja?
+  // ─── Tabela de preços de telas (TABELA-TELAS-001 — aditivo; só relações inversas) ──
+  telasConfig              TelasConfigLoja?
+  telasModelos             TelaPrecoModelo[]
   // ─── Aparelhos físicos serializados (OMNI-APARELHOS-ENDTOEND-001 — aditivo; só relações inversas) ──
   aparelhosFisicos         AparelhoFisico[]
   aparelhosAquisicoes      AparelhoAquisicao[]
@@ -6298,4 +6301,37 @@ model GmCapturaNotificacao {
   @@index([adminUserId, estado, ocorridoEm])
   @@index([dispositivoId])
   @@map("gm_capturas_notificacao")
+}
+
+/// TABELA-TELAS-001 — regra de preço, brindes e qualidades de tela, uma por loja.
+/// Contrato do JSON em lib/cadastros/telas/regra.ts (centavos inteiros). Sem linha = loja sem preço nenhum.
+model TelasConfigLoja {
+  storeId   String   @id @map("storeId")
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  regra     Json     @map("regra") @db.JsonB
+  version   Int      @default(1) @map("version")
+  updatedBy String   @default("") @map("updatedBy")
+  createdAt DateTime @default(now()) @map("createdAt")
+  updatedAt DateTime @updatedAt @map("updatedAt")
+
+  @@map("telas_config_loja")
+}
+
+/// TABELA-TELAS-001 — custos das telas de um modelo. opcoes traz custo e preço fixado pela loja; o preço
+/// pela regra é sempre calculado na leitura. modeloKey evita o mesmo aparelho escrito de dois jeitos.
+model TelaPrecoModelo {
+  id        String   @id @default(cuid()) @map("id")
+  storeId   String   @map("storeId")
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  marca     String   @default("") @map("marca")
+  modelo    String   @map("modelo")
+  modeloKey String   @map("modeloKey")
+  opcoes    Json     @map("opcoes") @db.JsonB
+  version   Int      @default(1) @map("version")
+  updatedBy String   @default("") @map("updatedBy")
+  createdAt DateTime @default(now()) @map("createdAt")
+  updatedAt DateTime @updatedAt @map("updatedAt")
+
+  @@unique([storeId, modeloKey])
+  @@map("telas_precos_modelos")
 }

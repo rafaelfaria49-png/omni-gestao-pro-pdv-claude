@@ -48,6 +48,8 @@ const h = vi.hoisted(() => ({
     const ids = where?.id?.in
     return ids ? all.filter((s) => ids.includes(s.id)) : all
   }),
+  queryRaw: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []),
+  tecnicoFindMany: vi.fn(async () => [] as Array<{ id: string; name: string }>),
   count: vi.fn(async () => 0),
   groupBy: vi.fn(async () => []),
 }))
@@ -99,6 +101,8 @@ vi.mock("@/lib/prisma", () => ({
       update: h.clienteUpdate,
     },
     store: { findMany: h.storeFindMany },
+    $queryRaw: h.queryRaw,
+    tecnico: { findMany: h.tecnicoFindMany },
     ordemServico: { groupBy: h.groupBy },
     ordemServicoItem: { count: h.count },
     marketplaceListing: { count: h.count },
@@ -116,9 +120,11 @@ vi.mock("@/lib/prisma", () => ({
 
 import {
   aplicarConferenciaLote,
+  contarOrdensPorTecnico,
   createCliente,
   deleteProduto,
   listClientes,
+  listClientesPaginado,
   listLojasCadastros,
   listProdutos,
   updateCliente,
@@ -164,12 +170,69 @@ beforeEach(() => {
   h.clienteCreate.mockReset()
   h.clienteUpdate.mockReset()
   h.storeFindMany.mockClear()
+  h.queryRaw.mockReset()
+  h.queryRaw.mockResolvedValue([])
   h.produtoFindFirst.mockResolvedValue(null)
   h.produtoFindUnique.mockResolvedValue(null)
   h.produtoFindMany.mockResolvedValue([])
   h.clienteFindMany.mockResolvedValue([])
   h.auth.mockResolvedValue(null)
   h.getSessionEntitlement.mockResolvedValue({ ok: false })
+})
+
+describe("listClientesPaginado — a loja inteira, com a mesma permissão da lista", () => {
+  const linha = {
+    id: "cli-1", name: "Ana", phone: "149", email: "ana@exemplo.test", document: "1", kind: "PF", city: "Bauru/SP",
+    tags: { labels: ["VIP"], rg: "segredo", observacoes: "obs" }, active: true, totalGasto: 39.9,
+    ultimaCompra: new Date("2026-03-11T01:30:00Z"), __total: BigInt(731),
+  }
+
+  it("sem sessão ou de outra loja → rejeita sem consultar", async () => {
+    await expect(listClientesPaginado("loja-a")).rejects.toThrow("Não autenticado")
+    sessionAtiva({ role: "ADMIN", storeAccess: "restricted", allowedStoreIds: ["loja-a"] })
+    await expect(listClientesPaginado("loja-b")).rejects.toThrow("Sem permissão para esta unidade")
+    expect(h.queryRaw).not.toHaveBeenCalled()
+  })
+
+  it("quem lê o cadastro recebe o total da loja, valores e data no fuso da loja, sem RG", async () => {
+    sessionAtiva({ role: "ADMIN", storeAccess: "restricted", allowedStoreIds: ["loja-a"] })
+    h.queryRaw.mockResolvedValueOnce([linha]).mockResolvedValueOnce([{ etiqueta: "VIP" }])
+    const r = await listClientesPaginado("loja-a", { q: "ana" })
+    expect(r).toMatchObject({ total: 731, etiquetas: ["VIP"] })
+    expect(r.clientes[0]).toMatchObject({ nome: "Ana", totalGasto: 39.9, ultimaCompra: "10/03/2026", tags: ["VIP"], observacoes: "obs" })
+    expect(JSON.stringify(r)).not.toContain("segredo")
+  })
+
+  it("quem só consulta recebe identificação e contato, nada mais", async () => {
+    sessionAtiva({ role: "CAIXA", storeAccess: "restricted", allowedStoreIds: ["loja-a"] })
+    h.queryRaw.mockResolvedValueOnce([linha])
+    const r = await listClientesPaginado("loja-a", { q: "ana", page: 9 })
+    expect(h.queryRaw).toHaveBeenCalledTimes(1)
+    expect(r).toMatchObject({ total: 1, etiquetas: [] })
+    expect(JSON.stringify(r)).not.toMatch(/exemplo\.test|Bauru|segredo|VIP|39\.9|obs"/)
+  })
+
+  it("banco falhou → erro explícito, nunca “nenhum cliente”", async () => {
+    sessionAtiva({ role: "ADMIN", storeAccess: "restricted", allowedStoreIds: ["loja-a"] })
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    h.queryRaw.mockRejectedValue(new Error("x"))
+    const r = await listClientesPaginado("loja-a")
+    expect(r.clientes).toEqual([])
+    expect(r.erro).toMatch(/Não foi possível carregar os clientes/)
+    log.mockRestore()
+  })
+})
+
+describe("contarOrdensPorTecnico — só quem usa o HUB", () => {
+  it("CAIXA → rejeita sem consultar; ADMIN → conta", async () => {
+    sessionAtiva({ role: "CAIXA", storeAccess: "restricted", allowedStoreIds: ["loja-a"] })
+    await expect(contarOrdensPorTecnico("loja-a")).rejects.toThrow()
+    expect(h.queryRaw).not.toHaveBeenCalled()
+    sessionAtiva({ role: "ADMIN", storeAccess: "restricted", allowedStoreIds: ["loja-a"] })
+    h.tecnicoFindMany.mockResolvedValueOnce([{ id: "t1", name: "José" }])
+    h.queryRaw.mockResolvedValueOnce([{ tecnicoId: "t1", tecnicoNome: "José", statusV3: null, operacaoStatus: null, status: "aberta", quantidade: 2 }])
+    expect(await contarOrdensPorTecnico("loja-a")).toEqual({ t1: { abertas: 2, entregues: 0 } })
+  })
 })
 
 describe("listClientes / listProdutos — shared", () => {

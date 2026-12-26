@@ -198,7 +198,7 @@ test("Padaria: ramo, cadastro, edição e nova sessão com persistência real", 
     await expect(card.getByRole("checkbox", { name: /Produtos por peso/ })).toBeChecked()
     await openCadastrosProdutos(page)
     await searchProduct(page, "Pão sintético E2E")
-    await expect(rowOf(page, "Pão sintético E2E")).toContainText("1.35")
+    await expect(rowOf(page, "Pão sintético E2E")).toContainText("1,35")
     expect((await capabilitiesOf(A))?.business).toMatchObject({ primaryBranch: "padaria" })
   })
 })

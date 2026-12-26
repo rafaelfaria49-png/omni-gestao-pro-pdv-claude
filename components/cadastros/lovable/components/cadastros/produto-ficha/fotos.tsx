@@ -33,7 +33,7 @@ export function FotosDoProduto({ fotos, ligadas, indisponivel, carregando, prepa
   };
   return (
     <section className={cn("min-w-0", className)} aria-label="Fotos do produto">
-      <div className="mb-3 hidden items-baseline gap-2.5 sm:flex">
+      <div className="mb-2.5 hidden items-baseline gap-2.5 sm:flex">
         <TituloSecao>Fotos</TituloSecao>
         <span className="text-[13px] text-muted-foreground">{fotos.length ? `${fotos.length} de ${FOTOS_MAX}` : `até ${FOTOS_MAX}`}</span>
       </div>
@@ -44,7 +44,7 @@ export function FotosDoProduto({ fotos, ligadas, indisponivel, carregando, prepa
             aria-pressed={escolhida === foto.chave}
             aria-label={i === 0 ? "Foto 1, capa" : `Foto ${i + 1}`}
             onClick={() => setEscolhida((atual) => (atual === foto.chave ? null : foto.chave))}
-            className={cn("relative aspect-square min-w-0 overflow-hidden rounded-xl bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-[104px] sm:w-[104px]", escolhida === foto.chave && "ring-2 ring-primary")}
+            className={cn("relative aspect-square min-w-0 overflow-hidden rounded-xl bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70 sm:h-[104px] sm:w-[104px]", escolhida === foto.chave && "ring-2 ring-foreground ring-offset-2 ring-offset-card")}
           >
             {/* Prévia local (blob:) ou endereço público do bucket: não passa pelo otimizador do Next. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -55,7 +55,7 @@ export function FotosDoProduto({ fotos, ligadas, indisponivel, carregando, prepa
         {cabeMais && (celular && fotos.length > 0 ? (
           <button
             type="button" disabled={!ligadas || preparando} onClick={onCamera} aria-label="Adicionar fotos"
-            className="grid aspect-square min-w-0 place-items-center rounded-xl border-[1.5px] border-dashed border-input bg-surface text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+            className="grid aspect-square min-w-0 place-items-center rounded-xl border-[1.5px] border-dashed border-muted-foreground/40 bg-background text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70 disabled:opacity-60"
           >
             {preparando ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <Plus className="h-6 w-6" aria-hidden />}
           </button>
@@ -64,17 +64,17 @@ export function FotosDoProduto({ fotos, ligadas, indisponivel, carregando, prepa
             onDragOver={(event) => { event.preventDefault(); if (ligadas) setArrastando(true); }}
             onDragLeave={() => setArrastando(false)}
             onDrop={soltar}
-            className={cn("col-span-4 flex min-h-[72px] min-w-0 flex-1 items-center justify-center gap-3 rounded-xl border-[1.5px] border-dashed bg-surface px-4 text-surface-foreground sm:min-h-[104px] sm:min-w-[240px]", arrastando ? "border-primary bg-primary/5" : "border-input")}
+            className={cn("col-span-4 flex min-h-[72px] min-w-0 flex-1 items-center justify-center gap-3 rounded-xl border-[1.5px] border-dashed px-4 sm:min-w-[240px]", fotos.length ? "sm:min-h-[104px]" : "sm:min-h-[88px]", arrastando ? "border-foreground bg-accent text-accent-foreground" : "border-muted-foreground/40 bg-background text-foreground")}
           >
             {preparando || carregando ? <Loader2 className="h-6 w-6 shrink-0 animate-spin text-muted-foreground" aria-hidden /> : <Camera className="h-6 w-6 shrink-0 text-muted-foreground" aria-hidden />}
             {carregando ? <p className="text-[13px] text-muted-foreground">Abrindo as fotos…</p> : !ligadas ? (
               <p className="min-w-0 text-[13px] text-muted-foreground">{indisponivel}</p>
             ) : (
               <div className="flex min-w-0 flex-col items-start">
-                <button type="button" disabled={preparando} onClick={() => galeriaRef.current?.click()} className="rounded text-left text-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <button type="button" disabled={preparando} onClick={() => galeriaRef.current?.click()} className="rounded text-left text-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70">
                   {celular ? "Escolher fotos" : "Arraste ou escolha fotos"}
                 </button>
-                <button type="button" disabled={preparando} onClick={onCamera} className="rounded text-left text-[13px] text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <button type="button" disabled={preparando} onClick={onCamera} className="rounded text-left text-[13px] text-muted-foreground underline decoration-muted-foreground/40 underline-offset-[3px] hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70">
                   ou abra a câmera
                 </button>
               </div>

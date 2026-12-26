@@ -9,6 +9,7 @@ import {
   type WhatsAppPartLoader,
   type WhatsAppServiceLoader,
 } from "./whatsapp-assistance-quote"
+import type { TelaPublica } from "@/lib/cadastros/telas/resposta"
 import type { ResolverInputProduct } from "./whatsapp-product-resolver"
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────────
@@ -178,5 +179,46 @@ describe("resolveAssistanceQuote — segurança (F4)", () => {
       expect(q.confidence).toBeGreaterThanOrEqual(0)
       expect(q.confidence).toBeLessThanOrEqual(1)
     }
+  })
+})
+
+// ─── Tabela de telas ─────────────────────────────────────────────────────────────
+
+describe("resolveAssistanceQuote — tabela de telas da loja", () => {
+  const tela = (id: string, modelo: string, precos: number[]): TelaPublica => ({
+    id, marca: "", modelo, brindes: ["película"],
+    opcoes: precos.map((precoCentavos, i) => ({
+      qualidade: (["entrada", "premium", "top"] as const)[i], nome: ["Entrada", "Premium", "Top"][i], precoCentavos, garantia: "90 dias", texto: "",
+    })),
+  })
+  const TELAS = { "loja-1": [tela("t1", "Galaxy A54", [31000, 48000, 84000]), tela("t2", "Moto G22", [27500])] }
+  const comTelas = { ...DEPS, loadTelas: async (storeId: string) => TELAS[storeId as "loja-1"] ?? [] }
+
+  it("modelo cadastrado → opções e resposta pronta com preço, ainda com aprovação humana", async () => {
+    const q = await resolveAssistanceQuote({ storeId: "loja-1", text: "vcs tem tela pro a54?" }, comTelas)
+    expect(q.origem).toBe("TABELA_TELAS")
+    expect(q.badge).toBe("Real")
+    expect(q.faixaPreco).toEqual({ min: 310, max: 840 })
+    expect(q.telas?.modelos.map((m) => m.modelo)).toEqual(["Galaxy A54"])
+    expect(q.suggestedReply).toContain("*Premium: R$ 480*")
+    expect(q.requiresHumanApproval).toBe(true)
+    expect(q.safeToAutoSend).toBe(false)
+  })
+  it("a tabela vence o serviço avulso do mesmo modelo", async () => {
+    const q = await resolveAssistanceQuote({ storeId: "loja-1", text: "quanto fica trocar a tela do Moto G22?" }, comTelas)
+    expect(q.origem).toBe("TABELA_TELAS")
+    expect(q.faixaPreco.min).toBe(275)
+  })
+  it("dúvida entre aparelhos → pergunta, sem preço na resposta", async () => {
+    const q = await resolveAssistanceQuote({ storeId: "loja-1", text: "quanto a tela do a54 5g?" }, comTelas)
+    expect(q.telas?.tipo).toBe("duvida")
+    expect(q.suggestedReply).toContain("é o Galaxy A54?")
+    expect(q.suggestedReply).not.toContain("R$")
+    expect(q.telas?.modelos[0].resposta).toContain("R$ 310")
+  })
+  it("outra loja, modelo fora da tabela e outro serviço seguem como antes", async () => {
+    expect((await resolveAssistanceQuote({ storeId: "loja-2", text: "tela do a54 quanto fica?" }, comTelas)).telas).toBeUndefined()
+    expect((await resolveAssistanceQuote({ storeId: "loja-1", text: "trocar a tela do iPhone 11" }, comTelas)).origem).toBe("SERVICO_CADASTRADO")
+    expect((await resolveAssistanceQuote({ storeId: "loja-1", text: "troca de bateria do a54" }, comTelas)).telas).toBeUndefined()
   })
 })
