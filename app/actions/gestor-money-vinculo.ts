@@ -11,6 +11,8 @@ import { requireEnterpriseSession } from "@/lib/auth/guard-enterprise"
 import { canalGestaoLigado } from "@/lib/gestor-money-assistente/whatsapp/webhook"
 import { cancelarPareamento, CONSENTIMENTO_PILOTO_FOUNDER, CONSENTIMENTO_VERSAO_ATUAL, iniciarPareamento, revogarVinculo, situacaoVinculo, VinculoError } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
 import { configuracaoPilotoFounder, sessaoFounder } from "@/lib/gestor-money-assistente/whatsapp/piloto-founder"
+import { e164 } from "@/lib/gastos/messaging-types"
+import { remetentePermitido } from "@/lib/gestor-money-assistente/whatsapp/remetentes"
 
 type Resultado<T> = { ok: true; dados: T } | { ok: false; erro: string }
 const MENSAGENS: Record<string, string> = {
@@ -42,6 +44,11 @@ export async function gerarCodigoVinculoWhatsApp(input: { telefoneE164: string; 
   if (piloto && input?.telefoneE164 !== piloto.remetente) return { ok: false, erro: "Telefone indisponível para o piloto." }
   if (piloto && input?.consentimentoVersao !== CONSENTIMENTO_PILOTO_FOUNDER) {
     return { ok: false, erro: "Atualize a página e aceite os termos do piloto." }
+  }
+  // Sem isto a pessoa receberia um código que o canal ignoraria em silêncio.
+  const telefone = String(input?.telefoneE164 ?? "").trim()
+  if (!piloto && e164.test(telefone) && !remetentePermitido(process.env, telefone)) {
+    return { ok: false, erro: "Este telefone ainda não está liberado para usar o assistente pelo WhatsApp." }
   }
   try {
     const r = await iniciarPareamento(prisma, { userId, telefoneE164: input?.telefoneE164,

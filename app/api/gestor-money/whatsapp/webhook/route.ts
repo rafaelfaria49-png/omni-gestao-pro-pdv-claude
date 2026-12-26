@@ -7,6 +7,7 @@ import { NextResponse } from "next/server"
 import { canalGestaoLigado, handshakeGestao, processarWebhookGestao } from "@/lib/gestor-money-assistente/whatsapp/webhook"
 import { clienteIngressGestorMoney } from "@/lib/gestor-money-assistente/whatsapp/ingress-db"
 import { META_WEBHOOK_MAX_BODY_BYTES } from "@/lib/whatsapp-meta-webhook-signature"
+import { avisarWorker } from "@/workers/gastos/sinal-trabalho"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -61,5 +62,7 @@ export async function POST(req: Request) {
     ingress: clienteIngressGestorMoney(),
     appPiloto: async () => (await import("@/lib/prisma")).prisma,
   })
+  // Também num 500: parte do lote pode ter sido gravada antes da falha.
+  if (r.status === 500 || ("persistidas" in r.body && (r.body.persistidas ?? 0) > 0)) avisarWorker()
   return NextResponse.json(r.body, { status: r.status, headers: WEBHOOK_HEADERS })
 }

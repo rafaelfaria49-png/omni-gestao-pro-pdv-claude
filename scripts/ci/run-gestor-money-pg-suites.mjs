@@ -84,11 +84,9 @@ export const GRUPOS = [
       "test/gastos/assistente-multimodal.postgres.test.ts", "test/gastos/assistente-founder.postgres.test.ts",
       "test/gastos/assistente-coexistencia.postgres.test.ts"],
     preparo: (g) => {
-      for (const papel of ["omni_gastos_ingress", "omni_gastos_worker", "omni_gastos_operator"]) {
-        psqlAdmin(g, "postgres", `CREATE ROLE ${papel} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`)
-        psqlAdmin(g, "postgres", `ALTER ROLE ${papel} SET timezone='UTC'`)
-      }
-      psqlAdmin(g, g.banco, readFileSync("scripts/ci/gestor-money/g006-qa-grants.sql", "utf8"))
+      // Os três logins pelo MESMO passo usado em produção; a segunda vez prova a troca de senha. A saída (conexões) é descartada.
+      for (let i = 0; i < 2; i++) execFileSync(process.execPath, ["scripts/selfhost/gestor-money-papeis.mjs", "--confirmar=CRIAR_PAPEIS_GESTOR_MONEY"],
+        { env: { ...process.env, OMNI_OWNER_DATABASE_URL: urlDono(g) }, stdio: ["ignore", "pipe", "inherit"] })
       // Segunda conexão do worker com o assistente: runtime NÃO dono, NOBYPASSRLS, só DML (o RLS decide as linhas).
       psqlAdmin(g, "postgres", "CREATE ROLE gm_g007_runtime LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE")
       psqlAdmin(g, g.banco, "GRANT USAGE ON SCHEMA public TO gm_g007_runtime; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO gm_g007_runtime; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO gm_g007_runtime")
