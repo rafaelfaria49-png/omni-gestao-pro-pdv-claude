@@ -91,6 +91,7 @@ import {
 const ICONS: Record<string, any> = {
   Users, Package, Wrench, Truck, HardHat, Smartphone, AlertTriangle, RefreshCw,
 };
+const PrecosTelasPanel = dynamic(() => import("@/components/telas-precos/PrecosTelasPanel").then(m => m.PrecosTelasPanel));
 const IdentificacaoEtiquetasPanel = dynamic(() => import("@/components/vestuario/IdentificacaoEtiquetasPanel").then(m => m.IdentificacaoEtiquetasPanel));
 
 const TABS = [
@@ -169,7 +170,10 @@ export function CadastrosHub() {
   const etiquetasEnabled = !!storeId && etiquetasStoreId === storeId;
   const visibleTab = (id: string) => id === "etiquetas" ? etiquetasEnabled : id === "grades" ? vestuarioEnabled && !!storeId : baseVisibleTab(id);
   const loadingAparelhos = tab === "aparelhos" && (!storeId || !business.hydrated);
-  const selectedTab = visibleTab(tab) ? tab : "dashboard";
+  // Quem vende sem operar OS entra em Serviços só para consultar os preços de telas.
+  const somenteTelas = !technical && business.ready && business.permissions?.hubs.cadastros === true && business.resource("service.technical").requested;
+  const abaVisivel = (id: string) => visibleTab(id) || (id === "servicos" && somenteTelas);
+  const selectedTab = abaVisivel(tab) ? tab : "dashboard";
   return (
     <div className="w-full min-w-0 max-w-full bg-background text-foreground transition-smooth">
       {/* HEADER INTEGRADO */}
@@ -212,7 +216,7 @@ export function CadastrosHub() {
 
         {/* TABS HORIZONTAIS DISCRETAS */}
         <nav className="mt-4 flex items-center gap-1 overflow-x-auto pb-1 scroll-elegant">
-          {TABS.filter((t) => visibleTab(t.id)).map((t) => {
+          {TABS.filter((t) => abaVisivel(t.id)).map((t) => {
             const Icon = t.icon;
             const active = selectedTab === t.id;
             return (
@@ -283,8 +287,9 @@ export function CadastrosHub() {
         )}
         {selectedTab === "etiquetas" && etiquetasEnabled && storeId && <IdentificacaoEtiquetasPanel key={storeId} storeId={storeId}/>}
         {selectedTab === "servicos" && (
-          <ServicosPanel
+          <ServicosSecao
             storeId={storeId}
+            somenteTelas={somenteTelas}
             autoOpen={autoOpenNew === "servicos"}
             onAutoOpenConsumed={() => setAutoOpenNew(null)}
           />
@@ -2340,6 +2345,39 @@ export function ProdutosPanel({
 }
 
 /* ───── SERVIÇOS ───── */
+/** Serviços em duas partes: a lista de sempre e a tabela de preços de telas. */
+function ServicosSecao({ somenteTelas, ...props }: { storeId: string; somenteTelas: boolean; autoOpen?: boolean; onAutoOpenConsumed?: () => void }) {
+  // `?aba=servicos&parte=telas`: o WhatsApp HUB abre direto na tabela de preços.
+  const [parte, setParte] = useState<"lista" | "telas">(useSearchParams()?.get("parte") === "telas" ? "telas" : "lista");
+  // "Novo serviço" sempre abre na lista, mesmo com a tabela de telas na frente.
+  const atual = props.autoOpen ? "lista" : parte;
+  useEffect(() => {
+    if (props.autoOpen) setParte("lista");
+  }, [props.autoOpen]);
+  if (somenteTelas) return props.storeId ? <PrecosTelasPanel key={props.storeId} storeId={props.storeId} /> : null;
+  return (
+    <div className="w-full min-w-0">
+      <div className="mb-5 flex min-w-0 gap-6 border-b border-border" role="group" aria-label="Partes de Serviços">
+        {([["lista", "Lista de serviços"], ["telas", "Preços de telas"]] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={atual === id}
+            onClick={() => setParte(id)}
+            className={[
+              "-mb-px min-h-10 border-b-2 px-0.5 text-sm font-semibold transition-smooth focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              atual === id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+            ].join(" ")}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {atual === "lista" ? <ServicosPanel {...props} /> : props.storeId ? <PrecosTelasPanel key={props.storeId} storeId={props.storeId} /> : null}
+    </div>
+  );
+}
+
 function ServicosPanel({
   storeId,
   autoOpen,
