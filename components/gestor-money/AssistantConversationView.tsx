@@ -402,6 +402,13 @@ export function AssistantConversationView({
                 value={enviando?.entrada.tipo === "texto" ? "" : texto}
                 maxLength={MAX_TEXTO_CONVERSA}
                 onChange={event => setTexto(event.target.value)}
+                // No computador, Enter envia e Shift+Enter pula linha. No celular, Enter continua pulando linha.
+                onKeyDown={event => {
+                  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return
+                  if (!window.matchMedia?.("(pointer: fine)").matches) return
+                  event.preventDefault()
+                  event.currentTarget.form?.requestSubmit()
+                }}
                 disabled={!conversa || Boolean(ocupado)}
                 placeholder="Escreva aqui"
                 className="max-h-32 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1 shadow-none [--density-control-py:0.8rem] [--density-control-text:1rem] [--density-line-snug:1.4] focus-visible:ring-0 dark:bg-transparent dark:backdrop-blur-none"
