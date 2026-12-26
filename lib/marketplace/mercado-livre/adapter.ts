@@ -71,6 +71,16 @@ const itemResponse = z.object({
 const multigetResponse = z.array(z.object({ code: z.number().int(), body: z.unknown() })).max(PAGE_SIZE)
 const itemFields = Object.keys(itemResponse.shape).join(",")
 
+// Apps com permissões funcionais recebem, além de read e offline_access, uma URN por
+// domínio (ex.: urn:ml:mktp:publish-sync:/read-only). Escrita e Mercado Pago ficam de fora.
+const readOnlyScope = /^(?:read|offline_access|urn:(?:ml|global):[a-z0-9:_-]+:\/read-only)$/
+
+// Só nomes técnicos do provedor chegam ao log: nunca token, code, state, conta ou corpo da resposta.
+function logDenied(reason: "scope" | "http_403" | "unauthorized_client", details: string[]) {
+  const names = details.slice(0, 30).map((name) => /^[A-Za-z0-9:/_.-]{1,80}$/.test(name) ? name : "[omitido]")
+  console.warn(JSON.stringify({ event: "marketplace.mercado_livre.permission_denied", reason, details: names }))
+}
+
 function parse<T>(schema: z.ZodType<T>, payload: unknown): T {
   const result = schema.safeParse(payload)
   if (!result.success) throw new MeliFailure("communication_error")
@@ -212,7 +222,10 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
     const body = new URLSearchParams({ ...params, client_id: this.config.clientId, client_secret: this.config.clientSecret })
     const grant = parse(grantResponse, await this.request("/oauth/token", { body }))
     const scopes = [...new Set(grant.scope.split(/\s+/).filter(Boolean))].sort()
-    if (scopes.length !== 2 || !scopes.includes("read") || !scopes.includes("offline_access")) {
+    const refused = scopes.filter((scope) => !readOnlyScope.test(scope))
+    const missing = ["read", "offline_access"].filter((scope) => !scopes.includes(scope))
+    if (refused.length || missing.length) {
+      logDenied("scope", [...refused, ...missing.map((scope) => `missing:${scope}`)])
       throw new MeliFailure("insufficient_permissions")
     }
     return {
@@ -250,7 +263,11 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
 
     if (response.status === 429) throw new MeliFailure("rate_limited", retrySeconds(response.headers.get("Retry-After")))
     if (response.status === 401) throw new MeliFailure("reconnect_required")
-    if (response.status === 403) throw new MeliFailure("insufficient_permissions")
+    if (response.status === 403) {
+      const code = /"(?:code|error)"\s*:\s*"([A-Za-z_]{1,60})"/.exec(raw)?.[1]
+      logDenied("http_403", [path.split("?")[0].replace(/\d+/g, "id"), ...(code ? [code] : [])])
+      throw new MeliFailure("insufficient_permissions")
+    }
     if (response.status === 400 && pagination) throw new MeliFailure("invalid_cursor")
     let payload: unknown
     try {
@@ -261,7 +278,10 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
     if (!response.ok) {
       const error = z.object({ error: z.string() }).safeParse(payload)
       if (error.success && error.data.error === "invalid_grant") throw new MeliFailure("reconnect_required")
-      if (error.success && error.data.error === "unauthorized_client") throw new MeliFailure("insufficient_permissions")
+      if (error.success && error.data.error === "unauthorized_client") {
+        logDenied("unauthorized_client", [])
+        throw new MeliFailure("insufficient_permissions")
+      }
       throw new MeliFailure("communication_error")
     }
     return payload

@@ -42,7 +42,7 @@ function token(kind, expires = 21_600) {
     user_id: sellers[kind],
     expires_in: expires,
     token_type: "Bearer",
-    scope: "offline_access read",
+    scope: "offline_access read urn:global:admin:info:/read-only urn:ml:mktp:publish-sync:/read-only",
   })
 }
 

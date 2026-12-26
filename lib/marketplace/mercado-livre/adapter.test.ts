@@ -28,6 +28,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
@@ -117,9 +118,43 @@ describe("contrato OAuth Mercado Livre", () => {
     expect(grant.expiresAt).toBeGreaterThan(Date.now())
   })
 
-  it.each(["offline_access", "read", "read offline_access write", "read offline_access urn:mp:scope"])("recusa grant fora de leitura e offline (%s)", async (scope) => {
+  it("aceita as permissões funcionais em somente leitura, na autorização e na renovação", async () => {
+    const functional = ["urn:global:admin:info:/read-only", "urn:ml:mktp:orders-shipments:/read-only", "urn:ml:mktp:publish-sync:/read-only"]
+    const scopes = ["offline_access", "read", ...functional]
+    request.mockResolvedValueOnce(tokenJson(scopes.join(" "))).mockResolvedValueOnce(tokenJson(scopes.join(" ")))
+    await expect(adapter.exchangeCode("test-code", "test-verifier")).resolves.toMatchObject({ sellerId, scopes })
+    await expect(adapter.refresh("previous-refresh")).resolves.toMatchObject({ sellerId, scopes })
+  })
+
+  it.each([
+    ["offline_access", ["missing:read"]],
+    ["read", ["missing:offline_access"]],
+    ["read offline_access write", ["write"]],
+    ["read offline_access urn:mp:scope", ["urn:mp:scope"]],
+    ["read offline_access urn:mp:payments:/read-only", ["urn:mp:payments:/read-only"]],
+    ["read offline_access urn:ml:mktp:publish-sync:/read-write", ["urn:ml:mktp:publish-sync:/read-write"]],
+    ["read offline_access urn:ml:mktp:publish-sync", ["urn:ml:mktp:publish-sync"]],
+    ["read offline_access urn:ml:mktp:publish-sync:/read-only:/read-write", ["urn:ml:mktp:publish-sync:/read-only:/read-write"]],
+    ["offline_access urn:ml:mktp:publish-sync:/read-only", ["missing:read"]],
+    ["read offline_access <b>segredo</b>", ["[omitido]"]],
+  ])("recusa grant fora de somente leitura e registra só o nome do escopo (%s)", async (scope, details) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     request.mockResolvedValueOnce(tokenJson(scope))
     await expect(adapter.exchangeCode("test-code", "test-verifier")).rejects.toMatchObject({ code: "insufficient_permissions" })
+    expect(warn.mock.calls).toEqual([[JSON.stringify({ event: "marketplace.mercado_livre.permission_denied", reason: "scope", details })]])
+  })
+
+  it("registra a origem do 403 sem conta, token nem corpo da resposta", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    request.mockResolvedValueOnce(Response.json({ code: "PA_UNAUTHORIZED_RESULT_FROM_POLICIES", message: "sensitive-upstream-message" }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ error: "unauthorized_client", message: "sensitive-upstream-message" }, { status: 400 }))
+    await expect(adapter.listAds("fake-access", sellerId)).rejects.toMatchObject({ code: "insufficient_permissions" })
+    await expect(adapter.exchangeCode("test-code", "test-verifier")).rejects.toMatchObject({ code: "insufficient_permissions" })
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      { event: "marketplace.mercado_livre.permission_denied", reason: "http_403", details: ["/users/id/items/search", "PA_UNAUTHORIZED_RESULT_FROM_POLICIES"] },
+      { event: "marketplace.mercado_livre.permission_denied", reason: "unauthorized_client", details: [] },
+    ])
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(new RegExp(`sensitive|fake-|test-code|test-verifier|${sellerId}`))
   })
 
   it("renova por POST e classifica revogação sem devolver a mensagem original", async () => {
