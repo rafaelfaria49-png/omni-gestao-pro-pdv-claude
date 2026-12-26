@@ -21,6 +21,9 @@ import {
   baixarPlanilha, COLUNAS_EQUIPAMENTOS, COLUNAS_PRODUTOS, juntarPaginas,
 } from "@/lib/cadastros/planilha-cadastros";
 import { ProductAIModal, InteligenciaCadastros } from "./produto-ia";
+import { NomesRepetidosCartao, useNomesDaLoja } from "./NomesRepetidos";
+import { SugestoesNomes } from "./sugestoes-nomes";
+import { juntarNomesDaLoja } from "@/app/actions/cadastro-nomes";
 import type { ProdutoExistenteResumo } from "@/lib/cadastros/produto-ficha/conferencia";
 import { MovimentacaoEstoqueModal, HistoricoEstoqueGeralModal } from "./MovimentacaoEstoqueModal";
 import { getEstoqueResumo, type EstoqueResumo } from "@/app/actions/estoque";
@@ -1570,15 +1573,17 @@ function TecnicosPanel({
   const [err, setErr] = useState<string | null>(null);
   const [saving, startSaving] = useTransition();
   const [editing, setEditing] = useState<TecnicoDTO | null>(null);
+  const [cargo, setCargo] = useState("");
 
   const nomeRef = useRef<HTMLInputElement | null>(null);
   const emailRef = useRef<HTMLInputElement | null>(null);
   const telRef = useRef<HTMLInputElement | null>(null);
-  const cargoRef = useRef<HTMLInputElement | null>(null);
   const especialidadeRef = useRef<HTMLInputElement | null>(null);
   const comissaoRef = useRef<HTMLInputElement | null>(null);
   const permissaoRef = useRef<HTMLSelectElement | null>(null);
   const statusRef = useRef<HTMLSelectElement | null>(null);
+
+  useEffect(() => { if (m.open) setCargo(editing?.role ?? ""); }, [m.open, editing]);
 
   useEffect(() => {
     if (autoOpen) {
@@ -1712,7 +1717,10 @@ function TecnicosPanel({
           <Field label="Nome" span={2} required><Input ref={nomeRef} defaultValue={editing?.name ?? ""} /></Field>
           <Field label="Email"><Input ref={emailRef} defaultValue={editing?.email ?? ""} /></Field>
           <Field label="Telefone"><Input ref={telRef} defaultValue={editing?.phone ?? ""} /></Field>
-          <Field label="Cargo"><Input ref={cargoRef} defaultValue={editing?.role ?? ""} placeholder="Técnico Sênior" /></Field>
+          <Field label="Cargo">
+            <Input value={cargo} onChange={(e) => setCargo(e.target.value)} placeholder="Técnico Sênior" />
+            <SugestoesNomes nome="Cargos já usados" opcoes={rows.map((t) => t.role)} valor={cargo} onChange={setCargo} />
+          </Field>
           <Field label="Especialidades"><Input ref={especialidadeRef} defaultValue={editing?.specialty ?? ""} placeholder="Microsoldagem, Telas…" /></Field>
           <Field label="Comissão (%)"><Input ref={comissaoRef} defaultValue={editing ? String(editing.commissionPercent) : ""} placeholder="10" /></Field>
           <Field label="Permissão">
@@ -1748,7 +1756,7 @@ function TecnicosPanel({
                 try {
                   const commission = Number(String(comissaoRef.current?.value ?? "").replace(",", "."));
                   const role =
-                    (cargoRef.current?.value ?? "").trim() ||
+                    cargo.trim() ||
                     (permissaoRef.current?.value ?? "").trim();
                   const name = (nomeRef.current?.value ?? "").trim();
                   if (!name) {
@@ -1813,16 +1821,18 @@ function EquipamentosPanel({
   const [err, setErr] = useState<string | null>(null);
   const [saving, startSaving] = useTransition();
   const [editing, setEditing] = useState<EquipamentoModeloDTO | null>(null);
+  const [marca, setMarca] = useState("");
+  const [tipo, setTipo] = useState("");
 
   const nameRef = useRef<HTMLInputElement | null>(null);
-  const brandRef = useRef<HTMLInputElement | null>(null);
-  const typeRef = useRef<HTMLInputElement | null>(null);
   const yearRef = useRef<HTMLInputElement | null>(null);
   const tempoRef = useRef<HTMLInputElement | null>(null);
   const partsRef = useRef<HTMLTextAreaElement | null>(null);
   const defectsRef = useRef<HTMLTextAreaElement | null>(null);
   const checklistRef = useRef<HTMLTextAreaElement | null>(null);
   const statusRef = useRef<HTMLSelectElement | null>(null);
+
+  useEffect(() => { if (m.open) { setMarca(editing?.brand ?? ""); setTipo(editing?.type ?? ""); } }, [m.open, editing]);
 
   useEffect(() => {
     if (autoOpen) {
@@ -1956,8 +1966,14 @@ function EquipamentosPanel({
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" key={m.open ? "open" : "closed"}>
           <Field label="Nome / Modelo" span={2} required><Input ref={nameRef} defaultValue={editing?.name ?? ""} placeholder="iPhone 11" /></Field>
-          <Field label="Marca"><Input ref={brandRef} defaultValue={editing?.brand ?? ""} placeholder="Apple" /></Field>
-          <Field label="Tipo"><Input ref={typeRef} defaultValue={editing?.type ?? ""} placeholder="Smartphone" /></Field>
+          <Field label="Marca">
+            <Input value={marca} onChange={(e) => setMarca(e.target.value)} placeholder="Apple" />
+            <SugestoesNomes nome="Marcas já usadas" opcoes={rows.map((r) => r.brand)} valor={marca} onChange={setMarca} />
+          </Field>
+          <Field label="Tipo">
+            <Input value={tipo} onChange={(e) => setTipo(e.target.value)} placeholder="Smartphone" />
+            <SugestoesNomes nome="Tipos já usados" opcoes={rows.map((r) => r.type)} valor={tipo} onChange={setTipo} />
+          </Field>
           <Field label="Ano"><Input ref={yearRef} defaultValue={editing ? String(editing.year || "") : ""} placeholder="2019" /></Field>
           <Field label="Tempo médio"><Input ref={tempoRef} defaultValue={editing?.averageRepairTime ?? ""} placeholder="1h" /></Field>
           <Field label="Status"><Select ref={statusRef} defaultValue={editing?.active === false ? "Inativo" : "Ativo"}><option>Ativo</option><option>Inativo</option></Select></Field>
@@ -1994,7 +2010,7 @@ function EquipamentosPanel({
                     .map((s) => s.trim())
                     .filter(Boolean);
                   const name = (nameRef.current?.value ?? "").trim();
-                  const brand = (brandRef.current?.value ?? "").trim();
+                  const brand = marca.trim();
                   if (!name) {
                     toast.error("Informe o nome do modelo.");
                     nameRef.current?.focus();
@@ -2015,7 +2031,7 @@ function EquipamentosPanel({
                     id: editing?.id,
                     name,
                     brand,
-                    type: (typeRef.current?.value ?? "").trim(),
+                    type: tipo.trim(),
                     year: Number.isFinite(year) ? year : 0,
                     averageRepairTime: (tempoRef.current?.value ?? "").trim(),
                     compatibleParts: parts,
@@ -2054,6 +2070,7 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
   const [saving, startSaving] = useTransition();
   const [cats, setCats] = useState<CategoriaCadastroDTO[]>([]);
   const [brands, setBrands] = useState<MarcaCadastroDTO[]>([]);
+  const nomes = useNomesDaLoja(storeId);
   const [mode, setMode] = useState<"categoria" | "marca">("categoria");
   const [catType, setCatType] = useState<"produto" | "servico" | "equipamento" | "geral">("produto");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -2114,6 +2131,7 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
     <div className="grid w-full min-w-0 gap-6 md:grid-cols-2">
       {loading && <div className="text-sm text-muted-foreground">Carregando categorias…</div>}
       {err && <div className="text-sm text-destructive">{err}</div>}
+      <NomesRepetidosCartao storeId={storeId} {...nomes} onMudou={refresh} />
       {groups.filter((g) => technical || g.catType !== "equipamento").map((g) => (
         <Card key={g.l} className="p-6">
           <SectionTitle
@@ -2278,6 +2296,20 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
                     nomeRef.current?.focus();
                     return;
                   }
+                  // Só o nome mudou: os produtos que o usam mudam junto, na mesma gravação.
+                  const emUso = mode === "marca" ? "marca" : tipoAlvo === "produto" ? "categoria" : tipoAlvo === "servico" ? "servico" : null;
+                  const eraAtivo = mode === "marca" ? editingMarca?.active : editingCategoria?.active;
+                  if (editingId && atualNome && emUso && nomes.dados?.podeMudar && atualNome !== name && active && eraAtivo && (mode === "marca" || editingCategoria?.type === tipoAlvo)) {
+                    const r = await juntarNomesDaLoja(storeId, { tipo: emUso, trocas: [{ de: [atualNome], para: name }] });
+                    if (!r.ok) { toast.error(r.message); return; }
+                    notifyCatalogChanged(storeId);
+                    await Promise.all([refresh(), nomes.recarregar()]);
+                    setEditingId(null);
+                    m.close();
+                    const item = emUso === "servico" ? "serviço" : "produto";
+                    toast.success(r.registros === 0 ? "Alterações salvas." : `Nome corrigido também em ${r.registros} ${item}${r.registros === 1 ? "" : "s"}.`);
+                    return;
+                  }
                   if (mode === "marca") {
                     await upsertMarca(storeId, {
                       id: editingMarca?.id,
@@ -2298,7 +2330,7 @@ function CategoriasPanel({ storeId }: { storeId: string }) {
                       active,
                     });
                   }
-                  await refresh();
+                  await Promise.all([refresh(), nomes.recarregar()]);
                   setEditingId(null);
                   m.close();
                   toast.success(

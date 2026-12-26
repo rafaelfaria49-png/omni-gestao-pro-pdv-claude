@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
 import {
-  STORES, USERS, capabilitiesOf, closeDb, evidence, field, login, logoutViaSeguranca, openCadastrosProdutos,
+  STORES, USERS, capabilitiesOf, closeDb, criarNome, escolherNome, evidence, field, login, logoutViaSeguranca, openCadastrosProdutos,
   openGeral, openNewProduct, productModal, ramoNoTopo, readDb, rowOf, saveProductAndConfirm, searchProduct,
 } from "./support"
 
@@ -105,11 +105,8 @@ test("Padaria: ramo, cadastro, edição e nova sessão com persistência real", 
     await expect(modal.getByRole("combobox", { name: "Forma de venda" })).toHaveValue("unidade")
     await field(modal, "Nome").fill("Pão sintético E2E")
     await field(modal, "SKU").fill("E2E-PAO-001")
-    const categoria = field(modal, "Categoria")
-    await categoria.fill("Pães sintéticos")
-    await categoria.press("Enter")
-    await expect(categoria).toHaveValue("Pães sintéticos")
-    await field(modal, "Fornecedor").fill("Moinho Sintético")
+    await criarNome(modal, "categoria", "Pães sintéticos")
+    await criarNome(modal, "fornecedor", "Moinho Sintético")
     await field(modal, "Custo (R$)").fill("0,50")
     await field(modal, "Preço venda (R$)").fill("1,20")
     await field(modal, "Descrição").fill("Pão de teste isolado")
@@ -129,10 +126,9 @@ test("Padaria: ramo, cadastro, edição e nova sessão com persistência real", 
     const retry = await openNewProduct(page)
     await field(retry, "Nome").fill("Pão sintético E2E")
     await field(retry, "SKU").fill("E2E-PAO-001")
-    await field(retry, "Categoria").fill("Pães sintéticos")
-    await field(retry, "Categoria").press("Enter")
+    await escolherNome(retry, "categoria", "Pães sintéticos")
     await retry.getByText("Fornecedor, garantia e tags", { exact: true }).click()
-    await field(retry, "Fornecedor").fill("Moinho Sintético")
+    await escolherNome(retry, "fornecedor", "Moinho Sintético")
     await field(retry, "Descrição").fill("Pão de teste isolado")
     await field(retry, "Custo (R$)").fill("0,50")
     await field(retry, "Preço venda (R$)").fill("1,20")

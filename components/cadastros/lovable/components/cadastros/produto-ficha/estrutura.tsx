@@ -70,7 +70,8 @@ export function FichaJanela({ titulo, onClose, children, rodape, sobreposicao, j
             <X className="h-5 w-5" aria-hidden />
           </button>
         </div>
-        <div data-omni-ui-kit="modal-body" onScroll={(event) => setRolou(event.currentTarget.scrollTop > 4)} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5! pb-6! pt-1! sm:px-7!">{children}</div>
+        {/* `relative`: textos só para leitor de tela rolam aqui dentro, sem empurrar a janela inteira. */}
+        <div data-omni-ui-kit="modal-body" onScroll={(event) => setRolou(event.currentTarget.scrollTop > 4)} className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-5! pb-6! pt-1! sm:px-7!">{children}</div>
         {rodape && <div className="shrink-0 border-t border-border bg-card px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-7 sm:py-3.5">{rodape}</div>}
         </div>
         {sobreposicao}

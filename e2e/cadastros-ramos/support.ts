@@ -138,6 +138,27 @@ export async function openNewProduct(page: Page): Promise<Locator> {
   return modal
 }
 
+type NomeDaFicha = "categoria" | "marca" | "fornecedor"
+
+/** Cria pelo botão ao lado do campo ("Nova categoria"…): é o único caminho que grava um nome novo. */
+export async function criarNome(modal: Locator, tipo: NomeDaFicha, nome: string) {
+  const titulo = { categoria: "Nova categoria", marca: "Nova marca", fornecedor: "Novo fornecedor" }[tipo]
+  await modal.getByRole("button", { name: titulo, exact: true }).click()
+  const janela = modal.page().getByRole("dialog", { name: titulo })
+  await janela.getByRole("textbox", { name: /^Nome d[ao] / }).fill(nome)
+  await janela.getByRole("button", { name: `Salvar ${tipo}`, exact: true }).click()
+  await expect(janela).toHaveCount(0)
+  await expect(modal.locator(`#produto-${tipo}`)).toHaveValue(nome)
+}
+
+/** Escolhe na lista um nome que a loja já tem. */
+export async function escolherNome(modal: Locator, tipo: NomeDaFicha, nome: string) {
+  const campo = modal.locator(`#produto-${tipo}`)
+  await campo.fill(nome)
+  await modal.getByRole("button", { name: nome, exact: true }).click()
+  await expect(campo).toHaveValue(nome)
+}
+
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 640
 
 /** Fecha sem salvar: no celular a ficha não tem "Cancelar" no rodapé. */

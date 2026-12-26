@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import {
-  STORES, USERS, closeDb, field, guardOnboarding, login, openCadastrosProdutos, openNewProduct, productModal, readDb,
+  STORES, USERS, closeDb, criarNome, field, guardOnboarding, login, openCadastrosProdutos, openNewProduct, productModal, readDb,
   rowOf, saveProductAndConfirm, searchProduct, switchStore,
 } from "./support"
 
@@ -68,8 +68,7 @@ test("Cadastro editado em outra aba e em outro aparelho chega ao PDV aberto sem 
     const modal = await openNewProduct(cadastros)
     await field(modal, "Nome").fill(NOME)
     await field(modal, "SKU").fill("E2E-SYNC-001")
-    await field(modal, "Categoria").fill("Sintéticos sync")
-    await field(modal, "Categoria").press("Enter")
+    await criarNome(modal, "categoria", "Sintéticos sync")
     await field(modal, "Preço venda (R$)").fill("10,00")
     await field(modal, "Estoque inicial").fill("5")
     await saveProductAndConfirm(cadastros)

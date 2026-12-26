@@ -14,6 +14,7 @@ import { formatPhoneBrDisplay } from "@/lib/phone-br"
 import { AvisoExistente, CampoGrande, CartaoFicha, Conferencia, Escolhas, FaixaCaptura, FichaColunas, RodapeFicha, type ItemConferencia } from "./ficha-comum"
 import { Avatar, semTraco } from "./listas"
 import { AreaTexto, botao, Campo, Entrada, FichaJanela, Linha, TituloSecao, useCelular, useFocoPreso } from "./produto-ficha/estrutura"
+import { SugestoesNomes } from "./sugestoes-nomes"
 import { ClienteVcardImport } from "./ClienteVcardImport"
 import type { VcardDraft } from "@/lib/cadastros/vcard/cliente"
 import {
@@ -27,6 +28,8 @@ import type { VoiceCaptureEvent } from "@/lib/cadastros/voice-capture/types"
 
 type Props = {
   storeId: string; editing: ClienteDTO | null; onClose: () => void; onSaved: () => void | Promise<void>
+  /** Etiquetas já usadas nos clientes da loja, para escolher em vez de digitar. */
+  etiquetas?: readonly string[]
   /** Leva ao cadastro que já usa o telefone digitado. */
   onOpenCliente?: (cliente: ClienteDTO) => void
 }
@@ -56,7 +59,7 @@ export function ClienteEditorDialog({ open, ...props }: Props & { open: boolean 
 }
 
 /** This is the real HUB editor. Captures and suggestions live only in this mount. */
-export function ClienteEditor({ storeId, editing, onClose, onSaved, onOpenCliente }: Props) {
+export function ClienteEditor({ storeId, editing, etiquetas, onClose, onSaved, onOpenCliente }: Props) {
   const id = useId()
   const celular = useCelular()
   const [values, setValues] = useState<ClientEditorValues>(() => {
@@ -603,6 +606,7 @@ export function ClienteEditor({ storeId, editing, onClose, onSaved, onOpenClient
       <Linha titulo="Etiquetas" resumo={values.tags.trim() || "Nenhuma"}>
         <Entrada id={`${id}-tags`} aria-label="Etiquetas" value={values.tags} maxLength={500} erro={!!errors.tags} disabled={saving} placeholder="VIP, Atacado" onChange={(e) => change("tags", e.target.value)} />
         <p className="mt-1.5 text-[13px] text-muted-foreground">Separe por vírgula.</p>
+        {!saving && <SugestoesNomes varios nome="Etiquetas já usadas" opcoes={etiquetas ?? []} valor={values.tags} onChange={(v) => change("tags", v)} />}
       </Linha>
       <Linha titulo="Observações" resumo={values.observacoes.trim() || "Nenhuma"}>
         <AreaTexto id={`${id}-observacoes`} aria-label="Observações" value={values.observacoes} maxLength={1000} rows={3} disabled={saving} onChange={(e) => change("observacoes", e.target.value)} />
