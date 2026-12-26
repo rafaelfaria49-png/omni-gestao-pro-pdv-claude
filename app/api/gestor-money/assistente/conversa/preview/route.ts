@@ -12,6 +12,8 @@ import { hojeSaoPaulo } from "@/lib/gestor-money/money"
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
+const PERFIS = [PESSOAL_A, LOJA_CENTRO]
+
 const sessoes = new Map<string, {
   cenario: ReturnType<typeof montarCenario>
   historico: TurnoWebPersistido[]
@@ -32,7 +34,7 @@ function sessaoPreview(req: Request) {
       const maisAntiga = sessoes.keys().next().value
       if (maisAntiga) sessoes.delete(maisAntiga)
     }
-    sessao = { cenario: montarCenario({ perfisA: [perfil] }), historico: [] }
+    sessao = { cenario: montarCenario({ perfisA: PERFIS }), historico: [] }
     sessoes.set(key, sessao)
   }
   return { sessao, perfil, multimodal: q.get("multimodal") === "ativo" }
@@ -74,7 +76,7 @@ export async function POST(req: Request) {
     req.signal.throwIfAborted()
     const resposta = await processarTurnoWeb(USUARIO_A, perfil, turno, {
       ...sessao.cenario.deps, loja: lojaSimulada, agora: () => new Date(), novoId: randomUUID,
-    }, midia)
+    }, midia, PERFIS)
     if (resposta.codigo === "conflito_concorrente") {
       throw new ErroConversaWeb(409, "Outra mensagem foi processada ao mesmo tempo. Tente novamente.")
     }

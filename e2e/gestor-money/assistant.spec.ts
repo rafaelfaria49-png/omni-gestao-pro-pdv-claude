@@ -69,6 +69,30 @@ test("corrige e confirma a proposta, e recupera o histórico do perfil", async (
   await testInfo.attach("conversa-empresa", { body: await page.screenshot(), contentType: "image/png" })
 })
 
+test("da segunda vez já vem pronto, e um toque troca o que foi completado", async ({ page, isMobile }) => {
+  const conversa = await abrirAssistente(page, isMobile)
+  const dizer = async (texto: string) => {
+    await conversa.getByLabel("Mensagem ao assistente").fill(texto)
+    await conversa.getByRole("button", { name: "Enviar", exact: true }).click()
+  }
+  await dizer("Gastei 50 no posto")
+  await conversa.getByRole("button", { name: "Pix", exact: true }).click()
+  await conversa.getByRole("button", { name: "Nubank", exact: true }).click()
+  await conversa.getByRole("button", { name: "Confirmar gasto", exact: true }).click()
+  await expect(conversa.getByRole("log")).toContainText(/Registrado ✅.*50,00/)
+
+  await dizer("Gastei 32 na padaria")
+  const cartao = conversa.getByTestId("confirmation-card")
+  await expect(cartao).toContainText("Usei o perfil aberto na tela e o pagamento da última vez.")
+  await expect(cartao).toContainText("Nubank")
+  await cartao.getByRole("button", { name: "É da empresa", exact: true }).click()
+  await conversa.getByRole("button", { name: "Dinheiro", exact: true }).click()
+  await conversa.getByRole("button", { name: "Itaú PJ", exact: true }).click()
+  await expect(cartao).toContainText("Loja Centro")
+  await expect(cartao).not.toContainText("Usei o perfil")
+  await expect(conversa.getByRole("log")).not.toContainText(/Registrado ✅.*32,00/)
+})
+
 test.describe("dispositivos virtuais do Chromium", () => {
   test("envia áudio gravado e fotografa um comprovante para leitura", async ({ page, isMobile }) => {
     const conversa = await abrirAssistente(page, isMobile)

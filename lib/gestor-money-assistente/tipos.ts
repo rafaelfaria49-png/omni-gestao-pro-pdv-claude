@@ -59,6 +59,8 @@ export type Extracao = {
   perfil?: "PESSOAL" | "EMPRESA"
   /** Trecho livre que pode identificar um perfil EMPRESA pelo rótulo ("loja centro"). */
   perfilTexto?: string
+  /** Citou pessoal e empresa na mesma frase: o perfil é perguntado, nunca presumido. */
+  perfilAmbiguo?: boolean
   /** "daquela dívida", "da conta do fornecedor" — referência a título existente. */
   referenciaTitulo?: boolean
   quitar?: boolean
@@ -81,7 +83,7 @@ export type Extracao = {
 
 export type PlanoConsulta = {
   tipo: "GASTOS" | "RECEITAS" | "RECEITAS_DESPESAS" | "SALDO" | "DIVIDAS" | "VENCIMENTOS"
-    | "FATURAS" | "LIMITES" | "COMPARATIVO" | "A_RECEBER" | "POR_CATEGORIA"
+    | "FATURAS" | "LIMITES" | "COMPARATIVO" | "A_RECEBER" | "POR_CATEGORIA" | "EXTRATO" | "RESUMO"
     /** Vira VENDAS na loja e RECEITAS no Pessoal: só o perfil escolhido decide. */
     | "FATURAMENTO"
     | "DEVEDORES" | "CLIENTE_DEVE"
@@ -101,6 +103,8 @@ export type PlanoConsulta = {
   /** "quanto deu de ordem de serviço": responde só a parte das OS. */
   soOrdens?: boolean
   comparar?: boolean
+  /** Além do total, mostra os lançamentos: os últimos ("minhas despesas de ontem") ou os maiores ("minha maior despesa"). */
+  detalhar?: "RECENTES" | "MAIORES"
   somenteAtrasados?: boolean
   ordens?: FiltroOrdens
 }
@@ -157,6 +161,10 @@ export type DadosRascunho = Extracao & {
   alocacoesFatura?: Array<{ tituloId: string; valorCentavos: string }>
   /** Opções numeradas oferecidas na última pergunta (ex.: títulos candidatos). */
   opcoes?: Array<{ id: string; rotulo: string }>
+  /** O que não foi dito e veio da tela ou do último lançamento: o resumo avisa e aceita a troca antes de confirmar. */
+  presumidos?: { perfil?: "TELA" | "ULTIMO"; pagamento?: boolean }
+  /** Pergunta forma e conta, em vez de usar as do último lançamento: a pessoa pediu outra, ou a conta dita não existe. */
+  semSugestaoPagamento?: boolean
   proveniencia?: Partial<Record<keyof Extracao, Proveniencia>>
   /** G010: nota fiscal/cupom/comercial aguarda confirmar se já foi pago antes de propor GASTO_PAGO vs CONTA_PAGAR. */
   aguardandoConfirmacaoPagamento?: boolean
@@ -192,12 +200,17 @@ export type Rascunho = {
   avisoDuplicidade?: string
 }
 
+/** Forma e conta usadas num lançamento confirmado, do mais recente para o mais antigo. */
+export type PagamentoRecente = { perfilId: string; sentido: "saida" | "entrada"; forma: FormaPagamento; carteiraId: string }
+
 export type EstadoConversa = {
   /** CAS otimista do repositório. */
   versaoEstado: number
   rascunho?: Rascunho
   /** Perfil escolhido por último — sugestão, nunca autorização. */
   ultimoPerfil?: PerfilRef
+  /** Sugestão para o próximo lançamento em que a forma ou a conta não for dita. */
+  pagamentosRecentes?: PagamentoRecente[]
   aplicadosRecentes: Array<{
     assinatura: string
     em: string
@@ -291,6 +304,8 @@ export type ResumoConsulta = {
   pagar: Array<{ descricao: string; contraparte: string; restanteCentavos: string; vencimento: string; cancelado: boolean }>
   /** Títulos a receber. `vencimento` vem como foi gravado: aaaa-mm-dd ou dd/mm/aaaa (venda a prazo do PDV). */
   receber?: Array<{ descricao: string; contraparte: string; restanteCentavos: string; vencimento: string; cancelado: boolean }>
+  /** Fatos realizados do período, um por movimento ou alocação. Ausente = lista indisponível. */
+  eventos?: ReadonlyArray<{ dia: string; ocorridoEm: string; descricao: string; categoria: string; transferencia: boolean; valorCentavos: string; despesaCentavos: string; receitaCentavos: string }>
   /** G005 `ConsultaFinanceiraDTO.cartoes` (limites + faturas por ciclo). Ausente = projeção indisponível. */
   cartoes?: readonly CartaoComFaturas[]
 }
@@ -374,6 +389,11 @@ export interface RepositorioConversa {
   registrarResposta(chave: string, mensagemId: string, resposta: RespostaAssistente): Promise<void>
 }
 
+/** Leitura por IA de uma mensagem que as regras não entenderam. Devolve dados crus, sempre conferidos pelo motor. */
+export interface PortaInterpretacaoIA {
+  ler(input: { userId: string; texto: string; hoje: string }): Promise<unknown>
+}
+
 export type DependenciasMotor = {
   autorizacao: PortaAutorizacao
   cadastros: PortaCadastros
@@ -381,6 +401,8 @@ export type DependenciasMotor = {
   /** Ausente = canal que não consulta os registros da loja. */
   loja?: PortaLoja
   execucao: PortaExecucao
+  /** Ausente = só as regras interpretam o texto. */
+  interpreteIA?: PortaInterpretacaoIA
   repositorio: RepositorioConversa
   agora: () => Date
   novoId: () => string
@@ -390,8 +412,8 @@ export type DependenciasMotor = {
   exigirTokenConfirmacao?: boolean
   exigirRespostaConfirmacao?: boolean
   /**
-   * Aba aberta no app. Serve só de padrão para CONSULTAS sem perfil; lançamento sem perfil dito
-   * sempre pergunta (nem a aba nem o último perfil usado decidem onde gravar).
+   * Aba aberta no app. É o padrão quando o perfil não é dito: nas consultas e também nos lançamentos,
+   * que mostram o perfil no resumo e só são gravados depois da confirmação.
    */
   perfilDaTela?: PerfilRef
   /** G009/G010: detecção de duplicidade isolada ao perfil/loja autorizado (`ctx`). */

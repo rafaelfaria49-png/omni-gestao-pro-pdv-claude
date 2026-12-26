@@ -14,7 +14,7 @@ const OPERADORES_PT = [
   ["Vercel Inc.", "Hospedagem alternativa da aplicação (endereço omni-gestao-pro.vercel.app) e métricas de acesso agregadas desse endereço (Vercel Web Analytics).", "Funções em São Paulo, Brasil (região gru1); rede de entrega global; registros e instalações principais do fornecedor nos EUA."],
   ["Neon (Databricks, Inc.) — banco de dados PostgreSQL", "Banco de dados principal da aplicação.", "AWS São Paulo, Brasil (sa-east-1); acesso administrativo do fornecedor a partir de outros países conforme seus termos."],
   ["Cloudflare, Inc. (R2)", "Armazenamento privado de documentos, comprovantes e mídias enviados pelos usuários.", "Estados Unidos (bucket privado na região leste da América do Norte — ENAM); empresa sediada nos EUA."],
-  ["OpenAI OpCo, LLC", "Recursos de IA: análise de conversa e sugestão de resposta no HUB WhatsApp (geradas ao abrir a conversa, desligáveis pela empresa; o atendente revisa antes de enviar), transcrição de áudio e leitura de comprovantes do Gestor Money, assistente IA Mestre, Marketing IA, consultoria técnica de ordens de serviço e assistentes de cadastro de produtos.", "Estados Unidos."],
+  ["OpenAI OpCo, LLC", "Recursos de IA: análise de conversa e sugestão de resposta no HUB WhatsApp (geradas ao abrir a conversa, desligáveis pela empresa; o atendente revisa antes de enviar), transcrição de áudio, leitura de comprovantes e interpretação de mensagens do Gestor Money, assistente IA Mestre, Marketing IA, consultoria técnica de ordens de serviço e assistentes de cadastro de produtos.", "Estados Unidos."],
   ["Meta Platforms (WhatsApp Business Platform)", "Envio e recebimento de mensagens do WhatsApp em nome da empresa cliente. A Meta atua conforme os próprios termos.", "Conforme os termos da Meta."],
 ] as const
 
@@ -23,7 +23,7 @@ const OPERADORES_EN = [
   ["Vercel Inc.", "Alternate application hosting (omni-gestao-pro.vercel.app address) and aggregated visit metrics for that address (Vercel Web Analytics).", "Functions in São Paulo, Brazil (gru1 region); global delivery network; vendor logs and primary facilities in the US."],
   ["Neon (Databricks, Inc.) — PostgreSQL database", "Main application database.", "AWS São Paulo, Brazil (sa-east-1); vendor administrative access from other countries under its terms."],
   ["Cloudflare, Inc. (R2)", "Private storage of documents, receipts and media uploaded by users.", "United States (private bucket in the Eastern North America region — ENAM); US-headquartered company."],
-  ["OpenAI OpCo, LLC", "AI features: conversation analysis and reply suggestions in the WhatsApp HUB (generated when a conversation is opened, can be turned off by the business; the agent reviews before sending), Gestor Money audio transcription and receipt reading, the IA Mestre assistant, Marketing AI, service-order technical consulting and product data-entry assistants.", "United States."],
+  ["OpenAI OpCo, LLC", "AI features: conversation analysis and reply suggestions in the WhatsApp HUB (generated when a conversation is opened, can be turned off by the business; the agent reviews before sending), Gestor Money audio transcription, receipt reading and message interpretation, the IA Mestre assistant, Marketing AI, service-order technical consulting and product data-entry assistants.", "United States."],
   ["Meta Platforms (WhatsApp Business Platform)", "Sending and receiving WhatsApp messages on behalf of the client business. Meta acts under its own terms.", "Under Meta's terms."],
 ] as const
 
@@ -119,9 +119,11 @@ export default function PrivacyPage() {
               <strong>Pessoal</strong> não fica disponível pelo WhatsApp, só na Web e no aplicativo.
             </p>
             <p>
-              No Gestor Money, mensagens de texto são interpretadas por regras do próprio sistema; quando a empresa usa
-              esses recursos, áudios são enviados à OpenAI para transcrição e imagens/documentos de comprovantes para
-              extração de dados (valor, data, estabelecimento). No HUB WhatsApp, quando o atendente abre uma conversa, o
+              No Gestor Money, as mensagens de texto são interpretadas primeiro por regras do próprio sistema. Só quando
+              elas não entendem uma frase, o texto dessa mensagem é enviado à OpenAI para interpretação, sem os números
+              longos (documentos, telefones, cartões), que são removidos antes. Quando a empresa usa esses recursos,
+              áudios são enviados à OpenAI para transcrição e imagens/documentos de comprovantes para extração de dados
+              (valor, data, estabelecimento). Nada é registrado sem a confirmação da pessoa. No HUB WhatsApp, quando o atendente abre uma conversa, o
               sistema gera automaticamente uma análise da conversa e uma sugestão de resposta: as mensagens recentes da
               conversa e dados do cliente (nome, telefone, ordens de serviço e vendas em aberto) são enviados à OpenAI. A
               empresa pode desligar esse recurso na opção “Sugerir respostas” das configurações de IA do HUB, e nenhuma
@@ -268,9 +270,11 @@ export default function PrivacyPage() {
               <strong>Personal</strong> financial profile is not available on WhatsApp, only on the web and mobile app.
             </p>
             <p>
-              In Gestor Money, text messages are interpreted by the system&apos;s own rules; when the business uses these
-              features, audio is sent to OpenAI for transcription and receipt images/documents to extract data (amount,
-              date, merchant). In the WhatsApp HUB, when an agent opens a conversation, the system automatically generates a
+              In Gestor Money, text messages are interpreted first by the system&apos;s own rules. Only when they do not
+              understand a sentence is the text of that message sent to OpenAI for interpretation, without long numbers
+              (documents, phone numbers, cards), which are removed first. When the business uses these features, audio is
+              sent to OpenAI for transcription and receipt images/documents to extract data (amount, date, merchant).
+              Nothing is recorded without the person&apos;s confirmation. In the WhatsApp HUB, when an agent opens a conversation, the system automatically generates a
               conversation analysis and a reply suggestion: the conversation&apos;s recent messages and customer data (name,
               phone, open service orders and sales) are sent to OpenAI. The business can turn this off with the
               “Suggest replies” option in the HUB&apos;s AI settings, and no suggestion is sent to the customer unless the agent

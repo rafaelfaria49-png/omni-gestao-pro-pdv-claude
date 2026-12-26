@@ -15,6 +15,8 @@ export type CartaoConfirmacaoWeb = {
   contraparte?: string
   linhas: Array<{ rotulo: string; valor: string }>
   avisos: string[]
+  /** O que veio da tela ou do último lançamento. Cada troca é a própria frase enviada ao assistente. */
+  presumido?: { texto: string; trocas: string[] }
   /** Exige atenção antes de confirmar (ex.: operação igual registrada há pouco). */
   alerta?: string
 }

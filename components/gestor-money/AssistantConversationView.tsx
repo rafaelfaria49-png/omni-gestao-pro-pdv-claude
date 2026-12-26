@@ -304,6 +304,7 @@ export function AssistantConversationView({
               onConfirmar={confirmacao && (() => void enviar({ tipo: "confirmar", ...confirmacao }))}
               // A edição segue a mesma correção de rascunho e emite um novo resumo.
               onCorrigirValor={centavos => enviarTexto(`O valor é ${formatarCentavosBRL(centavos)}`)}
+              onTrocar={enviarTexto}
               onCancelar={() => enviarTexto("cancelar")}
               onErro={setErro}
             />

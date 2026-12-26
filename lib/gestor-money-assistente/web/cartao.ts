@@ -1,7 +1,7 @@
 import type { CartaoConfirmacaoWeb } from "@/lib/gestor-money/conversation"
 import { dividirParcelas } from "../mapeamento-g004"
-import { FORMA_ROTULO } from "../motor"
-import { formatarCentavos, formatarDataCivil } from "../texto"
+import { FORMA_ROTULO, presumidoNoRascunho } from "../motor"
+import { formatarCentavos, formatarDataCivil, maiuscula } from "../texto"
 import type { IntencaoEscrita, Rascunho } from "../tipos"
 
 const ROTULOS: Record<IntencaoEscrita, { titulo: string; acao: string; tipo: CartaoConfirmacaoWeb["tipo"] }> = {
@@ -14,10 +14,6 @@ const ROTULOS: Record<IntencaoEscrita, { titulo: string; acao: string; tipo: Car
   RECEITA: { titulo: "Entrada", acao: "Confirmar entrada", tipo: "entrada" },
   RECEBIMENTO: { titulo: "Recebimento", acao: "Confirmar recebimento", tipo: "entrada" },
   TRANSFERENCIA: { titulo: "Transferência entre contas", acao: "Confirmar transferência", tipo: "transferencia" },
-}
-
-function maiuscula(texto: string) {
-  return texto.charAt(0).toUpperCase() + texto.slice(1)
 }
 
 /** O mesmo rascunho do resumo em texto, em campos: a tela mostra exatamente o que será gravado. */
@@ -59,10 +55,12 @@ export function cartaoConfirmacao(r: Rascunho, hoje: string): CartaoConfirmacaoW
   if (d.categoria && !d.categoriaId) avisos.push(`A categoria “${d.categoria}” não está cadastrada.`)
   if (r.intencao === "TRANSFERENCIA") avisos.push("Não conta como receita nem despesa.")
 
+  const presumido = presumidoNoRascunho(r)
   const { titulo, acao, tipo } = ROTULOS[r.intencao]
   return {
     titulo, acao, tipo, valorCentavos: d.valorCentavos, linhas, avisos,
     ...(d.contraparte ? { contraparte: d.contraparte } : {}),
+    ...(presumido ? { presumido } : {}),
     ...(r.avisoDuplicidade ? { alerta: r.avisoDuplicidade } : {}),
   }
 }
