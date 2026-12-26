@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
   upsertMarca: vi.fn(),
   upsertFornecedor: vi.fn(),
   buscarEmpresa: vi.fn(),
+  clube: vi.fn(),
+  ligar: vi.fn(),
   apoio: {} as Partial<ApoioFicha>,
   upsertProduto: vi.fn(),
   movementProps: null as null | { open: boolean; produto: { estoque: number; metadata?: unknown } | null; onSaved?: (r: { estoqueDepois: number }) => void },
@@ -49,6 +51,7 @@ vi.mock("@/app/actions/produto-ficha", () => ({
 }))
 vi.mock("@/app/actions/produto-texto-livre", () => ({ interpretarProdutoTextoLivre: vi.fn() }))
 vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEmpresaPorCnpj: h.buscarEmpresa }))
+vi.mock("@/app/actions/cadastro-clube", () => ({ carregarClubeDasCategorias: h.clube, ligarCategoriaAoClube: h.ligar }))
 vi.mock("@/app/actions/cadastros", () => ({
   listCategorias: h.listCategorias, listMarcas: vi.fn(async () => [{ id: "m1", name: "KAIDI", type: "", active: true }]),
   listCategoriasMarcasUsadasEmProduto: vi.fn(async () => ({ categorias: [], marcas: [] })),
@@ -75,6 +78,8 @@ beforeEach(() => {
   h.dictionary = [{ id: "c1", name: "Bolos", type: "produto", active: true }]
   h.listCategorias.mockReset().mockImplementation(async () => h.dictionary)
   for (const f of [h.upsertCategoria, h.upsertMarca, h.upsertFornecedor, h.buscarEmpresa]) f.mockReset()
+  h.clube.mockReset().mockResolvedValue(null)
+  h.ligar.mockReset().mockResolvedValue({ ok: true })
   h.apoio = {}
   h.upsertProduto.mockReset().mockResolvedValue({ ok: true, id: "p-new" })
   h.movementProps = null
@@ -191,8 +196,11 @@ describe("Categoria explícita na experiência do cliente", () => {
     fireEvent.click(save)
     fireEvent.click(save)
     fireEvent.submit(input.form!)
-    expect(h.upsertCategoria).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(h.upsertCategoria).toHaveBeenCalledTimes(1))
     expect(h.upsertCategoria).toHaveBeenCalledWith("loja-a", { name: "Pães", type: "produto", active: true })
+    // Loja sem o Clube: nenhuma pergunta e nenhuma gravação a mais.
+    expect(within(dialog).queryByRole("combobox")).toBeNull()
+    expect(h.ligar).not.toHaveBeenCalled()
     // Antes da confirmação não há sucesso nem seleção.
     expect(screen.queryByText(/salva nesta loja e selecionada/)).toBeNull()
     expect(categoria().value).toBe("")
@@ -243,6 +251,80 @@ describe("Categoria explícita na experiência do cliente", () => {
     expect(h.upsertCategoria).not.toHaveBeenCalled()
     expect(nome().value).toBe("Rascunho preservado")
     expect(screen.getByRole("button", { name: "Salvar produto" })).toBeTruthy()
+  })
+})
+
+describe("Grupo do Clube ao criar categoria", () => {
+  const clube = { podeLigar: true, grupos: [{ code: "gerais", label: "Outros acessórios", cashback: "1% a 3%" }], nomes: { salgados: "gerais" } }
+  const abrir = async (digitado: string) => {
+    editor()
+    await loaded()
+    fireEvent.click(screen.getByRole("button", { name: "Nova categoria" }))
+    const dialog = await screen.findByRole("dialog", { name: "Nova categoria" })
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nome da categoria" }), { target: { value: digitado } })
+    return dialog
+  }
+  const salvar = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: "Salvar categoria" }))
+
+  it("quem salva antes de o Clube responder ainda recebe a pergunta", async () => {
+    let responder!: (c: typeof clube) => void
+    h.clube.mockImplementation(() => new Promise((resolve) => { responder = resolve }))
+    h.upsertCategoria.mockResolvedValue({ id: "c9", name: "Tripés" })
+    const dialog = await abrir("Tripés")
+    salvar(dialog)
+    await act(async () => { responder(clube) })
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("Escolha o grupo do Clube ou “Sem cashback nem pontos”.")
+    expect(h.upsertCategoria).not.toHaveBeenCalled()
+    fireEvent.change(within(dialog).getByRole("combobox", { name: /^Grupo no Clube/ }), { target: { value: "gerais" } })
+    salvar(dialog)
+    await waitFor(() => expect(h.ligar).toHaveBeenCalledExactlyOnceWith("loja-a", { nome: "Tripés", grupo: "gerais" }))
+    await waitFor(() => expect(categoria().value).toBe("Tripés"))
+  })
+
+  it("nome que já está no Clube só informa; “sem cashback” grava sem mexer no Clube", async () => {
+    h.clube.mockResolvedValue(clube)
+    h.upsertCategoria.mockResolvedValue({ id: "c9", name: "Brindes" })
+    const dialog = await abrir("Salgados")
+    expect(await within(dialog).findByText(/está em Outros acessórios \(1% a 3%\)/)).toBeTruthy()
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nome da categoria" }), { target: { value: "Brindes" } })
+    fireEvent.change(within(dialog).getByRole("combobox", { name: /^Grupo no Clube/ }), { target: { value: "sem" } })
+    salvar(dialog)
+    await waitFor(() => expect(h.upsertCategoria).toHaveBeenCalledOnce())
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Nova categoria" })).toBeNull())
+    expect(h.ligar).not.toHaveBeenCalled()
+  })
+
+  it("mesma categoria com outra escrita herda o grupo, sem perguntar", async () => {
+    h.clube.mockResolvedValue({ ...clube, nomes: { bolos: "gerais" } })
+    h.upsertCategoria.mockResolvedValue({ id: "c9", name: "Bôlos" })
+    const dialog = await abrir("Bôlos")
+    await within(dialog).findByText(/está em Outros acessórios/)
+    salvar(dialog)
+    await waitFor(() => expect(h.ligar).toHaveBeenCalledExactlyOnceWith("loja-a", { nome: "Bôlos", grupo: "gerais" }))
+  })
+
+  it("Clube que não gravou: a janela fica aberta e diz o que aconteceu; tentar de novo resolve", async () => {
+    h.clube.mockResolvedValue(clube)
+    h.upsertCategoria.mockResolvedValue({ id: "c9", name: "Tripés" })
+    h.ligar.mockResolvedValueOnce({ ok: false, message: "Não foi possível mudar o Clube agora. Tente de novo." })
+    const dialog = await abrir("Tripés")
+    fireEvent.change(await within(dialog).findByRole("combobox", { name: /^Grupo no Clube/ }), { target: { value: "gerais" } })
+    salvar(dialog)
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("A categoria foi salva, mas não entrou no Clube.")
+    expect(categoria().value).toBe("")
+    salvar(dialog)
+    await waitFor(() => expect(categoria().value).toBe("Tripés"))
+    expect(h.ligar).toHaveBeenCalledTimes(2)
+  })
+
+  it("sem conseguir ler o Clube, avisa uma vez e deixa salvar", async () => {
+    h.clube.mockRejectedValue(new Error("rede"))
+    h.upsertCategoria.mockResolvedValue({ id: "c9", name: "Tripés" })
+    const dialog = await abrir("Tripés")
+    expect(await within(dialog).findByText(/Não foi possível conferir o Clube agora/)).toBeTruthy()
+    salvar(dialog)
+    await waitFor(() => expect(categoria().value).toBe("Tripés"))
+    expect(h.ligar).not.toHaveBeenCalled()
   })
 })
 

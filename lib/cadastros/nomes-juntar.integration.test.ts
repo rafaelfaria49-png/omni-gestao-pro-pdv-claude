@@ -123,6 +123,15 @@ describe.skipIf(!LIGADO)("juntar nomes no PostgreSQL", () => {
     expect(await prisma.logsAuditoria.count({ where: { action: "cadastro.nomes_juntados", metadata: { contains: LOJA } } })).toBe(3)
   })
 
+  it("o passo de antes (Clube) recebe as trocas conferidas; se ele recusar, nada muda", async () => {
+    const antes = async (trocas: unknown) => { expect(trocas).toEqual([{ de: ["CABOS", "cabos"], para: "Fios", grupo: null }]); return "Escolha o grupo." }
+    expect(await juntarNomes(ctx, "categoria", [{ de: ["CABOS", "cabos"], para: "fios", grupo: null }], antes)).toEqual({ ok: false, message: "Escolha o grupo." })
+    expect(await produtos("category")).toMatchObject({ "nj-2": "CABOS", "nj-3": "cabos" })
+    expect(await listarJuncoes(LOJA)).toEqual([])
+    // Entrada ruim nem chega ao Clube.
+    expect(await juntarNomes(ctx, "categoria", [], async () => { throw new Error("não devia chamar") })).toMatchObject({ ok: false, message: "Escolha pelo menos um nome para mudar." })
+  })
+
   it("recusa entrada ruim sem gravar nada", async () => {
     for (const trocas of [[], [{ de: [], para: "Cabos" }], [{ de: ["cabos"], para: "  " }], [{ de: ["cabos"], para: "A" }, { de: ["cabos"], para: "B" }], "x"])
       expect(await juntarNomes(ctx, "categoria", trocas)).toMatchObject({ ok: false })

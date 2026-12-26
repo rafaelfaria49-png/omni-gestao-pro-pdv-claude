@@ -51,6 +51,7 @@ const bundle = await build({
         export const removerFotoProduto=async()=>({ok:true});export const definirCapaProduto=removerFotoProduto;
         export const escreverDescricaoProduto=async()=>({ok:false,message:'Não exercitado neste smoke'});`,
       "@/app/actions/cadastro-consultas": `export const buscarEmpresaPorCnpj=async()=>({ok:false,message:'Não exercitado neste smoke'});`,
+      "@/app/actions/cadastro-clube": `export const carregarClubeDasCategorias=async()=>null;export const ligarCategoriaAoClube=async()=>({ok:true});`,
       "@/app/actions/produto-texto-livre": `export const interpretarProdutoTextoLivre=async()=>({ok:false,message:'Não exercitado neste smoke'});`,
       "@/components/configuracoes-v3/hooks/use-toast": `export const useToast=()=>({toast:()=>{}});`,
       "./MovimentacaoEstoqueModal": `export const MovimentacaoEstoqueModal=()=>null;`,

@@ -12,14 +12,17 @@ import {
 } from "@/components/ui/dialog";
 import { buscarEmpresaPorCnpj } from "@/app/actions/cadastro-consultas";
 import { mascararCnpj, type EmpresaPorCnpj } from "@/lib/cadastros/consulta-publica";
-import { digitosCadastro, padronizarNomeCadastro } from "@/lib/cadastros/nome-cadastro";
+import { chaveNomeCadastro, digitosCadastro, padronizarNomeCadastro } from "@/lib/cadastros/nome-cadastro";
 import { nomePadrao, nomesParecidos } from "@/lib/cadastros/nomes-parecidos";
 import { isValidCnpj } from "@/lib/fiscal/fiscal-validators";
+import { grupoDoNome } from "@/lib/loyalty/category-groups";
 import { cn } from "@/lib/utils";
+import { CLUBE_SEM_RESPOSTA, ESCOLHA_O_GRUPO, PerguntaClube, precisaDeGrupo, SEM_CASHBACK, useClubeDasCategorias } from "./clube-categoria";
 import { botao, Campo, Entrada } from "./produto-ficha/estrutura";
 import { TEXTOS, type TipoEscolha } from "./produto-ficha/escolha-nome";
 
-export type NovoNome = { nome: string; cnpj?: string; whatsapp?: string; empresa?: EmpresaPorCnpj };
+/** `grupo`: grupo do Clube escolhido para a categoria. */
+export type NovoNome = { nome: string; cnpj?: string; whatsapp?: string; empresa?: EmpresaPorCnpj; grupo?: string };
 export type NovoNomeResult = { ok: true } | { ok: false; message: string };
 
 const DO_NOME: Record<TipoEscolha, { campo: string; vazio: string; salvar: string; descricao: string }> = {
@@ -53,13 +56,15 @@ export function NovoNomeDialog({ tipo, open, initialName, storeId, opcoes, onOpe
   const [buscando, setBuscando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [grupo, setGrupo] = useState("");
+  const { clube, esperar } = useClubeDasCategorias(storeId, open && tipo === "categoria");
   // Trava síncrona: dois cliques/Enter no mesmo tick não disparam duas gravações.
   const lockRef = useRef(false);
   const buscaRef = useRef(0);
 
   useEffect(() => {
     if (!open) return;
-    setName(initialName); setComoDigitei(false); setCnpj(""); setWhatsapp(""); setEmpresa(null); setRecadoCnpj(""); setError(null);
+    setName(initialName); setComoDigitei(false); setCnpj(""); setWhatsapp(""); setEmpresa(null); setRecadoCnpj(""); setError(null); setGrupo("");
     return () => { buscaRef.current += 1; setBuscando(false); };
   }, [open, initialName]);
 
@@ -69,6 +74,9 @@ export function NovoNomeDialog({ tipo, open, initialName, storeId, opcoes, onOpe
   const final = comoDigitei ? digitado : padrao;
   const mostrarEscrita = padrao !== digitado && padronizarNomeCadastro(digitado, "rotulo") !== padrao;
   const parecidos = nomesParecidos(digitado, opcoes, 2);
+  const erroNoClube = error === ESCOLHA_O_GRUPO || error === CLUBE_SEM_RESPOSTA;
+  // Repetir um nome da lista é a mesma categoria, com a grafia que ela já tem.
+  const naLoja = opcoes.find((o) => chaveNomeCadastro(o) === chaveNomeCadastro(final)) ?? final;
 
   const close = (next: boolean) => {
     if (!next && lockRef.current) return;
@@ -102,7 +110,15 @@ export function NovoNomeDialog({ tipo, open, initialName, storeId, opcoes, onOpe
     setPending(true);
     setError(null);
     try {
-      const result = await onSubmit({ nome: final, ...(tipo === "fornecedor" ? { cnpj: cnpj.trim(), whatsapp: whatsapp.trim(), ...(empresa ? { empresa } : {}) } : {}) });
+      // Quem salva antes de o Clube responder ainda recebe a pergunta.
+      const noClube = clube === "carregando" ? await esperar() : clube;
+      if (noClube === "falhou" && clube !== "falhou") { setError(CLUBE_SEM_RESPOSTA); return; }
+      const pergunta = noClube !== "falhou" && precisaDeGrupo(noClube, naLoja);
+      if (pergunta && !grupo) { setError(ESCOLHA_O_GRUPO); return; }
+      // Mesma categoria com outra escrita (só nos produtos): a grafia nova herda o grupo da antiga.
+      const herdado = noClube !== "falhou" && precisaDeGrupo(noClube, final) ? grupoDoNome(noClube, naLoja)?.code : undefined;
+      const noGrupo = pergunta ? (grupo === SEM_CASHBACK ? undefined : grupo) : herdado;
+      const result = await onSubmit({ nome: final, ...(noGrupo ? { grupo: noGrupo } : {}), ...(tipo === "fornecedor" ? { cnpj: cnpj.trim(), whatsapp: whatsapp.trim(), ...(empresa ? { empresa } : {}) } : {}) });
       if (result.ok) {
         lockRef.current = false;
         onOpenChange(false);
@@ -138,7 +154,7 @@ export function NovoNomeDialog({ tipo, open, initialName, storeId, opcoes, onOpe
           </DialogHeader>
           <Campo rotulo={texto.campo} htmlFor={`${id}-nome`}>
             <Entrada
-              id={`${id}-nome`} autoFocus maxLength={120} value={name} disabled={pending} erro={error !== null} aria-describedby={error ? `${id}-erro` : undefined}
+              id={`${id}-nome`} autoFocus maxLength={120} value={name} disabled={pending} erro={error !== null && !erroNoClube} aria-describedby={error ? `${id}-erro` : undefined}
               onChange={(event) => { setName(event.target.value); if (error) setError(null); }}
             />
             {mostrarEscrita && (
@@ -156,6 +172,8 @@ export function NovoNomeDialog({ tipo, open, initialName, storeId, opcoes, onOpe
               </div>
             )}
           </Campo>
+          {clube && typeof clube === "object" && <PerguntaClube clube={clube} nome={naLoja} valor={grupo} desabilitado={pending} erro={error === ESCOLHA_O_GRUPO} onMudar={(g) => { setGrupo(g); setError(null); }} />}
+          {clube === "falhou" && !error && <p role="status" className="min-w-0 text-[13px] leading-[18px] text-muted-foreground">{CLUBE_SEM_RESPOSTA}</p>}
           {tipo === "fornecedor" && (
             <>
               <Campo rotulo="CNPJ (opcional)" htmlFor={`${id}-cnpj`}>

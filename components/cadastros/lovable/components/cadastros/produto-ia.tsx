@@ -27,6 +27,7 @@ import {
   upsertProduto,
   type ResolverCodigoBarrasResult,
 } from "@/app/actions/cadastros";
+import { ligarCategoriaAoClube } from "@/app/actions/cadastro-clube";
 import { carregarApoioFicha, escreverDescricaoProduto, type ApoioFicha } from "@/app/actions/produto-ficha";
 import { interpretarProdutoTextoLivre } from "@/app/actions/produto-texto-livre";
 import {
@@ -594,6 +595,13 @@ function ProductAIEditor({
           : await upsertMarca(storeId, { name: novo.nome, type: "", active: true });
         nome = typeof res?.name === "string" ? res.name.trim() : "";
         if (!nome) throw new Error("Resposta sem nome");
+        if (tipo === "categoria" && novo.grupo) {
+          const noClube = await ligarCategoriaAoClube(storeId, { nome, grupo: novo.grupo });
+          if (!noClube.ok) {
+            if (mountedRef.current) void recarregarNomes(tipo, nome);
+            return { ok: false, message: `A categoria foi salva, mas não entrou no Clube. ${noClube.message}` };
+          }
+        }
       }
     } catch {
       if (mountedRef.current && tipo !== "fornecedor") void recarregarNomes(tipo);
