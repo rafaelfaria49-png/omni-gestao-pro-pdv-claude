@@ -221,7 +221,7 @@ describe("webhook financeiro: allowlist de campos e eventos mistos", () => {
       { id: "999", changes: [{ field: "messages", value: { metadata: { phone_number_id: "000" }, messages: [msg] } }] },
     ] })
     const r = await processarWebhookGestao({ rawBody: raw, assinatura: assinar(raw), env: ENV_GESTAO, ingress })
-    expect(r).toEqual({ status: 200, body: { ok: true, persistidas: 0, ignoradas: 3 } })
+    expect(r).toEqual({ status: 200, body: { ok: true, persistidas: 0, ignoradas: 3 }, motivos: ["CAMPO_IGNORADO", "CAMPO_IGNORADO", "CANAL_INVALIDO"] })
     expect(findUnique).toHaveBeenCalledTimes(1)
     expect(findUnique).toHaveBeenCalledWith({ where: { phoneNumberId: "000" } })
     expect(findMany).not.toHaveBeenCalled()

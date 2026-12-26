@@ -43,14 +43,19 @@ describe("quem pode falar com o canal de gestão", () => {
     const transacao = vi.fn(async (f: (t: typeof tx) => unknown) => f(tx))
     const ingress = { whatsAppCanal: { findUnique: async () => canal }, whatsAppGestaoInbox: { findFirst: async () => null }, $transaction: transacao } as unknown as PrismaClient
     const env = { ...PRODUCAO, GESTOR_MONEY_ENABLED: "true", GESTOR_MONEY_WHATSAPP_GESTAO: "ligado", GESTOR_MONEY_WHATSAPP_APP_SECRET: segredo, GESTOR_MONEY_WHATSAPP_REMETENTES: DONO }
-    const enviar = (from: string) => {
+    const enviar = (from?: string, extra: object = {}) => {
       const raw = JSON.stringify({ object: "whatsapp_business_account", entry: [{ id: "33", changes: [{ field: "messages", value: { metadata: { phone_number_id: "15" },
-        messages: [{ id: "wamid.1", from, timestamp: "1798000000", type: "text", text: { body: "gastei 50 no posto" } }] } }] }] })
+        messages: [{ id: "wamid.1", from, timestamp: "1798000000", type: "text", text: { body: "gastei 50 no posto" }, ...extra }] } }] }] })
       return processarWebhookGestao({ rawBody: raw, assinatura: "sha256=" + createHmac("sha256", segredo).update(raw).digest("hex"), env, ingress })
     }
-    expect(await enviar("5511988887777")).toEqual({ status: 200, body: { ok: true, persistidas: 0, ignoradas: 1 } })
+    expect(await enviar("5511988887777")).toEqual({ status: 200, body: { ok: true, persistidas: 0, ignoradas: 1 }, motivos: ["REMETENTE_NAO_LIBERADO"] })
+    expect((await enviar()).motivos).toEqual(["REMETENTE_AUSENTE"])
     expect(transacao).not.toHaveBeenCalled()
     expect(await enviar("551490000001")).toEqual({ status: 200, body: { ok: true, persistidas: 1, ignoradas: 0 } })
     expect(createMany.mock.lastCall![0].data[0].remetenteE164).toBe(DONO)
+    // Formato real da Meta: base64, com `=`, `+` e `/`, também na mensagem respondida.
+    const id = "wamid.HBgNNTUxNDk5MDAwMDAwMRUCABIYIEE1QzNE+0/GQTkyMzQ1Njc4OTBBQkNERUY1Njc4OQA=="
+    expect(await enviar("5514990000001", { id, context: { id } })).toEqual({ status: 200, body: { ok: true, persistidas: 1, ignoradas: 0 } })
+    expect((await enviar("5514990000001", { id: "wamid com espaço" })).motivos).toEqual(["INGRESSO_INVALIDO"])
   })
 })

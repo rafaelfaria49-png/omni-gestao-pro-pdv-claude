@@ -64,5 +64,6 @@ export async function POST(req: Request) {
   })
   // Também num 500: parte do lote pode ter sido gravada antes da falha.
   if (r.status === 500 || ("persistidas" in r.body && (r.body.persistidas ?? 0) > 0)) avisarWorker()
+  if ("motivos" in r && r.motivos) console.warn("[gestor-money-webhook] descartadas", JSON.stringify(r.motivos.slice(0, 20)))
   return NextResponse.json(r.body, { status: r.status, headers: WEBHOOK_HEADERS })
 }

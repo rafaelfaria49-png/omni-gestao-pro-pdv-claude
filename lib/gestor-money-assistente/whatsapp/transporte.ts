@@ -35,7 +35,7 @@ export function transporteSimulado(opts: { falhas?: Array<ResultadoTransporte | 
       const f = falhas.shift()
       if (f === "EXCECAO") throw new Error("falha simulada após cruzar a fronteira")
       if (f) return f
-      const externalMessageId = `wamid.SIMULADO.${++n}.${m.respostaRef.slice(0, 8)}`
+      const externalMessageId = `wamid.SIMULADO.${++n}.${m.respostaRef.slice(0, 8)}+/==` // sinais que o id real da Meta traz
       enviados.push({ para: m.destinatarioE164, texto: m.texto, externalMessageId, canalId: m.canalId })
       return { tipo: "ACEITO", externalMessageId }
     },

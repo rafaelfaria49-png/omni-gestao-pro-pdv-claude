@@ -72,6 +72,7 @@ na fila do banco. Falha que não passa: novas tentativas espaçadas até 15 min.
 ## Acompanhar
 
 `sudo omni-gestor-whatsapp status`: webhook, unidades e últimos eventos, sem telefone, texto ou valor.
+Mensagem enviada e nada acontece: `sudo journalctl -u omni-gestao | grep gestor-money-webhook` mostra o motivo do descarte, só em código.
 Trocar senha dos logins: repetir o passo 3 só com o comando dos papéis e depois `ligar`.
 
 ## Custos
