@@ -238,7 +238,8 @@ export function BarraLista({ busca, onBusca, placeholder, filtros: filtrosDaTela
 export function Tabela({ children, rodape, apagada = false }: { children: ReactNode; rodape: ReactNode; apagada?: boolean }) {
   return (
     <div className={cn("min-w-0 max-w-full overflow-hidden rounded-[14px] border border-border bg-card text-card-foreground transition-opacity", apagada && "opacity-60")}>
-      <div className="min-w-0 max-w-full overflow-x-auto"><table className="w-full min-w-[960px]">{children}</table></div>
+      {/* `relative`: sem ele o texto só para leitor de tela escapa desta caixa e a página inteira rola para o lado. */}
+      <div className="relative min-w-0 max-w-full overflow-x-auto"><table className="w-full min-w-[960px]">{children}</table></div>
       {rodape}
     </div>
   );
