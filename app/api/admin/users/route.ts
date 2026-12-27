@@ -29,7 +29,14 @@ export async function GET(req: Request) {
   const allowed = (session.user.allowedStoreIds ?? []).filter((sid) => canUseModule(session, "settings", sid))
   if (requested && !isPlatformSession(session) && !allowed.includes(requested)) return error("Unidade não permitida.", 403)
   const ids = requested ? [requested] : allowed
-  const scope: Prisma.AdminUserWhereInput = isPlatformSession(session) ? {} : {
+  // Mesma regra de acesso do login (`auth.ts`): plataforma acessa todas; senão, vínculos; sem vínculo, a loja padrão.
+  const comAcessoA = (storeId: string): Prisma.AdminUserWhereInput => ({ OR: [
+    { accessScope: "PLATFORM" },
+    { accessScope: null, role: { in: ["ADMIN", "SUPER_ADMIN"] } },
+    { adminUserStores: { some: { storeId } } },
+    { lojaId: storeId, adminUserStores: { none: {} } },
+  ] })
+  const scope: Prisma.AdminUserWhereInput = isPlatformSession(session) ? (requested ? comAcessoA(requested) : {}) : {
     role: { notIn: ["ADMIN", "GERENTE", "SUPER_ADMIN"] },
     adminUserStores: { none: { storeId: { notIn: allowed } } },
     AND: [

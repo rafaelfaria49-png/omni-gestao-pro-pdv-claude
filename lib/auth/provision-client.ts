@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs"
 import { z } from "zod"
 import type { Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
+import { CLIENT_STORE_ID_PREFIX } from "@/lib/store-defaults"
 import { BASIC_MODULE_ACCESS, MODULES } from "./access-policy"
 import { generateTemporaryPassword } from "./password-policy"
 
@@ -25,7 +26,7 @@ export async function provisionClient(
 ) {
   const temporaryPassword = generateTemporaryPassword()
   const hash = await bcrypt.hash(temporaryPassword, 12)
-  const storeId = `cliente-${crypto.randomUUID()}`
+  const storeId = `${CLIENT_STORE_ID_PREFIX}${crypto.randomUUID()}`
   const result = await prisma.$transaction(async (tx) => {
     const store = await tx.store.create({ data: {
       id: storeId, name: input.storeName,
