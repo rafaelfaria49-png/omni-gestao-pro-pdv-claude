@@ -10,7 +10,20 @@ import type { ServicoV3 } from "@/lib/operacoes-v3/orcamento-model";
  *    evitando dupla baixa quando a mesma peça vive em `payload.pecas` E `orcamento.pecas`.
  */
 
-type OSItensFonte = Pick<OrdemServico, "servicosCatalogo" | "pecas">;
+type OSItensFonte = Pick<OrdemServico, "servicosCatalogo" | "pecas"> & {
+  /** Desconto dado na abertura (Nova OS); sem ele o orçamento nascia pelo valor cheio. */
+  aberturaV3?: { desconto?: unknown } | null;
+};
+
+/** Desconto combinado na abertura, limitado ao que foi cobrado. */
+export function descontoDaAbertura(os: { aberturaV3?: { desconto?: unknown } | null }, bruto: number): number {
+  return Math.min(bruto, Math.max(0, Number(os.aberturaV3?.desconto) || 0));
+}
+
+/** Total com que a OS nasce: o mesmo do orçamento que ela vai gerar (a entrega recusa os dois divergentes). */
+export function totalInicialDaOS(os: OSItensFonte): number {
+  return buildOrcamentoRascunhoFromOS(os, { uid: (p) => p, nowIso: () => "" }).total;
+}
 
 export interface BuildOrcamentoDeps {
   uid: (prefix: string) => string;
@@ -50,14 +63,15 @@ export function buildOrcamentoRascunhoFromOS(os: OSItensFonte, deps: BuildOrcame
     0,
   );
 
+  const desconto = descontoDaAbertura(os, sumServ + sumPecas);
   const now = deps.nowIso();
   return {
     id: deps.uid("orc"),
     status: "rascunho",
     pecas,
     servicos,
-    desconto: 0,
-    total: Math.max(0, sumServ + sumPecas),
+    desconto,
+    total: Math.max(0, sumServ + sumPecas - desconto),
     criadoEm: now,
     atualizadoEm: now,
     sintetizado: false,

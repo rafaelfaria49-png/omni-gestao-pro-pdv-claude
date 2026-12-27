@@ -12,6 +12,7 @@
 import type { OrdemServico } from "@/types/os";
 import { computeTotaisV3, orcamentoRealV3 } from "./orcamento-model";
 import { buildContaReceberLocalKey } from "@/lib/financeiro/contracts/local-key";
+import { parcelasDoCartao } from "@/lib/gastos/recebimentos-contas";
 
 const EPS = 0.009;
 
@@ -128,6 +129,14 @@ export function formaLabelRecebimentoV3(forma: string): string {
 export interface SplitLinhaV3 {
   forma: FormaRecebimentoV3;
   valor: number;
+  /** Em quantas vezes passou no crédito (ausente = à vista). Não muda o valor nem a identidade do recebimento. */
+  parcelasCartao?: number;
+}
+
+/** Campo `parcelasCartao` a gravar: só existe no crédito parcelado. */
+export function parcelasDaLinhaV3(l: { forma?: unknown; parcelasCartao?: unknown }): { parcelasCartao?: number } {
+  const n = l.forma === "credito" ? parcelasDoCartao(l.parcelasCartao) : undefined;
+  return n ? { parcelasCartao: n } : {};
 }
 
 export function somaSplitV3(linhas: SplitLinhaV3[]): number {
@@ -148,7 +157,7 @@ export function validarSplitV3(linhas: SplitLinhaV3[], saldo: number): Recebimen
 export function descreverSplitV3(linhas: SplitLinhaV3[]): string {
   return (Array.isArray(linhas) ? linhas : [])
     .filter((l) => money(l.valor) > EPS)
-    .map((l) => `${formaLabelRecebimentoV3(l.forma)} R$ ${money(l.valor).toFixed(2).replace(".", ",")}`)
+    .map((l) => `${formaLabelRecebimentoV3(l.forma)}${parcelasDaLinhaV3(l).parcelasCartao ? ` ${l.parcelasCartao}x` : ""} R$ ${money(l.valor).toFixed(2).replace(".", ",")}`)
     .join(" + ");
 }
 

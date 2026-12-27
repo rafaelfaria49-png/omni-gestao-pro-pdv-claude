@@ -61,7 +61,7 @@ import {
   readTimelinePayload,
 } from "@/lib/operacoes/services/operacao-hub-flow";
 import { buildFaturamentoFromOrcamento, buildFaturamentoRecusadoOrcamento } from "@/lib/os/faturamento";
-import { buildOrcamentoRascunhoFromOS } from "@/lib/operacoes/services/orcamento-builder";
+import { buildOrcamentoRascunhoFromOS, totalInicialDaOS } from "@/lib/operacoes/services/orcamento-builder";
 import { hydrateOSRows } from "@/lib/operacoes/services/hydration-service";
 import { uid as uidLovable } from "@/components/operacoes/lovable/api/_helpers";
 import { syncOrdemServicoDraftItensFromOrcamento } from "@/lib/operacoes/services/os-prisma-itens-sync";
@@ -331,9 +331,7 @@ export async function createOS(
         equipamento: `${input.equipamento.marca} ${input.equipamento.modelo}`.trim(),
         defeito: input.equipamento.defeitoRelatado,
         valorBase: 0,
-        valorTotal: Number(
-          (input.servicosCatalogo ?? []).reduce((acc, s) => acc + Number(s.valorVenda || 0), 0)
-        ),
+        valorTotal: totalInicialDaOS(input as unknown as OrdemServico),
         status: toPrismaStatus(input.status),
         payload: {} as Prisma.InputJsonValue, // atualizado abaixo com id
       },

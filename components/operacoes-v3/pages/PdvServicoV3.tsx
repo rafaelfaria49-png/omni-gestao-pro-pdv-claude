@@ -22,6 +22,7 @@ import {
   PAGAMENTO_STATUS_META_V3,
   formaLabelRecebimentoV3,
   lerPagamentoV3,
+  parcelasDaLinhaV3,
   somaSplitV3,
   validarRecebimentoV3,
   validarSplitV3,
@@ -43,6 +44,7 @@ import {
 import { statusV3FromOS } from "@/lib/operacoes-v3/status-machine";
 import { avaliarElegibilidadeComercialV3 } from "@/lib/operacoes-v3/elegibilidade-comercial";
 import type { OrdemServico } from "@/types/os";
+import { ParcelasCreditoSelect } from "@/components/dashboard/vendas/parcelas-credito-select";
 import { SectionShellV3 } from "../components/SectionShellV3";
 import { NoStoreBlockV3 } from "../components/ScreenStateV3";
 import { ButtonV3 } from "../components/UiV3";
@@ -69,11 +71,13 @@ const FORMAS_SUPORTADAS = FORMAS_RECEBIMENTO_V3.filter((f) => f.suportada);
 const A_PRAZO = "a_prazo" as const;
 const A_PRAZO_LABEL = "A prazo / crediário";
 // "Crediário (a conectar)" do catálogo de formas é substituído pela opção real de a prazo.
-const FORMAS_UNICAS_UI = FORMAS_RECEBIMENTO_V3.filter((f) => f.value !== "crediario");
+// "Parcelado" também sai: as parcelas são escolhidas dentro do Crédito.
+const FORMAS_UNICAS_UI = FORMAS_RECEBIMENTO_V3.filter((f) => f.value !== "crediario" && f.value !== "parcelado");
 
-function num(v: string): number {
-  const n = Number(v.replace(/[^\d,.-]/g, "").replace(",", "."));
-  return Number.isFinite(n) ? n : 0;
+/** Mesma leitura do recebimento misto: "1.200" é mil e duzentos. `null` = texto que não é um valor. */
+function lerValor(v: string): number | null {
+  const centavos = parseValorDigitadoV3(v.replace(/R\$|\s/g, ""));
+  return centavos === null ? null : centavos / 100;
 }
 
 function centavosParaCampo(centavos: number): string {
@@ -81,7 +85,7 @@ function centavosParaCampo(centavos: number): string {
 }
 
 /** `""` = forma ainda não escolhida (GOAL OPS-V4-FINANCEIRO-RETIRADA-GARANTIA-002, item E). */
-type SplitDraft = { forma: FormaRecebimentoV3 | typeof A_PRAZO | ""; valorStr: string };
+type SplitDraft = { forma: FormaRecebimentoV3 | typeof A_PRAZO | ""; valorStr: string; parcelasCartao?: number };
 
 export function PdvServicoV3() {
   const { ordens, primeiraCarga, loading: carregandoLista, storeId, selectedOsId, openOS, notificar, reload: reloadLista, mudarStatus } = useOperacoesV3();
@@ -125,6 +129,7 @@ export function PdvServicoV3() {
   // operador escolhe antes de confirmar (GOAL 002, item E).
   const [forma, setForma] = useState<FormaRecebimentoV3 | typeof A_PRAZO | "">("");
   const [valorStr, setValorStr] = useState("");
+  const [parcelasUnica, setParcelasUnica] = useState<number | undefined>(undefined);
   // Split
   const [splitLinhas, setSplitLinhas] = useState<SplitDraft[]>([{ forma: "", valorStr: "" }]);
   // Parte a prazo (vencimento obrigatório; observação opcional)
@@ -144,7 +149,8 @@ export function PdvServicoV3() {
 
   // Ao trocar de OS / recarregar o saldo, sugere o saldo como valor padrão (forma única).
   useEffect(() => {
-    setValorStr(saldo > 0 ? saldo.toFixed(2) : "");
+    setValorStr(centavosParaCampo(Math.round(saldo * 100)));
+    setParcelasUnica(undefined);
   }, [saldo, osId]);
 
   // Trocar de OS/loja nunca reaproveita valores digitados para outra OS. Refresh da
@@ -204,13 +210,15 @@ export function PdvServicoV3() {
 
   // Linhas de split válidas (number) e validação — caminho IMEDIATO (sem a prazo), inalterado.
   const splitLinhasNum: SplitLinhaV3[] = splitLinhas
-    .flatMap((l) => (l.forma === A_PRAZO || !l.forma ? [] : [{ forma: l.forma, valor: num(l.valorStr) }]))
+    .flatMap((l) => (l.forma === A_PRAZO || !l.forma ? [] : [{ forma: l.forma, valor: lerValor(l.valorStr) ?? 0, ...parcelasDaLinhaV3(l) }]))
     .filter((l) => l.valor > 0);
   const somaSplit = somaSplitV3(splitLinhasNum);
   // Linha sem forma escolhida nunca é recebida nem descartada em silêncio: bloqueia a confirmação.
   const splitSemForma = splitMode && splitLinhas.some((l) => !l.forma);
 
-  const valorUnico = num(valorStr);
+  const valorUnico = lerValor(valorStr) ?? 0;
+  // Valor ilegível nunca é ignorado nem adivinhado: bloqueia e avisa.
+  const valorIlegivel = (splitMode ? splitLinhas.map((l) => l.valorStr) : [valorStr]).some((v) => v.trim() !== "" && lerValor(v) === null);
   const formaUnica: FormaRecebimentoV3 | null = forma === A_PRAZO || !forma ? null : forma;
   const formaUnicaSuportada = FORMAS_RECEBIMENTO_V3.find((f) => f.value === formaUnica)?.suportada ?? false;
 
@@ -218,7 +226,7 @@ export function PdvServicoV3() {
   const valorAReceber = splitMode ? somaSplit : valorUnico;
   const inputImediato = splitMode
     ? { linhas: splitLinhasNum, sessaoId: sessao?.sessaoId ?? "", intencao }
-    : { valor: valorUnico, forma: formaUnica ?? undefined, sessaoId: sessao?.sessaoId ?? "", intencao };
+    : { valor: valorUnico, forma: formaUnica ?? undefined, ...parcelasDaLinhaV3({ forma: formaUnica, parcelasCartao: parcelasUnica }), sessaoId: sessao?.sessaoId ?? "", intencao };
   // Representação canônica equivalente só recupera o input ORIGINAL; nunca uma nova cobrança.
   const podeReenviarOriginal = (() => {
     if (temAPrazo || !pendenciaReceber || pendenciaReceber.key !== alvoAtual) return false;
@@ -227,7 +235,7 @@ export function PdvServicoV3() {
     } catch { return false; }
   })();
   const podeReceber =
-    !temAPrazo && !!os && caixaAberto && (splitMode ? !splitSemForma : formaUnicaSuportada) && veredito.ok && !recebendo && !registrandoMisto && (!confirmacaoBloqueada || podeReenviarOriginal) && !pendenciaMisto && (!pendenciaReceber || podeReenviarOriginal) && !recusaComercial;
+    !temAPrazo && !!os && caixaAberto && !valorIlegivel && (splitMode ? !splitSemForma : formaUnicaSuportada) && veredito.ok && !recebendo && !registrandoMisto && (!confirmacaoBloqueada || podeReenviarOriginal) && !pendenciaMisto && (!pendenciaReceber || podeReenviarOriginal) && !recusaComercial;
 
   /** Captura o alvo ANTES do await; `aindaNoAlvo()` diz se a tela continua nessa loja/OS. */
   const capturarAlvo = () => {
@@ -499,6 +507,12 @@ export function PdvServicoV3() {
                           <span className="mb-1 block text-xs font-medium text-muted-foreground">Valor a receber (R$)</span>
                           <input className={inputCls} value={valorStr} onChange={(e) => setValorStr(e.target.value)} placeholder="0,00" inputMode="decimal" />
                         </label>
+                        {forma === "credito" ? (
+                          <label className="mt-3 block">
+                            <span className="mb-1 block text-xs font-medium text-muted-foreground">Parcelas</span>
+                            <ParcelasCreditoSelect value={parcelasUnica} onChange={setParcelasUnica} className="h-9 w-full rounded-lg px-3" />
+                          </label>
+                        ) : null}
                         {!forma ? (
                           <p className="mt-2 text-xs text-muted-foreground">Escolha a forma de pagamento antes de confirmar.</p>
                         ) : !formaUnicaSuportada ? (
@@ -534,6 +548,13 @@ export function PdvServicoV3() {
                           placeholder="0,00"
                           inputMode="decimal"
                         />
+                        {l.forma === "credito" ? (
+                          <ParcelasCreditoSelect
+                            value={l.parcelasCartao}
+                            onChange={(v) => setSplitLinhas((arr) => arr.map((x, idx) => (idx === i ? { ...x, parcelasCartao: v } : x)))}
+                            className="h-9 shrink-0 rounded-lg"
+                          />
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => setSplitLinhas((arr) => (arr.length > 1 ? arr.filter((_, idx) => idx !== i) : arr))}
@@ -672,6 +693,8 @@ export function PdvServicoV3() {
                     </ul>
                   ) : null}
                 </div>
+              ) : os && valorIlegivel ? (
+                <p className="mt-2 flex items-center gap-1.5 text-xs text-warning"><AlertTriangle className="h-3.5 w-3.5" /> Confira o valor digitado. Exemplo: 1.200,00</p>
               ) : os && veredito.motivo && valorAReceber > 0 ? (
                 <p className="mt-2 flex items-center gap-1.5 text-xs text-warning"><AlertTriangle className="h-3.5 w-3.5" /> {veredito.motivo}</p>
               ) : null}

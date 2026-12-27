@@ -2,6 +2,7 @@ import type { GarantiaOrdemServicoLeitura, Orcamento, OrdemServico, OSStatus, Pe
 import type { ServicoV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { normalizeOperacaoStatus, prismaStatusToOperacaoStatus } from "@/components/operacoes/lovable/utils/os-status";
 import { asOperacoesPayload } from "@/lib/operacoes/services/os-helpers";
+import { descontoDaAbertura } from "@/lib/operacoes/services/orcamento-builder";
 
 export type PrismaOSRow = {
   id: string;
@@ -110,7 +111,8 @@ function mergeOrcamentoFromPrismaRow(r: PrismaOSRow, m: OrdemServico): Orcamento
     (acc, p) => acc + Math.max(0, (p.quantidade || 0) * (p.valorUnitario || 0) - (p.desconto ?? 0)),
     0,
   );
-  const total = Math.max(sumServ + sumPecas, monetaryFallback);
+  const daAbertura = cur ? 0 : descontoDaAbertura(m as Parameters<typeof descontoDaAbertura>[0], sumServ + sumPecas);
+  const total = daAbertura > 0 ? sumServ + sumPecas - daAbertura : Math.max(sumServ + sumPecas, monetaryFallback);
 
   const baseOrc: Orcamento =
     cur ??
@@ -129,7 +131,7 @@ function mergeOrcamentoFromPrismaRow(r: PrismaOSRow, m: OrdemServico): Orcamento
     ...baseOrc,
     pecas,
     servicos,
-    desconto: typeof baseOrc.desconto === "number" ? baseOrc.desconto : 0,
+    desconto: daAbertura || (typeof baseOrc.desconto === "number" ? baseOrc.desconto : 0),
     total,
     atualizadoEm: m.atualizadoEm,
     // Prévia derivada dos itens da OS — o painel oferece "Gerar orçamento" para materializar

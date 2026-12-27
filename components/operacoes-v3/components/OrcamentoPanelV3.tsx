@@ -45,6 +45,7 @@ import { useOrcamentoV3 } from "../hooks/use-orcamento-v3";
 import { formatBRL, formatDataHora } from "../lib/format";
 import { ButtonV3 } from "./UiV3";
 import { ProductPickerV3 } from "./ProductPickerV3";
+import { SenhaDescontoV3 } from "./SenhaDescontoV3";
 import { GiftPickerV3, type GiftPickerModeV3, type SelectedGiftProductV3 } from "./GiftPickerV3";
 import { MoneyInputBRL } from "./MoneyInputBRL";
 
@@ -199,7 +200,13 @@ export function OrcamentoPanelV3({
     setDirty(true);
   };
 
-  const salvar = async () => {
+  const [pedirSenhaDesconto, setPedirSenhaDesconto] = useState(false);
+  /** Desconto novo ou maior que o já salvo pede a senha do supervisor, a cada orçamento. */
+  const salvar = () => {
+    if (totais.desconto > (orc?.desconto ?? 0) + 0.009) setPedirSenhaDesconto(true);
+    else void gravar();
+  };
+  const gravar = async () => {
     const ok = await actions.salvar({ servicos, pecas, desconto, observacao: orc?.observacao });
     if (ok) notificar("Orçamento salvo.");
     else if (actions.error) notificar(actions.error);
@@ -578,6 +585,14 @@ export function OrcamentoPanelV3({
         onSelect={onSelecionarProduto}
         onClose={() => setPickerOpen(false)}
         titulo={pickerTargetId ? "Vincular peça a um produto" : "Adicionar peça do catálogo"}
+      />
+      <SenhaDescontoV3
+        open={pedirSenhaDesconto}
+        onOpenChange={setPedirSenhaDesconto}
+        valor={totais.desconto}
+        storeId={storeId}
+        recurso={`os:${os.id}`}
+        onAuthorized={() => void gravar()}
       />
       <GiftPickerV3
         open={giftMode !== null}

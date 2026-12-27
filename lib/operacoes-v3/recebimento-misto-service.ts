@@ -46,6 +46,7 @@ import {
   type APrazoV3,
   type ComprovanteReciboV3,
   type PagamentoV3,
+  parcelasDaLinhaV3,
   type SplitLinhaV3,
 } from "./payment-model";
 import { travarLinhaOSV3 } from "./os-payload-lock";
@@ -623,7 +624,7 @@ async function executarSobATrava(
   }
   const recebidoAnteriormente = sumPagamentosFromHistoricoPayload(titulo.payload);
 
-  const linhas: SplitLinhaV3[] = n.pagamentosAgora.map((l) => ({ forma: l.forma, valor: deCentavosV3(l.centavos) }));
+  const linhas: SplitLinhaV3[] = n.pagamentosAgora.map((l) => ({ forma: l.forma, valor: deCentavosV3(l.centavos), ...parcelasDaLinhaV3(l) }));
   const valorRecebidoAgora = deCentavosV3(n.receberAgoraCentavos);
   const valorAPrazo = deCentavosV3(n.aPrazo.centavos);
   const vencimentoLabel = formatarVencimentoV3(n.aPrazo.vencimento);
@@ -685,6 +686,7 @@ async function executarSobATrava(
             tituloId: tituloAtual.id,
             localKey,
             formaPagamento: l.forma,
+            ...parcelasDaLinhaV3(l),
             intencao: intencaoLabel,
             op: "parcial",
             operacaoId: n.operacaoId,

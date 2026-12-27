@@ -326,7 +326,7 @@ async function criarOSCore(
   const orcamentoAprovado = autorizado
     ? recalcOrcamentoV3({
         ...(buildOrcamentoRascunhoFromOS(
-          { servicosCatalogo, pecas } as Pick<OrdemServico, "servicosCatalogo" | "pecas">,
+          { servicosCatalogo, pecas, aberturaV3 } as Parameters<typeof buildOrcamentoRascunhoFromOS>[0],
           { uid: (prefix) => `${prefix}-${crypto.randomUUID()}`, nowIso: () => aprovadoEm },
         ) as OrcamentoV3),
         status: "aprovado",
