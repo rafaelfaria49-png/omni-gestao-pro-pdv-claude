@@ -14,6 +14,9 @@ export const FORMAS_RECEBIMENTO = ["dinheiro", "pix", "cartaoDebito", "cartaoCre
 export type FormaRecebimento = (typeof FORMAS_RECEBIMENTO)[number]
 
 export const MAX_PARCELAS_CARTAO = 18
+/** Parcelas do crédito gravadas no recebimento (`parcelasCartao`); à vista e valor inválido dão `undefined`. */
+export const parcelasDoCartao = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isInteger(v) && v > 1 && v <= MAX_PARCELAS_CARTAO ? v : undefined
 export const PRAZOS_RECEBIMENTO = [0, 1, 14, 30] as const
 /** Chave própria dentro de `StoreSettings.cardFees` ("taxas de cartão e regras financeiras por unidade"). */
 export const CHAVE_RECEBIMENTOS = "recebimentosContas"
@@ -121,7 +124,7 @@ export type MovimentoLido = {
   instante: Date
   valor: bigint
 }
-export type ReciboTitulo = { em: Date; formas: Array<{ forma: FormaRecebimento | null; valor: bigint }> }
+export type ReciboTitulo = { em: Date; formas: Array<{ forma: FormaRecebimento | null; valor: bigint; parcelas?: number }> }
 export type DevolucaoLida = { vendaRef: string; forma: "dinheiro" | "pix" | "estorno_cartao" | null }
 
 export type ParteConta = {
@@ -164,8 +167,8 @@ export function lerVendaRecebida(v: { at: Date; total: number; breakdown: unknow
   }
   const lidas: VendaRecebida["parcelasCredito"] = []
   for (const p of Array.isArray(v.parcelas) ? v.parcelas.slice(0, 20) : []) {
-    const o = objeto(p), valor = centavosDeReais(o?.valor), n = o?.parcelas
-    if (valor && valor > ZERO && typeof n === "number" && Number.isInteger(n) && n > 1 && n <= MAX_PARCELAS_CARTAO) lidas.push({ valor, parcelas: n })
+    const o = objeto(p), valor = centavosDeReais(o?.valor), n = parcelasDoCartao(o?.parcelas)
+    if (valor && valor > ZERO && n) lidas.push({ valor, parcelas: n })
   }
   // Pagamento corrigido depois da venda: as parcelas antigas deixam de valer.
   const parcelado = lidas.reduce((s, p) => s + p.valor, ZERO)
@@ -268,7 +271,7 @@ export function distribuirRecebimentos(e: Entrada): Map<string, ParteConta[]> {
             || Math.abs(a.em.getTime() - m.instante.getTime()) - Math.abs(b.em.getTime() - m.instante.getTime()))[0]
         if (perto) {
           recibosUsados.add(perto)
-          partes = perto.formas.map(f => f.forma ? parte(f.forma, f.valor, m.instante)
+          partes = perto.formas.map(f => f.forma ? parte(f.forma, f.valor, m.instante, f.parcelas)
             : { forma: null, carteiraId: null, valor: f.valor, taxa: ZERO, caiEm: m.instante })
         }
       }

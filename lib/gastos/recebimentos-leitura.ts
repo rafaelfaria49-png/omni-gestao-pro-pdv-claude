@@ -3,7 +3,7 @@ import type { CarteiraFinanceira, Prisma } from "@/generated/prisma"
 import { saldoCarteiraGasto } from "@/lib/financeiro/services/carteiras-service"
 import { TROCA_PAYLOAD_SCHEMA } from "@/lib/pdv/trocas/troca-disponibilidade"
 import {
-  centavosDeReais, distribuirRecebimentos, formaRecebimento, lerConfigRecebimentos, lerVendaRecebida, PRAZOS_RECEBIMENTO,
+  centavosDeReais, distribuirRecebimentos, formaRecebimento, lerConfigRecebimentos, lerVendaRecebida, parcelasDoCartao, PRAZOS_RECEBIMENTO,
   type ConfigRecebimentos, type DevolucaoLida, type MovimentoLido, type ParteConta, type ReciboTitulo, type VendaRecebida,
 } from "./recebimentos-contas"
 import { centavosConsulta } from "./query-calculo"
@@ -67,18 +67,18 @@ export async function carregarRecebimentos(db: Prisma.TransactionClient, storeId
     for (const bruto of Array.isArray(historico) ? historico : []) {
       const h = objeto(bruto), valor = centavosDeReais(h.valor), em = typeof h.at === "string" ? new Date(h.at) : null
       if (!["pagamento", "liquidacao"].includes(String(h.tipo ?? "").toLowerCase()) || !valor || !em || !Number.isFinite(em.getTime())) continue
-      anotar(t.id, { em, formas: [{ forma: formaRecebimento(h.formaPagamento), valor }] })
+      anotar(t.id, { em, formas: [{ forma: formaRecebimento(h.formaPagamento), valor, parcelas: parcelasDoCartao(h.parcelasCartao) }] })
     }
   }
   // O.S. paga de duas formas grava um movimento só; a divisão está nas operações do caixa.
-  const operacoes = comMovimento.size ? await db.$queryRaw<Array<{ at: Date; valor: number; forma: string | null; titulo: string | null; operacao: string | null }>>`
-    SELECT at, valor, payload->>'formaPagamento' AS forma, payload->>'tituloId' AS titulo, payload->>'operacaoId' AS operacao
+  const operacoes = comMovimento.size ? await db.$queryRaw<Array<{ at: Date; valor: number; forma: string | null; parcelas: unknown; titulo: string | null; operacao: string | null }>>`
+    SELECT at, valor, payload->>'formaPagamento' AS forma, payload->'parcelasCartao' AS parcelas, payload->>'tituloId' AS titulo, payload->>'operacaoId' AS operacao
     FROM caixa_operacoes WHERE "storeId"=${storeId} AND tipo='recebimento_cr' AND at>=${corte} ORDER BY at, id` : []
   const porOperacao = new Map<string, ReciboTitulo>()
   for (const o of operacoes) {
     const valor = centavosDeReais(o.valor)
     if (!o.titulo || !valor || !comMovimento.has(o.titulo)) continue
-    const linha = { forma: formaRecebimento(o.forma), valor }
+    const linha = { forma: formaRecebimento(o.forma), valor, parcelas: parcelasDoCartao(o.parcelas) }
     const chave = o.operacao ? `${o.titulo}:${o.operacao}` : null
     const aberto = chave ? porOperacao.get(chave) : undefined
     if (aberto) { aberto.formas.push(linha); continue }

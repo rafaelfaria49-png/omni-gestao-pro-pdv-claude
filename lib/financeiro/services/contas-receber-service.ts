@@ -640,6 +640,8 @@ export async function liquidarContaReceber(params: {
   localKey?: string
   observacao?: string
   formaPagamento?: string
+  /** Em quantas vezes passou no crédito (ausente = à vista). Define a taxa da maquininha. */
+  parcelasCartao?: number
   userLabel?: string
   /** Identidade da operação em LOTE (G2), carimbada no histórico para rastreabilidade. */
   loteId?: string
@@ -673,6 +675,7 @@ export async function liquidarContaReceber(params: {
     valor: aberto,
     observacao: safeStr(params.observacao) || undefined,
     formaPagamento: safeStr(params.formaPagamento).trim() || undefined,
+    ...(params.parcelasCartao ? { parcelasCartao: params.parcelasCartao } : {}),
     userLabel: safeStr(params.userLabel) || undefined,
     loteId: safeStr(params.loteId).trim() || undefined,
   })
@@ -691,6 +694,8 @@ export async function registrarPagamentoParcial(params: {
   valorPago: number
   observacao?: string
   formaPagamento?: string
+  /** Em quantas vezes passou no crédito (ausente = à vista). Define a taxa da maquininha. */
+  parcelasCartao?: number
   userLabel?: string
   /** Identidade da operação em LOTE (G2), carimbada no histórico para rastreabilidade. */
   loteId?: string
@@ -723,6 +728,7 @@ export async function registrarPagamentoParcial(params: {
     valor: vp,
     observacao: safeStr(params.observacao) || undefined,
     formaPagamento: safeStr(params.formaPagamento).trim() || undefined,
+    ...(params.parcelasCartao ? { parcelasCartao: params.parcelasCartao } : {}),
     userLabel: safeStr(params.userLabel) || undefined,
     loteId: safeStr(params.loteId).trim() || undefined,
   })
