@@ -10,7 +10,7 @@ import { lerPagamentoV3 } from "@/lib/operacoes-v3/payment-model";
 import { StatusBadgeV3 } from "./StatusBadgeV3";
 import { PaymentBadgeV3 } from "./PaymentBadgeV3";
 import { formatBRL } from "../lib/format";
-import { isAtrasada, isEmRisco, type PagamentoEstado } from "../lib/os-derive";
+import { isAtrasada, isEmRisco, pagamentoEstado } from "../lib/os-derive";
 
 function Field({ icon, label, value, tone }: { icon: ReactNode; label: string; value: ReactNode; tone?: string }) {
   return (
@@ -27,7 +27,6 @@ function Field({ icon, label, value, tone }: { icon: ReactNode; label: string; v
 /** Cabeçalho fixo/sticky da OS no Workspace. Campos sem dado → traço (—). */
 export function OSHeaderV3({ os, actions }: { os: OrdemServico; actions?: ReactNode }) {
   const pagV3 = lerPagamentoV3(os);
-  const pagEstado: PagamentoEstado = pagV3.status === "sem_cobranca" ? "sem-cobranca" : pagV3.status;
   const atrasada = isAtrasada(os);
   const risco = isEmRisco(os);
   const recepcao = lerRecepcaoV3(os);
@@ -39,7 +38,7 @@ export function OSHeaderV3({ os, actions }: { os: OrdemServico; actions?: ReactN
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <h2 className="truncate text-[16px] font-extrabold tracking-tight tabular-nums text-[var(--ops-v3-ink)]">{os.codigo}</h2>
           <StatusBadgeV3 status={statusV3FromOS(os)} />
-          <PaymentBadgeV3 estado={pagEstado} total={pagV3.total} recebido={pagV3.recebido} />
+          <PaymentBadgeV3 estado={pagamentoEstado(os)} total={pagV3.total} recebido={pagV3.recebido} />
         </div>
         <div className="text-right">
           <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ops-v3-subtle)]">Total da OS</p>

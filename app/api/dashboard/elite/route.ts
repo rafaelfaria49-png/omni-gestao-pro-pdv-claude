@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { storeIdFromAssistecRequestForRead } from "@/lib/store-id-from-request"
 import { auth } from "@/auth"
 import { canAccessStore } from "@/lib/auth/enterprise-permissions"
+import { devolvidoEmVendasParciais } from "@/lib/vendas/devolvido-parcial"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -99,6 +100,7 @@ export async function GET(req: Request) {
       lastOs,
       estoqueCriticoTop,
       vendaItens7d,
+      devolvidoParcial7d,
     ] = await Promise.all([
       prisma.venda.aggregate({
         where: {
@@ -167,6 +169,7 @@ export async function GET(req: Request) {
         },
         take: 3000,
       }),
+      devolvidoEmVendasParciais(storeId, { at: { gte: sevenDaysStart, lt: tomorrowStart } }),
     ])
 
     const productIds = [
@@ -186,7 +189,9 @@ export async function GET(req: Request) {
     )
     const vendasPorCategoria = buildVendasPorCategoria(vendaItens7d, categoryByProductId)
 
-    const faturamentoHoje = faturamentoHojeAgg._sum.total ?? 0
+    // Da venda parcialmente devolvida conta só o que ficou (mesma conta do Histórico de Vendas).
+    const devolvidoHoje = devolvidoParcial7d.filter((d) => d.at >= todayStart).reduce((s, d) => s + d.devolvido, 0)
+    const faturamentoHoje = +((faturamentoHojeAgg._sum.total ?? 0) - devolvidoHoje).toFixed(2)
     const contasReceberHoje = contasReceberHojeAgg._sum.valor ?? 0
 
     // Série dos últimos 7 dias (inclui dias sem venda).
@@ -194,6 +199,10 @@ export async function GET(req: Request) {
     for (const v of vendas7d) {
       const k = toIsoDayLocal(v.at)
       revenueByDay.set(k, (revenueByDay.get(k) ?? 0) + (v.total ?? 0))
+    }
+    for (const d of devolvidoParcial7d) {
+      const k = toIsoDayLocal(d.at)
+      revenueByDay.set(k, (revenueByDay.get(k) ?? 0) - d.devolvido)
     }
     const faturamento7d = Array.from({ length: 7 }).map((_, idx) => {
       const date = addDaysLocal(sevenDaysStart, idx)

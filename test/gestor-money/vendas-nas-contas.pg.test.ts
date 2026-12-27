@@ -25,6 +25,9 @@ import { GET as lerAjustesDaLoja, PUT as salvarAjustesDaLoja } from "@/app/api/s
 import { POST as fecharCaixa } from "@/app/api/ops/caixa/fechar/route"
 import { GET as detalheDoCaixa } from "@/app/api/ops/caixa/sessao-detalhe/route"
 import { conciliarCarteira } from "@/lib/financeiro/services/conciliacao-service"
+import { getDREMensal } from "@/lib/financeiro/services/dre-service"
+import { getLucroDoPeriodo, getLucroGerencial } from "@/lib/financeiro/services/lucro-service"
+import { getResumoExecutivo } from "@/lib/financeiro/services/relatorios-financeiros-service"
 import { hojeSaoPaulo } from "@/lib/gestor-money/money"
 
 const CONTAS = "http://localhost/api/gestor-money/contas"
@@ -114,7 +117,61 @@ describe.skipIf(!dbUrl)("vendas da loja nas contas com PostgreSQL descartável",
     await prisma.movimentacaoFinanceira.create({ data: { storeId: loja, tipo: "saida", descricao: "Cancelamento", valor: 100, origem: "cancelamento_pdv", referenciaId: credito } })
     const depois = await snapshot()
     expect(conta(depois, pagbank)).toMatchObject({ saldoCentavos: String(100000 + 14220 + 19802), taxasCentavos: "978" })
-    expect(BigInt(depois.receitasCentavos) - BigInt(depois.despesasCentavos)).toBe(BigInt(50000 - 10000 - 978))
+    // A venda cancelada sai da receita; não aparece como despesa.
+    expect(depois).toMatchObject({ receitasCentavos: "40000", despesasCentavos: "978" })
+  })
+
+  it("o lucro desconta o custo do que saiu, igual com o Gestor Money ligado ou desligado", { timeout: 60_000 }, async () => {
+    const hoje = hojeSaoPaulo(), [ano, mes] = hoje.split("-").map(Number), agora = new Date()
+    const periodo = { dataInicio: `${hoje.slice(0, 7)}-01`, dataFim: hoje }
+    const produto = async (name: string, precoCusto: number) => (await prisma.produto.create({ data: { storeId: loja, name, stock: 50, price: 100, precoCusto } })).id
+    const estoque = (produtoId: string, origem: string, quantidade: number, custo: number, extra: { storeId?: string; createdAt?: Date } = {}) =>
+      prisma.movimentacaoEstoque.create({ data: { storeId: loja, produtoId, produtoNome: "Produto", tipo: quantidade < 0 ? "saida" : "entrada", origem, quantidade, estoqueAntes: 50,
+        estoqueDepois: 50 + quantidade, custoUnitario: quantidade < 0 ? custo : 0, custoMedioAntes: custo, ...extra } })
+    const saida = (origem: string, valor: number, referenciaId: string | null = null) =>
+      prisma.movimentacaoFinanceira.create({ data: { storeId: loja, tipo: "saida", descricao: origem, valor, origem, referenciaId, createdAt: agora } })
+    const tela = await produto("Tela", 40), semCusto = await produto("Sem custo", 0), depois = await produto("Custo cadastrado depois", 7)
+
+    await vender({ dinheiro: 500 }, { lines: [
+      { inventoryId: "__avulso__1", quantity: 2, custoUnitario: 10 }, { inventoryId: "__avulso__2", quantity: 1, custoUnitario: null },
+      { inventoryId: "__servico__srv", quantity: 1, custoUnitario: 25 }, { inventoryId: tela, quantity: 3, custoUnitario: 999 }] })
+    await estoque(tela, "pdv", -3, 40)
+    await estoque(tela, "devolucao", 1, 40)
+    await estoque(tela, "os", -1, 45)
+    await estoque(semCusto, "pdv", -2, 0)
+    await estoque(depois, "pdv", -1, 0)
+    await estoque(tela, "inventario", -10, 40)
+    await estoque(tela, "pdv", -1, 40, { createdAt: new Date(Date.UTC(ano, mes - 2, 15, 12)) })
+    await prisma.ordemServico.create({ data: { storeId: loja, equipamento: "Celular", payload: { entregaV3: { entregueEm: agora.toISOString() },
+      estoqueMovimentos: [{ produtoId: tela, nome: "Tela" }],
+      orcamento: { servicos: [{ id: "s", descricao: "Troca", valor: 200, custoV3: 30 }], pecas: [{ id: "a", produtoId: tela, nome: "Tela", quantidade: 1, custoUnitario: 45 }, { id: "b", nome: "Peça de fora", quantidade: 1, custoUnitario: 12 }] } } } })
+    await prisma.ordemServico.create({ data: { storeId: loja, equipamento: "Ainda na loja", payload: { orcamento: { servicos: [{ id: "s", valor: 200, custoV3: 500 }], pecas: [] } } } })
+    const cancelada = await vender({ pix: 60 })
+    await saida("cancelamento_pdv", 60, cancelada)
+    const compra = await prisma.contaPagarTitulo.create({ data: { storeId: loja, localKey: `compra-${randomUUID()}`, descricao: "Compra", valor: 90, vencimento: hoje, status: "pago", payload: { categoria: "Peças" } } })
+    await saida("pagar", 90, compra.id)
+    await saida("pagar", 35)
+    await saida("sangria_pdv", 200)
+
+    // Estoque 120 − 40 + 45 + 7 · avulsos 20 + 25 · O.S. 30 + 12
+    const esperado = { receita: 500, custo: 219, despesas: 35, comprasMercadoria: 90, lucro: 246, margem: 49.2, itensSemCusto: 3 }
+    for (const ligado of ["true", "false"]) {
+      vi.stubEnv("GESTOR_MONEY_ENABLED", ligado)
+      try {
+        // A tela pede o lucro com o período que o resumo devolve.
+        const resumo = await getResumoExecutivo(loja, periodo)
+        expect(resumo.indicadores, ligado).toMatchObject({ receitaTotal: 500, despesaTotal: 325 })
+        expect(await getLucroDoPeriodo(loja, resumo.periodo), ligado).toEqual(esperado)
+        const g = await getLucroGerencial(loja, mes, ano)
+        expect(g, ligado).toMatchObject({ atual: esperado, anterior: { receita: 0, custo: 40, lucro: -40 }, tendencia: "positiva" })
+        expect(g.historico6Meses).toHaveLength(6)
+        expect(g.historico6Meses[5]).toMatchObject({ receita: 500, despesa: 254, lucro: 246 })
+        // O caixa segue como era: compra e sangria contam, custo do estoque não. Cancelada abate a receita.
+        const dre = await getDREMensal(loja, mes, ano)
+        expect(dre, ligado).toMatchObject({ receitaBruta: 500, lucroLiquido: 175 })
+        expect(dre.receitasDetalhadas.find((r) => r.categoria === "Vendas canceladas")?.valor).toBe(-60)
+      } finally { vi.stubEnv("GESTOR_MONEY_ENABLED", "true") }
+    }
   })
 
   it("o dinheiro das vendas paga despesa e transferência, até o limite do que entrou", { timeout: 60_000 }, async () => {

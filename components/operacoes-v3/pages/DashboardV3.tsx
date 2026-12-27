@@ -32,7 +32,7 @@ import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { SCREEN_COPY } from "../data/screen-copy";
 import { formatBRL } from "../lib/format";
-import { agruparPorOrcamento, countByStatus, garantiasAtivas, isAtrasada, receitaEstimada } from "../lib/os-derive";
+import { agruparPorOrcamento, countByStatus, isAtrasada, receitaEstimada } from "../lib/os-derive";
 
 function ListaCurta({
   titulo,
@@ -145,7 +145,6 @@ export function DashboardV3() {
       atrasadas,
       aguardando,
       orcamentos: agruparPorOrcamento(ordens),
-      garantias: garantiasAtivas(ordens).length,
       posVenda: kpisPosVendaV3(ordens),
       producao: producaoDoDiaV3(ordens),
       receita: receitaEstimada(ordens),
@@ -229,7 +228,7 @@ export function DashboardV3() {
             <MetricCardV3 label="Receita estimada" value={formatBRL(dados.receita)} hint="Pipeline de orçamentos (não-canceladas)" icon={<TrendingUp className="h-4 w-4" />} />
             <MetricCardV3 label="Recebido hoje" estado="a-conectar" hint="Vem do Financeiro" icon={<Wallet className="h-4 w-4" />} />
             <MetricCardV3 label="Saldo em aberto" estado="a-conectar" hint="Vem do Financeiro" icon={<PiggyBank className="h-4 w-4" />} />
-            <MetricCardV3 label="Garantias ativas" value={dados.garantias} tone="neutral" icon={<ShieldCheck className="h-4 w-4" />} />
+            <MetricCardV3 label="Garantias ativas" value={dados.posVenda.garantiasAtivas} tone="neutral" icon={<ShieldCheck className="h-4 w-4" />} />
           </div>
         </div>
 

@@ -187,7 +187,7 @@ export function FinanceDashboard() {
             <KPICard title="Entradas mês" value={fmt(cards.entradas)} icon={ArrowDownCircle} tone="positive" />
             <KPICard title="Saídas mês" value={fmt(cards.saidas)} icon={ArrowUpCircle} tone="negative" />
             <KPICard
-              title="Lucro mês"
+              title="Sobra do mês"
               value={fmt(cards.lucro)}
               icon={TrendingUp}
               tone={cards.lucro >= 0 ? "positive" : "negative"}

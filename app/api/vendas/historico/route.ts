@@ -24,6 +24,7 @@ import { requireModuleApi } from "@/lib/auth/module-access"
 import { NextResponse } from "next/server"
 import { prisma, prismaEnsureConnected, withPrismaSafe } from "@/lib/prisma"
 import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
+import { devolvidoEmVendasParciais } from "@/lib/vendas/devolvido-parcial"
 import {
   buildHistoricoBuscaOr,
   buildProdutoCodigoWhere,
@@ -147,17 +148,19 @@ export async function GET(req: Request) {
       prisma.venda.count({ where: { ...kpiWhere, status: "devolvida" } }),
       prisma.venda.count({ where: { ...kpiWhere, status: "parcialmente_devolvida" } }),
       prisma.venda.aggregate({
-        where: { ...kpiWhere, status: { not: "cancelada" } },
+        where: { ...kpiWhere, status: { notIn: ["cancelada", "devolvida"] } },
         _sum: { total: true },
         _count: { id: true },
       }),
     ])
 
     const devolvidas = devolvidoAgg + parcAgg
-    const faturamento = faturBruto._sum.total ?? 0
+    // Faturamento líquido: cancelada e devolvida ficam fora; da parcialmente devolvida sai só o que voltou.
+    const parciais = parcAgg > 0 ? await devolvidoEmVendasParciais(storeId, kpiWhere) : []
+    const faturamento = Math.round(((faturBruto._sum.total ?? 0) - parciais.reduce((s, p) => s + p.devolvido, 0)) * 100) / 100
     const totalVendas = faturBruto._count.id
 
-    // Ticket médio (vendas não canceladas)
+    // Ticket médio (vendas que contam no faturamento)
     const ticketMedio = totalVendas > 0 ? faturamento / totalVendas : 0
 
     const vendas = rows.map((r) => ({
