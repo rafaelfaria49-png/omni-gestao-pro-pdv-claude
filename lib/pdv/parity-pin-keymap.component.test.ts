@@ -322,6 +322,40 @@ describe("N5-B2 — PIN vigente do Supermercado", () => {
   }
 })
 
+describe("Senha do desconto — uma por venda", () => {
+  const abrir = async () => {
+    await mount("classic")
+    unfocus()
+    key("F1")
+    return screen.getByRole("dialog")
+  }
+  const senha = () => screen.queryByPlaceholderText("PIN")
+  const descontar = (valor: number) => act(() => { runtime.payment!.onDiscountReaisChange!(valor) })
+
+  it("pede mesmo com a sessão do supervisor ainda válida de uma venda anterior", async () => {
+    runtime.adminSession = true
+    await abrir(); await settle()
+    expect(senha()).toBeNull()
+    descontar(10); await settle()
+    expect(senha()).toBeTruthy()
+    runtime.pin.mockResolvedValueOnce({ ok: true, json: async () => ({ admin: { id: "sup-1" } }) })
+    await submitPin()
+    expect(senha()).toBeNull()
+    expect(pinCalls()).toBe(1)
+  })
+
+  it("desconto maior que o autorizado pede de novo; menor, não", async () => {
+    await abrir()
+    descontar(10); await settle()
+    runtime.pin.mockResolvedValueOnce({ ok: true, json: async () => ({ admin: { id: "sup-1" } }) })
+    await submitPin()
+    descontar(5); await settle()
+    expect(senha()).toBeNull()
+    descontar(40); await settle()
+    expect(senha()).toBeTruthy()
+  })
+})
+
 describe("N5-B2 — colisões e modo rápido", () => {
   for (const surface of surfaces) {
     it(surface + ": F3 preserva busca/segunda forma rápida", async () => {

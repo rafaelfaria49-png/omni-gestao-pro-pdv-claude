@@ -218,6 +218,21 @@ export function resolveActiveShortcutItems(
   return result
 }
 
+/**
+ * Quanto as linhas de serviço estão abaixo do preço do cadastro (R$). Serviço sem preço no cadastro
+ * é preço combinado: não conta. Usado para exigir a mesma senha do desconto.
+ */
+export function servicosAbaixoDoCadastro(
+  lines: ReadonlyArray<{ inventoryId: string; price: number; qty: number; itemType: string }>,
+  cadastro: ReadonlyMap<string, { price: number }>,
+): number {
+  const soma = lines.reduce((total, l) => {
+    const preco = l.itemType === "servico" ? cadastro.get(l.inventoryId)?.price ?? 0 : 0
+    return preco > 0 ? total + Math.max(0, preco - l.price) * l.qty : total
+  }, 0)
+  return Math.round(soma * 100) / 100
+}
+
 export function buildServicoCartLine(item: PdvServicoCatalogItem, lineId: string, price = item.price) {
   return {
     lineId,

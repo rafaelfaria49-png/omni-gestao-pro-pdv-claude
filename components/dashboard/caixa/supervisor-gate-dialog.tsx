@@ -5,6 +5,7 @@ import { Loader2, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { cn } from "@/lib/utils"
 import {
   Dialog,
   DialogContent,
@@ -50,6 +51,7 @@ export function SupervisorGateDialog({
   closeOnAuthorized = true,
   scope,
   storeId,
+  contentClassName,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -77,6 +79,8 @@ export function SupervisorGateDialog({
   scope?: { action: string; resource?: string }
   /** Loja explícita do formulário revisado; não depende do cookie de outra aba. */
   storeId?: string
+  /** Camada do diálogo quando ele abre sobre uma janela própria (ex.: Nova OS). */
+  contentClassName?: string
 }) {
   const [pin, setPin] = useState("")
   const pinId = useId()
@@ -129,7 +133,7 @@ export function SupervisorGateDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-sm border-border bg-card">
+      <DialogContent className={cn("max-w-sm border-border bg-card", contentClassName)}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-primary" />

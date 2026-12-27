@@ -80,6 +80,7 @@ import { SupervisorGateDialog } from "@/components/dashboard/caixa/supervisor-ga
 import { ESTORNO_STEP_UP_ACTION } from "@/lib/vendas/estorno-step-up-contract"
 import { mapVendaDetalheToCupom } from "@/lib/vendas/venda-cupom-mapper"
 import { WorkspaceCorrecaoVenda } from "./workspace-correcao-venda"
+import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync"
 import { QuarentenaRecoveryDialog } from "./quarentena-recovery-dialog"
 import { quarantineReviewKey } from "@/lib/vendas/quarantine-local-reconciliation"
 import { useToast } from "@/hooks/use-toast"
@@ -1053,6 +1054,7 @@ export function VendasArquivoGeral() {
       toast({ title: "Erro", description: result.error, variant: "destructive" })
       return
     }
+    notifyCatalogChanged(storeId)
     toast({ title: "Venda cancelada", description: `${cancelandoId} cancelada com sucesso.` })
     const cancelledId = cancelandoId
     resetCancelDialog()

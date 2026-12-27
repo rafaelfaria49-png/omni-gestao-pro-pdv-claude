@@ -522,7 +522,7 @@ export function FechamentoCaixaModal({ isOpen, onClose }: FechamentoCaixaModalPr
                   </TabsTrigger>
                 </TabsList>
                 <span className="ml-auto hidden truncate text-[11px] text-muted-foreground md:block">
-                  Resumo é somente consulta. Na conferência, estornar venda pede autorização.
+                  Resumo é somente consulta. Na conferência, corrigir e estornar pedem autorização.
                 </span>
               </div>
 
@@ -600,6 +600,7 @@ export function FechamentoCaixaModal({ isOpen, onClose }: FechamentoCaixaModalPr
                   }}
                   sessaoAberta={caixa.isOpen}
                   contagemIniciada={valorContado.trim().length > 0}
+                  totaisPorForma={linhasForma.filter((l) => l.tipo === "item")}
                   onDadosAlterados={() => setConferenciaRefreshKey((k) => k + 1)}
                 />
               </TabsContent>

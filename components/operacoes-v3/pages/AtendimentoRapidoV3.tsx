@@ -30,6 +30,7 @@ import {
 import { formatarDataOperacionalV3, hojeNaLojaV3, lerDataOperacionalV3 } from "@/lib/operacoes-v3/datas-operacionais-model";
 import { FORMAS_RECEBIMENTO_V3, type FormaRecebimentoV3 } from "@/lib/operacoes-v3/payment-model";
 import { SectionShellV3 } from "../components/SectionShellV3";
+import { ParcelasCreditoSelect } from "@/components/dashboard/vendas/parcelas-credito-select";
 import { ButtonV3 } from "../components/UiV3";
 import { DataOperacionalCampoV3 } from "../components/DataOperacionalCampoV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
@@ -115,6 +116,7 @@ export function AtendimentoRapidoV3() {
   // Nenhuma forma pré-selecionada: o operador escolhe antes de finalizar (GOAL
   // OPS-V4-FINANCEIRO-RETIRADA-GARANTIA-002, item E) — ausência nunca vira Dinheiro.
   const [forma, setForma] = useState<FormaRecebimentoV3 | "">("");
+  const [parcelas, setParcelas] = useState<number | undefined>(undefined);
   const [observacao, setObservacao] = useState("");
 
   // Data do atendimento (default = hoje, agora; editável p/ registro retroativo).
@@ -236,6 +238,7 @@ export function AtendimentoRapidoV3() {
     setEquipMarca("");
     setEquipModelo("");
     setForma("");
+    setParcelas(undefined);
     setObservacao("");
     setDatasState(camposDatasAtendimentoAgoraV3());
     setErrosDatas({});
@@ -269,6 +272,7 @@ export function AtendimentoRapidoV3() {
       servico: { nome: servicoNome, valor: servicoValor, descricao: servicoDescricao || undefined },
       equipamento: equipMarca.trim() || equipModelo.trim() ? { marca: equipMarca, modelo: equipModelo } : undefined,
       formaPagamento: forma,
+      parcelasCartao: parcelas,
       observacao: observacao || undefined,
       // Datas do SERVIÇO — o recebimento continua sendo registrado agora, no caixa atual.
       dataEntrada: resolvidas.entrada?.iso,
@@ -299,7 +303,7 @@ export function AtendimentoRapidoV3() {
       setSaving(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sid, clienteModo, clienteSel, novoNome, novoTelefone, servicoNome, servicoValor, servicoDescricao, equipMarca, equipModelo, forma, observacao, datas, notificar, resetForm, reload]);
+  }, [sid, clienteModo, clienteSel, novoNome, novoTelefone, servicoNome, servicoValor, servicoDescricao, equipMarca, equipModelo, forma, parcelas, observacao, datas, notificar, resetForm, reload]);
 
   return (
     <SectionShellV3
@@ -546,6 +550,11 @@ export function AtendimentoRapidoV3() {
                 ))}
               </select>
             </Campo>
+            {forma === "credito" ? (
+              <Campo label="Parcelas">
+                <ParcelasCreditoSelect value={parcelas} onChange={setParcelas} className="h-9 w-full rounded-lg px-3" />
+              </Campo>
+            ) : null}
             <Campo label="Observação (opcional)">
               <input className={inputCls} value={observacao} onChange={(e) => setObservacao(e.target.value)} placeholder="Ex.: cliente vai voltar amanhã" maxLength={200} />
             </Campo>

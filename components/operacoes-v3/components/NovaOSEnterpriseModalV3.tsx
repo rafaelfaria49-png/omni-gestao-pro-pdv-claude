@@ -130,11 +130,13 @@ import {
   type CampoDataOperacionalV3,
 } from "@/lib/operacoes-v3/datas-operacionais-model";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
+import { ParcelasCreditoSelect } from "@/components/dashboard/vendas/parcelas-credito-select";
 import { ButtonV3 } from "./UiV3";
 import { DataOperacionalCampoV3 } from "./DataOperacionalCampoV3";
 import { DeviceCatalogAutocompleteV3 } from "./DeviceCatalogAutocompleteV3";
 import { GiftPickerV3, type GiftPickerModeV3, type SelectedGiftProductV3 } from "./GiftPickerV3";
 import { MoneyInputBRL } from "./MoneyInputBRL";
+import { SenhaDescontoV3 } from "./SenhaDescontoV3";
 import { PatternPadV3 } from "./PatternPadV3";
 import { ProductPickerV3 } from "./ProductPickerV3";
 import {
@@ -353,8 +355,12 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   const [garantiaTermoEditado, setGarantiaTermoEditado] = useState(false);
   const [termosServicosEditados, setTermosServicosEditados] = useState<Record<string, boolean>>({});
 
+  const [pedirSenhaDesconto, setPedirSenhaDesconto] = useState(false);
+  const descontoLiberadoRef = useRef(0);
   useEffect(() => {
     if (!open) return;
+    setPedirSenhaDesconto(false);
+    descontoLiberadoRef.current = 0;
     setSalvando(false);
     setErro(null);
     setClienteBusca("");
@@ -420,7 +426,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (productPickerOpen || giftPickerMode !== null) return;
+      if (productPickerOpen || giftPickerMode !== null || pedirSenhaDesconto) return;
       e.preventDefault();
       e.stopPropagation();
       if (pendingDiscard) {
@@ -435,7 +441,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, productPickerOpen, giftPickerMode, pendingDiscard, closeConfirm, requestClose]);
+  }, [open, productPickerOpen, giftPickerMode, pedirSenhaDesconto, pendingDiscard, closeConfirm, requestClose]);
 
   const continuarRascunho = useCallback(() => {
     if (!restoreState) return;
@@ -788,6 +794,11 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       setStep(stepDoErro(invalido));
       return;
     }
+    // A senha vale para este desconto, nesta abertura; aumentar o desconto pede de novo.
+    if (totais.desconto > descontoLiberadoRef.current + 0.009) {
+      setPedirSenhaDesconto(true);
+      return;
+    }
     setSalvando(true);
     try {
       if (orcamento) {
@@ -803,7 +814,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
 
       const splitsEfetivos: SplitLinhaV3[] =
         recebimentoModo === "integral_agora" && splitsIniciais.length === 1 && splitsIniciais[0]!.valor <= 0
-          ? [{ forma: splitsIniciais[0]!.forma, valor: totais.total }]
+          ? [{ ...splitsIniciais[0]!, valor: totais.total }]
           : splitsIniciais.filter((l) => l.valor > 0);
 
       const res = await criarOSComRecebimentoInicialV3(
@@ -1733,7 +1744,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                           onClick={() => {
                             setRecebimentoModo(m);
                             if (m === "integral_agora") {
-                              setSplitsIniciais([{ forma: splitsIniciais[0]?.forma ?? "pix", valor: totais.total }]);
+                              setSplitsIniciais([{ ...splitsIniciais[0], forma: splitsIniciais[0]?.forma ?? "pix", valor: totais.total }]);
                             } else if (m === "sinal_agora" && somaSplitV3(splitsIniciais) <= 0) {
                               setSplitsIniciais([{ forma: "pix", valor: Math.round(totais.total * 50) / 100 }]);
                             }
@@ -1810,7 +1821,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                       </div>
 
                       {splitsIniciais.map((sp, idx) => (
-                        <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_160px_auto]">
+                        <div key={idx} className={cn("grid gap-2", sp.forma === "credito" ? "sm:grid-cols-[1fr_auto_160px_auto]" : "sm:grid-cols-[1fr_160px_auto]")}>
                           <select
                             aria-label={`Forma de pagamento ${idx + 1}`}
                             className={cn(inputCls, "py-1.5 text-xs")}
@@ -1827,6 +1838,13 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                               </option>
                             ))}
                           </select>
+                          {sp.forma === "credito" ? (
+                            <ParcelasCreditoSelect
+                              value={sp.parcelasCartao}
+                              onChange={(v) => setSplitsIniciais((prev) => prev.map((l, i) => (i === idx ? { ...l, parcelasCartao: v } : l)))}
+                              className="rounded-lg text-xs"
+                            />
+                          ) : null}
                           <MoneyInputBRL
                             value={sp.valor}
                             onChange={(v) =>
@@ -2203,6 +2221,18 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
           onSelect={onAddProdutoEstoque}
           onClose={() => setProductPickerOpen(false)}
           titulo="Adicionar peça do estoque oficial"
+        />
+
+        <SenhaDescontoV3
+          open={pedirSenhaDesconto}
+          onOpenChange={setPedirSenhaDesconto}
+          valor={totais.desconto}
+          storeId={storeId}
+          recurso={orcamento ? "novo-orcamento" : "nova-os"}
+          onAuthorized={() => {
+            descontoLiberadoRef.current = totais.desconto;
+            void handleCriar();
+          }}
         />
 
         {/* Picker específico de Brindes & Combo (Capinha / Película / Outro / Combo) */}

@@ -3,6 +3,7 @@ import type { PdvCatalogProduct } from "@/lib/pdv-catalog"
 import {
   atalhoEntryFromCatalogItem,
   buildServicoCartLine,
+  servicosAbaixoDoCadastro,
   fromPdvAtalhoEntry,
   normalizeServicoRow,
   resolveActiveShortcutItems,
@@ -112,5 +113,18 @@ describe("atalhos do PDV Assistência — serviço real", () => {
       qty: 1,
     })
     expect(line).not.toHaveProperty("isAvulso")
+  })
+})
+
+describe("servicosAbaixoDoCadastro — preço reduzido pede a mesma senha do desconto", () => {
+  const cadastro = new Map([["srv:1", { price: 200 }], ["srv:2", { price: 0 }]])
+  const linha = (inventoryId: string, price: number, qty = 1, itemType = "servico") => ({ inventoryId, price, qty, itemType })
+
+  it("soma só o que ficou abaixo do cadastro", () => {
+    expect(servicosAbaixoDoCadastro([linha("srv:1", 150, 2), linha("srv:1", 250)], cadastro)).toBe(100)
+  })
+
+  it("serviço sem preço no cadastro, produto e avulso não contam", () => {
+    expect(servicosAbaixoDoCadastro([linha("srv:2", 10), linha("srv:1", 10, 1, "produto"), linha("x", 5, 1, "avulso")], cadastro)).toBe(0)
   })
 })

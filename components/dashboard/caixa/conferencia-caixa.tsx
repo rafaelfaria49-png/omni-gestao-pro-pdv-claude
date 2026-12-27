@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
+import { Suspense, useCallback, useMemo, useState } from "react"
 import {
   ShoppingCart,
   ArrowDownCircle,
@@ -15,7 +15,13 @@ import {
   Printer,
   History,
   Ban,
+  CreditCard,
+  FileText,
+  Loader2,
   Lock,
+  Package,
+  StickyNote,
+  User,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -29,6 +35,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { dataHoraConferencia, formaPagamentoLabel, numeroVendaCurto } from "@/lib/caixa/conferencia-format"
@@ -41,11 +48,24 @@ import type { SaleRecord } from "@/lib/operations-sale-types"
 import type { VendaSessaoDetalheItem } from "@/app/api/ops/caixa/sessao-detalhe/route"
 import type { CaixaOperacaoDetalhe } from "./use-caixa-resumo"
 import { avaliarAcoesVenda, type AcaoVendaEstado } from "@/lib/caixa/conferencia-acoes"
+import {
+  avaliarAcoesRecebimento,
+  contasDaOperacao,
+  localizarPagamento,
+  recebimentosEstornados,
+} from "@/lib/caixa/conferencia-recebimento"
+import { buscarSegundaVia } from "@/lib/financeiro/recebimento-hub-client"
+import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import { mapVendaDetalheToCupom } from "@/lib/vendas/venda-cupom-mapper"
 import type { VendaDetalhe } from "@/lib/vendas/venda-detalhe-contract"
 import { ConferenciaVendaDetalhe } from "./conferencia-venda-detalhe"
 import { ConferenciaEstornoDialog, type EstornoAlvo } from "./conferencia-estorno-dialog"
+import { ConferenciaEstornoRecebimentoDialog } from "./conferencia-estorno-recebimento-dialog"
 import { CupomNaoFiscal, type CupomData } from "@/components/dashboard/vendas/cupom-nao-fiscal"
+import { CentralDocumentosVenda } from "@/components/dashboard/vendas/documentos-venda/central-documentos-venda"
+import { TrocasDevolucao } from "@/components/dashboard/vendas/trocas-devolucao"
+import { WorkspaceCorrecaoVenda, type CorrecaoVendaDireta } from "@/components/dashboard/vendas/workspace-correcao-venda"
+import { useImprimirComprovante } from "@/components/financeiro/recebimento/comprovante-recebimento"
 
 const fmt = (v: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v)
@@ -71,6 +91,8 @@ interface LinhaConferencia {
   servidorConfirmada?: boolean
   /** Conta a receber da venda já quitada — bloqueia o estorno (007A). */
   recebivelQuitado?: boolean
+  /** Lançamento de caixa que originou a linha (recebimento, sangria, suprimento, estorno). */
+  operacao?: CaixaOperacaoDetalhe
 }
 
 const CATEGORIA_LABEL: Record<Categoria, string> = {
@@ -202,6 +224,7 @@ function linhaDeOperacao(op: CaixaOperacaoDetalhe): LinhaConferencia | null {
     formaPagamento: forma,
     valor: op.valor,
     status: null,
+    operacao: op,
     referencia: op.id.slice(0, 8),
     searchBlob: [op.motivo, op.operador, forma, formaPagamentoLabel(forma), origem, op.id]
       .filter(Boolean)
@@ -235,10 +258,12 @@ function pertenceAoFiltro(linha: LinhaConferencia, filtro: (typeof FILTROS)[numb
  *   crítico   · Estornar venda            → `POST /api/vendas/[id]/cancelar`, com step-up
  *                                            de supervisor e motivo obrigatório
  *
- * Troca e Devolução parcial continuam DESABILITADAS aqui, e não por falta de backend:
- * o reembolso mexeria na gaveta que está sendo contada sem que o fechamento saiba
- * recalcular o esperado (a forma de pagamento do reembolso não é persistida). A razão
- * exibida diz isso e aponta o caminho real — Troca/Devolução no PDV.
+ *   correção  · pagamento, cliente, produtos, observação → a mesma janela do Histórico
+ *   pós-venda · Troca e Devolução parcial  → `TrocasDevolucao`; o fechamento já desconta
+ *                                            o reembolso em dinheiro ou Pix
+ *
+ * Recebimentos, sangrias e suprimentos têm menu próprio: detalhes, reimpressão e estorno
+ * de recebimento (`lib/caixa/conferencia-recebimento.ts`).
  */
 export function ConferenciaCaixa({
   vendasSessao,
@@ -249,6 +274,7 @@ export function ConferenciaCaixa({
   loja,
   sessaoAberta = true,
   contagemIniciada = false,
+  totaisPorForma = [],
   onDadosAlterados,
 }: {
   vendasSessao: VendaSessaoDetalheItem[]
@@ -264,6 +290,8 @@ export function ConferenciaCaixa({
   sessaoAberta?: boolean
   /** O operador já digitou algum valor na contagem da gaveta (§23). */
   contagemIniciada?: boolean
+  /** Recebido na sessão por forma (mesmos números do Resumo), para bater com a maquininha. */
+  totaisPorForma?: ReadonlyArray<{ id: string; rotulo: string; valor: number }>
   /** Disparado após uma operação REAL — o pai recarrega vendas, operações e resumo (§22). */
   onDadosAlterados?: () => void
 }) {
@@ -275,6 +303,12 @@ export function ConferenciaCaixa({
   const [ficha, setFicha] = useState<{ numero: string; aba: "detalhes" | "historico" } | null>(null)
   const [estornoAlvo, setEstornoAlvo] = useState<EstornoAlvo | null>(null)
   const [cupom, setCupom] = useState<CupomData | null>(null)
+  const [correcao, setCorrecao] = useState<{ numero: string; alvo: CorrecaoVendaDireta } | null>(null)
+  const [trocaNumero, setTrocaNumero] = useState<string | null>(null)
+  const [documentosNumero, setDocumentosNumero] = useState<string | null>(null)
+  const [estornoRecebimento, setEstornoRecebimento] = useState<LinhaConferencia | null>(null)
+  const { imprimir } = useImprimirComprovante()
+  const estornados = useMemo(() => recebimentosEstornados(operacoesSessao), [operacoesSessao])
 
   const linhas = useMemo<LinhaConferencia[]>(() => {
     const vendas =
@@ -381,6 +415,29 @@ export function ConferenciaCaixa({
     [abrirCupom, storeId, toast],
   )
 
+  /** 2ª via do comprovante do recebimento, montada do pagamento gravado na conta. */
+  const reimprimirRecebimento = useCallback(
+    async (op: CaixaOperacaoDetalhe) => {
+      const falha = (description: string) =>
+        toast({ title: "Comprovante indisponível", description, variant: "destructive" })
+      const conta = contasDaOperacao(op)[0]
+      if (!conta) return
+      const achado = await localizarPagamento(fetch, storeId, op, conta)
+      if (!achado.ok) return void falha(achado.mensagem)
+      const r = await buscarSegundaVia({
+        fetchImpl: fetch,
+        storeId,
+        lojaHeader: ASSISTEC_LOJA_HEADER,
+        localKey: conta.localKey,
+        index: achado.pagamento.index,
+      })
+      if (!r.ok) return void falha(r.mensagem)
+      const ok = await imprimir({ ...r.recibo, saldoDevedorCliente: null, segundaVia: true })
+      if (!ok) falha("Não foi possível abrir a impressão. Confira a impressora e tente de novo.")
+    },
+    [imprimir, storeId, toast],
+  )
+
   const vazio = linhas.length === 0
 
   return (
@@ -426,6 +483,20 @@ export function ConferenciaCaixa({
         </div>
       </div>
 
+      {totaisPorForma.length > 0 && (
+        <dl
+          aria-label="Recebido por forma de pagamento"
+          className="flex min-w-0 shrink-0 flex-wrap gap-1.5 px-3 pb-2.5 sm:px-4"
+        >
+          {totaisPorForma.map((t) => (
+            <div key={t.id} className="flex min-w-0 items-baseline gap-1.5 rounded-md border border-border bg-card px-2.5 py-1">
+              <dt className="truncate text-xs text-muted-foreground">{t.rotulo}</dt>
+              <dd className="font-display text-sm font-bold tabular-nums text-foreground">{fmt(t.valor)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
       {vazio ? (
         <p className="mx-3 mb-3 rounded-lg border border-dashed border-border px-3 py-8 text-center text-sm text-muted-foreground sm:mx-4">
           Sem operações de caixa nesta sessão.
@@ -464,8 +535,15 @@ export function ConferenciaCaixa({
                 const dh = dataHoraConferencia(l.at)
                 const forma = formaPagamentoLabel(l.formaPagamento)
                 const numeroCurto = venda ? numeroVendaCurto(l.referencia) : `#${l.referencia}`
-                const statusLabel =
-                  venda && l.status && l.status !== "concluida" ? (STATUS_VENDA_LABEL[l.status] ?? l.status) : null
+                const op = l.operacao
+                const estornado = !!op && estornados.has(op.id)
+                const statusLabel = estornado
+                  ? "Estornado"
+                  : venda && l.status && l.status !== "concluida"
+                    ? (STATUS_VENDA_LABEL[l.status] ?? l.status)
+                    : null
+                const acoesRecebimento =
+                  op && l.categoria === "recebimento" ? avaliarAcoesRecebimento(op, { estornado, sessaoAberta }) : null
                 // Recebimento/estorno: o título diz o que foi recebido e por onde (quando os dados
                 // determinam); o motivo gravado segue como subtítulo.
                 const recebimentoOuEstorno = l.categoria === "recebimento" || l.categoria === "estorno"
@@ -581,7 +659,7 @@ export function ConferenciaCaixa({
                                 <MoreVertical className="h-4 w-4" />
                               </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-72">
+                            <DropdownMenuContent side="left" align="start" collisionPadding={8} className="w-72">
                               <DropdownMenuLabel className="flex min-w-0 flex-col gap-0.5">
                                 <span className="text-sm font-semibold text-foreground">Venda {numeroCurto}</span>
                                 <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
@@ -618,11 +696,54 @@ export function ConferenciaCaixa({
                                   onSelect={() => void reimprimirPorNumero(l.referencia)}
                                 />
                                 <AcaoItem
+                                  estado={acoes.documentos}
+                                  icone={<FileText />}
+                                  rotulo="Enviar por WhatsApp ou PDF"
+                                  onSelect={() => setDocumentosNumero(l.referencia)}
+                                />
+                                <AcaoItem
                                   estado={acoes.copiar}
                                   icone={<Copy />}
                                   rotulo="Copiar número da venda"
                                   onSelect={() => void copiarNumero(l.referencia)}
                                 />
+                              </DropdownMenuGroup>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuGroup>
+                                <DropdownMenuLabel className="py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                  Corrigir
+                                </DropdownMenuLabel>
+                                <AcaoItem
+                                  estado={acoes.corrigir}
+                                  icone={<CreditCard />}
+                                  rotulo="Forma de pagamento"
+                                  atalho="PIN"
+                                  onSelect={() => setCorrecao({ numero: l.referencia, alvo: "pagamento" })}
+                                />
+                                {acoes.corrigir.habilitada && (
+                                  <>
+                                    <AcaoItem
+                                      estado={acoes.corrigir}
+                                      icone={<User />}
+                                      rotulo="Cliente"
+                                      atalho="PIN"
+                                      onSelect={() => setCorrecao({ numero: l.referencia, alvo: "cliente" })}
+                                    />
+                                    <AcaoItem
+                                      estado={acoes.corrigirProdutos}
+                                      icone={<Package />}
+                                      rotulo="Produtos e preços"
+                                      atalho="PIN"
+                                      onSelect={() => setCorrecao({ numero: l.referencia, alvo: "produtos" })}
+                                    />
+                                    <AcaoItem
+                                      estado={acoes.corrigir}
+                                      icone={<StickyNote />}
+                                      rotulo="Observação"
+                                      onSelect={() => setCorrecao({ numero: l.referencia, alvo: "observacao" })}
+                                    />
+                                  </>
+                                )}
                               </DropdownMenuGroup>
                               <DropdownMenuSeparator />
                               <DropdownMenuGroup>
@@ -633,11 +754,13 @@ export function ConferenciaCaixa({
                                   estado={acoes.troca}
                                   icone={<ArrowLeftRight />}
                                   rotulo="Trocar produtos"
+                                  onSelect={() => setTrocaNumero(l.referencia)}
                                 />
                                 <AcaoItem
                                   estado={acoes.devolucao}
                                   icone={<Undo2 />}
                                   rotulo="Devolução parcial"
+                                  onSelect={() => setTrocaNumero(l.referencia)}
                                 />
                               </DropdownMenuGroup>
                               <DropdownMenuSeparator />
@@ -662,6 +785,45 @@ export function ConferenciaCaixa({
                             </DropdownMenuContent>
                           </DropdownMenu>
                         )}
+                        {op && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Ações: ${titulo} ${numeroCurto}`}
+                                className="text-muted-foreground hover:text-foreground data-[state=open]:bg-secondary data-[state=open]:text-foreground"
+                              >
+                                <MoreVertical className="h-4 w-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-72">
+                              <DropdownMenuItem onSelect={() => setDetalheId(detalheAberto ? null : l.id)}>
+                                <Eye />
+                                {detalheAberto ? "Fechar detalhes" : "Ver detalhes"}
+                              </DropdownMenuItem>
+                              {acoesRecebimento && (
+                                <>
+                                  <AcaoItem
+                                    estado={acoesRecebimento.reimprimir}
+                                    icone={<Printer />}
+                                    rotulo="Reimprimir comprovante"
+                                    onSelect={() => void reimprimirRecebimento(op)}
+                                  />
+                                  <DropdownMenuSeparator />
+                                  <AcaoItem
+                                    estado={acoesRecebimento.estornar}
+                                    icone={<Ban />}
+                                    rotulo="Estornar recebimento"
+                                    destrutiva
+                                    atalho="PIN"
+                                    onSelect={() => setEstornoRecebimento(l)}
+                                  />
+                                </>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
                       </div>
                     </div>
                     {detalheAberto && (
@@ -669,7 +831,9 @@ export function ConferenciaCaixa({
                         <DetalheItem rotulo="Número" valor={l.referencia} mono />
                         <DetalheItem rotulo="Data e hora" valor={dh ? `${dh.data} às ${dh.hora}` : "—"} />
                         <DetalheItem rotulo="Pagamento" valor={forma ?? "—"} />
-                        <DetalheItem rotulo="Origem · status" valor={`${l.origemLabel} · ${statusLabel ?? "Concluída"}`} />
+                        <DetalheItem rotulo="Origem" valor={[l.origemLabel, statusLabel].filter(Boolean).join(" · ")} />
+                        <DetalheItem rotulo="Operador" valor={op?.operador?.trim() || "—"} />
+                        <DetalheItem rotulo="Motivo" valor={op?.motivo?.trim() || "—"} />
                       </dl>
                     )}
                   </li>
@@ -717,6 +881,69 @@ export function ConferenciaCaixa({
       {cupom && (
         <CupomNaoFiscal isOpen={!!cupom} onClose={() => setCupom(null)} data={cupom} />
       )}
+
+      <WorkspaceCorrecaoVenda
+        vendaId={correcao?.numero ?? null}
+        storeId={storeId}
+        open={!!correcao}
+        corrigir={correcao?.alvo}
+        onCorrigida={onDadosAlterados}
+        onOpenChange={(open) => {
+          if (!open) setCorrecao(null)
+        }}
+      />
+
+      <CentralDocumentosVenda
+        open={!!documentosNumero}
+        onOpenChange={(open) => {
+          if (!open) setDocumentosNumero(null)
+        }}
+        storeId={storeId}
+        pedidoId={documentosNumero}
+      />
+
+      <Dialog
+        open={!!trocaNumero}
+        onOpenChange={(open) => {
+          if (!open) setTrocaNumero(null)
+        }}
+      >
+        <DialogContent className="flex max-h-[min(90vh,680px)] w-[min(100vw-2rem,82rem)] flex-col overflow-hidden border-border bg-card p-0 sm:max-w-[82rem]">
+          <DialogHeader className="border-b border-border px-4 py-3 sm:px-6">
+            <DialogTitle className="text-base font-semibold text-foreground">Troca ou devolução</DialogTitle>
+            <DialogDescription className="font-mono text-xs">{trocaNumero}</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
+            <Suspense fallback={<Loader2 aria-label="Carregando" className="mx-auto my-12 h-6 w-6 animate-spin text-muted-foreground" />}>
+              {trocaNumero && (
+                <TrocasDevolucao
+                  key={trocaNumero}
+                  initialSaleId={trocaNumero}
+                  onRegistered={() => {
+                    setTrocaNumero(null)
+                    onDadosAlterados?.()
+                  }}
+                />
+              )}
+            </Suspense>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <ConferenciaEstornoRecebimentoDialog
+        alvo={estornoRecebimento?.operacao ?? null}
+        descricao={estornoRecebimento?.descricao ?? ""}
+        storeId={storeId}
+        onOpenChange={(open) => {
+          if (!open) setEstornoRecebimento(null)
+        }}
+        onDadosAlterados={onDadosAlterados}
+        onEstornado={() => {
+          setEstornoRecebimento(null)
+          toast({ title: "Recebimento estornado", description: "A conta voltou a ficar em aberto e o caixa foi recalculado." })
+          onDadosAlterados?.()
+        }}
+      />
 
       {/* ── Estorno: step-up de supervisor + motivo obrigatório ──────────────── */}
       <ConferenciaEstornoDialog

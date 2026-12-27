@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildOrcamentoRascunhoFromOS, selectEstoquePecaSource, type BuildOrcamentoDeps } from "./orcamento-builder";
+import { buildOrcamentoRascunhoFromOS, selectEstoquePecaSource, totalInicialDaOS, type BuildOrcamentoDeps } from "./orcamento-builder";
 import type { PecaUsada } from "@/types/os";
 
 function makeDeps(): BuildOrcamentoDeps {
@@ -44,6 +44,25 @@ describe("buildOrcamentoRascunhoFromOS", () => {
     // 2 * 25 - 10 = 40
     expect(orc.total).toBe(40);
     expect(orc.servicos).toHaveLength(0);
+  });
+
+  it("desconto dado na Nova OS chega ao orçamento e nunca passa da soma", () => {
+    const pecas = [{ id: "p1", nome: "Tela", quantidade: 1, valorUnitario: 300 } as PecaUsada];
+    const com = (desconto: number) =>
+      buildOrcamentoRascunhoFromOS({ servicosCatalogo: [], pecas, aberturaV3: { desconto } } as never, makeDeps());
+    expect(com(50)).toMatchObject({ desconto: 50, total: 250 });
+    expect(com(999)).toMatchObject({ desconto: 300, total: 0 });
+    expect(com(-10)).toMatchObject({ total: 300 });
+  });
+
+  it("a OS nasce com o mesmo total do orçamento: serviços + peças − desconto da abertura", () => {
+    const os = {
+      servicosCatalogo: [{ servicoId: "s1", descricao: "Troca de tela", valorVenda: 200, custoInterno: 80, prazoGarantiaDias: 90, termoGarantia: "" }],
+      pecas: [{ id: "p1", nome: "Película", quantidade: 1, valorUnitario: 50, custoUnitario: 5, produtoOrigem: "manual" as const }],
+      aberturaV3: { desconto: 30 },
+    };
+    expect(totalInicialDaOS(os)).toBe(220);
+    expect(totalInicialDaOS({ ...os, aberturaV3: undefined })).toBe(250);
   });
 
   it("OS sem itens → total 0 e arrays vazios", () => {

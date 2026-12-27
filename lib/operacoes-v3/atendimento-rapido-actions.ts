@@ -203,6 +203,7 @@ export async function finalizarAtendimentoRapidoV3(
     //    A `operacaoId` do atendimento é a do recebimento: reenvio = replay, nunca 2ª baixa.
     const receb = await receberOSV3(sid, osId, {
       forma: input.formaPagamento,
+      parcelasCartao: input.parcelasCartao,
       valor,
       sessaoId: sessao.sessaoId,
       observacao: observacaoRecebimento,
@@ -347,6 +348,7 @@ async function retomarAtendimentoRapidoV3(
   }
   const receb = await receberOSV3(sid, osId, {
     forma: input.formaPagamento,
+    parcelasCartao: input.parcelasCartao,
     valor,
     sessaoId: gravada.sessaoId,
     observacao,

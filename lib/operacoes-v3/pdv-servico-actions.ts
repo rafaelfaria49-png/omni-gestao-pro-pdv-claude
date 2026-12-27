@@ -79,6 +79,7 @@ import {
   type FormaRecebimentoV3,
   type PagamentoV3,
   type RecebimentoIntencaoV3,
+  parcelasDaLinhaV3,
   type SplitLinhaV3,
 } from "./payment-model";
 import {
@@ -369,6 +370,7 @@ export interface ReceberOSInputV3 {
   /** Forma única (compat). */
   valor?: number;
   forma?: FormaRecebimentoV3;
+  parcelasCartao?: number;
   /** Split: várias formas num MESMO recebimento (a soma é o valor recebido). */
   linhas?: SplitLinhaV3[];
   sessaoId: string;
@@ -468,10 +470,10 @@ async function replayRecebimentoOSV3(
 /** Normaliza a entrada em linhas de split (forma única vira 1 linha). */
 function normalizarLinhasV3(input: ReceberOSInputV3): SplitLinhaV3[] {
   if (Array.isArray(input.linhas) && input.linhas.length > 0) {
-    return input.linhas.map((l) => ({ forma: l.forma, valor: money(l.valor) })).filter((l) => l.valor > 0);
+    return input.linhas.map((l) => ({ forma: l.forma, valor: money(l.valor), ...parcelasDaLinhaV3(l) })).filter((l) => l.valor > 0);
   }
   if (input.forma && typeof input.valor === "number") {
-    return [{ forma: input.forma, valor: money(input.valor) }];
+    return [{ forma: input.forma, valor: money(input.valor), ...parcelasDaLinhaV3(input) }];
   }
   return [];
 }
@@ -516,6 +518,7 @@ export async function receberOSNoCaixaV3(storeId: string, osId: string, input: O
   const entrada: ReceberOSInputV3 = {
     valor: input?.valor,
     forma: input?.forma,
+    parcelasCartao: input?.parcelasCartao,
     linhas: input?.linhas,
     sessaoId: input?.sessaoId,
     intencao: input?.intencao,
@@ -744,6 +747,7 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
             tituloId: tituloRow.id,
             localKey,
             formaPagamento: l.forma,
+            ...parcelasDaLinhaV3(l),
             intencao: intencaoLabel,
             op: op,
             operacaoId,

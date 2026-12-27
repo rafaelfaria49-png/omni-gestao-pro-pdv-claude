@@ -10,7 +10,7 @@
  * de apresentação; a lógica vive nos planners/serviços e nas rotas de correção.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Receipt, User, CreditCard, Landmark, Package, ShieldCheck, FileText, Wallet,
   History, Loader2, AlertTriangle, CheckCircle2, XCircle, Clock, ArrowRight,
@@ -33,12 +33,13 @@ import {
 } from "@/components/ui/table"
 import { useToast } from "@/hooks/use-toast"
 import type { PaymentBreakdownFull } from "@/lib/operations-sale-types"
-import { computeCorrecaoItensPlan, type CorrecaoLineInput } from "@/lib/vendas/correcao-itens-plan"
+import { computeCorrecaoItensPlan, descontosPorLinha, type CorrecaoLineInput } from "@/lib/vendas/correcao-itens-plan"
 import { computeCorrecaoPagamentoPlan } from "@/lib/financeiro/correcao-pagamento-plan"
 import { parseVencimentoBr } from "@/lib/vendas/correcao-cliente-titulo-plan"
 import { computeParcelamentoPlan } from "@/lib/vendas/correcao-parcelamento-plan"
 import { avulsoInventoryId } from "@/lib/os-pdv-virtual-lines"
 import { listClientes } from "@/app/actions/cadastros"
+import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync"
 
 // ── Tipos (espelham o GET enriquecido) ─────────────────────────────────────────
 
@@ -315,16 +316,24 @@ const TABS = [
   { key: "historico", label: "Histórico", icon: History },
 ] as const
 
+export type CorrecaoVendaDireta = "pagamento" | "cliente" | "produtos" | "observacao"
+
 export function WorkspaceCorrecaoVenda({
   vendaId,
   storeId,
   open,
   onOpenChange,
+  corrigir,
+  onCorrigida,
 }: {
   vendaId: string | null
   storeId: string
   open: boolean
   onOpenChange: (o: boolean) => void
+  /** Abre já na correção escolhida, em edição (ex.: menu da Conferência do caixa). */
+  corrigir?: CorrecaoVendaDireta
+  /** Depois de cada correção gravada no servidor. */
+  onCorrigida?: () => void
 }) {
   const { toast } = useToast()
   const [loading, setLoading] = useState(false)
@@ -381,13 +390,20 @@ export function WorkspaceCorrecaoVenda({
     }
   }, [vendaId, storeId])
 
+  const recarregarCorrigida = useCallback(async () => {
+    onCorrigida?.()
+    await load()
+  }, [onCorrigida, load])
+
+  const correcaoPendenteRef = useRef<CorrecaoVendaDireta | null>(null)
   useEffect(() => {
     if (open && vendaId) {
-      setTab("resumo")
+      setTab(!corrigir || corrigir === "observacao" ? "resumo" : corrigir)
+      correcaoPendenteRef.current = corrigir ?? null
       resetEdicao()
       void load()
     }
-  }, [open, vendaId, load, resetEdicao])
+  }, [open, vendaId, corrigir, load, resetEdicao])
 
   const sf = venda?.statusFinanceiro ?? null
   const timeline = useMemo(() => (venda ? buildTimeline(venda) : []), [venda])
@@ -404,6 +420,7 @@ export function WorkspaceCorrecaoVenda({
   // ── Edição de produtos: handlers ─────────────────────────────────────────────
   const startEdit = useCallback(() => {
     if (!venda) return
+    const descontos = descontosPorLinha(venda.itens, venda.total)
     setDraft(
       venda.itens.map((it, i) => {
         const invId = it.inventoryId ?? it.id
@@ -413,7 +430,7 @@ export function WorkspaceCorrecaoVenda({
           nome: it.nome,
           quantidade: it.quantidade,
           precoUnitario: it.precoUnitario,
-          desconto: 0,
+          desconto: descontos[i] ?? 0,
           isAvulso: invId.startsWith("__avulso__"),
         }
       }),
@@ -465,8 +482,9 @@ export function WorkspaceCorrecaoVenda({
   // Plano de pré-visualização (reusa o MESMO planner puro do servidor).
   const draftPlan = useMemo(() => {
     if (!venda || !editProdutos) return null
-    const oldLines: CorrecaoLineInput[] = venda.itens.map((it) => ({
-      inventoryId: it.inventoryId ?? it.id, nome: it.nome, quantidade: it.quantidade, precoUnitario: it.precoUnitario,
+    const descontos = descontosPorLinha(venda.itens, venda.total)
+    const oldLines: CorrecaoLineInput[] = venda.itens.map((it, i) => ({
+      inventoryId: it.inventoryId ?? it.id, nome: it.nome, quantidade: it.quantidade, precoUnitario: it.precoUnitario, desconto: descontos[i],
     }))
     const newLines: CorrecaoLineInput[] = draft.map((l) => ({
       inventoryId: l.inventoryId, nome: l.nome, quantidade: l.quantidade, precoUnitario: l.precoUnitario, desconto: l.desconto, isAvulso: l.isAvulso,
@@ -494,15 +512,16 @@ export function WorkspaceCorrecaoVenda({
         toast({ title: "Correção não aplicada", description: data.error ?? "Falha ao corrigir itens.", variant: "destructive" })
         return
       }
+      notifyCatalogChanged(storeId)
       toast({ title: "Itens corrigidos", description: `Total ${fmtBrl(data.totalAnterior)} → ${fmtBrl(data.totalNovo)}.` })
       resetEdicao()
-      await load()
+      await recarregarCorrigida()
     } catch {
       toast({ title: "Erro", description: "Falha de conexão ao aplicar correção.", variant: "destructive" })
     } finally {
       setApplying(false)
     }
-  }, [venda, draftPlan, motivo, pin, draft, storeId, toast, resetEdicao, load])
+  }, [venda, draftPlan, motivo, pin, draft, storeId, toast, resetEdicao, recarregarCorrigida])
 
   const draftTotal = useMemo(() => draft.reduce((s, l) => s + Math.max(0, l.precoUnitario * l.quantidade - l.desconto), 0), [draft])
 
@@ -512,8 +531,9 @@ export function WorkspaceCorrecaoVenda({
   const FORMS: Array<{ key: keyof PaymentBreakdownFull; label: string }> = [
     { key: "dinheiro", label: "Dinheiro" }, { key: "pix", label: "Pix" },
     { key: "cartaoDebito", label: "Débito" }, { key: "cartaoCredito", label: "Crédito" },
-    { key: "carne", label: "Carnê" }, { key: "aPrazo", label: "A Prazo" },
-    { key: "creditoVale", label: "Vale/Crédito" },
+    { key: "aPrazo", label: "A Prazo" }, { key: "creditoVale", label: "Vale/Crédito" },
+    // Carnê conta como dinheiro recebido no servidor: só aparece em venda antiga que já o tenha.
+    ...(Number(venda?.paymentBreakdown?.carne) > 0.005 ? [{ key: "carne" as const, label: "Carnê" }] : []),
   ]
 
   // ── Pagamento ────────────────────────────────────────────────────────────────
@@ -562,10 +582,10 @@ export function WorkspaceCorrecaoVenda({
       const data = await res.json()
       if (!data.ok) { toast({ title: "Pagamento não corrigido", description: data.error ?? "Falha.", variant: "destructive" }); return }
       toast({ title: "Pagamento corrigido", description: "Reconciliação financeira aplicada." })
-      setEditPag(false); await load()
+      setEditPag(false); await recarregarCorrigida()
     } catch { toast({ title: "Erro", description: "Falha de conexão.", variant: "destructive" }) }
     finally { setPagApplying(false) }
-  }, [venda, pagPlan, pagMotivo, pagPin, pagDraft, pagVenc, pagPrecisaCliente, pagPrecisaVenc, storeId, toast, load])
+  }, [venda, pagPlan, pagMotivo, pagPin, pagDraft, pagVenc, pagPrecisaCliente, pagPrecisaVenc, storeId, toast, recarregarCorrigida])
 
   // ── Cliente ──────────────────────────────────────────────────────────────────
   const [editCli, setEditCli] = useState(false)
@@ -637,10 +657,10 @@ export function WorkspaceCorrecaoVenda({
       const data = await res.json()
       if (!data.ok) { toast({ title: "Cliente não corrigido", description: data.error ?? "Falha.", variant: "destructive" }); return }
       toast({ title: "Cliente atualizado", description: cliSelNome || "Consumidor final" })
-      setEditCli(false); await load()
+      setEditCli(false); await recarregarCorrigida()
     } catch { toast({ title: "Erro", description: "Falha de conexão.", variant: "destructive" }) }
     finally { setCliApplying(false) }
-  }, [venda, cliMotivo, cliPin, cliSelId, cliSelNome, cliBloqueiaLimpar, storeId, toast, load])
+  }, [venda, cliMotivo, cliPin, cliSelId, cliSelNome, cliBloqueiaLimpar, storeId, toast, recarregarCorrigida])
 
   // ── Conta a Receber (vencimento/observação) ───────────────────────────────────
   const [editTitId, setEditTitId] = useState<string | null>(null)
@@ -689,10 +709,10 @@ export function WorkspaceCorrecaoVenda({
       const data = await res.json()
       if (!data.ok) { toast({ title: "Reparcelamento não aplicado", description: data.error ?? "Falha.", variant: "destructive" }); return }
       toast({ title: "Reparcelado", description: `${data.parcelas} parcela(s) geradas.` })
-      setReparcOpen(false); await load()
+      setReparcOpen(false); await recarregarCorrigida()
     } catch { toast({ title: "Erro", description: "Falha de conexão.", variant: "destructive" }) }
     finally { setReparcApplying(false) }
-  }, [venda, reparcPlan, reparcMotivo, reparcPin, reparcN, reparcVenc, reparcInterv, storeId, toast, load])
+  }, [venda, reparcPlan, reparcMotivo, reparcPin, reparcN, reparcVenc, reparcInterv, storeId, toast, recarregarCorrigida])
 
   // ── F4: Dados do cliente vinculado (CPF/telefone/e-mail) — reusa PATCH /api/clientes/[id]
   const [editCliDados, setEditCliDados] = useState(false)
@@ -720,10 +740,10 @@ export function WorkspaceCorrecaoVenda({
       const data = await res.json()
       if (!data.ok) { toast({ title: "Dados não salvos", description: data.error ?? "Falha (telefone válido é obrigatório).", variant: "destructive" }); return }
       toast({ title: "Dados do cliente atualizados", description: cdNome })
-      setEditCliDados(false); await load()
+      setEditCliDados(false); await recarregarCorrigida()
     } catch { toast({ title: "Erro", description: "Falha de conexão.", variant: "destructive" }) }
     finally { setCdSaving(false) }
-  }, [venda, cdNome, cdDoc, cdFone, cdEmail, storeId, toast, load])
+  }, [venda, cdNome, cdDoc, cdFone, cdEmail, storeId, toast, recarregarCorrigida])
 
   // ── F4: Metadados do item (serial/IMEI/lote/garantia/observação)
   const [metaIdx, setMetaIdx] = useState<number | null>(null)
@@ -750,10 +770,10 @@ export function WorkspaceCorrecaoVenda({
       const data = await res.json()
       if (!data.ok) { toast({ title: "Detalhes não salvos", description: data.error ?? "Falha.", variant: "destructive" }); return }
       toast({ title: "Detalhes salvos", description: "Sem impacto em estoque/financeiro." })
-      setMetaIdx(null); await load()
+      setMetaIdx(null); await recarregarCorrigida()
     } catch { toast({ title: "Erro", description: "Falha de conexão.", variant: "destructive" }) }
     finally { setMetaSaving(false) }
-  }, [venda, metaIdx, metaMotivo, metaPin, metaVals, storeId, toast, load])
+  }, [venda, metaIdx, metaMotivo, metaPin, metaVals, storeId, toast, recarregarCorrigida])
 
   // ── Observação da venda (sem PIN — campo não-sensível) ───────────────────────
   // Consolida no Workspace a única correção que vivia só no modal antigo. Não toca
@@ -790,10 +810,10 @@ export function WorkspaceCorrecaoVenda({
       if (!data.ok) { toast({ title: "Observação não corrigida", description: data.error ?? "Falha.", variant: "destructive" }); return }
       if (data.naoAlterado) toast({ title: "Nenhuma alteração", description: "A observação não foi modificada." })
       else toast({ title: "Observação atualizada", description: "Sem impacto em estoque/financeiro." })
-      setEditObs(false); await load()
+      setEditObs(false); await recarregarCorrigida()
     } catch { toast({ title: "Erro", description: "Falha de conexão.", variant: "destructive" }) }
     finally { setObsApplying(false) }
-  }, [venda, obsMotivo, obsDraft, storeId, toast, load])
+  }, [venda, obsMotivo, obsDraft, storeId, toast, recarregarCorrigida])
 
   // Limpa edições F3/F4 ao (re)abrir ou trocar de venda.
   useEffect(() => {
@@ -814,10 +834,22 @@ export function WorkspaceCorrecaoVenda({
       const data = await res.json()
       if (!data.ok) { toast({ title: "Título não corrigido", description: data.error ?? "Falha.", variant: "destructive" }); return }
       toast({ title: "Título atualizado", description: "Conta a receber corrigida." })
-      setEditTitId(null); await load()
+      setEditTitId(null); await recarregarCorrigida()
     } catch { toast({ title: "Erro", description: "Falha de conexão.", variant: "destructive" }) }
     finally { setTitApplying(false) }
-  }, [venda, editTitId, titMotivo, titPin, titVenc, titObs, storeId, toast, load])
+  }, [venda, editTitId, titMotivo, titPin, titVenc, titObs, storeId, toast, recarregarCorrigida])
+
+  // Só depois da venda carregada: os editores partem dos dados atuais dela.
+  useEffect(() => {
+    const alvo = correcaoPendenteRef.current
+    if (!venda || !alvo) return
+    correcaoPendenteRef.current = null
+    if (venda.status === "cancelada") return
+    if (alvo === "pagamento") startEditPag()
+    else if (alvo === "cliente") startEditCli()
+    else if (alvo === "produtos") startEdit()
+    else startEditObs()
+  }, [venda, startEditPag, startEditCli, startEdit, startEditObs])
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { computeCorrecaoItensPlan, type CorrecaoLineInput } from "./correcao-itens-plan"
+import { computeCorrecaoItensPlan, descontosPorLinha, type CorrecaoLineInput } from "./correcao-itens-plan"
 
 // Helpers de fixture
 const prod = (id: string, nome: string, qty: number, unit: number, desconto = 0): CorrecaoLineInput => ({
@@ -7,6 +7,23 @@ const prod = (id: string, nome: string, qty: number, unit: number, desconto = 0)
 })
 const avulso = (nome: string, qty: number, unit: number): CorrecaoLineInput => ({
   inventoryId: `__avulso__${nome}`, nome, quantidade: qty, precoUnitario: unit, isAvulso: true,
+})
+
+describe("descontosPorLinha", () => {
+  const linha = (quantidade: number, precoUnitario: number, lineTotal = quantidade * precoUnitario) => ({ quantidade, precoUnitario, lineTotal })
+
+  it("desconto geral é dividido e a soma volta exata ao total cobrado", () => {
+    const itens = [linha(1, 10), linha(1, 10), linha(1, 10)]
+    const d = descontosPorLinha(itens, 20)
+    expect(d).toEqual([3.33, 3.33, 3.34])
+    expect(itens.reduce((s, i, n) => s + i.lineTotal - d[n]!, 0)).toBeCloseTo(20, 5)
+  })
+
+  it("venda sem desconto ou com imposto por cima começa em zero; linha já com desconto o mantém", () => {
+    expect(descontosPorLinha([linha(2, 50)], 100)).toEqual([0])
+    expect(descontosPorLinha([linha(1, 100)], 105)).toEqual([0])
+    expect(descontosPorLinha([linha(1, 40, 35)], 35)).toEqual([5])
+  })
 })
 
 describe("computeCorrecaoItensPlan — produtos", () => {

@@ -653,6 +653,22 @@ describe("G1 — o caminho normal continua funcionando", () => {
     expect(h.db.caixaOps[0]!.sessaoId).toBe(SESSAO)
   })
 
+  it("cartão de crédito guarda em quantas vezes foi passado", async () => {
+    await seedTitulo()
+    const res = await POST(post({ op: "liquidar", localKey: LK, formaPagamento: "cartao_credito", parcelasCartao: 3 }))
+    expect(res.status).toBe(200)
+    expect((h.db.caixaOps[0]!.payload as Row).parcelasCartao).toBe(3)
+  })
+
+  it.each(["credito_vale", "carne", "a_prazo"])("%s não quita dívida: 422 e nada gravado", async (formaPagamento) => {
+    await seedTitulo()
+    const res = await POST(post({ op: "liquidar", localKey: LK, formaPagamento }))
+    expect(res.status).toBe(422)
+    expect(await saldoDe(STORE)).toBe(100)
+    expect(h.db.movs).toHaveLength(0)
+    expect(h.db.caixaOps).toHaveLength(0)
+  })
+
   it("[CRIT-10] baixa parcial normal abate o valor e mantém o título aberto", async () => {
     await seedTitulo()
     const res = await POST(post({ op: "parcial", localKey: LK, valor: 30 }))

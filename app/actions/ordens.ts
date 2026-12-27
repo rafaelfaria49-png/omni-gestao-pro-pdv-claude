@@ -10,6 +10,7 @@ import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise"
 import { getPermissionsFromSession } from "@/lib/auth/enterprise-permissions"
 import { auth } from "@/auth"
 import { redigirCustosOSV3 } from "@/lib/operacoes-v3/cost-privacy"
+import { chavesTituloDasOrdensV3, comPagamentoDoTituloV3, type TituloEspelhoV3 } from "@/lib/operacoes-v3/espelho-pagamento"
 
 /** Payload lido do Prisma + hidratação (mesmo shape usado pelo Operações HUB). */
 export type OrdemServicoLeitura = OrdemServico & { operacaoStatus?: OSStatus }
@@ -92,6 +93,20 @@ function mapRows(rows: DbOrdemRow[]): PrismaOSRow[] {
   }))
 }
 
+/** Situação de pagamento lida do título (Financeiro), não da cópia guardada na OS. Falha de leitura mantém a cópia. */
+async function comPagamentoReal(storeId: string, ordens: OrdemServicoLeitura[]): Promise<OrdemServicoLeitura[]> {
+  if (ordens.length === 0) return ordens
+  const titulos = await withPrismaSafe<TituloEspelhoV3[]>(
+    (db) =>
+      db.contaReceberTitulo.findMany({
+        where: { storeId, localKey: { in: chavesTituloDasOrdensV3(storeId, ordens) } },
+        select: { localKey: true, valor: true, payload: true },
+      }),
+    [],
+  )
+  return comPagamentoDoTituloV3(storeId, ordens, titulos)
+}
+
 /**
  * Listagem real (Prisma) para o Operações HUB — somente leitura.
  * Não lança: em falha de DB retorna array vazio.
@@ -131,7 +146,7 @@ export async function listOrdens(lojaId: string, filters?: ListOrdensFilters): P
 
   // A2-001 · F12 + SEC-02: a listagem não carrega senha/credenciais do aparelho, imagens
   // embarcadas nem custos internos para perfis sem `operacoes.verCustos`.
-  return hydrateOSRows<OrdemServicoLeitura>(mapRows(rows as DbOrdemRow[]))
+  return (await comPagamentoReal(storeId, hydrateOSRows<OrdemServicoLeitura>(mapRows(rows as DbOrdemRow[]))))
     .map(projetarOSListagem)
     .map((o) => redigirCustosOSV3(o, podeVerCustos))
 }
@@ -174,6 +189,6 @@ export async function getOrdem(
   )
 
   if (!row) return null
-  const [out] = hydrateOSRows<OrdemServicoLeitura>(mapRows([row as DbOrdemRow]))
+  const [out] = await comPagamentoReal(storeId, hydrateOSRows<OrdemServicoLeitura>(mapRows([row as DbOrdemRow])))
   return out ? redigirCustosOSV3(out, guard.permissions.operacoes.verCustos) : null
 }

@@ -153,7 +153,7 @@ describe("Fechamento · copy de consulta restrita às abas (005-microfix → 007
 
   it("a copy é honesta: a conferência ganhou uma ação que altera a venda (007)", () => {
     expect(modal).toContain("Resumo é somente consulta.")
-    expect(modal).toContain("estornar venda pede autorização")
+    expect(modal).toContain("corrigir e estornar pedem autorização")
     // A promessa antiga ("conferência é somente consulta") não pode voltar.
     expect(modal).not.toContain("Resumo e conferência são somente consulta.")
   })

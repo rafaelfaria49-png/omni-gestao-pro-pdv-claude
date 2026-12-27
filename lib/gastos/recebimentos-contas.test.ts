@@ -110,6 +110,18 @@ describe("vendas da loja nas contas", () => {
     expect(saldo(m, depois, "pag")).toBe(c(10000 - 99))
   })
 
+  it("dívida paga no crédito parcelado usa a taxa do número de parcelas", () => {
+    const m = [mov({ id: "r1", origem: "receber", referenciaId: "T1", receberTituloId: "T1", valor: c(10000) })]
+    const credito = formaRecebimento("cartao_credito")
+    const com = (parcelas?: number) =>
+      saldo(m, rodar({ movimentos: m, recibos: new Map([["T1", [{ em: dia(12), formas: [{ forma: credito, valor: c(10000), parcelas }] }]]]) }), "pag")
+    const aVista = venda({ cartaoCredito: 100 }, 100), em3 = venda({ cartaoCredito: 100 }, 100, dia(12), [{ valor: 100, parcelas: 3 }])
+    const daVenda = (v: typeof aVista) => saldo([mov({ valor: c(10000) })], rodar({ movimentos: [mov({ valor: c(10000) })], vendas: new Map([["V1", v]]) }), "pag")
+    expect(com()).toBe(daVenda(aVista))
+    expect(com(3)).toBe(daVenda(em3))
+    expect(com(3)).not.toBe(com())
+  })
+
   it("lançamento que já tem conta escolhida à mão não é tocado", () => {
     expect(rodar({ movimentos: [mov({ valor: c(10000), carteiraId: "outra" })], vendas: new Map([["V1", venda({ pix: 100 }, 100)]]) }).size).toBe(0)
   })

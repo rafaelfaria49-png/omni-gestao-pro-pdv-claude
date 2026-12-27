@@ -57,6 +57,8 @@ export function saleFromDbRow(r: VendaDbRow): SaleRecord {
         typeof o.clientSaleId === "string" && o.clientSaleId.trim() ? o.clientSaleId.trim() : undefined
       return {
         ...stripClientSyncFlags(o as SaleRecord),
+        // A correção de itens regrava a coluna; o total do payload é o da venda original.
+        total: r.total,
         status: dbStatus,
         serverId: technicalId,
         clientSaleId: clientSaleId ?? payloadClientSaleId,

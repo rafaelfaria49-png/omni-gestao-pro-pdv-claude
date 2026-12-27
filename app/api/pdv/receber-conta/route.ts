@@ -34,6 +34,7 @@ import { syncOsLoyaltyFromSettledTituloInTx } from "@/lib/loyalty/server/os-hook
 import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 import { PAY_EPS } from "@/lib/financeiro/contracts/valores"
 import { momentoDaOperacao, operacaoEstornadaNoLedger } from "@/lib/financeiro/recibo-recebimento"
+import { ERRO_FORMA_NAO_RECEBE, formaQuitaDivida, parcelasDoCartaoRecebido, parcelasRecebimentoSchema } from "@/lib/contas-receber-formas"
 import type { Prisma } from "@/generated/prisma"
 import {
   autorizarSessaoCaixaNaTx,
@@ -73,6 +74,7 @@ const bodySchema = z.object({
   localKey: z.string().min(1).max(260).optional(),
   valor: z.number().finite().positive().max(1e12).optional(),
   formaPagamento: z.string().max(120).optional(),
+  parcelasCartao: parcelasRecebimentoSchema,
   observacao: z.string().max(2000).optional(),
   sessaoId: z.string().min(1).max(120),
   /**
@@ -157,6 +159,8 @@ export async function POST(request: Request) {
   const userLabel = getOperatorLabelFromSession(session)
   const actor = extractAuditoriaActor(session, request)
   const forma = (parsed.data.formaPagamento ?? "dinheiro").trim() || "dinheiro"
+  if (!formaQuitaDivida(forma)) return NextResponse.json({ ok: false, ...ERRO_FORMA_NAO_RECEBE }, { status: 422 })
+  const parcelasCartao = parcelasDoCartaoRecebido(forma, parsed.data.parcelasCartao)
   const obsBase = (parsed.data.observacao ?? "").trim()
   const observacao = obsBase
     ? `${obsBase} · PDV · ${forma}`
@@ -256,6 +260,7 @@ export async function POST(request: Request) {
             // Forma e identidade da operação no LEDGER do título: base da 2ª via do
             // comprovante (sem elas, a reimpressão não saberia a forma nem a operação).
             formaPagamento: forma,
+            parcelasCartao,
             loteId: parsed.data.idempotencyKey?.trim() || undefined,
             userLabel,
             tituloSnapshot: atual,
@@ -267,6 +272,7 @@ export async function POST(request: Request) {
             localKey: ref.localKey,
             observacao,
             formaPagamento: forma,
+            parcelasCartao,
             loteId: parsed.data.idempotencyKey?.trim() || undefined,
             userLabel,
             tituloSnapshot: atual,
@@ -311,6 +317,7 @@ export async function POST(request: Request) {
             tituloId: res.data.id,
             localKey: res.data.localKey,
             formaPagamento: forma,
+            ...(parcelasCartao ? { parcelasCartao } : {}),
             op: parsed.data.op,
             historicoIndex,
           } as Prisma.InputJsonValue,

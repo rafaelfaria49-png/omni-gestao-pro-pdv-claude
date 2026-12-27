@@ -1,5 +1,6 @@
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { momentoDaOperacao } from "@/lib/financeiro/recibo-recebimento"
+import { ERRO_FORMA_NAO_RECEBE, formaQuitaDivida, parcelasDoCartaoRecebido, parcelasRecebimentoSchema } from "@/lib/contas-receber-formas"
 import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger"
 /**
  * POST /api/pdv/receber-conta-lote
@@ -69,6 +70,7 @@ const bodySchema = z.object({
   lojaId: z.string().min(1).max(120).optional(),
   sessaoId: z.string().min(1).max(120),
   formaPagamento: z.string().min(1).max(120),
+  parcelasCartao: parcelasRecebimentoSchema,
   observacao: z.string().max(2000).optional(),
   idempotencyKey: z.string().min(1).max(160),
   itens: z.array(itemSchema).min(1).max(RECEBIMENTO_LOTE_MAX_ITENS),
@@ -123,6 +125,7 @@ export async function POST(request: Request) {
   const userLabel = getOperatorLabelFromSession(session)
   const actor = extractAuditoriaActor(session, request)
   const forma = parsed.data.formaPagamento.trim() || "dinheiro"
+  if (!formaQuitaDivida(forma)) return NextResponse.json({ ok: false, ...ERRO_FORMA_NAO_RECEBE }, { status: 422 })
 
   try {
     await prismaEnsureConnected()
@@ -148,6 +151,7 @@ export async function POST(request: Request) {
             storeId,
             sessaoId: parsed.data.sessaoId,
             formaPagamento: forma,
+            parcelasCartao: parcelasDoCartaoRecebido(forma, parsed.data.parcelasCartao),
             observacao: parsed.data.observacao,
             idempotencyKey: parsed.data.idempotencyKey.trim(),
             userLabel,

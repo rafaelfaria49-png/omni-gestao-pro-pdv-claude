@@ -89,11 +89,12 @@ import {
   type TravaSubmissao,
 } from "@/lib/contas-receber-lote"
 import { saldoAbertoDaRow, PAY_EPS } from "@/lib/contas-receber-aberto"
+import { formaQuitaDivida, parcelasDoCartaoRecebido } from "@/lib/contas-receber-formas"
+import { ParcelasCreditoSelect } from "./parcelas-credito-select"
 import { crediarioPrintAllowed } from "@/lib/pdv-print-runtime"
 import type { PdvImpressaoConfig } from "@/lib/pdv-impressao-config"
 import { cn } from "@/lib/utils"
 
-const FORMAS_EXCLUIDAS_RECEBIMENTO = new Set(["multiplo", "a_prazo"])
 
 function brl(n: number) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(n)
@@ -201,6 +202,8 @@ export function PdvRecebimentoModal({
   const [parcialValue, setParcialValue] = useState<Record<string, string>>({})
   const [parcialAtivo, setParcialAtivo] = useState(false)
   const [formaPagto, setFormaPagto] = useState<string>("dinheiro")
+  const [parcelasEscolhidas, setParcelasEscolhidas] = useState<number | undefined>(undefined)
+  const parcelasCartao = parcelasDoCartaoRecebido(formaPagto, parcelasEscolhidas)
   const [tab, setTab] = useState<"abertos" | "recebidos">("abertos")
   const [etapa, setEtapa] = useState<"lista" | "confirmar" | "sucesso">("lista")
   const [selecionados, setSelecionados] = useState<string[]>([])
@@ -231,7 +234,7 @@ export function PdvRecebimentoModal({
 
   const formasAtivas = useMemo(
     () =>
-      getActiveFormasPagamento(formasPagamento).filter((f) => !FORMAS_EXCLUIDAS_RECEBIMENTO.has(f.id)),
+      getActiveFormasPagamento(formasPagamento).filter((f) => f.id !== "multiplo" && formaQuitaDivida(f.id)),
     [formasPagamento],
   )
 
@@ -312,6 +315,7 @@ export function PdvRecebimentoModal({
     setSelectedCliente(null)
     setSelecionados([])
     setTab("abertos")
+    setParcelasEscolhidas(undefined)
     setEtapa("lista")
     setResultado(null)
     setImpressao("nao_tentada")
@@ -608,6 +612,7 @@ export function PdvRecebimentoModal({
           localKey: String(row.id),
           valor: op === "parcial" ? valor : undefined,
           formaPagamento: formaPagto,
+          parcelasCartao,
           sessaoId,
           idempotencyKey,
         }),
@@ -764,7 +769,11 @@ export function PdvRecebimentoModal({
     // qualquer escrita e liberada no `finally`.
     if (!iniciarSubmissao(travaRef.current)) return
 
-    const fingerprint = loteEconomicFingerprint({ sessaoId, formaPagamento: formaPagto, itens: itensLote })
+    const fingerprint = loteEconomicFingerprint({
+      sessaoId,
+      formaPagamento: parcelasCartao ? `${formaPagto} ${parcelasCartao}x` : formaPagto,
+      itens: itensLote,
+    })
     const idempotencyKey = resolveIdempotencyKey(loteKeysRef.current, fingerprint)
     /** Snapshot da tentativa: a resposta é lida contra o que foi ENVIADO. */
     const enviados: LoteItemPayload[] = itensLote
@@ -781,6 +790,7 @@ export function PdvRecebimentoModal({
         body: JSON.stringify({
           sessaoId,
           formaPagamento: formaPagto,
+          parcelasCartao,
           idempotencyKey,
           itens: enviados,
         }),
@@ -861,6 +871,7 @@ export function PdvRecebimentoModal({
       }
 
       setResultado(res)
+      setParcelasEscolhidas(undefined)
       setSelecionados([])
       setParcialValue({})
       setParcialAtivo(false)
@@ -1302,6 +1313,14 @@ export function PdvRecebimentoModal({
                         </Select>
                       )}
                     </div>
+                    {formaPagto === "cartao_credito" ? (
+                      <ParcelasCreditoSelect
+                        value={parcelasEscolhidas}
+                        onChange={setParcelasEscolhidas}
+                        disabled={gravando}
+                        className="h-10 shrink-0 bg-secondary"
+                      />
+                    ) : null}
                     <Button
                       type="button"
                       size="lg"

@@ -14,6 +14,7 @@ import {
   PAGAMENTO_STATUS_META_V3,
   formaLabelRecebimentoV3,
   formaSuportadaV3,
+  parcelasDaLinhaV3,
   type APrazoV3,
   type ComprovanteReciboV3,
   type PagamentoV3,
@@ -58,6 +59,7 @@ export interface RecebimentoMistoInputV3 {
 export interface LinhaImediataNormalizadaV3 {
   forma: SplitLinhaV3["forma"];
   centavos: number;
+  parcelasCartao?: number;
 }
 
 export interface RecebimentoMistoNormalizadoV3 {
@@ -211,7 +213,7 @@ export function normalizarRecebimentoMistoV3(input: RecebimentoMistoInputV3, hoj
     if (centavos === null || centavos <= 0) {
       return invalida(`Valor inválido em ${formaLabelRecebimentoV3(forma)}: informe um valor maior que zero (ou remova a linha).`);
     }
-    pagamentosAgora.push({ forma, centavos });
+    pagamentosAgora.push({ forma, centavos, ...parcelasDaLinhaV3(linha) });
   }
 
   const aPrazoBruto = input.saldoAPrazo;
@@ -348,6 +350,7 @@ export interface LinhaRascunhoMistoV3 {
   /** `""` = forma ainda não escolhida pelo operador (nunca pré-selecionada). */
   forma: SplitLinhaV3["forma"] | "a_prazo" | "";
   valorStr: string;
+  parcelasCartao?: number;
 }
 
 export interface RascunhoMistoV3 {
@@ -396,7 +399,7 @@ export function avaliarRascunhoMistoV3(input: {
       return;
     }
     receberAgoraCentavos += centavos;
-    pagamentosAgora.push({ forma: l.forma, valor: deCentavosV3(centavos) });
+    pagamentosAgora.push({ forma: l.forma, valor: deCentavosV3(centavos), ...parcelasDaLinhaV3(l) });
   });
 
   const temAPrazo = linhasAPrazo.length > 0;
