@@ -111,16 +111,21 @@ export function createMarketplaceQaIngress({ origin, upstreamPort, tls, record }
   return server
 }
 
-// Única exceção ao descarte da saída do Next: a recusa de permissão, remontada campo a campo.
+const providerFailures = new Map([
+  ["marketplace.mercado_livre.permission_denied", new Set(["scope", "http_403", "unauthorized_client"])],
+  ["marketplace.mercado_livre.communication_error", new Set(["network", "http", "json", "schema", "item_status", "pagination"])],
+])
+
+// Única exceção ao descarte da saída do Next: as falhas do Mercado Livre, remontadas campo a campo.
 // Qualquer outra linha, ou um detalhe com cara de credencial, não chega ao registro do host.
-export function forwardPermissionDenials(stream, record) {
+export function forwardProviderFailures(stream, record) {
   createInterface({ input: stream }).on("line", (line) => {
-    if (line.length > 4_000 || !line.startsWith('{"event":"marketplace.mercado_livre.permission_denied"')) return
+    if (line.length > 4_000 || !line.startsWith('{"event":"marketplace.mercado_livre.')) return
     try {
-      const { reason, details } = JSON.parse(line)
-      if (!["scope", "http_403", "unauthorized_client"].includes(reason) || !Array.isArray(details)) return
+      const { event, reason, details } = JSON.parse(line)
+      if (!providerFailures.get(event)?.has(reason) || !Array.isArray(details)) return
       record({
-        event: "marketplace.mercado_livre.permission_denied", reason,
+        event, reason,
         details: details.slice(0, 32).map((name) =>
           typeof name === "string" && /^[A-Za-z0-9:/_.-]{1,80}$/.test(name) && !/APP_USR|TG-|\d{6}/.test(name) ? name : "[omitido]"),
       })

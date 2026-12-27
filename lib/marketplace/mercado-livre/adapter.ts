@@ -16,7 +16,8 @@ const itemId = z.string().regex(/^MLB[0-9]{1,19}$/)
 const optionalText = z.string().max(500).nullish()
 const money = z.number().finite().nonnegative().nullish()
 const quantity = z.number().int().nonnegative().safe().nullish()
-const attributes = z.array(z.object({ id: z.string(), value_name: optionalText })).nullish()
+// Variação personalizada vem com `id: null`, e um atributo que não usamos pode ter texto longo.
+const attributes = z.array(z.object({ id: z.string().nullish(), value_name: z.string().nullish() })).nullish()
 
 const grantResponse = z.object({
   access_token: z.string().min(1).max(4000),
@@ -37,7 +38,7 @@ const sellerResponse = z.object({
 
 const scanResponse = z.object({
   results: z.array(itemId).max(PAGE_SIZE),
-  scroll_id: z.string().min(1).max(2048).nullish(),
+  scroll_id: z.string().max(2048).nullish(),
   paging: z.object({ total: z.number().int().nonnegative().safe() }).nullish(),
 })
 
@@ -86,16 +87,32 @@ function refusedScopes(scopes: string[]) {
   return scopes.includes("write") && !explained ? [...refused, "write"] : refused
 }
 
+type FailureEvent =
+  | { event: "permission_denied"; reason: "scope" | "http_403" | "unauthorized_client" }
+  | { event: "communication_error"; reason: "network" | "http" | "json" | "schema" | "item_status" | "pagination" }
+
 // Só nomes técnicos do provedor chegam ao log: nunca token, code, state, conta ou corpo da resposta.
-function logDenied(reason: "scope" | "http_403" | "unauthorized_client", details: string[]) {
-  const names = details.slice(0, 30).map((name) => /^[A-Za-z0-9:/_.-]{1,80}$/.test(name) ? name : "[omitido]")
-  console.warn(JSON.stringify({ event: "marketplace.mercado_livre.permission_denied", reason, details: names }))
+function logFailure({ event, reason }: FailureEvent, details: string[]) {
+  const names = details.slice(0, 30).map((name) => /^[A-Za-z0-9:/_.-]{1,80}$/.test(name) && !/\d{6}/.test(name) ? name : "[omitido]")
+  console.warn(JSON.stringify({ event: `marketplace.mercado_livre.${event}`, reason, details: names }))
 }
 
-function parse<T>(schema: z.ZodType<T>, payload: unknown): T {
+function communicationFailure(reason: Extract<FailureEvent, { event: "communication_error" }>["reason"], details: string[]) {
+  logFailure({ event: "communication_error", reason }, details)
+  return new MeliFailure("communication_error")
+}
+
+/** Rota sem query e com `id` no lugar de qualquer número. */
+function routeName(path: string) {
+  return path.split("?")[0].replace(/\d+/g, "id")
+}
+
+// Do campo recusado, só o caminho no nosso schema e o tipo recebido; o valor nunca é registrado.
+function parse<T>(schema: z.ZodType<T>, payload: unknown, route: string): T {
   const result = schema.safeParse(payload)
-  if (!result.success) throw new MeliFailure("communication_error")
-  return result.data
+  if (result.success) return result.data
+  throw communicationFailure("schema", [route, ...result.error.issues.slice(0, 10).map((issue) =>
+    [issue.path.join(".") || "body", issue.code, ...(issue.code === "invalid_type" ? [issue.received] : [])].join(":"))])
 }
 
 function retrySeconds(value: string | null) {
@@ -116,7 +133,10 @@ function mediaUrl(value: string | null | undefined): string | null {
 }
 
 function listingAttributes(fields: z.infer<typeof attributes>, sellerCustomField?: string | null) {
-  const valueOf = (id: string) => fields?.find((field) => field.id === id)?.value_name?.trim() || null
+  const valueOf = (id: string) => {
+    const value = fields?.find((field) => field.id === id)?.value_name?.trim()
+    return value && value.length <= 500 ? value : null
+  }
   return {
     sku: valueOf("SELLER_SKU"),
     sellerCustomField: sellerCustomField?.trim() || null,
@@ -188,7 +208,7 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
   }
 
   async identifySeller(accessToken: string): Promise<MarketplaceSeller> {
-    const seller = parse(sellerResponse, await this.request("/users/me", { accessToken }))
+    const seller = parse(sellerResponse, await this.request("/users/me", { accessToken }), "/users/me")
     if (seller.site_id !== "MLB") throw new MeliFailure("account_mismatch")
     return {
       id: seller.id,
@@ -205,38 +225,43 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
     const page = parse(scanResponse, await this.request(`/users/${sellerId}/items/search?${search}`, {
       accessToken,
       pagination: Boolean(cursor),
-    }))
+    }), "/users/id/items/search")
     const total = page.paging ? { total: page.paging.total } : {}
     if (!page.results.length) return { listings: [], nextCursor: null, unavailable: 0, ...total }
-    if (!page.scroll_id || new Set(page.results).size !== page.results.length) throw new MeliFailure("communication_error")
+    if (new Set(page.results).size !== page.results.length) throw communicationFailure("pagination", ["repeated_item"])
+    // Sem `scroll_id`, esta é a última página. Só vale com o total informado, que a importação confere
+    // no fim; na primeira página, o total também precisa caber nela.
+    if (!page.scroll_id && (!page.paging || (!cursor && page.paging.total > page.results.length))) {
+      throw communicationFailure("pagination", ["missing_scroll", page.paging ? "total_above_page" : "missing_total"])
+    }
     const lookup = new URLSearchParams({ ids: page.results.join(","), attributes: itemFields })
-    const batch = parse(multigetResponse, await this.request(`/items?${lookup}`, { accessToken }))
-    if (batch.length !== page.results.length) throw new MeliFailure("communication_error")
+    const batch = parse(multigetResponse, await this.request(`/items?${lookup}`, { accessToken }), "/items")
+    if (batch.length !== page.results.length) throw communicationFailure("item_status", ["missing_item"])
     const items = new Map<string, MarketplaceReadListing>()
     for (const entry of batch) {
       if (entry.code === 404 || entry.code === 410) continue
       if (entry.code === 401) throw new MeliFailure("reconnect_required")
       if (entry.code === 403) throw new MeliFailure("insufficient_permissions")
       if (entry.code === 429) throw new MeliFailure("rate_limited", 30)
-      if (entry.code !== 200) throw new MeliFailure("communication_error")
-      const item = parse(itemResponse, entry.body)
+      if (entry.code !== 200) throw communicationFailure("item_status", [`status:${entry.code}`])
+      const item = parse(itemResponse, entry.body, "/items")
       if (item.seller_id !== sellerId || !page.results.includes(item.id) || items.has(item.id)) {
         throw new MeliFailure("account_mismatch")
       }
       items.set(item.id, projectListing(item))
     }
     const listings = page.results.flatMap((id) => items.get(id) ?? [])
-    return { listings, nextCursor: page.scroll_id, unavailable: page.results.length - listings.length, ...total }
+    return { listings, nextCursor: page.scroll_id || null, unavailable: page.results.length - listings.length, ...total }
   }
 
   private async token(params: Record<string, string>): Promise<MarketplaceGrant> {
     const body = new URLSearchParams({ ...params, client_id: this.config.clientId, client_secret: this.config.clientSecret })
-    const grant = parse(grantResponse, await this.request("/oauth/token", { body }))
+    const grant = parse(grantResponse, await this.request("/oauth/token", { body }), "/oauth/token")
     const scopes = [...new Set(grant.scope.split(/\s+/).filter(Boolean))].sort()
     const refused = refusedScopes(scopes)
     const missing = ["read", "offline_access"].filter((scope) => !scopes.includes(scope))
     if (refused.length || missing.length) {
-      logDenied("scope", [...refused, ...missing.map((scope) => `missing:${scope}`)])
+      logFailure({ event: "permission_denied", reason: "scope" }, [...refused, ...missing.map((scope) => `missing:${scope}`)])
       throw new MeliFailure("insufficient_permissions")
     }
     return {
@@ -268,32 +293,33 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })
       raw = await response.text()
-    } catch {
-      throw new MeliFailure("communication_error")
+    } catch (error) {
+      throw communicationFailure("network", [routeName(path), error instanceof Error ? error.name : "unknown"])
     }
 
     if (response.status === 429) throw new MeliFailure("rate_limited", retrySeconds(response.headers.get("Retry-After")))
     if (response.status === 401) throw new MeliFailure("reconnect_required")
     if (response.status === 403) {
       const code = /"(?:code|error)"\s*:\s*"([A-Za-z_]{1,60})"/.exec(raw)?.[1]
-      logDenied("http_403", [path.split("?")[0].replace(/\d+/g, "id"), ...(code ? [code] : [])])
+      logFailure({ event: "permission_denied", reason: "http_403" }, [routeName(path), ...(code ? [code] : [])])
       throw new MeliFailure("insufficient_permissions")
     }
     if (response.status === 400 && pagination) throw new MeliFailure("invalid_cursor")
     let payload: unknown
     try {
       payload = parseMeliJson(raw)
-    } catch {
-      throw new MeliFailure("communication_error")
+    } catch (error) {
+      const repeated = /^Duplicate JSON object key: ([a-z_]{1,40})$/.exec(error instanceof Error ? error.message : "")?.[1]
+      throw communicationFailure("json", [routeName(path), `status:${response.status}`, ...(repeated ? [`repeated_key:${repeated}`] : [])])
     }
     if (!response.ok) {
       const error = z.object({ error: z.string() }).safeParse(payload)
       if (error.success && error.data.error === "invalid_grant") throw new MeliFailure("reconnect_required")
       if (error.success && error.data.error === "unauthorized_client") {
-        logDenied("unauthorized_client", [])
+        logFailure({ event: "permission_denied", reason: "unauthorized_client" }, [])
         throw new MeliFailure("insufficient_permissions")
       }
-      throw new MeliFailure("communication_error")
+      throw communicationFailure("http", [routeName(path), `status:${response.status}`, ...(error.success ? [error.data.error] : [])])
     }
     return payload
   }

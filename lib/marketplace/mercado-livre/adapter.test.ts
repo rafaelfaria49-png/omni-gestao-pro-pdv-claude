@@ -205,11 +205,26 @@ describe("contrato OAuth Mercado Livre", () => {
     await expect(adapter.identifySeller("fake-access")).rejects.toMatchObject({ code, ...(status === 429 && { retryAfter: 17 }) })
   })
 
-  it("trata falha de rede e JSON inesperado com erro seguro", async () => {
-    request.mockRejectedValueOnce(new Error("upstream secret")).mockResolvedValueOnce(Response.json({ id: 1 }))
-    for (let i = 0; i < 2; i++) {
+  it("trata falha de rede, HTTP, JSON e campo inesperado com erro seguro e registra só a origem", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    request.mockRejectedValueOnce(new Error("sensitive-upstream-message"))
+      .mockResolvedValueOnce(Response.json({ error: "internal_error", message: "sensitive-upstream-message" }, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ error: `user_${sellerId}` }, { status: 404 }))
+      .mockResolvedValueOnce(new Response("<html>sensitive-upstream-message</html>"))
+      .mockResolvedValueOnce(new Response(`{"id":${sellerId},"id":${sellerId}}`))
+      .mockResolvedValueOnce(new Response(`{"id":${sellerId},"site_id":null,"nickname":["sensitive-nickname"]}`))
+    for (let i = 0; i < 6; i++) {
       await expect(adapter.identifySeller("fake-access")).rejects.toMatchObject({ code: "communication_error" })
     }
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      { reason: "network", details: ["/users/me", "Error"] },
+      { reason: "http", details: ["/users/me", "status:500", "internal_error"] },
+      { reason: "http", details: ["/users/me", "status:404", "[omitido]"] },
+      { reason: "json", details: ["/users/me", "status:200"] },
+      { reason: "json", details: ["/users/me", "status:200", "repeated_key:id"] },
+      { reason: "schema", details: ["/users/me", "site_id:invalid_type:null", "nickname:invalid_type:array"] },
+    ].map((entry) => ({ event: "marketplace.mercado_livre.communication_error", ...entry })))
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(new RegExp(`sensitive|fake-|${sellerId}`))
   })
 })
 
@@ -252,6 +267,45 @@ describe("consulta autorizada de anúncios", () => {
     await expect(adapter.listAds("fake-access", sellerId, page.nextCursor!)).resolves.toEqual({ listings: [], nextCursor: null, unavailable: 0 })
     expect(new URL(String(request.mock.calls[2][0])).searchParams.get("scroll_id")).toBe("provider-scroll==")
     expect(request.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true)
+  })
+
+  it("aceita conta sem anúncios, com scroll_id vazio, nulo ou ausente", async () => {
+    for (const scroll of [{ scroll_id: "" }, { scroll_id: null }, {}]) {
+      request.mockResolvedValueOnce(Response.json({ results: [], paging: { total: 0 }, ...scroll }))
+      await expect(adapter.listAds("fake-access", sellerId)).resolves.toEqual({ listings: [], nextCursor: null, unavailable: 0, total: 0 })
+    }
+  })
+
+  it("aceita variação personalizada sem id e atributo longo sem perder SKU e cor", async () => {
+    request.mockResolvedValueOnce(search(["MLB1"])).mockResolvedValueOnce(Response.json([{ code: 200, body: {
+      id: "MLB1", seller_id: sellerId, status: "closed",
+      attributes: [{ id: "DESCRIPTION", value_name: "x".repeat(900) }, { id: "GTIN", value_name: "7".repeat(501) }],
+      variations: [{ id: 20, attributes: [{ id: "SELLER_SKU", value_name: "SKU-1" }], attribute_combinations: [
+        { id: null, name: "Estampa", value_name: "Listrada" }, { id: "COLOR", value_name: "Verde" },
+      ] }],
+    } }]))
+    await expect(adapter.listAds("fake-access", sellerId)).resolves.toMatchObject({
+      listings: [{ id: "MLB1", gtin: null, variations: [{ sku: "SKU-1", color: "Verde" }] }],
+    })
+  })
+
+  it("sem scroll_id, só encerra quando o total informado permite conferir", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const item = () => Response.json([{ code: 200, body: { id: "MLB1", seller_id: sellerId, status: "active" } }])
+    request.mockResolvedValueOnce(Response.json({ results: ["MLB1"], paging: { total: 1 } })).mockResolvedValueOnce(item())
+    await expect(adapter.listAds("fake-access", sellerId)).resolves.toMatchObject({ nextCursor: null, total: 1, listings: [{ id: "MLB1" }] })
+    request.mockResolvedValueOnce(Response.json({ results: ["MLB1"], scroll_id: "", paging: { total: 21 } })).mockResolvedValueOnce(item())
+    await expect(adapter.listAds("fake-access", sellerId, "provider-scroll==")).resolves.toMatchObject({ nextCursor: null, total: 21 })
+    expect(warn).not.toHaveBeenCalled()
+
+    request.mockResolvedValueOnce(Response.json({ results: ["MLB1"], paging: { total: 2 } }))
+      .mockResolvedValueOnce(Response.json({ results: ["MLB1"] }))
+    for (let i = 0; i < 2; i++) {
+      await expect(adapter.listAds("fake-access", sellerId)).rejects.toMatchObject({ code: "communication_error" })
+    }
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)).details)).toEqual([
+      ["missing_scroll", "total_above_page"], ["missing_scroll", "missing_total"],
+    ])
   })
 
   it.each([
