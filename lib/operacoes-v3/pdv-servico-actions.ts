@@ -113,6 +113,7 @@ import {
   type RecusaComercialMistaV3,
   type ResultadoRecebimentoMistoV3,
 } from "./recebimento-misto-service";
+import { diaNaLojaV3 } from "./datas-operacionais-model";
 import { avaliarElegibilidadeComercialV3, lerMotivoRecusaComercialV3, RecebimentoInelegivelErroV3, type MotivoRecusaComercialV3 } from "./elegibilidade-comercial";
 import { enqueueOsLoyaltyReversalInTx, syncOsLoyaltyAccrualInTx } from "@/lib/loyalty/server/os-hook";
 import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger";
@@ -667,7 +668,7 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
       codigo,
       cliente: os.cliente?.nome ?? "",
       total: totalCobravelV3(os),
-      vencimento: ((payload.aberturaV3 as { pagamentoPrevisto?: { vencimentoPrevisto?: string } } | undefined)?.pagamentoPrevisto?.vencimentoPrevisto) || dataHora,
+      vencimento: ((payload.aberturaV3 as { pagamentoPrevisto?: { vencimentoPrevisto?: string } } | undefined)?.pagamentoPrevisto?.vencimentoPrevisto) || diaNaLojaV3(dataHora),
     });
     if (!tituloSnapshot) throw new RecusaRecebimentoImediatoV3("Esta OS não tem valor a cobrar. Gere/aprove o orçamento antes de receber.");
     const localKey = localKeyContaReceberOSV3(sid, id);

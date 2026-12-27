@@ -13,6 +13,8 @@ import { act, cleanup, render, waitFor } from "@testing-library/react"
 import { prisma } from "@/lib/prisma"
 import { GET, PATCH, POST } from "@/app/api/financeiro/pagar/route"
 import { FinanceiroRealProvider, useFinanceiroReal } from "@/components/financeiro/lovable/context/FinanceiroRealContext"
+import { listMovimentacoes } from "@/lib/financeiro/services/movimentacoes-service"
+import { hojeSaoPaulo, inicioDiaSaoPauloIso, somarDias } from "@/lib/gestor-money/money"
 import { fixtureG005 } from "./g005-fixtures"
 
 const browser = vi.hoisted(() => ({ user: "", store: "" }))
@@ -50,10 +52,10 @@ async function montarHub(storeId: string, userId: string) {
   render(createElement(FinanceiroRealProvider, null, createElement(View)))
   return { dom, patches, estado: () => atual.estado! }
 }
-async function criarTitulo(storeId: string, conta: string, descricao: string) {
+async function criarTitulo(storeId: string, conta: string | null, descricao: string, formaPagamento = "pix") {
   const r = await POST(new Request("http://localhost/api/financeiro/pagar", { method: "POST",
     headers: { "content-type": "application/json", "x-assistec-loja-id": storeId },
-    body: JSON.stringify({ fornecedor: "Fornecedor sintético", descricao, valor: 200, vencimento: "2026-12-10", formaPagamento: "pix", carteiraId: conta }) }))
+    body: JSON.stringify({ fornecedor: "Fornecedor sintético", descricao, valor: 200, vencimento: "2026-12-10", formaPagamento, ...(conta ? { carteiraId: conta } : {}) }) }))
   expect(r.status).toBe(201)
   return ((await r.json()) as { localKey: string }).localKey
 }
@@ -86,11 +88,46 @@ describe("HUB do navegador × motor G004 (PostgreSQL real)", () => {
     expect((await prisma.carteiraFinanceira.findUniqueOrThrow({ where: { id: f.conta() } })).saldoAtualCentavos?.toString()).toBe("90000")
   }, 60000)
 
+  it("LIGADO: conta, forma e dia escolhidos na hora valem mesmo sem nada no cadastro; sem conta, a recusa explica o que falta", async () => {
+    vi.stubEnv("GESTOR_MONEY_ENABLED", "true")
+    const f = await fixtureG005(), localKey = await criarTitulo(f.L1, null, "HUB sem conta", "Dinheiro à Vista")
+    const hub = await montarHub(f.L1, f.U1)
+    await waitFor(() => expect(hub.estado().pagar.some((p) => p.id === localKey)).toBe(true), { timeout: 15000 })
+    expect(hub.estado().pagarPedeConta).toBe(true)
+    const pagar = (origem?: Parameters<Estado["liquidarPagar"]>[2]) => act(async () => { await hub.estado().liquidarPagar(localKey, undefined, origem) })
+    await expect(pagar()).rejects.toThrow("Escolha de qual conta o dinheiro saiu.")
+    const hoje = hojeSaoPaulo(), ontem = somarDias(hoje, -1)
+    const emDinheiro = { carteiraId: f.conta(), formaPagamento: "dinheiro" as const }
+    await expect(pagar({ ...emDinheiro, dataPagamento: somarDias(hoje, 1) })).rejects.toThrow("O dia do pagamento não pode ser depois de hoje.")
+    expect(await prisma.pagamentoFinanceiro.count({ where: { perfilId: f.E1 } })).toBe(0)
+    await pagar({ ...emDinheiro, dataPagamento: ontem })
+    const [p] = await prisma.pagamentoFinanceiro.findMany({ where: { perfilId: f.E1 }, include: { movimento: true } })
+    expect([p.valorCentavos.toString(), p.formaPagamento, p.carteiraId]).toEqual(["20000", "dinheiro", f.conta()])
+    expect(p.movimento?.ocorridoEm?.toISOString()).toBe(inicioDiaSaoPauloIso(ontem))
+    // O extrato encontra a saída no dia em que o dinheiro saiu, e não no dia em que foi lançada.
+    const noDia = async (dia: string) => (await listMovimentacoes(f.L1, { dataInicial: dia, dataFinal: dia })).filter((m) => m.id === p.movimento!.id).length
+    expect([await noDia(ontem), await noDia(hoje)]).toEqual([1, 0])
+  }, 60000)
+
+  it("LIGADO: excluir tira a conta das abertas e guarda o motivo; conta paga precisa ser estornada antes", async () => {
+    vi.stubEnv("GESTOR_MONEY_ENABLED", "true")
+    const f = await fixtureG005(), aberta = await criarTitulo(f.L1, f.conta(), "HUB excluir"), paga = await criarTitulo(f.L1, f.conta(), "HUB paga")
+    const hub = await montarHub(f.L1, f.U1)
+    await waitFor(() => expect(hub.estado().pagar.some((p) => p.id === paga)).toBe(true), { timeout: 15000 })
+    await act(async () => { await hub.estado().excluirPagar(aberta, "Lançada em dobro") })
+    const t = await prisma.contaPagarTitulo.findFirstOrThrow({ where: { storeId: f.L1, localKey: aberta } })
+    expect([t.status, JSON.stringify(t.payload).includes("Lançada em dobro")]).toEqual(["cancelado", true])
+    expect(hub.estado().pagar.find((p) => p.id === aberta)?.status).toBe("cancelado")
+    await act(async () => { await hub.estado().liquidarPagar(paga) })
+    await expect(act(async () => { await hub.estado().excluirPagar(paga) })).rejects.toThrow("Estorne o pagamento antes de excluir.")
+  }, 60000)
+
   it("DESLIGADO: o mesmo HUB segue o caminho da main, sem chave e sem pagamento G004", async () => {
     vi.stubEnv("GESTOR_MONEY_ENABLED", "")
     const f = await fixtureG005(), localKey = await criarTitulo(f.L1, f.conta(), "HUB main desligado")
     const hub = await montarHub(f.L1, f.U1)
     await waitFor(() => expect(hub.estado().pagar.some((p) => p.id === localKey)).toBe(true), { timeout: 15000 })
+    expect(hub.estado().pagarPedeConta).toBe(false)
     await act(async () => { await hub.estado().pagarParcial(localKey, 50) })
     expect(hub.patches).toHaveLength(1)
     expect(hub.patches[0]).not.toHaveProperty("idempotencyKey")

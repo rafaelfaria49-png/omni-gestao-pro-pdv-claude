@@ -13,7 +13,7 @@ import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { SCREEN_COPY } from "../data/screen-copy";
 import { formatBRL, formatData } from "../lib/format";
-import { agruparPorCliente, matchOrdem, orcamentoTotal } from "../lib/os-derive";
+import { agruparPorCliente, matchOrdem, orcamentoStatusDe, orcamentoTotal } from "../lib/os-derive";
 
 const inputCls =
   "w-full rounded-lg border border-border bg-background px-3 py-2 pl-9 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
@@ -29,7 +29,7 @@ function resumoFinanceiroCliente(ordens: OrdemServico[]) {
     const pg = lerPagamentoV3(os);
     recebido += Math.max(0, pg.recebido);
     const aprovada =
-      os.orcamento?.status === "aprovado" ||
+      orcamentoStatusDe(os) === "aprovado" ||
       st === "aprovado" ||
       st === "em_execucao" ||
       st === "aguardando_peca" ||

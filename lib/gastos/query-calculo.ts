@@ -102,6 +102,18 @@ export function dataCivilConsulta(input: string): string {
   return iso
 }
 
+/** Dia do vencimento, venha como `dd/mm/aaaa`, `aaaa-mm-dd` ou data com hora (a O.S. já gravou assim). Texto que não é data volta como estava. */
+export function diaVencimentoConsulta(raw: string): string {
+  const v = raw.trim()
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(v)) return dataCivilConsulta(v)
+    // Meia-noite UTC é só um dia sem hora; qualquer outra hora é um instante e vale o dia dele na loja.
+    if (/T00:00(:00(\.0+)?)?Z?$/.test(v)) return dataCivilConsulta(v.slice(0, 10))
+    const instante = new Date(v)
+    return Number.isFinite(instante.getTime()) ? diaNoFusoConsulta(instante) : raw
+  } catch { return raw }
+}
+
 export function deslocarDiaConsulta(dia: string, dias: number): string {
   const d = new Date(`${dataCivilConsulta(dia)}T12:00:00Z`)
   d.setUTCDate(d.getUTCDate() + dias)

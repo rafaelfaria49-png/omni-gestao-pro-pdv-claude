@@ -107,7 +107,9 @@ export interface SlaV3View {
 export function lerSlaV3(os: OrdemServico | null | undefined, now: Date = new Date()): SlaV3View {
   if (!os) return { situacao: "sem_prazo" };
   const finalizada = !ativa(os);
-  const prazoIso = os.sla?.prazo || lerRecepcaoV3(os).previsaoEntrega;
+  // OS antiga sem prazo gravado chega com a data da última alteração no lugar dele: isso não é prazo.
+  const semPrazoGravado = !!os.sla?.prazo && os.sla.prazo === os.atualizadoEm;
+  const prazoIso = semPrazoGravado ? undefined : os.sla?.prazo || lerRecepcaoV3(os).previsaoEntrega;
   const prazo = parseIso(prazoIso);
 
   if (!prazo) {

@@ -7,7 +7,7 @@ import { getEnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import { comLeituraFinanceira, requireLeituraFinanceiraEmpresa, FinanceiroReadError } from "./read-scope"
 import { isOrigemTransferenciaInterna, isOrigemEstornoPagar, isOrigemEstornoReceber, isOrigemDevolucaoPdv } from "@/lib/financeiro/services/movimentacao-financeira-classify"
 import {
-  centavosConsulta, saldoTituloConsulta, reaisConsulta, objetoConsulta, diaNoFusoConsulta,
+  centavosConsulta, saldoTituloConsulta, reaisConsulta, objetoConsulta, diaNoFusoConsulta, diaVencimentoConsulta,
   intervaloConsulta, validarCompensacaoLegada, FUSO_FINANCEIRO, VERSAO_CALCULO_FINANCEIRO, ConsultaFinanceiraError,
 } from "./query-calculo"
 import { calcularResumoLimiteCartao } from "./cartoes-calculo"
@@ -324,7 +324,7 @@ async function apurarPosicoes(db: Prisma.TransactionClient, scope: Scope, raw: u
       const texto = (...keys: string[]) => keys.map(k => p[k]).find(v => typeof v === "string" && v.trim()) as string | undefined
       return { id: t.id, localKey: t.localKey, natureza, descricao: t.descricao, valorCentavos: s.total.toString(),
         pagoCentavos: s.pago.toString(), restanteCentavos: s.restante.toString(), cancelado: s.cancelado,
-        status: t.status, vencimento: t.vencimento, categoriaId: t.categoriaId, carteiraId: t.carteiraId,
+        status: t.status, vencimento: diaVencimentoConsulta(t.vencimento), categoriaId: t.categoriaId, carteiraId: t.carteiraId,
         contraparte: "cliente" in t ? t.cliente : typeof p.fornecedorNome === "string" ? p.fornecedorNome : "",
         createdAt: t.createdAt.toISOString(),
         apresentacao: { fornecedor: texto("fornecedorNome", "fornecedor") ?? "", cliente: "cliente" in t ? t.cliente : "",

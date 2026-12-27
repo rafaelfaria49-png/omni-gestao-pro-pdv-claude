@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { centavosConsulta, saldoTituloConsulta, reaisConsulta, dataCivilConsulta, diaNoFusoConsulta, intervaloConsulta, inicioDiaConsulta, validarCompensacaoLegada, type MovimentoCompensacaoLegada } from "./query-calculo"
+import { centavosConsulta, saldoTituloConsulta, reaisConsulta, dataCivilConsulta, diaNoFusoConsulta, diaVencimentoConsulta, intervaloConsulta, inicioDiaConsulta, validarCompensacaoLegada, type MovimentoCompensacaoLegada } from "./query-calculo"
 
 describe("G005 precisão e saldo restante", () => {
   it.each([[0.01,"1"],[80.20,"8020"],[1234.56,"123456"],[365.01,"36501"],[90000000000,"9000000000000"]])("representa %s exatamente", (v, c) => {
@@ -26,6 +26,12 @@ describe("G005 precisão e saldo restante", () => {
   it("cancelamento/inativação não deixam dívida exigível", () => expect(saldoTituloConsulta({valor:100,status:"pendente",ativo:false}).restante).toBe(BigInt(0)))
 })
 describe("G005 datas civis e IANA", () => {
+  it.each([
+    ["20/12/2026", "2026-12-20"], [" 2026-12-20 ", "2026-12-20"],
+    ["2026-12-20T00:00:00.000Z", "2026-12-20"], ["2026-12-20T00:00:00", "2026-12-20"],
+    ["2026-12-27T04:57:13.344Z", "2026-12-27"], ["2026-12-27T01:10:00.000Z", "2026-12-26"],
+  ])("vencimento %s vira o dia %s da loja", (v, dia) => expect(diaVencimentoConsulta(v)).toBe(dia))
+  it.each(["", "a combinar", "2026-13-40", "2026-13-40T10:00:00Z"])("vencimento ilegível %s volta como estava", v => expect(diaVencimentoConsulta(v)).toBe(v))
   it.each(["2026-02-30","2026-13-01","00/10/2026","20/20/2026","ontem",""])("recusa data %s", d => expect(()=>dataCivilConsulta(d)).toThrow())
   it("preserva dia civil e fronteira de mês SP, independente do timezone do host", () => {
     expect(dataCivilConsulta("30/09/2026")).toBe("2026-09-30")

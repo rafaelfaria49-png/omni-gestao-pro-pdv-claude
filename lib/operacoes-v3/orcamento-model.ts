@@ -456,26 +456,3 @@ export function lerVersoesV3(os: OSOrcamentoSource | null | undefined): Orcament
   const v = os?.orcamentoVersoesV3;
   return Array.isArray(v) ? (v as OrcamentoVersaoV3[]) : [];
 }
-
-// ----------------------------------------------------------------------------
-// Métricas para o Dashboard (item 12) — conta orçamentos REAIS por status efetivo.
-// ----------------------------------------------------------------------------
-
-export function contarOrcamentosPorStatusV3(
-  ordens: OSOrcamentoSource[],
-  now = Date.now(),
-): Record<OrcamentoStatus, number> {
-  const acc: Record<OrcamentoStatus, number> = {
-    rascunho: 0,
-    enviado: 0,
-    aprovado: 0,
-    recusado: 0,
-    expirado: 0,
-  };
-  for (const os of ordens) {
-    const orc = orcamentoRealV3(os);
-    if (!orc) continue;
-    acc[statusEfetivoOrcamentoV3(orc, now)] += 1;
-  }
-  return acc;
-}

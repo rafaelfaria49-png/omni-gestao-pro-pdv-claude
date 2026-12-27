@@ -7,6 +7,10 @@
 // ============================================================================
 
 import type { OrdemServico, OSStatus } from "@/types/os";
+import { orcamentoRealV3, statusEfetivoOrcamentoV3 } from "@/lib/operacoes-v3/orcamento-model";
+import { lerSlaV3 } from "@/lib/operacoes-v3/producao-model";
+import { statusV3FromOS } from "@/lib/operacoes-v3/status-machine";
+import { lerComercialV4 } from "@/lib/operacoes-v4/orcamento-pre-os";
 
 export const OS_STATUS_LIST: OSStatus[] = [
   "aberta",
@@ -38,16 +42,14 @@ export function countByStatus(ordens: OrdemServico[]): Record<OSStatus, number> 
   return acc;
 }
 
-/** OS está atrasada quando o SLA estourou e ela ainda não foi entregue/cancelada. */
+/** Atrasada = o prazo já passou e a OS segue em aberto. Mesma regra da Produção e da Bancada, para os números baterem. */
 export function isAtrasada(os: OrdemServico): boolean {
-  if (os.status === "entregue" || os.status === "cancelada") return false;
-  return os.sla?.status === "estourado";
+  return lerSlaV3(os).situacao === "atrasada";
 }
 
-/** OS em risco (SLA em atenção), ainda em fluxo. */
+/** OS em risco (prazo chegando), ainda em fluxo. */
 export function isEmRisco(os: OrdemServico): boolean {
-  if (os.status === "entregue" || os.status === "cancelada") return false;
-  return os.sla?.status === "atencao";
+  return lerSlaV3(os).situacao === "em_risco";
 }
 
 export function orcamentoTotal(os: OrdemServico): number {
@@ -154,12 +156,25 @@ export const ORCAMENTO_STATUS_LIST: OrcamentoStatusV3[] = [
   "sem-orcamento",
 ];
 
+const OS_COM_SERVICO_ACEITO = new Set(["aprovado", "em_execucao", "aguardando_peca", "pronta", "entregue"]);
+
+/**
+ * Situação do orçamento para o operador. A prévia que o sistema monta com o valor da OS vem marcada
+ * "aprovado" sem ninguém ter aprovado: ela só conta como aprovada quando a própria OS já andou.
+ */
 export function orcamentoStatusDe(os: OrdemServico): OrcamentoStatusV3 {
-  const st = os.orcamento?.status;
-  if (st === "rascunho" || st === "enviado" || st === "aprovado" || st === "recusado" || st === "expirado") {
-    return st;
+  if (!os.orcamento) return "sem-orcamento";
+  if (orcamentoRealV3(os) || os.orcamento.status !== "aprovado") {
+    const st = statusEfetivoOrcamentoV3(os.orcamento);
+    return (ORCAMENTO_STATUS_LIST as string[]).includes(st) ? st : "sem-orcamento";
   }
-  return "sem-orcamento";
+  const status = statusV3FromOS(os);
+  if (status === "cancelada") return "sem-orcamento";
+  if (OS_COM_SERVICO_ACEITO.has(status)) return "aprovado";
+  const comercial = lerComercialV4(os)?.statusComercial;
+  if (comercial === "convertido") return "aprovado";
+  if (comercial === "vencido") return "expirado";
+  return comercial ?? "rascunho";
 }
 
 export function agruparPorOrcamento(ordens: OrdemServico[]): Record<OrcamentoStatusV3, OrdemServico[]> {

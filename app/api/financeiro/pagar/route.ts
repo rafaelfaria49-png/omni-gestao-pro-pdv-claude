@@ -196,19 +196,38 @@ const deleteQuerySchema = z.object({
 
 const centavosDeReais = (v: number | undefined) => v === undefined ? undefined : String(Math.round(v * 100))
 const chaveIdempotencia = z.string().trim().min(1).max(160).regex(/^[^\u0000-\u001f\u007f]+$/)
+/** De onde o dinheiro saiu e em que dia (aaaa-mm-dd). Sem eles, valem os do título e o momento atual. */
+const origemPagamento = { carteiraId: z.string().trim().min(1).max(191).optional(), dataPagamento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }
 /** Mesmo corpo da #397 + a chave do navegador (obrigatória com o motor) e a forma opcional. */
 const patchGestorMoneySchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("liquidar"), lojaId: z.string().max(120).optional(), localKey: z.string().min(1).max(260),
     observacao: z.string().max(2000).optional(), restanteEsperado: z.number().finite().nonnegative().max(1e12).optional(),
-    formaPagamento: z.string().max(80).optional(), idempotencyKey: chaveIdempotencia }),
+    formaPagamento: z.string().max(80).optional(), ...origemPagamento, idempotencyKey: chaveIdempotencia }),
   z.object({ op: z.literal("parcial"), lojaId: z.string().max(120).optional(), localKey: z.string().min(1).max(260),
     valor: z.number().finite().positive("Valor deve ser positivo"), observacao: z.string().max(2000).optional(),
     restanteEsperado: z.number().finite().nonnegative().max(1e12).optional(),
-    formaPagamento: z.string().max(80).optional(), idempotencyKey: chaveIdempotencia }),
+    formaPagamento: z.string().max(80).optional(), ...origemPagamento, idempotencyKey: chaveIdempotencia }),
   z.object({ op: z.literal("estornar"), lojaId: z.string().max(120).optional(), localKey: z.string().min(1).max(260),
     motivo: z.string().max(2000).optional(), pagamentoIndex: z.number().int().nonnegative().max(100_000).optional(),
     pagoEsperado: z.number().finite().nonnegative().max(1e12).optional(), idempotencyKey: chaveIdempotencia }),
 ])
+
+/** O que o operador lê quando o pagamento, o estorno ou a exclusão é recusado. */
+const MENSAGENS_RECUSA: Record<string, string> = {
+  conta_obrigatoria: "Escolha de qual conta o dinheiro saiu.",
+  conta_indisponivel: "Esta conta não pode ser usada neste pagamento. Escolha outra.",
+  forma_pagamento_obrigatoria: "Escolha como a conta foi paga.",
+  saldo_conta_insuficiente: "O saldo da conta escolhida não cobre este pagamento. Confira o saldo ou escolha outra conta.",
+  data_pagamento_futura: "O dia do pagamento não pode ser depois de hoje.",
+  valor_acima_saldo_titulo: "O valor passa do que falta pagar.",
+  titulo_alterado: "Esta conta mudou enquanto a tela estava aberta. A lista foi atualizada: confira e tente de novo.",
+  titulo_indisponivel: "Esta conta não está mais disponível. Atualize a lista.",
+  pagamento_exige_revisao: "Não há pagamento registrado para estornar nesta conta.",
+  periodo_fechado: "Período financeiro fechado. Reabra o fechamento para alterar lançamentos.",
+  not_found: "Conta não encontrada. Atualize a lista.",
+  titulo_estornado: "Esta conta já foi estornada.",
+  titulo_pago_nao_cancela_aqui: "Esta conta já foi paga. Estorne o pagamento antes de excluir.",
+}
 
 /** Recusa definitiva = 4xx sem efeito que nunca vai passar com a MESMA chave; o navegador descarta a intenção.
  * Acesso negado (pode voltar) e conteúdo divergente (a chave pertence a outro pedido) conservam a intenção. */
@@ -236,15 +255,17 @@ async function patchPagarGestorMoney(storeId: string, json: unknown, actor: Retu
     const forma = d.formaPagamento?.trim().toLowerCase()
     const resultado = await pagarTituloHub(ctx, { localKey: d.localKey, chave: operacaoId, quitar: d.op === "liquidar",
       ...(d.op === "parcial" ? { valorCentavos: centavosDeReais(d.valor) } : {}),
-      ...(forma ? { formaPagamento: forma } : {}), restanteEsperadoCentavos: centavosDeReais(d.restanteEsperado) })
+      ...(forma ? { formaPagamento: forma } : {}), ...(d.carteiraId ? { carteiraId: d.carteiraId } : {}),
+      ...(d.dataPagamento ? { dataPagamento: d.dataPagamento } : {}), restanteEsperadoCentavos: centavosDeReais(d.restanteEsperado) })
     void logAuditoriaFinanceira({ storeId, entidade: "pagar", entidadeId: d.localKey, acao: "liquidar", actor,
-      depois: { localKey: d.localKey, operacaoId, operacaoFinanceiraId: resultado.operacaoId, valorCentavos: resultado.valorCentavos, parcial: d.op === "parcial" } })
+      depois: { localKey: d.localKey, operacaoId, operacaoFinanceiraId: resultado.operacaoId, valorCentavos: resultado.valorCentavos, parcial: d.op === "parcial",
+        ...(d.carteiraId ? { carteiraId: d.carteiraId } : {}), ...(forma ? { formaPagamento: forma } : {}), ...(d.dataPagamento ? { dataPagamento: d.dataPagamento } : {}) } })
     return NextResponse.json({ ok: true, op: d.op, operacaoId, valorPago: Number(resultado.valorCentavos) / 100, resultado })
   } catch (e) {
     if (e instanceof OperacaoGastoError) {
-      // Contrato da #397 para recusas de estado: `<op>_titulo_alterado`; período fechado com a mensagem da main.
+      // Contrato da #397 para recusas de estado: `<op>_titulo_alterado`.
       const code = e.code === "titulo_alterado" ? `${d.op}_titulo_alterado` : e.code
-      const error = e.code === "periodo_fechado" ? "Período financeiro fechado. Reabra o fechamento para alterar lançamentos." : e.message
+      const error = MENSAGENS_RECUSA[e.code] ?? e.message
       return NextResponse.json({ ok: false, error, code, operacaoId, operacaoRejeitada: recusaDefinitiva(e.status, e.code) }, { status: e.status })
     }
     // Falha recuperável (banco, rede, gatilho): a intenção fica no navegador e a MESMA chave é reenviada.
@@ -261,7 +282,7 @@ async function getPagarGestorMoney(storeId: string, localKey: string | undefined
     const linha = (t: (typeof q.pagar)[number]) => ({
       id: t.localKey?.trim() || t.id, localKey: t.localKey, descricao: t.descricao, valor: reaisConsulta(t.valorCentavos),
       vencimento: t.vencimento, status: t.status, ...t.apresentacao,
-      pago: reaisConsulta(t.pagoCentavos), restante: reaisConsulta(t.restanteCentavos), categoriaId: t.categoriaId,
+      pago: reaisConsulta(t.pagoCentavos), restante: reaisConsulta(t.restanteCentavos), categoriaId: t.categoriaId, carteiraId: t.carteiraId,
     })
     if (localKey) {
       const t = q.pagar.find((x) => x.localKey === localKey)
@@ -564,7 +585,7 @@ export async function PATCH(req: Request) {
 
     // cancelar — não gera movimentação nova
     const res = await cancelContaPagar({ storeId, localKey: parsed.data.localKey, motivo: parsed.data.motivo, userLabel })
-    if (!res.ok) return err(res.reason, `cancelar_${res.reason}`, 422)
+    if (!res.ok) return err(MENSAGENS_RECUSA[res.reason] ?? res.reason, `cancelar_${res.reason}`, 422)
     void logAuditoriaFinanceira({
       storeId, entidade: "pagar", entidadeId: res.data.id, acao: "cancelar", actor,
       depois: { localKey: parsed.data.localKey, motivo: parsed.data.motivo },

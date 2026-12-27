@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import {
   CANAL_ENVIO_LABEL_V3,
   computeTotaisV3,
-  contarOrcamentosPorStatusV3,
   garantiaResultanteAprovacaoV3,
   linhaKind,
   MAX_LINHAS_POR_GRUPO_V3,
@@ -108,26 +107,6 @@ describe("orçamento V3 — estados", () => {
     const now = Date.parse("2026-06-10T00:00:00Z");
     expect(statusEfetivoOrcamentoV3({ status: "rascunho", validoAte: "2020-01-01T00:00:00Z" }, now)).toBe("rascunho");
     expect(statusEfetivoOrcamentoV3({ status: "aprovado", validoAte: "2020-01-01T00:00:00Z" }, now)).toBe("aprovado");
-  });
-});
-
-describe("orçamento V3 — métricas do dashboard", () => {
-  it("conta orçamentos reais por status efetivo, ignorando sintetizados e sem-orçamento", () => {
-    const now = Date.parse("2026-06-10T00:00:00Z");
-    const ordens = [
-      { orcamento: { status: "rascunho" } },
-      { orcamento: { status: "aprovado" } },
-      { orcamento: { status: "enviado", validoAte: "2026-06-01T00:00:00Z" } }, // expirado
-      { orcamento: { status: "enviado", validoAte: "2026-06-20T00:00:00Z" } }, // enviado
-      { orcamento: { status: "rascunho", sintetizado: true } }, // ignorado
-      {}, // sem orçamento
-    ];
-    const c = contarOrcamentosPorStatusV3(ordens, now);
-    expect(c.rascunho).toBe(1);
-    expect(c.aprovado).toBe(1);
-    expect(c.enviado).toBe(1);
-    expect(c.expirado).toBe(1);
-    expect(c.recusado).toBe(0);
   });
 });
 
