@@ -53,6 +53,7 @@ vi.mock("@/components/dashboard/estoque/produto-compatibilidade-aparelhos", () =
 }))
 vi.mock("@/components/dashboard/estoque/produto-acessorios-config", () => ({ ProdutoAcessoriosConfig: () => null }))
 
+import { toast } from "sonner"
 import { ProductAIModal } from "@/components/cadastros/lovable/components/cadastros/produto-ia"
 
 /** Reconhecimento de voz do navegador, controlado pelo teste. */
@@ -273,6 +274,26 @@ describe("fotos", () => {
     await waitFor(() => expect(h.fechar).toHaveBeenCalledOnce())
     expect(h.upsert).toHaveBeenCalledOnce()
     expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it("fotos que demoram: a ficha diz que o produto já foi salvo, deixa fechar e avisa se elas falharem", async () => {
+    let falhar!: () => void
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((_, reject) => { falhar = () => reject(new Error("Failed to fetch")) })))
+    const ui = abrir()
+    digitar("Nome", "Capinha")
+    await escolher("a.jpg")
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      await act(async () => { fireEvent.click(botao("Salvar produto")) })
+      expect(fetch).toHaveBeenCalledOnce()
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_100) })
+      expect(screen.getByRole("alert").textContent).toContain("O produto já foi salvo, mas as fotos ainda não.")
+      fireEvent.click(botao("Fechar a ficha"))
+      expect(h.fechar).toHaveBeenCalledOnce()
+      ui.unmount(); vi.mocked(toast.error).mockClear()
+      await act(async () => { falhar() })
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith("As fotos de “Capinha” não foram guardadas.", expect.anything())
+    } finally { vi.useRealTimers() }
   })
 
   it("servidor sem armazenamento: diz a verdade e deixa salvar sem fotos", async () => {
