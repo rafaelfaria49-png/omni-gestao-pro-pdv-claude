@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import type { SectionId } from "../features/settings/sections";
 
 type ConfiguracoesNavContextValue = {
@@ -67,4 +67,17 @@ export function ConfiguracoesNavProvider({
 
 export function useConfiguracoesNav(): ConfiguracoesNavContextValue {
   return useContext(ConfiguracoesNavContext) ?? FALLBACK_CONTEXT;
+}
+
+/** Informa ao shell que a seção tem edição não salva ou salvamento em andamento; ao desmontar, limpa. */
+export function useSectionPending(id: SectionId, dirty: boolean, saving: boolean): void {
+  const { setSectionDirty, setSectionSaving } = useConfiguracoesNav();
+  useEffect(() => {
+    setSectionDirty(id, dirty);
+    return () => setSectionDirty(id, false);
+  }, [id, dirty, setSectionDirty]);
+  useEffect(() => {
+    setSectionSaving(id, saving);
+    return () => setSectionSaving(id, false);
+  }, [id, saving, setSectionSaving]);
 }

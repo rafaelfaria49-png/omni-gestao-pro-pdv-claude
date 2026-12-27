@@ -16,7 +16,7 @@ import {
   configPadrao,
   type PerfilLojaUnidade,
 } from "@/lib/config-empresa"
-import { ASSISTEC_ACTIVE_STORE_COOKIE } from "@/lib/store-defaults"
+import { ASSISTEC_ACTIVE_STORE_COOKIE, isClientStoreId } from "@/lib/store-defaults"
 import { nomeFantasiaOuFallbackUnidade } from "@/lib/store-display-name"
 import { resolveSeedStoreId } from "@/lib/loja-ativa-seed"
 import { markPdvMountStep } from "@/lib/pdv-mount-diagnostics"
@@ -219,7 +219,8 @@ export function LojaAtivaProvider({ children }: { children: ReactNode }) {
       map.set(l.id, prev ? { ...prev, ...l, endereco: { ...prev.endereco, ...l.endereco } } : l)
     }
     const out = Array.from(map.values()).filter((store) => canAccessStore(session, store.id))
-    out.sort((a, b) => a.id.localeCompare(b.id))
+    // Lojas próprias antes das de clientes: a primeira da lista é a loja padrão.
+    out.sort((a, b) => Number(isClientStoreId(a.id)) - Number(isClientStoreId(b.id)) || a.id.localeCompare(b.id))
     return out
   }, [lojasRemote, lojasConfig, session])
   const [lojaAtivaId, setLojaAtivaIdState] = useState<string | null>(null)

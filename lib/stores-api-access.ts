@@ -9,6 +9,7 @@ import {
   PROTECTED_STORE_IDS,
   evaluateStoreProtection,
   isWhitelistedProtectedStore,
+  pickPrimaryStoreId,
 } from "@/lib/store-defaults"
 import { storeIdFromAssistecRequestForRead } from "@/lib/store-id-from-request"
 import { prisma } from "@/lib/prisma"
@@ -55,8 +56,8 @@ export function isElevatedAdminRole(role: string | undefined | null): boolean {
 }
 
 export async function resolvePrimaryStoreId(): Promise<string> {
-  const first = await prisma.store.findFirst({ orderBy: { id: "asc" }, select: { id: true } })
-  return first?.id ?? LEGACY_PRIMARY_STORE_ID
+  const stores = await prisma.store.findMany({ orderBy: { id: "asc" }, select: { id: true } })
+  return pickPrimaryStoreId(stores) ?? LEGACY_PRIMARY_STORE_ID
 }
 
 export async function isProtectedPrimaryStore(storeId: string): Promise<boolean> {

@@ -25,6 +25,7 @@ import { canAccessPage } from "@/lib/auth/page-access";
 import { usesClientExperience } from "@/lib/navigation/client-experience";
 import { FormasPagamentoSettings } from "./FormasPagamentoSettings";
 import { changedFields } from "./settings-patch";
+import { useSectionPending } from "../../../contexts/ConfiguracoesNavContext";
 
 type VendasForm = {
   garantiaPadraoDias: number;
@@ -68,6 +69,7 @@ function VendasSectionContent() {
   const [snapshot, setSnapshot] = useState<VendasForm>(() => formFromPdvParams(pdvParams));
   const [saving, setSaving] = useState(false);
   const dirty = useMemo(() => changedFields(snapshot, form, formEquality) !== null, [form, snapshot]);
+  useSectionPending("vendas", dirty, saving);
 
   const syncFromSettings = useCallback(() => {
     const next = formFromPdvParams(pdvParams);

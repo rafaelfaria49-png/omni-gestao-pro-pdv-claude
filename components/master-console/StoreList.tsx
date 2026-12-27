@@ -15,6 +15,7 @@ import {
   AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { pickPrimaryStoreId } from '@/lib/store-defaults';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -51,7 +52,7 @@ export function StoreList({
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleting, setDeleting] = useState(false);
 
-  const primaryStoreId = primaryStoreIdProp ?? stores[0]?.id ?? '';
+  const primaryStoreId = primaryStoreIdProp ?? pickPrimaryStoreId(stores) ?? '';
 
   async function confirmDelete() {
     if (!deleteTarget || !onDelete) return;
