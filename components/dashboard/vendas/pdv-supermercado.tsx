@@ -214,7 +214,14 @@ export function PdvSupermercado({
   const customerSearchEnabled = pdvCapabilities.isEnabled("pdv.customerSearch")
   const accessoryModelColorEnabled = pdvCapabilities.isEnabled("pdv.accessoryModelColor")
   const payMethodsEnabled = pdvCapabilities.isEnabled("sales.paymentMethods")
-  const { inventory, setInventory, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt } = useOperationsStore()
+  const { inventory, setInventory, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt, checkCatalog, watchCatalogSync } = useOperationsStore()
+  useEffect(() => {
+    // Mesma regra do Clássico: com o PDV aberto, o saldo da tela acompanha o servidor (cancelamento,
+    // entrada de mercadoria, venda em outro terminal).
+    const stop = watchCatalogSync()
+    void checkCatalog()
+    return stop
+  }, [checkCatalog, watchCatalogSync])
   const { caixa, sessaoId } = useCaixa()
   const { garantirSessao } = useGarantirSessaoCaixa()
   // N5-B1 R2 (P2-06): identidade PENDING já criada — reconfirmar pelo modal

@@ -21,6 +21,20 @@ function between(source: string, start: string, end: string): string {
   return source.slice(i, j)
 }
 
+describe("estoque atualizado em todos os PDVs", () => {
+  it.each(["pdv-classic", "pdv-assistencia-enterprise", "pdv-supermercado"])("%s acompanha as mudanças do cadastro", (arquivo) => {
+    expect(read(`components/dashboard/vendas/${arquivo}.tsx`)).toMatch(/watchCatalogSync\(/)
+  })
+
+  it.each([
+    "components/dashboard/caixa/conferencia-estorno-dialog.tsx",
+    "components/dashboard/vendas/workspace-correcao-venda.tsx",
+    "components/dashboard/vendas/vendas-arquivo-geral.tsx",
+  ])("%s avisa o PDV quando devolve produto ao estoque", (arquivo) => {
+    expect(read(arquivo)).toMatch(/notifyCatalogChanged\(/)
+  })
+})
+
 const noop = () => {}
 function render(divergences: CartCatalogDivergence[]) {
   return renderToStaticMarkup(

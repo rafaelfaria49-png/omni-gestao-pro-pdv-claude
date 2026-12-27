@@ -3,6 +3,29 @@ import { isSaleIdentityConflictCode } from "@/lib/vendas/sale-identity-conflict"
 import { stripClientSyncFlags } from "@/lib/vendas/sale-sync-flags"
 import { compareSaleAtAsc, isRecord } from "@/lib/pdv-mount-guards"
 
+const FORMAS = ["dinheiro", "pix", "cartaoDebito", "cartaoCredito", "carne", "aPrazo", "creditoVale"] as const
+
+/**
+ * Valores que o servidor corrigiu depois da venda (forma de pagamento ou itens). Sem isto o terminal
+ * que vendeu seguia com a forma antiga e o dinheiro esperado na gaveta não mudava. `lines` fica de
+ * fora: a cópia local guarda devolução ainda não enviada. Registro legado sem formas gravadas
+ * (soma zero) não apaga as locais.
+ */
+function valoresCorrigidos(local: SaleRecord, remote: SaleRecord): Partial<SaleRecord> | null {
+  const pbRemoto = remote.paymentBreakdown
+  if (!pbRemoto || !FORMAS.some((k) => (pbRemoto[k] ?? 0) > 0.009)) return null
+  const pbLocal = local.paymentBreakdown
+  const mesmoPagamento = FORMAS.every((k) => Math.abs((pbRemoto[k] ?? 0) - (pbLocal?.[k] ?? 0)) <= 0.009)
+  const mesmoTotal = Math.abs((remote.total ?? 0) - (local.total ?? 0)) <= 0.009
+  if (mesmoPagamento && mesmoTotal) return null
+  return {
+    paymentBreakdown: pbRemoto,
+    total: remote.total,
+    cartaoCreditoParcelas: remote.cartaoCreditoParcelas,
+    aPrazoConfig: remote.aPrazoConfig,
+  }
+}
+
 function reconcileConfirmed(
   local: SaleRecord,
   remote: SaleRecord,
@@ -10,6 +33,7 @@ function reconcileConfirmed(
   const nextStatus = remote.status ?? local.status
   const confirmed: SaleRecord = {
     ...stripClientSyncFlags(local),
+    ...valoresCorrigidos(local, remote),
     id: remote.id,
     serverId: remote.serverId ?? local.serverId,
     clientSaleId: local.clientSaleId ?? remote.clientSaleId,
@@ -69,7 +93,8 @@ export function mergeSalesById(local: SaleRecord[], remote: SaleRecord[]): SaleR
         next.status !== s.status ||
         next.serverId !== s.serverId ||
         s.syncPending === true ||
-        s.syncBlockedCode !== undefined
+        s.syncBlockedCode !== undefined ||
+        next.paymentBreakdown !== s.paymentBreakdown
       ) {
         changed = true
         return next
@@ -89,11 +114,12 @@ export function mergeSalesById(local: SaleRecord[], remote: SaleRecord[]): SaleR
     consumedRemote.add(r)
     const nextStatus = r.status ?? s.status
     const limpaMarcadores = s.syncPending === true || s.syncBlockedCode !== undefined
-    if (nextStatus !== s.status || limpaMarcadores) {
+    const corrigidos = valoresCorrigidos(s, r)
+    if (nextStatus !== s.status || limpaMarcadores || corrigidos) {
       changed = true
       return limpaMarcadores
-        ? { ...stripClientSyncFlags(s), status: nextStatus, syncPending: false }
-        : { ...s, status: nextStatus }
+        ? { ...stripClientSyncFlags(s), ...corrigidos, status: nextStatus, syncPending: false }
+        : { ...s, ...corrigidos, status: nextStatus }
     }
     return s
   })

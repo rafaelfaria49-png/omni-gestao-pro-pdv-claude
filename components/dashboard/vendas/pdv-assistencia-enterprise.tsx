@@ -105,6 +105,7 @@ import { resolveSaleLineItemType, type SaleLineItemType } from "@/lib/sale-line-
 import {
   atalhoEntryFromCatalogItem,
   buildServicoCartLine,
+  servicosAbaixoDoCadastro,
   fromPdvAtalhoEntry,
   isServicoCatalogItem,
   normalizeServicoRow,
@@ -965,7 +966,14 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
   // Reconciliação R3+main: `sales` é do guard PENDING (GOAL 002), `sincronizarCreditoLocal`
   // é do P2-02 (R2, ainda não mergeado na main) e `pdvScanUnregisteredAction` é o GOAL 007
   // (main). Os três convivem — nenhum lado sobrescreve o contrato do outro.
-  const { inventory, setInventory, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt } = useOperationsStore()
+  const { inventory, setInventory, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt, checkCatalog, watchCatalogSync } = useOperationsStore()
+  useEffect(() => {
+    // Mesma regra do Clássico: com o PDV aberto, o saldo da tela acompanha o servidor (cancelamento,
+    // entrada de mercadoria, venda em outro terminal).
+    const stop = watchCatalogSync()
+    void checkCatalog()
+    return stop
+  }, [checkCatalog, watchCatalogSync])
   const { pdvParams, blob, save: saveStoreSettings, hydrated: settingsHydrated, impressaoConfig, pdvScanUnregisteredAction } = useStoreSettings()
   const pdvCapabilities = usePdvCapabilities("assistencia")
   const heldSalesEnabled = pdvCapabilities.isEnabled("pdv.heldSales")
@@ -1403,6 +1411,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
 
   // ── Computed totals ────────────────────────────────────────────────────────────
   const subtotal = useMemo(() => cart.reduce((s, l) => s + l.price * l.qty, 0), [cart])
+  const servicosAbaixoCadastro = useMemo(() => servicosAbaixoDoCadastro(cart, servicoMetaById), [cart, servicoMetaById])
   const discountCalc = useMemo(
     () => computeMerchandiseDiscount(subtotal, discountType, discountReais, discountPercent),
     [subtotal, discountType, discountReais, discountPercent],
@@ -3304,6 +3313,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         storeCreditEnabled={storeCreditEnabled}
         allowMultiplePayments={pdvCapabilities.isEnabled("pdv.multiplePayments")}
         requireExplicitResult
+        precoAbaixoCadastro={servicosAbaixoCadastro}
         onConfirm={handlePaymentConfirm}
         onClose={() => closePaymentModal(true)}
       />

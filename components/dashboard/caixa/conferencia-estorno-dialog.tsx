@@ -17,6 +17,7 @@ import { SupervisorGateDialog } from "./supervisor-gate-dialog"
 import { ESTORNO_STEP_UP_ACTION } from "@/lib/vendas/estorno-step-up-contract"
 import { MOTIVO_MIN_CARACTERES, motivoEstornoValido } from "@/lib/caixa/conferencia-acoes"
 import { estornarVendaConferencia, type EstornoVendaResult } from "@/lib/caixa/conferencia-estorno"
+import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync"
 
 const fmt = (v: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v)
@@ -119,6 +120,8 @@ export function ConferenciaEstornoDialog({
     }
     // "estornada" e "ja_estornada" chegam ao mesmo estado final no banco.
     setConfirmarForcar(null)
+    // O produto voltou ao estoque no servidor: o PDV relê o saldo na hora.
+    notifyCatalogChanged(storeId)
     onEstornada({ numero: alvo.numero, autorizadoPor, motivo: motivo.trim() })
     onOpenChange(false)
   }
