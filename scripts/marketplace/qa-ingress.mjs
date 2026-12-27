@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { request } from "node:http"
 import { createServer } from "node:https"
+import { createInterface } from "node:readline"
 
 const callback = "/api/marketplace/mercado-livre/callback"
 const hub = "/dashboard/marketplace"
@@ -108,6 +109,30 @@ export function createMarketplaceQaIngress({ origin, upstreamPort, tls, record }
     if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
   })
   return server
+}
+
+const providerFailures = new Map([
+  ["marketplace.mercado_livre.permission_denied", new Set(["scope", "http_403", "unauthorized_client"])],
+  ["marketplace.mercado_livre.communication_error", new Set(["network", "http", "json", "schema", "item_status", "pagination"])],
+])
+
+// Única exceção ao descarte da saída do Next: as falhas do Mercado Livre, remontadas campo a campo.
+// Qualquer outra linha, ou um detalhe com cara de credencial, não chega ao registro do host.
+export function forwardProviderFailures(stream, record) {
+  createInterface({ input: stream }).on("line", (line) => {
+    if (line.length > 4_000 || !line.startsWith('{"event":"marketplace.mercado_livre.')) return
+    try {
+      const { event, reason, details } = JSON.parse(line)
+      if (!providerFailures.get(event)?.has(reason) || !Array.isArray(details)) return
+      record({
+        event, reason,
+        details: details.slice(0, 32).map((name) =>
+          typeof name === "string" && /^[A-Za-z0-9:/_.-]{1,80}$/.test(name) && !/APP_USR|TG-|\d{6}/.test(name) ? name : "[omitido]"),
+      })
+    } catch {
+      // Linha truncada ou inválida: permanece descartada.
+    }
+  })
 }
 
 // Só publica o socket HTTPS quando a instância Next recém-criada confirmou o próprio bind.

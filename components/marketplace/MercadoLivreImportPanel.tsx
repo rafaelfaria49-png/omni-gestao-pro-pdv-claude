@@ -9,6 +9,7 @@ import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import type { LinkCandidate } from "@/lib/marketplace/mercado-livre/import-core"
 import type { MarketplaceImportDTO, MarketplaceImportOverview } from "@/lib/marketplace/mercado-livre/import-service"
 import type { ExternalListingDTO, LinkTargetDTO, ListingView } from "@/lib/marketplace/mercado-livre/link-service"
+import { listingStatusLabel } from "@/lib/marketplace/read-only-types"
 import { StatusPill } from "./lovable/StatusPill"
 
 const base = "/api/marketplace/mercado-livre"
@@ -162,7 +163,7 @@ function ListingRow({ storeId, row, busy, onConfirm, onRemove }: {
         <div className="min-w-0 space-y-1">
           <h4 className="break-words font-medium">{row.title}</h4>
           <p className="break-words text-xs text-muted-foreground">
-            {row.externalItemId}{row.externalVariationId ? ` · variação ${row.externalVariationId}` : ""} · {row.status}
+            {row.externalItemId}{row.externalVariationId ? ` · variação ${row.externalVariationId}` : ""} · {listingStatusLabel(row.status)}
           </p>
         </div>
         {suggestionPill(row)}

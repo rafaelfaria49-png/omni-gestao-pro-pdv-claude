@@ -5,7 +5,7 @@
 A M02 grava localmente os anúncios do vendedor conectado e permite associá-los, com confirmação humana, a produtos ou
 variantes da mesma unidade. Tudo é **somente leitura no Mercado Livre**: nenhuma chamada de escrita ao canal, nenhum
 produto criado, nenhum estoque, preço ou anúncio alterado. A leitura usa os contratos oficiais já entregues na M01
-(`/users/{id}/items/search` com `search_type=scan` e multiget `/items?ids=`), incluindo renovação de token, limites e
+(`/users/{id}/items/search` com `search_type=scan` e consulta em lote `/items/bulk?ids=` com `include_attributes=all`), incluindo renovação de token, limites e
 cursor selado.
 
 ## Dados (migration `20261203100000_marketplace_meli_m02_importacao_vinculos`, só aditiva)
@@ -29,7 +29,9 @@ As tabelas simuladas da Fase 2 (`marketplace_product_links`, `marketplace_listin
    ausentes; só a importação completa marca `not_seen` o que não apareceu.
 3. **Sugestões** (`POST /api/marketplace/mercado-livre/vinculos`, ação `list`): calculadas a cada leitura, nunca
    gravadas nem aplicadas sozinhas. SKU comparado sem caixa e espaços extras; GTIN aceito só com dígito verificador GS1
-   válido, comparando as grafias com zeros à esquerda (GTIN-8/12/13/14). Variante de vestuário encontrada tem prioridade
+   válido, comparando as grafias com zeros à esquerda (GTIN-8/12/13/14). Quando o canal manda vários GTINs no mesmo
+   campo, separados por vírgula, qualquer um deles serve. Variação única sem GTIN usa o do anúncio principal; com duas ou
+   mais variações, cada uma usa só os próprios códigos. Variante de vestuário encontrada tem prioridade
    sobre o produto-pai. Estados: `suggested` (um alvo único), `ambiguous` (vários alvos ou produto com grade sem
    variante identificada), `no_match`, `linked`.
 4. **Confirmar** (ação `confirm`): exige a `version` exibida (`listing_changed` se o anúncio mudou), anúncio ativo,
