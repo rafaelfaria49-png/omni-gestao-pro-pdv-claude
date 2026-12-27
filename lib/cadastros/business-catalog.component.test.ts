@@ -470,7 +470,8 @@ describe("Cadastro manual: números, patch e confirmação", () => {
     next(); next(); expect(h.upsert).toHaveBeenCalledOnce(); expect(input("Nome").value).toBe("Primeiro")
     resolve({ ok: true, id: "p-existing" })
     await waitFor(() => expect(input("Nome").value).toBe(""))
-    expect(document.activeElement).toBe(input("Nome"))
+    // A ficha nova recebe o foco logo depois de aparecer: espera o foco, não só o campo vazio.
+    await waitFor(() => expect(document.activeElement).toBe(input("Nome")))
     for (const label of ["Código interno (SKU)", "Código de barras", "Preço venda (R$ / UN)", "Custo (R$ / UN)", "Garantia (dias)", "Descrição", "NCM"]) expect(input(label).value).toBe("")
     expect(input("Estoque inicial").value).toBe("0"); expect(screen.getByRole("status").textContent).toContain("Primeiro foi salvo")
     fill("Nome", "Segundo"); save()
