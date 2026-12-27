@@ -9,6 +9,11 @@ import { BASIC_MODULE_ACCESS } from "../../lib/auth/access-policy"
  * experiência do cliente (STORE padaria com pacote básico) e na visão interna.
  * Banco descartável da suíte, NextAuth real, build de produção + next start.
  * Toda escrita passa pela aplicação; o banco só é lido para conferir persistência.
+ *
+ * As rotas interceptadas ficam ligadas até o fim de cada teste, sem `page.unroute`: cada uma só mexe
+ * no POST que descreve. Desligar a interceptação com uma Server Action saindo perde esse POST no
+ * Chromium (não chega ao servidor nem falha), e o Next envia uma action por vez: a próxima, como
+ * salvar o produto, fica esperando para sempre.
  */
 const baseURL = process.env.PILOT_BASE_URL!
 const database = "postgresql://platform_pilot:isolated_ci_only@127.0.0.1:5432/platform_pilot_isolated"
@@ -186,7 +191,6 @@ test("cliente: Nova categoria explícita, sem duplicar, selecionada e disponíve
   await expect(categoria).toHaveValue("")
   release()
   await expect(dialog).toHaveCount(0)
-  await page.unroute("**/dashboard/cadastros-v2**")
   await expect(categoria).toHaveValue(name)
   await expect(editor.getByText(`Categoria "${name}" salva nesta loja e selecionada.`)).toBeVisible()
   await expect(novaCategoria).toBeFocused()
@@ -270,7 +274,6 @@ test("cliente: cancelar preserva o rascunho; falha do writer não cria categoria
   await dialog.getByRole("button", { name: "Salvar categoria" }).click()
   await expect(dialog.getByRole("alert")).toContainText("Não foi possível confirmar a criação da categoria")
   await expect(dialog.getByRole("textbox", { name: "Nome da categoria" })).toHaveValue("Falha CC")
-  await page.unroute("**/dashboard/cadastros-v2**")
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
   await expect(editor.getByRole("textbox", { name: "Categoria", exact: true })).toHaveValue("")
@@ -296,7 +299,6 @@ test("permissão insuficiente: loja adulterada e sessão sem Cadastros são recu
   await dialog.getByRole("textbox", { name: "Nome da categoria" }).fill("Invasora CC")
   await dialog.getByRole("button", { name: "Salvar categoria" }).click()
   await expect(dialog.getByRole("alert")).toContainText("Não foi possível confirmar a criação da categoria")
-  await page.unroute("**/dashboard/cadastros-v2**")
   expect(await categoryCount(A, "Invasora CC")).toBe(0)
   expect(await categoryCount(B, "Invasora CC")).toBe(0)
   await page.keyboard.press("Escape")
@@ -332,7 +334,6 @@ test("estoque UN: movimentação pelo writer canônico, ficha e lista releem; sa
   await movement.getByRole("button", { name: "Registrar entrada" }).click()
   await expect(movement.getByRole("alert")).toContainText("Não foi possível confirmar a entrada")
   await expect(movement.getByRole("status")).toHaveCount(0)
-  await page.unroute("**/dashboard/cadastros-v2**")
   expect(await db.movimentacaoEstoque.count({ where: { storeId: A, produtoId: PRODUCTS.un.id } })).toBe(0)
   expect((await db.produto.findUniqueOrThrow({ where: { id: PRODUCTS.un.id } })).stock).toBe(0)
 
