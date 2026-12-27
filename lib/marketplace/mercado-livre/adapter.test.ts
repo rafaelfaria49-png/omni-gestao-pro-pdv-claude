@@ -210,21 +210,23 @@ describe("contrato OAuth Mercado Livre", () => {
     request.mockRejectedValueOnce(new Error("sensitive-upstream-message"))
       .mockResolvedValueOnce(Response.json({ error: "internal_error", message: "sensitive-upstream-message" }, { status: 500 }))
       .mockResolvedValueOnce(Response.json({ error: `user_${sellerId}` }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ error: "qa-ingress-provider-error", request_code: "sensitive-code" }, { status: 503 }))
       .mockResolvedValueOnce(new Response("<html>sensitive-upstream-message</html>"))
       .mockResolvedValueOnce(new Response(`{"id":${sellerId},"id":${sellerId}}`))
       .mockResolvedValueOnce(new Response(`{"id":${sellerId},"site_id":null,"nickname":["sensitive-nickname"]}`))
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 7; i++) {
       await expect(adapter.identifySeller("fake-access")).rejects.toMatchObject({ code: "communication_error" })
     }
     expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
       { reason: "network", details: ["/users/me", "Error"] },
       { reason: "http", details: ["/users/me", "status:500", "internal_error"] },
       { reason: "http", details: ["/users/me", "status:404", "[omitido]"] },
+      { reason: "http", details: ["/users/me", "status:503", "[omitido]"] },
       { reason: "json", details: ["/users/me", "status:200"] },
       { reason: "json", details: ["/users/me", "status:200", "repeated_key:id"] },
       { reason: "schema", details: ["/users/me", "site_id:invalid_type:null", "nickname:invalid_type:array"] },
     ].map((entry) => ({ event: "marketplace.mercado_livre.communication_error", ...entry })))
-    expect(JSON.stringify(warn.mock.calls)).not.toMatch(new RegExp(`sensitive|fake-|${sellerId}`))
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(new RegExp(`sensitive|fake-|qa-ingress|${sellerId}`))
   })
 })
 

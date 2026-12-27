@@ -91,6 +91,12 @@ type FailureEvent =
   | { event: "permission_denied"; reason: "scope" | "http_403" | "unauthorized_client" }
   | { event: "communication_error"; reason: "network" | "http" | "json" | "schema" | "item_status" | "pagination" }
 
+// Códigos de erro que podem ir ao log. O campo `error` é texto livre do provedor: fora desta lista, é omitido.
+const loggableErrors = new Set([
+  "bad_request", "forbidden", "internal_error", "internal_server_error", "invalid_client", "invalid_request", "invalid_scope",
+  "invalid_token", "not_found", "unauthorized", "unsupported_grant_type", "validation_error",
+])
+
 // Só nomes técnicos do provedor chegam ao log: nunca token, code, state, conta ou corpo da resposta.
 function logFailure({ event, reason }: FailureEvent, details: string[]) {
   const names = details.slice(0, 30).map((name) => /^[A-Za-z0-9:/_.-]{1,80}$/.test(name) && !/\d{6}/.test(name) ? name : "[omitido]")
@@ -319,7 +325,7 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
         logFailure({ event: "permission_denied", reason: "unauthorized_client" }, [])
         throw new MeliFailure("insufficient_permissions")
       }
-      throw communicationFailure("http", [routeName(path), `status:${response.status}`, ...(error.success ? [error.data.error] : [])])
+      throw communicationFailure("http", [routeName(path), `status:${response.status}`, ...(error.success ? [loggableErrors.has(error.data.error) ? error.data.error : "[omitido]"] : [])])
     }
     return payload
   }
