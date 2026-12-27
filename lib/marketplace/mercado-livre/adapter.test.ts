@@ -259,6 +259,7 @@ describe("consulta autorizada de anúncios", () => {
     const batch = new URL(String(request.mock.calls[1][0]))
     expect(batch.pathname).toBe("/items/bulk")
     expect(batch.searchParams.get("ids")).toBe("MLB1,MLB2,MLB3")
+    expect(batch.searchParams.get("include_attributes")).toBe("all")
     const fields = batch.searchParams.get("attributes")!.split(",")
     expect(fields).toEqual(expect.arrayContaining(["body.id", "body.seller_id", "body.status", "body.variations"]))
     expect(fields.every((field) => /^body\.[a-z_]+$/.test(field))).toBe(true)

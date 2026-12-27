@@ -241,7 +241,8 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
     if (!page.scroll_id && (!page.paging || (!cursor && page.paging.total > page.results.length))) {
       throw communicationFailure("pagination", ["missing_scroll", page.paging ? "total_above_page" : "missing_total"])
     }
-    const lookup = new URLSearchParams({ ids: page.results.join(","), attributes: itemFields })
+    // Sem `include_attributes=all`, o canal omite `attributes` das variações, onde ficam SKU e GTIN.
+    const lookup = new URLSearchParams({ ids: page.results.join(","), attributes: itemFields, include_attributes: "all" })
     const batch = parse(bulkResponse, await this.request(`/items/bulk?${lookup}`, { accessToken }), "/items/bulk")
     if (batch.length !== page.results.length) throw communicationFailure("item_status", ["missing_item"])
     const items = new Map<string, MarketplaceReadListing>()

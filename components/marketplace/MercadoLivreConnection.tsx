@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import type { MarketplaceReadConnection, MarketplaceReadListing, MarketplaceReadPage } from "@/lib/marketplace/read-only-types"
-import { MELI_NUMERIC_ID_PATTERN } from "@/lib/marketplace/read-only-types"
+import { listingStatusLabel, MELI_NUMERIC_ID_PATTERN } from "@/lib/marketplace/read-only-types"
 import { MercadoLivreImportPanel } from "./MercadoLivreImportPanel"
 import { StatusPill } from "./lovable/StatusPill"
 
@@ -58,7 +58,7 @@ function ListingCard({ listing }: { listing: MarketplaceReadListing }) {
     <li className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
       <div className="space-y-1">
         <h4 className="break-words font-medium">{listing.title}</h4>
-        <p className="break-words text-xs text-muted-foreground">{listing.id} · {listing.status}</p>
+        <p className="break-words text-xs text-muted-foreground">{listing.id} · {listingStatusLabel(listing.status)}</p>
       </div>
       <div className="space-y-1 break-words text-sm">
         <p className="font-semibold tabular-nums">{priceLabel(listing.price, listing.currency)}</p>

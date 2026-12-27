@@ -27,6 +27,10 @@ const catalogItems = {
   MLB8102: { title: "Capinha QA", price: 29.9, available_quantity: 11, attributes: [] },
   MLB8103: { title: "Película QA", price: 19.9, available_quantity: 30, attributes: [{ id: "SELLER_SKU", value_name: "PEL-QA" }] },
 }
+// Como no canal: `attributes` da variação (SKU, GTIN) só vem com `include_attributes=all`.
+const visibleItem = (item, params) => params.get("include_attributes") === "all" ? item : {
+  ...item, ...(item.variations && { variations: item.variations.map((variation) => ({ ...variation, attributes: undefined })) }),
+}
 const shortGrants = new Set(["expiring", "revoked", "lost"])
 const grantKey = (kind) => `${clientId}:${sellers[kind]}`
 let sequence = 0
@@ -128,13 +132,13 @@ globalThis.fetch = async (input, init) => {
     const item = url.searchParams.get("ids")
     if (kind === "catalog") {
       return Response.json((item ?? "").split(",").map((itemId) => Object.hasOwn(catalogItems, itemId) ? { id: itemId, status_code: 200, body: {
-        id: itemId, seller_id: id, status: "active", currency_id: "BRL", category_id: "MLB43", ...catalogItems[itemId],
+        id: itemId, seller_id: id, status: "active", currency_id: "BRL", category_id: "MLB43", ...visibleItem(catalogItems[itemId], url.searchParams),
       } } : { id: itemId, status_code: 404, body: null }))
     }
     return Response.json([{ id: item, status_code: 200, body: {
       id: item, seller_id: id, status: "active", currency_id: "BRL", price: 69.9, available_quantity: 7, category_id: "MLB42",
       attributes: [{ id: "COLOR", value_name: "Azul" }, { id: "SELLER_SKU", value_name: "SKU-QA" }],
-      ...(item === "MLB7401" ? {
+      ...visibleItem(item === "MLB7401" ? {
         title: "Camiseta clássica QA",
         pictures: [{ id: "p1", secure_url: "https://http2.mlstatic.com/D_QA.webp" }],
         variations: [{ id: 401, available_quantity: 3, picture_ids: ["p1"],
@@ -143,7 +147,7 @@ globalThis.fetch = async (input, init) => {
         }],
       } : {
         title: "Camiseta User Product QA", user_product_id: "MLBU701", family_id: 701, family_name: "Camisetas QA",
-      }),
+      }, url.searchParams),
     } }])
   }
   emit("unexpected")

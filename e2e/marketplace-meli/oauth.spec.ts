@@ -210,7 +210,7 @@ test("autoriza pelo HUB, identifica vendedor e pagina clássico e User Products 
 
   await page.setViewportSize({ width: 390, height: 844 })
   await ads.getByRole("button", { name: "Próxima página" }).click()
-  await expect(ads.getByText("MLB7402 · active")).toBeVisible()
+  await expect(ads.getByText("MLB7402 · Ativo")).toBeVisible()
   await expect(ads.getByText("User Product: MLBU701")).toBeVisible()
   await expect.poll(async () => (await ads.boundingBox())?.width ?? 0).toBeLessThan(390)
   await ads.screenshot({ path: info.outputPath("mobile.png") })
