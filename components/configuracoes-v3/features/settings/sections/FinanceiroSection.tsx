@@ -23,6 +23,7 @@ import {
 } from "@/lib/centro-financeiro";
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers";
 import { useToast } from "@/components/configuracoes-v3/hooks/use-toast";
+import { useSectionPending } from "../../../contexts/ConfiguracoesNavContext";
 
 function todayISO(): string {
   return new Date().toISOString().split("T")[0];
@@ -99,6 +100,7 @@ function FinanceiroSectionContent() {
       return true;
     }
   }, [hydrated, centroDraft, baselineJson]);
+  useSectionPending("financeiro", dirty, saving);
 
   const resumoPagarReceber = useMemo(() => {
     const comStatus = contasPagar.map((c) => ({ ...c, status: effectiveStatusContaPagar(c) }));

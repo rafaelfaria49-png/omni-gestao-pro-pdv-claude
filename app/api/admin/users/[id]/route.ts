@@ -36,8 +36,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (b.role) assertActorMayAssignRole(session, b.role)
     if (b.accessScope !== undefined && !isPlatformSession(session)) return error("Somente a plataforma altera autoridade.", 403)
     // O responsável não pode ser desativado, rebaixado ou ter credenciais trocadas pela gestão de equipe.
-    if (isPlatformAuthority(existing) && (b.active === false || b.role || b.accessScope || b.password)) return error("Conta da plataforma protegida. Use segurança da própria conta para senha.", 403)
-    if (id === session.user.id && (b.role || b.active === false || b.accessScope)) return error("Não é possível alterar o próprio acesso por aqui.", 403)
+    // Reenviar o valor atual não é mudança de acesso: conta só o que de fato muda.
+    const mudaPapel = b.role !== undefined && b.role !== existing.role
+    const mudaEscopo = b.accessScope !== undefined && b.accessScope !== existing.accessScope
+    if (isPlatformAuthority(existing) && (b.active === false || mudaPapel || mudaEscopo || b.password)) return error("Conta da plataforma protegida. Use segurança da própria conta para senha.", 403)
+    if (id === session.user.id && (mudaPapel || b.active === false || mudaEscopo)) return error("Não é possível alterar o próprio acesso por aqui.", 403)
     const role = b.role ?? existing.role
     const accessScope = b.accessScope ?? existing.accessScope
     if (role === "SUPER_ADMIN" && accessScope !== "PLATFORM") return error("SUPER_ADMIN exige autoridade explícita.", 400)
@@ -45,14 +48,19 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (ids.some((sid) => !canUseModule(session, "settings", sid))) return error("Gestão de equipe não liberada nesta unidade.", 403)
     const lojaId = b.lojaId !== undefined ? b.lojaId : existing.lojaId
     normalizeAllowedStoreIdsForActor(session, lojaId ? [lojaId] : [])
-    if (accessScope === "STORE" && !ids.length) return error("Informe ao menos uma unidade.", 400)
-    if (lojaId && !ids.includes(lojaId)) return error("A loja principal deve pertencer às unidades permitidas.", 400)
+    // Só confere as unidades quando o pedido mexe nelas: trocar o nome não exige rever os vínculos.
+    const mexeUnidades = b.allowedStoreIds !== undefined || b.lojaId !== undefined || b.accessScope !== undefined
+    if (mexeUnidades && accessScope === "STORE" && !ids.length) return error("Informe ao menos uma unidade.", 400)
+    if (mexeUnidades && lojaId && !ids.includes(lojaId)) return error("A loja principal deve pertencer às unidades permitidas.", 400)
     if (await prisma.store.count({ where: { id: { in: ids } } }) !== ids.length) return error("Unidade inválida.", 400)
     const password = b.password ? await bcrypt.hash(b.password, 12) : undefined
     const prevIds = new Set(existing.adminUserStores.map((s) => s.storeId))
     const nextIds = new Set(ids)
     const toRemove = [...prevIds].filter((sid) => !nextIds.has(sid))
     const toAdd = ids.filter((sid) => !prevIds.has(sid))
+    // Encerra as sessões abertas do usuário só quando o acesso muda; corrigir o nome não desconecta ninguém.
+    const mudaAcesso = mudaPapel || mudaEscopo || (b.active !== undefined && b.active !== existing.active) ||
+      Boolean(password) || toRemove.length > 0 || toAdd.length > 0 || lojaId !== existing.lojaId
     const user = await prisma.$transaction(async (tx) => {
       // A revalidação do supervisor segura conta → pertenças na mesma ordem.
       await tx.$queryRaw`SELECT "id" FROM "admin_users" WHERE "id" = ${id} FOR UPDATE`
@@ -60,8 +68,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         await tx.adminUserStore.deleteMany({ where: { adminUserId: id, storeId: { in: toRemove } } })
       }
       return tx.adminUser.update({ where: { id }, data: {
-        name: b.name, role, active: b.active, accessScope, lojaId,
-        ...(password ? { password, mustChangePassword: true } : {}), sessionVersion: { increment: 1 },
+        // Só o que veio no pedido: não regrava papel, autoridade ou loja lidos antes da trava.
+        name: b.name, role: b.role, active: b.active, accessScope: b.accessScope, lojaId: b.lojaId,
+        ...(password ? { password, mustChangePassword: true } : {}),
+        ...(mudaAcesso ? { sessionVersion: { increment: 1 } } : {}),
         ...(toAdd.length ? { adminUserStores: { create: toAdd.map((storeId) => ({ storeId })) } } : {}),
       }, select: userSelect })
     })

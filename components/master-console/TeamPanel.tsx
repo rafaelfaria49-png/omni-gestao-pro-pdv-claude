@@ -98,7 +98,7 @@ export function TeamPanel({
       });
       const j = (await r.json().catch(() => ({}))) as {
         ok?: boolean;
-        users?: Array<{ id: string; name: string; email: string; role: string; active: boolean }>;
+        users?: Array<{ id: string; name: string; email: string; role: string; active: boolean; accessScope: string | null }>;
         error?: string;
       };
       if (!r.ok) {
@@ -274,6 +274,11 @@ export function TeamPanel({
                             <Icon className="h-2.5 w-2.5" />
                             {member.roleLabel}
                           </Badge>
+                          {member.allStores ? (
+                            <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-medium text-muted-foreground">
+                              Todas as unidades
+                            </Badge>
+                          ) : null}
                           <span
                             className={cn(
                               "inline-flex items-center gap-1 text-[10px] font-medium",

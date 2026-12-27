@@ -12,6 +12,7 @@ import { SupervisorPinCard } from "@/components/master-console/SupervisorPinCard
 import { Button } from "@/components/ui/button";
 import { getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 import { isElevatedRole } from "@/lib/auth/admin-users-policy";
+import { pickPrimaryStoreId } from "@/lib/store-defaults";
 import { useToast } from "@/hooks/use-toast";
 
 const MasterConsolePage = () => {
@@ -58,7 +59,7 @@ const MasterConsolePage = () => {
         };
       });
       setStores(mapped);
-      setSelectedId((prev) => (mapped.find((s) => s.id === prev) ? prev : (mapped[0]?.id ?? "")));
+      setSelectedId((prev) => (mapped.find((s) => s.id === prev) ? prev : (pickPrimaryStoreId(mapped) ?? "")));
 
       if (canManageUsers) {
         setUsersLoading(true);
@@ -123,8 +124,8 @@ const MasterConsolePage = () => {
     [toast],
   );
 
-  /** Primeira unidade da lista (API ordena por id asc) — alinhado ao servidor `resolvePrimaryStoreId`. */
-  const primaryStoreId = useMemo(() => stores[0]?.id ?? "", [stores]);
+  /** Mesma regra do servidor (`resolvePrimaryStoreId`): loja de cliente não é a principal da rede. */
+  const primaryStoreId = useMemo(() => pickPrimaryStoreId(stores) ?? "", [stores]);
 
   const selected = stores.find((s) => s.id === selectedId);
 
