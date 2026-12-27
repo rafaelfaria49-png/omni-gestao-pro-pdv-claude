@@ -21,12 +21,16 @@ const catalogItems = {
     variations: [
       { id: 811, available_quantity: 2, attributes: [{ id: "SELLER_SKU", value_name: "TEN-38-QA" }],
         attribute_combinations: [{ id: "COLOR", value_name: "Preto" }, { id: "SIZE", value_name: "38" }] },
-      { id: 812, available_quantity: 3, attributes: [{ id: "SELLER_SKU", value_name: "AMB-QA" }, { id: "GTIN", value_name: "7891234567895" }],
+      { id: 812, available_quantity: 3, attributes: [{ id: "SELLER_SKU", value_name: "AMB-QA" }, { id: "GTIN", value_name: "17891234567892,7891234567895" }],
         attribute_combinations: [{ id: "COLOR", value_name: "Preto" }, { id: "SIZE", value_name: "40" }] },
     ],
   },
   MLB8102: { title: "Capinha QA", price: 29.9, available_quantity: 11, attributes: [] },
   MLB8103: { title: "Película QA", price: 19.9, available_quantity: 30, attributes: [{ id: "SELLER_SKU", value_name: "PEL-QA" }] },
+}
+// Como no canal: `attributes` da variação (SKU, GTIN) só vem com `include_attributes=all`.
+const visibleItem = (item, params) => params.get("include_attributes") === "all" ? item : {
+  ...item, ...(item.variations && { variations: item.variations.map((variation) => ({ ...variation, attributes: undefined })) }),
 }
 const shortGrants = new Set(["expiring", "revoked", "lost"])
 const grantKey = (kind) => `${clientId}:${sellers[kind]}`
@@ -43,7 +47,7 @@ function token(kind, expires = 21_600) {
     user_id: sellers[kind],
     expires_in: expires,
     token_type: "Bearer",
-    scope: "offline_access read",
+    scope: "offline_access read urn:global:admin:info:/read-only urn:global:admin:info:/read-write urn:global:admin:oauth:/read-write urn:global:admin:users:/read-write urn:ml:mktp:publish-sync:/read-only write",
   })
 }
 
@@ -164,18 +168,22 @@ if (req.method !== "GET") {
       scroll_id: scroll === "qa-scroll-2" ? null : scroll ? "qa-scroll-2" : "qa-scroll-1",
     })
   }
-  if (req.method === "GET" && url.pathname === "/items") {
+  // O `/items?ids=` foi desligado pelo canal (410): aqui ele cai em "unexpected" e reprova o E2E.
+  if (req.method === "GET" && url.pathname === "/items/bulk") {
     emit("multiget")
+    if (!url.searchParams.get("attributes")?.split(",").every((field) => field.startsWith("body."))) {
+      return Response.json({ error: "parametros_invalidos" }, { status: 400 })
+    }
     const item = url.searchParams.get("ids")
     if (kind === "catalog") {
-      return Response.json((item ?? "").split(",").map((itemId) => Object.hasOwn(catalogItems, itemId) ? { code: 200, body: {
-        id: itemId, seller_id: id, status: "active", currency_id: "BRL", category_id: "MLB43", ...catalogItems[itemId],
-      } } : { code: 404, body: null }))
+      return Response.json((item ?? "").split(",").map((itemId) => Object.hasOwn(catalogItems, itemId) ? { id: itemId, status_code: 200, body: {
+        id: itemId, seller_id: id, status: "active", currency_id: "BRL", category_id: "MLB43", ...visibleItem(catalogItems[itemId], url.searchParams),
+      } } : { id: itemId, status_code: 404, body: null }))
     }
-    return Response.json([{ code: 200, body: {
+    return Response.json([{ id: item, status_code: 200, body: {
       id: item, seller_id: id, status: "active", currency_id: "BRL", price: 69.9, available_quantity: 7, category_id: "MLB42",
       attributes: [{ id: "COLOR", value_name: "Azul" }, { id: "SELLER_SKU", value_name: "SKU-QA" }],
-      ...(item === "MLB7401" ? {
+      ...visibleItem(item === "MLB7401" ? {
         title: "Camiseta clássica QA",
         pictures: [{ id: "p1", secure_url: "https://http2.mlstatic.com/D_QA.webp" }],
         variations: [{ id: 401, available_quantity: 3, picture_ids: ["p1"],
@@ -184,7 +192,7 @@ if (req.method !== "GET") {
         }],
       } : {
         title: "Camiseta User Product QA", user_product_id: "MLBU701", family_id: 701, family_name: "Camisetas QA",
-      }),
+      }, url.searchParams),
     } }])
   }
   emit("unexpected")

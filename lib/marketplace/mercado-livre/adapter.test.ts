@@ -28,6 +28,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
@@ -117,9 +118,66 @@ describe("contrato OAuth Mercado Livre", () => {
     expect(grant.expiresAt).toBeGreaterThan(Date.now())
   })
 
-  it.each(["offline_access", "read", "read offline_access write", "read offline_access urn:mp:scope"])("recusa grant fora de leitura e offline (%s)", async (scope) => {
+  it("aceita as permissões funcionais em somente leitura, na autorização e na renovação", async () => {
+    const functional = ["urn:global:admin:info:/read-only", "urn:ml:mktp:orders-shipments:/read-only", "urn:ml:mktp:publish-sync:/read-only"]
+    const scopes = ["offline_access", "read", ...functional]
+    request.mockResolvedValueOnce(tokenJson(scopes.join(" "))).mockResolvedValueOnce(tokenJson(scopes.join(" ")))
+    await expect(adapter.exchangeCode("test-code", "test-verifier")).resolves.toMatchObject({ sellerId, scopes })
+    await expect(adapter.refresh("previous-refresh")).resolves.toMatchObject({ sellerId, scopes })
+  })
+
+  it("aceita a escrita padrão da permissão Usuários quando as demais áreas vêm só em leitura", async () => {
+    const scopes = [
+      "offline_access", "read",
+      "urn:global:admin:info:/read-only", "urn:global:admin:info:/read-write",
+      "urn:global:admin:oauth:/read-only", "urn:global:admin:oauth:/read-write",
+      "urn:global:admin:users:/read-only", "urn:global:admin:users:/read-write",
+      "urn:ml:mktp:publish-sync:/read-only", "write",
+    ]
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    request.mockResolvedValueOnce(tokenJson(scopes.join(" "))).mockResolvedValueOnce(tokenJson(scopes.join(" ")))
+    await expect(adapter.exchangeCode("test-code", "test-verifier")).resolves.toMatchObject({ sellerId, scopes })
+    await expect(adapter.refresh("previous-refresh")).resolves.toMatchObject({ sellerId, scopes })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["offline_access", ["missing:read"]],
+    ["read", ["missing:offline_access"]],
+    ["read offline_access write", ["write"]],
+    ["read offline_access urn:mp:scope", ["urn:mp:scope"]],
+    ["read offline_access urn:mp:payments:/read-only", ["urn:mp:payments:/read-only"]],
+    ["read offline_access urn:ml:mktp:publish-sync:/read-write", ["urn:ml:mktp:publish-sync:/read-write"]],
+    ["read offline_access urn:ml:mktp:publish-sync", ["urn:ml:mktp:publish-sync"]],
+    ["read offline_access urn:ml:mktp:publish-sync:/read-only:/read-write", ["urn:ml:mktp:publish-sync:/read-only:/read-write"]],
+    ["offline_access urn:ml:mktp:publish-sync:/read-only", ["missing:read"]],
+    ["read offline_access <b>segredo</b>", ["[omitido]"]],
+    ["read offline_access write urn:global:admin:users:/read-only", ["write"]],
+    ["read offline_access write urn:global:admin:payments:/read-write", ["urn:global:admin:payments:/read-write", "write"]],
+    ["read offline_access write urn:ml:admin:users:/read-write", ["urn:ml:admin:users:/read-write", "write"]],
+    [
+      "read offline_access write urn:global:admin:users:/read-write urn:ml:mktp:publish-sync:/read-write",
+      ["urn:ml:mktp:publish-sync:/read-write", "write"],
+    ],
+    ["offline_access write urn:global:admin:users:/read-write", ["missing:read"]],
+  ])("recusa grant com escrita fora dos dados da conta ou incompleto e registra só o nome do escopo (%s)", async (scope, details) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     request.mockResolvedValueOnce(tokenJson(scope))
     await expect(adapter.exchangeCode("test-code", "test-verifier")).rejects.toMatchObject({ code: "insufficient_permissions" })
+    expect(warn.mock.calls).toEqual([[JSON.stringify({ event: "marketplace.mercado_livre.permission_denied", reason: "scope", details })]])
+  })
+
+  it("registra a origem do 403 sem conta, token nem corpo da resposta", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    request.mockResolvedValueOnce(Response.json({ code: "PA_UNAUTHORIZED_RESULT_FROM_POLICIES", message: "sensitive-upstream-message" }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ error: "unauthorized_client", message: "sensitive-upstream-message" }, { status: 400 }))
+    await expect(adapter.listAds("fake-access", sellerId)).rejects.toMatchObject({ code: "insufficient_permissions" })
+    await expect(adapter.exchangeCode("test-code", "test-verifier")).rejects.toMatchObject({ code: "insufficient_permissions" })
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      { event: "marketplace.mercado_livre.permission_denied", reason: "http_403", details: ["/users/id/items/search", "PA_UNAUTHORIZED_RESULT_FROM_POLICIES"] },
+      { event: "marketplace.mercado_livre.permission_denied", reason: "unauthorized_client", details: [] },
+    ])
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(new RegExp(`sensitive|fake-|test-code|test-verifier|${sellerId}`))
   })
 
   it("renova por POST e classifica revogação sem devolver a mensagem original", async () => {
@@ -136,6 +194,7 @@ describe("contrato OAuth Mercado Livre", () => {
     await expect(adapter.identifySeller("fake-access")).resolves.toEqual({ id: sellerId, nickname: "QA", testAccount: true, siteStatus: "active" })
     expect(String(request.mock.calls[0][0])).toBe("https://api.mercadolibre.com/users/me")
     expect(request.mock.calls[0][1]?.headers).toMatchObject({ Authorization: "Bearer fake-access" })
+    expect(request.mock.calls[0][1]?.method).toBe("GET")
     request.mockResolvedValueOnce(Response.json({ id: "12", site_id: "MLA" }))
     await expect(adapter.identifySeller("fake-access")).rejects.toMatchObject({ code: "account_mismatch" })
   })
@@ -146,11 +205,28 @@ describe("contrato OAuth Mercado Livre", () => {
     await expect(adapter.identifySeller("fake-access")).rejects.toMatchObject({ code, ...(status === 429 && { retryAfter: 17 }) })
   })
 
-  it("trata falha de rede e JSON inesperado com erro seguro", async () => {
-    request.mockRejectedValueOnce(new Error("upstream secret")).mockResolvedValueOnce(Response.json({ id: 1 }))
-    for (let i = 0; i < 2; i++) {
+  it("trata falha de rede, HTTP, JSON e campo inesperado com erro seguro e registra só a origem", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    request.mockRejectedValueOnce(new Error("sensitive-upstream-message"))
+      .mockResolvedValueOnce(Response.json({ error: "internal_error", message: "sensitive-upstream-message" }, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ error: `user_${sellerId}` }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ error: "qa-ingress-provider-error", request_code: "sensitive-code" }, { status: 503 }))
+      .mockResolvedValueOnce(new Response("<html>sensitive-upstream-message</html>"))
+      .mockResolvedValueOnce(new Response(`{"id":${sellerId},"id":${sellerId}}`))
+      .mockResolvedValueOnce(new Response(`{"id":${sellerId},"site_id":null,"nickname":["sensitive-nickname"]}`))
+    for (let i = 0; i < 7; i++) {
       await expect(adapter.identifySeller("fake-access")).rejects.toMatchObject({ code: "communication_error" })
     }
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      { reason: "network", details: ["/users/me", "Error"] },
+      { reason: "http", details: ["/users/me", "status:500", "internal_error"] },
+      { reason: "http", details: ["/users/me", "status:404", "[omitido]"] },
+      { reason: "http", details: ["/users/me", "status:503", "[omitido]"] },
+      { reason: "json", details: ["/users/me", "status:200"] },
+      { reason: "json", details: ["/users/me", "status:200", "repeated_key:id"] },
+      { reason: "schema", details: ["/users/me", "site_id:invalid_type:null", "nickname:invalid_type:array"] },
+    ].map((entry) => ({ event: "marketplace.mercado_livre.communication_error", ...entry })))
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(new RegExp(`sensitive|fake-|qa-ingress|${sellerId}`))
   })
 })
 
@@ -158,14 +234,14 @@ const figure = "https://http2.mlstatic.com/D_QA.webp"
 const search = (results = ["MLB1", "MLB2", "MLB3"]) => Response.json({ results, scroll_id: "provider-scroll==" })
 
 describe("consulta autorizada de anúncios", () => {
-  it("pagina por seller, usa multiget e preserva clássico e User Products", async () => {
+  it("pagina por seller, usa a consulta em lote e preserva clássico e User Products", async () => {
     request.mockResolvedValueOnce(search()).mockResolvedValueOnce(Response.json([
-      { code: 200, body: {
+      { status_code: 200, body: {
         id: "MLB2", seller_id: sellerId, status: "paused", family_id: "119", family_name: "Camiseta UP",
         user_product_id: "MLBU2", attributes: [{ id: "COLOR", value_name: "Azul" }, { id: "SIZE", value_name: "G" }],
       } },
-      { code: 404, body: { message: "indisponível" } },
-      { code: 200, body: {
+      { id: "MLB3", status_code: 404, body: { message: "indisponível" } },
+      { status_code: 200, body: {
         id: "MLB1", seller_id: sellerId, title: "Camiseta clássica", status: "active", price: 35, currency_id: "BRL",
         category_id: "MLB123", available_quantity: 0, secure_thumbnail: "https://example.invalid/payload",
         pictures: [{ id: "p", secure_url: figure }],
@@ -181,8 +257,12 @@ describe("consulta autorizada de anúncios", () => {
     expect(url.pathname).toBe(`/users/${sellerId}/items/search`)
     expect(Object.fromEntries(url.searchParams)).toEqual({ search_type: "scan", limit: "20" })
     const batch = new URL(String(request.mock.calls[1][0]))
-    expect(batch.pathname).toBe("/items")
+    expect(batch.pathname).toBe("/items/bulk")
     expect(batch.searchParams.get("ids")).toBe("MLB1,MLB2,MLB3")
+    expect(batch.searchParams.get("include_attributes")).toBe("all")
+    const fields = batch.searchParams.get("attributes")!.split(",")
+    expect(fields).toEqual(expect.arrayContaining(["body.id", "body.seller_id", "body.status", "body.variations"]))
+    expect(fields.every((field) => /^body\.[a-z_]+$/.test(field))).toBe(true)
     expect(page).toMatchObject({ nextCursor: "provider-scroll==", unavailable: 1, listings: [
       { id: "MLB1", availableQuantity: 0, images: [figure], variations: [
         { id: "20", sku: "CAM-VER-M", sellerCustomField: "legado", color: "Verde", size: "M", price: 36, availableQuantity: 4, images: [figure] },
@@ -195,11 +275,74 @@ describe("consulta autorizada de anúncios", () => {
     expect(request.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true)
   })
 
+  it("aceita conta sem anúncios, com scroll_id vazio, nulo ou ausente", async () => {
+    for (const scroll of [{ scroll_id: "" }, { scroll_id: null }, {}]) {
+      request.mockResolvedValueOnce(Response.json({ results: [], paging: { total: 0 }, ...scroll }))
+      await expect(adapter.listAds("fake-access", sellerId)).resolves.toEqual({ listings: [], nextCursor: null, unavailable: 0, total: 0 })
+    }
+  })
+
+  it("aceita variação personalizada sem id e atributo longo sem perder SKU e cor", async () => {
+    request.mockResolvedValueOnce(search(["MLB1"])).mockResolvedValueOnce(Response.json([{ status_code: 200, body: {
+      id: "MLB1", seller_id: sellerId, status: "closed",
+      attributes: [{ id: "DESCRIPTION", value_name: "x".repeat(900) }, { id: "GTIN", value_name: "7".repeat(501) }],
+      variations: [{ id: 20, attributes: [{ id: "SELLER_SKU", value_name: "SKU-1" }], attribute_combinations: [
+        { id: null, name: "Estampa", value_name: "Listrada" }, { id: "COLOR", value_name: "Verde" },
+      ] }],
+    } }]))
+    await expect(adapter.listAds("fake-access", sellerId)).resolves.toMatchObject({
+      listings: [{ id: "MLB1", gtin: null, variations: [{ sku: "SKU-1", color: "Verde" }] }],
+    })
+  })
+
+  it("sem status por item, aceita só o anúncio completo do vendedor; erro e endereço desligado falham", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const item = { id: "MLB1", seller_id: sellerId, status: "active" }
+    request.mockResolvedValueOnce(search(["MLB1"])).mockResolvedValueOnce(Response.json([{ body: item }]))
+    await expect(adapter.listAds("fake-access", sellerId)).resolves.toMatchObject({ unavailable: 0, listings: [{ id: "MLB1" }] })
+    request.mockResolvedValueOnce(search(["MLB1"])).mockResolvedValueOnce(Response.json([{ body: { ...item, seller_id: sellerIdNext } }]))
+    await expect(adapter.listAds("fake-access", sellerId)).rejects.toMatchObject({ code: "account_mismatch" })
+    for (const response of [
+      Response.json([{ body: { message: "sensitive-upstream-message", error: "not_found", status: 404 } }]),
+      Response.json([{ id: "MLB1", status_code: 500, body: { message: "sensitive-upstream-message" } }]),
+      Response.json([]),
+      new Response("<html><h1>410 Gone</h1></html>", { status: 410 }),
+    ]) {
+      request.mockResolvedValueOnce(search(["MLB1"])).mockResolvedValueOnce(response)
+      await expect(adapter.listAds("fake-access", sellerId)).rejects.toMatchObject({ code: "communication_error" })
+    }
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toMatchObject([
+      { reason: "schema", details: ["/items/bulk", "id:invalid_type:undefined", "seller_id:invalid_type:undefined", "status:invalid_type:number"] },
+      { reason: "item_status", details: ["status:500"] },
+      { reason: "item_status", details: ["missing_item"] },
+      { reason: "json", details: ["/items/bulk", "status:410"] },
+    ])
+  })
+
+  it("sem scroll_id, só encerra quando o total informado permite conferir", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const item = () => Response.json([{ status_code: 200, body: { id: "MLB1", seller_id: sellerId, status: "active" } }])
+    request.mockResolvedValueOnce(Response.json({ results: ["MLB1"], paging: { total: 1 } })).mockResolvedValueOnce(item())
+    await expect(adapter.listAds("fake-access", sellerId)).resolves.toMatchObject({ nextCursor: null, total: 1, listings: [{ id: "MLB1" }] })
+    request.mockResolvedValueOnce(Response.json({ results: ["MLB1"], scroll_id: "", paging: { total: 21 } })).mockResolvedValueOnce(item())
+    await expect(adapter.listAds("fake-access", sellerId, "provider-scroll==")).resolves.toMatchObject({ nextCursor: null, total: 21 })
+    expect(warn).not.toHaveBeenCalled()
+
+    request.mockResolvedValueOnce(Response.json({ results: ["MLB1"], paging: { total: 2 } }))
+      .mockResolvedValueOnce(Response.json({ results: ["MLB1"] }))
+    for (let i = 0; i < 2; i++) {
+      await expect(adapter.listAds("fake-access", sellerId)).rejects.toMatchObject({ code: "communication_error" })
+    }
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)).details)).toEqual([
+      ["missing_scroll", "total_above_page"], ["missing_scroll", "missing_total"],
+    ])
+  })
+
   it.each([
     { id: "MLB1", seller_id: "1111", status: "active" },
     { id: "MLB2", seller_id: sellerId, status: "active" },
   ])("recusa item de outra conta ou fora dos IDs esperados", async (body) => {
-    request.mockResolvedValueOnce(search(["MLB1"])).mockResolvedValueOnce(Response.json([{ code: 200, body }]))
+    request.mockResolvedValueOnce(search(["MLB1"])).mockResolvedValueOnce(Response.json([{ status_code: 200, body }]))
     await expect(adapter.listAds("fake-access", sellerId)).rejects.toMatchObject({ code: "account_mismatch" })
   })
 
@@ -255,7 +398,7 @@ describe("integridade Int64, bordas JSON e isolamento em Node 20 e Node 24", () 
     const jsonLikeTitle = `{"id":${sellerIdNext},"seller_id":${aboveSafeB},"price":"nao-e-numero"}`
     const rawMultiget = `[
       {
-        "code": 200,
+        "status_code": 200,
         "body": {
           "id": "MLB9223372036854775807",
           "seller_id": ${sellerId},
@@ -310,7 +453,7 @@ describe("integridade Int64, bordas JSON e isolamento em Node 20 e Node 24", () 
   })
 
   it("recusa item de vendedor Int64 consecutivo diferente com account_mismatch", async () => {
-    const rawMultiget = `[{"code":200,"body":{"id":"MLB1","seller_id":${sellerIdNext},"status":"active","price":10.25,"available_quantity":1}}]`
+    const rawMultiget = `[{"status_code":200,"body":{"id":"MLB1","seller_id":${sellerIdNext},"status":"active","price":10.25,"available_quantity":1}}]`
     request
       .mockResolvedValueOnce(search(["MLB1"]))
       .mockResolvedValueOnce(new Response(rawMultiget))
@@ -346,12 +489,12 @@ describe("integridade Int64, bordas JSON e isolamento em Node 20 e Node 24", () 
   })
 
   it.each([
-    ["family_id negativo", `[{"code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","family_id":-10}}]`],
-    ["family_id fracionário", `[{"code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","family_id":10.5}}]`],
-    ["family_id exponencial", `[{"code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","family_id":1e18}}]`],
-    ["variation id negativo", `[{"code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","variations":[{"id":-5}]}}]`],
-    ["variation id exponencial", `[{"code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","variations":[{"id":1e10}]}}]`],
-    ["campo duplicado no multiget", `[{"code":200,"body":{"id":"MLB1","seller_id":${sellerId},"seller_id":${sellerIdNext},"status":"active"}}]`],
+    ["family_id negativo", `[{"status_code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","family_id":-10}}]`],
+    ["family_id fracionário", `[{"status_code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","family_id":10.5}}]`],
+    ["family_id exponencial", `[{"status_code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","family_id":1e18}}]`],
+    ["variation id negativo", `[{"status_code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","variations":[{"id":-5}]}}]`],
+    ["variation id exponencial", `[{"status_code":200,"body":{"id":"MLB1","seller_id":${sellerId},"status":"active","variations":[{"id":1e10}]}}]`],
+    ["campo duplicado na consulta em lote", `[{"status_code":200,"body":{"id":"MLB1","seller_id":${sellerId},"seller_id":${sellerIdNext},"status":"active"}}]`],
   ])("rejeita fail-closed em /items para %s", async (_label, rawMultiget) => {
     request
       .mockResolvedValueOnce(search(["MLB1"]))

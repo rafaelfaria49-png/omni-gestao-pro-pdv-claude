@@ -56,7 +56,7 @@ o sistema operacional e o runtime. Kit versionado em `scripts/marketplace/qa-hos
 | Node | 24.x (NodeSource, repositório apt assinado), mesmo major do `engines` e do CI |
 | Usuário de serviço | `omni-qa` (sistema, sem shell, sem sudo). Release `root:omni-qa` 0750, somente leitura para o serviço |
 | Runtime | `omni-meli-qa.service`: `serve-meli-qa.mjs` termina TLS em `172.31.5.132:443`; Next.js só em `127.0.0.1:3120`. `CAP_NET_BIND_SERVICE` como única capability, `ProtectSystem=strict`, `MemoryMax=1400M`, `Restart=on-failure`. `systemd-analyze security` = 3.0 OK |
-| Logs | journald (`SystemMaxUse=200M`, 14 dias). O ingresso grava só `{requestId, method, route, status}`; a saída do Next é descartada pelo supervisor |
+| Logs | journald (`SystemMaxUse=200M`, 14 dias). O ingresso grava só `{requestId, method, route, status}`; a saída do Next é descartada pelo supervisor, exceto as falhas do Mercado Livre (`marketplace.mercado_livre.permission_denied` e `marketplace.mercado_livre.communication_error`), remontadas só com motivo, rota sem ID, status e nomes de escopo ou de campo, nunca valores |
 | Segredos | `/etc/omni-meli-qa/qa.env` 0600 `root:root` (lido pelo systemd); `owner.url` 0600 `root:root` (só manutenção manual, o serviço nunca o lê); `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` própria do host (a do build fica no artefato público); TLS 0640 `root:omni-qa`. Gerados no host e nunca impressos |
 | Banco QA | PostgreSQL 16 do próprio host, **só loopback** (`omni_meli_qa`), dados 100% sintéticos, papel `meli_qa_app` com a matriz de `qa-datasource.mjs`. O Datasource Guard aceita loopback no perfil Preview sem catalogar endpoint novo |
 
@@ -219,7 +219,7 @@ Depois do aceite do ingresso (nunca antes), na aplicação **de QA** do Mercado 
 | Redirect URI | `https://<host-qa-certificado>/api/marketplace/mercado-livre/callback`, exatamente igual a `MELI_OAUTH_REDIRECT_URI` |
 | PKCE | Ativado (S256) |
 | Permissões funcionais | **Usuários** (padrão) e **Publicação e sincronização** em **Somente leitura** |
-| Escopos | `read` + `offline_access` (o backend recusa qualquer outra combinação) |
+| Escopos | `read` + `offline_access` + URNs funcionais `:/read-only` + escrita padrão da permissão **Usuários** (`urn:global:admin:{info,oauth,users}:/read-write` e o `write` que a acompanha); o backend recusa escrita em qualquer outra área e escopos desconhecidos |
 | Notificações | Desligadas nesta fase |
 | Vendedor | Usuário de teste `MLB` (`POST /users/test_user` com `{"site_id":"MLB"}`), credenciais no cofre |
 
