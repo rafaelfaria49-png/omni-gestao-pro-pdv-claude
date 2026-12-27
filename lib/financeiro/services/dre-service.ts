@@ -25,6 +25,7 @@ import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
 import type { FinanceiroDb } from "@/lib/gastos/financeiro-scope"
 import { prisma } from "@/lib/prisma"
 import {
+  isOrigemCancelamentoVenda,
   isOrigemDevolucaoPdv,
   isOrigemEstornoPagar,
   isOrigemEstornoReceber,
@@ -277,6 +278,10 @@ async function getDREPeriodo(
     }
     if (isOrigemDevolucaoPdv(origemRaw)) {
       receitaItems.push({ categoria: "Devoluções PDV", valor: -v })
+      continue
+    }
+    if (isOrigemCancelamentoVenda(origemRaw)) {
+      receitaItems.push({ categoria: "Vendas canceladas", valor: -v })
       continue
     }
     if (isOrigemSangriaPdv(origemRaw)) {

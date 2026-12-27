@@ -122,6 +122,15 @@ describe.skipIf(!url)("enterprise reports — real disposable PostgreSQL",()=>{
     expect((await report("clientes","entity=qa-cb&source=venda%3AQA-V1")).rows).toEqual([])
     expect((await report("produtos","source=venda%3AQA-B")).rows).toEqual([])
   })
+  it("a venda cancelada é reversão de recebimento: não vira pagamento nem fica sem classificação",async()=>{
+    const C="reports-qa-cancel"
+    await db.store.create({data:{id:C,name:"QA Cancelamento"}})
+    await db.movimentacaoFinanceira.createMany({data:[{storeId:C,tipo:"entrada",origem:"venda",valor:90,createdAt:at},{storeId:C,tipo:"entrada",origem:"venda",valor:60,createdAt:at},{storeId:C,tipo:"saida",origem:"cancelamento_pdv",valor:90,createdAt:at}]})
+    const r=await report("dre","",C)
+    expect(["receipts","deductions","netReceipts","payments"].map(k=>metric(r,k))).toEqual([150,90,60,0])
+    expect(r.rows.find(x=>x.name==="Reversões de recebimentos")?.value).toBe(-90)
+    expect(r.limitations.join(" ")).toContain("Lançamentos sem classificação comprovada: 0.")
+  })
   it("DRE source movements reconcile to each exact signed classification",async()=>{
     const dre=await report("dre")
     for(const group of dre.rows){
