@@ -69,8 +69,9 @@ const itemResponse = z.object({
   })).nullish(),
 })
 
-const multigetResponse = z.array(z.object({ code: z.number().int(), body: z.unknown() })).max(PAGE_SIZE)
-const itemFields = Object.keys(itemResponse.shape).join(",")
+// A documentação não diz se `status_code` continua vindo quando `attributes` só pede campos de `body`.
+const bulkResponse = z.array(z.object({ status_code: z.number().int().nullish(), body: z.unknown() })).max(PAGE_SIZE)
+const itemFields = Object.keys(itemResponse.shape).map((field) => `body.${field}`).join(",")
 
 // Apps com permissões funcionais recebem, além de read e offline_access, uma URN por
 // domínio (ex.: urn:ml:mktp:publish-sync:/read-only). Escrita e Mercado Pago ficam de fora.
@@ -241,16 +242,18 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
       throw communicationFailure("pagination", ["missing_scroll", page.paging ? "total_above_page" : "missing_total"])
     }
     const lookup = new URLSearchParams({ ids: page.results.join(","), attributes: itemFields })
-    const batch = parse(multigetResponse, await this.request(`/items?${lookup}`, { accessToken }), "/items")
+    const batch = parse(bulkResponse, await this.request(`/items/bulk?${lookup}`, { accessToken }), "/items/bulk")
     if (batch.length !== page.results.length) throw communicationFailure("item_status", ["missing_item"])
     const items = new Map<string, MarketplaceReadListing>()
     for (const entry of batch) {
-      if (entry.code === 404 || entry.code === 410) continue
-      if (entry.code === 401) throw new MeliFailure("reconnect_required")
-      if (entry.code === 403) throw new MeliFailure("insufficient_permissions")
-      if (entry.code === 429) throw new MeliFailure("rate_limited", 30)
-      if (entry.code !== 200) throw communicationFailure("item_status", [`status:${entry.code}`])
-      const item = parse(itemResponse, entry.body, "/items")
+      // Sem status, só vale como sucesso se o corpo for um anúncio completo deste vendedor, conferido abaixo.
+      const status = entry.status_code ?? 200
+      if (status === 404 || status === 410) continue
+      if (status === 401) throw new MeliFailure("reconnect_required")
+      if (status === 403) throw new MeliFailure("insufficient_permissions")
+      if (status === 429) throw new MeliFailure("rate_limited", 30)
+      if (status !== 200) throw communicationFailure("item_status", [`status:${status}`])
+      const item = parse(itemResponse, entry.body, "/items/bulk")
       if (item.seller_id !== sellerId || !page.results.includes(item.id) || items.has(item.id)) {
         throw new MeliFailure("account_mismatch")
       }

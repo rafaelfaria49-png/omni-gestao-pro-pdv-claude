@@ -119,15 +119,19 @@ globalThis.fetch = async (input, init) => {
       scroll_id: scroll === "qa-scroll-2" ? null : scroll ? "qa-scroll-2" : "qa-scroll-1",
     })
   }
-  if (req.method === "GET" && url.pathname === "/items") {
+  // O `/items?ids=` foi desligado pelo canal (410): aqui ele cai em "unexpected" e reprova o E2E.
+  if (req.method === "GET" && url.pathname === "/items/bulk") {
     emit("multiget")
+    if (!url.searchParams.get("attributes")?.split(",").every((field) => field.startsWith("body."))) {
+      return Response.json({ error: "parametros_invalidos" }, { status: 400 })
+    }
     const item = url.searchParams.get("ids")
     if (kind === "catalog") {
-      return Response.json((item ?? "").split(",").map((itemId) => Object.hasOwn(catalogItems, itemId) ? { code: 200, body: {
+      return Response.json((item ?? "").split(",").map((itemId) => Object.hasOwn(catalogItems, itemId) ? { id: itemId, status_code: 200, body: {
         id: itemId, seller_id: id, status: "active", currency_id: "BRL", category_id: "MLB43", ...catalogItems[itemId],
-      } } : { code: 404, body: null }))
+      } } : { id: itemId, status_code: 404, body: null }))
     }
-    return Response.json([{ code: 200, body: {
+    return Response.json([{ id: item, status_code: 200, body: {
       id: item, seller_id: id, status: "active", currency_id: "BRL", price: 69.9, available_quantity: 7, category_id: "MLB42",
       attributes: [{ id: "COLOR", value_name: "Azul" }, { id: "SELLER_SKU", value_name: "SKU-QA" }],
       ...(item === "MLB7401" ? {

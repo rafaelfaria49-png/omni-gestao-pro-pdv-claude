@@ -5,7 +5,7 @@
 A M02 grava localmente os anúncios do vendedor conectado e permite associá-los, com confirmação humana, a produtos ou
 variantes da mesma unidade. Tudo é **somente leitura no Mercado Livre**: nenhuma chamada de escrita ao canal, nenhum
 produto criado, nenhum estoque, preço ou anúncio alterado. A leitura usa os contratos oficiais já entregues na M01
-(`/users/{id}/items/search` com `search_type=scan` e multiget `/items?ids=`), incluindo renovação de token, limites e
+(`/users/{id}/items/search` com `search_type=scan` e consulta em lote `/items/bulk?ids=`), incluindo renovação de token, limites e
 cursor selado.
 
 ## Dados (migration `20261203100000_marketplace_meli_m02_importacao_vinculos`, só aditiva)
