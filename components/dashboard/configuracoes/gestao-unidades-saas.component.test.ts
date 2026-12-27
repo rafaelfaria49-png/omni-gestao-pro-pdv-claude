@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 type Guarda = { temRascunhoSujo: () => boolean; solicitarSaida: (trocar: () => void, d: string) => string }
 const h = vi.hoisted(() => ({
@@ -84,6 +84,19 @@ describe("rodapé do cupom", () => {
     responderRodape = async () => json({ settings: { receiptFooter: "Obrigado!" } })
     fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
     await waitFor(() => expect(rodape().value).toBe("Obrigado!"))
+  })
+  it("resposta atrasada de uma loja não aparece na outra", async () => {
+    responderRodape = async () => json({}, 500)
+    await abrir()
+    let atrasada!: (r: Response) => void
+    responderRodape = () => new Promise((ok) => { atrasada = ok })
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }))
+    responderRodape = async () => json({ settings: { receiptFooter: "Rodapé da Dois" } })
+    const cartao = screen.getByText("Loja Dois").closest('[role="button"]')!
+    fireEvent.click([...cartao.querySelectorAll("button")].find((b) => b.textContent === "Gerenciar")!)
+    await waitFor(() => expect(rodape().value).toBe("Rodapé da Dois"))
+    await act(async () => atrasada(json({ settings: { receiptFooter: "Rodapé da Um" } })))
+    expect(rodape().value).toBe("Rodapé da Dois")
   })
   it("editar só o rodapé grava só o rodapé; apagar de propósito também funciona", async () => {
     await abrir()

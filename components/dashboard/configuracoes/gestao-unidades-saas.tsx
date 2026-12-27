@@ -213,7 +213,11 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
     if (stores.some((s) => s.id === lojaAtivaId)) setSelectedId(lojaAtivaId)
   }, [stores, lojaAtivaId])
 
-  const loadFooter = useCallback(async (storeId: string, signal?: AbortSignal) => {
+  // Só a consulta mais recente vale: a resposta de uma unidade nunca aparece em outra.
+  const footerRequest = useRef<AbortController | null>(null)
+  const loadFooter = useCallback(async (storeId: string) => {
+    footerRequest.current?.abort()
+    const { signal } = (footerRequest.current = new AbortController())
     setFooter(FOOTER_LOADING)
     try {
       const r = await fetch(`/api/stores/${encodeURIComponent(storeId)}/settings`, {
@@ -223,11 +227,11 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
       })
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const j = (await r.json()) as { settings?: { receiptFooter?: string | null } | null }
-      if (signal?.aborted) return
+      if (signal.aborted) return
       const value = j.settings?.receiptFooter || ""
       setFooter({ status: "ready", value, saved: value })
     } catch {
-      if (!signal?.aborted) setFooter({ status: "error", value: "", saved: "" })
+      if (!signal.aborted) setFooter({ status: "error", value: "", saved: "" })
     }
   }, [])
 
@@ -238,9 +242,8 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
       return
     }
     setDraft(draftFromStore(selected))
-    const ac = new AbortController()
-    void loadFooter(selected.id, ac.signal)
-    return () => ac.abort()
+    void loadFooter(selected.id)
+    return () => footerRequest.current?.abort()
   }, [selected?.id, loadFooter])
 
   const save = async () => {
