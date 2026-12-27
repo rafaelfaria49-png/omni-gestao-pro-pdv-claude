@@ -7,16 +7,11 @@
  *
  * Função pura, sem React: o estado do menu é derivado de dados, não de `useState`.
  *
- * ── Por que Troca e Devolução ficam bloqueadas AQUI ────────────────────────────
- * Não é falta de backend: `TrocasDevolucao` + `POST /api/ops/devolucao` são reais e
- * continuam disponíveis no PDV (F8). O bloqueio é do CONTEXTO: a Conferência é a tela
- * em que o operador está contando a gaveta, e uma devolução paga em dinheiro tira
- * dinheiro dessa mesma gaveta SEM que o fechamento consiga recalcular o esperado —
- * `DevolucaoVenda` não persiste a forma de pagamento do reembolso e
- * `aggregateCaixaOperacoes` (lib/caixa-fechamento-resumo.ts) não tem ramo `devolucao`.
- * Ligar o botão aqui produziria uma quebra de caixa falsa do valor devolvido. Fechar
- * essa lacuna exige campo novo em `DevolucaoVenda` → migration → fora do escopo
- * protegido do GOAL (§35). Documentado em `ACAO_BLOQUEADA_POS_VENDA`.
+ * ── Troca, Devolução e Corrigir ────────────────────────────────────────────────
+ * Troca e Devolução ficaram travadas aqui enquanto o fechamento não sabia descontar o
+ * reembolso. Hoje a forma do reembolso é gravada e `resumoDevolucoesCaixa` já abate
+ * dinheiro e Pix devolvidos do esperado, na tela e no fechamento. Corrigir venda usa a
+ * mesma janela e as mesmas rotas do Histórico de Vendas.
  *
  * ── Por que "Estornar" e não "Cancelar" ───────────────────────────────────────
  * O domínio tem UM conceito de reversão de venda: `POST /api/vendas/[id]/cancelar`,
@@ -32,6 +27,9 @@ export type AcaoVendaKey =
   | "historico"
   | "reimprimir"
   | "copiar"
+  | "documentos"
+  | "corrigir"
+  | "corrigirProdutos"
   | "troca"
   | "devolucao"
   | "estorno"
@@ -59,9 +57,10 @@ export const FISCAL_BLOQUEIA_ESTORNO: readonly string[] = [
   "BLOQUEADA_FISCAL",
 ] as const
 
-export const ACAO_BLOQUEADA_POS_VENDA =
-  "Indisponível durante a contagem: o reembolso altera a gaveta e o fechamento ainda não recalcula esse valor. Use Troca/Devolução no PDV."
+export const ACAO_BLOQUEADA_JA_DEVOLVIDA = "Todos os itens já foram devolvidos"
 
+/** A correção de itens não enxerga devoluções: mexeria no estoque pela segunda vez. */
+export const ACAO_BLOQUEADA_COM_DEVOLUCAO = "Venda com devolução: os produtos não podem mais ser corrigidos"
 export const ACAO_BLOQUEADA_JA_ESTORNADA = "Venda já estornada"
 export const ACAO_BLOQUEADA_SESSAO_FECHADA = "Sessão de caixa já fechada"
 export const ACAO_BLOQUEADA_NAO_SINCRONIZADA = "Venda ainda não sincronizada com o servidor"
@@ -91,8 +90,6 @@ export type AvaliarAcoesInput = {
    */
   recebivelQuitado?: boolean
 }
-
-const BLOQUEADA: AcaoVendaEstado = { habilitada: false, motivo: ACAO_BLOQUEADA_POS_VENDA }
 
 /**
  * Estado de cada item do menu ⋮ para UMA venda.
@@ -126,6 +123,19 @@ export function avaliarAcoesVenda(input: AvaliarAcoesInput): Record<AcaoVendaKey
             ? { habilitada: false, motivo: ACAO_BLOQUEADA_SESSAO_FECHADA }
             : { habilitada: true }
 
+  const bloqueio = semServidor
+    ? ACAO_BLOQUEADA_NAO_SINCRONIZADA
+    : jaEstornada
+      ? ACAO_BLOQUEADA_JA_ESTORNADA
+      : null
+  const posVenda = (extra: string | null): AcaoVendaEstado => {
+    const motivo = bloqueio ?? extra ?? (input.sessaoAberta ? null : ACAO_BLOQUEADA_SESSAO_FECHADA)
+    return motivo ? { habilitada: false, motivo } : { habilitada: true }
+  }
+  const devolvida = status === "devolvida" ? ACAO_BLOQUEADA_JA_DEVOLVIDA : null
+  const trocaOuDevolucao = posVenda(devolvida)
+  const razaoFiscal = fiscalBloqueia ? ACAO_BLOQUEADA_FISCAL : null
+
   return {
     detalhes: consulta,
     historico: consulta,
@@ -133,8 +143,11 @@ export function avaliarAcoesVenda(input: AvaliarAcoesInput): Record<AcaoVendaKey
     // Copiar o número é offline e vale inclusive para a venda ainda pendente —
     // é justamente o dado que o operador precisa para tratar o caso no atendimento.
     copiar: { habilitada: true },
-    troca: BLOQUEADA,
-    devolucao: BLOQUEADA,
+    documentos: consulta,
+    corrigir: posVenda(razaoFiscal ?? devolvida),
+    corrigirProdutos: posVenda(razaoFiscal ?? devolvida ?? (status === "parcialmente_devolvida" ? ACAO_BLOQUEADA_COM_DEVOLUCAO : null)),
+    troca: trocaOuDevolucao,
+    devolucao: trocaOuDevolucao,
     estorno,
   }
 }
