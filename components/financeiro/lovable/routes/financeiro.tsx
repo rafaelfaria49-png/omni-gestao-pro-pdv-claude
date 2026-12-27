@@ -72,6 +72,7 @@ import {
   CalendarCheck,
   Scale,
   ListChecks,
+  Package,
 } from "lucide-react";
 import {
   Card,
@@ -449,7 +450,7 @@ function VisaoGeral() {
   const totalPagar = fluxoCaixa?.totalPagarAberto ?? summaryP?.totalAberto ?? 0;
   const entradas = fluxoCaixa?.entradasMes ?? analytics?.fluxoMensal?.at(-1)?.entrada ?? summaryR?.totalPago ?? 0;
   const saidas = fluxoCaixa?.saidasMes ?? analytics?.fluxoMensal?.at(-1)?.saida ?? summaryP?.totalPago ?? 0;
-  const lucro = entradas - saidas;
+  const sobra = entradas - saidas;
   const saldoReal = fluxoCaixa?.saldoAtual ?? null;
   const fluxoMensal = analytics?.fluxoMensal ?? [];
   const receitasOrigem = analytics?.receitasOrigem ?? [];
@@ -463,9 +464,11 @@ function VisaoGeral() {
 
   // DRE dados
   const drePeriodo = dre?.periodo.label ?? periodoResultado;
-  const dreComp = dre?.comparativo ?? null;
-  const dreTendencia = dre?.tendencia ?? "estavel";
-  const dreHistorico = dre?.historico6Meses ?? [];
+  const lucroMes = dre?.lucro ?? null;
+  const lucroAtual = lucroMes?.atual ?? null;
+  const semLucro = dre && !lucroMes ? "Não deu para calcular agora" : undefined;
+  const dreTendencia = lucroMes?.tendencia ?? "estavel";
+  const dreHistorico = lucroMes?.historico6Meses ?? [];
 
   // Alertas: fluxo-caixa + DRE gerencial, urgentes primeiro
   type AlertItem = { msg: string; val: string; urgente?: boolean };
@@ -501,7 +504,7 @@ function VisaoGeral() {
         }
         <StatCard title="A receber" value={fmtOrDash(totalReceber, showMoneyKpis)} hint="Em aberto" icon={ArrowDownCircle} tone="positive" />
         <StatCard title="A pagar" value={fmtOrDash(totalPagar, showMoneyKpis)} hint="Em aberto" icon={ArrowUpCircle} tone="negative" />
-        <StatCard title="Resultado do mês" value={fmtOrDash(lucro, showMoneyKpis)} hint={periodoResultado} icon={TrendingUp} tone={lucro >= 0 ? "positive" : "negative"} />
+        <StatCard title="Sobra do mês" value={fmtOrDash(sobra, showMoneyKpis)} hint={`Entrou − saiu · ${periodoResultado}`} icon={TrendingUp} tone={sobra >= 0 ? "positive" : "negative"} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -535,29 +538,43 @@ function VisaoGeral() {
           </AlertDescription>
         </Alert>
       ) : (
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <DRECard
           title="Receita líquida"
-          value={dre ? fmt(dre.receitaBruta) : "—"}
+          value={dre ? fmt(lucroAtual?.receita ?? dre.receitaBruta) : "—"}
           hint={drePeriodo}
           icon={ArrowDownCircle}
           tone={dre && dre.receitaBruta > 0 ? "positive" : "default"}
-          badge={dreComp ? crescBadge(dreComp.receitaCrescimento) : undefined}
+          badge={lucroMes ? crescBadge(lucroMes.receitaCrescimento) : undefined}
+        />
+        <DRECard
+          title="Produtos e peças"
+          value={lucroAtual ? fmt(lucroAtual.custo) : "—"}
+          hint={semLucro ?? (lucroAtual?.itensSemCusto ? `${lucroAtual.itensSemCusto} ${lucroAtual.itensSemCusto === 1 ? "item saiu" : "itens saíram"} sem custo cadastrado` : "Custo do que foi vendido e usado nas O.S.")}
+          icon={Package}
+          tone={lucroAtual?.itensSemCusto ? "warning" : "default"}
+        />
+        <DRECard
+          title="Despesas"
+          value={lucroAtual ? fmt(lucroAtual.despesas) : "—"}
+          hint={semLucro ?? (lucroAtual?.comprasMercadoria ? `Fora ${fmt(lucroAtual.comprasMercadoria)} em compras de mercadoria` : "Sem as compras de mercadoria")}
+          icon={ArrowUpCircle}
+          tone="default"
         />
         <DRECard
           title="Lucro líquido"
-          value={dre ? fmt(dre.lucroLiquido) : "—"}
-          hint={dre && dreComp ? `Ant.: ${fmt(dreComp.lucroMesAnterior)}` : undefined}
+          value={lucroAtual ? fmt(lucroAtual.lucro) : "—"}
+          hint={semLucro ?? (lucroMes ? `Receita − custo − despesas · Ant.: ${fmt(lucroMes.anterior.lucro)}` : undefined)}
           icon={PiggyBank}
-          tone={dre && dre.lucroLiquido > 0 ? "positive" : dre && dre.lucroLiquido < 0 ? "negative" : "default"}
-          badge={dreComp ? crescBadge(dreComp.lucroCrescimento) : undefined}
+          tone={lucroAtual && lucroAtual.lucro > 0 ? "positive" : lucroAtual && lucroAtual.lucro < 0 ? "negative" : "default"}
+          badge={lucroMes ? crescBadge(lucroMes.lucroCrescimento) : undefined}
         />
         <DRECard
           title="Margem líquida"
-          value={dre ? `${dre.margemLiquida.toFixed(1)}%` : "—"}
-          hint={dre ? (dre.margemLiquida >= 10 ? "Saudável (≥10%)" : dre.margemLiquida > 0 ? "Atenção (<10%)" : "Prejuízo") : undefined}
+          value={lucroAtual ? `${lucroAtual.margem.toFixed(1)}%` : "—"}
+          hint={semLucro ?? (!lucroAtual || lucroAtual.receita <= 0 ? undefined : lucroAtual.margem >= 10 ? "Saudável (≥10%)" : lucroAtual.margem > 0 ? "Atenção (<10%)" : "Prejuízo")}
           icon={Percent}
-          tone={dre && dre.margemLiquida >= 15 ? "positive" : dre && dre.margemLiquida > 0 ? "warning" : dre && dre.margemLiquida <= 0 ? "negative" : "default"}
+          tone={!lucroAtual || lucroAtual.receita <= 0 ? "default" : lucroAtual.margem >= 15 ? "positive" : lucroAtual.margem > 0 ? "warning" : "negative"}
         />
         <DRECard
           title="Ticket médio"
@@ -612,9 +629,9 @@ function VisaoGeral() {
             <CardHeader className="pb-2">
               <div className="flex items-center gap-2">
                 <BarChart3 className="h-4 w-4 text-primary" />
-                <CardTitle className="text-base">Receita · Despesa · Lucro</CardTitle>
+                <CardTitle className="text-base">Receita · Custos · Lucro</CardTitle>
               </div>
-              <CardDescription>Últimos 6 meses (DRE)</CardDescription>
+              <CardDescription>Últimos 6 meses, já com o custo das peças</CardDescription>
             </CardHeader>
             <CardContent className="h-64 min-w-0">
               <ResponsiveContainer width="100%" height="100%">
@@ -625,7 +642,7 @@ function VisaoGeral() {
                   <Tooltip contentStyle={CHART_TOOLTIP_STYLE} formatter={(value: number) => [fmt(value)]} cursor={{ fill: "var(--color-muted)", opacity: 0.4 }} />
                   <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" iconSize={8} />
                   <Bar dataKey="receita" name="Receita" fill={CHART_POS} opacity={0.9} radius={[5, 5, 0, 0]} maxBarSize={28} />
-                  <Bar dataKey="despesa" name="Despesa" fill={CHART_NEG} opacity={0.75} radius={[5, 5, 0, 0]} maxBarSize={28} />
+                  <Bar dataKey="despesa" name="Custo e despesas" fill={CHART_NEG} opacity={0.75} radius={[5, 5, 0, 0]} maxBarSize={28} />
                   <Line type="monotone" dataKey="lucro" name="Lucro" stroke="var(--color-primary)" strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 5 }} />
                   <ReferenceLine y={0} stroke="var(--color-border)" strokeDasharray="4 2" />
                 </ComposedChart>
@@ -1846,8 +1863,13 @@ function Relatorios() {
 
   const receitaBruta = ind?.receitaTotal ?? summaryR?.totalPago ?? 0;
   const despesas = ind?.despesaTotal ?? summaryP?.totalPago ?? 0;
-  const lucroLiquido = ind?.lucroLiquido ?? receitaBruta - despesas;
-  const margem = ind?.margemLiquida ?? (receitaBruta > 0 ? (lucroLiquido / receitaBruta) * 100 : 0);
+  // Lucro com o custo do que saiu; com uma carteira escolhida só existe o que entrou menos o que saiu.
+  const lucroReal = relatorios.resumo?.lucro ?? null;
+  const lucroLiquido = lucroReal?.lucro ?? ind?.lucroLiquido ?? receitaBruta - despesas;
+  const margem = lucroReal?.margem ?? ind?.margemLiquida ?? (receitaBruta > 0 ? (lucroLiquido / receitaBruta) * 100 : 0);
+  const contaDoLucro = lucroReal
+    ? `Custo ${fmt(lucroReal.custo)} · despesas ${fmt(lucroReal.despesas)}${lucroReal.itensSemCusto ? ` · ${lucroReal.itensSemCusto} sem custo cadastrado` : ""}`
+    : "Entrou − saiu, sem o custo das peças";
 
   const hasRelKpiBase = relatorios.resumo != null || summaryR != null || summaryP != null;
 
@@ -1868,9 +1890,9 @@ function Relatorios() {
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <KPICard label="Receita total" value={hasRelKpiBase ? fmt(receitaBruta) : "—"} color="text-success" sub={ind?.crescimentoMensal !== undefined ? `${pctStr(ind.crescimentoMensal)} vs mês ant.` : undefined} />
-            <KPICard label="Despesa total" value={hasRelKpiBase ? fmt(despesas) : "—"} color="text-destructive" />
-            <KPICard label="Lucro líquido" value={hasRelKpiBase ? fmt(lucroLiquido) : "—"} color={lucroLiquido >= 0 ? "text-success" : "text-destructive"} />
-            <KPICard label="Margem líquida" value={hasRelKpiBase ? `${margem.toFixed(1)}%` : "—"} color={margem >= 20 ? "text-success" : margem >= 0 ? "text-warning" : "text-destructive"} />
+            <KPICard label="Despesa total" value={hasRelKpiBase ? fmt(despesas) : "—"} color="text-destructive" sub={lucroReal?.comprasMercadoria ? `Com ${fmt(lucroReal.comprasMercadoria)} em compras de mercadoria` : undefined} />
+            <KPICard label={lucroReal ? "Lucro líquido" : "Sobra"} value={hasRelKpiBase ? fmt(lucroLiquido) : "—"} color={lucroLiquido >= 0 ? "text-success" : "text-destructive"} sub={hasRelKpiBase ? contaDoLucro : undefined} />
+            <KPICard label={lucroReal ? "Margem líquida" : "Margem da sobra"} value={hasRelKpiBase ? `${margem.toFixed(1)}%` : "—"} color={margem >= 20 ? "text-success" : margem >= 0 ? "text-warning" : "text-destructive"} />
             <KPICard label="Ticket médio" value={ind?.ticketMedio != null ? fmt(ind.ticketMedio) : "—"} />
             <KPICard label="Saldo consolidado" value={ind?.saldoConsolidado != null ? fmt(ind.saldoConsolidado) : "—"} />
             <KPICard label="A receber" value={ind?.receberPendente != null ? fmt(ind.receberPendente) : "—"} />
@@ -1886,7 +1908,7 @@ function Relatorios() {
             Comparativo Mensal
             <ExportButton tipo="movimentacoes" label="" />
           </CardTitle>
-          <CardDescription className="text-xs">Últimos 12 meses — receita, despesa e lucro</CardDescription>
+          <CardDescription className="text-xs">Últimos 12 meses — o que entrou, o que saiu e a sobra</CardDescription>
         </CardHeader>
         <CardContent className="h-72 min-w-0">
           {comparativoMensal.length === 0 ? (
@@ -1906,7 +1928,7 @@ function Relatorios() {
                 <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" iconSize={8} />
                 <Bar dataKey="entrada" name="Receita" fill={CHART_POS} radius={[4, 4, 0, 0]} opacity={0.9} maxBarSize={26} />
                 <Bar dataKey="saida" name="Despesa" fill={CHART_NEG} radius={[4, 4, 0, 0]} opacity={0.8} maxBarSize={26} />
-                <Line type="monotone" dataKey="lucro" name="Lucro" stroke="var(--color-primary)" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} />
+                <Line type="monotone" dataKey="lucro" name="Sobra" stroke="var(--color-primary)" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} />
               </ComposedChart>
             </ResponsiveContainer>
           )}

@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/generated/prisma"
 import { getEnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import { comLeituraFinanceira, requireLeituraFinanceiraEmpresa, FinanceiroReadError } from "./read-scope"
-import { isOrigemTransferenciaInterna, isOrigemEstornoPagar, isOrigemEstornoReceber, isOrigemDevolucaoPdv } from "@/lib/financeiro/services/movimentacao-financeira-classify"
+import { isOrigemTransferenciaInterna, isOrigemEstornoPagar, isOrigemEstornoReceber, isOrigemDevolucaoPdv, isOrigemCancelamentoVenda } from "@/lib/financeiro/services/movimentacao-financeira-classify"
 import {
   centavosConsulta, saldoTituloConsulta, reaisConsulta, objetoConsulta, diaNoFusoConsulta, diaVencimentoConsulta,
   intervaloConsulta, validarCompensacaoLegada, FUSO_FINANCEIRO, VERSAO_CALCULO_FINANCEIRO, ConsultaFinanceiraError,
@@ -201,14 +201,17 @@ async function carregarConsulta(db: Prisma.TransactionClient, scope: Scope, raw:
     const original = m.compensaMovimentacaoId ? movMap.get(m.compensaMovimentacaoId)! : m
     const transferencia = isOrigemTransferenciaInterna(original.origem)
     const estornoPagar = m.compensaMovimentacaoId ? original.tipo === "saida" : isOrigemEstornoPagar(m.origem)
-    const estornoReceber = m.compensaMovimentacaoId ? original.tipo === "entrada" : isOrigemEstornoReceber(m.origem) || isOrigemDevolucaoPdv(m.origem)
+    // Venda cancelada abate receita sem a trava de lastro: a venda pode ser anterior ao que o ledger alcança.
+    const vendaCancelada = !m.compensaMovimentacaoId && m.tipo === "saida" && isOrigemCancelamentoVenda(m.origem)
+    const estornoReceber = m.compensaMovimentacaoId ? original.tipo === "entrada"
+      : vendaCancelada || isOrigemEstornoReceber(m.origem) || isOrigemDevolucaoPdv(m.origem)
     const origemPagar = Boolean(original.pagarTituloId || (!original.receberTituloId && original.tipo === "saida"
-      && !isOrigemEstornoReceber(original.origem) && !isOrigemDevolucaoPdv(original.origem)))
+      && !isOrigemEstornoReceber(original.origem) && !isOrigemDevolucaoPdv(original.origem) && !isOrigemCancelamentoVenda(original.origem)))
     const tituloOrigem = comRegistro("movimentacoes_financeiras", m.id, () => original.pagarTituloId ? pagarMap.get(original.pagarTituloId)
       : original.receberTituloId ? receberMap.get(original.receberTituloId)
       : original.referenciaId ? (origemPagar ? tituloPorReferencia(pagarMap, pagarPorChave, original.referenciaId)
         : tituloPorReferencia(receberMap, receberPorChave, original.referenciaId)) : undefined)
-    if ((estornoPagar || estornoReceber) && !m.compensaMovimentacaoId) {
+    if ((estornoPagar || estornoReceber) && !vendaCancelada && !m.compensaMovimentacaoId) {
       // Legado só compensa quando há lastro real no ledger (incluindo devolução PDV via vendaLocalId
       // e títulos com múltiplos recebimentos/pagamentos parciais) sem exceder o valor de lastro.
       comRegistro("movimentacoes_financeiras", m.id, () => {

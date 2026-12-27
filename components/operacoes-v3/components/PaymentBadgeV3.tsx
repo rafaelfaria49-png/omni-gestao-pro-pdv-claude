@@ -9,17 +9,9 @@ const CONFIG: Record<PagamentoEstado, { label: string; cls: string }> = {
   parcial: { label: "Parcial", cls: "border-[var(--ops-v3-info-bd)] bg-[var(--ops-v3-info-bg)] text-[var(--ops-v3-info-fg)]" },
   quitado: { label: "Quitado", cls: "border-[var(--ops-v3-success-bd)] bg-[var(--ops-v3-success-bg)] text-[var(--ops-v3-success-fg)]" },
   "sem-cobranca": { label: "Sem cobrança", cls: "border-[var(--ops-v3-input)] bg-[var(--ops-v3-muted-bg)] text-[var(--ops-v3-muted)]" },
-  "a-conectar": {
-    label: "Pagamento a conectar",
-    cls: "border-dashed border-[var(--ops-v3-dashed)] bg-[var(--ops-v3-soft)] text-[var(--ops-v3-muted)]",
-  },
 };
 
-/**
- * PaymentBadgeV3 — suporta os estados reais (aberto/parcial/quitado) para a fase
- * em que o Financeiro estiver acoplado. Nesta sprint, as telas só passam
- * `a-conectar` ou `sem-cobranca` (sem simular recebimento). Ver os-derive.pagamentoInfo.
- */
+/** Situação do pagamento da OS. O estado vem de `pagamentoEstado` (os-derive). */
 export function PaymentBadgeV3({
   estado,
   total,
