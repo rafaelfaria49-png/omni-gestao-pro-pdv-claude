@@ -53,6 +53,15 @@ describe("O.S. atrasada", () => {
     expect(isEmRisco(os({ sla: { prazo: daqui(5 * DIA), status: "ok" } }))).toBe(false);
   });
 
+  it("orçamento sem resposta não atrasa pelo prazo automático; com previsão combinada ou já em conserto, atrasa", () => {
+    const comercialV4 = { tipo: "orcamento_pre_os", statusComercial: "rascunho" };
+    const sla = { prazo: daqui(-DIA), status: "ok", origemV3: "automatico" };
+    expect(isAtrasada(os({ comercialV4, sla }))).toBe(false);
+    expect(isAtrasada(os({ comercialV4, sla: { ...sla, origemV3: "informada" } }))).toBe(true);
+    expect(isAtrasada(os({ status: "em_execucao", comercialV4, sla }))).toBe(true);
+    expect(isAtrasada(os({ sla }))).toBe(true);
+  });
+
   it("OS antiga sem prazo gravado não vira atrasada por causa da última alteração", () => {
     const ultimaAlteracao = daqui(-3 * DIA);
     expect(isAtrasada(os({ atualizadoEm: ultimaAlteracao, sla: { prazo: ultimaAlteracao, status: "ok" } }))).toBe(false);

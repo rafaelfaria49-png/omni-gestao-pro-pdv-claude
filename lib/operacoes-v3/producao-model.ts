@@ -13,6 +13,7 @@
 import type { OrdemServico } from "@/types/os";
 import { acaoPrimariaV3, statusV3FromOS, type AcaoStatusV3, type OperacaoStatusV3 } from "./status-machine";
 import { lerRecepcaoV3 } from "./workspace-model";
+import { isOrcamentoPreOsAtivoV4 } from "@/lib/operacoes-v4/orcamento-pre-os";
 import { lerEntregaV3 } from "./pos-venda-model";
 
 const HORA_MS = 3600000;
@@ -104,8 +105,15 @@ export interface SlaV3View {
   restanteMs?: number;
 }
 
+/** Orçamento que o cliente ainda não respondeu não tem conserto a entregar: o prazo automático de 2 dias não vale para ele. */
+function orcamentoSemPrazoCombinado(os: OrdemServico): boolean {
+  const st = statusV3FromOS(os);
+  return (st === "aberta" || st === "aguardando_aprovacao") && isOrcamentoPreOsAtivoV4(os)
+    && (os.sla as { origemV3?: unknown } | undefined)?.origemV3 === "automatico";
+}
+
 export function lerSlaV3(os: OrdemServico | null | undefined, now: Date = new Date()): SlaV3View {
-  if (!os) return { situacao: "sem_prazo" };
+  if (!os || orcamentoSemPrazoCombinado(os)) return { situacao: "sem_prazo" };
   const finalizada = !ativa(os);
   // OS antiga sem prazo gravado chega com a data da última alteração no lugar dele: isso não é prazo.
   const semPrazoGravado = !!os.sla?.prazo && os.sla.prazo === os.atualizadoEm;

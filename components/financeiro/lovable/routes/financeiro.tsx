@@ -1193,7 +1193,7 @@ function ContasPagar() {
     <NovaContaModal open={openNovo} onOpenChange={setOpenNovo} onSave={criarPagar} />
     <PagarContaModal
       open={modal === "pagar"}
-      onOpenChange={(v) => !v && setModal(null)}
+      onOpenChange={(v) => !v && !busy && setModal(null)}
       conta={selected}
       contas={pagarPedeConta ? carteiras.filter((c) => c.ativo && c.tipo !== "credito") : null}
       enviando={busy}
@@ -1201,7 +1201,7 @@ function ContasPagar() {
     />
     <MotivoPagarModal
       open={modal === "estorno" || modal === "excluir"}
-      onOpenChange={(v) => !v && setModal(null)}
+      onOpenChange={(v) => !v && !busy && setModal(null)}
       conta={selected}
       acao={modal === "excluir" ? "excluir" : "estorno"}
       enviando={busy}
@@ -4056,7 +4056,7 @@ function EstornoModal({
           <div className="space-y-1.5">
             <Label htmlFor="estorno-receber-motivo">Motivo</Label>
             <Select value={motivo} onValueChange={setMotivo}>
-              <SelectTrigger id="estorno-receber-motivo"><SelectValue /></SelectTrigger>
+              <SelectTrigger id="estorno-receber-motivo" className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="Erro de lançamento">Erro de lançamento</SelectItem>
                 <SelectItem value="Devolução ao cliente">Devolução ao cliente</SelectItem>
@@ -4218,6 +4218,9 @@ function RenegociarModal({
 
 /* ===================== Pagar / Estorno / Histórico (contas a pagar) ===================== */
 
+/** Sem descrição própria, a conta repete o nome do fornecedor: mostra uma vez só. */
+const identificacaoPagar = (c: ContaPagar) => [...new Set([c.fornecedor, c.descricao].filter(Boolean))].join(" — ");
+
 const MEIOS_PAGAR: MeioPagamentoGasto[] = ["pix", "dinheiro", "debito", "transferencia", "boleto"];
 
 function PagarContaModal({
@@ -4240,7 +4243,7 @@ function PagarContaModal({
       <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Registrar pagamento</DialogTitle>
-          <DialogDescription>{[conta.fornecedor, conta.descricao].filter(Boolean).join(" — ")}</DialogDescription>
+          <DialogDescription>{identificacaoPagar(conta)}</DialogDescription>
         </DialogHeader>
         {/* O conteúdo desmonta ao fechar: cada abertura começa limpa. */}
         <PagarContaFormulario key={conta.id} conta={conta} onCancelar={() => onOpenChange(false)} {...resto} />
@@ -4334,7 +4337,7 @@ function PagarContaFormulario({
             <div className="min-w-0 space-y-1.5">
               <Label htmlFor="pagar-meio">Como foi pago</Label>
               <Select value={meio ?? ""} onValueChange={(v) => escolherMeio(v as MeioPagamentoGasto)}>
-                <SelectTrigger id="pagar-meio"><SelectValue placeholder="Escolha" /></SelectTrigger>
+                <SelectTrigger id="pagar-meio" className="w-full"><SelectValue placeholder="Escolha" /></SelectTrigger>
                 <SelectContent>
                   {MEIOS_PAGAR.map((m) => <SelectItem key={m} value={m}>{rotuloMeioPagamento(m)}</SelectItem>)}
                 </SelectContent>
@@ -4343,7 +4346,7 @@ function PagarContaFormulario({
             <div className="min-w-0 space-y-1.5">
               <Label htmlFor="pagar-conta">De qual conta saiu</Label>
               <Select value={contaId} onValueChange={escolherConta} disabled={opcoes.length === 0}>
-                <SelectTrigger id="pagar-conta"><SelectValue placeholder="Escolha" /></SelectTrigger>
+                <SelectTrigger id="pagar-conta" className="w-full"><SelectValue placeholder="Escolha" /></SelectTrigger>
                 <SelectContent>
                   {opcoes.map((c) => <SelectItem key={c.id} value={c.id}>{c.nome}</SelectItem>)}
                 </SelectContent>
@@ -4365,7 +4368,7 @@ function PagarContaFormulario({
         </p>
       ) : null}
       <DialogFooter>
-        <Button variant="outline" onClick={onCancelar}>Cancelar</Button>
+        <Button variant="outline" onClick={onCancelar} disabled={enviando}>Cancelar</Button>
         <Button onClick={confirmar} disabled={!valorOk || !origemOk || enviando}>{enviando ? "Registrando…" : "Confirmar pagamento"}</Button>
       </DialogFooter>
     </>
@@ -4412,7 +4415,7 @@ function MotivoPagarModal({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{texto.titulo}</DialogTitle>
-          <DialogDescription>{[conta.fornecedor, conta.descricao, fmt(conta.valor)].filter(Boolean).join(" — ")}</DialogDescription>
+          <DialogDescription>{identificacaoPagar(conta)} — {fmt(conta.valor)}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
