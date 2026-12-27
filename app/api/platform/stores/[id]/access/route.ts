@@ -8,7 +8,7 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const session = await auth()
-  if (!isPlatformSession(session) || session?.user.mustChangePassword) return NextResponse.json({ ok: false, error: "Somente a plataforma altera módulos." }, { status: 403 })
+  if (!session || !isPlatformSession(session) || session.user.mustChangePassword) return NextResponse.json({ ok: false, error: "Somente a plataforma altera módulos." }, { status: 403 })
   const raw = await req.json().catch(() => null)
   const policy = parseModuleAccess(raw)
   if (!policy || Object.keys(raw).some((k) => !["version", "modules"].includes(k))) return NextResponse.json({ ok: false, error: "Política inválida." }, { status: 400 })
