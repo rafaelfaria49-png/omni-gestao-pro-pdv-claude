@@ -24,6 +24,7 @@ import { autorizacaoSessaoWeb } from "@/lib/gestor-money-assistente/adaptador-se
 import { lojaServidor } from "@/lib/gestor-money-assistente/loja-servidor"
 import { parseReportQuery, saoPauloDay, saoPauloDayStart, type ReportKind } from "@/lib/relatorios/contracts"
 import { buildReport } from "@/lib/relatorios/service"
+import { devolvidoEmVendasParciais } from "@/lib/vendas/devolvido-parcial"
 import { somarDias } from "@/lib/gestor-money-assistente/datas"
 
 const id = randomUUID().slice(0, 8)
@@ -122,6 +123,11 @@ describe.skipIf(!dbUrl)("Assistente sobre a loja com PostgreSQL descartável", (
       expect([v.quantidade, Number(v.totalCentavos) / 100, Number(v.devolvidoCentavos) / 100])
         .toEqual([g.metrica("salesCount"), g.metrica("salesGross"), g.metrica("salesReturns")])
     }
+  })
+
+  it("faturamento do Histórico e do Painel: da venda parcialmente devolvida sai só o que voltou", { timeout: 30_000 }, async () => {
+    const voltou = (storeId: string) => devolvidoEmVendasParciais(storeId, {}).then((v) => v.map((d) => d.devolvido))
+    expect([await voltou(A), await voltou(B)]).toEqual([[20], []])
   })
 
   it("produtos iguais aos do relatório, com busca por mais de uma palavra", { timeout: 30_000 }, async () => {
