@@ -49,12 +49,23 @@ export function normalizeGtin(value: string | null | undefined): string | null {
   return (10 - (sum % 10)) % 10 === Number(digits.at(-1)) ? digits.padStart(14, "0") : null
 }
 
-/** Grafias equivalentes do mesmo GTIN (zeros à esquerda) para consultar códigos gravados como texto. */
+/** O canal junta no mesmo campo, com vírgula, os vários GTINs do anúncio (ex.: unidade e caixa). */
+function listingGtins(value: string | null | undefined): string[] {
+  return Array.from(new Set((value ?? "").split(",").flatMap((code) => normalizeGtin(code) ?? [])))
+}
+
+/** Grafias equivalentes de cada GTIN do anúncio (zeros à esquerda) para consultar códigos gravados como texto. */
 export function gtinForms(value: string | null | undefined): string[] {
-  const gtin = normalizeGtin(value)
-  if (!gtin) return []
-  const stripped = gtin.replace(/^0+/, "")
-  return [8, 12, 13, 14].filter((length) => stripped.length <= length).map((length) => stripped.padStart(length, "0"))
+  return listingGtins(value).flatMap((gtin) => {
+    const stripped = gtin.replace(/^0+/, "")
+    return [8, 12, 13, 14].filter((length) => stripped.length <= length).map((length) => stripped.padStart(length, "0"))
+  })
+}
+
+/** O código de barras do produto é um dos GTINs do anúncio. */
+export function sharesGtin(listing: string | null, barcode: string | null): boolean {
+  const code = normalizeGtin(barcode)
+  return code !== null && listingGtins(listing).includes(code)
 }
 
 export function flattenListing(listing: MarketplaceReadListing): ExternalListingRow[] {
@@ -70,17 +81,18 @@ export function flattenListing(listing: MarketplaceReadListing): ExternalListing
   if (!listing.variations.length) {
     return [{
       ...base, externalVariationId: "", title, price: listing.price, availableQuantity: listing.availableQuantity,
-      sku: text(listing.sku, 200), sellerCustomField: text(listing.sellerCustomField, 200), gtin: text(listing.gtin, 40),
+      sku: text(listing.sku, 200), sellerCustomField: text(listing.sellerCustomField, 200), gtin: text(listing.gtin, 500),
       color: text(listing.color, 120), size: text(listing.size, 120), imageUrl: listing.images[0] ?? null,
     }]
   }
-  // O SKU do anúncio-pai não identifica uma variação; cada variação usa só os próprios códigos.
+  // Cada variação usa os próprios códigos; só o GTIN do anúncio-pai serve, e apenas à variação única.
+  const inheritedGtin = listing.variations.length === 1 ? listing.gtin : null
   return listing.variations.map((variation) => {
     const label = [variation.color, variation.size].filter(Boolean).join(" · ")
     return {
       ...base, externalVariationId: variation.id, title: text(label ? `${title} · ${label}` : title, 300) ?? title,
       price: variation.price ?? listing.price, availableQuantity: variation.availableQuantity,
-      sku: text(variation.sku, 200), sellerCustomField: text(variation.sellerCustomField, 200), gtin: text(variation.gtin, 40),
+      sku: text(variation.sku, 200), sellerCustomField: text(variation.sellerCustomField, 200), gtin: text(variation.gtin ?? inheritedGtin, 500),
       color: text(variation.color, 120), size: text(variation.size, 120),
       imageUrl: variation.images[0] ?? listing.images[0] ?? null,
     }
@@ -131,7 +143,6 @@ export function matchedByFor(
 ): "sku" | "gtin" | "manual" {
   const sku = normalizeSku(row.sku)
   if (sku && target.skus.some((value) => normalizeSku(value) === sku)) return "sku"
-  const gtin = normalizeGtin(row.gtin)
-  if (gtin && target.gtins.some((value) => normalizeGtin(value) === gtin)) return "gtin"
+  if (target.gtins.some((value) => sharesGtin(row.gtin, value))) return "gtin"
   return "manual"
 }
