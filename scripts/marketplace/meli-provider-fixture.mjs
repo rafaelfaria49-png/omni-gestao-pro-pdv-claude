@@ -20,7 +20,7 @@ const catalogItems = {
     variations: [
       { id: 811, available_quantity: 2, attributes: [{ id: "SELLER_SKU", value_name: "TEN-38-QA" }],
         attribute_combinations: [{ id: "COLOR", value_name: "Preto" }, { id: "SIZE", value_name: "38" }] },
-      { id: 812, available_quantity: 3, attributes: [{ id: "SELLER_SKU", value_name: "AMB-QA" }, { id: "GTIN", value_name: "7891234567895" }],
+      { id: 812, available_quantity: 3, attributes: [{ id: "SELLER_SKU", value_name: "AMB-QA" }, { id: "GTIN", value_name: "17891234567892,7891234567895" }],
         attribute_combinations: [{ id: "COLOR", value_name: "Preto" }, { id: "SIZE", value_name: "40" }] },
     ],
   },

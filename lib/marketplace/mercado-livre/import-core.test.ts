@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { MarketplaceReadListing } from "../read-only-types"
 import {
-  classifySuggestions, flattenListing, gtinForms, matchedByFor, mergeCandidates, normalizeGtin, normalizeSku, rowChanged,
+  classifySuggestions, flattenListing, gtinForms, matchedByFor, mergeCandidates, normalizeGtin, normalizeSku, rowChanged, sharesGtin,
   type LinkCandidate,
 } from "./import-core"
 
@@ -38,6 +38,13 @@ describe("normalização de códigos", () => {
     expect(gtinForms("036000291452")).toEqual(["036000291452", "0036000291452", "00036000291452"])
     expect(gtinForms("inválido")).toEqual([])
   })
+
+  it("usa cada GTIN válido quando o canal manda vários no mesmo campo", () => {
+    expect(gtinForms("7896965256049, 27896965256043,7896965256049,123")).toEqual(["7896965256049", "07896965256049", "27896965256043"])
+    expect(sharesGtin("7896965256049,27896965256043", "27896965256043")).toBe(true)
+    expect(sharesGtin("7896965256049,27896965256043", "7891234567895")).toBe(false)
+    expect(sharesGtin("123,", "123")).toBe(false)
+  })
 })
 
 describe("projeção local", () => {
@@ -58,6 +65,19 @@ describe("projeção local", () => {
       ["401", "Camiseta clássica · Azul · M", "SKU-AZUL-M", 69.9, null],
       ["402", "Camiseta clássica · Azul · G", null, 79.9, "96385074"],
     ])
+  })
+
+  it("herda o GTIN do anúncio-pai só quando a variação é única e não tem o próprio", () => {
+    const variation = { id: "401", price: null, availableQuantity: 1, sku: null, sellerCustomField: null, color: null, size: null, gtin: null, images: [] }
+    const codes = (variations: typeof listing.variations) => flattenListing({ ...listing, variations }).map((row) => [row.sku, row.gtin])
+    expect(codes([variation])).toEqual([[null, "7891234567895"]])
+    expect(codes([{ ...variation, gtin: "96385074" }])).toEqual([[null, "96385074"]])
+    expect(codes([variation, { ...variation, id: "402" }])).toEqual([[null, null], [null, null]])
+  })
+
+  it("não corta a lista de GTINs do anúncio", () => {
+    const gtin = Array(4).fill("7891234567895").join(",")
+    expect(flattenListing({ ...listing, gtin })[0].gtin).toBe(gtin)
   })
 
   it("detecta mudança em qualquer campo comparado", () => {
@@ -86,6 +106,7 @@ describe("sugestões", () => {
   it("registra a origem do vínculo calculada no servidor", () => {
     expect(matchedByFor({ sku: "sku-qa", gtin: null }, { skus: ["SKU-QA"], gtins: [] })).toBe("sku")
     expect(matchedByFor({ sku: null, gtin: "036000291452" }, { skus: [null], gtins: ["0036000291452"] })).toBe("gtin")
+    expect(matchedByFor({ sku: null, gtin: "27896965256043,7896965256049" }, { skus: [null], gtins: ["7896965256049"] })).toBe("gtin")
     expect(matchedByFor({ sku: "A", gtin: null }, { skus: ["B"], gtins: [null] })).toBe("manual")
   })
 })

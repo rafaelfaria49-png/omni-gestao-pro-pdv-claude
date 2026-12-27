@@ -5,7 +5,7 @@ import { reservedMercadoLivreSeller } from "./connection-service"
 import type { MercadoLivreConfig } from "./config"
 import { MeliFailure } from "./errors"
 import {
-  classifySuggestions, gtinForms, matchedByFor, mergeCandidates, normalizeGtin, normalizeSku,
+  classifySuggestions, gtinForms, matchedByFor, mergeCandidates, normalizeSku, sharesGtin,
   type LinkCandidate, type SuggestionState,
 } from "./import-core"
 import { auditMarketplace } from "./import-service"
@@ -89,10 +89,9 @@ async function candidatesFor(storeId: string, rows: { sku: string | null; gtin: 
   ])
   return (row: { sku: string | null; gtin: string | null }): LinkCandidate[] => {
     const sku = normalizeSku(row.sku)
-    const gtin = normalizeGtin(row.gtin)
     const sources = (code: { sku: string | null; barcode: string | null }) => [
       ...(sku && normalizeSku(code.sku) === sku ? ["sku" as const] : []),
-      ...(gtin && normalizeGtin(code.barcode) === gtin ? ["gtin" as const] : []),
+      ...(sharesGtin(row.gtin, code.barcode) ? ["gtin" as const] : []),
     ]
     const variantCandidates = variantes.flatMap((variant) => {
       const matchedBy = sources(variant)
