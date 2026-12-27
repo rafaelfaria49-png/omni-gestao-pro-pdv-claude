@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useFinanceiroReal,
+  type CarteiraPublica,
   FinanceiroRealProvider,
   type StatusReceber,
   type StatusPagar,
@@ -16,9 +17,12 @@ import {
   type PresetPeriodo,
   type FiltrosFinanceiros,
   type RegistrarMovimentacaoCarteiraInput,
+  type OrigemPagamento,
 } from "../context/FinanceiroRealContext";
 import { toast } from "sonner";
 import { distribuirRecebimentoPorVencimento, formatDateBR, parseDateStringSafe } from "@/lib/financeiro/contracts/valores";
+import type { MeioPagamentoGasto } from "@/lib/gestor-money/contracts";
+import { contaEmEspecie, contaParaMeio, hojeSaoPaulo, meioDoRotulo, meioParaConta, rotuloMeioPagamento } from "@/lib/gestor-money/money";
 import {
   Wallet,
   ArrowDownCircle,
@@ -265,8 +269,12 @@ type MovPrismaRow = {
   tipo: string;
   valor: number;
   createdAt: string;
+  /** Quando o dinheiro andou, se for diferente do momento do lançamento. */
+  ocorridoEm?: string | null;
   origem?: string | null;
 };
+
+const quandoOcorreu = (m: MovPrismaRow) => new Date(m.ocorridoEm ?? m.createdAt);
 
 function buildFluxoChartFromMovs(
   movs: MovPrismaRow[],
@@ -278,7 +286,7 @@ function buildFluxoChartFromMovs(
   const map = new Map<string, { entrada: number; saida: number }>();
   for (const m of movs) {
     if (isOrigemTransferenciaInterna(m.origem)) continue;
-    const dKey = m.createdAt.slice(0, 10);
+    const dKey = ymd(quandoOcorreu(m));
     if (dKey < startKey || dKey > endKey) continue;
     const cur = map.get(dKey) ?? { entrada: 0, saida: 0 };
     if (m.tipo === "entrada") cur.entrada += m.valor;
@@ -761,11 +769,11 @@ function ContasReceber() {
     setModal(m);
   };
 
-  const handleEstorno = async () => {
+  const handleEstorno = async (motivo: string) => {
     if (!selected || busy) return;
     setBusy(true);
     try {
-      await estornarReceber(selected.id);
+      await estornarReceber(selected.id, motivo);
       toast.success("Recebimento estornado");
       setModal(null);
     } catch (e) {
@@ -897,9 +905,11 @@ function ContasReceber() {
                       <div className="flex justify-end gap-1">
                         {!cancelado && (
                           <>
-                            <Button size="icon" variant="ghost" title="Receber" onClick={() => open("receber", r)}>
-                              <CheckCircle2 className="h-4 w-4" />
-                            </Button>
+                            {saldoAberto > 0 && (
+                              <Button size="icon" variant="ghost" title="Receber" onClick={() => open("receber", r)}>
+                                <CheckCircle2 className="h-4 w-4" />
+                              </Button>
+                            )}
                             <Button size="icon" variant="ghost" title="Comprovantes (reimprimir)" aria-label="Comprovantes de recebimento" onClick={() => open("recibo", r)}>
                               <Receipt className="h-4 w-4" />
                             </Button>
@@ -973,22 +983,22 @@ const PAGAR_FILTER_CHIPS: { v: string; label: string }[] = [
 ];
 
 function ContasPagar() {
-  const { pagar, summaryP, loading, error, reload, liquidarPagar, pagarParcial, estornarPagar, criarPagar } = useFinanceiroReal();
+  const { pagar, summaryP, loading, error, reload, carteiras, pagarPedeConta, liquidarPagar, pagarParcial, estornarPagar, excluirPagar, criarPagar } = useFinanceiroReal();
   const [filter, setFilter] = useState<string>("todos");
   const [openNovo, setOpenNovo] = useState(false);
   const [selected, setSelected] = useState<ContaPagar | null>(null);
-  const [modal, setModal] = useState<"pagar" | "historico" | "estorno" | null>(null);
+  const [modal, setModal] = useState<"pagar" | "historico" | "estorno" | "excluir" | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const handlePagar = async (valor: number, total: boolean) => {
+  const handlePagar = async (valor: number, total: boolean, origem?: OrigemPagamento) => {
     if (!selected || busy) return;
     setBusy(true);
     try {
       if (total) {
-        await liquidarPagar(selected.id);
+        await liquidarPagar(selected.id, undefined, origem);
         toast.success("Pagamento total registrado");
       } else {
-        await pagarParcial(selected.id, valor);
+        await pagarParcial(selected.id, valor, undefined, origem);
         toast.success("Pagamento parcial registrado");
       }
       setModal(null);
@@ -999,26 +1009,17 @@ function ContasPagar() {
     }
   };
 
-  const handleEstorno = async () => {
+  const handleEstorno = async (motivo: string) => {
     if (!selected || busy) return;
     setBusy(true);
     try {
-      await estornarPagar(selected.id);
+      await estornarPagar(selected.id, motivo || undefined);
       toast.success("Pagamento estornado");
       setModal(null);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao estornar");
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleMarcarPago = async (item: ContaPagar) => {
-    try {
-      await liquidarPagar(item.id);
-      toast.success("Conta marcada como paga");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao liquidar");
     }
   };
 
@@ -1034,8 +1035,18 @@ function ContasPagar() {
       .catch(() => toast.error("Falha ao duplicar"));
   };
 
-  const handleExcluir = (_item: ContaPagar) => {
-    toast.info("Exclusão não disponível — use estorno para reverter");
+  const handleExcluir = async (motivo: string) => {
+    if (!selected || busy) return;
+    setBusy(true);
+    try {
+      await excluirPagar(selected.id, motivo || undefined);
+      toast.success("Conta excluída. Ela fica guardada em Cancelados.");
+      setModal(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Falha ao excluir");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const counts = useMemo(() => {
@@ -1145,18 +1156,15 @@ function ContasPagar() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
-                      {!cancelado && (
-                        <>
-                          <Button size="icon" variant="ghost" title="Pagar" onClick={() => { setSelected(p); setModal("pagar"); }}>
-                            <CheckCircle2 className="h-4 w-4" />
-                          </Button>
-                          <Button size="icon" variant="ghost" title="Marcar pago" onClick={() => handleMarcarPago(p)}>
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <Button size="icon" variant="ghost" title="Estornar" onClick={() => { setSelected(p); setModal("estorno"); }}>
-                            <RotateCcw className="h-4 w-4" />
-                          </Button>
-                        </>
+                      {!cancelado && saldo > 0 && (
+                        <Button size="icon" variant="ghost" title="Pagar" onClick={() => { setSelected(p); setModal("pagar"); }}>
+                          <CheckCircle2 className="h-4 w-4" />
+                        </Button>
+                      )}
+                      {!cancelado && p.pago > 0 && (
+                        <Button size="icon" variant="ghost" title="Estornar" onClick={() => { setSelected(p); setModal("estorno"); }}>
+                          <RotateCcw className="h-4 w-4" />
+                        </Button>
                       )}
                       <Button size="icon" variant="ghost" title="Histórico" onClick={() => { setSelected(p); setModal("historico"); }}>
                         <History className="h-4 w-4" />
@@ -1164,9 +1172,14 @@ function ContasPagar() {
                       <Button size="icon" variant="ghost" title="Duplicar" onClick={() => handleDuplicar(p)}>
                         <Copy className="h-4 w-4" />
                       </Button>
-                      <Button size="icon" variant="ghost" title="Excluir" onClick={() => handleExcluir(p)}>
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      {!cancelado && (
+                        <Button size="icon" variant="ghost" title="Excluir" onClick={() => {
+                          if (p.pago > 0) { toast.info("Esta conta tem pagamento. Estorne o pagamento antes de excluir."); return; }
+                          setSelected(p); setModal("excluir");
+                        }}>
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -1180,15 +1193,19 @@ function ContasPagar() {
     <NovaContaModal open={openNovo} onOpenChange={setOpenNovo} onSave={criarPagar} />
     <PagarContaModal
       open={modal === "pagar"}
-      onOpenChange={(v) => !v && setModal(null)}
+      onOpenChange={(v) => !v && !busy && setModal(null)}
       conta={selected}
+      contas={pagarPedeConta ? carteiras.filter((c) => c.ativo && c.tipo !== "credito") : null}
+      enviando={busy}
       onConfirm={handlePagar}
     />
-    <EstornoPagarModal
-      open={modal === "estorno"}
-      onOpenChange={(v) => !v && setModal(null)}
+    <MotivoPagarModal
+      open={modal === "estorno" || modal === "excluir"}
+      onOpenChange={(v) => !v && !busy && setModal(null)}
       conta={selected}
-      onConfirm={handleEstorno}
+      acao={modal === "excluir" ? "excluir" : "estorno"}
+      enviando={busy}
+      onConfirm={modal === "excluir" ? handleExcluir : handleEstorno}
     />
     <HistoricoPagarModal open={modal === "historico"} onOpenChange={(v) => !v && setModal(null)} conta={selected} />
     </div>
@@ -1266,14 +1283,14 @@ function FluxoCaixa() {
 
   const listaMovs = useMemo(() => {
     return [...movsAgregacao]
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .sort((a, b) => quandoOcorreu(b).getTime() - quandoOcorreu(a).getTime())
       .slice(0, 80)
       .map((m) => ({
         id: m.id,
         desc: m.descricao,
         tipo: m.tipo === "saida" ? "saida" as const : "entrada" as const,
         valor: m.valor,
-        data: new Date(m.createdAt).toLocaleString("pt-BR", {
+        data: quandoOcorreu(m).toLocaleString("pt-BR", {
           day: "2-digit",
           month: "2-digit",
           hour: "2-digit",
@@ -4016,8 +4033,13 @@ function EstornoModal({
   open: boolean;
   onOpenChange: (v: boolean) => void;
   conta: ContaReceber | null;
-  onConfirm: () => void;
+  onConfirm: (motivo: string) => void;
 }) {
+  const [motivo, setMotivo] = useState("Erro de lançamento");
+  const [observacao, setObservacao] = useState("");
+  useEffect(() => {
+    if (open) { setMotivo("Erro de lançamento"); setObservacao(""); }
+  }, [open]);
   if (!conta) return null;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -4029,31 +4051,27 @@ function EstornoModal({
         <div className="space-y-3">
           <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>Esta ação reverte o pagamento. O título voltará para pendente/parcial.</p>
+            <p>O último recebimento desta conta será desfeito por inteiro. Já recebido até agora: {fmt(conta.recebido)}.</p>
           </div>
           <div className="space-y-1.5">
-            <Label>Valor a estornar</Label>
-            <Input type="number" step="0.01" defaultValue={conta.recebido} />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Motivo</Label>
-            <Select defaultValue="erro">
-              <SelectTrigger><SelectValue /></SelectTrigger>
+            <Label htmlFor="estorno-receber-motivo">Motivo</Label>
+            <Select value={motivo} onValueChange={setMotivo}>
+              <SelectTrigger id="estorno-receber-motivo" className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="erro">Erro de lançamento</SelectItem>
-                <SelectItem value="devolucao">Devolução ao cliente</SelectItem>
-                <SelectItem value="duplicado">Pagamento duplicado</SelectItem>
+                <SelectItem value="Erro de lançamento">Erro de lançamento</SelectItem>
+                <SelectItem value="Devolução ao cliente">Devolução ao cliente</SelectItem>
+                <SelectItem value="Pagamento duplicado">Pagamento duplicado</SelectItem>
               </SelectContent>
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label>Observação</Label>
-            <Textarea rows={2} />
+            <Label htmlFor="estorno-receber-obs">Observação</Label>
+            <Textarea id="estorno-receber-obs" rows={2} maxLength={500} value={observacao} onChange={(e) => setObservacao(e.target.value)} />
           </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button variant="destructive" onClick={onConfirm}>Confirmar estorno</Button>
+          <Button variant="destructive" onClick={() => onConfirm([motivo, observacao.trim()].filter(Boolean).join(" — "))}>Confirmar estorno</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -4066,6 +4084,7 @@ type HistoricoEvento = {
   userLabel?: string;
   valor?: number;
   observacao?: string;
+  motivo?: string;
   formaPagamento?: string;
   [k: string]: unknown;
 };
@@ -4073,7 +4092,7 @@ type HistoricoEvento = {
 function fmtEvtLabel(tipo?: string): string {
   const map: Record<string, string> = {
     liquidacao: "Liquidação total",
-    pagamento: "Pagamento parcial",
+    pagamento: "Pagamento",
     cancelamento: "Cancelamento",
     estorno_titulo: "Estorno do título",
     estorno_pagamento: "Estorno de pagamento",
@@ -4152,9 +4171,9 @@ function HistoricoModal({
                     <p className="text-sm font-medium">{fmtEvtLabel(e.tipo)}</p>
                     <span className="text-xs text-muted-foreground">{fmtEvtDate(e.at)}</span>
                   </div>
-                  <p className="text-xs text-muted-foreground">por {e.userLabel ?? "Sistema"}</p>
-                  {(e.valor != null || e.observacao || e.formaPagamento) && (
-                    <p className="mt-1 text-sm">{e.valor != null ? fmt(e.valor) : ""}{e.formaPagamento ? ` · ${e.formaPagamento}` : ""}{e.observacao ? ` — ${e.observacao}` : ""}</p>
+                  {e.userLabel ? <p className="text-xs text-muted-foreground">por {e.userLabel}</p> : null}
+                  {(e.valor != null || e.observacao || e.motivo || e.formaPagamento) && (
+                    <p className="mt-1 text-sm">{e.valor != null ? fmt(e.valor) : ""}{e.formaPagamento ? ` · ${e.formaPagamento}` : ""}{e.observacao ? ` — ${e.observacao}` : ""}{e.motivo ? ` — ${e.motivo}` : ""}</p>
                   )}
                 </div>
               </div>
@@ -4199,112 +4218,218 @@ function RenegociarModal({
 
 /* ===================== Pagar / Estorno / Histórico (contas a pagar) ===================== */
 
+/** Sem descrição própria, a conta repete o nome do fornecedor: mostra uma vez só. */
+const identificacaoPagar = (c: ContaPagar) => [...new Set([c.fornecedor, c.descricao].filter(Boolean))].join(" — ");
+
+const MEIOS_PAGAR: MeioPagamentoGasto[] = ["pix", "dinheiro", "debito", "transferencia", "boleto"];
+
 function PagarContaModal({
   open,
   onOpenChange,
   conta,
-  onConfirm,
+  ...resto
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   conta: ContaPagar | null;
-  onConfirm: (valor: number, total: boolean) => void;
+  /** Contas de onde o dinheiro pode sair; `null` quando esta loja só registra o valor. */
+  contas: CarteiraPublica[] | null;
+  enviando: boolean;
+  onConfirm: (valor: number, total: boolean, origem?: OrigemPagamento) => void;
 }) {
-  const [valor, setValor] = useState(0);
-  const [parcial, setParcial] = useState(false);
-
-  useEffect(() => {
-    if (open && conta) setValor(conta.valor - conta.pago);
-  }, [open, conta]);
-
   if (!conta) return null;
-  const restante = conta.valor - conta.pago;
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Registrar pagamento — {conta.id}</DialogTitle>
-          <DialogDescription>{conta.fornecedor}</DialogDescription>
+          <DialogTitle>Registrar pagamento</DialogTitle>
+          <DialogDescription>{identificacaoPagar(conta)}</DialogDescription>
         </DialogHeader>
-        <div className="rounded-lg border border-border bg-muted/40 p-3">
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div>
-              <p className="text-[10px] uppercase text-muted-foreground">Total</p>
-              <p className="text-sm font-semibold">{fmt(conta.valor)}</p>
-            </div>
-            <div>
-              <p className="text-[10px] uppercase text-muted-foreground">Pago</p>
-              <p className="text-sm font-semibold tabular-nums text-success">{fmt(conta.pago)}</p>
-            </div>
-            <div>
-              <p className="text-[10px] uppercase text-muted-foreground">Restante</p>
-              <p className="text-sm font-semibold text-destructive">{fmt(restante)}</p>
-            </div>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 p-3 sm:col-span-2">
-            <div>
-              <p className="text-sm font-medium">Pagamento parcial</p>
-              <p className="text-xs text-muted-foreground">Desligue para quitar total</p>
-            </div>
-            <Switch checked={parcial} onCheckedChange={setParcial} />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Valor pago</Label>
-            <Input type="number" step="0.01" value={valor} disabled={!parcial} onChange={(e) => setValor(Number(e.target.value))} />
-          </div>
-        </div>
-        <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
-          <p className="font-medium text-foreground">O que é gravado no servidor</p>
-          <p className="mt-1">
-            Apenas o <strong>valor</strong> e se a quitação é <strong>total ou parcial</strong>. Forma de pagamento, carteira de origem, data do comprovante e anexo ainda{" "}
-            <Badge variant="secondary" className="mx-0.5 align-middle text-[10px]">Em breve</Badge>
-            {" "}— não alteram o registo enviado hoje.
-          </p>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button onClick={() => onConfirm(parcial ? valor : restante, !parcial)}>Confirmar pagamento</Button>
-        </DialogFooter>
+        {/* O conteúdo desmonta ao fechar: cada abertura começa limpa. */}
+        <PagarContaFormulario key={conta.id} conta={conta} onCancelar={() => onOpenChange(false)} {...resto} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function EstornoPagarModal({
+function PagarContaFormulario({
+  conta,
+  contas,
+  enviando,
+  onCancelar,
+  onConfirm,
+}: {
+  conta: ContaPagar;
+  contas: CarteiraPublica[] | null;
+  enviando: boolean;
+  onCancelar: () => void;
+  onConfirm: (valor: number, total: boolean, origem?: OrigemPagamento) => void;
+}) {
+  const restante = Math.round((conta.valor - conta.pago) * 100) / 100;
+  const hoje = hojeSaoPaulo();
+  const [valor, setValor] = useState(restante);
+  const [parcial, setParcial] = useState(false);
+  const [contaEscolhida, setContaEscolhida] = useState<string | null>(null);
+  const [meioEscolhido, setMeioEscolhido] = useState<MeioPagamentoGasto | null>(null);
+  const [dia, setDia] = useState(hoje);
+
+  const opcoes = contas ?? [];
+  // Sugere o que foi escolhido no cadastro; com uma conta só, não há o que perguntar.
+  const contaId = contaEscolhida ?? opcoes.find((c) => c.id === conta.carteiraId)?.id ?? (opcoes.length === 1 ? opcoes[0].id : "");
+  const meio = meioEscolhido ?? meioDoRotulo(conta.formaPagamento) ?? null;
+  const pagando = parcial ? valor : restante;
+  const saldoConta = opcoes.find((c) => c.id === contaId)?.saldoAtual;
+  const valorOk = pagando > 0 && pagando <= restante;
+  const origemOk = !contas || (!!contaId && !!meio && !!dia && dia <= hoje);
+
+  const escolherConta = (id: string) => {
+    setContaEscolhida(id);
+    if (meio) setMeioEscolhido(meioParaConta(opcoes, id, meio));
+    else if (contaEmEspecie(opcoes, id)) setMeioEscolhido("dinheiro");
+  };
+  const escolherMeio = (m: MeioPagamentoGasto) => {
+    setMeioEscolhido(m);
+    setContaEscolhida(contaParaMeio(opcoes, contaId, m));
+  };
+  const confirmar = () => {
+    if (!valorOk || !origemOk || enviando) return;
+    onConfirm(pagando, !parcial, contas && meio ? { carteiraId: contaId, formaPagamento: meio, dataPagamento: dia } : undefined);
+  };
+
+  return (
+    <>
+      <div className="rounded-lg border border-border bg-muted/40 p-3">
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase text-muted-foreground">Total</p>
+            <p className="text-sm font-semibold tabular-nums">{fmt(conta.valor)}</p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase text-muted-foreground">Pago</p>
+            <p className="text-sm font-semibold tabular-nums text-success">{fmt(conta.pago)}</p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase text-muted-foreground">Falta pagar</p>
+            <p className="text-sm font-semibold tabular-nums text-destructive">{fmt(restante)}</p>
+          </div>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3 sm:col-span-2">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Pagar só uma parte</p>
+            <p className="text-xs text-muted-foreground">Desligado, paga tudo o que falta</p>
+          </div>
+          <Switch aria-label="Pagar só uma parte" checked={parcial} onCheckedChange={setParcial} />
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <Label htmlFor="pagar-valor">Valor pago</Label>
+          <Input id="pagar-valor" type="number" step="0.01" min="0.01" max={restante} value={parcial ? valor : restante} disabled={!parcial} onChange={(e) => setValor(Number(e.target.value))} />
+          {!valorOk ? <p className="text-xs text-destructive">Informe um valor entre R$ 0,01 e {fmt(restante)}.</p> : null}
+        </div>
+        {contas ? (
+          <>
+            <div className="min-w-0 space-y-1.5">
+              <Label htmlFor="pagar-dia">Quando foi pago</Label>
+              <Input id="pagar-dia" type="date" max={hoje} value={dia} onChange={(e) => setDia(e.target.value)} />
+              {dia > hoje ? <p className="text-xs text-destructive">O dia não pode ser depois de hoje.</p> : null}
+            </div>
+            <div className="min-w-0 space-y-1.5">
+              <Label htmlFor="pagar-meio">Como foi pago</Label>
+              <Select value={meio ?? ""} onValueChange={(v) => escolherMeio(v as MeioPagamentoGasto)}>
+                <SelectTrigger id="pagar-meio" className="w-full"><SelectValue placeholder="Escolha" /></SelectTrigger>
+                <SelectContent>
+                  {MEIOS_PAGAR.map((m) => <SelectItem key={m} value={m}>{rotuloMeioPagamento(m)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="min-w-0 space-y-1.5">
+              <Label htmlFor="pagar-conta">De qual conta saiu</Label>
+              <Select value={contaId} onValueChange={escolherConta} disabled={opcoes.length === 0}>
+                <SelectTrigger id="pagar-conta" className="w-full"><SelectValue placeholder="Escolha" /></SelectTrigger>
+                <SelectContent>
+                  {opcoes.map((c) => <SelectItem key={c.id} value={c.id}>{c.nome}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              {saldoConta != null ? (
+                <p className={`text-xs ${saldoConta < pagando ? "text-destructive" : "text-muted-foreground"}`}>
+                  Saldo: {fmt(saldoConta)}{saldoConta < pagando ? " — não cobre este pagamento" : ""}
+                </p>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+      </div>
+      {!contas ? (
+        <p className="text-xs text-muted-foreground">Fica registrado o valor e se a conta foi paga inteira ou em parte.</p>
+      ) : opcoes.length === 0 ? (
+        <p className="rounded-lg border border-border bg-muted/30 p-3 text-sm">
+          Nenhuma conta cadastrada. Cadastre em Carteiras de onde o dinheiro sai (banco ou dinheiro) para registrar o pagamento.
+        </p>
+      ) : null}
+      <DialogFooter>
+        <Button variant="outline" onClick={onCancelar} disabled={enviando}>Cancelar</Button>
+        <Button onClick={confirmar} disabled={!valorOk || !origemOk || enviando}>{enviando ? "Registrando…" : "Confirmar pagamento"}</Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+const TEXTOS_MOTIVO_PAGAR = {
+  estorno: {
+    titulo: "Estornar pagamento",
+    aviso: "O último pagamento desta conta será desfeito por inteiro: o dinheiro volta para a conta de onde saiu e o valor fica em aberto de novo.",
+    confirmar: "Confirmar estorno",
+  },
+  excluir: {
+    titulo: "Excluir conta",
+    aviso: "A conta sai das contas em aberto e não entra mais nos totais. Ela fica guardada em Cancelados, com o motivo.",
+    confirmar: "Excluir conta",
+  },
+} as const;
+
+/** Estornar e excluir pedem a mesma coisa: conferir a conta e dizer o porquê, que fica no histórico. */
+function MotivoPagarModal({
   open,
   onOpenChange,
   conta,
+  acao,
+  enviando,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   conta: ContaPagar | null;
-  onConfirm: () => void;
+  acao: keyof typeof TEXTOS_MOTIVO_PAGAR;
+  enviando: boolean;
+  onConfirm: (motivo: string) => void;
 }) {
+  const [motivo, setMotivo] = useState("");
+  useEffect(() => {
+    if (open) setMotivo("");
+  }, [open]);
   if (!conta) return null;
+  const texto = TEXTOS_MOTIVO_PAGAR[acao];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Estornar pagamento</DialogTitle>
-          <DialogDescription>{conta.fornecedor} — {conta.id}</DialogDescription>
+          <DialogTitle>{texto.titulo}</DialogTitle>
+          <DialogDescription>{identificacaoPagar(conta)} — {fmt(conta.valor)}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>O pagamento será revertido e a conta voltará a constar como pendente.</p>
+            <p className="min-w-0">{texto.aviso}{acao === "estorno" ? ` Já pago até agora: ${fmt(conta.pago)}.` : ""}</p>
           </div>
           <div className="space-y-1.5">
-            <Label>Motivo</Label>
-            <Textarea rows={3} />
+            <Label htmlFor="pagar-motivo">Motivo (opcional)</Label>
+            <Textarea id="pagar-motivo" rows={3} maxLength={500} value={motivo} onChange={(e) => setMotivo(e.target.value)} />
           </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button variant="destructive" onClick={onConfirm}>Confirmar estorno</Button>
+          <Button variant="destructive" disabled={enviando} onClick={() => onConfirm(motivo.trim())}>{texto.confirmar}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -4367,9 +4492,9 @@ function HistoricoPagarModal({
                     <p className="text-sm font-medium">{fmtEvtLabel(e.tipo)}</p>
                     <span className="text-xs text-muted-foreground">{fmtEvtDate(e.at)}</span>
                   </div>
-                  <p className="text-xs text-muted-foreground">por {e.userLabel ?? "Sistema"}</p>
-                  {(e.valor != null || e.observacao || e.formaPagamento) && (
-                    <p className="mt-1 text-sm">{e.valor != null ? fmt(e.valor) : ""}{e.formaPagamento ? ` · ${e.formaPagamento}` : ""}{e.observacao ? ` — ${e.observacao}` : ""}</p>
+                  {e.userLabel ? <p className="text-xs text-muted-foreground">por {e.userLabel}</p> : null}
+                  {(e.valor != null || e.observacao || e.motivo || e.formaPagamento) && (
+                    <p className="mt-1 text-sm">{e.valor != null ? fmt(e.valor) : ""}{e.formaPagamento ? ` · ${e.formaPagamento}` : ""}{e.observacao ? ` — ${e.observacao}` : ""}{e.motivo ? ` — ${e.motivo}` : ""}</p>
                   )}
                 </div>
               </div>

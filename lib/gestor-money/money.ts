@@ -173,8 +173,16 @@ export function rotuloTipoConta(tipo: string): string {
   return mapa[tipo] ?? tipo
 }
 
+/** Forma escrita no cadastro da conta ("Dinheiro à Vista", "PIX"…) como meio de pagamento; o que não dá para afirmar volta vazio. */
+export function meioDoRotulo(rotulo: string | null | undefined): MeioPagamentoGasto | undefined {
+  const r = (rotulo ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase()
+  if (r.startsWith("dinheiro")) return "dinheiro"
+  if (r === "debito" || r === "cartao de debito") return "debito"
+  return (["pix", "boleto", "transferencia"] as const).find(m => m === r)
+}
+
 type ContaDoMeio = { id: string; tipo: string }
-const contaEmEspecie = (contas: readonly ContaDoMeio[], contaId: string) => ["dinheiro", "caixa"].includes(contas.find(c => c.id === contaId)?.tipo ?? "")
+export const contaEmEspecie = (contas: readonly ContaDoMeio[], contaId: string) => ["dinheiro", "caixa"].includes(contas.find(c => c.id === contaId)?.tipo ?? "")
 
 /** Dinheiro vivo sai do caixa e o resto sai do banco: a conta escolhida ajusta o meio de pagamento... */
 export function meioParaConta(contas: readonly ContaDoMeio[], contaId: string, meio: MeioPagamentoGasto): MeioPagamentoGasto {

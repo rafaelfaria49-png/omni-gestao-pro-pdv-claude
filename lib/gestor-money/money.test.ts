@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  meioDoRotulo,
   centavosParaReais,
   contaParaMeio,
   diasEntreDatasCivil,
@@ -15,6 +16,13 @@ import {
   subtrairCentavos,
   variacaoPercentual,
 } from "@/lib/gestor-money/money"
+
+describe("forma escrita no cadastro da conta", () => {
+  it("vira meio de pagamento só quando não há dúvida", () => {
+    expect(["Dinheiro à Vista", "PIX", "Cartão de Débito", "Boleto", "transferencia"].map(meioDoRotulo)).toEqual(["dinheiro", "pix", "debito", "boleto", "transferencia"])
+    expect(["Cartão de Crédito", "A Combinar", "", null, undefined].map(meioDoRotulo)).toEqual([undefined, undefined, undefined, undefined, undefined])
+  })
+})
 
 describe("conta e meio de pagamento andam juntos", () => {
   const contas = [{ id: "banco", tipo: "banco" }, { id: "gaveta", tipo: "dinheiro" }]

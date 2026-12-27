@@ -34,12 +34,13 @@ export function calculatePaidRemaining(total: unknown, pago: unknown): { total: 
   return { total: t, pago: p, restante }
 }
 
-/** Compara vencimento textual (ISO yyyy-mm-dd ou pt-BR dd/mm/aaaa) com “hoje” local. */
+/** O dia do vencimento (ISO ou dd/mm/aaaa) já passou na loja? Quem vence hoje ainda está no prazo. */
 export function isOverdueDateString(vencimento: string | null | undefined, hoje: Date = new Date()): boolean {
   const d = parseDateStringSafe(vencimento)
   if (!d) return false
-  const endHoje = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 23, 59, 59, 999)
-  return d.getTime() < endHoje.getTime()
+  // Dia da loja, não do servidor: depois das 21h o relógio UTC já está no dia seguinte.
+  const inicioHoje = parseDateStringSafe(hoje.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }))
+  return !!inicioHoje && d.getTime() < inicioHoje.getTime()
 }
 
 /**

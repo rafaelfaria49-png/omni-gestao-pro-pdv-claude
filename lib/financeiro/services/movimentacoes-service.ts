@@ -9,6 +9,7 @@
  */
 
 import { leituraEmpresaWhere } from "@/lib/gastos/read-scope"
+import { deslocarDiaConsulta, inicioDiaConsulta } from "@/lib/gastos/query-calculo"
 import { createHash } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import { dadosFinanceirosEmpresa, emTransacaoFinanceira, FinanceiroScopeError, precisaoLegada, registroFinanceiroDaEmpresa, resolverPerfilEmpresa } from "@/lib/gastos/financeiro-scope"
@@ -311,6 +312,20 @@ function toDate(d: Date | string | undefined): Date | undefined {
 }
 
 /**
+ * Período pelo dia da LOJA e pelo dia em que o dinheiro andou. "2026-12-27" vale do começo ao fim do dia 27 em
+ * São Paulo; ler como meia-noite UTC cortava tudo o que acontecia depois das 21h do dia anterior.
+ */
+function periodoDoMovimento(inicial?: Date | string, final?: Date | string): Prisma.MovimentacaoFinanceiraWhereInput {
+  const dia = (v?: Date | string) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null
+  const de = dia(inicial), ate = dia(final)
+  const gte = de ? inicioDiaConsulta(de) : toDate(inicial)
+  const limite = ate ? { lt: inicioDiaConsulta(deslocarDiaConsulta(ate, 1)) } : { lte: toDate(final) }
+  if (!gte && !limite.lt && !limite.lte) return {}
+  const quando = { ...(gte ? { gte } : {}), ...(limite.lt ? { lt: limite.lt } : limite.lte ? { lte: limite.lte } : {}) }
+  return { OR: [{ ocorridoEm: quando }, { ocorridoEm: null, createdAt: quando }] }
+}
+
+/**
  * Verifica idempotência: existe movimentação com (storeId, referenciaId, tipo, origem)?
  */
 async function existeMovimentacao(
@@ -340,14 +355,9 @@ export async function listMovimentacoes(
   if (filters.origem) where.origem = safeStr(filters.origem)
   if (filters.referenciaId) where.referenciaId = safeStr(filters.referenciaId)
   if (filters.q) where.descricao = { contains: safeStr(filters.q), mode: "insensitive" }
-  if (filters.dataInicial || filters.dataFinal) {
-    const gte = toDate(filters.dataInicial)
-    const lte = toDate(filters.dataFinal)
-    where.createdAt = { ...(gte ? { gte } : {}), ...(lte ? { lte } : {}) }
-  }
 
   return prisma.movimentacaoFinanceira.findMany({
-    where: leituraEmpresaWhere(sid, where),
+    where: leituraEmpresaWhere(sid, { AND: [where, periodoDoMovimento(filters.dataInicial, filters.dataFinal)] }),
     orderBy: { createdAt: "desc" },
     take: typeof filters.take === "number" ? Math.min(filters.take, 1000) : 200,
     skip: typeof filters.skip === "number" ? Math.max(0, filters.skip) : 0,
@@ -420,15 +430,8 @@ export async function getResumoMovimentacoes(
   range?: { dataInicial?: Date | string; dataFinal?: Date | string },
 ): Promise<ResumoMovimentacoes> {
   const sid = assertStoreId(storeId)
-  const gte = toDate(range?.dataInicial)
-  const lte = toDate(range?.dataFinal)
-  const dateFilter: Prisma.MovimentacaoFinanceiraWhereInput["createdAt"] = {
-    ...(gte ? { gte } : {}),
-    ...(lte ? { lte } : {}),
-  }
   const baseWhere: Prisma.MovimentacaoFinanceiraWhereInput = {
-    storeId: sid,
-    ...(gte || lte ? { createdAt: dateFilter } : {}),
+    storeId: sid, ...periodoDoMovimento(range?.dataInicial, range?.dataFinal),
   }
 
   const [entradas, saidas, count] = await prisma.$transaction([
