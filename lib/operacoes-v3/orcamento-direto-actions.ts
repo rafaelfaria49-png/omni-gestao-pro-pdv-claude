@@ -15,8 +15,10 @@
 // • Custos internos sempre redigidos para perfis sem `operacoes.verCustos`.
 // ============================================================================
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import type { OrdemServico } from "@/types/os";
+import type { Prisma } from "@/generated/prisma";
 import { auth } from "@/auth";
 import { getOrdem } from "@/app/actions/ordens";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
@@ -361,22 +363,203 @@ export async function verificarWhatsAppOrcamentoV3(
 export type EnvioWhatsAppIntegradoResultV3 =
   | {
       ok: true;
+      estado: "enviado";
       wamid: string;
       conversationId: string;
       reenvio: boolean;
       avisoRegistro: boolean;
+      reconciliado?: boolean;
+      os: OrdemServico;
+    }
+  | {
+      ok: true;
+      estado: "enviado_registro_pendente";
+      wamid: string;
+      conversationId: string;
+      reenvio: boolean;
+      avisoRegistro: true;
+      mensagem: string;
       os: OrdemServico;
     }
   | {
       ok: false;
+      codigo:
+        | "validacao"
+        | "sem_credencial"
+        | "sem_wamid"
+        | "concorrencia"
+        | "duplicado_recente"
+        | "erro_envio";
       error: string;
-      fallbackManual: true;
+      fallbackManual: boolean;
+      wamidExistente?: string;
     };
+
+const ENVIO_WA_LOCK_TTL_MS = 45_000;
+const JANELA_DEDUPE_WA_MS = 120_000;
+const enviosWaEmAndamento = new Set<string>();
+
+interface EnvioWaLockPayloadV3 {
+  token: string;
+  expiraEm: string;
+}
+
+function asPayloadRecord(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v) ? { ...(v as Record<string, unknown>) } : {};
+}
+
+function lerLockAtivo(payload: Record<string, unknown>, agoraMs: number): EnvioWaLockPayloadV3 | null {
+  const raw = payload.envioWaLockV3;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const token = typeof rec.token === "string" ? rec.token.trim() : "";
+  const expiraEm = typeof rec.expiraEm === "string" ? rec.expiraEm.trim() : "";
+  if (!token || !expiraEm) return null;
+  const expMs = Date.parse(expiraEm);
+  if (!Number.isFinite(expMs) || expMs <= agoraMs) return null;
+  return { token, expiraEm };
+}
+
+async function adquirirLeaseWa(
+  storeId: string,
+  osId: string,
+  token: string,
+  agoraMs: number,
+): Promise<{ ok: true; adquirido: boolean } | { ok: false }> {
+  if (
+    typeof prisma?.ordemServico?.findFirst !== "function" ||
+    typeof prisma?.ordemServico?.updateMany !== "function"
+  ) {
+    return { ok: true, adquirido: false };
+  }
+  const row = await prisma.ordemServico.findFirst({
+    where: { id: osId, storeId },
+    select: { updatedAt: true, payload: true },
+  });
+  if (!row) return { ok: true, adquirido: false };
+  const payloadAtual = asPayloadRecord(row.payload);
+  if (lerLockAtivo(payloadAtual, agoraMs)) {
+    return { ok: false };
+  }
+  const novoPayload = {
+    ...payloadAtual,
+    envioWaLockV3: {
+      token,
+      expiraEm: new Date(agoraMs + ENVIO_WA_LOCK_TTL_MS).toISOString(),
+    } satisfies EnvioWaLockPayloadV3,
+  };
+  const upd = await prisma.ordemServico.updateMany({
+    where: { id: osId, storeId, updatedAt: row.updatedAt },
+    data: { payload: novoPayload as unknown as Prisma.InputJsonValue },
+  });
+  if (upd.count === 0) return { ok: false };
+  return { ok: true, adquirido: true };
+}
+
+async function liberarLeaseWa(storeId: string, osId: string, token: string): Promise<void> {
+  if (
+    typeof prisma?.ordemServico?.findFirst !== "function" ||
+    typeof prisma?.ordemServico?.updateMany !== "function"
+  ) {
+    return;
+  }
+  try {
+    const row = await prisma.ordemServico.findFirst({
+      where: { id: osId, storeId },
+      select: { updatedAt: true, payload: true },
+    });
+    if (!row) return;
+    const payloadAtual = asPayloadRecord(row.payload);
+    const lock = payloadAtual.envioWaLockV3;
+    if (!lock || typeof lock !== "object" || Array.isArray(lock)) return;
+    if ((lock as Record<string, unknown>).token !== token) return;
+    const semLock = { ...payloadAtual };
+    delete semLock.envioWaLockV3;
+    await prisma.ordemServico.updateMany({
+      where: { id: osId, storeId, updatedAt: row.updatedAt },
+      data: { payload: semLock as unknown as Prisma.InputJsonValue },
+    });
+  } catch {
+    // Liberação é best-effort; TTL de 45s evita travamento eterno.
+  }
+}
+
+async function buscarWamidRecente(
+  storeId: string,
+  conversationId: string,
+  body: string,
+  agoraMs: number,
+): Promise<string | null> {
+  if (typeof prisma?.whatsAppMessage?.findFirst !== "function") return null;
+  const recente = await prisma.whatsAppMessage.findFirst({
+    where: {
+      storeId,
+      conversationId,
+      direction: "outbound",
+      body,
+      externalMessageId: { not: "" },
+      createdAt: { gte: new Date(agoraMs - JANELA_DEDUPE_WA_MS) },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { externalMessageId: true },
+  });
+  const wamid = recente?.externalMessageId?.trim() ?? "";
+  return wamid || null;
+}
+
+async function registrarPosWamid(params: {
+  sid: string;
+  id: string;
+  os: OrdemServico;
+  statusAnterior: string;
+  wamid: string;
+  conversationId: string;
+  podeVerCustos: boolean;
+  reconciliado?: boolean;
+}): Promise<EnvioWhatsAppIntegradoResultV3> {
+  const { sid, id, os, statusAnterior, wamid, conversationId, podeVerCustos, reconciliado } = params;
+  try {
+    const resCanal = await enviarOrcamentoPorCanalV3(sid, id, "whatsapp");
+    const comercial = lerComercialV4(resCanal.os);
+    if (comercial?.tipo === "orcamento_pre_os" && comercial.statusComercial !== "convertido") {
+      await atualizarStatusComercialV3(sid, id, "enviado").catch(() => undefined);
+    }
+    revalidatePath("/dashboard/operacoes-v3");
+    return {
+      ok: true,
+      estado: "enviado",
+      wamid,
+      conversationId,
+      reenvio: resCanal.reenvio,
+      avisoRegistro: resCanal.avisoRegistro,
+      ...(reconciliado ? { reconciliado: true } : {}),
+      os: redigirCustosOSV3(resCanal.os, podeVerCustos),
+    };
+  } catch {
+    // A Meta JÁ confirmou a entrega com `wamid`. Nunca informar que não enviou
+    // nem incentivar reenvio/wa.me que duplicaria a mensagem ao cliente.
+    return {
+      ok: true,
+      estado: "enviado_registro_pendente",
+      wamid,
+      conversationId,
+      reenvio: statusAnterior === "enviado",
+      avisoRegistro: true,
+      mensagem: `Mensagem enviada ao cliente via WhatsApp (protocolo ${wamid}), mas houve falha ao atualizar o status do orçamento no sistema. Não reenvie a mensagem — clique em “Sincronizar status no sistema” para evitar duplicidade.`,
+      os: redigirCustosOSV3(os, podeVerCustos),
+    };
+  }
+}
 
 /**
  * Envia o orçamento diretamente pela integração WhatsApp Cloud API existente.
- * Regra de honestidade: SÓ altera status para "enviado" quando a Meta retorna `wamid`.
- * Sem credencial ou em erro de envio, devolve `fallbackManual: true` sem alterar status.
+ * Proteções contra envio incorreto e duplicidade:
+ *  1. Single-flight em memória por `(storeId, osId)`.
+ *  2. Lease atômico CAS em `payload.envioWaLockV3` (TTL 45s, zero migration).
+ *  3. Deduplicação/reconciliação em janela de 2 min por `whatsAppMessage` com `wamid`.
+ *  4. Persistência pós-`wamid` isolada: se o banco falhar após a Meta confirmar,
+ *     retorna `ok: true, estado: "enviado_registro_pendente"` com protocolo `wamid`,
+ *     sem incentivar reenvio ou `wa.me`.
  */
 export async function enviarOrcamentoWhatsAppIntegradoV3(
   storeId: string,
@@ -384,84 +567,175 @@ export async function enviarOrcamentoWhatsAppIntegradoV3(
 ): Promise<EnvioWhatsAppIntegradoResultV3> {
   const { sid, podeVerCustos } = await autorizarEdicao(storeId);
   const id = (osId ?? "").trim();
-  if (!id) return { ok: false, error: "Orçamento não informado.", fallbackManual: true };
-
-  const creds = await resolveStoreWhatsAppCredentials(sid);
-  if (!creds) {
+  if (!id) {
     return {
       ok: false,
-      error: "Integração oficial do WhatsApp não configurada nesta unidade. Use “Abrir no WhatsApp (wa.me)” ou “Copiar mensagem”.",
-      fallbackManual: true,
+      codigo: "validacao",
+      error: "Orçamento não informado.",
+      fallbackManual: false,
     };
   }
 
-  const os = await getOrdem(sid, id, { readOnly: true });
-  if (!os) return { ok: false, error: "Orçamento não encontrado nesta unidade.", fallbackManual: true };
-
-  const orc = orcamentoRealV3(os);
-  if (!orc) return { ok: false, error: "Este registro não possui orçamento materializado.", fallbackManual: true };
-  if (orc.status === "aprovado" || orc.status === "recusado") {
-    return { ok: false, error: `Não é possível enviar orçamento com status "${orc.status}".`, fallbackManual: true };
+  const flightKey = `${sid}:${id}`;
+  if (enviosWaEmAndamento.has(flightKey)) {
+    return {
+      ok: false,
+      codigo: "concorrencia",
+      error: "Já existe um envio em andamento para este orçamento. Aguarde a conclusão para evitar envio duplicado.",
+      fallbackManual: false,
+    };
   }
 
-  const telefone = normalizarTelefoneWhatsApp(os.cliente?.whatsapp || os.cliente?.telefone);
-  if (!telefone) {
-    return { ok: false, error: "Cliente sem telefone válido para WhatsApp.", fallbackManual: true };
-  }
-
-  const empresaSnap = await lerEmpresaTermoGarantiaV3(prisma, sid);
-  const view = montarOrcamentoClienteViewV4(os, {
-    nomeFantasia: limparNomeLojaClienteV3(empresaSnap.nome !== "não informado" ? empresaSnap.nome : undefined),
-    cnpj: empresaSnap.cnpj !== "não informado" ? empresaSnap.cnpj : undefined,
-    contato: {
-      telefone: empresaSnap.telefone !== "não informado" ? empresaSnap.telefone : undefined,
-      email: empresaSnap.email !== "não informado" ? empresaSnap.email : undefined,
-    },
-  });
-  if (!view) {
-    return { ok: false, error: "Não foi possível montar a mensagem do orçamento.", fallbackManual: true };
-  }
-
-  const mensagem = montarMensagemOrcamentoV4(view);
+  enviosWaEmAndamento.add(flightKey);
+  const leaseToken = randomUUID();
+  let leaseAdquirido = false;
 
   try {
-    const contact = await createOrUpdateContact(sid, {
-      phoneDigits: telefone,
-      displayName: os.cliente?.nome || undefined,
-    });
-    const conv = await findOrCreateOpenConversation(sid, contact.id, telefone);
-    const envio = await sendCloudApiTextAndRecord(sid, conv.id, mensagem);
-
-    if (!envio.wamid || !envio.wamid.trim()) {
+    const creds = await resolveStoreWhatsAppCredentials(sid);
+    if (!creds) {
       return {
         ok: false,
-        error: "A API do WhatsApp não confirmou o envio (sem wamid). O status do orçamento não foi alterado. Tente novamente ou use wa.me.",
+        codigo: "sem_credencial",
+        error: "Integração oficial do WhatsApp não configurada nesta unidade. Use “Abrir no WhatsApp (wa.me)” ou “Copiar mensagem”.",
         fallbackManual: true,
       };
     }
 
-    const resCanal = await enviarOrcamentoPorCanalV3(sid, id, "whatsapp");
-    const comercial = lerComercialV4(resCanal.os);
-    if (comercial?.tipo === "orcamento_pre_os" && comercial.statusComercial !== "convertido") {
-      await atualizarStatusComercialV3(sid, id, "enviado").catch(() => undefined);
+    const os = await getOrdem(sid, id, { readOnly: true });
+    if (!os) {
+      return {
+        ok: false,
+        codigo: "validacao",
+        error: "Orçamento não encontrado nesta unidade.",
+        fallbackManual: false,
+      };
     }
 
-    revalidatePath("/dashboard/operacoes-v3");
-    return {
-      ok: true,
-      wamid: envio.wamid,
-      conversationId: conv.id,
-      reenvio: resCanal.reenvio,
-      avisoRegistro: resCanal.avisoRegistro,
-      os: redigirCustosOSV3(resCanal.os, podeVerCustos),
-    };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : "Falha ao enviar pela API do WhatsApp.";
-    return {
-      ok: false,
-      error: `${msg} O status do orçamento não foi alterado — você pode usar wa.me ou Copiar mensagem.`,
-      fallbackManual: true,
-    };
+    const orc = orcamentoRealV3(os);
+    if (!orc) {
+      return {
+        ok: false,
+        codigo: "validacao",
+        error: "Este registro não possui orçamento materializado.",
+        fallbackManual: false,
+      };
+    }
+    if (orc.status === "aprovado" || orc.status === "recusado") {
+      return {
+        ok: false,
+        codigo: "validacao",
+        error: `Não é possível enviar orçamento com status "${orc.status}".`,
+        fallbackManual: false,
+      };
+    }
+
+    const telefone = normalizarTelefoneWhatsApp(os.cliente?.whatsapp || os.cliente?.telefone);
+    if (!telefone) {
+      return {
+        ok: false,
+        codigo: "validacao",
+        error: "Cliente sem telefone válido para WhatsApp.",
+        fallbackManual: false,
+      };
+    }
+
+    const empresaSnap = await lerEmpresaTermoGarantiaV3(prisma, sid);
+    const view = montarOrcamentoClienteViewV4(os, {
+      nomeFantasia: limparNomeLojaClienteV3(empresaSnap.nome !== "não informado" ? empresaSnap.nome : undefined),
+      cnpj: empresaSnap.cnpj !== "não informado" ? empresaSnap.cnpj : undefined,
+      contato: {
+        telefone: empresaSnap.telefone !== "não informado" ? empresaSnap.telefone : undefined,
+        email: empresaSnap.email !== "não informado" ? empresaSnap.email : undefined,
+      },
+    });
+    if (!view) {
+      return {
+        ok: false,
+        codigo: "validacao",
+        error: "Não foi possível montar a mensagem do orçamento.",
+        fallbackManual: false,
+      };
+    }
+
+    const mensagem = montarMensagemOrcamentoV4(view);
+    const agoraMs = Date.now();
+
+    const lease = await adquirirLeaseWa(sid, id, leaseToken, agoraMs);
+    if (!lease.ok) {
+      return {
+        ok: false,
+        codigo: "concorrencia",
+        error: "Já existe um envio em andamento para este orçamento em outra aba ou sessão. Aguarde alguns segundos antes de tentar novamente.",
+        fallbackManual: false,
+      };
+    }
+    leaseAdquirido = lease.adquirido;
+
+    try {
+      const contact = await createOrUpdateContact(sid, {
+        phoneDigits: telefone,
+        displayName: os.cliente?.nome || undefined,
+      });
+      const conv = await findOrCreateOpenConversation(sid, contact.id, telefone);
+
+      const wamidRecente = await buscarWamidRecente(sid, conv.id, mensagem, agoraMs);
+      if (wamidRecente) {
+        if (orc.status === "rascunho") {
+          return registrarPosWamid({
+            sid,
+            id,
+            os,
+            statusAnterior: orc.status,
+            wamid: wamidRecente,
+            conversationId: conv.id,
+            podeVerCustos,
+            reconciliado: true,
+          });
+        }
+        return {
+          ok: false,
+          codigo: "duplicado_recente",
+          error: `Esta mesma proposta já foi enviada por WhatsApp há instantes (protocolo ${wamidRecente}). Aguarde 2 minutos ou edite a proposta antes de reenviar.`,
+          fallbackManual: false,
+          wamidExistente: wamidRecente,
+        };
+      }
+
+      const envio = await sendCloudApiTextAndRecord(sid, conv.id, mensagem);
+      const wamid = envio.wamid?.trim() ?? "";
+
+      if (!wamid) {
+        return {
+          ok: false,
+          codigo: "sem_wamid",
+          error: "A API do WhatsApp não confirmou o envio (sem wamid). O status do orçamento não foi alterado. Tente novamente ou use wa.me.",
+          fallbackManual: true,
+        };
+      }
+
+      return registrarPosWamid({
+        sid,
+        id,
+        os,
+        statusAnterior: orc.status,
+        wamid,
+        conversationId: conv.id,
+        podeVerCustos,
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Falha ao enviar pela API do WhatsApp.";
+      return {
+        ok: false,
+        codigo: "erro_envio",
+        error: `${msg} O status do orçamento não foi alterado — você pode usar wa.me ou Copiar mensagem.`,
+        fallbackManual: true,
+      };
+    }
+  } finally {
+    if (leaseAdquirido) {
+      await liberarLeaseWa(sid, id, leaseToken);
+    }
+    enviosWaEmAndamento.delete(flightKey);
   }
 }
 

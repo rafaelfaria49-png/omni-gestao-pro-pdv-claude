@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   findOrCreateOpenConversation: vi.fn(),
   sendCloudApiTextAndRecord: vi.fn(),
   lerEmpresaTermoGarantiaV3: vi.fn(),
+  prismaOsFindFirst: vi.fn(),
+  prismaOsUpdateMany: vi.fn(),
+  prismaMsgFindFirst: vi.fn(),
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -42,7 +45,17 @@ vi.mock("./orcamento-envio-actions", () => ({ enviarOrcamentoPorCanalV3: mocks.e
 vi.mock("./status-actions", () => ({ aplicarTransicaoStatusV3: mocks.aplicarTransicaoStatusV3 }));
 vi.mock("./compensacao-os", () => ({ compensarOSIncompletaV3: mocks.compensarOSIncompletaV3 }));
 vi.mock("@/app/actions/ordens", () => ({ getOrdem: mocks.getOrdem }));
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    ordemServico: {
+      findFirst: (...args: unknown[]) => mocks.prismaOsFindFirst(...args),
+      updateMany: (...args: unknown[]) => mocks.prismaOsUpdateMany(...args),
+    },
+    whatsAppMessage: {
+      findFirst: (...args: unknown[]) => mocks.prismaMsgFindFirst(...args),
+    },
+  },
+}));
 vi.mock("./garantia-empresa-server", () => ({ lerEmpresaTermoGarantiaV3: mocks.lerEmpresaTermoGarantiaV3 }));
 vi.mock("@/lib/whatsapp/store-credentials", () => ({ resolveStoreWhatsAppCredentials: mocks.resolveStoreWhatsAppCredentials }));
 vi.mock("@/lib/whatsapp/whatsapp-service", () => ({
@@ -83,6 +96,9 @@ beforeEach(() => {
   mocks.auth.mockResolvedValue({ user: { id: "u1", name: "Atendente" } });
   mocks.requireEnterpriseWith.mockResolvedValue({ ok: true, permissions: { operacoes: { verCustos: false } } });
   mocks.lerEmpresaTermoGarantiaV3.mockResolvedValue({ nome: "Loja 1 - RafaCell", cnpj: "não informado", telefone: "não informado", email: "não informado" });
+  mocks.prismaOsFindFirst.mockResolvedValue(null);
+  mocks.prismaOsUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.prismaMsgFindFirst.mockResolvedValue(null);
 });
 
 describe("orcamento-direto-actions", () => {
@@ -182,8 +198,146 @@ describe("orcamento-direto-actions", () => {
 
     const res = await enviarOrcamentoWhatsAppIntegradoV3("loja-a", "os-1");
     expect(res.ok).toBe(true);
-    if (res.ok) expect(res.wamid).toBe("wamid.HBgM123");
+    if (res.ok) {
+      expect(res.estado).toBe("enviado");
+      expect(res.wamid).toBe("wamid.HBgM123");
+    }
     expect(mocks.enviarOrcamentoPorCanalV3).toHaveBeenCalledWith("loja-a", "os-1", "whatsapp");
+  });
+
+  it("WhatsApp integrado: se Meta confirma wamid mas registro no banco falha, retorna enviado_registro_pendente sem incentivar reenvio", async () => {
+    mocks.resolveStoreWhatsAppCredentials.mockResolvedValue({ phoneNumberId: "123", accessToken: "tok" });
+    mocks.getOrdem.mockResolvedValue(OS_MOCK);
+    mocks.createOrUpdateContact.mockResolvedValue({ id: "ct-1" });
+    mocks.findOrCreateOpenConversation.mockResolvedValue({ id: "cv-1" });
+    mocks.sendCloudApiTextAndRecord.mockResolvedValue({ message: { id: "m1" }, wamid: "wamid.HBgM999" });
+    mocks.enviarOrcamentoPorCanalV3.mockRejectedValue(new Error("Falha transitória no Postgres"));
+
+    const res = await enviarOrcamentoWhatsAppIntegradoV3("loja-a", "os-1");
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.estado).toBe("enviado_registro_pendente");
+      expect(res.wamid).toBe("wamid.HBgM999");
+      expect(res.avisoRegistro).toBe(true);
+      if (res.estado === "enviado_registro_pendente") {
+        expect(res.mensagem).toContain("wamid.HBgM999");
+        expect(res.mensagem).toMatch(/Não reenvie/i);
+        expect(res.mensagem).not.toMatch(/wa\.me/i);
+        expect(res.mensagem).not.toMatch(/status do orçamento não foi alterado/i);
+      }
+    }
+  });
+
+  it("WhatsApp integrado: chamadas concorrentes no mesmo processo disparam apenas 1 envio à Meta", async () => {
+    mocks.resolveStoreWhatsAppCredentials.mockResolvedValue({ phoneNumberId: "123", accessToken: "tok" });
+    mocks.getOrdem.mockResolvedValue(OS_MOCK);
+    mocks.createOrUpdateContact.mockResolvedValue({ id: "ct-1" });
+    mocks.findOrCreateOpenConversation.mockResolvedValue({ id: "cv-1" });
+
+    let liberarMeta!: (v: unknown) => void;
+    mocks.sendCloudApiTextAndRecord.mockReturnValue(
+      new Promise((resolve) => {
+        liberarMeta = resolve;
+      }),
+    );
+    mocks.enviarOrcamentoPorCanalV3.mockResolvedValue({ ok: true, reenvio: false, avisoRegistro: false, os: OS_MOCK });
+    mocks.atualizarStatusComercialV3.mockResolvedValue(OS_MOCK);
+
+    const p1 = enviarOrcamentoWhatsAppIntegradoV3("loja-a", "os-1");
+    const p2 = enviarOrcamentoWhatsAppIntegradoV3("loja-a", "os-1");
+
+    const r2 = await p2;
+    expect(r2.ok).toBe(false);
+    if (!r2.ok) {
+      expect(r2.codigo).toBe("concorrencia");
+      expect(r2.fallbackManual).toBe(false);
+    }
+
+    liberarMeta({ message: { id: "m1" }, wamid: "wamid.CONC1" });
+    const r1 = await p1;
+    expect(r1.ok).toBe(true);
+    expect(mocks.sendCloudApiTextAndRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it("WhatsApp integrado: lease distribuído CAS ativo bloqueia envio concorrente entre abas/sessões", async () => {
+    mocks.resolveStoreWhatsAppCredentials.mockResolvedValue({ phoneNumberId: "123", accessToken: "tok" });
+    mocks.getOrdem.mockResolvedValue(OS_MOCK);
+    mocks.prismaOsFindFirst.mockResolvedValue({
+      updatedAt: new Date("2026-12-28T12:00:00.000Z"),
+      payload: {
+        envioWaLockV3: {
+          token: "outro-processo",
+          expiraEm: new Date(Date.now() + 30_000).toISOString(),
+        },
+      },
+    });
+
+    const res = await enviarOrcamentoWhatsAppIntegradoV3("loja-a", "os-1");
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.codigo).toBe("concorrencia");
+      expect(res.fallbackManual).toBe(false);
+    }
+    expect(mocks.sendCloudApiTextAndRecord).not.toHaveBeenCalled();
+  });
+
+  it("WhatsApp integrado: tentativa repetida com wamid recente reconcilia rascunho sem reenviar na Meta", async () => {
+    mocks.resolveStoreWhatsAppCredentials.mockResolvedValue({ phoneNumberId: "123", accessToken: "tok" });
+    mocks.getOrdem.mockResolvedValue(OS_MOCK);
+    mocks.createOrUpdateContact.mockResolvedValue({ id: "ct-1" });
+    mocks.findOrCreateOpenConversation.mockResolvedValue({ id: "cv-1" });
+    mocks.prismaMsgFindFirst.mockResolvedValue({ externalMessageId: "wamid.RECENTE1" });
+    mocks.enviarOrcamentoPorCanalV3.mockResolvedValue({ ok: true, reenvio: false, avisoRegistro: false, os: OS_MOCK });
+    mocks.atualizarStatusComercialV3.mockResolvedValue(OS_MOCK);
+
+    const res = await enviarOrcamentoWhatsAppIntegradoV3("loja-a", "os-1");
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.estado).toBe("enviado");
+      expect(res.wamid).toBe("wamid.RECENTE1");
+      if (res.estado === "enviado") expect(res.reconciliado).toBe(true);
+    }
+    expect(mocks.sendCloudApiTextAndRecord).not.toHaveBeenCalled();
+    expect(mocks.enviarOrcamentoPorCanalV3).toHaveBeenCalledWith("loja-a", "os-1", "whatsapp");
+  });
+
+  it("WhatsApp integrado: tentativa repetida com orçamento já enviado e wamid recente bloqueia duplicidade", async () => {
+    mocks.resolveStoreWhatsAppCredentials.mockResolvedValue({ phoneNumberId: "123", accessToken: "tok" });
+    mocks.getOrdem.mockResolvedValue({
+      ...OS_MOCK,
+      orcamento: { ...OS_MOCK.orcamento, status: "enviado" },
+    });
+    mocks.createOrUpdateContact.mockResolvedValue({ id: "ct-1" });
+    mocks.findOrCreateOpenConversation.mockResolvedValue({ id: "cv-1" });
+    mocks.prismaMsgFindFirst.mockResolvedValue({ externalMessageId: "wamid.RECENTE2" });
+
+    const res = await enviarOrcamentoWhatsAppIntegradoV3("loja-a", "os-1");
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.codigo).toBe("duplicado_recente");
+      expect(res.fallbackManual).toBe(false);
+      expect(res.wamidExistente).toBe("wamid.RECENTE2");
+    }
+    expect(mocks.sendCloudApiTextAndRecord).not.toHaveBeenCalled();
+    expect(mocks.enviarOrcamentoPorCanalV3).not.toHaveBeenCalled();
+  });
+
+  it("WhatsApp integrado: se updateMany CAS perde corrida (count=0), não chama Meta", async () => {
+    mocks.resolveStoreWhatsAppCredentials.mockResolvedValue({ phoneNumberId: "123", accessToken: "tok" });
+    mocks.getOrdem.mockResolvedValue(OS_MOCK);
+    mocks.prismaOsFindFirst.mockResolvedValue({
+      updatedAt: new Date("2026-12-28T12:00:00.000Z"),
+      payload: {},
+    });
+    mocks.prismaOsUpdateMany.mockResolvedValue({ count: 0 });
+
+    const res = await enviarOrcamentoWhatsAppIntegradoV3("loja-a", "os-1");
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.codigo).toBe("concorrencia");
+      expect(res.fallbackManual).toBe(false);
+    }
+    expect(mocks.sendCloudApiTextAndRecord).not.toHaveBeenCalled();
   });
 
   it("confirmação manual explicitamente marca enviado", async () => {

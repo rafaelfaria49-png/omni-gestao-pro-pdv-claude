@@ -111,6 +111,7 @@ export function OrcamentoDetalheDrawerV3({
   const [erro, setErro] = useState<string | null>(null);
   const [waStatus, setWaStatus] = useState<{ disponivel: boolean; motivo?: string } | null>(null);
   const [acaoManualFeita, setAcaoManualFeita] = useState<"wa_me" | "copia" | null>(null);
+  const [envioPendenteConfirmacao, setEnvioPendenteConfirmacao] = useState<{ wamid: string; mensagem: string } | null>(null);
   const [previaAberta, setPreviaAberta] = useState(false);
   const [recusaOpen, setRecusaOpen] = useState(false);
   const [motivoRecusa, setMotivoRecusa] = useState<MotivoRecusaOrcamentoV3>("preco");
@@ -121,6 +122,7 @@ export function OrcamentoDetalheDrawerV3({
     setAba("proposta");
     setErro(null);
     setAcaoManualFeita(null);
+    setEnvioPendenteConfirmacao(null);
     setRecusaOpen(false);
     setVersaoExpandida(null);
   }, [os?.id]);
@@ -230,7 +232,19 @@ export function OrcamentoDetalheDrawerV3({
         return;
       }
       setAcaoManualFeita(null);
-      notificar(res.reenvio ? "Reenvio confirmado pelo WhatsApp API!" : "Envio confirmado pelo WhatsApp API!");
+      if (res.estado === "enviado_registro_pendente") {
+        setEnvioPendenteConfirmacao({ wamid: res.wamid, mensagem: res.mensagem });
+        notificar("Enviado na Meta, mas pendente sincronizar status — não reenvie.");
+        return;
+      }
+      setEnvioPendenteConfirmacao(null);
+      notificar(
+        res.reconciliado
+          ? "Envio anterior confirmado e status sincronizado sem reenviar!"
+          : res.reenvio
+            ? "Reenvio confirmado pelo WhatsApp API!"
+            : "Envio confirmado pelo WhatsApp API!",
+      );
       onUpdated(res.os);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Falha no envio pelo WhatsApp API.");
@@ -246,6 +260,7 @@ export function OrcamentoDetalheDrawerV3({
     try {
       const res = await confirmarEnvioManualOrcamentoV3(storeId, os.id, canal);
       setAcaoManualFeita(null);
+      setEnvioPendenteConfirmacao(null);
       notificar(res.reenvio ? "Novo envio manual registrado." : "Envio manual confirmado!");
       onUpdated(res.os);
     } catch (e) {
@@ -569,13 +584,38 @@ export function OrcamentoDetalheDrawerV3({
                   Enviar e compartilhar
                 </h3>
 
+                {/* Alerta de envio confirmado na Meta com registro local pendente (bloqueia reenvio duplicado) */}
+                {envioPendenteConfirmacao ? (
+                  <div
+                    role="alert"
+                    className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-foreground"
+                  >
+                    <p className="flex items-start gap-1.5 font-semibold">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+                      <span>{envioPendenteConfirmacao.mensagem}</span>
+                    </p>
+                    <p className="font-mono text-[11px] text-muted-foreground">
+                      Protocolo Meta: {envioPendenteConfirmacao.wamid}
+                    </p>
+                    <ButtonV3
+                      variant="primary"
+                      className="w-full"
+                      disabled={busy !== null}
+                      onClick={() => void confirmarEnvioManual("whatsapp")}
+                    >
+                      {busy === "confirmar_envio" ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Check className="h-3.5 w-3.5" aria-hidden />}
+                      Sincronizar status no sistema (sem reenviar)
+                    </ButtonV3>
+                  </div>
+                ) : null}
+
                 {/* WhatsApp API oficial */}
                 {editavel ? (
                   <div className="space-y-1.5">
                     <ButtonV3
                       variant="primary"
                       className="w-full"
-                      disabled={busy !== null || !waStatus?.disponivel || !linkWa.valido}
+                      disabled={busy !== null || !waStatus?.disponivel || !linkWa.valido || Boolean(envioPendenteConfirmacao)}
                       onClick={() => void enviarApiWhatsApp()}
                     >
                       {busy === "wa_api" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />}
@@ -591,9 +631,15 @@ export function OrcamentoDetalheDrawerV3({
                 <div className="grid grid-cols-2 gap-2">
                   <ButtonV3
                     variant="outline"
-                    disabled={!linkWa.valido}
+                    disabled={!linkWa.valido || Boolean(envioPendenteConfirmacao)}
                     onClick={abrirWaMe}
-                    title={linkWa.valido ? "Abre a conversa sem alterar o status automaticamente" : linkWa.motivo}
+                    title={
+                      envioPendenteConfirmacao
+                        ? "Bloqueado temporariamente para evitar envio duplicado"
+                        : linkWa.valido
+                          ? "Abre a conversa sem alterar o status automaticamente"
+                          : linkWa.motivo
+                    }
                   >
                     <MessageCircle className="h-4 w-4" aria-hidden />
                     wa.me (manual)
@@ -618,7 +664,7 @@ export function OrcamentoDetalheDrawerV3({
                 </div>
 
                 {/* Confirmação manual EXPLÍCITA */}
-                {editavel && (acaoManualFeita || orc.status === "rascunho") ? (
+                {editavel && !envioPendenteConfirmacao && (acaoManualFeita || orc.status === "rascunho") ? (
                   <div className="rounded-lg border border-primary/25 bg-primary/5 p-2.5 text-xs">
                     <p className="font-medium text-foreground">
                       {acaoManualFeita === "wa_me"
