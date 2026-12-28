@@ -4,7 +4,7 @@ import type { MarketplaceConnection, Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/prisma"
 import type { MarketplaceGrant, MarketplaceReadOnlyAdapter } from "../read-only-adapter"
 import type { MarketplaceReadConnection, MarketplaceReadPage, MarketplaceSeller } from "../read-only-types"
-import { meliNumericId } from "./adapter"
+import { grantScopeProblems, meliNumericId } from "./adapter"
 import { MELI_CONNECTION_PREFIX, MELI_STATE_TTL_MS, type MercadoLivreConfig } from "./config"
 import { opaqueId, openMeli, sealMeli, sha256 } from "./crypto"
 import { MeliFailure, meliFailure } from "./errors"
@@ -460,8 +460,7 @@ export async function readMercadoLivreAdsScoped(
 }
 
 function isReadOnlyGrant(grant: Metadata["grant"], config: MercadoLivreConfig) {
-  return grant?.appId === config.clientId && grant.scopes.length === 2 &&
-    grant.scopes.includes("read") && grant.scopes.includes("offline_access")
+  return grant?.appId === config.clientId && !grantScopeProblems(grant.scopes).length
 }
 
 /** Resolve somente a identidade M01 ativa e inequívoca. A gravação usa a mesma trava da conexão. */

@@ -88,6 +88,12 @@ function refusedScopes(scopes: string[]) {
   return scopes.includes("write") && !explained ? [...refused, "write"] : refused
 }
 
+/** Regra única da concessão somente leitura, na autorização e em cada uso. Vazio = aceita. */
+export function grantScopeProblems(scopes: string[]) {
+  const missing = ["read", "offline_access"].filter((scope) => !scopes.includes(scope))
+  return [...refusedScopes(scopes), ...missing.map((scope) => `missing:${scope}`)]
+}
+
 type FailureEvent =
   | { event: "permission_denied"; reason: "scope" | "http_403" | "unauthorized_client" }
   | { event: "communication_error"; reason: "network" | "http" | "json" | "schema" | "item_status" | "pagination" }
@@ -268,10 +274,9 @@ export class MercadoLivreAdapter implements MarketplaceReadOnlyAdapter {
     const body = new URLSearchParams({ ...params, client_id: this.config.clientId, client_secret: this.config.clientSecret })
     const grant = parse(grantResponse, await this.request("/oauth/token", { body }), "/oauth/token")
     const scopes = [...new Set(grant.scope.split(/\s+/).filter(Boolean))].sort()
-    const refused = refusedScopes(scopes)
-    const missing = ["read", "offline_access"].filter((scope) => !scopes.includes(scope))
-    if (refused.length || missing.length) {
-      logFailure({ event: "permission_denied", reason: "scope" }, [...refused, ...missing.map((scope) => `missing:${scope}`)])
+    const problems = grantScopeProblems(scopes)
+    if (problems.length) {
+      logFailure({ event: "permission_denied", reason: "scope" }, problems)
       throw new MeliFailure("insufficient_permissions")
     }
     return {
