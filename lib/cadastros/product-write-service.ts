@@ -43,6 +43,7 @@
  *   silêncio; aqui explícito-mas-inválido é `VALIDATION` (fail-closed).
  */
 import "server-only"
+import { createHash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { Prisma } from "@/generated/prisma"
@@ -527,6 +528,48 @@ type DuplicateRow = {
   stock: number
 }
 
+export type ProductCreateOptions = {
+  /**
+   * Número único da tentativa de salvar. O navegador pode repetir sozinho o mesmo pedido quando a
+   * conexão cai antes da resposta: com a chave, a repetição devolve o produto já criado.
+   */
+  idempotencyKey?: string
+}
+
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9.:_-]{8,160}$/
+
+/**
+ * Id determinístico do produto criado por uma tentativa: derivado de (loja, chave), nunca colide
+ * entre lojas. Mantém o formato do cuid (`c` + 24), que outros módulos usam para distinguir id
+ * técnico de código de balcão. `null` = chave fora do formato aceito.
+ */
+export function productIdForIdempotencyKey(storeId: string, key: string): string | null {
+  const k = (key ?? "").trim()
+  if (!storeId || !IDEMPOTENCY_KEY_PATTERN.test(k)) return null
+  return `c${createHash("sha256").update(`produto-create|${storeId}|${k}`).digest("hex").slice(0, 24)}`
+}
+
+/**
+ * Repetição da MESMA tentativa: devolve o produto que ela já criou, sem novo registro, auditoria ou
+ * entrada de estoque. Chave reaproveitada com outros dados é recusada, nunca confundida.
+ */
+async function replayIdempotentCreate(
+  db: DuplicateReader,
+  storeId: string,
+  id: string,
+  patch: { name?: string | null; sku: string | null; barcode: string | null },
+): Promise<ProductWriteResult | null> {
+  const existing = (await db.produto.findFirst({
+    where: { id, storeId },
+    select: PRODUTO_DUP_SELECT,
+  })) as DuplicateRow | null
+  if (!existing) return null
+  if (existing.name === patch.name && existing.sku === patch.sku && existing.barcode === patch.barcode) {
+    return { ok: true, id: existing.id, operacao: "create" }
+  }
+  return productWriteInvalid("Esta tentativa de salvar já foi usada em outro produto. Confira a lista e cadastre de novo.")
+}
+
 function duplicateFailure(
   existing: DuplicateRow,
   sku: string | null,
@@ -577,6 +620,7 @@ export async function createProductTx(
   tx: ProductWriteTx,
   context: ProductWriteContext,
   input: ProductWriteInput,
+  opts?: ProductCreateOptions,
 ): Promise<ProductWriteResult> {
   const trusted = trustedContext(context)
   if ("error" in trusted) return trusted.error
@@ -587,8 +631,23 @@ export async function createProductTx(
   const patch = normalized.patch
   if (!patch.name) return productWriteInvalid('Campo "nome" é obrigatório.', "nome")
 
+  // Antes da duplicidade, que veria o próprio produto da tentativa como "já cadastrado".
+  let idempotentId: string | null = null
+  if (opts?.idempotencyKey !== undefined) {
+    idempotentId = productIdForIdempotencyKey(ctx.storeId, opts.idempotencyKey)
+    if (!idempotentId) return productWriteInvalid("Identificação da tentativa de salvar inválida.")
+    const replay = await replayIdempotentCreate(tx, ctx.storeId, idempotentId, patch)
+    if (replay) return replay
+  }
+
   const duplicate = await findDuplicate(tx, ctx.storeId, patch.sku, patch.barcode).catch(() => null)
-  if (duplicate) return duplicateFailure(duplicate, patch.sku, patch.barcode, "create")
+  if (duplicate) {
+    // A outra cópia do pedido gravou entre as duas leituras: o "duplicado" é o próprio produto.
+    const replay = idempotentId && duplicate.id === idempotentId
+      ? await replayIdempotentCreate(tx, ctx.storeId, idempotentId, patch)
+      : null
+    return replay ?? duplicateFailure(duplicate, patch.sku, patch.barcode, "create")
+  }
 
   const meta = resolveMetadata(input ?? {}, null, { isCreate: true })
   if (!meta.ok) return meta.error
@@ -598,6 +657,7 @@ export async function createProductTx(
   const active = patch.active ?? true
   const initialStock = patch.stock ?? 0
   const data: Prisma.ProdutoUncheckedCreateInput = {
+    ...(idempotentId ? { id: idempotentId } : {}),
     name: patch.name as string,
     sku: patch.sku,
     barcode: patch.barcode,
@@ -654,6 +714,7 @@ export async function createProductTx(
 /**
  * CREATE do cadastro-base dentro de `context.storeId`.
  * `input.id`/`input.storeId` (e demais chaves de autoridade) são ignorados.
+ * `opts.idempotencyKey`: repetição do mesmo pedido devolve o mesmo produto.
  * CAD-R2-009: o produto nasce com `stock: 0` (neutro estrutural); `estoque`/
  * `stock` explícito > 0 é aplicado como ENTRADA `cadastro` via Stock/Ledger
  * na MESMA transação (stock + depósito + ledger, sem janela inconsistente).
@@ -662,6 +723,7 @@ export async function createProduct(
   context: ProductWriteContext,
   input: ProductWriteInput,
   deps?: ProductWriteDeps,
+  opts?: ProductCreateOptions,
 ): Promise<ProductWriteResult> {
   const trusted = trustedContext(context)
   if ("error" in trusted) return trusted.error
@@ -674,9 +736,16 @@ export async function createProduct(
   if (!pre.ok) return pre.error
   const prePatch = pre.patch
 
+  const run = () => db.$transaction((tx) => createProductTx(tx, context, input, opts))
   try {
-    const created = await db.$transaction((tx) => createProductTx(tx, context, input))
-    return created
+    try {
+      return await run()
+    } catch (e) {
+      // As duas cópias do mesmo pedido chegaram juntas e a outra gravou primeiro: a nova
+      // passagem encontra o produto dela. Conflito com outro produto falha de novo e segue abaixo.
+      if (opts?.idempotencyKey !== undefined && isPrismaKnownError(e, "P2002")) return await run()
+      throw e
+    }
   } catch (e) {
     if (isPrismaKnownError(e, "P2002")) {
       const conflicted = await findDuplicate(db, ctx.storeId, prePatch.sku, prePatch.barcode).catch(() => null)
