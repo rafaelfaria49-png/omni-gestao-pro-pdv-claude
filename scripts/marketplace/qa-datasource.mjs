@@ -21,6 +21,20 @@ export const marketplaceQaGrants = [
   ["vestuario_cores", ["SELECT"]],
   ["vestuario_grade_tamanhos", ["SELECT"]],
 ]
+// Consulta de pedidos reais (MELI_QA_ORDER_READ_ENABLED=1). Reservas, recebimentos, pós-venda, políticas e propostas
+// ficam em leitura: o papel do host não consegue reservar nem movimentar estoque.
+export const marketplaceQaOrderReadGrants = [
+  ["meli_lifecycle_jobs", ["SELECT", "INSERT", "UPDATE"]],
+  ["meli_lifecycle_orders", ["SELECT", "INSERT", "UPDATE"]],
+  ["meli_lifecycle_order_items", ["SELECT", "INSERT", "UPDATE"]],
+  ["meli_lifecycle_order_history", ["SELECT", "INSERT"]],
+  ["meli_lifecycle_allocations", ["SELECT"]],
+  ["meli_lifecycle_receipts", ["SELECT"]],
+  ["meli_lifecycle_after_sale", ["SELECT"]],
+  ["meli_lifecycle_policies", ["SELECT"]],
+  ["meli_lifecycle_proposals", ["SELECT"]],
+  ["depositos", ["SELECT"]],
+]
 export const marketplaceStoreLockColumn = "updatedAt"
 
 export async function attestMarketplaceQaDatasource(env) {
@@ -28,7 +42,9 @@ export async function attestMarketplaceQaDatasource(env) {
     throw new Error("O QA Marketplace exige um par de conexões no escopo Preview.")
   }
   nonproductionDatasource(env)
-  const tableChecks = marketplaceQaGrants.flatMap(([table, grants]) => grants.map((grant) =>
+  const orderRead = env.MELI_QA_ORDER_READ_ENABLED === "1"
+  const required = orderRead ? [...marketplaceQaGrants, ...marketplaceQaOrderReadGrants] : marketplaceQaGrants
+  const tableChecks = required.flatMap(([table, grants]) => grants.map((grant) =>
     `coalesce(has_table_privilege(to_regclass('public.${table}'), '${grant}'), false)`,
   ))
   for (const binding of ["DATABASE_URL", "DIRECT_URL"]) {
@@ -56,6 +72,7 @@ export async function attestMarketplaceQaDatasource(env) {
             AND NOT has_table_privilege(to_regclass('public.marketplace_imports'), 'DELETE')
             AND NOT has_table_privilege(to_regclass('public.marketplace_external_listings'), 'DELETE')
             AND NOT has_table_privilege(to_regclass('public.marketplace_listing_links'), 'UPDATE')
+            ${orderRead ? "AND NOT has_table_privilege(to_regclass('public.meli_lifecycle_allocations'), 'INSERT, UPDATE, DELETE')" : ""}
           ) AS permissions
       `)
       const role = decodeURIComponent(expected.username)

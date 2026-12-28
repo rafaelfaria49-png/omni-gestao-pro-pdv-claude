@@ -21,7 +21,7 @@ import { join } from "node:path"
 import bcrypt from "bcryptjs"
 import { Prisma, PrismaClient } from "../../../generated/prisma/index.js"
 import { localFixtureDatasource } from "../../../lib/db/datasource-policy.mjs"
-import { marketplaceQaGrants, marketplaceStoreLockColumn } from "../qa-datasource.mjs"
+import { marketplaceQaGrants, marketplaceQaOrderReadGrants, marketplaceStoreLockColumn } from "../qa-datasource.mjs"
 
 const bootstrap = process.env.QA_BOOTSTRAP_DATABASE_URL ?? ""
 const app = process.env.QA_APP_DATABASE_URL ?? ""
@@ -81,7 +81,7 @@ try {
   await db.$executeRawUnsafe(`REVOKE CREATE, TEMPORARY ON DATABASE "${decodeURIComponent(boot.pathname.slice(1))}" FROM PUBLIC`)
   await db.$executeRawUnsafe(`GRANT CONNECT ON DATABASE "${decodeURIComponent(boot.pathname.slice(1))}" TO meli_qa_app`)
   await db.$executeRawUnsafe("GRANT USAGE ON SCHEMA public TO meli_qa_app")
-  for (const [table, grants] of marketplaceQaGrants) {
+  for (const [table, grants] of [...marketplaceQaGrants, ...marketplaceQaOrderReadGrants]) {
     await db.$executeRawUnsafe(`GRANT ${grants.join(", ")} ON TABLE public.${table} TO meli_qa_app`)
   }
   await db.$executeRawUnsafe(`GRANT UPDATE ("${marketplaceStoreLockColumn}") ON TABLE public.stores TO meli_qa_app`)

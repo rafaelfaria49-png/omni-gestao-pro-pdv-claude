@@ -31,6 +31,20 @@ export function lifecycleRuntime() {
   return null
 }
 
+/**
+ * Consulta de pedidos reais, só no servidor de teste: `qaSellerId` existe apenas no host QA, com uma loja e um
+ * vendedor autorizado, e a chave própria nasce desligada. Só a tela de pedidos usa esta porta. Notificações,
+ * worker, sombra, política, recebimento e estoque seguem em `lifecycleRuntime`, fechados para dados oficiais.
+ */
+export function orderReadRuntime() {
+  const laboratory = lifecycleRuntime()
+  if (laboratory) return laboratory
+  // `qaSellerId` já exige VERCEL_ENV=preview e VERCEL=0. O servidor próprio (produção e staging) fica sempre de fora.
+  const config = isSelfhostRequested(process.env) ? null : mercadoLivreConfig()
+  if (!config?.qaSellerId || process.env.MELI_QA_ORDER_READ_ENABLED !== "1") return null
+  return { config, source: "official" as const }
+}
+
 export function requireSyntheticStock(scope: ReadContext) {
   if (scope.source !== "synthetic" || !isolatedLifecycleDatabase()) throw new Error("marketplace_stock_blocked")
 }

@@ -105,23 +105,23 @@ const loggableErrors = new Set([
 ])
 
 // Só nomes técnicos do provedor chegam ao log: nunca token, code, state, conta ou corpo da resposta.
-function logFailure({ event, reason }: FailureEvent, details: string[]) {
+export function logFailure({ event, reason }: FailureEvent, details: string[]) {
   const names = details.slice(0, 30).map((name) => /^[A-Za-z0-9:/_.-]{1,80}$/.test(name) && !/\d{6}/.test(name) ? name : "[omitido]")
   console.warn(JSON.stringify({ event: `marketplace.mercado_livre.${event}`, reason, details: names }))
 }
 
-function communicationFailure(reason: Extract<FailureEvent, { event: "communication_error" }>["reason"], details: string[]) {
+export function communicationFailure(reason: Extract<FailureEvent, { event: "communication_error" }>["reason"], details: string[]) {
   logFailure({ event: "communication_error", reason }, details)
   return new MeliFailure("communication_error")
 }
 
 /** Rota sem query e com `id` no lugar de qualquer número. */
-function routeName(path: string) {
+export function routeName(path: string) {
   return path.split("?")[0].replace(/\d+/g, "id")
 }
 
 // Do campo recusado, só o caminho no nosso schema e o tipo recebido; o valor nunca é registrado.
-function parse<T>(schema: z.ZodType<T>, payload: unknown, route: string): T {
+export function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, payload: unknown, route: string): T {
   const result = schema.safeParse(payload)
   if (result.success) return result.data
   throw communicationFailure("schema", [route, ...result.error.issues.slice(0, 10).map((issue) =>

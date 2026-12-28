@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { PrismaClient } from "@/generated/prisma"
+import { PrismaClient, type Prisma } from "@/generated/prisma"
 import { applyStockMutationTx } from "@/lib/estoque/stock-ledger-service"
 import { orderSchema, shipmentSchema, type OrderSnapshot, type ReadContext } from "@/lib/marketplace/mercado-livre/lifecycle/contracts"
 import { persistOrder, saveAfterSale } from "@/lib/marketplace/mercado-livre/lifecycle/orders"
@@ -9,6 +9,7 @@ import { calculateShadow } from "@/lib/marketplace/mercado-livre/lifecycle/shado
 import { receivePhysicalReturn } from "@/lib/marketplace/mercado-livre/lifecycle/stock"
 import { MeliFailure } from "@/lib/marketplace/mercado-livre/errors"
 import { prisma } from "@/lib/prisma"
+import { marketplaceQaGrants, marketplaceQaOrderReadGrants } from "@/scripts/marketplace/qa-datasource.mjs"
 
 const url = process.env.MELI_LIFECYCLE_TEST_DATABASE_URL
 const dsn = url && URL.canParse(url) ? new URL(url) : null
@@ -276,5 +277,47 @@ describe("Mercado Livre M03–M07 em PostgreSQL descartável", () => {
     await updateOrder(changed)
     const stored = await db.meliLifecycleOrderItem.findFirstOrThrow({ where: { ...scope, externalId: changed.order.id } })
     expect(stored).toMatchObject({ condition: "unlinked", productId: null, variantId: null })
+  })
+
+  it("grava pedido real com o papel restrito do host QA sem tocar estoque, venda ou financeiro", async () => {
+    const role = "meli_order_read_ci"
+    await db.$executeRawUnsafe(`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${role}') THEN CREATE ROLE ${role} NOLOGIN; END IF; END $$`)
+    await db.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO ${role}`)
+    for (const [table, grants] of [...marketplaceQaGrants, ...marketplaceQaOrderReadGrants]) {
+      await db.$executeRawUnsafe(`GRANT ${[grants].flat().join(", ")} ON TABLE public.${table} TO ${role}`)
+    }
+    const restricted = <T>(run: (tx: Prisma.TransactionClient) => Promise<T>) => db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`)
+      return run(tx)
+    })
+    const footprint = async () => ({
+      stock: await db.produto.findMany({ select: { id: true, stock: true }, orderBy: { id: "asc" } }),
+      deposits: await db.produtoDeposito.findMany({ select: { depositoId: true, quantidade: true }, orderBy: { id: "asc" } }),
+      movements: await db.movimentacaoEstoque.count(), allocations: await db.meliLifecycleAllocation.count(),
+      sales: await db.venda.count(), receivables: await db.contaReceberTitulo.count(), finance: await db.movimentacaoFinanceira.count(),
+    })
+    const official = { ...scope, source: "official" as const }
+    const externalId = "104090"
+    const before = await footprint()
+
+    const first = snapshot(externalId)
+    first.order.order_items.push({ item: { id: "MLB701199", title: "Sem vínculo", variation_id: null }, quantity: 1, unit_price: 5 })
+    expect(await restricted((tx) => persistOrder(tx, official, first))).toBeUndefined()
+    // Enviado e com um item a menos: no laboratório isto daria baixa. Aqui só atualiza a consulta.
+    expect(await restricted((tx) => persistOrder(tx, official, snapshot(externalId, { version: afterDispatch, shipment: "shipped" })))).toBeUndefined()
+
+    const stored = await restricted((tx) => tx.meliLifecycleOrder.findUniqueOrThrow({
+      where: { meli_order_key: { ...official, externalId } },
+      include: { items: { include: { allocations: { include: { receipts: true } } }, orderBy: { lineKey: "asc" } }, history: true },
+    }))
+    expect(stored.items).toMatchObject([
+      { lineKey: `${listing}:`, condition: "activation_blocked", productId: product, quantity: 2, allocations: [] },
+      { lineKey: "MLB701199:", condition: "removed", productId: null, quantity: 0, allocations: [] },
+    ])
+    expect(stored.history.length).toBeGreaterThan(0)
+    expect(await footprint()).toEqual(before)
+    for (const forbidden of ["UPDATE estoque_produtos SET stock = 0", "DELETE FROM meli_lifecycle_orders", "UPDATE meli_lifecycle_allocations SET reserved = 0"]) {
+      await expect(restricted((tx) => tx.$executeRawUnsafe(forbidden)), forbidden).rejects.toMatchObject({ meta: { code: "42501" } })
+    }
   })
 })

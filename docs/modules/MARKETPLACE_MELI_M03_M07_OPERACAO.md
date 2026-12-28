@@ -26,6 +26,17 @@ Referências oficiais: [Notificações](https://developers.mercadolivre.com.br/p
 4. Abra o pedido e confira vínculos por variante, reservas por depósito, pagamentos projetados, envio e histórico. As listas de pagamentos e de packs são projeções operacionais. Conciliação de repasse e integração com venda interna ficam para a fase comercial, através dos motores existentes.
 5. Configure depósitos e margem no painel de modo sombra. Enfileire a reconciliação. Confira físico, reservado, margem, divisão entre os anúncios e quantidade do catálogo sintético. Anúncios do mesmo User Product compartilham uma proposta. Vínculos conflitantes e saldo sem autoridade exigem revisão.
 
+## Consultar pedidos reais no servidor de teste
+
+Em 28/12/2026 o Founder autorizou preparar no código a leitura de pedidos reais, só em rascunho, sem instalar, juntar ou publicar. A porta é `orderReadRuntime` e nasce desligada.
+
+- **Quando abre.** Só no host QA (`MELI_QA_ORIGIN` oficial, uma loja na allowlist, `MELI_QA_REAL_SELLER_ID` preenchido) e com `MELI_QA_ORDER_READ_ENABLED=1`. Produção na Vercel e qualquer self-host ficam fechados.
+- **O que permite.** Na tela de pedidos: ver, buscar por período, reler um pedido, processar a fila manualmente e reprocessar. Todas as chamadas ao canal são GET e a permissão segue a regra da conexão. A projeção não guarda nome, documento, telefone ou endereço do comprador.
+- **O que continua fechado.** Notificações, worker automático, pós-venda, modo sombra, política de depósitos e conferência física. Pedido real nunca reserva ou baixa estoque, nem cria venda, título ou lançamento: o código devolve `activation_blocked`, a constraint `meli_allocation_source_ck` recusa a alocação e o papel do host não tem escrita nessas tabelas.
+- **Diagnóstico.** Recusas e mudanças de formato vão ao log do host com rota, campo e tipo recebido, sem valores. Na primeira leitura, conferir o nome da data de atualização do pedido e onde o envio informa a modalidade logística no formato novo, dois pontos que a documentação pública não confirma.
+
+Para instalar, com autorização própria: aplicar a migration `20261212100000_marketplace_meli_lifecycle` no banco do host QA, conceder ao papel `meli_qa_app` os privilégios de `marketplaceQaOrderReadGrants` (o serviço confere essa matriz ao iniciar com a chave ligada), instalar a release da CI e só então ligar a chave. No DevCenter, o Founder liga **Vendas e envios** em somente leitura e autoriza a conta de novo. Para desligar, apagar a chave e reiniciar o serviço.
+
 ## Desligar, recuperar e conciliar
 
 - Para pausar propostas, marque **Pausar cálculo** na loja. As propostas anteriores permanecem consultáveis para auditoria. Para desligar a execução, pare as chamadas ao worker e remova o acesso do laboratório às rotas. No futuro ingresso oficial, suspenda também a entrega no DevCenter com autorização do Founder. Antes de retomar, confira o grant e a idade do backlog.

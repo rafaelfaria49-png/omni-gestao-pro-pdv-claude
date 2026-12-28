@@ -126,7 +126,9 @@ export async function persistOrder(tx: Prisma.TransactionClient, scope: ReadCont
     const lineKey = { ...key, lineKey: removed.lineKey }
     const condition = removed.allocations.some((entry) => entry.shipped > 0) ? "removed_after_dispatch_review" : "removed"
     if (removed.condition === condition) continue
-    await tx.meliLifecycleAllocation.updateMany({ where: { ...lineKey, reserved: { gt: 0 } }, data: { reserved: 0 } })
+    if (removed.allocations.some((entry) => entry.reserved > 0)) {
+      await tx.meliLifecycleAllocation.updateMany({ where: { ...lineKey, reserved: { gt: 0 } }, data: { reserved: 0 } })
+    }
     await tx.meliLifecycleOrderItem.update({ where: { meli_line_key: lineKey }, data: { condition, quantity: 0 } })
     detail.push({ lineKey: removed.lineKey, condition })
   }
