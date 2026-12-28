@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Mapa "módulo → tabela → operação" do sistema web, lido do código (sem banco).
  *
