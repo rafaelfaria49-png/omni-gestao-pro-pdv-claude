@@ -119,11 +119,14 @@ export function normalizarExtras(raw: unknown): ClienteExtras | null {
 export function mesclarExtras(tags: unknown, extras: ClienteExtras): Obj {
   const t = obj(tags)
   const labels = Array.isArray(t.labels) ? t.labels.filter((l): l is string => typeof l === "string") : []
+  // Complemento e referência em branco não viram campo vazio no endereço de quem nunca teve.
+  const endereco: Obj = { ...obj(t.address), complement: extras.complemento, reference: extras.referencia }
+  for (const k of ["complement", "reference"]) if (!endereco[k]) delete endereco[k]
   const out: Obj = {
     ...t,
     rg_ie: extras.rgIe, birthDate: extras.nascimento, gender: extras.genero,
     whatsapp: extras.whatsapp, phoneSecondary: extras.telefoneSecundario,
-    address: { ...obj(t.address), complement: extras.complemento, reference: extras.referencia },
+    address: endereco,
     financial: {
       ...obj(t.financial), permitsFiado: extras.permiteFiado, creditLimit: extras.limiteCredito,
       carteiraPadrao: extras.carteiraPadrao, notes: extras.obsFinanceiras, inadimplente: temEtiqueta(labels, ETIQUETA_INADIMPLENTE),

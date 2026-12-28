@@ -136,6 +136,8 @@ test("vCard: arquivo → escolha → prévia → aplicar → revisar → salvar 
     const listed = page.locator("tbody tr").filter({ hasText: NAME })
     await expect(listed).toHaveCount(1)
     await listed.getByRole("button", { name: /^Abrir/ }).click()
+    // "Abrir" leva à ficha do cliente; os campos ficam em "Editar dados".
+    await page.getByRole("button", { name: "Editar dados" }).click()
     const editDialog = page.getByRole("dialog", { name: "Editar cliente" })
     await expect(editDialog.getByLabel("Nome", { exact: true })).toHaveValue(NAME)
     await expect(editDialog.getByLabel("E-mail", { exact: true })).toHaveValue("alfa.vcard@e2e-vcard.invalid")

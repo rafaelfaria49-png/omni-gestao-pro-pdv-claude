@@ -35,6 +35,7 @@ describe("campos da ficha antiga na ficha nova", () => {
     expect(mesclarExtras({ labels: ["vip"] }, EXTRAS_VAZIOS)).toMatchObject({ operational: { vip: true } })
   })
   it("apagar o RG importado não faz o valor antigo reaparecer", () => {
+    expect(mesclarExtras({ address: { street: "Rua A", complement: "Fundos" } }, EXTRAS_VAZIOS).address).toEqual({ street: "Rua A" })
     const depois = mesclarExtras({ rg: "111", complemento: "Casa 2", nomeFantasia: "Loja" }, EXTRAS_VAZIOS)
     expect(lerExtras(depois)).toEqual(EXTRAS_VAZIOS)
     expect(depois.nomeFantasia).toBe("Loja")
