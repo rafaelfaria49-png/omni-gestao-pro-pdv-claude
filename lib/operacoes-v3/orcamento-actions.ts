@@ -280,6 +280,18 @@ export async function salvarOrcamentoV3(storeId: string, osId: string, input: Sa
     const errosGrupos = validarGruposOrcamentoV3({ pecas: pecasInput, servicos: servicosInput });
     if (errosGrupos.length > 0) throw new Error(errosGrupos[0]);
 
+    // Garantia legal irredutível (CDC art. 26) também em variantes que declaram `garantiaDias`.
+    for (const sv of servicosInput) {
+      if (typeof sv.varianteV3?.garantiaDias !== "number") continue;
+      const erroVar = erroGarantiaLegalServicoV3({
+        descricoes: [sv.descricao, sv.varianteV3.rotulo],
+        modeloId: sv.garantiaModeloId || "personalizado",
+        prazoDias: sv.varianteV3.garantiaDias,
+        natureza: sv.garantiaNaturezaV3,
+      });
+      if (erroVar) throw new Error(erroVar);
+    }
+
     const versoesAtuais = Array.isArray(payload.orcamentoVersoesV3) ? (payload.orcamentoVersoesV3 as OrcamentoVersaoV3[]) : [];
     const versao: OrcamentoVersaoV3 = {
       versao: versoesAtuais.length + 1,

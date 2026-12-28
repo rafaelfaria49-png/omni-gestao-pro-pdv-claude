@@ -20,7 +20,7 @@ export type NovoAtendimentoModalidadeV3 = "os" | "orcamento" | "retorno";
 export interface NovoAtendimentoOpcaoV3 extends Pick<NovoAtendimentoOpcaoV4, "titulo" | "chip" | "descricao"> {
   id: NovoAtendimentoModalidadeV3;
   /** Server Action V3 que a opção leva (nome real, para auditoria). */
-  motor: "criarOSEnterpriseV3" | "criarOSPreOrcamentoV3" | "abrirRetornoV3";
+  motor: "criarOSEnterpriseV3" | "criarOrcamentoDiretoV3" | "abrirRetornoV3";
 }
 
 const IDS_V3: readonly NovoAtendimentoModalidadeV3[] = ["os", "orcamento", "retorno"];
@@ -35,13 +35,13 @@ export const NOVO_ATENDIMENTO_COPY_V3 = {
 } as const;
 
 /**
- * Motor por opção na V3. O Orçamento da V3 nasce pelo formulário da Nova OS
- * gravado como pré-OS (`criarOSPreOrcamentoV3`) — sem recebimento, sem concluir
- * serviço; a V4 usa outro formulário para o mesmo tipo de registro.
+ * Motor por opção na V3. O Orçamento da V3 nasce pelo modal enxuto dedicado
+ * (`criarOrcamentoDiretoV3`, pré-OS já materializada) — sem recebimento e sem
+ * exigir IMEI, senha ou entrada física.
  */
 const MOTOR_V3: Record<NovoAtendimentoModalidadeV3, NovoAtendimentoOpcaoV3["motor"]> = {
   os: "criarOSEnterpriseV3",
-  orcamento: "criarOSPreOrcamentoV3",
+  orcamento: "criarOrcamentoDiretoV3",
   retorno: "abrirRetornoV3",
 };
 

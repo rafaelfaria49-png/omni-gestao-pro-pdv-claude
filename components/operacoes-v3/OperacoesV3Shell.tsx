@@ -8,8 +8,11 @@ import { getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 import { cn } from "@/lib/utils";
 import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { statusMetaV3, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
-import { OperacoesV3Context, type OperacoesV3ContextValue } from "./context/OperacoesV3Context";
+import type { OrdemServico } from "@/types/os";
+import type { AbaOSV3 } from "@/lib/operacoes-v3/os-abas-model";
+import { OperacoesV3Context, type AbrirNovoOrcamentoOptionsV3, type OperacoesV3ContextValue } from "./context/OperacoesV3Context";
 import { NovaOSEnterpriseModalV3, type NovaOSModoV3 } from "./components/NovaOSEnterpriseModalV3";
+import { NovoOrcamentoModalV3 } from "./components/NovoOrcamentoModalV3";
 import { NovoAtendimentoSeletorV3 } from "./components/NovoAtendimentoSeletorV3";
 import { RetornoOrigemV3Modal } from "./components/RetornoOrigemV3Modal";
 import type { NovoAtendimentoModalidadeV3 } from "@/lib/operacoes-v3/novo-atendimento-seletor";
@@ -80,11 +83,18 @@ export function OperacoesV3Shell() {
 
   const [activeScreen, setActiveScreen] = useState<ScreenId>("dashboard");
   const [selectedOsId, setSelectedOsId] = useState<string | null>(null);
+  const [osAbaInicial, setOsAbaInicial] = useState<AbaOSV3 | null>(null);
   const [novaOSOpen, setNovaOSOpen] = useState(false);
   // GOAL OPERACOES-V3-NOVA-OS-SELETOR-003: "Nova OS" abre o seletor (Nova OS / Orçamento / Retorno).
   const [seletorOpen, setSeletorOpen] = useState(false);
   const [novaOSModo, setNovaOSModo] = useState<NovaOSModoV3>("os");
   const [retornoOpen, setRetornoOpen] = useState(false);
+  const [orcamentoModalState, setOrcamentoModalState] = useState<{
+    open: boolean;
+    modo: "criar" | "editar" | "duplicar";
+    osBase: OrdemServico | null;
+  }>({ open: false, modo: "criar", osBase: null });
+  const [orcamentoDrawerId, setOrcamentoDrawerId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [novaOSClienteId, setNovaOSClienteId] = useState<string | null>(null);
 
@@ -95,9 +105,14 @@ export function OperacoesV3Shell() {
     if (osId !== undefined) setSelectedOsId(osId);
   }, []);
 
-  const openOS = useCallback((osId: string) => {
+  const openOS = useCallback((osId: string, abaInicial?: AbaOSV3) => {
+    setOsAbaInicial(abaInicial ?? null);
     setSelectedOsId(osId);
     setActiveScreen("workspace");
+  }, []);
+
+  const consumirOsAbaInicial = useCallback(() => {
+    setOsAbaInicial(null);
   }, []);
 
   const notificar = useCallback((msg: string) => {
@@ -114,15 +129,51 @@ export function OperacoesV3Shell() {
     setSeletorOpen(true);
   }, [storeId, notificar]);
 
+  const abrirNovoOrcamento = useCallback(
+    (opts?: AbrirNovoOrcamentoOptionsV3) => {
+      if (!storeId) {
+        notificar("Selecione uma unidade ativa para criar um orçamento.");
+        return;
+      }
+      setOrcamentoModalState({
+        open: true,
+        modo: opts?.modo ?? "criar",
+        osBase: opts?.osBase ?? null,
+      });
+    },
+    [storeId, notificar],
+  );
+
   const escolherNovoAtendimento = useCallback((id: NovoAtendimentoModalidadeV3) => {
     setSeletorOpen(false);
     if (id === "retorno") {
       setRetornoOpen(true);
       return;
     }
-    setNovaOSModo(id === "orcamento" ? "orcamento" : "os");
+    if (id === "orcamento") {
+      setOrcamentoModalState({ open: true, modo: "criar", osBase: null });
+      return;
+    }
+    setNovaOSModo("os");
     setNovaOSOpen(true);
   }, []);
+
+  const onOrcamentoSaved = useCallback(
+    (osId: string, modo: "criar" | "editar" | "duplicar") => {
+      setOrcamentoModalState({ open: false, modo: "criar", osBase: null });
+      reload();
+      setActiveScreen("orcamentos");
+      setOrcamentoDrawerId(osId);
+      if (modo === "editar") {
+        notificar("Orçamento atualizado (versão anterior preservada no histórico).");
+      } else if (modo === "duplicar") {
+        notificar("Orçamento duplicado como novo rascunho.");
+      } else {
+        notificar("Orçamento criado! Agora escolha enviar no WhatsApp, copiar ou baixar PDF.");
+      }
+    },
+    [reload, notificar],
+  );
 
   const onOSCriada = useCallback(
     (osId: string) => {
@@ -211,6 +262,8 @@ export function OperacoesV3Shell() {
       selectedOsId,
       navigate,
       openOS,
+      osAbaInicial,
+      consumirOsAbaInicial,
       ordens,
       loading,
       primeiraCarga,
@@ -218,12 +271,36 @@ export function OperacoesV3Shell() {
       reload,
       mudarStatus,
       abrirNovaOS,
+      abrirNovoOrcamento,
+      orcamentoDrawerId,
+      setOrcamentoDrawerId,
       notificar,
       podeVerCustos,
       operadorAtual,
       acaoEmConstrucao,
     }),
-    [storeId, activeScreen, selectedOsId, navigate, openOS, ordens, loading, primeiraCarga, error, reload, mudarStatus, abrirNovaOS, notificar, podeVerCustos, operadorAtual, acaoEmConstrucao],
+    [
+      storeId,
+      activeScreen,
+      selectedOsId,
+      navigate,
+      openOS,
+      osAbaInicial,
+      consumirOsAbaInicial,
+      ordens,
+      loading,
+      primeiraCarga,
+      error,
+      reload,
+      mudarStatus,
+      abrirNovaOS,
+      abrirNovoOrcamento,
+      orcamentoDrawerId,
+      notificar,
+      podeVerCustos,
+      operadorAtual,
+      acaoEmConstrucao,
+    ],
   );
 
   const ActiveScreen = SCREENS[activeScreen];
@@ -302,7 +379,7 @@ export function OperacoesV3Shell() {
         {/* ── Toasts (topo-centro compacto, máximo 2, nunca obstruem rodapés) ── */}
         {toasts.length > 0 ? (
           <div className="pointer-events-none fixed inset-x-0 top-3 z-[70] flex flex-col items-center gap-1.5 px-4" role="status" aria-live="polite">
-            {toasts.slice(novaOSOpen || seletorOpen || retornoOpen ? -1 : -2).map((t) => (
+            {toasts.slice(novaOSOpen || seletorOpen || retornoOpen || orcamentoModalState.open ? -1 : -2).map((t) => (
               <div
                 key={t.id}
                 className={`${styles.toastIn} pointer-events-auto max-w-md rounded-full border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-4 py-1.5 text-center text-[12.5px] font-medium text-[var(--ops-v3-body)] shadow-[var(--ops-v3-shadow-toast)]`}
@@ -314,6 +391,15 @@ export function OperacoesV3Shell() {
         ) : null}
 
         <NovoAtendimentoSeletorV3 open={seletorOpen} onClose={() => setSeletorOpen(false)} onEscolher={escolherNovoAtendimento} />
+
+        <NovoOrcamentoModalV3
+          open={orcamentoModalState.open}
+          storeId={storeId}
+          modo={orcamentoModalState.modo}
+          osBase={orcamentoModalState.osBase}
+          onClose={() => setOrcamentoModalState({ open: false, modo: "criar", osBase: null })}
+          onSaved={onOrcamentoSaved}
+        />
 
         <NovaOSEnterpriseModalV3
           open={novaOSOpen}

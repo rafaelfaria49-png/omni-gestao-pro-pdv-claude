@@ -20,7 +20,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowLeft, MessageCircle, Printer } from "lucide-react";
+import { ArrowLeft, Download, MessageCircle, Printer } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { lerVersoesTermoGarantiaV3 } from "@/lib/operacoes-v3/garantia-termos-model";
 import { lerVersoesDocumentoOSV3 } from "@/lib/operacoes-v3/edicao-documentos-model";
@@ -376,6 +376,15 @@ export function PrintPreviewV3({
                       ))}
                     </select>
                   </label>
+                ) : null}
+
+                {abaAtiva === "orcamento_cliente" && os.storeId ? (
+                  <a
+                    href={`/api/ops/orcamentos/${encodeURIComponent(os.id)}/pdf?storeId=${encodeURIComponent(os.storeId)}&download=1`}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden /> Baixar PDF
+                  </a>
                 ) : null}
 
                 {isClienteDoc && whatsappEfetivo?.valido ? (

@@ -62,6 +62,12 @@ export type PecaV3 = PecaUsada & {
 export type ServicoV3 = Servico & {
   garantiaModeloId?: string;
   garantiaNaturezaV3?: "duravel" | "nao_duravel";
+  /** Prazo de garantia (dias) exibido ao cliente no orçamento simples e PDF. */
+  garantiaDiasV3?: number;
+  /** Espelho lido por `padroesGarantiaServicosV3` ao aprovar o orçamento. */
+  prazoGarantiaDias?: number;
+  /** Prazo estimado do serviço (ex.: "2 horas", "Mesmo dia") exibido ao cliente. */
+  prazoTextoV3?: string;
   kindV3?: OrcamentoLinhaKindV3;
   custoV3?: number;
   grupoId?: string;
