@@ -194,6 +194,12 @@ const lista = (itens: string[]) => itens.length < 2 ? itens.join("") : `${itens.
 const reais = (valor: number) => valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const quantos = (n: number, singular: string, plural: string) => `${n} ${n === 1 ? singular : plural}`;
 
+/** Tempo em "Salvando…" até a ficha avisar e deixar fechar. */
+const ESPERA_ATE_AVISAR_MS = 20_000;
+
+/** Número único de cada clique em salvar. `randomUUID` só existe em página segura (https). */
+const novaTentativa = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 const COMO_CORRIGIR = "Para corrigir, fale: “muda o preço para 35”.";
 
 type Resultado = {
@@ -384,7 +390,20 @@ function ProductAIEditor({
     produtoAcessoriosFormFromMetadata(initial?.metadata),
   );
 
-  const requestClose = () => { if (!saveLockRef.current || uncertain) onClose(); };
+  // Sem resposta (internet oscilando), a ficha não pode prender a pessoa em "Salvando…".
+  const [demorou, setDemorou] = useState(false);
+  const fechadaNaEsperaRef = useRef(false);
+  useEffect(() => {
+    if (!saving) return;
+    const aviso = setTimeout(() => setDemorou(true), ESPERA_ATE_AVISAR_MS);
+    return () => { clearTimeout(aviso); setDemorou(false); };
+  }, [saving, guardandoFotos]);
+
+  const requestClose = () => {
+    if (saveLockRef.current && !uncertain && !demorou) return;
+    fechadaNaEsperaRef.current = demorou;
+    onClose();
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -863,7 +882,10 @@ function ProductAIEditor({
   const guardarFotos = async (id: string, nome: string, another: boolean) => {
     setGuardandoFotos(true);
     const { estado, erro } = await sincronizarFotos(storeId, id, fotos.fichaRef.current);
-    if (!mountedRef.current) return;
+    if (!mountedRef.current) {
+      if (erro && fechadaNaEsperaRef.current) toast.error(`As fotos de “${nome}” não foram guardadas.`, { description: "O produto foi salvo. Abra a ficha dele para enviar as fotos de novo." });
+      return;
+    }
     fotos.trocar(estado);
     setGuardandoFotos(false);
     if (erro) setSalvoSemFotos({ id, nome, another, erro });
@@ -876,6 +898,8 @@ function ProductAIEditor({
       try { await guardarFotos(salvoSemFotos.id, salvoSemFotos.nome, salvoSemFotos.another); } finally { saveLockRef.current = false; }
     });
   };
+
+  const avisarSemConfirmacao = (nome: string) => toast.error(`Não foi possível confirmar se “${nome}” foi salvo.`, { description: "Confira a lista antes de cadastrar de novo." });
 
   const saveProduct = (another: boolean) => {
     if (saveLockRef.current || !storeReady || uncertain || repetido || ouvindo || salvoSemFotos) return;
@@ -995,8 +1019,18 @@ function ProductAIEditor({
             ...(Object.keys(anuncioPatch.patch).length ? { anuncio: anuncioPatch.patch } : {}),
             ...(barcodeLookupMetadata ? { barcodeLookup: barcodeLookupMetadata } : {}),
           },
-        });
-        if (!mountedRef.current) return;
+        }, productId ? undefined : { idempotencyKey: novaTentativa() });
+        if (!mountedRef.current) {
+          // Fechou durante a espera: o desfecho chega como aviso e a lista se atualiza.
+          if (!fechadaNaEsperaRef.current) return;
+          if (!result.ok && result.type !== "SAVE_ERROR") { toast.error(`“${name}” não foi salvo.`, { description: result.message }); return; }
+          notifyCatalogChanged(storeId);
+          void Promise.resolve().then(() => onSaved?.()).catch(() => {});
+          if (!result.ok) { avisarSemConfirmacao(name); return; }
+          toast.success("Produto salvo com sucesso.", { description: name });
+          if (fotosPendentes(fotos.fichaRef.current)) await guardarFotos(result.id, name, another);
+          return;
+        }
         if (!result.ok) {
           if (result.type === "SAVE_ERROR") {
             unconfirmed = true; setUncertain(true);
@@ -1014,7 +1048,10 @@ function ProductAIEditor({
         if (fotosPendentes(fotos.fichaRef.current)) await guardarFotos(result.id, name, another);
         else concluir(name, another);
       } catch {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current) {
+          if (fechadaNaEsperaRef.current && dispatched) avisarSemConfirmacao(campos.nome.trim());
+          return;
+        }
         unconfirmed = dispatched;
         if (dispatched) {
           setUncertain(true);
@@ -1038,7 +1075,7 @@ function ProductAIEditor({
       setReconciliation(result.total > 0
         ? "Consulta na loja encontrou: " + names + ". Confira o produto na listagem antes de editar ou cadastrar novamente; esta busca não identifica qual tentativa o gravou."
         : "Nenhum produto encontrado nesta consulta. Isso não confirma que a gravação falhou. Confira novamente a listagem antes de iniciar outra tentativa.");
-      // Sem chave de idempotência cadastral no backend, a busca não autoriza retry automático.
+      // A busca por nome ou código não identifica a tentativa, então não autoriza retry automático.
       onSaved?.();
     } catch {
       if (mountedRef.current) setReconciliation("Não foi possível consultar a loja. Os campos foram preservados; o salvamento continua sem confirmação.");
@@ -1484,6 +1521,18 @@ function ProductAIEditor({
           : ouvindo ? "Termine ou descarte a fala para salvar."
             : productId ? "As mudanças só valem depois de salvar." : "Nada foi salvo ainda.";
 
+  const avisoEspera = saving && demorou ? (
+    <div role="alert" className="mb-3 flex min-w-0 flex-wrap items-center gap-2.5 rounded-[10px] border border-warning/40 bg-warning/10 px-3 py-2.5 text-sm text-foreground">
+      <p className="min-w-[220px] flex-1">
+        <strong className="font-semibold">Está demorando mais que o normal.</strong>{" "}
+        {guardandoFotos ? "O produto já foi salvo, mas as fotos ainda não. Você pode esperar ou fechar; se fechar, confira as fotos na ficha do produto."
+          : productId ? "As mudanças ainda podem ser salvas. Você pode esperar ou fechar; se fechar, confira o produto na lista antes de mudar de novo."
+            : "O produto ainda pode ser salvo. Você pode esperar ou fechar; se fechar, confira a lista antes de cadastrar de novo."}
+      </p>
+      <button type="button" onClick={requestClose} className={cn(botao.contorno, "h-11 px-4")}>Fechar a ficha</button>
+    </div>
+  ) : null;
+
   const rodape = salvoSemFotos ? (
     <div role="alert" className="flex min-w-0 flex-wrap items-center justify-end gap-2">
       <p className="mr-auto min-w-[220px] flex-1 text-sm text-foreground">
@@ -1537,7 +1586,7 @@ function ProductAIEditor({
 
   return (
     <>
-      <FichaJanela titulo={title} onClose={requestClose} janelaRef={janelaRef} sobreposicao={sobreposicao} rodape={noInicio || soRepetido ? undefined : rodape}>
+      <FichaJanela titulo={title} onClose={requestClose} janelaRef={janelaRef} sobreposicao={sobreposicao} rodape={noInicio || soRepetido ? undefined : <>{avisoEspera}{rodape}</>}>
         {lastSaved.nome && !soRepetido && <p role="status" className="mb-3 rounded-[10px] bg-success/15 px-3.5 py-2.5 text-sm text-foreground">{lastSaved.nome} foi salvo. Preencha o próximo produto.{lastSaved.fornecedor && ` O fornecedor ${lastSaved.fornecedor} foi mantido.`}</p>}
         {soRepetido && avisoRepetido}
         {noInicio && !soRepetido && (

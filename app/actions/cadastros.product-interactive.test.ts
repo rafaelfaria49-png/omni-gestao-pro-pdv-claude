@@ -258,6 +258,18 @@ describe("CAD-R2-006 — upsertProduto no boundary canônico", () => {
     }
   })
 
+  it("número da tentativa chega ao service só na criação; valor que não é texto é ignorado", async () => {
+    sessionVendedor()
+    const criar = h.createProduct.mock.calls as unknown as unknown[][]
+    await upsertProduto("loja-a", { nome: "Cabo" }, { idempotencyKey: "tentativa-0001" })
+    expect(criar[0][3]).toEqual({ idempotencyKey: "tentativa-0001" })
+    await upsertProduto("loja-a", { nome: "Cabo", idempotencyKey: "do-payload-01" }, { idempotencyKey: 7 } as never)
+    expect(criar[1]).toHaveLength(2)
+    await upsertProduto("loja-a", { id: "p-1", nome: "Cabo" }, { idempotencyKey: "tentativa-0001" })
+    expect(criar).toHaveLength(2)
+    expect(JSON.stringify(h.updateProduct.mock.calls)).not.toContain("tentativa-0001")
+  })
+
   it("9. metadata é encaminhada intacta (sem merge duplicado na action)", async () => {
     sessionVendedor()
     const metadata = {

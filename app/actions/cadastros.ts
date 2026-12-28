@@ -1799,7 +1799,9 @@ export async function upsertProduto(
      * autoridade (`storeId`, `usuario`, `actor`, …) são ignoradas pelo service.
      */
     [key: string]: unknown;
-  }
+  },
+  /** Só na criação: número único da tentativa de salvar. O mesmo pedido repetido devolve o mesmo produto. */
+  opcoes?: { idempotencyKey?: string },
 ): Promise<UpsertProdutoResult> {
   await requireModuleAction(storeId, "catalog")
 
@@ -1834,7 +1836,10 @@ export async function upsertProduto(
   if (!productId) {
     // CREATE — `estoque`/`stock` (quando > 0) vira entrada `cadastro` via
     // Stock/Ledger NA MESMA transação do service (produto + audit + ledger).
-    const created = await createProduct(context, raw as unknown as ProductWriteInput);
+    const idempotencyKey = typeof opcoes?.idempotencyKey === "string" ? opcoes.idempotencyKey : undefined;
+    const created = idempotencyKey === undefined
+      ? await createProduct(context, raw as unknown as ProductWriteInput)
+      : await createProduct(context, raw as unknown as ProductWriteInput, undefined, { idempotencyKey });
     if (!created.ok) return mapProductWriteFailure(created);
     revalidatePath("/dashboard/cadastros-v2");
     return { ok: true, id: created.id };

@@ -847,6 +847,9 @@ export function ProdutosPanel({
     },
     [refreshRows, refreshAlerts]
   );
+  // A confirmação pode chegar depois de a ficha fechar: relê com a loja e os filtros de agora.
+  const refreshAtualRef = useRef(refresh);
+  useEffect(() => { refreshAtualRef.current = refresh; }, [refresh]);
 
   // Rows: dispara sempre que loja, busca, filtros, ordem ou página mudam
   useEffect(() => { void refreshRows(); }, [refreshRows]);
@@ -1353,7 +1356,7 @@ export function ProdutosPanel({
           m.close();
         }}
         storeId={storeId}
-        onSaved={refresh}
+        onSaved={() => refreshAtualRef.current()}
         onOpenProduct={abrirProdutoExistente}
         productId={editing?.id}
         initial={
