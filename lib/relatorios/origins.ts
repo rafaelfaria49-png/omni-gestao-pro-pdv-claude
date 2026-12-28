@@ -54,7 +54,7 @@ async function saleOrigin(db:ReportDb,kind:ReportKind,storeId:string,q:ReportQue
 
 // Same classification as the partial cash-basis DRE. One SQL expression is shared.
 export const dreClass=Prisma.sql`CASE
-  WHEN lower(origem) ~ '^(estorno_receber|devolucao_|devolução_)' THEN 'Reversões de recebimentos'
+  WHEN lower(origem) ~ '^(estorno_receber|devolucao_|devolução_|cancelamento_pdv$)' THEN 'Reversões de recebimentos'
   WHEN lower(origem) ~ '^estorno_pagar' THEN 'Reversões de pagamentos'
   WHEN tipo='entrada' AND lower(origem) ~ '^(receber|pdv$|venda$|os$|marketplace$)' THEN 'Recebimentos de clientes'
   WHEN tipo='saida' AND lower(origem) ~ '^pagar' THEN 'Pagamentos: ' || categoria

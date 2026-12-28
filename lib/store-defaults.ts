@@ -21,9 +21,26 @@ export function isWhitelistedProtectedStore(storeId: string | null | undefined):
   return (PROTECTED_STORE_IDS as readonly string[]).includes(id)
 }
 
+/** Prefixo do id das lojas criadas em Clientes piloto (`lib/auth/provision-client.ts`). */
+export const CLIENT_STORE_ID_PREFIX = "cliente-"
+
+export function isClientStoreId(storeId: string | null | undefined): boolean {
+  return String(storeId ?? "").trim().startsWith(CLIENT_STORE_ID_PREFIX)
+}
+
+/**
+ * Loja principal de uma lista já ordenada: a primeira loja própria. Loja de cliente só é
+ * principal quando não há nenhuma própria na lista (a conta do próprio cliente). Sem isso,
+ * `cliente-…` vem antes de `loja-…` na ordem por id e tomaria o lugar da matriz.
+ */
+export function pickPrimaryStoreId(stores: ReadonlyArray<{ id?: string | null }>): string | null {
+  const ids = stores.map((s) => String(s?.id ?? "").trim()).filter(Boolean)
+  return ids.find((id) => !isClientStoreId(id)) ?? ids[0] ?? null
+}
+
 export type StoreProtectionInput = {
   storeId: string
-  /** Loja "principal" da conta (primeira por id asc). */
+  /** Loja "principal" da conta (ver `pickPrimaryStoreId`). */
   primaryStoreId: string
   /** Loja ativa resolvida do request (header/query/cookie), se houver. */
   activeStoreId?: string | null

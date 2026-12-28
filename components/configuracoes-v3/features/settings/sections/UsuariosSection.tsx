@@ -116,6 +116,11 @@ const PAPEL_RESUMO = [
   },
 ];
 
+/** Unidades que a conta acessa de fato: os vínculos ou, em conta antiga sem vínculo, a loja padrão. */
+function assignedStoreIds(r: AdminUserRow): string[] {
+  return r.storeIds.length ? r.storeIds : r.lojaId ? [r.lojaId] : [];
+}
+
 function badgeVariantForRole(role: string): "default" | "secondary" | "outline" {
   if (role === "SUPER_ADMIN" || role === "ADMIN") return "default";
   if (role === "GERENTE") return "secondary";
@@ -203,7 +208,7 @@ export function UsuariosSection() {
     setFormEmail(r.email);
     setFormRole(r.role);
     setFormPassword("");
-    setFormStoreIds(new Set(r.storeIds));
+    setFormStoreIds(new Set(assignedStoreIds(r)));
     setHintPassword(null);
     setModalOpen(true);
   };
@@ -218,6 +223,14 @@ export function UsuariosSection() {
   };
 
   const isAdminLikeRole = false; // ADMIN é administrador de loja; toda conta nova exige membership.
+  // Conta da plataforma acessa todas as unidades e o servidor só aceita trocar o nome dela aqui.
+  const editingPlatform = editing !== null && isPlatformAuthority(editing);
+  const roleChanged = editing !== null && !editingPlatform && formRole !== editing.role;
+  const storesChanged =
+    editing !== null &&
+    !editingPlatform &&
+    [...formStoreIds].sort().join() !== [...assignedStoreIds(editing)].sort().join();
+  const accessChanged = roleChanged || storesChanged || (editing !== null && formPassword.trim() !== "");
 
   const submit = async () => {
     if (!formName.trim()) {
@@ -228,7 +241,7 @@ export function UsuariosSection() {
       toast({ title: "E-mail obrigatório", variant: "destructive" });
       return;
     }
-    if (!isAdminLikeRole && formStoreIds.size === 0) {
+    if (!isAdminLikeRole && !editingPlatform && formStoreIds.size === 0) {
       toast({ title: "Unidades", description: "Selecione pelo menos uma unidade com acesso.", variant: "destructive" });
       return;
     }
@@ -240,12 +253,11 @@ export function UsuariosSection() {
     setHintPassword(null);
     try {
       if (editing) {
-        const body: Record<string, unknown> = {
-          name: formName.trim(),
-          role: formRole,
-          allowedStoreIds: isAdminLikeRole ? [] : [...formStoreIds],
-        };
-        if (formPassword.trim()) body.password = formPassword.trim();
+        // Papel e unidades só vão quando mudam: reenviá-los conta como mudança de acesso.
+        const body: Record<string, unknown> = { name: formName.trim() };
+        if (roleChanged) body.role = formRole;
+        if (storesChanged) body.allowedStoreIds = [...formStoreIds];
+        if (!editingPlatform && formPassword.trim()) body.password = formPassword.trim();
         const res = await fetch(`/api/admin/users/${encodeURIComponent(editing.id)}`, {
           method: "PATCH",
           credentials: "include",
@@ -539,7 +551,9 @@ export function UsuariosSection() {
           <DialogHeader>
             <DialogTitle>{editing ? "Editar utilizador" : "Novo utilizador"}</DialogTitle>
             <DialogDescription>
-              {editing
+              {editingPlatform
+                ? "Esta conta administra a plataforma e acessa todas as unidades. Aqui só o nome pode ser alterado."
+                : editing
                 ? "Atualize o nome, o papel, as unidades ou a senha. Deixe a senha em branco para não alterar."
                 : "Preencha os dados e uma senha temporária. O utilizador poderá iniciar sessão no painel com o e-mail indicado."}
             </DialogDescription>
@@ -559,32 +573,36 @@ export function UsuariosSection() {
                 placeholder="email@empresa.com"
               />
             </div>
-            <div className="space-y-2">
-              <Label>Papel</Label>
-              <Select value={formRole} onValueChange={setFormRole}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ROLE_OPTIONS.filter((role) => role !== "SUPER_ADMIN" && (session?.user.platformAuthority || !["ADMIN", "GERENTE"].includes(role))).map((role) => (
-                    <SelectItem key={role} value={role}>
-                      {ROLE_LABEL[role] || role}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>{editing ? "Nova senha (opcional)" : "Senha temporária (opcional)"}</Label>
-              <Input
-                type="password"
-                value={formPassword}
-                onChange={(e) => setFormPassword(e.target.value)}
-                placeholder={editing ? "Deixe vazio para manter" : "Vazio = gerar automaticamente"}
-                autoComplete="new-password"
-              />
-            </div>
-            {!isAdminLikeRole && (
+            {!editingPlatform && (
+              <div className="space-y-2">
+                <Label>Papel</Label>
+                <Select value={formRole} onValueChange={setFormRole}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ROLE_OPTIONS.filter((role) => role !== "SUPER_ADMIN" && (session?.user.platformAuthority || !["ADMIN", "GERENTE"].includes(role))).map((role) => (
+                      <SelectItem key={role} value={role}>
+                        {ROLE_LABEL[role] || role}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {!editingPlatform && (
+              <div className="space-y-2">
+                <Label>{editing ? "Nova senha (opcional)" : "Senha temporária (opcional)"}</Label>
+                <Input
+                  type="password"
+                  value={formPassword}
+                  onChange={(e) => setFormPassword(e.target.value)}
+                  placeholder={editing ? "Deixe vazio para manter" : "Vazio = gerar automaticamente"}
+                  autoComplete="new-password"
+                />
+              </div>
+            )}
+            {!isAdminLikeRole && !editingPlatform && (
               <div className="space-y-2">
                 <Label>Unidades com acesso</Label>
                 <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border border-border p-3">
@@ -609,6 +627,11 @@ export function UsuariosSection() {
             {isAdminLikeRole && (
               <p className="text-xs text-muted-foreground">
                 Administradores têm acesso a todas as unidades. Não é necessário escolher lojas.
+              </p>
+            )}
+            {accessChanged && (
+              <p role="status" className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                Mudar papel, unidades ou senha encerra a sessão aberta deste utilizador. Ele precisará entrar de novo.
               </p>
             )}
           </div>

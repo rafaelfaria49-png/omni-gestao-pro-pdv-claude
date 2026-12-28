@@ -16,6 +16,7 @@ import type { ProductWriteDb, ProductWriteFoundRow } from "@/lib/cadastros/produ
 import {
   createProduct,
   PRODUCT_WRITE_AUDIT_SOURCE,
+  productIdForIdempotencyKey,
   updateProduct,
 } from "@/lib/cadastros/product-write-service"
 import type {
@@ -186,7 +187,8 @@ function makeFakeDb(seed: FakeRow[] = [], settingsByStore: Record<string, unknow
         calls.push("tx.produto.create")
         const data = args.data as Record<string, unknown> & { storeId: string }
         if (checkUnique(data.storeId, data.sku, data.barcode)) throw prismaKnownError("P2002")
-        const id = `fake-${idSeq++}`
+        const id = (data.id as string | undefined) ?? `fake-${idSeq++}`
+        if (rows.has(id)) throw prismaKnownError("P2002")
         rows.set(id, {
           id,
           storeId: data.storeId,
@@ -651,6 +653,91 @@ describe("ProductWriteService — duplicate policy por loja", () => {
     if (res.ok) return
     expect(res.code).toBe("DUPLICATE")
     expect(res.produto?.id).toBe("e1")
+  })
+})
+
+// ─── Reenvio do mesmo salvamento ────────────────────────────────────────────
+
+describe("ProductWriteService — reenvio do mesmo salvamento", () => {
+  const idempotencyKey = "5f0c7c1e-1b1a-4a53-9a3c-0d5f6a7b8c9d"
+  const PAO: ProductWriteInput = { nome: "Pão sem código", estoque: 5, custo: 2 }
+
+  it("mesma chave devolve o mesmo produto, com um registro, uma auditoria e uma entrada de estoque", async () => {
+    const fake = makeFakeDb()
+    const primeiro = await createProduct(ctx(), PAO, { db: fake.db }, { idempotencyKey })
+    const reenvio = await createProduct(ctx(), PAO, { db: fake.db }, { idempotencyKey })
+    expect(primeiro).toMatchObject({ ok: true, operacao: "create" })
+    expect(reenvio).toEqual(primeiro)
+    expect([fake.rows.size, fake.audits.length, fake.movs.size]).toEqual([1, 1, 1])
+    expect([...fake.rows.values()][0].stock).toBe(5)
+  })
+
+  it("com SKU e código de barras o reenvio não vira \"já cadastrado\"", async () => {
+    const fake = makeFakeDb()
+    const input = { ...PAO, sku: "PAO-1", barras: "7891234567895" }
+    const primeiro = await createProduct(ctx(), input, { db: fake.db }, { idempotencyKey })
+    expect(primeiro.ok).toBe(true)
+    expect(await createProduct(ctx(), input, { db: fake.db }, { idempotencyKey })).toEqual(primeiro)
+    expect(fake.rows.size).toBe(1)
+  })
+
+  it.each([["sem código", PAO], ["com SKU", { ...PAO, sku: "PAO-1" }]])("as duas cópias chegando juntas gravam um produto só (%s)", async (_caso, input) => {
+    const fake = makeFakeDb()
+    const [a, b] = await Promise.all([1, 2].map(() => createProduct(ctx(), input, { db: fake.db }, { idempotencyKey })))
+    expect(a.ok).toBe(true)
+    expect(b).toEqual(a)
+    expect([fake.rows.size, fake.audits.length, fake.movs.size]).toEqual([1, 1, 1])
+  })
+
+  it("salvar de novo de propósito (outra chave) ou sem chave continua criando outro produto", async () => {
+    const fake = makeFakeDb()
+    await createProduct(ctx(), PAO, { db: fake.db }, { idempotencyKey })
+    await createProduct(ctx(), PAO, { db: fake.db }, { idempotencyKey: "outra-tentativa" })
+    await createProduct(ctx(), PAO, { db: fake.db })
+    await createProduct(ctx(), PAO, { db: fake.db })
+    expect(fake.rows.size).toBe(4)
+  })
+
+  it("chave reaproveitada com outros dados ou fora do formato é recusada sem gravar", async () => {
+    const fake = makeFakeDb()
+    await createProduct(ctx(), PAO, { db: fake.db }, { idempotencyKey })
+    for (const [input, key] of [[{ ...PAO, nome: "Bolo" }, idempotencyKey], [{ ...PAO, sku: "OUTRO" }, idempotencyKey], [PAO, "curta"], [PAO, "tem espaço no meio"]] as const) {
+      expect(await createProduct(ctx(), input, { db: fake.db }, { idempotencyKey: key })).toMatchObject({ ok: false, code: "VALIDATION" })
+    }
+    expect([fake.rows.size, fake.audits.length]).toEqual([1, 1])
+  })
+
+  it("a mesma chave em outra loja é outro produto", async () => {
+    const fake = makeFakeDb()
+    const a = await createProduct(ctx("loja-a"), PAO, { db: fake.db }, { idempotencyKey })
+    const b = await createProduct(ctx("loja-b"), PAO, { db: fake.db }, { idempotencyKey })
+    expect(a.ok && b.ok && a.id !== b.id).toBe(true)
+    expect([...fake.rows.values()].map((r) => r.storeId)).toEqual(["loja-a", "loja-b"])
+  })
+
+  it("SKU de outro produto continua recusado como duplicado, com ou sem chave", async () => {
+    const fake = makeFakeDb([seedRow({ id: "e1", storeId: "loja-a", sku: "ABC", name: "Existente" })])
+    for (const opts of [undefined, { idempotencyKey }]) {
+      expect(await createProduct(ctx(), { nome: "Novo", sku: "ABC" }, { db: fake.db }, opts)).toMatchObject({ ok: false, code: "DUPLICATE", produto: { id: "e1" } })
+    }
+    expect(fake.rows.size).toBe(1)
+  })
+
+  it("conflito no banco repete a passagem uma vez só com chave, e nunca sem chave", async () => {
+    let passagens = 0
+    const fake = makeFakeDb()
+    const db = { ...fake.db, $transaction: async () => { passagens++; throw prismaKnownError("P2002") } } as unknown as ProductWriteDb
+    expect(await createProduct(ctx(), { nome: "X", sku: "ABC" }, { db }, { idempotencyKey })).toMatchObject({ ok: false, code: "DUPLICATE" })
+    expect(passagens).toBe(2)
+    expect(await createProduct(ctx(), { nome: "X", sku: "ABC" }, { db })).toMatchObject({ ok: false, code: "DUPLICATE" })
+    expect(passagens).toBe(3)
+  })
+
+  it("o id mantém o formato que o PDV reconhece como id técnico", () => {
+    const id = productIdForIdempotencyKey("loja-a", idempotencyKey)
+    expect(id).toMatch(/^c[a-z0-9]{24}$/)
+    expect(productIdForIdempotencyKey("loja-a", idempotencyKey)).toBe(id)
+    expect(productIdForIdempotencyKey("", idempotencyKey)).toBeNull()
   })
 })
 

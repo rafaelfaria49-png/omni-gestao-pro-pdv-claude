@@ -190,7 +190,29 @@ export type AlertaDRE = {
   urgente: boolean
 }
 
+/** Lucro com o custo do que saiu (lib/financeiro/services/lucro-service). */
+export type ApuracaoLucro = {
+  receita: number
+  custo: number
+  despesas: number
+  comprasMercadoria: number
+  lucro: number
+  margem: number
+  itensSemCusto: number
+}
+
+export type LucroGerencial = {
+  atual: ApuracaoLucro
+  anterior: ApuracaoLucro
+  receitaCrescimento: number
+  lucroCrescimento: number
+  tendencia: "positiva" | "negativa" | "estavel"
+  historico6Meses: { mes: string; receita: number; despesa: number; lucro: number }[]
+}
+
 export type DREMensal = {
+  /** null = não deu para calcular o custo agora; os campos de caixa continuam valendo. */
+  lucro: LucroGerencial | null
   periodo: { mes: number; ano: number; label: string }
   receitaBruta: number
   receitasDetalhadas: DRELinha[]
@@ -266,6 +288,8 @@ export type IndicadoresExecutivos = {
 }
 
 export type ResumoExecutivo = {
+  /** null com uma carteira escolhida ou quando não deu para calcular o custo. */
+  lucro: ApuracaoLucro | null
   periodo: { dataInicio: string; dataFim: string; dias: number }
   indicadores: IndicadoresExecutivos
   receitasPorCategoria: CategoriaLinha[]

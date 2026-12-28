@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OrdemServico } from "@/types/os";
-import { agruparPorOrcamento, isAtrasada, isEmRisco, orcamentoStatusDe } from "./os-derive";
+import { agruparPorOrcamento, isAtrasada, isEmRisco, orcamentoStatusDe, pagamentoEstado } from "./os-derive";
 
 const DIA = 86_400_000;
 const daqui = (ms: number) => new Date(Date.now() + ms).toISOString();
@@ -38,6 +38,22 @@ describe("situação do orçamento", () => {
   it("cada OS cai em um grupo só", () => {
     const g = agruparPorOrcamento([os({ orcamento: previa }), os({ orcamento: real("aprovado") }), os({})]);
     expect([g.rascunho.length, g.aprovado.length, g["sem-orcamento"].length]).toEqual([1, 1, 1]);
+  });
+});
+
+describe("pagamento da O.S.", () => {
+  const espelho = (total: number, recebido: number) => ({ orcamento: real("aprovado"), pagamentoV3: { total, recebido } });
+
+  it("segue o que foi recebido, com os mesmos nomes em todas as telas", () => {
+    expect(pagamentoEstado(os(espelho(300, 300)))).toBe("quitado");
+    expect(pagamentoEstado(os(espelho(300, 100)))).toBe("parcial");
+    expect(pagamentoEstado(os(espelho(300, 0)))).toBe("aberto");
+    expect(pagamentoEstado(os({}))).toBe("sem-cobranca");
+  });
+
+  it("O.S. cancelada só não tem cobrança quando nada foi recebido", () => {
+    expect(pagamentoEstado(os({ status: "cancelada", ...espelho(300, 0) }))).toBe("sem-cobranca");
+    expect(pagamentoEstado(os({ status: "cancelada", ...espelho(300, 100) }))).toBe("parcial");
   });
 });
 

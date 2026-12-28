@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { businessPresentation, resolveBusinessResource } from "@/lib/store-business-capabilities"
 import { getEnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import type { StoreCapabilitiesV1 } from "@/lib/capabilities-persistence-v1"
@@ -18,7 +18,7 @@ const h = vi.hoisted(() => ({
   hydrated: true,
   refresh: vi.fn(async () => {}),
   save: vi.fn(async (_patch: unknown) => {}),
-  upsert: vi.fn(async (_id: string, _input: unknown) => ({ ok: true, id: "p-new" })),
+  upsert: vi.fn(async (_id: string, _input: unknown, _opcoes?: { idempotencyKey?: string }) => ({ ok: true, id: "p-new" })),
   vestuarioStatus: vi.fn(async (_storeId: string) => ({ enabled: false })),
 }))
 vi.mock("@/lib/use-store-business", () => ({ useStoreBusiness: () => ({
@@ -75,6 +75,7 @@ vi.mock("@/components/dashboard/estoque/produto-acessorios-config", () => ({
   ProdutoAcessoriosConfig: () => React.createElement("p", null, "Configuração de capinhas e películas"),
 }))
 
+import { toast } from "sonner"
 import { ProductAIModal } from "@/components/cadastros/lovable/components/cadastros/produto-ia"
 import { CadastrosHub } from "@/components/cadastros/lovable/components/cadastros/CadastrosHub"
 import { BusinessResourcesCard } from "@/components/configuracoes-v3/features/settings/components/BusinessResourcesCard"
@@ -95,7 +96,7 @@ beforeEach(() => {
   h.vestuarioStatus.mockReset().mockResolvedValue({ enabled: false })
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) })))
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 function product(initial?: React.ComponentProps<typeof ProductAIModal>["initial"]) {
   return render(React.createElement(ProductAIModal, { open: true, onClose: vi.fn(), storeId: "loja-a", ...(initial ? { productId: "p-existing", initial } : {}) }))
@@ -499,6 +500,84 @@ describe("Cadastro manual: números, patch e confirmação", () => {
     fill("Nome", "Novo rascunho"); resolve({ ok: true, id: "antigo" })
     await waitFor(() => expect(input("Nome").value).toBe("Novo rascunho"))
     expect(onClose).not.toHaveBeenCalled(); expect(onSaved).not.toHaveBeenCalled()
+  })
+  it("cada clique em salvar leva um número próprio; editar não leva", async () => {
+    const chaves = () => h.upsert.mock.calls.map((call) => call[2]?.idempotencyKey)
+    h.upsert.mockResolvedValueOnce({ ok: false, type: "VALIDATION_ERROR", message: "Revise o nome." } as never)
+    const ui = product(); fill("Nome", "Bolo"); save()
+    await screen.findByRole("alert"); save()
+    await waitFor(() => expect(h.upsert).toHaveBeenCalledTimes(2))
+    for (const chave of chaves()) expect(chave).toMatch(/^[A-Za-z0-9.:_-]{8,160}$/)
+    expect(new Set(chaves()).size).toBe(2)
+    ui.unmount(); product({ nome: "Legado", preco: 5 }); fill(/Preço venda/, "6,00"); save()
+    await waitFor(() => expect(h.upsert).toHaveBeenCalledTimes(3))
+    expect(chaves()[2]).toBeUndefined()
+  })
+
+  describe("salvamento que não responde", () => {
+    type Resposta = { ok: boolean; id?: string; type?: string; message?: string }
+    let responder!: (r: Resposta) => void, cair!: (e: Error) => void
+    const onClose = vi.fn(), onSaved = vi.fn()
+    const passar = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    const fecharNoX = () => fireEvent.click(screen.getByRole("button", { name: "Fechar cadastro" }))
+    const DEMORA = /Está demorando mais que o normal/
+    /** Quem usa a ficha a desmonta quando ela pede para fechar. */
+    function Tela({ inicial }: { inicial?: { nome: string } }) {
+      const [open, setOpen] = React.useState(true)
+      return React.createElement(ProductAIModal, { open, storeId: "loja-a", onSaved, onClose: () => { onClose(); setOpen(false) }, ...(inicial ? { productId: "p-existing", initial: inicial } : {}) })
+    }
+    async function salvarSemResposta(inicial?: { nome: string }) {
+      for (const f of [onClose, onSaved, toast.error, toast.success]) vi.mocked(f).mockClear()
+      h.upsert.mockImplementationOnce(() => new Promise((resolve, reject) => { responder = resolve as never; cair = reject }))
+      render(React.createElement(Tela, { inicial }))
+      await act(async () => {})
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      fill("Nome", "Bolo"); save()
+      await passar(0)
+      expect(h.upsert).toHaveBeenCalledOnce()
+    }
+
+    it("antes de 20 segundos não avisa nem fecha; depois avisa e deixa fechar", async () => {
+      await salvarSemResposta()
+      await passar(19_900)
+      expect(screen.queryByText(DEMORA)).toBeNull()
+      fecharNoX(); expect(onClose).not.toHaveBeenCalled()
+      await passar(200)
+      expect(screen.getByRole("alert").textContent).toMatch(/O produto ainda pode ser salvo.*confira a lista antes de cadastrar de novo/)
+      expect(input("Nome").value).toBe("Bolo")
+      save(); expect(h.upsert).toHaveBeenCalledOnce()
+      fecharNoX(); expect(onClose).toHaveBeenCalledOnce()
+      expect(screen.queryByRole("dialog")).toBeNull()
+    })
+    it("resposta que chega com o aviso aberto segue o caminho normal", async () => {
+      await salvarSemResposta(); await passar(20_100)
+      await act(async () => { responder({ ok: true, id: "p-new" }) })
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith("Produto salvo com sucesso.", { description: "Bolo" })
+      expect(onClose).toHaveBeenCalledOnce(); expect(onSaved).toHaveBeenCalledOnce()
+    })
+    it("fechou na espera e gravou: avisa pelo nome e atualiza a lista", async () => {
+      await salvarSemResposta(); await passar(20_100)
+      fireEvent.click(screen.getByRole("button", { name: "Fechar a ficha" }))
+      expect(toast.success).not.toHaveBeenCalled(); expect(onSaved).not.toHaveBeenCalled()
+      await act(async () => { responder({ ok: true, id: "p-new" }) })
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith("Produto salvo com sucesso.", { description: "Bolo" })
+      expect(onSaved).toHaveBeenCalledOnce(); expect(toast.error).not.toHaveBeenCalled()
+    })
+    it("fechou na espera e não gravou, ou ficou sem resposta: nunca anuncia sucesso", async () => {
+      await salvarSemResposta(); await passar(20_100); fecharNoX()
+      await act(async () => { responder({ ok: false, type: "VALIDATION_ERROR", message: "Preço inválido." }) })
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith("“Bolo” não foi salvo.", { description: "Preço inválido." })
+      expect(onSaved).not.toHaveBeenCalled()
+      cleanup(); vi.useRealTimers(); h.upsert.mockClear()
+      await salvarSemResposta(); await passar(20_100); fecharNoX()
+      await act(async () => { cair(new Error("Failed to fetch")) })
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith("Não foi possível confirmar se “Bolo” foi salvo.", { description: "Confira a lista antes de cadastrar de novo." })
+      expect(toast.success).not.toHaveBeenCalled()
+    })
+    it("na edição o aviso fala das mudanças", async () => {
+      await salvarSemResposta({ nome: "Legado" }); await passar(20_100)
+      expect(screen.getByRole("alert").textContent).toMatch(/As mudanças ainda podem ser salvas/)
+    })
   })
   it("editar só preço omite complementos e metadata não alterados", async () => {
     product({ nome: "Legado", sku: "S", barras: "789", garantia: 90, preco: 12.345, custo: 3,

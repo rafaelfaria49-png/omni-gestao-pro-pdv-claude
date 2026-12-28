@@ -2,12 +2,12 @@
 // Operações V3 — Derivações puras sobre OS reais (somente leitura)
 // ----------------------------------------------------------------------------
 // Tudo aqui é cálculo honesto a partir do que JÁ existe no DTO de OS.
-// Nada inventa KPI nem simula recebimento. Onde o dado real não existe no
-// read layer da OS (ex.: valor recebido em Financeiro), retornamos "a-conectar".
+// Nada inventa KPI nem simula recebimento: o pagamento vem do título da OS.
 // ============================================================================
 
 import type { OrdemServico, OSStatus } from "@/types/os";
 import { orcamentoRealV3, statusEfetivoOrcamentoV3 } from "@/lib/operacoes-v3/orcamento-model";
+import { lerPagamentoV3 } from "@/lib/operacoes-v3/payment-model";
 import { lerSlaV3 } from "@/lib/operacoes-v3/producao-model";
 import { statusV3FromOS } from "@/lib/operacoes-v3/status-machine";
 import { lerComercialV4 } from "@/lib/operacoes-v4/orcamento-pre-os";
@@ -64,39 +64,19 @@ export function receitaEstimada(ordens: OrdemServico[]): number {
     .reduce((s, o) => s + orcamentoTotal(o), 0);
 }
 
-export function isGarantiaAtiva(os: OrdemServico): boolean {
-  if (os.garantia?.ativa) {
-    if (!os.garantia.fimEm) return true;
-    const fim = new Date(os.garantia.fimEm).getTime();
-    return Number.isNaN(fim) ? true : fim >= Date.now();
-  }
-  return (os.garantiasOperacionais ?? []).some((g) => g.status === "ativa");
-}
-
-export function garantiasAtivas(ordens: OrdemServico[]): OrdemServico[] {
-  return ordens.filter(isGarantiaAtiva);
-}
-
 // ----------------------------------------------------------------------------
-// Pagamento — honesto: o "recebido" real vive no Financeiro (Contas a Receber),
-// que NÃO está acoplado a este read layer. Por isso, nesta sprint, a V3 só
-// afirma o que sabe: o VALOR da OS e se há/não há cobrança. O estado
-// pago/parcial fica "a-conectar" (sem simular recebimento).
+// Pagamento — uma leitura só para cartão, fila e cabeçalho da OS. O valor
+// recebido vem do título no Financeiro (ver `espelho-pagamento.ts`).
 // ----------------------------------------------------------------------------
 
-export type PagamentoEstado = "aberto" | "parcial" | "quitado" | "sem-cobranca" | "a-conectar";
+export type PagamentoEstado = "aberto" | "parcial" | "quitado" | "sem-cobranca";
 
-export interface PagamentoInfo {
-  estado: PagamentoEstado;
-  total: number;
-}
-
-export function pagamentoInfo(os: OrdemServico): PagamentoInfo {
-  const total = orcamentoTotal(os);
-  if (os.faturamentoStatus === "cancelado") return { estado: "sem-cobranca", total };
-  if (total <= 0) return { estado: "sem-cobranca", total };
-  // Há valor cobrável, mas o status real do recebimento vive no Financeiro.
-  return { estado: "a-conectar", total };
+export function pagamentoEstado(os: OrdemServico): PagamentoEstado {
+  const pag = lerPagamentoV3(os);
+  // OS cancelada sem nada recebido não tem cobrança em aberto.
+  const cancelada = os.status === "cancelada" || os.faturamentoStatus === "cancelado";
+  if (pag.status === "sem_cobranca" || (cancelada && pag.status === "aberto")) return "sem-cobranca";
+  return pag.status;
 }
 
 // ----------------------------------------------------------------------------

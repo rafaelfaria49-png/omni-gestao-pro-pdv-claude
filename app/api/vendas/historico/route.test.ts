@@ -36,6 +36,7 @@ const h = vi.hoisted(() => {
 
   const produtos: Row[] = []
   const vendas: Row[] = []
+  const devolucoes: Array<{ storeId: string; vendaLocalId: string; valorTotal: number }> = []
   const captured: {
     vendaFindMany: Array<Row>
     vendaFindManyArgs: Array<Row>
@@ -74,6 +75,7 @@ const h = vi.hoisted(() => {
   function reset() {
     produtos.length = 0
     vendas.length = 0
+    devolucoes.length = 0
     captured.vendaFindMany.length = 0
     captured.vendaFindManyArgs.length = 0
     captured.vendaCount.length = 0
@@ -94,7 +96,7 @@ const h = vi.hoisted(() => {
     return x < y ? -1 : x > y ? 1 : 0
   }
 
-  /** Filtro escalar do Prisma usado pela rota (equals/contains/not/in/gte/lte). */
+  /** Filtro escalar do Prisma usado pela rota (equals/contains/not/in/notIn/gte/lte). */
   function casaEscalar(value: unknown, f: unknown): boolean {
     if (f === null) return value === null || value === undefined
     if (!isObj(f)) return f instanceof Date ? cmp(value, f) === 0 : value === f
@@ -104,6 +106,7 @@ const h = vi.hoisted(() => {
     if ("contains" in f && !(typeof value === "string" && String(norm(value)).includes(String(norm(f.contains))))) return false
     if ("not" in f && value === f.not) return false
     if ("in" in f && !(f.in as unknown[]).includes(value)) return false
+    if ("notIn" in f && (f.notIn as unknown[]).includes(value)) return false
     if ("gte" in f && cmp(value, f.gte) < 0) return false
     if ("lte" in f && cmp(value, f.lte) > 0) return false
     return true
@@ -196,6 +199,16 @@ const h = vi.hoisted(() => {
         return result
       },
     },
+    devolucaoVenda: {
+      groupBy: async ({ where }: { where: { storeId: string; vendaLocalId: { in: string[] } } }) => {
+        const somas = new Map<string, number>()
+        for (const d of devolucoes) {
+          if (d.storeId !== where.storeId || !where.vendaLocalId.in.includes(d.vendaLocalId)) continue
+          somas.set(d.vendaLocalId, (somas.get(d.vendaLocalId) ?? 0) + d.valorTotal)
+        }
+        return [...somas].map(([vendaLocalId, valorTotal]) => ({ vendaLocalId, _sum: { valorTotal } }))
+      },
+    },
     pdvTerminal: { findMany: async () => [] },
   }
 
@@ -233,7 +246,7 @@ const h = vi.hoisted(() => {
     })
   }
 
-  return { STORE, OTHER_STORE, prisma, captured, reset, addProduto, addVenda, authState, sessionFor, anyNullRef }
+  return { STORE, OTHER_STORE, prisma, captured, reset, addProduto, addVenda, devolucoes, authState, sessionFor, anyNullRef }
 })
 
 vi.mock("@/auth", () => ({ auth: async () => h.authState.session }))
@@ -619,6 +632,22 @@ describe("GET /api/vendas/historico — filtro por pagamento antes da paginaçã
     expect(comFiltro.body.kpis).toEqual(semFiltro.body.kpis)
     expect(semFiltro.body.kpis).toMatchObject({ totalVendas: 10, faturamento: 100, cancelamentos: 1, concluidas: 10 })
     for (const w of h.captured.vendaAggregate) expect(w.AND).toBeUndefined()
+  })
+
+  it("devolvida não soma no faturamento e a parcialmente devolvida soma só o que ficou", async () => {
+    h.addVenda({ pedidoId: "OK", total: 100 })
+    h.addVenda({ pedidoId: "DEV", status: "devolvida", total: 500 })
+    h.addVenda({ pedidoId: "PARC", status: "parcialmente_devolvida", total: 80 })
+    h.addVenda({ pedidoId: "TUDO", status: "parcialmente_devolvida", total: 20 })
+    h.addVenda({ pedidoId: "CANC", status: "cancelada", total: 900 })
+    h.devolucoes.push(
+      { storeId: h.STORE, vendaLocalId: "PARC", valorTotal: 10 }, { storeId: h.STORE, vendaLocalId: "PARC", valorTotal: 20 },
+      { storeId: h.STORE, vendaLocalId: "TUDO", valorTotal: 35 }, { storeId: h.OTHER_STORE, vendaLocalId: "PARC", valorTotal: 999 },
+      { storeId: h.STORE, vendaLocalId: "DEV", valorTotal: 500 },
+    )
+    const r = await listar("")
+    // 100 + (80 − 30) + (20 − 20): devolução nunca tira mais que a própria venda.
+    expect(r.body.kpis).toMatchObject({ totalVendas: 3, faturamento: 150, ticketMedio: 50, cancelamentos: 1, devolvidas: 3, concluidas: 1 })
   })
 })
 

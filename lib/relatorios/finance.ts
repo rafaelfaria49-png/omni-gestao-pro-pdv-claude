@@ -116,9 +116,9 @@ export async function dreReport(db: ReportDb, storeId: string, q: ReportQuery): 
   // A separate aggregate ignores table pagination/search so summary is always complete.
   const [t] = await db.$queryRaw<{ recebimentos: number; reversoes: number; pagamentos: number; naoClassificado: number }[]>(Prisma.sql`${cte}
     SELECT coalesce(sum(valor) FILTER(WHERE tipo='entrada' AND lower(origem) ~ '^(receber|pdv$|venda$|os$|marketplace$)' AND "createdAt">=${q.start}),0)::float8 AS recebimentos,
-      coalesce(sum(CASE tipo WHEN 'saida' THEN valor ELSE -valor END) FILTER(WHERE lower(origem) ~ '^(estorno_receber|devolucao_|devolução_)' AND "createdAt">=${q.start}),0)::float8 AS reversoes,
+      coalesce(sum(CASE tipo WHEN 'saida' THEN valor ELSE -valor END) FILTER(WHERE lower(origem) ~ '^(estorno_receber|devolucao_|devolução_|cancelamento_pdv$)' AND "createdAt">=${q.start}),0)::float8 AS reversoes,
       coalesce(sum(CASE tipo WHEN 'saida' THEN valor ELSE -valor END) FILTER(WHERE lower(origem) ~ '^(pagar|estorno_pagar)' AND "createdAt">=${q.start}),0)::float8 AS pagamentos,
-      count(*) FILTER(WHERE "createdAt">=${q.start} AND NOT transferencia AND lower(origem) !~ '^(receber|pdv$|venda$|os$|marketplace$|pagar|estorno_pagar|estorno_receber|devolucao_|devolução_|sangria_pdv$|suprimento_pdv$)')::int AS "naoClassificado" FROM m`)
+      count(*) FILTER(WHERE "createdAt">=${q.start} AND NOT transferencia AND lower(origem) !~ '^(receber|pdv$|venda$|os$|marketplace$|pagar|estorno_pagar|estorno_receber|devolucao_|devolução_|cancelamento_pdv$|sangria_pdv$|suprimento_pdv$)')::int AS "naoClassificado" FROM m`)
   return {
     kind: "dre", title: "DRE gerencial parcial", basis: "Regime de caixa. Demonstrativo parcial de recebimentos e pagamentos, sem DRE contábil oficial.",
     source: "MovimentacaoFinanceira e categorias de títulos a pagar vinculados por ID e loja.",

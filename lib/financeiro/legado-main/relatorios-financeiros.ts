@@ -14,6 +14,7 @@ import { prisma } from "@/lib/prisma"
 import { safeMoney } from "@/lib/financeiro/contracts/valores"
 import type { Prisma } from "@/generated/prisma"
 import {
+  isOrigemCancelamentoVenda,
   isOrigemDevolucaoPdv,
   isOrigemEstornoPagar,
   isOrigemEstornoReceber,
@@ -23,7 +24,7 @@ import {
 
 type MovLin = { tipo: string; origem: string | null; valor: number; descricao?: string | null; createdAt?: Date }
 
-/** Receita/despesa líquidas alinhadas ao DRE (FASE 13): devoluções e estornos de recebimento abatem receita; estorno de pagamento abate despesa; transferências ignoradas. */
+/** Receita/despesa líquidas alinhadas ao DRE (FASE 13): devoluções, vendas canceladas e estornos de recebimento abatem receita; estorno de pagamento abate despesa; transferências ignoradas. */
 export function reduceNetResultadoMovs(rows: MovLin[]): { receita: number; despesa: number; qtdEntradasBrutas: number } {
   let receita = 0
   let despesa = 0
@@ -43,7 +44,7 @@ export function reduceNetResultadoMovs(rows: MovLin[]): { receita: number; despe
       continue
     }
     if (m.tipo === "saida") {
-      if (isOrigemEstornoReceber(o) || isOrigemDevolucaoPdv(o)) {
+      if (isOrigemEstornoReceber(o) || isOrigemDevolucaoPdv(o) || isOrigemCancelamentoVenda(o)) {
         receita = safeMoney(receita - v)
         continue
       }
@@ -214,6 +215,7 @@ export async function getIndicadoresExecutivos(
           OR: [
             { origem: { startsWith: "estorno_receber" } },
             { origem: "devolucao_pdv" },
+            { origem: "cancelamento_pdv" },
             { origem: "transferencia" },
             { origem: "transferência" },
           ],
@@ -432,6 +434,10 @@ export async function getResultadoPorCategoria(
         bump(receitasMap, "Devolução PDV (abatimento)", -v)
         continue
       }
+      if (isOrigemCancelamentoVenda(o)) {
+        bump(receitasMap, "Vendas canceladas (abatimento)", -v)
+        continue
+      }
       if (isOrigemSangriaPdv(o)) {
         bump(despesasMap, "Sangria de caixa (PDV)", v)
         continue
@@ -515,6 +521,7 @@ export async function getTopDespesas(storeId: string, filtro: PeriodoFiltro = {}
             OR: [
               { origem: { startsWith: "estorno_receber" } },
               { origem: "devolucao_pdv" },
+              { origem: "cancelamento_pdv" },
               { origem: { startsWith: "devolucao_" } },
             ],
           },

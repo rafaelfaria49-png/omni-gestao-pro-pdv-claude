@@ -1,3 +1,5 @@
+import { isPlatformAuthority } from "@/lib/auth/access-policy";
+
 export type PanelTeamMember = {
   id: string;
   name: string;
@@ -6,6 +8,8 @@ export type PanelTeamMember = {
   roleLabel: string;
   active: boolean;
   initials: string;
+  /** Conta da plataforma: acessa todas as unidades, não é funcionário só desta. */
+  allStores: boolean;
 };
 
 const ROLE_LABEL: Record<string, string> = {
@@ -42,6 +46,7 @@ export function mapAdminUserToPanelMember(u: {
   email: string;
   role: string;
   active: boolean;
+  accessScope?: string | null;
 }): PanelTeamMember {
   const role = String(u.role || "").toUpperCase();
   return {
@@ -52,5 +57,6 @@ export function mapAdminUserToPanelMember(u: {
     roleLabel: ROLE_LABEL[role] ?? role,
     active: u.active !== false,
     initials: panelMemberInitials(u.name),
+    allStores: isPlatformAuthority(u),
   };
 }

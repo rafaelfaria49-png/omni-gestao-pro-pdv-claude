@@ -8,7 +8,7 @@ import { StatusBadgeV3 } from "./StatusBadgeV3";
 import { PaymentBadgeV3 } from "./PaymentBadgeV3";
 import { PrioridadeBadgeV3 } from "./PrioridadeBadgeV3";
 import { formatBRL, formatRelativo } from "../lib/format";
-import { isAtrasada, isEmRisco, pagamentoInfo } from "../lib/os-derive";
+import { isAtrasada, isEmRisco, orcamentoTotal, pagamentoEstado } from "../lib/os-derive";
 
 function equipamentoLabel(os: OrdemServico): string {
   const marcaModelo = [os.equipamento?.marca, os.equipamento?.modelo].filter(Boolean).join(" ").trim();
@@ -25,7 +25,7 @@ export function OSCardV3({
   onOpen?: (id: string) => void;
   className?: string;
 }) {
-  const pag = pagamentoInfo(os);
+  const total = orcamentoTotal(os);
   const atrasada = isAtrasada(os);
   const risco = isEmRisco(os);
 
@@ -58,9 +58,9 @@ export function OSCardV3({
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <span className="text-[13px] font-bold tabular-nums text-[var(--ops-v3-ink)]">
-          {pag.total > 0 ? formatBRL(pag.total) : "—"}
+          {total > 0 ? formatBRL(total) : "—"}
         </span>
-        <PaymentBadgeV3 estado={pag.estado} total={pag.total} showValor={false} />
+        <PaymentBadgeV3 estado={pagamentoEstado(os)} showValor={false} />
       </div>
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ops-v3-line)] pt-2 text-xs text-[var(--ops-v3-muted)]">

@@ -2,6 +2,7 @@ import { requireModuleApi } from "@/lib/auth/module-access"
 import { apiGuardLeituraFinanceira, respostaFinanceiraPrivada } from "@/lib/gastos/read-scope"
 import { NextRequest, NextResponse } from "next/server"
 import { getDREMensal } from "@/lib/financeiro/services/dre-service"
+import { alertasComLucro, getLucroGerencial } from "@/lib/financeiro/services/lucro-service"
 import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 
 function err(msg: string, code: string, status = 400) {
@@ -35,7 +36,13 @@ export async function GET(req: NextRequest) {
 
   try {
     const dre = await getDREMensal(storeId, mes, ano)
-    return respostaFinanceiraPrivada(NextResponse.json({ ok: true, dre }))
+    // O lucro é um complemento: se falhar, o resultado de caixa continua aparecendo.
+    const lucro = await getLucroGerencial(storeId, dre.periodo.mes, dre.periodo.ano).catch((e: unknown) => {
+      console.error("[financeiro/dre] lucro indisponível:", e instanceof Error ? e.name : "erro")
+      return null
+    })
+    const alertas = lucro ? alertasComLucro(dre.alertas, lucro.atual, dre.periodo.label) : dre.alertas
+    return respostaFinanceiraPrivada(NextResponse.json({ ok: true, dre: { ...dre, lucro, alertas } }))
   } catch {
     return respostaFinanceiraPrivada(NextResponse.json({ ok: false, error: "Não foi possível consultar os dados financeiros." }, { status: 503 }))
   }

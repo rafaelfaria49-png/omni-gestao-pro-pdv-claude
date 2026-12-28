@@ -460,3 +460,57 @@ test("visual: 320/390/1440 com foco e sem recorte nas janelas de categoria e est
     await page.getByRole("searchbox", { name: "Buscar", exact: true }).fill("")
   }
 })
+
+test("cliente: o mesmo salvamento enviado duas vezes grava um produto só; na demora a ficha avisa e deixa fechar", async ({ page }) => {
+  await setupPage(page, await login("adminA"))
+  await openProdutos(page)
+  const name = "Pão sintético CC reenviado"
+  const editor = await openNew(page)
+  await field(editor, "Nome").fill(name)
+  await field(editor, "Preço venda (R$)").fill("2,50")
+  await editor.getByLabel("Estoque inicial", { exact: true }).fill("5")
+
+  // Quando a conexão cai antes da resposta, o navegador manda o mesmo pedido de novo. Aqui as duas
+  // cópias chegam juntas e a resposta fica retida. Sem `page.unroute`: ele perde o POST que está saindo.
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const answers: string[] = []
+  await page.route("**/dashboard/cadastros-v2**", async (route) => {
+    const r = route.request(), data = r.postData() ?? ""
+    if (r.method() !== "POST" || !r.headers()["next-action"] || !data.includes(`"nome":"${name}"`)) return route.fallback()
+    const copies = await Promise.all([route.fetch(), route.fetch()])
+    answers.push(...await Promise.all(copies.map((copy) => copy.text())))
+    await held
+    await route.fulfill({ response: copies[1] })
+  })
+  const saved = () => db.produto.findMany({ where: { storeId: A, name }, select: { id: true, stock: true } })
+  await editor.getByRole("button", { name: "Salvar produto", exact: true }).click()
+  await expect.poll(() => answers.length).toBe(2)
+
+  // Sem código nenhum: só o número da tentativa evita o segundo produto e a segunda entrada de estoque.
+  const [product, ...repeated] = await saved()
+  expect(repeated).toEqual([])
+  expect(product.stock).toBe(5)
+  expect(await db.movimentacaoEstoque.count({ where: { storeId: A, produtoId: product.id } })).toBe(1)
+  expect(await db.logsAuditoria.count({ where: { action: "produto.create", metadata: { contains: product.id } } })).toBe(1)
+  for (const answer of answers) expect(answer).toContain(product.id)
+
+  // Ainda sem resposta na tela: primeiro a ficha segura, depois avisa e deixa fechar.
+  const success = page.getByText("Produto salvo com sucesso.")
+  await editor.getByRole("button", { name: "Fechar cadastro" }).click()
+  await expect(editor).toBeVisible()
+  const notice = editor.getByRole("alert").filter({ hasText: "Está demorando mais que o normal." })
+  await expect(notice).toBeVisible({ timeout: 30_000 })
+  await page.screenshot({ path: `${out}/cc-salvar-demorado.png`, animations: "disabled" })
+  await notice.getByRole("button", { name: "Fechar a ficha" }).click()
+  await expect(editor).toHaveCount(0)
+  await expect(success).toHaveCount(0)
+  const row = page.locator("tbody tr").filter({ hasText: name })
+  await expect(row).toHaveCount(0)
+
+  // A resposta chega com a ficha fechada: avisa e a lista mostra o produto sem recarregar a página.
+  release()
+  await expect(success.first()).toBeVisible()
+  await expect(row).toHaveCount(1)
+  expect(await saved()).toEqual([product])
+})
