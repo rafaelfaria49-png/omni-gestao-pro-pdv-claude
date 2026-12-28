@@ -14,7 +14,7 @@ describe("seletor Novo atendimento da V3 (GOAL OPERACOES-V3-NOVA-OS-SELETOR-003)
 
   it("cada opção leva a uma Server Action V3 existente — nenhuma recebe pagamento", () => {
     expect(motorNovoAtendimentoV3("os")).toBe("criarOSEnterpriseV3");
-    expect(motorNovoAtendimentoV3("orcamento")).toBe("criarOSPreOrcamentoV3");
+    expect(motorNovoAtendimentoV3("orcamento")).toBe("criarOrcamentoDiretoV3");
     expect(motorNovoAtendimentoV3("retorno")).toBe("abrirRetornoV3");
     expect(NOVO_ATENDIMENTO_OPCOES_V3.every((o) => !/receb|finalizar/i.test(o.motor))).toBe(true);
   });

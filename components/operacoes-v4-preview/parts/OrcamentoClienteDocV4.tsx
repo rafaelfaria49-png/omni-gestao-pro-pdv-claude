@@ -38,7 +38,7 @@ function VarianteCard({ variante }: { variante: OrcamentoClienteVarianteV4 }) {
       </div>
       {variante.descricaoCurta ? <p className="mt-0.5 text-[11px] text-zinc-600">{variante.descricaoCurta}</p> : null}
       <div className="mt-1 flex flex-wrap gap-x-3 text-[10.5px] text-zinc-600">
-        {typeof variante.garantiaDias === "number" ? <span>Garantia: {variante.garantiaDias} dias</span> : null}
+        {variante.garantiaRotulo ? <span>Garantia: {variante.garantiaRotulo}</span> : typeof variante.garantiaDias === "number" ? <span>Garantia: {variante.garantiaDias} dias</span> : null}
         {variante.prazoTexto ? <span>Prazo: {variante.prazoTexto}</span> : null}
       </div>
       <p className="mt-1.5 text-[11px] text-black">
@@ -93,9 +93,17 @@ export function OrcamentoClienteDocV4({ doc }: { doc: OrcamentoClienteViewV4 }) 
             <tbody>
               {itensCobrados.map((item, i) => (
                 <tr key={i} className="border-b border-zinc-200">
-                  <td className="py-1">{item.descricao}</td>
-                  <td className="py-1 text-center text-zinc-600">{item.quantidade}×</td>
-                  <td className="py-1 text-right font-medium">{formatBRL(item.valorCliente)}</td>
+                  <td className="py-1.5 pr-2">
+                    <p className="font-medium text-black">{item.descricao}</p>
+                    {item.garantiaRotulo || item.garantiaDias || item.prazoTexto ? (
+                      <p className="mt-0.5 flex flex-wrap gap-x-3 text-[10.5px] text-zinc-600">
+                        {item.garantiaRotulo ? <span>Garantia: {item.garantiaRotulo}</span> : typeof item.garantiaDias === "number" ? <span>Garantia: {item.garantiaDias} dias</span> : null}
+                        {item.prazoTexto ? <span>Prazo: {item.prazoTexto}</span> : null}
+                      </p>
+                    ) : null}
+                  </td>
+                  <td className="py-1.5 text-center align-top text-zinc-600">{item.quantidade}×</td>
+                  <td className="py-1.5 text-right align-top font-medium">{formatBRL(item.valorCliente)}</td>
                 </tr>
               ))}
             </tbody>
@@ -126,6 +134,9 @@ export function OrcamentoClienteDocV4({ doc }: { doc: OrcamentoClienteViewV4 }) 
       ))}
 
       <section className="mt-4 break-inside-avoid border-t-2 border-black pt-2">
+        {typeof totais.desconto === "number" && totais.desconto > 0 ? (
+          <p className="text-right text-[11.5px] text-zinc-700">Desconto aplicado: − {formatBRL(totais.desconto)}</p>
+        ) : null}
         {typeof totais.exato === "number" ? (
           <p className="text-right text-[15px] font-extrabold text-black">Total: {formatBRL(totais.exato)}</p>
         ) : totais.faixa ? (

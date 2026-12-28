@@ -11,13 +11,22 @@ import { createContext, useContext } from "react";
 import type { OrdemServico } from "@/types/os";
 import type { OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
 import type { ScreenId } from "../data/types";
+import type { AbaOSV3 } from "@/lib/operacoes-v3/os-abas-model";
+
+export interface AbrirNovoOrcamentoOptionsV3 {
+  modo: "criar" | "editar" | "duplicar";
+  osBase?: OrdemServico | null;
+}
 
 export interface OperacoesV3ContextValue {
   storeId: string | null;
   activeScreen: ScreenId;
   selectedOsId: string | null;
   navigate: (screen: ScreenId, osId?: string | null) => void;
-  openOS: (osId: string) => void;
+  openOS: (osId: string, abaInicial?: AbaOSV3) => void;
+  /** Aba inicial quando a OS abre a partir de uma ação (ex.: conversão abre em "entrada"). */
+  osAbaInicial: AbaOSV3 | null;
+  consumirOsAbaInicial: () => void;
 
   // Lista de OS compartilhada (carregada uma vez no Shell)
   ordens: OrdemServico[];
@@ -35,6 +44,13 @@ export interface OperacoesV3ContextValue {
 
   /** Abre o seletor "Novo atendimento" (Nova OS · Orçamento · Retorno / Garantia). */
   abrirNovaOS: () => void;
+
+  /** Abre o modal enxuto dedicado a Orçamento (criar / editar / duplicar). */
+  abrirNovoOrcamento: (opts?: AbrirNovoOrcamentoOptionsV3) => void;
+
+  /** Id do orçamento aberto no drawer dedicado da aba Orçamentos. */
+  orcamentoDrawerId: string | null;
+  setOrcamentoDrawerId: (id: string | null) => void;
 
   /** Toast neutro (ex.: transição bloqueada validada no cliente). */
   notificar: (msg: string) => void;

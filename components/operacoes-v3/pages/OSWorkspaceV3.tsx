@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Plus, Search } from "lucide-react";
 import type { OrdemServico } from "@/types/os";
 import { useLojaAtiva } from "@/lib/loja-ativa";
@@ -95,12 +95,16 @@ function Picker() {
 type JanelaOS = "editar" | "corrigir" | "datas";
 
 function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadOrdem: () => void; atualizando: boolean }) {
-  const { navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar, podeVerCustos } = useOperacoesV3();
+  const { navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar, podeVerCustos, osAbaInicial, consumirOsAbaInicial } = useOperacoesV3();
   const { empresaDocumentos } = useLojaAtiva();
-  const [aba, setAba] = useState<AbaOSV3>("resumo");
+  const [aba, setAba] = useState<AbaOSV3>(() => osAbaInicial ?? "resumo");
   const [janela, setJanela] = useState<JanelaOS | null>(null);
   const [printTipo, setPrintTipo] = useState<DocumentoTipoV3 | null>(null);
   const entradaRef = useRef<EntradaRef>(null);
+
+  useEffect(() => {
+    if (osAbaInicial) consumirOsAbaInicial();
+  }, [osAbaInicial, consumirOsAbaInicial]);
 
   const pagamento = lerPagamentoV3(os);
   // Só conta como combinado quando cobre TODO o saldo — a mesma régua que libera a entrega no servidor.

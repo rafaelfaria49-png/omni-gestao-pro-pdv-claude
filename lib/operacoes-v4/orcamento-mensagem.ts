@@ -54,13 +54,22 @@ export function montarMensagemOrcamentoV4(view: OrcamentoClienteViewV4): string 
   if (view.grupos.length === 0) {
     if (itensCobrados.length > 0) {
       linhas.push("*Itens:*");
-      for (const it of itensCobrados) linhas.push(`• ${it.descricao} — R$ ${formatBRL(it.valorCliente)}`);
+      for (const it of itensCobrados) {
+        const qtd = it.quantidade > 1 ? ` (${it.quantidade}×)` : "";
+        linhas.push(`• ${it.descricao}${qtd} — R$ ${formatBRL(it.valorCliente)}`);
+        if (it.garantiaRotulo) linhas.push(`  Garantia: ${it.garantiaRotulo}`);
+        else if (typeof it.garantiaDias === "number") linhas.push(`  Garantia de ${it.garantiaDias} dias`);
+        if (it.prazoTexto) linhas.push(`  Prazo: ${it.prazoTexto}`);
+      }
       linhas.push("");
     }
     if (itensCortesia.length > 0) {
       linhas.push("🎁 *Cortesia — Grátis:*");
       for (const it of itensCortesia) linhas.push(`• ${it.descricao}`);
       linhas.push("");
+    }
+    if (typeof view.totais.desconto === "number" && view.totais.desconto > 0) {
+      linhas.push(`Desconto: - R$ ${formatBRL(view.totais.desconto)}`);
     }
     if (typeof view.totais.exato === "number") {
       linhas.push(`*Total: R$ ${formatBRL(view.totais.exato)}*`);
@@ -75,7 +84,8 @@ export function montarMensagemOrcamentoV4(view: OrcamentoClienteViewV4): string 
         const marcaSelecionada = v.selecionada ? " ✅" : "";
         linhas.push(`${i + 1}) *${v.rotulo}*${badge}${marcaSelecionada}`);
         if (v.descricaoCurta) linhas.push(`   ${v.descricaoCurta}`);
-        if (typeof v.garantiaDias === "number") linhas.push(`   Garantia de ${v.garantiaDias} dias`);
+        if (v.garantiaRotulo) linhas.push(`   Garantia: ${v.garantiaRotulo}`);
+        else if (typeof v.garantiaDias === "number") linhas.push(`   Garantia de ${v.garantiaDias} dias`);
         if (v.prazoTexto) linhas.push(`   Prazo: ${v.prazoTexto}`);
         linhas.push(`   Total com esta opção: R$ ${formatBRL(v.totalComOpcao)}`);
       });
