@@ -47,7 +47,24 @@ export async function GET(req: Request) {
   }
   try {
     const users = await prisma.adminUser.findMany({ where: scope, select: userSelect, orderBy: { name: "asc" } })
-    return NextResponse.json({ ok: true, users: users.map(({ adminUserStores, ...u }) => ({ ...u, storeIds: adminUserStores.map((s) => s.storeId) })) })
+    // Quem é da loja vê também os administradores e gerentes dela, só para leitura e sem e-mail:
+    // eles são criados e alterados pela plataforma. Conta da plataforma não aparece.
+    const gestores = isPlatformSession(session) ? [] : await prisma.adminUser.findMany({
+      where: { AND: [
+        { OR: [{ accessScope: "STORE", role: { in: ["ADMIN", "GERENTE"] } }, { accessScope: null, role: "GERENTE" }] },
+        { OR: [{ adminUserStores: { some: { storeId: { in: ids } } } }, { lojaId: { in: ids }, adminUserStores: { none: {} } }] },
+      ] },
+      select: { id: true, name: true, role: true, active: true, lojaId: true, adminUserStores: { select: { storeId: true } } },
+      orderBy: { name: "asc" },
+    })
+    return NextResponse.json({
+      ok: true,
+      users: users.map(({ adminUserStores, ...u }) => ({ ...u, storeIds: adminUserStores.map((s) => s.storeId) })),
+      gestores: gestores.map(({ adminUserStores, lojaId, ...g }) => {
+        const lojas = adminUserStores.length ? adminUserStores.map((s) => s.storeId) : lojaId ? [lojaId] : []
+        return { ...g, storeIds: lojas.filter((sid) => allowed.includes(sid)) }
+      }),
+    })
   } catch { return error("Falha ao consultar usuários.", 500) }
 }
 

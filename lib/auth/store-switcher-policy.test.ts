@@ -4,6 +4,7 @@ import { getPermissionsFromSession } from "./enterprise-permissions"
 import {
   canUseStoreSwitcher,
   countPendingSyncInOpsBlob,
+  groupSwitchableStores,
   isStoreSwitchBlockedPath,
   switchableStores,
 } from "./store-switcher-policy"
@@ -48,8 +49,14 @@ describe("canUseStoreSwitcher", () => {
     }
   })
 
-  it("plataforma (usa Gestão da Rede), troca de senha pendente e sem sessão: sem seletor", () => {
-    expect(canUseStoreSwitcher(session({ platform: true }), LOJAS)).toBe(false)
+  it("plataforma com 2+ lojas vê o seletor, qualquer que seja o papel; com uma loja só, não", () => {
+    expect(canUseStoreSwitcher(session({ platform: true, stores: [] }), LOJAS)).toBe(true)
+    expect(canUseStoreSwitcher(session({ platform: true, stores: [], role: "OPERADOR" }), LOJAS)).toBe(true)
+    expect(canUseStoreSwitcher(session({ platform: true, stores: [] }), [{ id: "loja-a" }])).toBe(false)
+  })
+
+  it("troca de senha pendente e sem sessão: sem seletor", () => {
+    expect(canUseStoreSwitcher(session({ platform: true, mustChange: true }), LOJAS)).toBe(false)
     expect(canUseStoreSwitcher(session({ mustChange: true }), LOJAS)).toBe(false)
     expect(canUseStoreSwitcher(null, LOJAS)).toBe(false)
   })
@@ -98,5 +105,21 @@ describe("countPendingSyncInOpsBlob", () => {
     expect(countPendingSyncInOpsBlob(null)).toBe(0)
     expect(countPendingSyncInOpsBlob(JSON.stringify({}))).toBe(0)
     expect(countPendingSyncInOpsBlob("{quebrado")).toBe(1)
+  })
+})
+
+describe("groupSwitchableStores", () => {
+  it("separa as lojas próprias das de clientes, próprias primeiro", () => {
+    expect(groupSwitchableStores([{ id: "cliente-x" }, { id: "loja-1" }, { id: "loja-2" }])).toEqual([
+      { label: "Suas lojas", stores: [{ id: "loja-1" }, { id: "loja-2" }] },
+      { label: "Lojas de clientes", stores: [{ id: "cliente-x" }] },
+    ])
+  })
+
+  it("com uma espécie só, um grupo sem título", () => {
+    expect(groupSwitchableStores(LOJAS)).toEqual([{ label: null, stores: LOJAS }])
+    expect(groupSwitchableStores([{ id: "cliente-x" }, { id: "cliente-y" }])).toEqual([
+      { label: null, stores: [{ id: "cliente-x" }, { id: "cliente-y" }] },
+    ])
   })
 })
