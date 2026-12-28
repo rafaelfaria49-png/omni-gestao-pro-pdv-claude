@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react"
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ClientTextSuggestion } from "@/lib/cadastros/natural-text/cliente-types"
 import type { ClienteDTO } from "@/app/actions/cadastros"
@@ -9,13 +9,15 @@ type Interpretation = { ok: true; sugestao: ClientTextSuggestion } | { ok: false
 const h = vi.hoisted(() => ({
   conferir: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ ok: true, cliente: null })),
   cep: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ ok: false, motivo: "indisponivel", message: "sem rede no teste" })),
+  extras: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ ok: false })),
   interpret: vi.fn<(store: string, text: string, source: string) => Promise<Interpretation>>(),
   save: vi.fn<(...args: unknown[]) => Promise<{ ok: true; id: string } | { ok: false; message: string }>>(),
 }))
-vi.mock("@/app/actions/cadastros", () => ({ conferirTelefoneCliente: h.conferir }))
+vi.mock("@/app/actions/cadastros", () => ({ conferirTelefoneCliente: h.conferir, lerExtrasCliente: h.extras }))
 vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEnderecoPorCep: h.cep }))
 vi.mock("@/app/actions/cliente-texto-livre", () => ({ interpretarClienteTextoLivre: h.interpret, salvarClienteRevisado: h.save }))
 import { interpretarTextoCliente } from "@/lib/cadastros/natural-text/cliente"
+import { EXTRAS_VAZIOS } from "@/lib/cadastros/client-extras"
 import { ClienteEditor, ClienteEditorDialog } from "./ClienteEditor"
 import { createFakeLocalSpeech } from "@/lib/cadastros/voice-capture/__fixtures__/fake-local-speech"
 import { CLIENT_VOICE_POLICY } from "@/lib/cadastros/voice-capture/cliente"
@@ -55,6 +57,57 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/"); vi.unstubAllGlobals() })
 
+describe("campos da ficha completa", () => {
+  const lia = (): ClienteDTO => ({ id: "c1", nome: "Lia de Teste", tipo: "PF", telefone: "(14) 99999-8888", email: "", documento: "—", cidade: "Itaí", uf: "", endereco: "", observacoes: "", totalGasto: 0, ultimaCompra: "—", tags: ["Atacado"], tagsRaw: null, status: "Ativo" })
+  const guardados = { ...EXTRAS_VAZIOS, rgIe: "12.345", nascimento: "1990-04-02", permiteFiado: true, limiteCredito: 500, carteiraPadrao: "banco-itau", tecnicoResponsavel: "Paulo" }
+  const opcoes = { tecnicos: ["Ana"], carteiras: [{ id: "k1", nome: "PagBank" }] }
+  const valor = (rotulo: string) => (screen.getByLabelText(rotulo) as HTMLInputElement).value
+  const salvar = async () => { fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente"); await waitFor(() => expect(h.save).toHaveBeenCalledOnce()) }
+
+  it("mostra o que está gravado e devolve igual quando ninguém mexe", async () => {
+    h.extras.mockResolvedValueOnce({ ok: true, extras: guardados, tags: ["Atacado", "VIP"], opcoes })
+    render(React.createElement(ClienteEditor, { ...props(), editing: lia() }))
+    await screen.findByLabelText("RG")
+    expect(h.extras).toHaveBeenCalledWith("loja-a", "c1")
+    expect([valor("RG"), valor("Data de nascimento"), valor("Limite de crédito"), valor("Etiquetas")]).toEqual(["12.345", "1990-04-02", "500,00", "Atacado, VIP"])
+    // Conta e técnico que saíram das opções da loja continuam escolhidos.
+    expect([valor("Conta para receber"), valor("Técnico responsável")]).toEqual(["banco-itau", "Paulo"])
+    await salvar()
+    expect(h.save).toHaveBeenCalledWith("loja-a", "c1", expect.objectContaining({ tags: "Atacado, VIP" }), true, guardados)
+  })
+  it("cada campo novo chega na gravação", async () => {
+    h.extras.mockResolvedValueOnce({ ok: true, extras: EXTRAS_VAZIOS, tags: [], opcoes })
+    render(React.createElement(ClienteEditor, props()))
+    await waitFor(() => expect(screen.getByRole("option", { name: "Ana" })).toBeTruthy())
+    const campos: [string, string][] = [["Nome", "Lia de Teste"], ["RG", "9"], ["Data de nascimento", "1991-05-06"], ["Gênero", "Outro"], ["WhatsApp, se for outro número", "14988887777"], ["Segundo telefone", "1437610000"],
+      ["Complemento", "Fundos"], ["Ponto de referência", "Padaria"], ["Limite de crédito", "1.250,50"], ["Conta para receber", "k1"], ["Observação financeira", "Dia 10"], ["De onde veio", "Google"], ["Técnico responsável", "Ana"]]
+    for (const [rotulo, v] of campos) edit(rotulo, v)
+    fireEvent.blur(screen.getByLabelText("WhatsApp, se for outro número"))
+    for (const nome of ["Pode comprar fiado", "Cliente VIP"]) fireEvent.click(within(screen.getByRole("group", { name: nome })).getByLabelText("Sim"))
+    fireEvent.click(screen.getByLabelText("Inadimplente"))
+    expect(valor("Etiquetas")).toBe("VIP, Inadimplente")
+    await salvar()
+    expect(h.save).toHaveBeenCalledWith("loja-a", null, expect.objectContaining({ tags: "VIP, Inadimplente" }), true, {
+      rgIe: "9", nascimento: "1991-05-06", genero: "Outro", whatsapp: "(14) 98888-7777", telefoneSecundario: "1437610000", complemento: "Fundos", referencia: "Padaria",
+      permiteFiado: true, limiteCredito: 1250.5, carteiraPadrao: "k1", obsFinanceiras: "Dia 10", origem: "Google", tecnicoResponsavel: "Ana",
+    })
+  })
+  it("sem conseguir ler os dados, avisa e não manda nada que apague", async () => {
+    render(React.createElement(ClienteEditor, { ...props(), editing: lia() }))
+    await screen.findByText(/Não deu para carregar complemento/)
+    expect(screen.queryByLabelText("RG")).toBeNull()
+    await salvar()
+    expect(h.save).toHaveBeenCalledWith("loja-a", "c1", expect.anything(), true, undefined)
+  })
+  it("limite escrito errado não salva", async () => {
+    render(React.createElement(ClienteEditor, props()))
+    edit("Nome", "Lia de Teste"); edit("Limite de crédito", "quinhentos")
+    fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
+    expect(await screen.findByText("Confira o limite de crédito.")).toBeTruthy()
+    expect(h.save).not.toHaveBeenCalled()
+  })
+})
+
 describe("HUB real client editor: human review and temporary capture", () => {
   it("reviews/corrects, applies, then saves only after explicit confirmation", async () => {
     const p = props(); render(React.createElement(ClienteEditor, p))
@@ -72,7 +125,7 @@ describe("HUB real client editor: human review and temporary capture", () => {
     fireEvent.click(screen.getByRole("checkbox"))
     click("Salvar cliente")
     await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
-    expect(h.save).toHaveBeenCalledWith("loja-a", null, expect.objectContaining({ nome: "Lia Corrigida de Teste", cidade: "Cidade de Teste", documento: "" }), true)
+    expect(h.save).toHaveBeenCalledWith("loja-a", null, expect.objectContaining({ nome: "Lia Corrigida de Teste", cidade: "Cidade de Teste", documento: "" }), true, EXTRAS_VAZIOS)
     expect(JSON.stringify(h.save.mock.calls)).not.toContain("Novo cliente")
     await waitFor(() => expect(p.onSaved).toHaveBeenCalledOnce())
   })
@@ -269,7 +322,7 @@ describe("Ficha de cliente: telefone conferido e endereço pelo CEP", () => {
     edit("Número", "1000")
     fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
     await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
-    expect(h.save).toHaveBeenCalledWith("loja-a", null, expect.objectContaining({ endereco: "Avenida Paulista, lado par", numero: "1000", bairro: "Bela Vista", cep: "01310-100", cidade: "Digitada", uf: "SP" }), true)
+    expect(h.save).toHaveBeenCalledWith("loja-a", null, expect.objectContaining({ endereco: "Avenida Paulista, lado par", numero: "1000", bairro: "Bela Vista", cep: "01310-100", cidade: "Digitada", uf: "SP" }), true, EXTRAS_VAZIOS)
   })
   it("resposta de um CEP que já foi trocado é descartada; falha explica e não apaga nada", async () => {
     let responder!: (v: unknown) => void

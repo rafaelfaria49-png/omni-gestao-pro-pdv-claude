@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { UsersRound } from "lucide-react";
 import { toast } from "sonner";
 import { listClientesPaginado, type ClienteDTO } from "@/app/actions/cadastros";
 import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
+import { cn } from "@/lib/utils";
 import { ClienteEditorDialog } from "./ClienteEditor";
+import { ClienteFicha } from "./ClienteFicha";
+import { ClientesRepetidos } from "./ClientesRepetidos";
 import {
   Avatar, BarraLista, BarraSelecao, BotaoAbrir, botaoSelecao, BotaoWhatsapp, contagem, contarFiltrosAtivos, DuasLinhas, FILTRO_TODOS, fmtBRL,
   ItemCelular, LinhaLista, ListaCarregando, ListaCelular, ListaErro, ListaVazia, Marcador, RodapeLista, Selo, semTraco, Tabela, Td, Th, useBuscaComEspera, VAZIO,
   type FiltroLista, type NomeLista, type OpcaoOrdem, type Ordem,
 } from "./listas";
-import { useCelular } from "./produto-ficha/estrutura";
+import { botao, useCelular } from "./produto-ficha/estrutura";
 import { useToggle } from "./ui-kit";
 
 const PAGINA = 100;
@@ -22,7 +27,12 @@ const ORDENS: readonly OpcaoOrdem[] = [
 
 export function ClientesPanel({ storeId, autoOpen, onAutoOpenConsumed }: { storeId: string; autoOpen?: boolean; onAutoOpenConsumed?: () => void }) {
   const ficha = useToggle();
+  const repetidos = useToggle();
   const celular = useCelular();
+  // `?cliente=<id>` abre a ficha: o "voltar" do navegador e do celular volta para a lista.
+  const endereco = useSearchParams();
+  const aberto = endereco?.get("cliente") || null;
+  const [versao, setVersao] = useState(0);
   const [editing, setEditing] = useState<ClienteDTO | null>(null);
   const [rows, setRows] = useState<ClienteDTO[]>([]);
   const [total, setTotal] = useState(0);
@@ -39,7 +49,7 @@ export function ClientesPanel({ storeId, autoOpen, onAutoOpenConsumed }: { store
 
   // Mudar o recorte volta para a primeira página e desfaz a seleção.
   const novoRecorte = () => { setPage(1); setMarcados(new Set()); };
-  const { texto, setTexto, busca } = useBuscaComEspera(novoRecorte);
+  const { texto, setTexto, busca } = useBuscaComEspera(novoRecorte, endereco?.get("q") ?? "");
   // Numa busca sem ordem escolhida quem manda é o mais parecido com o que foi digitado.
   const ordem = ordemEscolhida ?? (busca ? undefined : MAIOR_GASTO);
 
@@ -101,8 +111,28 @@ export function ClientesPanel({ storeId, autoOpen, onAutoOpenConsumed }: { store
   ];
   const ordenar = (o?: Ordem) => { setOrdemEscolhida(o); novoRecorte(); };
 
-  const abrir = (c: ClienteDTO) => { setEditing(c); ficha.openIt(); };
+  const editar = (c: ClienteDTO) => { setEditing(c); ficha.openIt(); };
   const fechar = () => { setEditing(null); ficha.close(); };
+
+  /** Quem rola é o AppShell: guarda onde a lista estava e volta para lá ao fechar a ficha. */
+  const raiz = useRef<HTMLDivElement | null>(null);
+  const rolagem = useRef(0);
+  const veioDaLista = useRef(false);
+  const quemRola = () => { let el = raiz.current?.parentElement ?? null; while (el && el.scrollHeight <= el.clientHeight) el = el.parentElement; return el; };
+  const irParaCliente = (id: string | null) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("aba", "clientes");
+    if (id) url.searchParams.set("cliente", id); else url.searchParams.delete("cliente");
+    window.history[id ? "pushState" : "replaceState"](null, "", url.toString());
+  };
+  const abrir = (c: Pick<ClienteDTO, "id">) => { rolagem.current = quemRola()?.scrollTop ?? 0; veioDaLista.current = true; irParaCliente(c.id); };
+  const voltar = () => { if (veioDaLista.current) window.history.back(); else irParaCliente(null); };
+  useLayoutEffect(() => {
+    if (aberto) { quemRola()?.scrollTo?.({ top: 0 }); return; }
+    if (!veioDaLista.current) return;
+    veioDaLista.current = false;
+    quemRola()?.scrollTo?.({ top: rolagem.current });
+  }, [aberto]);
 
   const inativarMarcados = async () => {
     const quantos = marcados.size;
@@ -131,10 +161,13 @@ export function ClientesPanel({ storeId, autoOpen, onAutoOpenConsumed }: { store
   const inativo = (c: ClienteDTO) => c.status !== "Ativo";
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div ref={raiz} className="min-w-0">
+      {aberto && <ClienteFicha key={aberto} storeId={storeId} clienteId={aberto} versao={versao} onVoltar={voltar} onEditar={editar} onMudou={() => { setVersao((v) => v + 1); void refresh(); }} />}
+      <div className={aberto ? "hidden" : "flex min-w-0 flex-col gap-4"}>
       <BarraLista
         busca={texto} onBusca={setTexto} placeholder={celular ? "Nome, telefone ou CPF" : "Nome, telefone, CPF, CNPJ ou cidade"}
         filtros={filtros} ordens={ORDENS} ordem={ordem} onOrdem={ordenar} total={total} nome={NOME}
+        acao={<button type="button" onClick={repetidos.openIt} aria-label="Juntar cadastros repetidos" title="Juntar cadastros repetidos" className={cn(botao.contorno, celular ? "h-[46px] w-[46px] shrink-0" : "h-[46px] shrink-0 px-4")}><UsersRound className="h-[18px] w-[18px]" aria-hidden />{!celular && "Juntar repetidos"}</button>}
       />
       {err && <ListaErro onTentar={() => void refresh()} ocupado={loading}>{err}</ListaErro>}
       {loading && !err && rows.length === 0 && <ListaCarregando nome={NOME} />}
@@ -202,15 +235,17 @@ export function ClientesPanel({ storeId, autoOpen, onAutoOpenConsumed }: { store
       <BarraSelecao quantos={marcados.size} onLimpar={() => setMarcados(new Set())}>
         <button type="button" disabled={inativando} onClick={() => void inativarMarcados()} className={botaoSelecao}>{inativando ? "Inativando…" : "Inativar"}</button>
       </BarraSelecao>
+      </div>
 
+      {repetidos.open && <ClientesRepetidos storeId={storeId} onClose={repetidos.close} onJuntou={() => void refresh()} />}
       <ClienteEditorDialog
         open={ficha.open}
         storeId={storeId}
         editing={editing}
         etiquetas={etiquetas}
-        onOpenCliente={setEditing}
+        onOpenCliente={(c) => { fechar(); abrir(c); }}
         onClose={fechar}
-        onSaved={async () => { await refresh(); fechar(); toast.success("Cliente salvo"); }}
+        onSaved={async () => { await refresh(); setVersao((v) => v + 1); fechar(); toast.success("Cliente salvo"); }}
       />
     </div>
   );

@@ -100,10 +100,11 @@ describe("print — senha + checklist (SEC-01: zero credenciais impressas)", () 
     expect(sa).toMatchObject({ tipo: "numerica", isPadrao: false, valor: "", sequencia: [], temSenha: true });
   });
 
-  it("checklist imprimível traz label + estadoLabel", () => {
-    const lista = checklistImprimivelV3(os({ checklist: [{ id: "tela", label: "Tela", estado: "ok" }, { id: "touch", label: "Touch", estado: "ruim" }] }));
-    expect(lista[0]).toEqual({ label: "Tela", estado: "ok", estadoLabel: "OK" });
-    expect(lista[1].estadoLabel).toBe("Ruim");
+  it("checklist imprimível traz a lista única: o que ninguém testou não sai como bom", () => {
+    const lista = checklistImprimivelV3(os({ checklist: [{ id: "tela", label: "Tela", estado: "ok" }, { id: "touch", label: "Touch", estado: "ruim" }], provaEntradaV3: { versao: 1, criadoEm: "x", avarias: [{ id: "a", tipo: "risco", local: "tampa" }] } }));
+    const rotulo = (label: string) => lista.find((i) => i.label === label)?.estadoLabel;
+    expect(lista).toHaveLength(17);
+    expect([rotulo("Tela"), rotulo("Toque"), rotulo("Tampa")]).toEqual(["Bom", "Defeito", "Não testado"]);
   });
 });
 

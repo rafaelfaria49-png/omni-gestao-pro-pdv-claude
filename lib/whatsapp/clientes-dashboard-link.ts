@@ -16,6 +16,6 @@ export function buildClientesDashboardSearchQuery(phoneDigits: string): string {
 
 export function clientesDashboardHref(phoneDigits: string): string {
   const q = buildClientesDashboardSearchQuery(phoneDigits)
-  if (!q) return "/dashboard/clientes"
-  return `/dashboard/clientes?q=${encodeURIComponent(q)}`
+  const lista = "/dashboard/cadastros-v2?aba=clientes"
+  return q ? `${lista}&q=${encodeURIComponent(q)}` : lista
 }

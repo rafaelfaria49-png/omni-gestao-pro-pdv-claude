@@ -105,7 +105,7 @@ export function SignaturePadV3({
       <canvas
         ref={canvasRef}
         style={{ height, touchAction: "none" }}
-        className="w-full cursor-crosshair rounded-md border border-dashed border-border bg-card"
+        className="w-full cursor-crosshair rounded-md border border-dashed border-border bg-white"
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}

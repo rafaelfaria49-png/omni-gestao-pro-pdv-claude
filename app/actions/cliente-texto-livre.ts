@@ -3,6 +3,7 @@ import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-ac
 
 import { revalidatePath } from "next/cache"
 import { requireCadastrosActionAccess } from "@/lib/cadastros/cadastros-action-access"
+import { mesclarExtras, normalizarExtras, lerExtras, validarExtras } from "@/lib/cadastros/client-extras"
 import { cadastrosAuditPrincipalFromSession } from "@/lib/cadastros/cadastros-audit-principal"
 import { createClient, updateClient } from "@/lib/cadastros/client-write-service"
 import { prisma } from "@/lib/prisma"
@@ -24,8 +25,11 @@ export async function interpretarClienteTextoLivre(storeId: string, text: unknow
   catch { return { ok: false, message: "Descreva o cliente em até 2000 caracteres." } }
 }
 
-/** A separate, explicit human submit. No raw capture or provenance enters the writer. */
-export async function salvarClienteRevisado(storeId: string, clientId: string | null, raw: ClientEditorValues, confirmed: boolean) {
+/**
+ * A separate, explicit human submit. No raw capture or provenance enters the writer.
+ * `rawExtras` são os campos da ficha completa; ausente = a ficha não os carregou e o que está gravado fica.
+ */
+export async function salvarClienteRevisado(storeId: string, clientId: string | null, raw: ClientEditorValues, confirmed: boolean, rawExtras?: unknown) {
   await requireModuleAction(storeId, "catalog")
 
   const gate = await requireCadastrosActionAccess(storeId, "hub")
@@ -40,11 +44,13 @@ export async function salvarClienteRevisado(storeId: string, clientId: string | 
   for (const [f, limite] of [["numero", 20], ["bairro", 120], ["cep", 9]] as const) if (typeof raw[f] === "string") values[f] = raw[f].trim().slice(0, limite)
   values.tipo = raw.tipo
   values.active = raw.active
+  const extras = rawExtras === undefined ? null : normalizarExtras(rawExtras)
+  if (rawExtras !== undefined && !extras) return { ok: false as const, message: "Revise os dados do cliente." }
   try {
     // The original identity comes only from an authorized, store-scoped server read.
     const previous = clientId === null ? null : await prisma.cliente.findFirst({
       where: { id: clientId, storeId: gate.storeId },
-      select: { kind: true, document: true, phone: true, email: true },
+      select: { kind: true, document: true, phone: true, email: true, tags: true },
     })
     if (clientId !== null && !previous) return { ok: false as const, message: "Cliente não encontrado.", code: "NOT_FOUND" }
     const original = previous ? {
@@ -52,26 +58,28 @@ export async function salvarClienteRevisado(storeId: string, clientId: string | 
       documento: previous.document ?? "", telefone: previous.phone ?? "", email: previous.email ?? "",
     } : undefined
     const errors = validateClientEditor(values, original)
-    if (Object.keys(errors).length) return { ok: false as const, message: "Corrija os campos indicados.", errors }
+    const errosExtras = extras ? validarExtras(extras, lerExtras(previous?.tags)) : {}
+    if (Object.keys(errors).length || Object.keys(errosExtras).length) return { ok: false as const, message: "Corrija os campos indicados.", errors, errosExtras }
     const identityPairChanged = !original || values.tipo !== original.tipo || values.documento !== original.documento.trim()
+    const tags = {
+      labels: values.tags.split(",").map((s) => s.trim()).filter(Boolean),
+      address: {
+        street: values.endereco, state: values.uf.toUpperCase(),
+        ...(values.numero !== undefined ? { number: values.numero } : {}),
+        ...(values.bairro !== undefined ? { neighborhood: values.bairro } : {}),
+        ...(values.cep !== undefined ? { cep: values.cep } : {}),
+      },
+      operational: { notes: values.observacoes },
+    }
     const input = {
       nome: values.nome, cidade: values.cidade, active: values.active,
       ...(identityPairChanged ? { tipo: values.tipo, documento: values.documento } : {}),
       ...(!original || values.telefone !== original.telefone.trim() ? { telefone: values.telefone } : {}),
       ...(!original || values.email !== original.email.trim() ? { email: values.email } : {}),
-      tags: {
-        labels: values.tags.split(",").map((s) => s.trim()).filter(Boolean),
-        address: {
-          street: values.endereco, state: values.uf.toUpperCase(),
-          ...(values.numero !== undefined ? { number: values.numero } : {}),
-          ...(values.bairro !== undefined ? { neighborhood: values.bairro } : {}),
-          ...(values.cep !== undefined ? { cep: values.cep } : {}),
-        },
-        operational: { notes: values.observacoes },
-      },
+      tags: clientId === null && extras ? mesclarExtras(tags, extras) : tags,
     }
     const ctx = { storeId: gate.storeId, principal: cadastrosAuditPrincipalFromSession(gate.session) }
-    const result = clientId === null ? await createClient(ctx, input) : await updateClient(ctx, clientId, input, { tagsMode: "editor" })
+    const result = clientId === null ? await createClient(ctx, input) : await updateClient(ctx, clientId, input, { tagsMode: "editor", ...(extras ? { extras } : {}) })
     if (!result.ok) return { ok: false as const, message: result.message, code: result.code }
     revalidatePath("/dashboard/cadastros-v2")
     return { ok: true as const, id: result.id }

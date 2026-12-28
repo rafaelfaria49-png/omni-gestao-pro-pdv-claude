@@ -471,7 +471,8 @@ describe("Cadastro manual: números, patch e confirmação", () => {
     next(); next(); expect(h.upsert).toHaveBeenCalledOnce(); expect(input("Nome").value).toBe("Primeiro")
     resolve({ ok: true, id: "p-existing" })
     await waitFor(() => expect(input("Nome").value).toBe(""))
-    expect(document.activeElement).toBe(input("Nome"))
+    // A ficha nova recebe o foco logo depois de aparecer: espera o foco, não só o campo vazio.
+    await waitFor(() => expect(document.activeElement).toBe(input("Nome")))
     for (const label of ["Código interno (SKU)", "Código de barras", "Preço venda (R$ / UN)", "Custo (R$ / UN)", "Garantia (dias)", "Descrição", "NCM"]) expect(input(label).value).toBe("")
     expect(input("Estoque inicial").value).toBe("0"); expect(screen.getByRole("status").textContent).toContain("Primeiro foi salvo")
     fill("Nome", "Segundo"); save()
@@ -505,7 +506,9 @@ describe("Cadastro manual: números, patch e confirmação", () => {
     const chaves = () => h.upsert.mock.calls.map((call) => call[2]?.idempotencyKey)
     h.upsert.mockResolvedValueOnce({ ok: false, type: "VALIDATION_ERROR", message: "Revise o nome." } as never)
     const ui = product(); fill("Nome", "Bolo"); save()
-    await screen.findByRole("alert"); save()
+    await screen.findByRole("alert")
+    // O aviso aparece um instante antes de o botão voltar a aceitar clique.
+    await waitFor(() => expect((screen.getByRole("button", { name: "Salvar produto" }) as HTMLButtonElement).disabled).toBe(false)); save()
     await waitFor(() => expect(h.upsert).toHaveBeenCalledTimes(2))
     for (const chave of chaves()) expect(chave).toMatch(/^[A-Za-z0-9.:_-]{8,160}$/)
     expect(new Set(chaves()).size).toBe(2)

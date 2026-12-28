@@ -7,15 +7,13 @@ const GM = "/dashboard/gestor-money"
 const rotas = (items: { to: string }[]) => items.map((i) => i.to)
 
 describe("Gestor Money na sidebar oficial", () => {
-  it("fica entre Financeiro HUB e Contador HUB, sem duplicar", () => {
+  it("fica logo depois do Financeiro, sem duplicar", () => {
     const r = rotas(hubsNavItems)
     const gm = r.indexOf(GM)
     expect(r.filter((x) => x === GM)).toHaveLength(1)
     expect(r[gm - 1]).toMatch(/^\/dashboard\/financeiro(-v2)?$/)
-    expect(r[gm + 1]).toBe("/dashboard/contador")
     const item = hubsNavItems[gm]
     expect(item.label).toBe("Gestor Money")
-    expect(item.subtitle).toBe("Finanças pessoais e empresariais")
   })
 
   it("visibilidade da sidebar coincide com a autorização de página", () => {

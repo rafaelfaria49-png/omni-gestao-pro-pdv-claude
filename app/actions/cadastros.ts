@@ -2,6 +2,9 @@
 import { requireModuleAction, requirePlatformAction } from "@/lib/auth/module-access"
 import { toPhoneSignal } from "@/lib/cadastros/client-identity/phone";
 import { clientEditorTags, canReadClientRegister, CLIENT_LOOKUP_SELECT, CLIENT_REGISTER_SELECT } from "@/lib/cadastros/client-privacy";
+import { etiquetasComMarcas, lerExtras, type ClienteExtras } from "@/lib/cadastros/client-extras";
+import { lerFichaDoCliente, type LeituraFicha } from "@/lib/cadastros/cliente-ficha";
+import { leituraEmpresaWhere } from "@/lib/gastos/read-scope";
 import { getEnterprisePermissions, getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 
 
@@ -1176,6 +1179,68 @@ export async function conferirTelefoneCliente(storeId: string, telefone: string,
     return outro.present && outro.digits === sinal.digits;
   });
   return { ok: true, cliente: achado ? clienteRegistroDTO(achado, achado.totalGasto, fmtDataBR(achado.ultimaCompra)) : null };
+}
+
+export type FichaClienteResultado =
+  | { ok: true; cliente: ClienteDTO; clienteDesde: string; extras: ClienteExtras; ficha: LeituraFicha }
+  | { ok: false; message: string };
+
+/**
+ * Ficha de um cliente: dados completos, dívida, crédito, Clube e histórico numa leitura só.
+ * RG, fiado e observações financeiras saem do servidor apenas por aqui e por `lerExtrasCliente`.
+ */
+export async function lerFichaCliente(storeId: string, clienteId: string): Promise<FichaClienteResultado> {
+  await requireModuleAction(storeId, "catalog")
+
+  const gate = await requireCadastrosActionAccess(storeId, "hub");
+  storeId = gate.storeId;
+  const id = typeof clienteId === "string" ? clienteId.trim() : "";
+  if (!id || !canReadClientRegister(gate.session, storeId)) return { ok: false, message: "Cliente não encontrado." };
+  try {
+    const [lista, linha] = await Promise.all([
+      consultarClientesSql({ storeId, clienteId: id, page: 1, pageSize: 10 }),
+      prisma.cliente.findFirst({ where: { id, storeId }, select: { id: true, name: true, document: true, tags: true, createdAt: true } }),
+    ]);
+    if (!lista.ok) return { ok: false, message: "Não foi possível abrir o cliente. Tente novamente." };
+    const c = lista.rows[0];
+    if (!c || !linha) return { ok: false, message: "Cliente não encontrado." };
+    const dto = clienteRegistroDTO(c, c.totalGasto, fmtDataBR(c.ultimaCompra));
+    return {
+      ok: true, clienteDesde: fmtDataBR(linha.createdAt), extras: lerExtras(linha.tags),
+      cliente: { ...dto, tags: etiquetasComMarcas(linha.tags, dto.tags) },
+      ficha: await lerFichaDoCliente(storeId, linha),
+    };
+  } catch {
+    console.error("[lerFichaCliente] operation_failed");
+    return { ok: false, message: "Não foi possível abrir o cliente. Tente novamente." };
+  }
+}
+
+export type OpcoesFichaCliente = { tecnicos: string[]; carteiras: { id: string; nome: string }[] };
+export type ExtrasClienteResultado = { ok: true; extras: ClienteExtras; tags: string[]; opcoes: OpcoesFichaCliente } | { ok: false };
+
+/** Campos da ficha que a lista não carrega, e as opções da loja para preenchê-los. `null` = cliente novo. */
+export async function lerExtrasCliente(storeId: string, clienteId: string | null): Promise<ExtrasClienteResultado> {
+  await requireModuleAction(storeId, "catalog")
+
+  const gate = await requireCadastrosActionAccess(storeId, "hub");
+  storeId = gate.storeId;
+  if (!canReadClientRegister(gate.session, storeId)) return { ok: false };
+  try {
+    const [linha, tecnicos, carteiras] = await Promise.all([
+      clienteId === null ? null : prisma.cliente.findFirst({ where: { id: String(clienteId), storeId }, select: { tags: true } }),
+      prisma.tecnico.findMany({ where: { storeId, active: true }, select: { name: true }, orderBy: { name: "asc" }, take: 200 }),
+      prisma.carteiraFinanceira.findMany({ where: leituraEmpresaWhere(storeId, { ativo: true }), select: { id: true, nome: true }, orderBy: { nome: "asc" }, take: 100 }),
+    ]);
+    if (clienteId !== null && !linha) return { ok: false };
+    return {
+      ok: true, extras: lerExtras(linha?.tags), tags: etiquetasComMarcas(linha?.tags, extractClienteLabels(linha?.tags)),
+      opcoes: { tecnicos: [...new Set(tecnicos.map((t) => t.name.trim()).filter(Boolean))], carteiras },
+    };
+  } catch {
+    console.error("[lerExtrasCliente] operation_failed");
+    return { ok: false };
+  }
 }
 
 export async function listClientes(storeId: string): Promise<ClienteDTO[]> {

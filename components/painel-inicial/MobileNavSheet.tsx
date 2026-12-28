@@ -7,61 +7,9 @@ import { Menu } from "lucide-react"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { useEnterprisePermissions } from "@/lib/auth/use-enterprise-permissions"
 import { useLojaAtiva } from "@/lib/loja-ativa"
-import {
-  administrationNavItems,
-  dashboardNavSections,
-  filterDashboardNav,
-  hubsNavItems,
-  isDashboardRouteActive,
-  workspaceNavItems,
-  type DashboardNavItem,
-} from "@/lib/navigation/dashboard-nav-items"
+import { dashboardNavFor, isDashboardRouteActive } from "@/lib/navigation/dashboard-nav-items"
 import { cn } from "@/lib/utils"
 import { StoreSwitcher } from "./StoreSwitcher"
-
-function NavLinkRow({ item, path, onNavigate }: { item: DashboardNavItem; path: string; onNavigate: () => void }) {
-  const active = isDashboardRouteActive(path, item.to)
-  const Icon = item.icon
-  return (
-    <Link
-      href={item.to}
-      onClick={onNavigate}
-      aria-current={active ? "page" : undefined}
-      className={cn(
-        "relative flex min-w-0 items-center gap-2.5 rounded-lg border px-2.5 py-2 text-[13px] transition-colors",
-        active
-          ? "border-primary/25 bg-gradient-to-r from-primary/[0.15] via-primary/[0.08] to-transparent text-sidebar-foreground font-semibold"
-          : "border-transparent text-muted-foreground font-medium hover:bg-sidebar-accent/70 hover:text-sidebar-foreground",
-      )}
-    >
-      <span
-        aria-hidden="true"
-        className={cn(
-          "absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-primary transition-opacity",
-          active ? "opacity-100" : "opacity-0",
-        )}
-      />
-      <Icon
-        aria-hidden="true"
-        className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground/85")}
-        strokeWidth={active ? 2 : 1.75}
-      />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">{item.label}</span>
-        {item.subtitle ? (
-          <span className="block truncate text-[10.5px] font-normal text-muted-foreground/80">
-            {item.subtitle}
-          </span>
-        ) : null}
-      </span>
-      {item.badge ? (
-        <span className="shrink-0 rounded border border-sidebar-border px-1.5 py-[1px] text-[9.5px] font-medium text-muted-foreground">
-          {item.badge}
-        </span>
-      ) : null}
-    </Link>
-  )
-}
 
 export function MobileNavSheet() {
   const pathname = usePathname()
@@ -75,19 +23,7 @@ export function MobileNavSheet() {
   // um clique que seria perdido nessa troca, nem abrir itens do contexto anterior.
   const contextReady = storesLoaded && (!!lojaAtivaId || (lojas.length === 0 && perms?.platformAuthority === true))
 
-  const sections = useMemo(() => {
-    const workspace = filterDashboardNav(workspaceNavItems, perms)
-    const hubs = filterDashboardNav(hubsNavItems, perms)
-    const admin = filterDashboardNav(administrationNavItems, perms)
-    return dashboardNavSections
-      .map((s) => {
-        if (s.id === "workspace") return { ...s, items: workspace }
-        if (s.id === "hubs") return { ...s, items: hubs }
-        if (s.id === "admin") return { ...s, items: admin }
-        return s
-      })
-      .filter((s) => s.items.length > 0)
-  }, [perms])
+  const sections = useMemo(() => dashboardNavFor(perms), [perms])
 
   const path = pathname || ""
   const close = () => setOpen(false)
@@ -102,21 +38,35 @@ export function MobileNavSheet() {
       >
         <Menu className="h-4 w-4" strokeWidth={2} />
       </SheetTrigger>
-      <SheetContent side="left" className="w-[min(100vw-2rem,18rem)] p-0 flex flex-col bg-sidebar text-sidebar-foreground border-sidebar-border">
-        <SheetHeader className="border-b border-sidebar-border px-4 py-3 text-left">
-          <SheetTitle className="text-sm font-semibold text-sidebar-foreground">Navegação</SheetTitle>
+      <SheetContent side="left" className="w-full gap-0 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground sm:max-w-md [&>button:last-child]:right-3 [&>button:last-child]:top-3 [&>button:last-child]:grid [&>button:last-child]:h-11 [&>button:last-child]:w-11 [&>button:last-child]:place-items-center [&>button:last-child_svg]:size-5">
+        <SheetHeader className="gap-1 border-b border-sidebar-border px-5 py-4 pr-16 text-left">
+          <SheetTitle className="font-display text-xl font-semibold leading-7 text-sidebar-foreground">Menu</SheetTitle>
           <StoreSwitcher variant="sheet" fallback={null} onSwitched={close} />
         </SheetHeader>
-        <nav className="scroll-elegant flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-4">
+        <nav aria-label="Menu" className="scroll-elegant min-h-0 min-w-0 flex-1 overflow-y-auto px-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
           {sections.map((section) => (
-            <div key={section.id} className="space-y-1">
-              <p className="px-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/80">
-                {section.label}
-              </p>
-              <div className="space-y-0.5">
-                {section.items.map((item) => (
-                  <NavLinkRow key={item.to} item={item} path={path} onNavigate={close} />
-                ))}
+            <div key={section.id} className="mb-3 min-w-0">
+              {section.label ? <p className="px-3 pb-0.5 text-[13px] font-semibold text-muted-foreground">{section.label}</p> : null}
+              <div className="grid min-w-0 grid-cols-2 gap-x-1">
+                {section.items.map((item) => {
+                  const active = isDashboardRouteActive(path, item.to)
+                  const Icon = item.icon
+                  return (
+                    <Link
+                      key={item.to}
+                      href={item.to}
+                      onClick={close}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "flex min-h-[45px] min-w-0 items-center gap-3 rounded-[10px] px-3 text-[15px] leading-5 transition-colors",
+                        active ? "bg-primary/10 font-semibold text-[color:color-mix(in_oklab,var(--primary)_72%,var(--sidebar-foreground))]" : "text-sidebar-foreground hover:bg-sidebar-accent",
+                      )}
+                    >
+                      <Icon aria-hidden="true" className="h-5 w-5 shrink-0" strokeWidth={active ? 2 : 1.75} />
+                      <span className="min-w-0 break-words">{item.label}</span>
+                    </Link>
+                  )
+                })}
               </div>
             </div>
           ))}

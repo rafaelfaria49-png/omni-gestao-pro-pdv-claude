@@ -21,6 +21,12 @@ import { useTerminalAtivo, useTerminalHeartbeat } from "@/lib/pdv-terminal"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useLayoutEffect, useState } from "react"
 
+/** O cliente escolhido na ficha (`?cliente=`) acompanha a troca de modo do PDV. */
+function comCliente(destino: string): string {
+  const cliente = new URLSearchParams(window.location.search).get("cliente")
+  return cliente ? `${destino}${destino.includes("?") ? "&" : "?"}cliente=${encodeURIComponent(cliente)}` : destino
+}
+
 function studioModeToDataTheme(mode: StudioThemeMode): string {
   if (mode === "classic") return "light"
   return mode
@@ -59,7 +65,7 @@ export function VendasPageClient() {
     const storeId = lojaAtivaId.trim()
 
     if (redirectToNext) {
-      router.replace("/dashboard/pdv-next")
+      router.replace(comCliente("/dashboard/pdv-next"))
       return
     }
 
@@ -72,7 +78,7 @@ export function VendasPageClient() {
       return
     }
     if ((configuredMode ?? readOmnigestaoPdvModoPreferencia(storeId)) === "rapido") {
-      router.replace("/dashboard/vendas?modo=rapido")
+      router.replace(comCliente("/dashboard/vendas?modo=rapido"))
     }
   }, [configuredMode, lojaAtivaId, modo, redirectToNext, router, settingsHydrated])
 

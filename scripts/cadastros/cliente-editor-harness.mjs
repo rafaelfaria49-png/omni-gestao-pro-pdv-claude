@@ -26,9 +26,13 @@ export async function buildClienteEditorBundle(root) {
       api.onResolve({ filter: /^@\/app\/actions\/cliente-texto-livre$/ }, () => ({ path: "actions", namespace: "isolated" }))
       api.onResolve({ filter: /^@\/app\/actions\/cadastros$/ }, () => ({ path: "phone", namespace: "isolated-lookup" }))
       api.onResolve({ filter: /^@\/app\/actions\/cadastro-consultas$/ }, () => ({ path: "cep", namespace: "isolated-lookup" }))
-      api.onLoad({ filter: /^phone$/, namespace: "isolated-lookup" }, () => ({ contents: `
+      api.onLoad({ filter: /^phone$/, namespace: "isolated-lookup" }, () => ({ resolveDir: root, contents: `
+        import {EXTRAS_VAZIOS} from '@/lib/cadastros/client-extras';
         export async function conferirTelefoneCliente(store,telefone){
           window.__lookups.push({store,telefone});return {ok:true,cliente:null};
+        }
+        export async function lerExtrasCliente(){
+          return {ok:true,extras:EXTRAS_VAZIOS,tags:[],opcoes:{tecnicos:[],carteiras:[]}};
         }` }))
       api.onLoad({ filter: /^cep$/, namespace: "isolated-lookup" }, () => ({ contents: `
         export async function buscarEnderecoPorCep(store,cep){

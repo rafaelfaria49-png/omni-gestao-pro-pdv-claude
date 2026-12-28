@@ -111,7 +111,7 @@ export const ramoNoTopo = (page: Page, ramo: string) => page.locator("main").get
 
 export async function openCadastrosProdutos(page: Page) {
   await page.goto("/dashboard")
-  await page.getByRole("link", { name: /Cadastros HUB/ }).first().click()
+  await page.getByRole("link", { name: "Cadastros", exact: true }).first().click()
   await page.waitForURL(/\/dashboard\/cadastros-v2/)
   await expect(page.getByRole("heading", { name: "Cadastros", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Produtos", exact: true }).click()

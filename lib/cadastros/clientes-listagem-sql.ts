@@ -44,6 +44,8 @@ export type ClientesListagemInput = {
   pageSize?: number
   filters?: { tipo?: string; status?: string; etiqueta?: string }
   orderBy?: { field: string; direction: "asc" | "desc" }
+  /** Só este cliente, com o mesmo total da lista: é o que a ficha mostra. */
+  clienteId?: string
   /** Perfil que só consulta: a busca não olha a cidade, que ele não recebe. */
   somenteConsulta?: boolean
 }
@@ -80,6 +82,7 @@ export function resolverConsultaClientes(input: ClientesListagemInput) {
   const etiqueta = input.filters?.etiqueta ?? ""
   return {
     storeId: (input.storeId ?? "").trim(),
+    clienteId: (input.clienteId ?? "").trim(),
     usarBusca: chave !== "",
     chave,
     // Telefone e documento também casam só pelos números ("14999" acha "(14) 999…"), a partir
@@ -147,7 +150,8 @@ export async function consultarClientesSql(input: ClientesListagemInput): Promis
       SELECT b."id", b."name", b."phone", b."email", b."document", b."kind", b."city", b."tags", b."active",
              b."totalGasto", b."ultimaCompra", COUNT(*) OVER () AS "__total"
       FROM base b
-      WHERE (${f.tipo}::text = '' OR b."kind" = ${f.tipo}::text)
+      WHERE (${f.clienteId}::text = '' OR b."id" = ${f.clienteId}::text)
+        AND (${f.tipo}::text = '' OR b."kind" = ${f.tipo}::text)
         AND (${f.usarStatus}::boolean = false OR b."active" = ${f.ativo}::boolean)
         AND (${f.usarEtiqueta}::boolean = false
              OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(b."etiquetas") AS e(valor) WHERE e.valor = ${f.etiqueta}::text))

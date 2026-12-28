@@ -9,9 +9,10 @@ const h = vi.hoisted(() => ({
   interpret: vi.fn(),
   save: vi.fn<(...args: unknown[]) => Promise<{ ok: true; id: string } | { ok: false; message: string }>>(),
 }))
-vi.mock("@/app/actions/cadastros", () => ({ conferirTelefoneCliente: h.conferir }))
+vi.mock("@/app/actions/cadastros", () => ({ conferirTelefoneCliente: h.conferir, lerExtrasCliente: async () => ({ ok: false }) }))
 vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEnderecoPorCep: h.cep }))
 vi.mock("@/app/actions/cliente-texto-livre", () => ({ interpretarClienteTextoLivre: h.interpret, salvarClienteRevisado: h.save }))
+import { EXTRAS_VAZIOS } from "@/lib/cadastros/client-extras"
 import { ClienteEditor, ClienteEditorDialog } from "./ClienteEditor"
 import {
   VCARD_21, VCARD_30_SIMPLES, VCARD_40_URI, VCARD_DOBRADO_E_AGRUPADO, VCARD_HTML, VCARD_VARIOS,
@@ -95,7 +96,7 @@ describe("Importar contato (vCard) no editor real de Clientes", () => {
     expect(screen.getByRole("button", { name: "Salvar cliente" }).hasAttribute("disabled")).toBe(true)
     fireEvent.click(screen.getByRole("checkbox")); click("Salvar cliente")
     await waitFor(() => expect(h.save).toHaveBeenCalledOnce())
-    expect(h.save).toHaveBeenCalledWith("loja-a", null, expect.objectContaining({ nome: "Lia Sintética de Teste", cidade: "Itaí Corrigida", uf: "SP", documento: "", tipo: "PF", tags: "", observacoes: "" }), true)
+    expect(h.save).toHaveBeenCalledWith("loja-a", null, expect.objectContaining({ nome: "Lia Sintética de Teste", cidade: "Itaí Corrigida", uf: "SP", documento: "", tipo: "PF", tags: "", observacoes: "" }), true, EXTRAS_VAZIOS)
     const sent = JSON.stringify(h.save.mock.calls)
     for (const raw of ["BEGIN:VCARD", "18730-000", "Brasil", "contato-sintetico.vcf", "N:Sintética"]) expect(sent).not.toContain(raw)
   })

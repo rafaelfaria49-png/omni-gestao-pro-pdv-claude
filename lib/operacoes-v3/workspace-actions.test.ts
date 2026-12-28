@@ -72,16 +72,17 @@ describe("T04 — checklist concorrente-safe: guarda estática da disciplina", (
 });
 
 describe("D — nenhum outro handler de workspace-actions é semanticamente alterado", () => {
-  it("salvarSenhaAcessoriosV3 e salvarDiagnosticoV3 preservam shape e gravam sob a trava da OS", () => {
+  it("salvarSenhaAcessoriosV3, salvarDiagnosticoV3 e salvarEntradaUnicaV3 preservam shape e gravam sob a trava da OS", () => {
     const src = srcWorkspace();
-    for (const nome of ["salvarSenhaAcessoriosV3", "salvarDiagnosticoV3"] as const) {
+    for (const nome of ["salvarSenhaAcessoriosV3", "salvarDiagnosticoV3", "salvarEntradaUnicaV3"] as const) {
       expect(src, `${nome} existe`).toContain(`export async function ${nome}`);
     }
     // OPS-RECEBIMENTO-MISTO-P1-HARDENING-001: ambos aplicam a mudança ao payload MAIS
     // RECENTE via `mutar` (`mutarPayloadOSV3`: trava da linha → releitura → update na
-    // mesma transação) — nunca regravam um snapshot lido antes. 2 ocorrências.
+    // mesma transação) — nunca regravam um snapshot lido antes. 3 ocorrências, com a
+    // `salvarEntradaUnicaV3` (lista de entrada única da tela nova da O.S.).
     const ocorrencias = src.split("return mutar(sid, id,").length - 1;
-    expect(ocorrencias).toBe(2);
+    expect(ocorrencias).toBe(3);
     expect(src, "sem gravação cega do payload").not.toContain("ordemServico.update({");
     expect(src, "senha preserva chaves").toContain("senhaEquipamento");
     expect(src, "senha preserva acessórios").toContain("equipamento.acessorios");

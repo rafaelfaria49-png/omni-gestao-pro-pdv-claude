@@ -565,7 +565,7 @@ test("visual: cliente em 1440/1024/390/320 sem overflow, com teclado e menu móv
   }
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto("/dashboard")
   await page.getByRole("button", { name: "Abrir menu de navegação" }).click()
-  const nav = page.getByRole("dialog", { name: "Navegação" })
+  const nav = page.getByRole("dialog", { name: "Menu" })
   await expect(nav.getByRole("link", { name: "Estoque", exact: true })).toBeVisible()
   await expect(nav).not.toContainText(/IA Mestre|Catálogo de Aparelhos|\bCompat\b|Operações|Marketplace/)
   await page.keyboard.press("Escape")
