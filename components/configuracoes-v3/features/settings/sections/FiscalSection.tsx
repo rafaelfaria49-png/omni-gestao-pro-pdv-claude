@@ -359,7 +359,7 @@ function FiscalSectionContent() {
   if (status === "loading") {
     return (
       <div className="space-y-6">
-        <SectionHeader icon={<ReceiptText className="h-5 w-5" />} title="Identidade Fiscal" description="A carregar…" />
+        <SectionHeader icon={<ReceiptText className="h-5 w-5" />} title="Identidade Fiscal" description="Carregando…" />
         <SettingsCardSkeleton rows={4} />
       </div>
     );
@@ -373,10 +373,10 @@ function FiscalSectionContent() {
           title="Identidade Fiscal"
           description="Configuração fiscal por loja (CNPJ, certificado, CSC). Disponível apenas para administradores."
         />
-        <SettingsCard title="Acesso restrito" description="Apenas administradores podem gerir a identidade fiscal.">
+        <SettingsCard title="Acesso restrito" description="Apenas administradores podem alterar a identidade fiscal.">
           <div className="flex gap-3 rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
             <ShieldAlert className="h-5 w-5 shrink-0 text-amber-500" />
-            <p>A sua sessão não tem permissão de administrador. Contacte um administrador para configurar os dados fiscais.</p>
+            <p>Sua conta não tem permissão de administrador. Fale com um administrador para configurar os dados fiscais.</p>
           </div>
         </SettingsCard>
       </div>

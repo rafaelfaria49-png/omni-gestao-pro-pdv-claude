@@ -1,7 +1,6 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { SettingsSoonBadge } from "./SettingsSoonBadge";
 import { cn } from "../../../lib/utils";
 
 export interface ReadonlySummaryItem {
@@ -18,7 +17,7 @@ export interface SettingsReadonlySummaryProps {
   className?: string;
 }
 
-/** Cartão compacto e honesto para preferências somente leitura / futuras (sem selects falsos desabilitados). */
+/** Cartão compacto para preferências somente leitura (sem selects falsos desabilitados). */
 export function SettingsReadonlySummary({
   icon,
   title,
@@ -49,7 +48,7 @@ export function SettingsReadonlySummary({
               <h3 className="text-[13.5px] font-semibold leading-snug" style={{ color: "var(--cfg-fg)" }}>
                 {title}
               </h3>
-              {badge ?? <SettingsSoonBadge />}
+              {badge}
             </div>
             <p className="mt-0.5 text-xs leading-snug" style={{ color: "var(--cfg-muted)" }}>
               {description}

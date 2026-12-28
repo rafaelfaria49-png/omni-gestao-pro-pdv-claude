@@ -472,15 +472,19 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                   >
                     <Store className="h-5 w-5" aria-hidden />
                   </div>
-                  {(isPrincipal || isProtectedReal) && (
-                    <Badge
-                      className="shrink-0 gap-1 border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-300"
-                      variant="outline"
-                    >
-                      <ShieldCheck className="h-3 w-3" />
-                      {isPrincipal ? "Principal" : "Protegida"}
-                    </Badge>
-                  )}
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {isActive && (
+                      <Badge variant="outline" className="border-success/30 bg-success/10 text-foreground">
+                        Em uso
+                      </Badge>
+                    )}
+                    {(isPrincipal || isProtectedReal) && (
+                      <Badge variant="outline" className="gap-1 border-warning/35 bg-warning/10 text-foreground">
+                        <ShieldCheck className="h-3 w-3" />
+                        {isPrincipal ? "Principal" : "Protegida"}
+                      </Badge>
+                    )}
+                  </div>
                 </div>
                 <div className="min-w-0 space-y-1">
                   <p
@@ -496,21 +500,9 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                     {s.id}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge
-                    variant="secondary"
-                    className="font-normal border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
-                  >
-                    Ativa
-                  </Badge>
-                  <span className="text-xs text-muted-foreground">
-                    Ramo em Configurações gerais
-                  </span>
-                  <span className="text-xs font-medium text-muted-foreground/90">
-                    Plano:{" "}
-                    <span className="text-foreground">{planLabel(s.subscriptionPlan)}</span>
-                  </span>
-                </div>
+                <p className="text-xs font-medium text-muted-foreground/90">
+                  Plano: <span className="text-foreground">{planLabel(s.subscriptionPlan)}</span>
+                </p>
                 <div className="mt-auto flex gap-2">
                   <Button
                     type="button"
@@ -629,7 +621,7 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <Label>Logotipo (URL)</Label>
+                  <Label>Logotipo (endereço da imagem)</Label>
                   <Input value={draft.logoUrl} onChange={(e) => setDraft({ ...draft, logoUrl: e.target.value })} />
                 </div>
                 <div className="space-y-1">
@@ -637,7 +629,7 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                   <p className="text-sm text-muted-foreground">Selecione a unidade ativa e edite em <a href="/dashboard/configuracoes?sec=geral#ramo-recursos" className="text-primary underline">Configurações gerais</a>.</p>
                 </div>
                 <div className="space-y-1">
-                  <Label>Plano (SaaS)</Label>
+                  <Label>Plano</Label>
                   <Select
                     value={draft.subscriptionPlan || "BRONZE"}
                     onValueChange={(v) => setDraft({ ...draft, subscriptionPlan: v as any })}
@@ -651,16 +643,24 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                       <SelectItem value="OURO">Ouro</SelectItem>
                     </SelectContent>
                   </Select>
-                  <p className="text-xs text-muted-foreground">Campo oficial da unidade (salvo na tabela `stores`).</p>
                 </div>
               </div>
 
               <div className="space-y-3">
                 <p className="text-sm font-semibold">Endereço</p>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {(["rua", "numero", "bairro", "cidade", "estado", "cep"] as const).map((k) => (
+                  {(
+                    [
+                      ["rua", "Rua"],
+                      ["numero", "Número"],
+                      ["bairro", "Bairro"],
+                      ["cidade", "Cidade"],
+                      ["estado", "Estado"],
+                      ["cep", "CEP"],
+                    ] as const
+                  ).map(([k, rotulo]) => (
                     <div key={k} className="space-y-1">
-                      <Label className="capitalize">{k}</Label>
+                      <Label>{rotulo}</Label>
                       <Input
                         value={String(draft.address?.[k] ?? "")}
                         onChange={(e) =>
@@ -850,11 +850,10 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
     <Card className="border border-border bg-card text-foreground transition-colors duration-300">
       <CardHeader>
         <CardTitle className="text-2xl font-bold text-foreground">
-          Gestão de Unidades (SaaS)
+          Unidades
         </CardTitle>
         <CardDescription className="text-muted-foreground/85">
-          Cadastre filiais, defina perfil (Assistência / Variedades / Supermercado) e personalize rodapé do cupom por
-          unidade.
+          Escolha uma unidade para editar os dados, o endereço e o rodapé do cupom, ou cadastre uma nova.
         </CardDescription>
       </CardHeader>
       <CardContent>{body}</CardContent>

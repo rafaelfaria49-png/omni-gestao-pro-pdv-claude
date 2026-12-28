@@ -107,7 +107,7 @@ const PAPEL_RESUMO = [
   },
   {
     titulo: "Caixa",
-    texto: "PDV, abertura e fecho de caixa, vendas e histórico de caixa nas unidades atribuídas.",
+    texto: "PDV, abertura e fechamento de caixa, vendas e histórico de caixa nas unidades atribuídas.",
   },
   {
     titulo: "Técnico",
@@ -177,7 +177,7 @@ export function UsuariosSection() {
       const uJson = (await uRes.json().catch(() => ({}))) as { ok?: boolean; users?: AdminUserRow[]; gestores?: GestorRow[]; error?: string };
       const sJson = (await sRes.json().catch(() => ({}))) as { stores?: StoreRow[] };
       if (!uRes.ok) {
-        setLoadError(uJson.error || "Não foi possível carregar a lista de utilizadores.");
+        setLoadError(uJson.error || "Não foi possível carregar a lista de usuários.");
         setRows([]);
       } else {
         setRows(Array.isArray(uJson.users) ? uJson.users : []);
@@ -287,8 +287,8 @@ export function UsuariosSection() {
           body: JSON.stringify(body),
         });
         const j = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (!res.ok) throw new Error(j.error || "Falha ao guardar");
-        toast({ title: "Utilizador atualizado" });
+        if (!res.ok) throw new Error(j.error || "Falha ao salvar");
+        toast({ title: "Usuário atualizado" });
       } else {
         const res = await fetch("/api/admin/users", {
           method: "POST",
@@ -310,7 +310,7 @@ export function UsuariosSection() {
         };
         if (!res.ok) throw new Error(j.error || "Falha ao criar");
         if (j.temporaryPassword) setHintPassword(j.temporaryPassword);
-        toast({ title: "Utilizador criado", description: j.temporaryPassword ? "Copie a senha temporária abaixo." : undefined });
+        toast({ title: "Usuário criado", description: j.temporaryPassword ? "Copie a senha temporária abaixo." : undefined });
       }
       setModalOpen(false);
       await load();
@@ -399,7 +399,7 @@ export function UsuariosSection() {
   if (status === "loading") {
     return (
       <div className="space-y-6">
-        <SectionHeader icon={<Users className="h-5 w-5" />} title="Utilizadores e permissões" description="A carregar…" />
+        <SectionHeader icon={<Users className="h-5 w-5" />} title="Usuários e permissões" description="Carregando…" />
         <Skeleton className="h-40 w-full rounded-xl" />
       </div>
     );
@@ -410,14 +410,14 @@ export function UsuariosSection() {
       <div className="space-y-6">
         <SectionHeader
           icon={<Users className="h-5 w-5" />}
-          title="Utilizadores e permissões"
+          title="Usuários e permissões"
           description="A gestão de contas do painel está disponível para administradores e gestores com acesso às configurações."
         />
-        <SettingsCard title="Acesso restrito" description="Inicie sessão com uma conta autorizada para gerir utilizadores.">
+        <SettingsCard title="Acesso restrito" description="Entre com uma conta autorizada para gerenciar usuários.">
           <div className="flex gap-3 rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
             <AlertCircle className="h-5 w-5 shrink-0 text-amber-500" />
             <p>
-              A sua sessão atual não inclui permissão para criar ou editar utilizadores do painel. Contacte um administrador
+              Sua conta não tem permissão para criar ou editar usuários do painel. Fale com um administrador
               se precisar de acesso.
             </p>
           </div>
@@ -430,18 +430,18 @@ export function UsuariosSection() {
     <div className="space-y-6">
       <SectionHeader
         icon={<Users className="h-5 w-5" />}
-        title="Utilizadores e permissões"
-        description="Gerir contas de acesso ao painel, papéis e unidades por utilizador."
+        title="Usuários e permissões"
+        description="Quem entra no sistema, o que cada pessoa pode fazer e em quais unidades."
         actions={
           <Button type="button" onClick={openCreate}>
             <Plus className="mr-2 h-4 w-4" />
-            Adicionar utilizador
+            Adicionar usuário
           </Button>
         }
       />
 
       {hintPassword && (
-        <SettingsCard title="Senha temporária" description="Guarde este valor — não será mostrado novamente.">
+        <SettingsCard title="Senha temporária" description="Anote ou copie agora: ela não será mostrada de novo.">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <code className="rounded-md bg-muted px-3 py-2 text-sm">{hintPassword}</code>
             <Button type="button" variant="outline" size="sm" onClick={() => void copyHint()}>
@@ -454,7 +454,7 @@ export function UsuariosSection() {
 
       <SettingsCard
         title="Resumo dos papéis"
-        description="Cada papel define o que o utilizador pode ver no menu e nas operações sensíveis."
+        description="Cada papel define o que a pessoa pode ver no menu e nas operações sensíveis."
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {PAPEL_RESUMO.map((p) => (
@@ -496,7 +496,7 @@ export function UsuariosSection() {
         </SettingsCard>
       )}
 
-      <SettingsCard title="Equipa do painel" description="Contas com login por e-mail e senha (NextAuth).">
+      <SettingsCard title="Equipe do painel" description="Contas que entram com e-mail e senha.">
         {isPlatform && stores.length > 1 && !loading && !loadError && (
           <div className="mb-4 flex min-w-0 flex-col gap-1.5 sm:max-w-xs">
             <Label htmlFor="usuarios-filtro-loja">Mostrar a equipe de</Label>
@@ -531,13 +531,13 @@ export function UsuariosSection() {
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-muted">
               <Users className="h-7 w-7 text-muted-foreground" />
             </div>
-            <p className="text-base font-semibold text-foreground">Nenhum utilizador encontrado</p>
+            <p className="text-base font-semibold text-foreground">Nenhum usuário encontrado</p>
             <p className="max-w-sm text-sm text-muted-foreground">
-              Ainda não existem contas além das predefinidas, ou a lista está vazia. Adicione o primeiro membro da equipa.
+              Adicione a primeira pessoa da equipe.
             </p>
             <Button type="button" onClick={openCreate}>
               <Plus className="mr-2 h-4 w-4" />
-              Adicionar utilizador
+              Adicionar usuário
             </Button>
           </div>
         ) : (
@@ -548,7 +548,7 @@ export function UsuariosSection() {
                   <TableHead>Nome</TableHead>
                   <TableHead>E-mail</TableHead>
                   <TableHead>Papel</TableHead>
-                  <TableHead>Estado</TableHead>
+                  <TableHead>Situação</TableHead>
                   <TableHead>Unidades</TableHead>
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
@@ -620,13 +620,13 @@ export function UsuariosSection() {
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto border-border bg-background sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>{editing ? "Editar utilizador" : "Novo utilizador"}</DialogTitle>
+            <DialogTitle>{editing ? "Editar usuário" : "Novo usuário"}</DialogTitle>
             <DialogDescription>
               {editingPlatform
                 ? "Esta conta administra a plataforma e acessa todas as unidades. Aqui só o nome pode ser alterado."
                 : editing
                 ? "Atualize o nome, o papel, as unidades ou a senha. Deixe a senha em branco para não alterar."
-                : "Preencha os dados e uma senha temporária. O utilizador poderá iniciar sessão no painel com o e-mail indicado."}
+                : "Preencha os dados e uma senha temporária. A pessoa entra no sistema com o e-mail informado."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
@@ -727,7 +727,7 @@ export function UsuariosSection() {
             )}
             {accessChanged && (
               <p role="status" className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-                Mudar papel, unidades, loja padrão ou senha encerra a sessão aberta deste utilizador. Ele precisará entrar de novo.
+                Mudar papel, unidades, loja padrão ou senha encerra a sessão aberta desta pessoa. Ela precisará entrar de novo.
               </p>
             )}
           </div>
@@ -737,7 +737,7 @@ export function UsuariosSection() {
             </Button>
             <Button type="button" onClick={() => void submit()} disabled={saving} className="gap-2">
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              {editing ? "Guardar" : "Criar utilizador"}
+              {editing ? "Salvar" : "Criar usuário"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -751,10 +751,10 @@ export function UsuariosSection() {
       >
         <AlertDialogContent className="border-border bg-background sm:max-w-md">
           <AlertDialogHeader>
-            <AlertDialogTitle>Desativar utilizador?</AlertDialogTitle>
+            <AlertDialogTitle>Desativar usuário?</AlertDialogTitle>
             <AlertDialogDescription>
               {deactivateTarget
-                ? `A conta de ${deactivateTarget.name || deactivateTarget.email} deixará de iniciar sessão no painel. Pode reativar depois na mesma lista.`
+                ? `A conta de ${deactivateTarget.name || deactivateTarget.email} não vai mais conseguir entrar no sistema. Você pode reativar depois, nesta mesma lista.`
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -771,7 +771,7 @@ export function UsuariosSection() {
               {deactivating ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  A desativar…
+                  Desativando…
                 </>
               ) : (
                 "Desativar"

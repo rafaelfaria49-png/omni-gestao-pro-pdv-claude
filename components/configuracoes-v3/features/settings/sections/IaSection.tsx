@@ -43,7 +43,7 @@ function IaSectionContent() {
       <SectionHeader
         icon={<Sparkles className="h-5 w-5" />}
         title="IA e Créditos"
-        description="Saldo e histórico via API; modelo da unidade em printerConfig.aiMestreModel."
+        description="Saldo de créditos, histórico de uso e o modelo de IA escolhido para a unidade."
         actions={
           <Button asChild>
             <Link href="/dashboard/creditos">
@@ -67,7 +67,7 @@ function IaSectionContent() {
             <Zap className="h-4 w-4" />
             Saldo de créditos
           </div>
-          <p className="mt-1 text-xs opacity-80">Fonte: GET /api/user/credits (usuário logado).</p>
+          <p className="mt-1 text-xs opacity-80">Créditos da sua conta.</p>
           {creditsLoading ? (
             <p className="mt-4 text-lg opacity-90">Carregando…</p>
           ) : creditsError ? (
@@ -80,9 +80,6 @@ function IaSectionContent() {
                 </span>
                 <span className="text-sm opacity-80">créditos</span>
               </div>
-              <p className="mt-4 text-xs opacity-80">
-                Não há limite mensal exposto por API neste projeto — apenas o saldo atual.
-              </p>
             </>
           )}
         </div>
@@ -113,7 +110,7 @@ function IaSectionContent() {
 
       <SettingsCard
         title="Modelo IA Mestre (unidade)"
-        description="Persistido em StoreSettings.printerConfig.aiMestreModel após salvar na tela do IA Mestre."
+        description="A escolha é feita na tela do IA Mestre e vale para a unidade."
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
@@ -133,7 +130,7 @@ function IaSectionContent() {
             {hydrated && modelId ? (
               <Badge className="bg-success text-success-foreground hover:bg-success">Salvo na unidade</Badge>
             ) : hydrated ? (
-              <Badge variant="secondary">Padrão da tela / automático</Badge>
+              <Badge variant="secondary">Automático</Badge>
             ) : (
               <Badge variant="secondary">…</Badge>
             )}
@@ -144,7 +141,7 @@ function IaSectionContent() {
         </div>
       </SettingsCard>
 
-      <SettingsCard title="Histórico de uso" description="GET /api/credits/history — últimos consumos do usuário.">
+      <SettingsCard title="Histórico de uso" description="Últimos créditos usados pela sua conta.">
         <ul className="divide-y divide-border">
           {historyLoading ? (
             <li className="py-6 text-sm text-muted-foreground">Carregando histórico…</li>

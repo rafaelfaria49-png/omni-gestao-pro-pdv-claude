@@ -5,15 +5,12 @@ import Link from "next/link";
 import { SectionHeader } from "../components/SectionHeader";
 import { SettingsCard } from "../components/SettingsCard";
 import { SettingsCardSkeleton } from "../components/SettingsCardSkeleton";
-import { SettingsFutureBlock } from "../components/SettingsFutureBlock";
-import { Wallet, FileText, ArrowDownCircle, ArrowUpCircle } from "lucide-react";
+import { Wallet } from "lucide-react";
 import { Input } from "@/components/configuracoes-v3/components/ui/input";
 import { Label } from "@/components/configuracoes-v3/components/ui/label";
 import { Button } from "@/components/configuracoes-v3/components/ui/button";
 import { FINANCEIRO_HUB_PATH } from "@/lib/navigation/legacy-routes";
 import { useLojaAtiva } from "@/lib/loja-ativa";
-import { useFinanceiro } from "@/lib/financeiro-store";
-import type { ContaPagarItem } from "@/lib/financeiro-types";
 import {
   type CentroFinanceiroV3,
   defaultCentroFinanceiroV3,
@@ -25,20 +22,9 @@ import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers";
 import { useToast } from "@/components/configuracoes-v3/hooks/use-toast";
 import { useSectionPending } from "../../../contexts/ConfiguracoesNavContext";
 
-function todayISO(): string {
-  return new Date().toISOString().split("T")[0];
-}
-
-function effectiveStatusContaPagar(c: ContaPagarItem): ContaPagarItem["status"] {
-  if (c.status === "pago") return "pago";
-  if (c.dataVencimento < todayISO()) return "atrasado";
-  return "pendente";
-}
-
 function FinanceiroSectionContent() {
   const { toast } = useToast();
   const { lojaAtivaId } = useLojaAtiva();
-  const { contasPagar, movimentos } = useFinanceiro();
 
   const storeId = lojaAtivaId?.trim() ?? "";
   const noLoja = !storeId;
@@ -102,20 +88,6 @@ function FinanceiroSectionContent() {
   }, [hydrated, centroDraft, baselineJson]);
   useSectionPending("financeiro", dirty, saving);
 
-  const resumoPagarReceber = useMemo(() => {
-    const comStatus = contasPagar.map((c) => ({ ...c, status: effectiveStatusContaPagar(c) }));
-    const totalPagar = comStatus
-      .filter((c) => c.status === "pendente" || c.status === "atrasado")
-      .reduce((s, c) => s + c.valor, 0);
-    const totalReceber = movimentos
-      .filter((m) => m.tipo === "entrada" && m.status !== "Pago")
-      .reduce((s, m) => s + m.valor, 0);
-    return { totalPagar, totalReceber };
-  }, [contasPagar, movimentos]);
-
-  const fmtBrl = (n: number) =>
-    n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-
   const handleCancel = () => {
     try {
       setCentroDraft(normalizeCentroV3(JSON.parse(baselineJson)));
@@ -153,7 +125,7 @@ function FinanceiroSectionContent() {
         throw new Error(err.error || `Falha ao salvar (HTTP ${res.status})`);
       }
       setBaselineJson(JSON.stringify(normalized));
-      toast({ title: "Financeiro salvo", description: "Metas e centro financeiro sincronizados com a unidade." });
+      toast({ title: "Financeiro salvo", description: "A meta da unidade foi atualizada." });
     } catch (e) {
       toast({
         title: "Não foi possível salvar",
@@ -173,13 +145,13 @@ function FinanceiroSectionContent() {
       <SectionHeader
         icon={<Wallet className="h-5 w-5" />}
         title="Financeiro"
-        description="Metas do centro financeiro, resumo de contas e preferências."
+        description="Meta de faturamento da unidade e atalhos para o módulo Financeiro."
       />
 
       {noLoja ? (
         <p className="rounded-lg border border-dashed border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
           Nenhuma unidade ativa. Abra a seção <span className="font-medium text-foreground">Lojas</span> e selecione
-          uma unidade para carregar e gravar o centro financeiro.
+          uma unidade para ver e salvar a meta.
         </p>
       ) : null}
 
@@ -192,8 +164,8 @@ function FinanceiroSectionContent() {
       <>
       <div className="grid gap-6 lg:grid-cols-2">
         <SettingsCard
-          title="Metas de faturamento"
-          description="Valores salvos em cardFees da unidade (mesmo modelo do centro financeiro)."
+          title="Meta de faturamento"
+          description="Vale só para a unidade ativa."
         >
           <div className="space-y-4">
             <div className="space-y-1.5">
@@ -227,7 +199,7 @@ function FinanceiroSectionContent() {
               <div>
                 <Label>Maquininhas ativas no PDV</Label>
                 <p className="text-xs text-muted-foreground">
-                  Configure taxas e ativação no centro financeiro completo do dashboard.
+                  Só para consulta: ainda não há tela para cadastrar maquininhas e taxas.
                 </p>
               </div>
               <span className="text-sm font-semibold tabular-nums text-foreground">{maquininhasAtivas}</span>
@@ -235,25 +207,8 @@ function FinanceiroSectionContent() {
           </div>
         </SettingsCard>
 
-        <SettingsCard title="Contas a pagar e a receber" description="Resumo do cache local do Financeiro neste navegador — não substitui o hub Financeiro em produção.">
-          <p className="mb-3 text-xs text-muted-foreground">
-            Valores lidos de `localStorage` por unidade. Para lançamentos oficiais, use o módulo Financeiro.
-          </p>
-          <div className="grid grid-cols-2 gap-3">
-            <StatTile
-              icon={<ArrowUpCircle className="h-5 w-5" />}
-              label="Entradas pendentes"
-              value={fmtBrl(resumoPagarReceber.totalReceber)}
-              tone="success"
-            />
-            <StatTile
-              icon={<ArrowDownCircle className="h-5 w-5" />}
-              label="A pagar (aberto)"
-              value={fmtBrl(resumoPagarReceber.totalPagar)}
-              tone="destructive"
-            />
-          </div>
-          <div className="mt-4 flex flex-col gap-2">
+        <SettingsCard title="Contas a pagar e a receber" description="Os valores e os lançamentos ficam no módulo Financeiro.">
+          <div className="flex flex-col gap-2">
             <Button variant="outline" className="w-full" asChild>
               <Link href={FINANCEIRO_HUB_PATH}>Abrir módulo Financeiro</Link>
             </Button>
@@ -279,38 +234,6 @@ function FinanceiroSectionContent() {
       </div>
       </>
       )}
-
-      <SettingsCard title="Relatórios" description="Integração futura — sem agendamento nem envio automático nesta versão.">
-        <SettingsFutureBlock
-          icon={FileText}
-          title="Relatório mensal por e-mail"
-          description="Não há API nem fila de envio configurada. Quando existir, o toggle e o agendamento serão gravados por unidade."
-        />
-      </SettingsCard>
-    </div>
-  );
-}
-
-function StatTile({
-  icon,
-  label,
-  value,
-  tone,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  tone: "success" | "destructive";
-}) {
-  return (
-    <div className="rounded-lg border border-border bg-card-muted p-6">
-      <div
-        className={`mb-2 inline-flex h-9 w-9 items-center justify-center rounded-lg ${tone === "success" ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive"}`}
-      >
-        {icon}
-      </div>
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="text-lg font-semibold text-foreground">{value}</p>
     </div>
   );
 }

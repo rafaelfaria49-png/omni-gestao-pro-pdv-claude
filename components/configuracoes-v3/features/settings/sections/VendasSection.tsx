@@ -175,7 +175,7 @@ function VendasSectionContent() {
         icon={<ShoppingCart className="h-5 w-5" />}
         title={internal ? "Vendas" : "Vendas e pagamentos"}
         description={internal
-          ? "Formas de pagamento, prazos de orçamento, impostos no PDV e módulo de mesas — gravados em printerConfig.pdvParams por unidade."
+          ? "Formas de pagamento, prazos de orçamento, impostos no PDV e módulo de mesas desta unidade."
           : "Formas de pagamento exibidas nos PDVs desta unidade."}
       />
 

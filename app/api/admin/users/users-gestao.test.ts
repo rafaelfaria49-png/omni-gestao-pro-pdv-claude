@@ -123,7 +123,7 @@ describe("as proteções continuam", () => {
   })
 })
 
-describe("equipe de uma loja no Master Console", () => {
+describe("equipe de uma loja na Gestão da Rede", () => {
   it("com storeId, a plataforma recebe só quem acessa aquela loja", async () => {
     await GET(new Request("http://localhost/api/admin/users?storeId=loja-2"))
     expect(h.findMany.mock.calls[0]![0].where).toEqual({ OR: [

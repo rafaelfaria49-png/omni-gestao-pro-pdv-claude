@@ -79,7 +79,7 @@ test("responsável legado mantém autoridade, visão interna e configurações",
   expect((await actor.get("/api/admin/users")).status()).toBe(200)
   await setupPage(page, actor); await page.goto("/dashboard")
   await expect(page.locator('a[href="/dashboard/ia-mestre"]').first()).toBeVisible()
-  await expect(page.getByRole("link", { name: "Master Console", exact: true }).first()).toBeVisible()
+  await expect(page.getByRole("link", { name: "Gestão da Rede", exact: true }).first()).toBeVisible()
   await page.goto("/dashboard/configuracoes?sec=geral")
   await expect(page.getByRole("button", { name: "Identidade Fiscal", exact: true }).first()).toBeVisible()
   await expect(page.getByRole("button", { name: /Segurança/ }).first()).toBeVisible()

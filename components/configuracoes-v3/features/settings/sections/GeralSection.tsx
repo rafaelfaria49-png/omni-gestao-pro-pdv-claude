@@ -741,7 +741,7 @@ function GeralSectionContent({ storeId }: { storeId: string }) {
             <SettingsReadonlySummary
               icon={<Globe className="h-4 w-4" />}
               title="Preferências regionais"
-              description="Padrão operacional ativo (somente leitura). A personalização por unidade estará disponível em breve."
+              description="Padrão do sistema, igual em todas as unidades."
               items={[
                 { label: "Moeda", value: "Real (BRL · R$)" },
                 { label: "Fuso horário", value: "América/São Paulo (GMT-3)" },

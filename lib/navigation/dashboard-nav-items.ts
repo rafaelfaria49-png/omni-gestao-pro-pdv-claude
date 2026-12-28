@@ -2,7 +2,6 @@ import {
   LayoutDashboard,
   Sparkles,
   Megaphone,
-  Crown,
   ShoppingCart,
   Activity,
   Wallet,
@@ -192,12 +191,6 @@ export const hubsNavItems: DashboardNavItem[] = [
 
 export const administrationNavItems: DashboardNavItem[] = [
   { to: "/dashboard/plataforma", label: "Clientes piloto", icon: Store, visible: (p) => p.platformAuthority === true },
-  {
-    to: "/dashboard/master-console",
-    label: "Master Console",
-    icon: Crown,
-    visible: (p) => p.admin.masterConsole,
-  },
   {
     to: "/dashboard/unidades",
     label: "Gestão da Rede",

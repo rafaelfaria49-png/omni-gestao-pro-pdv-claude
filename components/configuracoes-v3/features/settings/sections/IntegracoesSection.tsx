@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { SectionHeader } from "../components/SectionHeader";
-import { Plug, MessageCircle, Brain, Network, ShoppingBag, CreditCard, Mail, type LucideIcon } from "lucide-react";
+import { Plug, MessageCircle, Brain, ShoppingBag, CreditCard, Mail, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/configuracoes-v3/components/ui/button";
 import { Badge } from "@/components/configuracoes-v3/components/ui/badge";
 import { useLojaAtiva } from "@/lib/loja-ativa";
@@ -54,7 +54,7 @@ function IntegracoesSectionContent() {
       id: "whatsapp",
       nome: "WhatsApp",
       descricao:
-        "Número da loja para orçamentos e mensagens. Atendimento real: HUB operacional (/dashboard/whatsapp). Ferramentas admin legadas em /dashboard/whatsapp-automation (sem envio Meta).",
+        "Número da loja usado em orçamentos e mensagens. As conversas com os clientes ficam no WhatsApp HUB.",
       icon: MessageCircle,
       uiStatus: wa ? "ok" : noLoja || !hydrated ? "neutral" : "warn",
       statusLabel:
@@ -65,14 +65,14 @@ function IntegracoesSectionContent() {
             : "Não configurado",
       actions: [
         { label: "Configurar em Geral", section: "geral", variant: "default" },
-        { label: "HUB operacional", href: "/dashboard/whatsapp", variant: "default" },
-        { label: "Ferramentas admin (legado)", href: "/dashboard/whatsapp-automation", variant: "outline" },
+        { label: "Abrir WhatsApp HUB", href: "/dashboard/whatsapp", variant: "default" },
+        { label: "Ferramentas antigas", href: "/dashboard/whatsapp-automation", variant: "outline" },
       ],
     },
     {
       id: "email",
       nome: "E-mail comercial",
-      descricao: "Contato da unidade usado em recibos e cadastro (StoreSettings).",
+      descricao: "Contato da unidade usado em recibos e no cadastro.",
       icon: Mail,
       uiStatus: em ? "ok" : noLoja || !hydrated ? "neutral" : "warn",
       statusLabel:
@@ -87,10 +87,10 @@ function IntegracoesSectionContent() {
       id: "ia",
       nome: "IA (modelos)",
       descricao:
-        "IA Mestre usa créditos reais (API). Modelo da unidade: printerConfig.aiMestreModel (salvo na tela do IA Mestre).",
+        "O IA Mestre usa os créditos da sua conta. O modelo da unidade é escolhido na tela do IA Mestre.",
       icon: Brain,
       uiStatus: aiModel ? "ok" : "neutral",
-      statusLabel: aiModel ? truncate(`Modelo: ${aiModel}`, 42) : "Padrão / não definido na unidade",
+      statusLabel: aiModel ? truncate(`Modelo: ${aiModel}`, 42) : "Modelo automático",
       actions: [
         { label: "Abrir IA Mestre", href: "/dashboard/ia-mestre", variant: "default" },
         { label: "Comprar créditos", href: "/dashboard/creditos", variant: "outline" },
@@ -100,41 +100,30 @@ function IntegracoesSectionContent() {
       id: "marketing-ia",
       nome: "Marketing IA",
       descricao:
-        "Hub de protótipo: posts e contas ficam no localStorage do navegador. Não há persistência multi-loja nem API de publicação.",
+        "Cria textos para as redes sociais. Eles ficam guardados só neste navegador.",
       icon: Brain,
       uiStatus: "hub",
-      statusLabel: "Protótipo · sem backend de campanhas",
-      actions: [{ label: "Abrir hub (protótipo)", href: "/dashboard/marketing-ia", variant: "outline" }],
-    },
-    {
-      id: "openrouter",
-      nome: "APIs de IA (roteamento)",
-      descricao:
-        "Chaves e roteamento ficam no servidor (env). O app não expõe token ao navegador; use IA Mestre para uso pelos operadores.",
-      icon: Network,
-      uiStatus: "neutral",
-      statusLabel: "Ver detalhes no servidor / IA Mestre",
-      actions: [{ label: "Abrir IA Mestre", href: "/dashboard/ia-mestre", variant: "outline" }],
+      statusLabel: "Ainda não publica nas redes",
+      actions: [{ label: "Abrir Marketing IA", href: "/dashboard/marketing-ia", variant: "outline" }],
     },
     {
       id: "marketplace",
       nome: "Marketplace",
-      descricao: "Hub de telas no dashboard; sincronização com canais ainda não há API dedicada neste projeto.",
+      descricao: "Telas para vender em outros canais, como o Mercado Livre.",
       icon: ShoppingBag,
       uiStatus: "hub",
-      statusLabel: "Interface · sem sync backend",
-      actions: [{ label: "Abrir hub", href: "/dashboard/marketplace", variant: "default" }],
+      statusLabel: "Ainda não sincroniza anúncios nem pedidos",
+      actions: [{ label: "Abrir Marketplace", href: "/dashboard/marketplace", variant: "default" }],
     },
     {
       id: "pagamentos",
-      nome: "Pagamentos e taxas",
-      descricao: "Taxas de maquininha e cardFees por unidade na aba Financeiro desta V3. Créditos de IA em página dedicada.",
+      nome: "Maquininhas",
+      descricao: "Quantas maquininhas estão ativas no PDV da unidade. Ainda não há tela para cadastrar as taxas.",
       icon: CreditCard,
       uiStatus: "neutral",
-      statusLabel: "Configure na aba Financeiro (V3)",
+      statusLabel: "Veja na aba Financeiro",
       actions: [
         { label: "Abrir Financeiro", section: "financeiro", variant: "default" },
-        { label: "Créditos IA", href: "/dashboard/creditos", variant: "outline" },
       ],
     },
   ];
@@ -144,7 +133,7 @@ function IntegracoesSectionContent() {
       <SectionHeader
         icon={<Plug className="h-5 w-5" />}
         title="Integrações"
-        description="Status com dados da unidade ativa (settings) e atalhos para telas reais do sistema."
+        description="Situação de cada serviço na unidade ativa e atalhos para as telas."
       />
 
       {noLoja ? (
@@ -238,7 +227,7 @@ function StatusBadge({ uiStatus }: { uiStatus: UiStatus }) {
     return (
       <Badge variant="secondary" className={cn("gap-1.5")}>
         <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
-        Hub
+        Em construção
       </Badge>
     );
   }
