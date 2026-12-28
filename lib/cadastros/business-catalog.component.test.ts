@@ -506,7 +506,9 @@ describe("Cadastro manual: números, patch e confirmação", () => {
     const chaves = () => h.upsert.mock.calls.map((call) => call[2]?.idempotencyKey)
     h.upsert.mockResolvedValueOnce({ ok: false, type: "VALIDATION_ERROR", message: "Revise o nome." } as never)
     const ui = product(); fill("Nome", "Bolo"); save()
-    await screen.findByRole("alert"); save()
+    await screen.findByRole("alert")
+    // O aviso aparece um instante antes de o botão voltar a aceitar clique.
+    await waitFor(() => expect((screen.getByRole("button", { name: "Salvar produto" }) as HTMLButtonElement).disabled).toBe(false)); save()
     await waitFor(() => expect(h.upsert).toHaveBeenCalledTimes(2))
     for (const chave of chaves()) expect(chave).toMatch(/^[A-Za-z0-9.:_-]{8,160}$/)
     expect(new Set(chaves()).size).toBe(2)
