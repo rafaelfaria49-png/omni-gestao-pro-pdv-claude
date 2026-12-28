@@ -57,11 +57,13 @@ import { marcarSelecaoVarianteV4 } from "@/lib/operacoes-v4/orcamento-selecao";
 import { phoneDigitsAll } from "@/lib/phone-br";
 import { prisma } from "@/lib/prisma";
 import { lerEmpresaTermoGarantiaV3 } from "./garantia-empresa-server";
+import { WhatsAppCloudApiError } from "@/lib/whatsapp";
 import { resolveStoreWhatsAppCredentials } from "@/lib/whatsapp/store-credentials";
 import {
   createOrUpdateContact,
   findOrCreateOpenConversation,
   sendCloudApiTextAndRecord,
+  WhatsAppPostSendPersistError,
 } from "@/lib/whatsapp/whatsapp-service";
 
 export interface OrcamentoDiretoResultV3 {
@@ -389,6 +391,7 @@ export type EnvioWhatsAppIntegradoResultV3 =
         | "sem_wamid"
         | "concorrencia"
         | "duplicado_recente"
+        | "resultado_indeterminado"
         | "erro_envio";
       error: string;
       fallbackManual: boolean;
@@ -507,6 +510,16 @@ async function buscarWamidRecente(
   return wamid || null;
 }
 
+function isErroNaoEntregaDeterministico(err: unknown): boolean {
+  if (err instanceof WhatsAppCloudApiError) {
+    return err.status >= 400 && err.status < 500 && err.status !== 408;
+  }
+  const msg = err instanceof Error ? err.message : "";
+  return /Conversa não encontrada|WhatsApp não configurado|message vazio|Texto vazio|phoneNumberId|accessToken|inválid/i.test(
+    msg,
+  );
+}
+
 async function registrarPosWamid(params: {
   sid: string;
   id: string;
@@ -516,8 +529,9 @@ async function registrarPosWamid(params: {
   conversationId: string;
   podeVerCustos: boolean;
   reconciliado?: boolean;
+  avisoRegistroConversa?: boolean;
 }): Promise<EnvioWhatsAppIntegradoResultV3> {
-  const { sid, id, os, statusAnterior, wamid, conversationId, podeVerCustos, reconciliado } = params;
+  const { sid, id, os, statusAnterior, wamid, conversationId, podeVerCustos, reconciliado, avisoRegistroConversa } = params;
   try {
     const resCanal = await enviarOrcamentoPorCanalV3(sid, id, "whatsapp");
     const comercial = lerComercialV4(resCanal.os);
@@ -531,7 +545,7 @@ async function registrarPosWamid(params: {
       wamid,
       conversationId,
       reenvio: resCanal.reenvio,
-      avisoRegistro: resCanal.avisoRegistro,
+      avisoRegistro: resCanal.avisoRegistro || Boolean(avisoRegistroConversa),
       ...(reconciliado ? { reconciliado: true } : {}),
       os: redigirCustosOSV3(resCanal.os, podeVerCustos),
     };
@@ -671,12 +685,13 @@ export async function enviarOrcamentoWhatsAppIntegradoV3(
     }
     leaseAdquirido = lease.adquirido;
 
+    let conv: { id: string };
     try {
       const contact = await createOrUpdateContact(sid, {
         phoneDigits: telefone,
         displayName: os.cliente?.nome || undefined,
       });
-      const conv = await findOrCreateOpenConversation(sid, contact.id, telefone);
+      conv = await findOrCreateOpenConversation(sid, contact.id, telefone);
 
       const wamidRecente = await buscarWamidRecente(sid, conv.id, mensagem, agoraMs);
       if (wamidRecente) {
@@ -700,7 +715,17 @@ export async function enviarOrcamentoWhatsAppIntegradoV3(
           wamidExistente: wamidRecente,
         };
       }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Falha ao preparar conversa do WhatsApp.";
+      return {
+        ok: false,
+        codigo: "erro_envio",
+        error: `${msg} O status do orçamento não foi alterado — você pode usar wa.me ou Copiar mensagem.`,
+        fallbackManual: true,
+      };
+    }
 
+    try {
       const envio = await sendCloudApiTextAndRecord(sid, conv.id, mensagem);
       const wamid = envio.wamid?.trim() ?? "";
 
@@ -723,12 +748,37 @@ export async function enviarOrcamentoWhatsAppIntegradoV3(
         podeVerCustos,
       });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Falha ao enviar pela API do WhatsApp.";
+      // Meta confirmou o envio com `wamid`, mas `addMessage` falhou antes do retorno.
+      if (e instanceof WhatsAppPostSendPersistError && e.wamid.trim()) {
+        return registrarPosWamid({
+          sid,
+          id,
+          os,
+          statusAnterior: orc.status,
+          wamid: e.wamid.trim(),
+          conversationId: e.conversationId || conv.id,
+          podeVerCustos,
+          avisoRegistroConversa: true,
+        });
+      }
+
+      if (isErroNaoEntregaDeterministico(e)) {
+        const msg = e instanceof Error ? e.message : "Falha ao enviar pela API do WhatsApp.";
+        return {
+          ok: false,
+          codigo: "erro_envio",
+          error: `${msg} O status do orçamento não foi alterado — você pode usar wa.me ou Copiar mensagem.`,
+          fallbackManual: true,
+        };
+      }
+
+      // Timeout, queda de rede ou HTTP 408/5xx: entrega indeterminada — nunca
+      // oferecer reenvio automático nem wa.me que duplicariam a mensagem ao cliente.
       return {
         ok: false,
-        codigo: "erro_envio",
-        error: `${msg} O status do orçamento não foi alterado — você pode usar wa.me ou Copiar mensagem.`,
-        fallbackManual: true,
+        codigo: "resultado_indeterminado",
+        error: "Não foi possível confirmar se a Meta entregou a mensagem (instabilidade ou tempo esgotado na resposta). Confira o WhatsApp do cliente antes de tentar novamente para evitar envio duplicado.",
+        fallbackManual: false,
       };
     }
   } finally {

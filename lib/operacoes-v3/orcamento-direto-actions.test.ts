@@ -62,6 +62,18 @@ vi.mock("@/lib/whatsapp/whatsapp-service", () => ({
   createOrUpdateContact: mocks.createOrUpdateContact,
   findOrCreateOpenConversation: mocks.findOrCreateOpenConversation,
   sendCloudApiTextAndRecord: mocks.sendCloudApiTextAndRecord,
+  WhatsAppPostSendPersistError: class WhatsAppPostSendPersistError extends Error {
+    readonly wamid: string;
+    readonly conversationId: string;
+    readonly causeError: unknown;
+    constructor(message: string, opts: { wamid: string; conversationId: string; causeError: unknown }) {
+      super(message);
+      this.name = "WhatsAppPostSendPersistError";
+      this.wamid = opts.wamid;
+      this.conversationId = opts.conversationId;
+      this.causeError = opts.causeError;
+    }
+  },
 }));
 
 import {
