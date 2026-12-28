@@ -31,7 +31,11 @@ export const DE_OUTRO_LOGIN = Object.freeze(['_prisma_migrations', 'whatsapp_can
   'gastos_job_eventos', 'gastos_worker_pulsos'])
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
-/** Só leitura. `usos` (tabela → operações) vem do mapa do código; sem ele, confere só se há tabela inteira fora do alcance. */
+/**
+ * Só leitura. `usos` (tabela → operações) vem do mapa do código; sem ele, confere só se há tabela inteira fora do alcance.
+ * @param {Pick<import('../../generated/prisma').PrismaClient, '$queryRawUnsafe'>} db
+ * @param {Map<string, Map<string, Set<string>>> | null} [usos]
+ */
 export async function conferir(db, usos = null) {
   const [base] = await db.$queryRawUnsafe(`SELECT current_setting('server_version_num')::int AS versao, r.rolname IS NOT NULL AS existe,
       coalesce(r.rolsuper OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole OR EXISTS(SELECT 1 FROM pg_class c WHERE c.relowner=r.oid)

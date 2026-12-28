@@ -108,7 +108,10 @@ const REAL = {
   },
 }
 
-/** `etc` e `deploy` só mudam no teste automático. */
+/**
+ * As opções só mudam no teste automático.
+ * @param {{ etc?: string, deploy?: string, diz?: (texto: string) => void } & Partial<typeof REAL>} [opcoes]
+ */
 export function ferramenta({ etc = '/etc/omni-gestao', deploy = '/usr/local/sbin/omni-deploy', diz = console.log, ...ligacoes } = {}) {
   const { sql, reiniciar, saudavel } = { ...REAL, ...ligacoes }
   const ENV = path.join(etc, 'runtime.env'), NOVO = path.join(etc, 'loja-login.env'), ANTES = path.join(etc, 'loja-login.anterior')
