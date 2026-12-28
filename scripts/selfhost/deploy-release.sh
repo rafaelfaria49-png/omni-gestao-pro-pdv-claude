@@ -39,6 +39,8 @@ set_env_sha() {
 
 # --- Trava de consistência código × schema (GOAL INFRA-OMNI-PRODUCTION-READINESS-006) -------------
 # Nunca escreve no banco: lê _prisma_migrations numa transação READ ONLY com a DIRECT_URL do runtime.
+# `set local role none`: o login restrito da loja entra como omni_runtime_v2, que não lê esse histórico; quem lê é o
+# próprio login (docs/deploy/selfhost/LOJA_LOGIN_RESTRITO.md). Para o login dono não muda nada.
 # Recusa (1) colocar no ar código que conhece migration ainda não aplicada (código à frente do schema
 # quebra telas), salvo as listadas em OMNI_MIGRATIONS_ALLOWED_PENDING (feature desligada, decisão
 # registrada); (2) voltar para código que não conhece uma migration CONTRACT já aplicada (rollback
@@ -56,6 +58,7 @@ applied_migrations() {
   url=$base; [ ${#keep[@]} -eq 0 ] || url="$base?$(IFS='&'; echo "${keep[*]}")"
   PGCONNECT_TIMEOUT=10 psql "$url" -qAtX -v ON_ERROR_STOP=1 \
     -c "begin transaction read only" \
+    -c "set local role none" \
     -c "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1" \
     -c "commit" 2>/dev/null
 }

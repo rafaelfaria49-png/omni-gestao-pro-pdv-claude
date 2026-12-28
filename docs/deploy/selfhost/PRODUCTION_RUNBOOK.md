@@ -15,7 +15,7 @@ O servidor nunca executa migration. Toda troca de código (publicação **e** ro
 | Rollback para release que não conhece uma migration marcada `CONTRACT` já aplicada | **recusa** (rollback atravessaria drop/rename) |
 | Migration aditiva aplicada e desconhecida da release alvo | permitido: código antigo ignora coluna/tabela nova |
 | Pacote sem inventário (`RELEASE.json` anterior ao GOAL 006) | **recusa**; override manual `sudo OMNI_SKIP_SCHEMA_GUARD=1 omni-deploy …` só depois de conferir à mão |
-| Banco ilegível | **recusa**; nada é trocado |
+| Banco ilegível | **recusa**; nada é trocado. Com a loja no login restrito, um `omni-deploy` antigo cai aqui: atualizar pelo passo 2 de `LOJA_LOGIN_RESTRITO.md` |
 
 Convenções que tornam o rollback seguro:
 

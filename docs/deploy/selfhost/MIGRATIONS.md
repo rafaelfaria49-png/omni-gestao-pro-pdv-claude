@@ -41,7 +41,9 @@ Executar de uma estação de operação (não do servidor web), com o checkout *
 5. **Aplicar:** `npx prisma migrate deploy` com o papel owner, a partir da estação, com `lock_timeout`
    curto. Um `lock timeout` vira `P3009` e exige `migrate resolve`, conforme o runbook do módulo.
 6. **Permissões:** reaplicar os GRANT/REVOKE do papel de runtime descritos na migration ou no runbook
-   do módulo.
+   do módulo. Tabela nova: o `GRANT … TO omni_runtime_v2` vai na própria migration (o grupo `loja` do CI reprova sem ele).
+   A P03 (`20261116090000_identificadores_etiquetas_p03`) não traz GRANT: aplicar junto `scripts/ci/loja-runtime/p03-grants.sql`.
+   Com a loja no login restrito (`LOJA_LOGIN_RESTRITO.md`), sem isso todo cadastro, venda e ajuste de estoque falha.
 7. **Verificar:** rodar de novo `migrate status` (zero pendentes), subir ou reiniciar o serviço e
    rodar `homologate-staging.mjs` (em staging) ou os probes de saúde (em produção).
 8. **Registrar:** em `docs/ai-execution/_evidence/<GOAL>/`, anotar o ID do snapshot, as migrations

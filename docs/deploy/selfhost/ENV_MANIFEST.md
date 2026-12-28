@@ -47,7 +47,7 @@ vira produção, a política de datasource recusa o banco e o preflight impede o
 
 | Variável | Uso | Obr. | S | Nota |
 |---|---|---|---|---|
-| `DATABASE_URL` | R | sim | S | pooler Neon. **Não** é passada ao build (removida pelo `build-release.mjs`) |
+| `DATABASE_URL` | R | sim | S | pooler Neon. Na AWS ainda entra como dono do banco; troca preparada em `LOJA_LOGIN_RESTRITO.md`. **Não** é passada ao build (removida pelo `build-release.mjs`) |
 | `DIRECT_URL` | R | não | S | só necessário para migrations — que **não** rodam no self-host neste GOAL |
 | `MIGRATION_AUTHORITY_ENABLED` | — | **não definir** | | é autoridade de build da Vercel; no self-host o preflight avisa e o build a remove |
 | `PRISMA_CONNECT_WAIT_MS` | R | não | | |

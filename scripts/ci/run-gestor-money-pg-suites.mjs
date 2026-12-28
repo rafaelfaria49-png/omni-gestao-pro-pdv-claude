@@ -33,9 +33,10 @@ const ADMIN = "pgadmin"
 export const FORA_DO_RUNNER = ["test/gastos/migration.postgres.test.ts", "test/gastos/migration-g003.postgres.test.ts",
   "test/gastos/migration-g004.postgres.test.ts", "test/gastos/mensageria-migration.postgres.test.ts"]
 
-/** @typedef {{ nome: string, porta: number, pgdata: string, banco: string, dono: string, envs: string[], arquivos: string[], preparo?: (g: Grupo) => void, extraEnv?: Record<string,string>, urlApp?: string }} Grupo */
+/** @typedef {{ nome: string, porta: number, pgdata: string, banco: string, dono: string, envs: string[], arquivos: string[], antesDoSchema?: (g: Grupo) => void, preparo?: (g: Grupo) => void, extraEnv?: Record<string,string>, urlApp?: string }} Grupo */
 // Suítes do comportamento LIGADO (evidências G002–G006): a flag é declarada aqui, explícita, nunca herdada.
 const LIGADO = { GESTOR_MONEY_ENABLED: "true" }
+const URL_LOJA = "postgresql://omni_loja_app@127.0.0.1:55521/loja_runtime_ci"
 /** @type {Grupo[]} */
 export const GRUPOS = [
   { nome: "g001", porta: 55493, pgdata: "G001-execution/pgdata", banco: "gastos_g001_test", dono: "gastos_g001",
@@ -99,6 +100,22 @@ export const GRUPOS = [
       psqlAdmin(g, "postgres", "CREATE ROLE gm_runtime LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE")
       psqlAdmin(g, g.banco, "GRANT USAGE ON SCHEMA public TO gm_runtime; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO gm_runtime; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO gm_runtime")
     } },
+  // Sistema da loja INTEIRO com login não dono (docs/deploy/selfhost/LOJA_LOGIN_RESTRITO.md): alcance de produção do
+  // omni_runtime_v2 + login criado pelo script do roteiro. Vendas, OS, estoque e trocas já existentes rodam por cima dele.
+  { nome: "loja", porta: 55521, pgdata: "LOJA-execution/pgdata", banco: "loja_runtime_ci", dono: "loja_owner",
+    envs: ["LOJA_RUNTIME_OWNER_URL"], urlApp: URL_LOJA, extraEnv: { APARELHOS_TEST_DATABASE_URL: URL_LOJA, TROCAS_PG_URL: URL_LOJA },
+    arquivos: ["test/loja-runtime/papel-restrito.postgres.test.ts", "test/comercial/comercial.pg.test.ts", "test/comercial/negociacao.pg.test.ts",
+      "test/comercial/cadastro-rapido.pg.test.ts", "test/comercial/os-aquisicao.pg.test.ts", "test/comercial/os-custos.pg.test.ts",
+      "lib/pdv/trocas/troca-service.pg.test.ts"],
+    // Antes das migrations, como em produção: as mais novas só dão o GRANT se o papel já existir.
+    antesDoSchema: (g) => psqlAdmin(g, "postgres", `CREATE ROLE omni_runtime_v2 LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; GRANT omni_runtime_v2 TO ${g.dono} WITH ADMIN OPTION`),
+    preparo: (g) => {
+      for (const arq of ["omni-runtime-v2-grants.sql", "p03-grants.sql"]) psqlAdmin(g, g.banco, readFileSync(`scripts/ci/loja-runtime/${arq}`, "utf8"))
+      // O preparador aplica as migrations sem o histórico do Prisma; a trava do omni-deploy só precisa destas colunas.
+      psqlAdmin(g, g.banco, `SET ROLE ${g.dono}; CREATE TABLE _prisma_migrations (migration_name text, finished_at timestamptz, rolled_back_at timestamptz); INSERT INTO _prisma_migrations VALUES ('sintetica', now(), NULL)`)
+      execFileSync(process.execPath, ["scripts/selfhost/loja-login-banco.mjs", "--confirmar=CRIAR_LOGIN_DA_LOJA"],
+        { env: { ...process.env, OMNI_OWNER_DATABASE_URL: urlDono(g) }, stdio: ["ignore", "pipe", "inherit"] })
+    } },
 ]
 
 const container = (g) => `gm-pg-${g.nome}`
@@ -133,6 +150,7 @@ function preparar(g) {
   psqlAdmin(g, "postgres", `GRANT pg_read_all_settings TO ${g.dono}`) // fixtures conferem data_directory
   psqlAdmin(g, "postgres", `CREATE DATABASE ${g.banco} OWNER ${g.dono}`)
   psqlAdmin(g, g.banco, `ALTER SCHEMA public OWNER TO ${g.dono}`)
+  g.antesDoSchema?.(g)
   execFileSync(process.execPath, ["scripts/aparelhos/prepare-pg.mjs"], {
     env: { ...process.env, APARELHOS_TEST_DATABASE_URL: urlDono(g) }, stdio: ["ignore", "inherit", "inherit"],
   })

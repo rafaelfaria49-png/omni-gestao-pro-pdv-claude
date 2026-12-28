@@ -1,6 +1,7 @@
 name: Gestor Money PG
 
-# Suítes PostgreSQL G001–G006 + G007/G008 (assistente) + RLS com runtime restrito do Gestor Money. Cada grupo sobe o próprio
+# Suítes PostgreSQL G001–G006 + G007/G008 (assistente) + RLS com runtime restrito do Gestor Money + sistema da loja com login não
+# dono (grupo `loja`, docs/deploy/selfhost/LOJA_LOGIN_RESTRITO.md). Cada grupo sobe o próprio
 # postgres:17 descartável (porta/papel/PGDATA exigidos pela fixture) — ver scripts/ci/run-gestor-money-pg-suites.mjs.
 # Nenhuma credencial, nenhum banco externo; o Gestor Money continua DESLIGADO fora dos testes.
 
@@ -25,6 +26,11 @@ on:
       - "scripts/ci/run-gestor-money-pg-suites.mjs"
       - "scripts/ci/gestor-money/**"
       - "scripts/selfhost/*gestor-money*"
+      # Login não dono do sistema da loja: tabela ou acesso novo sem permissão reprova aqui.
+      - "scripts/ci/loja-runtime/**"
+      - "scripts/selfhost/loja-login*"
+      - "scripts/selfhost/deploy-release.sh"
+      - "test/loja-runtime/**"
       - "scripts/gestor-money-whatsapp-ops.ts"
       - "docs/deploy/selfhost/omni-gestao.service"
       - "vitest.config.ts"

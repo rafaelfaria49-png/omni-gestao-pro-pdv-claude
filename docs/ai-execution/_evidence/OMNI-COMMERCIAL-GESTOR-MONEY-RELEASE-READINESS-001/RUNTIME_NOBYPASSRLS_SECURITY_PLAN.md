@@ -4,6 +4,9 @@
 **Alvo:** `omnigestao_prod` (Neon PostgreSQL 17.12 · projeto `dry-mouse-36002471` · branch `br-muddy-meadow-ac7ah2wl` · endpoint `ep-summer-tooth-acltc6wi`)  
 **Status:** DOCUMENTADO PARA APROVAÇÃO HUMANA — **nenhum GRANT, ALTER ROLE ou alteração de `DATABASE_URL` foi executado em Production.**
 
+> **Atualização de 28/12/2026:** para a loja na AWS, seguir `docs/deploy/selfhost/LOJA_LOGIN_RESTRITO.md`. O login passa a ser próprio (`omni_loja_app`,
+> trabalhando como `omni_runtime_v2`), sem tocar na senha do `omni_runtime_v2`. Este plano fica como registro do diagnóstico e dos GRANTs.
+
 ---
 
 ## 1. Diagnóstico Real de Production (`preflight-003`)
