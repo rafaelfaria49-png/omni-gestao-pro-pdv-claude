@@ -55,10 +55,15 @@ const mockTx = {
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: async <T>(fn: (tx: typeof mockTx) => Promise<T>) => fn(mockTx),
+    marketplaceConnection: {
+      findMany: async ({ where }: { where: { metadata: { equals: string } } }) => [...connections.values()]
+        .filter((row) => (row.metadata as { seller?: { id?: string } }).seller?.id === where.metadata.equals)
+        .map((row) => ({ storeId: row.storeId })),
+    },
   },
 }))
 
-import { finishMercadoLivre } from "./connection-service"
+import { finishMercadoLivre, routeMercadoLivreNotification } from "./connection-service"
 
 const origin = "https://omni.example.invalid"
 const sellerA = "9223372036854775806"
@@ -157,5 +162,38 @@ describe("finishMercadoLivre — comparação exata grant vs /users/me e isolame
     const connB = connections.get("meli-oauth-v1-" + sha256("store-b")) as { metadata: { seller: { id: string } } }
     expect(connA.metadata.seller.id).toBe(sellerB)
     expect(connB.metadata.seller.id).toBe(sellerA)
+  })
+})
+
+describe("routeMercadoLivreNotification — mesma regra de permissões da autorização", () => {
+  // Como o canal devolve para um app com "Usuários" no padrão e as demais áreas em somente leitura.
+  const granted = [
+    "offline_access", "read", "urn:global:admin:info:/read-only", "urn:global:admin:info:/read-write",
+    "urn:global:admin:oauth:/read-write", "urn:global:admin:users:/read-write", "urn:ml:mktp:publish-sync:/read-only", "write",
+  ]
+
+  async function route(scopes: string[]) {
+    const state = "f".repeat(43)
+    seedPending("store-a", state)
+    fetchMock
+      .mockResolvedValueOnce(new Response(`{"access_token":"tok","refresh_token":"ref","user_id":${sellerA},"expires_in":21600,"token_type":"Bearer","scope":"read offline_access"}`))
+      .mockResolvedValueOnce(new Response(`{"id":${sellerA},"site_id":"MLB","nickname":"LOJA-A","tags":["test_user"]}`))
+    await finishMercadoLivre(config, adapter, makeIntent("store-a", state), "code")
+    const row = connections.get("meli-oauth-v1-" + sha256("store-a")) as { metadata: { grant: { scopes: string[] } } }
+    row.metadata.grant.scopes = scopes
+    return routeMercadoLivreNotification(config, sellerA, async (_tx, storeId) => storeId)
+  }
+
+  it.each([[["offline_access", "read"]], [granted]])("entrega o aviso à loja com as permissões aceitas na conexão (%j)", async (scopes) => {
+    await expect(route(scopes)).resolves.toBe("store-a")
+  })
+
+  it.each([
+    [["read"]],
+    [["offline_access", "read", "write"]],
+    [["offline_access", "read", "urn:ml:mktp:publish-sync:/read-write"]],
+    [[...granted, "urn:ml:mktp:orders-shipments:/read-write"]],
+  ])("descarta o aviso com permissão incompleta ou escrita fora dos dados da conta (%j)", async (scopes) => {
+    await expect(route(scopes)).resolves.toBeNull()
   })
 })

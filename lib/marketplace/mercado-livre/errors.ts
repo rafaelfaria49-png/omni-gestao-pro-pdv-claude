@@ -1,6 +1,9 @@
 import "server-only"
 
 const failures = {
+  lifecycle_claims_limit: { status: 409, message: "Volume de reclamações acima do limite de leitura. Confira o pós-venda no canal." },
+  lifecycle_stock_conflict: { status: 409, message: "Não foi possível aplicar o movimento. Concilie o estoque e reprocese." },
+  lifecycle_shadow_limit: { status: 409, message: "O conjunto de vínculos excede o limite de reconciliação do laboratório." },
   not_configured: { status: 403, message: "Mercado Livre não configurado para esta unidade." },
   invalid_state: { status: 400, message: "Autorização inválida ou expirada. Inicie a conexão novamente." },
   invalid_seller_id: { status: 400, message: "Informe o ID numérico do vendedor do Mercado Livre." },

@@ -4,7 +4,7 @@
 
 Base existente: OAuth e leitura oficial (M01, #399/#403), ingresso de QA (#415), importação e vínculos (M02). Simulações
 ainda presentes e rotuladas na UI: exportação/publicação (`SIM-*` em `marketplace_product_links`) e sync de vínculo da
-Fase 2. Cada fase abaixo reaproveita serviços reais do OmniGestão e só começa com a anterior homologada.
+Fase 2. M03–M07 em desenvolvimento sintético sobre a PR #430. Homologação oficial e ativação dependem do aceite de M01/M02.
 
 | Fase | Entrega | Reaproveita | Pré-requisitos e travas |
 |---|---|---|---|
@@ -28,7 +28,17 @@ Fase 2. Cada fase abaixo reaproveita serviços reais do OmniGestão e só começ
 
 ## GOAL A · MARKETPLACE-MELI-M03-M07-ORDER-STOCK-LIFECYCLE-001
 
-**Entrada:** aceite oficial M01/M02, runtime de leitura isolado, app com as permissões mínimas, duas lojas QA e diário de eventos por vendedor. Reutilizar a reserva de vendedor M01 e vínculos M02 já confirmados.
+**Entrada para homologação oficial:** aceite M01/M02, app com as permissões mínimas e runtime isolado. O laboratório usa o provedor simulado, a reserva de vendedor e os vínculos confirmados da base #430.
+
+| Fase | Estado de implementação |
+|---|---|
+| M03 | Ingresso, fila persistida e releitura por grant, lease recuperável, limitação e dead-letter disponíveis no laboratório. Cadastro do destino oficial pendente. |
+| M04 | Busca inicial e incremental por janela, pedido/pack/envio, pagamentos e vínculo por variante no HUB. Capacidade Vendas e envios em leitura pendente de homologação. |
+| M05 | Reserva, conversão em baixa, cancelamento e conferência parcial pelo ledger em banco descartável. Ativação depende do Founder, da disponibilidade transacional no PDV e do saldo canônico por variante. |
+| M06 | Propostas e auditoria em modo sombra, com margem, reservas e partilha para anúncios do mesmo alvo. Escrita externa, stock multiorigem e autorização comercial em entrega futura. |
+| M07 | Claims e returns em leitura no laboratório. Reposição controlada após recebimento físico e classificação, restrita a dados sintéticos. Aceite de pós-venda pendente. |
+
+Procedimentos e matriz de permissões em [Operação e publicação M03–M07](../modules/MARKETPLACE_MELI_M03_M07_OPERACAO.md).
 
 1. **M03** Receber notificações e enfileirar com deduplicação, descarte auditado de vendedor desconhecido, retentativa limitada e reprocessamento. Rebuscar o recurso do canal sob o grant da loja. Exercitar entrega repetida e fora de ordem.
 2. **M04** Importar pedidos e packs, resolver itens e variantes pelo vínculo, registrar eventos e estados e conciliar totais. Exercitar item sem vínculo e pedido já importado.

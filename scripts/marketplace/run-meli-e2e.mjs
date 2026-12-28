@@ -7,6 +7,7 @@ import { localFixtureDatasource } from "../../lib/db/datasource-policy.mjs"
 import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { once } from "node:events"
+import { get } from "node:https"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import bcrypt from "bcryptjs"
@@ -72,7 +73,16 @@ try {
   }
   await db.$executeRawUnsafe(`GRANT UPDATE ("${marketplaceStoreLockColumn}") ON TABLE public.stores TO meli_qa`)
 
+  // Privilégios do ciclo apenas no banco descartável deste runner.
+  const lifecycle = ["jobs", "orders", "order_items", "order_history", "allocations", "receipts", "after_sale", "policies", "proposals"]
+  for (const table of lifecycle) {
+    const stateful = ["jobs", "orders", "order_items", "allocations", "after_sale", "policies"].includes(table)
+    await db.$executeRawUnsafe(`GRANT SELECT, INSERT${stateful ? ", UPDATE" : ""} ON public.meli_lifecycle_${table} TO meli_qa`)
+  }
+  await db.$executeRawUnsafe("GRANT SELECT ON public.depositos, public.produto_depositos TO meli_qa")
+
   const stores = [
+    { id: "meli-qa-lifecycle", cnpj: "00.000.000/0007-87" },
     { id: "meli-qa-a", cnpj: "00.000.000/0001-91" },
     { id: "meli-qa-b", cnpj: "00.000.000/0002-72" },
     { id: "meli-qa-off", cnpj: "00.000.000/0003-53" },
@@ -84,6 +94,7 @@ try {
     ...store, name: store.id, moduleAccess: store.id === "meli-qa-no-module" ? { version: 1, modules: ["home"] } : Prisma.DbNull,
   })) })
   const users = [
+    ["manager-lifecycle", ["meli-qa-lifecycle"]],
     ["manager-a", ["meli-qa-a", "meli-qa-off", "meli-qa-no-module", "meli-qa-new"]],
     ["manager-b", ["meli-qa-b"]],
     ["second-a", ["meli-qa-a"]],
@@ -127,7 +138,7 @@ const runtimeEnv = {
   ...localEnv, NODE_ENV: "production", AUTH_URL: origin, NEXTAUTH_URL: origin, AUTH_TRUST_HOST: "true",
   AUTH_SECRET: authSecret, AUTH_SESSION_REVOCATION: "on", NEXT_TELEMETRY_DISABLED: "1",
   OTEL_SDK_DISABLED: "true", OTEL_TRACES_EXPORTER: "none", VERCEL_ENV: "preview", MELI_OAUTH_ENABLED: "1",
-  MELI_OAUTH_STORE_ALLOWLIST: "meli-qa-a,meli-qa-b,meli-qa-no-module,meli-qa-new,meli-qa-m02",
+  MELI_OAUTH_STORE_ALLOWLIST: "meli-qa-a,meli-qa-b,meli-qa-no-module,meli-qa-new,meli-qa-m02,meli-qa-lifecycle",
   MELI_OAUTH_CLIENT_ID: "99990001", MELI_OAUTH_CLIENT_SECRET: clientSecret, MELI_OAUTH_ENCRYPTION_KEY: encryptionKey,
   MELI_OAUTH_REDIRECT_URI: origin + "/api/marketplace/mercado-livre/callback", MELI_E2E_PROVIDER_EVENTS: events,
 }
@@ -159,10 +170,31 @@ function capture(chunk) {
 }
 app.stdout.setEncoding("utf8").on("data", capture)
 app.stderr.setEncoding("utf8").on("data", capture)
+async function waitForQaAuth() {
+  const probe = () => new Promise((resolve) => {
+    const health = get(new URL("/api/auth/csrf", origin), {
+      ca: forge.pki.certificateToPem(cert), timeout: 45_000,
+    }, (response) => {
+      response.resume()
+      resolve(response.statusCode ?? 0)
+    })
+    health.on("timeout", () => health.destroy())
+    health.on("error", () => resolve(0))
+  })
+  let status = 0
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    status = await probe()
+    if (status === 200) return
+    if (app.exitCode !== null || app.signalCode !== null) break
+  }
+  throw new Error(`CSRF do QA indisponível (HTTP ${status || "sem resposta"}, Next ${app.exitCode ?? app.signalCode ?? "ativo"}).`)
+}
+
 try {
   await waitForQaNext(app)
   proxy.listen(httpsPort, "127.0.0.1")
   await once(proxy, "listening")
+  await waitForQaAuth()
   // O proxy HTTPS roda neste processo e precisa manter o event loop livre durante o Playwright.
   const browser = spawn(process.execPath, [
     "node_modules/@playwright/test/cli.js", "test", "--config", "e2e/marketplace-meli.playwright.config.ts", ...process.argv.slice(2),
@@ -181,7 +213,7 @@ try {
   }
   if (!ingressEvents.some(({ route, status }) => route.endsWith("/callback") && status === 303) ||
       /qa-(access|refresh|ingress)-|[?&](code|state)=/i.test(JSON.stringify(ingressEvents)) ||
-      (await readFile(events, "utf8")).split("\n").some((line) => !["", "exchange", "refresh", "identity", "search", "multiget"].includes(line))) {
+      (await readFile(events, "utf8")).split("\n").some((line) => !["", "exchange", "refresh", "identity", "search", "multiget", "lifecycle_search", "lifecycle_order"].includes(line))) {
     throw new Error("A evidência de ingresso ou provedor de QA falhou na validação.")
   }
   await writeFile(path.join(evidence, "ingress-events.jsonl"), ingressEvents.map((event) => JSON.stringify(event)).join("\n") + "\n")

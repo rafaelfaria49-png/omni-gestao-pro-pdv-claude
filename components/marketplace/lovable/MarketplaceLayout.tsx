@@ -27,13 +27,10 @@ import {
   Upload,
   Download,
   Wand2,
-  Filter,
   DollarSign,
   PieChart,
   Rocket,
   Settings,
-  Eye,
-  Truck,
   FileText,
   Send,
   Download as DownloadIcon,
@@ -49,6 +46,8 @@ import { useMarketplaceConnections } from "@/components/marketplace/use-marketpl
 import { MarketplaceConnectionsReal } from "@/components/marketplace/MarketplaceConnectionsReal";
 import { MarketplaceCatalogReal } from "@/components/marketplace/MarketplaceCatalogReal";
 import { MarketplaceAnnouncementsPanel } from "@/components/marketplace/MarketplaceAnnouncementsPanel";
+
+import { MercadoLivreOperations } from "@/components/marketplace/MercadoLivreOperations";
 
 const PENDING_TOAST_DESCRIPTION =
   "Funcionalidade em preparação. Integração real será ativada nas próximas etapas.";
@@ -94,15 +93,6 @@ const quickActions = [
   { id: "sync", label: "Sincronizar agora", icon: RefreshCw },
   { id: "import", label: "Importar produtos", icon: Download },
   { id: "ai-desc", label: "Gerar descrição com IA", icon: Wand2, ai: true },
-];
-
-const orders = [
-  { id: "#48201", customer: "Marina Costa", product: "Fone Bluetooth Pro X", channel: "Mercado Livre", value: "R$ 249,90", status: "Pago", date: "01/05" },
-  { id: "#48200", customer: "João Pereira", product: "Mouse Gamer RGB Ultra", channel: "Shopee", value: "R$ 189,00", status: "Pago", date: "01/05" },
-  { id: "#48199", customer: "Carla Souza", product: "Carregador Turbo 65W", channel: "Amazon", value: "R$ 129,90", status: "Enviado", date: "30/04" },
-  { id: "#48198", customer: "Ricardo Lima", product: "Smartwatch Fit Series 7", channel: "Mercado Livre", value: "R$ 599,00", status: "Pago", date: "30/04" },
-  { id: "#48197", customer: "Beatriz Alves", product: "Câmera Web Full HD", channel: "Magalu", value: "R$ 219,00", status: "Enviado", date: "29/04" },
-  { id: "#48196", customer: "Felipe Rocha", product: "Teclado Mecânico K2", channel: "Instagram", value: "R$ 349,00", status: "Cancelado", date: "29/04" },
 ];
 
 /* SAC mock */
@@ -234,16 +224,6 @@ function SectionHeader({
   );
 }
 
-function orderBadge(status: string) {
-  const map: Record<string, string> = {
-    Pago: "bg-info/15 text-info border-info/30",
-    "Em preparo": "bg-warning/15 text-warning border-warning/30",
-    Enviado: "bg-success/15 text-success border-success/30",
-    Cancelado: "bg-destructive/15 text-destructive border-destructive/30",
-  };
-  return map[status] ?? "bg-muted text-muted-foreground border-border";
-}
-
 function nfeBadge(status: NfeStatus) {
   const map: Record<NfeStatus, string> = {
     Pendente: "bg-warning/15 text-warning border-warning/30",
@@ -293,21 +273,8 @@ export default function MarketplaceLayout() {
 
   const [autos, setAutos] = useState(() => Object.fromEntries(automations.map((a) => [a.id, a.on])));
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [orderFilterChannel, setOrderFilterChannel] = useState<string>("all");
-  const [orderFilterStatus, setOrderFilterStatus] = useState<string>("all");
   const [activeConv, setActiveConv] = useState<string>(conversations[0].id);
   const [draft, setDraft] = useState("");
-
-  const orderChannelOptions = useMemo(
-    () => ["all", ...Array.from(new Set(orders.map((o) => o.channel)))],
-    [],
-  );
-
-  const filteredOrders = orders.filter(
-    (o) =>
-      (orderFilterChannel === "all" || o.channel === orderFilterChannel) &&
-      (orderFilterStatus === "all" || o.status === orderFilterStatus),
-  );
 
   const currentConv = conversations.find((c) => c.id === activeConv) ?? conversations[0];
 
@@ -519,117 +486,7 @@ export default function MarketplaceLayout() {
             />
           </section>
 
-          {/* ============ Pedidos ============ */}
-          <section>
-            <SectionHeader
-              icon={ShoppingCart}
-              title="Pedidos"
-              subtitle="Pedidos de demonstração · Em preparação"
-              action={
-                <div className="flex items-center gap-2">
-                  <div className="hidden sm:flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
-                    <Filter className="h-3 w-3" />
-                    <select
-                      value={orderFilterChannel}
-                      onChange={(e) => setOrderFilterChannel(e.target.value)}
-                      className="bg-transparent outline-none text-foreground"
-                    >
-                      {orderChannelOptions.map((c) => (
-                        <option key={c} value={c}>
-                          {c === "all" ? "Todos os canais" : c}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="hidden sm:flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
-                    <Filter className="h-3 w-3" />
-                    <select
-                      value={orderFilterStatus}
-                      onChange={(e) => setOrderFilterStatus(e.target.value)}
-                      className="bg-transparent outline-none text-foreground"
-                    >
-                      <option value="all">Todos os status</option>
-                      <option value="Pago">Pago</option>
-                      <option value="Enviado">Enviado</option>
-                      <option value="Cancelado">Cancelado</option>
-                    </select>
-                  </div>
-                </div>
-              }
-            />
-            <div className="surface-card rounded-2xl border border-border bg-card overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
-                    <tr>
-                      <th className="text-left font-medium px-5 py-3">Pedido</th>
-                      <th className="text-left font-medium px-5 py-3">Cliente</th>
-                      <th className="text-left font-medium px-5 py-3">Canal</th>
-                      <th className="text-left font-medium px-5 py-3">Status</th>
-                      <th className="text-left font-medium px-5 py-3">Valor</th>
-                      <th className="text-left font-medium px-5 py-3">Data</th>
-                      <th className="text-right font-medium px-5 py-3">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {filteredOrders.map((o) => (
-                      <tr key={o.id} className="hover:bg-muted/30 transition-colors">
-                        <td className="px-5 py-3.5 font-semibold">{o.id}</td>
-                        <td className="px-5 py-3.5">
-                          <div className="font-medium">{o.customer}</div>
-                          <div className="text-xs text-muted-foreground truncate max-w-[200px]">{o.product}</div>
-                        </td>
-                        <td className="px-5 py-3.5 text-muted-foreground">{o.channel}</td>
-                        <td className="px-5 py-3.5">
-                          <span className={cn("inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium", orderBadge(o.status))}>
-                            {o.status}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3.5 font-semibold whitespace-nowrap">{o.value}</td>
-                        <td className="px-5 py-3.5 text-muted-foreground whitespace-nowrap">{o.date}</td>
-                        <td className="px-5 py-3.5">
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              onClick={showPendingToast}
-                              title="Integração pendente"
-                              className="grid h-8 w-8 place-items-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
-                              aria-label="Ver detalhes (integração pendente)"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              onClick={showPendingToast}
-                              title="Integração pendente"
-                              className="grid h-8 w-8 place-items-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
-                              aria-label="Emitir NF-e (integração pendente)"
-                            >
-                              <FileText className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              onClick={showPendingToast}
-                              title="Integração pendente"
-                              className="grid h-8 w-8 place-items-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
-                              aria-label="Marcar como enviado (integração pendente)"
-                            >
-                              <Truck className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                    {filteredOrders.length === 0 && (
-                      <tr>
-                        <td colSpan={7} className="px-5 py-8 text-center text-sm text-muted-foreground">
-                          Nenhum pedido encontrado com os filtros aplicados.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </section>
-
+          {lojaAtivaId && <MercadoLivreOperations key={lojaAtivaId} storeId={lojaAtivaId} />}
           {/* ============ SAC Unificado ============ */}
           <section>
             <SectionHeader
