@@ -54,7 +54,7 @@ const plans: Plan[] = [
       "Tudo do Prata",
       "Estúdio de Marketing IA",
       "500+ Prompts Mágicos",
-      "Multi-Lojas (Master Console)",
+      "Multi-Lojas (Gestão da Rede)",
       "Automação de WhatsApp",
     ],
     aiCredits: 80,

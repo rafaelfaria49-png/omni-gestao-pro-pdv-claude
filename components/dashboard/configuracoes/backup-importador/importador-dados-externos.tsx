@@ -3215,8 +3215,8 @@ export function ImportadorDadosExternos() {
                 </p>
               ) : uiTab === "financeiro" ? (
                 <p className="text-xs text-muted-foreground">
-                  Escolha o subtipo (extrato, contas a pagar ou receber). Cada um usa o endpoint de validação do módulo
-                  Financeiro antes de mesclar aos dados locais.
+                  Escolha o subtipo (extrato, contas a pagar ou receber). Cada um passa pela conferência do
+                  Financeiro antes de somar aos dados deste navegador.
                 </p>
               ) : (
                 <p className="text-xs text-muted-foreground">
@@ -3230,9 +3230,8 @@ export function ImportadorDadosExternos() {
 
               <div className="flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between">
                 <p className="text-xs text-muted-foreground">
-                  Clientes, produtos e O.S. vão para o Postgres com <code className="text-[10px]">storeId</code> da
-                  unidade selecionada. Vendas e contas a receber usam armazenamento local do navegador; contas a pagar
-                  somam ao Financeiro já carregado.
+                  Clientes, produtos e O.S. são gravados na unidade selecionada. Vendas e contas a receber ficam só
+                  neste navegador; contas a pagar somam ao Financeiro já carregado.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
                   {uiTab === "produtos" && produtosFluxo === "corrigir_codigos" ? (
