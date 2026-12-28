@@ -849,7 +849,7 @@ describe("GOAL 003 · Core Integration C3–C8 (PostgreSQL 17 real)", () => {
       programId: programAId,
       label: "Boas-vindas Pós-OS QA",
       startsAt: new Date("2026-01-01T00:00:00.000Z"),
-      endsAt: new Date("2027-01-01T00:00:00.000Z"),
+      endsAt: addDays(NOW, 30),
       budgetCentavos: 50_000,
       body: {
         audience: { tierCodes: [], newMembersOnly: false },
@@ -969,7 +969,7 @@ describe("GOAL 003 · Core Integration C3–C8 (PostgreSQL 17 real)", () => {
       programId: programAId,
       label: "Troca de Capinha QA",
       startsAt: new Date("2026-01-01T00:00:00.000Z"),
-      endsAt: new Date("2027-01-01T00:00:00.000Z"),
+      endsAt: addDays(NOW, 30),
       budgetCentavos: 50_000,
       body: {
         audience: { tierCodes: [], newMembersOnly: false },
@@ -987,7 +987,7 @@ describe("GOAL 003 · Core Integration C3–C8 (PostgreSQL 17 real)", () => {
       programId: programAId,
       label: "Cupom Instagram QA",
       startsAt: new Date("2026-01-01T00:00:00.000Z"),
-      endsAt: new Date("2027-01-01T00:00:00.000Z"),
+      endsAt: addDays(NOW, 30),
       budgetCentavos: 50_000,
       body: {
         audience: { tierCodes: [], newMembersOnly: false },
@@ -1005,7 +1005,7 @@ describe("GOAL 003 · Core Integration C3–C8 (PostgreSQL 17 real)", () => {
       programId: programAId,
       label: "Cashback Promo Cabos 15%",
       startsAt: new Date("2026-01-01T00:00:00.000Z"),
-      endsAt: new Date("2027-01-01T00:00:00.000Z"),
+      endsAt: addDays(NOW, 30),
       budgetCentavos: 50_000,
       body: {
         audience: { tierCodes: [], newMembersOnly: false },
@@ -1106,7 +1106,7 @@ describe("GOAL 003 · Core Integration C3–C8 (PostgreSQL 17 real)", () => {
       programId: programAId,
       label: "Indique e Ganhe QA",
       startsAt: new Date("2026-01-01T00:00:00.000Z"),
-      endsAt: new Date("2027-01-01T00:00:00.000Z"),
+      endsAt: addDays(NOW, 30),
       budgetCentavos: 50_000,
       body: {
         audience: { tierCodes: [], newMembersOnly: false },
