@@ -463,9 +463,9 @@ export function BarraSelecao({ quantos, children, onLimpar }: { quantos: number;
 export const botaoSelecao = "inline-flex h-11 items-center rounded-[10px] bg-background/15 px-4 text-sm font-semibold text-background transition-colors hover:bg-background/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-background disabled:opacity-60";
 
 /** Espera a pessoa parar de digitar antes de buscar no servidor. */
-export function useBuscaComEspera(aoMudar: () => void) {
-  const [texto, setTexto] = useState("");
-  const [busca, setBusca] = useState("");
+export function useBuscaComEspera(aoMudar: () => void, inicial = "") {
+  const [texto, setTexto] = useState(inicial);
+  const [busca, setBusca] = useState(inicial.trim());
   const aoMudarRef = useRef(aoMudar);
   aoMudarRef.current = aoMudar;
   useEffect(() => {

@@ -165,6 +165,8 @@ interface Props {
   onClose: () => void;
   onCreated: (osId: string) => void;
   modo?: NovaOSModoV3;
+  /** Cliente já escolhido na ficha: entra preenchido quando a lista da loja carrega. */
+  clienteId?: string | null;
 }
 
 type StepId = "cliente" | "equipamento" | "recepcao" | "itens" | "garantia";
@@ -301,7 +303,7 @@ function normalizeCmp(s?: string): string {
   return (s ?? "").replace(/\D+/g, "").trim();
 }
 
-export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, modo = "os" }: Props) {
+export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, modo = "os", clienteId = null }: Props) {
   // operadorAtual: mesmo rótulo que o servidor grava quando "Recebido por" fica em branco.
   const { podeVerCustos, operadorAtual = "" } = useOperacoesV3();
   const orcamento = modo === "orcamento";
@@ -535,6 +537,12 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       vivo = false;
     };
   }, [open, storeId, orcamento]);
+
+  useEffect(() => {
+    if (!open || !clienteId || restoreState) return;
+    const c = clientes.find((x) => x.id === clienteId);
+    if (c) setDraft((d) => (d.cliente.id || d.cliente.nome.trim() ? d : { ...d, cliente: { ...d.cliente, id: c.id, nome: c.nome, telefone: c.telefone, documento: c.documento } }));
+  }, [open, clienteId, clientes, restoreState]);
 
   const setCliente = useCallback(
     (patch: Partial<NovaOSClienteV3>) => setDraft((d) => ({ ...d, cliente: { ...d.cliente, ...patch } })),

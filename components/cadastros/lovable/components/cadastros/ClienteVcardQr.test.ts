@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   start: vi.fn(),
   actualStart: null as null | ((o: QrCameraOptions) => { stop: () => void; readonly stopped: boolean }),
 }))
-vi.mock("@/app/actions/cadastros", () => ({ conferirTelefoneCliente: h.conferir }))
+vi.mock("@/app/actions/cadastros", () => ({ conferirTelefoneCliente: h.conferir, lerExtrasCliente: async () => ({ ok: false }) }))
 vi.mock("@/app/actions/cadastro-consultas", () => ({ buscarEnderecoPorCep: h.cep }))
 vi.mock("@/app/actions/cliente-texto-livre", () => ({ interpretarClienteTextoLivre: h.interpret, salvarClienteRevisado: h.save }))
 // Só a ABERTURA da câmera pode ser controlada pelo teste; a leitura de imagem usa o módulo real (jsQR real).

@@ -1,3 +1,4 @@
+import { mesclarExtras } from "./client-extras"
 import { mergeClientEditorTags } from "./client-privacy"
 /**
  * CAD-R2-008 — ClientWriteService: boundary canônico server-side de escrita
@@ -735,7 +736,8 @@ export async function updateClientTx(
   }
 
   if (patch.tagsTouched && opts?.tagsMode === "editor") {
-    patch.tags = mergeClientEditorTags(existing.tags, input.tags) as Prisma.InputJsonValue
+    const merged = mergeClientEditorTags(existing.tags, input.tags)
+    patch.tags = (opts.extras ? mesclarExtras(merged, opts.extras) : merged) as Prisma.InputJsonValue
     patch.tagsClear = false
   }
 

@@ -93,6 +93,7 @@ import {
 import { useLojaAtiva } from "@/lib/loja-ativa"
 import { appendAuditLog, getAuditLogs } from "@/lib/audit-log"
 import { useClienteSearch } from "@/lib/hooks/use-cliente-search"
+import { useClienteDoLink } from "@/lib/pdv/use-cliente-do-link"
 import { PdvClientePicker, type PdvClienteResult } from "./pdv-cliente-picker"
 import { PaymentModal, type ParcelasCredito, type PaymentMethod, type PaymentMethodType } from "./payment-modal"
 import { appendContaReceberTituloPdvAprazo } from "@/lib/pdv-append-conta-receber"
@@ -1408,6 +1409,15 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     } catch { /* ignore */ }
     setCartHydratedStoreId(storeIdKey)
   }, [storeIdKey, toast])
+
+  useClienteDoLink({
+    storeId: storeIdKey, pronto: customerSearchEnabled && cartHydratedStoreId === storeIdKey, clienteAtual: customerName, itens: cart.length,
+    onCliente: (c) => {
+      setCustomerName(c.name)
+      setSelectedClienteId(c.id)
+      setSelectedClienteDoc(c.document)
+    },
+  })
 
   // ── Computed totals ────────────────────────────────────────────────────────────
   const subtotal = useMemo(() => cart.reduce((s, l) => s + l.price * l.qty, 0), [cart])

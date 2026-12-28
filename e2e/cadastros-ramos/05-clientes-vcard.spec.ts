@@ -53,7 +53,7 @@ async function expectStorageClean(page: Page) {
 
 async function openClientes(page: Page) {
   await page.goto("/dashboard")
-  await page.getByRole("link", { name: /Cadastros HUB/ }).first().click()
+  await page.getByRole("link", { name: "Cadastros", exact: true }).first().click()
   await page.waitForURL(/\/dashboard\/cadastros-v2/)
   await expect(page.getByRole("heading", { name: "Cadastros", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Clientes", exact: true }).click()

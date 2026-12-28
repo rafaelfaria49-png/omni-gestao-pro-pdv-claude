@@ -3,14 +3,17 @@
 import React, { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { ClipboardList, ContactRound, Download, Loader2, Mic, MicOff, Phone, QrCode, RefreshCw, Square, X } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { conferirTelefoneCliente, type ClienteDTO } from "@/app/actions/cadastros"
+import { conferirTelefoneCliente, lerExtrasCliente, type ClienteDTO, type OpcoesFichaCliente } from "@/app/actions/cadastros"
 import { buscarEnderecoPorCep } from "@/app/actions/cadastro-consultas"
 import { interpretarClienteTextoLivre, salvarClienteRevisado } from "@/app/actions/cliente-texto-livre"
 import { normalizeClientPhoneDigits, toPhoneSignal } from "@/lib/cadastros/client-identity/phone"
+import { ETIQUETA_INADIMPLENTE, ETIQUETA_VIP, EXTRAS_VAZIOS, temEtiqueta, validarExtras, type CampoExtra, type ClienteExtras } from "@/lib/cadastros/client-extras"
 import { cepCompleto, mascararCep } from "@/lib/cadastros/consulta-publica"
 import { aplicarSugestaoCliente, validateClientEditor, validClientPhone, type ClientEditorValues } from "@/lib/cadastros/natural-text/cliente"
 import { CLIENT_TEXT_FIELDS, CLIENT_TEXT_LABELS, CLIENT_TEXT_LIMIT, type ClientTextField, type ClientTextSuggestion } from "@/lib/cadastros/natural-text/cliente-types"
+import { alternarTag } from "@/lib/cadastros/produto-ficha/escolhas"
 import { formatPhoneBrDisplay } from "@/lib/phone-br"
+import { ComplementoEndereco, LinhasExtras, type EstadoExtras } from "./ClienteCamposExtras"
 import { AvisoExistente, CampoGrande, CartaoFicha, Conferencia, Escolhas, FaixaCaptura, FichaColunas, RodapeFicha, type ItemConferencia } from "./ficha-comum"
 import { Avatar, semTraco } from "./listas"
 import { AreaTexto, botao, Campo, Entrada, FichaJanela, Linha, TituloSecao, useCelular, useFocoPreso } from "./produto-ficha/estrutura"
@@ -75,6 +78,13 @@ export function ClienteEditor({ storeId, editing, etiquetas, onClose, onSaved, o
   const [passo, setPasso] = useState<"inicio" | "dados">(editing ? "dados" : "inicio")
   const [painel, setPainel] = useState<"texto" | "contato" | "qr" | null>(null)
   const [conferido, setConferido] = useState<TelefoneConferido | null>(null)
+  /** `salvos` = o que está gravado. Sem eles a ficha salva sem mexer nesses campos. */
+  const [extras, setExtras] = useState<ClienteExtras | null>(editing ? null : EXTRAS_VAZIOS)
+  const [salvos, setSalvos] = useState<ClienteExtras>(EXTRAS_VAZIOS)
+  const [opcoes, setOpcoes] = useState<OpcoesFichaCliente>({ tecnicos: [], carteiras: [] })
+  const [falhaExtras, setFalhaExtras] = useState(false)
+  const [pedidoExtras, setPedidoExtras] = useState(0)
+  const [errosExtras, setErrosExtras] = useState<Partial<Record<CampoExtra, string>>>({})
   const [buscandoCep, setBuscandoCep] = useState(false)
   const [avisoCep, setAvisoCep] = useState("")
   const cepSerial = useRef(0)
@@ -174,6 +184,24 @@ export function ClienteEditor({ storeId, editing, etiquetas, onClose, onSaved, o
   }, [voice.status, voice.sessionTranscript])
 
   useEffect(() => { if (!editing && !celular) document.getElementById(`${id}-telefone`)?.focus() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const clienteId = editing?.id ?? null
+  const etiquetasIniciais = useRef(values.tags)
+  useEffect(() => {
+    let atual = true
+    setFalhaExtras(false)
+    lerExtrasCliente(storeId, clienteId).then((r) => {
+      if (!atual) return
+      if (!r.ok) { setFalhaExtras(true); return }
+      setOpcoes(r.opcoes)
+      if (clienteId === null) return
+      setExtras(r.extras)
+      setSalvos(r.extras)
+      // VIP e inadimplente marcados na tela antiga entram como etiqueta, se ninguém mexeu nelas ainda.
+      setValues((v) => v.tags === etiquetasIniciais.current ? { ...v, tags: r.tags.join(", ") } : v)
+    }, () => { if (atual) setFalhaExtras(true) })
+    return () => { atual = false }
+  }, [storeId, clienteId, pedidoExtras])
 
   // Telefone completo e diferente do gravado: pergunta à loja se alguém já o usa.
   const sinal = toPhoneSignal(values.telefone)
@@ -394,19 +422,28 @@ export function ClienteEditor({ storeId, editing, etiquetas, onClose, onSaved, o
     const nextErrors = validateClientEditor(values, editing ? {
       tipo: editing.tipo, documento: semTraco(editing.documento), telefone: semTraco(editing.telefone), email: semTraco(editing.email),
     } : undefined)
+    const nextErrosExtras = extras ? validarExtras(extras, salvos) : {}
     setErrors(nextErrors)
-    const comErro = Object.keys(nextErrors)[0]
-    if (comErro) { setMessage("Corrija os campos indicados antes de salvar."); document.getElementById(`${id}-${comErro}`)?.focus(); return }
+    setErrosExtras(nextErrosExtras)
+    const comErro = Object.keys(nextErrors)[0] ?? Object.keys(nextErrosExtras)[0]
+    if (comErro) {
+      setMessage("Corrija os campos indicados antes de salvar.")
+      const campoComErro = document.getElementById(`${id}-${comErro}`)
+      campoComErro?.closest("details")?.setAttribute("open", "")
+      campoComErro?.focus()
+      return
+    }
     submitting.current = true
     request.current++
     setSaving(true)
     setMessage("")
     try {
-      const result = await salvarClienteRevisado(storeId, editing?.id ?? null, values, confirmed)
+      const result = await salvarClienteRevisado(storeId, editing?.id ?? null, values, confirmed, extras ?? undefined)
       if (!mounted.current) return
       if (!result.ok) {
         setMessage(result.message)
         if ("errors" in result && result.errors) setErrors(result.errors)
+        if ("errosExtras" in result && result.errosExtras) setErrosExtras(result.errosExtras)
         setConfirmed(false)
         return
       }
@@ -430,6 +467,12 @@ export function ClienteEditor({ storeId, editing, etiquetas, onClose, onSaved, o
     </Campo>
   }
   const documento = values.tipo === "PJ" ? "CNPJ" : "CPF"
+  const etiquetasAtuais = values.tags.split(",")
+  const marcas = { vip: temEtiqueta(etiquetasAtuais, ETIQUETA_VIP), inadimplente: temEtiqueta(etiquetasAtuais, ETIQUETA_INADIMPLENTE) }
+  const estadoExtras: EstadoExtras | null = extras && {
+    extras, erros: errosExtras, desabilitado: saving, id,
+    mudar: (f, v) => { setExtras((x) => x && { ...x, [f]: v }); setErrosExtras((e) => ({ ...e, [f]: undefined })); setConfirmed(false) },
+  }
   // Enter salvaria a ficha: nestes dois campos ele faz o que a pessoa espera.
   const noEnter = (acao: () => void) => (e: React.KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); acao() } }
   const formatarTelefone = () => {
@@ -602,7 +645,15 @@ export function ClienteEditor({ storeId, editing, etiquetas, onClose, onSaved, o
       {campo("cidade", "Cidade")}
       {campo("uf", "UF", { maxLength: 2, autoCapitalize: "characters" })}
     </div>
+    {estadoExtras && <ComplementoEndereco e={estadoExtras} />}
     <div className="min-w-0">
+      {!estadoExtras ? <div role="status" className="flex min-h-[50px] min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2 text-sm text-muted-foreground">
+        {falhaExtras ? <>
+          <span className="min-w-0 flex-1 basis-60">Não deu para carregar complemento, RG, fiado e atendimento. Se salvar assim, eles ficam como estão.</span>
+          <button type="button" className={button} onClick={() => setPedidoExtras((n) => n + 1)}>Tentar de novo</button>
+        </> : "Carregando os outros dados do cliente"}
+      </div> : <LinhasExtras e={estadoExtras} empresa={values.tipo === "PJ"} opcoes={opcoes} {...marcas}
+        onMarcar={(marca, ligado) => { if (marcas[marca] !== ligado) change("tags", alternarTag(values.tags, marca === "vip" ? ETIQUETA_VIP : ETIQUETA_INADIMPLENTE)) }} />}
       <Linha titulo="Etiquetas" resumo={values.tags.trim() || "Nenhuma"}>
         <Entrada id={`${id}-tags`} aria-label="Etiquetas" value={values.tags} maxLength={500} erro={!!errors.tags} disabled={saving} placeholder="VIP, Atacado" onChange={(e) => change("tags", e.target.value)} />
         <p className="mt-1.5 text-[13px] text-muted-foreground">Separe por vírgula.</p>

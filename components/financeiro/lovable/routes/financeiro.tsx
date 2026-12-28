@@ -1,5 +1,6 @@
+import { useSearchParams } from "next/navigation";
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   useFinanceiroReal,
   type CarteiraPublica,
@@ -772,11 +773,26 @@ const RECEBER_FILTER_CHIPS: { v: string; label: string }[] = [
   { v: "cancelado", label: "Cancelados" },
 ];
 
-function ContasReceber() {
+/** Vindo da ficha do cliente: `?receber=<cliente>&titulo=<conta>` abre "Receber de cliente" já nele. */
+type ReceberDoLink = { clienteId: string; titulo: string };
+function lerReceberDoLink(p: { get(nome: string): string | null } | null): ReceberDoLink | null {
+  const clienteId = p?.get("receber")?.trim() ?? "";
+  return clienteId ? { clienteId, titulo: p?.get("titulo")?.trim() ?? "" } : null;
+}
+
+function ContasReceber({ doLink = null }: { doLink?: ReceberDoLink | null }) {
   const { receber, summaryR, loading, error, reload, estornarReceber, criarReceber, getActiveStoreId } = useFinanceiroReal();
   const [filter, setFilter] = useState<string>("todos");
   const [openNovo, setOpenNovo] = useState(false);
-  const [openReceberCliente, setOpenReceberCliente] = useState(false);
+  const [openReceberCliente, setOpenReceberCliente] = useState(doLink !== null);
+  useEffect(() => {
+    if (!doLink) return;
+    // Recarregar a página não reabre a janela.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("receber");
+    url.searchParams.delete("titulo");
+    window.history.replaceState(window.history.state, "", url.toString());
+  }, [doLink]);
   const [selected, setSelected] = useState<ContaReceber | null>(null);
   const [modal, setModal] = useState<"receber" | "recibo" | "estorno" | "historico" | "renegociar" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -956,6 +972,7 @@ function ContasReceber() {
         open={openReceberCliente}
         onOpenChange={setOpenReceberCliente}
         receber={receber}
+        doLink={doLink}
         onSelectTitulo={(item) => {
           setOpenReceberCliente(false);
           open("receber", item);
@@ -2619,12 +2636,14 @@ function FinanceiroHub() {
 
 function FinanceiroHubInner() {
   const { error } = useFinanceiroReal();
+  const parametros = useSearchParams();
+  const [doLink] = useState(() => lerReceberDoLink(parametros));
 
   const tabs = useMemo(
     () =>
       [
         { v: "visao", label: "Visão geral", icon: LayoutDashboard, comp: <VisaoGeral /> },
-        { v: "receber", label: "A receber", icon: ArrowDownCircle, comp: <ContasReceber /> },
+        { v: "receber", label: "A receber", icon: ArrowDownCircle, comp: <ContasReceber doLink={doLink} /> },
         { v: "pagar", label: "A pagar", icon: ArrowUpCircle, comp: <ContasPagar /> },
         { v: "fluxo", label: "Fluxo de caixa", icon: BarChart3, comp: <FluxoCaixa /> },
         { v: "carteiras", label: "Carteiras", icon: Wallet, comp: <GestaoCarteiras /> },
@@ -2632,7 +2651,7 @@ function FinanceiroHubInner() {
         { v: "relatorios", label: "Relatórios", icon: FileText, comp: <Relatorios /> },
         { v: "config", label: "Configurações", icon: Settings, comp: <Configuracoes />, hubBadge: "Em breve" as const },
       ] as const,
-    [],
+    [doLink],
   );
 
   return (
@@ -2664,7 +2683,7 @@ function FinanceiroHubInner() {
           </Alert>
         ) : null}
 
-        <Tabs defaultValue="visao" className="w-full min-w-0">
+        <Tabs defaultValue={doLink ? "receber" : "visao"} className="w-full min-w-0">
           <TabsList className="mb-5 flex h-auto w-full min-w-0 flex-wrap items-center justify-start gap-1 rounded-xl p-1">
             {tabs.map((t) => {
               const Icon = t.icon;
@@ -2729,11 +2748,13 @@ function ReceberClienteModal({
   open,
   onOpenChange,
   receber,
+  doLink = null,
   onSelectTitulo,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   receber: ContaReceber[];
+  doLink?: ReceberDoLink | null;
   onSelectTitulo: (conta: ContaReceber) => void;
 }) {
   const { receberTitulos, nomesAmbiguos } = useFinanceiroReal();
@@ -2794,9 +2815,14 @@ function ReceberClienteModal({
     return g.clienteId ? `cadastro …${g.clienteId.slice(-4)}` : "sem cadastro vinculado";
   };
 
+  // Cliente que veio da ficha entra escolhido; trocou ou fechou, a janela volta a funcionar como sempre.
+  const [seguirLink, setSeguirLink] = useState(doLink !== null);
+  const grupoDoLink = !seguirLink || !doLink ? undefined
+    : grupos.find((g) => g.titulos.some((t) => t.id === doLink.titulo)) ?? grupos.find((g) => g.clienteId === doLink.clienteId);
+
   const buscaNorm = normalizeNomeCliente(busca);
   const gruposFiltrados = buscaNorm ? grupos.filter((g) => normalizeNomeCliente(g.nome).includes(buscaNorm)) : grupos;
-  const grupo = grupos.find((g) => g.chave === chave) ?? null;
+  const grupo = grupos.find((g) => g.chave === chave) ?? grupoDoLink ?? null;
   const titulosDoCliente = useMemo(() => grupo?.titulos ?? [], [grupo]);
   const loteBloqueado = !!grupo && grupo.ambiguo && grupo.titulos.length > 1;
 
@@ -2830,10 +2856,12 @@ function ReceberClienteModal({
 
   const handleClose = (v: boolean) => {
     if (!v && envio.emVoo()) return;
+    if (!v) setSeguirLink(false);
     onOpenChange(v);
   };
 
   const escolherCliente = (g: GrupoClienteReceber | null) => {
+    setSeguirLink(false);
     setChave(g?.chave ?? null);
     setSelecionados(new Set());
     setValorRecebido("");
@@ -2872,6 +2900,9 @@ function ReceberClienteModal({
       toast.error(`Máximo de ${RECEBIMENTO_LOTE_UI_MAX_ITENS} títulos por recebimento. Receba em partes.`);
       return;
     }
+    // A escolha fica fixa: quitada a conta do link, a janela não passa para outra dívida.
+    setSeguirLink(false);
+    setChave(grupo.chave);
     const out = await envio.submeter({ formaPagamento, observacao: observacao.trim() || undefined, itens });
     if (out?.kind === "recusado") toast.error(out.mensagem);
   };

@@ -71,7 +71,7 @@ export function QuickActions() {
         router.push("/dashboard/operacoes-v3");
         return;
       case "Cliente":
-        router.push("/dashboard/clientes");
+        router.push("/dashboard/cadastros-v2?aba=clientes");
         return;
       case "Produto":
         router.push("/dashboard/estoque");
