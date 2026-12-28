@@ -73,6 +73,9 @@ type AdminUserRow = {
 
 type StoreRow = { id: string; name?: string };
 
+/** Administrador ou gerente visto por quem é da loja: só leitura. */
+type GestorRow = { id: string; name: string; role: string; active: boolean; storeIds: string[] };
+
 const ROLE_OPTIONS = [
   "SUPER_ADMIN",
   "ADMIN",
@@ -121,6 +124,12 @@ function assignedStoreIds(r: AdminUserRow): string[] {
   return r.storeIds.length ? r.storeIds : r.lojaId ? [r.lojaId] : [];
 }
 
+/** Loja padrão entre as marcadas: a escolhida ou, se ela saiu da lista, a primeira marcada. */
+function lojaPadraoEntre(escolhida: string | null, marcadas: ReadonlySet<string>, stores: StoreRow[]): string {
+  if (escolhida && marcadas.has(escolhida)) return escolhida;
+  return stores.find((s) => marcadas.has(s.id))?.id ?? [...marcadas][0] ?? "";
+}
+
 function badgeVariantForRole(role: string): "default" | "secondary" | "outline" {
   if (role === "SUPER_ADMIN" || role === "ADMIN") return "default";
   if (role === "GERENTE") return "secondary";
@@ -135,6 +144,8 @@ export function UsuariosSection() {
 
   const [rows, setRows] = useState<AdminUserRow[]>([]);
   const [stores, setStores] = useState<StoreRow[]>([]);
+  const [gestores, setGestores] = useState<GestorRow[]>([]);
+  const [filterStoreId, setFilterStoreId] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -146,6 +157,7 @@ export function UsuariosSection() {
   const [formRole, setFormRole] = useState<string>("VENDEDOR");
   const [formPassword, setFormPassword] = useState("");
   const [formStoreIds, setFormStoreIds] = useState<Set<string>>(new Set());
+  const [formLojaPadrao, setFormLojaPadrao] = useState<string | null>(null);
   const [hintPassword, setHintPassword] = useState<string | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<AdminUserRow | null>(null);
   const [deactivating, setDeactivating] = useState(false);
@@ -162,13 +174,14 @@ export function UsuariosSection() {
         fetch("/api/admin/users", { credentials: "include", cache: "no-store" }),
         fetch("/api/stores", { credentials: "include", cache: "no-store" }),
       ]);
-      const uJson = (await uRes.json().catch(() => ({}))) as { ok?: boolean; users?: AdminUserRow[]; error?: string };
+      const uJson = (await uRes.json().catch(() => ({}))) as { ok?: boolean; users?: AdminUserRow[]; gestores?: GestorRow[]; error?: string };
       const sJson = (await sRes.json().catch(() => ({}))) as { stores?: StoreRow[] };
       if (!uRes.ok) {
         setLoadError(uJson.error || "Não foi possível carregar a lista de utilizadores.");
         setRows([]);
       } else {
         setRows(Array.isArray(uJson.users) ? uJson.users : []);
+        setGestores(Array.isArray(uJson.gestores) ? uJson.gestores : []);
       }
       setStores(Array.isArray(sJson.stores) ? sJson.stores : []);
     } catch {
@@ -197,7 +210,8 @@ export function UsuariosSection() {
     setFormEmail("");
     setFormRole("VENDEDOR");
     setFormPassword("");
-    setFormStoreIds(new Set());
+    setFormStoreIds(new Set(filterStoreId ? [filterStoreId] : stores.length === 1 ? [stores[0].id] : []));
+    setFormLojaPadrao(null);
     setHintPassword(null);
     setModalOpen(true);
   };
@@ -209,6 +223,7 @@ export function UsuariosSection() {
     setFormRole(r.role);
     setFormPassword("");
     setFormStoreIds(new Set(assignedStoreIds(r)));
+    setFormLojaPadrao(r.lojaId);
     setHintPassword(null);
     setModalOpen(true);
   };
@@ -230,7 +245,12 @@ export function UsuariosSection() {
     editing !== null &&
     !editingPlatform &&
     [...formStoreIds].sort().join() !== [...assignedStoreIds(editing)].sort().join();
-  const accessChanged = roleChanged || storesChanged || (editing !== null && formPassword.trim() !== "");
+  const lojaPadrao = lojaPadraoEntre(formLojaPadrao, formStoreIds, stores);
+  const lojaPadraoChanged =
+    editing !== null &&
+    !editingPlatform &&
+    lojaPadrao !== lojaPadraoEntre(editing.lojaId, new Set(assignedStoreIds(editing)), stores);
+  const accessChanged = roleChanged || storesChanged || lojaPadraoChanged || (editing !== null && formPassword.trim() !== "");
 
   const submit = async () => {
     if (!formName.trim()) {
@@ -257,6 +277,8 @@ export function UsuariosSection() {
         const body: Record<string, unknown> = { name: formName.trim() };
         if (roleChanged) body.role = formRole;
         if (storesChanged) body.allowedStoreIds = [...formStoreIds];
+        // A loja padrão precisa estar entre as marcadas: vai junto quando muda ou quando saiu da lista.
+        if ((storesChanged || lojaPadraoChanged) && lojaPadrao !== editing.lojaId) body.lojaId = lojaPadrao;
         if (!editingPlatform && formPassword.trim()) body.password = formPassword.trim();
         const res = await fetch(`/api/admin/users/${encodeURIComponent(editing.id)}`, {
           method: "PATCH",
@@ -277,6 +299,7 @@ export function UsuariosSection() {
             email: formEmail.trim().toLowerCase(),
             role: formRole,
             allowedStoreIds: isAdminLikeRole ? [] : [...formStoreIds],
+            lojaId: lojaPadrao,
             password: formPassword.trim() || undefined,
           }),
         });
@@ -368,6 +391,11 @@ export function UsuariosSection() {
     }
   };
 
+  const isPlatform = session?.user?.platformAuthority === true;
+  const visibleRows = filterStoreId
+    ? rows.filter((r) => isPlatformAuthority(r) || assignedStoreIds(r).includes(filterStoreId))
+    : rows;
+
   if (status === "loading") {
     return (
       <div className="space-y-6">
@@ -443,7 +471,50 @@ export function UsuariosSection() {
         </div>
       </SettingsCard>
 
+      {!isPlatform && !loading && !loadError && (
+        <SettingsCard
+          title="Administradores e gerentes"
+          description="Só o responsável pelo sistema cria ou altera administradores e gerentes. Você cuida das demais contas da loja, na lista abaixo."
+        >
+          {gestores.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nenhum administrador ou gerente nesta loja.</p>
+          ) : (
+            <ul className="divide-y divide-border rounded-lg border border-border">
+              {gestores.map((g) => (
+                <li key={g.id} className="flex min-w-0 flex-wrap items-center gap-2 px-3 py-2 text-sm">
+                  <span className="min-w-0 truncate font-medium text-foreground">{g.name || "—"}</span>
+                  {g.id === session?.user?.id && <span className="text-xs text-muted-foreground">(você)</span>}
+                  <Badge variant={badgeVariantForRole(g.role)}>{ROLE_LABEL[g.role] || g.role}</Badge>
+                  {!g.active && <Badge variant="secondary">Inativo</Badge>}
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">
+                    {g.storeIds.map(storeLabel).join(", ")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SettingsCard>
+      )}
+
       <SettingsCard title="Equipa do painel" description="Contas com login por e-mail e senha (NextAuth).">
+        {isPlatform && stores.length > 1 && !loading && !loadError && (
+          <div className="mb-4 flex min-w-0 flex-col gap-1.5 sm:max-w-xs">
+            <Label htmlFor="usuarios-filtro-loja">Mostrar a equipe de</Label>
+            <select
+              id="usuarios-filtro-loja"
+              value={filterStoreId}
+              onChange={(e) => setFilterStoreId(e.target.value)}
+              className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="">Todas as lojas</option>
+              {stores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {(s.name || "").trim() || s.id}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         {loading ? (
           <div className="space-y-3 py-6">
             <Skeleton className="h-10 w-full" />
@@ -455,7 +526,7 @@ export function UsuariosSection() {
             <AlertCircle className="h-5 w-5 shrink-0" />
             <p>{loadError}</p>
           </div>
-        ) : rows.length === 0 ? (
+        ) : visibleRows.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-muted">
               <Users className="h-7 w-7 text-muted-foreground" />
@@ -483,12 +554,12 @@ export function UsuariosSection() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((r) => (
+                {visibleRows.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell className="font-medium">{r.name || "—"}</TableCell>
                     <TableCell className="text-muted-foreground">{r.email}</TableCell>
                     <TableCell>
-                      <Badge variant={badgeVariantForRole(r.role)}>{ROLE_LABEL[r.role] || r.role}</Badge>
+                      <Badge variant={badgeVariantForRole(r.role)}>{isPlatformAuthority(r) ? "Responsável pelo sistema" : ROLE_LABEL[r.role] || r.role}</Badge>
                     </TableCell>
                     <TableCell>
                       <Badge variant={r.active ? "outline" : "secondary"}>{r.active ? "Ativo" : "Inativo"}</Badge>
@@ -513,7 +584,7 @@ export function UsuariosSection() {
                         <Button type="button" variant="ghost" size="icon" title="Editar" onClick={() => openEdit(r)}>
                           <Pencil className="h-4 w-4" />
                         </Button>
-                        {r.active && r.id !== session?.user?.id && (
+                        {r.active && r.id !== session?.user?.id && !isPlatformAuthority(r) && (
                           <Button
                             type="button"
                             variant="ghost"
@@ -588,6 +659,11 @@ export function UsuariosSection() {
                     ))}
                   </SelectContent>
                 </Select>
+                {!isPlatform && (
+                  <p className="text-xs text-muted-foreground">
+                    Administrador e gerente são criados só pelo responsável pelo sistema.
+                  </p>
+                )}
               </div>
             )}
             {!editingPlatform && (
@@ -610,18 +686,38 @@ export function UsuariosSection() {
                     <p className="text-xs text-muted-foreground">Nenhuma unidade listada.</p>
                   ) : (
                     stores.map((s) => (
-                      <label key={s.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 rounded border-border"
-                          checked={formStoreIds.has(s.id)}
-                          onChange={() => toggleStore(s.id)}
-                        />
-                        <span>{(s.name || "").trim() || s.id}</span>
-                      </label>
+                      <div key={s.id} className="flex min-w-0 items-center justify-between gap-3">
+                        <label className="flex min-w-0 cursor-pointer items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 shrink-0 rounded border-border"
+                            checked={formStoreIds.has(s.id)}
+                            onChange={() => toggleStore(s.id)}
+                          />
+                          <span className="min-w-0 truncate">{(s.name || "").trim() || s.id}</span>
+                        </label>
+                        {formStoreIds.size > 1 && formStoreIds.has(s.id) && (
+                          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                            <input
+                              type="radio"
+                              name="loja-padrao"
+                              className="h-4 w-4 border-border"
+                              aria-label={`Loja padrão: ${(s.name || "").trim() || s.id}`}
+                              checked={lojaPadrao === s.id}
+                              onChange={() => setFormLojaPadrao(s.id)}
+                            />
+                            Padrão
+                          </label>
+                        )}
+                      </div>
                     ))
                   )}
                 </div>
+                {formStoreIds.size > 1 && (
+                  <p className="text-xs text-muted-foreground">
+                    A loja padrão é a que abre quando a pessoa entra num aparelho pela primeira vez.
+                  </p>
+                )}
               </div>
             )}
             {isAdminLikeRole && (
@@ -631,7 +727,7 @@ export function UsuariosSection() {
             )}
             {accessChanged && (
               <p role="status" className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-                Mudar papel, unidades ou senha encerra a sessão aberta deste utilizador. Ele precisará entrar de novo.
+                Mudar papel, unidades, loja padrão ou senha encerra a sessão aberta deste utilizador. Ele precisará entrar de novo.
               </p>
             )}
           </div>

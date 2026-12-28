@@ -1,14 +1,14 @@
 "use client"
 
 /**
- * Seletor de loja ativa para ADMIN/GERENTE de escopo STORE com 2+ lojas (OMNI-STORE-SAFE-SWITCHER-001).
+ * Seletor de loja ativa para a plataforma e ADMIN/GERENTE com 2+ lojas (OMNI-STORE-SAFE-SWITCHER-001).
  *
  * Só ALTERNA entre lojas já autorizadas pela sessão — nada de criar, editar, excluir ou Master Console.
  * A troca é a mesma de sempre (`setLojaAtivaId`): guarda de rascunho da V4, recusa de loja sem vínculo,
  * sondagem com rollback e refresh de sessão. Sem chamadas novas à API além de um `router.refresh()`
  * por troca, para o servidor reavaliar a página com a loja nova.
  */
-import { useMemo, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { Check, ChevronsUpDown, Store } from "lucide-react"
@@ -34,9 +34,12 @@ import { opsKeyForLoja, useLojaAtiva } from "@/lib/loja-ativa"
 import {
   canUseStoreSwitcher,
   countPendingSyncInOpsBlob,
+  groupSwitchableStores,
   isStoreSwitchBlockedPath,
   switchableStores,
 } from "@/lib/auth/store-switcher-policy"
+import { isPlatformSession } from "@/lib/auth/access-policy"
+import { isClientStoreId } from "@/lib/store-defaults"
 import { cn } from "@/lib/utils"
 
 const BLOCKED_HINT = "Saia do PDV para trocar de loja"
@@ -65,7 +68,9 @@ export function StoreSwitcher({
   onSwitched?: () => void
 }) {
   const { data: session } = useSession()
-  const { lojas, lojaAtivaId, lojaAtivaRaw, setLojaAtivaId, storesLoaded } = useLojaAtiva()
+  // Só lojas que o servidor devolveu: a plataforma acessa qualquer id, inclusive loja já excluída
+  // que tenha sobrado guardada neste navegador.
+  const { lojasDoServidor: lojas, lojaAtivaId, lojaAtivaRaw, setLojaAtivaId, storesLoaded } = useLojaAtiva()
   const pathname = usePathname()
   const router = useRouter()
   const [confirm, setConfirm] = useState<{ target: string; pending: number } | null>(null)
@@ -99,6 +104,8 @@ export function StoreSwitcher({
   }
 
   const current = storeLabel(lojaAtivaRaw)
+  // Quem administra a plataforma precisa perceber que está dentro da loja de um cliente.
+  const emLojaDeCliente = isPlatformSession(session) && isClientStoreId(lojaAtivaId)
 
   return (
     <>
@@ -116,7 +123,10 @@ export function StoreSwitcher({
           )}
         >
           {variant === "sheet" ? <Store className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={2} /> : null}
-          <span className="min-w-0 flex-1 truncate">{current}</span>
+          <span className="min-w-0 flex-1 truncate">
+            {emLojaDeCliente ? <span className="font-semibold text-warning">Cliente · </span> : null}
+            {current}
+          </span>
           <ChevronsUpDown className="h-3 w-3 shrink-0 opacity-60" strokeWidth={2} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-60 rounded-xl border-border/90 p-1.5 shadow-lg">
@@ -124,20 +134,29 @@ export function StoreSwitcher({
             Trocar de loja
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
-          {options.map((loja) => {
-            const active = loja.id === lojaAtivaId
-            return (
-              <DropdownMenuItem
-                key={loja.id}
-                disabled={active}
-                onSelect={() => request(loja.id)}
-                className="min-w-0 cursor-pointer gap-2 text-[12.5px]"
-              >
-                <Check className={cn("h-3.5 w-3.5 shrink-0", active ? "opacity-100 text-primary" : "opacity-0")} />
-                <span className="min-w-0 flex-1 truncate">{storeLabel(loja)}</span>
-              </DropdownMenuItem>
-            )
-          })}
+          {groupSwitchableStores(options).map((grupo) => (
+            <Fragment key={grupo.label ?? "lojas"}>
+              {grupo.label ? (
+                <DropdownMenuLabel className="pb-0.5 pt-1.5 text-[11px] font-medium text-muted-foreground">
+                  {grupo.label}
+                </DropdownMenuLabel>
+              ) : null}
+              {grupo.stores.map((loja) => {
+                const active = loja.id === lojaAtivaId
+                return (
+                  <DropdownMenuItem
+                    key={loja.id}
+                    disabled={active}
+                    onSelect={() => request(loja.id)}
+                    className="min-w-0 cursor-pointer gap-2 text-[12.5px]"
+                  >
+                    <Check className={cn("h-3.5 w-3.5 shrink-0", active ? "opacity-100 text-primary" : "opacity-0")} />
+                    <span className="min-w-0 flex-1 truncate">{storeLabel(loja)}</span>
+                  </DropdownMenuItem>
+                )
+              })}
+            </Fragment>
+          ))}
         </DropdownMenuContent>
       </DropdownMenu>
       {/* No toque o `title` não aparece: o motivo do bloqueio fica escrito no menu do celular. */}

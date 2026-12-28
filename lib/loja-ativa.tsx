@@ -137,6 +137,8 @@ type LojaPerfilRemoto = PerfilLojaUnidade & { telefone?: string }
 
 type LojaAtivaContextType = {
   lojas: PerfilLojaUnidade[]
+  /** As de `lojas` que `/api/stores` devolveu; `lojas` também guarda as salvas neste navegador. */
+  lojasDoServidor: PerfilLojaUnidade[]
   lojaAtivaId: string | null
   /**
    * `onSettled` (opcional) recebe `true` quando a sondagem confirma a loja nova e `false` quando a
@@ -274,7 +276,7 @@ export function LojaAtivaProvider({ children }: { children: ReactNode }) {
       // primeira loja real; sem nada determinável retorna null (NÃO semeia loja-1 — DT-03/ADR-0003).
       // Uma seleção de outra sessão não pode ressuscitar loja sem membership.
       const saved = raw && canAccessStore(session, raw) ? raw : null
-      const resolved = resolveSeedStoreId(saved, lojas)
+      const resolved = resolveSeedStoreId(saved, lojas, session?.user?.lojaId)
       // Sem loja conhecida ainda (ex.: primeira carga antes de /api/stores responder): não semeia.
       // O effect re-roda quando `lojas` carregar e a semente correta é então gravada.
       if (!resolved || !canAccessStore(session, resolved)) return
@@ -428,6 +430,10 @@ export function LojaAtivaProvider({ children }: { children: ReactNode }) {
     () => mergeEmpresaComLoja(config.empresa, lojaSelecionada),
     [config.empresa, lojaSelecionada]
   )
+  const lojasDoServidor = useMemo(
+    () => lojas.filter((loja) => lojasRemote?.some((remota) => remota.id === loja.id)),
+    [lojas, lojasRemote]
+  )
   const lojaAtivaRemota = useMemo(
     () => lojasRemote?.find((loja) => loja.id === lojaSelecionada?.id) ?? null,
     [lojasRemote, lojaSelecionada?.id]
@@ -447,6 +453,7 @@ export function LojaAtivaProvider({ children }: { children: ReactNode }) {
   const value = useMemo<LojaAtivaContextType>(
     () => ({
       lojas,
+      lojasDoServidor,
       lojaAtivaId: lojaSelecionada?.id ?? null,
       setLojaAtivaId,
       refreshStoresList,
@@ -461,6 +468,7 @@ export function LojaAtivaProvider({ children }: { children: ReactNode }) {
     }),
     [
       lojas,
+      lojasDoServidor,
       setLojaAtivaId,
       refreshStoresList,
       storesRefreshNonce,
@@ -483,6 +491,7 @@ export function useLojaAtiva(): LojaAtivaContextType {
     const fallbackEmpresa = configPadrao.empresa
     return {
       lojas: [],
+      lojasDoServidor: [],
       lojaAtivaId: null,
       setLojaAtivaId: () => {},
       refreshStoresList: async () => {},

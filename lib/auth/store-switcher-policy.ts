@@ -1,5 +1,5 @@
 /**
- * Seletor de loja ativa para usuários com escopo de loja (OMNI-STORE-SAFE-SWITCHER-001).
+ * Seletor de loja ativa (OMNI-STORE-SAFE-SWITCHER-001): plataforma e ADMIN/GERENTE com 2+ lojas.
  *
  * Regras puras, sem React. A troca em si continua sendo `setLojaAtivaId` (lib/loja-ativa.tsx):
  * guarda de rascunho da V4, recusa de loja sem vínculo, sondagem com rollback e refresh de sessão.
@@ -8,6 +8,7 @@
 import type { Session } from "next-auth"
 import { isPlatformSession } from "@/lib/auth/access-policy"
 import { canAccessStore, enterpriseRoleFromUserRole } from "@/lib/auth/enterprise-permissions"
+import { isClientStoreId } from "@/lib/store-defaults"
 
 /** Papéis que podem alternar entre as próprias lojas. Operacionais (caixa/técnico/vendedor) não. */
 const SWITCHER_ROLES = new Set(["admin", "gerente"])
@@ -29,13 +30,23 @@ export function switchableStores<T extends { id: string }>(session: Session | nu
 }
 
 /**
- * Mostra o seletor? Só para ADMIN/GERENTE sem autoridade de plataforma (plataforma já usa
- * "Gestão da Rede"), sem troca de senha pendente e com 2+ lojas autorizadas.
+ * Opções separadas para a plataforma, que acessa também as lojas de clientes: as próprias vêm antes.
+ * Quem não tem as duas espécies recebe um grupo só, sem título.
+ */
+export function groupSwitchableStores<T extends { id: string }>(options: readonly T[]): { label: string | null; stores: T[] }[] {
+  const proprias = options.filter((l) => !isClientStoreId(l.id))
+  const clientes = options.filter((l) => isClientStoreId(l.id))
+  if (!proprias.length || !clientes.length) return [{ label: null, stores: [...options] }]
+  return [{ label: "Suas lojas", stores: proprias }, { label: "Lojas de clientes", stores: clientes }]
+}
+
+/**
+ * Mostra o seletor? Para a plataforma e para ADMIN/GERENTE, sem troca de senha pendente e com
+ * 2+ lojas autorizadas.
  */
 export function canUseStoreSwitcher(session: Session | null, lojas: readonly { id: string }[]): boolean {
   if (!session?.user?.id || session.user.mustChangePassword) return false
-  if (isPlatformSession(session)) return false
-  if (!SWITCHER_ROLES.has(enterpriseRoleFromUserRole(session.user.role))) return false
+  if (!isPlatformSession(session) && !SWITCHER_ROLES.has(enterpriseRoleFromUserRole(session.user.role))) return false
   return switchableStores(session, lojas).length >= 2
 }
 

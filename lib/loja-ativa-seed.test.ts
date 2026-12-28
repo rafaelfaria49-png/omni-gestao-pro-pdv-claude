@@ -37,6 +37,18 @@ describe("resolveSeedStoreId — semente sem fallback loja-1 (DT-16)", () => {
     expect(resolveSeedStoreId(null, [{ id: null }, { id: undefined }])).toBeNull()
   })
 
+  it("sem id salvo, abre na loja padrão da conta quando ela está na lista", () => {
+    const lojas = [{ id: "loja-1" }, { id: "loja-2" }]
+    expect(resolveSeedStoreId(null, lojas, "loja-2")).toBe("loja-2")
+    expect(resolveSeedStoreId(null, lojas, "loja-excluida")).toBe("loja-1")
+    expect(resolveSeedStoreId(null, lojas, null)).toBe("loja-1")
+    expect(resolveSeedStoreId(null, [], "loja-2")).toBeNull()
+  })
+
+  it("a loja já usada neste aparelho vence a loja padrão", () => {
+    expect(resolveSeedStoreId("loja-1", [{ id: "loja-1" }, { id: "loja-2" }], "loja-2")).toBe("loja-1")
+  })
+
   it("trim no id salvo", () => {
     expect(resolveSeedStoreId("  loja-5  ", [])).toBe("loja-5")
   })

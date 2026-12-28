@@ -83,6 +83,27 @@ describe("editar usuário: o nome não é acesso", () => {
   })
 })
 
+describe("promover a administrador da loja", () => {
+  it("conta antiga de escopo vazio vira administradora da LOJA, nunca da plataforma", async () => {
+    h.rows.legado = row({ id: "legado", role: "GERENTE", accessScope: null })
+    expect((await patch("legado", { role: "ADMIN" })).status).toBe(200)
+    expect(h.update.mock.calls[0]![0]).toMatchObject({ role: "ADMIN", accessScope: "STORE", sessionVersion: { increment: 1 } })
+  })
+  it("não toca no escopo do dono antigo nem de quem já tem escopo de loja", async () => {
+    await patch("donoAntigo", { name: "X" })
+    await patch("func", { role: "ADMIN" })
+    expect(h.update.mock.calls.map(([d]) => d.accessScope)).toEqual([undefined, undefined])
+  })
+})
+
+describe("loja padrão", () => {
+  it("troca a loja original por outra quando a padrão vai junto", async () => {
+    expect((await patch("func", { allowedStoreIds: ["loja-2"], lojaId: "loja-2" })).status).toBe(200)
+    expect(h.update.mock.calls[0]![0]).toMatchObject({ lojaId: "loja-2", sessionVersion: { increment: 1 } })
+    expect(h.removed).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe("as proteções continuam", () => {
   it.each([{ role: "CAIXA" }, { active: false }, { accessScope: "STORE" }, { password: "SenhaDeTeste123" }])("conta da plataforma recusa %j", async (body) => {
     expect((await patch("dono", body)).status).toBe(403)
@@ -115,6 +136,25 @@ describe("equipe de uma loja no Master Console", () => {
   it("sem storeId, a lista geral da plataforma segue completa", async () => {
     await GET(new Request("http://localhost/api/admin/users"))
     expect(h.findMany.mock.calls[0]![0].where).toEqual({})
+  })
+  it("a plataforma não recebe a lista só de leitura", async () => {
+    const j = await (await GET(new Request("http://localhost/api/admin/users"))).json()
+    expect(j.gestores).toEqual([])
+    expect(h.findMany).toHaveBeenCalledTimes(1)
+  })
+  it("administrador de loja vê os gestores da própria loja, sem e-mail nem loja alheia", async () => {
+    h.session = adminLoja
+    h.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: "ger", name: "Gerente", role: "GERENTE", active: true, lojaId: "loja-1", adminUserStores: [{ storeId: "loja-1" }, { storeId: "loja-9" }] },
+    ])
+    const j = await (await GET(new Request("http://localhost/api/admin/users"))).json()
+    expect(j.gestores).toEqual([{ id: "ger", name: "Gerente", role: "GERENTE", active: true, storeIds: ["loja-1"] }])
+    const q = h.findMany.mock.calls[1]![0] as unknown as { where: { AND: unknown[] }; select: Record<string, unknown> }
+    expect(q.select.email).toBeUndefined()
+    expect(q.where.AND).toEqual([
+      { OR: [{ accessScope: "STORE", role: { in: ["ADMIN", "GERENTE"] } }, { accessScope: null, role: "GERENTE" }] },
+      { OR: [{ adminUserStores: { some: { storeId: { in: ["loja-1"] } } } }, { lojaId: { in: ["loja-1"] }, adminUserStores: { none: {} } }] },
+    ])
   })
   it("administrador de loja continua sem ver outra loja", async () => {
     h.session = adminLoja
