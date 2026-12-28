@@ -118,10 +118,11 @@ export async function POST(req: Request) {
     // stock-inicial-ledger pertencem ao ProductWriteService. A rota é adapter
     // HTTP fino (gate + compat + response shape) — sem Prisma write direto.
     const principal = cadastrosAuditPrincipalFromSession(gate.session)
-    const created = await createProduct(
-      { storeId, principal },
-      raw as unknown as ProductWriteInput,
-    )
+    const idempotencyKey = req.headers.get("Idempotency-Key")?.trim()
+    const context = { storeId, principal }
+    const created = idempotencyKey
+      ? await createProduct(context, raw as unknown as ProductWriteInput, undefined, { idempotencyKey })
+      : await createProduct(context, raw as unknown as ProductWriteInput)
     if (!created.ok) return mapProductWriteFailureToResponse(created, { context: "create" })
 
     await prismaEnsureConnected()

@@ -48,10 +48,10 @@ import { POST } from "./route"
 import { auth } from "@/auth"
 import { storeSession } from "@/test/fixtures/store-session"
 
-function postReq(body: Record<string, unknown>) {
+function postReq(body: Record<string, unknown>, headers: Record<string, string> = {}) {
   return new Request("http://local/api/produtos", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-assistec-loja-id": STORE },
+    headers: { "Content-Type": "application/json", "x-assistec-loja-id": STORE, ...headers },
     body: JSON.stringify(body),
   })
 }
@@ -102,6 +102,14 @@ describe("POST /api/produtos — boundary canônico (CAD-R2-007)", () => {
     expect(h.createProduct).toHaveBeenCalledTimes(1)
     const [ctx] = h.createProduct.mock.calls[0] as unknown as [{ storeId: string }]
     expect(ctx.storeId).toBe(STORE)
+  })
+
+  it("Idempotency-Key chega ao service como número da tentativa; sem ele, nada muda", async () => {
+    const body = { name: "Cabo USB-C", stock: 10, price: 25 }
+    await POST(postReq(body, { "Idempotency-Key": " tentativa-001 " }))
+    expect(h.createProduct).toHaveBeenLastCalledWith(expect.objectContaining({ storeId: STORE }), body, undefined, { idempotencyKey: "tentativa-001" })
+    await POST(postReq(body))
+    expect(h.createProduct.mock.lastCall).toHaveLength(2)
   })
 
   it("mesmo barcode na loja → service DUPLICATE vira 409 DUPLICATE_PRODUCT", async () => {

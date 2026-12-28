@@ -102,6 +102,7 @@ import { sanitizeProdutoAcessoriosMetadata } from "@/lib/acessorios/metadata"
 import type { ProdutoAcessoriosMetadataV1 } from "@/lib/acessorios/types"
 import type { CatalogoAparelhosMetadata } from "@/lib/catalogo-aparelhos/produto-metadata"
 import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync"
+import { novaTentativa } from "@/lib/produtos/tentativa-de-salvar"
 
 interface Product {
   id: string
@@ -281,6 +282,12 @@ export function GestaoProdutos({
   const [singleDeleting, setSingleDeleting] = useState(false)
   const [saveBusy, setSaveBusy] = useState(false)
   const [duplicateInfo, setDuplicateInfo] = useState<DuplicateProdutoInfo | null>(null)
+  // Salvar de novo o MESMO conteúdo depois de uma falha é a mesma tentativa: se a primeira gravou e só
+  // a resposta se perdeu, o servidor devolve aquele produto. Abrir o formulário começa outra.
+  const tentativaRef = useRef<{ conteudo: string; numero: string } | null>(null)
+  useEffect(() => {
+    if (isModalOpen) tentativaRef.current = null
+  }, [isModalOpen])
   const [isLoading, setIsLoading] = useState(true)
   const [iaSyncLoading, setIaSyncLoading] = useState(false)
   const [visionQuickScanLoading, setVisionQuickScanLoading] = useState(false)
@@ -765,6 +772,13 @@ export function GestaoProdutos({
         accessoryConfig: produtoAcessoriosMetadataFromForm(acessoriosValue),
         ...(catalogoAparelhos !== undefined ? { catalogoAparelhos } : {}),
       }
+      const conteudo = JSON.stringify(payload)
+      if (!editingProduct) {
+        if (tentativaRef.current?.conteudo !== conteudo) {
+          tentativaRef.current = { conteudo, numero: novaTentativa() }
+        }
+        headers["Idempotency-Key"] = tentativaRef.current.numero
+      }
       const res = editingProduct
         ? await fetch(
             `/api/produtos/${encodeURIComponent(editingProduct.dbId || editingProduct.id)}`,
@@ -772,14 +786,14 @@ export function GestaoProdutos({
               method: "PATCH",
               credentials: "include",
               headers,
-              body: JSON.stringify(payload),
+              body: conteudo,
             }
           )
         : await fetch("/api/produtos", {
             method: "POST",
             credentials: "include",
             headers,
-            body: JSON.stringify(payload),
+            body: conteudo,
           })
       const data = (await res.json().catch(() => null)) as
         | {
