@@ -145,7 +145,8 @@ test("R3 · Central de Correção abre em LEITURA com a escrita desligada por pa
     await page.getByRole("tablist", { name: "Visão da fila" }).getByRole("tab", { name: /Lista/ }).click();
     await page.getByRole("textbox", { name: "Buscar ordens" }).fill(codigo);
     await page.getByRole("row").filter({ hasText: codigo }).click();
-    await page.getByRole("button", { name: "Central de Correção", exact: true }).first().click();
+    await page.getByRole("button", { name: "Mais", exact: true }).click();
+    await page.getByRole("menuitem", { name: /Corrigir itens ou pagamento/ }).click();
     const dlg = page.getByRole("dialog", { name: new RegExp(`Central de Correção da OS ${codigo}`) });
     await expect(dlg).toBeVisible();
     await expect(dlg.getByTestId("central-correcao-escrita-bloqueada")).toBeVisible();

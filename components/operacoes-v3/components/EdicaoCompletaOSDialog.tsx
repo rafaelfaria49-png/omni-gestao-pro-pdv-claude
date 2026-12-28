@@ -167,6 +167,7 @@ export function EdicaoCompletaOSDialog({
   onSaved,
   onOpenCorrigirDatas,
   onOpenCentralCorrecao,
+  secaoInicial = "itens",
 }: {
   open: boolean;
   storeId: string;
@@ -175,13 +176,14 @@ export function EdicaoCompletaOSDialog({
   onSaved: () => void;
   onOpenCorrigirDatas?: () => void;
   onOpenCentralCorrecao?: () => void;
+  secaoInicial?: SecaoId;
 }) {
   const [dados, setDados] = useState<EdicaoCompletaV3 | null>(null);
   const [garantiasOriginais, setGarantiasOriginais] = useState<EdicaoCompletaV3["garantias"]>([]);
   const [versao, setVersao] = useState("");
   const [codigo, setCodigo] = useState("");
   const [podeVerCustos, setPodeVerCustos] = useState(false);
-  const [secao, setSecao] = useState<SecaoId>("itens");
+  const [secao, setSecao] = useState<SecaoId>(secaoInicial);
   const [motivo, setMotivo] = useState("");
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [revisao, setRevisao] = useState<RevisaoEdicaoV3 | null>(null);
@@ -207,7 +209,7 @@ export function EdicaoCompletaOSDialog({
     setGate(false);
     setErro(null);
     setMotivo("");
-    setSecao("itens");
+    setSecao(secaoInicial);
     setDeviceModelKey(undefined);
     setProductPickerOpen(false);
     setGiftMode(null);
@@ -228,7 +230,7 @@ export function EdicaoCompletaOSDialog({
     return () => {
       ativo = false;
     };
-  }, [open, storeId, osId]);
+  }, [open, storeId, osId, secaoInicial]);
 
   // Garantia legal irredutível — mesma regra do servidor (só coberturas alteradas; PIN não a contorna).
   const garantiaLegal = (g: EdicaoCompletaV3["garantias"][number]) => {

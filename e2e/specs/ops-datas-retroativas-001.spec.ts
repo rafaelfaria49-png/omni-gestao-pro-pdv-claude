@@ -493,13 +493,13 @@ test("V3 (paridade): OS entregue mostra as datas efetivas no workspace; Corrigir
     await expect(page.getByText(br(entrada), { exact: true }).first()).toBeVisible();
     // Nenhum leitor exibe a âncora técnica (com ou sem vírgula, em qualquer bloco).
     for (const dia of [entrada, previsao, entrega]) await expect(page.getByText(new RegExp(`${br(dia)},? 12:00`))).toHaveCount(0);
-    const etapas = page.getByRole("region", { name: "Etapas da OS" });
-    await expect(etapas.getByRole("listitem").filter({ hasText: "Recebida" })).toContainText(br(entrada));
-    await expect(etapas.getByRole("listitem").filter({ hasText: "Entregue" })).toContainText(br(entrega));
-    await expect(page.getByText("Previsão / SLA", { exact: true })).toHaveCount(0);
+    const etapas = page.getByRole("list", { name: "Andamento da O.S." });
+    await expect(etapas.getByRole("listitem").filter({ hasText: "Aberta" })).toContainText(br(entrada).slice(0, 5));
+    await expect(etapas.getByRole("listitem").filter({ hasText: "Entregue" })).toContainText(br(entrega).slice(0, 5));
     await page.screenshot({ path: test.info().outputPath("v3-workspace-1440.png") });
 
-    await page.getByRole("button", { name: "Corrigir datas", exact: true }).first().click();
+    await page.getByRole("button", { name: "Mais", exact: true }).click();
+    await page.getByRole("menuitem", { name: /Corrigir datas/ }).click();
     const dlg = page.getByRole("dialog", { name: new RegExp(`Corrigir datas · ${codigo}`) });
     await expect(dlg).toBeVisible();
     const campoEntrada = dlg.getByLabel(/^Data de entrada do aparelho/);

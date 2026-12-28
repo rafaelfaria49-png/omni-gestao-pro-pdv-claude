@@ -11,6 +11,7 @@
 // (`os-payload-lock`) — nunca regrava um snapshot lido antes de um `await`.
 //
 //   • salvarChecklistEntradaV3 — payload.checklist + evento checklist_finalizado
+//   • salvarEntradaUnicaV3     — payload.checklist + provaEntradaV3.estadoFisico (lista única)
 //   • salvarSenhaAcessoriosV3  — senhaEquipamento/Tipo + equipamento.acessorios
 //   • salvarDiagnosticoV3      — payload.diagnosticoV3 + evento diagnostico_registrado
 // ============================================================================
@@ -20,13 +21,15 @@ import type { Session } from "next-auth";
 import type { Prisma } from "@/generated/prisma";
 import type { EventoTimeline, EventoTipo, OrdemServico } from "@/types/os";
 import { prisma } from "@/lib/prisma";
+import { lerProvaEntradaV3 } from "./prova-entrada-model";
 import { mutarPayloadOSV3, travarLinhaOSV3 } from "./os-payload-lock";
 import { auth } from "@/auth";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { erroConflitoConcorrenciaV3 } from "@/lib/operacoes-v4/entrada-form";
+import { aplicarEntradaUnicaV3, contarEntradaV3, type MudancasEntradaV3 } from "./entrada-unica-model";
 import type { ChecklistEntradaItemV3, ChecklistEstadoV3, DiagnosticoTecnicoV3, SenhaTipoV3 } from "./workspace-model";
-import { checklistEntradaSchemaV3, diagnosticoSchemaV3, exigirEntradaValidaV3, senhaAcessoriosSchemaV3 } from "./limites-entrada-model";
+import { checklistEntradaSchemaV3, diagnosticoSchemaV3, entradaUnicaSchemaV3, exigirEntradaValidaV3, senhaAcessoriosSchemaV3 } from "./limites-entrada-model";
 
 type OSPayloadFull = OrdemServico & Record<string, unknown>;
 
@@ -129,6 +132,31 @@ export async function salvarChecklistEntradaV3(
   });
   revalidatePath("/dashboard/operacoes-v3");
   return saida;
+}
+
+/**
+ * Lista única "Como o aparelho chegou": recebe só os itens que mudaram e aplica sobre a
+ * O.S. mais recente. O estado físico só é tocado quando muda de verdade.
+ */
+export async function salvarEntradaUnicaV3(storeId: string, osId: string, mudancas: MudancasEntradaV3): Promise<OrdemServico> {
+  const { sid, id, session } = await autorizar(storeId, osId);
+  exigirEntradaValidaV3(entradaUnicaSchemaV3, mudancas ?? {}, "lista de entrada");
+  const operador = operadorLabel(session);
+  return mutar(sid, id, (payload) => {
+    const { checklist, estadoFisico } = aplicarEntradaUnicaV3(payload, mudancas ?? {});
+    const { conferidos, defeitos, total } = contarEntradaV3(checklist);
+    const agora = nowIso();
+    const prova = payload.provaEntradaV3 && typeof payload.provaEntradaV3 === "object" ? (payload.provaEntradaV3 as Record<string, unknown>) : null;
+    return {
+      ...payload,
+      checklist,
+      ...(estadoFisico
+        ? { provaEntradaV3: { ...lerProvaEntradaV3(payload), ...prova, estadoFisico, versao: prova?.versao || 1, criadoEm: prova?.criadoEm || agora, criadoPor: prova?.criadoPor || operador, atualizadoEm: agora } }
+        : {}),
+      timeline: appendTimeline(payload, makeEvento("checklist_finalizado", operador, `Conferiu como o aparelho chegou: ${conferidos} de ${total} itens, ${defeitos} com defeito.`)),
+      atualizadoEm: agora,
+    } as unknown as OSPayloadFull;
+  });
 }
 
 export async function salvarSenhaAcessoriosV3(

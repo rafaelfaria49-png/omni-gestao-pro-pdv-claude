@@ -9,20 +9,16 @@
 
 import { useCallback, useState } from "react";
 import type { OrdemServico } from "@/types/os";
-import {
-  salvarChecklistEntradaV3,
-  salvarDiagnosticoV3,
-  salvarSenhaAcessoriosV3,
-} from "@/lib/operacoes-v3/workspace-actions";
-import type { ChecklistEntradaItemV3, SenhaTipoV3 } from "@/lib/operacoes-v3/workspace-model";
+import { salvarDiagnosticoV3, salvarEntradaUnicaV3 } from "@/lib/operacoes-v3/workspace-actions";
+import type { MudancasEntradaV3 } from "@/lib/operacoes-v3/entrada-unica-model";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 
-export type WorkspaceAcaoV3 = "checklist" | "senha" | "diagnostico";
+export type WorkspaceAcaoV3 = "entrada" | "diagnostico";
 
 export interface WorkspaceV3Actions {
   pending: WorkspaceAcaoV3 | null;
   error: string | null;
-  salvarChecklist: (itens: ChecklistEntradaItemV3[]) => Promise<boolean>;
-  salvarSenhaAcessorios: (input: { senha: string; senhaTipo: SenhaTipoV3; acessorios: string[] }) => Promise<boolean>;
+  salvarEntrada: (mudancas: MudancasEntradaV3) => Promise<boolean>;
   salvarDiagnostico: (input: { inicial: string; final: string; causa: string; solucao: string }) => Promise<boolean>;
 }
 
@@ -46,7 +42,7 @@ export function useWorkspaceV3(
         onSuccess?.(updated);
         return true;
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Não foi possível salvar.");
+        setError(mensagemErroCadastro(e, "Não foi possível salvar. Atualize a O.S. e tente de novo."));
         return false;
       } finally {
         setPending(null);
@@ -55,12 +51,8 @@ export function useWorkspaceV3(
     [storeId, osId, onSuccess],
   );
 
-  const salvarChecklist = useCallback(
-    (itens: ChecklistEntradaItemV3[]) => run("checklist", (sid, id) => salvarChecklistEntradaV3(sid, id, itens)),
-    [run],
-  );
-  const salvarSenhaAcessorios = useCallback(
-    (input: { senha: string; senhaTipo: SenhaTipoV3; acessorios: string[] }) => run("senha", (sid, id) => salvarSenhaAcessoriosV3(sid, id, input)),
+  const salvarEntrada = useCallback(
+    (mudancas: MudancasEntradaV3) => run("entrada", (sid, id) => salvarEntradaUnicaV3(sid, id, mudancas)),
     [run],
   );
   const salvarDiagnostico = useCallback(
@@ -68,5 +60,5 @@ export function useWorkspaceV3(
     [run],
   );
 
-  return { pending, error, salvarChecklist, salvarSenhaAcessorios, salvarDiagnostico };
+  return { pending, error, salvarEntrada, salvarDiagnostico };
 }
