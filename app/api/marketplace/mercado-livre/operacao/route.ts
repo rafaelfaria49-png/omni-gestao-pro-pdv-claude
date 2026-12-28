@@ -8,7 +8,7 @@ import { meliError, meliJson, requireMeliConfig } from "@/lib/marketplace/mercad
 import { identifier, numericId, orderSearch, state, timestamp, unsigned } from "@/lib/marketplace/mercado-livre/lifecycle/contracts"
 import { fingerprint } from "@/lib/marketplace/mercado-livre/lifecycle/orders"
 import { enqueue, replayLifecycleJob } from "@/lib/marketplace/mercado-livre/lifecycle/queue"
-import { lifecycleRuntime } from "@/lib/marketplace/mercado-livre/lifecycle/runtime"
+import { orderReadRuntime } from "@/lib/marketplace/mercado-livre/lifecycle/runtime"
 import { receivePhysicalReturn } from "@/lib/marketplace/mercado-livre/lifecycle/stock"
 import { workLifecycleJob } from "@/lib/marketplace/mercado-livre/lifecycle/worker"
 import { prisma } from "@/lib/prisma"
@@ -35,6 +35,8 @@ const body = z.discriminatedUnion("action", [
 
 type Scope = { storeId: string; sellerId: string; appId: string; source: "synthetic" | "official" }
 const pageSize = 20
+// Com pedidos reais, só consulta. Uma ação nova nasce recusada até entrar aqui.
+const orderReadActions = new Set(["overview", "detail", "import", "refresh", "process", "replay"])
 
 function safePackProjection(value: Prisma.JsonValue): Prisma.JsonValue {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value
@@ -109,9 +111,9 @@ export async function POST(req: Request) {
     const parsed = body.safeParse(await req.json().catch(() => null))
     if (!parsed.success || new URL(req.url).search) throw new MeliFailure("invalid_request")
     const input = parsed.data
-    const runtime = lifecycleRuntime()
+    const runtime = orderReadRuntime()
     if (!runtime && input.action === "overview") return meliJson({ enabled: false })
-    if (!runtime) throw new MeliFailure("not_configured")
+    if (!runtime || (runtime.source !== "synthetic" && !orderReadActions.has(input.action))) throw new MeliFailure("not_configured")
     const config = requireMeliConfig(req, gate.storeId)
     const [sellerId, connection] = await Promise.all([
       reservedMercadoLivreSeller(prisma, gate.storeId, config),

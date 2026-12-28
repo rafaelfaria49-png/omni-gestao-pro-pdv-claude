@@ -1,5 +1,6 @@
 import "server-only"
 import { z } from "zod"
+import { communicationFailure, logFailure, parse, routeName } from "../adapter"
 import { MeliFailure } from "../errors"
 import { parseMeliJson } from "../meli-json"
 import {
@@ -65,6 +66,7 @@ export class LifecycleProvider {
   private async get<Output>(path: string, schema: z.ZodType<Output, z.ZodTypeDef, unknown>, allowMissing = false) {
     const url = new URL(path, api)
     if (url.origin !== api || url.hash || url.username || url.password) throw new MeliFailure("invalid_request")
+    const route = routeName(path)
     try {
       const response = await fetch(url, {
         method: "GET",
@@ -75,15 +77,20 @@ export class LifecycleProvider {
       })
       if (!response.ok) void response.body?.cancel().catch(() => {})
       if (response.status === 401) throw new MeliFailure("reconnect_required")
-      if (response.status === 403) throw new MeliFailure("insufficient_permissions")
+      if (response.status === 403) {
+        logFailure({ event: "permission_denied", reason: "http_403" }, [route])
+        throw new MeliFailure("insufficient_permissions")
+      }
       if (response.status === 429) throw new MeliFailure("rate_limited", retryAfterSeconds(response.headers.get("Retry-After")))
       if ((response.status === 404 || response.status === 410) && allowMissing) return null
-      if (!response.ok) throw new MeliFailure("communication_error")
-      const payload = schema.safeParse(await readJson(response))
-      if (!payload.success) throw new MeliFailure("communication_error")
-      return payload.data
+      if (!response.ok) throw communicationFailure("http", [route, `status:${response.status}`])
+      const payload = await readJson(response).catch((error) => {
+        throw communicationFailure("json", [route, `status:${response.status}`, error instanceof Error ? error.name : "unknown"])
+      })
+      return parse(schema, payload, route)
     } catch (error) {
-      throw error instanceof MeliFailure ? error : new MeliFailure("communication_error")
+      if (error instanceof MeliFailure) throw error
+      throw communicationFailure("network", [route, error instanceof Error ? error.name : "unknown"])
     }
   }
 

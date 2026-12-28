@@ -23,7 +23,8 @@ async function readOrder(provider: LifecycleProvider, scope: ReadContext, extern
   const snapshot = await provider.order(externalId)
   return async (tx) => {
     const outcome = await persistOrder(tx, scope, snapshot)
-    if (!outcome) {
+    // A consulta de pedidos reais não inclui pós-venda.
+    if (!outcome && scope.source === "synthetic") {
       await enqueue(tx, scope, "after_sale", jobId, { kind: "order", resourceId: externalId })
       if (snapshot.pack) await enqueue(tx, scope, "after_sale", `${jobId}:pack`, { kind: "pack", resourceId: snapshot.pack.id })
       if (snapshot.shipment) await enqueue(tx, scope, "after_sale", `${jobId}:shipment`, { kind: "shipment", resourceId: snapshot.shipment.id })

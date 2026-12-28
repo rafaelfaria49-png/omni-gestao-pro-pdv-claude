@@ -55,6 +55,32 @@ describe("contratos de leitura M03–M07", () => {
     expect(get).toHaveBeenCalledTimes(1)
   })
 
+  it("registra só a rota, o campo e o tipo quando o canal recusa ou muda o formato do pedido", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const provider = new LifecycleProvider("fixture-token", "745001")
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ message: "comprador@example.invalid" }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({
+        id: orderId, seller: { id: 745001 }, status: "paid", date_created: time, currency_id: "BRL", total_amount: 10,
+        buyer: { nickname: "COMPRADOR" }, order_items: [{ item: { id: "MLB991", title: "Título reservado" }, quantity: "2", unit_price: 10 }],
+      }))
+      .mockResolvedValueOnce(Response.json({}, { status: 500 }))
+      .mockResolvedValueOnce(new Response("<html>"))
+      .mockRejectedValueOnce(new TypeError("fetch failed")))
+    await expect(provider.order(orderId)).rejects.toMatchObject({ code: "insufficient_permissions" })
+    for (let index = 0; index < 4; index += 1) await expect(provider.order(orderId)).rejects.toMatchObject({ code: "communication_error" })
+    const lines = warn.mock.calls.map(([line]) => JSON.parse(String(line)))
+    warn.mockRestore()
+    const event = "marketplace.mercado_livre.communication_error"
+    expect(lines).toEqual([
+      { event: "marketplace.mercado_livre.permission_denied", reason: "http_403", details: ["/orders/id"] },
+      { event, reason: "schema", details: ["/orders/id", "last_updated:invalid_type:undefined", "order_items.0.quantity:invalid_type:string"] },
+      { event, reason: "http", details: ["/orders/id", "status:500"] },
+      { event, reason: "json", details: ["/orders/id", "status:200", "SyntaxError"] },
+      { event, reason: "network", details: ["/orders/id", "TypeError"] },
+    ])
+  })
+
   it("bloqueia datasource remoto ou de produção para o fluxo de estoque", () => {
     const database = "postgresql://fixture@127.0.0.1:57439/omni_meli_lifecycle_ci"
     const env = { DATABASE_URL: database, DIRECT_URL: database }

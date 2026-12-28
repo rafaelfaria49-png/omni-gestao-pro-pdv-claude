@@ -35,6 +35,8 @@ const labels: Record<string, string> = {
   resellable: "Apto para revenda", damaged: "Avariado", ineligible: "Indisponível para revenda",
 }
 const label = (value: string) => labels[value] ?? value.replaceAll("_", " ")
+const itemState = ({ condition, productId }: { condition: string; productId: string | null }) =>
+  condition !== "activation_blocked" ? label(condition) : productId ? "Consulta, sem reserva de estoque" : label("unlinked")
 const date = (value: string) => new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
 const money = (value: number, currency: string) => new Intl.NumberFormat("pt-BR", { style: "currency", currency }).format(value)
 const boundary = (value: string, end = false) => new Date(`${value}T${end ? "23:59:59.999" : "00:00:00"}`).toISOString()
@@ -180,12 +182,14 @@ export function MercadoLivreOperations({ storeId }: { storeId: string }) {
       "Configuração salva.")
   }
 
+  const official = data?.source === "official"
   return <section aria-labelledby="meli-operation-title" className="space-y-4" id="pedidos-marketplace">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-3">
         <span className="rounded-lg bg-primary/10 p-2.5 text-primary"><ShoppingCart className="size-5" aria-hidden /></span>
         <div><h2 className="font-display text-xl font-semibold" id="meli-operation-title">Pedidos do Mercado Livre</h2>
-          <p className="text-sm text-muted-foreground">Homologação oficial pendente{data?.source === "synthetic" ? " · Dados sintéticos" : ""}</p></div>
+          <p className="text-sm text-muted-foreground">{official ? "Pedidos reais da conta conectada, sem mexer no estoque nem nas vendas da loja"
+            : `Homologação oficial pendente${data?.source === "synthetic" ? " · Dados sintéticos" : ""}`}</p></div>
       </div>
       {data?.enabled && <Button variant="outline" size="sm" disabled={busy} onClick={() => void run()}>
         <RefreshCw className="size-4" aria-hidden /> Atualizar painel
@@ -200,7 +204,7 @@ export function MercadoLivreOperations({ storeId }: { storeId: string }) {
     {data?.enabled && <>
       <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3 text-sm">
         <Activity className="size-4 text-primary" aria-hidden /> {label(data.connection ?? "not_configured")}
-        <span className="rounded-md border px-2 py-0.5 text-xs">Modo sombra</span>
+        <span className="rounded-md border px-2 py-0.5 text-xs">{official ? "Somente leitura" : "Modo sombra"}</span>
         {data.jobs?.[0] && <span className="text-muted-foreground">Última atividade {date(data.jobs[0].updatedAt)}</span>}
       </div>
       {!data.canRead && <p className="text-sm text-muted-foreground">Conecte um vendedor autorizado para consultar o canal.</p>}
@@ -250,7 +254,7 @@ export function MercadoLivreOperations({ storeId }: { storeId: string }) {
             {order.items.map((item) => <li key={item.lineKey} className="space-y-1 py-3 text-sm">
               <p className="font-medium">{item.title} <span className="text-muted-foreground">× {item.quantity}</span></p>
               <p className="break-words text-xs text-muted-foreground">{item.listingId}{item.variationId && ` / variante ${item.variationId}`}
-                {item.productId && ` · Produto ${item.productId}`}{item.variantId && ` / ${item.variantId}`} · {label(item.condition)}</p>
+                {item.productId && ` · Produto ${item.productId}`}{item.variantId && ` / ${item.variantId}`} · {itemState(item)}</p>
               {item.allocations.map((allocation) => <div key={allocation.depositoId} className="text-xs text-muted-foreground">
                 <p>{data.deposits?.find((dep) => dep.id === allocation.depositoId)?.nome ?? allocation.depositoId}
                   {` · ${allocation.reserved} reservados · ${allocation.shipped} baixados · ${allocation.restored} recompostos`}</p>
@@ -270,7 +274,7 @@ export function MercadoLivreOperations({ storeId }: { storeId: string }) {
             </li>)}</ul>
           </details>
         </Section>}
-        <div className="grid gap-4 xl:grid-cols-2">
+        {!official && <div className="grid gap-4 xl:grid-cols-2">
           <Section title="Disponibilidade em modo sombra">
             <p className="mb-3 text-sm text-muted-foreground">Compare propostas por anúncio com a quantidade registrada no catálogo sintético.</p>
             {data.policy && <form key={JSON.stringify(data.policy)} className="space-y-3" onSubmit={savePolicy}>
@@ -306,7 +310,7 @@ export function MercadoLivreOperations({ storeId }: { storeId: string }) {
             <p className="mt-3 flex gap-2 text-sm text-muted-foreground"><PackageCheck className="size-4 shrink-0" aria-hidden />
               Cancelamentos e liberações de reserva aparecem no detalhe do pedido.</p>
           </Section>
-        </div>
+        </div>}
         <Section title="Fila de processamento e auditoria">
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void run({ action: "process" }, "Fila atualizada.", order?.externalId)}>Processar próximo</Button>
