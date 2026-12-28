@@ -111,6 +111,17 @@ describe("rodapé do cupom", () => {
 })
 
 describe("loja principal", () => {
+  it("só a unidade em uso leva a etiqueta Em uso, e ela acompanha a troca", async () => {
+    await abrir()
+    const cartao = (nome: string) => screen.getByText(nome).closest('[role="button"]')!
+    expect(screen.getAllByText("Em uso")).toHaveLength(1)
+    expect(cartao("Loja Um").textContent).toContain("Em uso")
+    fireEvent.click(cartao("Loja Dois"))
+    await screen.findByDisplayValue("Loja Dois")
+    expect(screen.getAllByText("Em uso")).toHaveLength(1)
+    expect(cartao("Loja Dois").textContent).toContain("Em uso")
+  })
+
   it("a loja do cliente, primeira por id, não recebe a etiqueta Principal", async () => {
     await abrir()
     const etiquetas = screen.getAllByText("Principal")

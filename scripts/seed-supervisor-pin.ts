@@ -13,7 +13,7 @@
  *  - Se NÃO existir, cria um User { role: "ADMIN", pinHash: hash(PIN), pin: marcador opaco }.
  *  - O PIN real NUNCA é gravado em User.pin nem impresso nos logs.
  *
- * Alterações posteriores: Master Console (`/dashboard/master-console`).
+ * Alterações posteriores: Gestão da Rede (`/dashboard/unidades`).
  */
 
 import { PrismaClient } from "../generated/prisma"

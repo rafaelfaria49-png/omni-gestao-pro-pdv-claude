@@ -108,6 +108,8 @@ export function Topbar({ focusMode = false }: { focusMode?: boolean }) {
     if (pathname.includes("/financeiro")) return "Financeiro";
     if (pathname.includes("/vendas") || pathname.includes("/pdv-next")) return "Vendas & Caixa";
     if (pathname.includes("/configuracoes")) return "Configurações";
+    if (pathname.includes("/unidades")) return "Gestão da Rede";
+    if (pathname.includes("/plataforma")) return "Clientes piloto";
     if (pathname.includes("/relatorios")) return "Relatórios";
     if (pathname.includes("/ia-mestre")) return "IA Mestre";
     if (pathname.includes("/marketplace")) return "Marketplace";

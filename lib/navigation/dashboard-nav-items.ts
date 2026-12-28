@@ -2,7 +2,6 @@ import {
   LayoutDashboard,
   Sparkles,
   Megaphone,
-  Crown,
   ShoppingCart,
   Activity,
   Wallet,
@@ -91,14 +90,8 @@ const assistentesNavItems: DashboardNavItem[] = [
 /** Atividades do dia a dia da loja, também usadas no início de quem não vê o painel de gestão. */
 export const hubsNavItems: DashboardNavItem[] = [...atendimentoNavItems, ...cadastrosNavItems, ...dinheiroNavItems]
 
-const administrationNavItems: DashboardNavItem[] = [
+export const administrationNavItems: DashboardNavItem[] = [
   { to: "/dashboard/plataforma", label: "Clientes piloto", icon: Store, visible: (p) => p.platformAuthority === true },
-  {
-    to: "/dashboard/master-console",
-    label: "Master Console",
-    icon: Crown,
-    visible: (p) => p.admin.masterConsole,
-  },
   {
     to: "/dashboard/unidades",
     label: "Gestão da Rede",

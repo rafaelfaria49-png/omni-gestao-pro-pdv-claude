@@ -129,7 +129,7 @@ export const SETTINGS_SECTIONS: SectionItem[] = [
   {
     id: "financeiro",
     label: "Financeiro",
-    description: "Juros, parcelas e relatórios",
+    description: "Meta de faturamento e contas",
     icon: Wallet,
     platformGroup: "financas",
     clientGroup: "operacao-conta",

@@ -45,7 +45,7 @@ export function SupervisorPinCard() {
         return
       }
       if (!r.ok) {
-        setStatus({ state: "error", message: `Falha ao consultar status (HTTP ${r.status}).` })
+        setStatus({ state: "error", message: "Não foi possível consultar o PIN. Tente de novo em instantes." })
         return
       }
       const j = (await r.json()) as { exists?: boolean; isDefault?: boolean; name?: string | null }
@@ -115,7 +115,7 @@ export function SupervisorPinCard() {
         toast({
           variant: "destructive",
           title: "Não foi possível trocar o PIN",
-          description: j?.error || `HTTP ${r.status}`,
+          description: j?.error || "Tente de novo em instantes.",
         })
         return
       }
@@ -144,11 +144,11 @@ export function SupervisorPinCard() {
         </div>
         <div className="min-w-0 flex-1">
           <h3 className="text-base font-semibold tracking-tight text-foreground">
-            PIN do Supervisor (PDV)
+            PIN do supervisor (PDV)
           </h3>
           <p className="mt-0.5 text-sm text-muted-foreground">
             Usado no PDV para autorizar desconto manual, remoção de item e
-            limpeza do carrinho.
+            limpeza do carrinho. É um PIN só para todas as unidades.
           </p>
         </div>
       </header>
@@ -169,14 +169,11 @@ export function SupervisorPinCard() {
 
       {status.state === "missing" && (
         <div className="mt-5 rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm text-warning-foreground">
-          <p className="font-medium">Nenhum supervisor configurado.</p>
+          <p className="font-medium">Ainda não existe PIN de supervisor.</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Rode no servidor:{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              npm run db:seed-supervisor-pin
-            </code>
-            . Isso cria um usuário <strong>ADMIN</strong> com o PIN padrão e
-            permite alterar aqui depois.
+            Quem cuida do servidor cria o primeiro PIN uma única vez (comando{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">db:seed-supervisor-pin</code>).
+            Depois disso, a troca é feita aqui.
           </p>
         </div>
       )}
@@ -194,7 +191,7 @@ export function SupervisorPinCard() {
             </div>
             <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm">
               <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                Estado do PIN
+                Situação do PIN
               </p>
               <div className="mt-1 flex items-center gap-1.5 font-medium">
                 {status.isDefault ? (
@@ -222,8 +219,8 @@ export function SupervisorPinCard() {
                 Altere o PIN padrão após a primeira configuração.
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                O PIN padrão é apenas para bootstrap. Troque por um valor
-                conhecido apenas pela gerência da loja.
+                O PIN padrão serve só para o primeiro uso. Troque por um que
+                apenas a gerência conheça.
               </p>
             </div>
           )}

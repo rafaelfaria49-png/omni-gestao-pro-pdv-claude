@@ -29,37 +29,37 @@ beforeEach(() => { h.user = { id: "dono", platformAuthority: true }; h.gestores 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const editar = async (n: number) => { fireEvent.click(screen.getAllByTitle("Editar")[n]!); await screen.findByRole("dialog") }
-const guardar = () => fireEvent.click(screen.getByRole("button", { name: "Guardar" }))
+const salvar = () => fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
 const nome = (v: string) => fireEvent.change(screen.getByPlaceholderText("Nome completo"), { target: { value: v } })
 
-describe("editar utilizador", () => {
+describe("editar usuário", () => {
   it("dono: só o nome aparece e é enviado", async () => {
     await editar(0)
     expect(screen.getByText(/Aqui só o nome pode ser alterado/)).toBeTruthy()
     expect(screen.queryByText("Unidades com acesso")).toBeNull()
     expect(screen.queryByText("Nova senha (opcional)")).toBeNull()
-    nome("Dono Novo"); guardar()
+    nome("Dono Novo"); salvar()
     await waitFor(() => expect(enviados).toEqual([{ url: "/api/admin/users/dono", body: { name: "Dono Novo" } }]))
   })
   it.each([[1, "ger"], [2, "antigo"]])("mudar só o nome envia só o nome (conta %i)", async (n, id) => {
     await editar(n)
     nome("Outro")
     expect(screen.queryByText(/encerra a sessão aberta/)).toBeNull()
-    guardar()
+    salvar()
     await waitFor(() => expect(enviados).toEqual([{ url: `/api/admin/users/${id}`, body: { name: "Outro" } }]))
   })
   it("mudar as unidades avisa que a sessão será encerrada e envia as unidades", async () => {
     await editar(1)
     fireEvent.click(screen.getByLabelText("Loja Dois"))
     expect(screen.getByText(/encerra a sessão aberta/)).toBeTruthy()
-    guardar()
+    salvar()
     await waitFor(() => expect(enviados).toEqual([{ url: "/api/admin/users/ger", body: { name: "Gerente", allowedStoreIds: ["loja-1", "loja-2"] } }]))
   })
   it("trocar a loja original por outra leva a loja padrão junto", async () => {
     await editar(1)
     fireEvent.click(screen.getByLabelText("Loja Dois"))
     fireEvent.click(screen.getByLabelText("Loja Um"))
-    guardar()
+    salvar()
     await waitFor(() => expect(enviados[0]?.body).toEqual({ name: "Gerente", allowedStoreIds: ["loja-2"], lojaId: "loja-2" }))
   })
   it("com duas lojas, dá para escolher a padrão; com uma, a escolha nem aparece", async () => {
@@ -68,7 +68,7 @@ describe("editar utilizador", () => {
     fireEvent.click(screen.getByLabelText("Loja Dois"))
     expect((screen.getByLabelText("Loja padrão: Loja Um") as HTMLInputElement).checked).toBe(true)
     fireEvent.click(screen.getByLabelText("Loja padrão: Loja Dois"))
-    guardar()
+    salvar()
     await waitFor(() => expect(enviados[0]?.body).toEqual({ name: "Gerente", allowedStoreIds: ["loja-1", "loja-2"], lojaId: "loja-2" }))
   })
 })
@@ -84,11 +84,11 @@ describe("lista da equipe", () => {
   })
   it("com a loja filtrada, a conta nova já vem com ela marcada e como padrão", async () => {
     fireEvent.change(screen.getByLabelText("Mostrar a equipe de"), { target: { value: "loja-1" } })
-    fireEvent.click(screen.getAllByRole("button", { name: /Adicionar utilizador/ })[0]!)
+    fireEvent.click(screen.getAllByRole("button", { name: /Adicionar usuário/ })[0]!)
     await screen.findByRole("dialog")
     nome("Nova Pessoa")
     fireEvent.change(screen.getByPlaceholderText("email@empresa.com"), { target: { value: "nova@exemplo.test" } })
-    fireEvent.click(screen.getByRole("button", { name: "Criar utilizador" }))
+    fireEvent.click(screen.getByRole("button", { name: "Criar usuário" }))
     await waitFor(() => expect(enviados[0]?.body).toMatchObject({ email: "nova@exemplo.test", allowedStoreIds: ["loja-1"], lojaId: "loja-1" }))
   })
   it("dono não vê o quadro de leitura", () => {

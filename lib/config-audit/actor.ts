@@ -5,7 +5,7 @@ import { requireAdmin } from "@/lib/require-admin"
 import type { ConfigAuditActor } from "./types"
 
 export function actorFromSession(session: Session): ConfigAuditActor {
-  const name = session.user.name?.trim() || session.user.email?.trim() || "utilizador"
+  const name = session.user.name?.trim() || session.user.email?.trim() || "usuário"
   const email = session.user.email?.trim() || null
   const label = email && email !== name ? `${name} (${email})` : name
   return {
