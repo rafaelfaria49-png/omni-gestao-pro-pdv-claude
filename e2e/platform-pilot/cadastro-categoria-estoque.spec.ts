@@ -9,6 +9,11 @@ import { BASIC_MODULE_ACCESS } from "../../lib/auth/access-policy"
  * experiência do cliente (STORE padaria com pacote básico) e na visão interna.
  * Banco descartável da suíte, NextAuth real, build de produção + next start.
  * Toda escrita passa pela aplicação; o banco só é lido para conferir persistência.
+ *
+ * As rotas interceptadas ficam ligadas até o fim de cada teste, sem `page.unroute`: cada uma só mexe
+ * no POST que descreve. Desligar a interceptação com uma Server Action saindo perde esse POST no
+ * Chromium (não chega ao servidor nem falha), e o Next envia uma action por vez: a próxima, como
+ * salvar o produto, fica esperando para sempre.
  */
 const baseURL = process.env.PILOT_BASE_URL!
 const database = "postgresql://platform_pilot:isolated_ci_only@127.0.0.1:5432/platform_pilot_isolated"
@@ -186,7 +191,6 @@ test("cliente: Nova categoria explícita, sem duplicar, selecionada e disponíve
   await expect(categoria).toHaveValue("")
   release()
   await expect(dialog).toHaveCount(0)
-  await page.unroute("**/dashboard/cadastros-v2**")
   await expect(categoria).toHaveValue(name)
   await expect(editor.getByText(`Categoria "${name}" salva nesta loja e selecionada.`)).toBeVisible()
   await expect(novaCategoria).toBeFocused()
@@ -270,7 +274,6 @@ test("cliente: cancelar preserva o rascunho; falha do writer não cria categoria
   await dialog.getByRole("button", { name: "Salvar categoria" }).click()
   await expect(dialog.getByRole("alert")).toContainText("Não foi possível confirmar a criação da categoria")
   await expect(dialog.getByRole("textbox", { name: "Nome da categoria" })).toHaveValue("Falha CC")
-  await page.unroute("**/dashboard/cadastros-v2**")
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
   await expect(editor.getByRole("textbox", { name: "Categoria", exact: true })).toHaveValue("")
@@ -296,7 +299,6 @@ test("permissão insuficiente: loja adulterada e sessão sem Cadastros são recu
   await dialog.getByRole("textbox", { name: "Nome da categoria" }).fill("Invasora CC")
   await dialog.getByRole("button", { name: "Salvar categoria" }).click()
   await expect(dialog.getByRole("alert")).toContainText("Não foi possível confirmar a criação da categoria")
-  await page.unroute("**/dashboard/cadastros-v2**")
   expect(await categoryCount(A, "Invasora CC")).toBe(0)
   expect(await categoryCount(B, "Invasora CC")).toBe(0)
   await page.keyboard.press("Escape")
@@ -332,7 +334,6 @@ test("estoque UN: movimentação pelo writer canônico, ficha e lista releem; sa
   await movement.getByRole("button", { name: "Registrar entrada" }).click()
   await expect(movement.getByRole("alert")).toContainText("Não foi possível confirmar a entrada")
   await expect(movement.getByRole("status")).toHaveCount(0)
-  await page.unroute("**/dashboard/cadastros-v2**")
   expect(await db.movimentacaoEstoque.count({ where: { storeId: A, produtoId: PRODUCTS.un.id } })).toBe(0)
   expect((await db.produto.findUniqueOrThrow({ where: { id: PRODUCTS.un.id } })).stock).toBe(0)
 
@@ -512,4 +513,78 @@ test("cliente: o mesmo salvamento enviado duas vezes grava um produto só; na de
   await expect(success.first()).toBeVisible()
   await expect(row).toHaveCount(1)
   expect(await saved()).toEqual([product])
+})
+
+test("tela antiga de estoque: pedido repetido e novo clique depois de perder a resposta gravam um produto só", async ({ page }) => {
+  await setupPage(page, await loginOwner(A))
+  await page.goto("/dashboard/estoque")
+  const name = "Pão sintético CC tela antiga"
+  await page.getByRole("button", { name: "Novo Produto ou Serviço", exact: true }).click()
+  const form = page.getByRole("dialog", { name: "Novo Produto ou Serviço" })
+  await form.getByLabel("Nome do Item *").fill(name)
+  await form.getByLabel("Preço de Venda (R$) *").fill("2.5")
+  await form.getByRole("tab", { name: "Controle" }).click()
+  await form.getByLabel("Estoque Atual").fill("5")
+
+  // Primeiro clique: duas cópias do mesmo pedido chegam ao servidor e nenhuma resposta volta à tela.
+  const answers: Array<{ status: number; id?: string }> = []
+  await page.route("**/api/produtos", async (route) => {
+    if (route.request().method() !== "POST" || answers.length) return route.fallback()
+    const copies = await Promise.all([route.fetch(), route.fetch()])
+    for (const copy of copies) answers.push({ status: copy.status(), id: (await copy.json())?.produto?.id })
+    await route.abort("connectionreset")
+  })
+  const save = form.getByRole("button", { name: "Cadastrar Item", exact: true })
+  await save.click()
+  await expect(page.getByText("Não foi possível salvar", { exact: true }).first()).toBeVisible()
+  expect(answers.map((a) => a.status)).toEqual([201, 201])
+
+  // Segundo clique, sem mudar nada: é a mesma tentativa.
+  await save.click()
+  await expect(page.getByText("Item cadastrado", { exact: true }).first()).toBeVisible()
+  const saved = await db.produto.findMany({ where: { storeId: A, name }, select: { id: true, stock: true } })
+  expect(saved).toEqual([{ id: answers[0].id, stock: 5 }])
+  expect(answers[1].id).toBe(saved[0].id)
+  expect(await db.movimentacaoEstoque.count({ where: { storeId: A, produtoId: saved[0].id } })).toBe(1)
+
+  // Abrir o formulário de novo é outro cadastro, mesmo com os mesmos dados.
+  await expect(form).toHaveCount(0)
+  await page.getByRole("button", { name: "Novo Produto ou Serviço", exact: true }).click()
+  await form.getByLabel("Nome do Item *").fill(name)
+  await form.getByLabel("Preço de Venda (R$) *").fill("2.5")
+  await form.getByRole("tab", { name: "Controle" }).click()
+  await form.getByLabel("Estoque Atual").fill("5")
+  await save.click()
+  await form.getByRole("button", { name: "Cadastrar mesmo assim" }).click()
+  await expect(form).toHaveCount(0)
+  expect(await db.produto.count({ where: { storeId: A, name } })).toBe(2)
+})
+
+test("inventário: cadastro rápido enviado duas vezes conta o produto novo, sem dizer que já existia", async ({ page }) => {
+  await setupPage(page, await loginOwner(A))
+  await page.goto("/dashboard/estoque/inventario")
+  await page.getByRole("tab", { name: "Contagem" }).click()
+  await page.getByRole("button", { name: "Iniciar inventário", exact: true }).click()
+  const barcode = "7891000000017", name = "Pão sintético CC bipado"
+  const scan = page.getByPlaceholder("Bipe ou digite o código e pressione Enter")
+  await scan.fill(barcode)
+  await scan.press("Enter")
+  await page.getByRole("button", { name: "Cadastrar rápido", exact: true }).click()
+  const form = page.getByRole("dialog", { name: "Cadastrar rápido" })
+  await form.getByLabel("Nome do produto").fill(name)
+  await form.getByLabel("Preço de venda (R$)").fill("2.5")
+
+  // A tela recebe a resposta da segunda cópia: antes, ela dizia "já cadastrado".
+  await page.route("**/api/produtos", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    await route.fetch()
+    await route.fulfill({ response: await route.fetch() })
+  })
+  await form.getByRole("button", { name: "Cadastrar e vincular" }).click()
+  await expect(page.getByText("Produto cadastrado e contado", { exact: true }).first()).toBeVisible()
+  await expect(page.getByText("Produto já cadastrado", { exact: true })).toHaveCount(0)
+  const [product, ...repeated] = await db.produto.findMany({ where: { storeId: A, barcode }, select: { id: true, name: true, stock: true } })
+  expect(repeated).toEqual([])
+  expect(product).toMatchObject({ name, stock: 1 })
+  expect(await db.movimentacaoEstoque.count({ where: { storeId: A, produtoId: product.id } })).toBe(1)
 })

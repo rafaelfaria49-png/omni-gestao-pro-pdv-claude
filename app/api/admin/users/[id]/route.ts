@@ -42,7 +42,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (isPlatformAuthority(existing) && (b.active === false || mudaPapel || mudaEscopo || b.password)) return error("Conta da plataforma protegida. Use segurança da própria conta para senha.", 403)
     if (id === session.user.id && (mudaPapel || b.active === false || mudaEscopo)) return error("Não é possível alterar o próprio acesso por aqui.", 403)
     const role = b.role ?? existing.role
-    const accessScope = b.accessScope ?? existing.accessScope
+    // Conta antiga (escopo vazio) com papel ADMIN é lida como plataforma (`isPlatformAuthority`):
+    // promover alguém a administrador da loja precisa gravar o escopo de loja.
+    const fixaEscopoLoja = b.accessScope === undefined && existing.accessScope === null && role === "ADMIN" && !isPlatformAuthority(existing)
+    const accessScope = fixaEscopoLoja ? "STORE" : b.accessScope ?? existing.accessScope
     if (role === "SUPER_ADMIN" && accessScope !== "PLATFORM") return error("SUPER_ADMIN exige autoridade explícita.", 400)
     const ids = normalizeAllowedStoreIdsForActor(session, b.allowedStoreIds ?? existing.adminUserStores.map((s) => s.storeId))
     if (ids.some((sid) => !canUseModule(session, "settings", sid))) return error("Gestão de equipe não liberada nesta unidade.", 403)
@@ -69,7 +72,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       }
       return tx.adminUser.update({ where: { id }, data: {
         // Só o que veio no pedido: não regrava papel, autoridade ou loja lidos antes da trava.
-        name: b.name, role: b.role, active: b.active, accessScope: b.accessScope, lojaId: b.lojaId,
+        name: b.name, role: b.role, active: b.active, accessScope: fixaEscopoLoja ? "STORE" : b.accessScope, lojaId: b.lojaId,
         ...(password ? { password, mustChangePassword: true } : {}),
         ...(mudaAcesso ? { sessionVersion: { increment: 1 } } : {}),
         ...(toAdd.length ? { adminUserStores: { create: toAdd.map((storeId) => ({ storeId })) } } : {}),

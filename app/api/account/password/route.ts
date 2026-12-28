@@ -4,16 +4,27 @@ import bcrypt from "bcryptjs"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { newPasswordSchema } from "@/lib/auth/password-policy"
+import { normalizePublicOrigin, resolveDeploymentIdentity } from "@/lib/deploy/deployment-runtime.mjs"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 const schema = z.object({ currentPassword: z.string().min(1).max(128), newPassword: newPasswordSchema }).strict()
 
+/**
+ * Origem que o navegador deve apresentar. Atrás do proxy do self-host, `req.url` traz o endereço
+ * interno do processo; lá a autoridade é `OMNI_PUBLIC_URL` (ausente ou inválida = recusa).
+ */
+function expectedOrigin(req: Request): string | undefined {
+  return resolveDeploymentIdentity().platform === "selfhost"
+    ? normalizePublicOrigin(process.env.OMNI_PUBLIC_URL)
+    : new URL(req.url).origin
+}
+
 export async function POST(req: Request) {
   const session = await auth()
   if (!session?.user?.id) return NextResponse.json({ ok: false, error: "Não autenticado." }, { status: 401 })
   const origin = req.headers.get("origin")
-  if (origin && origin !== new URL(req.url).origin) return NextResponse.json({ ok: false, error: "Origem inválida." }, { status: 403 })
+  if (origin && origin !== expectedOrigin(req)) return NextResponse.json({ ok: false, error: "Origem inválida." }, { status: 403 })
   const parsed = schema.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ ok: false, error: "Use ao menos 12 caracteres, com maiúsculas, minúsculas e números (até 72 bytes)." }, { status: 400 })
   const user = await prisma.adminUser.findUnique({ where: { id: session.user.id } })

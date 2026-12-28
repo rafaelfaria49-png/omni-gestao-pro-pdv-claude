@@ -7,7 +7,7 @@ import { pickPrimaryStoreId } from "@/lib/store-defaults"
  * Regras:
  * - `"loja-antiga"` (sentinela de sessão legada) → primeira loja real conhecida, ou `null`.
  * - id salvo não-vazio → mantém o id salvo.
- * - sem id salvo → primeira loja real conhecida, ou `null`.
+ * - sem id salvo → loja padrão da conta, se estiver na lista; senão a primeira loja real conhecida, ou `null`.
  * - "primeira loja real" é a principal: loja própria antes de loja de cliente.
  *
  * Retorna `null` quando NENHUMA loja é determinável (ex.: primeira carga antes de
@@ -21,11 +21,13 @@ export const LEGACY_SESSION_SENTINEL = "loja-antiga"
 
 export function resolveSeedStoreId(
   rawSaved: string | null | undefined,
-  lojas: ReadonlyArray<{ id?: string | null }>
+  lojas: ReadonlyArray<{ id?: string | null }>,
+  lojaPadrao?: string | null
 ): string | null {
   const firstReal = pickPrimaryStoreId(lojas)
   const raw = (rawSaved ?? "").trim()
   if (raw === LEGACY_SESSION_SENTINEL) return firstReal
   if (raw) return raw
-  return firstReal
+  const padrao = (lojaPadrao ?? "").trim()
+  return padrao && lojas.some((l) => l.id === padrao) ? padrao : firstReal
 }

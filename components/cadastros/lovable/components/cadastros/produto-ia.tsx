@@ -89,6 +89,7 @@ import { useStoreBusiness } from "@/lib/use-store-business";
 import { hasInvalidProductCommercial, productCommercialFromMetadata, productSpecificApplicability, productStockMovementAvailability, type ProductCommercialV1 } from "@/lib/cadastros/product-commercial-contract";
 import { manualProductNumberText, parseManualProductNumber } from "@/lib/cadastros/manual-product-input";
 import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync";
+import { novaTentativa } from "@/lib/produtos/tentativa-de-salvar";
 import { NovoNomeDialog, type NovoNome, type NovoNomeResult } from "./NovaCategoriaDialog";
 import { SugestoesNomes } from "./sugestoes-nomes";
 import { chaveNomeCadastro, digitosCadastro, padronizarNomeCadastro, unirNomesCadastro } from "@/lib/cadastros/nome-cadastro";
@@ -196,9 +197,6 @@ const quantos = (n: number, singular: string, plural: string) => `${n} ${n === 1
 
 /** Tempo em "Salvando…" até a ficha avisar e deixar fechar. */
 const ESPERA_ATE_AVISAR_MS = 20_000;
-
-/** Número único de cada clique em salvar. `randomUUID` só existe em página segura (https). */
-const novaTentativa = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 const COMO_CORRIGIR = "Para corrigir, fale: “muda o preço para 35”.";
 
