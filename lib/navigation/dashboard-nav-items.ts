@@ -13,6 +13,7 @@ import {
   Database,
   Bot,
   History,
+  Receipt,
   BarChart3,
   ClipboardCheck,
   Calculator,
@@ -32,165 +33,65 @@ export type DashboardNavItem = {
   to: string
   label: string
   icon: LucideIcon
-  badge?: string
-  /** Subtítulo curto opcional exibido abaixo do título sem truncar o rótulo principal. */
-  subtitle?: string
   visible?: (p: EnterprisePermissions) => boolean
   experimental?: boolean
 }
 
 export type DashboardNavSection = {
   id: string
-  label: string
+  /** O Painel abre o menu sozinho, sem título. */
+  label?: string
   items: DashboardNavItem[]
 }
 
-export const workspaceNavItems: DashboardNavItem[] = [
-  { to: "/dashboard", label: "Painel Inicial", icon: LayoutDashboard },
-  {
-    to: "/dashboard/ia-mestre",
-    label: "IA Mestre",
-    icon: Sparkles,
-    badge: "AI",
-    visible: (p) => p.workspace.iaMestre,
-  },
-  {
-    to: "/dashboard/omni-agent",
-    label: "Omni Agent HUB",
-    icon: Bot,
-    badge: "AI",
-    visible: (p) => p.workspace.omniAgent,
-  },
-]
+const painelNavItems: DashboardNavItem[] = [{ to: "/dashboard", label: "Painel", icon: LayoutDashboard }]
 
-export const hubsNavItems: DashboardNavItem[] = [
-  { to: "/dashboard/vendas", label: "PDV Clássico", icon: ShoppingCart, visible: (p) => p.hubs.vendas },
-  {
-    to: "/dashboard/operacoes-v3",
-    label: "Operações HUB",
-    icon: Activity,
-    badge: "V3",
-    visible: (p) => p.hubs.operacoes,
-  },
-  {
-    to: "/dashboard/operacoes-v4-preview",
-    label: "Operações V4",
-    icon: Activity,
-    badge: "Beta",
-    visible: (p) => p.hubs.operacoes,
-  },
-  {
-    to: "/dashboard/operacoes-v2",
-    label: "Operações V2",
-    icon: Activity,
-    badge: "Legado",
-    visible: (p) => p.hubs.operacoes,
-  },
-  {
-    to: "/dashboard/marketing-ia",
-    label: "Marketing IA",
-    icon: Megaphone,
-    badge: "AI",
-    visible: (p) => p.hubs.marketingIa,
-    experimental: true,
-  },
-  { to: "/dashboard/whatsapp", label: "WhatsApp HUB", icon: MessageCircle, visible: (p) => p.hubs.whatsapp },
-  { to: "/dashboard/cadastros-v2", label: "Cadastros HUB", icon: Database, visible: (p) => p.hubs.cadastros },
-  {
-    // Consulta de estoque do cliente; a navegação interna continua sem esta entrada.
-    to: "/dashboard/estoque",
-    label: "Estoque",
-    icon: Package,
-    visible: (p) => usesClientExperience(p) === true,
-  },
-  {
-    to: "/dashboard/estoque/inventario",
-    label: "Inventário Assistido",
-    icon: ClipboardCheck,
-    visible: (p) => p.hubs.cadastros,
-  },
-  {
-    to: "/dashboard/catalogo-aparelhos",
-    // COMPAT-PROFISSIONAL-001 — HUB Compat (películas + capinhas). Rota mantida.
-    label: "Compat",
-    subtitle: "Películas · Capinhas",
-    icon: ScanSearch,
-    visible: (p) => p.hubs.cadastros,
-  },
-  { to: "/dashboard/vendas-hub", label: "Vendas HUB", icon: ShoppingCart, visible: (p) => p.hubs.vendas },
-  {
-    to: "/dashboard/caixa/historico",
-    label: "Histórico de Caixa",
-    icon: History,
-    visible: (p) => p.hubs.caixaHistorico,
-  },
-  {
-    to: "/dashboard/marketplace",
-    label: "Marketplace",
-    icon: Store,
-    visible: (p) => p.hubs.marketplace,
-    experimental: true,
-  },
-  ...(financeiroV2Enabled
-    ? [
-        {
-          to: "/dashboard/financeiro-v2",
-          label: "Financeiro HUB",
-          icon: Wallet,
-          visible: (p: EnterprisePermissions) => p.hubs.financeiro,
-        } satisfies DashboardNavItem,
-      ]
-    : [
-        {
-          to: "/dashboard/financeiro",
-          label: "Financeiro HUB",
-          icon: Wallet,
-          visible: (p: EnterprisePermissions) => p.hubs.financeiro,
-        } satisfies DashboardNavItem,
-      ]),
-  {
-    to: "/dashboard/gestor-money",
-    label: "Gestor Money",
-    icon: WalletCards,
-    subtitle: "Finanças pessoais e empresariais",
-    // Atalho apenas: mesma permissão que `canAccessPage` já exige da rota. A autorização real
-    // (dono do perfil PESSOAL; membro/loja/módulo/piloto do perfil EMPRESA) é server-side em
-    // `lib/gastos/access.ts`; com GESTOR_MONEY_ENABLED desligado as APIs respondem 404.
-    visible: (p) => p.hubs.financeiro,
-  },
-  {
-    to: "/dashboard/contador",
-    label: "Contador HUB",
-    icon: Calculator,
-    badge: "Preview",
-    // Contador HUB (interno) é finance-adjacent: reusa a permissão de Financeiro
-    // sem tocar no modelo de permissões. Rota nova em /dashboard/contador — NÃO é
-    // o portal externo antigo /contador.
-    visible: (p) => p.hubs.financeiro,
-  },
+const atendimentoNavItems: DashboardNavItem[] = [
+  { to: "/dashboard/vendas", label: "PDV", icon: ShoppingCart, visible: (p) => p.hubs.vendas },
+  // Operações V2 e V4 saíram do menu; os endereços continuam abrindo.
+  { to: "/dashboard/operacoes-v3", label: "Operações", icon: Activity, visible: (p) => p.hubs.operacoes },
+  { to: "/dashboard/vendas-hub", label: "Vendas", icon: Receipt, visible: (p) => p.hubs.vendas },
+  { to: "/dashboard/caixa/historico", label: "Histórico de caixa", icon: History, visible: (p) => p.hubs.caixaHistorico },
+  { to: "/dashboard/whatsapp", label: "WhatsApp", icon: MessageCircle, visible: (p) => p.hubs.whatsapp },
+  { to: "/dashboard/marketing-ia", label: "Marketing IA", icon: Megaphone, visible: (p) => p.hubs.marketingIa, experimental: true },
+  { to: "/dashboard/marketplace", label: "Marketplace", icon: Store, visible: (p) => p.hubs.marketplace, experimental: true },
   // OMNI-LOYALTY C0 — atalho OCULTO por padrão (NEXT_PUBLIC_LOYALTY_HUB_NAV=1 para mostrar). A rota
   // segue fechada por `canAccessPage` até a regra de acesso ser autorizada; as APIs revalidam a loja.
   ...(loyaltyHubNavEnabled
-    ? [
-        {
-          to: "/dashboard/fidelizacao",
-          label: "Fidelização",
-          subtitle: "Clube de vantagens",
-          icon: HeartHandshake,
-          badge: "Piloto",
-          visible: (p: EnterprisePermissions) => p.admin.configuracoes,
-        } satisfies DashboardNavItem,
-      ]
+    ? [{ to: "/dashboard/fidelizacao", label: "Fidelização", icon: HeartHandshake, visible: (p: EnterprisePermissions) => p.admin.configuracoes } satisfies DashboardNavItem]
     : []),
-  {
-    to: "/dashboard/relatorios",
-    label: "Relatórios",
-    icon: BarChart3,
-    visible: (p) => p.hubs.relatorios,
-  },
 ]
 
-export const administrationNavItems: DashboardNavItem[] = [
+const cadastrosNavItems: DashboardNavItem[] = [
+  { to: "/dashboard/cadastros-v2", label: "Cadastros", icon: Database, visible: (p) => p.hubs.cadastros },
+  // Consulta de estoque do cliente; a navegação interna continua sem esta entrada.
+  { to: "/dashboard/estoque", label: "Estoque", icon: Package, visible: (p) => usesClientExperience(p) === true },
+  { to: "/dashboard/estoque/inventario", label: "Inventário", icon: ClipboardCheck, visible: (p) => p.hubs.cadastros },
+  // COMPAT-PROFISSIONAL-001 — HUB Compat (películas + capinhas). Rota mantida.
+  { to: "/dashboard/catalogo-aparelhos", label: "Compat", icon: ScanSearch, visible: (p) => p.hubs.cadastros },
+]
+
+const dinheiroNavItems: DashboardNavItem[] = [
+  { to: financeiroV2Enabled ? "/dashboard/financeiro-v2" : "/dashboard/financeiro", label: "Financeiro", icon: Wallet, visible: (p) => p.hubs.financeiro },
+  // Atalho apenas: mesma permissão que `canAccessPage` já exige da rota. A autorização real
+  // (dono do perfil PESSOAL; membro/loja/módulo/piloto do perfil EMPRESA) é server-side em
+  // `lib/gastos/access.ts`; com GESTOR_MONEY_ENABLED desligado as APIs respondem 404.
+  { to: "/dashboard/gestor-money", label: "Gestor Money", icon: WalletCards, visible: (p) => p.hubs.financeiro },
+  { to: "/dashboard/relatorios", label: "Relatórios", icon: BarChart3, visible: (p) => p.hubs.relatorios },
+  // Contador HUB (interno) é finance-adjacent: reusa a permissão de Financeiro sem tocar no modelo
+  // de permissões. Rota nova em /dashboard/contador — NÃO é o portal externo antigo /contador.
+  { to: "/dashboard/contador", label: "Contador", icon: Calculator, visible: (p) => p.hubs.financeiro },
+]
+
+const assistentesNavItems: DashboardNavItem[] = [
+  { to: "/dashboard/ia-mestre", label: "IA Mestre", icon: Sparkles, visible: (p) => p.workspace.iaMestre },
+  { to: "/dashboard/omni-agent", label: "Omni Agent", icon: Bot, visible: (p) => p.workspace.omniAgent },
+]
+
+/** Atividades do dia a dia da loja, também usadas no início de quem não vê o painel de gestão. */
+export const hubsNavItems: DashboardNavItem[] = [...atendimentoNavItems, ...cadastrosNavItems, ...dinheiroNavItems]
+
+const administrationNavItems: DashboardNavItem[] = [
   { to: "/dashboard/plataforma", label: "Clientes piloto", icon: Store, visible: (p) => p.platformAuthority === true },
   {
     to: "/dashboard/master-console",
@@ -212,9 +113,13 @@ export const administrationNavItems: DashboardNavItem[] = [
   },
 ]
 
+/** Fonte única do menu: lateral, foco, celular e busca do topo. */
 export const dashboardNavSections: DashboardNavSection[] = [
-  { id: "workspace", label: "Workspace", items: workspaceNavItems },
-  { id: "hubs", label: "Hubs", items: hubsNavItems },
+  { id: "painel", items: painelNavItems },
+  { id: "atendimento", label: "Atendimento", items: atendimentoNavItems },
+  { id: "cadastros", label: "Cadastros e estoque", items: cadastrosNavItems },
+  { id: "dinheiro", label: "Dinheiro", items: dinheiroNavItems },
+  { id: "assistentes", label: "Assistentes", items: assistentesNavItems },
   { id: "admin", label: "Administração", items: administrationNavItems },
 ]
 
@@ -227,6 +132,13 @@ export function filterDashboardNav(
     if (!perms || !canAccessPage(perms, i.to)) return false
     return i.visible ? i.visible(perms) : true
   })
+}
+
+/** O menu já sem o que a pessoa não pode abrir; grupo vazio não aparece. */
+export function dashboardNavFor(perms: EnterprisePermissions | null): DashboardNavSection[] {
+  return dashboardNavSections
+    .map((s) => ({ ...s, items: filterDashboardNav(s.items, perms) }))
+    .filter((s) => s.items.length > 0)
 }
 
 export function isDashboardRouteActive(path: string, to: string): boolean {
