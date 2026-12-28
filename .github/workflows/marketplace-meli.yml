@@ -7,6 +7,7 @@ on:
       - "app/dashboard/marketplace/**"
       - "components/marketplace/**"
       - "lib/marketplace/**"
+      - "test/marketplace/**"
       - "e2e/marketplace-meli/**"
       - "e2e/marketplace-meli.playwright.config.ts"
       - "scripts/marketplace/**"
@@ -71,7 +72,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: TypeScript integral
         run: npm run typecheck -- --incremental false
-      - run: npx eslint app/api/marketplace app/dashboard/marketplace components/marketplace lib/marketplace scripts/marketplace e2e/marketplace-meli e2e/marketplace-meli.playwright.config.ts
+      - run: npx eslint app/api/marketplace app/dashboard/marketplace components/marketplace lib/marketplace scripts/marketplace test/marketplace/meli-commercial.pg.test.ts e2e/marketplace-meli e2e/marketplace-meli.playwright.config.ts
       - run: npm test -- lib/marketplace
       - run: node --test scripts/marketplace/qa-ingress.test.mjs
       - name: Instalar validador XSD da suíte geral

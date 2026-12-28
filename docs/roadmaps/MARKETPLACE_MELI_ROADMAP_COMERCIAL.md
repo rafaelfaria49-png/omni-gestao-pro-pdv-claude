@@ -56,3 +56,14 @@ Procedimentos e matriz de permissões em [Operação e publicação M03–M07](.
 2. **M09** Montar rascunho a partir do catálogo, mapear atributos e variantes, validar categoria, imagens HTTPS e regras oficiais. Exigir aprovação humana por publicação ou edição. Exercitar em conta de teste oficial com chave idempotente, versionamento, falha parcial e reconciliação. Conta real exige autorização própria.
 
 **Aceite:** diferença entre estimativa e valor realizado explicável por rubrica, rastreabilidade de cada proposta ao pedido e catálogo, nenhum anúncio duplicado, nenhuma atualização fora da loja ou da permissão concedida. Entregar evidência de modo sombra e procedimento para pausar o envio.
+
+### Implementação sintética sobre a #450
+
+| Fase | Estado |
+|---|---|
+| M08 | Simulador com rubricas, margem mínima, custos do catálogo e observação sintética por pedido. Propostas de preço aprovadas individualmente e reconciliadas em sombra. Repasse e custos históricos oficiais pendentes. |
+| M09 | Rascunho do catálogo, validação de categoria QA, imagens e variantes, prévia e revisões aprovadas individualmente. Publicação e edição ensaiadas em fila local com checkpoints. A disponibilidade efetiva na proposta é zero. |
+
+A homologação e a ativação comerciais seguem condicionadas aos gates M01/M02, à integração transacional com o PDV e ao saldo canônico por variante e depósito. Consulte [Precificação e publicação em modo sombra](../modules/MARKETPLACE_MELI_M08_M09_OPERACAO.md).
+
+A consolidação M01–M09 registra as condições separadas de [aceite oficial](../modules/MARKETPLACE_MELI_ACEITE_OFICIAL_M01_M09.md) e de [integração do estoque omnicanal](../modules/MARKETPLACE_MELI_ESTOQUE_OMNICANAL.md). A proposta transacional aguarda um GOAL próprio.
