@@ -1039,7 +1039,7 @@ function NovoOrcamentoModalConteudo({
                                       id={`orc-op-valor-${op.id}`}
                                       value={isBrinde ? 0 : op.valor}
                                       disabled={isBrinde}
-                                      onChange={(v) => updateOpcao(bloco.id, op.id, (cur) => ({ ...cur, valor: v }))}
+                                      onChange={(v) => updateOpcao(bloco.id, op.id, (cur) => ({ ...cur, valor: v ?? 0 }))}
                                       aria-label={`Preço final de ${bloco.nome || `serviço ${blocoIdx + 1}`}`}
                                     />
                                   </div>
@@ -1207,7 +1207,7 @@ function NovoOrcamentoModalConteudo({
                                     <MoneyInputBRL
                                       id={`orc-alt-valor-${op.id}`}
                                       value={op.valor}
-                                      onChange={(v) => updateOpcao(bloco.id, op.id, (cur) => ({ ...cur, valor: v }))}
+                                      onChange={(v) => updateOpcao(bloco.id, op.id, (cur) => ({ ...cur, valor: v ?? 0 }))}
                                       aria-label={`Preço final da opção ${opIdx + 1}`}
                                       className="h-[34px] text-xs"
                                     />
@@ -1377,7 +1377,7 @@ function NovoOrcamentoModalConteudo({
                                       onChange={(v) =>
                                         updateOpcao(bloco.id, op.id, (cur) => ({
                                           ...cur,
-                                          custoV3: v > 0 ? v : undefined,
+                                          custoV3: v !== null && v > 0 ? v : undefined,
                                         }))
                                       }
                                       aria-label={`Custo interno de ${nomeOp}`}
@@ -1559,7 +1559,7 @@ function NovoOrcamentoModalConteudo({
                                 </label>
                                 <MoneyInputBRL
                                   value={ex.valor}
-                                  onChange={(v) => updateExtraSeparado(ex.id, (cur) => ({ ...cur, valor: v }))}
+                                  onChange={(v) => updateExtraSeparado(ex.id, (cur) => ({ ...cur, valor: v ?? 0 }))}
                                   aria-label={`Valor do item separado ${idx + 1}`}
                                   className="h-[34px] text-xs"
                                 />
@@ -1646,7 +1646,7 @@ function NovoOrcamentoModalConteudo({
                               onChange={(v) =>
                                 setForm((f) => ({
                                   ...f,
-                                  pecas: f.pecas.map((x) => (x.id === p.id ? { ...x, valorUnitario: v } : x)),
+                                  pecas: f.pecas.map((x) => (x.id === p.id ? { ...x, valorUnitario: v ?? 0 } : x)),
                                 }))
                               }
                               className="h-[34px] text-xs"
@@ -1780,7 +1780,7 @@ function NovoOrcamentoModalConteudo({
                     <MoneyInputBRL
                       id="orc-desconto"
                       value={form.desconto}
-                      onChange={(v) => setForm((f) => ({ ...f, desconto: v }))}
+                      onChange={(v) => setForm((f) => ({ ...f, desconto: v ?? 0 }))}
                       aria-label="Desconto geral em reais"
                     />
                   </div>
