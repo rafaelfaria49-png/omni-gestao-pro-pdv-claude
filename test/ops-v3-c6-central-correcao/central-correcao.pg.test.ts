@@ -726,11 +726,18 @@ describe("Nova OS com recebimento na abertura · retentativa e duplo envio", () 
 
   it("resposta perdida: reenviar a MESMA abertura devolve a mesma OS, sem 2ª OS, 2º cliente nem 2ª cobrança", async () => {
     const { criarOSComRecebimentoInicialV3 } = await import("@/lib/operacoes-v3/nova-os-upfront-actions");
+    const { montarConfirmacaoRecebimentoInicialV3 } = await import("@/lib/operacoes-v3/recebimento-abertura-model");
     const sid = await novaLoja();
     const caixa = await abrirCaixa(sid);
     const draft = await draftAbertura(`Cliente Abertura ${SUFIXO}`);
     const chave = `qa-c6-abertura-${SUFIXO}-${++seq}`;
-    const rec = { modo: "integral_agora" as const, splits: [{ forma: "dinheiro" as const, valor: 300 }], operacaoId: chave };
+    const splits = [{ forma: "dinheiro" as const, valor: 300 }];
+    const rec = {
+      modo: "integral_agora" as const,
+      splits,
+      confirmacaoExplicita: montarConfirmacaoRecebimentoInicialV3(splits),
+      operacaoId: chave,
+    };
 
     const a = await criarOSComRecebimentoInicialV3(sid, draft as never, rec);
     expect(a.recebimentoOk).toBe(true);
@@ -743,17 +750,31 @@ describe("Nova OS com recebimento na abertura · retentativa e duplo envio", () 
     expect((await titulo(sid, a.os.id)).status).toBe("pago");
 
     // Mesma chave com OUTRO rascunho: recusa, nada novo.
-    await expect(criarOSComRecebimentoInicialV3(sid, { ...draft, desconto: 10 } as never, { ...rec, splits: [{ forma: "dinheiro" as const, valor: 290 }] })).rejects.toThrow(/outros dados/);
+    const outrosSplits = [{ forma: "dinheiro" as const, valor: 290 }];
+    await expect(
+      criarOSComRecebimentoInicialV3(sid, { ...draft, desconto: 10 } as never, {
+        ...rec,
+        splits: outrosSplits,
+        confirmacaoExplicita: montarConfirmacaoRecebimentoInicialV3(outrosSplits),
+      }),
+    ).rejects.toThrow(/outros dados/);
     expect(await prisma.ordemServico.count({ where: { storeId: sid } })).toBe(1);
   });
 
   it("duplo envio concorrente com a mesma chave: uma OS e uma cobrança", async () => {
     const { criarOSComRecebimentoInicialV3 } = await import("@/lib/operacoes-v3/nova-os-upfront-actions");
+    const { montarConfirmacaoRecebimentoInicialV3 } = await import("@/lib/operacoes-v3/recebimento-abertura-model");
     const sid = await novaLoja();
     const caixa = await abrirCaixa(sid);
     const clienteId = await novoCliente(sid, "");
     const draft = { ...(await draftAbertura("Cliente Concorrente")), cliente: { id: clienteId, nome: "Cliente Concorrente", tipo: "PF" as const } };
-    const rec = { modo: "integral_agora" as const, splits: [{ forma: "pix" as const, valor: 300 }], operacaoId: `qa-c6-abertura-${SUFIXO}-${++seq}` };
+    const splits = [{ forma: "pix" as const, valor: 300 }];
+    const rec = {
+      modo: "integral_agora" as const,
+      splits,
+      confirmacaoExplicita: montarConfirmacaoRecebimentoInicialV3(splits),
+      operacaoId: `qa-c6-abertura-${SUFIXO}-${++seq}`,
+    };
     const r = await Promise.allSettled([criarOSComRecebimentoInicialV3(sid, draft as never, rec), criarOSComRecebimentoInicialV3(sid, draft as never, rec)]);
     const ok = r.filter((x) => x.status === "fulfilled") as PromiseFulfilledResult<{ os: { id: string } }>[];
     expect(ok.length).toBeGreaterThanOrEqual(1);

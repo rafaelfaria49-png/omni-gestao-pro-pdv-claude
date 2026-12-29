@@ -9,22 +9,55 @@ const os = (status: string, extra: Record<string, unknown> = {}) =>
 const estados = (o: OrdemServico) => passosDaOSV3(o).map((p) => p.estado[0]).join("");
 
 describe("caminho da O.S.", () => {
-  it("acende os passos conforme a etapa", () => {
-    expect(estados(os("aberta"))).toBe("afffff");
-    expect(estados(os("aguardando_aprovacao"))).toBe("faffff");
-    expect(estados(os("em_execucao"))).toBe("fffaff");
-    expect(estados(os("recebida"))).toBe("ffffaf");
-    expect(estados(os("entregue"))).toBe("ffffff");
+  it("acende os 7 passos visuais incluindo Recebimento entre Pronta e Entregue", () => {
+    expect(passosDaOSV3(os("aberta")).map((p) => p.id)).toEqual([
+      "aberta",
+      "diagnostico",
+      "aprovada",
+      "em_execucao",
+      "pronta",
+      "recebimento",
+      "entregue",
+    ]);
+    expect(estados(os("aberta"))).toBe("affffff");
+    expect(estados(os("aguardando_aprovacao"))).toBe("fafffff");
+    expect(estados(os("em_execucao"))).toBe("fffafff");
+    expect(estados(os("pronta"))).toBe("ffffaff");
+    expect(estados(os("recebida"))).toBe("fffffaf");
+    expect(estados(os("entregue"))).toBe("fffffff");
   });
 
-  it("data só aparece com registro real; prazo aparece no passo Pronta", () => {
-    const o = os("em_execucao", { sla: { prazo: `${ANO}-12-29T21:00:00Z` }, timeline: [ev("servico_iniciado", `${ANO}-12-26T17:02:00Z`)] });
-    const [aberta, diagnostico, , execucao, pronta, entregue] = passosDaOSV3(o);
+  it("data só aparece com registro real; prazo aparece no passo Pronta e situação real em Recebimento", () => {
+    const o = os("em_execucao", {
+      sla: { prazo: `${ANO}-12-29T21:00:00Z` },
+      orcamento: { id: "o1", status: "aprovado", servicos: [], pecas: [], desconto: 0, total: 280 },
+      timeline: [ev("servico_iniciado", `${ANO}-12-26T17:02:00Z`)],
+    });
+    const [aberta, diagnostico, , execucao, pronta, recebimento, entregue] = passosDaOSV3(o);
     expect(aberta.detalhe).toBe("26/12, 09:40");
     expect(diagnostico).toMatchObject({ estado: "feito", detalhe: "" });
     expect(execucao.detalhe).toBe("desde 26/12, 14:02");
     expect(pronta.detalhe).toBe("prazo 29/12, 18:00");
+    expect(recebimento).toMatchObject({ id: "recebimento", estado: "falta", detalhe: "" });
     expect(entregue.detalhe).toBe("");
+
+    const prontaPendente = os("pronta", {
+      orcamento: { id: "o1b", status: "aprovado", servicos: [{ id: "s1", descricao: "Tela", valor: 280 }], pecas: [], desconto: 0, total: 280 },
+    });
+    expect(passosDaOSV3(prontaPendente)[5]).toMatchObject({ id: "recebimento", estado: "falta", detalhe: "pendente" });
+
+    const prontaParcial = os("pronta", {
+      orcamento: { id: "o1c", status: "aprovado", servicos: [], pecas: [], desconto: 0, total: 280 },
+      pagamentoV3: { status: "parcial", total: 280, recebido: 100, saldo: 180 },
+    });
+    expect(passosDaOSV3(prontaParcial)[5]).toMatchObject({ id: "recebimento", estado: "falta", detalhe: "parcial" });
+
+    const quitada = os("recebida", {
+      orcamento: { id: "o2", status: "aprovado", servicos: [], pecas: [], desconto: 0, total: 280 },
+      pagamentoV3: { status: "quitado", total: 280, recebido: 280, saldo: 0 },
+      timeline: [ev("operacao_cobranca_gerada", `${ANO}-12-29T18:10:00Z`)],
+    });
+    expect(passosDaOSV3(quitada)[5]).toMatchObject({ id: "recebimento", estado: "atual", detalhe: "29/12, 15:10" });
   });
 
   it("prazo combinado só pelo dia não inventa horário", () => {
@@ -34,7 +67,7 @@ describe("caminho da O.S.", () => {
 
   it("cancelada não tem passo atual e só acende o que aconteceu", () => {
     const passos = passosDaOSV3(os("cancelada", { timeline: [ev("diagnostico_registrado", `${ANO}-12-26T13:00:00Z`)] }));
-    expect(passos.map((p) => p.estado)).toEqual(["feito", "feito", "falta", "falta", "falta", "falta"]);
+    expect(passos.map((p) => p.estado)).toEqual(["feito", "feito", "falta", "falta", "falta", "falta", "falta"]);
   });
 
   it("mostra o ano quando não é o atual", () => {
@@ -46,9 +79,11 @@ describe("caminho da O.S.", () => {
 describe("falta fazer", () => {
   const ids = (o: OrdemServico, saldo = 0) => pendenciasDaOSV3(o, saldo).map((p) => p.id);
 
-  it("cobra lista, foto e assinatura enquanto o conserto não terminou", () => {
+  it("cobra lista, foto e assinatura enquanto o conserto não terminou e aponta receber para aba recebimento", () => {
     expect(ids(os("em_execucao"), 280)).toEqual(["lista", "foto", "assinatura", "receber"]);
-    expect(ids(os("pronta"), 280)).toEqual(["receber"]);
+    const pPronta = pendenciasDaOSV3(os("pronta"), 280);
+    expect(pPronta.map((p) => p.id)).toEqual(["receber"]);
+    expect(pPronta[0]?.aba).toBe("recebimento");
     expect(ids(os("cancelada"), 280)).toEqual([]);
   });
 

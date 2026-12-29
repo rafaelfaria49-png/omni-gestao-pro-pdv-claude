@@ -25,6 +25,7 @@ import { ConsertoOS } from "../components/os/ConsertoOS";
 import { EntradaOS, type EntradaRef } from "../components/os/EntradaOS";
 import { EntregaOS } from "../components/os/EntregaOS";
 import { HistoricoOS } from "../components/os/HistoricoOS";
+import { RecebimentoOS } from "../components/os/RecebimentoOS";
 import { ResumoOS } from "../components/os/ResumoOS";
 import { ValoresOS } from "../components/os/ValoresOS";
 import { PrintPreviewV3 } from "../components/print/PrintPreviewV3";
@@ -167,7 +168,8 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
     }
   };
 
-  const receber = () => navigate("pdv-servico", os.id);
+  const receber = () => setAba("recebimento");
+  const abrirPdvCompleto = () => navigate("pdv-servico", os.id);
   const resolver = (p: PendenciaOSV3) => {
     if (p.id === "receber") return receber();
     // A foto abre a câmera no mesmo clique; os painéis ficam montados mesmo escondidos.
@@ -239,6 +241,18 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
           onReceber={receber}
           onCorrigir={() => setJanela("corrigir")}
           onCorrigirDatas={() => setJanela("datas")}
+        />
+      </PainelOS>
+      <PainelOS id="recebimento" aba={aba}>
+        <RecebimentoOS
+          os={os}
+          storeId={storeId}
+          onChanged={refresh}
+          notificar={notificar}
+          onIrParaEntrega={() => setAba("entrega")}
+          onAbrirPdvCompleto={abrirPdvCompleto}
+          onCorrigir={() => setJanela("corrigir")}
+          onAvancarRecebida={() => onMudarStatus("recebida")}
         />
       </PainelOS>
       <PainelOS id="entrega" aba={aba}>

@@ -1,19 +1,22 @@
 "use server";
 
 // ============================================================================
-// Operações V3 — C3 · BE-01 · Recebimento real na abertura da OS
+// Operações V3 — GOAL OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001
+// Orquestrador seguro do recebimento real na abertura da OS (ZERO motor paralelo).
 // ----------------------------------------------------------------------------
-// Orquestrador seguro em 2 passos idempotentes (ZERO schema novo, ZERO motor
-// financeiro paralelo):
-//   1. Pré-valida sessão de caixa aberta + splits ANTES de criar a OS (quando
-//      o modo for `sinal_agora` ou `integral_agora`).
-//   2. Cria a OS via contrato canônico `criarOSEnterpriseV3` — preservando o
-//      status técnico `"aberta"` mesmo quando quitada integralmente!
-//   3. Aciona imediatamente o writer oficial `receberOSV3` com `operacaoId`
-//      determinístico/idempotente.
-//   4. Se a OS for criada e o recebimento falhar (ex.: caixa fechou em
-//      concorrência), devolve `osJaCriada: true` + `recebimentoOk: false` para
-//      a UI NÃO duplicar a OS e encaminhar direto ao PDV de Serviços da OS.
+// Regras de proteção:
+//   1. Padrão absoluto: "posterior" (Receber na retirada — zero lançamento).
+//   2. Para `sinal_agora`, `integral_agora` ou `misto_agora`:
+//      - Valida formas, valores, vencimento (se a prazo) e CONFIRMAÇÃO EXPLÍCITA
+//        (`confirmacaoExplicita`) ANTES de criar a OS ou tocar no banco.
+//      - Exige caixa aberto SOMENTE quando houver valor imediato (`valorAgora > 0`);
+//        100% a prazo/crediário formaliza no mesmo título sem exigir caixa.
+//   3. Cria a OS via contrato canônico `criarOSEnterpriseV3` mantendo status
+//      técnico `"aberta"` e gravando `pagamentoPrevisto.forma` coerente.
+//   4. Aciona o writer oficial (`receberOSV3` ou `registrarRecebimentoMistoOSV3`)
+//      com `operacaoId` idempotente — nunca duplica OS, título ou caixa.
+//   5. Se a OS for criada e o lançamento financeiro falhar, devolve
+//      `osJaCriada: true` + `recebimentoOk: false` para retentativa sem duplicar.
 // ============================================================================
 
 import type { OrdemServico } from "@/types/os";
@@ -22,27 +25,28 @@ import { computeTotaisNovaOSV3, validarNovaOSDraftV3, type NovaOSDraftV3 } from 
 import {
   getCaixaSessaoAbertaV3,
   receberOSV3,
+  registrarRecebimentoMistoOSV3,
   type ReceberOSResultV3,
 } from "./pdv-servico-actions";
-import { somaSplitV3, validarSplitV3, type SplitLinhaV3 } from "./payment-model";
+import { somaSplitV3 } from "./payment-model";
 import { gerarOperacaoIdV3 } from "./recebimento-misto-model";
+import {
+  formaPrevistaCoerenteAberturaV3,
+  validarRecebimentoInicialV3,
+  type ConfirmacaoRecebimentoInicialV3,
+  type RecebimentoInicialInputV3,
+  type RecebimentoInicialModoV3,
+  type SaldoAPrazoAberturaInputV3,
+} from "./recebimento-abertura-model";
 import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { redigirCustosOSV3 } from "./cost-privacy";
 
-export type RecebimentoInicialModoV3 =
-  | "posterior"
-  | "previsao"
-  | "sinal_agora"
-  | "integral_agora";
-
-export interface RecebimentoInicialInputV3 {
-  modo: RecebimentoInicialModoV3;
-  /** Splits usados exclusivamente nos modos `sinal_agora` e `integral_agora`. */
-  splits?: SplitLinhaV3[];
-  /** Chave idempotente gerada pelo cliente para o recebimento inicial. */
-  operacaoId?: string;
-  observacao?: string;
-}
+export type {
+  ConfirmacaoRecebimentoInicialV3,
+  RecebimentoInicialInputV3,
+  RecebimentoInicialModoV3,
+  SaldoAPrazoAberturaInputV3,
+};
 
 export interface CriarOSComRecebimentoResultV3 {
   os: OrdemServico;
@@ -79,72 +83,112 @@ export async function criarOSComRecebimentoInicialV3(
   };
 }
 
+async function executarLancamentoInicialV3(params: {
+  sid: string;
+  osId: string;
+  osFallback: OrdemServico;
+  modo: RecebimentoInicialModoV3;
+  totaisTotal: number;
+  sessaoId: string;
+  splits: NonNullable<RecebimentoInicialInputV3["splits"]>;
+  saldoAPrazo?: { valor: number; vencimento: string; observacao?: string };
+  observacao?: string;
+  operacaoId: string;
+}): Promise<{ os: OrdemServico; recebimento?: ReceberOSResultV3 }> {
+  const { sid, osId, osFallback, modo, totaisTotal, sessaoId, splits, saldoAPrazo, observacao, operacaoId } = params;
+
+  if (modo === "misto_agora" && saldoAPrazo) {
+    const resMisto = await registrarRecebimentoMistoOSV3(sid, osId, {
+      operacaoId,
+      ...(sessaoId ? { sessaoId } : {}),
+      pagamentosAgora: splits,
+      saldoAPrazo: {
+        valor: saldoAPrazo.valor,
+        vencimento: saldoAPrazo.vencimento,
+        observacao: saldoAPrazo.observacao,
+      },
+      saldoEsperado: round2(totaisTotal),
+      intencao: splits.length > 0 ? "entrada" : undefined,
+      observacao: observacao?.trim() || "Recebimento misto / a prazo na abertura da OS",
+    });
+    if (!resMisto.ok) {
+      throw new Error(resMisto.mensagem || "Não foi possível registrar o recebimento misto / a prazo na abertura.");
+    }
+    return { os: resMisto.os ?? osFallback };
+  }
+
+  const soma = round2(somaSplitV3(splits));
+  const intencao =
+    modo === "integral_agora" || Math.abs(soma - round2(totaisTotal)) <= 0.01
+      ? "quitacao"
+      : "sinal";
+
+  const rec = await receberOSV3(sid, osId, {
+    sessaoId,
+    linhas: splits,
+    intencao,
+    observacao: observacao?.trim() || "Recebimento confirmado na abertura da OS",
+    operacaoId,
+  });
+  return { os: rec.os, recebimento: rec };
+}
+
 async function criarOSComRecebimentoInicialInternoV3(
   sid: string,
   draft: NovaOSDraftV3,
   recebimento: RecebimentoInicialInputV3,
   opts?: { osIdExistente?: string },
 ): Promise<CriarOSComRecebimentoResultV3> {
-
   const modo = recebimento?.modo ?? "posterior";
-  const exigeRecebimentoAgora = modo === "sinal_agora" || modo === "integral_agora";
-
-  let sessaoId = "";
-  let splitsValidados: SplitLinhaV3[] = [];
   const totais = computeTotaisNovaOSV3(draft.itens, draft.desconto);
 
-  if (exigeRecebimentoAgora) {
-    if (totais.total <= 0) {
-      throw new Error(
-        "Para receber agora na abertura, informe ao menos um item cobrado com valor maior que zero.",
-      );
-    }
+  const validacao = validarRecebimentoInicialV3({
+    recebimento: { ...recebimento, modo },
+    totalOS: totais.total,
+    exigirConfirmacaoExplicita: true,
+  });
+  if (!validacao.ok) {
+    throw new Error(validacao.erro);
+  }
+
+  let sessaoId = "";
+  if (validacao.exigeCaixaAberto) {
     const sessao = await getCaixaSessaoAbertaV3(sid);
     if (!sessao.aberta || !sessao.sessaoId) {
       throw new Error(
-        "Nenhuma sessão de caixa aberta para esta unidade. Abra o Caixa ou escolha 'Receber posteriormente' / 'Registrar previsão'.",
+        "Nenhuma sessão de caixa aberta para esta unidade. Abra o Caixa ou escolha 'Receber na retirada' / 'Registrar previsão'.",
       );
     }
     sessaoId = sessao.sessaoId;
-
-    const splits = Array.isArray(recebimento.splits) ? recebimento.splits : [];
-    const vereditoSplit = validarSplitV3(splits, totais.total);
-    if (!vereditoSplit.ok) throw new Error(vereditoSplit.motivo || "Distribuição de pagamento inválida.");
-
-    const soma = round2(somaSplitV3(splits));
-    if (modo === "integral_agora" && Math.abs(soma - round2(totais.total)) > 0.01) {
-      throw new Error(
-        `No recebimento integral, a soma das formas (${soma.toFixed(2)}) deve igualar o total da OS (${totais.total.toFixed(2)}).`,
-      );
-    }
-    if (modo === "sinal_agora" && soma >= round2(totais.total)) {
-      // Permite quitar caso operador preencha o total no modo sinal, usando intenção adequada
-    }
-    splitsValidados = splits;
   }
 
-  // Passo 1: Criar OS via contrato canônico (a menos que seja retry do recebimento)
-  let osCriada: OrdemServico;
+  const operacaoId = recebimento.operacaoId?.trim() || gerarOperacaoIdV3();
+
+  // Retry seguro: OS já existe — não duplica!
   if (opts?.osIdExistente?.trim()) {
-    // Retry seguro: OS já existe — não duplica!
     const existingId = opts.osIdExistente.trim();
-    if (!exigeRecebimentoAgora) {
+    if (!validacao.exigeLancamento) {
       throw new Error("OS já criada anteriormente.");
     }
     try {
-      const rec = await receberOSV3(sid, existingId, {
+      const lanc = await executarLancamentoInicialV3({
+        sid,
+        osId: existingId,
+        osFallback: { id: existingId } as OrdemServico,
+        modo,
+        totaisTotal: totais.total,
         sessaoId,
-        linhas: splitsValidados, // C6: o writer oficial lê `linhas` (antes `splits` era ignorado e a cobrança falhava)
-        intencao: modo === "integral_agora" ? "quitacao" : "sinal",
-        observacao: recebimento.observacao?.trim() || "Recebimento na abertura da OS",
-        operacaoId: recebimento.operacaoId || gerarOperacaoIdV3(),
+        splits: validacao.splits,
+        saldoAPrazo: validacao.saldoAPrazo,
+        observacao: recebimento.observacao,
+        operacaoId,
       });
       return {
-        os: rec.os,
+        os: lanc.os,
         osJaCriada: true,
         recebimentoModo: modo,
         recebimentoOk: true,
-        recebimento: rec,
+        ...(lanc.recebimento ? { recebimento: lanc.recebimento } : {}),
         osIdExistente: existingId,
       };
     } catch (err) {
@@ -160,12 +204,17 @@ async function criarOSComRecebimentoInicialInternoV3(
   if (invalido) throw new Error(invalido);
 
   // Nunca simula dinheiro recebido no campo `pagamento.sinal` (que é apenas previsão)
-  const draftLimpo: NovaOSDraftV3 = exigeRecebimentoAgora
+  // e grava `pagamento.forma` coerente com o recebimento real escolhido (nunca "a_combinar" contraditório).
+  const draftLimpo: NovaOSDraftV3 = validacao.exigeLancamento
     ? {
         ...draft,
         pagamento: {
           ...draft.pagamento,
+          forma: formaPrevistaCoerenteAberturaV3(modo, draft.pagamento.forma, validacao.splits),
           sinal: undefined,
+          ...(validacao.saldoAPrazo?.vencimento
+            ? { vencimentoPrevisto: `${validacao.saldoAPrazo.vencimento}T12:00:00.000Z` }
+            : {}),
         },
       }
     : draft;
@@ -174,10 +223,13 @@ async function criarOSComRecebimentoInicialInternoV3(
   // após resposta perdida devolve a MESMA OS, e o recebimento abaixo repete a mesma operação
   // (replay idempotente do writer oficial: sem 2ª OS nem 2ª cobrança).
   const chaveAbertura = recebimento?.operacaoId?.trim();
-  const { os } = await criarOSEnterpriseV3(sid, draftLimpo, chaveAbertura ? { aberturaOperacaoIdV3: chaveAbertura } : undefined);
-  osCriada = os;
+  const { os: osCriada } = await criarOSEnterpriseV3(
+    sid,
+    draftLimpo,
+    chaveAbertura ? { aberturaOperacaoIdV3: chaveAbertura } : undefined,
+  );
 
-  if (!exigeRecebimentoAgora) {
+  if (!validacao.exigeLancamento) {
     return {
       os: osCriada,
       osJaCriada: true,
@@ -186,28 +238,26 @@ async function criarOSComRecebimentoInicialInternoV3(
     };
   }
 
-  // Passo 2: Recebimento real no PDV de Serviço oficial (status técnico permanece "aberta")
+  // Passo 2: Recebimento real / misto oficial (status técnico permanece "aberta")
   try {
-    const soma = round2(somaSplitV3(splitsValidados));
-    const intencao =
-      modo === "integral_agora" || Math.abs(soma - round2(totais.total)) <= 0.01
-        ? "quitacao"
-        : "sinal";
-
-    const rec = await receberOSV3(sid, osCriada.id, {
+    const lanc = await executarLancamentoInicialV3({
+      sid,
+      osId: osCriada.id,
+      osFallback: osCriada,
+      modo,
+      totaisTotal: totais.total,
       sessaoId,
-      linhas: splitsValidados,
-      intencao,
-      observacao: recebimento.observacao?.trim() || "Recebimento inicial na abertura da OS",
-      operacaoId: recebimento.operacaoId || gerarOperacaoIdV3(),
+      splits: validacao.splits,
+      saldoAPrazo: validacao.saldoAPrazo,
+      observacao: recebimento.observacao,
+      operacaoId,
     });
-
     return {
-      os: rec.os,
+      os: lanc.os,
       osJaCriada: true,
       recebimentoModo: modo,
       recebimentoOk: true,
-      recebimento: rec,
+      ...(lanc.recebimento ? { recebimento: lanc.recebimento } : {}),
     };
   } catch (err) {
     // OS criada com segurança; pagamento não efetivado -> devolve sem duplicar OS!
@@ -219,7 +269,7 @@ async function criarOSComRecebimentoInicialInternoV3(
       recebimentoErro:
         err instanceof Error
           ? err.message
-          : "A OS foi criada, mas o recebimento não pôde ser concluído agora. Conclua pelo PDV de Serviços sem recriar a OS.",
+          : "A OS foi criada, mas o recebimento não pôde ser concluído agora. Conclua na aba Recebimento sem recriar a OS.",
       osIdExistente: osCriada.id,
     };
   }

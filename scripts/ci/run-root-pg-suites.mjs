@@ -97,6 +97,8 @@ export const MANIFESTO = [
   { db: "ops_v3_polish_qa_ci", envs: ["OPS_V3_POLISH_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-production-polish-001/garantia-abertura.pg.test.ts"] },
   // OMNI-OPERACOES-ORCAMENTO-RAPIDO-PREMIUM-001: orçamento direto (complementares/alternativas, garantia CDC, versões, custos, aprovação sem entrada, conversão idempotente).
   { db: "ops_v3_orc_prem_qa_ci", envs: ["OPS_V3_ORC_PREMIUM_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-orcamento-rapido-premium/orcamento-rapido.pg.test.ts"] },
+  // OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001: padrão Receber na retirada, confirmação explícita na abertura, sinal/misto/crediário, estorno, estoque e isolamento.
+  { db: "ops_v3_rec_seg_qa_ci", envs: ["OPS_V3_REC_SEG_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-recebimento-seguro-p0/recebimento-seguro.pg.test.ts"] },
   { db: "caixa_sessao_b2_qa_ci", envs: ["CAIXA_SESSAO_B2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/caixa-sessao-b2/sessao-posse.pg.test.ts"] },
   // TABELA-TELAS-001: preços de telas por loja; a suíte reaplica a migration real (down + up) sobre o datamodel.
   { db: "tabela_telas_ci", envs: ["TELAS_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/telas/telas.pg.test.ts"] },
