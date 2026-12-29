@@ -914,7 +914,7 @@ function NovoOrcamentoModalConteudo({
                                     if (!window.confirm(`Trocar para preço único? Será mantida a opção "${manter?.rotulo.trim() || "Opção 1"}". As outras alternativas serão descartadas.`)) return;
                                   }
                                   updateBloco(bloco.id, (cur) => alternarModoServicoBlocoV3(cur, "unico"));
-                                }
+                                }}
                                 className={cn(
                                   "rounded-md px-2.5 py-1 transition-colors",
                                   bloco.modo === "unico"
