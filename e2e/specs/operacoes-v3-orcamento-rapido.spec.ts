@@ -64,6 +64,19 @@ test.describe("Operações V3 — Orçamento Rápido Premium (SERVIÇO → OPÇ�
     // Preencher Opção 2 (Premium R$ 420) e adicionar Opção 3 (Original R$ 500, garantia 180d)
     await op1.getByLabel(/Nome da opção/i).fill("Premium");
     await op1.getByLabel(/Preço final da opção 2/i).fill("420");
+    page.once("dialog", async (dialog) => {
+      expect(dialog.message()).toContain("Incell");
+      await dialog.dismiss();
+    });
+    await bloco0.getByRole("button", { name: /^Preço único$/i }).click();
+    await expect(op1.getByLabel(/Nome da opção/i)).toHaveValue("Premium");
+    page.once("dialog", async (dialog) => { await dialog.accept(); });
+    await bloco0.getByRole("button", { name: /^Preço único$/i }).click();
+    await expect(op1).toHaveCount(0);
+    await expect(bloco0.getByLabel(/Qualidade \/ especificação/i)).toHaveValue("Incell");
+    await bloco0.getByRole("button", { name: /Oferecer alternativas/i }).click();
+    await op1.getByLabel(/Nome da opção/i).fill("Premium");
+    await op1.getByLabel(/Preço final da opção 2/i).fill("420");
     await bloco0.getByRole("button", { name: /Adicionar opção \(2\/4\)/i }).click();
     const op2 = modal.getByTestId("servico-bloco-0-opcao-2");
     await op2.getByLabel(/Nome da opção/i).fill("Original");

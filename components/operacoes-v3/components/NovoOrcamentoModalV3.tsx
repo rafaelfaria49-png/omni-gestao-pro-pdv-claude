@@ -160,7 +160,7 @@ function NovoOrcamentoModalConteudo({
   const [custosAbertosPorBloco, setCustosAbertosPorBloco] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     for (const b of form.blocos) {
-      if (b.opcoes.some((o) => typeof o.custoV3 === "number" && o.custoV3 > 0)) {
+      if (b.opcoes.some((o) => typeof o.custoV3 === "number" && o.custoV3 >= 0)) {
         init[b.id] = true;
       }
     }
@@ -169,7 +169,7 @@ function NovoOrcamentoModalConteudo({
   const [avancadosAbertosPorBloco, setAvancadosAbertosPorBloco] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     for (const b of form.blocos) {
-      if (b.opcoes.some((o) => o.descricaoCurta.trim() || o.badge.trim() || o.kindV3 === "brinde")) {
+      if (b.opcoes.some((o) => o.descricaoCurta.trim() || o.badge.trim() || o.kindV3 === "brinde" || (o.desconto ?? 0) > 0)) {
         init[b.id] = true;
       }
     }
@@ -881,9 +881,8 @@ function NovoOrcamentoModalConteudo({
                     const avancadoAberto = Boolean(avancadosAbertosPorBloco[bloco.id]);
                     const semCustoNoBloco = bloco.opcoes.filter(
                       (o) =>
-                        o.kindV3 !== "brinde" &&
-                        o.valor > 0 &&
-                        !(typeof o.custoV3 === "number" && o.custoV3 > 0),
+                        (o.kindV3 === "brinde" || o.valor > 0) &&
+                        !(typeof o.custoV3 === "number" && o.custoV3 >= 0),
                     ).length;
 
                     return (
@@ -909,7 +908,13 @@ function NovoOrcamentoModalConteudo({
                             >
                               <button
                                 type="button"
-                                onClick={() => updateBloco(bloco.id, (cur) => alternarModoServicoBlocoV3(cur, "unico"))}
+                                onClick={() => {
+                                  if (bloco.modo === "alternativas" && bloco.opcoes.length > 1) {
+                                    const manter = bloco.opcoes.find((o) => o.selecionadaV3) ?? bloco.opcoes[0];
+                                    if (!window.confirm(`Trocar para preço único? Será mantida a opção "${manter?.rotulo.trim() || "Opção 1"}". As outras alternativas serão descartadas.`)) return;
+                                  }
+                                  updateBloco(bloco.id, (cur) => alternarModoServicoBlocoV3(cur, "unico"));
+                                }
                                 className={cn(
                                   "rounded-md px-2.5 py-1 transition-colors",
                                   bloco.modo === "unico"
@@ -1138,16 +1143,16 @@ function NovoOrcamentoModalConteudo({
                                   </span>
                                   <div className="flex items-center gap-2">
                                     {podeVerCustos && op.valor > 0 ? (
-                                      typeof op.custoV3 === "number" && op.custoV3 > 0 ? (
+                                      typeof op.custoV3 === "number" && op.custoV3 >= 0 ? (
                                         <span
                                           className={cn(
                                             "rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums",
-                                            op.valor - op.custoV3 >= 0
+                                            Math.max(0, op.valor - (op.desconto ?? 0)) - op.custoV3 >= 0
                                               ? "bg-success/15 text-success"
                                               : "bg-destructive/15 text-destructive",
                                           )}
                                         >
-                                          Lucro bruto est.: {formatBRL(op.valor - op.custoV3)}
+                                          Lucro bruto est.: {formatBRL(Math.max(0, op.valor - (op.desconto ?? 0)) - op.custoV3)}
                                         </span>
                                       ) : (
                                         <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[10.5px] font-medium text-warning">
@@ -1340,8 +1345,8 @@ function NovoOrcamentoModalConteudo({
                             )}
                             <Sparkles className="h-3 w-3" aria-hidden />
                             {bloco.modo === "alternativas"
-                              ? "Diferencial e selo (opcional)"
-                              : "Cortesia / brinde (opcional)"}
+                              ? "Diferencial, selo e desconto (opcional)"
+                              : "Cortesia / brinde e desconto (opcional)"}
                           </button>
                         </div>
 
@@ -1352,8 +1357,8 @@ function NovoOrcamentoModalConteudo({
                               Privado — nunca aparece para o cliente. Lucro bruto estimado calculado por opção:
                             </p>
                             {bloco.opcoes.map((op, opIdx) => {
-                              const temCusto = typeof op.custoV3 === "number" && op.custoV3 > 0;
-                              const lucroEst = temCusto ? op.valor - op.custoV3! : null;
+                              const temCusto = typeof op.custoV3 === "number" && op.custoV3 >= 0;
+                              const lucroEst = temCusto ? (op.kindV3 === "brinde" ? 0 : Math.max(0, op.valor - (op.desconto ?? 0))) - op.custoV3! : null;
                               const nomeOp =
                                 bloco.modo === "alternativas"
                                   ? op.rotulo.trim() || `Opção ${opIdx + 1}`
@@ -1411,6 +1416,20 @@ function NovoOrcamentoModalConteudo({
                         {/* Painel recolhível de Diferencial / Selo / Cortesia */}
                         {avancadoAberto ? (
                           <div className="space-y-2 rounded-lg border border-dashed border-border bg-muted/20 p-2.5">
+                            {bloco.opcoes.filter((op) => op.kindV3 !== "brinde").map((op, idx) => (
+                              <div key={`desconto-${op.id}`} className="grid items-center gap-1 sm:grid-cols-2">
+                                <label htmlFor={`orc-op-desconto-${op.id}`} className="text-xs text-muted-foreground">
+                                  Desconto individual — {op.rotulo.trim() || `Opção ${idx + 1}`} (R$)
+                                </label>
+                                <MoneyInputBRL id={`orc-op-desconto-${op.id}`} value={op.desconto ?? 0}
+                                  onChange={(v) => updateOpcao(bloco.id, op.id, (cur) => ({ ...cur, desconto: v ?? 0 }))} />
+                                {(op.desconto ?? 0) > 0 ? (
+                                  <p className="text-xs text-muted-foreground sm:col-span-2">
+                                    Líquido ao cliente: {formatBRL(Math.max(0, op.valor - (op.desconto ?? 0)))}
+                                  </p>
+                                ) : null}
+                              </div>
+                            ))}
                             {bloco.modo === "unico" ? (
                               (() => {
                                 const op = bloco.opcoes[0];
@@ -1879,7 +1898,7 @@ function NovoOrcamentoModalConteudo({
                         {formatBRL(resumoInterno.faixaLucro.min)} a {formatBRL(resumoInterno.faixaLucro.max)}
                       </strong>
                     </p>
-                  ) : resumoInterno.porOpcao.length > 0 ? (
+                  ) : resumoInterno.porOpcao.length > 0 || resumoInterno.itensSemCusto > 0 ? (
                     <div className="space-y-1">
                       {resumoInterno.temAlternativas ? (
                         <div className="flex flex-wrap gap-1">

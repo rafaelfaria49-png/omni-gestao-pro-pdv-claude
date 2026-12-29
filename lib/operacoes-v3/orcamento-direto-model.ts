@@ -13,6 +13,8 @@
 import type { OrdemServico } from "@/types/os";
 import {
   computeTotaisV3,
+  pecaValorCliente,
+  servicoValorCliente,
   linhaKind,
   MAX_LINHAS_POR_GRUPO_V3,
   orcamentoRealV3,
@@ -97,6 +99,7 @@ export interface OrcamentoDiretoVarianteFormV3 {
   rotulo: string;
   descricaoCurta: string;
   valor: number;
+  desconto?: number;
   custoV3?: number;
   garantiaModeloId: string;
   garantiaNaturezaV3?: NaturezaReparoV3;
@@ -118,6 +121,7 @@ export interface OrcamentoDiretoOpcaoFormV3 {
   rotulo: string;
   /** Preço final ao cliente desta opção (inclui mão de obra por padrão). */
   valor: number;
+  desconto?: number;
   /** Custo interno privado (visível apenas com `operacoes.verCustos`). */
   custoV3?: number;
   /** Garantia em dias (respeita piso legal CDC: 90d durável / 30d não durável). */
@@ -250,6 +254,7 @@ export function novaVarianteDiretaV3(
     rotulo: init?.rotulo ?? "",
     descricaoCurta: init?.descricaoCurta ?? "",
     valor: init?.valor ?? 0,
+    ...(init?.desconto !== undefined ? { desconto: init.desconto } : {}),
     ...(init?.custoV3 !== undefined ? { custoV3: init.custoV3 } : {}),
     garantiaModeloId: init?.garantiaModeloId ?? "personalizado",
     garantiaNaturezaV3: init?.garantiaNaturezaV3 ?? "duravel",
@@ -278,6 +283,7 @@ export function novaOpcaoServicoDiretoV3(
     id: init?.id ?? uidOrcamentoV3("opc"),
     rotulo: init?.rotulo ?? "",
     valor: init?.valor ?? 0,
+    ...(init?.desconto !== undefined ? { desconto: init.desconto } : {}),
     ...(init?.custoV3 !== undefined ? { custoV3: init.custoV3 } : {}),
     garantiaDias: init?.garantiaDias ?? 90,
     prazoTexto: init?.prazoTexto ?? "",
@@ -480,7 +486,7 @@ export function formToOrcamentoDiretoInputV3(form: OrcamentoDiretoFormV3): Orcam
         id: op.id || uidOrcamentoV3("srv"),
         descricao: formatarDescricaoServicoUnicoV3(bloco.nome, op.rotulo),
         valor: op.kindV3 === "brinde" ? 0 : Math.max(0, Number(op.valor) || 0),
-        desconto: 0,
+        desconto: op.kindV3 === "brinde" ? 0 : Math.max(0, Number(op.desconto) || 0),
         ...(op.custoV3 !== undefined ? { custoV3: op.custoV3 } : {}),
         kindV3: op.kindV3 === "brinde" ? "brinde" : "cobrado",
         garantiaModeloId: bloco.garantiaModeloId || "personalizado",
@@ -499,6 +505,7 @@ export function formToOrcamentoDiretoInputV3(form: OrcamentoDiretoFormV3): Orcam
           rotulo: op.rotulo.trim(),
           descricaoCurta: op.descricaoCurta.trim(),
           valor: Math.max(0, Number(op.valor) || 0),
+          ...(op.desconto !== undefined ? { desconto: Math.max(0, Number(op.desconto) || 0) } : {}),
           ...(op.custoV3 !== undefined ? { custoV3: op.custoV3 } : {}),
           garantiaModeloId: bloco.garantiaModeloId !== GARANTIA_NAO_DEFINIDA_ID ? bloco.garantiaModeloId : "personalizado",
           garantiaNaturezaV3: bloco.garantiaNaturezaV3 ?? "duravel",
@@ -690,7 +697,7 @@ export function montarLinhasOrcamentoDiretoV3(
     .filter((s) => s.descricao.trim())
     .map((s) => {
       const kind: OrcamentoLinhaKindV3 = s.kindV3 === "brinde" ? "brinde" : "cobrado";
-      const custo = typeof s.custoV3 === "number" && s.custoV3 > 0 ? s.custoV3 : undefined;
+      const custo = typeof s.custoV3 === "number" && Number.isFinite(s.custoV3) && s.custoV3 >= 0 ? s.custoV3 : undefined;
       const garantiaDias = typeof s.garantiaDiasV3 === "number" && s.garantiaDiasV3 > 0 ? Math.trunc(s.garantiaDiasV3) : undefined;
       const prazoTexto = s.prazoTextoV3.trim() || undefined;
       return {
@@ -714,12 +721,13 @@ export function montarLinhasOrcamentoDiretoV3(
     const gid = g.id || uidOrcamentoV3("grp");
     gruposV3.push({ id: gid, rotulo: g.rotulo.trim(), regra: "escolha_1" });
     for (const v of g.variantes) {
-      const custo = typeof v.custoV3 === "number" && v.custoV3 > 0 ? v.custoV3 : undefined;
+      const custo = typeof v.custoV3 === "number" && Number.isFinite(v.custoV3) && v.custoV3 >= 0 ? v.custoV3 : undefined;
       const garantiaDias = Math.max(0, Math.trunc(Number(v.garantiaDias) || 0));
       servicosVariantes.push({
         id: v.id || uidOrcamentoV3("var"),
         descricao: v.rotulo.trim(),
         valor: Math.max(0, Number(v.valor) || 0),
+        ...(v.desconto && v.desconto > 0 ? { desconto: v.desconto } : {}),
         kindV3: "cobrado",
         grupoId: gid,
         garantiaModeloId: v.garantiaModeloId && v.garantiaModeloId !== GARANTIA_NAO_DEFINIDA_ID ? v.garantiaModeloId : "personalizado",
@@ -789,124 +797,76 @@ export function calcularResumoInternoOrcamentoDiretoV3(
   form: OrcamentoDiretoFormV3,
 ): ResumoInternoOrcamentoDiretoV3 {
   const porOpcao: ResumoOpcaoInternoV3[] = [];
-  let itensSemCusto = 0;
-  let custoFixo = 0;
-  let receitaFixa = 0;
-  let temAlternativas = false;
-  let minLucroGrupos = 0;
-  let maxLucroGrupos = 0;
-  let todosCustosGruposInformados = true;
+  const { servicos, pecas } = montarLinhasOrcamentoDiretoV3(inputParaPreviaAoVivoV3(form));
+  const custoConhecido = (v: number | undefined) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+  type Parcela = { receita: number; custo: number | null };
+  const fixas: Parcela[] = [];
+  const grupos: Parcela[][] = [];
 
   for (const bloco of form.blocos) {
-    if (!blocoTemConteudoV3(bloco)) continue;
-    if (bloco.modo === "unico") {
-      const op = bloco.opcoes[0];
-      if (!op || (!bloco.nome.trim() && op.valor <= 0)) continue;
-      if (op.kindV3 === "brinde") {
-        const custo = typeof op.custoV3 === "number" && op.custoV3 > 0 ? op.custoV3 : null;
-        if (custo !== null) custoFixo += custo;
-        continue;
-      }
-      if (op.valor <= 0) continue;
-      const custo = typeof op.custoV3 === "number" && op.custoV3 > 0 ? op.custoV3 : null;
-      const lucroBruto = custo !== null ? op.valor - custo : null;
-      if (custo === null) itensSemCusto += 1;
-      else custoFixo += custo;
-      receitaFixa += op.valor;
+    const linhas = bloco.opcoes.flatMap((op) => {
+      const linha = servicos.find((s) => s.id === op.id);
+      if (!linha) return [];
+      const receita = servicoValorCliente(linha);
+      const custo = custoConhecido(linha.custoV3);
       porOpcao.push({
-        blocoId: bloco.id,
-        opcaoId: op.id,
-        nomeServico: bloco.nome.trim(),
+        blocoId: bloco.id, opcaoId: op.id, nomeServico: bloco.nome.trim(),
         rotuloOpcao: op.rotulo.trim() || "Preço único",
-        valor: op.valor,
-        custo,
-        lucroBruto,
+        valor: receita, custo, lucroBruto: custo === null ? null : receita - custo,
         custoNaoInformado: custo === null,
       });
-    } else {
-      const validas = bloco.opcoes.filter((o) => o.rotulo.trim() && o.valor > 0);
-      if (validas.length === 0) continue;
-      const escolhida = validas.find((o) => o.selecionadaV3);
-      if (escolhida) {
-        const custo = typeof escolhida.custoV3 === "number" && escolhida.custoV3 > 0 ? escolhida.custoV3 : null;
-        if (custo === null) {
-          itensSemCusto += 1;
-          todosCustosGruposInformados = false;
-        } else {
-          custoFixo += custo;
-        }
-        receitaFixa += escolhida.valor;
-      } else {
-        temAlternativas = true;
-      }
-
-      const lucrosGrupo: number[] = [];
-      for (const op of validas) {
-        const custo = typeof op.custoV3 === "number" && op.custoV3 > 0 ? op.custoV3 : null;
-        const lucroBruto = custo !== null ? op.valor - custo : null;
-        if (custo === null) {
-          if (!escolhida) itensSemCusto += 1;
-          todosCustosGruposInformados = false;
-        } else if (!escolhida) {
-          lucrosGrupo.push(lucroBruto!);
-        }
-        porOpcao.push({
-          blocoId: bloco.id,
-          opcaoId: op.id,
-          nomeServico: bloco.nome.trim(),
-          rotuloOpcao: op.rotulo.trim(),
-          valor: op.valor,
-          custo,
-          lucroBruto,
-          custoNaoInformado: custo === null,
-        });
-      }
-      if (!escolhida && lucrosGrupo.length === validas.length) {
-        minLucroGrupos += Math.min(...lucrosGrupo);
-        maxLucroGrupos += Math.max(...lucrosGrupo);
-      }
+      return [{ receita, custo, selecionada: linha.selecionadaV3 === true }];
+    });
+    if (bloco.modo === "alternativas" && linhas.length) {
+      const escolhida = linhas.find((x) => x.selecionada);
+      if (escolhida) fixas.push(escolhida);
+      else grupos.push(linhas);
     }
   }
-
-  for (const extra of form.extrasSeparados ?? []) {
-    if (!extra.descricao.trim() || extra.kindV3 === "brinde" || extra.valor <= 0) continue;
-    const custo = typeof extra.custoV3 === "number" && extra.custoV3 > 0 ? extra.custoV3 : null;
-    if (custo === null) itensSemCusto += 1;
-    else custoFixo += custo;
-    receitaFixa += extra.valor;
+  // Brindes: receita zero, custo real; descontos seguem o motor canônico.
+  for (const s of servicos) {
+    if (!s.grupoId) fixas.push({ receita: servicoValorCliente(s), custo: custoConhecido(s.custoV3) });
   }
-
-  for (const peca of form.pecas ?? []) {
-    if (!peca.nome.trim() || peca.kindV3 === "brinde" || peca.valorUnitario <= 0) continue;
-    const qtd = Math.max(1, Math.trunc(peca.quantidade || 1));
-    const custo = typeof peca.custoUnitario === "number" && peca.custoUnitario > 0 ? peca.custoUnitario * qtd : null;
-    if (custo === null) itensSemCusto += 1;
-    else custoFixo += custo;
-    receitaFixa += peca.valorUnitario * qtd;
+  for (const p of pecas) {
+    const custo = custoConhecido(p.custoUnitario);
+    fixas.push({ receita: pecaValorCliente(p), custo: custo === null ? null : custo * p.quantidade });
   }
-
+  const itensSemCusto = [...fixas, ...grupos.flat()].filter((l) => l.custo === null).length;
+  const temAlternativas = grupos.length > 0;
+  const resultado: ResumoInternoOrcamentoDiretoV3 = { porOpcao, temAlternativas, itensSemCusto };
+  if (itensSemCusto > 0) return resultado;
+  const receitaFixa = fixas.reduce((acc, l) => acc + l.receita, 0);
+  const custoFixo = fixas.reduce((acc, l) => acc + (l.custo ?? 0), 0);
   const desconto = Math.max(0, Number(form.desconto) || 0);
-
   if (!temAlternativas) {
-    return {
-      porOpcao,
-      temAlternativas: false,
-      ...(itensSemCusto === 0 && receitaFixa > 0
-        ? { exato: { custo: custoFixo, lucroBruto: receitaFixa - desconto - custoFixo } }
-        : {}),
-      itensSemCusto,
-    };
+    if (fixas.length) resultado.exato = { custo: custoFixo, lucroBruto: Math.max(0, receitaFixa - desconto) - custoFixo };
+    return resultado;
   }
-
-  const baseLucroFixo = receitaFixa - desconto - custoFixo;
-  return {
-    porOpcao,
-    temAlternativas: true,
-    ...(todosCustosGruposInformados && itensSemCusto === 0
-      ? { faixaLucro: { min: baseLucroFixo + minLucroGrupos, max: baseLucroFixo + maxLucroGrupos } }
-      : {}),
-    itensSemCusto,
-  };
+  const receitaMin = receitaFixa + grupos.reduce((acc, g) => acc + Math.min(...g.map((l) => l.receita)), 0);
+  if (desconto <= receitaMin) {
+    const base = receitaFixa - desconto - custoFixo;
+    resultado.faixaLucro = {
+      min: base + grupos.reduce((acc, g) => acc + Math.min(...g.map((l) => l.receita - (l.custo ?? 0))), 0),
+      max: base + grupos.reduce((acc, g) => acc + Math.max(...g.map((l) => l.receita - (l.custo ?? 0))), 0),
+    };
+  } else if (grupos.reduce((acc, g) => acc * g.length, 1) <= 65536) {
+    // Respeita o piso zero por combinação quando o desconto excede a receita mínima.
+    let min = Infinity;
+    let max = -Infinity;
+    const visitar = (i: number, receita: number, custo: number) => {
+      if (i === grupos.length) {
+        const lucro = Math.max(0, receita - desconto) - custo;
+        min = Math.min(min, lucro);
+        max = Math.max(max, lucro);
+        return;
+      }
+      for (const l of grupos[i]!) visitar(i + 1, receita + l.receita, custo + (l.custo ?? 0));
+    };
+    visitar(0, receitaFixa, custoFixo);
+    resultado.faixaLucro = { min, max };
+  }
+  return resultado;
 }
 
 /** Remove prefixo interno `"Loja X - "` do nome exibido ao cliente. */
@@ -989,7 +949,7 @@ export function montarPreviaClienteOrcamentoDiretoV3(
         ...(gRotulo ? { garantiaRotulo: gRotulo } : {}),
         prazoTexto: sv.varianteV3?.prazoTexto,
         badge: sv.varianteV3?.badge,
-        valorVariante: sv.valor,
+        valorVariante: servicoValorCliente(sv),
         totalComOpcao,
         selecionada: sv.selecionadaV3 === true,
       };
@@ -1074,6 +1034,7 @@ export function formFromOrcamentoV3(
             id: opts.modo === "duplicar" ? uidOrcamentoV3("opc") : s.id,
             rotulo,
             valor: Math.max(0, Number(s.valor) || 0),
+            ...(s.desconto !== undefined ? { desconto: Math.max(0, Number(s.desconto) || 0) } : {}),
             ...(opts.podeVerCustos && typeof s.custoV3 === "number" ? { custoV3: s.custoV3 } : {}),
             garantiaDias: gDias,
             prazoTexto: s.prazoTextoV3 ?? "",
@@ -1112,6 +1073,7 @@ export function formFromOrcamentoV3(
         rotulo: s.varianteV3?.rotulo || s.descricao || "",
         descricaoCurta: s.varianteV3?.descricaoCurta ?? "",
         valor: Math.max(0, Number(s.valor) || 0),
+        ...(s.desconto !== undefined ? { desconto: Math.max(0, Number(s.desconto) || 0) } : {}),
         ...(opts.podeVerCustos && typeof s.custoV3 === "number" ? { custoV3: s.custoV3 } : {}),
         garantiaDias:
           typeof s.varianteV3?.garantiaDias === "number" && s.varianteV3.garantiaDias > 0 ? s.varianteV3.garantiaDias : 90,

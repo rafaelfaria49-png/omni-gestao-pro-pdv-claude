@@ -322,6 +322,44 @@ describe("orcamento-direto-model — SERVIÇO → OPÇÕES DO SERVIÇO (sem cobr
 });
 
 describe("orcamento-direto-model — lucro bruto por opção e privacidade", () => {
+  it("desconta brindes, quantidade, descontos individuais e geral sem cobrar cortesia", () => {
+    const f = formValidoBase();
+    f.blocos[0]!.opcoes[0]!.desconto = 30;
+    f.pecas = [
+      { id: "brinde", nome: "Película", quantidade: 2, valorUnitario: 0, custoUnitario: 5, kindV3: "brinde" },
+      { id: "peca", nome: "Cabo", quantidade: 2, valorUnitario: 30, desconto: 10, custoUnitario: 10, kindV3: "cobrado" },
+    ];
+    f.extrasSeparados = [
+      novoServicoItemDiretoV3({ descricao: "Cortesia", kindV3: "brinde", custoV3: 15 }),
+      novoServicoItemDiretoV3({ descricao: "Mão de obra", valor: 50, desconto: 5, custoV3: 10 }),
+    ];
+    f.desconto = 20;
+    const totais = previaTotaisOrcamentoDiretoV3(f);
+    expect(totais.total).toBe(495);
+    expect(calcularResumoInternoOrcamentoDiretoV3(f).exato).toEqual({ custo: 235, lucroBruto: 260 });
+    expect(calcularResumoInternoOrcamentoDiretoV3(f).exato?.lucroBruto).toBe(totais.lucro);
+    delete f.pecas[0]!.custoUnitario;
+    expect(calcularResumoInternoOrcamentoDiretoV3(f)).toMatchObject({ itensSemCusto: 1 });
+    expect(calcularResumoInternoOrcamentoDiretoV3(f).exato).toBeUndefined();
+  });
+
+  it("preserva desconto das alternativas e calcula a faixa com piso zero de receita", () => {
+    const f = formValidoBase();
+    f.blocos[0]!.modo = "alternativas";
+    f.blocos[0]!.opcoes = [
+      novaOpcaoServicoDiretoV3({ rotulo: "Incell", valor: 350, desconto: 50, custoV3: 100 }),
+      novaOpcaoServicoDiretoV3({ rotulo: "Original", valor: 500, desconto: 20, custoV3: 240 }),
+    ];
+    f.pecas = [{ id: "brinde", nome: "Capinha", quantidade: 1, valorUnitario: 0, custoUnitario: 15, kindV3: "brinde" }];
+    f.desconto = 20;
+    expect(calcularResumoInternoOrcamentoDiretoV3(f).faixaLucro).toEqual({ min: 165, max: 205 });
+    expect(montarPreviaClienteOrcamentoDiretoV3(f).grupos[0]!.variantes[0]!.valorVariante).toBe(300);
+    f.desconto = 400;
+    expect(calcularResumoInternoOrcamentoDiretoV3(f).faixaLucro).toEqual({ min: -175, max: -115 });
+    f.blocos[0]!.opcoes[0]!.selecionadaV3 = true;
+    delete f.blocos[0]!.opcoes[1]!.custoV3;
+    expect(calcularResumoInternoOrcamentoDiretoV3(f).exato).toEqual({ custo: 115, lucroBruto: -115 });
+  });
   it("calcula lucro bruto por opção e não exibe lucro único enganoso antes da escolha", () => {
     const f = formValidoBase();
     f.blocos = [
@@ -392,6 +430,7 @@ describe("orcamento-direto-model — lucro bruto por opção e privacidade", () 
             grupoId: "g1",
             descricao: "Incell",
             valor: 350,
+            desconto: 25,
             custoV3: 150,
             garantiaModeloId: "tela",
             varianteV3: { rotulo: "Incell", garantiaDias: 90 },
@@ -409,6 +448,7 @@ describe("orcamento-direto-model — lucro bruto por opção e privacidade", () 
             id: "s1",
             descricao: "Troca de bateria (Premium)",
             valor: 200,
+            desconto: 10,
             custoV3: 80,
             garantiaDiasV3: 90,
             garantiaModeloId: "bateria",
@@ -435,6 +475,11 @@ describe("orcamento-direto-model — lucro bruto por opção e privacidade", () 
     expect(comPerm.blocos[0]!.opcoes[0]?.custoV3).toBe(150);
     expect(comPerm.blocos[1]!.opcoes[0]?.custoV3).toBe(80);
     expect(comPerm.pecas[0]?.custoUnitario).toBe(4);
+    expect(comPerm.blocos[0]!.opcoes[0]?.desconto).toBe(25);
+    expect(comPerm.blocos[1]!.opcoes[0]?.desconto).toBe(10);
+    const linhas = montarLinhasOrcamentoDiretoV3(formToOrcamentoDiretoInputV3(comPerm));
+    expect(linhas.servicos.find((s) => s.id === "v1")?.desconto).toBe(25);
+    expect(linhas.servicos.find((s) => s.id === "s1")?.desconto).toBe(10);
     expect(comPerm.observacaoInterna).toBe("Segredo");
     // Round-trip sem cobrança duplicada
     expect(validarOrcamentoDiretoInputV3(formToOrcamentoDiretoInputV3(comPerm), { modo: "editar" })).toBeNull();
