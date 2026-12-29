@@ -65,7 +65,15 @@ import {
 } from "@/lib/operacoes-v3/orcamento-direto-actions";
 import { converterOrcamentoEmOSV3 } from "@/lib/operacoes-v3/comercial-pre-os-actions";
 import { hojeNaLojaV3, montarDataOperacionalV3 } from "@/lib/operacoes-v3/datas-operacionais-model";
-import { novoServicoItemDiretoV3, novoGrupoDiretoV3, novaVarianteDiretaV3 } from "@/lib/operacoes-v3/orcamento-direto-model";
+import {
+  formToOrcamentoDiretoInputV3,
+  novaOpcaoServicoDiretoV3,
+  novaVarianteDiretaV3,
+  novoGrupoDiretoV3,
+  novoServicoBlocoDiretoV3,
+  novoServicoItemDiretoV3,
+  orcamentoDiretoFormVazioV3,
+} from "@/lib/operacoes-v3/orcamento-direto-model";
 import { lerVersoesV3, orcamentoRealV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { lerComercialV4 } from "@/lib/operacoes-v4/orcamento-pre-os";
 import { getOrdem } from "@/app/actions/ordens";
@@ -145,7 +153,7 @@ describe("OMNI-OPERACOES-ORCAMENTO-RAPIDO-PREMIUM-001 — integração PG real",
       grupos: [grupo],
       desconto: 0,
       validadeDias: 7,
-      dataPropostaDia: new Date().toISOString().slice(0, 10),
+      dataPropostaDia: hojeNaLojaV3(),
       observacaoCliente: "Parcelamento em 3x.",
       observacaoInterna: "Fornecedor Alpha",
     };
@@ -223,5 +231,50 @@ describe("OMNI-OPERACOES-ORCAMENTO-RAPIDO-PREMIUM-001 — integração PG real",
 
     const totalRegistros = await prisma.ordemServico.count({ where: { storeId: LOJA_A } });
     expect(totalRegistros).toBe(1);
+  });
+
+  it("modelo definitivo SERVIÇO → OPÇÕES: Troca de tela (350/420/500) + Troca de bateria (200) → 550..700 e 700 exato ao escolher Original", async () => {
+    const form = orcamentoDiretoFormVazioV3(hojeNaLojaV3());
+    form.clienteModo = "novo";
+    form.clienteNovoNome = "Rafael Homologação";
+    form.clienteNovoTelefone = "(14) 99733-3420";
+    form.aparelhoMarca = "Apple";
+    form.aparelhoModelo = "iPhone 15";
+    form.defeitoRelatado = "Tela trincada e bateria fraca";
+    form.blocos = [
+      novoServicoBlocoDiretoV3({
+        id: "blc-tela-pg",
+        nome: "Troca de tela",
+        modo: "alternativas",
+        garantiaModeloId: "tela",
+        garantiaNaturezaV3: "duravel",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({ id: "op-inc-pg", rotulo: "Incell", valor: 350, custoV3: 150, garantiaDias: 90 }),
+          novaOpcaoServicoDiretoV3({ id: "op-prm-pg", rotulo: "Premium", valor: 420, custoV3: 200, garantiaDias: 90 }),
+          novaOpcaoServicoDiretoV3({ id: "op-org-pg", rotulo: "Original", valor: 500, custoV3: 260, garantiaDias: 180 }),
+        ],
+      }),
+      novoServicoBlocoDiretoV3({
+        id: "blc-bat-pg",
+        nome: "Troca de bateria",
+        modo: "unico",
+        garantiaModeloId: "bateria",
+        garantiaNaturezaV3: "duravel",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({ id: "op-bat-pg", rotulo: "Premium", valor: 200, custoV3: 80, garantiaDias: 90 }),
+        ],
+      }),
+    ];
+
+    const input = formToOrcamentoDiretoInputV3(form);
+    const criado = await criarOrcamentoDiretoV3(LOJA_A, input);
+    const row = await prisma.ordemServico.findUniqueOrThrow({ where: { id: criado.osId } });
+    // Faixa 550..700 (min = 550, NUNCA cobrança duplicada!)
+    expect(Number(row.valorTotal)).toBe(550);
+
+    await selecionarVarianteOrcamentoV3(LOJA_A, criado.osId, "blc-tela-pg", "op-org-pg");
+    const aprovado = await aprovarOrcamentoComercialV3(LOJA_A, criado.osId);
+    expect(orcamentoRealV3(aprovado.os)?.total).toBe(700);
+    expect(orcamentoRealV3(aprovado.os)?.status).toBe("aprovado");
   });
 });

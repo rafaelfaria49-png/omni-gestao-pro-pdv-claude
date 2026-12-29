@@ -112,6 +112,40 @@ export interface OrcamentoDiretoGrupoFormV3 {
   variantes: OrcamentoDiretoVarianteFormV3[];
 }
 
+export interface OrcamentoDiretoOpcaoFormV3 {
+  id: string;
+  /** Nome da opção (ex.: "Incell", "Premium", "Original"). Em preço único é opcional (qualidade/especificação). */
+  rotulo: string;
+  /** Preço final ao cliente desta opção (inclui mão de obra por padrão). */
+  valor: number;
+  /** Custo interno privado (visível apenas com `operacoes.verCustos`). */
+  custoV3?: number;
+  /** Garantia em dias (respeita piso legal CDC: 90d durável / 30d não durável). */
+  garantiaDias: number;
+  /** Prazo estimado (ex.: "Na hora", "2 horas", "Mesmo dia"). */
+  prazoTexto: string;
+  /** Campos avançados (recolhidos por padrão). */
+  descricaoCurta: string;
+  badge: string;
+  /** Somente para modo "unico" quando marcado como cortesia/brinde. */
+  kindV3: Exclude<OrcamentoLinhaKindV3, "interno">;
+  selecionadaV3?: boolean;
+}
+
+export interface OrcamentoDiretoServicoBlocoFormV3 {
+  id: string;
+  /** Identificação do serviço (ex.: "Troca de tela", "Troca de bateria"). NUNCA gera cobrança automática. */
+  nome: string;
+  /** Modo de precificação: "unico" (1 opção) ou "alternativas" (2 a 4 opções). */
+  modo: "unico" | "alternativas";
+  garantiaModeloId: string;
+  garantiaNaturezaV3?: NaturezaReparoV3;
+  garantiaCatalogoDias?: number;
+  catalogoServicoId?: string;
+  /** Opções vinculadas a este serviço (os valores ficam exclusivamente aqui). */
+  opcoes: OrcamentoDiretoOpcaoFormV3[];
+}
+
 export interface OrcamentoDiretoFormV3 {
   clienteModo: "existente" | "novo";
   clienteExistente: OrcamentoDiretoClienteExistenteV3 | null;
@@ -121,14 +155,39 @@ export interface OrcamentoDiretoFormV3 {
   aparelhoMarca: string;
   aparelhoModelo: string;
   defeitoRelatado: string;
-  servicos: OrcamentoDiretoServicoItemFormV3[];
+  /** Estrutura unificada SERVIÇO → OPÇÕES DO SERVIÇO (cada serviço em 1 único cartão). */
+  blocos: OrcamentoDiretoServicoBlocoFormV3[];
+  /** Opcional (recolhido): peças avulsas do estoque / mão de obra separada. */
   pecas: OrcamentoDiretoPecaItemFormV3[];
-  grupos: OrcamentoDiretoGrupoFormV3[];
+  /** Opcional (recolhido): mão de obra ou item complementar separado explicitamente. */
+  extrasSeparados: OrcamentoDiretoServicoItemFormV3[];
   desconto: number;
   validadeDias: number;
   dataPropostaDia: string;
   observacaoCliente: string;
   observacaoInterna: string;
+}
+
+export interface ResumoOpcaoInternoV3 {
+  blocoId: string;
+  opcaoId: string;
+  nomeServico: string;
+  rotuloOpcao: string;
+  valor: number;
+  custo: number | null;
+  lucroBruto: number | null;
+  custoNaoInformado: boolean;
+}
+
+export interface ResumoInternoOrcamentoDiretoV3 {
+  porOpcao: ResumoOpcaoInternoV3[];
+  temAlternativas: boolean;
+  /** Presente apenas quando não há alternativas em aberto e todos os itens têm custo conhecido. */
+  exato?: { custo: number; lucroBruto: number };
+  /** Faixa de lucro bruto estimado quando há alternativas e TODOS os custos foram preenchidos. */
+  faixaLucro?: { min: number; max: number };
+  /** Quantidade de opções/itens cobrados sem custo interno informado. */
+  itensSemCusto: number;
 }
 
 /** Input server-safe enviado para `criarOrcamentoDiretoV3` e `atualizarOrcamentoDiretoV3`. */
@@ -212,6 +271,135 @@ export function novoGrupoDiretoV3(rotulo = ""): OrcamentoDiretoGrupoFormV3 {
   };
 }
 
+export function novaOpcaoServicoDiretoV3(
+  init?: Partial<OrcamentoDiretoOpcaoFormV3>,
+): OrcamentoDiretoOpcaoFormV3 {
+  return {
+    id: init?.id ?? uidOrcamentoV3("opc"),
+    rotulo: init?.rotulo ?? "",
+    valor: init?.valor ?? 0,
+    ...(init?.custoV3 !== undefined ? { custoV3: init.custoV3 } : {}),
+    garantiaDias: init?.garantiaDias ?? 90,
+    prazoTexto: init?.prazoTexto ?? "",
+    descricaoCurta: init?.descricaoCurta ?? "",
+    badge: init?.badge ?? "",
+    kindV3: init?.kindV3 === "brinde" ? "brinde" : "cobrado",
+    ...(init?.selecionadaV3 ? { selecionadaV3: true } : {}),
+  };
+}
+
+/**
+ * Cria um cartão unificado SERVIÇO → OPÇÕES DO SERVIÇO.
+ * Seleção de catálogo funciona APENAS como identificação (`valor` inicial = 0),
+ * nunca gerando cobrança automática nem duplicada.
+ */
+export function novoServicoBlocoDiretoV3(
+  init?: Partial<OrcamentoDiretoServicoBlocoFormV3> & { prazoPadrao?: string },
+): OrcamentoDiretoServicoBlocoFormV3 {
+  const nome = init?.nome ?? "";
+  const padrao = padraoGarantiaServicoV3({
+    descricao: nome,
+    prazoCatalogoDias: init?.garantiaCatalogoDias,
+    natureza: init?.garantiaNaturezaV3,
+  });
+  const garantiaDiasPadrao = Math.max(padrao.prazoDias || 0, padrao.naturezaReparo === "nao_duravel" ? 30 : 90);
+  const modo = init?.modo ?? "unico";
+  const opcoesIniciais =
+    init?.opcoes && init.opcoes.length > 0
+      ? init.opcoes
+      : modo === "alternativas"
+        ? [
+            novaOpcaoServicoDiretoV3({ garantiaDias: garantiaDiasPadrao, prazoTexto: init?.prazoPadrao ?? "" }),
+            novaOpcaoServicoDiretoV3({ garantiaDias: garantiaDiasPadrao, prazoTexto: init?.prazoPadrao ?? "" }),
+          ]
+        : [novaOpcaoServicoDiretoV3({ garantiaDias: garantiaDiasPadrao, prazoTexto: init?.prazoPadrao ?? "" })];
+  return {
+    id: init?.id ?? uidOrcamentoV3("blc"),
+    nome,
+    modo,
+    garantiaModeloId: init?.garantiaModeloId ?? padrao.modeloId,
+    garantiaNaturezaV3: init?.garantiaNaturezaV3 ?? padrao.naturezaReparo,
+    ...(init?.garantiaCatalogoDias !== undefined ? { garantiaCatalogoDias: init.garantiaCatalogoDias } : {}),
+    ...(init?.catalogoServicoId ? { catalogoServicoId: init.catalogoServicoId } : {}),
+    opcoes: opcoesIniciais,
+  };
+}
+
+/** Atualiza o nome do serviço no cartão e aplica piso legal CDC nas opções vinculadas. */
+export function aplicarNomeServicoBlocoV3(
+  bloco: OrcamentoDiretoServicoBlocoFormV3,
+  nome: string,
+): OrcamentoDiretoServicoBlocoFormV3 {
+  const padrao = padraoGarantiaServicoV3({
+    descricao: nome,
+    prazoCatalogoDias: bloco.garantiaCatalogoDias,
+    natureza: bloco.garantiaNaturezaV3,
+  });
+  const natEfetiva = naturezaEfetivaGarantiaV3({
+    descricoes: [nome],
+    modeloId: bloco.garantiaModeloId !== GARANTIA_NAO_DEFINIDA_ID ? bloco.garantiaModeloId : padrao.modeloId,
+    declarada: bloco.garantiaNaturezaV3,
+  });
+  const piso = natEfetiva ? pisoLegalNaturezaV3(natEfetiva) : 90;
+  const modeloId =
+    bloco.garantiaModeloId === GARANTIA_NAO_DEFINIDA_ID && padrao.modeloId !== GARANTIA_NAO_DEFINIDA_ID
+      ? padrao.modeloId
+      : bloco.garantiaModeloId;
+
+  return {
+    ...bloco,
+    nome,
+    garantiaModeloId: modeloId,
+    garantiaNaturezaV3: natEfetiva ?? bloco.garantiaNaturezaV3,
+    opcoes: bloco.opcoes.map((op) => ({
+      ...op,
+      garantiaDias: op.garantiaDias < piso ? piso : op.garantiaDias,
+    })),
+  };
+}
+
+/**
+ * Alterna um cartão entre Preço único (1 opção) e Oferecer alternativas (2–4 opções),
+ * reaproveitando os dados da opção existente SEM criar cobrança fixa duplicada.
+ */
+export function alternarModoServicoBlocoV3(
+  bloco: OrcamentoDiretoServicoBlocoFormV3,
+  novoModo: "unico" | "alternativas",
+): OrcamentoDiretoServicoBlocoFormV3 {
+  if (bloco.modo === novoModo) return bloco;
+  if (novoModo === "alternativas") {
+    const primeira = bloco.opcoes[0]
+      ? { ...bloco.opcoes[0], kindV3: "cobrado" as const }
+      : novaOpcaoServicoDiretoV3({
+          garantiaDias: bloco.garantiaNaturezaV3 === "nao_duravel" ? 30 : 90,
+        });
+    const segunda = novaOpcaoServicoDiretoV3({
+      garantiaDias: primeira.garantiaDias,
+      prazoTexto: primeira.prazoTexto,
+    });
+    return {
+      ...bloco,
+      modo: "alternativas",
+      opcoes: bloco.opcoes.length >= 2 ? bloco.opcoes.slice(0, MAX_LINHAS_POR_GRUPO_V3) : [primeira, segunda],
+    };
+  }
+  const escolhida = bloco.opcoes.find((o) => o.selecionadaV3) ?? bloco.opcoes[0] ?? novaOpcaoServicoDiretoV3();
+  return {
+    ...bloco,
+    modo: "unico",
+    opcoes: [{ ...escolhida, selecionadaV3: undefined }],
+  };
+}
+
+/** Formata a descrição de um serviço em Preço único com especificação opcional (ex.: "Troca de bateria (Premium)"). */
+export function formatarDescricaoServicoUnicoV3(nomeServico: string, rotuloOpcao: string): string {
+  const nome = nomeServico.trim();
+  const rot = rotuloOpcao.trim();
+  if (!nome) return rot;
+  if (!rot || rot.toLowerCase() === nome.toLowerCase()) return nome;
+  return `${nome} (${rot})`;
+}
+
 export function orcamentoDiretoFormVazioV3(hoje = hojeNaLojaV3()): OrcamentoDiretoFormV3 {
   return {
     clienteModo: "existente",
@@ -222,9 +410,9 @@ export function orcamentoDiretoFormVazioV3(hoje = hojeNaLojaV3()): OrcamentoDire
     aparelhoMarca: "",
     aparelhoModelo: "",
     defeitoRelatado: "",
-    servicos: [novoServicoItemDiretoV3({ descricao: "", garantiaModeloId: GARANTIA_NAO_DEFINIDA_ID, garantiaDiasV3: 0 })],
+    blocos: [novoServicoBlocoDiretoV3()],
     pecas: [],
-    grupos: [],
+    extrasSeparados: [],
     desconto: 0,
     validadeDias: VALIDADE_PADRAO_DIAS,
     dataPropostaDia: hoje,
@@ -274,8 +462,61 @@ export function aplicarDescricaoComGarantiaV3(
   };
 }
 
-/** Converte o formulário do modal em input canônico para a Server Action. */
+function blocoTemConteudoV3(bloco: OrcamentoDiretoServicoBlocoFormV3): boolean {
+  if (bloco.nome.trim()) return true;
+  return bloco.opcoes.some((o) => o.rotulo.trim() || o.valor > 0);
+}
+
+/** Converte o formulário unificado (SERVIÇO → OPÇÕES) em input canônico para a Server Action (zero cobrança duplicada). */
 export function formToOrcamentoDiretoInputV3(form: OrcamentoDiretoFormV3): OrcamentoDiretoInputV3 {
+  const servicos: OrcamentoDiretoServicoItemFormV3[] = [];
+  const grupos: OrcamentoDiretoGrupoFormV3[] = [];
+
+  for (const bloco of form.blocos) {
+    if (!blocoTemConteudoV3(bloco)) continue;
+    if (bloco.modo === "unico") {
+      const op = bloco.opcoes[0] ?? novaOpcaoServicoDiretoV3();
+      servicos.push({
+        id: op.id || uidOrcamentoV3("srv"),
+        descricao: formatarDescricaoServicoUnicoV3(bloco.nome, op.rotulo),
+        valor: op.kindV3 === "brinde" ? 0 : Math.max(0, Number(op.valor) || 0),
+        desconto: 0,
+        ...(op.custoV3 !== undefined ? { custoV3: op.custoV3 } : {}),
+        kindV3: op.kindV3 === "brinde" ? "brinde" : "cobrado",
+        garantiaModeloId: bloco.garantiaModeloId || "personalizado",
+        garantiaNaturezaV3: bloco.garantiaNaturezaV3,
+        garantiaDiasV3: op.garantiaDias,
+        prazoTextoV3: op.prazoTexto.trim(),
+        ...(bloco.catalogoServicoId ? { catalogoServicoId: bloco.catalogoServicoId } : {}),
+        ...(bloco.garantiaCatalogoDias !== undefined ? { garantiaCatalogoDias: bloco.garantiaCatalogoDias } : {}),
+      });
+    } else {
+      grupos.push({
+        id: bloco.id || uidOrcamentoV3("grp"),
+        rotulo: bloco.nome.trim(),
+        variantes: bloco.opcoes.map((op) => ({
+          id: op.id || uidOrcamentoV3("var"),
+          rotulo: op.rotulo.trim(),
+          descricaoCurta: op.descricaoCurta.trim(),
+          valor: Math.max(0, Number(op.valor) || 0),
+          ...(op.custoV3 !== undefined ? { custoV3: op.custoV3 } : {}),
+          garantiaModeloId: bloco.garantiaModeloId !== GARANTIA_NAO_DEFINIDA_ID ? bloco.garantiaModeloId : "personalizado",
+          garantiaNaturezaV3: bloco.garantiaNaturezaV3 ?? "duravel",
+          garantiaDias: op.garantiaDias,
+          prazoTexto: op.prazoTexto.trim(),
+          badge: op.badge.trim(),
+          ...(op.selecionadaV3 ? { selecionadaV3: true } : {}),
+        })),
+      });
+    }
+  }
+
+  for (const extra of form.extrasSeparados ?? []) {
+    if (extra.descricao.trim() || extra.valor > 0) {
+      servicos.push(extra);
+    }
+  }
+
   return {
     cliente:
       form.clienteModo === "existente"
@@ -296,15 +537,50 @@ export function formToOrcamentoDiretoInputV3(form: OrcamentoDiretoFormV3): Orcam
       modelo: form.aparelhoModelo.trim(),
     },
     defeitoRelatado: form.defeitoRelatado.trim(),
-    servicos: form.servicos.filter((s) => s.descricao.trim() || s.valor > 0),
+    servicos,
     pecas: form.pecas.filter((p) => p.nome.trim()),
-    grupos: form.grupos,
+    grupos,
     desconto: Math.max(0, Number(form.desconto) || 0),
     validadeDias: Math.max(1, Math.min(90, Math.trunc(Number(form.validadeDias) || VALIDADE_PADRAO_DIAS))),
     dataPropostaDia: form.dataPropostaDia || undefined,
     observacaoCliente: form.observacaoCliente.trim() || undefined,
     observacaoInterna: form.observacaoInterna.trim() || undefined,
   };
+}
+
+/** Valida o formulário antes de salvar/enviar (impede propostas incompletas ou opções vazias). */
+export function validarOrcamentoDiretoFormV3(
+  form: OrcamentoDiretoFormV3,
+  opcoes: { modo?: "criar" | "editar" } = {},
+): string | null {
+  const blocosAtivos = form.blocos.filter(blocoTemConteudoV3);
+  for (let i = 0; i < blocosAtivos.length; i += 1) {
+    const bloco = blocosAtivos[i]!;
+    const nome = bloco.nome.trim();
+    if (!nome) return `Informe o nome do serviço ${i + 1}.`;
+    if (bloco.modo === "unico") {
+      const op = bloco.opcoes[0];
+      if (!op) return `Informe o preço final para "${nome}".`;
+      if (op.kindV3 !== "brinde" && (!Number.isFinite(op.valor) || op.valor <= 0)) {
+        return `Informe um preço final maior que R$ 0,00 para "${nome}" (ou marque como cortesia).`;
+      }
+    } else {
+      if (bloco.opcoes.length < 2) return `O serviço "${nome}" em modo alternativas precisa de pelo menos 2 opções.`;
+      const vistos = new Set<string>();
+      for (let j = 0; j < bloco.opcoes.length; j += 1) {
+        const op = bloco.opcoes[j]!;
+        const rot = op.rotulo.trim();
+        if (!rot) return `Informe o nome da opção ${j + 1} em "${nome}".`;
+        const chave = rot.toLowerCase();
+        if (vistos.has(chave)) return `Há opções com o mesmo nome ("${rot}") em "${nome}".`;
+        vistos.add(chave);
+        if (!Number.isFinite(op.valor) || op.valor <= 0) {
+          return `Informe um preço final maior que R$ 0,00 para "${rot}" em "${nome}".`;
+        }
+      }
+    }
+  }
+  return validarOrcamentoDiretoInputV3(formToOrcamentoDiretoInputV3(form), opcoes);
 }
 
 /** Validação completa (cliente × servidor): inclui garantia legal irredutível em itens e variantes. */
@@ -337,6 +613,9 @@ export function validarOrcamentoDiretoInputV3(
   for (const s of servicos) {
     if (!s.descricao.trim()) return "Há um serviço sem descrição.";
     if (!Number.isFinite(s.valor) || s.valor < 0) return `Informe um valor válido para "${s.descricao}".`;
+    if (s.kindV3 === "cobrado" && s.valor <= 0) {
+      return `Informe um preço final maior que R$ 0,00 para "${s.descricao}".`;
+    }
     if (s.kindV3 === "cobrado" && s.garantiaModeloId !== GARANTIA_NAO_DEFINIDA_ID) {
       const erroGarantia = erroGarantiaLegalServicoV3({
         descricoes: [s.descricao],
@@ -371,9 +650,13 @@ export function validarOrcamentoDiretoInputV3(
     }
     const comBadge = g.variantes.filter((v) => v.badge.trim()).length;
     if (comBadge > 1) return `Use no máximo 1 selo de destaque no grupo "${g.rotulo}".`;
+    const rotulosVistos = new Set<string>();
     for (const v of g.variantes) {
-      if (!v.rotulo.trim()) return `Toda opção do grupo "${g.rotulo}" precisa de um nome.`;
-      if (!Number.isFinite(v.valor) || v.valor < 0) return `Informe um valor válido para "${v.rotulo}".`;
+      if (!v.rotulo.trim()) return `Toda opção do serviço "${g.rotulo}" precisa de um nome.`;
+      const chave = v.rotulo.trim().toLowerCase();
+      if (rotulosVistos.has(chave)) return `Há opções repetidas ("${v.rotulo.trim()}") em "${g.rotulo}".`;
+      rotulosVistos.add(chave);
+      if (!Number.isFinite(v.valor) || v.valor <= 0) return `Informe um preço final maior que R$ 0,00 para "${v.rotulo}".`;
       const nat = naturezaEfetivaGarantiaV3({
         descricoes: [g.rotulo, v.rotulo, v.descricaoCurta],
         modeloId: v.garantiaModeloId,
@@ -475,10 +758,155 @@ export function montarLinhasOrcamentoDiretoV3(
   return { servicos: [...servicosFixos, ...servicosVariantes], pecas, gruposV3 };
 }
 
+/**
+ * Filtra apenas opções/serviços com conteúdo válido para a prévia ao vivo
+ * (nunca exibe opção em branco como "*Opção* — R$ 0,00" enquanto o operador digita).
+ */
+function inputParaPreviaAoVivoV3(form: OrcamentoDiretoFormV3): Pick<OrcamentoDiretoInputV3, "servicos" | "pecas" | "grupos"> {
+  const bruto = formToOrcamentoDiretoInputV3(form);
+  const servicos = bruto.servicos.filter((s) => s.descricao.trim() && (s.kindV3 === "brinde" || s.valor > 0));
+  const pecas = bruto.pecas.filter((p) => p.nome.trim() && (p.kindV3 === "brinde" || p.valorUnitario > 0));
+  const grupos = bruto.grupos
+    .map((g) => ({
+      ...g,
+      variantes: g.variantes.filter((v) => v.rotulo.trim() && v.valor > 0),
+    }))
+    .filter((g) => g.rotulo.trim() && g.variantes.length > 0);
+  return { servicos, pecas, grupos };
+}
+
 /** Prévia ao vivo de totais (sempre usa `computeTotaisV3`, nunca aritmética paralela). */
 export function previaTotaisOrcamentoDiretoV3(form: OrcamentoDiretoFormV3): TotaisOrcamentoV3 {
-  const { servicos, pecas } = montarLinhasOrcamentoDiretoV3(form);
+  const { servicos, pecas } = montarLinhasOrcamentoDiretoV3(inputParaPreviaAoVivoV3(form));
   return computeTotaisV3({ servicos, pecas, desconto: Math.max(0, Number(form.desconto) || 0) });
+}
+
+/**
+ * Resumo interno de custos e lucro bruto estimado POR OPÇÃO (apenas para quem tem
+ * `operacoes.verCustos`). Nunca apresenta um lucro único enganoso antes da escolha!
+ */
+export function calcularResumoInternoOrcamentoDiretoV3(
+  form: OrcamentoDiretoFormV3,
+): ResumoInternoOrcamentoDiretoV3 {
+  const porOpcao: ResumoOpcaoInternoV3[] = [];
+  let itensSemCusto = 0;
+  let custoFixo = 0;
+  let receitaFixa = 0;
+  let temAlternativas = false;
+  let minLucroGrupos = 0;
+  let maxLucroGrupos = 0;
+  let todosCustosGruposInformados = true;
+
+  for (const bloco of form.blocos) {
+    if (!blocoTemConteudoV3(bloco)) continue;
+    if (bloco.modo === "unico") {
+      const op = bloco.opcoes[0];
+      if (!op || (!bloco.nome.trim() && op.valor <= 0)) continue;
+      if (op.kindV3 === "brinde") {
+        const custo = typeof op.custoV3 === "number" && op.custoV3 > 0 ? op.custoV3 : null;
+        if (custo !== null) custoFixo += custo;
+        continue;
+      }
+      if (op.valor <= 0) continue;
+      const custo = typeof op.custoV3 === "number" && op.custoV3 > 0 ? op.custoV3 : null;
+      const lucroBruto = custo !== null ? op.valor - custo : null;
+      if (custo === null) itensSemCusto += 1;
+      else custoFixo += custo;
+      receitaFixa += op.valor;
+      porOpcao.push({
+        blocoId: bloco.id,
+        opcaoId: op.id,
+        nomeServico: bloco.nome.trim(),
+        rotuloOpcao: op.rotulo.trim() || "Preço único",
+        valor: op.valor,
+        custo,
+        lucroBruto,
+        custoNaoInformado: custo === null,
+      });
+    } else {
+      const validas = bloco.opcoes.filter((o) => o.rotulo.trim() && o.valor > 0);
+      if (validas.length === 0) continue;
+      const escolhida = validas.find((o) => o.selecionadaV3);
+      if (escolhida) {
+        const custo = typeof escolhida.custoV3 === "number" && escolhida.custoV3 > 0 ? escolhida.custoV3 : null;
+        if (custo === null) {
+          itensSemCusto += 1;
+          todosCustosGruposInformados = false;
+        } else {
+          custoFixo += custo;
+        }
+        receitaFixa += escolhida.valor;
+      } else {
+        temAlternativas = true;
+      }
+
+      const lucrosGrupo: number[] = [];
+      for (const op of validas) {
+        const custo = typeof op.custoV3 === "number" && op.custoV3 > 0 ? op.custoV3 : null;
+        const lucroBruto = custo !== null ? op.valor - custo : null;
+        if (custo === null) {
+          if (!escolhida) itensSemCusto += 1;
+          todosCustosGruposInformados = false;
+        } else if (!escolhida) {
+          lucrosGrupo.push(lucroBruto!);
+        }
+        porOpcao.push({
+          blocoId: bloco.id,
+          opcaoId: op.id,
+          nomeServico: bloco.nome.trim(),
+          rotuloOpcao: op.rotulo.trim(),
+          valor: op.valor,
+          custo,
+          lucroBruto,
+          custoNaoInformado: custo === null,
+        });
+      }
+      if (!escolhida && lucrosGrupo.length === validas.length) {
+        minLucroGrupos += Math.min(...lucrosGrupo);
+        maxLucroGrupos += Math.max(...lucrosGrupo);
+      }
+    }
+  }
+
+  for (const extra of form.extrasSeparados ?? []) {
+    if (!extra.descricao.trim() || extra.kindV3 === "brinde" || extra.valor <= 0) continue;
+    const custo = typeof extra.custoV3 === "number" && extra.custoV3 > 0 ? extra.custoV3 : null;
+    if (custo === null) itensSemCusto += 1;
+    else custoFixo += custo;
+    receitaFixa += extra.valor;
+  }
+
+  for (const peca of form.pecas ?? []) {
+    if (!peca.nome.trim() || peca.kindV3 === "brinde" || peca.valorUnitario <= 0) continue;
+    const qtd = Math.max(1, Math.trunc(peca.quantidade || 1));
+    const custo = typeof peca.custoUnitario === "number" && peca.custoUnitario > 0 ? peca.custoUnitario * qtd : null;
+    if (custo === null) itensSemCusto += 1;
+    else custoFixo += custo;
+    receitaFixa += peca.valorUnitario * qtd;
+  }
+
+  const desconto = Math.max(0, Number(form.desconto) || 0);
+
+  if (!temAlternativas) {
+    return {
+      porOpcao,
+      temAlternativas: false,
+      ...(itensSemCusto === 0 && receitaFixa > 0
+        ? { exato: { custo: custoFixo, lucroBruto: receitaFixa - desconto - custoFixo } }
+        : {}),
+      itensSemCusto,
+    };
+  }
+
+  const baseLucroFixo = receitaFixa - desconto - custoFixo;
+  return {
+    porOpcao,
+    temAlternativas: true,
+    ...(todosCustosGruposInformados && itensSemCusto === 0
+      ? { faixaLucro: { min: baseLucroFixo + minLucroGrupos, max: baseLucroFixo + maxLucroGrupos } }
+      : {}),
+    itensSemCusto,
+  };
 }
 
 /** Remove prefixo interno `"Loja X - "` do nome exibido ao cliente. */
@@ -488,7 +916,7 @@ export function limparNomeLojaClienteV3(nomeFantasia: string | undefined): strin
 
 /**
  * Monta a projeção client-safe (`OrcamentoClienteViewV4`) AO VIVO a partir do
- * formulário (zero custo interno, zero observação interna, zero I/O).
+ * formulário (zero custo interno, zero observação interna, zero opções vazias).
  */
 export function montarPreviaClienteOrcamentoDiretoV3(
   form: OrcamentoDiretoFormV3,
@@ -497,7 +925,7 @@ export function montarPreviaClienteOrcamentoDiretoV3(
 ): OrcamentoClienteViewV4 {
   const empresaLimpa = empresa ? { ...empresa, nomeFantasia: limparNomeLojaClienteV3(empresa.nomeFantasia) } : undefined;
   const dadosLoja = dadosEmpresaPrintV3(empresaLimpa);
-  const { servicos, pecas, gruposV3 } = montarLinhasOrcamentoDiretoV3(form);
+  const { servicos, pecas, gruposV3 } = montarLinhasOrcamentoDiretoV3(inputParaPreviaAoVivoV3(form));
   const desconto = Math.max(0, Number(form.desconto) || 0);
   const totaisCalc = computeTotaisV3({ servicos, pecas, desconto });
 
@@ -621,27 +1049,37 @@ export function formFromOrcamentoV3(
   const pecasRaw = (orc?.pecas ?? []) as PecaV3[];
   const gruposRaw = orc?.gruposV3 ?? [];
 
-  const servicos: OrcamentoDiretoServicoItemFormV3[] = servicosRaw
+  const blocosUnicos: OrcamentoDiretoServicoBlocoFormV3[] = servicosRaw
     .filter((s) => !(s.grupoId ?? "").trim() && linhaKind(s) !== "interno")
     .map((s) => {
+      const descRaw = (s.descricao ?? "").trim();
+      const matchPar = descRaw.match(/^(.+?)\s*\(([^()]+)\)$/);
+      const nome = matchPar ? matchPar[1]!.trim() : descRaw;
+      const rotulo = matchPar ? matchPar[2]!.trim() : "";
       const nat = naturezaEfetivaGarantiaV3({
-        descricoes: [s.descricao],
+        descricoes: [descRaw],
         modeloId: s.garantiaModeloId,
         declarada: s.garantiaNaturezaV3,
       });
-      const padrao = padraoGarantiaServicoV3({ descricao: s.descricao, natureza: nat });
+      const padrao = padraoGarantiaServicoV3({ descricao: descRaw, natureza: nat });
       const gDias = typeof s.garantiaDiasV3 === "number" && s.garantiaDiasV3 > 0 ? s.garantiaDiasV3 : padrao.prazoDias;
       return {
-        id: opts.modo === "duplicar" ? uidOrcamentoV3("srv") : s.id,
-        descricao: s.descricao ?? "",
-        valor: Math.max(0, Number(s.valor) || 0),
-        desconto: Math.max(0, Number(s.desconto) || 0),
-        ...(opts.podeVerCustos && typeof s.custoV3 === "number" ? { custoV3: s.custoV3 } : {}),
-        kindV3: linhaKind(s) === "brinde" ? "brinde" : "cobrado",
+        id: uidOrcamentoV3("blc"),
+        nome,
+        modo: "unico" as const,
         garantiaModeloId: s.garantiaModeloId || padrao.modeloId,
         garantiaNaturezaV3: nat ?? s.garantiaNaturezaV3,
-        garantiaDiasV3: gDias,
-        prazoTextoV3: s.prazoTextoV3 ?? "",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({
+            id: opts.modo === "duplicar" ? uidOrcamentoV3("opc") : s.id,
+            rotulo,
+            valor: Math.max(0, Number(s.valor) || 0),
+            ...(opts.podeVerCustos && typeof s.custoV3 === "number" ? { custoV3: s.custoV3 } : {}),
+            garantiaDias: gDias,
+            prazoTexto: s.prazoTextoV3 ?? "",
+            kindV3: linhaKind(s) === "brinde" ? "brinde" : "cobrado",
+          }),
+        ],
       };
     });
 
@@ -659,25 +1097,41 @@ export function formFromOrcamentoV3(
       ...(p.movimentaEstoqueV3 ? { movimentaEstoqueV3: p.movimentaEstoqueV3 } : {}),
     }));
 
-  const grupos: OrcamentoDiretoGrupoFormV3[] = gruposRaw.map((g) => {
-    const gid = opts.modo === "duplicar" ? uidOrcamentoV3("grp") : g.id;
-    const vars = servicosRaw
-      .filter((s) => (s.grupoId ?? "").trim() === g.id && linhaKind(s) !== "interno")
-      .map((s) => ({
-        id: opts.modo === "duplicar" ? uidOrcamentoV3("var") : s.id,
+  const blocosAlternativas: OrcamentoDiretoServicoBlocoFormV3[] = gruposRaw.map((g) => {
+    const gid = opts.modo === "duplicar" ? uidOrcamentoV3("blc") : g.id;
+    const membros = servicosRaw.filter((s) => (s.grupoId ?? "").trim() === g.id && linhaKind(s) !== "interno");
+    const primeiro = membros[0];
+    const nat = naturezaEfetivaGarantiaV3({
+      descricoes: [g.rotulo, ...membros.map((m) => m.descricao)],
+      modeloId: primeiro?.garantiaModeloId,
+      declarada: primeiro?.garantiaNaturezaV3,
+    });
+    const opcoes = membros.map((s) =>
+      novaOpcaoServicoDiretoV3({
+        id: opts.modo === "duplicar" ? uidOrcamentoV3("opc") : s.id,
         rotulo: s.varianteV3?.rotulo || s.descricao || "",
         descricaoCurta: s.varianteV3?.descricaoCurta ?? "",
         valor: Math.max(0, Number(s.valor) || 0),
         ...(opts.podeVerCustos && typeof s.custoV3 === "number" ? { custoV3: s.custoV3 } : {}),
-        garantiaModeloId: s.garantiaModeloId || "personalizado",
-        garantiaNaturezaV3: naturezaReparoValidaV3(s.garantiaNaturezaV3) ?? "duravel",
-        garantiaDias: typeof s.varianteV3?.garantiaDias === "number" && s.varianteV3.garantiaDias > 0 ? s.varianteV3.garantiaDias : 90,
+        garantiaDias:
+          typeof s.varianteV3?.garantiaDias === "number" && s.varianteV3.garantiaDias > 0 ? s.varianteV3.garantiaDias : 90,
         prazoTexto: s.varianteV3?.prazoTexto ?? "",
         badge: s.varianteV3?.badge ?? "",
+        kindV3: "cobrado",
         ...(opts.modo === "editar" && s.selecionadaV3 ? { selecionadaV3: true } : {}),
-      }));
-    return { id: gid, rotulo: g.rotulo, variantes: vars };
+      }),
+    );
+    return {
+      id: gid,
+      nome: g.rotulo,
+      modo: "alternativas" as const,
+      garantiaModeloId: primeiro?.garantiaModeloId || "personalizado",
+      garantiaNaturezaV3: nat ?? "duravel",
+      opcoes: opcoes.length >= 2 ? opcoes : [novaOpcaoServicoDiretoV3(), novaOpcaoServicoDiretoV3()],
+    };
   });
+
+  const blocos = [...blocosAlternativas, ...blocosUnicos];
 
   const clienteExistente =
     os.cliente?.id && os.cliente?.nome
@@ -698,9 +1152,9 @@ export function formFromOrcamentoV3(
     aparelhoMarca: os.equipamento?.marca ?? "",
     aparelhoModelo: os.equipamento?.modelo ?? "",
     defeitoRelatado: os.equipamento?.defeitoRelatado ?? "",
-    servicos: servicos.length || pecas.length || grupos.length ? servicos : [novoServicoItemDiretoV3()],
+    blocos: blocos.length > 0 || pecas.length > 0 ? blocos : [novoServicoBlocoDiretoV3()],
     pecas,
-    grupos,
+    extrasSeparados: [],
     desconto: Math.max(0, Number(orc?.desconto) || 0),
     validadeDias: comercial?.validadeDias && comercial.validadeDias > 0 ? comercial.validadeDias : VALIDADE_PADRAO_DIAS,
     dataPropostaDia: opts.modo === "editar" ? datas.proposta?.dia || hoje : hoje,

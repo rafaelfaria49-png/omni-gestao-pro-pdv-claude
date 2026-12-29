@@ -52,7 +52,7 @@ import {
 } from "./datas-operacionais-model";
 import { lerComercialV4 } from "@/lib/operacoes-v4/orcamento-pre-os";
 import { montarOrcamentoClienteViewV4 } from "@/lib/operacoes-v4/orcamento-cliente-view";
-import { montarMensagemOrcamentoV4 } from "@/lib/operacoes-v4/orcamento-mensagem";
+import { montarMensagemOrcamentoDiretoV3 } from "./orcamento-mensagem-v3";
 import { marcarSelecaoVarianteV4 } from "@/lib/operacoes-v4/orcamento-selecao";
 import { phoneDigitsAll } from "@/lib/phone-br";
 import { prisma } from "@/lib/prisma";
@@ -671,7 +671,7 @@ export async function enviarOrcamentoWhatsAppIntegradoV3(
       };
     }
 
-    const mensagem = montarMensagemOrcamentoV4(view);
+    const mensagem = montarMensagemOrcamentoDiretoV3(view);
     const agoraMs = Date.now();
 
     const lease = await adquirirLeaseWa(sid, id, leaseToken, agoraMs);

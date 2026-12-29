@@ -211,12 +211,21 @@ export async function gerarPdfOrcamentoV3(view: OrcamentoClienteViewV4): Promise
   }
 
   // ── Grupos de escolha (alternativas não somadas entre si) ──────────────────
-  for (const grupo of view.grupos) {
+  const gruposValidos = view.grupos
+    .map((g) => ({
+      rotulo: g.rotulo.trim(),
+      variantes: g.variantes.filter((v) => v.rotulo.trim() && v.rotulo.trim() !== "Opção"),
+    }))
+    .filter((g) => g.rotulo && g.variantes.length > 0);
+  const multiGrupos = gruposValidos.length > 1;
+  const temItensFixosCobrados = itensCobrados.length > 0;
+
+  for (const grupo of gruposValidos) {
     sectionHeader(`${grupo.rotulo} (escolha 1 opcao)`);
 
     for (let i = 0; i < grupo.variantes.length; i += 1) {
       const v = grupo.variantes[i]!;
-      const desc = v.descricaoCurta ? quebrarLinhas(v.descricaoCurta, font, 8.6, CONTENT_W - 160) : [];
+      const desc = v.descricaoCurta ? quebrarLinhas(v.descricaoCurta, font, 8.6, CONTENT_W - 165) : [];
       const meta: string[] = [];
       if (v.garantiaRotulo) meta.push(`Garantia: ${v.garantiaRotulo}`);
       else if (typeof v.garantiaDias === "number") meta.push(`Garantia: ${v.garantiaDias} dias`);
@@ -237,8 +246,13 @@ export async function gerarPdfOrcamentoV3(view: OrcamentoClienteViewV4): Promise
 
       const badgeLabel = v.selecionada ? "[ESCOLHIDA]" : v.badge ? `[${v.badge.toUpperCase()}]` : "";
       drawText(`${i + 1}) ${v.rotulo}${badgeLabel ? `  ${badgeLabel}` : ""}`, MARGIN + 10, y - 16, 10, fontBold, C_INK);
-      drawRight(formatBRL(v.totalComOpcao), PAGE_W - MARGIN - 10, y - 16, 11, fontBold, v.selecionada ? C_ACCENT : C_INK);
-      drawRight("Total com esta opcao", PAGE_W - MARGIN - 10, y - 27, 7.2, font, C_MUTED);
+      drawRight(formatBRL(v.valorVariante), PAGE_W - MARGIN - 10, y - 16, 11, fontBold, v.selecionada ? C_ACCENT : C_INK);
+      const subValor = !multiGrupos && temItensFixosCobrados
+        ? `Total combinado: ${formatBRL(v.totalComOpcao)}`
+        : multiGrupos
+          ? "Valor desta opcao"
+          : "Valor final";
+      drawRight(subValor, PAGE_W - MARGIN - 10, y - 27, 7.2, font, C_MUTED);
 
       let innerY = y - 28;
       for (const ln of desc) {

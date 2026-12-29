@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { OrdemServico } from "@/types/os";
 import {
+  alternarModoServicoBlocoV3,
+  calcularResumoInternoOrcamentoDiretoV3,
   chipsGarantiaLegaisV3,
   classificarVencimentoOrcamentoV3,
   filtrarOrcamentosV3,
@@ -9,14 +11,15 @@ import {
   limparNomeLojaClienteV3,
   montarLinhasOrcamentoDiretoV3,
   montarPreviaClienteOrcamentoDiretoV3,
-  novoGrupoDiretoV3,
+  novaOpcaoServicoDiretoV3,
+  novoServicoBlocoDiretoV3,
   novoServicoItemDiretoV3,
-  novaVarianteDiretaV3,
   orcamentoDiretoFormVazioV3,
   previaTotaisOrcamentoDiretoV3,
+  validarOrcamentoDiretoFormV3,
   validarOrcamentoDiretoInputV3,
 } from "./orcamento-direto-model";
-import { montarMensagemOrcamentoV4 } from "@/lib/operacoes-v4/orcamento-mensagem";
+import { montarMensagemOrcamentoDiretoV3 } from "./orcamento-mensagem-v3";
 
 function formValidoBase() {
   const f = orcamentoDiretoFormVazioV3("2026-12-28");
@@ -24,18 +27,25 @@ function formValidoBase() {
   f.clienteNovoNome = "Maria Souza";
   f.clienteNovoTelefone = "(11) 99999-8888";
   f.aparelhoMarca = "Apple";
-  f.aparelhoModelo = "iPhone 13";
+  f.aparelhoModelo = "iPhone 15";
   f.defeitoRelatado = "Tela quebrada";
-  f.servicos = [
-    novoServicoItemDiretoV3({
-      id: "srv-1",
-      descricao: "Troca de tela",
-      valor: 450,
+  f.blocos = [
+    novoServicoBlocoDiretoV3({
+      id: "blc-1",
+      nome: "Troca de tela",
+      modo: "unico",
       garantiaModeloId: "tela",
       garantiaNaturezaV3: "duravel",
-      garantiaDiasV3: 90,
-      prazoTextoV3: "2 horas",
-      custoV3: 180,
+      opcoes: [
+        novaOpcaoServicoDiretoV3({
+          id: "opc-1",
+          rotulo: "Original",
+          valor: 450,
+          custoV3: 180,
+          garantiaDias: 90,
+          prazoTexto: "2 horas",
+        }),
+      ],
     }),
   ];
   f.observacaoInterna = "Fornecedor secreto XPTO - margem alta";
@@ -52,119 +62,304 @@ describe("orcamento-direto-model — garantia legal irredutível (CDC)", () => {
 
   it("bloqueia garantia abaixo de 90 dias em reparo físico (ex.: troca de tela)", () => {
     const f = formValidoBase();
-    f.servicos[0]!.garantiaDiasV3 = 30;
-    const erro = validarOrcamentoDiretoInputV3(formToOrcamentoDiretoInputV3(f));
+    f.blocos[0]!.opcoes[0]!.garantiaDias = 30;
+    const erro = validarOrcamentoDiretoFormV3(f);
     expect(erro).toMatch(/90 dias/);
   });
 
   it("bloqueia 0 dias mesmo em serviço marcado como não durável", () => {
     const f = formValidoBase();
-    f.servicos[0] = novoServicoItemDiretoV3({
-      descricao: "Atualização de software",
-      valor: 80,
-      garantiaModeloId: "software",
-      garantiaNaturezaV3: "nao_duravel",
-      garantiaDiasV3: 0,
-    });
-    const erro = validarOrcamentoDiretoInputV3(formToOrcamentoDiretoInputV3(f));
+    f.blocos = [
+      novoServicoBlocoDiretoV3({
+        nome: "Atualização de software",
+        modo: "unico",
+        garantiaModeloId: "software",
+        garantiaNaturezaV3: "nao_duravel",
+        opcoes: [novaOpcaoServicoDiretoV3({ valor: 80, garantiaDias: 0 })],
+      }),
+    ];
+    const erro = validarOrcamentoDiretoFormV3(f);
     expect(erro).toMatch(/30 dias/);
   });
 
   it("aceita 30 dias em serviço não durável explícito e 180 dias em reparo durável", () => {
     const f = formValidoBase();
-    f.servicos[0]!.garantiaDiasV3 = 180;
-    f.servicos.push(
-      novoServicoItemDiretoV3({
-        descricao: "Backup e configuração",
-        valor: 70,
+    f.blocos[0]!.opcoes[0]!.garantiaDias = 180;
+    f.blocos.push(
+      novoServicoBlocoDiretoV3({
+        nome: "Backup e configuração",
+        modo: "unico",
         garantiaModeloId: "software",
         garantiaNaturezaV3: "nao_duravel",
-        garantiaDiasV3: 30,
+        opcoes: [novaOpcaoServicoDiretoV3({ valor: 70, garantiaDias: 30 })],
       }),
     );
-    expect(validarOrcamentoDiretoInputV3(formToOrcamentoDiretoInputV3(f))).toBeNull();
+    expect(validarOrcamentoDiretoFormV3(f)).toBeNull();
   });
 
-  it("bloqueia variante de grupo de escolha com garantia abaixo do piso legal", () => {
+  it("bloqueia alternativa com garantia abaixo do piso legal", () => {
     const f = formValidoBase();
-    const g = novoGrupoDiretoV3("Escolha a tela");
-    g.variantes = [
-      novaVarianteDiretaV3({ rotulo: "Incell", valor: 250, garantiaDias: 30 }),
-      novaVarianteDiretaV3({ rotulo: "Original", valor: 550, garantiaDias: 90 }),
+    f.blocos = [
+      novoServicoBlocoDiretoV3({
+        nome: "Troca de tela",
+        modo: "alternativas",
+        garantiaModeloId: "tela",
+        garantiaNaturezaV3: "duravel",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({ rotulo: "Incell", valor: 350, garantiaDias: 30 }),
+          novaOpcaoServicoDiretoV3({ rotulo: "Original", valor: 500, garantiaDias: 90 }),
+        ],
+      }),
     ];
-    f.grupos = [g];
-    const erro = validarOrcamentoDiretoInputV3(formToOrcamentoDiretoInputV3(f));
+    const erro = validarOrcamentoDiretoFormV3(f);
     expect(erro).toMatch(/90 dias/);
   });
 });
 
-describe("orcamento-direto-model — complementares somam, alternativas não somam", () => {
-  it("soma serviços complementares e exibe faixa (sem somar alternativas)", () => {
+describe("orcamento-direto-model — SERVIÇO → OPÇÕES DO SERVIÇO (sem cobrança duplicada)", () => {
+  it("selecionar serviço do catálogo cria cartão apenas como identificação (valor inicial = 0)", () => {
+    const bloco = novoServicoBlocoDiretoV3({
+      nome: "Troca de tela",
+      catalogoServicoId: "cat-tela-1",
+      garantiaCatalogoDias: 180,
+      prazoPadrao: "2 horas",
+    });
+    expect(bloco.nome).toBe("Troca de tela");
+    expect(bloco.modo).toBe("unico");
+    expect(bloco.opcoes).toHaveLength(1);
+    expect(bloco.opcoes[0]!.valor).toBe(0);
+    expect(bloco.opcoes[0]!.garantiaDias).toBe(180);
+    expect(bloco.opcoes[0]!.prazoTexto).toBe("2 horas");
+  });
+
+  it("cenário canônico: Troca de tela (350/420/500) + Troca de bateria (200) → 550 / 620 / 700 sem duplicidade", () => {
     const f = formValidoBase();
-    f.servicos = [
+    f.blocos = [
+      novoServicoBlocoDiretoV3({
+        id: "blc-tela",
+        nome: "Troca de tela",
+        modo: "alternativas",
+        garantiaModeloId: "tela",
+        garantiaNaturezaV3: "duravel",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({ id: "op-incell", rotulo: "Incell", valor: 350, custoV3: 150, garantiaDias: 90 }),
+          novaOpcaoServicoDiretoV3({ id: "op-prem", rotulo: "Premium", valor: 420, custoV3: 200, garantiaDias: 90 }),
+          novaOpcaoServicoDiretoV3({ id: "op-orig", rotulo: "Original", valor: 500, custoV3: 260, garantiaDias: 180 }),
+        ],
+      }),
+      novoServicoBlocoDiretoV3({
+        id: "blc-bat",
+        nome: "Troca de bateria",
+        modo: "unico",
+        garantiaModeloId: "bateria",
+        garantiaNaturezaV3: "duravel",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({ id: "op-bat", rotulo: "Premium", valor: 200, custoV3: 80, garantiaDias: 90 }),
+        ],
+      }),
+    ];
+
+    expect(validarOrcamentoDiretoFormV3(f)).toBeNull();
+    const input = formToOrcamentoDiretoInputV3(f);
+    // Apenas 1 serviço fixo (Troca de bateria) + 1 grupo (Troca de tela) — ZERO cobrança duplicada do título!
+    expect(input.servicos).toHaveLength(1);
+    expect(input.servicos[0]!.descricao).toBe("Troca de bateria (Premium)");
+    expect(input.servicos[0]!.valor).toBe(200);
+    expect(input.grupos).toHaveLength(1);
+    expect(input.grupos[0]!.rotulo).toBe("Troca de tela");
+    expect(input.grupos[0]!.variantes.map((v) => v.valor)).toEqual([350, 420, 500]);
+
+    const tot = previaTotaisOrcamentoDiretoV3(f);
+    expect(tot.faixa).toEqual({ min: 550, max: 700 });
+
+    const view = montarPreviaClienteOrcamentoDiretoV3(f, { nomeFantasia: "RafaCell" }, "OS-0999");
+    expect(view.grupos[0]!.variantes.map((v) => v.totalComOpcao)).toEqual([550, 620, 700]);
+
+    const msg = montarMensagemOrcamentoDiretoV3(view);
+    expect(msg).toContain("Incell + Troca de bateria (Premium): *R$ 550,00*");
+    expect(msg).toContain("Premium + Troca de bateria (Premium): *R$ 620,00*");
+    expect(msg).toContain("Original + Troca de bateria (Premium): *R$ 700,00*");
+    expect(msg).toContain("de R$ 550,00 a R$ 700,00");
+    expect(msg).not.toContain("1.470");
+    expect(msg).not.toContain("*Opção*");
+  });
+
+  it("trocar de Preço único para Oferecer alternativas reaproveita dados e não cria cobrança duplicada", () => {
+    const f = formValidoBase();
+    f.blocos = [
+      novoServicoBlocoDiretoV3({
+        id: "blc-tela",
+        nome: "Troca de tela",
+        modo: "unico",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({
+            id: "op-1",
+            rotulo: "Incell",
+            valor: 350,
+            custoV3: 150,
+            garantiaDias: 90,
+            prazoTexto: "2 horas",
+          }),
+        ],
+      }),
+    ];
+
+    // Converte para alternativas
+    const blocoAlt = alternarModoServicoBlocoV3(f.blocos[0]!, "alternativas");
+    expect(blocoAlt.modo).toBe("alternativas");
+    expect(blocoAlt.opcoes).toHaveLength(2);
+    expect(blocoAlt.opcoes[0]!.rotulo).toBe("Incell");
+    expect(blocoAlt.opcoes[0]!.valor).toBe(350);
+    expect(blocoAlt.opcoes[0]!.custoV3).toBe(150);
+
+    // Preenche segunda opção Original R$ 500
+    blocoAlt.opcoes[1]!.rotulo = "Original";
+    blocoAlt.opcoes[1]!.valor = 500;
+    f.blocos = [blocoAlt];
+
+    const input = formToOrcamentoDiretoInputV3(f);
+    expect(input.servicos).toHaveLength(0); // Nenhuma cobrança fixa remanescente!
+    expect(input.grupos).toHaveLength(1);
+    expect(previaTotaisOrcamentoDiretoV3(f).faixa).toEqual({ min: 350, max: 500 });
+
+    // Volta para preço único mantendo a primeira opção
+    const blocoUnicoDeVolta = alternarModoServicoBlocoV3(blocoAlt, "unico");
+    expect(blocoUnicoDeVolta.modo).toBe("unico");
+    expect(blocoUnicoDeVolta.opcoes).toHaveLength(1);
+    expect(blocoUnicoDeVolta.opcoes[0]!.valor).toBe(350);
+  });
+
+  it("suporta mão de obra separada e desconto geral sem perder regras de alternativas", () => {
+    const f = formValidoBase();
+    f.blocos = [
+      novoServicoBlocoDiretoV3({
+        nome: "Tela de reposição",
+        modo: "alternativas",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({ rotulo: "Incell", valor: 250, garantiaDias: 90 }),
+          novaOpcaoServicoDiretoV3({ rotulo: "Original", valor: 450, garantiaDias: 180 }),
+        ],
+      }),
+    ];
+    f.extrasSeparados = [
       novoServicoItemDiretoV3({
-        id: "srv-mo",
-        descricao: "Mão de obra",
-        valor: 50,
+        descricao: "Mão de obra técnica",
+        valor: 80,
         garantiaModeloId: "personalizado",
         garantiaNaturezaV3: "duravel",
         garantiaDiasV3: 90,
       }),
-      novoServicoItemDiretoV3({
-        id: "srv-pel",
-        descricao: "Película 3D",
-        valor: 30,
-        kindV3: "brinde",
-      }),
     ];
-    const g = novoGrupoDiretoV3("Escolha a tela");
-    g.variantes = [
-      novaVarianteDiretaV3({ id: "v1", rotulo: "Tela Incell", valor: 200, garantiaDias: 90 }),
-      novaVarianteDiretaV3({ id: "v2", rotulo: "Tela Original", valor: 500, garantiaDias: 180 }),
-    ];
-    f.grupos = [g];
+    f.desconto = 30;
 
     const tot = previaTotaisOrcamentoDiretoV3(f);
-    // Complementar (50) + brinde (0) + alternativa min/max (200/500) => 250..550 (NUNCA 750!)
-    expect(tot.faixa).toEqual({ min: 250, max: 550 });
-    expect(tot.total).toBe(250);
+    // (250 + 80 - 30) = 300 .. (450 + 80 - 30) = 500
+    expect(tot.faixa).toEqual({ min: 300, max: 500 });
+    expect(validarOrcamentoDiretoFormV3(f)).toBeNull();
+  });
+
+  it("com opção escolhida no grupo, total vira exato (sem somar a outra alternativa)", () => {
+    const f = formValidoBase();
+    f.blocos = [
+      novoServicoBlocoDiretoV3({
+        nome: "Troca de tela",
+        modo: "alternativas",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({ id: "v1", rotulo: "Incell", valor: 350, garantiaDias: 90 }),
+          novaOpcaoServicoDiretoV3({ id: "v2", rotulo: "Original", valor: 500, garantiaDias: 180, selecionadaV3: true }),
+        ],
+      }),
+      novoServicoBlocoDiretoV3({
+        nome: "Limpeza",
+        modo: "unico",
+        garantiaModeloId: "limpeza_tecnica",
+        garantiaNaturezaV3: "nao_duravel",
+        opcoes: [novaOpcaoServicoDiretoV3({ valor: 50, garantiaDias: 30 })],
+      }),
+    ];
+
+    const tot = previaTotaisOrcamentoDiretoV3(f);
+    expect(tot.faixa).toBeUndefined();
+    expect(tot.total).toBe(550);
 
     const { servicos, gruposV3 } = montarLinhasOrcamentoDiretoV3(formToOrcamentoDiretoInputV3(f));
     expect(gruposV3).toHaveLength(1);
     expect(servicos.filter((s) => s.grupoId === gruposV3[0]!.id)).toHaveLength(2);
   });
 
-  it("com opção escolhida, total vira exato (sem somar a outra alternativa)", () => {
+  it("impede propostas incompletas (opção sem nome, nome duplicado ou valor <= 0) e omite vazias da prévia", () => {
     const f = formValidoBase();
-    f.servicos = [
-      novoServicoItemDiretoV3({
-        id: "srv-mo",
-        descricao: "Limpeza",
-        valor: 50,
-        garantiaModeloId: "limpeza_tecnica",
-        garantiaNaturezaV3: "nao_duravel",
-        garantiaDiasV3: 30,
+    f.blocos = [
+      novoServicoBlocoDiretoV3({
+        nome: "Troca de tela",
+        modo: "alternativas",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({ rotulo: "Original", valor: 500, garantiaDias: 90 }),
+          novaOpcaoServicoDiretoV3({ rotulo: "", valor: 0, garantiaDias: 90 }),
+        ],
       }),
     ];
-    const g = novoGrupoDiretoV3("Escolha a tela");
-    g.variantes = [
-      novaVarianteDiretaV3({ id: "v1", rotulo: "Incell", valor: 200, garantiaDias: 90 }),
-      novaVarianteDiretaV3({ id: "v2", rotulo: "Original", valor: 500, garantiaDias: 180, selecionadaV3: true }),
-    ];
-    f.grupos = [g];
 
-    const tot = previaTotaisOrcamentoDiretoV3(f);
-    expect(tot.faixa).toBeUndefined();
-    expect(tot.total).toBe(550);
+    // Prévia ao vivo ignora a opção vazia (nunca imprime "*Opção*")
+    const view = montarPreviaClienteOrcamentoDiretoV3(f, { nomeFantasia: "RafaCell" }, "PRÉVIA");
+    const msg = montarMensagemOrcamentoDiretoV3(view);
+    expect(msg).not.toContain("*Opção*");
+    expect(msg).not.toContain("R$ 0,00");
+
+    // Validação bloqueia salvar proposta incompleta
+    expect(validarOrcamentoDiretoFormV3(f)).toMatch(/nome da opção 2/i);
+
+    // Nomes duplicados também bloqueiam
+    f.blocos[0]!.opcoes[1]!.rotulo = "original";
+    f.blocos[0]!.opcoes[1]!.valor = 350;
+    expect(validarOrcamentoDiretoFormV3(f)).toMatch(/mesmo nome/i);
+
+    // Preço zero em preço único não-cortesia bloqueia
+    const fZero = formValidoBase();
+    fZero.blocos[0]!.opcoes[0]!.valor = 0;
+    expect(validarOrcamentoDiretoFormV3(fZero)).toMatch(/maior que R\$ 0,00/i);
   });
 });
 
-describe("orcamento-direto-model — privacidade de custos e mensagem ao vivo", () => {
+describe("orcamento-direto-model — lucro bruto por opção e privacidade", () => {
+  it("calcula lucro bruto por opção e não exibe lucro único enganoso antes da escolha", () => {
+    const f = formValidoBase();
+    f.blocos = [
+      novoServicoBlocoDiretoV3({
+        id: "b1",
+        nome: "Troca de tela",
+        modo: "alternativas",
+        opcoes: [
+          novaOpcaoServicoDiretoV3({ id: "o1", rotulo: "Incell", valor: 350, custoV3: 150, garantiaDias: 90 }),
+          novaOpcaoServicoDiretoV3({ id: "o2", rotulo: "Original", valor: 500, garantiaDias: 90 }),
+        ],
+      }),
+    ];
+
+    // Com custo faltando em 1 opção: sinaliza itensSemCusto e NÃO inventa faixaLucro ou exato
+    const rParcial = calcularResumoInternoOrcamentoDiretoV3(f);
+    expect(rParcial.temAlternativas).toBe(true);
+    expect(rParcial.exato).toBeUndefined();
+    expect(rParcial.faixaLucro).toBeUndefined();
+    expect(rParcial.itensSemCusto).toBe(1);
+    expect(rParcial.porOpcao).toEqual([
+      expect.objectContaining({ rotuloOpcao: "Incell", custo: 150, lucroBruto: 200, custoNaoInformado: false }),
+      expect.objectContaining({ rotuloOpcao: "Original", custo: null, lucroBruto: null, custoNaoInformado: true }),
+    ]);
+
+    // Preenchendo todos os custos: mostra faixa de lucro bruto estimado (200 a 260)
+    f.blocos[0]!.opcoes[1]!.custoV3 = 240;
+    const rCompleto = calcularResumoInternoOrcamentoDiretoV3(f);
+    expect(rCompleto.itensSemCusto).toBe(0);
+    expect(rCompleto.exato).toBeUndefined();
+    expect(rCompleto.faixaLucro).toEqual({ min: 200, max: 260 });
+  });
+
   it("nunca vaza custo, lucro, margem nem observação interna na prévia e mensagem", () => {
     const f = formValidoBase();
     f.observacaoCliente = "Parcelamos em até 3x.";
     const view = montarPreviaClienteOrcamentoDiretoV3(f, { nomeFantasia: "Loja 1 - RafaCell" }, "OS-0123");
-    const msg = montarMensagemOrcamentoV4(view);
+    const msg = montarMensagemOrcamentoDiretoV3(view);
 
     expect(view.loja.nome).toBe("RafaCell");
     expect(msg).toContain("RafaCell");
@@ -178,7 +373,7 @@ describe("orcamento-direto-model — privacidade de custos e mensagem ao vivo", 
     expect(JSON.stringify(view)).not.toContain("observacaoInterna");
   });
 
-  it("formFromOrcamentoV3 omite custos e obs interna quando podeVerCustos=false", () => {
+  it("formFromOrcamentoV3 hidrata blocos corretamente e omite custos quando podeVerCustos=false", () => {
     const os = {
       id: "os-1",
       codigo: "OS-100",
@@ -188,10 +383,36 @@ describe("orcamento-direto-model — privacidade de custos e mensagem ao vivo", 
         id: "orc-1",
         status: "enviado",
         desconto: 0,
-        total: 350,
+        total: 550,
         criadoEm: "2026-12-28T10:00:00.000Z",
+        gruposV3: [{ id: "g1", rotulo: "Troca de tela", regra: "escolha_1" }],
         servicos: [
-          { id: "s1", descricao: "Troca de tela", valor: 350, custoV3: 150, garantiaDiasV3: 90, garantiaModeloId: "tela" },
+          {
+            id: "v1",
+            grupoId: "g1",
+            descricao: "Incell",
+            valor: 350,
+            custoV3: 150,
+            garantiaModeloId: "tela",
+            varianteV3: { rotulo: "Incell", garantiaDias: 90 },
+          },
+          {
+            id: "v2",
+            grupoId: "g1",
+            descricao: "Original",
+            valor: 500,
+            custoV3: 250,
+            garantiaModeloId: "tela",
+            varianteV3: { rotulo: "Original", garantiaDias: 180 },
+          },
+          {
+            id: "s1",
+            descricao: "Troca de bateria (Premium)",
+            valor: 200,
+            custoV3: 80,
+            garantiaDiasV3: 90,
+            garantiaModeloId: "bateria",
+          },
         ],
         pecas: [{ id: "p1", nome: "Cola", quantidade: 1, valorUnitario: 10, custoUnitario: 4 }],
       },
@@ -199,14 +420,24 @@ describe("orcamento-direto-model — privacidade de custos e mensagem ao vivo", 
     } as unknown as OrdemServico;
 
     const semPerm = formFromOrcamentoV3(os, { podeVerCustos: false, modo: "duplicar" });
-    expect(semPerm.servicos[0]?.custoV3).toBeUndefined();
+    expect(semPerm.blocos).toHaveLength(2);
+    expect(semPerm.blocos[0]!.modo).toBe("alternativas");
+    expect(semPerm.blocos[0]!.nome).toBe("Troca de tela");
+    expect(semPerm.blocos[0]!.opcoes[0]?.custoV3).toBeUndefined();
+    expect(semPerm.blocos[1]!.modo).toBe("unico");
+    expect(semPerm.blocos[1]!.nome).toBe("Troca de bateria");
+    expect(semPerm.blocos[1]!.opcoes[0]!.rotulo).toBe("Premium");
+    expect(semPerm.blocos[1]!.opcoes[0]?.custoV3).toBeUndefined();
     expect(semPerm.pecas[0]?.custoUnitario).toBeUndefined();
     expect(semPerm.observacaoInterna).toBe("");
 
     const comPerm = formFromOrcamentoV3(os, { podeVerCustos: true, modo: "editar" });
-    expect(comPerm.servicos[0]?.custoV3).toBe(150);
+    expect(comPerm.blocos[0]!.opcoes[0]?.custoV3).toBe(150);
+    expect(comPerm.blocos[1]!.opcoes[0]?.custoV3).toBe(80);
     expect(comPerm.pecas[0]?.custoUnitario).toBe(4);
     expect(comPerm.observacaoInterna).toBe("Segredo");
+    // Round-trip sem cobrança duplicada
+    expect(validarOrcamentoDiretoInputV3(formToOrcamentoDiretoInputV3(comPerm), { modo: "editar" })).toBeNull();
   });
 });
 
