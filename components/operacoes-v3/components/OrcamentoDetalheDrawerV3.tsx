@@ -66,7 +66,8 @@ import {
   type ServicoV3,
 } from "@/lib/operacoes-v3/orcamento-model";
 import { montarOrcamentoClienteViewV4 } from "@/lib/operacoes-v4/orcamento-cliente-view";
-import { montarLinkWaV4, montarMensagemOrcamentoV4 } from "@/lib/operacoes-v4/orcamento-mensagem";
+import { montarLinkWaV4 } from "@/lib/operacoes-v4/orcamento-mensagem";
+import { montarMensagemOrcamentoDiretoV3 } from "@/lib/operacoes-v3/orcamento-mensagem-v3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { formatBRL, formatDataHora } from "../lib/format";
 import { ButtonV3 } from "./UiV3";
@@ -182,7 +183,7 @@ export function OrcamentoDetalheDrawerV3({
   const podeConverter = preOsAtivo && aprovado;
   const vencido = vencimento.situacao === "vencido";
 
-  const mensagem = viewCliente ? montarMensagemOrcamentoV4(viewCliente) : "";
+  const mensagem = viewCliente ? montarMensagemOrcamentoDiretoV3(viewCliente) : "";
   const telefone = os.cliente?.whatsapp || os.cliente?.telefone;
   const linkWa = mensagem ? montarLinkWaV4(telefone, mensagem) : { valido: false as const, motivo: "Orçamento não materializado." };
   const pdfUrl = storeId ? `/api/ops/orcamentos/${encodeURIComponent(os.id)}/pdf?storeId=${encodeURIComponent(storeId)}&download=1` : null;
@@ -541,6 +542,17 @@ export function OrcamentoDetalheDrawerV3({
                                   m.varianteV3?.prazoTexto ? `Prazo: ${m.varianteV3.prazoTexto}` : null,
                                 ].filter(Boolean).join(" · ")}
                               </p>
+                              {podeVerCustos ? (
+                                <p className="mt-0.5 text-[10.5px] tabular-nums">
+                                  {typeof m.custoV3 === "number" && m.custoV3 > 0 ? (
+                                    <span className={m.valor - m.custoV3 >= 0 ? "font-medium text-success" : "font-medium text-destructive"}>
+                                      Interno: custo {formatBRL(m.custoV3)} · lucro bruto est. {formatBRL(m.valor - m.custoV3)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-warning">Interno: custo não preenchido</span>
+                                  )}
+                                </p>
+                              ) : null}
                             </div>
                             <div className="flex items-center gap-2">
                               <span className="font-bold tabular-nums text-foreground">{formatBRL(m.valor)}</span>
@@ -584,10 +596,16 @@ export function OrcamentoDetalheDrawerV3({
                     {totais.faixa ? `${formatBRL(totais.faixa.min)} a ${formatBRL(totais.faixa.max)}` : formatBRL(totais.total)}
                   </span>
                 </div>
-                {podeVerCustos && totais.custo > 0 ? (
-                  <p className="mt-1.5 border-t border-dashed border-border pt-1.5 text-[11px] tabular-nums text-muted-foreground">
-                    Visão interna: custo {formatBRL(totais.custo)} · lucro {formatBRL(totais.lucro)}
-                  </p>
+                {podeVerCustos ? (
+                  totais.faixa ? (
+                    <p className="mt-1.5 border-t border-dashed border-border pt-1.5 text-[11px] text-muted-foreground">
+                      Visão interna: lucro bruto estimado exibido por opção acima (definitivo após escolha do cliente).
+                    </p>
+                  ) : totais.custo > 0 ? (
+                    <p className="mt-1.5 border-t border-dashed border-border pt-1.5 text-[11px] tabular-nums text-muted-foreground">
+                      Visão interna: custo {formatBRL(totais.custo)} · lucro bruto est. {formatBRL(totais.lucro)}
+                    </p>
+                  ) : null
                 ) : null}
               </section>
 

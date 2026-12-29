@@ -88,4 +88,39 @@ describe("orcamento-pdf", () => {
     const bytes = await gerarPdfOrcamentoV3(view);
     expect(Buffer.from(bytes.slice(0, 5)).toString("ascii")).toBe("%PDF-");
   });
+
+  it("gera PDF válido com 2 grupos de alternativas e ignora opções vazias", async () => {
+    const view: OrcamentoClienteViewV4 = {
+      loja: { nome: "RafaCell", documento: "", contato: "" },
+      osNumero: "OS-0303",
+      dataCriacao: "2026-12-28T12:00:00.000Z",
+      validade: { politicaTexto: "Validade de 7 dias." },
+      cliente: { nome: "Lucas" },
+      aparelho: { marca: "Apple", modelo: "iPhone 15" },
+      defeitoRelatado: "Tela e bateria",
+      itensFixosVisiveis: [],
+      grupos: [
+        {
+          rotulo: "Troca de tela",
+          variantes: [
+            { rotulo: "Incell", garantiaDias: 90, valorVariante: 350, totalComOpcao: 550, selecionada: false },
+            { rotulo: "Original", garantiaDias: 180, valorVariante: 500, totalComOpcao: 700, selecionada: false },
+            { rotulo: "Opção", garantiaDias: 90, valorVariante: 0, totalComOpcao: 0, selecionada: false },
+          ],
+        },
+        {
+          rotulo: "Troca de bateria",
+          variantes: [
+            { rotulo: "Premium", garantiaDias: 90, valorVariante: 200, totalComOpcao: 550, selecionada: false },
+            { rotulo: "Original", garantiaDias: 180, valorVariante: 320, totalComOpcao: 670, selecionada: false },
+          ],
+        },
+      ],
+      totais: { faixa: { min: 550, max: 820 } },
+    };
+
+    const bytes = await gerarPdfOrcamentoV3(view);
+    expect(bytes.length).toBeGreaterThan(800);
+    expect(Buffer.from(bytes.slice(0, 5)).toString("ascii")).toBe("%PDF-");
+  });
 });
