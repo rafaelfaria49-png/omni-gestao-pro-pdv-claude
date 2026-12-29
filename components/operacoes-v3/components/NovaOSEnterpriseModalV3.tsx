@@ -1994,13 +1994,20 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                                 aria-label={`Forma de pagamento ${idx + 1}`}
                                 className={cn(inputCls, "py-1.5 text-xs")}
                                 value={sp.forma}
-                                onChange={(e) =>
+                                onChange={(e) => {
+                                  const novaForma = e.target.value as FormaRecebimentoV3 | "";
                                   setSplitsIniciais((prev) =>
                                     prev.map((l, i) =>
-                                      i === idx ? { ...l, forma: e.target.value as FormaRecebimentoV3 | "" } : l,
+                                      i === idx
+                                        ? {
+                                            ...l,
+                                            forma: novaForma,
+                                            parcelasCartao: novaForma === "credito" ? l.parcelasCartao : undefined,
+                                          }
+                                        : l,
                                     ),
-                                  )
-                                }
+                                  );
+                                }}
                               >
                                 <option value="" disabled>
                                   Escolha a forma de pagamento…
@@ -2437,7 +2444,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   <div key={`${sp.forma}-${i}`} className="flex items-center justify-between gap-2">
                     <span className="text-muted-foreground">
                       Receber agora ({formaLabelRecebimentoV3(sp.forma)}
-                      {sp.forma === "credito" && sp.parcelasCartao ? ` ${sp.parcelasCartao}x` : ""})
+                      {sp.forma === "credito" ? ` ${sp.parcelasCartao && sp.parcelasCartao > 1 ? `${sp.parcelasCartao}x` : "à vista (1x)"}` : ""})
                     </span>
                     <strong className="tabular-nums text-success">{formatBRL(sp.valor)}</strong>
                   </div>

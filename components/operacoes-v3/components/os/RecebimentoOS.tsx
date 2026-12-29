@@ -209,6 +209,7 @@ export function RecebimentoOS({
 
   const veredito = splitMode ? validarSplitV3(splitLinhasNum, saldo) : validarRecebimentoV3(valorUnico, saldo);
   const valorAReceber = splitMode ? somaSplit : valorUnico;
+  const sinalQuitandoIntegral = !temAPrazo && intencao === "sinal" && veredito.ok && veredito.op === "liquidar";
 
   const podePrepararMisto =
     !cancelada &&
@@ -226,6 +227,7 @@ export function RecebimentoOS({
   const podePrepararImediato =
     !cancelada &&
     !temAPrazo &&
+    !sinalQuitandoIntegral &&
     caixaAberto &&
     !valorIlegivel &&
     (splitMode ? !splitSemForma : formaUnicaSuportada) &&
@@ -357,19 +359,20 @@ export function RecebimentoOS({
     }
   };
 
+  const formatarFormaLinhaResumo = (l: { forma: FormaRecebimentoV3; valor: number; parcelasCartao?: number }) => {
+    const parc = l.forma === "credito" ? ` (${l.parcelasCartao && l.parcelasCartao > 1 ? `${l.parcelasCartao}x` : "à vista / 1x"})` : "";
+    return `${formaLabelRecebimentoV3(l.forma)}${parc}: ${formatBRL(l.valor)}`;
+  };
+
   const formasResumoConfirmacao = temAPrazo && misto
     ? [
-        ...misto.pagamentosAgora.map(
-          (l) => `${formaLabelRecebimentoV3(l.forma)}${l.parcelasCartao ? ` (${l.parcelasCartao}x)` : ""}: ${formatBRL(l.valor)}`,
-        ),
+        ...misto.pagamentosAgora.map((l) => formatarFormaLinhaResumo(l)),
         `A prazo / crediário (vence ${formatarVencimentoV3(vencimentoAPrazo)}): ${formatarCentavosBRLV3(misto.aPrazoCentavos)}`,
       ]
     : splitMode
-      ? splitLinhasNum.map(
-          (l) => `${formaLabelRecebimentoV3(l.forma)}${l.parcelasCartao ? ` (${l.parcelasCartao}x)` : ""}: ${formatBRL(l.valor)}`,
-        )
+      ? splitLinhasNum.map((l) => formatarFormaLinhaResumo(l))
       : formaUnica
-        ? [`${formaLabelRecebimentoV3(formaUnica)}${formaUnica === "credito" && parcelasUnica ? ` (${parcelasUnica}x)` : ""}: ${formatBRL(valorUnico)}`]
+        ? [formatarFormaLinhaResumo({ forma: formaUnica, valor: valorUnico, parcelasCartao: parcelasUnica })]
         : [];
 
   return (
@@ -704,6 +707,11 @@ export function RecebimentoOS({
                 {valorIlegivel ? (
                   <p className="flex items-center gap-1.5 text-xs text-warning">
                     <AlertTriangle className="h-3.5 w-3.5" aria-hidden /> Confira o valor digitado (ex.: 280,00).
+                  </p>
+                ) : sinalQuitandoIntegral ? (
+                  <p className="flex items-center gap-1.5 text-xs text-warning" role="alert">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    No tipo <strong>Sinal</strong>, o valor recebido deve ser menor que o saldo restante ({formatBRL(saldo)}). Reduza o valor ou troque o tipo para quitar integralmente.
                   </p>
                 ) : !temAPrazo && veredito.motivo && valorAReceber > 0 ? (
                   <p className="flex items-center gap-1.5 text-xs text-warning">

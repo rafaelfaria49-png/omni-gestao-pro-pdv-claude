@@ -295,10 +295,53 @@ describe("OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001 · Fluxo seguro de recebim
     expect(recebimentoArg.splits).toEqual([{ forma: "pix", valor: 280 }]);
     expect(recebimentoArg.confirmacaoExplicita).toEqual({
       confirmado: true,
+      linhasConfirmadas: [{ forma: "pix", valorCentavos: 28000 }],
+      valorAgoraCentavosConfirmado: 28000,
       valorAgoraConfirmado: 280,
       formasConfirmadas: ["pix"],
     });
     expect(onCreated).toHaveBeenCalledWith("os-nova-1");
+  });
+
+  it("Nova OS impede modo sinal_agora de quitar 100% da OS por engano e envia parcelamento exato no crédito", async () => {
+    render(
+      <OperacoesV3Context.Provider value={ctx()}>
+        <NovaOSEnterpriseModalV3 open storeId="loja-qa" onClose={vi.fn()} onCreated={vi.fn()} />
+      </OperacoesV3Context.Provider>,
+    );
+
+    await waitFor(() => expect(mocks.getCaixaSessaoAbertaV3).toHaveBeenCalled());
+    await preencherMinimosNovaOS();
+
+    // Modo sinal com 100% do total (R$ 280,00) é bloqueado
+    fireEvent.click(screen.getByTestId("modo-recebimento-sinal_agora"));
+    fireEvent.change(screen.getByLabelText("Forma de pagamento 1"), { target: { value: "credito" } });
+    fireEvent.change(screen.getByLabelText("Parcelas no crédito"), { target: { value: "3" } });
+    const moneyInputs = screen.getAllByPlaceholderText("0,00");
+    const valorSplitInput = moneyInputs[moneyInputs.length - 1]!;
+    fireEvent.change(valorSplitInput, { target: { value: "280,00" } });
+    fireEvent.blur(valorSplitInput);
+
+    fireEvent.click(screen.getByRole("button", { name: /Revisar e confirmar recebimento/i }));
+    expect(screen.queryByTestId("confirmacao-recebimento-abertura")).toBeNull();
+    expect(mocks.criarOSComRecebimentoInicialV3).not.toHaveBeenCalled();
+
+    // Reduzindo para sinal parcial (R$ 100,00 em Crédito 3x) abre confirmação com "3x" e envia centavos + parcelas exatas
+    fireEvent.change(valorSplitInput, { target: { value: "100,00" } });
+    fireEvent.blur(valorSplitInput);
+    fireEvent.click(screen.getByRole("button", { name: /Revisar e confirmar recebimento/i }));
+
+    const overlay = await screen.findByTestId("confirmacao-recebimento-abertura");
+    expect(overlay.textContent).toContain("3x");
+    expect(overlay.textContent).toContain("100,00");
+    fireEvent.click(within(overlay).getByRole("button", { name: /Sim, confirmar recebimento e criar OS/i }));
+    await waitFor(() => expect(mocks.criarOSComRecebimentoInicialV3).toHaveBeenCalledTimes(1));
+
+    const [, , recebimentoArg] = mocks.criarOSComRecebimentoInicialV3.mock.calls[0]!;
+    expect(recebimentoArg.modo).toBe("sinal_agora");
+    expect(recebimentoArg.confirmacaoExplicita.linhasConfirmadas).toEqual([
+      { forma: "credito", valorCentavos: 10000, parcelasCartao: 3 },
+    ]);
   });
 
   it("Nova OS permite recuar na confirmação para 'Receber na retirada' sem lançar pagamento", async () => {

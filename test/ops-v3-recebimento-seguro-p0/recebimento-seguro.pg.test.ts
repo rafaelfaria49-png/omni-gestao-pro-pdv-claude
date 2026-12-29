@@ -292,10 +292,11 @@ describe("OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001 · Integração PostgreSQL
     );
   });
 
-  it("2. Regressão OS-2026-00039: integral_agora sem confirmação explícita (ou divergente) é recusado com ZERO escrita no banco", async () => {
+  it("2. Regressão OS-2026-00039 + endurecimento por linha: recusa sem confirmação, troca de valores, parcelas divergentes e sinal=100% com ZERO escrita", async () => {
     const beforeOS = await prisma.ordemServico.count({ where: { storeId: LOJA_A } });
     const beforeCaixa = await prisma.caixaOperacao.count({ where: { storeId: LOJA_A } });
 
+    // (a) Sem confirmação explícita
     await expect(
       criarOSComRecebimentoInicialV3(LOJA_A, draftBase(), {
         modo: "integral_agora",
@@ -303,17 +304,43 @@ describe("OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001 · Integração PostgreSQL
       }),
     ).rejects.toThrow(/Confirme explicitamente/i);
 
+    // (b) Troca de valores entre formas (mesma soma R$ 280 e mesmas formas PIX+Crédito)
+    const splitsMistos = [
+      { forma: "pix" as const, valor: 100 },
+      { forma: "credito" as const, valor: 180, parcelasCartao: 3 },
+    ];
     await expect(
       criarOSComRecebimentoInicialV3(LOJA_A, draftBase(), {
         modo: "integral_agora",
-        splits: [{ forma: "pix", valor: 280 }],
-        confirmacaoExplicita: {
-          confirmado: true,
-          valorAgoraConfirmado: 150,
-          formasConfirmadas: ["pix"],
-        },
+        splits: splitsMistos,
+        confirmacaoExplicita: montarConfirmacaoRecebimentoInicialV3([
+          { forma: "pix", valor: 180 },
+          { forma: "credito", valor: 100, parcelasCartao: 3 },
+        ]),
       }),
-    ).rejects.toThrow(/valor confirmado diverge/i);
+    ).rejects.toThrow(/divergem das linhas enviadas/i);
+
+    // (c) Parcelamento divergente no cartão de crédito (3x vs 6x)
+    await expect(
+      criarOSComRecebimentoInicialV3(LOJA_A, draftBase(), {
+        modo: "integral_agora",
+        splits: splitsMistos,
+        confirmacaoExplicita: montarConfirmacaoRecebimentoInicialV3([
+          { forma: "pix", valor: 100 },
+          { forma: "credito", valor: 180, parcelasCartao: 6 },
+        ]),
+      }),
+    ).rejects.toThrow(/parcelamentos confirmados divergem/i);
+
+    // (d) Modo sinal_agora tentando quitar 100% da OS (R$ 280,00) por engano
+    const splitsTotal = [{ forma: "pix" as const, valor: 280 }];
+    await expect(
+      criarOSComRecebimentoInicialV3(LOJA_A, draftBase(), {
+        modo: "sinal_agora",
+        splits: splitsTotal,
+        confirmacaoExplicita: montarConfirmacaoRecebimentoInicialV3(splitsTotal),
+      }),
+    ).rejects.toThrow(/modo sinal\/parcial.*menor que o total/i);
 
     expect(await prisma.ordemServico.count({ where: { storeId: LOJA_A } })).toBe(beforeOS);
     expect(await prisma.caixaOperacao.count({ where: { storeId: LOJA_A } })).toBe(beforeCaixa);

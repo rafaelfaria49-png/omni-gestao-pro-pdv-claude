@@ -28,11 +28,11 @@ import {
   registrarRecebimentoMistoOSV3,
   type ReceberOSResultV3,
 } from "./pdv-servico-actions";
-import { somaSplitV3 } from "./payment-model";
 import { gerarOperacaoIdV3 } from "./recebimento-misto-model";
 import {
   formaPrevistaCoerenteAberturaV3,
   validarRecebimentoInicialV3,
+  type ConfirmacaoLinhaRecebimentoV3,
   type ConfirmacaoRecebimentoInicialV3,
   type RecebimentoInicialInputV3,
   type RecebimentoInicialModoV3,
@@ -42,6 +42,7 @@ import { requireEnterpriseWith } from "@/lib/auth/guard-enterprise";
 import { redigirCustosOSV3 } from "./cost-privacy";
 
 export type {
+  ConfirmacaoLinhaRecebimentoV3,
   ConfirmacaoRecebimentoInicialV3,
   RecebimentoInicialInputV3,
   RecebimentoInicialModoV3,
@@ -117,11 +118,14 @@ async function executarLancamentoInicialV3(params: {
     return { os: osFallback };
   }
 
-  const soma = round2(somaSplitV3(splits));
-  const intencao =
-    modo === "integral_agora" || Math.abs(soma - round2(totaisTotal)) <= 0.01
-      ? "quitacao"
-      : "sinal";
+  const somaCentavos = splits.reduce((acc, s) => acc + Math.round(s.valor * 100), 0);
+  const totalCentavos = Math.round(totaisTotal * 100);
+  if (modo === "sinal_agora" && somaCentavos >= totalCentavos) {
+    throw new Error(
+      "O modo sinal/parcial não pode quitar integralmente a OS. Reduza o valor ou selecione explicitamente 'Receber integral agora'.",
+    );
+  }
+  const intencao = modo === "integral_agora" ? "quitacao" : "sinal";
 
   const rec = await receberOSV3(sid, osId, {
     sessaoId,
