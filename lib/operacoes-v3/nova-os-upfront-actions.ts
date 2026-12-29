@@ -114,7 +114,7 @@ async function executarLancamentoInicialV3(params: {
     if (!resMisto.ok) {
       throw new Error(resMisto.mensagem || "Não foi possível registrar o recebimento misto / a prazo na abertura.");
     }
-    return { os: resMisto.os ?? osFallback };
+    return { os: osFallback };
   }
 
   const soma = round2(somaSplitV3(splits));

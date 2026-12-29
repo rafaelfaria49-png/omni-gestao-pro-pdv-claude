@@ -117,7 +117,7 @@ import { OperacoesV3Context, type OperacoesV3ContextValue } from "@/components/o
 
 const ctx = (over: Partial<OperacoesV3ContextValue> = {}): OperacoesV3ContextValue => ({
   storeId: "loja-qa",
-  activeScreen: "os",
+  activeScreen: "os-detalhe",
   selectedOsId: "os-1",
   osAbaInicial: null,
   consumirOsAbaInicial: vi.fn(),

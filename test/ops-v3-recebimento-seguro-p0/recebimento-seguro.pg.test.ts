@@ -96,6 +96,7 @@ import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-
 import { registrarEntregaV3 } from "@/lib/operacoes-v3/entrega-actions";
 import { carregarCentralCorrecaoOSV3 } from "@/lib/operacoes-v3/correcao-pos-finalizacao-actions";
 import { localKeyContaReceberOSV3 } from "@/lib/operacoes-v3/payment-model";
+import { statusV3FromOS } from "@/lib/operacoes-v3/status-machine";
 import { GARANTIA_CATALOGO_V3 } from "@/lib/operacoes-v3/garantia-textos";
 import { hojeNaLojaV3, montarDataOperacionalV3 } from "@/lib/operacoes-v3/datas-operacionais-model";
 
@@ -135,8 +136,9 @@ function draftBase(extra: Partial<NovaOSDraftV3> = {}): NovaOSDraftV3 {
   const garantiaPadrao = GARANTIA_CATALOGO_V3.find((g) => !g.semCobertura && g.prazoDiasPadrao >= 90)!;
   return {
     ...base,
-    cliente: { id: clienteQaId, nome: "Cliente QA P0", telefone: "11999998888", tipo: "pf" },
+    cliente: { id: clienteQaId, nome: "Cliente QA P0", telefone: "11999998888", tipo: "PF" },
     equipamento: {
+      ...base.equipamento,
       tipo: "smartphone",
       marca: "Apple",
       modelo: "iPhone 13",
@@ -157,6 +159,7 @@ function draftBase(extra: Partial<NovaOSDraftV3> = {}): NovaOSDraftV3 {
         valorUnitario: 280,
         custoUnitario: 90,
         kind: "cobrado",
+        baixaEstoque: false,
         garantiaModeloId: garantiaPadrao.id,
         garantiaDias: garantiaPadrao.prazoDiasPadrao,
       },
@@ -169,10 +172,16 @@ function draftBase(extra: Partial<NovaOSDraftV3> = {}): NovaOSDraftV3 {
         valorUnitario: 0,
         custoUnitario: 5,
         kind: "brinde",
+        baixaEstoque: true,
         movimentaEstoque: "sim",
       },
     ],
-    garantia: { modelo: garantiaPadrao.id, prazoDias: garantiaPadrao.prazoDiasPadrao },
+    garantia: {
+      ...base.garantia,
+      modelo: garantiaPadrao.id,
+      prazoDias: garantiaPadrao.prazoDiasPadrao,
+      label: garantiaPadrao.titulo,
+    },
     ...extra,
   };
 }
@@ -260,7 +269,7 @@ describe("OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001 · Integração PostgreSQL
 
     expect(res.osJaCriada).toBe(true);
     expect(res.recebimentoOk).toBe(true);
-    expect(res.os.operacaoStatusV3).toBe("aberta");
+    expect(statusV3FromOS(res.os)).toBe("aberta");
 
     const localKey = localKeyContaReceberOSV3(LOJA_A, res.os.id);
     const titulos = await prisma.contaReceberTitulo.findMany({ where: { storeId: LOJA_A, localKey } });
@@ -278,7 +287,7 @@ describe("OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001 · Integração PostgreSQL
     expect(prod.stock).toBe(10);
 
     await avancarAtePronta(LOJA_A, res.os.id);
-    await expect(registrarEntregaV3(LOJA_A, res.os.id, { retiradoPor: "Cliente QA P0" })).rejects.toThrow(
+    await expect(registrarEntregaV3(LOJA_A, res.os.id, { recebidoPor: "Cliente QA P0" })).rejects.toThrow(
       /situação financeira|cobrança|pagamento|recebimento|quitar|pendente|saldo/i,
     );
   });
@@ -324,7 +333,7 @@ describe("OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001 · Integração PostgreSQL
 
     expect(res.osJaCriada).toBe(true);
     expect(res.recebimentoOk).toBe(true);
-    expect(res.os.operacaoStatusV3).toBe("aberta");
+    expect(statusV3FromOS(res.os)).toBe("aberta");
 
     const row = await prisma.ordemServico.findUniqueOrThrow({ where: { id: res.os.id } });
     const payload = row.payload as Record<string, any>;
@@ -372,8 +381,8 @@ describe("OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001 · Integração PostgreSQL
 
     // Entrega após Pronta → consome estoque 1 única vez
     await avancarAtePronta(LOJA_A, res.os.id);
-    const entregue = await registrarEntregaV3(LOJA_A, res.os.id, { retiradoPor: "Cliente QA P0" });
-    expect(entregue.operacaoStatusV3).toBe("entregue");
+    const entregue = await registrarEntregaV3(LOJA_A, res.os.id, { recebidoPor: "Cliente QA P0" });
+    expect(statusV3FromOS(entregue)).toBe("entregue");
     expect((await prisma.produto.findUniqueOrThrow({ where: { id: produtoEstoqueId } })).stock).toBe(9);
   });
 
@@ -395,7 +404,7 @@ describe("OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-001 · Integração PostgreSQL
     // Restante dividido: R$ 80 dinheiro + R$ 100 débito
     const pag2 = await receberOSV3(LOJA_A, res.os.id, {
       sessaoId: sessaoAbertaId,
-      intencao: "liquidacao",
+      intencao: "quitacao",
       operacaoId: `op-split-${SUFIXO}`,
       linhas: [
         { forma: "dinheiro", valor: 80 },

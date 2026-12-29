@@ -137,8 +137,8 @@ describe("recebimento-abertura-model (OMNI-OPERACOES-V3-RECEBIMENTO-SEGURO-P0-00
         { forma: "pix", valor: 100 },
         { forma: "dinheiro", valor: 180 },
       ]),
-    ).toBe("misto");
+    ).toBe("dinheiro");
     expect(formaPrevistaCoerenteAberturaV3("misto_agora", "a_combinar", [])).toBe("crediario");
-    expect(formaPrevistaCoerenteAberturaV3("misto_agora", "a_combinar", [{ forma: "debito", valor: 100 }])).toBe("misto");
+    expect(formaPrevistaCoerenteAberturaV3("misto_agora", "a_combinar", [{ forma: "debito", valor: 100 }])).toBe("crediario");
   });
 });

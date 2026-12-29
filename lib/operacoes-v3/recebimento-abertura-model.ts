@@ -253,13 +253,12 @@ export function formaPrevistaCoerenteAberturaV3(
   splits: SplitLinhaV3[],
 ): NovaOSPagamentoFormaV3 {
   if (modo === "posterior" || modo === "previsao") return formaOriginal;
-  if (modo === "misto_agora") return splits.length === 0 ? "crediario" : "misto";
-  const unicas = [...new Set(splits.map((s) => s.forma))];
-  if (unicas.length === 1) {
-    const f = unicas[0]!;
-    if (f === "dinheiro" || f === "pix" || f === "debito" || f === "credito") return f;
+  if (modo === "misto_agora") return "crediario";
+  const principal = [...splits].sort((a, b) => b.valor - a.valor)[0]?.forma;
+  if (principal === "dinheiro" || principal === "pix" || principal === "debito" || principal === "credito") {
+    return principal;
   }
-  return unicas.length > 1 ? "misto" : formaOriginal;
+  return formaOriginal;
 }
 
 export function montarConfirmacaoRecebimentoInicialV3(
