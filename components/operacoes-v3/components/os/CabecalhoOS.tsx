@@ -92,13 +92,14 @@ export function CabecalhoOS({ os, aba, pagamento, aPrazo, atualizando, acoes }: 
     }
   };
 
-  // A próxima ação: avançar a etapa; com o aparelho pronto, entregar (recebendo junto quando falta).
+  // A próxima ação: avançar a etapa; com o aparelho pronto e saldo em aberto, levar à etapa de Recebimento;
+  // quando quitado ou autorizado a prazo (ou já na etapa Recebida), registrar entrega.
   const destinos = proximasTransicoesV3(status);
   const avanco = destinos.find((t) => t !== "cancelada" && !(status === "aprovado" && t === "aguardando_peca"));
   const primaria: { label: string; to?: OperacaoStatusV3; onClick: () => void } | null = naEntrega
     ? temSaldo && !aPrazo
-      ? { label: "Entregar e receber", onClick: acoes.onReceber }
-      : { label: "Entregar", onClick: acoes.onEntregar }
+      ? { label: "Receber pagamento", onClick: acoes.onReceber }
+      : { label: "Registrar entrega", onClick: acoes.onEntregar }
     : avanco
       ? { label: LABEL_TRANSICAO_V3[avanco], to: avanco, onClick: () => void mudar(avanco) }
       : null;
@@ -243,8 +244,8 @@ export function CabecalhoOS({ os, aba, pagamento, aPrazo, atualizando, acoes }: 
               {LABEL_TRANSICAO_V3.aguardando_peca}
             </ButtonV3>
           ) : null}
-          {/* Na aba Valores o botão de receber já está no cartão de pagamento. */}
-          {aba === "valores" ? null : botaoReceber()}
+          {/* Nas abas Valores e Recebimento o botão de receber já está no cartão de pagamento. */}
+          {aba === "valores" || aba === "recebimento" ? null : botaoReceber()}
           <div className="ml-auto flex gap-2.5">
             <MenuOS rotulo="Imprimir" icone={Printer} grupos={[{ itens: imprimir }]} />
             <MenuOS rotulo="Mais" icone={Ellipsis} grupos={[{ titulo: "Mudar etapa", itens: etapas.filter((e) => !(comBotao && e.to === "aguardando_peca")) }, { titulo: "Corrigir", itens: corrigir }, { itens: cancelar }]} />
@@ -290,7 +291,7 @@ function Falta({ pagamento, proposta, aPrazo, compacto, className }: { pagamento
 
 function Passos({ passos }: { passos: PassoOSV3[] }) {
   return (
-    <ol aria-label="Andamento da O.S." className="mt-3 grid grid-cols-6 gap-1 sm:mt-[18px] sm:gap-1.5">
+    <ol aria-label="Andamento da O.S." className="mt-3 grid grid-cols-7 gap-1 sm:mt-[18px] sm:gap-1.5">
       {passos.map((p) => (
         <li key={p.id} aria-current={p.estado === "atual" ? "step" : undefined} className="min-w-0">
           <span

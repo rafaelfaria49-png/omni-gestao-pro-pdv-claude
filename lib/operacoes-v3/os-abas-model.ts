@@ -9,6 +9,7 @@ import type { OrdemServico } from "@/types/os";
 import { diaNaLojaV3, hojeNaLojaV3, horaNaLojaV3, lerDatasOSV3 } from "./datas-operacionais-model";
 import { entradaConferidaV3 } from "./entrada-unica-model";
 import { orcamentoRealV3 } from "./orcamento-model";
+import { aPrazoVisivelV3, lerPagamentoV3 } from "./payment-model";
 import { isAtendimentoRapidoV3 } from "./print-model";
 import { lerSlaV3 } from "./producao-model";
 import { ACESSORIOS_ENTRADA_V3, acessorioEntradaLabelV3, lerProvaEntradaV3 } from "./prova-entrada-model";
@@ -20,6 +21,7 @@ export const ABAS_OS_V3 = [
   { id: "entrada", label: "Entrada" },
   { id: "conserto", label: "Conserto" },
   { id: "valores", label: "Valores" },
+  { id: "recebimento", label: "Recebimento" },
   { id: "entrega", label: "Entrega e garantia" },
   { id: "historico", label: "Histórico" },
 ] as const;
@@ -46,7 +48,7 @@ export function prazoTextoV3(os: OrdemServico): string {
 // ----------------------------------------------------------------------------
 
 export interface PassoOSV3 {
-  id: "aberta" | "diagnostico" | "aprovada" | "em_execucao" | "pronta" | "entregue";
+  id: "aberta" | "diagnostico" | "aprovada" | "em_execucao" | "pronta" | "recebimento" | "entregue";
   label: string;
   estado: "feito" | "atual" | "falta";
   detalhe: string;
@@ -60,8 +62,8 @@ const PASSO_ATUAL: Record<OperacaoStatusV3, number> = {
   aguardando_peca: 3,
   em_execucao: 3,
   pronta: 4,
-  recebida: 4,
-  entregue: 5,
+  recebida: 5,
+  entregue: 6,
   cancelada: -1,
 };
 
@@ -73,24 +75,46 @@ export function passosDaOSV3(os: OrdemServico): PassoOSV3[] {
   const prazo = prazoTextoV3(os);
   // Entrada e entrega valem pela data em que aconteceram, mesmo lançadas depois.
   const datas = lerDatasOSV3(os);
+  const pagamento = lerPagamentoV3(os);
+  const aPrazo = aPrazoVisivelV3(os, pagamento.saldo);
+  const evRecebimento = lerHistoricoV3(os).find(
+    (e) =>
+      e.tipo === "operacao_cobranca_gerada" ||
+      (e.tipo === "mudanca_status" && (e.metadata as { para?: unknown } | undefined)?.para === "recebida"),
+  );
+  const dataRecebimento = dataCurtaV3(evRecebimento?.criadoEm);
 
-  const passos: { id: PassoOSV3["id"]; label: string; key: TimelineStepV3["key"]; data: string }[] = [
+  const passos: { id: PassoOSV3["id"]; label: string; key: TimelineStepV3["key"] | "recebimento"; data: string }[] = [
     { id: "aberta", label: "Aberta", key: "criada", data: dataDe(datas.entrada) || quando("criada") },
     { id: "diagnostico", label: "Diagnóstico", key: "diagnostico", data: quando("diagnostico") },
     { id: "aprovada", label: "Aprovada", key: "aprovada", data: quando("aprovada") },
     { id: "em_execucao", label: "Em execução", key: "em_reparo", data: quando("em_reparo") },
     { id: "pronta", label: "Pronta", key: "pronta", data: quando("pronta") },
+    { id: "recebimento", label: "Recebimento", key: "recebimento", data: dataRecebimento },
     { id: "entregue", label: "Entregue", key: "entregue", data: dataDe(datas.entrega) || quando("entregue") },
   ];
 
   return passos.map(({ id, label, key, data }, i) => {
     // Cancelada não tem passo atual: fica aceso só o que chegou a acontecer.
-    const feito = status === "cancelada" ? !!etapas.get(key)?.atingido : status === "entregue" || i < atual;
+    const atingidoCancelada =
+      key === "recebimento"
+        ? !!evRecebimento || pagamento.recebido > 0
+        : !!etapas.get(key)?.atingido;
+    const feito = status === "cancelada" ? atingidoCancelada : status === "entregue" || i < atual;
     const estado = feito ? "feito" : i === atual ? "atual" : "falta";
     let detalhe = estado === "falta" ? "" : data;
     if (estado === "atual" && id === "em_execucao" && status === "aguardando_peca") detalhe = "esperando a peça";
     else if (estado === "atual" && id === "em_execucao" && data) detalhe = `desde ${data}`;
     if (estado === "falta" && id === "pronta" && prazo && status !== "cancelada") detalhe = `prazo ${prazo}`;
+    if (id === "recebimento" && status !== "cancelada") {
+      if (pagamento.status === "quitado") {
+        detalhe = data || "quitada";
+      } else if (aPrazo && aPrazo.valor >= pagamento.saldo - 0.009 && pagamento.saldo > 0) {
+        detalhe = "a prazo";
+      } else if (estado === "falta" && status === "pronta" && pagamento.saldo > 0) {
+        detalhe = pagamento.recebido > 0 ? "parcial" : "pendente";
+      }
+    }
     return { id, label, estado, detalhe };
   });
 }
@@ -121,7 +145,7 @@ export function pendenciasDaOSV3(os: OrdemServico, saldo: number): PendenciaOSV3
   }
   if (status === "aguardando_aprovacao") lista.push({ id: "orcamento", aba: "valores", label: "Resposta do cliente ao orçamento", acao: "Ver" });
   else if (status === "diagnostico" && !orcamentoRealV3(os)) lista.push({ id: "orcamento", aba: "valores", label: "Montar o orçamento", acao: "Montar" });
-  if (saldo > 0 && COBRAVEL.has(status)) lista.push({ id: "receber", aba: "valores", label: "Receber o que falta", acao: "Receber" });
+  if (saldo > 0 && COBRAVEL.has(status)) lista.push({ id: "receber", aba: "recebimento", label: "Receber o que falta", acao: "Receber" });
   return lista;
 }
 

@@ -88,9 +88,9 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
   const [tab, setTab] = useState<TabId>("forma");
   const [busy, setBusy] = useState(false);
 
-  // BE-02: Forma
+  // BE-02: Forma (sempre vazia por padrão — nunca pré-seleciona PIX ou Dinheiro)
   const [pagamentoId, setPagamentoId] = useState("");
-  const [formaNova, setFormaNova] = useState<FormaRecebimentoV3>("pix");
+  const [formaNova, setFormaNova] = useState<FormaRecebimentoV3 | "">("");
 
   // BE-03: Desconto pós-pagamento
   const [descontoAdicional, setDescontoAdicional] = useState<number | null>(null);
@@ -130,8 +130,8 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
       if (s.pagamentosAtivos.length > 0) {
         const first = s.pagamentosAtivos[0]!;
         setPagamentoId(first.id);
-        setFormaNova(first.forma === "pix" ? "dinheiro" : "pix");
       }
+      setFormaNova("");
       setDestinoDif(s.caixaAtualAberto ? "estorno_caixa" : "credito_cliente");
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Não foi possível carregar os dados financeiros da OS.");
@@ -179,6 +179,14 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
     if (tab === "forma" || tab === "caixa_fechado") {
       if (!pagSelecionado) {
         setErro("Selecione um recebimento ativo para reclassificar.");
+        return;
+      }
+      if (!formaNova) {
+        setErro("Escolha explicitamente a nova forma de pagamento.");
+        return;
+      }
+      if (formaNova === pagSelecionado.forma) {
+        setErro("A nova forma precisa ser diferente da forma atual do recebimento.");
         return;
       }
       if (!sessaoDaCorrecao(tab, pagSelecionado, snap.caixaAtualSessaoId)) {
@@ -242,7 +250,7 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
     setBusy(true);
     setErro(null);
     try {
-      if ((tab === "forma" || tab === "caixa_fechado") && pagSelecionado) {
+      if ((tab === "forma" || tab === "caixa_fechado") && pagSelecionado && formaNova) {
         const writer = tab === "forma" ? corrigirFormaRecebimentoOSV3 : lancarAjusteCompensatorioCaixaFechadoOSV3;
         await writer({
           storeId,
@@ -419,7 +427,10 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
                         <select
                           className={inputCls}
                           value={pagamentoId}
-                          onChange={(e) => setPagamentoId(e.target.value)}
+                          onChange={(e) => {
+                            setPagamentoId(e.target.value);
+                            setFormaNova("");
+                          }}
                         >
                           {snap.pagamentosAtivos.map((p) => (
                             <option key={p.id} value={p.id}>
@@ -442,13 +453,18 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
                       <label className="block">
                         <span className="mb-1 block text-xs font-medium text-muted-foreground">Nova forma de pagamento</span>
                         <select
+                          aria-label="Nova forma de pagamento"
                           className={inputCls}
                           value={formaNova}
-                          onChange={(e) => setFormaNova(e.target.value as FormaRecebimentoV3)}
+                          onChange={(e) => setFormaNova(e.target.value as FormaRecebimentoV3 | "")}
                         >
+                          <option value="" disabled>
+                            Escolha a nova forma de pagamento…
+                          </option>
                           {FORMAS_CORRECAO_V3.map((f) => (
-                            <option key={f} value={f}>
+                            <option key={f} value={f} disabled={pagSelecionado?.forma === f}>
                               {formaLabelRecebimentoV3(f)}
+                              {pagSelecionado?.forma === f ? " (forma atual)" : ""}
                             </option>
                           ))}
                         </select>
@@ -460,6 +476,9 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
                       ) : null}
                       <p className="text-[11px] text-muted-foreground">
                         O valor recebido ({pagSelecionado ? formatBRL(pagSelecionado.valor) : "R$ 0,00"}) é integralmente preservado — sem duplicidade de entrada no caixa.
+                      </p>
+                      <p className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+                        Cliente não realizou esse pagamento (quitação indevida)? Use <strong>Estornar último recebimento</strong> na aba <strong>Recebimento</strong> ou no PDV de Serviço com o caixa aberto.
                       </p>
                     </>
                   )}
@@ -573,7 +592,16 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
                 <ButtonV3 variant="outline" disabled={busy} onClick={onClose}>
                   Fechar
                 </ButtonV3>
-                <ButtonV3 variant="primary" disabled={busy || !snap?.escritaHabilitada || motivo.trim().length < 10} onClick={() => void solicitarAutorizacao()}>
+                <ButtonV3
+                  variant="primary"
+                  disabled={
+                    busy ||
+                    !snap?.escritaHabilitada ||
+                    motivo.trim().length < 10 ||
+                    ((tab === "forma" || tab === "caixa_fechado") && (!pagSelecionado || !formaNova))
+                  }
+                  onClick={() => void solicitarAutorizacao()}
+                >
                   <RefreshCw className="h-4 w-4" />
                   Solicitar PIN e aplicar
                 </ButtonV3>

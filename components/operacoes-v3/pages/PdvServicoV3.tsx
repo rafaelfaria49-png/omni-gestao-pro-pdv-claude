@@ -697,6 +697,27 @@ export function PdvServicoV3() {
                 <p className="mt-2 flex items-center gap-1.5 text-xs text-warning"><AlertTriangle className="h-3.5 w-3.5" /> Confira o valor digitado. Exemplo: 1.200,00</p>
               ) : os && veredito.motivo && valorAReceber > 0 ? (
                 <p className="mt-2 flex items-center gap-1.5 text-xs text-warning"><AlertTriangle className="h-3.5 w-3.5" /> {veredito.motivo}</p>
+              ) : os && !temAPrazo && pagamento && valorAReceber > 0 && !splitSemForma && (splitMode ? splitLinhasNum.length > 0 : Boolean(forma && formaUnicaSuportada)) ? (
+                <div className="mt-3 rounded-lg border border-primary/30 bg-primary/5 p-3" data-testid="resumo-imediato">
+                  <p className="text-xs font-semibold text-foreground">Resumo antes de confirmar</p>
+                  <dl className="mt-2 space-y-1.5 text-xs">
+                    <Row
+                      label="Receber agora"
+                      value={`${formatBRL(valorAReceber)} — ${
+                        splitMode
+                          ? splitLinhasNum.map((l) => formaLabelRecebimentoV3(l.forma)).join(" + ")
+                          : formaLabelRecebimentoV3(forma as FormaRecebimentoV3)
+                      }`}
+                    />
+                    <Row label="Operação" value={veredito.op === "liquidar" ? "Quitação da OS" : "Recebimento parcial"} />
+                    <div className="flex items-center justify-between border-t border-border pt-1.5">
+                      <dt className="font-semibold text-foreground">Saldo após recebimento</dt>
+                      <dd className="font-semibold tabular-nums text-foreground">
+                        {formatBRL(Math.max(0, Math.round((saldo - valorAReceber) * 100) / 100))}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
               ) : null}
 
               {confirmacaoBloqueada && !pendenciaMisto && !pendenciaReceber ? <p role="alert" className="mt-3 text-xs text-warning">Confirmação pendente de verificação. Não registre outro recebimento nesta OS até confirmar o resultado anterior. Solicite conferência a um operador autorizado.</p> : null}
