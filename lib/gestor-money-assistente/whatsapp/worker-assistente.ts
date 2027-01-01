@@ -126,6 +126,8 @@ export async function prepararAssistenteWorker(db: PrismaClient, config: ConfigW
   } catch {
     storageDocumentos = null
   }
+  const { manterLojasLiberadas } = await import("@/lib/gestor-money/liberacao/lojas")
+  const pararLojas = await manterLojasLiberadas(prismaApp)
   observar({ evento: "ASSISTENTE_PRONTO", versao: "g008-1" })
   const depsGateway = { app: prismaApp, env, storageDocumentos }
   return {
@@ -134,6 +136,7 @@ export async function prepararAssistenteWorker(db: PrismaClient, config: ConfigW
     envio: { verificarVinculo: verificadorVinculoG006(prismaApp, env),
       transporte: transporteResultadoG006(transporte, { app: prismaApp, fila: db, env }), env },
     encerrar: async () => {
+      pararLojas()
       if (appClientProprio && globalPrisma.omniRuntimePrisma === appClientProprio) {
         globalPrisma.omniRuntimePrisma = undefined
       }

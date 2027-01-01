@@ -43,6 +43,7 @@ import {
   type PagarDividaInput,
   type PagarFaturaInput,
   type PerfilResumo,
+  type PessoaDoPerfil,
   type PreferenciasAssistenteSimuladas,
   type ProximoVencimentoItem,
   type ReceberContaInput,
@@ -83,6 +84,10 @@ export interface GestorMoneyGateway {
   readonly mode: "real" | "synthetic"
   obterReadiness(): Promise<IntegrationReadiness>
   listarPerfis(): Promise<PerfilResumo[]>
+  /** Cria o perfil pessoal de quem está na conta. */
+  criarPerfilPessoal(): Promise<void>
+  obterEquipe(storeId: string): Promise<PessoaDoPerfil[]>
+  mudarAcesso(storeId: string, adminUserId: string, acesso: boolean): Promise<PessoaDoPerfil[]>
   obterSnapshot(
     seletor: FinanceiroPerfilSeletor,
     periodo?: { dataInicio?: string; dataFim?: string }
@@ -455,6 +460,10 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
     PESSOAL: createSyntheticPersonalState(),
     EMPRESA: createSyntheticCompanyState(),
   }
+  let equipe: PessoaDoPerfil[] = [
+    { id: "demo-dono", nome: "Marina Alves", papel: "ADMIN", temAcesso: true, voce: true },
+    { id: "demo-gerente", nome: "Carlos Lima", papel: "GERENTE", temAcesso: false, voce: false },
+  ]
   let seq = 100
   const nextId = (prefix: string) => `${prefix}-${++seq}`
   const fixas = operacoesContasFixasDemonstracao({ nextId, recusar: (codigo, mensagem) => new GestorMoneyBoundaryError(codigo, mensagem) })
@@ -526,6 +535,17 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
 
     async listarPerfis(): Promise<PerfilResumo[]> {
       return [states.PESSOAL.perfil, states.EMPRESA.perfil]
+    },
+
+    async criarPerfilPessoal() {},
+
+    async obterEquipe() {
+      return [...equipe]
+    },
+
+    async mudarAcesso(_storeId, adminUserId, acesso) {
+      equipe = equipe.map(p => p.id === adminUserId ? { ...p, temAcesso: acesso } : p)
+      return [...equipe]
     },
 
     async obterSnapshot(seletor, periodo) {
@@ -1572,6 +1592,25 @@ export function createRealBoundaryGateway(fetchImpl: typeof fetch = fetch): Gest
       } catch {
         return []
       }
+    },
+
+    async criarPerfilPessoal() {
+      await parseRealApiResponse(await fetchImpl("/api/gestor-money/perfis", { method: "POST", cache: "no-store" }))
+    },
+
+    async obterEquipe(storeId) {
+      const res = await fetchImpl(`/api/gestor-money/acessos?storeId=${encodeURIComponent(storeId)}`, { cache: "no-store" })
+      return (await parseRealApiResponse<{ pessoas: PessoaDoPerfil[] }>(res)).pessoas
+    },
+
+    async mudarAcesso(storeId, adminUserId, acesso) {
+      const res = await fetchImpl("/api/gestor-money/acessos", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ storeId, adminUserId, acesso }),
+      })
+      return (await parseRealApiResponse<{ pessoas: PessoaDoPerfil[] }>(res)).pessoas
     },
 
     async obterSnapshot(seletor, periodo) {

@@ -99,6 +99,7 @@ function buildBaseAssistenteConfig(): AssistenteWhatsAppConfig & PreferenciasAss
     canalPapel: "GESTAO",
     canalAtivo: false,
     workerFilaAtivo: false,
+    usoIa: { mes: hojeSaoPaulo().slice(0, 7), usadas: 412, teto: 1000 },
     numeroVinculadoMascarado: null,
     podeAlterarConexaoReal: false,
     motivoConexaoIndisponivel:

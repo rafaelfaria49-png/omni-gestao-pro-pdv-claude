@@ -4,6 +4,9 @@ vi.mock("server-only", () => ({}))
 import { LOJA_CENTRO, lojaSimulada, montarCenario, PESSOAL_A } from "./cenario-teste"
 import { conferirLeituraIA, criarInterpreteOpenAI } from "./interpretacao-ia"
 import { comLimiteHorario, MAX_LEITURAS_IA_POR_HORA } from "./limite-ia"
+import { reservarLeituraIa } from "@/lib/gestor-money/liberacao/uso-ia"
+
+vi.mock("@/lib/gestor-money/liberacao/uso-ia", () => ({ reservarLeituraIa: vi.fn(async () => true) }))
 
 const HOJE = "2026-11-27"
 const VAZIA = { tipo: "OUTRO", lancamento: null, consulta: null, valorCentavos: null, descricao: null, categoria: null, contraparte: null,
@@ -139,6 +142,8 @@ describe("limite por hora", () => {
     expect(await comLimiteHorario(livre as never, porta)!.ler(entrada)).toBe("ok")
     expect(livre.gmAssistEvento.create).toHaveBeenCalledWith({ data: expect.objectContaining({ tipo: "TEXTO_IA", adminUserId: "u1" }) })
     for (const cheio of [banco(MAX_LEITURAS_IA_POR_HORA), banco(new Error("fora"))]) expect(await comLimiteHorario(cheio as never, porta)!.ler(entrada)).toBeNull()
+    vi.mocked(reservarLeituraIa).mockResolvedValueOnce(false)
+    expect(await comLimiteHorario(livre as never, porta)!.ler(entrada)).toBeNull()
     expect(porta.ler).toHaveBeenCalledTimes(1)
     expect(comLimiteHorario(livre as never, undefined)).toBeUndefined()
   })

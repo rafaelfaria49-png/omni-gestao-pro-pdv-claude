@@ -1,6 +1,7 @@
 import "server-only"
 
 import { randomUUID } from "node:crypto"
+import { reservarLeituraIa } from "@/lib/gestor-money/liberacao/uso-ia"
 import { prisma } from "@/lib/prisma"
 import { LIMITES_MIDIA } from "../multimodal/contratos"
 
@@ -21,6 +22,11 @@ export async function atingiuLimiteMidiaWeb(userId: string, agora: Date = new Da
     },
   })
   return qtd >= LIMITES_MIDIA.MAX_MIDIAS_POR_HORA_USUARIO
+}
+
+/** Falso = acabaram as leituras de IA do mês da loja. */
+export async function reservarMidiaWeb(userId: string, tipo: "audio" | "documento"): Promise<boolean> {
+  return reservarLeituraIa(prisma, userId, tipo === "audio" ? "audios" : "arquivos")
 }
 
 export async function registrarMidiaProcessadaWeb(userId: string): Promise<void> {

@@ -627,7 +627,12 @@ export interface AssistenteWhatsAppConfig extends Partial<PreferenciasAssistente
   }
   /** Diagnóstico honesto em 4 eixos das capacidades multimodais (G009 Áudio / G010 Documento) + G003-STORAGE. */
   multimodal?: DiagnosticoMultimodalUI
+  /** Leituras de IA da loja neste mês. Nulo = a conta não tem loja com IA. */
+  usoIa?: { mes: string; usadas: number; teto: number } | null
 }
+
+/** Alguém da equipe da loja e se vê o perfil da empresa. */
+export interface PessoaDoPerfil { id: string; nome: string; papel: string; temAcesso: boolean; voce: boolean }
 
 export interface CapacidadeMultimodalUI {
   providerId: "OPENAI_WHISPER" | "OPENAI_VISION" | "SIMULADO" | "INDISPONIVEL"

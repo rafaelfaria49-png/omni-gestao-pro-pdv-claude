@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { gestorMoneyAtivo, gestorMoneyAtivoParaLoja } from "./ativacao"
+import { gestorMoneyAtivo, gestorMoneyAtivoParaLoja, liberadaPeloServidor, registrarLojasLiberadas } from "./ativacao"
 
 vi.mock("server-only", () => ({}))
 
@@ -22,6 +22,21 @@ describe("Gestor Money — ativação controlada", () => {
     expect(gestorMoneyAtivoParaLoja("loja-2", env)).toBe(false)
     expect(gestorMoneyAtivoParaLoja("", env)).toBe(false)
     expect(gestorMoneyAtivoParaLoja(null, env)).toBe(false)
+  })
+})
+
+describe("Gestor Money — lojas liberadas pela plataforma", () => {
+  const env = { GESTOR_MONEY_ENABLED: "true", GESTOR_MONEY_PILOT_STORE_IDS: "loja-1" }
+
+  it("somam às do servidor, saem quando a lista muda e nunca ligam o módulo desligado", () => {
+    registrarLojasLiberadas(["cliente-a"])
+    expect(gestorMoneyAtivoParaLoja("cliente-a", env)).toBe(true)
+    expect(gestorMoneyAtivoParaLoja("cliente-b", env)).toBe(false)
+    expect(liberadaPeloServidor("cliente-a", env)).toBe(false)
+    expect(gestorMoneyAtivoParaLoja("cliente-a", { ...env, GESTOR_MONEY_ENABLED: "false" })).toBe(false)
+    registrarLojasLiberadas([])
+    expect(gestorMoneyAtivoParaLoja("cliente-a", env)).toBe(false)
+    expect(gestorMoneyAtivoParaLoja("loja-1", env)).toBe(true)
   })
 })
 

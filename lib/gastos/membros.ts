@@ -4,6 +4,10 @@ import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/generated/prisma"
 import { requireEnterpriseSession } from "@/lib/auth/guard-enterprise"
 import { canAccessStore, getEnterprisePermissions } from "@/lib/auth/enterprise-permissions"
+import { CATEGORIAS_SUGERIDAS, type PessoaDoPerfil } from "@/lib/gestor-money/contracts"
+import { normalizarNomeCategoria } from "@/lib/gestor-money/money"
+import { gestorMoneyAtivoParaLoja } from "./ativacao"
+import { declararDonoPessoalRls } from "./rls-contexto"
 
 /**
  * Provisionamento e concessão/revogação de acesso ao perfil financeiro EMPRESA (PerfilMembro).
@@ -12,7 +16,7 @@ import { canAccessStore, getEnterprisePermissions } from "@/lib/auth/enterprise-
  * sem troca de senha pendente, com a loja na sessão e vínculo AdminUserStore atual. Conceder/revogar exige ainda
  * ser membro ativo do perfil. Destinatário: ativo, vinculado à loja e com permissão financeira de leitura.
  * Toda mudança grava evento imutável em `financeiro_perfil_membros_eventos`, na MESMA transação, sob trava da loja.
- * PESSOAL não tem membros (o dono é o único acesso) e não passa por aqui.
+ * PESSOAL não tem membros (o dono é o único acesso): aqui só nasce, criado pela própria pessoa.
  */
 export class AcessoPerfilError extends Error {
   constructor(readonly code: string, readonly status = 403) {
@@ -95,6 +99,55 @@ export async function provisionarPerfilEmpresa(input: unknown) {
   })
 }
 
+/**
+ * Loja liberada na tela da plataforma: cria o perfil da empresa com as categorias de partida e dá acesso a quem
+ * administra a loja. Perfil que já tem gente fica como está. Quem chama já provou ser a plataforma.
+ */
+export async function prepararPerfilDaLoja(tx: Tx, storeId: string, autor: string) {
+  await travarLoja(tx, storeId)
+  let perfil = await tx.financeiroPerfil.findUnique({ where: { storeId }, select: { id: true, ativo: true, tipo: true } })
+  if (perfil && (!perfil.ativo || perfil.tipo !== "EMPRESA")) throw new AcessoPerfilError("perfil_inativo", 409)
+  const novo = !perfil
+  if (!perfil) {
+    perfil = await tx.financeiroPerfil.create({ data: { tipo: "EMPRESA", storeId }, select: { id: true, ativo: true, tipo: true } })
+    await tx.perfilMembroEvento.create({ data: { perfilId: perfil.id, storeId, adminUserId: autor, autorAdminUserId: autor, acao: "PROVISIONADO", motivo: MOTIVO_PLATAFORMA } })
+  }
+  const { id: perfilId } = perfil
+  if (await tx.categoriaGasto.count({ where: { perfilId, natureza: "DESPESA" } }) === 0) {
+    await tx.categoriaGasto.createMany({ skipDuplicates: true, data: CATEGORIAS_SUGERIDAS.EMPRESA.map(nome => ({
+      nome, nomeNormalizado: normalizarNomeCategoria(nome), natureza: "DESPESA", perfilId, storeId })) })
+  }
+  if (await tx.perfilMembro.count({ where: { perfilId, revogadoEm: null } }) > 0) return { perfilId, novo, acessos: 0 }
+  const administradores = await tx.adminUserStore.findMany({
+    where: { storeId, adminUser: { active: true, role: { in: ["ADMIN", "SUPER_ADMIN"] } } }, select: { adminUserId: true }, orderBy: { createdAt: "asc" } })
+  if (!administradores.length) throw new AcessoPerfilError("loja_sem_administrador", 409)
+  for (const a of administradores) await garantirMembro(tx, perfilId, storeId, a.adminUserId, autor, MOTIVO_PLATAFORMA)
+  return { perfilId, novo, acessos: administradores.length }
+}
+const MOTIVO_PLATAFORMA = "Liberado pela plataforma"
+
+/** Cria o perfil pessoal de quem está na conta. Só para quem já tem acesso ao perfil de uma loja. Idempotente. */
+export async function criarPerfilPessoal() {
+  const base = await requireEnterpriseSession()
+  if (!base.ok) throw new AcessoPerfilError(base.status === 401 ? "nao_autenticado" : "acesso_negado", base.status === 401 ? 401 : 403)
+  const userId = base.session.user.id
+  return prisma.$transaction(async (tx) => {
+    await declararDonoPessoalRls(tx, userId)
+    const user = await tx.adminUser.findUnique({ where: { id: userId }, select: { active: true, role: true } })
+    if (!user?.active || !getEnterprisePermissions(user.role).financeiro.view) throw new AcessoPerfilError("acesso_negado")
+    const lojas = await tx.perfilMembro.findMany({ where: { adminUserId: userId, revogadoEm: null, perfil: { ativo: true } }, select: { storeId: true } })
+    if (!lojas.some(l => gestorMoneyAtivoParaLoja(l.storeId))) throw new AcessoPerfilError("acesso_negado")
+    await tx.financeiroPerfil.createMany({ data: [{ tipo: "PESSOAL", ownerAdminUserId: userId }], skipDuplicates: true })
+    const perfil = await tx.financeiroPerfil.findUniqueOrThrow({ where: { ownerAdminUserId: userId }, select: { id: true, ativo: true } })
+    if (!perfil.ativo) throw new AcessoPerfilError("perfil_inativo", 409)
+    if (await tx.categoriaGasto.count({ where: { perfilId: perfil.id } }) === 0) {
+      await tx.categoriaGasto.createMany({ skipDuplicates: true, data: CATEGORIAS_SUGERIDAS.PESSOAL.map(nome => ({
+        nome, nomeNormalizado: normalizarNomeCategoria(nome), natureza: "DESPESA", perfilId: perfil.id })) })
+    }
+    return { perfilId: perfil.id }
+  })
+}
+
 export async function concederAcessoPerfil(input: unknown) {
   const parsed = alterarSchema.safeParse(input)
   if (!parsed.success) throw new AcessoPerfilError("dados_invalidos", 422)
@@ -152,4 +205,26 @@ export async function listarAcessosPerfil(input: unknown) {
     ])
     return { perfilId: perfil.id, membros, eventos }
   }, { isolationLevel: "RepeatableRead" })
+}
+
+/** A equipe da loja e quem dela vê o perfil da empresa. Só para administrador com acesso. */
+export async function equipeDoPerfil(storeIdBruto: unknown): Promise<PessoaDoPerfil[]> {
+  const parsed = id.safeParse(storeIdBruto)
+  if (!parsed.success) throw new AcessoPerfilError("dados_invalidos", 422)
+  const storeId = parsed.data
+  const autor = await autoridade(storeId)
+  return prisma.$transaction(async (tx) => {
+    await exigirAdministrador(tx, autor, storeId)
+    const perfil = await perfilDaLoja(tx, storeId)
+    await exigirMembroAtivo(tx, perfil.id, autor)
+    const [vinculos, membros] = await Promise.all([
+      tx.adminUserStore.findMany({ where: { storeId, adminUser: { active: true } }, orderBy: { createdAt: "asc" },
+        select: { adminUser: { select: { id: true, name: true, email: true, role: true } } } }),
+      tx.perfilMembro.findMany({ where: { perfilId: perfil.id, revogadoEm: null }, select: { adminUserId: true } }),
+    ])
+    const comAcesso = new Set(membros.map(m => m.adminUserId))
+    return vinculos.map(v => v.adminUser)
+      .filter(u => comAcesso.has(u.id) || getEnterprisePermissions(u.role).financeiro.view)
+      .map(u => ({ id: u.id, nome: u.name?.trim() || u.email, papel: u.role, temAcesso: comAcesso.has(u.id), voce: u.id === autor }))
+  })
 }
