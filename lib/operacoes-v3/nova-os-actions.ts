@@ -400,7 +400,8 @@ async function criarOSCore(
     ...(opcoes?.comercialV4 ? { comercialV4: opcoes.comercialV4 } : {}),
   };
 
-  const input = comPadroesGarantiaServicosV3(inputBase as unknown as OrdemServico);
+  // Sem orçamento aprovado a garantia é lida das linhas lançadas; gravar cobertura aqui a congelaria.
+  const input = orcamentoAprovado ? comPadroesGarantiaServicosV3(inputBase as unknown as OrdemServico) : inputBase;
   const criada = await criarOSImpl(input as unknown as Parameters<typeof criarOSImpl>[0], operador);
 
   // Espinha de eventos (3C.0): anuncia a abertura — produtora-only, best-effort.

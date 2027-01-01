@@ -5,7 +5,7 @@ import type { SalvarGarantiaInputV3 } from "@/lib/operacoes-v3/garantia-actions"
 import { GARANTIA_CATALOGO_V3, garantiaCatalogoV3, prazoPadraoGarantiaV3, sugerirGarantiaPorDescricaoV3 } from "@/lib/operacoes-v3/garantia-textos";
 import { assinaturaGarantiasServicosV3, condicaoUnicaGarantiaV3, lerCoberturasGarantiaV3 } from "@/lib/operacoes-v3/garantia-servicos-model";
 import { lerGarantiaV3 } from "@/lib/operacoes-v3/pos-venda-model";
-import { lerVersoesTermoGarantiaV3 } from "@/lib/operacoes-v3/garantia-termos-model";
+import { lerVersoesTermoGarantiaV3, termoEmitidoEmBrancoV3 } from "@/lib/operacoes-v3/garantia-termos-model";
 import { NATUREZA_REPARO_ROTULO_V3, erroGarantiaLegalServicoV3, naturezaEfetivaGarantiaV3, semCoberturaModeloGarantiaV3, type NaturezaReparoV3 } from "@/lib/operacoes-v3/garantia-padrao-model";
 
 const campo = "w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -30,7 +30,8 @@ export function GarantiaEditorV3({ os, salvar, pending = false, origem = "v3" }:
     // Rascunho sujo mantém o snapshot visto; o servidor recusa concorrência.
   }, [assinatura, modeloSeed, prazoSeed, dirty, busy]);
   const semCobertura = garantiaCatalogoV3(modelo).semCobertura;
-  const mudou = modelo !== modeloSeed || Number(prazo) !== prazoSeed;
+  const termoEmBranco = termoEmitidoEmBrancoV3(os);
+  const mudou = termoEmBranco || modelo !== modeloSeed || Number(prazo) !== prazoSeed;
   const emitido = lerVersoesTermoGarantiaV3(os).length > 0;
   const sugestao = sugerirGarantiaPorDescricaoV3(selecionada?.descricao);
   const descricoes = [selecionada?.descricao];
@@ -78,9 +79,10 @@ export function GarantiaEditorV3({ os, salvar, pending = false, origem = "v3" }:
       </select></label> : null}
       <label className="block text-xs">{semCobertura ? "Sem cobertura — prazo 0" : "Prazo em dias"}<input className={campo} type="number" min={semCobertura ? 0 : 1} step={1} value={semCobertura ? "0" : prazo} disabled={semCobertura || busy || pending} onChange={(e) => { setPrazo(e.target.value); setDirty(true); setErro(""); }} /></label>
     </div>
+    {termoEmBranco ? <p className="text-xs font-medium">O termo entregue saiu sem o serviço e o prazo. Confira a garantia, escreva o motivo e salve para emitir o termo certo.</p> : null}
     <label className="block text-xs">Motivo da alteração{mudou ? " (obrigatório)" : ""}<textarea className={campo} rows={2} value={motivo} disabled={busy || pending} onChange={(e) => setMotivo(e.target.value)} /></label>
     <p className="text-xs text-muted-foreground">{emitido ? "A alteração cria um aditivo e preserva as versões anteriores e o início da garantia." : "A garantia fica prevista e começa na entrega."} Mudanças exigem permissão de garantia e motivo.</p>
-    <button type="button" disabled={busy || pending || !dirty} onClick={() => void salvarAgora()} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{busy ? "Salvando…" : "Salvar garantia"}</button>
+    <button type="button" disabled={busy || pending || (!dirty && !termoEmBranco)} onClick={() => void salvarAgora()} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{busy ? "Salvando…" : "Salvar garantia"}</button>
     {erroLegal && !erro ? <p role="alert" className="text-xs text-destructive">{erroLegal}</p> : null}
     {erro ? <p role="alert" className="text-xs text-destructive">{erro}</p> : null}
   </div>;

@@ -5,7 +5,7 @@ import { createElement as h } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { OrdemServico } from "@/types/os";
 
-const m = vi.hoisted(() => ({ salvarProva: vi.fn(async () => ({})), salvarOrcamento: vi.fn(async () => ({})), enviarOrcamento: vi.fn(async () => ({})) }));
+const m = vi.hoisted(() => ({ salvarProva: vi.fn(async () => ({})), salvarOrcamento: vi.fn(async () => ({})), enviarOrcamento: vi.fn(async () => ({})), entregar: vi.fn(async (..._a: unknown[]) => ({ ok: true, valor: {} })) }));
 
 vi.mock("@/lib/operacoes-v3/prova-entrada-actions", () => ({
   salvarProvaEntradaV3: m.salvarProva,
@@ -22,11 +22,21 @@ vi.mock("@/lib/operacoes-v3/orcamento-actions", () => ({
   aprovarOrcamentoV3: vi.fn(async () => ({})),
   recusarOrcamentoV3: vi.fn(async () => ({})),
 }));
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => {
+  const ok = (f: (...a: never[]) => Promise<unknown>) => async (...a: unknown[]) => ({ ok: true, valor: await f(...(a as never[])) });
+  const vazia = ok(async () => ({}));
+  return { gerarOrcamentoDaOSV3ComResultado: vazia, aprovarOrcamentoV3ComResultado: vazia, recusarOrcamentoV3ComResultado: vazia, salvarOrcamentoV3ComResultado: ok(m.salvarOrcamento), enviarOrcamentoV3ComResultado: ok(m.enviarOrcamento), salvarAssinaturaRetiradaV3ComResultado: vazia };
+});
+vi.mock("@/lib/operacoes-v3/acoes-resultado-actions", () => ({ registrarEntregaV3ComResultado: m.entregar }));
+vi.mock("@/lib/operacoes-v3/garantia-actions", () => ({}));
+vi.mock("@/components/fidelizacao/os/OsLoyaltyLiveMount", () => ({ OsLoyaltyDeliveryLive: () => null }));
+vi.mock("../GarantiaEditorV3", () => ({ GarantiaEditorV3: () => null, CoberturasGarantiaResumoV3: () => null }));
 vi.mock("../ProductPickerV3", () => ({ ProductPickerV3: () => null }));
 vi.mock("../GiftPickerV3", () => ({ GiftPickerV3: () => null }));
 vi.mock("../SenhaDescontoV3", () => ({ SenhaDescontoV3: ({ open }: { open: boolean }) => (open ? h("p", null, "Pede a senha do supervisor") : null) }));
 
 import { EntradaOS } from "./EntradaOS";
+import { EntregaOS } from "./EntregaOS";
 import { ValoresOS } from "./ValoresOS";
 
 const os = (extra: object = {}) =>
@@ -101,6 +111,8 @@ describe("aba Entrada", () => {
   });
 });
 
+const onEntregar = vi.fn();
+
 describe("aba Valores", () => {
   const abrir = (status: string, podeVerCustos = true) =>
     render(
@@ -112,6 +124,7 @@ describe("aba Valores", () => {
         onChanged: vi.fn(),
         notificar: vi.fn(),
         onReceber: vi.fn(),
+        onEntregar,
         onCorrigir: vi.fn(),
         onCorrigirDatas: vi.fn(),
       }),
@@ -152,5 +165,42 @@ describe("aba Valores", () => {
     cleanup();
     abrir("recusado");
     expect(screen.queryByText("Falta receber")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Devolver o aparelho sem cobrar" }));
+    expect(onEntregar).toHaveBeenCalled();
+  });
+});
+
+describe("aba Entrega: sem cobrar", () => {
+  const abrir = (o: OrdemServico) =>
+    render(
+      h(EntregaOS, {
+        os: o, storeId: "loja-1", ordens: [], aPrazo: false, onChanged: vi.fn(), notificar: vi.fn(), onReceber: vi.fn(), onVerValores: vi.fn(), onImprimirEntrega: vi.fn(),
+        onImprimirGarantia: vi.fn(), onAbrirRetornos: vi.fn(), onCorrigirDatas: vi.fn(), salvarGarantia: vi.fn(async () => true), salvandoGarantia: false, erroGarantia: null,
+      }),
+    );
+  const registrar = (nome: string) => screen.getByRole("button", { name: nome }) as HTMLButtonElement;
+
+  it("O.S. pronta e sem valor só sai com o porquê e o motivo", async () => {
+    abrir(os({ status: "pronta", operacaoStatusV3: "pronta" }));
+    expect(registrar("Registrar entrega").disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Por que não cobrar"), { target: { value: "garantia" } });
+    expect(registrar("Registrar entrega").disabled).toBe(true);
+    expect(screen.getByText(/escolha por que não cobrar e escreva o motivo/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "O defeito voltou" } });
+    expect(screen.queryByText(/escolha por que não cobrar e escreva o motivo/)).toBeNull();
+    fireEvent.click(registrar("Registrar entrega"));
+    await waitFor(() => expect(m.entregar).toHaveBeenCalledWith("loja-1", "os-1", expect.objectContaining({ semCobranca: { categoria: "garantia", motivo: "O defeito voltou" } })));
+  });
+
+  it("orçamento recusado: devolve direto, sem marcar como pronta", async () => {
+    abrir(os({ orcamento: orcamento("recusado") }));
+    fireEvent.click(registrar("Registrar devolução"));
+    await waitFor(() => expect(m.entregar).toHaveBeenCalledWith("loja-1", "os-1", expect.objectContaining({ semCobranca: { categoria: "sem_valor", motivo: "O cliente recusou o orçamento." } })));
+  });
+
+  it("O.S. com valor a receber não oferece a entrega sem cobrar", () => {
+    abrir(os({ status: "pronta", operacaoStatusV3: "pronta", orcamento: orcamento("aprovado") }));
+    expect(screen.queryByText("Entrega sem cobrar")).toBeNull();
+    expect(screen.getByText(/^Receber R\$/)).toBeTruthy();
   });
 });

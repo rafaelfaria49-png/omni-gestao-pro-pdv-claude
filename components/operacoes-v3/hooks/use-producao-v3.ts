@@ -8,8 +8,11 @@
 // ============================================================================
 
 import { useCallback, useState } from "react";
-import { atribuirTecnicoV3, definirPrioridadeV3 } from "@/lib/operacoes-v3/producao-actions";
+import { atribuirTecnicoV3ComResultado, definirPrioridadeV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import type { ResultadoAcaoV3 } from "@/lib/operacoes-v3/resultado-acao";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import type { PrioridadeV3 } from "@/lib/operacoes-v3/producao-model";
+import { valorOuErroV3 } from "../lib/resultado";
 
 export type ProducaoPending = "tecnico" | "prioridade" | null;
 
@@ -26,18 +29,18 @@ export function useProducaoV3(storeId: string | null, osId: string | null, onCha
   const [error, setError] = useState<string | null>(null);
 
   const run = useCallback(
-    async (kind: Exclude<ProducaoPending, null>, fn: (sid: string, id: string) => Promise<unknown>): Promise<boolean> => {
+    async (kind: Exclude<ProducaoPending, null>, fn: (sid: string, id: string) => Promise<ResultadoAcaoV3<unknown>>): Promise<boolean> => {
       const sid = (storeId ?? "").trim();
       const id = (osId ?? "").trim();
       if (!sid || !id) return false;
       setPending(kind);
       setError(null);
       try {
-        await fn(sid, id);
+        valorOuErroV3(await fn(sid, id));
         onChanged?.();
         return true;
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Não foi possível concluir a ação.");
+        setError(mensagemErroCadastro(e, "Não foi possível concluir a ação."));
         return false;
       } finally {
         setPending(null);
@@ -46,9 +49,9 @@ export function useProducaoV3(storeId: string | null, osId: string | null, onCha
     [storeId, osId, onChanged],
   );
 
-  const atribuirTecnico = useCallback((nome: string, id?: string) => run("tecnico", (sid, osid) => atribuirTecnicoV3(sid, osid, { nome, id })), [run]);
-  const removerTecnico = useCallback(() => run("tecnico", (sid, osid) => atribuirTecnicoV3(sid, osid, null)), [run]);
-  const definirPrioridade = useCallback((prioridade: PrioridadeV3) => run("prioridade", (sid, osid) => definirPrioridadeV3(sid, osid, prioridade)), [run]);
+  const atribuirTecnico = useCallback((nome: string, id?: string) => run("tecnico", (sid, osid) => atribuirTecnicoV3ComResultado(sid, osid, { nome, id })), [run]);
+  const removerTecnico = useCallback(() => run("tecnico", (sid, osid) => atribuirTecnicoV3ComResultado(sid, osid, null)), [run]);
+  const definirPrioridade = useCallback((prioridade: PrioridadeV3) => run("prioridade", (sid, osid) => definirPrioridadeV3ComResultado(sid, osid, prioridade)), [run]);
 
   return { pending, error, atribuirTecnico, removerTecnico, definirPrioridade };
 }

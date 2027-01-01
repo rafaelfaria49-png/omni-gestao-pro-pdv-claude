@@ -52,8 +52,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { listClientes } from "@/api/clientes";
-import { criarOSPreOrcamentoV3 } from "@/lib/operacoes-v3/nova-os-actions";
-import { criarOSComRecebimentoInicialV3 } from "@/lib/operacoes-v3/nova-os-upfront-actions";
+import { criarOSComRecebimentoInicialV3ComResultado, criarOSPreOrcamentoV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
 import {
   extrairSplitsConfirmadosV3,
   modoExigeLancamentoFinanceiroAberturaV3,
@@ -143,6 +142,7 @@ import { DataOperacionalCampoV3 } from "./DataOperacionalCampoV3";
 import { DeviceCatalogAutocompleteV3 } from "./DeviceCatalogAutocompleteV3";
 import { GiftPickerV3, type GiftPickerModeV3, type SelectedGiftProductV3 } from "./GiftPickerV3";
 import { MoneyInputBRL } from "./MoneyInputBRL";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import { SenhaDescontoV3 } from "./SenhaDescontoV3";
 import { PatternPadV3 } from "./PatternPadV3";
 import { ProductPickerV3 } from "./ProductPickerV3";
@@ -153,6 +153,7 @@ import {
   type ManualItemDraftV3,
 } from "./ServiceItemLauncherV3";
 import { formatBRL } from "../lib/format";
+import { valorOuErroV3 } from "../lib/resultado";
 import { OsLoyaltyReceptionLive } from "@/components/fidelizacao/os/OsLoyaltyLiveMount";
 import styles from "../operacoes-v3-skin.module.css";
 
@@ -894,10 +895,12 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     setSalvando(true);
     try {
       if (orcamento) {
-        const { os } = await criarOSPreOrcamentoV3(sid, comDatas, {
-          dataProposta: datasOrcamentoRapidoPadraoV3().dataProposta,
-          validadeDias: VALIDADE_PADRAO_DIAS,
-        });
+        const { os } = valorOuErroV3(
+          await criarOSPreOrcamentoV3ComResultado(sid, comDatas, {
+            dataProposta: datasOrcamentoRapidoPadraoV3().dataProposta,
+            validadeDias: VALIDADE_PADRAO_DIAS,
+          }),
+        );
         clearNovaOSDraftV3(rascunhoId);
         setSavedAt(null);
         onCreated(os.id);
@@ -912,7 +915,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
             )
           : undefined;
 
-      const res = await criarOSComRecebimentoInicialV3(
+      const res = valorOuErroV3(await criarOSComRecebimentoInicialV3ComResultado(
         sid,
         comDatas,
         {
@@ -931,7 +934,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
           observacao: draft.pagamento.observacao,
         },
         osCriadaPendentePag ? { osIdExistente: osCriadaPendentePag } : undefined,
-      );
+      ));
 
       setConfirmacaoRecebimentoOpen(false);
       if (!res.recebimentoOk && res.osJaCriada) {
@@ -949,13 +952,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       onCreated(res.os.id);
     } catch (e) {
       setConfirmacaoRecebimentoOpen(false);
-      setErro(
-        e instanceof Error
-          ? e.message
-          : orcamento
-            ? "Não foi possível registrar o orçamento."
-            : "Não foi possível abrir a OS.",
-      );
+      setErro(mensagemErroCadastro(e, orcamento ? "Não foi possível registrar o orçamento." : "Não foi possível abrir a O.S."));
       marcarErrosDatas(
         resolverDatasRecepcaoFormV3(
           { entrada: entradaCampo, previsao: previsaoCampo },

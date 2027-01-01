@@ -11,7 +11,8 @@
 import { useState } from "react";
 import { ArrowRightLeft, Loader2, X } from "lucide-react";
 import type { OrdemServico } from "@/types/os";
-import { converterOrcamentoEmOSV3 } from "@/lib/operacoes-v3/comercial-pre-os-actions";
+import { converterOrcamentoEmOSV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import {
   campoAgoraV3,
   campoVazioV3,
@@ -26,6 +27,7 @@ import { orcamentoRealV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { DataOperacionalCampoV3 } from "./DataOperacionalCampoV3";
 import { ButtonV3 } from "./UiV3";
 import { formatBRL } from "../lib/format";
+import { valorOuErroV3 } from "../lib/resultado";
 import { orcamentoTotal } from "../lib/os-derive";
 import styles from "../operacoes-v3-skin.module.css";
 
@@ -104,17 +106,17 @@ function ConverterConteudo({ os, storeId, operadorPadrao, onClose, onConverted }
 
     setBusy(true);
     try {
-      const res = await converterOrcamentoEmOSV3(sid, os.id, {
+      const res = valorOuErroV3(await converterOrcamentoEmOSV3ComResultado(sid, os.id, {
         prioridade,
         localFisico,
         recebidoPor: recebidoPor.trim() || undefined,
         ...(dataEntradaPayload ? { dataEntrada: dataEntradaPayload } : {}),
         ...(previsaoPayload ? { previsaoEntrega: previsaoPayload.iso, previsaoEntregaMeta: previsaoPayload.meta } : {}),
         previsaoEsperada,
-      });
+      }));
       onConverted(res.osId, res.jaConvertido);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível converter o orçamento em OS.");
+      setErro(mensagemErroCadastro(e, "Não foi possível converter o orçamento em O.S."));
     } finally {
       setBusy(false);
     }

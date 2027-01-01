@@ -168,6 +168,7 @@ describe("Pós-venda V3 — entrega retroativa pelo caminho canônico (D13)", ()
         onChanged={vi.fn()}
         notificar={vi.fn()}
         onReceber={vi.fn()}
+        onVerValores={vi.fn()}
         onImprimirEntrega={vi.fn()}
         onImprimirGarantia={vi.fn()}
         onAbrirRetornos={vi.fn()}
@@ -177,6 +178,9 @@ describe("Pós-venda V3 — entrega retroativa pelo caminho canônico (D13)", ()
         erroGarantia={null}
       />,
     );
+    // O.S. sem valor: o servidor só aceita com o porquê de não cobrar.
+    fireEvent.change(screen.getByLabelText("Por que não cobrar"), { target: { value: "cortesia" } });
+    fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Cliente antigo" } });
     fireEvent.change(screen.getByLabelText(/^Data da entrega/), { target: { value: "2026-09-20" } });
     fireEvent.click(screen.getByRole("button", { name: /Registrar entrega/ }));
     expect(await screen.findByText(/não pode ser anterior à entrada do aparelho/)).toBeTruthy();

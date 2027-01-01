@@ -605,7 +605,7 @@ describe("PG · concorrência com recebimento canônico (receberOSV3 / V4)", () 
     await expect(misto).resolves.toMatchObject({ jaRegistrado: false, valorRecebidoAgora: 350 });
     // Serializado pela trava da OS: só lê o título depois do commit (saldo 50) e recusa os 100
     // antes de qualquer escrita.
-    expect(await concorrente).toMatch(/Valor acima do saldo a receber \(50\.00\)/);
+    expect(await concorrente).toMatch(/Valor acima do saldo a receber \(R\$ 50,00\)/);
 
     const s = await estado(storeId, osId);
     expect(s.historico.filter((e) => e.tipo === "pagamento").map((e) => e.valor)).toEqual([350]);
@@ -643,7 +643,7 @@ describe("PG · concorrência com recebimento canônico (receberOSV3 / V4)", () 
     await expect(misto).resolves.toMatchObject({ jaRegistrado: false });
     // O concorrente esperou a trava da OS e leu o título JÁ commitado (criado pelo misto):
     // saldo 50 (a prazo) → 100 passa do saldo e é recusado antes de qualquer escrita.
-    expect(await concorrente).toMatch(/Valor acima do saldo a receber \(50\.00\)/);
+    expect(await concorrente).toMatch(/Valor acima do saldo a receber \(R\$ 50,00\)/);
 
     const s = await estado(storeId, osId);
     expect(s.titulos).toHaveLength(1);
@@ -1077,7 +1077,7 @@ describe("PG · recebimento canônico: identidade econômica e saldo esperado", 
     await receberOSV3(storeId, osId, { valor: 100, forma: "pix", sessaoId, saldoEsperado: 400 });
     // A tela perdeu a chave e ainda mostra o saldo antigo: chave nova, mesmo conteúdo.
     await expect(receberOSV3(storeId, osId, { valor: 100, forma: "pix", sessaoId, saldoEsperado: 400 })).rejects.toThrow(
-      /O saldo desta OS mudou \(agora R\$ 300\.00\)/,
+      /O saldo desta OS mudou \(agora R\$ 300,00\)/,
     );
     const s = await estado(storeId, osId);
     expect(s.historico.filter((e) => e.tipo === "pagamento").map((e) => e.valor)).toEqual([100]);

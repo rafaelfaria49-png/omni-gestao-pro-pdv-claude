@@ -13,7 +13,8 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AlertCircle, CalendarClock, Loader2, ShieldCheck, X } from "lucide-react";
 import type { OrdemServico } from "@/types/os";
-import { corrigirDatasOSV3 } from "@/lib/operacoes-v3/datas-correcao-actions";
+import { corrigirDatasOSV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import {
   camposCorrigiveisV3,
   planejarCorrecaoDatasV3,
@@ -35,6 +36,7 @@ import {
   type CampoDataOperacionalV3,
 } from "@/lib/operacoes-v3/datas-operacionais-model";
 import { ButtonV3 } from "./UiV3";
+import { valorOuErroV3 } from "../lib/resultado";
 import { DataOperacionalCampoV3, type EstilosDataOperacionalCampo } from "./DataOperacionalCampoV3";
 
 type Valores = Partial<Record<CampoCorrecaoDataV3, CampoDataOperacionalV3>>;
@@ -209,7 +211,7 @@ export function useCorrigirDatas(params: { os: OrdemServico; storeId: string | n
     setBusy(true);
     setErros({});
     try {
-      const r = await corrigirDatasOSV3(sid, os.id, input);
+      const r = valorOuErroV3(await corrigirDatasOSV3ComResultado(sid, os.id, input));
       if (!r.ok) {
         if (r.tipo === "confirmacao") {
           // O servidor viu impacto diferente do confirmado (linhas reais, ou mudança no
@@ -230,7 +232,7 @@ export function useCorrigirDatas(params: { os: OrdemServico; storeId: string | n
       onSalvo();
       return true;
     } catch (e) {
-      setErroGeral(e instanceof Error ? e.message : "Não foi possível corrigir as datas.");
+      setErroGeral(mensagemErroCadastro(e, "Não foi possível corrigir as datas."));
       return false;
     } finally {
       busyRef.current = false;

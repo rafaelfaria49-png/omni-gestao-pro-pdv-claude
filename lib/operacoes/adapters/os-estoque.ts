@@ -65,6 +65,8 @@ export function isOSEstoqueConsumivel(os: Partial<OrdemServico> & { storeId?: un
 function listCandidatePecas(os: Partial<OrdemServico>): { source: EstoqueBuildItem["source"]; rows: PecaUsada[] }[] {
   const direct = Array.isArray((os as { pecas?: unknown }).pecas) ? ((os as { pecas?: unknown }).pecas as PecaUsada[]) : [];
   const orc: Orcamento | undefined = isRecord((os as { orcamento?: unknown }).orcamento) ? ((os as { orcamento?: unknown }).orcamento as Orcamento) : undefined;
+  // Orçamento recusado: nenhuma peça (do orçamento ou planejada na abertura) foi usada.
+  if ((orc as { status?: unknown } | undefined)?.status === "recusado") return [];
   const orcPecas = Array.isArray((orc as { pecas?: unknown } | undefined)?.pecas) ? ((orc as { pecas?: unknown }).pecas as PecaUsada[]) : [];
   // Fonte ÚNICA de peças (anti dupla-baixa): o orçamento é autoritativo quando tem peças
   // (pode ter sido editado); senão usa payload.pecas. Antes, ambas eram somadas por produtoId.

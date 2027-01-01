@@ -6,6 +6,7 @@ import { SupervisorGateDialog } from "@/components/dashboard/caixa/supervisor-ga
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { MOTIVO_MIN_CARACTERES, motivoEstornoValido } from "@/lib/caixa/conferencia-acoes";
+import { ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, recursoSessaoCaixaV3 } from "@/lib/operacoes-v3/caixa-sessao-autorizacao-model";
 import type { RecebimentoOSV3 } from "@/lib/operacoes-v3/os-abas-model";
 import { formatBRL } from "../lib/format";
 
@@ -14,7 +15,7 @@ import { formatBRL } from "../lib/format";
  * senha do supervisor (mesmo padrão do estorno na Conferência de Caixa). A janela só fecha
  * depois que o servidor confirma; a recusa aparece aqui mesmo.
  */
-export function EstornoRecebimentoV3({ open, onOpenChange, storeId, osId, ultimo, recebimentos, estornando, erro, onConfirmar }: {
+export function EstornoRecebimentoV3({ open, onOpenChange, storeId, osId, ultimo, recebimentos, estornando, erro, sessaoDeOutro, onConfirmar }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   storeId: string | null;
@@ -25,6 +26,8 @@ export function EstornoRecebimentoV3({ open, onOpenChange, storeId, osId, ultimo
   estornando: boolean;
   /** Última recusa do servidor; só aparece depois de uma tentativa nesta janela. */
   erro: string | null;
+  /** Estorno no caixa de outra pessoa: a senha libera também o uso desse caixa. */
+  sessaoDeOutro?: string;
   onConfirmar: (motivo: string) => Promise<boolean>;
 }) {
   const [motivo, setMotivo] = useState("");
@@ -50,7 +53,7 @@ export function EstornoRecebimentoV3({ open, onOpenChange, storeId, osId, ultimo
       onAuthorized={(admin) => void executar(admin?.name?.trim() || "Supervisor")}
       title="Estornar o último recebimento?"
       description="Só o último recebimento lançado é desfeito. O valor volta a ficar em aberto na O.S. e sai do caixa."
-      scope={{ action: "estorno_recebimento", resource: osId }}
+      scope={sessaoDeOutro ? { action: ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, resource: recursoSessaoCaixaV3(storeId ?? "", sessaoDeOutro) } : { action: "estorno_recebimento", resource: osId }}
       storeId={storeId ?? undefined}
       canSubmit={motivoEstornoValido(motivo) && !estornando}
       confirmLabel="Autorizar e estornar"

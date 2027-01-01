@@ -101,6 +101,17 @@ describe("falta fazer", () => {
   });
 });
 
+describe("orçamento recusado", () => {
+  const recusada = (status: string) => os(status, { orcamento: { id: "o", status: "recusado", servicos: [{ id: "s", descricao: "Tela", valor: 180 }], pecas: [], desconto: 0, total: 180 } });
+  it("só falta devolver o aparelho, em qualquer etapa, e o valor recusado nunca vira saldo", () => {
+    for (const s of ["diagnostico", "aguardando_aprovacao", "aprovado", "pronta"]) {
+      expect(pendenciasDaOSV3(recusada(s), 180).map((p) => [p.id, p.aba]), s).toEqual([["devolver", "entrega"]]);
+      expect(propostaDaOSV3(recusada(s), 0), s).toBe("recusada");
+    }
+    for (const s of ["entregue", "cancelada"]) expect(pendenciasDaOSV3(recusada(s), 0), s).toEqual([]);
+  });
+});
+
 describe("quanto falta para o prazo", () => {
   const agora = new Date("2026-12-27T12:00:00Z");
   const com = (prazo: string, status = "em_execucao") => faltaParaPrazoV3(os(status, { sla: { prazo } }), agora);

@@ -25,8 +25,10 @@ import {
 import type { SalvarGarantiaInputV3 } from "@/lib/operacoes-v3/garantia-actions";
 import { condicaoUnicaGarantiaV3 } from "@/lib/operacoes-v3/garantia-servicos-model";
 import { dataCurtaV3 } from "@/lib/operacoes-v3/os-abas-model";
+import type { EntregaSemCobrancaCategoriaV3 } from "@/lib/operacoes-v3/delivery-financial-guard";
+import { orcamentoRealV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { lerPagamentoV3 } from "@/lib/operacoes-v3/payment-model";
-import { GARANTIA_SITUACAO_META_V3, lerEntregaV3, lerGarantiaV3, lerRetornosV3, retornosDoClienteV3 } from "@/lib/operacoes-v3/pos-venda-model";
+import { GARANTIA_SITUACAO_META_V3, lerEntregaV3, lerGarantiaV3, lerRetornosV3, lerVinculoRetornoV3, motivoBloqueioGarantiaRetornoV3, retornosDoClienteV3 } from "@/lib/operacoes-v3/pos-venda-model";
 import { statusV3FromOS } from "@/lib/operacoes-v3/status-machine";
 import { identidadeAtualV4 } from "@/lib/operacoes-v4/identidade-aparelho";
 import { usePosVendaV3 } from "../../hooks/use-pos-venda-v3";
@@ -46,6 +48,7 @@ export interface EntregaOSProps {
   onChanged: () => void;
   notificar: (msg: string) => void;
   onReceber: () => void;
+  onVerValores: () => void;
   onImprimirEntrega: () => void;
   onImprimirGarantia: () => void;
   onAbrirRetornos: () => void;
@@ -90,12 +93,31 @@ export function EntregaOS(props: EntregaOSProps) {
 
 type ComAcoes = EntregaOSProps & { acoes: ReturnType<typeof usePosVendaV3> };
 
-function Entrega({ os, aPrazo, notificar, onReceber, onImprimirEntrega, onCorrigirDatas, acoes }: ComAcoes) {
+/** Um retorno, uma cortesia ou um orçamento recusado: a entrega sai sem cobrar, com o motivo escrito. */
+function situacaoSemCobranca(os: OrdemServico, ordens: OrdemServico[]) {
+  const pagamento = lerPagamentoV3(os);
+  const recusado = orcamentoRealV3(os)?.status === "recusado";
+  const retorno = lerVinculoRetornoV3(os);
+  const semCobrar = pagamento.recebido <= 0 && !pagamento.tituloLocalKey && (recusado || pagamento.status === "sem_cobranca");
+  const origem = retorno ? ordens.find((o) => o.id === retorno.osOrigemId) ?? null : null;
+  return { semCobrar, recusado, retorno, origem };
+}
+
+function Entrega({ os, ordens, aPrazo, notificar, onReceber, onVerValores, onImprimirEntrega, onAbrirRetornos, onCorrigirDatas, acoes }: ComAcoes) {
   const status = statusV3FromOS(os);
   const entrega = lerEntregaV3(os);
   const pagamento = lerPagamentoV3(os);
   const datasOS = lerDatasOSV3(os);
-  const pronta = status === "pronta" || status === "recebida";
+  const { semCobrar, recusado, retorno, origem } = situacaoSemCobranca(os, ordens);
+  // Com o orçamento recusado não houve conserto: o aparelho volta sem passar por "Pronta".
+  const pronta = status === "pronta" || status === "recebida" || (semCobrar && recusado);
+  const [categoria, setCategoria] = useState<EntregaSemCobrancaCategoriaV3 | "">("");
+  const categoriaFinal = recusado ? "sem_valor" : categoria || (retorno ? "garantia" : "");
+  const [motivo, setMotivo] = useState("");
+  const motivoFinal = motivo.trim() || (recusado ? "O cliente recusou o orçamento." : "");
+  // O parecer fica na O.S. de origem; quando ela não está na lista, quem confere é o servidor.
+  const faltaParecer = semCobrar && categoriaFinal && retorno?.retornoId && origem ? motivoBloqueioGarantiaRetornoV3(origem, retorno.retornoId, categoriaFinal) : null;
+  const podeEntregar = pronta && (!semCobrar || (!!categoriaFinal && !!motivoFinal && !faltaParecer));
 
   const [quem, setQuem] = useState("");
   const [observacao, setObservacao] = useState("");
@@ -123,13 +145,14 @@ function Entrega({ os, aPrazo, notificar, onReceber, onImprimirEntrega, onCorrig
       observacao: observacao.trim() || undefined,
       assinaturaRetirada: assinatura ?? undefined,
       ...(informada && montada.ok ? { dataEntrega: montada.valor } : {}),
+      ...(semCobrar && categoriaFinal ? { semCobranca: { categoria: categoriaFinal, motivo: motivoFinal } } : {}),
     });
     if (ok) {
       setQuem("");
       setObservacao("");
       setAssinatura(null);
       setData(campoAgoraV3());
-      notificar("Entrega registrada.");
+      notificar(semCobrar ? "Entrega registrada sem cobrar." : "Entrega registrada.");
     }
   };
   const assinarDepois = async (dataUrl: string) => {
@@ -140,6 +163,8 @@ function Entrega({ os, aPrazo, notificar, onReceber, onImprimirEntrega, onCorrig
   };
 
   if (entrega.entregue) {
+    const dispensa = (os as { entregaSemCobrancaV3?: { motivo?: string; snapshotFinanceiro?: unknown } }).entregaSemCobrancaV3;
+    const dispensaUsada = dispensa?.snapshotFinanceiro ? dispensa.motivo : null;
     const registradaDepois = datasOS.entregaRegistradaEm && datasOS.entrega && dataRetroativaV3(datasOS.entrega, new Date(datasOS.entregaRegistradaEm));
     return (
       <Cartao titulo="Entrega">
@@ -152,6 +177,7 @@ function Entrega({ os, aPrazo, notificar, onReceber, onImprimirEntrega, onCorrig
           <Dado rotulo="Quem veio buscar">{entrega.recebidoPor}</Dado>
           <Dado rotulo="Quem entregou">{entrega.entreguePor}</Dado>
           {entrega.observacao ? <Dado rotulo="Observação">{entrega.observacao}</Dado> : null}
+          {dispensaUsada ? <Dado rotulo="Entregue sem cobrar">{dispensaUsada}</Dado> : null}
         </dl>
         {entrega.assinaturaRetiradaDataUrl ? <Assinatura dataUrl={entrega.assinaturaRetiradaDataUrl} /> : assinando ? <SignaturePadV3 onSave={assinarDepois} salvando={acoes.pending === "assinatura"} label="Salvar assinatura" height={120} /> : null}
         <div className="flex flex-wrap gap-2.5">
@@ -181,7 +207,7 @@ function Entrega({ os, aPrazo, notificar, onReceber, onImprimirEntrega, onCorrig
 
   const falta = [
     ...(pronta ? [] : ["Marcar como pronta"]),
-    ...(pagamento.status !== "sem_cobranca" && pagamento.saldo > 0 && !aPrazo ? [`Receber ${formatBRL(pagamento.saldo)} ou combinar para pagar depois`] : []),
+    ...(!semCobrar && pagamento.status !== "sem_cobranca" && pagamento.saldo > 0 && !aPrazo ? [`Receber ${formatBRL(pagamento.saldo)} ou combinar para pagar depois`] : []),
   ];
   return (
     <Cartao titulo="Entrega">
@@ -195,10 +221,53 @@ function Entrega({ os, aPrazo, notificar, onReceber, onImprimirEntrega, onCorrig
               </li>
             ))}
           </ul>
-          {pronta ? (
+          {pronta && !semCobrar ? (
             <ButtonV3 variant="outline" className={`${botaoCls} mt-3`} onClick={onReceber}>
               Receber agora
             </ButtonV3>
+          ) : null}
+        </div>
+      ) : null}
+      {semCobrar && pronta ? (
+        <div className="flex min-w-0 flex-col gap-3 rounded-[10px] bg-[var(--ops-v3-soft)] px-4 py-3.5">
+          <div>
+            <p className="text-sm font-semibold text-[var(--ops-v3-ink)]">Entrega sem cobrar</p>
+            <p className="mt-0.5 text-[13px] text-[var(--ops-v3-muted)]">
+              {recusado
+                ? "O cliente recusou o orçamento. O aparelho volta para ele e nada é cobrado."
+                : retorno
+                  ? `O aparelho voltou pela ${retorno.osOrigemCodigo ?? "O.S. anterior"}. O motivo fica guardado no histórico.`
+                  : "Esta O.S. está sem valor. O motivo fica guardado no histórico."}{" "}
+              {recusado ? null : (
+                <button type="button" className={linkCls} onClick={onVerValores}>
+                  Vou cobrar por este serviço
+                </button>
+              )}
+            </p>
+          </div>
+          <div className="grid min-w-0 gap-3 @md:grid-cols-2">
+            {recusado ? null : (
+              <Campo rotulo="Por que não cobrar">
+                <select className={campoCls} value={categoriaFinal} onChange={(e) => setCategoria(e.target.value as EntregaSemCobrancaCategoriaV3 | "")}>
+                  <option value="">Escolha</option>
+                  <option value="garantia">Garantia</option>
+                  <option value="cortesia">Cortesia</option>
+                  <option value="sem_valor">Não houve serviço para cobrar</option>
+                </select>
+              </Campo>
+            )}
+            <Campo rotulo="Motivo" className={recusado ? "@md:col-span-2" : undefined}>
+              <input className={campoCls} value={motivo} maxLength={300} onChange={(e) => setMotivo(e.target.value)} placeholder={recusado ? "O cliente recusou o orçamento" : "O mesmo defeito voltou"} />
+            </Campo>
+          </div>
+          {!recusado && (!categoriaFinal || !motivoFinal) ? <p className="text-[13px] text-[var(--ops-v3-muted)]">Para registrar a entrega, escolha por que não cobrar e escreva o motivo.</p> : null}
+          {faltaParecer ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm text-[var(--ops-v3-warning-fg)]">
+              <p className="min-w-0">{faltaParecer}</p>
+              <ButtonV3 variant="outline" className={botaoCls} onClick={onAbrirRetornos}>
+                Abrir retornos
+              </ButtonV3>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -244,9 +313,9 @@ function Entrega({ os, aPrazo, notificar, onReceber, onImprimirEntrega, onCorrig
         />
       ) : null}
       <div className="flex flex-wrap gap-2.5">
-        <ButtonV3 variant="primary" className={botaoCls} disabled={!pronta || acoes.pending === "entrega"} onClick={() => void entregar()}>
+        <ButtonV3 variant="primary" className={botaoCls} disabled={!podeEntregar || acoes.pending === "entrega"} onClick={() => void entregar()}>
           {acoes.pending === "entrega" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <PackageCheck className="h-4 w-4" aria-hidden />}
-          Registrar entrega
+          {recusado && semCobrar ? "Registrar devolução" : "Registrar entrega"}
         </ButtonV3>
         {assinatura || assinando ? null : (
           <ButtonV3 variant="outline" className={botaoCls} onClick={() => setAssinando(true)}>

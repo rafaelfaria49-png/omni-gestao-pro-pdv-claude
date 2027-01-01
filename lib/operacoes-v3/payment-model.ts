@@ -60,6 +60,9 @@ export function computeSaldoV3(total: number, recebido: number): { total: number
 /** Total cobrável da OS (orçamento real; fallback para valorTotal/pag). */
 export function totalCobravelV3(os: OrdemServico): number {
   const orc = orcamentoRealV3(os);
+  // Aparelho devolvido com o orçamento recusado: a entrega registrou que não há o que cobrar.
+  const dispensa = (os as { entregaSemCobrancaV3?: { snapshotFinanceiro?: { decisao?: unknown } } }).entregaSemCobrancaV3;
+  if (orc?.status === "recusado" && dispensa?.snapshotFinanceiro?.decisao === "ALLOW_AUTHORIZED_NO_CHARGE") return 0;
   if (orc) return money(computeTotaisV3({ servicos: orc.servicos, pecas: orc.pecas, desconto: orc.desconto }).total);
   const vt = (os as { prismaValorTotal?: number; valorTotal?: number }).valorTotal ?? (os as { prismaValorTotal?: number }).prismaValorTotal;
   return money(typeof vt === "number" ? vt : 0);
@@ -97,7 +100,7 @@ export function validarRecebimentoV3(valor: number, saldo: number): RecebimentoV
   const s = money(saldo);
   if (s <= EPS) return { ok: false, motivo: "Esta OS já está quitada (sem saldo a receber)." };
   if (!(v > EPS)) return { ok: false, motivo: "Informe um valor maior que zero." };
-  if (v > s + EPS) return { ok: false, motivo: `Valor acima do saldo a receber (${s.toFixed(2)}).` };
+  if (v > s + EPS) return { ok: false, motivo: `Valor acima do saldo a receber (R$ ${s.toFixed(2).replace(".", ",")}).` };
   return { ok: true, op: v + EPS >= s ? "liquidar" : "parcial" };
 }
 

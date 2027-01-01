@@ -124,7 +124,7 @@ export function passosDaOSV3(os: OrdemServico): PassoOSV3[] {
 // ----------------------------------------------------------------------------
 
 export interface PendenciaOSV3 {
-  id: "lista" | "foto" | "assinatura" | "orcamento" | "receber";
+  id: "lista" | "foto" | "assinatura" | "orcamento" | "devolver" | "receber";
   aba: AbaOSV3;
   label: string;
   acao: string;
@@ -137,6 +137,10 @@ const COBRAVEL = new Set<OperacaoStatusV3>(["aprovado", "aguardando_peca", "em_e
 export function pendenciasDaOSV3(os: OrdemServico, saldo: number): PendenciaOSV3[] {
   const status = statusV3FromOS(os);
   const lista: PendenciaOSV3[] = [];
+  // O cliente recusou: não há conserto, preço nem entrada a completar. Falta só devolver o aparelho.
+  if (orcamentoRealV3(os)?.status === "recusado" && status !== "entregue" && status !== "cancelada") {
+    return [{ id: "devolver", aba: "entrega", label: "Devolver o aparelho, o cliente recusou o orçamento", acao: "Devolver" }];
+  }
   if (ENTRADA_ABERTA.has(status) && !lerDatasOSV3(os).semEntradaFisica && !isAtendimentoRapidoV3(os)) {
     const prova = lerProvaEntradaV3(os);
     if (!entradaConferidaV3(os)) lista.push({ id: "lista", aba: "entrada", label: "Conferir como o aparelho chegou", acao: "Conferir" });
@@ -216,8 +220,9 @@ export function textoDoEventoV3(ev: { tipo?: string; conteudo: string; metadata?
  */
 export function propostaDaOSV3(os: OrdemServico, recebido: number): "aberta" | "recusada" | null {
   const orc = orcamentoRealV3(os);
-  if (!orc || recebido > 0 || COBRAVEL.has(statusV3FromOS(os))) return null;
+  if (!orc || recebido > 0) return null;
   if (orc.status === "recusado") return "recusada";
+  if (COBRAVEL.has(statusV3FromOS(os))) return null;
   return orc.status === "rascunho" || orc.status === "enviado" ? "aberta" : null;
 }
 

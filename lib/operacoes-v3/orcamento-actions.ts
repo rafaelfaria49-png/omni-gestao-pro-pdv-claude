@@ -56,7 +56,7 @@ import {
   type SalvarOrcamentoV3Input,
 } from "./orcamento-model";
 import { emitirEventoOperacaoV3 } from "./event-publisher";
-import { comPadroesGarantiaServicosV3, lerCoberturasGarantiaV3 } from "./garantia-servicos-model";
+import { comPadroesGarantiaServicosV3, lerCoberturasGarantiaV3, levarGarantiasAoOrcamentoV3 } from "./garantia-servicos-model";
 import { erroGarantiaLegalServicoV3, naturezaEfetivaGarantiaV3 } from "./garantia-padrao-model";
 import { mutarPayloadOSV3 } from "./os-payload-lock";
 import { buildOrcamentoRascunhoFromOS } from "@/lib/operacoes/services/orcamento-builder";
@@ -70,6 +70,7 @@ import { chaveLockRecebimentoMistoV3 } from "./recebimento-misto-service";
 import {
   MENSAGEM_GERAR_ORCAMENTO_COM_PAGAMENTO_V3,
   MENSAGEM_GERAR_ORCAMENTO_PAGAMENTOS_EM_CONFERENCIA_V3,
+  MENSAGEM_GERAR_ORCAMENTO_VALORES_DIVERGENTES_V3,
 } from "./elegibilidade-comercial";
 import {
   conferirFormalizacaoAprovacaoV3 as conferirFormalizacaoAprovacaoImplV3,
@@ -105,8 +106,10 @@ const TX_MATERIALIZAR_ORCAMENTO_V3 = { maxWait: 5_000, timeout: 15_000 } as cons
  * Materializa o rascunho a partir dos itens da OS (mesmo construtor puro do @/api/os,
  * `buildOrcamentoRascunhoFromOS`; orçamento real já existente = no-op).
  *
- * GOAL OPS-V4-FINANCEIRO-RETIRADA-GARANTIA-002 (item B): nunca sobre OS cujo título já tem
- * pagamento vigente — o rascunho novo deixaria esse pagamento sem aprovação comercial. Conferência
+ * GOAL OPS-V4-FINANCEIRO-RETIRADA-GARANTIA-002 (item B): pagamento vigente nunca fica sem aprovação
+ * comercial. OS que já tem orçamento real recusa; OS aberta com o serviço e com sinal nasce com o
+ * orçamento APROVADO (o cliente pagou sobre aqueles valores), e só se o total lançado, a cobrança e
+ * o total da OS baterem em centavos — como no "serviço já autorizado" da abertura. Conferência
  * E gravação acontecem na MESMA transação, na ordem de travas dos writers de pagamento (consultiva
  * por OS → linha da OS): nenhum recebimento entra entre as duas, e a expiração da transação desfaz
  * as duas juntas. Nada é apagado ou alterado na recusa (orçamento, título, histórico).
@@ -116,36 +119,63 @@ export async function gerarOrcamentoDaOS(storeId: string, osId: string): Promise
   const id0 = (osId ?? "").trim();
   // Entrada inválida segue o caminho (e a mensagem) de sempre.
   if (!sid0 || !id0) return gerarOrcamentoDaOSImpl(storeId, osId);
-  const { sid, id, session } = await autorizar(sid0, id0);
-  const os = await prisma.$transaction(async (tx) => {
+  const { sid, id, session, podeVerCustos } = await autorizar(sid0, id0);
+  const { os, aprovado } = await prisma.$transaction(async (tx) => {
     await recebimentoLoteAdvisoryLock(tx, chaveLockRecebimentoMistoV3(sid, id));
     const titulo = await getContaReceberByLocalKey(sid, localKeyContaReceberOSV3(sid, id), tx);
+    let pagamento: { valorTitulo: number; centavos: number } | null = null;
     if (titulo) {
       const recebimentos = reconciliarRecebimentosFinanceirosV3(titulo.payload);
       if (!recebimentos.valido) throw new Error(MENSAGEM_GERAR_ORCAMENTO_PAGAMENTOS_EM_CONFERENCIA_V3);
-      if (recebimentos.centavos > 0) throw new Error(MENSAGEM_GERAR_ORCAMENTO_COM_PAGAMENTO_V3);
+      if (recebimentos.centavos > 0) pagamento = { valorTitulo: Number(titulo.valor), centavos: recebimentos.centavos };
     }
-    return mutarPayloadOSV3({
+    return mutarPayloadOSV3<{ os: OrdemServico; aprovado: OrcamentoV3 | null }>({
       storeId: sid,
       osId: id,
       tx,
-      mutate: ({ payload }) => {
+      mutate: ({ payload, valorTotal }) => {
         const atual = payload.orcamento as { sintetizado?: boolean } | undefined;
         // Orçamento real já persistido: não recria (no-op sobre o estado atual).
         if (atual && typeof atual === "object" && atual.sintetizado !== true) {
-          return { payload: null, resultado: payload as unknown as OrdemServico };
+          if (pagamento) throw new Error(MENSAGEM_GERAR_ORCAMENTO_COM_PAGAMENTO_V3);
+          return { payload: null, resultado: { os: payload as unknown as OrdemServico, aprovado: null } };
         }
-        const orcamento = buildOrcamentoRascunhoFromOS(payload as unknown as OrdemServico, { uid: uidLovable, nowIso }) as unknown as OrcamentoV3;
-        const { nextPayload, colunas } = montarGravacao(payload as OSPayloadFull, {
-          orcamento,
-          eventos: [makeEvento("orcamento_criado", operadorLabel(session), "Orçamento gerado a partir dos itens da OS (rascunho editável).")],
+        const rascunho = buildOrcamentoRascunhoFromOS(payload as unknown as OrdemServico, { uid: uidLovable, nowIso }) as unknown as OrcamentoV3;
+        const base = levarGarantiasAoOrcamentoV3(payload as OSPayloadFull, rascunho.servicos);
+        const autor = operadorLabel(session);
+        if (!pagamento) {
+          const { nextPayload, colunas } = montarGravacao(base, {
+            orcamento: rascunho,
+            eventos: [makeEvento("orcamento_criado", autor, "Orçamento gerado a partir dos itens da OS (rascunho editável).")],
+          });
+          return { payload: nextPayload, colunas, resultado: { os: nextPayload as unknown as OrdemServico, aprovado: null } };
+        }
+        const centavos = (v: number) => Math.round(v * 100);
+        const total = centavos(computeTotaisV3(rascunho).total);
+        if (total <= 0 || total !== centavos(pagamento.valorTitulo) || total !== centavos(valorTotal) || pagamento.centavos > total) {
+          throw new Error(MENSAGEM_GERAR_ORCAMENTO_VALORES_DIVERGENTES_V3);
+        }
+        const agora = nowIso();
+        const pago = recalcOrcamentoV3({ ...rascunho, status: "aprovado", respondidoEm: agora, atualizadoEm: agora });
+        const versoes = Array.isArray(payload.orcamentoVersoesV3) ? (payload.orcamentoVersoesV3 as OrcamentoVersaoV3[]) : [];
+        const { nextPayload, colunas } = montarGravacao(base, {
+          orcamento: pago,
+          statusOS: statusOSAposAprovarOrcamento(payload.status),
+          eventos: [
+            makeEvento("orcamento_criado", autor, "Orçamento gerado a partir dos itens da OS."),
+            makeEvento("orcamento_aprovado", autor, "Orçamento aprovado: o cliente já tinha pago sobre estes valores.", { origem: "pagamento_na_abertura", recebidoCentavos: pagamento.centavos }),
+          ],
+          versoes: [...versoes, { versao: versoes.length + 1, status: "aprovado", total: pago.total, desconto: pago.desconto ?? 0, registradoEm: agora, registradoPor: autor, snapshot: pago }],
         });
-        return { payload: nextPayload, colunas, resultado: nextPayload as unknown as OrdemServico };
+        return { payload: nextPayload, colunas, resultado: { os: nextPayload as unknown as OrdemServico, aprovado: pago } };
       },
     });
   }, TX_MATERIALIZAR_ORCAMENTO_V3);
   revalidatePath("/dashboard/operacoes-v3");
-  return os;
+  if (aprovado) {
+    emitirEventoOperacaoV3({ tipo: "os_orcamento_aprovado", os, storeId: sid, origem: "orcamento", metadata: { total: computeTotaisV3(aprovado).total } });
+  }
+  return redigirCustosOSV3(os, podeVerCustos);
 }
 
 function nowIso(): string {

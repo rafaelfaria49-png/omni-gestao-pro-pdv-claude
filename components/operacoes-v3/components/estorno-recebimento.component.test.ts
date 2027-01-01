@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OrdemServico } from "@/types/os";
 
-const m = vi.hoisted(() => ({ ler: vi.fn(), estornar: vi.fn(), sessao: vi.fn(), receber: vi.fn() }));
+const m = vi.hoisted(() => ({ ler: vi.fn(), estornar: vi.fn(), sessao: vi.fn(), receber: vi.fn(), sessoes: vi.fn(async () => [] as unknown[]) }));
 vi.mock("@/lib/operacoes-v3/pdv-servico-actions", () => ({
   getCaixaSessaoAbertaV3: m.sessao,
   lerPagamentoOSV3: m.ler,
@@ -13,6 +13,12 @@ vi.mock("@/lib/operacoes-v3/pdv-servico-actions", () => ({
   estornarRecebimentoOSV3: m.estornar,
   registrarRecebimentoMistoOSV3: vi.fn(),
 }));
+// Mesmo contrato da ação: a recusa volta escrita, nunca como exceção.
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => ({
+  estornarRecebimentoOSV3ComResultado: (...a: unknown[]) =>
+    m.estornar(...a).then((valor: unknown) => ({ ok: true, valor }), (e: Error) => ({ ok: false, mensagem: e.message })),
+}));
+vi.mock("@/lib/operacoes-v3/caixa-os-actions", () => ({ sessoesCaixaParaReceberOSV3: m.sessoes }));
 
 import { RecebimentoOS } from "./os/RecebimentoOS";
 
@@ -102,6 +108,34 @@ describe("estorno do recebimento da OS", () => {
     });
     await waitFor(() => expect(screen.queryByLabelText("Motivo do estorno")).toBeNull());
     expect(notificar).toHaveBeenCalledWith("Último recebimento estornado.");
+  });
+
+  it("desconto dado em outra aba: o saldo é relido e o valor já digitado fica", async () => {
+    const comDesconto = (desconto: number) => ({ ...os, orcamento: { id: "o", status: "aprovado", sintetizado: false, servicos: [{ id: "s", descricao: "Tela", valor: 400 }], pecas: [], desconto, total: 400 - desconto } }) as unknown as OrdemServico;
+    const props = (o: OrdemServico) => ({ os: o, storeId: "loja-qa", onChanged: vi.fn(), notificar, onIrParaEntrega: vi.fn(), onAbrirPdvCompleto: vi.fn(), onCorrigir: vi.fn(), onAvancarRecebida: vi.fn() }) as never;
+    const { rerender } = render(createElement(RecebimentoOS, props(comDesconto(0))));
+    fireEvent.change(await screen.findByLabelText("Valor recebido agora na OS"), { target: { value: "50,00" } });
+    const antes = m.ler.mock.calls.length;
+    rerender(createElement(RecebimentoOS, props(comDesconto(20))));
+    await waitFor(() => expect(m.ler.mock.calls.length).toBe(antes + 1));
+    expect(((await screen.findByLabelText("Valor recebido agora na OS")) as HTMLInputElement).value).toBe("50,00");
+    rerender(createElement(RecebimentoOS, props(comDesconto(20))));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(m.ler.mock.calls.length).toBe(antes + 1);
+  });
+
+  it("caixa aberto por outra pessoa: a senha do supervisor libera aquele caixa, e só ele", async () => {
+    const rede = senha(true);
+    vi.stubGlobal("fetch", rede);
+    m.sessao.mockResolvedValue({ aberta: false });
+    m.ler.mockResolvedValue({ ...pagamento, sessao: { aberta: false }, aPrazo: null });
+    m.sessoes.mockResolvedValue([{ sessaoId: "sess-9", terminalId: "t", operador: "Outra Pessoa", abertaEm: "2027-01-01T12:00:00.000Z", propria: false }]);
+    render(createElement(RecebimentoOS, { os, storeId: "loja-qa", onChanged: vi.fn(), notificar, onIrParaEntrega: vi.fn(), onAbrirPdvCompleto: vi.fn(), onCorrigir: vi.fn(), onAvancarRecebida: vi.fn() } as never));
+    fireEvent.click(await screen.findByRole("button", { name: "Usar este caixa" }));
+    fireEvent.change(await screen.findByLabelText("Senha do supervisor"), { target: { value: "0000" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Usar este caixa" }).at(-1)!);
+    await screen.findByText(/liberado pelo supervisor/);
+    expect(JSON.parse(String((rede.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ action: "caixa_os_sessao_compartilhada", resource: "sessao:loja-qa:sess-9" });
   });
 
   it("recusa do servidor aparece na própria janela, que continua aberta", async () => {

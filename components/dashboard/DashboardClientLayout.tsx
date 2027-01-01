@@ -27,7 +27,8 @@ export default function DashboardSegmentLayout({ children }: { children: React.R
   // PDV principal, subrotas, PDV Next e a tela de Configurações V3.
   const isFixedScreen =
     pathname === "/dashboard/vendas" ||
-    pathname?.startsWith("/dashboard/vendas/") ||
+    // "Receber O.S." é página comum (lista e formulário) e precisa rolar.
+    (pathname?.startsWith("/dashboard/vendas/") && pathname !== "/dashboard/vendas/receber-os") ||
     pathname?.startsWith("/dashboard/pdv-next") ||
     pathname === "/dashboard/configuracoes" ||
     pathname?.startsWith("/dashboard/configuracoes/") ||

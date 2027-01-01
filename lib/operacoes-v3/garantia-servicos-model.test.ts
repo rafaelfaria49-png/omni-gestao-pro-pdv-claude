@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { osGarantiasSinteticaV3 } from "@/test/ops-v4-financeiro-retirada-garantia-003/fixtures";
-import { assinaturaGarantiasServicosV3, comPadroesGarantiaServicosV3, condicaoUnicaGarantiaV3, gravarCoberturasGarantiaV3, lerCoberturasGarantiaV3, validarPrazoGarantiaServicoV3 } from "./garantia-servicos-model";
+import { assinaturaGarantiasServicosV3, comPadroesGarantiaServicosV3, condicaoUnicaGarantiaV3, gravarCoberturasGarantiaV3, lerCoberturasGarantiaV3, levarGarantiasAoOrcamentoV3, validarPrazoGarantiaServicoV3 } from "./garantia-servicos-model";
 import { adicionarVersaoTermoGarantiaV3, documentoGarantiaEmitidoV3, empresaSnapshotGarantiaV3, lerVersoesTermoGarantiaV3 } from "./garantia-termos-model";
 import { montarTermoGarantiaDocV3 } from "./print-model";
 import { lerGarantiaV3 } from "./pos-venda-model";
@@ -45,6 +45,31 @@ describe("garantias por linha aprovada", () => {
     const os = entregue(), a = assinaturaGarantiasServicosV3(os); os.orcamento!.servicos.reverse();
     expect(assinaturaGarantiasServicosV3(os)).toBe(a);
     expect(assinaturaGarantiasServicosV3(adicionarVersaoTermoGarantiaV3(os, emissao))).not.toBe(a);
+  });
+});
+
+describe("O.S. aberta já com o serviço, sem montar orçamento", () => {
+  const lancada = (over: Record<string, unknown> = {}) =>
+    osGarantiasSinteticaV3({
+      orcamento: undefined,
+      servicosCatalogo: [{ servicoId: "srv-tela", descricao: "Troca de tela", valorVenda: 600, garantiaModeloId: "tela", prazoGarantiaDias: 90 }, { servicoId: "srv-limpeza", descricao: "Limpeza", valorVenda: 50, kindV3: "interno" }],
+      ...over,
+    });
+  it("o serviço lançado na abertura entra no termo; o interno não", () => {
+    const pronta = comPadroesGarantiaServicosV3({ ...lancada(), entregueEm: agora, entregaV3: { entregueEm: agora }, operacaoStatusV3: "entregue" } as never);
+    expect(lerCoberturasGarantiaV3(pronta)).toMatchObject([{ linhaId: "srv-tela", modeloId: "tela", prazoDias: 90 }]);
+    expect(montarTermoGarantiaDocV3(adicionarVersaoTermoGarantiaV3(pronta, emissao)).coberturas).toHaveLength(1);
+  });
+  it("linha sem modelo segue a garantia escolhida na abertura; sem escolha fica a definir", () => {
+    const servicosCatalogo = [{ servicoId: "s", descricao: "Serviço", valorVenda: 100 }];
+    expect(lerCoberturasGarantiaV3(lancada({ servicosCatalogo, aberturaV3: { garantiaPrevista: { modelo: "tela", prazoDias: 90 } } }))).toMatchObject([{ modeloId: "tela", prazoDias: 90 }]);
+    expect(lerCoberturasGarantiaV3(lancada({ servicosCatalogo }))).toMatchObject([{ modeloId: "nao_definida", prazoDias: 0 }]);
+  });
+  it("ao montar o orçamento, o prazo já ajustado acompanha o mesmo serviço", () => {
+    const os = gravarCoberturasGarantiaV3(lancada(), lerCoberturasGarantiaV3(lancada()).map((c) => ({ ...c, prazoDias: 180 })));
+    const servicos = [{ id: "linha-nova", descricao: "Troca de tela", garantiaModeloId: "tela", prazoGarantiaDias: 90 }];
+    const comOrcamento = { ...levarGarantiasAoOrcamentoV3(os, servicos), orcamento: { id: "o", status: "aprovado", total: 600, servicos, pecas: [] } };
+    expect(lerCoberturasGarantiaV3(comOrcamento)).toMatchObject([{ linhaId: "linha-nova", prazoDias: 180 }]);
   });
 });
 

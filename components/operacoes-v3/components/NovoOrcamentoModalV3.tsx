@@ -74,10 +74,7 @@ import {
   type OrcamentoDiretoServicoBlocoFormV3,
   type OrcamentoDiretoServicoItemFormV3,
 } from "@/lib/operacoes-v3/orcamento-direto-model";
-import {
-  atualizarOrcamentoDiretoV3,
-  criarOrcamentoDiretoV3,
-} from "@/lib/operacoes-v3/orcamento-direto-actions";
+import { atualizarOrcamentoDiretoV3ComResultado, criarOrcamentoDiretoV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
 import { montarMensagemOrcamentoDiretoV3 } from "@/lib/operacoes-v3/orcamento-mensagem-v3";
 import {
   GARANTIA_NAO_DEFINIDA_ID,
@@ -87,8 +84,10 @@ import {
 } from "@/lib/operacoes-v3/garantia-padrao-model";
 import { MAX_LINHAS_POR_GRUPO_V3, orcamentoRealV3 } from "@/lib/operacoes-v3/orcamento-model";
 import type { ProdutoCatalogoV3 } from "@/lib/operacoes-v3/produto-link";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { formatBRL } from "../lib/format";
+import { valorOuErroV3 } from "../lib/resultado";
 import { MoneyInputBRL } from "./MoneyInputBRL";
 import { ProductPickerV3 } from "./ProductPickerV3";
 import { ButtonV3 } from "./UiV3";
@@ -460,14 +459,14 @@ function NovoOrcamentoModalConteudo({
     setBusy(true);
     try {
       if (editando && osBase) {
-        const res = await atualizarOrcamentoDiretoV3(storeId, osBase.id, input);
+        const res = valorOuErroV3(await atualizarOrcamentoDiretoV3ComResultado(storeId, osBase.id, input));
         onSaved(osBase.id, "editar", res.os);
       } else {
-        const res = await criarOrcamentoDiretoV3(storeId, input);
+        const res = valorOuErroV3(await criarOrcamentoDiretoV3ComResultado(storeId, input));
         onSaved(res.osId, modo, res.os);
       }
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível salvar o orçamento.");
+      setErro(mensagemErroCadastro(e, "Não foi possível salvar o orçamento."));
     } finally {
       setBusy(false);
     }

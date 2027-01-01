@@ -28,6 +28,12 @@ vi.mock("@/lib/operacoes-v3/pdv-servico-actions", () => ({
   estornarRecebimentoOSV3: mocks.estornarRecebimentoOSV3,
   registrarRecebimentoMistoOSV3: mocks.registrarRecebimentoMistoOSV3,
 }));
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => ({
+  criarOSComRecebimentoInicialV3ComResultado: async (...a: unknown[]) => ({ ok: true, valor: await mocks.criarOSComRecebimentoInicialV3(...a) }),
+  criarOSPreOrcamentoV3ComResultado: async (...a: unknown[]) => ({ ok: true, valor: await mocks.criarOSPreOrcamentoV3(...a) }),
+  estornarRecebimentoOSV3ComResultado: async (...a: unknown[]) => ({ ok: true, valor: await mocks.estornarRecebimentoOSV3(...a) }),
+}));
+vi.mock("@/lib/operacoes-v3/caixa-os-actions", () => ({ sessoesCaixaParaReceberOSV3: vi.fn(async () => []) }));
 vi.mock("@/lib/operacoes-v3/correcao-pos-finalizacao-actions", () => ({
   carregarCentralCorrecaoOSV3: mocks.carregarCentralCorrecaoOSV3,
   corrigirFormaRecebimentoOSV3: vi.fn(),

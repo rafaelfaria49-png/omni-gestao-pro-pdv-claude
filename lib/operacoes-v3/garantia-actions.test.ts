@@ -13,6 +13,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("./event-publisher", () => ({ emitirEventoOperacaoV3: vi.fn() }));
 
 import { salvarGarantiaOSV3 } from "./garantia-actions";
+import { assinaturaGarantiasServicosV3 } from "./garantia-servicos-model";
 
 beforeEach(() => {
   db.findFirst.mockReset();
@@ -64,6 +65,20 @@ describe("salvarGarantiaOSV3 — persistência normalizada no servidor", () => {
     db.findFirst.mockResolvedValue(cobertura({ modeloId: "nao_definida", prazoDias: 0, descricao: "Troca de tela" }));
     await expect(salvarGarantiaOSV3("loja-qa", "os-002", { modeloId: "tela", prazoDias: 10, motivo: "x" })).rejects.toThrow(/90 dias/);
     expect(db.update).not.toHaveBeenCalled();
+  });
+
+  it("termo entregue em branco: salvar a garantia emite o aditivo já com o serviço", async () => {
+    const payload = {
+        id: "os-002", codigo: "OS-002", status: "entregue", operacaoStatusV3: "entregue", timeline: [], cliente: { nome: "Cliente QA" }, equipamento: {},
+        entregueEm: "2026-12-20T12:00:00.000Z", entregaV3: { entregueEm: "2026-12-20T12:00:00.000Z" }, aberturaV3: { origem: "balcao" },
+        servicosCatalogo: [{ servicoId: "srv-tela", descricao: "Troca de tela", valorVenda: 600, garantiaModeloId: "tela", prazoGarantiaDias: 90 }],
+        termosGarantiaV3: [{ id: "t1", versao: 1, tipo: "original", emitidoEm: "2026-12-20T12:00:00.000Z", documento: { coberturas: [] } }],
+    };
+    db.findFirst.mockResolvedValue({ id: "os-002", payload });
+    await salvarGarantiaOSV3("loja-qa", "os-002", { linhaId: "srv-tela", modeloId: "tela", prazoDias: 90, motivo: "Termo saiu em branco", esperado: assinaturaGarantiasServicosV3(payload) });
+    const versoes = db.update.mock.calls[0]?.[0]?.data.payload.termosGarantiaV3;
+    expect(versoes).toHaveLength(2);
+    expect(versoes[1].documento.coberturas).toHaveLength(1);
   });
 
   it.each([0, -1, 1.5, Number.NaN])("recusa prazo inválido %s antes de gravar", async (prazoDias) => {

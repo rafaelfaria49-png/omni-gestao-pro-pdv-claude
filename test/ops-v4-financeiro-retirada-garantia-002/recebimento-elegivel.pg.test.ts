@@ -713,14 +713,30 @@ describe("B4 · sem forma, nenhuma baixa; lançamento existente intocado", () =>
 });
 
 // ─── B5 · rascunho novo sobre OS com pagamento vigente ─────────────────────────────────────
-describe("B5 · gerarOrcamentoDaOS não materializa rascunho sobre OS paga", () => {
-  it("OS sem orçamento real, paga pelo preço da coluna: recusa e orienta; nada alterado", async () => {
+describe("B5 · gerarOrcamentoDaOS nunca deixa OS paga com rascunho", () => {
+  it("OS sem orçamento real, com sinal sobre o valor da OS: o orçamento nasce aprovado e o dinheiro fica intocado", async () => {
     const sid = await novaLoja();
     const caixa = await abrirCaixa(sid);
     const osId = await novaOS(sid, { orcamento: null, total: 300 });
     await receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 100 }], sessaoId: caixa, operacaoId: gerarOperacaoIdV3() });
+    const antes = await fotoFinanceira(sid, osId);
+    const os = await gerarOrcamentoDaOS(sid, osId);
+    expect(os.orcamento).toMatchObject({ status: "aprovado", total: 300 });
+    expect((await lerPayload(osId)).orcamentoVersoesV3).toHaveLength(1);
+    expect(await fotoFinanceira(sid, osId)).toBe(antes);
+    // O restante continua recebível sobre o orçamento aprovado.
+    await receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 200 }], sessaoId: caixa, operacaoId: gerarOperacaoIdV3() });
+    expect(await titulo(sid, osId)).toMatchObject({ status: "pago" });
+  });
+
+  it("serviços lançados não batem com a cobrança paga: recusa; nada alterado", async () => {
+    const sid = await novaLoja();
+    const caixa = await abrirCaixa(sid);
+    const osId = await novaOS(sid, { orcamento: null, total: 300 });
+    await receberOSV3(sid, osId, { linhas: [{ forma: "pix", valor: 100 }], sessaoId: caixa, operacaoId: gerarOperacaoIdV3() });
+    await prisma.ordemServico.update({ where: { id: osId }, data: { valorTotal: 350 } });
     const antes = await foto(sid, osId);
-    await expect(gerarOrcamentoDaOS(sid, osId)).rejects.toThrow(/já tem pagamento registrado[\s\S]*Formalizar aprovação pendente/);
+    await expect(gerarOrcamentoDaOS(sid, osId)).rejects.toThrow(/valores lançados não fecham com a cobrança/);
     expect(await foto(sid, osId)).toBe(antes);
   });
 
@@ -731,7 +747,7 @@ describe("B5 · gerarOrcamentoDaOS não materializa rascunho sobre OS paga", () 
     expect(os.orcamento).toMatchObject({ status: "rascunho" });
   });
 
-  it("concorrência: recebimento trava antes; a materialização ESPERA e recusa (pagamento já vigente)", async () => {
+  it("concorrência: recebimento trava antes; a materialização ESPERA, enxerga o pagamento e nasce aprovada", async () => {
     const sid = await novaLoja();
     const caixa = await abrirCaixa(sid);
     const osId = await novaOS(sid, { orcamento: null, total: 300 });
@@ -745,9 +761,9 @@ describe("B5 · gerarOrcamentoDaOS não materializa rascunho sobre OS paga", () 
     naoEhDeadlock(rR);
     naoEhDeadlock(rG);
     expect(rR).toMatchObject({ status: "fulfilled" });
-    expect(rG.status).toBe("rejected");
-    expect(String((rG as PromiseRejectedResult).reason?.message)).toMatch(/já tem pagamento registrado/);
-    expect((await lerPayload(osId)).orcamento).toBeUndefined();
+    expect(rG).toMatchObject({ status: "fulfilled" });
+    expect((await lerPayload(osId)).orcamento).toMatchObject({ status: "aprovado", total: 300 });
+    expect(await titulo(sid, osId)).toMatchObject({ status: "pago" });
   });
 
   it("concorrência: materialização trava antes; o recebimento ESPERA e é recusado (orçamento agora em rascunho)", async () => {

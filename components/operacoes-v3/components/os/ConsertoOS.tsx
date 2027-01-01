@@ -8,12 +8,13 @@ import { CHECKLIST_TECNICO_PADRAO, type OrdemServico } from "@/types/os";
 import { LOCAL_FISICO_V3, type NovaOSLocalFisicoV3 } from "@/lib/operacoes-v3/dados-basicos-model";
 import { linhaKind, orcamentoRealV3, type PecaV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { dataCurtaV3, prazoTextoV3 } from "@/lib/operacoes-v3/os-abas-model";
-import { definirLocalFisicoV3, salvarChecklistTecnicoV3 } from "@/lib/operacoes-v3/producao-actions";
+import { definirLocalFisicoV3ComResultado, salvarChecklistTecnicoV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
 import { lerPrioridadeV3, PRIORIDADE_META_V3, PRIORIDADES_V3, tecnicosConhecidosV3, type PrioridadeV3 } from "@/lib/operacoes-v3/producao-model";
 import { lerDiagnosticoV3, lerRecepcaoV3 } from "@/lib/operacoes-v3/workspace-model";
 import { createChecklistBurstSaver, toggleChecklistTecnicoItem } from "@/lib/operacoes-v4/checklist-tecnico-burst";
 import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import { useProducaoV3 } from "../../hooks/use-producao-v3";
+import { valorOuErroV3 } from "../../lib/resultado";
 import { ButtonV3 } from "../UiV3";
 import { botaoCls, Campo, campoCls, Cartao, Colunas, Erro, linkCls, Vazio } from "./partes";
 
@@ -122,7 +123,7 @@ function TestesOS({ os, storeId, onChanged, notificar }: Props) {
   const [fila] = useState(() =>
     createChecklistBurstSaver<ItemTeste[]>(async (lista) => {
       const { storeId: loja, osId } = atual.current;
-      if (loja) await salvarChecklistTecnicoV3(loja, osId, lista);
+      if (loja) valorOuErroV3(await salvarChecklistTecnicoV3ComResultado(loja, osId, lista));
     }),
   );
 
@@ -185,7 +186,7 @@ function NaBancada({ os, storeId, ordens, onChanged, notificar, onCorrigirDatas 
     if (!storeId) return;
     setMudandoLocal(true);
     try {
-      await definirLocalFisicoV3(storeId, os.id, local);
+      valorOuErroV3(await definirLocalFisicoV3ComResultado(storeId, os.id, local));
       onChanged();
       notificar("Lugar do aparelho salvo.");
     } catch (e) {

@@ -229,10 +229,10 @@ export function CabecalhoOS({ os, aba, pagamento, aPrazo, atualizando, acoes }: 
                   ) : null}
                 </p>
               </div>
-              <Falta pagamento={pagamento} proposta={proposta} aPrazo={aPrazo} className="shrink-0 sm:hidden" compacto />
+              <Falta entregue={status === "entregue"} pagamento={pagamento} proposta={proposta} aPrazo={aPrazo} className="shrink-0 sm:hidden" compacto />
             </div>
           </div>
-          <Falta pagamento={pagamento} proposta={proposta} aPrazo={aPrazo} className="ml-auto hidden sm:block" />
+          <Falta entregue={status === "entregue"} pagamento={pagamento} proposta={proposta} aPrazo={aPrazo} className="ml-auto hidden sm:block" />
         </div>
 
         <Passos passos={passos} />
@@ -264,11 +264,11 @@ export function CabecalhoOS({ os, aba, pagamento, aPrazo, atualizando, acoes }: 
   );
 }
 
-function Falta({ pagamento, proposta, aPrazo, compacto, className }: { pagamento: PagamentoV3; proposta: ReturnType<typeof propostaDaOSV3>; aPrazo: boolean; compacto?: boolean; className?: string }) {
+function Falta({ entregue, pagamento, proposta, aPrazo, compacto, className }: { entregue: boolean; pagamento: PagamentoV3; proposta: ReturnType<typeof propostaDaOSV3>; aPrazo: boolean; compacto?: boolean; className?: string }) {
   if (pagamento.status === "sem_cobranca") {
     return (
       <div className={cn("text-right", className)}>
-        <p className="text-[13px] leading-[18px] text-[var(--ops-v3-muted)]">Ainda sem valor</p>
+        <p className="text-[13px] leading-[18px] text-[var(--ops-v3-muted)]">{entregue ? "Sem cobrança" : "Ainda sem valor"}</p>
       </div>
     );
   }
