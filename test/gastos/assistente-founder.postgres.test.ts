@@ -156,6 +156,32 @@ suite("Coexistência restrita ao Founder com PostgreSQL e o worker oficial", () 
     expect((await dinheiro([c.P1, c.P2, c.E1, c.E2])).ops).toHaveLength(2)
   })
 
+  it("cria conta fixa e limite pela conversa, avisa do limite depois do gasto e nada grava sem a resposta à proposta", async () => {
+    const c = await cenarioG007(CREDENCIAL_PILOTO_FOUNDER)
+    const abertura = await parearPiloto(c)
+    const pedir = async (texto: string, contexto = abertura) => (await turno(c, texto, contexto))!
+    const fixas = () => owner.gmRecorrencia.count({ where: { perfilId: c.P1 } })
+    const proposta = await pedir("/gestor internet 120 todo dia 10 pessoal")
+    expect(proposta.texto).toContain("Conta fixa: Internet, R$ 120,00, todo mês, dia 10.")
+    await pedir("/gestor sim", abertura)
+    expect(await fixas()).toBe(0)
+    const atual = await pedir("/gestor internet 120 todo dia 10 pessoal")
+    expect((await pedir("/gestor sim", atual.externalMessageId)).texto).toContain("Registrado ✅ Conta fixa: Internet")
+    expect(await fixas()).toBe(1)
+    expect((await dinheiro([c.P1])).ops).toHaveLength(0)
+    expect((await pedir("/gestor quais são minhas contas fixas no pessoal?")).texto).toContain("Internet: R$ 120,00")
+
+    const limite = await pedir("/gestor limite de 300 para mercado no pessoal")
+    expect(limite.texto).toMatch(/Limite de R\$ 300,00 por mês/)
+    await pedir("/gestor sim", limite.externalMessageId)
+    const gasto = await pedir("/gestor gastei 250 no mercado no pix pelo nubank pessoal")
+    const n = c.sim.enviados.length
+    await pedir("/gestor sim", gasto.externalMessageId)
+    const textos = c.sim.enviados.slice(n).map(m => m.texto)
+    expect(textos.filter(t => t.includes("Registrado ✅"))).toHaveLength(1)
+    expect(textos.filter(t => t.includes("Perto do limite"))).toHaveLength(1)
+  })
+
   it("revogar encerra a sessão e cancela uma renovação já enfileirada", async () => {
     const c = await cenarioG007(CREDENCIAL_PILOTO_FOUNDER)
     await parearPiloto(c)

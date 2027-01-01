@@ -8,6 +8,7 @@
 import { categoriaPorTexto } from "./categorias"
 import { extrairData, inicioMes, periodoDito, somarDias } from "./datas"
 import { ehPergunta, perguntaDaLoja } from "./perguntas-loja"
+import { lerPlanejamento, nomeDaConta, perguntaDePlanejamento } from "./planejamento"
 import { contemPalavra, extensoParaDigitos, literalParaCentavos, normalizarTexto } from "./texto"
 import type { Extracao, FormaPagamento, Intencao, Interpretacao, PlanoConsulta } from "./tipos"
 
@@ -167,6 +168,8 @@ function consulta(texto: string, original: string, hoje: string): PlanoConsulta 
     // "vendas de hoje", "produtos mais vendidos no mês": pedido de número, sem valor dito.
     || (/^(as |os |minhas |nossas |total de |total das )?(vendas|faturamento|(produtos |itens )?mais vendidos|ordens de servico|(ultima )?compras? d[oa]|historico d[oa])\b/.test(texto) && !/\d/.test(texto))
     || /^(status |situacao |andamento )?(d?a )?(o\.?s|ordem de servico) (n |no |numero )?#?[\d-]+$/.test(texto)
+  const planejada = perguntaDePlanejamento(texto, hoje, pergunta)
+  if (planejada) return planejada
   if (!pergunta) return null
   const daLoja = perguntaDaLoja(texto, original, hoje)
   if (daLoja) return daLoja === "FORA" ? null : daLoja
@@ -304,6 +307,8 @@ export function interpretar(original: string, hoje: string): Interpretacao {
   const plano = consulta(texto, bruto, hoje)
   if (plano) return { intencao: "CONSULTA", consulta: plano, ...base }
   const extracao = extrairCampos(bruto, hoje)
+  const planejado = lerPlanejamento(bruto, hoje, extracao, ehPergunta(texto, bruto))
+  if (planejado) return { ...planejado, sinaisSuspeitos }
   if (CORRECAO.test(curto) || contemPalavra(curto, ["na verdade"])) return { intencao: "CORRECAO", extracao, sinaisSuspeitos }
   const intencao = classificar(extensoParaDigitos(texto), extracao)
   if (intencao === "RECEITA" && extracao.categoria) {
@@ -338,6 +343,15 @@ export function pedidoDeAjuda(original: string): "AJUDA" | "LEMBRETE" | "OBRIGAD
   return /^(?:(?:oi|ola|opa|bom dia|boa tarde|boa noite|e ai|tudo bem|ajuda|me ajuda|help|menu|inicio|comecar|comandos|exemplos?|opcoes)[ ,.!?]*)+$/.test(texto)
     || /\b(?:o ?que|oq) (?:e que )?(?:voce|vc|tu) (?:pode|consegue|sabe|faz)\b|^como (?:que )?(?:isso |voce |vc |ele |o assistente )?funciona\b|\bcomo (?:eu )?(?:uso|usar|te uso)\b|\bquais (?:sao )?(?:os )?comandos\b|\bo que (?:eu )?posso (?:perguntar|pedir|falar|fazer)\b/.test(texto)
     ? "AJUDA" : null
+}
+
+/** "Me lembra de pagar 1500 de aluguel dia 10" guarda a conta; lembrete de outra coisa não existe aqui. */
+export function contaDoLembrete(original: string, hoje: string): Extracao | null {
+  const campos = extrairCampos(original, hoje, { sentidoData: "FUTURO" })
+  if (!campos.valorCentavos && !campos.valoresAmbiguos && !campos.categoria && !/\b(?:pagar|contas?|boletos?|venc\w+|parcelas?|dividas?)\b/.test(normalizarTexto(original))) return null
+  const { valorCentavos, valoresAmbiguos, categoria, vencimento, perfil, perfilTexto, perfilAmbiguo } = campos
+  const descricao = nomeDaConta(original) ?? categoria
+  return { valorCentavos, valoresAmbiguos, categoria, vencimento, perfil, perfilTexto, perfilAmbiguo, lembrete: true, ...(descricao ? { descricao } : {}) }
 }
 
 /** Pedido para apagar algo já registrado (não existe pelo assistente: a correção é por estorno). */

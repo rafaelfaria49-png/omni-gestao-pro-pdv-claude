@@ -86,6 +86,21 @@ describe.skipIf(!RUNTIME || !OWNER)("RLS do Gestor Money com runtime restrito (P
     expect(await prisma.financeiroPerfil.count({ where: { tipo: "PESSOAL" } })).toBe(0)
   })
 
+  it("conta fixa pessoal: o dono cria, a conta do mês entra, e ninguém mais enxerga", async () => {
+    login(U1)
+    const { alternarRecorrencia, criarRecorrencia, listarRecorrencias } = await import("@/lib/gastos/recorrencias")
+    const { diaSaoPaulo } = await import("@/lib/gastos/operacao-schema")
+    const ctx = await contexto(P1, { tipo: "PESSOAL" })
+    const fixa = await criarRecorrencia(ctx, { natureza: "PAGAR", chave: "rls-fixa", descricao: "Plano de celular", valorCentavos: "6990", primeiroVencimento: diaSaoPaulo(new Date()) })
+    expect((await listarRecorrencias(ctx)).map((c) => c.id)).toContain(fixa.id)
+    expect(await owner.contaPagarTitulo.count({ where: { perfilId: P1, payload: { path: ["recorrenciaId"], equals: fixa.id } } })).toBe(1)
+    expect(await prisma.gmRecorrencia.count({ where: { perfilId: P1 } })).toBe(0)
+    await alternarRecorrencia(ctx, { id: fixa.id, ativo: false, cancelarAbertas: true })
+    login(U2)
+    expect(await listarRecorrencias(await contexto(P2, { tipo: "PESSOAL" }))).toEqual([])
+    await expect(alternarRecorrencia(await contexto(P2, { tipo: "PESSOAL" }), { id: fixa.id, ativo: true })).rejects.toMatchObject({ status: 404 })
+  })
+
   it("outro dono não vê nem obtém contexto do perfil alheio", async () => {
     login(U2)
     const { requireFinanceiroPerfilAccess } = await import("@/lib/gastos/access")

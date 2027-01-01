@@ -1,18 +1,19 @@
 /**
- * Rascunho conversacional → PropostaGasto (contrato G004 `operacao-schema.ts`).
+ * Rascunho conversacional → PropostaGasto (contrato G004 `operacao-schema.ts`) ou PropostaPlanejamento.
  *
- * Não existe aqui nenhum caminho de escrita: a proposta é entregue à PortaExecucao,
+ * Não existe aqui nenhum caminho de escrita: a proposta é entregue à PortaExecucao (ou à PortaPlanejamento),
  * que a revalida com `normalizarPropostaGasto` dentro de `prepararRevisaoGasto`.
  * Receita, recebimento e transferência NÃO têm contrato G004 — retornam erro explícito.
  */
 import type { PropostaGasto } from "@/lib/gastos/operacao-schema"
 import { dividirParcelas, parcelasMensais } from "@/lib/gastos/parcelas"
 import { meioDiaSaoPaulo } from "./datas"
-import type { Rascunho } from "./tipos"
+import { ehPlanejamento, propostaPlanejamento } from "./planejamento"
+import type { PropostaPlanejamento, Rascunho } from "./tipos"
 
 const MEIOS_G004 = ["pix", "dinheiro", "debito", "transferencia", "boleto"] as const
 
-export type MapeamentoResultado = { ok: true; proposta: PropostaGasto } | { ok: false; codigo: string }
+export type MapeamentoResultado = { ok: true; proposta: PropostaGasto | PropostaPlanejamento } | { ok: false; codigo: string }
 
 export { dividirParcelas }
 
@@ -22,7 +23,7 @@ function descricao(r: Rascunho): string {
   return texto.slice(0, 500)
 }
 
-export function rotuloIntencao(r: Pick<Rascunho, "intencao">): string {
+export function rotuloIntencao(r: Pick<Rascunho, "intencao"> & { dados?: Pick<Rascunho["dados"], "natureza"> }): string {
   switch (r.intencao) {
     case "DESPESA": return "Despesa"
     case "DIVIDA": return "Conta a pagar"
@@ -33,11 +34,17 @@ export function rotuloIntencao(r: Pick<Rascunho, "intencao">): string {
     case "RECEBIMENTO": return "Recebimento"
     case "TRANSFERENCIA": return "Transferência"
     case "PAGAMENTO_FATURA": return "Pagamento de fatura"
+    case "CONTA_FIXA": return r.dados?.natureza === "RECEBER" ? "Entrada fixa" : "Conta fixa"
+    case "LIMITE_CATEGORIA": return "Limite do mês"
   }
 }
 
 export function propostaDoRascunho(r: Rascunho, agora: Date, hoje: string): MapeamentoResultado {
   const d = r.dados
+  if (ehPlanejamento(r.intencao)) {
+    const proposta = propostaPlanejamento(r.intencao, d)
+    return proposta ? { ok: true, proposta } : { ok: false, codigo: "planejamento_incompleto" }
+  }
   if (!d.valorCentavos && !((r.intencao === "PAGAMENTO" || r.intencao === "RECEBIMENTO") && d.quitar)) return { ok: false, codigo: "valor_ausente" }
   const dataGasto = d.dataEconomica ?? hoje
   const dataPagamento = dataGasto === hoje ? agora.toISOString() : meioDiaSaoPaulo(dataGasto)

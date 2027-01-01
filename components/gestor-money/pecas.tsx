@@ -10,11 +10,12 @@ import {
   type ConsultaFinanceiraSnapshot,
 } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
-import { formatarTamanhoArquivo } from "@/lib/gestor-money/money"
+import type { SituacaoLimite } from "@/lib/gestor-money/limites"
+import { formatarCentavosBRL, formatarTamanhoArquivo } from "@/lib/gestor-money/money"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
-import { FOLHA, lerComprovante, rotuloFormatoComprovante } from "./shared"
+import { FOLHA, lerComprovante, rotuloFormatoComprovante, VALOR_OCULTO } from "./shared"
 
 type Icone = React.ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" }>
 
@@ -208,6 +209,30 @@ export function TracosParcelas({ total, pagas, className }: { total: number; pag
       {Array.from({ length: total }, (_, i) => (
         <span key={i} className={cn("min-w-0 flex-1 rounded-[3px]", i < pagas ? "bg-primary" : i === pagas ? "bg-(--gm-ambar)" : "bg-muted")} />
       ))}
+    </div>
+  )
+}
+
+const TOM_LIMITE = {
+  normal: { barra: "bg-primary", texto: "text-muted-foreground" },
+  aviso: { barra: "bg-(--gm-ambar)", texto: "font-semibold text-(--gm-aviso-texto)" },
+  atraso: { barra: "bg-destructive", texto: "font-semibold text-(--gm-atraso-texto)" },
+}
+
+/** Quanto do limite do mês já foi. */
+export function BarraLimite({ nome, situacao, oculto }: { nome: string; situacao: SituacaoLimite; oculto: boolean }) {
+  const { barra, texto } = TOM_LIMITE[situacao.tom]
+  const valor = (centavos: string) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
+  return (
+    <div className="min-w-0">
+      <p className="flex justify-between gap-3 text-[15px]">
+        <span className="min-w-0 truncate font-semibold">{nome}</span>
+        <span className="shrink-0 tabular-nums"><strong className="font-semibold">{valor(situacao.gastoCentavos)}</strong><span className="text-muted-foreground"> de {valor(situacao.limiteCentavos)}</span></span>
+      </p>
+      <div aria-hidden="true" className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-muted">
+        <div className={cn("h-full rounded-full", oculto ? "bg-primary" : barra)} style={{ width: oculto ? "50%" : `${Math.min(100, Math.max(situacao.gastoCentavos === "0" ? 0 : 3, situacao.percentual))}%` }} />
+      </div>
+      {!oculto && <p className={cn("mt-1 text-sm", texto)}>{situacao.tom === "atraso" ? `Passou ${valor(situacao.restaCentavos.replace("-", ""))} do limite` : situacao.restaCentavos === "0" ? "Chegou no limite" : `Ainda cabem ${valor(situacao.restaCentavos)}`}</p>}
     </div>
   )
 }
