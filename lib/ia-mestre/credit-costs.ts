@@ -10,7 +10,7 @@ export type IaMestreBillableAction = "text" | "image"
 export const IA_MESTRE_CREDIT_COSTS = {
   /** Mensagem de chat (LLM texto). */
   text: 1,
-  /** Geração de imagem (DALL-E / rota Marketing). */
+  /** Geração de imagem (rota Marketing). */
   image: 10,
   /** Acréscimo quando o modelo efetivo não é da família “básica” (barato). */
   premiumModelSurcharge: 2,

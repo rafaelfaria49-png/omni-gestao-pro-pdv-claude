@@ -17,6 +17,8 @@ import {
   validateIaMestreTurnCredits,
 } from "@/lib/ia-mestre/debit-turn-credits"
 import { CreditsUserIdError, resolveCreditsUserId } from "@/lib/credits/resolve-user-id"
+import { gerarImagemOpenAI } from "@/lib/ai/openai-imagem"
+import { POST as gerarImagemMarketing } from "@/app/api/marketing/image/route"
 
 /** Prisma exige Node; a chamada Gemini em si é compatível com Edge, mas este handler não. */
 export const runtime = "nodejs"
@@ -248,46 +250,13 @@ async function llmTextReply(opts: {
   return text
 }
 
-async function generateLocalDallEImage(prompt: string): Promise<string> {
+async function generateLocalImage(prompt: string, storeId: string): Promise<string> {
   const key = openAiKey()
   if (!key) {
-    console.log("[orchestrate] OPENAI_API_KEY não configurada. A geração DALL-E precisa dessa chave no .env local.")
+    console.log("[orchestrate] OPENAI_API_KEY não configurada. A geração de imagem precisa dessa chave no .env local.")
     throw new Error("OPENAI_KEY_MISSING")
   }
-
-  const res = await fetchWithTimeout(
-    `${openAiBaseUrl()}/images/generations`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "dall-e-3",
-        prompt,
-        size: "1024x1024",
-        quality: "hd",
-        n: 1,
-        response_format: "url",
-      }),
-    },
-    60_000
-  )
-  const raw = await res.text()
-  let data: any
-  try {
-    data = raw ? JSON.parse(raw) : {}
-  } catch {
-    throw new Error("OPENAI_BAD_JSON")
-  }
-  if (!res.ok) {
-    console.error("[orchestrate] DALL-E local failed", `HTTP ${res.status}`, raw.slice(0, 240))
-    throw new Error(String(data?.error?.message || `OpenAI HTTP ${res.status}`))
-  }
-  const imageUrl = String(data?.data?.[0]?.url || "").trim()
-  if (!imageUrl) throw new Error("A geração retornou sem URL.")
-  return imageUrl
+  return gerarImagemOpenAI({ prompt, size: "1024x1024", storeId, key, baseUrl: openAiBaseUrl() })
 }
 
 export async function POST(req: Request) {
@@ -327,7 +296,7 @@ export async function POST(req: Request) {
 
   const brandVoice = !!body.brandVoice
 
-  // Em desenvolvimento, libera a rota para testar OpenAI/DALL-E sem depender de assinatura/créditos locais.
+  // Em desenvolvimento, libera a rota para testar OpenAI sem depender de assinatura/créditos locais.
   let plano: PlanoAssinatura | string =
     isLocalDevelopment && typeof body.plano === "string" && body.plano.trim() ? body.plano.trim() : isLocalDevelopment ? "ouro" : "bronze"
   if (!isLocalDevelopment) {
@@ -482,17 +451,16 @@ export async function POST(req: Request) {
       const prompt = buildImageGenerationPrompt(command)
       let imageUrl = ""
       if (isLocalDevelopment) {
-        imageUrl = await generateLocalDallEImage(prompt)
+        imageUrl = await generateLocalImage(prompt, lojaId)
       } else {
-        const r = await fetchWithTimeout(
-          new URL("/api/marketing/image", req.url).toString(),
-          {
+        // Chamada direta, dentro do mesmo pedido: as permissões do Marketing valem para quem pediu.
+        // Por HTTP a sessão não ia junto (401) e o limite de 30 s era menor que o tempo da imagem.
+        const r = await gerarImagemMarketing(
+          new Request(new URL("/api/marketing/image", req.url), {
             method: "POST",
-            credentials: "include",
             headers: { "Content-Type": "application/json", [ASSISTEC_LOJA_HEADER]: lojaId },
             body: JSON.stringify({ prompt, style: "realismo", format: "square", useMascot: false }),
-          },
-          30_000
+          })
         )
         const j = (await r.json().catch(() => ({}))) as { imageUrl?: string; message?: string; error?: string }
         if (!r.ok) throw new Error(j?.message || j?.error || `HTTP ${r.status}`)
@@ -529,7 +497,7 @@ export async function POST(req: Request) {
         data: { imageUrl, message: assistantContent },
         message: assistantContent,
         tool: { type: "image", url: imageUrl },
-        integration: { llmConfigured: true, backend: "openai", stockRowsLoaded: stockRows.length > 0, toolUsed: "dalle3" },
+        integration: { llmConfigured: true, backend: "openai", stockRowsLoaded: stockRows.length > 0, toolUsed: "openai_image" },
         persistence: persistencePayload({
           conversationId,
           clientMessageId,
