@@ -18,6 +18,7 @@ import {
 } from "@/lib/ia-mestre/debit-turn-credits"
 import { CreditsUserIdError, resolveCreditsUserId } from "@/lib/credits/resolve-user-id"
 import { gerarImagemOpenAI } from "@/lib/ai/openai-imagem"
+import { POST as gerarImagemMarketing } from "@/app/api/marketing/image/route"
 
 /** Prisma exige Node; a chamada Gemini em si é compatível com Edge, mas este handler não. */
 export const runtime = "nodejs"
@@ -452,15 +453,14 @@ export async function POST(req: Request) {
       if (isLocalDevelopment) {
         imageUrl = await generateLocalImage(prompt, lojaId)
       } else {
-        const r = await fetchWithTimeout(
-          new URL("/api/marketing/image", req.url).toString(),
-          {
+        // Chamada direta, dentro do mesmo pedido: as permissões do Marketing valem para quem pediu.
+        // Por HTTP a sessão não ia junto (401) e o limite de 30 s era menor que o tempo da imagem.
+        const r = await gerarImagemMarketing(
+          new Request(new URL("/api/marketing/image", req.url), {
             method: "POST",
-            credentials: "include",
             headers: { "Content-Type": "application/json", [ASSISTEC_LOJA_HEADER]: lojaId },
             body: JSON.stringify({ prompt, style: "realismo", format: "square", useMascot: false }),
-          },
-          30_000
+          })
         )
         const j = (await r.json().catch(() => ({}))) as { imageUrl?: string; message?: string; error?: string }
         if (!r.ok) throw new Error(j?.message || j?.error || `HTTP ${r.status}`)
