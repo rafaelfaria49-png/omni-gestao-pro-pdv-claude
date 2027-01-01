@@ -115,7 +115,7 @@ async function parearPiloto(app: PrismaClient, piloto: PilotoFounder, texto: str
 }
 
 export async function processarWebhookGestao(input: { rawBody: string | Buffer; assinatura: string | null; env: Record<string, string | undefined>; ingress: PrismaClient | null;
-  appPiloto?: () => Promise<PrismaClient> }) {
+  appPiloto?: () => Promise<PrismaClient>; telefoneLiberado?: (telefoneE164: string) => Promise<boolean> }) {
   if (!canalGestaoLigado(input.env)) return { status: 404, body: { ok: false } }
   const segredo = input.env.GESTOR_MONEY_WHATSAPP_APP_SECRET?.trim()
   if (!segredo || !input.ingress) return { status: 503, body: { ok: false, error: "misconfigured" } }
@@ -160,7 +160,12 @@ export async function processarWebhookGestao(input: { rawBody: string | Buffer; 
         const ts = Number(m.timestamp)
         const mediaId = extrairMidiaId(m)
         const remetenteE164 = telefoneCanonico("+" + String(m.from ?? "").replace(/\D/g, ""))
-        if (!piloto && !remetentePermitido(input.env, remetenteE164)) { ignorar(m.from ? "REMETENTE_NAO_LIBERADO" : "REMETENTE_AUSENTE"); continue }
+        if (!piloto) {
+          let liberado = remetentePermitido(input.env, remetenteE164)
+          // Banco fora do ar não é "não liberado": a Meta entrega de novo.
+          try { liberado ||= Boolean(m.from) && await input.telefoneLiberado?.(remetenteE164) === true } catch { return { status: 500, body: { ok: false } } }
+          if (!liberado) { ignorar(m.from ? "REMETENTE_NAO_LIBERADO" : "REMETENTE_AUSENTE"); continue }
+        }
         try {
           const ocorridoEm = new Date(Number.isFinite(ts) && ts > 0 ? ts * 1000 : Date.now())
           let conteudo = conteudoDe(m)

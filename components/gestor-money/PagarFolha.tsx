@@ -4,7 +4,7 @@ import * as React from "react"
 import { Check, Loader2, PenLine } from "lucide-react"
 import type { ComprovanteUploadDraft, ConsultaFinanceiraSnapshot, MeioPagamentoGasto } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
-import { contaParaMeio, formatarCentavosBRL, hojeSaoPaulo, meioParaConta, parseBigIntCentavos, parseBRLParaCentavos, rotuloMeioPagamento, somarDias } from "@/lib/gestor-money/money"
+import { contaParaMeio, formatarCentavosBRL, hojeSaoPaulo, meioParaConta, parseBigIntCentavos, parseBRLParaCentavos, rotuloMeioPagamento, somarDias, subtrairCentavos } from "@/lib/gestor-money/money"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { centavosParaTexto } from "./QuickEntrySheet"
@@ -27,8 +27,12 @@ export interface PedidoPagamento {
   chave: string
   titulo: string
   valorCentavos: string
-  /** O que falta ao todo; acima disso o pagamento não é aceito. */
-  maximoCentavos: string
+  /** O que falta ao todo; acima disso o pagamento não é aceito. Ausente quando o valor da conta varia. */
+  maximoCentavos?: string
+  /** O que passar do que falta é aceito e vira juros e multa. */
+  excessoEhJuros?: boolean
+  /** Dinheiro que entra, em vez de sair. */
+  receber?: boolean
   valorFixo?: boolean
   comecarEditando?: boolean
   dica?: string
@@ -36,7 +40,7 @@ export interface PedidoPagamento {
   comAnexo?: boolean
 }
 
-/** Folha única de pagamento, usada pela parcela da dívida e pela fatura do cartão. */
+/** Folha única de pagamento: conta, parcela, fatura do cartão ou valor recebido. */
 export function PagarFolha({ pedido, snapshot, gateway, testid, onFechar, onPagar }: {
   pedido: PedidoPagamento | null
   snapshot: ConsultaFinanceiraSnapshot
@@ -77,15 +81,18 @@ function Formulario({ pedido, snapshot, gateway, onPagar }: {
   const [erro, setErro] = React.useState<string | null>(null)
   const conta = contas.find(c => c.id === carteiraId)
   const idValor = React.useId()
+  const digitado = pedido.valorFixo ? null : parseBRLParaCentavos(texto)
+  const juros = pedido.excessoEhJuros && pedido.maximoCentavos && digitado && parseBigIntCentavos(digitado) > parseBigIntCentavos(pedido.maximoCentavos)
+    ? subtrairCentavos(digitado, pedido.maximoCentavos) : null
 
   const registrar = async (e: React.FormEvent) => {
     e.preventDefault()
     const valorCentavos = pedido.valorFixo ? pedido.valorCentavos : parseBRLParaCentavos(texto)
     if (!valorCentavos || parseBigIntCentavos(valorCentavos) <= BigInt(0)) return setErro("Informe um valor de pagamento válido.")
-    if (parseBigIntCentavos(valorCentavos) > parseBigIntCentavos(pedido.maximoCentavos)) {
+    if (pedido.maximoCentavos && !pedido.excessoEhJuros && parseBigIntCentavos(valorCentavos) > parseBigIntCentavos(pedido.maximoCentavos)) {
       return setErro(`O valor passa do que falta: ${formatarCentavosBRL(pedido.maximoCentavos)}.`)
     }
-    if (!conta) return setErro("Escolha a conta de onde o dinheiro saiu.")
+    if (!conta) return setErro(pedido.receber ? "Escolha a conta em que o dinheiro entrou." : "Escolha a conta de onde o dinheiro saiu.")
     setErro(null)
     setEnviando(true)
     try {
@@ -125,20 +132,21 @@ function Formulario({ pedido, snapshot, gateway, onPagar }: {
             </div>
           </>
         )}
-        {pedido.dica && <p className="mt-1 text-sm text-muted-foreground">{pedido.dica}</p>}
+        {juros ? <p role="status" data-testid="pagar-juros" className="mt-1 text-sm font-semibold text-(--gm-aviso-texto)">{formatarCentavosBRL(juros)} a mais entram como juros e multa.</p>
+          : pedido.dica && <p className="mt-1 text-sm text-muted-foreground">{pedido.dica}</p>}
       </div>
 
       {contas.length === 0 ? <Erro>Ligue ou crie uma conta antes de registrar o pagamento.</Erro> : (
         <div>
-          <Fichas rotulo="Saiu de qual conta?" valor={carteiraId} onMudar={id => { setCarteiraId(id); setFormaPagamento(meio => meioParaConta(contas, id, meio)) }} opcoes={contas.map(c => ({ valor: c.id, rotulo: c.nome }))} />
+          <Fichas rotulo={pedido.receber ? "Entrou em qual conta?" : "Saiu de qual conta?"} valor={carteiraId} onMudar={id => { setCarteiraId(id); setFormaPagamento(meio => meioParaConta(contas, id, meio)) }} opcoes={contas.map(c => ({ valor: c.id, rotulo: c.nome }))} />
           {conta && <p className="mt-1.5 text-sm text-muted-foreground">Saldo: {formatarCentavosBRL(conta.saldoCentavos)}</p>}
         </div>
       )}
-      <Fichas rotulo="Como pagou?" valor={formaPagamento} onMudar={meio => { setFormaPagamento(meio); setCarteiraId(id => contaParaMeio(contas, id, meio)) }} opcoes={MEIOS.map(meio => ({ valor: meio, rotulo: rotuloMeioPagamento(meio) }))} />
+      <Fichas rotulo={pedido.receber ? "Como recebeu?" : "Como pagou?"} valor={formaPagamento} onMudar={meio => { setFormaPagamento(meio); setCarteiraId(id => contaParaMeio(contas, id, meio)) }} opcoes={MEIOS.map(meio => ({ valor: meio, rotulo: rotuloMeioPagamento(meio) }))} />
       <div>
         <Fichas rotulo="Quando?" valor={quando} onMudar={setQuando}
           opcoes={[{ valor: "hoje", rotulo: "Hoje" }, { valor: "ontem", rotulo: "Ontem" }, { valor: "outro", rotulo: "Outro dia" }]} />
-        {quando === "outro" && <Input type="date" aria-label="Dia do pagamento" required value={outroDia} onChange={e => setOutroDia(e.target.value)} className="mt-2.5 bg-card dark:bg-card" />}
+        {quando === "outro" && <Input type="date" aria-label={pedido.receber ? "Dia do recebimento" : "Dia do pagamento"} required value={outroDia} onChange={e => setOutroDia(e.target.value)} className="mt-2.5 bg-card dark:bg-card" />}
       </div>
 
       {pedido.comAnexo && (
@@ -155,9 +163,9 @@ function Formulario({ pedido, snapshot, gateway, onPagar }: {
       {erro && <Erro>{erro}</Erro>}
       <div className="sticky bottom-0 -mx-4 bg-background px-4 pt-1">
         <Button type="submit" data-testid="debt-pay-submit" disabled={enviando || !conta} className="gm-toque-principal w-full font-semibold">
-          {enviando ? <Loader2 className="size-5 motion-safe:animate-spin" /> : <Check className="size-5" />}{enviando ? "Registrando…" : "Registrar pagamento"}
+          {enviando ? <Loader2 className="size-5 motion-safe:animate-spin" /> : <Check className="size-5" />}{enviando ? "Registrando…" : pedido.receber ? "Registrar recebimento" : "Registrar pagamento"}
         </Button>
-        <p className="mt-2.5 text-center text-sm text-muted-foreground">O app só anota. O dinheiro sai pelo seu banco.</p>
+        <p className="mt-2.5 text-center text-sm text-muted-foreground">{pedido.receber ? "O app só anota. O dinheiro entra pelo seu banco." : "O app só anota. O dinheiro sai pelo seu banco."}</p>
       </div>
     </form>
   )

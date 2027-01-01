@@ -2,7 +2,7 @@
  * Motor conversacional do Gestor Money — orquestração de turnos.
  *
  * Invariantes (testadas em motor.*.test.ts):
- * 1. Escrita financeira SOMENTE em `confirmar()`, após confirmação da versão exata
+ * 1. Escrita (G004 ou PortaPlanejamento) SOMENTE em `confirmar()`, após confirmação da versão exata
  *    do rascunho, com contexto "edit" emitido pela PortaAutorizacao no momento da escrita.
  * 2. Identidade vem do Principal; a mensagem nunca informa usuário, perfil ou loja.
  * 3. Mesma mensagem (mensagemId) nunca é processada duas vezes.
@@ -11,15 +11,16 @@
  * 5. Valores de consulta vêm somente da PortaConsulta (G005).
  */
 import { createHash } from "node:crypto"
-import { mesmaCategoria } from "./categorias"
+import { categoriaReconhecida, mesmaCategoria } from "./categorias"
 import { executarConsulta } from "./consultas"
 import { ehConsultaLoja, executarConsultaLoja } from "./consultas-loja"
 import { diaCivil } from "./datas"
 import { entradaSchema, normalizarEntrada, type EntradaNormalizada } from "./entradas"
-import { extrairCampos, interpretar, pareceGastoSemVerbo, pedeParaApagar, pedidoDeAjuda } from "./interpretacao"
+import { contaDoLembrete, extrairCampos, interpretar, pareceGastoSemVerbo, pedeParaApagar, pedidoDeAjuda } from "./interpretacao"
 import { conferirLeituraIA } from "./interpretacao-ia"
 import { propostaDoRascunho, rotuloIntencao, dividirParcelas } from "./mapeamento-g004"
 import { detectarCandidatosDuplicidade, rotuloMotivoDuplicidade } from "./multimodal/duplicidade"
+import { avisoDoLimite, categoriaDita, ehConsultaPlanejamento, ehPlanejamento, nomeDaConta, responderPlanejamento, rotuloRepeticaoDita, vencimentoFixo, type TipoConsultaPlanejamento } from "./planejamento"
 import { formatarCentavos, formatarDataCivil, maiuscula, normalizarTexto } from "./texto"
 import {
   INTENCOES_COM_CONTRATO_G004, INTENCOES_ESCRITA,
@@ -30,7 +31,7 @@ import {
 const TTL_PADRAO_MS = 15 * 60_000
 const JANELA_DUPLICIDADE_MS = 10 * 60_000
 const ORDEM_FATURA: Campo[] = ["perfil", "cartao", "fatura", "valor", "formaPagamento", "conta"]
-const ORDEM_PERGUNTAS: Campo[] = ["perfil", "jaFoiPago", "duplicidade", "valor", "titulo", "formaPagamento", "conta", "contaDestino", "cartao", "parcelas", "vencimento"]
+const ORDEM_PERGUNTAS: Campo[] = ["perfil", "jaFoiPago", "duplicidade", "descricao", "categoria", "valor", "titulo", "formaPagamento", "conta", "contaDestino", "cartao", "parcelas", "vencimento"]
 
 type Turno = {
   principal: Principal
@@ -44,6 +45,7 @@ type Turno = {
   respostaId: string
   confirmacao?: RespostaAssistente["confirmacao"]
   escrita?: RespostaAssistente["escritaFinanceira"]
+  avisoLimite?: string
   vinculoDocumento?: RespostaAssistente["vinculoDocumento"]
   consulta?: RespostaAssistente["consulta"]
   entrada: { mensagemId: string; respondendoA?: string; confirmacaoToken?: string }
@@ -217,6 +219,13 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
       break
   }
 
+  if (interp.extracao.soNaTela) {
+    t.codigo = "so_na_tela"
+    t.mensagens.push(interp.extracao.soNaTela === "LIMITE"
+      ? "Para tirar um limite, abra Gestor Money › Categorias e toque na categoria. Para trocar o valor, diga por exemplo: “limite de 500 para mercado”. Nada foi alterado."
+      : "Para mudar ou desligar uma conta fixa, abra Gestor Money › Contas fixas e toque nela. Nada foi alterado.")
+    return
+  }
   if (r) return complementar(t, r, interp, norm)
 
   // "foi 45 de lanche" conta um gasto; logo depois de um lançamento, é tentativa de corrigir o que já foi gravado.
@@ -247,8 +256,11 @@ async function despachar(t: Turno, norm: EntradaNormalizada) {
     return
   }
   if (pedido === "LEMBRETE") {
-    t.codigo = "lembrete_nao_suportado"
-    t.mensagens.push("Ainda não consigo te avisar na hora. O que eu faço é guardar a conta com o vencimento: diga, por exemplo, “tenho que pagar 1500 de aluguel dia 10”. Depois é só perguntar “quais contas vencem esta semana?”. Nada foi registrado.")
+    if (interp.intencao === "CONTA_FIXA") return iniciarRascunho(t, "CONTA_FIXA", { ...interp.extracao, lembrete: true }, norm)
+    const conta = contaDoLembrete(norm.texto, t.hoje)
+    if (conta) return iniciarRascunho(t, "DIVIDA", conta, norm)
+    t.codigo = "lembrete_so_de_contas"
+    t.mensagens.push("Eu lembro de contas com vencimento. Diga, por exemplo, “me lembra de pagar 1500 de aluguel dia 10”. Nada foi registrado.")
     return
   }
   const semVerbo = interp.intencao === "DESCONHECIDO" && !interp.perguntaSemResposta && pareceGastoSemVerbo(norm.texto, interp.extracao)
@@ -284,6 +296,7 @@ function textoDeAjuda(comLoja: boolean): string[] {
   return ["É só contar do seu jeito, por texto, voz ou foto. Eu monto o lançamento e você confirma antes de salvar.",
     "Para lançar:\n• “gastei 50 no posto no Pix”\n• “comprei 600 em 3 vezes no cartão”\n• “tenho que pagar 1500 de aluguel dia 10”\n• “recebi 200 de um cliente”",
     "Para consultar:\n• “extrato da semana”\n• “resumo do mês”\n• “qual meu saldo?”\n• “quais contas vencem esta semana?”",
+    "Para se planejar:\n• “internet 120 todo dia 10”\n• “limite de 400 para mercado”\n• “quanto vai sobrar este mês?”",
     ...(comLoja ? ["Da loja:\n• “quanto vendi hoje?”\n• “quantas OS estão abertas?”\n• “quanto a Maria deve?”"] : [])]
 }
 
@@ -326,7 +339,7 @@ function intencaoEscrita(interp: Interpretacao): IntencaoEscrita | null {
 // ─── Rascunho ──────────────────────────────────────────────────────────────
 
 async function iniciarRascunho(t: Turno, intencao: IntencaoEscrita, extracao: Extracao, norm: EntradaNormalizada) {
-  if (!(INTENCOES_COM_CONTRATO_G004 as readonly string[]).includes(intencao)) {
+  if (!(INTENCOES_COM_CONTRATO_G004 as readonly string[]).includes(intencao) && !(ehPlanejamento(intencao) && t.deps.planejamento)) {
     t.codigo = "sem_contrato_financeiro"
     const valor = extracao.valorCentavos ? ` de ${formatarCentavos(extracao.valorCentavos)}` : ""
     const quem = extracao.contraparte ? ` (${extracao.contraparte})` : ""
@@ -481,10 +494,14 @@ async function resolverDados(t: Turno, r: Rascunho) {
     r.intencao = "DESPESA"; delete d.cartaoId; delete d.cicloIds
   }
   if (r.intencao === "COMPRA_CREDITO" && (d.parcelas ?? 1) > 1) r.intencao = "PARCELAMENTO"
-  if (d.categoria && !d.categoriaId) {
+  if (r.intencao === "LIMITE_CATEGORIA" && !d.categoriaId) {
+    const cat = categoriaDita(await t.deps.cadastros.listarCategorias(ctx), d)
+    if (cat) { d.categoriaId = cat.id; d.categoria = cat.nome }
+  } else if (!d.categoriaId && (d.categoria || d.descricao && USA_CATEGORIA.includes(r.intencao) && d.natureza !== "RECEBER")) {
+    // Sem palavra conhecida, vale o nome da categoria dito na frase: "ração no pet shop" → Pet shop.
     const cats = await t.deps.cadastros.listarCategorias(ctx)
-    const cat = cats.find(c => mesmaCategoria(c.nome, d.categoria!))
-    if (cat) d.categoriaId = cat.id
+    const cat = d.categoria ? cats.find(c => mesmaCategoria(c.nome, d.categoria!)) : categoriaDita(cats, { categoriaDita: d.descricao })
+    if (cat) { d.categoriaId = cat.id; d.categoria = cat.nome }
   }
   if (r.intencao === "DESPESA" || r.intencao === "PAGAMENTO" || r.intencao === "RECEITA" || r.intencao === "RECEBIMENTO") {
     if (!d.carteiraId) {
@@ -707,7 +724,9 @@ function pendencias(r: Rascunho): Campo[] {
   }
   if ((r.intencao === "PAGAMENTO" || r.intencao === "RECEBIMENTO") && !d.tituloId) p.push("titulo")
   if (r.intencao === "TRANSFERENCIA") { if (!d.carteiraId) p.push("conta"); if (!d.carteiraDestinoId) p.push("contaDestino") }
-  if (r.intencao === "DIVIDA" && !d.vencimento) p.push("vencimento")
+  if ((r.intencao === "DIVIDA" || r.intencao === "CONTA_FIXA") && !d.vencimento) p.push("vencimento")
+  if (r.intencao === "CONTA_FIXA" && !d.descricao) p.push("descricao")
+  if (r.intencao === "LIMITE_CATEGORIA" && !d.categoriaId && !categoriaReconhecida(d.categoria)) p.push("categoria")
   if ((r.intencao === "COMPRA_CREDITO" || r.intencao === "PARCELAMENTO") && (!d.cartaoId || !d.cicloIds)) p.push("cartao")
   return (r.intencao === "PAGAMENTO_FATURA" ? ORDEM_FATURA : ORDEM_PERGUNTAS).filter(c => p.includes(c))
 }
@@ -724,7 +743,9 @@ async function perguntarOuResumir(t: Turno, r: Rascunho) {
     return
   }
   const mapeado = propostaDoRascunho(r, t.agora, t.hoje)
-  if (!mapeado.ok) {
+  // O limite de uma categoria nova só fica completo na confirmação, quando ela é criada.
+  const faltaCriarCategoria = r.intencao === "LIMITE_CATEGORIA" && !r.dados.categoriaId && categoriaReconhecida(r.dados.categoria)
+  if (!mapeado.ok && !faltaCriarCategoria) {
     // Pendência sem pergunta possível: não confirmar algo que o G004 recusaria.
     t.estado.rascunho = undefined
     t.codigo = "proposta_incompleta"
@@ -733,7 +754,7 @@ async function perguntarOuResumir(t: Turno, r: Rascunho) {
   }
   r.estado = "AGUARDANDO_CONFIRMACAO"
   r.perguntaAtual = undefined
-  r.confirmacaoToken = createHash("sha256").update(JSON.stringify([r.id, r.versao, mapeado.proposta, r.perfil])).digest("hex").slice(0, 32)
+  r.confirmacaoToken = createHash("sha256").update(JSON.stringify([r.id, r.versao, mapeado.ok ? mapeado.proposta : r.dados, r.perfil])).digest("hex").slice(0, 32)
   r.confirmacaoMensagemId = t.respostaId
   const assinatura = assinaturaRascunho(r, t.hoje)
   const igual = t.estado.aplicadosRecentes.find(a => a.assinatura === assinatura
@@ -765,8 +786,26 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
         delete d.opcoes
         t.mensagens.push(`Quanto você pagou da fatura? Em aberto: ${formatarCentavos(d.cicloRestanteCentavos)} (ou diga “a fatura toda”).`)
       } else { delete d.opcoes; t.mensagens.push((r.intencao === "PAGAMENTO" || r.intencao === "RECEBIMENTO") && d.tituloRestanteCentavos
-        ? `Quanto você ${r.intencao === "RECEBIMENTO" ? "recebeu" : "pagou"}? O saldo em aberto é ${formatarCentavos(d.tituloRestanteCentavos)}.` : "Qual foi o valor?") }
+        ? `Quanto você ${r.intencao === "RECEBIMENTO" ? "recebeu" : "pagou"}? O saldo em aberto é ${formatarCentavos(d.tituloRestanteCentavos)}.`
+        : r.intencao === "LIMITE_CATEGORIA" ? `Quanto pode gastar por mês em ${d.categoria}?` : r.intencao === "CONTA_FIXA" || d.lembrete ? `Qual é o valor${d.descricao ? ` de ${d.descricao}` : " da conta"}?` : "Qual foi o valor?") }
       return
+    case "descricao":
+      delete d.opcoes
+      t.mensagens.push("Que conta é essa? (ex.: “internet”)")
+      return
+    case "categoria": {
+      const ctx = await contextoLeitura(t, r)
+      if (!ctx) return
+      const categorias = await t.deps.cadastros.listarCategorias(ctx)
+      if (!categorias.length) {
+        t.estado.rascunho = undefined
+        t.codigo = "sem_categoria"
+        t.mensagens.push("Este perfil ainda não tem categorias de gasto. Abra Gestor Money › Categorias, crie as mais usadas com um toque e me mande de novo. Nada foi registrado.")
+        return
+      }
+      t.mensagens.push(`O limite é para qual categoria?\n${opcoes([...categorias].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).slice(0, 30).map(c => ({ id: c.id, rotulo: c.nome })))}`)
+      return
+    }
     case "titulo":
       t.mensagens.push(`${r.intencao === "RECEBIMENTO" ? "Qual conta a receber foi paga?" : "Qual conta você pagou?"}\n${opcoes(d.opcoes ?? [])}`)
       return
@@ -815,7 +854,8 @@ async function perguntar(t: Turno, r: Rascunho, campo: Campo) {
     }
     case "vencimento":
       delete d.opcoes
-      t.mensagens.push("Qual é o vencimento? (ex.: “dia 10” ou “15/12”)")
+      t.mensagens.push(r.intencao !== "CONTA_FIXA" ? "Qual é o vencimento? (ex.: “dia 10” ou “15/12”)"
+        : `${d.natureza === "RECEBER" ? "Em que dia ela entra" : "Em que dia ela vence"}? (ex.: ${d.frequencia === "SEMANAL" ? "“toda sexta”" : d.frequencia === "ANUAL" ? "“15/03”" : "“dia 10”"})`)
       return
     case "parcelas":
       t.mensagens.push("Em quantas parcelas?")
@@ -865,7 +905,8 @@ export function resumo(r: Rascunho, hoje: string): string[] {
   const cat = d.categoria ? ` em ${d.categoria}` : ""
   const quem = d.contraparte ? ` — ${d.contraparte}` : ""
   const perfil = `Perfil: ${r.perfilRotulo ?? "—"}`
-  const semCategoria = d.categoria && !d.categoriaId ? ` · Categoria “${d.categoria}” não cadastrada: ficará sem categoria` : ""
+  const semCategoria = d.categoria && !d.categoriaId ? categoriaReconhecida(d.categoria) ? ` · Categoria nova: ${d.categoria}`
+    : ` · Categoria “${d.categoria}” não cadastrada: ficará sem categoria` : ""
   const notasExtras: string[] = []
   if (d.naturezaMercadoria && r.intencao !== "RECEITA" && r.intencao !== "RECEBIMENTO") {
     notasExtras.push("Classificação: compra de mercadoria/peça (referência preparada para integração futura de compras/estoque; nenhuma entrada de estoque fictícia foi criada).")
@@ -909,6 +950,13 @@ export function resumo(r: Rascunho, hoje: string): string[] {
       linhas = [`Transferência de ${valor} entre contas do mesmo perfil.`,
         `De: ${d.carteiraNome} → Para: ${d.carteiraDestinoNome} · Data: ${data} · ${perfil}`, "Não conta como receita nem despesa."]
       break
+    case "CONTA_FIXA":
+      linhas = [`${rotuloIntencao(r)}: ${d.descricao}, ${d.valorVaria ? "cerca de " : ""}${valor}, ${rotuloRepeticaoDita(d)}.`,
+        `Primeiro vencimento: ${formatarDataCivil(d.vencimento!)}. Ela entra sozinha na lista, 30 dias antes de vencer.`, `${perfil}${semCategoria}`]
+      break
+    case "LIMITE_CATEGORIA":
+      linhas = [`Limite de ${valor} por mês para ${d.categoria}.`, `Aviso quando estiver perto de acabar. ${perfil}${semCategoria}`]
+      break
     case "PAGAMENTO":
       linhas = [`Pagamento de ${valor} da conta “${d.tituloDescricao}”${d.quitar ? " (quitação)" : ""}.`,
         `Via ${FORMA_ROTULO[d.formaPagamento!]} · Conta: ${d.carteiraNome} · Data: ${data} · ${perfil}`]
@@ -932,8 +980,11 @@ export function presumidoNoRascunho(r: Rascunho): { texto: string; trocas: strin
 
 function assinaturaRascunho(r: Rascunho, hoje: string) {
   const d = r.dados
-  return [r.perfil?.perfilId, r.intencao, d.valorCentavos, d.categoria ?? "", d.tituloId ?? "", d.carteiraDestinoId ?? "", d.cicloId ?? "", d.dataEconomica ?? hoje].join("|")
+  return [r.perfil?.perfilId, r.intencao, d.valorCentavos, ...(r.intencao === "CONTA_FIXA" ? [normalizarTexto(d.descricao ?? "")] : []), d.categoria ?? "", d.tituloId ?? "", d.carteiraDestinoId ?? "", d.cicloId ?? "", d.dataEconomica ?? hoje].join("|")
 }
+
+/** Só estas aproveitam o nome da categoria dito na descrição. */
+const USA_CATEGORIA: readonly IntencaoEscrita[] = ["DESPESA", "DIVIDA", "COMPRA_CREDITO", "PARCELAMENTO", "CONTA_FIXA"]
 
 /** Resposta complementar, correção ou nova intenção enquanto há rascunho aberto. */
 const OUTRO_PAGAMENTO = /^(?:foi (?:em |n)?)?(?:outr[oa]|mudar|trocar|muda|troca)(?: [oa])? (?:pagamento|forma(?: de pagamento)?|conta)$/
@@ -948,10 +999,17 @@ async function complementar(t: Turno, r: Rascunho, interp: Interpretacao, norm: 
   if (r.perguntaAtual && r.perguntaAtual !== "valor" && /^\d+([.,]\d{1,2})?$/.test(texto)) {
     delete campos.valorCentavos; delete campos.valoresAmbiguos
   }
+  if (ehPlanejamento(r.intencao)) {
+    for (const k of ["vencimento", "dataEconomica", "formaPagamento", "conta", "contaDestino", "parcelas", "descricao"] as const) delete campos[k]
+    if (r.intencao === "CONTA_FIXA") {
+      Object.assign(campos, vencimentoFixo(norm.texto, t.hoje, r.dados.frequencia))
+      if (r.perguntaAtual === "descricao") campos.descricao = nomeDaConta(norm.texto)
+    } else if (r.perguntaAtual === "categoria" && !/^\d+$/.test(texto)) campos.categoriaDita = texto
+  }
 
   // Nova operação completa enquanto outra está aberta: não misturar.
   const nova = intencaoEscrita(interp)
-  if (nova && interp.intencao !== "CORRECAO" && campos.valorCentavos && r.dados.valorCentavos
+  if (nova && interp.intencao !== "CORRECAO" && !(ehPlanejamento(nova) && nova === r.intencao) && campos.valorCentavos && r.dados.valorCentavos
     && campos.valorCentavos !== r.dados.valorCentavos && r.perguntaAtual !== "valor") {
     t.codigo = "rascunho_pendente"
     t.mensagens.push(`Você tem uma operação aberta: ${rotuloIntencao(r)} de ${formatarCentavos(r.dados.valorCentavos)}. Confirme ou cancele antes de iniciar outra.`)
@@ -1122,6 +1180,7 @@ async function aplicarOpcao(t: Turno, r: Rascunho, campo: Campo, opcao: { id: st
       selecionarTitulo(d, x)
       return true
     }
+    case "categoria": d.categoriaId = opcao.id; d.categoria = opcao.rotulo; delete d.opcoes; return true
     case "duplicidade": {
       if (opcao.id === "cancelar") {
         t.estado.rascunho = undefined
@@ -1197,7 +1256,7 @@ async function aplicarOpcao(t: Turno, r: Rascunho, campo: Campo, opcao: { id: st
 }
 
 const CAMPOS_MESCLAVEIS: Array<keyof Extracao> = ["valorCentavos", "categoria", "descricao", "dataEconomica", "vencimento",
-  "formaPagamento", "conta", "contaDestino", "parcelas", "contraparte", "quitar", "documentoId"]
+  "formaPagamento", "conta", "contaDestino", "parcelas", "contraparte", "quitar", "documentoId", "dia", "categoriaDita"]
 
 /** Dinheiro vivo e banco não dividem a mesma conta: ao trocar entre eles, a conta que a pessoa não disse é escolhida de novo. */
 function soltarConta(d: DadosRascunho, nova: DadosRascunho["formaPagamento"]) {
@@ -1222,7 +1281,7 @@ function mesclar(r: Rascunho, campos: Extracao): boolean {
       if (r.intencao !== "PAGAMENTO_FATURA") { delete d.cartaoId; delete d.cartaoNome; delete d.cicloIds }
     }
     if (k === "contaDestino") { delete d.carteiraDestinoId; delete d.carteiraDestinoNome }
-    if (k === "categoria") delete d.categoriaId
+    if (k === "categoria" || k === "categoriaDita") delete d.categoriaId
     if (k === "parcelas" || k === "dataEconomica") delete d.cicloIds
     if (k === "contraparte" && r.intencao === "PAGAMENTO") { delete d.tituloId; delete d.tituloDescricao; delete d.tituloRestanteCentavos }
   }
@@ -1245,11 +1304,24 @@ async function confirmar(t: Turno, r: Rascunho) {
     t.mensagens.push("Essa confirmação é de uma versão anterior da operação. Confira o resumo atual:")
     return perguntarOuResumir(t, r)
   }
+  await criarCategoriaNova(t, r)
   r.estado = "EM_EXECUCAO"
   r.envio = { grupoChave: `gm-conv:${r.id}:v${r.versao}`, chave: `gm-conv-op:${r.id}:v${r.versao}`, versao: r.versao }
   // Grava a intenção de executar ANTES de tocar o G004: um segundo processo perde o CAS.
   await persistir(t)
   return executar(t, r)
+}
+
+/** O resumo confirmado dizia "Categoria nova". Fica resolvida antes do envio, para um reenvio levar a mesma proposta. */
+async function criarCategoriaNova(t: Turno, r: Rascunho) {
+  const d = r.dados
+  if (!r.perfil || d.categoriaId || !categoriaReconhecida(d.categoria)) return
+  try {
+    const acesso = await t.deps.autorizacao.contexto(t.principal, r.perfil, "edit")
+    if (acesso.ok) d.categoriaId = (await t.deps.cadastros.criarCategoria(acesso.contexto, d.categoria)).id
+  } catch {
+    // O gasto não depende da categoria: segue sem ela. Limite sem categoria não é enviado.
+  }
 }
 
 async function executar(t: Turno, r: Rascunho) {
@@ -1287,7 +1359,10 @@ async function executar(t: Turno, r: Rascunho) {
   }
   let res
   try {
-    res = await t.deps.execucao.executar(acesso.contexto, { grupoChave: envio.grupoChave, chave: envio.chave, proposta: mapeado.proposta })
+    const { proposta } = mapeado
+    res = proposta.tipo === "CONTA_FIXA" || proposta.tipo === "LIMITE_CATEGORIA"
+      ? await t.deps.planejamento?.aplicar(acesso.contexto, { chave: envio.chave, proposta }) ?? { ok: false as const, tipo: "DEFINITIVO" as const, codigo: "planejamento_indisponivel" }
+      : await t.deps.execucao.executar(acesso.contexto, { grupoChave: envio.grupoChave, chave: envio.chave, proposta })
   } catch {
     res = { ok: false as const, tipo: "INCERTO" as const, codigo: "excecao" }
   }
@@ -1306,8 +1381,8 @@ async function executar(t: Turno, r: Rascunho) {
         assinatura: assinaturaRascunho(r, diaCivil(new Date(r.criadoEm))),
         em: t.agora.toISOString(),
         operacaoId: res.operacaoId,
-        perfilId: r.perfil.perfilId,
-        valorCentavos: res.valorCentavos,
+        // Conta fixa e limite não são lançamentos: um comprovante nunca é "repetido" deles.
+        ...(ehPlanejamento(r.intencao) ? {} : { perfilId: r.perfil.perfilId, valorCentavos: res.valorCentavos }),
         data: r.dados.dataEconomica ?? diaCivil(new Date(r.criadoEm)),
         ...(r.dados.contraparte ? { contraparte: r.dados.contraparte } : {}),
         ...(r.dados.descricao ?? r.dados.categoria ? { descricao: r.dados.descricao ?? r.dados.categoria } : {}),
@@ -1317,9 +1392,13 @@ async function executar(t: Turno, r: Rascunho) {
         ...(r.dados.numeroDocumento ? { numeroDocumento: r.dados.numeroDocumento } : {}),
         ...(res.alvoDocumento ? { alvoTipo: res.alvoDocumento.tipo, alvoId: res.alvoDocumento.id } : {}),
       }].slice(-20)
-    t.codigo = "registrado"
+    // No WhatsApp, "registrado" é respondido pela fila depois do COMMIT do G004; "planejado" sai por aqui.
+    t.codigo = ehPlanejamento(r.intencao) ? "planejado" : "registrado"
     t.escrita = { operacaoId: res.operacaoId, valorCentavos: res.valorCentavos }
     t.mensagens.push(`Registrado ✅ ${resumo(r, diaCivil(new Date(r.atualizadoEm)))[0]}`)
+    if (r.dados.lembrete) t.mensagens.push("O aplicativo no celular (versão 1.3 em diante) avisa na véspera e no dia do vencimento.")
+    t.avisoLimite = await limiteDepoisDoGasto(t, r, acesso.contexto)
+    if (t.avisoLimite) t.mensagens.push(t.avisoLimite)
     return
   }
   if (res.tipo === "INCERTO") {
@@ -1341,8 +1420,16 @@ async function executar(t: Turno, r: Rascunho) {
     return
   }
   t.codigo = "recusado_corrigivel"
-  t.mensagens.push(`${definitivo?.texto ?? "O servidor não aceitou a operação."} Nada foi registrado. Corrija os dados ou diga “cancelar”.`)
+  t.mensagens.push(`${definitivo?.texto ?? res.mensagem ?? "O servidor não aceitou a operação."} Nada foi registrado. Corrija os dados ou diga “cancelar”.`)
   return perguntarOuResumir(t, r)
+}
+
+/** Lê o limite já com o gasto gravado. Falhar aqui não muda o que foi registrado. */
+async function limiteDepoisDoGasto(t: Turno, r: Rascunho, ctx: unknown): Promise<string | undefined> {
+  const d = r.dados
+  if (r.intencao !== "DESPESA" || !d.categoriaId || !t.deps.planejamento || (d.dataEconomica ?? t.hoje).slice(0, 7) !== t.hoje.slice(0, 7)) return undefined
+  const limite = (await t.deps.planejamento.limites(ctx).catch(() => [])).find(l => l.categoriaId === d.categoriaId)
+  return limite && avisoDoLimite(limite)
 }
 
 const MOTIVOS_DEFINITIVOS: Record<string, { texto: string; encerra?: boolean }> = {
@@ -1424,6 +1511,19 @@ async function responderConsulta(t: Turno, interp: Interpretacao, texto: string)
     plano = { ...plano, tipo: "RECEITAS" }
   }
   try {
+    if (ehConsultaPlanejamento(plano)) {
+      const linhas = await responderPlano(t, plano, acesso.contexto)
+      if (linhas) {
+        t.mensagens.push(...linhas, `(${escolhido.rotulo})`)
+        t.codigo = "consulta"
+        t.consulta = { tipo: plano.tipo, fonte: "PLANEJAMENTO", asOf: t.agora.toISOString() }
+        t.estado.ultimoPerfil = escolhido.ref
+        return lembrarRascunho(t)
+      }
+      // Nenhuma categoria com limite: a pergunta pode ser sobre o cartão.
+      plano = { ...plano, tipo: "LIMITES" }
+      if (t.deps.planejamento) t.mensagens.push("Nenhuma categoria tem limite neste mês. Para criar, diga por exemplo: “limite de 400 para mercado”.")
+    }
     const res = await executarConsulta(plano, acesso.contexto, t.deps.consulta, t.hoje, escolhido.rotulo)
     t.mensagens.push(...res.mensagens)
     if (plano.tipo === "CLIENTE_DEVE" && escolhido.ref.tipo === "PESSOAL" && perfis.some(p => p.ref.tipo === "EMPRESA")) {
@@ -1436,8 +1536,17 @@ async function responderConsulta(t: Turno, interp: Interpretacao, texto: string)
     t.codigo = "consulta_indisponivel"
     t.mensagens.push("Não consegui consultar os dados financeiros com segurança agora. Tente de novo em instantes.")
   }
+  lembrarRascunho(t)
+}
+
+function lembrarRascunho(t: Turno) {
   if (t.estado.rascunho?.estado === "AGUARDANDO_CONFIRMACAO") t.mensagens.push("Lembrete: há uma operação aguardando sua confirmação.")
   else if (t.estado.rascunho?.estado === "COLETANDO") t.mensagens.push("Lembrete: ainda há uma operação em andamento.")
+}
+
+async function responderPlano(t: Turno, plano: PlanoConsulta & { tipo: TipoConsultaPlanejamento }, ctx: unknown): Promise<string[] | null> {
+  if (t.deps.planejamento) return responderPlanejamento(plano, ctx, t.deps.planejamento, t.hoje)
+  return plano.tipo === "LIMITES_CATEGORIA" ? null : ["Essa resposta está disponível no aplicativo Gestor Money."]
 }
 
 // ─── Estado ────────────────────────────────────────────────────────────────
@@ -1468,6 +1577,7 @@ function montarResposta(t: Turno): RespostaAssistente {
     ...(r ? { rascunho: { id: r.id, versao: r.versao, estado: r.estado, intencao: r.intencao, pendencias: r.pendencias } } : {}),
     ...(t.confirmacao && r?.estado === "AGUARDANDO_CONFIRMACAO" ? { confirmacao: t.confirmacao } : {}),
     ...(t.escrita ? { escritaFinanceira: t.escrita } : {}),
+    ...(t.avisoLimite ? { avisoLimite: t.avisoLimite } : {}),
     ...(t.vinculoDocumento ? { vinculoDocumento: t.vinculoDocumento } : {}),
     ...(t.consulta ? { consulta: t.consulta } : {}),
   }

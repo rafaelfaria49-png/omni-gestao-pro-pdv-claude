@@ -36,6 +36,7 @@ import {
   listarPerfisDoUsuario,
   vendasComerciaisGestorMoney,
 } from "../adaptador-servidor"
+import { planejamentoServidor } from "../planejamento-servidor"
 import type { EntradaConversa } from "../entradas"
 import { criarInterpreteOpenAI } from "../interpretacao-ia"
 import { comLimiteHorario } from "../limite-ia"
@@ -59,7 +60,8 @@ import type { DependenciasMotor, PortaAutorizacao, PortaExecucao, RespostaAssist
 import { conversasPendentes, emitirPrincipalVinculo, repositorioConversaPg, verificadorDoPrincipal, vinculoDoPrincipal, VinculoRevogadoError } from "./persistencia"
 import { enfileirarRespostas, enviarRespostasPendentes, respostaIdPorMensagemExterna, type TransporteConversa } from "./respostas"
 import { canalDesconectado, ehMarcadorDesconexao } from "./coexistencia/desconexao"
-import { remetentePermitido } from "./remetentes"
+import { telefoneLiberado } from "@/lib/gestor-money/liberacao/telefones"
+import { MENSAGEM_TETO_IA, reservarLeituraIa } from "@/lib/gestor-money/liberacao/uso-ia"
 import { CONSENTIMENTO_PILOTO_FOUNDER, confirmarPareamentoPorMensagem, extrairCodigo, vinculoAtivoPorTelefone, vinculoVigente,
   type GmDb, type ResultadoPareamento, type VinculoAtivo } from "./vinculo"
 
@@ -212,6 +214,10 @@ function dependenciasMotor(
     consulta: consultaG005,
     interpreteIA: comLimiteHorario(app, criarInterpreteOpenAI(d.env ?? process.env), d.agora),
     execucao: execucaoComOrigem(fila, app, inboxId, d.execucao ?? execucaoG004, d.env ?? process.env, piloto),
+    planejamento: !piloto ? planejamentoServidor : { ...planejamentoServidor,
+      // Mesma conferência do G004: a mensagem precisa vir da sessão do piloto que está aberta agora.
+      aplicar: async (ctx, input) => await origemVigenteDoPiloto(fila, piloto.config, inboxId ?? "", piloto.vinculo.id)
+        ? planejamentoServidor.aplicar(ctx, input) : { ok: false, tipo: inboxId ? "DEFINITIVO" : "INCERTO", codigo: "acesso_negado" } },
     ...(piloto ? { exigirRespostaConfirmacao: true } : {}),
     repositorio: repositorioConversaPg(app),
     agora: d.agora ?? (() => new Date()),
@@ -224,7 +230,7 @@ function dependenciasMotor(
 }
 
 /** O resultado de escrita sai pela outbox G006 (pós-COMMIT): aqui não se duplica a mensagem de sucesso. */
-const mensagensParaFila = (r: RespostaAssistente) => (r.codigo === "registrado" ? [] : r.mensagens)
+const mensagensParaFila = (r: RespostaAssistente) => (r.codigo === "registrado" ? r.avisoLimite ? [r.avisoLimite] : [] : r.mensagens)
 
 class ErroMidiaTransitorio extends Error {
   readonly codigo: string
@@ -286,7 +292,7 @@ async function processar(
   const piloto = reservado ? configuracaoPilotoFounder(env) : null
   if (reservado && (!canalDoPiloto(canal, piloto) || piloto.remetente !== inbox.remetenteE164)) return
   // Mesma regra do webhook, conferida de novo: lista reduzida depois do recebimento também vale.
-  if (!reservado && !remetentePermitido(env, inbox.remetenteE164)) return
+  if (!reservado && !await telefoneLiberado(app, env, inbox.remetenteE164)) return
   const conteudo = inbox.conteudo as {
     tipo?: unknown
     texto?: unknown
@@ -393,6 +399,10 @@ async function processar(
 
     try {
       if (validarSessao && !await validarSessao()) return
+      if (!await reservarLeituraIa(app, vinculo.adminUserId, ehAudio ? "audios" : "arquivos", agora)) {
+        await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: null, mensagens: [MENSAGEM_TETO_IA] })
+        return
+      }
       let conteudoMotor: EntradaConversa["conteudo"]
       if (ehAudio) {
         const providerAudio = d.provedorAudio ?? criarProviderTranscricaoOpenAI(env)

@@ -94,6 +94,11 @@ class Store(context: Context) {
         get() = prefs.getString("ultimo_erro", null)
         set(v) = prefs.edit().putString("ultimo_erro", v).apply()
 
+    /** O Android mostra a permissão de avisos uma vez só: o app também não insiste. */
+    var pediuAvisos: Boolean
+        get() = prefs.getBoolean("pediu_avisos", false)
+        set(v) = prefs.edit().putBoolean("pediu_avisos", v).apply()
+
     /** Tema escolhido na página (true = claro): o app já abre com a cor certa. Nulo antes da primeira abertura. */
     var temaEscolhido: Boolean?
         get() = if (prefs.contains("tema_claro")) prefs.getBoolean("tema_claro", false) else null

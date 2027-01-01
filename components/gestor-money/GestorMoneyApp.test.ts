@@ -315,7 +315,7 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
       return folha
     }
     let folha = await abrirAba("qe-tab-divida")
-    fireEvent.change(within(folha).getByLabelText("Credor"), { target: { value: "Loja de Móveis" } })
+    fireEvent.change(within(folha).getByLabelText("Para quem"), { target: { value: "Loja de Móveis" } })
     fireEvent.change(within(folha).getByLabelText("Descrição"), { target: { value: "Sofá" } })
     fireEvent.change(within(folha).getByLabelText("Valor total (R$)"), { target: { value: "1.200,00" } })
     expect(within(folha).queryByTestId("qe-plano-parcelas")).toBeNull()
@@ -328,7 +328,7 @@ describe("GestorMoneyApp — UI Integration & Visual Contract Regression", () =>
     await waitFor(() => { expect(screen.queryByTestId("quick-entry-dialog")).toBeNull() })
 
     folha = await abrirAba("qe-tab-pagamento")
-    const divida = within(folha).getByLabelText<HTMLSelectElement>("Dívida em aberto")
+    const divida = within(folha).getByLabelText<HTMLSelectElement>("Qual conta?")
     await waitFor(() => { expect([...divida.options].some(o => o.text.includes("Sofá"))).toBe(true) })
     fireEvent.change(divida, { target: { value: [...divida.options].find(o => o.text.includes("Sofá"))!.value } })
     expect(within(folha).getByLabelText<HTMLInputElement>("Valor (R$)").value).toBe("120,00")

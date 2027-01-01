@@ -1,9 +1,9 @@
 "use client"
 
 import * as React from "react"
-import { Building2, Check, ChevronDown, ShieldCheck, UserRound } from "lucide-react"
+import { Building2, Check, ChevronDown, Plus, ShieldCheck, UserRound } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import type { PerfilResumo, TipoPerfilFinanceiro } from "@/lib/gestor-money/contracts"
 
 const PERFIS = [
@@ -20,12 +20,15 @@ export function ProfilePill({
   perfis,
   ativo,
   onSelect,
+  onCriarPessoal,
   disabled,
   semIcone = false,
 }: {
   perfis: PerfilResumo[]
   ativo: PerfilResumo | null
   onSelect: (tipo: TipoPerfilFinanceiro) => void
+  /** Presente quando a pessoa ainda não tem o perfil pessoal. */
+  onCriarPessoal?: () => void
   disabled?: boolean
   semIcone?: boolean
 }) {
@@ -53,6 +56,15 @@ export function ProfilePill({
         <DropdownMenuRadioGroup value={atual.tipo} onValueChange={tipo => onSelect(tipo as TipoPerfilFinanceiro)} aria-label="Perfil financeiro">
           {PERFIS.map(({ tipo, rotulo, icone: Item }) => {
             const perfil = perfis.find(p => p.tipo === tipo)
+            if (!perfil && tipo === "PESSOAL" && onCriarPessoal) return (
+              <DropdownMenuItem key={tipo} onSelect={onCriarPessoal} data-testid="profile-menu-criar-pessoal" className="min-h-14 gap-3 rounded-xl px-2.5">
+                <Plus aria-hidden="true" className="h-5 w-5 text-accent-foreground" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-semibold">Criar meu perfil pessoal</span>
+                  <span className="block text-sm text-muted-foreground">Só você vê</span>
+                </span>
+              </DropdownMenuItem>
+            )
             return (
               <DropdownMenuRadioItem key={tipo} value={tipo} disabled={!perfil} data-testid={`profile-menu-${tipo.toLowerCase()}`} className="min-h-14 gap-3 rounded-xl px-2.5 [&>span:first-child]:hidden">
                 <Item aria-hidden="true" className="h-5 w-5 text-accent-foreground" />
@@ -74,12 +86,14 @@ export function ProfileSwitcher({
   perfis,
   ativo,
   onSelect,
+  onCriarPessoal,
   disabled,
   compact = false,
 }: {
   perfis: PerfilResumo[]
   ativo: PerfilResumo | null
   onSelect: (tipo: TipoPerfilFinanceiro) => void
+  onCriarPessoal?: () => void
   disabled?: boolean
   compact?: boolean
 }) {
@@ -131,6 +145,12 @@ export function ProfileSwitcher({
           <span>Empresa</span>
         </button>
       </div>
+      {onCriarPessoal && !temPessoal && (
+        <button type="button" disabled={disabled} onClick={onCriarPessoal} data-testid="profile-criar-pessoal"
+          className="flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-semibold text-primary focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">
+          <Plus aria-hidden="true" className="size-3.5" />Criar meu perfil pessoal
+        </button>
+      )}
       {!compact && ativo && (
         <div
           className={cn(

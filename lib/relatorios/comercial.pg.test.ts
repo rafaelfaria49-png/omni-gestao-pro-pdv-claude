@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, describe, it, expect } from "vitest"
+import { beforeAll, afterAll, describe, it, expect, vi } from "vitest"
 import { spawnSync } from "node:child_process"
 import { PrismaClient } from "@/generated/prisma"
 import { buildReport } from "./service"
@@ -95,7 +95,9 @@ describe.skipIf(!base)("Relatório comercial — PostgreSQL descartável", () =>
   afterAll(async () => { await db?.$disconnect(); await admin.$disconnect() })
 
   it("indicadores de unidades, capital parcial e custo desconhecido nunca somado como zero", async () => {
-    const r = await report()
+    // "Parado há mais de 60 dias" é contado a partir de hoje; o aparelho disponível entrou em 02/11/2026.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-20T15:00:00Z") })
+    const r = await report().finally(() => vi.useRealTimers())
     expect(metric(r, "acquired")?.value).toBe(2)
     expect(metric(r, "inPreparation")?.value).toBe(1)
     expect(metric(r, "available")?.value).toBe(2)

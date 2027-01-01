@@ -7,12 +7,16 @@ import {
   ChevronDown,
   Droplets,
   FileText,
+  Fuel,
   GraduationCap,
   HeartPulse,
   Home,
+  Landmark,
   Package,
   Paperclip,
+  Shirt,
   ShoppingCart,
+  Smartphone,
   Sparkles,
   Store,
   Tag,
@@ -32,6 +36,8 @@ import {
   DOCUMENTO_UPLOAD_WEB_MAX_BYTES,
   DOCUMENTO_MIME_PERMITIDOS,
   type ComprovanteUploadDraft,
+  type ConsultaFinanceiraSnapshot,
+  type FinanceiroPerfilSeletor,
   type StorageComprovantesDiagnostico,
 } from "@/lib/gestor-money/contracts"
 import { formatarCentavosBRL, formatarTamanhoArquivo } from "@/lib/gestor-money/money"
@@ -50,6 +56,10 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Sparkles,
   Package,
   GraduationCap,
+  Fuel,
+  Landmark,
+  Shirt,
+  Smartphone,
   Wallet,
   TrendingUp,
   Briefcase,
@@ -69,6 +79,11 @@ export function CategoryIcon({
 }) {
   const Icon = (name && ICON_MAP[name]) || Tag
   return <Icon className={className} />
+}
+
+export function seletorDoPerfil({ perfil }: Pick<ConsultaFinanceiraSnapshot, "perfil">): FinanceiroPerfilSeletor {
+  const { tipo, perfilId, storeId } = perfil
+  return tipo === "PESSOAL" ? { tipo, perfilId } : { tipo, perfilId, storeId }
 }
 
 /** Folha que sobe do rodapé; no computador fica centralizada. */
@@ -182,6 +197,7 @@ export function EmptyStateCard({
   actionLabel,
   onAction,
   disabledAction,
+  children,
 }: {
   icon: React.ReactNode
   title: string
@@ -189,6 +205,7 @@ export function EmptyStateCard({
   actionLabel?: string
   onAction?: () => void
   disabledAction?: boolean
+  children?: React.ReactNode
 }) {
   return (
     <div className="gm-toque flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
@@ -207,6 +224,7 @@ export function EmptyStateCard({
           {actionLabel}
         </Button>
       )}
+      {children}
     </div>
   )
 }

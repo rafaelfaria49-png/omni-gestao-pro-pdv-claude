@@ -33,6 +33,7 @@ import {
 } from "@/lib/gestor-money-assistente/adaptador-servidor"
 import { diaCivil, somarDias } from "@/lib/gestor-money-assistente/datas"
 import { cicloMensal } from "./ciclos-fixture"
+import { MENSAGEM_TETO_IA } from "@/lib/gestor-money/liberacao/uso-ia"
 import { processarMensagem } from "@/lib/gestor-money-assistente/motor"
 import { criarProviderTranscricaoSimulado } from "@/lib/gestor-money-assistente/multimodal/audio-g009"
 import type {
@@ -701,12 +702,18 @@ suite("G009 áudio + G010 documentos multimodais (PostgreSQL 17 + worker oficial
     expect(respL2).toContain("Bradesco PJ")
     expect(respL2).toContain("Confirma?")
 
+    // U2 ainda não é de nenhuma loja: ninguém responde pelo uso da IA, e a foto não é lida.
+    const enviarU2 = async () => {
+      await receber(c, c.T2, "", { tipo: "image", image: { id: "media-iso-180", mime_type: "image/jpeg" } })
+      await drenar(c, deps)
+    }
+    await enviarU2()
+    expect(textos(ler(c.T2))).toContain(MENSAGEM_TETO_IA)
+
     // U2 envia o MESMO comprovante (mesmo hash e valor R$ 180) no seu perfil P2: zero vazamento de U1/E1!
-    await receber(c, c.T2, "", {
-      tipo: "image",
-      image: { id: "media-iso-180", mime_type: "image/jpeg" },
-    })
-    await drenar(c, deps)
+    await owner.adminUserStore.create({ data: { adminUserId: c.U2, storeId: c.L3 } })
+    await owner.perfilMembro.create({ data: { perfilId: c.E3, storeId: c.L3, adminUserId: c.U2 } })
+    await enviarU2()
     const respU2 = textos(ler(c.T2))
     expect(respU2).not.toContain("Possível duplicidade")
     expect(respU2).toContain("Conta: Inter")

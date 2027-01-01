@@ -6,7 +6,8 @@ import { comLimiteHorario } from "@/lib/gestor-money-assistente/limite-ia"
 import { criarProviderTranscricaoOpenAI } from "@/lib/gestor-money-assistente/multimodal/audio-g009"
 import { criarProviderDocumentoOpenAI } from "@/lib/gestor-money-assistente/multimodal/documento-g010"
 import { repositorioConversaWebPg } from "@/lib/gestor-money-assistente/web/persistencia"
-import { atingiuLimiteMidiaWeb, MENSAGEM_LIMITE_MIDIA_WEB, registrarMidiaProcessadaWeb } from "@/lib/gestor-money-assistente/web/limite-midia"
+import { MENSAGEM_TETO_IA } from "@/lib/gestor-money/liberacao/uso-ia"
+import { atingiuLimiteMidiaWeb, MENSAGEM_LIMITE_MIDIA_WEB, registrarMidiaProcessadaWeb, reservarMidiaWeb } from "@/lib/gestor-money-assistente/web/limite-midia"
 import { ErroConversaWeb, lerMidiaConversa, lerTurnoWeb, processarTurnoWeb, rotuloTurnoWeb } from "@/lib/gestor-money-assistente/web/turno"
 import type { PerfilAutorizado, Principal } from "@/lib/gestor-money-assistente/tipos"
 import { prisma } from "@/lib/prisma"
@@ -62,6 +63,7 @@ export async function POST(req: Request) {
       const documentoProvider = criarProviderDocumentoOpenAI(process.env)
       if ((turno.tipo === "audio" && audioProvider.id !== "INDISPONIVEL")
         || (turno.tipo === "documento" && documentoProvider.id !== "INDISPONIVEL")) {
+        if (!await reservarMidiaWeb(contexto.userId, turno.tipo)) throw new ErroConversaWeb(429, MENSAGEM_TETO_IA)
         await registrarMidiaProcessadaWeb(contexto.userId)
       }
       midia = await lerMidiaConversa(turno, {

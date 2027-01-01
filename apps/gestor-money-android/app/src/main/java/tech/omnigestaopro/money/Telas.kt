@@ -393,6 +393,17 @@ class MainActivity : TelaTrancada() {
         carregando = false
         if (Store(this).abrirEscondido) esconderValores()
         atualizarCapa()
+        pedirAvisos()
+    }
+
+    private val permitirAvisos = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    /** Sem esta permissão o Android 13+ não mostra o lembrete das contas. Perguntada uma vez, com o painel já aberto. */
+    private fun pedirAvisos() {
+        val store = Store(this)
+        if (Build.VERSION.SDK_INT < 33 || store.pediuAvisos || Avisos.podeNotificar(this)) return
+        store.pediuAvisos = true
+        permitirAvisos.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun abrindo() = carregando
@@ -459,8 +470,8 @@ class MainActivity : TelaTrancada() {
     }
 
     private fun urlPainel(i: Intent?): String {
-        val secao = if (i?.getStringExtra(EXTRA_SECAO) == "conexoes") "?secao=conexoes" else ""
-        return BuildConfig.SERVER_URL + "/dashboard/gestor-money" + secao
+        val secao = i?.getStringExtra(EXTRA_SECAO)?.takeIf { it == "conexoes" || it == "dividas" }
+        return BuildConfig.SERVER_URL + "/dashboard/gestor-money" + (secao?.let { "?secao=$it" } ?: "")
     }
 
     private fun paginaSemConexao(): String {

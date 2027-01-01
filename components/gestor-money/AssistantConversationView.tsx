@@ -21,8 +21,8 @@ type Anexo = { tipo: "audio" | "documento"; arquivo: File; url: string }
 type Envio = { id: string; entrada: EntradaConversaWeb }
 
 const PERGUNTAS_PRONTAS = {
-  PESSOAL: ["Quanto gastei no mês?", "Quais contas vão vencer?", "Qual é o meu saldo?"],
-  EMPRESA: ["Quanto vendi hoje?", "Quem está me devendo?", "Quais OS estão abertas?", "Qual o produto mais vendido?", "Quais contas vão vencer?"],
+  PESSOAL: ["Quanto gastei no mês?", "Quanto vai sobrar este mês?", "Quais contas vão vencer?", "Como estão meus limites?", "Qual é o meu saldo?"],
+  EMPRESA: ["Quanto vendi hoje?", "Quem está me devendo?", "Quais OS estão abertas?", "Qual o produto mais vendido?", "Quais contas vão vencer?", "Quanto vai sobrar este mês?"],
 }
 const BOTAO_REDONDO = "gm-toque-pilula w-12 shrink-0"
 

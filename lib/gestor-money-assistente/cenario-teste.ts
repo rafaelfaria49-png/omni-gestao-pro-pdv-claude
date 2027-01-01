@@ -6,7 +6,8 @@ import {
   AutorizacaoSimulada, CadastrosSimulados, ConsultaFixture, ExecucaoSimulada, RepositorioMemoria, TransporteSimulado,
   type CadastroPerfil,
 } from "./simulacao"
-import type { DependenciasMotor, PerfilAutorizado, Principal, ResumoConsulta, PortaLoja } from "./tipos"
+import { situacaoDoLimite } from "@/lib/gestor-money/limites"
+import type { ContaFixaResumo, DependenciasMotor, PerfilAutorizado, PortaPlanejamento, Principal, PropostaPlanejamento, ResumoConsulta, PortaLoja } from "./tipos"
 
 export const AGORA_INICIAL = new Date("2026-11-27T13:00:00.000Z") // 10:00 em São Paulo
 export const USUARIO_A: Principal = { userId: "usr_a", origem: "TESTE" }
@@ -131,6 +132,27 @@ export const lojaSimulada: PortaLoja = {
   compras: async () => [{ nome: "Maria Teste", cadastros: 1, compras: 2, totalCentavos: "15990", ultimaEm: "2026-11-20", ultimosItens: [{ nome: "Capa", quantidade: 1 }] }],
 }
 
+/** Contas fixas, limites e previsão fictícios. `aplicados` guarda o que foi pedido, uma vez por chave. */
+export class PlanejamentoSimulado implements PortaPlanejamento {
+  aplicados = new Map<string, PropostaPlanejamento>()
+  fixas: ContaFixaResumo[] = []
+  limitesDoMes: Array<{ categoriaId: string; categoria: string; gastoCentavos: string; limiteCentavos: string }> = []
+  meses: Awaited<ReturnType<PortaPlanejamento["previsao"]>> = { atrasadoReceberCentavos: "0", meses: [] }
+  falhar?: "INCERTO" | "DEFINITIVO"
+
+  async aplicar(_ctx: unknown, { chave, proposta }: { chave: string; proposta: PropostaPlanejamento }) {
+    if (this.falhar === "INCERTO") return { ok: false as const, tipo: "INCERTO" as const, codigo: "indisponivel" }
+    if (this.falhar) return { ok: false as const, tipo: "DEFINITIVO" as const, codigo: "planejamento_recusado", mensagem: "Confira o dia do vencimento." }
+    this.aplicados.set(chave, proposta)
+    return { ok: true as const, operacaoId: `plano_${this.aplicados.size}`, valorCentavos: proposta.valorCentavos }
+  }
+  async limites() {
+    return this.limitesDoMes.map(l => ({ ...l, ...situacaoDoLimite({ limiteMensalCentavos: l.limiteCentavos, totalPeriodoCentavos: l.gastoCentavos })! }))
+  }
+  async contasFixas() { return this.fixas }
+  async previsao() { return this.meses }
+}
+
 export type Cenario = ReturnType<typeof montarCenario>
 
 export function montarCenario(opcoes: { perfisA?: PerfilAutorizado[]; somenteLeitura?: string[] } = {}) {
@@ -143,12 +165,13 @@ export function montarCenario(opcoes: { perfisA?: PerfilAutorizado[]; somenteLei
   const execucao = new ExecucaoSimulada(autorizacao)
   const consulta = new ConsultaFixture(autorizacao, { pf_pessoal_a: fixturePessoal, pf_loja_centro: fixtureLoja, pf_pessoal_b: fixturePessoal })
   const repositorio = new RepositorioMemoria()
+  const planejamento = new PlanejamentoSimulado()
   const deps: DependenciasMotor = {
-    autorizacao, cadastros: new CadastrosSimulados(autorizacao, CADASTROS), consulta, execucao, repositorio,
+    autorizacao, cadastros: new CadastrosSimulados(autorizacao, CADASTROS), consulta, execucao, planejamento, repositorio,
     agora: () => agora, novoId: () => `id${String(++seq).padStart(4, "0")}`,
   }
   return {
-    deps, autorizacao, execucao, consulta, repositorio,
+    deps, autorizacao, execucao, consulta, planejamento, repositorio,
     avancar(ms: number) { agora = new Date(agora.getTime() + ms) },
     chat(principal = USUARIO_A, conversaId = "conversa-1") { return new TransporteSimulado(deps, principal, conversaId) },
   }
