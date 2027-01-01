@@ -1,3 +1,4 @@
+import { OPENAI_TEXTO, respostaEmJson, type CamposJson } from "@/lib/ai/openai-texto"
 import { getGoogleGenerativeAiKey, resolveLlmEnv } from "@/lib/resolve-llm-env"
 
 function stripJsonFence(raw: string): string {
@@ -15,7 +16,7 @@ function parseJsonObject(text: string): Record<string, unknown> {
   throw new Error("Resposta da IA não é um objeto JSON")
 }
 
-async function openAiJson(system: string, user: string, key: string): Promise<Record<string, unknown>> {
+async function openAiJson(system: string, user: string, key: string, campos: CamposJson): Promise<Record<string, unknown>> {
   const res = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -23,13 +24,13 @@ async function openAiJson(system: string, user: string, key: string): Promise<Re
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "gpt-4o-mini",
-      response_format: { type: "json_object" },
+      ...OPENAI_TEXTO,
+      response_format: respostaEmJson(campos),
       messages: [
         { role: "system", content: system },
         { role: "user", content: user },
       ],
-      max_tokens: 1024,
+      max_completion_tokens: 1024,
     }),
   })
   if (!res.ok) {
@@ -65,15 +66,16 @@ async function geminiJson(system: string, user: string, key: string): Promise<Re
 }
 
 /**
- * Chama OpenAI (JSON mode) ou Gemini conforme variáveis de ambiente.
+ * Chama OpenAI ou Gemini conforme variáveis de ambiente.
+ * `campos` são os mesmos pedidos em `system`; só a OpenAI garante o formato.
  */
-export async function llmJsonCompletion(system: string, user: string): Promise<Record<string, unknown>> {
+export async function llmJsonCompletion(system: string, user: string, campos: CamposJson): Promise<Record<string, unknown>> {
   const llm = resolveLlmEnv()
   if (llm.ok) {
     if (llm.backend === "gemini") {
       return geminiJson(system, user, llm.key)
     }
-    return openAiJson(system, user, llm.key)
+    return openAiJson(system, user, llm.key, campos)
   }
   const g = getGoogleGenerativeAiKey()
   if (g.length > 0) {

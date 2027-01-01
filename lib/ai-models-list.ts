@@ -21,9 +21,8 @@ export const AI_MODELS_MOSAIC: readonly AiModelEntry[] = [
   { id: "anthropic/claude-3-haiku", label: "Claude 3 Haiku (Anthropic)", basicOk: false },
 
   // OpenAI
-  { id: "openai/gpt-4o", label: "GPT-4o (OpenAI)", basicOk: false },
-  { id: "openai/gpt-4o-mini", label: "GPT-4o mini (OpenAI)", basicOk: true },
-  { id: "openai/gpt-4-turbo", label: "GPT-4 Turbo (OpenAI)", basicOk: false },
+  { id: "openai/gpt-6-sol", label: "GPT-6 Sol (OpenAI)", basicOk: false },
+  { id: "openai/gpt-6-luna", label: "GPT-6 Luna (OpenAI)", basicOk: true },
 
   // Google
   { id: "google/gemini-1.5-pro", label: "Gemini 1.5 Pro (Google)", basicOk: false },

@@ -1,7 +1,9 @@
 /**
- * Análise de foto de produto via OpenAI Vision (GPT-4o-mini).
+ * Análise de foto de produto pela OpenAI.
  * Requer OPENAI_API_KEY.
  */
+
+import { OPENAI_TEXTO, respostaEmJson, TEXTO } from "@/lib/ai/openai-texto"
 
 export type VisionProductResult = {
   nome: string
@@ -42,8 +44,13 @@ export async function analyzeProductImageFromDataUrl(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "gpt-4o-mini",
-      response_format: { type: "json_object" },
+      ...OPENAI_TEXTO,
+      response_format: respostaEmJson({
+        nome: TEXTO,
+        categoria: { type: "string", enum: ["peca", "acessorio", "servico"] },
+        ncm: TEXTO,
+        descricaoVenda: TEXTO,
+      }),
       messages: [
         {
           role: "system",

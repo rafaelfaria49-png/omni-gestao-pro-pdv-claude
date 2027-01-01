@@ -1,4 +1,5 @@
 import { StatusOrdemServico } from "@/generated/prisma"
+import { TEXTO } from "@/lib/ai/openai-texto"
 import { llmJsonCompletion } from "@/lib/llm-json"
 import { buildLocalWhatsAppSuggestion } from "@/lib/whatsapp/ai-local-suggestion"
 import { resolveLlmEnv } from "@/lib/resolve-llm-env"
@@ -188,7 +189,18 @@ async function callLlmJson(system: string, userText: string): Promise<WhatsAppAi
     /* fallback */
   }
 
-  const obj = await llmJsonCompletion(system, userText)
+  const obj = await llmJsonCompletion(system, userText, {
+    resumoOperacional: TEXTO,
+    intencao: TEXTO,
+    tomEmocional: TEXTO,
+    prioridade: { type: "string", enum: ["baixa", "media", "alta", "urgente"] },
+    risco: TEXTO,
+    oportunidade: TEXTO,
+    proximaMelhorAcao: TEXTO,
+    sugestaoResposta: TEXTO,
+    confianca: { type: "number" },
+    motivo: TEXTO,
+  })
   return parseAnalysis(obj)
 }
 
