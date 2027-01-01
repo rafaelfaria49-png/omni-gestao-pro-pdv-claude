@@ -22,6 +22,7 @@ const WRITERS = [
   "app/api/clientes/route.ts",
   "app/api/clientes/[id]/route.ts",
   "app/api/clientes/quick/route.ts",
+  "app/api/clientes/[id]/documento/route.ts",
   "lib/import-clientes-json.ts",
   "lib/clientes-import-handler.ts",
   "lib/importador-avancado/persistidor.ts",

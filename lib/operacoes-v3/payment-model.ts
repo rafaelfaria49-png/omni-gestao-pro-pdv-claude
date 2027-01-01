@@ -27,6 +27,8 @@ export interface PagamentoV3 {
   ultimaForma?: string;
   /** localKey do título de Conta a Receber vinculado (idempotência). */
   tituloLocalKey?: string;
+  /** Só na leitura da tela: valor que "Estornar último recebimento" desfaz. Não é gravado no espelho. */
+  ultimoRecebimento?: number;
 }
 
 export const PAGAMENTO_STATUS_META_V3: Record<PagamentoStatusV3, { label: string; tone: "neutral" | "warning" | "info" | "success" }> = {

@@ -11,12 +11,12 @@ const h = vi.hoisted(() => ({
   auth: vi.fn(async (): Promise<unknown> => null),
   findUnique: vi.fn(async (): Promise<unknown> => null),
   clienteFindMany: vi.fn(async () => []),
-  clientesById: new Map<string, { id: string; storeId: string; name: string; totalSpent: number }>(),
+  clientesById: new Map<string, { id: string; storeId: string; name: string; totalSpent: number; document?: string }>(),
   clienteFindFirst: vi.fn(async ({ where }: { where?: { id?: string; storeId?: string } } = {}) => {
     const row = h.clientesById.get(where?.id ?? "")
     if (!row) return null
     if (where?.storeId && row.storeId !== where.storeId) return null
-    return { ...row, phone: "11988887777", email: null, document: "", ordensServico: [], vendas: [] }
+    return { ...row, phone: "11988887777", email: null, document: row.document ?? "", ordensServico: [], vendas: [] }
   }),
   clienteCreate: vi.fn(async (args: { data: Record<string, unknown> }) => {
     const row = {
@@ -84,6 +84,7 @@ import { GET as listClientes, POST as createClienteAdmin } from "./route"
 import { GET as getCliente, PATCH as patchCliente } from "./[id]/route"
 import { POST as matchByPhone } from "./match-by-phone/route"
 import { POST as quickCreate } from "./quick/route"
+import { PATCH as completarDocumento } from "./[id]/documento/route"
 
 function makeSession(opts: {
   role?: string
@@ -127,6 +128,7 @@ beforeEach(() => {
   h.clientesById.clear()
   h.clienteFindFirst.mockClear()
   h.clienteCreate.mockClear()
+  h.clienteUpdate.mockClear()
   h.matchByPhone.mockClear()
   h.auth.mockResolvedValue(null)
   h.findUnique.mockResolvedValue(null)
@@ -269,6 +271,63 @@ describe("POST /api/clientes/quick", () => {
       }),
     )
     expect(res.status).toBe(400)
+  })
+})
+
+describe("PATCH /api/clientes/[id]/documento (CPF na venda a prazo)", () => {
+  const CPF = "529.982.247-25"
+  const enviar = (id: string, body: unknown, loja = "loja-a") =>
+    completarDocumento(
+      new Request(`https://app.local/api/clientes/${id}/documento`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", [ASSISTEC_LOJA_HEADER]: loja },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ id }) },
+    )
+  const caixaDaLojaA = () => sessionAtiva({ role: "CAIXA", storeAccess: "restricted", allowedStoreIds: ["loja-a"] })
+
+  it("sem sessão → 401; loja alheia → 403; nada é gravado", async () => {
+    h.clientesById.set("cli-1", { id: "cli-1", storeId: "loja-a", name: "Maria", totalSpent: 0 })
+    expect((await enviar("cli-1", { document: CPF })).status).toBe(401)
+    caixaDaLojaA()
+    expect((await enviar("cli-1", { document: CPF }, "loja-b")).status).toBe(403)
+    expect(h.clienteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("CAIXA completa o CPF que falta e ele vai para o cadastro", async () => {
+    caixaDaLojaA()
+    h.clientesById.set("cli-1", { id: "cli-1", storeId: "loja-a", name: "Maria", totalSpent: 0 })
+    const res = await enviar("cli-1", { document: CPF })
+    expect(res.status).toBe(200)
+    expect(h.clienteUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "cli-1" },
+        data: { document: CPF, documentKey: "52998224725" },
+      }),
+    )
+  })
+
+  it("CPF com dígito errado → 400 sem gravar", async () => {
+    caixaDaLojaA()
+    h.clientesById.set("cli-1", { id: "cli-1", storeId: "loja-a", name: "Maria", totalSpent: 0 })
+    expect((await enviar("cli-1", { document: "52998224724" })).status).toBe(400)
+    expect(h.clienteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("cliente de outra loja → 404", async () => {
+    caixaDaLojaA()
+    h.clientesById.set("cli-b", { id: "cli-b", storeId: "loja-b", name: "Cliente B", totalSpent: 0 })
+    expect((await enviar("cli-b", { document: CPF })).status).toBe(404)
+    expect(h.clienteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("não troca um CPF válido já cadastrado; reenviar o mesmo é aceito sem regravar", async () => {
+    caixaDaLojaA()
+    h.clientesById.set("cli-1", { id: "cli-1", storeId: "loja-a", name: "Maria", totalSpent: 0, document: "11144477735" })
+    expect((await enviar("cli-1", { document: CPF })).status).toBe(409)
+    expect((await enviar("cli-1", { document: "111.444.777-35" })).status).toBe(200)
+    expect(h.clienteUpdate).not.toHaveBeenCalled()
   })
 })
 

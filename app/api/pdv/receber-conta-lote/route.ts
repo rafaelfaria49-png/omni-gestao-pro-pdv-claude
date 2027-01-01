@@ -219,8 +219,14 @@ export async function POST(request: Request) {
         { status: e.status },
       )
     }
-    const msg = e instanceof Error ? e.message : "Falha interna"
-    console.error("[pdv/receber-conta-lote]", msg)
-    return NextResponse.json({ ok: false, error: msg }, { status: 503 })
+    console.error("[pdv/receber-conta-lote]", e instanceof Error ? e.message : "Falha interna")
+    // O texto técnico (SQL/Prisma) fica só no log. A repetição usa a mesma chave de operação.
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Não foi possível concluir o recebimento agora. Tente de novo: se ele já tiver sido gravado, não será lançado duas vezes.",
+      },
+      { status: 503 },
+    )
   }
 }

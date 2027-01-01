@@ -100,7 +100,8 @@ export function SupervisorGateDialog({
 
   const autorizar = async () => {
     const value = pin.trim()
-    if (!value || busy) return
+    // `canSubmit` vale também para o Enter no campo, não só para o botão.
+    if (!value || busy || !canSubmit) return
     setErr(null)
     setBusy(true)
     try {

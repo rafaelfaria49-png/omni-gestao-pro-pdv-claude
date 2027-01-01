@@ -399,9 +399,10 @@ export async function gravarTituloContaReceberTravado(p: {
 /** A compensação em lote segue a ordem título → perfil → carteiras do Financeiro. */
 export async function travarTitulosECarteirasParaEstornoReceber(tx: ContaReceberDbClient, storeId: string, ids: readonly string[]): Promise<void> {
   if (!ids.length) return
+  // `ANY(array)`, nunca `Prisma.join` (ver `recebimento-lote-service.ts`, carga dos títulos).
   const titulos = await tx.$queryRaw<Array<{ carteiraId: string | null }>>`
     SELECT "carteiraId" FROM "contas_receber_titulos"
-    WHERE "storeId" = ${storeId} AND "id" IN (${Prisma.join(ids)})
+    WHERE "storeId" = ${storeId} AND "id" = ANY(${[...ids]}::text[])
     ORDER BY "id" FOR UPDATE`
   if (!gestorMoneyAtivoParaLoja(storeId)) return
 

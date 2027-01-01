@@ -37,7 +37,7 @@ function accessFor(route, method) {
   if (route === "dashboard/elite") return "platform"
   if (route === "dashboard/resumo") return "home"
   if (route === "settings/perfil-loja") return method === "GET" ? "authenticated" : "settings"
-  if (/^(clientes|clients)(\/|$)/.test(route)) return ["GET", "HEAD"].includes(method) || ["clientes/quick", "clientes/search", "clientes/match-by-phone"].includes(route) ? "sharedCatalog" : "catalog"
+  if (/^(clientes|clients)(\/|$)/.test(route)) return ["GET", "HEAD"].includes(method) || ["clientes/quick", "clientes/search", "clientes/match-by-phone", "clientes/[id]/documento"].includes(route) ? "sharedCatalog" : "catalog"
   if (/^produtos(\/|$)/.test(route)) return method === "GET" ? "sharedCatalog" : "catalog"
   if (/^pdv\//.test(route)) return "sharedPayment"
   if (/^vendas(\/|$)/.test(route)) return "sales"

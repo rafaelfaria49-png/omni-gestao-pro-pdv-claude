@@ -514,9 +514,11 @@ export async function executarRecebimentoLote(
   const localKeys = itens.map((i) => i.localKey)
   // Todos os títulos antes das carteiras. Releitura limitada aos IDs travados:
   // uma chave criada em paralelo exige revalidação em novo retry.
+  // `ANY(array)`, nunca `Prisma.join`: no servidor próprio o client vem da cópia do Prisma
+  // carregada pelo `proxy.ts`, que não reconhece o fragmento desta cópia e o envia como jsonb.
   const travados = localKeys.length ? await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM "contas_receber_titulos"
-    WHERE "storeId" = ${storeId} AND "localKey" IN (${Prisma.join(localKeys)})
+    WHERE "storeId" = ${storeId} AND "localKey" = ANY(${localKeys}::text[])
     ORDER BY "id" COLLATE "C"
     FOR NO KEY UPDATE
   ` : []

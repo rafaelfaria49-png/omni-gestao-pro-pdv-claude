@@ -41,6 +41,7 @@ import {
   sugestaoAPrazoCentavosV3,
   type LinhaRascunhoMistoV3,
 } from "@/lib/operacoes-v3/recebimento-misto-model";
+import { recebimentosDaOSV3 } from "@/lib/operacoes-v3/os-abas-model";
 import { statusV3FromOS } from "@/lib/operacoes-v3/status-machine";
 import { avaliarElegibilidadeComercialV3 } from "@/lib/operacoes-v3/elegibilidade-comercial";
 import type { OrdemServico } from "@/types/os";
@@ -50,6 +51,7 @@ import { NoStoreBlockV3 } from "../components/ScreenStateV3";
 import { ButtonV3 } from "../components/UiV3";
 import { StatusBadgeV3 } from "../components/StatusBadgeV3";
 import { ReciboPreviewV3 } from "../components/print/ReciboPreviewV3";
+import { EstornoRecebimentoV3 } from "../components/EstornoRecebimentoV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { usePdvServicoV3 } from "../hooks/use-pdv-servico-v3";
 import { SCREEN_COPY } from "../data/screen-copy";
@@ -138,7 +140,7 @@ export function PdvServicoV3() {
   // Comprovante
   const [reciboAberto, setReciboAberto] = useState(false);
   // Estorno
-  const [motivoEstorno, setMotivoEstorno] = useState("");
+  const [estornoAberto, setEstornoAberto] = useState(false);
   // Loja/OS selecionada AGORA (atualizada no render): a resposta de uma operação iniciada em
   // outra OS só pode mexer no rascunho/recarga desta tela se o alvo ainda for o mesmo.
   const alvoAtual = JSON.stringify([storeId ?? "", osId]);
@@ -161,6 +163,7 @@ export function PdvServicoV3() {
     setVencimentoAPrazo("");
     setObsAPrazo("");
     setReciboAberto(false);
+    setEstornoAberto(false);
   }, [storeId, osId]);
 
   if (!storeId) {
@@ -346,18 +349,19 @@ export function PdvServicoV3() {
     });
   };
 
-  const onEstornar = async () => {
-    if (!os || !sessao?.sessaoId) return;
+  const onEstornar = async (motivo: string): Promise<boolean> => {
+    if (!os || !sessao?.sessaoId) return false;
     const alvo = capturarAlvo();
-    const ok = await estornar({ sessaoId: sessao.sessaoId, motivo: motivoEstorno.trim() || undefined });
+    const ok = await estornar({ sessaoId: sessao.sessaoId, motivo });
     if (ok) {
       reloadLista();
       if (alvo.aindaNoAlvo()) {
         reload();
-        setMotivoEstorno("");
+        setEstornoAberto(false);
       }
       alvo.notificar("Último recebimento estornado.");
     }
+    return ok;
   };
 
   const onAvancarStatus = async (to: "recebida" | "entregue") => {
@@ -862,13 +866,7 @@ export function PdvServicoV3() {
                 <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                   <RotateCcw className="h-3.5 w-3.5" /> Estornar último recebimento
                 </p>
-                <input
-                  className={cn(inputCls, "mt-2")}
-                  value={motivoEstorno}
-                  onChange={(e) => setMotivoEstorno(e.target.value)}
-                  placeholder="Motivo (opcional)"
-                />
-                <ButtonV3 variant="outline" className="mt-2 w-full" disabled={!caixaAberto || estornando || recebendo || registrandoMisto || confirmacaoBloqueada || !!pendenciaMisto || !!pendenciaReceber} onClick={onEstornar}>
+                <ButtonV3 variant="outline" className="mt-2 w-full" disabled={!caixaAberto || estornando || recebendo || registrandoMisto || confirmacaoBloqueada || !!pendenciaMisto || !!pendenciaReceber} onClick={() => setEstornoAberto(true)}>
                   {estornando ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
                   Estornar último recebimento
                 </ButtonV3>
@@ -880,6 +878,19 @@ export function PdvServicoV3() {
       </div>
 
       <ReciboPreviewV3 recibo={reciboAberto ? ultimoRecibo : null} onClose={() => setReciboAberto(false)} />
+      {os ? (
+        <EstornoRecebimentoV3
+          open={estornoAberto}
+          onOpenChange={setEstornoAberto}
+          storeId={storeId}
+          osId={os.id}
+          ultimo={pagamento?.ultimoRecebimento}
+          recebimentos={recebimentosDaOSV3(os, pagamento?.recebido ?? 0)}
+          estornando={estornando}
+          erro={error}
+          onConfirmar={onEstornar}
+        />
+      ) : null}
     </SectionShellV3>
   );
 }
