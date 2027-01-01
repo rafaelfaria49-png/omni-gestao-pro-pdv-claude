@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
-import type { ConsultaFinanceiraSnapshot, FinanceiroPerfilSeletor, OperacaoFeedback } from "@/lib/gestor-money/contracts"
+import type { ConsultaFinanceiraSnapshot, OperacaoFeedback } from "@/lib/gestor-money/contracts"
 import { MEIOS_PAGAMENTO_GASTO } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
 import { formatarCentavosBRL, formatarTamanhoArquivo, hojeSaoPaulo, parseBRLParaCentavos } from "@/lib/gestor-money/money"
@@ -23,7 +23,10 @@ import {
   type ReferenciaMovimentacao,
 } from "@/lib/gestor-money/transactions"
 import { cn } from "@/lib/utils"
-import { CaixaSelecao, CategoryIcon, comSinal, FOLHA, Picote, VALOR_OCULTO, ValorGrande } from "./shared"
+import { TirarDaLista, usePagarConta, useReceberConta } from "./ContaEmAberto"
+import { CaixaSelecao, CategoryIcon, comSinal, FOLHA, Picote, seletorDoPerfil, VALOR_OCULTO, ValorGrande } from "./shared"
+
+export { seletorDoPerfil }
 
 const ROTULOS_REFERENCIA: Record<ReferenciaMovimentacao["tipo"], string> = {
   venda: "Venda vinculada",
@@ -36,11 +39,6 @@ const TITULOS = { ...rotulosMovimentacao, despesa: "Gasto", receita: "Entrada" }
 const ehObrigacao = (linha: MovimentacaoHistorico) => linha.classe === "a_pagar" || linha.classe === "a_receber"
 const contaVisivel = (linha: MovimentacaoHistorico) =>
   linha.sentidos.filter(conta => conta.id).map(conta => conta.nome).join(linha.classe === "transferencia" ? " → " : " e ")
-
-export function seletorDoPerfil({ perfil }: ConsultaFinanceiraSnapshot): FinanceiroPerfilSeletor {
-  const { tipo, perfilId, storeId } = perfil
-  return tipo === "PESSOAL" ? { tipo, perfilId } : { tipo, perfilId, storeId }
-}
 
 /** Histórico do perfil no período; refaz a consulta quando os dados do painel são atualizados. */
 export function useMovimentacoes(snapshot: ConsultaFinanceiraSnapshot, gateway: GestorMoneyGateway, periodo: PeriodoMovimentacoes) {
@@ -225,12 +223,40 @@ function Cupom({ linha, snapshot, gateway, onChanged }: {
           </ul>
         )}
         {erro && <p role="alert" className="text-sm text-destructive">{erro}</p>}
+        {ehObrigacao(linha) && linha.situacao !== "cancelado" && <AcoesDaConta linha={linha} snapshot={snapshot} gateway={gateway} onPronto={onChanged} />}
         {gateway.ajustarMovimentacao && (linha.estornavelCentavos || linha.podeCorrigirDespesa) && (
           <Ajuste linha={linha} snapshot={snapshot}
             aplicar={ajuste => gateway.ajustarMovimentacao!(seletor, ajuste)} onChanged={onChanged} />
         )}
       </div>
     </article>
+  )
+}
+
+/** Conta em aberto: pagar ou receber, e tirar da lista quando ainda não teve pagamento. */
+function AcoesDaConta({ linha, snapshot, gateway, onPronto }: {
+  linha: MovimentacaoHistorico
+  snapshot: ConsultaFinanceiraSnapshot
+  gateway: GestorMoneyGateway
+  onPronto: (feedback: OperacaoFeedback) => Promise<void> | void
+}) {
+  const [tirando, setTirando] = React.useState(false)
+  const contexto = { snapshot, gateway, onPronto }
+  const { pagar, folha: folhaPagar } = usePagarConta(contexto)
+  const { receber, folha: folhaReceber } = useReceberConta(contexto)
+  const [natureza, tituloId] = linha.classe === "a_pagar" ? ["PAGAR", linha.id.slice("PAGAR:".length)] as const : ["RECEBER", linha.id.slice("RECEBER:".length)] as const
+  const divida = natureza === "PAGAR" ? snapshot.dividas.find(d => d.id === tituloId && d.status !== "quitada") : undefined
+  const titulo = (natureza === "PAGAR" ? snapshot.pagar : snapshot.receber).find(t => t.id === tituloId)
+  return (
+    <>
+      {divida && <Button type="button" className="w-full font-semibold" data-testid="conta-pagar" onClick={() => pagar(divida)}>Pagar</Button>}
+      {natureza === "RECEBER" && titulo && <Button type="button" className="w-full font-semibold" data-testid="conta-receber" onClick={() => receber(titulo)}>Marcar como recebido</Button>}
+      {(titulo ?? divida)?.podeCancelar && <Button type="button" variant="outline" className="w-full bg-card font-semibold" data-testid="conta-tirar" onClick={() => setTirando(true)}>Tirar da lista</Button>}
+      {folhaPagar}
+      {folhaReceber}
+      <TirarDaLista {...contexto} onFechar={() => setTirando(false)}
+        conta={tirando ? { tituloId, natureza, descricao: linha.descricao, valorCentavos: linha.valorCentavos, contaFixa: Boolean((titulo ?? divida)?.contaFixa) } : null} />
+    </>
   )
 }
 

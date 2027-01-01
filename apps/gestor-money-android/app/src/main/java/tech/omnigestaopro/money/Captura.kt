@@ -24,6 +24,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 /**
@@ -114,6 +115,41 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     }
 }
 
+/** Uma vez por dia, de manhã: avisa das contas atrasadas, de hoje e de amanhã. */
+class LembreteWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+    override fun doWork(): Result {
+        // O celular pode ter ficado desligado: de noite o aviso espera o dia seguinte.
+        if (!Lembretes.horaBoa(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) return Result.success()
+        val store = Store(applicationContext)
+        val token = store.token ?: return Result.success()
+        return when (val r = Api.de(applicationContext).lembretes(token)) {
+            is Api.Resultado.Ok -> {
+                r.corpo.optJSONObject("lembrete")?.let { Avisos.contasParaPagar(applicationContext, it.optString("titulo"), it.optString("texto")) }
+                Result.success()
+            }
+            is Api.Resultado.Revogado -> { Avisos.revogado(applicationContext, store); Result.success() }
+            is Api.Resultado.SemRede -> Result.retry()
+            // Servidor sem o recurso (404) ou fora do ar: tenta no dia seguinte.
+            is Api.Resultado.Falha -> Result.success()
+        }
+    }
+}
+
+object Lembretes {
+    const val HORA = 9
+
+    fun horaBoa(hora: Int) = hora in 7..21
+
+    /** Quanto falta para as próximas 9 horas da manhã no relógio do celular. */
+    fun esperaMs(agora: Calendar): Long {
+        val alvo = (agora.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, HORA); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            if (!after(agora)) add(Calendar.DAY_OF_MONTH, 1)
+        }
+        return alvo.timeInMillis - agora.timeInMillis
+    }
+}
+
 object Sincronizacao {
     private val rede = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
@@ -129,37 +165,44 @@ object Sincronizacao {
     fun agendarPeriodica(ctx: Context) {
         val req = PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS).setConstraints(rede).build()
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("gm-sync-periodica", ExistingPeriodicWorkPolicy.KEEP, req)
+        val lembrete = PeriodicWorkRequestBuilder<LembreteWorker>(24, TimeUnit.HOURS).setConstraints(rede)
+            .setInitialDelay(Lembretes.esperaMs(Calendar.getInstance()), TimeUnit.MILLISECONDS).build()
+        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("gm-lembretes", ExistingPeriodicWorkPolicy.KEEP, lembrete)
     }
 
     fun cancelarTudo(ctx: Context) {
         WorkManager.getInstance(ctx).cancelUniqueWork("gm-sync")
         WorkManager.getInstance(ctx).cancelUniqueWork("gm-sync-periodica")
+        WorkManager.getInstance(ctx).cancelUniqueWork("gm-lembretes")
     }
 }
 
 object Avisos {
     private const val CANAL = "gm_confirmar"
+    /** Canal próprio: a pessoa pode desligar só os lembretes nas configurações do Android. */
+    private const val CANAL_CONTAS = "gm_contas"
 
-    private fun canal(ctx: Context) {
+    private fun canal(ctx: Context, id: String) {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CANAL, ctx.getString(R.string.canal_avisos), NotificationManager.IMPORTANCE_DEFAULT))
+            val nome = ctx.getString(if (id == CANAL_CONTAS) R.string.canal_contas else R.string.canal_avisos)
+            nm.createNotificationChannel(NotificationChannel(id, nome, NotificationManager.IMPORTANCE_DEFAULT))
         }
     }
 
-    private fun podeNotificar(ctx: Context) = Build.VERSION.SDK_INT < 33 ||
+    fun podeNotificar(ctx: Context) = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private fun mostrar(ctx: Context, id: Int, titulo: String, texto: String) {
+    private fun mostrar(ctx: Context, id: Int, titulo: String, texto: String, canal: String = CANAL, secao: String = "conexoes") {
         if (!podeNotificar(ctx)) return
-        canal(ctx)
+        canal(ctx, canal)
         val abrir = PendingIntent.getActivity(
-            ctx, id, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SECAO, "conexoes")
+            ctx, id, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SECAO, secao)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         // Texto genérico de propósito: a tela de bloqueio não mostra valores nem nomes.
-        val n = NotificationCompat.Builder(ctx, CANAL)
+        val n = NotificationCompat.Builder(ctx, canal)
             .setSmallIcon(R.drawable.ic_carteira)
             .setColor(ContextCompat.getColor(ctx, R.color.gm_marca_icone))
             .setContentTitle(titulo)
@@ -176,6 +219,10 @@ object Avisos {
 
     fun novasParaConfirmar(ctx: Context, n: Int) =
         mostrar(ctx, 1, "Gestor Money", if (n == 1) "1 movimentação aguardando sua confirmação" else "$n movimentações aguardando sua confirmação")
+
+    fun contasParaPagar(ctx: Context, titulo: String, texto: String) {
+        if (titulo.isNotBlank()) mostrar(ctx, 3, titulo, texto, CANAL_CONTAS, "dividas")
+    }
 
     fun revogado(ctx: Context, store: Store) {
         store.desconectar("Este celular foi desconectado no Gestor Money.")

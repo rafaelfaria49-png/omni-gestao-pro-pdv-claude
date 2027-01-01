@@ -13,10 +13,9 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { CabecalhoDetalhe, CARTAO, Folha, RodapeAcao, Segmentos, TituloTela, TracosParcelas } from "./pecas"
-import { PagarFolha, type PagamentoInformado, type PedidoPagamento } from "./PagarFolha"
+import { TirarDaLista, usePagarConta } from "./ContaEmAberto"
 import type { QuickEntryTab } from "./QuickEntrySheet"
 import { EmptyStateCard, VALOR_OCULTO, ValorGrande } from "./shared"
-import { seletorDoPerfil } from "./TransactionSheet"
 
 /** A busca só aparece quando a lista já não cabe no olho. */
 const MUITAS_DIVIDAS = 6
@@ -36,56 +35,25 @@ export function DebtsView({ snapshot, gateway, oculto = false, detalhe, onAbrirD
 }) {
   const [quitadas, setQuitadas] = React.useState(false)
   const [busca, setBusca] = React.useState("")
-  const [alvo, setAlvo] = React.useState<{ divida: DividaResumo; quitar: boolean; pedido: PedidoPagamento } | null>(null)
+  const [tirando, setTirando] = React.useState(false)
+  const { pagar, folha } = usePagarConta({ snapshot, gateway, onPronto: onMutationSuccess })
   const hoje = hojeSaoPaulo(new Date(snapshot.asOf))
   const valor = (centavos: string) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
 
-  const abertas = snapshot.dividas.filter(d => d.status !== "quitada")
+  // A que vence primeiro em cima; sem data, no fim.
+  const abertas = snapshot.dividas.filter(d => d.status !== "quitada").sort((a, b) => (a.vencimento || "9").localeCompare(b.vencimento || "9"))
   const pagas = snapshot.dividas.filter(d => d.status === "quitada")
   const termo = normalizarNomeCategoria(busca)
   const lista = (quitadas ? pagas : abertas).filter(d => !termo || normalizarNomeCategoria(`${d.credor} ${d.descricao} ${d.categoriaNome}`).includes(termo))
 
-  const pagar = (divida: DividaResumo, quitar: boolean, comecarEditando = false) => {
-    const parcela = divida.parcelasAbertas?.[0]
-    const seguinte = divida.parcelasAbertas?.[1]
-    setAlvo({ divida, quitar, pedido: {
-      chave: `${divida.id}:${quitar}:${Date.now()}`,
-      titulo: quitar ? "Quitar tudo que falta" : parcela ? `Pagar parcela ${parcela.numero}` : "Pagar dívida",
-      valorCentavos: quitar || !parcela ? divida.saldoRestanteCentavos : parcela.restanteCentavos,
-      maximoCentavos: divida.saldoRestanteCentavos,
-      valorFixo: quitar,
-      comecarEditando,
-      dica: quitar ? undefined : seguinte ? `Se pagar mais, o resto abate a parcela ${seguinte.numero}.` : parcela ? undefined : "Se pagar só uma parte, o resto continua em aberto.",
-      comAnexo: true,
-    } })
-  }
-
-  const registrar = async (p: PagamentoInformado) => {
-    if (!alvo) return
-    const seletor = seletorDoPerfil(snapshot)
-    // Sem parcelas, pagar tudo o que falta é quitar.
-    const quitar = alvo.quitar || (!alvo.divida.parcelasAbertas?.length && p.valorCentavos === alvo.divida.saldoRestanteCentavos)
-    const documento = gateway.mode === "real" && p.comprovante?.conteudoBase64
-      ? await gateway.enviarComprovante(seletor, { nomeArquivo: p.comprovante.nomeArquivo, conteudoBase64: p.comprovante.conteudoBase64 })
-      : null
-    const feedback = await gateway.pagarDivida(seletor, {
-      dividaId: alvo.divida.id, quitar,
-      valorCentavos: quitar ? undefined : p.valorCentavos,
-      carteiraId: p.carteiraId, formaPagamento: p.formaPagamento, dataPagamento: p.dataPagamento,
-      observacao: p.observacao, comprovante: p.comprovante,
-      ...(documento ? { documentoId: documento.id } : {}),
-    })
-    setAlvo(null)
-    await onMutationSuccess(feedback)
-  }
-
   const aberta = detalhe ? snapshot.dividas.find(d => d.id === detalhe) : undefined
-  const folha = <PagarFolha pedido={alvo?.pedido ?? null} snapshot={snapshot} gateway={gateway} testid="dialog-pagar-divida" onFechar={() => setAlvo(null)} onPagar={registrar} />
   if (aberta) {
     return (
       <div className="mx-auto min-w-0 max-w-3xl" data-testid="gestor-money-divida">
-        <Carne key={aberta.id} divida={aberta} hoje={hoje} valor={valor} oculto={oculto} onVoltar={onVoltar} onPagar={(quitar, editar) => pagar(aberta, quitar, editar)} />
+        <Carne key={aberta.id} divida={aberta} hoje={hoje} valor={valor} oculto={oculto} onVoltar={onVoltar} onPagar={(quitar, editar) => pagar(aberta, { quitar, editar })} onTirar={aberta.podeCancelar ? () => setTirando(true) : undefined} />
         {folha}
+        <TirarDaLista conta={tirando ? { tituloId: aberta.id, natureza: "PAGAR", descricao: aberta.descricao, valorCentavos: aberta.saldoRestanteCentavos, contaFixa: Boolean(aberta.contaFixa) } : null}
+          snapshot={snapshot} gateway={gateway} onFechar={() => setTirando(false)} onPronto={async feedback => { onVoltar(); await onMutationSuccess(feedback) }} />
       </div>
     )
   }
@@ -97,15 +65,15 @@ export function DebtsView({ snapshot, gateway, oculto = false, detalhe, onAbrirD
 
   return (
     <div className="mx-auto min-w-0 max-w-3xl" data-testid="gestor-money-dividas">
-      <TituloTela titulo="Dívidas" acao="Nova" icone={Plus} testid="btn-nova-divida" onAcao={() => onOpenQuickEntry("divida")} />
+      <TituloTela titulo="Contas a pagar" acao="Nova" icone={Plus} testid="btn-nova-divida" onAcao={() => onOpenQuickEntry("divida")} />
 
       {snapshot.dividas.length === 0 ? (
-        <EmptyStateCard icon={<Scale className="size-5" />} title="Nenhuma dívida" description="Registre um financiamento, um empréstimo ou uma compra parcelada para acompanhar o que falta."
-          actionLabel="Registrar dívida" onAction={() => onOpenQuickEntry("divida")} />
+        <EmptyStateCard icon={<Scale className="size-5" />} title="Nenhuma conta a pagar" description="Registre um boleto, um financiamento ou uma compra parcelada para acompanhar o que falta."
+          actionLabel="Registrar conta" onAction={() => onOpenQuickEntry("divida")} />
       ) : (
         <>
           {abertas.length > 0 && (
-            <section aria-label="Resumo das dívidas" className="rounded-[1.25rem] border border-border bg-card px-4 pb-4 pt-3.5">
+            <section aria-label="Resumo das contas" className="rounded-[1.25rem] border border-border bg-card px-4 pb-4 pt-3.5">
               <p className="text-[15px] text-muted-foreground">Falta pagar</p>
               <ValorGrande centavos={falta} oculto={oculto} className="text-[2.5rem] leading-tight" classeCifra="text-2xl text-muted-foreground" />
               <div role="img" aria-label={oculto ? "Parte já paga" : `${Math.round(progresso)}% já pago`} className="mt-3 flex h-2.5 gap-[3px]">
@@ -124,13 +92,13 @@ export function DebtsView({ snapshot, gateway, oculto = false, detalhe, onAbrirD
 
           <div className="mt-3">
             <Segmentos rotulo="Mostrar" valor={quitadas ? "quitadas" : "abertas"} onMudar={v => setQuitadas(v === "quitadas")}
-              opcoes={[{ valor: "abertas", rotulo: `Em aberto (${abertas.length})` }, { valor: "quitadas", rotulo: `Quitadas (${pagas.length})` }]} />
+              opcoes={[{ valor: "abertas", rotulo: `Em aberto (${abertas.length})` }, { valor: "quitadas", rotulo: `Pagas (${pagas.length})` }]} />
           </div>
 
           {snapshot.dividas.length > MUITAS_DIVIDAS && (
             <div className="gm-toque relative mt-3">
               <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
-              <Input type="search" aria-label="Buscar dívidas" placeholder="Buscar" value={busca} onChange={e => setBusca(e.target.value)} className="bg-card pl-11 [--density-control-text:1rem] dark:bg-card" />
+              <Input type="search" aria-label="Buscar contas" placeholder="Buscar" value={busca} onChange={e => setBusca(e.target.value)} className="bg-card pl-11 [--density-control-text:1rem] dark:bg-card" />
             </div>
           )}
 
@@ -144,7 +112,7 @@ export function DebtsView({ snapshot, gateway, oculto = false, detalhe, onAbrirD
             </ul>
           ) : (
             <p className="px-1 py-8 text-center text-[15px] text-muted-foreground">
-              {termo ? "Nada combina com a busca." : quitadas ? "Quando você quitar uma dívida, ela aparece aqui." : "Você não deve nada. Tudo quitado."}
+              {termo ? "Nada combina com a busca." : quitadas ? "Quando você pagar uma conta inteira, ela aparece aqui." : "Nada em aberto. Está tudo pago."}
             </p>
           )}
         </>
@@ -162,11 +130,11 @@ function LinhaDivida({ divida: d, hoje, valor, onAbrir }: { divida: DividaResumo
     <button type="button" data-testid={`debt-card-${d.id}`} onClick={onAbrir} className="block w-full py-3.5 text-left focus-visible:outline-2 focus-visible:outline-ring">
       <span className="flex justify-between gap-3">
         <span className="min-w-0 text-base font-semibold leading-snug [overflow-wrap:anywhere]">{d.descricao}</span>
-        <span className="shrink-0 whitespace-nowrap text-base font-semibold tabular-nums">{valor(quitada ? d.valorOriginalCentavos : parcela?.restanteCentavos ?? d.saldoRestanteCentavos)}</span>
+        <span className="shrink-0 whitespace-nowrap text-base font-semibold tabular-nums">{!quitada && d.contaFixa?.valorEstimado && <span className="text-sm font-normal text-muted-foreground">cerca de </span>}{valor(quitada ? d.valorOriginalCentavos : parcela?.restanteCentavos ?? d.saldoRestanteCentavos)}</span>
       </span>
       <span className="mt-0.5 flex justify-between gap-3 text-sm text-muted-foreground">
-        <span className="min-w-0">{quitada ? (d.parcelasTotal > 1 ? `${d.parcelasTotal} parcelas pagas` : d.credor) : parcela ? `Parcela ${parcela.numero} de ${d.parcelasTotal}` : "Uma vez só"}</span>
-        {quitada ? <span className="shrink-0 font-semibold text-primary">Quitada</span>
+        <span className="min-w-0">{quitada ? (d.parcelasTotal > 1 ? `${d.parcelasTotal} parcelas pagas` : d.contaFixa ? "Conta fixa" : d.credor) : parcela ? `Parcela ${parcela.numero} de ${d.parcelasTotal}` : d.contaFixa ? "Conta fixa" : "Uma vez só"}</span>
+        {quitada ? <span className="shrink-0 font-semibold text-primary">Paga</span>
           : <span className={cn("shrink-0 tabular-nums", tom === "atraso" && TOM_PRAZO.atraso)}>{tom === "atraso" ? "Venceu " : ""}{formatarDataBR(d.vencimento).slice(0, 5)}</span>}
       </span>
       {!quitada && d.parcelasTotal > 1 && (
@@ -179,14 +147,15 @@ function LinhaDivida({ divida: d, hoje, valor, onAbrir }: { divida: DividaResumo
   )
 }
 
-/** Uma dívida aberta: cada parcela é uma folha destacável. */
-function Carne({ divida: d, hoje, valor, oculto, onVoltar, onPagar }: {
+/** Uma conta aberta: quando é parcelada, cada parcela é uma folha destacável. */
+function Carne({ divida: d, hoje, valor, oculto, onVoltar, onPagar, onTirar }: {
   divida: DividaResumo
   hoje: string
   valor: (centavos: string) => string
   oculto: boolean
   onVoltar: () => void
   onPagar: (quitar: boolean, editar?: boolean) => void
+  onTirar?: () => void
 }) {
   const [historico, setHistorico] = React.useState(false)
   const [verTodas, setVerTodas] = React.useState(false)
@@ -204,7 +173,7 @@ function Carne({ divida: d, hoje, valor, oculto, onVoltar, onPagar }: {
 
   return (
     <>
-      <CabecalhoDetalhe titulo={d.descricao} detalhe={d.credor} onVoltar={onVoltar}>
+      <CabecalhoDetalhe titulo={d.descricao} detalhe={d.credor === d.descricao ? undefined : d.credor} onVoltar={onVoltar}>
         <DropdownMenu>
           <DropdownMenuTrigger aria-label="Mais opções" className="grid size-12 shrink-0 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-ring">
             <EllipsisVertical className="size-6" />
@@ -212,19 +181,21 @@ function Carne({ divida: d, hoje, valor, oculto, onVoltar, onPagar }: {
           <DropdownMenuContent align="end" className="min-w-56 rounded-2xl p-1.5">
             {!quitada && <DropdownMenuItem className="min-h-12 rounded-xl px-3 text-[15px]" onSelect={() => onPagar(false, true)}>Pagar outro valor</DropdownMenuItem>}
             <DropdownMenuItem className="min-h-12 rounded-xl px-3 text-[15px]" onSelect={() => setHistorico(true)}>Ver histórico</DropdownMenuItem>
+            {onTirar && <DropdownMenuItem data-testid="conta-tirar" className="min-h-12 rounded-xl px-3 text-[15px]" onSelect={onTirar}>Tirar da lista</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </CabecalhoDetalhe>
 
-      <section aria-label="Resumo da dívida" className="px-0.5">
-        <p className="text-[15px] text-muted-foreground">{quitada ? "Tudo pago" : "Falta pagar"}</p>
+      <section aria-label="Resumo da conta" className="px-0.5">
+        <p className="text-[15px] text-muted-foreground">{quitada ? "Tudo pago" : d.contaFixa?.valorEstimado ? "Valor previsto" : "Falta pagar"}</p>
         <ValorGrande centavos={quitada ? d.valorOriginalCentavos : d.saldoRestanteCentavos} oculto={oculto} className="text-[2.5rem] leading-tight" classeCifra="text-2xl text-muted-foreground" />
         {d.parcelasTotal > 1 && <TracosParcelas total={d.parcelasTotal} pagas={d.parcelasPagas} className="mt-3 h-3" />}
         <p className={cn("mt-2 text-sm", folhas.length || quitada ? "text-muted-foreground" : TOM_PRAZO[prazo.tom])}>
-          {quitada ? (d.parcelasTotal > 1 ? `As ${d.parcelasTotal} parcelas foram pagas.` : "Dívida quitada.")
+          {quitada ? (d.parcelasTotal > 1 ? `As ${d.parcelasTotal} parcelas foram pagas.` : "Conta paga.")
             : !folhas.length ? `${prazo.texto}.`
               : `${d.parcelasPagas} ${d.parcelasPagas === 1 ? "paga" : "pagas"}, ${abertas} pela frente.${fim ? ` Termina em ${nomeDoMes(fim)} de ${fim.slice(0, 4)}.` : ""}`}
         </p>
+        {!quitada && d.contaFixa && <p className="mt-1 text-sm text-muted-foreground">Conta fixa: entra sozinha na lista a cada vez.{d.contaFixa.valorEstimado && " Você informa o valor certo ao pagar."}</p>}
       </section>
 
       {folhas.length > 0 && (
@@ -253,7 +224,7 @@ function Carne({ divida: d, hoje, valor, oculto, onVoltar, onPagar }: {
         </RodapeAcao>
       )}
 
-      <Folha aberta={historico} onFechar={() => setHistorico(false)} titulo="Histórico" descricao="Dados da dívida e pagamentos registrados.">
+      <Folha aberta={historico} onFechar={() => setHistorico(false)} titulo="Histórico" descricao="Dados da conta e pagamentos registrados.">
         <dl className="mt-3 grid gap-2 text-[15px]">
           {[["Valor original", valor(d.valorOriginalCentavos)], ["Já pagou", valor(d.valorPagoCentavos)], ["Categoria", d.categoriaNome], ...(d.observacao ? [["Observação", d.observacao]] : [])].map(([rotulo, texto]) => (
             <div key={rotulo} className="flex justify-between gap-4"><dt className="text-muted-foreground">{rotulo}</dt><dd className="min-w-0 text-right font-semibold [overflow-wrap:anywhere]">{texto}</dd></div>
@@ -263,7 +234,7 @@ function Carne({ divida: d, hoje, valor, oculto, onVoltar, onPagar }: {
           {[...d.historico].reverse().map(h => (
             <li key={h.id} className="flex items-start justify-between gap-3 py-3">
               <div className="min-w-0">
-                <p className="text-[15px] font-semibold">{h.tipo === "QUITACAO" ? "Quitação" : h.tipo === "PAGAMENTO_PARCIAL" ? "Pagamento" : "Dívida registrada"}</p>
+                <p className="text-[15px] font-semibold">{h.tipo === "QUITACAO" ? "Quitação" : h.tipo === "PAGAMENTO_PARCIAL" ? "Pagamento" : "Conta registrada"}</p>
                 <p className="text-sm text-muted-foreground">{[formatarDataBR(h.dataPagamento), h.formaPagamento && rotuloMeioPagamento(h.formaPagamento), h.carteiraNome].filter(Boolean).join(" · ")}</p>
                 {h.observacao && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{h.observacao}</p>}
                 {h.documentoId && <p className="text-sm font-semibold text-primary">Com comprovante</p>}

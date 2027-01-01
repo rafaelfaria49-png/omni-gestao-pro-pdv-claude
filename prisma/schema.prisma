@@ -112,6 +112,7 @@ model Store {
   adminUserStores        AdminUserStore[]
   financeiroPerfil       FinanceiroPerfil?
   categoriasGastos       CategoriaGasto[]
+  gmRecorrencias         GmRecorrencia[]
   omniAgentCommands      OmniAgentCommand[]
   omniAgentAutomations   OmniAgentAutomation[]
   omniAgentConfig        OmniAgentConfig?
@@ -2476,6 +2477,7 @@ model FinanceiroPerfil {
   eventosOperacao FinanceiroOperacaoEvento[]
   outbox GastoOutbox[]
   conversasWeb GmAssistWebConversa[]
+  recorrencias GmRecorrencia[]
 }
 
 model GmAssistWebConversa {
@@ -2503,11 +2505,14 @@ model CategoriaGasto {
   nomeNormalizado String
   natureza        String
   ativo           Boolean @default(true)
+  /// Quanto pretende gastar por mês nesta categoria. Só avisa; nunca impede um lançamento.
+  limiteMensalCentavos Decimal? @db.Decimal(20, 0)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   titulosPagar    ContaPagarTitulo[]
   titulosReceber  ContaReceberTitulo[]
   movimentacoes  MovimentacaoFinanceira[]
+  recorrencias   GmRecorrencia[]
 
   @@unique([id, perfilId])
   @@unique([perfilId, nomeNormalizado, natureza])
@@ -6205,6 +6210,38 @@ model StockAtomicCommand {
   @@unique([id, storeId, productId], map: "stock_atomic_command_scope_key")
   @@index([storeId, productId, txTag], map: "stock_atomic_pending_idx")
   @@map("stock_atomic_commands")
+}
+
+/// Conta fixa do Gestor Money: cada vencimento vira um título comum (`lib/gastos/recorrencias.ts`).
+model GmRecorrencia {
+  id            String           @id
+  perfilId      String
+  perfil        FinanceiroPerfil @relation(fields: [perfilId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  storeId       String?
+  store         Store?           @relation(fields: [storeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// PAGAR | RECEBER
+  natureza      String
+  descricao     String
+  contraparte   String?
+  valorCentavos Decimal          @db.Decimal(20, 0)
+  /// Água, luz…: o valor é uma previsão e quem paga informa o da conta.
+  valorVaria    Boolean          @default(false)
+  categoriaId   String?
+  categoria     CategoriaGasto?  @relation(fields: [categoriaId, perfilId], references: [id, perfilId], onDelete: Restrict, onUpdate: Restrict)
+  /// SEMANAL | MENSAL | ANUAL
+  frequencia    String           @default("MENSAL")
+  /// Dia escolhido (1–31). Mês mais curto usa o último dia, sem perder o dia original.
+  dia           Int
+  /// Próximo vencimento que ainda não virou título.
+  proximoEm     DateTime         @db.Date
+  fimEm         DateTime?        @db.Date
+  ativo         Boolean          @default(true)
+  criadoPorId   String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([perfilId, ativo, proximoEm])
+  @@map("gm_recorrencias")
 }
 
 // ---------------------------------------------------------------------------

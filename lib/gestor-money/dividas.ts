@@ -48,6 +48,7 @@ export function vencimentosDaDivida(d: DividaResumo, hoje: string): ProximoVenci
       diasRestantes: dias,
       vencido: dias < 0,
       status: dias < 0 ? "vencida" : d.status,
+      ...(d.contaFixa?.valorEstimado ? { valorEstimado: true } : {}),
     }
   })
 }

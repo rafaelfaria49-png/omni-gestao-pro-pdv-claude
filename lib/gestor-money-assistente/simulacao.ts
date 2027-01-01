@@ -72,7 +72,16 @@ export class CadastrosSimulados implements PortaCadastros {
     return this.porPerfil[ctx.perfilId] ?? { contas: [], categorias: [], cartoes: [], ciclos: {}, titulos: [] }
   }
   async listarContas(ctx: unknown) { return this.de(ctx).contas }
-  async listarCategorias(ctx: unknown) { return this.de(ctx).categorias }
+  private novas = new Map<string, CategoriaResumo[]>()
+  private categoriasDe(ctx: unknown) { return [...this.de(ctx).categorias, ...(this.auth.reconhece(ctx) && this.novas.get(ctx.perfilId) || [])] }
+  async listarCategorias(ctx: unknown) { return this.categoriasDe(ctx) }
+  async criarCategoria(ctx: unknown, nome: string) {
+    const existente = this.categoriasDe(ctx).find(c => c.nome === nome)
+    if (existente || !this.auth.reconhece(ctx)) return existente ?? { id: "", nome }
+    const nova = { id: `cat_nova_${ctx.perfilId}_${nome}`, nome }
+    this.novas.set(ctx.perfilId, [...(this.novas.get(ctx.perfilId) ?? []), nova])
+    return nova
+  }
   async listarCartoes(ctx: unknown) { return this.de(ctx).cartoes }
   async listarTitulosAbertos(ctx: unknown) { return this.de(ctx).titulos }
   async listarFaturas(ctx: unknown) { return this.de(ctx).faturas ?? [] }

@@ -1,6 +1,8 @@
 import type { CartaoConfirmacaoWeb } from "@/lib/gestor-money/conversation"
 import { dividirParcelas } from "../mapeamento-g004"
 import { FORMA_ROTULO, presumidoNoRascunho } from "../motor"
+import { categoriaReconhecida } from "../categorias"
+import { rotuloRepeticaoDita } from "../planejamento"
 import { formatarCentavos, formatarDataCivil, maiuscula } from "../texto"
 import type { IntencaoEscrita, Rascunho } from "../tipos"
 
@@ -14,6 +16,8 @@ const ROTULOS: Record<IntencaoEscrita, { titulo: string; acao: string; tipo: Car
   RECEITA: { titulo: "Entrada", acao: "Confirmar entrada", tipo: "entrada" },
   RECEBIMENTO: { titulo: "Recebimento", acao: "Confirmar recebimento", tipo: "entrada" },
   TRANSFERENCIA: { titulo: "Transferência entre contas", acao: "Confirmar transferência", tipo: "transferencia" },
+  CONTA_FIXA: { titulo: "Conta fixa", acao: "Criar conta fixa", tipo: "saida" },
+  LIMITE_CATEGORIA: { titulo: "Limite do mês", acao: "Salvar limite", tipo: "transferencia" },
 }
 
 /** O mesmo rascunho do resumo em texto, em campos: a tela mostra exatamente o que será gravado. */
@@ -22,6 +26,7 @@ export function cartaoConfirmacao(r: Rascunho, hoje: string): CartaoConfirmacaoW
   if (!d.valorCentavos) return undefined
   const linhas: CartaoConfirmacaoWeb["linhas"] = []
   const linha = (rotulo: string, valor?: string) => { if (valor) linhas.push({ rotulo, valor }) }
+  if (r.intencao === "CONTA_FIXA" || r.intencao === "LIMITE_CATEGORIA") return cartaoPlanejamento(r, d.valorCentavos)
 
   linha("Conta paga", r.intencao === "PAGAMENTO" ? d.tituloDescricao : undefined)
   linha("Conta recebida", r.intencao === "RECEBIMENTO" ? d.tituloDescricao : undefined)
@@ -44,7 +49,7 @@ export function cartaoConfirmacao(r: Rascunho, hoje: string): CartaoConfirmacaoW
   }
   if (r.intencao === "DIVIDA") linha(emParcelas ? "Primeiro vencimento" : "Vencimento", d.vencimento && formatarDataCivil(d.vencimento))
   else linha("Data", !d.dataEconomica || d.dataEconomica === hoje ? "Hoje" : formatarDataCivil(d.dataEconomica))
-  linha("Categoria", d.categoria && (d.categoriaId ? d.categoria : "Sem categoria"))
+  linha("Categoria", nomeDaCategoria(d))
   linha("Perfil", r.perfilRotulo)
 
   const avisos: string[] = []
@@ -52,15 +57,41 @@ export function cartaoConfirmacao(r: Rascunho, hoje: string): CartaoConfirmacaoW
   if (troco && BigInt(troco.entregueCentavos) - BigInt(troco.trocoCentavos) === BigInt(d.valorCentavos)) {
     avisos.push(`Você entregou ${formatarCentavos(troco.entregueCentavos)} e recebeu ${formatarCentavos(troco.trocoCentavos)} de troco.`)
   }
-  if (d.categoria && !d.categoriaId) avisos.push(`A categoria “${d.categoria}” não está cadastrada.`)
+  if (categoriaSemCadastro(d)) avisos.push(categoriaSemCadastro(d)!)
   if (r.intencao === "TRANSFERENCIA") avisos.push("Não conta como receita nem despesa.")
 
+  return montar(r, d.valorCentavos, linhas, avisos)
+}
+
+type DadosCategoria = Pick<Rascunho["dados"], "categoria" | "categoriaId">
+/** As reconhecidas são criadas ao confirmar; nome livre fica sem categoria. */
+const nomeDaCategoria = (d: DadosCategoria) => d.categoria && (d.categoriaId ? d.categoria : categoriaReconhecida(d.categoria) ? `${d.categoria} (nova)` : "Sem categoria")
+const categoriaSemCadastro = (d: DadosCategoria) => d.categoria && !d.categoriaId && !categoriaReconhecida(d.categoria) ? `A categoria “${d.categoria}” não está cadastrada.` : undefined
+
+function montar(r: Rascunho, valorCentavos: string, linhas: CartaoConfirmacaoWeb["linhas"], avisos: string[], extra: Partial<CartaoConfirmacaoWeb> = {}): CartaoConfirmacaoWeb {
   const presumido = presumidoNoRascunho(r)
-  const { titulo, acao, tipo } = ROTULOS[r.intencao]
   return {
-    titulo, acao, tipo, valorCentavos: d.valorCentavos, linhas, avisos,
-    ...(d.contraparte ? { contraparte: d.contraparte } : {}),
+    ...ROTULOS[r.intencao], valorCentavos, linhas, avisos,
+    ...(r.dados.contraparte ? { contraparte: r.dados.contraparte } : {}),
     ...(presumido ? { presumido } : {}),
     ...(r.avisoDuplicidade ? { alerta: r.avisoDuplicidade } : {}),
+    ...extra,
   }
+}
+
+function cartaoPlanejamento(r: Rascunho, valorCentavos: string): CartaoConfirmacaoWeb {
+  const d = r.dados, perfil = { rotulo: "Perfil", valor: r.perfilRotulo ?? "" }
+  if (r.intencao === "LIMITE_CATEGORIA") {
+    return montar(r, valorCentavos, [{ rotulo: "Categoria", valor: nomeDaCategoria(d) ?? "" }, { rotulo: "Vale para", valor: "Todo mês" }, perfil], ["Você é avisado quando estiver perto de acabar."])
+  }
+  const entrada = d.natureza === "RECEBER"
+  return montar(r, valorCentavos, [
+    { rotulo: entrada ? "Entrada" : "Conta", valor: d.descricao ?? "" },
+    { rotulo: "Repete", valor: maiuscula(rotuloRepeticaoDita(d)) },
+    { rotulo: entrada ? "Primeira entrada" : "Primeiro vencimento", valor: d.vencimento ? formatarDataCivil(d.vencimento) : "" },
+    ...(d.valorVaria ? [{ rotulo: "Valor", valor: "Varia todo mês" }] : []),
+    ...(d.categoria ? [{ rotulo: "Categoria", valor: nomeDaCategoria(d)! }] : []),
+    perfil,
+  ], ["Ela entra sozinha na lista, 30 dias antes de vencer.", ...(categoriaSemCadastro(d) ? [categoriaSemCadastro(d)!] : [])],
+  entrada ? { titulo: "Entrada fixa", acao: "Criar entrada fixa", tipo: "entrada" } : {})
 }

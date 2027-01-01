@@ -30,7 +30,10 @@ import { POST as parearPOST } from "@/app/api/gestor-money/dispositivo/parear/ro
 import { GET as sessaoGET, DELETE as sessaoDELETE } from "@/app/api/gestor-money/dispositivo/sessao/route"
 import { PUT as permissoesPUT } from "@/app/api/gestor-money/dispositivo/permissoes/route"
 import { POST as capturasPOST } from "@/app/api/gestor-money/dispositivo/capturas/route"
+import { GET as lembretesGET } from "@/app/api/gestor-money/dispositivo/lembretes/route"
 import { chaveIdempotenciaCaptura } from "@/lib/gestor-money/dispositivos/captura"
+import { diaSaoPaulo } from "@/lib/gastos/operacao-schema"
+import { somarDiasCivis } from "@/lib/gastos/recorrencias-regra"
 import { declararDonoPessoalRls } from "@/lib/gastos/rls-contexto"
 
 /** Usuário sintético com perfil Pessoal (a central exige ao menos um perfil autorizado). */
@@ -115,6 +118,17 @@ function captura(over: Partial<{ tipo: string; valorCentavos: number; postTime: 
   }
 }
 
+/** Conta a pagar em aberto no perfil Pessoal de `u`, vencendo daqui a `dias`. */
+async function contaAPagar(u: string, dias: number) {
+  const vencimento = somarDiasCivis(diaSaoPaulo(new Date()), dias)
+  await prisma.$transaction(async (tx) => {
+    await declararDonoPessoalRls(tx, u)
+    const perfil = await tx.financeiroPerfil.findFirstOrThrow({ where: { ownerAdminUserId: u }, select: { id: true } })
+    await tx.contaPagarTitulo.create({ data: { perfilId: perfil.id, identidadePessoal: `gastos:pessoal:${perfil.id}:${randomUUID()}`, descricao: "Aluguel sigiloso",
+      valor: 1500, valorCentavos: "150000", precisaoStatus: "CENTAVOS", vencimento, vencimentoEm: new Date(`${vencimento}T00:00:00Z`) } })
+  })
+}
+
 describe.skipIf(!dbUrl)("Central de Conexões com PostgreSQL descartável", () => {
   const id = randomUUID().slice(0, 8)
   const ana = `gm-disp-ana-${id}`
@@ -164,6 +178,24 @@ describe.skipIf(!dbUrl)("Central de Conexões com PostgreSQL descartável", () =
     logar(u)
     expect((await conexoesGET()).status).toBe(403)
     expect((await pareamentoPOST()).status).toBe(403)
+  })
+
+  it("aviso diário: só as contas da pessoa, sem nome nem valor, e para quando o celular é desconectado", async () => {
+    const [caio, dora] = [`gm-disp-caio-${id}`, `gm-disp-dora-${id}`]
+    await criarUsuario(caio); await criarUsuario(dora)
+    const token = (await parear(await gerarCodigo(caio))).body.token as string
+    const ler = async (t?: string) => json(await lembretesGET(req(`${BASE}/dispositivo/lembretes`, { token: t })))
+    await contaAPagar(dora, 0)
+    await contaAPagar(caio, 12)
+    expect(await ler(token)).toMatchObject({ status: 200, body: { ok: true, lembrete: null } })
+    await contaAPagar(caio, -2); await contaAPagar(caio, 1)
+    const r = await ler(token)
+    expect(r.body.lembrete).toEqual({ titulo: "2 contas para pagar", texto: "1 atrasada e 1 vence amanhã" })
+    expect(r.cache).toContain("no-store")
+    expect(JSON.stringify(r.body)).not.toMatch(/sigiloso|1500|1\.500/)
+    expect((await ler()).status).toBe(401)
+    await sessaoDELETE(req(`${BASE}/dispositivo/sessao`, { method: "DELETE", token }))
+    expect((await ler(token)).status).toBe(401)
   })
 
   it("pareia uma única vez, guarda só hashes e o token autentica o aparelho", async () => {

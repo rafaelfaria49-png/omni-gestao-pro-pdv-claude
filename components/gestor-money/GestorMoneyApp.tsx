@@ -13,6 +13,8 @@ import {
   Fingerprint,
   Bot,
   ChevronRight,
+  CalendarSync,
+  ChartNoAxesCombined,
   CreditCard,
   FlaskConical,
   House,
@@ -65,6 +67,8 @@ import { DebtsView } from "./DebtsView"
 import { CreditCardsView } from "./CreditCardsView"
 import { AccountsWalletsView } from "./AccountsWalletsView"
 import { CategoriesView } from "./CategoriesView"
+import { ContasFixasView } from "./ContasFixasView"
+import { PrevisaoView } from "./PrevisaoView"
 import { ReportsView } from "./ReportsView"
 import { ReceiptsView } from "./ReceiptsView"
 import { AssistantSettingsView } from "./AssistantSettingsView"
@@ -77,6 +81,8 @@ export type GestorMoneySection =
   | "dashboard"
   | "movimentacoes"
   | "dividas"
+  | "fixas"
+  | "previsao"
   | "cartoes"
   | "contas"
   | "categorias"
@@ -93,7 +99,9 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: "dashboard", label: "Visão geral", shortLabel: "Início", icon: LayoutDashboard },
   { id: "movimentacoes", label: "Movimentos", shortLabel: "Movimentos", icon: ArrowLeftRight },
-  { id: "dividas", label: "Dívidas", shortLabel: "Dívidas", icon: Scale },
+  { id: "dividas", label: "Contas a pagar", shortLabel: "A pagar", icon: Scale },
+  { id: "fixas", label: "Contas fixas", shortLabel: "Fixas", icon: CalendarSync },
+  { id: "previsao", label: "Previsão do mês", shortLabel: "Previsão", icon: ChartNoAxesCombined },
   { id: "cartoes", label: "Cartões de Crédito", shortLabel: "Cartões", icon: CreditCard },
   { id: "contas", label: "Contas e Carteiras", shortLabel: "Contas", icon: Wallet },
   { id: "categorias", label: "Categorias", shortLabel: "Categorias", icon: Tag },
@@ -103,7 +111,7 @@ const NAV_ITEMS: Array<{
   { id: "conexoes", label: "Conexões", shortLabel: "Conexões", icon: Smartphone },
 ]
 
-const MOBILE_MAIS: GestorMoneySection[] = ["contas", "dividas", "categorias", "comprovantes", "relatorios", "conexoes"]
+const MOBILE_MAIS: GestorMoneySection[] = ["dividas", "fixas", "previsao", "contas", "categorias", "comprovantes", "relatorios", "conexoes"]
 /** Tela de dentro das Conexões: movimentações do banco à espera de conferência. */
 const PARA_CONFERIR = "conferir"
 
@@ -208,7 +216,6 @@ export function GestorMoneyApp({
   // Quick Entry modal & Mobile "More" sheet
   const [quickEntryOpen, setQuickEntryOpen] = React.useState(false)
   const [quickEntryTab, setQuickEntryTab] = React.useState<QuickEntryTab>("despesa")
-  const [quickEntryDividaId, setQuickEntryDividaId] = React.useState<string | undefined>(undefined)
   const [mobileMoreOpen, setMobileMoreOpen] = React.useState(false)
   const [quickEntryPreset, setQuickEntryPreset] = React.useState<QuickEntryPreset | undefined>(undefined)
   const [capturaEmLancamento, setCapturaEmLancamento] = React.useState<string | null>(null)
@@ -225,9 +232,10 @@ export function GestorMoneyApp({
     setMounted(true)
     setValoresOcultos(lerPreferencia(CHAVE_OCULTAR) === "1")
     setVersaoApp(versaoDoApp())
-    // Atalho vindo do app Android ("movimentações aguardando confirmação"): abre a central direto.
-    const inicial: EstadoHistoria = new URLSearchParams(window.location.search).get("secao") === "conexoes"
-      ? { gmSecao: "conexoes", gmDetalhe: PARA_CONFERIR } : { gmSecao: "dashboard" }
+    // Avisos do app Android abrem direto na conferência do banco ou em Contas a pagar.
+    const pedida = new URLSearchParams(window.location.search).get("secao")
+    const inicial: EstadoHistoria = pedida === "conexoes" ? { gmSecao: "conexoes", gmDetalhe: PARA_CONFERIR }
+      : { gmSecao: pedida === "dividas" ? "dividas" : "dashboard" }
     naHistoria.current = inicial
     setSection(inicial.gmSecao!)
     setDetalhe(inicial.gmDetalhe ?? null)
@@ -406,12 +414,8 @@ export function GestorMoneyApp({
     })
   }
 
-  const handleOpenQuickEntry = (
-    tab: QuickEntryTab = "despesa",
-    preset?: { dividaId?: string }
-  ) => {
+  const handleOpenQuickEntry = (tab: QuickEntryTab = "despesa") => {
     setQuickEntryTab(tab)
-    setQuickEntryDividaId(preset?.dividaId)
     setQuickEntryPreset(undefined)
     setCapturaEmLancamento(null)
     setQuickEntryOpen(true)
@@ -420,7 +424,6 @@ export function GestorMoneyApp({
   /** Abre o lançamento rápido preenchido com a movimentação capturada; nada é gravado até o usuário salvar. */
   const handleLancarCaptura = (c: CapturaPendente) => {
     setQuickEntryTab(c.direcao === "ENTRADA" ? "receita" : "despesa")
-    setQuickEntryDividaId(undefined)
     setQuickEntryPreset({
       descricao: c.descricao ?? `${c.instituicao} · ${c.direcao === "ENTRADA" ? "entrada" : "saída"}`,
       valorCentavos: c.valorCentavos,
@@ -720,7 +723,7 @@ export function GestorMoneyApp({
                     paraConferir={paraConferir}
                     oculto={valoresOcultos}
                     onAlternarOculto={alternarValores}
-                    onOpenQuickEntry={(t, preset) => handleOpenQuickEntry(t, preset)}
+                    onOpenQuickEntry={(t) => handleOpenQuickEntry(t)}
                     onNavigate={(target) => irPara(target, target === "conexoes" ? { detalhe: PARA_CONFERIR } : {})}
                     onAbrirMovimentos={abrirMovimentos}
                     onChanged={handleOperationSuccess}
@@ -738,6 +741,12 @@ export function GestorMoneyApp({
                     onOpenQuickEntry={(t) => handleOpenQuickEntry(t)}
                     onMutationSuccess={handleOperationSuccess}
                   />
+                )}
+                {section === "fixas" && (
+                  <ContasFixasView key={snapshot.perfil.perfilId} snapshot={snapshot} gateway={gateway} oculto={valoresOcultos} onMutationSuccess={handleOperationSuccess} />
+                )}
+                {section === "previsao" && (
+                  <PrevisaoView key={snapshot.perfil.perfilId} snapshot={snapshot} oculto={valoresOcultos} onContasFixas={() => irPara("fixas")} />
                 )}
                 {section === "cartoes" && (
                   <CreditCardsView
@@ -915,7 +924,6 @@ export function GestorMoneyApp({
           open={quickEntryOpen}
           onOpenChange={setQuickEntryOpen}
           initialTab={quickEntryTab}
-          presetDividaId={quickEntryDividaId}
           preset={quickEntryPreset}
           snapshot={snapshot}
           gateway={gateway}

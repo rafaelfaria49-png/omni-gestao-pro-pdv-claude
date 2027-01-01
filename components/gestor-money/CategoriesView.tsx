@@ -3,13 +3,16 @@
 import * as React from "react"
 import { Check, Loader2, Plus, Search, Tag } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { CategoriaGestorMoney, ConsultaFinanceiraSnapshot, NaturezaCategoria, OperacaoFeedback } from "@/lib/gestor-money/contracts"
+import { CATEGORIAS_SUGERIDAS, type CategoriaGestorMoney, type ConsultaFinanceiraSnapshot, type NaturezaCategoria, type OperacaoFeedback } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
-import { formatarCentavosBRL, hojeSaoPaulo, normalizarNomeCategoria, parseBigIntCentavos, somarCentavos } from "@/lib/gestor-money/money"
+import { formatarCentavosBRL, hojeSaoPaulo, normalizarNomeCategoria, parseBigIntCentavos, parseBRLParaCentavos, somarCentavos } from "@/lib/gestor-money/money"
+import { CATEGORIA_TAXA } from "@/lib/gastos/recebimentos-contas"
+import { situacaoDoLimite } from "@/lib/gestor-money/limites"
 import { diaCurto, nomeDoMes } from "@/lib/gestor-money/transactions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Campo, CARTAO, Erro, Folha, Linha, Recolhido, Segmentos, TituloTela } from "./pecas"
+import { BarraLimite, Campo, CARTAO, Erro, Folha, Linha, Recolhido, Segmentos, TituloTela } from "./pecas"
+import { centavosParaTexto } from "./QuickEntrySheet"
 import { CategoryIcon, EmptyStateCard, VALOR_OCULTO, ValorGrande } from "./shared"
 import { seletorDoPerfil } from "./TransactionSheet"
 
@@ -31,16 +34,25 @@ export function CategoriesView({ snapshot, gateway, oculto = false, onMutationSu
   const mes = nomeDoMes(hojeSaoPaulo(new Date(snapshot.asOf)))
 
   const daNatureza = snapshot.categorias.filter(c => c.natureza === natureza)
+  // A das taxas da maquininha nasce sozinha: um perfil só com ela ainda não escolheu as suas.
+  const soDoSistema = daNatureza.every(c => c.nome === CATEGORIA_TAXA)
   const termo = normalizarNomeCategoria(busca)
   const ativas = daNatureza.filter(c => c.ativo && (!termo || normalizarNomeCategoria(c.nome).includes(termo)))
     .sort((a, b) => Number(parseBigIntCentavos(b.totalPeriodoCentavos) - parseBigIntCentavos(a.totalPeriodoCentavos)) || a.nome.localeCompare(b.nome, "pt-BR"))
   const desligadas = daNatureza.filter(c => !c.ativo)
   const aberta = snapshot.categorias.find(c => c.id === abertaId)
 
+  const detalheDa = (c: CategoriaGestorMoney) => {
+    const limite = situacaoDoLimite(c)
+    if (limite && !oculto) return limite.tom === "atraso" ? <span className="font-semibold text-(--gm-atraso-texto)">Passou do limite de {valor(limite.limiteCentavos)}</span>
+      : <span className={cn(limite.tom === "aviso" && "font-semibold text-(--gm-aviso-texto)")}>{Math.round(limite.percentual)}% do limite de {valor(limite.limiteCentavos)}</span>
+    return c.quantidadeRegistros === 0 ? "Nada este mês" : `${c.quantidadeRegistros} ${c.quantidadeRegistros === 1 ? "lançamento" : "lançamentos"}`
+  }
+
   const linha = (c: CategoriaGestorMoney) => (
     <li key={c.id} className={cn(!c.ativo && "opacity-70")}>
       <Linha testid={`category-card-${c.id}`} icone={<CategoryIcon name={c.icone} />} titulo={c.nome} onClick={() => setAbertaId(c.id)}
-        detalhe={c.quantidadeRegistros === 0 ? "Nada este mês" : `${c.quantidadeRegistros} ${c.quantidadeRegistros === 1 ? "lançamento" : "lançamentos"}`}
+        detalhe={detalheDa(c)}
         valor={c.quantidadeRegistros === 0 ? undefined : valor(c.totalPeriodoCentavos)} />
     </li>
   )
@@ -57,11 +69,14 @@ export function CategoriesView({ snapshot, gateway, oculto = false, onMutationSu
         </div>
       )}
 
-      {daNatureza.length === 0 ? (
+      {soDoSistema && (
         <div className="mt-4">
-          <EmptyStateCard icon={<Tag className="size-5" />} title="Nenhuma categoria" description="Crie categorias para saber para onde o dinheiro vai." actionLabel="Criar categoria" onAction={() => setNova(true)} />
+          {natureza === "DESPESA"
+            ? <ComecarCategorias snapshot={snapshot} gateway={gateway} onPronto={onMutationSuccess} onCriarUma={() => setNova(true)} />
+            : <EmptyStateCard icon={<Tag className="size-5" />} title="Nenhuma categoria" description="Crie categorias para saber de onde o dinheiro vem." actionLabel="Criar categoria" onAction={() => setNova(true)} />}
         </div>
-      ) : (
+      )}
+      {daNatureza.length > 0 && (
         <>
           <p className="mt-4 flex justify-between gap-3 px-1 text-[15px] text-muted-foreground"><span>Em {mes}</span><span className="tabular-nums">{valor(somarCentavos(daNatureza.map(c => c.totalPeriodoCentavos)))}</span></p>
           {ativas.length > 0
@@ -80,6 +95,36 @@ export function CategoriesView({ snapshot, gateway, oculto = false, onMutationSu
       </Folha>
       <DetalheCategoria categoria={aberta} mes={mes} snapshot={snapshot} gateway={gateway} valor={valor} oculto={oculto} onFechar={() => setAbertaId(null)} onMutationSuccess={onMutationSuccess} />
     </div>
+  )
+}
+
+/** Perfil novo: as categorias mais comuns com um toque, em vez de uma por uma. */
+function ComecarCategorias({ snapshot, gateway, onPronto, onCriarUma }: {
+  snapshot: ConsultaFinanceiraSnapshot
+  gateway: GestorMoneyGateway
+  onPronto: (feedback: OperacaoFeedback) => Promise<void> | void
+  onCriarUma: () => void
+}) {
+  const [enviando, setEnviando] = React.useState(false)
+  const [erro, setErro] = React.useState<string | null>(null)
+  const sugeridas = CATEGORIAS_SUGERIDAS[snapshot.perfil.tipo]
+  const criar = async () => {
+    setErro(null)
+    setEnviando(true)
+    try {
+      await onPronto(await gateway.criarCategoriasSugeridas(seletorDoPerfil(snapshot)))
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Não foi possível criar as categorias.")
+    } finally {
+      setEnviando(false)
+    }
+  }
+  return (
+    <EmptyStateCard icon={<Tag className="size-5" />} title="Comece com as mais usadas" description={`${sugeridas.join(", ")}.`}
+      actionLabel={enviando ? "Criando…" : `Criar estas ${sugeridas.length}`} onAction={() => void criar()} disabledAction={enviando}>
+      <Button type="button" variant="ghost" disabled={enviando} className="mt-1 font-semibold" onClick={onCriarUma}>Prefiro criar uma por uma</Button>
+      {erro && <div className="mt-3 w-full"><Erro>{erro}</Erro></div>}
+    </EmptyStateCard>
   )
 }
 
@@ -119,6 +164,9 @@ function DetalheCategoria({ categoria, mes, snapshot, gateway, valor, oculto, on
     <Folha aberta={Boolean(categoria)} onFechar={() => { setErro(null); onFechar() }} titulo={atual.nome} descricao="Total e lançamentos do mês nesta categoria.">
       <p className="mt-2 text-sm text-muted-foreground">Em {mes}</p>
       <ValorGrande centavos={atual.totalPeriodoCentavos} oculto={oculto} className="text-[2.5rem] leading-tight" classeCifra="text-2xl text-muted-foreground" />
+      {atual.natureza === "DESPESA" && atual.ativo && !oculto && (
+        <LimiteDaCategoria key={`${atual.id}:${atual.limiteMensalCentavos}`} categoria={atual} snapshot={snapshot} gateway={gateway} onPronto={onMutationSuccess} />
+      )}
       {lancamentos.length > 0 && (
         <ul aria-label="Últimos lançamentos" className={cn(CARTAO, "mt-3 divide-y divide-border")}>
           {lancamentos.map(e => (
@@ -135,6 +183,57 @@ function DetalheCategoria({ categoria, mes, snapshot, gateway, valor, oculto, on
       </Button>
       {atual.ativo && <p className="mt-2 text-center text-sm text-muted-foreground">Ela sai das escolhas. Os lançamentos continuam guardados.</p>}
     </Folha>
+  )
+}
+
+/** Limite opcional: avisa no Início e ao lançar o gasto, sem impedir nada. */
+function LimiteDaCategoria({ categoria, snapshot, gateway, onPronto }: {
+  categoria: CategoriaGestorMoney
+  snapshot: ConsultaFinanceiraSnapshot
+  gateway: GestorMoneyGateway
+  onPronto: (feedback: OperacaoFeedback) => Promise<void> | void
+}) {
+  const situacao = situacaoDoLimite(categoria)
+  const [aberto, setAberto] = React.useState(false)
+  const [texto, setTexto] = React.useState(categoria.limiteMensalCentavos ? centavosParaTexto(categoria.limiteMensalCentavos) : "")
+  const [enviando, setEnviando] = React.useState(false)
+  const [erro, setErro] = React.useState<string | null>(null)
+
+  const salvar = async (limite: string | null) => {
+    setErro(null)
+    setEnviando(true)
+    try {
+      await onPronto(await gateway.definirLimiteCategoria(seletorDoPerfil(snapshot), categoria.id, limite))
+      setAberto(false)
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Não foi possível guardar o limite.")
+    } finally {
+      setEnviando(false)
+    }
+  }
+  const enviar = (e: React.FormEvent) => {
+    e.preventDefault()
+    const limite = parseBRLParaCentavos(texto)
+    if (!limite || parseBigIntCentavos(limite) <= BigInt(0)) return setErro("Informe um valor, como 400,00.")
+    void salvar(limite)
+  }
+
+  return (
+    <div className={cn(CARTAO, "mt-3 py-3.5")} data-testid="categoria-limite">
+      {situacao && <BarraLimite nome="Limite do mês" situacao={situacao} oculto={false} />}
+      {aberto ? (
+        <form onSubmit={enviar} className={cn("grid gap-3", situacao && "mt-3")}>
+          <Campo rotulo="Limite por mês (R$)">{id => <Input id={id} data-testid="categoria-limite-valor" autoFocus inputMode="decimal" placeholder="0,00" value={texto} onChange={e => setTexto(e.target.value)} className="bg-card font-semibold tabular-nums dark:bg-card" />}</Campo>
+          {erro && <Erro>{erro}</Erro>}
+          <Button type="submit" data-testid="categoria-limite-salvar" disabled={enviando} className="w-full font-semibold">{enviando ? <Loader2 className="size-5 motion-safe:animate-spin" /> : <Check className="size-5" />}Salvar limite</Button>
+          {situacao && <Button type="button" variant="ghost" disabled={enviando} className="w-full font-semibold" onClick={() => void salvar(null)}>Tirar o limite</Button>}
+        </form>
+      ) : (
+        <button type="button" data-testid="categoria-limite-abrir" onClick={() => setAberto(true)} className="flex min-h-11 w-full items-center justify-between gap-3 text-left text-[15px] font-semibold text-primary focus-visible:outline-2 focus-visible:outline-ring">
+          {situacao ? "Mudar o limite" : <span>Definir um limite por mês<span className="block text-sm font-normal text-muted-foreground">O app avisa quando estiver perto.</span></span>}
+        </button>
+      )}
+    </div>
   )
 }
 

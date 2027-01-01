@@ -9,7 +9,7 @@ import {
   editarCartaoGasto,
   planejarPagamentoFaturaGasto,
 } from "@/lib/gastos/cartoes"
-import { criarCategoriaGasto, definirCategoriaGastoAtiva } from "@/lib/gastos/categorias"
+import { criarCategoriaGasto, criarCategoriasDespesa, definirCategoriaGastoAtiva, definirLimiteCategoriaGasto } from "@/lib/gastos/categorias"
 import { acertarSaldoConta, criarContaFinanceira, definirContaFinanceiraAtiva } from "@/lib/gastos/contas"
 import { salvarRecebimentosContas } from "@/lib/gastos/recebimentos-config"
 import { extrairParcelasPayload, parcelasMensais } from "@/lib/gastos/parcelas"
@@ -27,6 +27,7 @@ import { hashOperacaoGasto, normalizarPropostaGasto, OperacaoGastoError, valorPr
 import { comLeituraFinanceira, FinanceiroReadError, leituraPerfilWhere } from "@/lib/gastos/read-scope"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import {
+  CATEGORIAS_SUGERIDAS,
   CONTA_PARA_TIPO_G002,
   criarCartaoInputSchema,
   criarCategoriaInputSchema,
@@ -58,7 +59,7 @@ import { GestorMoneyApiError } from "./auth-boundary"
 import { descreverBloqueioGateStorageG003 } from "./documents-adapter"
 
 /** Instante canônico (início do dia em America/Sao_Paulo) para a data civil informada na UI. */
-function instanteParaDataCivil(dataCivil: string): string {
+export function instanteParaDataCivil(dataCivil: string): string {
   try {
     return inicioDiaSaoPauloIso(dataCivil)
   } catch (error) {
@@ -87,7 +88,7 @@ function chavePropostaG004(chave?: string): string {
  * Aplica proposta canônica G004 seguindo o ciclo obrigatório:
  * `prepararRevisaoGasto` -> `aplicarOperacaoGasto` com chave de idempotência explícita.
  */
-async function executarPropostaG004(
+export async function executarPropostaG004(
   ctx: FinanceiroContextoAutorizado,
   proposta: PropostaGasto,
   chaveIdempotencia?: string
@@ -436,6 +437,11 @@ export async function criarCategoriaReal(
   }
 }
 
+export async function criarCategoriasSugeridasReal(ctx: FinanceiroContextoAutorizado): Promise<OperacaoFeedback> {
+  await criarCategoriasDespesa(ctx, CATEGORIAS_SUGERIDAS[ctx.tipo])
+  return { ok: true, operacaoId: ctx.perfilId, contratoG004: "G002_CATEGORIA_CRIAR", mensagem: "Categorias criadas." }
+}
+
 export async function alternarCategoriaAtivaReal(
   ctx: FinanceiroContextoAutorizado,
   categoriaId: string,
@@ -447,6 +453,20 @@ export async function alternarCategoriaAtivaReal(
     operacaoId: row.id,
     contratoG004: "G002_CATEGORIA_ATIVAR",
     mensagem: ativo ? `Categoria "${row.nome}" ativada.` : `Categoria "${row.nome}" pausada.`,
+  }
+}
+
+export async function definirLimiteCategoriaReal(
+  ctx: FinanceiroContextoAutorizado,
+  categoriaId: string,
+  limiteMensalCentavos: string | null
+): Promise<OperacaoFeedback> {
+  const row = await definirLimiteCategoriaGasto(ctx, { id: categoriaId, limiteMensalCentavos })
+  return {
+    ok: true,
+    operacaoId: row.id,
+    contratoG004: "G002_CATEGORIA_LIMITE",
+    mensagem: limiteMensalCentavos ? `Limite de ${row.nome} salvo.` : `Limite de ${row.nome} retirado.`,
   }
 }
 

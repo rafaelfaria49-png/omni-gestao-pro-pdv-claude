@@ -3,6 +3,7 @@ import {
   requireGestorMoneyApiContext,
   respostaPrivadaJson,
 } from "@/lib/gestor-money/server/auth-boundary"
+import { gerarRecorrenciasPendentes } from "@/lib/gastos/recorrencias"
 import { obterSnapshotReal } from "@/lib/gestor-money/server/snapshot-adapter"
 
 export const runtime = "nodejs"
@@ -27,6 +28,10 @@ export async function GET(req: Request) {
 
   const authRes = await requireGestorMoneyApiContext(seletor, "view")
   if (!authRes.ok) return authRes.response
+
+  // As contas fixas do mês entram na lista aqui. Se falhar, a tela abre com o que já existe e tenta na próxima vez.
+  await gerarRecorrenciasPendentes(authRes.contexto)
+    .catch((erro: unknown) => console.error("[gestor-money] contas_fixas", erro instanceof Error ? erro.name : "erro"))
 
   try {
     const snapshot = await obterSnapshotReal(authRes.contexto, { dataInicio, dataFim })

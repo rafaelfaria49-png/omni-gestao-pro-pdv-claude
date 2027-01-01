@@ -36,6 +36,7 @@ import {
   listarPerfisDoUsuario,
   vendasComerciaisGestorMoney,
 } from "../adaptador-servidor"
+import { planejamentoServidor } from "../planejamento-servidor"
 import type { EntradaConversa } from "../entradas"
 import { criarInterpreteOpenAI } from "../interpretacao-ia"
 import { comLimiteHorario } from "../limite-ia"
@@ -212,6 +213,10 @@ function dependenciasMotor(
     consulta: consultaG005,
     interpreteIA: comLimiteHorario(app, criarInterpreteOpenAI(d.env ?? process.env), d.agora),
     execucao: execucaoComOrigem(fila, app, inboxId, d.execucao ?? execucaoG004, d.env ?? process.env, piloto),
+    planejamento: !piloto ? planejamentoServidor : { ...planejamentoServidor,
+      // Mesma conferência do G004: a mensagem precisa vir da sessão do piloto que está aberta agora.
+      aplicar: async (ctx, input) => await origemVigenteDoPiloto(fila, piloto.config, inboxId ?? "", piloto.vinculo.id)
+        ? planejamentoServidor.aplicar(ctx, input) : { ok: false, tipo: inboxId ? "DEFINITIVO" : "INCERTO", codigo: "acesso_negado" } },
     ...(piloto ? { exigirRespostaConfirmacao: true } : {}),
     repositorio: repositorioConversaPg(app),
     agora: d.agora ?? (() => new Date()),
@@ -224,7 +229,7 @@ function dependenciasMotor(
 }
 
 /** O resultado de escrita sai pela outbox G006 (pós-COMMIT): aqui não se duplica a mensagem de sucesso. */
-const mensagensParaFila = (r: RespostaAssistente) => (r.codigo === "registrado" ? [] : r.mensagens)
+const mensagensParaFila = (r: RespostaAssistente) => (r.codigo === "registrado" ? r.avisoLimite ? [r.avisoLimite] : [] : r.mensagens)
 
 class ErroMidiaTransitorio extends Error {
   readonly codigo: string
