@@ -72,6 +72,7 @@ import {
   type PixQrKind,
 } from "@/lib/fiscal/payment/pix-qr-kind"
 import { sumCashTendered } from "@/lib/pdv-payments"
+import { CapturaDocumentoCliente } from "./captura-documento-cliente"
 import { ParcelasCreditoSelect } from "./parcelas-credito-select"
 import {
   FINALIZE_IN_FLIGHT_FEEDBACK,
@@ -350,7 +351,6 @@ export function PaymentModal({
   const [aPrazoPrimeiroVencDate, setAPrazoPrimeiroVencDate] = useState("") // YYYY-MM-DD
   const [aPrazoObs, setAPrazoObs] = useState("")
   const [showMerchantPanel, setShowMerchantPanel] = useState(false)
-  const [cpfDraft, setCpfDraft] = useState("")
   const [cartaoLiberado, setCartaoLiberado] = useState(true)
   const [maquininhasAtivasPdv, setMaquininhasAtivasPdv] = useState<MaquininhaConfig[]>([])
   const [maquininhaPdvId, setMaquininhaPdvId] = useState("")
@@ -381,16 +381,20 @@ export function PaymentModal({
   const finalConfirmBusyRef = useRef(false)
 
   useEffect(() => {
-    if (!isOpen) {
-      setCpfDraft("")
-      setIsConfirming(false)
-      finalConfirmBusyRef.current = false
-      return
-    }
-    setCpfDraft(selectedCustomer?.cpf?.trim() ?? "")
-  }, [isOpen, selectedCustomer?.id, selectedCustomer?.cpf])
+    if (isOpen) return
+    setIsConfirming(false)
+    finalConfirmBusyRef.current = false
+  }, [isOpen])
 
-  const cpfEfetivo = cpfDraft.trim() || selectedCustomer?.cpf?.trim() || ""
+  /** Só vale o documento já gravado no cliente: o que está sendo digitado não libera a venda. */
+  const cpfEfetivo = selectedCustomer?.cpf?.trim() ?? ""
+  const documentoSalvo = useCallback(
+    (clienteId: string, documento: string) => {
+      onCustomerCpfUpdate?.(clienteId, documento)
+      toast({ title: "Documento salvo", description: "CPF/CNPJ gravado no cadastro do cliente." })
+    },
+    [onCustomerCpfUpdate, toast],
+  )
 
   const formasPagamento = pdvParams.formasPagamento ?? []
   const formasModal = useMemo(() => {
@@ -411,7 +415,12 @@ export function PaymentModal({
   )
 
   const guardFormaRules = useCallback(
-    (forma: FormaPagamentoConfig | undefined, type: PaymentMethodType): boolean => {
+    (
+      forma: FormaPagamentoConfig | undefined,
+      type: PaymentMethodType,
+      /** Só ESCOLHER a prazo/carnê: abre o quadro do CPF em vez de barrar. Confirmar segue barrado. */
+      aoEscolher = false,
+    ): boolean => {
       const exigirCliente =
         forma?.exigirCliente ??
         (type === "a_prazo" || type === "carne")
@@ -429,7 +438,8 @@ export function PaymentModal({
         return false
       }
       const exigirCpf = forma?.exigirCpf ?? (type === "a_prazo" || type === "carne")
-      if (exigirCpf && selectedCustomer && !documentoClienteValido(cpfEfetivo)) {
+      const capturaAbreAoEscolher = aoEscolher && (type === "a_prazo" || type === "carne")
+      if (exigirCpf && !capturaAbreAoEscolher && selectedCustomer && !documentoClienteValido(cpfEfetivo)) {
         toast({
           variant: "destructive",
           title: "CPF/CNPJ obrigatório",
@@ -1313,7 +1323,7 @@ export function PaymentModal({
   /** Aplica a forma escolhida (clique ou Enter). Mesma regra do botão do grid clássico. */
   const activateForma = useCallback(
     (forma: FormaPagamentoConfig, runtime: PaymentMethodType) => {
-      if (!guardFormaRules(forma, runtime)) return
+      if (!guardFormaRules(forma, runtime, true)) return
       if (runtime === "a_prazo") {
         setSelectedType("a_prazo")
         if (!aPrazoPrimeiroVencDate) {
@@ -1658,44 +1668,12 @@ export function PaymentModal({
               )}
 
               {exibirCapturaCpf && selectedCustomer && (
-                <Card className="border-amber-500/50 bg-amber-500/10">
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-base text-amber-950 dark:text-amber-100">
-                      CPF ou CNPJ obrigatório (carnê / à prazo)
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <p className="text-sm text-muted-foreground">
-                      Cliente <strong>{selectedCustomer.name}</strong> não possui documento válido. Informe o CPF (11 dígitos) ou CNPJ (14 dígitos).
-                    </p>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                      <div className="flex-1 space-y-1">
-                        <Label>CPF ou CNPJ</Label>
-                        <Input
-                          className="h-11 bg-background"
-                          placeholder="Somente números"
-                          value={cpfDraft}
-                          onChange={(e) => setCpfDraft(e.target.value)}
-                          inputMode="numeric"
-                          autoComplete="off"
-                        />
-                      </div>
-                      <Button
-                        type="button"
-                        className="shrink-0"
-                        disabled={!documentoClienteValido(cpfDraft)}
-                        onClick={() => {
-                          const d = normalizeDocDigits(cpfDraft)
-                          if (!selectedCustomer || !documentoClienteValido(d)) return
-                          onCustomerCpfUpdate?.(selectedCustomer.id, d)
-                          toast({ title: "Documento salvo", description: "CPF/CNPJ atualizado no cadastro do cliente." })
-                        }}
-                      >
-                        Salvar
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
+                <CapturaDocumentoCliente
+                  key={selectedCustomer.id}
+                  storeId={storeIdForPdv}
+                  cliente={selectedCustomer}
+                  onSalvo={documentoSalvo}
+                />
               )}
 
               {faltaPagar > 0 && (
@@ -2224,45 +2202,12 @@ export function PaymentModal({
           )}
 
           {exibirCapturaCpf && selectedCustomer && (
-            <Card className="border-amber-500/50 bg-amber-500/10">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base text-amber-950 dark:text-amber-100">
-                  CPF ou CNPJ obrigatório (carnê / à prazo)
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <p className="text-sm text-muted-foreground">
-                  Cliente <strong>{selectedCustomer.name}</strong> não possui documento válido. Informe o CPF (11 dígitos) ou
-                  CNPJ (14 dígitos) para continuar.
-                </p>
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                  <div className="flex-1 space-y-1">
-                    <Label>CPF ou CNPJ</Label>
-                    <Input
-                      className="h-11 bg-background"
-                      placeholder="Somente números"
-                      value={cpfDraft}
-                      onChange={(e) => setCpfDraft(e.target.value)}
-                      inputMode="numeric"
-                      autoComplete="off"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    className="shrink-0"
-                    disabled={!documentoClienteValido(cpfDraft)}
-                    onClick={() => {
-                      const d = normalizeDocDigits(cpfDraft)
-                      if (!selectedCustomer || !documentoClienteValido(d)) return
-                      onCustomerCpfUpdate?.(selectedCustomer.id, d)
-                      toast({ title: "Documento salvo", description: "CPF/CNPJ atualizado no cadastro do cliente." })
-                    }}
-                  >
-                    Salvar no cadastro
-                  </Button>
-              </div>
-            </CardContent>
-          </Card>
+            <CapturaDocumentoCliente
+              key={selectedCustomer.id}
+              storeId={storeIdForPdv}
+              cliente={selectedCustomer}
+              onSalvo={documentoSalvo}
+            />
           )}
 
           {/* Status de Pagamento */}
@@ -2485,7 +2430,7 @@ export function PaymentModal({
                       disabled={disabled}
                       title={title}
                       onClick={() => {
-                        if (!guardFormaRules(forma, runtime)) return
+                        if (!guardFormaRules(forma, runtime, true)) return
                         if (runtime === "a_prazo") {
                           setSelectedType("a_prazo")
                           if (!aPrazoPrimeiroVencDate) {

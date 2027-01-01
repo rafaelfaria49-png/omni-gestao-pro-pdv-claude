@@ -279,6 +279,7 @@ interface TituloOSResolvido {
   total: number;
   recebido: number;
   saldo: number;
+  ultimoRecebimento?: number;
 }
 
 // Correção 2A.1: CHAVE ÚNICA por OS (idêntica à do adapter V2, `os-faturamento:*`).
@@ -298,7 +299,10 @@ async function resolverTituloOS(storeId: string, osId: string, loaded: OSCarrega
   const titulo = await getContaReceberByLocalKey(storeId, localKey);
   if (!titulo) return { localKey, total, recebido: 0, saldo: total };
   const recebido = sumPagamentosFromHistoricoPayload(titulo.payload);
-  return { localKey, total: money(titulo.valor), recebido, saldo: Math.max(0, money(titulo.valor) - recebido) };
+  // Mesma identidade usada por `estornarRecebimentoOSV3`: o valor que a confirmação mostra é o que volta.
+  const ledger = pagamentosAtivosDoHistorico((titulo.payload as Record<string, unknown> | null)?.historico);
+  const ultimoRecebimento = ledger.ambiguo ? undefined : ledger.ativos[ledger.ativos.length - 1]?.valor;
+  return { localKey, total: money(titulo.valor), recebido, saldo: Math.max(0, money(titulo.valor) - recebido), ultimoRecebimento };
 }
 
 /** Estado de pagamento atual da OS (com o título já garantido). Leitura para a tela do PDV. */
@@ -330,7 +334,7 @@ export async function lerPagamentoOSV3(
     }
     confirmacaoBloqueada = !autorizada;
   }
-  return { ...mirror, sessao, aPrazo: aPrazoVisivelV3(loaded.payload, mirror.saldo), pendenciaConfirmacao: autorizada ? pendencia : null, confirmacaoBloqueada };
+  return { ...mirror, ultimoRecebimento: t.ultimoRecebimento, sessao, aPrazo: aPrazoVisivelV3(loaded.payload, mirror.saldo), pendenciaConfirmacao: autorizada ? pendencia : null, confirmacaoBloqueada };
 
 }
 

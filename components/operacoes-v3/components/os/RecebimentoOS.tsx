@@ -62,6 +62,7 @@ import { ParcelasCreditoSelect } from "@/components/dashboard/vendas/parcelas-cr
 import { usePdvServicoV3 } from "../../hooks/use-pdv-servico-v3";
 import { formatBRL } from "../../lib/format";
 import { ReciboPreviewV3 } from "../print/ReciboPreviewV3";
+import { EstornoRecebimentoV3 } from "../EstornoRecebimentoV3";
 import { ButtonV3 } from "../UiV3";
 import { botaoCls, Cartao, Colunas, Vazio } from "./partes";
 
@@ -137,7 +138,7 @@ export function RecebimentoOS({
   const [obsAPrazo, setObsAPrazo] = useState("");
   const [confirmando, setConfirmando] = useState(false);
   const [reciboAberto, setReciboAberto] = useState(false);
-  const [motivoEstorno, setMotivoEstorno] = useState("");
+  const [estornoAberto, setEstornoAberto] = useState(false);
   const [avancando, setAvancando] = useState(false);
 
   const saldo = pagamento?.saldo ?? 0;
@@ -151,6 +152,7 @@ export function RecebimentoOS({
     setObsAPrazo("");
     setConfirmando(false);
     setReciboAberto(false);
+    setEstornoAberto(false);
   }, [storeId, os.id]);
 
   // Se o operador alterar forma/valor/modo, exige nova revisão na etapa de confirmação explícita
@@ -328,15 +330,16 @@ export function RecebimentoOS({
     }
   };
 
-  const onEstornar = async () => {
-    if (!sessao?.sessaoId) return;
-    const ok = await estornar({ sessaoId: sessao.sessaoId, motivo: motivoEstorno.trim() || undefined });
+  const onEstornar = async (motivo: string): Promise<boolean> => {
+    if (!sessao?.sessaoId) return false;
+    const ok = await estornar({ sessaoId: sessao.sessaoId, motivo });
     if (ok) {
-      setMotivoEstorno("");
+      setEstornoAberto(false);
       reload();
       onChanged();
       notificar("Último recebimento estornado.");
     }
+    return ok;
   };
 
   const onReenviarPendente = async () => {
@@ -883,18 +886,12 @@ export function RecebimentoOS({
                 <p className="text-xs text-muted-foreground">
                   Se o cliente não efetuou o pagamento ou houve lançamento indevido, estorne no caixa aberto abaixo. Para reclassificar forma de um pagamento real, use a Central de Correção.
                 </p>
-                <input
-                  className={inputCls}
-                  value={motivoEstorno}
-                  onChange={(e) => setMotivoEstorno(e.target.value)}
-                  placeholder="Motivo do estorno (opcional)"
-                />
                 <div className="flex flex-wrap gap-2">
                   <ButtonV3
                     variant="outline"
                     className="flex-1 text-xs"
                     disabled={!caixaAberto || estornando || recebendo || registrandoMisto || confirmacaoBloqueada}
-                    onClick={() => void onEstornar()}
+                    onClick={() => setEstornoAberto(true)}
                   >
                     {estornando ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RotateCcw className="h-3.5 w-3.5" aria-hidden />}
                     Estornar último recebimento
@@ -910,6 +907,17 @@ export function RecebimentoOS({
       />
 
       <ReciboPreviewV3 recibo={reciboAberto ? ultimoRecibo : null} onClose={() => setReciboAberto(false)} />
+      <EstornoRecebimentoV3
+        open={estornoAberto}
+        onOpenChange={setEstornoAberto}
+        storeId={storeId}
+        osId={os.id}
+        ultimo={pagamento?.ultimoRecebimento}
+        recebimentos={recebimentos}
+        estornando={estornando}
+        erro={error}
+        onConfirmar={onEstornar}
+      />
     </>
   );
 }

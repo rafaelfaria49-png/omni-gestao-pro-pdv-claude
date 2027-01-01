@@ -78,6 +78,13 @@ export const CLIENT_WRITER_INVENTORY: readonly ClientWriterInventoryEntry[] = [
     notes: "Cadastro rápido do PDV. Adapter fino → ClientWriteService. phone opcional (validação no adapter).",
   },
   {
+    id: "rest-patch-documento",
+    kind: "REST",
+    path: "app/api/clientes/[id]/documento/route.ts#PATCH",
+    writes: true,
+    notes: "Completa CPF/CNPJ ausente a partir do PDV (à prazo). Adapter fino → ClientWriteService. Não troca documento válido.",
+  },
+  {
     id: "import-json",
     kind: "IMPORT",
     path: "lib/import-clientes-json.ts",

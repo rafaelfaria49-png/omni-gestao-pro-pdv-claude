@@ -166,10 +166,8 @@ const h = vi.hoisted(() => {
         }
         if (sql.includes("contas_receber_titulos") && /FOR (?:NO KEY )?UPDATE/.test(sql)) {
           // Trava do título (upsert/cancelamento travados): em memória, só confirma a existência.
-          if (sql.includes('"localKey" IN')) {
-            const lista = values[1]
-            const keys = lista && typeof lista === "object" && "values" in lista && Array.isArray(lista.values)
-              ? lista.values : []
+          if (sql.includes('"localKey" = ANY')) {
+            const keys = values[1] as unknown[]
             return db.titulos.filter(t => t.storeId === values[0] && keys.includes(t.localKey))
               .sort((a, b) => String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0)
               .map(t => ({ id: t.id }))
@@ -973,7 +971,9 @@ describe("G2 — atomicidade sob falha injetada", () => {
     const res = await POST(post({ itens: itensDe(keys) }))
     const body = await json(res)
     expect(res.status).toBe(503)
-    expect(String(body.error)).toContain("MovimentacaoFinanceira")
+    // O operador lê uma frase clara; o texto técnico fica só no log do servidor.
+    expect(String(body.error)).toMatch(/^Não foi possível concluir o recebimento agora/)
+    expect(String(body.error)).not.toContain("MovimentacaoFinanceira")
 
     for (const k of keys) expect(await saldoDe(k)).toBe(100)
     expect(h.db.movs).toHaveLength(0)

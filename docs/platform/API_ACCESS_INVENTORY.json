@@ -120,6 +120,11 @@
     "access": "deviceCatalog"
   },
   {
+    "file": "app/api/clientes/[id]/documento/route.ts",
+    "method": "PATCH",
+    "access": "sharedCatalog"
+  },
+  {
     "file": "app/api/clientes/[id]/route.ts",
     "method": "DELETE",
     "access": "catalog"

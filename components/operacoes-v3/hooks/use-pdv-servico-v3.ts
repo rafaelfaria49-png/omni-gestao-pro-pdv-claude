@@ -15,6 +15,10 @@ import {
 
 import { lerMotivoRecusaComercialV3, type MotivoRecusaComercialV3 } from "@/lib/operacoes-v3/elegibilidade-comercial";
 
+/** O recibo não traz o último recebimento; `reconhecer` acabou de lê-lo. Só vale se o recebido for o mesmo. */
+const comUltimoLido = (novo: PagamentoV3) => (lido: PagamentoV3 | null): PagamentoV3 =>
+  lido && lido.recebido === novo.recebido ? { ...novo, ultimoRecebimento: lido.ultimoRecebimento } : novo;
+
 export interface PdvServicoState {
   pagamento: PagamentoV3 | null; sessao: CaixaSessaoV3 | null; loading: boolean;
   recebendo: boolean; estornando: boolean; error: string | null;
@@ -195,7 +199,7 @@ export function usePdvServicoV3(storeId: string | null, osId: string | null): Pd
         if (!positivo.pagamento || !positivo.recibo) throw new Error("Sem prova positiva.");
         await reconhecer("estado" in resposta && resposta.estado === "CONFIRMADO" ? resposta.prova : undefined);
         if (activeKeyRef.current === p.key) {
-          setPagamento(positivo.pagamento); setAPrazo(aPrazoVisivelV3(positivo.os, positivo.pagamento.saldo)); setLoadedKey(p.key);
+          setPagamento(comUltimoLido(positivo.pagamento)); setAPrazo(aPrazoVisivelV3(positivo.os, positivo.pagamento.saldo)); setLoadedKey(p.key);
           setErrorKey(null); setUltimoRecibo(positivo.recibo); setReciboKey(p.key);
         }
         return { confirmado: true };
@@ -213,7 +217,7 @@ export function usePdvServicoV3(storeId: string | null, osId: string | null): Pd
       }
       await reconhecer(res.prova);
       if (activeKeyRef.current === p.key) {
-        setPagamento(res.pagamento); setAPrazo(aPrazoVisivelV3({ aPrazoV3: res.aPrazo }, res.pagamento.saldo));
+        setPagamento(comUltimoLido(res.pagamento)); setAPrazo(aPrazoVisivelV3({ aPrazoV3: res.aPrazo }, res.pagamento.saldo));
         setLoadedKey(p.key); setErrorKey(null); setUltimoRecibo(res.recibo); setReciboKey(p.key);
       }
       return { confirmado: true, misto: { status: "ok", resultado: res } };

@@ -34,6 +34,16 @@ import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -197,6 +207,8 @@ export function PdvRecebimentoModal({
   const [rows, setRows] = useState<ContaReceberRow[]>([])
   const [loadingTitulos, setLoadingTitulos] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
+  /** "Quitar este título" aguardando confirmação (valor, cliente e forma à vista). */
+  const [quitarAlvo, setQuitarAlvo] = useState<LinhaTitulo | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [parcialValue, setParcialValue] = useState<Record<string, string>>({})
@@ -664,7 +676,7 @@ export function PdvRecebimentoModal({
         recebidoEm: j.recebidoEm || new Date().toISOString(),
       }
     },
-    [storeId, sessaoId, formaPagto, idempotencyKeyFor, dropIdempotencyKey, selectedCliente, matchOpts],
+    [storeId, sessaoId, formaPagto, parcelasCartao, idempotencyKeyFor, dropIdempotencyKey, selectedCliente, matchOpts],
   )
 
   /** "Quitar este título" — recebimento individual, inalterado no contrato. */
@@ -906,6 +918,7 @@ export function PdvRecebimentoModal({
     storeId,
     sessaoId,
     formaPagto,
+    parcelasCartao,
     formaLabel,
     itensLote,
     abertos,
@@ -937,6 +950,21 @@ export function PdvRecebimentoModal({
   }
 
   const bloqueado = gravando || formasAtivas.length === 0
+  /** Mesma forma no rodapé e na confirmação do "Quitar este título". */
+  const seletorForma = (id: string) => (
+    <Select value={formaPagto} onValueChange={setFormaPagto} disabled={gravando}>
+      <SelectTrigger id={id} className="h-10 bg-secondary border-border">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {formasAtivas.map((f) => (
+          <SelectItem key={f.id} value={f.id}>
+            {f.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
   const ctaLabel =
     itensLote.length === 0
       ? "Selecione os títulos"
@@ -1219,7 +1247,7 @@ export function PdvRecebimentoModal({
                           parcialAtivo={parcialAtivo}
                           parcialValue={parcialValue[t.localKey] ?? ""}
                           onParcialChange={(v) => setParcialValue((p) => ({ ...p, [t.localKey]: v }))}
-                          onQuitar={() => void callLiquidar(t)}
+                          onQuitar={() => setQuitarAlvo(t)}
                           busy={busyId === t.localKey}
                           disabled={bloqueado || busyId !== null}
                         />
@@ -1299,18 +1327,7 @@ export function PdvRecebimentoModal({
                       {formasAtivas.length === 0 ? (
                         <p className="text-xs text-destructive">Nenhuma forma ativa na Config V3.</p>
                       ) : (
-                        <Select value={formaPagto} onValueChange={setFormaPagto} disabled={gravando}>
-                          <SelectTrigger id="pdv-receber-forma" className="h-10 bg-secondary border-border">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {formasAtivas.map((f) => (
-                              <SelectItem key={f.id} value={f.id}>
-                                {f.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        seletorForma("pdv-receber-forma")
                       )}
                     </div>
                     {formaPagto === "cartao_credito" ? (
@@ -1345,6 +1362,38 @@ export function PdvRecebimentoModal({
             </div>
           </>
         )}
+        <AlertDialog open={quitarAlvo !== null} onOpenChange={(aberto) => !aberto && setQuitarAlvo(null)}>
+          <AlertDialogContent className="max-w-md">
+            {quitarAlvo ? (
+              <>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Receber {brl(quitarAlvo.saldoAberto)}?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Quita {quitarAlvo.descricao}, de {selectedCliente?.name || quitarAlvo.row.cliente || "cliente sem nome"}. O
+                    valor entra no caixa aberto.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <div className="flex min-w-0 items-end gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <Label htmlFor="pdv-quitar-forma">Forma de pagamento</Label>
+                    {seletorForma("pdv-quitar-forma")}
+                  </div>
+                  {formaPagto === "cartao_credito" ? (
+                    <ParcelasCreditoSelect
+                      value={parcelasEscolhidas}
+                      onChange={setParcelasEscolhidas}
+                      className="h-10 shrink-0 bg-secondary"
+                    />
+                  ) : null}
+                </div>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => void callLiquidar(quitarAlvo)}>Receber em {formaLabel}</AlertDialogAction>
+                </AlertDialogFooter>
+              </>
+            ) : null}
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   )
