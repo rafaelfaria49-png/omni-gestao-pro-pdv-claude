@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/require-admin"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import { storeIdFromAssistecRequestForRead } from "@/lib/store-id-from-request"
 import { getMarketingMediaCredits } from "@/lib/marketing-media-server"
+import { MODELO_VOZ } from "@/lib/gestor-money-assistente/modelos-ia"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -24,7 +25,7 @@ async function transcribeWithOpenAI(file: File): Promise<string> {
   const key = String(process.env.OPENAI_API_KEY || "").trim()
   if (!key) throw new Error("openai_key_missing")
   const fd = new FormData()
-  fd.set("model", "gpt-4o-mini-transcribe")
+  fd.set("model", MODELO_VOZ)
   fd.set("file", file, file.name || "audio.webm")
   const r = await fetch("https://api.openai.com/v1/audio/transcriptions", {
     method: "POST",

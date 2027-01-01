@@ -3,6 +3,7 @@
  * A IA não recebe nem devolve preço, custo, estoque, códigos ou garantia, e o texto volta
  * para o campo, onde a pessoa revisa antes de salvar.
  */
+import { TEXTO } from "@/lib/ai/openai-texto"
 import { llmJsonCompletion } from "@/lib/llm-json"
 
 export type DadosDescricao = { nome: string; categoria?: string; marca?: string; modelo?: string; condicao?: string; compativel?: string }
@@ -38,6 +39,6 @@ export async function escreverDescricao(dados: DadosDescricao): Promise<string> 
       .map((campo) => [campo, String(dados[campo] ?? "").trim().slice(0, LIMITE)] as const)
       .filter(([, valor]) => valor),
   )
-  const resposta = await llmJsonCompletion(SISTEMA, JSON.stringify(limpos))
+  const resposta = await llmJsonCompletion(SISTEMA, JSON.stringify(limpos), { descricao: TEXTO })
   return limparDescricao(resposta.descricao)
 }

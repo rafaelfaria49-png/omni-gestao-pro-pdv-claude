@@ -8,8 +8,8 @@ import { AI_MODELS_MOSAIC } from "@/lib/ai-models-list"
 export const IA_MESTRE_UI_MODEL_IDS = [
   "openrouter/auto",
   "anthropic/claude-3.5-sonnet",
-  "openai/gpt-4o",
-  "openai/gpt-4o-mini",
+  "openai/gpt-6-sol",
+  "openai/gpt-6-luna",
   "google/gemini-1.5-flash",
 ] as const
 
@@ -43,14 +43,14 @@ const MODELS: {
     description: "Copy e respostas elaboradas (plano Ouro).",
   },
   {
-    id: "openai/gpt-4o",
-    name: "GPT-4o",
+    id: "openai/gpt-6-sol",
+    name: "GPT-6 Sol",
     provider: "OpenAI",
     description: "Raciocínio e estratégia (plano Ouro).",
   },
   {
-    id: "openai/gpt-4o-mini",
-    name: "GPT-4o mini",
+    id: "openai/gpt-6-luna",
+    name: "GPT-6 Luna",
     provider: "OpenAI",
     description: "Respostas rápidas e econômicas.",
   },

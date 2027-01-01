@@ -3,6 +3,8 @@
  * Trata números por extenso em PT-BR (ex.: "vender por trinta" → 30).
  */
 
+import { NUMERO_OU_NULO, OPENAI_TEXTO, respostaEmJson } from "@/lib/ai/openai-texto"
+
 export type ProductVoiceMetadata = {
   preco_custo: number | null
   preco_venda: number | null
@@ -39,8 +41,12 @@ export async function extractProductMetadataFromTranscript(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "gpt-4o-mini",
-      response_format: { type: "json_object" },
+      ...OPENAI_TEXTO,
+      response_format: respostaEmJson({
+        preco_custo: NUMERO_OU_NULO,
+        preco_venda: NUMERO_OU_NULO,
+        quantidade_estoque: NUMERO_OU_NULO,
+      }),
       messages: [
         {
           role: "system",

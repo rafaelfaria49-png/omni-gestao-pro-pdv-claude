@@ -18,6 +18,7 @@
  * - NENHUMA chamada Prisma/Produto, NENHUMA mutação StockLedger, NENHUM write.
  */
 
+import { NUMERO_OU_NULO, OPENAI_TEXTO, TEXTO_OU_NULO } from "@/lib/ai/openai-texto"
 import { llmJsonCompletion } from "@/lib/llm-json"
 import { resolveLlmEnv } from "@/lib/resolve-llm-env"
 import { normalizeProdutoIdentifier } from "@/lib/cadastros/produto-upsert-metadata"
@@ -35,7 +36,7 @@ const TIMEOUT_ETAPA_LLM_MS = 25000
 /** Model exibido como proveniência no fallback (labels da infra existente). */
 const MODELO_FALLBACK: Record<"gemini" | "openai", string> = {
   gemini: "gemini-2.0-flash",
-  openai: "gpt-4o-mini",
+  openai: OPENAI_TEXTO.model,
 }
 
 /** Erros sanitizados que atravessam para a Server Action (sem detalhe interno). */
@@ -70,6 +71,20 @@ Regras rígidas:
 - "garantia_dias": converta para dias (mês=30, ano=365).
 - NUNCA preencha dados fiscais (NCM/CEST não existem neste contrato).
 - Números com ponto decimal (ex.: 39.9). "estoque"/"garantia_dias" inteiros.`
+
+const CAMPOS_TEXTO_LIVRE = {
+  nome: TEXTO_OU_NULO,
+  marca: TEXTO_OU_NULO,
+  categoria: TEXTO_OU_NULO,
+  descricao: TEXTO_OU_NULO,
+  preco: NUMERO_OU_NULO,
+  custo: NUMERO_OU_NULO,
+  estoque: NUMERO_OU_NULO,
+  fornecedor: TEXTO_OU_NULO,
+  sku: TEXTO_OU_NULO,
+  ean: TEXTO_OU_NULO,
+  garantia_dias: NUMERO_OU_NULO,
+}
 
 function extrairJsonSeguro(raw: string): Record<string, unknown> {
   const t = (raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim()
@@ -157,7 +172,7 @@ async function chamarLlm(texto: string, deps?: DepsInterpretacao): Promise<Resul
       // só o código atravessa; corpo/URL/chave jamais.
       const env = resolveLlmEnv()
       if (!env.ok) throw new Error("LLM_UNAVAILABLE")
-      const payload = await llmJsonCompletion(SYS_TEXTO_LIVRE, texto)
+      const payload = await llmJsonCompletion(SYS_TEXTO_LIVRE, texto, CAMPOS_TEXTO_LIVRE)
       return { payload, backend: env.backend, model: MODELO_FALLBACK[env.backend] }
     }
   })()
