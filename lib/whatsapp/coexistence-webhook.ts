@@ -9,11 +9,16 @@
  */
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/generated/prisma"
+import { contatoDoRemetente } from "@/lib/whatsapp/contato"
+import { lerBsuid } from "@/lib/whatsapp/contato-id"
 import { mediaDaMeta, type MidiaGuardada } from "@/lib/whatsapp/midia-mensagem"
 
 type MetaMsgLike = {
   from?: string
+  from_user_id?: string
   to?: string
+  to_user_id?: string
+  recipient_user_id?: string
   id?: string
   timestamp?: string
   type?: string
@@ -29,7 +34,10 @@ type MetaMsgLike = {
 export type CoexMessage = {
   wamid: string
   direction: "inbound" | "outbound"
+  /** Telefone do cliente; "" quando ele esconde o número. */
   peerDigits: string
+  /** Código do cliente na Meta, quando veio. */
+  peerId?: string
   body: string
   messageType: string
   at: Date
@@ -37,7 +45,8 @@ export type CoexMessage = {
   media?: MidiaGuardada
 }
 
-const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "")
+/** Telefone só com dígitos. O código da pessoa também tem números, mas não é telefone. */
+const digits = (v: unknown) => (lerBsuid(v) ? "" : String(v ?? "").replace(/\D/g, ""))
 
 export function coexBody(m: MetaMsgLike): { body: string; messageType: string } {
   const t = (m.type ?? "unknown").trim() || "unknown"
@@ -67,8 +76,9 @@ export function parseMessageEchoes(value: Record<string, unknown>): CoexMessage[
   for (const m of list) {
     const wamid = String(m.id ?? "").trim()
     const peerDigits = digits(m.to)
-    if (!wamid || !peerDigits) continue
-    out.push({ wamid, direction: "outbound", peerDigits, ...coexBody(m), ...mediaDaMeta(m), at: toDate(m.timestamp) })
+    const peerId = lerBsuid(m.to_user_id) || lerBsuid(m.recipient_user_id) || lerBsuid(m.to)
+    if (!wamid || (!peerDigits && !peerId)) continue
+    out.push({ wamid, direction: "outbound", peerDigits, ...(peerId ? { peerId } : {}), ...coexBody(m), ...mediaDaMeta(m), at: toDate(m.timestamp) })
   }
   return out
 }
@@ -83,15 +93,16 @@ export function parseHistory(value: Record<string, unknown>): { messages: CoexMe
   const errorCodes: number[] = []
   for (const h of history) {
     if (Array.isArray(h.errors)) for (const e of h.errors as Array<{ code?: number }>) if (typeof e?.code === "number") errorCodes.push(e.code)
-    const threads = Array.isArray(h.threads) ? (h.threads as Array<{ id?: string; messages?: MetaMsgLike[] }>) : []
+    const threads = Array.isArray(h.threads) ? (h.threads as Array<{ id?: string; context?: { user_id?: string }; messages?: MetaMsgLike[] }>) : []
     for (const th of threads) {
       const peer = digits(th.id)
-      if (!peer) continue
+      const peerId = lerBsuid(th.id) || lerBsuid(th.context?.user_id)
+      if (!peer && !peerId) continue
       for (const m of Array.isArray(th.messages) ? th.messages : []) {
         const wamid = String(m.id ?? "").trim()
         if (!wamid) continue
-        const inbound = digits(m.from) === peer
-        messages.push({ wamid, direction: inbound ? "inbound" : "outbound", peerDigits: peer, ...coexBody(m), ...mediaDaMeta(m), at: toDate(m.timestamp) })
+        const inbound = (peer !== "" && digits(m.from) === peer) || (peerId !== "" && (lerBsuid(m.from_user_id) || lerBsuid(m.from)) === peerId)
+        messages.push({ wamid, direction: inbound ? "inbound" : "outbound", peerDigits: peer, ...(peerId ? { peerId } : {}), ...coexBody(m), ...mediaDaMeta(m), at: toDate(m.timestamp) })
       }
     }
   }
@@ -110,21 +121,6 @@ export function parseStateSync(value: Record<string, unknown>): Array<{ phoneDig
     out.push({ phoneDigits, name: String(c.full_name ?? c.first_name ?? "").trim(), remove: s.action === "remove" })
   }
   return out
-}
-
-/** Contato sem sobrescrever nome existente com placeholder. */
-async function ensureContact(storeId: string, phoneDigits: string, name?: string) {
-  const existing = await prisma.whatsAppContact.findFirst({ where: { storeId, phoneDigits }, select: { id: true, displayName: true } })
-  if (existing) {
-    const placeholder = !existing.displayName || existing.displayName === `WhatsApp ${phoneDigits}`
-    if (name && placeholder) await prisma.whatsAppContact.update({ where: { id: existing.id }, data: { displayName: name } })
-    return existing.id
-  }
-  const c = await prisma.whatsAppContact.create({
-    data: { storeId, phoneDigits, displayName: name || `WhatsApp ${phoneDigits}`, waExternalId: phoneDigits },
-    select: { id: true },
-  })
-  return c.id
 }
 
 async function ensureConversation(storeId: string, contactId: string) {
@@ -149,8 +145,9 @@ export async function persistCoexMessages(storeId: string, msgs: CoexMessage[], 
   for (const m of msgs) {
     const dup = await prisma.whatsAppMessage.findFirst({ where: { storeId, externalMessageId: m.wamid }, select: { id: true } })
     if (dup) continue
-    const contactId = await ensureContact(storeId, m.peerDigits)
-    const conv = await ensureConversation(storeId, contactId)
+    const contato = await contatoDoRemetente(storeId, { telefone: m.peerDigits, bsuid: m.peerId ?? "" })
+    if (!contato) continue
+    const conv = await ensureConversation(storeId, contato.id)
     const payload = {
       ...(m.media ? { media: m.media } : {}),
       cloud: {
@@ -205,7 +202,7 @@ export async function persistStateSync(storeId: string, contacts: ReturnType<typ
   let n = 0
   for (const c of contacts) {
     if (c.remove || !c.name) continue
-    await ensureContact(storeId, c.phoneDigits, c.name)
+    await contatoDoRemetente(storeId, { telefone: c.phoneDigits, bsuid: "", nome: c.name })
     n++
   }
   return n

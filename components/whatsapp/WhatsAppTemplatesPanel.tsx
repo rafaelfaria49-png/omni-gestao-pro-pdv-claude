@@ -1,175 +1,76 @@
 "use client"
 
+/** WhatsApp HUB · Modelos: textos aprovados pela Meta, os únicos que chegam depois de 24 horas sem o cliente escrever. */
 import { useState } from "react"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { FolderKanban, Plus } from "lucide-react"
-import { PreviewBadge, PreviewDrawer, PreviewFootnote, previewToast } from "./whatsapp-preview-ui"
+import { nomeDoModelo, previaDoModelo, SUGESTOES } from "@/lib/whatsapp/modelos"
+import { cn } from "@/lib/utils"
+import { botao, corDoTom, semNegrito } from "./hub/comum"
+import { SITUACAO_MODELO, useModelos } from "./hub/modelos"
 
-type TemplateStatus = "Aprovado" | "Em análise" | "Pausado"
+const previaSugestao = (s: (typeof SUGESTOES)[number]) => s.corpo.replace(/\{\{(\d)\}\}/g, (_, n: string) => `(${s.campos[Number(n) - 1]!.toLowerCase()})`)
 
-type WaTemplate = {
-  id: string
-  name: string
-  status: TemplateStatus
-  category: "UTILITY" | "MARKETING"
-  language: string
-  preview: string
-  variables: string[]
-  automation: string
-}
+export function WhatsAppTemplatesPanel({ apiHeaders }: { apiHeaders: Record<string, string> }) {
+  const { modelos, erro, carregar } = useModelos(apiHeaders)
+  const [pedindo, setPedindo] = useState<string | null>(null)
+  const [falha, setFalha] = useState<{ nome: string; texto: string } | null>(null)
+  const sugestoes = modelos ? SUGESTOES.filter((s) => !modelos.some((m) => m.nome === s.nome)) : []
 
-const TEMPLATES_EXAMPLE: WaTemplate[] = [
-  {
-    id: "os_pronta_v2",
-    name: "os_pronta_v2",
-    status: "Pausado",
-    category: "UTILITY",
-    language: "pt_BR",
-    preview: "Olá {nome}! Sua OS {os} está pronta para retirada. Valor: {valor}. Atendemos de seg a sex, das 9h às 18h. 😊",
-    variables: ["nome", "os", "valor"],
-    automation: "Automação · OS pronta",
-  },
-  {
-    id: "orcamento_reparo",
-    name: "orcamento_reparo",
-    status: "Aprovado",
-    category: "UTILITY",
-    language: "pt_BR",
-    preview: "Oi {nome}! O orçamento do reparo do seu {aparelho} ficou em {valor}. Deseja aprovar? Responda SIM que já agendamos. 🙂",
-    variables: ["nome", "aparelho", "valor"],
-    automation: "Automação · Follow-up de orçamento",
-  },
-  {
-    id: "boas_vindas",
-    name: "boas_vindas",
-    status: "Aprovado",
-    category: "MARKETING",
-    language: "pt_BR",
-    preview: "Olá {nome}! 👋 Bem-vindo(a). Como podemos ajudar? Responda com o número: 1 Assistência · 2 Orçamento · 3 Falar com atendente.",
-    variables: ["nome"],
-    automation: "Automação · Boas-vindas",
-  },
-  {
-    id: "promo_acessorios",
-    name: "promo_acessorios",
-    status: "Em análise",
-    category: "MARKETING",
-    language: "pt_BR",
-    preview: "{nome}, temos {oferta} com condições especiais só esta semana! Aproveite antes que acabe. Responda para saber mais.",
-    variables: ["nome", "oferta"],
-    automation: "Campanhas",
-  },
-]
-
-function statusClass(status: TemplateStatus) {
-  if (status === "Aprovado") return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-  if (status === "Em análise") return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-  return "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300"
-}
-
-export function WhatsAppTemplatesPanel() {
-  const [detail, setDetail] = useState<WaTemplate | null>(null)
-  const counts = {
-    total: TEMPLATES_EXAMPLE.length,
-    aprovados: TEMPLATES_EXAMPLE.filter((t) => t.status === "Aprovado").length,
-    analise: TEMPLATES_EXAMPLE.filter((t) => t.status === "Em análise").length,
-    pausados: TEMPLATES_EXAMPLE.filter((t) => t.status === "Pausado").length,
+  const pedir = async (nome: string) => {
+    setPedindo(nome)
+    setFalha(null)
+    const r = await fetch("/api/whatsapp/templates", { method: "POST", headers: apiHeaders, body: JSON.stringify({ nome }) }).catch(() => null)
+    const d = (await r?.json().catch(() => ({}))) as { error?: string } | undefined
+    if (r?.ok) await carregar()
+    else setFalha({ nome, texto: r?.status === 403 ? "Só um administrador da loja pede modelos." : d?.error ?? "Sem conexão. Tente de novo." })
+    setPedindo(null)
   }
 
   return (
-    <div className="space-y-4 p-4 md:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
-            <FolderKanban className="h-5 w-5 text-primary" />
-            Templates
-            <PreviewBadge />
-          </h2>
-          <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-            Modelos de mensagem aprovados pela Meta (HSM) para envios ativos fora da janela de 24h.
-          </p>
+    <div className="min-w-0 space-y-6">
+      <div className="min-w-0">
+        <h2 className="text-lg font-semibold text-foreground">Modelos</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Depois de 24 horas sem o cliente escrever, a Meta só entrega um texto que ela aprovou antes. Ela cobra por modelo enviado, no cartão da conta da loja.</p>
+      </div>
+      {erro ? (
+        <div className="py-8 text-center text-sm text-muted-foreground">
+          <p role="alert">{erro}</p>
+          <button type="button" onClick={() => void carregar()} className={cn(botao.contorno, "mt-3")}>Tentar de novo</button>
         </div>
-        <Button size="sm" onClick={() => previewToast("novo template")}>
-          <Plus className="mr-1 h-3.5 w-3.5" />
-          Novo template
-        </Button>
-      </div>
-
-      <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-        <span>Todos <b className="text-foreground">{counts.total}</b></span>
-        <span>· Aprovados <b className="text-foreground">{counts.aprovados}</b></span>
-        <span>· Em análise <b className="text-foreground">{counts.analise}</b></span>
-        <span>· Pausados <b className="text-foreground">{counts.pausados}</b></span>
-      </div>
-
-      <div className="grid gap-3 md:grid-cols-2">
-        {TEMPLATES_EXAMPLE.map((t) => (
-          <div key={t.id} className="glass-card space-y-2 rounded-xl p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-sm font-semibold text-foreground">{t.name}</span>
-              <Badge variant="outline" className={statusClass(t.status)}>{t.status}</Badge>
-              <Badge variant="secondary" className="text-[10px]">{t.category}</Badge>
-              <span className="text-[10px] text-muted-foreground">{t.language}</span>
-            </div>
-            <p className="line-clamp-2 text-xs text-muted-foreground">{t.preview}</p>
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-              <span>{t.variables.length} variáveis · {t.automation}</span>
-              <button
-                type="button"
-                className="font-medium text-primary hover:underline"
-                onClick={() => setDetail(t)}
-              >
-                Ver detalhe →
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <PreviewFootnote>
-        Templates HSM passam por aprovação da Meta. Este catálogo é ilustrativo — criar ou editar é
-        uma prévia visual, nenhum envio é feito.
-      </PreviewFootnote>
-
-      {detail && (
-        <PreviewDrawer title="Detalhe do template" subtitle={detail.name} onClose={() => setDetail(null)}
-          footer={
-            <>
-              <Button variant="outline" onClick={() => previewToast("duplicar template")}>Duplicar</Button>
-              <Button variant="outline" onClick={() => setDetail(null)}>Fechar</Button>
-              <Button onClick={() => previewToast("usar em automação")}>Usar em automação</Button>
-            </>
-          }
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className={statusClass(detail.status)}>{detail.status}</Badge>
-            <Badge variant="secondary" className="text-[10px]">{detail.category}</Badge>
-            <span className="text-[11px] text-muted-foreground">{detail.language}</span>
-          </div>
-          {detail.status === "Pausado" && (
-            <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
-              ⚠️ Aprovação revogada pela Meta — revise o conteúdo e reenvie para reativar a automação.
-            </p>
-          )}
-          <div className="rounded-xl border border-border/60 bg-muted/20 p-3">
-            <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Prévia da mensagem
-            </p>
-            <p className="text-sm text-foreground">{detail.preview}</p>
-          </div>
-          <div>
-            <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Variáveis</p>
-            <div className="flex flex-wrap gap-1.5">
-              {detail.variables.map((v) => (
-                <code key={v} className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{`{${v}}`}</code>
+      ) : !modelos ? <p role="status" className="py-8 text-center text-sm text-muted-foreground">Buscando na Meta…</p> : (
+        <>
+          {modelos.length > 0 && (
+            <ul aria-label="Modelos da loja" className="min-w-0 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+              {modelos.map((m) => (
+                <li key={`${m.nome}-${m.idioma}`} className="min-w-0 px-4 py-3.5">
+                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">
+                    <p className="min-w-0 truncate text-[15px] font-semibold text-foreground">{nomeDoModelo(m.nome)}</p>
+                    <p className={cn("shrink-0 text-[13px] font-medium", corDoTom[SITUACAO_MODELO[m.situacao].tom])}>{SITUACAO_MODELO[m.situacao].texto}</p>
+                  </div>
+                  <p className="mt-0.5 whitespace-pre-line break-words text-sm text-muted-foreground">{semNegrito(previaDoModelo(m))}</p>
+                  {m.situacao === "aprovado" && !m.enviavel && <p className="mt-1 text-[13px] text-muted-foreground">Usado em outra parte do sistema. Não sai pela conversa.</p>}
+                </li>
               ))}
-            </div>
-          </div>
-          <div className="text-xs text-muted-foreground">
-            <p>Usado em: {detail.automation}</p>
-          </div>
-        </PreviewDrawer>
+            </ul>
+          )}
+          {sugestoes.length > 0 && (
+            <section className="min-w-0">
+              <h3 className="text-[15px] font-semibold text-foreground">Prontos para pedir</h3>
+              <p className="mt-1 text-sm text-muted-foreground">A Meta analisa cada pedido e avisa aqui quando aprovar.</p>
+              <ul className="mt-3 min-w-0 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+                {sugestoes.map((s) => (
+                  <li key={s.nome} className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5">
+                    <div className="min-w-0 flex-1 basis-64">
+                      <p className="text-[15px] font-semibold text-foreground">{s.titulo}</p>
+                      <p className="mt-0.5 break-words text-sm text-muted-foreground">{previaSugestao(s)}</p>
+                      {falha?.nome === s.nome && <p role="alert" className={cn("mt-1.5 text-sm font-medium", corDoTom.problema)}>{falha.texto}</p>}
+                    </div>
+                    <button type="button" disabled={pedindo !== null} onClick={() => void pedir(s.nome)} className={cn(botao.contorno, "shrink-0")}>{pedindo === s.nome ? "Pedindo…" : "Pedir aprovação"}</button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
       )}
     </div>
   )

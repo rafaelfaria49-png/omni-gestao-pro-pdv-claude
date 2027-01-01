@@ -6,10 +6,12 @@ import { cn } from "@/lib/utils"
 import type { ConsultaFinanceiraSnapshot, OperacaoFeedback, ProximoVencimentoItem } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
 import { contasDoMes, maioresGastos, rotuloPrazo } from "@/lib/gestor-money/inicio"
+import { limitesDoMes } from "@/lib/gestor-money/limites"
 import { centavosParaReais, formatarCentavosBRL, hojeSaoPaulo, parseBigIntCentavos } from "@/lib/gestor-money/money"
 import { nomeDoMes, type FiltrosMovimentacoes, type MovimentacaoHistorico } from "@/lib/gestor-money/transactions"
 import { Button } from "@/components/ui/button"
-import { CARTAO, Secao } from "./pecas"
+import { usePagarConta } from "./ContaEmAberto"
+import { BarraLimite, CARTAO, Secao } from "./pecas"
 import { VALOR_OCULTO, ValorGrande } from "./shared"
 import { TransactionRow, TransactionSheet, useMovimentacoes } from "./TransactionSheet"
 import type { QuickEntryTab } from "./QuickEntrySheet"
@@ -27,15 +29,17 @@ export function DashboardView({ snapshot, gateway, paraConferir, oculto, onAlter
   paraConferir: number
   oculto: boolean
   onAlternarOculto: () => void
-  onOpenQuickEntry: (tab: QuickEntryTab, preset?: { dividaId?: string }) => void
-  onNavigate: (section: "cartoes" | "conexoes" | "relatorios") => void
+  onOpenQuickEntry: (tab: QuickEntryTab) => void
+  onNavigate: (section: "cartoes" | "categorias" | "conexoes" | "previsao" | "relatorios") => void
   onAbrirMovimentos: (tipo?: FiltrosMovimentacoes["tipo"]) => void
   onChanged: (feedback: OperacaoFeedback) => Promise<void> | void
 }) {
   const resumo = React.useMemo(() => contasDoMes(snapshot), [snapshot])
   const valor = (centavos: string) => oculto ? VALOR_OCULTO : formatarCentavosBRL(centavos)
+  const { pagar, folha } = usePagarConta({ snapshot, gateway, onPronto: onChanged })
   const abrirConta = (conta: ProximoVencimentoItem) => {
-    if (conta.origem === "DIVIDA") onOpenQuickEntry("pagamento", { dividaId: conta.dividaId ?? conta.id })
+    const divida = conta.origem === "DIVIDA" ? snapshot.dividas.find(d => d.id === (conta.dividaId ?? conta.id)) : undefined
+    if (divida) pagar(divida)
     else if (conta.origem === "FATURA") onNavigate("cartoes")
     else onAbrirMovimentos("a_pagar")
   }
@@ -43,7 +47,7 @@ export function DashboardView({ snapshot, gateway, paraConferir, oculto, onAlter
   return (
     <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8" data-testid="gestor-money-dashboard">
       <div className="min-w-0">
-        <Saldo resumo={resumo} saldoCentavos={snapshot.saldoDisponivelCentavos} oculto={oculto} onAlternarOculto={onAlternarOculto} />
+        <Saldo resumo={resumo} saldoCentavos={snapshot.saldoDisponivelCentavos} oculto={oculto} onAlternarOculto={onAlternarOculto} onPrevisao={() => onNavigate("previsao")} />
 
         <div className="gm-toque mt-3 flex gap-2 [--density-control-text:0.875rem]">
           {ACOES.map(({ aba, rotulo, icone: Icone }) => (
@@ -64,6 +68,7 @@ export function DashboardView({ snapshot, gateway, paraConferir, oculto, onAlter
 
         <ProximasContas contas={resumo.contas} valor={valor} aReceberCentavos={snapshot.contasReceberCentavos}
           onAbrir={abrirConta} onAReceber={() => onAbrirMovimentos("a_receber")} />
+        <Limites snapshot={snapshot} oculto={oculto} onCategorias={() => onNavigate("categorias")} />
       </div>
 
       <div className="min-w-0">
@@ -72,15 +77,17 @@ export function DashboardView({ snapshot, gateway, paraConferir, oculto, onAlter
         <PorCategoria snapshot={snapshot} valor={valor} />
         <PorMes snapshot={snapshot} valor={valor} oculto={oculto} onRelatorios={() => onNavigate("relatorios")} />
       </div>
+      {folha}
     </div>
   )
 }
 
-function Saldo({ resumo, saldoCentavos, oculto, onAlternarOculto }: {
+function Saldo({ resumo, saldoCentavos, oculto, onAlternarOculto, onPrevisao }: {
   resumo: ReturnType<typeof contasDoMes>
   saldoCentavos: string
   oculto: boolean
   onAlternarOculto: () => void
+  onPrevisao: () => void
 }) {
   const Olho = oculto ? EyeOff : Eye
   const falta = resumo.sobraCentavos.startsWith("-")
@@ -120,6 +127,10 @@ function Saldo({ resumo, saldoCentavos, oculto, onAlternarOculto }: {
           </dl>
         </>
       )}
+      <button type="button" data-testid="abrir-previsao" onClick={onPrevisao}
+        className="-mb-3 mt-3 flex min-h-12 w-full items-center justify-between gap-3 border-t border-current/15 text-left text-[15px] font-semibold focus-visible:outline-2 focus-visible:outline-current">
+        Previsão dos próximos meses<ChevronRight aria-hidden="true" className="size-5 shrink-0" />
+      </button>
     </section>
   )
 }
@@ -152,7 +163,7 @@ function ProximasContas({ contas, valor, aReceberCentavos, onAbrir, onAReceber }
                 <span className="min-w-0 flex-1">
                   <span className="flex justify-between gap-3 text-[15px] font-semibold leading-snug">
                     <span className="line-clamp-3 min-w-0 [overflow-wrap:anywhere]">{conta.titulo}</span>
-                    <span className="shrink-0 whitespace-nowrap tabular-nums">{valor(conta.valorCentavos)}</span>
+                    <span className="shrink-0 whitespace-nowrap tabular-nums">{conta.valorEstimado && <span className="text-sm font-normal text-muted-foreground">cerca de </span>}{valor(conta.valorCentavos)}</span>
                   </span>
                   <span className={cn("block text-sm", conta.vencido ? "font-semibold text-(--gm-atraso-texto)" : "text-muted-foreground")}>
                     {rotuloPrazo(conta)}{conta.origem === "FATURA" && " · cartão"}
@@ -171,6 +182,19 @@ function ProximasContas({ contas, valor, aReceberCentavos, onAbrir, onAReceber }
             </button>
           </li>
         )}
+      </ul>
+    </Secao>
+  )
+}
+
+/** Só aparece para quem definiu algum limite. */
+function Limites({ snapshot, oculto, onCategorias }: { snapshot: ConsultaFinanceiraSnapshot; oculto: boolean; onCategorias: () => void }) {
+  const limites = limitesDoMes(snapshot.categorias)
+  if (limites.length === 0) return null
+  return (
+    <Secao titulo="Limites do mês" acao="Ajustar" onAcao={onCategorias}>
+      <ul className={cn(CARTAO, "space-y-4 py-3.5")} data-testid="limites-do-mes">
+        {limites.slice(0, 4).map(({ categoria, situacao }) => <li key={categoria.id}><BarraLimite nome={categoria.nome} situacao={situacao} oculto={oculto} /></li>)}
       </ul>
     </Secao>
   )

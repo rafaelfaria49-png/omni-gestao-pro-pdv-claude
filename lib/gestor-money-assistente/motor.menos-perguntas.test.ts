@@ -167,7 +167,8 @@ describe("extrato, resumo, ajuda e lembrete", () => {
     ["Resumo financeiro da empresa", "Loja Centro"], ["Relatório de novembro perfil pessoal", "Resumo em novembro"], ["Balanço do mês na conta empresarial", "Resumo neste mês"],
     ["Como estão minhas finanças?", "Resumo neste mês"], ["Ajuda", "Para lançar"], ["O que você pode fazer?", "Para lançar"], ["Menu", "Para lançar"],
     ["Como funciona?", "Para lançar"], ["Quais comandos posso usar?", "Para lançar"], ["oi", "Para lançar"], ["oi, tudo bem?", "Para lançar"],
-    ["Me lembre de pagar o aluguel dia 10", "Ainda não consigo te avisar"], ["Lembrete: pagar 200 de internet amanhã", "Ainda não consigo te avisar"],
+    ["Me lembre de pagar o aluguel dia 10", "Qual é o valor de Aluguel?"], ["Lembrete: pagar 200 de internet amanhã", "Conta a pagar de R$ 200,00"],
+    ["Me lembre de ligar para o João", "Eu lembro de contas com vencimento"],
   ])("%s", async (frase, esperado) => {
     const a = app()
     expect(tudo(await a.dizer(frase))).toContain(esperado)

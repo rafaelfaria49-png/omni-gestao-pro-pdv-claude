@@ -94,6 +94,12 @@ beforeAll(async () => {
 
   // Upgrade: migrations da branch ausentes na base, em ordem (= migrate deploy).
   naBaseSet = new Set(execFileSync("git", ["ls-tree", "--name-only", `${BASE_REF}:${MIG_DIR}`]).toString().split("\n").map((l) => l.trim()).filter(Boolean))
+  // O schema do Prisma não descreve funções, mas Production já tem as da base e uma migration nova pode usá-las.
+  const funcoes = [...naBaseSet].filter((n) => /^\d/.test(n)).sort().flatMap((n) =>
+    execFileSync("git", ["show", `${BASE_REF}:${MIG_DIR}/${n}/migration.sql`]).toString()
+      .match(/^CREATE (?:OR REPLACE )?FUNCTION[\s\S]*?\$(\w*)\$[\s\S]*?\$\1\$[^;]*;/gm) ?? [])
+  writeFileSync(join(dir, "funcoes.sql"), ["SET check_function_bodies = off;", ...funcoes.map((f) => f.replace(/^CREATE FUNCTION/, "CREATE OR REPLACE FUNCTION"))].join("\n"))
+  prismaCli(["db", "execute", "--url", url, "--file", join(dir, "funcoes.sql")])
   const pendentes = readdirSync(MIG_DIR).filter((n) => /^\d/.test(n) && existsSync(join(MIG_DIR, n, "migration.sql")) && !naBaseSet.has(n)).sort()
   for (const n of pendentes) {
     prismaCli(["db", "execute", "--url", url, "--file", join(MIG_DIR, n, "migration.sql")])

@@ -88,6 +88,21 @@ function formatarDataHoraBR(iso: string): string {
   }
 }
 
+/** Quanto a loja já usou da IA no mês. Acabou: o assistente segue entendendo texto pelas regras. */
+function UsoDaIa({ uso: { mes, usadas, teto } }: { uso: NonNullable<AssistenteWhatsAppConfig["usoIa"]> }) {
+  const acabou = usadas >= teto
+  return (
+    <div className="mt-4" data-testid="uso-ia">
+      <p className="mb-2 flex flex-wrap justify-between gap-x-3 text-sm"><span className="font-semibold">Leituras de IA em {mes.slice(5)}/{mes.slice(0, 4)}</span>
+        <span className="tabular-nums text-muted-foreground">{usadas.toLocaleString("pt-BR")} de {teto.toLocaleString("pt-BR")}</span></p>
+      <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-muted">
+        <div className={cn("h-full rounded-full", acabou ? "bg-(--gm-atraso-texto)" : "bg-primary")} style={{ width: `${teto > 0 ? Math.min(100, usadas / teto * 100) : 100}%` }} />
+      </div>
+      <p className="mt-2 text-sm text-muted-foreground">{acabou ? "Acabaram as deste mês. Por texto, o assistente continua funcionando." : "Cada frase, áudio, foto ou PDF lido pela IA conta uma."}</p>
+    </div>
+  )
+}
+
 export function AssistantSettingsView({
   snapshot,
   perfisAutorizados = [],
@@ -527,6 +542,8 @@ export function AssistantSettingsView({
             </div>
           )}
         </div>
+
+        {config.usoIa && <UsoDaIa uso={config.usoIa} />}
 
         {/* Alerta explícito quando o canal oficial está indisponível */}
         {!canalOficialDisponivel && (

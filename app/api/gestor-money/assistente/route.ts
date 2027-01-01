@@ -6,6 +6,7 @@ import {
 } from "@/lib/gestor-money/server/auth-boundary"
 import { diagnosticarStorageComprovantes } from "@/lib/gestor-money/server/documents-adapter"
 import { diagnosticarCapacidadesMultimodais } from "@/lib/gestor-money-assistente/multimodal/contratos"
+import { usoIaDaPessoa } from "@/lib/gestor-money/liberacao/uso-ia"
 import { situacaoVinculo } from "@/lib/gestor-money-assistente/whatsapp/vinculo"
 import { canalGestaoLigado } from "@/lib/gestor-money-assistente/whatsapp/webhook"
 import { lerCanalGestaoRegistrado } from "@/lib/gestor-money-assistente/whatsapp/ingress-db"
@@ -135,6 +136,7 @@ export async function GET(req: Request) {
       },
     },
     multimodal,
+    usoIa: await usoIaDaPessoa(prisma, authRes.contexto.userId).catch(() => null),
   }
 
   return respostaPrivadaJson({ ok: true, config }, 200)

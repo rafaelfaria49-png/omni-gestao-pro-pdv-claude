@@ -77,6 +77,8 @@ class Api(private val servidor: String = BuildConfig.SERVER_URL, private val ace
 
     fun sessao(token: String) = chamar("GET", "/api/gestor-money/dispositivo/sessao", token)
 
+    fun lembretes(token: String) = chamar("GET", "/api/gestor-money/dispositivo/lembretes", token)
+
     fun sair(token: String) = chamar("DELETE", "/api/gestor-money/dispositivo/sessao", token)
 
     fun permissoes(token: String, ligada: Boolean, apps: Set<String>) =

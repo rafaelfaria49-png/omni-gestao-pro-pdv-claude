@@ -13,6 +13,8 @@ import {
   Fingerprint,
   Bot,
   ChevronRight,
+  CalendarSync,
+  ChartNoAxesCombined,
   CreditCard,
   FlaskConical,
   House,
@@ -31,6 +33,7 @@ import {
   Smartphone,
   Sun,
   Tag,
+  Users,
   Wallet,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -57,6 +60,7 @@ import type { FiltrosMovimentacoes } from "@/lib/gestor-money/transactions"
 import { useToast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { EquipeView } from "./EquipeView"
 import { ProfilePill, ProfileSwitcher } from "./ProfileSwitcher"
 import { DashboardView } from "./DashboardView"
 import { QuickEntrySheet, type QuickEntryPreset, type QuickEntryTab } from "./QuickEntrySheet"
@@ -65,6 +69,8 @@ import { DebtsView } from "./DebtsView"
 import { CreditCardsView } from "./CreditCardsView"
 import { AccountsWalletsView } from "./AccountsWalletsView"
 import { CategoriesView } from "./CategoriesView"
+import { ContasFixasView } from "./ContasFixasView"
+import { PrevisaoView } from "./PrevisaoView"
 import { ReportsView } from "./ReportsView"
 import { ReceiptsView } from "./ReceiptsView"
 import { AssistantSettingsView } from "./AssistantSettingsView"
@@ -77,6 +83,8 @@ export type GestorMoneySection =
   | "dashboard"
   | "movimentacoes"
   | "dividas"
+  | "fixas"
+  | "previsao"
   | "cartoes"
   | "contas"
   | "categorias"
@@ -84,6 +92,7 @@ export type GestorMoneySection =
   | "relatorios"
   | "assistente"
   | "conexoes"
+  | "equipe"
 
 const NAV_ITEMS: Array<{
   id: GestorMoneySection
@@ -93,7 +102,9 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: "dashboard", label: "Visão geral", shortLabel: "Início", icon: LayoutDashboard },
   { id: "movimentacoes", label: "Movimentos", shortLabel: "Movimentos", icon: ArrowLeftRight },
-  { id: "dividas", label: "Dívidas", shortLabel: "Dívidas", icon: Scale },
+  { id: "dividas", label: "Contas a pagar", shortLabel: "A pagar", icon: Scale },
+  { id: "fixas", label: "Contas fixas", shortLabel: "Fixas", icon: CalendarSync },
+  { id: "previsao", label: "Previsão do mês", shortLabel: "Previsão", icon: ChartNoAxesCombined },
   { id: "cartoes", label: "Cartões de Crédito", shortLabel: "Cartões", icon: CreditCard },
   { id: "contas", label: "Contas e Carteiras", shortLabel: "Contas", icon: Wallet },
   { id: "categorias", label: "Categorias", shortLabel: "Categorias", icon: Tag },
@@ -101,9 +112,10 @@ const NAV_ITEMS: Array<{
   { id: "relatorios", label: "Relatórios", shortLabel: "Relatórios", icon: BarChart3 },
   { id: "assistente", label: "Assistente", shortLabel: "Assistente", icon: Bot },
   { id: "conexoes", label: "Conexões", shortLabel: "Conexões", icon: Smartphone },
+  { id: "equipe", label: "Quem tem acesso", shortLabel: "Acesso", icon: Users },
 ]
 
-const MOBILE_MAIS: GestorMoneySection[] = ["contas", "dividas", "categorias", "comprovantes", "relatorios", "conexoes"]
+const MOBILE_MAIS: GestorMoneySection[] = ["dividas", "fixas", "previsao", "contas", "categorias", "comprovantes", "relatorios", "conexoes", "equipe"]
 /** Tela de dentro das Conexões: movimentações do banco à espera de conferência. */
 const PARA_CONFERIR = "conferir"
 
@@ -208,7 +220,6 @@ export function GestorMoneyApp({
   // Quick Entry modal & Mobile "More" sheet
   const [quickEntryOpen, setQuickEntryOpen] = React.useState(false)
   const [quickEntryTab, setQuickEntryTab] = React.useState<QuickEntryTab>("despesa")
-  const [quickEntryDividaId, setQuickEntryDividaId] = React.useState<string | undefined>(undefined)
   const [mobileMoreOpen, setMobileMoreOpen] = React.useState(false)
   const [quickEntryPreset, setQuickEntryPreset] = React.useState<QuickEntryPreset | undefined>(undefined)
   const [capturaEmLancamento, setCapturaEmLancamento] = React.useState<string | null>(null)
@@ -225,9 +236,10 @@ export function GestorMoneyApp({
     setMounted(true)
     setValoresOcultos(lerPreferencia(CHAVE_OCULTAR) === "1")
     setVersaoApp(versaoDoApp())
-    // Atalho vindo do app Android ("movimentações aguardando confirmação"): abre a central direto.
-    const inicial: EstadoHistoria = new URLSearchParams(window.location.search).get("secao") === "conexoes"
-      ? { gmSecao: "conexoes", gmDetalhe: PARA_CONFERIR } : { gmSecao: "dashboard" }
+    // Avisos do app Android abrem direto na conferência do banco ou em Contas a pagar.
+    const pedida = new URLSearchParams(window.location.search).get("secao")
+    const inicial: EstadoHistoria = pedida === "conexoes" ? { gmSecao: "conexoes", gmDetalhe: PARA_CONFERIR }
+      : { gmSecao: pedida === "dividas" ? "dividas" : "dashboard" }
     naHistoria.current = inicial
     setSection(inicial.gmSecao!)
     setDetalhe(inicial.gmDetalhe ?? null)
@@ -400,27 +412,35 @@ export function GestorMoneyApp({
     setQuickEntryOpen(false)
     if (detalhe) registrarNaHistoria({ gmSecao: section }, true)
     setDetalhe(null)
+    if (section === "equipe") irPara("dashboard")
     setPerfilTipo(novoTipo)
     toast({
       title: `Perfil alterado para ${novoTipo === "PESSOAL" ? "Pessoal" : "Empresa"}`,
     })
   }
 
-  const handleOpenQuickEntry = (
-    tab: QuickEntryTab = "despesa",
-    preset?: { dividaId?: string }
-  ) => {
+  const handleOpenQuickEntry = (tab: QuickEntryTab = "despesa") => {
     setQuickEntryTab(tab)
-    setQuickEntryDividaId(preset?.dividaId)
     setQuickEntryPreset(undefined)
     setCapturaEmLancamento(null)
     setQuickEntryOpen(true)
   }
 
   /** Abre o lançamento rápido preenchido com a movimentação capturada; nada é gravado até o usuário salvar. */
+  const criarPessoal = async () => {
+    try {
+      await gateway.criarPerfilPessoal()
+      // Sem perfil pessoal, a tela abre no da empresa com "Pessoal" ainda como escolha: basta recarregar.
+      if (perfilTipo === "PESSOAL") { await loadData("PESSOAL"); toast({ title: "Seu perfil pessoal está pronto" }) } else handleSelectProfile("PESSOAL")
+    } catch (e) {
+      toast({ title: e instanceof Error ? e.message : "Não foi possível criar agora. Tente de novo.", variant: "destructive" })
+    }
+  }
+  /** Só depois de carregar: sem lista, a falta do perfil pode ser só falha de conexão. */
+  const onCriarPessoal = perfis.length > 0 && !perfis.some((p) => p.tipo === "PESSOAL") ? () => void criarPessoal() : undefined
+
   const handleLancarCaptura = (c: CapturaPendente) => {
     setQuickEntryTab(c.direcao === "ENTRADA" ? "receita" : "despesa")
-    setQuickEntryDividaId(undefined)
     setQuickEntryPreset({
       descricao: c.descricao ?? `${c.instituicao} · ${c.direcao === "ENTRADA" ? "entrada" : "saída"}`,
       valorCentavos: c.valorCentavos,
@@ -472,6 +492,8 @@ export function GestorMoneyApp({
   /** O app passou a salvar planilhas na versão 1.2. */
   const podeBaixarPlanilha = versaoApp === null || versaoApp >= 102
   const perfilAtivo = snapshot?.perfil ?? perfis.find((p) => p.tipo === perfilTipo) ?? null
+  /** Acesso da equipe é só do perfil da empresa; o pessoal é de uma pessoa só. */
+  const itensVisiveis = NAV_ITEMS.filter((n) => n.id !== "equipe" || perfilAtivo?.tipo === "EMPRESA")
   const activeNavItem = NAV_ITEMS.find((n) => n.id === section) ?? NAV_ITEMS[0]
   /** No celular a conversa ocupa a tela inteira, sem menu inferior. */
   const emConversa = section === "assistente" && assistantTab === "conversa" && (loading || Boolean(snapshot))
@@ -488,7 +510,7 @@ export function GestorMoneyApp({
   }, [mounted, noAppAndroid, isDark])
 
   const itensMais: Array<{ id: string; rotulo: string; icone: React.ComponentType<{ className?: string }>; ativo?: boolean; abrir: () => void }> = [
-    ...MOBILE_MAIS.map((id) => {
+    ...MOBILE_MAIS.filter((id) => itensVisiveis.some((n) => n.id === id)).map((id) => {
       const item = NAV_ITEMS.find((n) => n.id === id)!
       return { id, rotulo: item.label, icone: item.icon, ativo: section === id, abrir: () => irPara(id) }
     }),
@@ -548,6 +570,7 @@ export function GestorMoneyApp({
                 perfis={perfis}
                 ativo={perfilAtivo}
                 onSelect={handleSelectProfile}
+                onCriarPessoal={onCriarPessoal}
                 disabled={loading || perfis.length === 0}
               />
             </div>
@@ -565,7 +588,7 @@ export function GestorMoneyApp({
           </div>
 
           <nav inert={!mounted} className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3" aria-label="Módulos do Gestor Money">
-            {NAV_ITEMS.map((item) => {
+            {itensVisiveis.map((item) => {
               const Icon = item.icon
               const active = section === item.id
               return (
@@ -627,7 +650,7 @@ export function GestorMoneyApp({
               ) : (
                 <h1 className="sr-only">{activeNavItem.label}</h1>
               )}
-              <ProfilePill perfis={perfis} ativo={perfilAtivo} onSelect={handleSelectProfile} disabled={loading || perfis.length === 0} semIcone={emConversa} />
+              <ProfilePill perfis={perfis} ativo={perfilAtivo} onSelect={handleSelectProfile} onCriarPessoal={onCriarPessoal} disabled={loading || perfis.length === 0} semIcone={emConversa} />
               {!emConversa && (
                 <Button type="button" size="icon" variant="ghost" data-testid="mobile-sino" className="gm-toque-pilula relative ml-auto w-12" onClick={() => irPara("conexoes", { detalhe: PARA_CONFERIR })}
                   aria-label={paraConferir ? `${paraConferir} ${paraConferir === 1 ? "movimentação" : "movimentações"} do banco para conferir` : "Movimentações do banco"}>
@@ -702,7 +725,7 @@ export function GestorMoneyApp({
                       </h2>
                       <p className="text-sm text-muted-foreground">
                         {readiness?.state === "READY"
-                          ? "Sua conta ainda não tem acesso a um perfil pessoal ou de empresa."
+                          ? "Peça o acesso a um administrador da loja. Se ele também não vê, o Gestor Money ainda não foi liberado para ela."
                           : "Tente atualizar a página ou entre em contato com o administrador."}
                       </p>
                     </div>
@@ -712,7 +735,7 @@ export function GestorMoneyApp({
               </div>
             ) : (
               <>
-                {section === "dashboard" && (
+                {(section === "dashboard" || (section === "equipe" && snapshot.perfil.tipo !== "EMPRESA")) && (
                   <DashboardView
                     key={snapshot.perfil.perfilId}
                     snapshot={snapshot}
@@ -720,7 +743,7 @@ export function GestorMoneyApp({
                     paraConferir={paraConferir}
                     oculto={valoresOcultos}
                     onAlternarOculto={alternarValores}
-                    onOpenQuickEntry={(t, preset) => handleOpenQuickEntry(t, preset)}
+                    onOpenQuickEntry={(t) => handleOpenQuickEntry(t)}
                     onNavigate={(target) => irPara(target, target === "conexoes" ? { detalhe: PARA_CONFERIR } : {})}
                     onAbrirMovimentos={abrirMovimentos}
                     onChanged={handleOperationSuccess}
@@ -738,6 +761,12 @@ export function GestorMoneyApp({
                     onOpenQuickEntry={(t) => handleOpenQuickEntry(t)}
                     onMutationSuccess={handleOperationSuccess}
                   />
+                )}
+                {section === "fixas" && (
+                  <ContasFixasView key={snapshot.perfil.perfilId} snapshot={snapshot} gateway={gateway} oculto={valoresOcultos} onMutationSuccess={handleOperationSuccess} />
+                )}
+                {section === "previsao" && (
+                  <PrevisaoView key={snapshot.perfil.perfilId} snapshot={snapshot} oculto={valoresOcultos} onContasFixas={() => irPara("fixas")} />
                 )}
                 {section === "cartoes" && (
                   <CreditCardsView
@@ -794,6 +823,7 @@ export function GestorMoneyApp({
                     onAvisosDoBanco={noAppAndroid ? () => comandoAndroid("captura") : undefined}
                   />
                 )}
+                {section === "equipe" && snapshot.perfil.tipo === "EMPRESA" && <EquipeView key={snapshot.perfil.perfilId} storeId={snapshot.perfil.storeId} gateway={gateway} />}
                 {section === "movimentacoes" && (
                   <TransactionsView key={`${snapshot.perfil.perfilId}:${tipoMovimentos}`} snapshot={snapshot} gateway={gateway} onChanged={handleOperationSuccess}
                     tipoInicial={tipoMovimentos} oculto={valoresOcultos} podeBaixarPlanilha={podeBaixarPlanilha} />
@@ -915,7 +945,6 @@ export function GestorMoneyApp({
           open={quickEntryOpen}
           onOpenChange={setQuickEntryOpen}
           initialTab={quickEntryTab}
-          presetDividaId={quickEntryDividaId}
           preset={quickEntryPreset}
           snapshot={snapshot}
           gateway={gateway}

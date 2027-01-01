@@ -19,7 +19,9 @@ import {
 } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
 import { parcelasMensais } from "@/lib/gastos/parcelas"
+import { vencimentoSeguinte } from "@/lib/gastos/recorrencias-regra"
 import { CATEGORIA_TAXA } from "@/lib/gastos/recebimentos-contas"
+import { situacaoDoLimite } from "@/lib/gestor-money/limites"
 import {
   contaParaMeio,
   formatarCentavosBRL,
@@ -59,8 +61,8 @@ const ABAS: Array<{ valor: QuickEntryTab; rotulo: string; Icone: typeof Scale; c
   { valor: "despesa", rotulo: "Gasto", Icone: ArrowUpRight, colunas: "col-span-2" },
   { valor: "receita", rotulo: "Entrada", Icone: ArrowDownLeft, colunas: "col-span-2" },
   { valor: "transferencia", rotulo: "Transferir", Icone: ArrowLeftRight, colunas: "col-span-2" },
-  { valor: "divida", rotulo: "Dívida", Icone: Scale, colunas: "col-span-3" },
-  { valor: "pagamento", rotulo: "Pagar dívida", Icone: ReceiptText, colunas: "col-span-3" },
+  { valor: "divida", rotulo: "A pagar", Icone: Scale, colunas: "col-span-3" },
+  { valor: "pagamento", rotulo: "Pagar conta", Icone: ReceiptText, colunas: "col-span-3" },
 ]
 
 export function centavosParaTexto(c: string): string {
@@ -77,7 +79,6 @@ export function QuickEntrySheet({
   open,
   onOpenChange,
   initialTab = "despesa",
-  presetDividaId,
   preset,
   snapshot,
   gateway,
@@ -87,7 +88,6 @@ export function QuickEntrySheet({
   open: boolean
   onOpenChange: (open: boolean) => void
   initialTab?: QuickEntryTab
-  presetDividaId?: string
   preset?: QuickEntryPreset
   snapshot: ConsultaFinanceiraSnapshot
   gateway: GestorMoneyGateway
@@ -133,6 +133,11 @@ export function QuickEntrySheet({
   const [dividaId, setDividaId] = React.useState("")
   const [quitarDivida, setQuitarDivida] = React.useState(false)
   const [comprovante, setComprovante] = React.useState<ComprovanteUploadDraft | undefined>(undefined)
+  const [repete, setRepete] = React.useState(false)
+  // Uma chave por abertura: confirmar de novo depois de uma falha não cria outra conta fixa.
+  const chaveRepeticao = React.useRef("")
+  /** O lançamento entrou, mas a repetição falhou: a nova tentativa cria só a repetição. */
+  const jaLancado = React.useRef<OperacaoFeedback | null>(null)
 
   React.useEffect(() => {
     if (!open) return
@@ -147,17 +152,20 @@ export function QuickEntrySheet({
     setParcelasTotal("1")
     setQuitarDivida(false)
     setComprovante(undefined)
+    setRepete(false)
+    chaveRepeticao.current = crypto.randomUUID()
+    jaLancado.current = null
     const primeira = contasAtivas[0]?.id ?? ""
     setCarteiraId(preset?.formaPagamento ? contaParaMeio(contasAtivas, primeira, preset.formaPagamento) : primeira)
     setFormaPagamento(preset?.formaPagamento ?? meioParaConta(contasAtivas, primeira, "pix"))
     setCarteiraDestinoId(contasAtivas[1]?.id ?? contasAtivas[0]?.id ?? "")
-    const divida = dividasAbertas.find((d) => d.id === presetDividaId) ?? dividasAbertas[0]
+    const divida = dividasAbertas[0]
     setDividaId(divida?.id ?? "")
     const parcela = initialTab === "pagamento" && !preset?.valorCentavos ? divida?.parcelasAbertas?.[0] : undefined
     if (parcela) setValorTexto(centavosParaTexto(parcela.restanteCentavos))
     const cats = initialTab === "receita" ? categoriasReceita : categoriasDespesa
     setCategoriaId(categoriaInicial(cats))
-  }, [open, initialTab, presetDividaId, preset, hoje, contasAtivas, categoriasDespesa, categoriasReceita, dividasAbertas])
+  }, [open, initialTab, preset, hoje, contasAtivas, categoriasDespesa, categoriasReceita, dividasAbertas])
 
   React.useEffect(() => {
     if (!open) return
@@ -194,11 +202,57 @@ export function QuickEntrySheet({
   const planoParcelas = totalDivida && vencimento && Number.isInteger(numeroParcelas) && numeroParcelas > 1 && numeroParcelas <= 120
     && BigInt(totalDivida) >= BigInt(numeroParcelas) ? parcelasMensais(totalDivida, numeroParcelas, vencimento) : null
 
+  const gastoOuEntrada = tab === "despesa" || tab === "receita"
+  // Movimentação trazida do banco já aconteceu: sem pagamento ela não vira só uma conta fixa.
+  const podeRepetir = gastoOuEntrada && (liquidadoAgora || !preset)
+  const repetindo = podeRepetir && repete
+  /** Ainda sem pagamento: a própria conta fixa põe a primeira na lista. */
+  const soContaFixa = repetindo && !liquidadoAgora
+  const base = liquidadoAgora ? data : vencimento
+  const primeiroDaRepeticao = repetindo && base ? liquidadoAgora ? vencimentoSeguinte(base, "MENSAL", Number(base.slice(8, 10))) : base : null
+
+  const categoriaEscolhida = tab === "despesa" && liquidadoAgora && data.slice(0, 7) === hoje.slice(0, 7) ? snapshot.categorias.find((c) => c.id === categoriaId) : undefined
+  const limite = situacaoDoLimite(categoriaEscolhida, parseBRLParaCentavos(valorTexto) ?? "0")
+
+  const criarRepeticao = (valorCentavos: string) => gateway.criarContaFixa(seletor, {
+    natureza: tab === "receita" ? "RECEBER" : "PAGAR", descricao, valorCentavos, valorVaria: false, frequencia: "MENSAL",
+    primeiroVencimento: primeiroDaRepeticao!, dia: Number(base.slice(8, 10)),
+    categoriaId: categoriaId || undefined, contraparte: contraparte || undefined,
+  }, chaveRepeticao.current)
+
+  /** Fechar depois de uma repetição que falhou ainda atualiza a tela com o que já entrou. */
+  const fechar = (aberto: boolean) => {
+    if (!aberto && jaLancado.current) void onSuccess(jaLancado.current)
+    onOpenChange(aberto)
+  }
+
+  const concluirRepeticao = async (lancado: OperacaoFeedback) => {
+    try {
+      await criarRepeticao(parseBRLParaCentavos(valorTexto)!)
+    } catch {
+      throw new Error(`${tab === "receita" ? "A entrada foi registrada" : "O gasto foi registrado"}, mas a repetição não. Confirme de novo para tentar só a repetição.`)
+    }
+    jaLancado.current = null
+    await onSuccess({ ...lancado, mensagem: `${lancado.mensagem} Vai se repetir todo mês.` })
+    onOpenChange(false)
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
     setSubmitting(true)
     try {
+      if (jaLancado.current) {
+        await concluirRepeticao(jaLancado.current)
+        return
+      }
+      if (soContaFixa) {
+        const centavos = parseBRLParaCentavos(valorTexto)
+        if (!centavos || BigInt(centavos) <= BigInt(0)) throw new Error("Informe um valor válido em reais (ex: 125,50).")
+        await onSuccess(await criarRepeticao(centavos))
+        onOpenChange(false)
+        return
+      }
       let feedback: OperacaoFeedback
 
       let documentoIdReal: string | undefined
@@ -264,12 +318,15 @@ export function QuickEntrySheet({
         if (!dividaId) throw new Error("Selecione a dívida para registrar o pagamento.")
         const centavos = quitarDivida ? undefined : parseBRLParaCentavos(valorTexto) ?? undefined
         if (!quitarDivida && (!centavos || BigInt(centavos) <= BigInt(0))) {
-          throw new Error("Informe o valor do pagamento parcial ou marque Quitação total.")
+          throw new Error("Informe o valor do pagamento ou marque Quitar tudo que falta.")
         }
+        // Conta fixa de valor variável: o valor pago é o valor da conta deste mês.
+        const previsto = Boolean(centavos && dividaSelecionada?.contaFixa?.valorEstimado)
+        if (previsto) await gateway.informarValorConta(seletor, { tituloId: dividaId, natureza: "PAGAR", valorCentavos: centavos! })
         feedback = await gateway.pagarDivida(seletor, {
           dividaId,
-          quitar: quitarDivida,
-          valorCentavos: centavos,
+          quitar: quitarDivida || previsto,
+          valorCentavos: previsto ? undefined : centavos,
           carteiraId,
           formaPagamento,
           dataPagamento: data,
@@ -292,6 +349,11 @@ export function QuickEntrySheet({
         })
       }
 
+      if (repetindo) {
+        jaLancado.current = feedback
+        await concluirRepeticao(feedback)
+        return
+      }
       await onSuccess(feedback)
       onOpenChange(false)
     } catch (err) {
@@ -306,7 +368,7 @@ export function QuickEntrySheet({
   const faltaConta = contasAtivas.length < (tab === "transferencia" ? 2 : tab === "divida" ? 0 : 1)
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={fechar}>
       <DialogContent
         className="gm-toque max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-3xl! p-4! dark:bg-background max-sm:bottom-0 max-sm:top-auto max-sm:max-w-none max-sm:translate-y-0 max-sm:rounded-b-none! max-sm:pb-[max(1.25rem,env(safe-area-inset-bottom))]! sm:max-w-[540px] sm:p-6! [&_[data-slot=input]]:bg-card [&>button:last-child]:right-1! [&>button:last-child]:top-1! [&>button:last-child]:p-3.5"
         data-testid="quick-entry-dialog"
@@ -339,9 +401,9 @@ export function QuickEntrySheet({
           {tab === "pagamento" && (
             <div className="space-y-3 rounded-[1.25rem] border border-border bg-card p-3.5">
               <div className="space-y-1.5">
-                <Label htmlFor="qe-divida">Dívida em aberto</Label>
+                <Label htmlFor="qe-divida">Qual conta?</Label>
                 {dividasAbertas.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">Nenhuma dívida em aberto neste perfil.</p>
+                  <p className="text-xs text-muted-foreground">Nenhuma conta em aberto neste perfil.</p>
                 ) : (
                   <CaixaSelecao
                     id="qe-divida"
@@ -351,10 +413,10 @@ export function QuickEntrySheet({
                       sugerirParcela(e.target.value)
                     }}
                   >
-                    {!dividaId && <option value="">Selecione a dívida</option>}
+                    {!dividaId && <option value="">Selecione a conta</option>}
                     {dividasAbertas.map((d) => (
                       <option key={d.id} value={d.id}>
-                        {d.credor} · {d.descricao} (Restante: {formatarCentavosBRL(d.saldoRestanteCentavos)})
+                        {d.credor === d.descricao ? "" : `${d.credor} · `}{d.descricao} ({d.contaFixa?.valorEstimado ? "cerca de" : "falta"} {formatarCentavosBRL(d.saldoRestanteCentavos)})
                       </option>
                     ))}
                   </CaixaSelecao>
@@ -389,10 +451,10 @@ export function QuickEntrySheet({
 
           {tab === "divida" && (
             <div className="space-y-1.5">
-              <Label htmlFor="qe-credor">Credor</Label>
+              <Label htmlFor="qe-credor">Para quem</Label>
               <Input
                 id="qe-credor"
-                placeholder="Ex: Banco Itaú, Fornecedor Alfa, Clínica..."
+                placeholder="Ex: Banco, fornecedor, loja"
                 value={contraparte}
                 onChange={(e) => setContraparte(e.target.value)}
                 required
@@ -477,6 +539,12 @@ export function QuickEntrySheet({
                       </option>
                     ))}
                   </CaixaSelecao>
+                  {limite && limite.tom !== "normal" && (
+                    <p role="status" data-testid="qe-limite" className={cn("text-sm", limite.tom === "atraso" ? "text-(--gm-atraso-texto)" : "text-(--gm-aviso-texto)")}>
+                      {limite.tom === "atraso" ? `Com este gasto, passa ${formatarCentavosBRL(limite.restaCentavos.replace("-", ""))} do limite do mês.`
+                        : `Com este gasto, chega a ${Math.round(limite.percentual)}% do limite do mês.`}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -576,7 +644,20 @@ export function QuickEntrySheet({
             </label>
           )}
 
-          <div className="space-y-1.5">
+          {podeRepetir && (
+            <label className="flex items-center justify-between gap-3 rounded-[1.25rem] border border-border bg-card px-3.5 py-3">
+              <span className="min-w-0">
+                <span className="block text-[15px] font-semibold">Repete todo mês?</span>
+                <span className="block text-sm text-muted-foreground">
+                  {!primeiroDaRepeticao ? "Entra sozinha na lista a cada mês."
+                    : liquidadoAgora ? `A próxima fica para ${formatarDataBR(primeiroDaRepeticao)}.` : `Todo dia ${Number(base.slice(8, 10))}, a partir de ${formatarDataBR(primeiroDaRepeticao)}.`}
+                </span>
+              </span>
+              <Switch checked={repete} onCheckedChange={setRepete} data-testid="qe-repete" />
+            </label>
+          )}
+
+          {!soContaFixa && <div className="space-y-1.5">
             <Label>Comprovante (opcional)</Label>
             <ReceiptAttachmentInput
               value={comprovante}
@@ -585,7 +666,7 @@ export function QuickEntrySheet({
               storageDiagnostico={snapshot.storageDiagnostico}
               mode={gateway.mode}
             />
-          </div>
+          </div>}
 
           {error && (
             <div ref={avisoErro} role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
@@ -598,7 +679,7 @@ export function QuickEntrySheet({
               type="button"
               variant="outline"
               className="bg-card font-semibold"
-              onClick={() => onOpenChange(false)}
+              onClick={() => fechar(false)}
               disabled={submitting}
             >
               Cancelar

@@ -17,6 +17,18 @@ class TelasTest {
     }
 
     @Test
+    fun lembreteDasContasSaiDeManha() {
+        fun em(d: Int, h: Int, min: Int) = Calendar.getInstance().apply { clear(); set(2027, Calendar.JANUARY, d, h, min) }
+        val hora = 3_600_000L
+        assertEquals(2 * hora, Lembretes.esperaMs(em(2, 7, 0)))
+        assertEquals(24 * hora, Lembretes.esperaMs(em(2, 9, 0))) // em ponto: só amanhã
+        assertEquals(10 * hora + hora / 2, Lembretes.esperaMs(em(2, 22, 30)))
+        assertTrue(Lembretes.horaBoa(9))
+        assertFalse(Lembretes.horaBoa(3))
+        assertFalse(Lembretes.horaBoa(22))
+    }
+
+    @Test
     fun dataPorExtenso() {
         fun ms(a: Int, m: Int, d: Int, h: Int, min: Int) = Calendar.getInstance().apply { clear(); set(a, m, d, h, min) }.timeInMillis
         val agora = ms(2026, Calendar.JANUARY, 2, 9, 0)

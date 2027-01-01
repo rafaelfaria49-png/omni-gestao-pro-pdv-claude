@@ -105,6 +105,7 @@ cp docs/decisions/TEMPLATE_ADR.md docs/decisions/ADR-<NNNN>-<slug>.md
 | 0024 | Arquivo histórico WORM com referência PostgreSQL protegida (025-A; opção B; implementação sob gate próprio) | cross / fiscal | ✅ Aceita | 2026-10-12 | [`ADR-0024-arquivo-historico-worm-referencia-protegida.md`](./ADR-0024-arquivo-historico-worm-referencia-protegida.md) |
 | 0025 | Contrato de custos comerciais — apropriação separada de compra, pagamento e estoque (centavos, append-only) | cross | 📝 Proposta | 2026-11-27 | [`ADR-0025-contrato-custos-comerciais-apropriacao.md`](./ADR-0025-contrato-custos-comerciais-apropriacao.md) |
 | 0026 | Contrato comercial da venda — data efetiva (retroativa), brindes e características não exclusivas | pdv | 📝 Proposta | 2026-11-27 | [`ADR-0026-venda-comercial-retroativa-brindes.md`](./ADR-0026-venda-comercial-retroativa-brindes.md) |
+| 0028 | Chave do WhatsApp por loja, guardada cifrada no banco (altera a ADR-0006 nesse ponto) | whatsapp / multi_loja | 📝 Proposta | 2027-01-01 | [`ADR-0028-chave-whatsapp-por-loja-cifrada.md`](./ADR-0028-chave-whatsapp-por-loja-cifrada.md) |
 
 > **Nota sobre o ADR legado:** `OS_ROUTE_OFICIAL.md` foi escrito antes desta convenção e não segue o template/naming atual. Mantido como histórico. Quando precisar ser referenciado, citar como **ADR-0001 (legado)**. Migração para o naming `ADR-0001-os-route-oficial.md` é uma tarefa **opcional** e exige autorização (renomear histórico pode quebrar links externos).
 
@@ -138,7 +139,7 @@ cp docs/decisions/TEMPLATE_ADR.md docs/decisions/ADR-<NNNN>-<slug>.md
 - **Estoque:** ADR-0007 (modelo de depósitos — aceita)
 - **Marketplace:** —
 - **CRM:** —
-- **WhatsApp:** ADR-0006 (router multi-loja por `phone_number_id` — aceita)
+- **WhatsApp:** ADR-0006 (router multi-loja por `phone_number_id` — aceita) · ADR-0028 (chave por loja cifrada no banco — proposta)
 - **Marketing IA:** —
 - **Omni Agent:** —
 - **BI:** —

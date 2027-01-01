@@ -4,6 +4,8 @@ import {
   GESTOR_MONEY_CURRENCY,
   GESTOR_MONEY_TIMEZONE,
   criarCartaoInputSchema,
+  CATEGORIAS_RECONHECIDAS,
+  CATEGORIAS_SUGERIDAS,
   criarCategoriaInputSchema,
   criarContaInputSchema,
   editarCartaoInputSchema,
@@ -14,29 +16,37 @@ import {
   registrarDividaInputSchema,
   registrarReceitaInputSchema,
   transferirInputSchema,
+  limiteMensalSchema,
   type AcertarSaldoInput,
+  type AlternarContaFixaInput,
   type AssistenteWhatsAppConfig,
+  type CancelarContaInput,
   type CartaoLimiteEventoResumo,
   type ComprovanteDownloadResult,
   type ComprovanteUploadInput,
   type ConsultaFinanceiraSnapshot,
   type CriarCartaoInput,
   type CriarCategoriaInput,
+  type CriarContaFixaInput,
   type CriarContaInput,
   type DocumentoComprovante,
   type DocumentosPerfilResponse,
   type EditarCartaoInput,
+  type EditarContaFixaInput,
   type EvolucaoMensalPonto,
   type FinanceiroPerfilSeletor,
   type GastoPorCategoriaResumo,
+  type InformarValorContaInput,
   type IntegrationContractStatus,
   type IntegrationReadiness,
   type OperacaoFeedback,
   type PagarDividaInput,
   type PagarFaturaInput,
   type PerfilResumo,
+  type PessoaDoPerfil,
   type PreferenciasAssistenteSimuladas,
   type ProximoVencimentoItem,
+  type ReceberContaInput,
   type RegistrarCompraCartaoInput,
   type RegistrarDespesaInput,
   type RegistrarDividaInput,
@@ -47,6 +57,7 @@ import {
 } from "./contracts"
 import { parcelasMensais, somarMeses } from "@/lib/gastos/parcelas"
 import { ORIGEM_ACERTO_SALDO, salvarRecebimentosSchema, type SalvarRecebimentosInput } from "@/lib/gastos/recebimentos-contas"
+import { gerarContasFixasDemonstracao, operacoesContasFixasDemonstracao } from "./contas-fixas-demonstracao"
 import { abaterParcelas, parcelasJaPagas, parcelasQueFaltam, vencimentosDaDivida } from "./dividas"
 import {
   diasEntreDatasCivil,
@@ -73,6 +84,10 @@ export interface GestorMoneyGateway {
   readonly mode: "real" | "synthetic"
   obterReadiness(): Promise<IntegrationReadiness>
   listarPerfis(): Promise<PerfilResumo[]>
+  /** Cria o perfil pessoal de quem está na conta. */
+  criarPerfilPessoal(): Promise<void>
+  obterEquipe(storeId: string): Promise<PessoaDoPerfil[]>
+  mudarAcesso(storeId: string, adminUserId: string, acesso: boolean): Promise<PessoaDoPerfil[]>
   obterSnapshot(
     seletor: FinanceiroPerfilSeletor,
     periodo?: { dataInicio?: string; dataFim?: string }
@@ -102,11 +117,23 @@ export interface GestorMoneyGateway {
   acertarSaldo(seletor: FinanceiroPerfilSeletor, input: AcertarSaldoInput): Promise<OperacaoFeedback>
   salvarRecebimentos(seletor: FinanceiroPerfilSeletor, input: SalvarRecebimentosInput): Promise<OperacaoFeedback>
   criarCategoria(seletor: FinanceiroPerfilSeletor, input: CriarCategoriaInput): Promise<OperacaoFeedback>
+  /** As categorias mais comuns do tipo do perfil, de uma vez. */
+  criarCategoriasSugeridas(seletor: FinanceiroPerfilSeletor): Promise<OperacaoFeedback>
   alternarCategoriaAtiva(
     seletor: FinanceiroPerfilSeletor,
     categoriaId: string,
     ativo: boolean
   ): Promise<OperacaoFeedback>
+  /** Nulo tira o limite. */
+  definirLimiteCategoria(seletor: FinanceiroPerfilSeletor, categoriaId: string, limiteMensalCentavos: string | null): Promise<OperacaoFeedback>
+  /** `chave`: repetir o mesmo pedido não cria outra conta fixa. */
+  criarContaFixa(seletor: FinanceiroPerfilSeletor, input: CriarContaFixaInput, chave?: string): Promise<OperacaoFeedback>
+  editarContaFixa(seletor: FinanceiroPerfilSeletor, input: EditarContaFixaInput): Promise<OperacaoFeedback>
+  alternarContaFixa(seletor: FinanceiroPerfilSeletor, input: AlternarContaFixaInput): Promise<OperacaoFeedback>
+  /** O valor que veio na conta deste mês, antes de pagar. */
+  informarValorConta(seletor: FinanceiroPerfilSeletor, input: InformarValorContaInput): Promise<OperacaoFeedback>
+  cancelarConta(seletor: FinanceiroPerfilSeletor, input: CancelarContaInput): Promise<OperacaoFeedback>
+  receberConta(seletor: FinanceiroPerfilSeletor, input: ReceberContaInput): Promise<OperacaoFeedback>
   criarCartao(seletor: FinanceiroPerfilSeletor, input: CriarCartaoInput): Promise<OperacaoFeedback>
   editarCartao(seletor: FinanceiroPerfilSeletor, input: EditarCartaoInput): Promise<OperacaoFeedback>
   obterHistoricoLimiteCartao(
@@ -263,6 +290,7 @@ function buildSnapshotFromState(
   periodo?: { dataInicio?: string; dataFim?: string }
 ): ConsultaFinanceiraSnapshot {
   const hoje = hojeSaoPaulo()
+  gerarContasFixasDemonstracao(state, hoje)
   const mesAtual = hoje.slice(0, 7)
   const dataInicio = periodo?.dataInicio || `${mesAtual}-01`
   const dataFim = periodo?.dataFim || hoje
@@ -415,6 +443,7 @@ function buildSnapshotFromState(
       historico: [...c.historico],
       historicoLimites: [...c.historicoLimites],
     })),
+    contasFixas: [...state.contasFixas].sort((a, b) => Number(b.ativo) - Number(a.ativo) || a.proximoEm.localeCompare(b.proximoEm)).map((c) => ({ ...c })),
     categorias: categoriasAtualizadas,
     eventos: [...state.eventos].sort((a, b) => (a.ocorridoEm < b.ocorridoEm ? 1 : -1)),
     documentos: state.documentos.map((doc) => ({ ...doc, ...alvoDoDocumento(state, doc) })),
@@ -431,8 +460,13 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
     PESSOAL: createSyntheticPersonalState(),
     EMPRESA: createSyntheticCompanyState(),
   }
+  let equipe: PessoaDoPerfil[] = [
+    { id: "demo-dono", nome: "Marina Alves", papel: "ADMIN", temAcesso: true, voce: true },
+    { id: "demo-gerente", nome: "Carlos Lima", papel: "GERENTE", temAcesso: false, voce: false },
+  ]
   let seq = 100
   const nextId = (prefix: string) => `${prefix}-${++seq}`
+  const fixas = operacoesContasFixasDemonstracao({ nextId, recusar: (codigo, mensagem) => new GestorMoneyBoundaryError(codigo, mensagem) })
 
   function resolveState(seletor: FinanceiroPerfilSeletor): PerfilSyntheticState {
     if (seletor.tipo === "PESSOAL") {
@@ -501,6 +535,17 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
 
     async listarPerfis(): Promise<PerfilResumo[]> {
       return [states.PESSOAL.perfil, states.EMPRESA.perfil]
+    },
+
+    async criarPerfilPessoal() {},
+
+    async obterEquipe() {
+      return [...equipe]
+    },
+
+    async mudarAcesso(_storeId, adminUserId, acesso) {
+      equipe = equipe.map(p => p.id === adminUserId ? { ...p, temAcesso: acesso } : p)
+      return [...equipe]
     },
 
     async obterSnapshot(seletor, periodo) {
@@ -999,6 +1044,18 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
         mensagem: "Pronto. As vendas da loja entram sozinhas nas contas." }
     },
 
+    async criarCategoriasSugeridas(seletor) {
+      const st = resolveState(seletor)
+      for (const nome of CATEGORIAS_SUGERIDAS[st.perfil.tipo]) {
+        const nomeNormalizado = normalizarNomeCategoria(nome)
+        if (st.categorias.some(c => c.natureza === "DESPESA" && c.nomeNormalizado === nomeNormalizado)) continue
+        const { icone, cor } = CATEGORIAS_RECONHECIDAS.find(c => c.nome === nome)!
+        st.categorias.push({ id: nextId("cat-sugerida"), perfilId: st.perfil.perfilId, tipoPerfil: st.perfil.tipo, nome, nomeNormalizado, natureza: "DESPESA",
+          icone, cor, padrao: true, ativo: true, totalPeriodoCentavos: "0", quantidadeRegistros: 0 })
+      }
+      return { ok: true, operacaoId: nextId("op-cat"), contratoG004: "G002_CATEGORIA_CRIAR", mensagem: "Categorias criadas." }
+    },
+
     async criarCategoria(seletor, raw) {
       const st = resolveState(seletor)
       const parsed = criarCategoriaInputSchema.safeParse(raw)
@@ -1050,6 +1107,23 @@ export function createSyntheticGestorMoneyGateway(): GestorMoneyGateway {
         mensagem: ativo ? `Categoria "${cat.nome}" ativada.` : `Categoria "${cat.nome}" pausada.`,
       }
     },
+
+    async definirLimiteCategoria(seletor, categoriaId, limiteMensalCentavos) {
+      const categoria = resolveState(seletor).categorias.find((c) => c.id === categoriaId && c.natureza === "DESPESA")
+      if (!categoria || !limiteMensalSchema.safeParse(limiteMensalCentavos).success) {
+        throw new GestorMoneyBoundaryError("validacao_limite", "Informe um limite maior que zero.")
+      }
+      categoria.limiteMensalCentavos = limiteMensalCentavos
+      return { ok: true, operacaoId: nextId("op-limite"), contratoG004: "G002_CATEGORIA_LIMITE",
+        mensagem: limiteMensalCentavos ? `Limite de ${categoria.nome} salvo.` : `Limite de ${categoria.nome} retirado.` }
+    },
+
+    async criarContaFixa(seletor, input) { return fixas.criar(resolveState(seletor), input) },
+    async editarContaFixa(seletor, input) { return fixas.editar(resolveState(seletor), input) },
+    async alternarContaFixa(seletor, input) { return fixas.alternar(resolveState(seletor), input) },
+    async informarValorConta(seletor, input) { return fixas.informarValor(resolveState(seletor), input) },
+    async cancelarConta(seletor, input) { return fixas.cancelar(resolveState(seletor), input) },
+    async receberConta(seletor, input) { return fixas.receber(resolveState(seletor), input) },
 
     async criarCartao(seletor, raw) {
       const st = resolveState(seletor)
@@ -1452,6 +1526,16 @@ export function createRealBoundaryGateway(fetchImpl: typeof fetch = fetch): Gest
     return data.feedback
   }
 
+  async function postContaFixa(seletor: FinanceiroPerfilSeletor, acao: string, payload: unknown, chave = novaChaveIdempotencia()) {
+    const res = await fetchImpl("/api/gestor-money/contas-fixas", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ seletor, acao, chave, payload }),
+    })
+    return (await parseRealApiResponse<{ ok: true; feedback: OperacaoFeedback }>(res)).feedback
+  }
+
   return {
     mode: "real",
 
@@ -1508,6 +1592,25 @@ export function createRealBoundaryGateway(fetchImpl: typeof fetch = fetch): Gest
       } catch {
         return []
       }
+    },
+
+    async criarPerfilPessoal() {
+      await parseRealApiResponse(await fetchImpl("/api/gestor-money/perfis", { method: "POST", cache: "no-store" }))
+    },
+
+    async obterEquipe(storeId) {
+      const res = await fetchImpl(`/api/gestor-money/acessos?storeId=${encodeURIComponent(storeId)}`, { cache: "no-store" })
+      return (await parseRealApiResponse<{ pessoas: PessoaDoPerfil[] }>(res)).pessoas
+    },
+
+    async mudarAcesso(storeId, adminUserId, acesso) {
+      const res = await fetchImpl("/api/gestor-money/acessos", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ storeId, adminUserId, acesso }),
+      })
+      return (await parseRealApiResponse<{ pessoas: PessoaDoPerfil[] }>(res)).pessoas
     },
 
     async obterSnapshot(seletor, periodo) {
@@ -1635,6 +1738,16 @@ export function createRealBoundaryGateway(fetchImpl: typeof fetch = fetch): Gest
       return data.feedback
     },
 
+    async criarCategoriasSugeridas(seletor) {
+      const res = await fetchImpl("/api/gestor-money/categorias", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ seletor, sugeridas: true }),
+      })
+      return (await parseRealApiResponse<{ ok: true; feedback: OperacaoFeedback }>(res)).feedback
+    },
+
     async alternarCategoriaAtiva(seletor, categoriaId, ativo) {
       const res = await fetchImpl("/api/gestor-money/categorias", {
         method: "PATCH",
@@ -1645,6 +1758,23 @@ export function createRealBoundaryGateway(fetchImpl: typeof fetch = fetch): Gest
       const data = await parseRealApiResponse<{ ok: true; feedback: OperacaoFeedback }>(res)
       return data.feedback
     },
+
+    async definirLimiteCategoria(seletor, categoriaId, limiteMensalCentavos) {
+      const res = await fetchImpl("/api/gestor-money/categorias", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ seletor, categoriaId, limiteMensalCentavos }),
+      })
+      return (await parseRealApiResponse<{ ok: true; feedback: OperacaoFeedback }>(res)).feedback
+    },
+
+    criarContaFixa: (seletor, input, chave) => postContaFixa(seletor, "criar", input, chave),
+    editarContaFixa: (seletor, input) => postContaFixa(seletor, "editar", input),
+    alternarContaFixa: (seletor, input) => postContaFixa(seletor, "alternar", input),
+    informarValorConta: (seletor, input) => postContaFixa(seletor, "informar_valor", input),
+    cancelarConta: (seletor, input) => postContaFixa(seletor, "cancelar_conta", input),
+    receberConta: (seletor, input) => postContaFixa(seletor, "receber", input),
 
     async criarCartao(seletor, input) {
       const res = await fetchImpl("/api/gestor-money/cartoes", {

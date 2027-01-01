@@ -1,11 +1,12 @@
 "use client"
 
-/** WhatsApp HUB · Automações: o que existe de verdade é ligar e desligar. Nada daqui chega ao cliente ainda. */
+/** WhatsApp HUB · Automações: a resposta automática e, abaixo, os registros internos que nunca chegam ao cliente. */
 import { useCallback, useEffect, useState } from "react"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
-import { botao, corDoTom } from "./hub/comum"
+import { botao } from "./hub/comum"
+import { RespostaAutomatica } from "./hub/RespostaAutomatica"
 
 type Automacao = { id: string; nome: string; ligada: boolean; mensagem: string; palavras: string[] }
 
@@ -25,7 +26,7 @@ function lerAutomacao(a: Record<string, unknown>): Automacao {
   }
 }
 
-export function WhatsAppAutomationsPanel({ apiHeaders }: { apiHeaders: Record<string, string> }) {
+export function WhatsAppAutomationsPanel({ apiHeaders, onAbrir }: { apiHeaders: Record<string, string>; onAbrir: (conversaId: string) => void }) {
   const [automacoes, setAutomacoes] = useState<Automacao[] | null>(null)
   const [falhou, setFalhou] = useState(false)
 
@@ -50,9 +51,10 @@ export function WhatsAppAutomationsPanel({ apiHeaders }: { apiHeaders: Record<st
 
   return (
     <div className="min-w-0 space-y-4">
-      <div className="min-w-0">
-        <h2 className="text-lg font-semibold text-foreground">Automações</h2>
-        <p className={cn("mt-1 text-sm", corDoTom.atencao)}>Por enquanto as mensagens abaixo só ficam registradas aqui dentro. Nada é enviado ao cliente.</p>
+      <RespostaAutomatica apiHeaders={apiHeaders} onAbrir={onAbrir} />
+      <div className="min-w-0 border-t border-border pt-6">
+        <h2 className="text-lg font-semibold text-foreground">Anotações internas</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Estas só ficam registradas aqui dentro. Nenhuma é enviada ao cliente.</p>
       </div>
       {falhou ? (
         <div className="py-8 text-center text-sm text-muted-foreground">

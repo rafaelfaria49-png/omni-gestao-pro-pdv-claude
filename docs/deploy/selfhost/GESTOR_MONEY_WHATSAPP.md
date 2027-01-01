@@ -6,7 +6,8 @@ segredos no servidor, reinicia o sistema da loja (~5 s) e inscreve o webhook na 
 ## O que faz e o que não faz
 
 - Só perfil **Empresa**. Pessoal pelo WhatsApp depende da resposta da Meta ao App Review e de atualizar `/privacy` antes.
-- Só os telefones de `GESTOR_MONEY_WHATSAPP_REMETENTES`. Mensagem de outro número é descartada antes de gravar: sem linha
+- Só os telefones de `GESTOR_MONEY_WHATSAPP_REMETENTES` e os de quem pediu o código (ou já está vinculado) numa loja
+  com "Assistente pelo WhatsApp" ligado em Clientes piloto (`gm_liberacoes`; nenhuma vem ligada). Mensagem de outro número é descartada antes de gravar: sem linha
   no banco, sem resposta, sem custo. Sem a lista, em produção, ninguém entra.
 - Toda gravação continua pedindo confirmação na conversa. Texto, foto, áudio e PDF; foto, áudio e frase difícil usam a OpenAI.
 - Não toca no 8812 nem no 0730. A ferramenta recusa o 8812 mesmo se o ID dele for passado por engano.

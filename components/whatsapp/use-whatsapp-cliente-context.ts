@@ -280,6 +280,13 @@ export function useWhatsAppClienteContext(
 
   const searchByPhone = useCallback(async () => {
     if (!apiHeaders) return
+    // O cliente pode esconder o telefone: não há o que procurar.
+    if (!phoneDigits) {
+      setPhoneCandidates([])
+      setPhoneLinkStatus("none")
+      setLoading(false)
+      return
+    }
 
     setLoading(true)
     setError(null)

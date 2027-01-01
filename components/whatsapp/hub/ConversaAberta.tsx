@@ -5,18 +5,21 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type Keyboar
 import Link from "next/link"
 import { ChevronLeft, ImagePlus, Send, X, Zap } from "lucide-react"
 import { WhatsAppIntentSuggestion } from "@/components/whatsapp/WhatsAppIntentSuggestion"
+import type { Modelo } from "@/lib/whatsapp/modelos"
 import type { ClienteContextSnapshot } from "@/components/whatsapp/use-whatsapp-cliente-context"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import { prepararArquivo, type FotoNova } from "@/lib/cadastros/produto-ficha/camera"
 import { pedeUmaPessoa, semTexto } from "@/lib/whatsapp/conversa-assunto"
 import { outboundDisplayStatus, readDeliveryRecord, type WhatsAppOutboundDisplay } from "@/lib/whatsapp/delivery-status"
 import type { GarantiaDaOs } from "@/lib/whatsapp/garantias-cliente"
+import { prazoDeResposta } from "@/lib/whatsapp/janela"
 import { LEGENDA_MAX, lerMidia, type MidiaMensagem } from "@/lib/whatsapp/midia-mensagem"
 import { cn } from "@/lib/utils"
 import {
-  botao, campo, corDoTom, hora, link, nomeDoAnexo, nomeDoDia, telefone, TextoWhatsApp,
+  botao, campo, corDoTom, hora, link, nomeDoAnexo, nomeDoDia, telefoneOuAviso, TextoWhatsApp,
   type WaConversation, type WaMessage, type WaQuickReply,
 } from "./comum"
+import { EscolherModelo } from "./EscolherModelo"
 import { fraseGarantia, tomGarantia } from "./garantias"
 import { Audio, Foto } from "./Midia"
 import { hrefOperacoes, resumoOs } from "./os"
@@ -57,6 +60,7 @@ function Balao({ m, cliente, storeId }: { m: WaMessage; cliente: string; storeId
           {interna ? ". Registro interno, não foi ao cliente" : estado === "failed"
             ? <span className={cn("font-semibold", corDoTom.problema)}>, não entregue{erro ? `: ${erro}` : ""}</span>
             : estado ? `, ${ESTADO[estado]}` : ""}
+          {saiu && (m.payload as { automatica?: unknown } | null)?.automatica === true && ". Resposta automática"}
         </p>
       </div>
     </div>
@@ -132,8 +136,8 @@ function RespostasProntas({ respostas, filtro, onEscolher, onGerenciar }: {
 }
 
 export function ConversaAberta({
-  conversa, mensagens, carregando, enviando, erroEnvio, rascunho, onRascunho, onEnviar, onEnviarFoto, onEnviarFotoNova, respostas, apiHeaders, cliente, garantias,
-  onAssumir, onVoltar, onVerCliente, onGerenciarRespostas, className,
+  conversa, mensagens, carregando, enviando, erroEnvio, rascunho, onRascunho, onEnviar, onEnviarFoto, onEnviarFotoNova, onEnviarModelo, respostas, apiHeaders, cliente, garantias,
+  onAssumir, onVoltar, onVerCliente, onGerenciarRespostas, onVerModelos, className,
 }: {
   conversa: WaConversation
   mensagens: WaMessage[]
@@ -147,6 +151,8 @@ export function ConversaAberta({
   onEnviarFoto: (produtoId: string) => Promise<boolean>
   /** Foto escolhida ou tirada agora pelo atendente. */
   onEnviarFotoNova: (foto: FotoNova, legenda: string) => Promise<boolean>
+  /** Modelo aprovado pela Meta. Devolve o motivo quando não saiu. */
+  onEnviarModelo: (modelo: Modelo, valores: string[]) => Promise<string | null>
   respostas: WaQuickReply[]
   apiHeaders: Record<string, string>
   cliente: ClienteContextSnapshot | null
@@ -155,6 +161,7 @@ export function ConversaAberta({
   onVoltar: () => void
   onVerCliente: () => void
   onGerenciarRespostas: () => void
+  onVerModelos: () => void
   className?: string
 }) {
   const campoRef = useRef<HTMLTextAreaElement>(null)
@@ -165,6 +172,7 @@ export function ConversaAberta({
   const [foto, setFoto] = useState<FotoNova | null>(null)
   const [preparando, setPreparando] = useState(false)
   const [erroFoto, setErroFoto] = useState<string | null>(null)
+  const [escolhendoModelo, setEscolhendoModelo] = useState(false)
   const porBarra = rascunho.startsWith("/") && !rascunho.includes("\n")
   const mostraRespostas = escolhendo || porBarra
 
@@ -218,6 +226,11 @@ export function ConversaAberta({
   const pergunta = !carregando && ultima && ultima.direction !== "outbound" && !semTexto(ultima.body) ? ultima.body : null
   const pessoa = pergunta ? pedeUmaPessoa(pergunta) : null
 
+  // Sem o sinal do servidor não se afirma nada: o campo fica, e o envio é conferido lá.
+  const prazo = conversa.ultimaDoClienteEm === undefined ? null : prazoDeResposta(conversa.ultimaDoClienteEm)
+  const fechado = prazo !== null && !prazo.aberto
+  const acabando = prazo?.aberto && prazo.ate && prazo.ate.getTime() - Date.now() < 3 * 3_600_000 ? hora(prazo.ate.toISOString()) : null
+
   return (
     <section aria-label={`Conversa com ${conversa.contact.displayName}`} className={cn("min-h-0 min-w-0 flex-1 flex-col bg-background", className)}>
       <header className="flex min-h-16 min-w-0 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2.5 @min-[720px]/hub:px-[18px]">
@@ -227,7 +240,7 @@ export function ConversaAberta({
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-base font-semibold text-foreground">{conversa.contact.displayName}</h2>
           <p className="truncate text-[13px] text-muted-foreground">
-            {telefone(conversa.contact.phoneDigits)}{conversa.humanMode && <span className={cn("font-semibold", corDoTom.bom)}>. Com atendente</span>}
+            {telefoneOuAviso(conversa.contact.phoneDigits)}{conversa.humanMode && <span className={cn("font-semibold", corDoTom.bom)}>. Com atendente</span>}
           </p>
         </div>
         <button type="button" onClick={() => onAssumir(!conversa.humanMode)} className={cn(botao.contorno, "hidden @min-[720px]/hub:inline-flex")}>
@@ -250,7 +263,7 @@ export function ConversaAberta({
               {g.itens.map((m) => <Balao key={m.id} m={m} cliente={conversa.contact.displayName} storeId={apiHeaders[ASSISTEC_LOJA_HEADER]} />)}
             </div>
           )) : <p className="py-10 text-center text-sm text-muted-foreground">Nenhuma mensagem nesta conversa.</p>}
-          {pergunta && (pessoa
+          {pergunta && !fechado && (pessoa
             ? <AvisoPessoa tipo={pessoa} comAtendente={conversa.humanMode} cliente={cliente} garantias={garantias} onAssumir={() => onAssumir(true)} />
             : (
               <WhatsAppIntentSuggestion
@@ -268,6 +281,14 @@ export function ConversaAberta({
       </div>
 
       <footer className="shrink-0 border-t border-border bg-card px-3 py-2.5 @min-[720px]/hub:px-[18px]">
+        {fechado ? (
+          <section aria-label="Prazo de resposta" className="min-w-0 py-1">
+            <p className="text-[15px] font-semibold text-foreground">{conversa.ultimaDoClienteEm ? "Faz mais de 24 horas que o cliente não escreve." : "Este cliente ainda não escreveu para a loja."}</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">Por aqui, a Meta só entrega um modelo aprovado. Pelo WhatsApp do celular você responde normalmente.</p>
+            <button type="button" onClick={() => setEscolhendoModelo(true)} className={cn(botao.principal, "mt-3 w-full @min-[720px]/hub:w-auto")}>Escolher modelo</button>
+          </section>
+        ) : (<>
+        {acabando && <p className="pb-2 text-[13px] text-muted-foreground">Você pode responder até {acabando}. Depois disso, só com um modelo aprovado.</p>}
         {(erroFoto ?? erroEnvio) && <p role="alert" className={cn("pb-2 text-sm font-medium", corDoTom.problema)}>{erroFoto ?? erroEnvio}</p>}
         {foto && (
           <div className="flex min-w-0 items-center gap-3 pb-2.5">
@@ -316,7 +337,18 @@ export function ConversaAberta({
             <Send aria-hidden className="size-5" />
           </button>
         </div>
+        </>)}
       </footer>
+      {escolhendoModelo && (
+        <EscolherModelo
+          cliente={cliente?.name ?? conversa.contact.displayName}
+          aparelho={cliente?.ordensServico[0]?.equipamento ?? ""}
+          apiHeaders={apiHeaders}
+          onEnviar={onEnviarModelo}
+          onFechar={() => setEscolhendoModelo(false)}
+          onVerModelos={onVerModelos}
+        />
+      )}
     </section>
   )
 }

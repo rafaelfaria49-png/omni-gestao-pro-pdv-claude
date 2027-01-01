@@ -5,6 +5,7 @@ import {
   type CartaoCreditoResumo,
   type CategoriaGestorMoney,
   type ContaCarteira,
+  type ContaFixaResumo,
   type DividaResumo,
   type DocumentoComprovante,
   type EventoFinanceiroResumo,
@@ -15,7 +16,8 @@ import {
   type TituloFinanceiroResumo,
   type TipoPerfilFinanceiro,
 } from "./contracts"
-import { normalizarNomeCategoria } from "./money"
+import { primeiroVencimentoDesde } from "@/lib/gastos/recorrencias-regra"
+import { hojeSaoPaulo, normalizarNomeCategoria } from "./money"
 
 /**
  * Massa sintética determinística EXCLUSIVA para validação isolada da UI.
@@ -34,6 +36,7 @@ export interface PerfilSyntheticState {
   cartoes: CartaoCreditoResumo[]
   pagar: TituloFinanceiroResumo[]
   receber: TituloFinanceiroResumo[]
+  contasFixas: ContaFixaResumo[]
   eventos: EventoFinanceiroResumo[]
   documentos: DocumentoComprovante[]
   evolucaoHistorica: EvolucaoMensalPonto[]
@@ -78,6 +81,16 @@ function buildDefaultCategories(
   return [...base, ...custom]
 }
 
+/** Contas fixas de exemplo: a próxima é sempre de hoje em diante, qualquer que seja o dia da demonstração. */
+function contasFixasDeExemplo(categorias: CategoriaGestorMoney[], linhas: Array<Pick<ContaFixaResumo, "id" | "natureza" | "descricao" | "contraparte" | "valorCentavos" | "valorVaria" | "dia"> & { categoria: string }>): ContaFixaResumo[] {
+  const hoje = hojeSaoPaulo()
+  return linhas.map(({ categoria, ...linha }) => {
+    const achada = categorias.find(c => c.nome === categoria)
+    const regra = { frequencia: "MENSAL" as const, dia: linha.dia, proximoEm: `${hoje.slice(0, 8)}${String(linha.dia).padStart(2, "0")}` }
+    return { ...linha, ...regra, proximoEm: primeiroVencimentoDesde(regra, hoje), categoriaId: achada?.id ?? null, categoriaNome: achada?.nome ?? "Sem categoria", fimEm: null, ativo: true }
+  })
+}
+
 function buildBaseAssistenteConfig(): AssistenteWhatsAppConfig & PreferenciasAssistenteSimuladas {
   return {
     estadoConexao: "DESCONECTADO_AGUARDANDO_G007",
@@ -86,6 +99,7 @@ function buildBaseAssistenteConfig(): AssistenteWhatsAppConfig & PreferenciasAss
     canalPapel: "GESTAO",
     canalAtivo: false,
     workerFilaAtivo: false,
+    usoIa: { mes: hojeSaoPaulo().slice(0, 7), usadas: 412, teto: 1000 },
     numeroVinculadoMascarado: null,
     podeAlterarConexaoReal: false,
     motivoConexaoIndisponivel:
@@ -962,6 +976,10 @@ export function createSyntheticPersonalState(): PerfilSyntheticState {
     cartoes,
     pagar,
     receber,
+    contasFixas: contasFixasDeExemplo(categorias, [
+      { id: "fixa-pes-celular", natureza: "PAGAR", descricao: "Plano de celular", contraparte: "Operadora", valorCentavos: "6990", valorVaria: false, dia: 8, categoria: "Internet" },
+      { id: "fixa-pes-gas", natureza: "PAGAR", descricao: "Gás encanado", contraparte: "Companhia de gás", valorCentavos: "9500", valorVaria: true, dia: 18, categoria: "Moradia" },
+    ]),
     eventos,
     documentos,
     evolucaoHistorica,
@@ -1458,6 +1476,10 @@ export function createSyntheticCompanyState(): PerfilSyntheticState {
     cartoes,
     pagar,
     receber,
+    contasFixas: contasFixasDeExemplo(categorias, [
+      { id: "fixa-emp-aluguel", natureza: "PAGAR", descricao: "Aluguel da loja", contraparte: "Imobiliária Central", valorCentavos: "280000", valorVaria: false, dia: 10, categoria: "Moradia" },
+      { id: "fixa-emp-manutencao", natureza: "RECEBER", descricao: "Contrato de manutenção", contraparte: "Escola Horizonte", valorCentavos: "45000", valorVaria: false, dia: 15, categoria: "" },
+    ]),
     eventos,
     documentos,
     evolucaoHistorica,

@@ -26,7 +26,9 @@ import { declararDonoPessoalRls } from "@/lib/gastos/rls-contexto"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import { filtroDoPlano } from "./consultas"
 import { diaCivil, somarDias } from "./datas"
+import { criarCategoriaGasto } from "@/lib/gastos/categorias"
 import { lojaServidor } from "./loja-servidor"
+import { planejamentoServidor, trazerContasFixas } from "./planejamento-servidor"
 import { normalizarTexto } from "./texto"
 import type {
   CandidatoDuplicidade,
@@ -89,6 +91,10 @@ export const cadastrosGestorMoney: PortaCadastros = {
     where: escopoCarteira(c), select: { id: true, nome: true, tipo: true, ativo: true }, orderBy: { nome: "asc" } })),
   listarCategorias: ctx => comLeituraFinanceira(ctx, (db, c) => db.categoriaGasto.findMany({
     where: { perfilId: c.perfilId, storeId: storeDe(c), ativo: true, natureza: "DESPESA" }, select: { id: true, nome: true } })),
+  async criarCategoria(ctx, nome) {
+    const { id } = await criarCategoriaGasto(ctx, { nome, natureza: "DESPESA" })
+    return { id, nome }
+  },
   listarCartoes: ctx => comLeituraFinanceira(ctx, (db, c) => db.cartaoInstrumento.findMany({
     where: { perfilId: c.perfilId, storeId: storeDe(c), ativo: true }, select: { id: true, nome: true }, orderBy: { nome: "asc" } })),
   resolverCiclos: (ctx, i) => comLeituraFinanceira(ctx, async (db, c) => {
@@ -103,12 +109,14 @@ export const cadastrosGestorMoney: PortaCadastros = {
   listarFaturas: ctx => consultarCartoesGasto(ctx, {}),
   planejarFatura,
   async listarTitulosAReceber(ctx) {
+    await trazerContasFixas(ctx)
     const hoje = diaCivil(new Date())
     const q = await consultarFinanceiro(ctx, filtroDoPlano(hoje.slice(0, 7) + "-01", hoje))
     return q.receber.filter(t => !t.cancelado && BigInt(t.restanteCentavos) > BigInt(0))
       .map(t => ({ id: t.id, descricao: t.descricao, contraparte: t.contraparte, restanteCentavos: t.restanteCentavos, vencimento: t.vencimento }))
   },
   async listarTitulosAbertos(ctx) {
+    await trazerContasFixas(ctx)
     const hoje = diaCivil(new Date())
     const q = await consultarFinanceiro(ctx, filtroDoPlano(hoje.slice(0, 7) + "-01", hoje))
     const abertos = q.pagar.filter(t => !t.cancelado && BigInt(t.restanteCentavos) > BigInt(0))
@@ -140,7 +148,10 @@ async function planejarFatura(ctx: unknown, input: { cicloId: string; valorCenta
 }
 
 export const consultaG005: PortaConsulta = {
-  consultar: (ctx, filtro) => consultarFinanceiro(ctx, filtro),
+  async consultar(ctx, filtro) {
+    await trazerContasFixas(ctx)
+    return consultarFinanceiro(ctx, filtro)
+  },
 }
 
 /** Conferência read-only. O número lido pelo OCR jamais fornece a loja da consulta. */
@@ -359,6 +370,6 @@ export const execucaoG004: PortaExecucao = {
  */
 export function dependenciasServidor(repositorio: RepositorioConversa, novoId: () => string): DependenciasMotor {
   return { autorizacao: autorizacaoSessaoWeb, cadastros: cadastrosGestorMoney, consulta: consultaG005, loja: lojaServidor,
-    execucao: execucaoG004, duplicidade: duplicidadeG005, vendasComerciais: vendasComerciaisGestorMoney,
+    execucao: execucaoG004, planejamento: planejamentoServidor, duplicidade: duplicidadeG005, vendasComerciais: vendasComerciaisGestorMoney,
     repositorio, agora: () => new Date(), novoId }
 }

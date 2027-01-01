@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { instrucoesDeAcesso } from "@/lib/comercial/atendimento"
+import { GestorMoneyPorLoja } from "@/components/platform/GestorMoneyPorLoja"
 import { LiberacaoPorLoja, type LojaLiberacao } from "@/components/platform/LiberacaoPorLoja"
 
 /** Pré-preenchimento vindo de uma solicitação da página comercial (`/gestao-lojas`). */
@@ -63,5 +64,6 @@ export function PilotProvisioning({ prefill, onProvisionado }: { prefill?: Provi
     {credential && <div className="space-y-3 rounded-lg border border-border p-4"><p className="text-sm">Copie e entregue a senha individual por um canal privado. Ela não poderá ser consultada novamente.</p><Label htmlFor="pilot-secret">Senha temporária individual</Label><Input id="pilot-secret" type="password" autoComplete="off" value={credential} readOnly /><Button onClick={() => void navigator.clipboard.writeText(credential)}>Copiar senha</Button><Button variant="outline" onClick={() => setCredential("")}>Ocultar e descartar</Button></div>}
     {instrucoes && <div className="space-y-3 rounded-lg border border-border p-4"><Label htmlFor="pilot-instrucoes">Instruções de entrada para o cliente (sem a senha)</Label><textarea id="pilot-instrucoes" readOnly rows={8} className="w-full rounded-md border border-input bg-background p-3 text-sm" value={instrucoes} /><p className="text-xs text-muted-foreground">Envie estas instruções e, em mensagem separada, a senha temporária.</p><Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(instrucoes)}>Copiar instruções</Button></div>}
     <LiberacaoPorLoja stores={stores} onSaved={refresh} />
+    <GestorMoneyPorLoja versao={stores.length} onSaved={refresh} />
   </div>
 }

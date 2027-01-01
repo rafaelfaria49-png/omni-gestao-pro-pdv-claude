@@ -106,12 +106,16 @@ model Store {
   whatsappAiSetting      WhatsAppAiSetting?
   whatsappAutomationLogs WhatsAppAutomationLog[]
   whatsappPhoneNumbers   WhatsAppPhoneNumber[]
+  whatsappRespostaAutomatica WhatsAppRespostaAutomatica?
   sessoesCaixa           SessaoCaixa[]
   devolucoes             DevolucaoVenda[]
   garantiasOrdemServico  GarantiaOrdemServico[]
   adminUserStores        AdminUserStore[]
   financeiroPerfil       FinanceiroPerfil?
   categoriasGastos       CategoriaGasto[]
+  gmRecorrencias         GmRecorrencia[]
+  gmLiberacao            GmLiberacao?
+  gmIaUso                GmIaUso[]
   omniAgentCommands      OmniAgentCommand[]
   omniAgentAutomations   OmniAgentAutomation[]
   omniAgentConfig        OmniAgentConfig?
@@ -483,7 +487,8 @@ model WhatsAppAutomationLog {
 /**
  * Mapeia cada número WhatsApp (Meta `phone_number_id`) à sua loja — roteamento
  * multi-loja do webhook (inbound) e resolução de credencial (outbound).
- * O token NÃO é armazenado: `tokenEnvKey` referencia a env (Vercel secret) que o contém.
+ * O token em texto puro NUNCA é armazenado: ou está na env nomeada em `tokenEnvKey`, ou em `tokenCifrado`
+ * (AES-256-GCM, chave só na env `WHATSAPP_TOKEN_ENCRYPTION_KEY`) — ADR-0028.
  */
 model WhatsAppPhoneNumber {
   id            String   @id @default(cuid())
@@ -495,14 +500,30 @@ model WhatsAppPhoneNumber {
   wabaId        String   @default("") @map("wabaId")
   /** Número exibível (E.164) — apresentação. */
   displayPhone  String   @default("") @map("displayPhone")
-  /** Nome da env (Vercel secret) com o access token da loja. Token nunca no DB. */
+  /** Nome da env com o access token da loja, usada quando não há chave guardada. */
   tokenEnvKey   String   @default("WHATSAPP_ACCESS_TOKEN") @map("tokenEnvKey")
+  /** Chave que o cliente autorizou na Meta, cifrada (lib/whatsapp/token-cofre.ts). */
+  tokenCifrado  String?  @map("tokenCifrado")
+  tokenExpiraEm DateTime? @map("tokenExpiraEm")
   active        Boolean  @default(true) @map("active")
   createdAt     DateTime @default(now()) @map("createdAt")
   updatedAt     DateTime @updatedAt @map("updatedAt")
 
   @@index([storeId])
   @@map("whatsapp_phone_numbers")
+}
+
+/// WHATSAPP-MULTICLIENTE-001 — resposta automática por loja. Nasce desligada; "ensaio" só registra o que responderia.
+model WhatsAppRespostaAutomatica {
+  storeId         String   @id @map("storeId")
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  modo            String   @default("desligado") @map("modo")
+  config          Json     @map("config") @db.JsonB
+  atualizadoPorId String   @default("") @map("atualizadoPorId")
+  createdAt       DateTime @default(now()) @map("createdAt")
+  updatedAt       DateTime @updatedAt @map("updatedAt")
+
+  @@map("whatsapp_respostas_automaticas")
 }
 
 /**
@@ -2476,6 +2497,7 @@ model FinanceiroPerfil {
   eventosOperacao FinanceiroOperacaoEvento[]
   outbox GastoOutbox[]
   conversasWeb GmAssistWebConversa[]
+  recorrencias GmRecorrencia[]
 }
 
 model GmAssistWebConversa {
@@ -2503,11 +2525,14 @@ model CategoriaGasto {
   nomeNormalizado String
   natureza        String
   ativo           Boolean @default(true)
+  /// Quanto pretende gastar por mês nesta categoria. Só avisa; nunca impede um lançamento.
+  limiteMensalCentavos Decimal? @db.Decimal(20, 0)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   titulosPagar    ContaPagarTitulo[]
   titulosReceber  ContaReceberTitulo[]
   movimentacoes  MovimentacaoFinanceira[]
+  recorrencias   GmRecorrencia[]
 
   @@unique([id, perfilId])
   @@unique([perfilId, nomeNormalizado, natureza])
@@ -6205,6 +6230,68 @@ model StockAtomicCommand {
   @@unique([id, storeId, productId], map: "stock_atomic_command_scope_key")
   @@index([storeId, productId, txTag], map: "stock_atomic_pending_idx")
   @@map("stock_atomic_commands")
+}
+
+/// Conta fixa do Gestor Money: cada vencimento vira um título comum (`lib/gastos/recorrencias.ts`).
+model GmRecorrencia {
+  id            String           @id
+  perfilId      String
+  perfil        FinanceiroPerfil @relation(fields: [perfilId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  storeId       String?
+  store         Store?           @relation(fields: [storeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// PAGAR | RECEBER
+  natureza      String
+  descricao     String
+  contraparte   String?
+  valorCentavos Decimal          @db.Decimal(20, 0)
+  /// Água, luz…: o valor é uma previsão e quem paga informa o da conta.
+  valorVaria    Boolean          @default(false)
+  categoriaId   String?
+  categoria     CategoriaGasto?  @relation(fields: [categoriaId, perfilId], references: [id, perfilId], onDelete: Restrict, onUpdate: Restrict)
+  /// SEMANAL | MENSAL | ANUAL
+  frequencia    String           @default("MENSAL")
+  /// Dia escolhido (1–31). Mês mais curto usa o último dia, sem perder o dia original.
+  dia           Int
+  /// Próximo vencimento que ainda não virou título.
+  proximoEm     DateTime         @db.Date
+  fimEm         DateTime?        @db.Date
+  ativo         Boolean          @default(true)
+  criadoPorId   String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([perfilId, ativo, proximoEm])
+  @@map("gm_recorrencias")
+}
+
+/// Gestor Money liberado para a loja pela tela da plataforma (`lib/gestor-money/liberacao`).
+model GmLiberacao {
+  storeId         String   @id
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ativo           Boolean  @default(false)
+  /// Assistente pelo WhatsApp para quem tem acesso ao perfil da loja.
+  whatsapp        Boolean  @default(false)
+  /// Teto mensal de leituras de IA. Nulo = o do plano da loja.
+  leiturasIaMes   Int?
+  atualizadoPorId String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("gm_liberacoes")
+}
+
+/// Leituras de IA do assistente por loja e mês (`AAAA-MM`, horário de São Paulo).
+model GmIaUso {
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  mes       String
+  textos    Int      @default(0)
+  audios    Int      @default(0)
+  arquivos  Int      @default(0)
+  updatedAt DateTime @default(now())
+
+  @@id([storeId, mes])
+  @@map("gm_ia_uso")
 }
 
 // ---------------------------------------------------------------------------

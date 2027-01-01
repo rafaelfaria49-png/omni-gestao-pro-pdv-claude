@@ -7,6 +7,7 @@ import {
   createOrUpdateContact,
   ensureHubSeed,
 } from "@/lib/whatsapp/whatsapp-service"
+import { contatoParaTela } from "@/lib/whatsapp/contato-id"
 import { sinaisDasConversas } from "@/lib/whatsapp/lista-conversas"
 import { resolveStoreWhatsAppCredentials } from "@/lib/whatsapp/store-credentials"
 
@@ -68,7 +69,7 @@ export async function GET(req: Request) {
     return json({
       ok: true,
       numeroConectado: credenciais,
-      conversations: rows.map((r) => ({ ...r, ...sinais?.get(r.id) })),
+      conversations: rows.map((r) => ({ ...r, contact: contatoParaTela(r.contact), ...sinais?.get(r.id) })),
     })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
@@ -110,7 +111,7 @@ export async function POST(req: Request) {
     const conv = await createConversation(storeId, cid, {
       externalThreadId,
     })
-    return json({ ok: true, conversation: conv })
+    return json({ ok: true, conversation: { ...conv, contact: contatoParaTela(conv.contact) } })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     return json({ error: msg }, { status: 400 })

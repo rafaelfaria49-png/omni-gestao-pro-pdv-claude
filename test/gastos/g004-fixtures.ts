@@ -46,6 +46,8 @@ export async function fixtureG004() {
     sessionState.current = { expires: "2099-01-01", user: { id: userId, role: "ADMIN", name: "Synthetic G004",
       storeAccess: "restricted", allowedStoreIds, storeModules: modulosSinteticos(allowedStoreIds), lojaId: allowedStoreIds[0] } }
   }
+  /** Conta da plataforma (sem loja) ou outra identidade: a sessão é a única coisa fictícia aqui. */
+  const entrar = (user: Record<string, unknown> | null) => { sessionState.current = user && { expires: "2099-01-01", user } as never }
   const contexto = async (perfilId = E1) => {
     const storeId = perfilId === E1 ? L1 : perfilId === E2 ? L2 : null
     const r = await requireFinanceiroPerfilAccess(storeId ? { tipo: "EMPRESA", perfilId, storeId } : { tipo: "PESSOAL", perfilId }, "edit")
@@ -53,7 +55,7 @@ export async function fixtureG004() {
     return r.contexto
   }
   login()
-  return { id, L1, L2, U1, U2, E1, E2, P1, P2, perfis, login, contexto, conta: (perfilId = E1) => `${perfilId}-C` }
+  return { id, L1, L2, U1, U2, E1, E2, P1, P2, perfis, login, entrar, contexto, conta: (perfilId = E1) => `${perfilId}-C` }
 }
 export type FixtureG004 = Awaited<ReturnType<typeof fixtureG004>>
 export const pagoG004 = (f: FixtureG004, patch: Record<string, unknown> = {}) => ({ tipo: "GASTO_PAGO", descricao: "Gasto sintético",

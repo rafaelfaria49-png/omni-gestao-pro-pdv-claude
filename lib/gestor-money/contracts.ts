@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { VersaoRecebimentos } from "@/lib/gastos/recebimentos-contas"
+import { FREQUENCIAS_RECORRENCIA, type FrequenciaRecorrencia } from "@/lib/gastos/recorrencias-regra"
 
 /**
  * Contratos de domínio do Gestor Money (G006-5) espelhando fielmente
@@ -120,6 +121,8 @@ export interface CategoriaGestorMoney {
   cor: string
   padrao: boolean
   ativo: boolean
+  /** Quanto pretende gastar por mês; nulo = sem limite. Só avisa. */
+  limiteMensalCentavos?: CentavosString | null
   totalPeriodoCentavos: CentavosString
   quantidadeRegistros: number
 }
@@ -136,6 +139,26 @@ export const CATEGORIAS_PADRAO_DESPESA = [
   { slug: "lazer", nome: "Lazer", icone: "Sparkles", cor: "#14b8a6" },
   { slug: "fornecedores", nome: "Fornecedores", icone: "Package", cor: "#3b82f6" },
 ] as const
+
+/** As outras categorias que o assistente reconhece pela frase; juntas com as de cima, são as que têm ícone próprio. */
+export const CATEGORIAS_RECONHECIDAS = [
+  ...CATEGORIAS_PADRAO_DESPESA,
+  { slug: "internet-telefone", nome: "Internet e telefone", icone: "Wifi", cor: "#8b5cf6" },
+  { slug: "combustivel", nome: "Combustível", icone: "Fuel", cor: "#f59e0b" },
+  { slug: "aluguel", nome: "Aluguel", icone: "Home", cor: "#6366f1" },
+  { slug: "educacao", nome: "Educação", icone: "GraduationCap", cor: "#3b82f6" },
+  { slug: "vestuario", nome: "Vestuário", icone: "Shirt", cor: "#ec4899" },
+  { slug: "impostos", nome: "Impostos", icone: "Landmark", cor: "#ef4444" },
+  { slug: "salarios", nome: "Salários", icone: "Users", cor: "#10b981" },
+  { slug: "manutencao", nome: "Manutenção", icone: "Wrench", cor: "#14b8a6" },
+  { slug: "eletronicos", nome: "Eletrônicos", icone: "Smartphone", cor: "#0ea5e9" },
+] as const
+
+/** Ponto de partida de um perfil novo, criado com um toque. */
+export const CATEGORIAS_SUGERIDAS: Record<TipoPerfilFinanceiro, readonly string[]> = {
+  PESSOAL: ["Supermercado", "Alimentação", "Moradia", "Aluguel", "Energia", "Água", "Internet e telefone", "Combustível", "Transporte", "Saúde", "Educação", "Lazer", "Vestuário"],
+  EMPRESA: ["Fornecedores", "Aluguel", "Energia", "Água", "Internet e telefone", "Salários", "Impostos", "Combustível", "Alimentação", "Manutenção", "Transporte"],
+}
 
 export const DOCUMENTO_MIME_PERMITIDOS = [
   "application/pdf",
@@ -220,6 +243,12 @@ export interface DocumentosPerfilResponse {
 
 export type StatusTitulo = "aberto" | "parcial" | "pago" | "vencido" | "cancelado"
 
+/** Conta que nasceu de uma conta fixa. `valorEstimado`: o valor deste mês ainda não foi informado. */
+export interface OrigemContaFixa {
+  id: string
+  valorEstimado: boolean
+}
+
 export interface TituloFinanceiroResumo {
   id: string
   natureza: "PAGAR" | "RECEBER"
@@ -234,6 +263,9 @@ export interface TituloFinanceiroResumo {
   vencimento: string // YYYY-MM-DD
   status: StatusTitulo
   parcelaTexto?: string
+  contaFixa?: OrigemContaFixa
+  /** Lançada aqui e sem pagamento: pode sair da lista. */
+  podeCancelar?: boolean
   documentoIds: string[]
   createdAt: string
 }
@@ -279,9 +311,31 @@ export interface DividaResumo {
   parcelasAbertas?: ParcelaAberta[]
   parcelasQuitadas?: ParcelaQuitada[]
   status: "aberta" | "parcial" | "vencida" | "quitada"
+  contaFixa?: OrigemContaFixa
+  /** Lançada aqui e sem pagamento: pode sair da lista. */
+  podeCancelar?: boolean
   observacao?: string
   createdAt: string
   historico: PagamentoDividaHistoricoItem[]
+}
+
+/** Conta que se repete. Cada vencimento entra sozinho na lista de contas, um mês antes. */
+export interface ContaFixaResumo {
+  id: string
+  natureza: "PAGAR" | "RECEBER"
+  descricao: string
+  contraparte: string
+  valorCentavos: CentavosString
+  /** Água, luz…: o valor é uma previsão. */
+  valorVaria: boolean
+  categoriaId: string | null
+  categoriaNome: string
+  frequencia: FrequenciaRecorrencia
+  dia: number
+  /** Próximo vencimento que ainda não entrou na lista. */
+  proximoEm: string
+  fimEm: string | null
+  ativo: boolean
 }
 
 export interface CartaoCicloResumo {
@@ -428,6 +482,8 @@ export interface ProximoVencimentoItem {
   diasRestantes: number
   vencido: boolean
   status: string
+  /** Conta fixa cujo valor deste mês ainda não foi informado. */
+  valorEstimado?: boolean
 }
 
 /** Em que conta cai cada forma de pagamento da loja, com taxa e prazo em vigor. */
@@ -464,6 +520,7 @@ export interface ConsultaFinanceiraSnapshot {
   receber: TituloFinanceiroResumo[]
   dividas: DividaResumo[]
   cartoes: CartaoCreditoResumo[]
+  contasFixas: ContaFixaResumo[]
   categorias: CategoriaGestorMoney[]
   eventos: EventoFinanceiroResumo[]
   documentos: DocumentoComprovante[]
@@ -570,7 +627,12 @@ export interface AssistenteWhatsAppConfig extends Partial<PreferenciasAssistente
   }
   /** Diagnóstico honesto em 4 eixos das capacidades multimodais (G009 Áudio / G010 Documento) + G003-STORAGE. */
   multimodal?: DiagnosticoMultimodalUI
+  /** Leituras de IA da loja neste mês. Nulo = a conta não tem loja com IA. */
+  usoIa?: { mes: string; usadas: number; teto: number } | null
 }
+
+/** Alguém da equipe da loja e se vê o perfil da empresa. */
+export interface PessoaDoPerfil { id: string; nome: string; papel: string; temAcesso: boolean; voce: boolean }
 
 export interface CapacidadeMultimodalUI {
   providerId: "OPENAI_WHISPER" | "OPENAI_VISION" | "SIMULADO" | "INDISPONIVEL"
@@ -827,6 +889,63 @@ export const criarCategoriaInputSchema = z.object({
   cor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#6366f1"),
   icone: z.string().trim().min(1).max(40).default("Tag"),
 })
+
+const contaFixaBase = {
+  descricao: z.string().trim().min(2, "Diga o nome da conta.").max(200),
+  contraparte: z.string().trim().max(200).optional(),
+  valorCentavos: centavosPositivosSchema,
+  valorVaria: z.boolean().default(false),
+  categoriaId: categoriaIdOpcionalSchema,
+  fimEm: dataCivilSchema.optional(),
+}
+
+export const criarContaFixaInputSchema = z.object({
+  ...contaFixaBase,
+  natureza: z.enum(["PAGAR", "RECEBER"]),
+  frequencia: z.enum(FREQUENCIAS_RECORRENCIA).default("MENSAL"),
+  primeiroVencimento: dataCivilSchema,
+  /** Dia de costume, quando o primeiro vencimento cai num mês mais curto. */
+  dia: z.number().int().min(1).max(31).optional(),
+}).refine(c => !c.fimEm || c.fimEm >= c.primeiroVencimento, { message: "O fim precisa ser depois do primeiro vencimento.", path: ["fimEm"] })
+export type CriarContaFixaInput = z.input<typeof criarContaFixaInputSchema>
+
+export const editarContaFixaInputSchema = z.object({
+  ...contaFixaBase,
+  id: z.string().min(1).max(191),
+  dia: z.number().int().min(1).max(31).optional(),
+})
+export type EditarContaFixaInput = z.input<typeof editarContaFixaInputSchema>
+
+export const alternarContaFixaInputSchema = z.object({
+  id: z.string().min(1).max(191),
+  ativo: z.boolean(),
+  /** Ao desligar: tira também as contas que já entraram na lista e não foram pagas. */
+  cancelarAbertas: z.boolean().default(false),
+})
+export type AlternarContaFixaInput = z.input<typeof alternarContaFixaInputSchema>
+
+const contaEmAberto = { tituloId: z.string().min(1).max(191), natureza: z.enum(["PAGAR", "RECEBER"]) }
+export const informarValorContaInputSchema = z.object({ ...contaEmAberto, valorCentavos: centavosPositivosSchema })
+export type InformarValorContaInput = z.infer<typeof informarValorContaInputSchema>
+export const cancelarContaInputSchema = z.object({
+  ...contaEmAberto,
+  motivo: z.string().trim().min(3, "Conte em poucas palavras o motivo.").max(300),
+})
+export type CancelarContaInput = z.infer<typeof cancelarContaInputSchema>
+
+/** Dinheiro que entrou de uma conta a receber: inteiro (`quitar`) ou uma parte. */
+export const receberContaInputSchema = z.object({
+  tituloId: z.string().min(1).max(191),
+  quitar: z.boolean().default(false),
+  valorCentavos: centavosPositivosSchema.optional(),
+  carteiraId: z.string().min(1, "Selecione uma conta."),
+  formaPagamento: z.enum(MEIOS_PAGAMENTO_GASTO),
+  dataPagamento: dataCivilSchema,
+}).refine(r => r.quitar || Boolean(r.valorCentavos), { message: "Informe o valor recebido.", path: ["valorCentavos"] })
+export type ReceberContaInput = z.input<typeof receberContaInputSchema>
+
+/** Nulo tira o limite. */
+export const limiteMensalSchema = centavosPositivosSchema.nullable()
 
 /** Cor e ícone são opcionais: sem eles, vale o visual padrão. */
 export type CriarCategoriaInput = z.input<typeof criarCategoriaInputSchema>

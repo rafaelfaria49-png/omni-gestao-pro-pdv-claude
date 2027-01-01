@@ -55,8 +55,12 @@ async function relatorio(kind: ReportKind, p: { dataInicio: string; dataFim: str
   const todas = [...r.metrics, ...(r.sections ?? []).flatMap(s => s.metrics)]
   return { ...r, metrica: (k: string) => todas.find(m => m.key === k)?.value }
 }
-const contarTudo = async () => Promise.all([prisma.venda.count(), prisma.itemVenda.count(), prisma.ordemServico.count(), prisma.contaReceberTitulo.count(),
-  prisma.cliente.count(), prisma.movimentacaoFinanceira.count({ where: { storeId: { in: [A, B] } } }), prisma.devolucaoVenda.count()])
+/** Só as lojas deste arquivo: outros testes gravam no mesmo banco ao mesmo tempo. */
+const contarTudo = async () => {
+  const where = { storeId: { in: [A, B] } }
+  return Promise.all([prisma.venda.count({ where }), prisma.itemVenda.count({ where: { venda: where } }), prisma.ordemServico.count({ where }), prisma.contaReceberTitulo.count({ where }),
+    prisma.cliente.count({ where }), prisma.movimentacaoFinanceira.count({ where }), prisma.devolucaoVenda.count({ where })])
+}
 
 describe.skipIf(!dbUrl)("Assistente sobre a loja com PostgreSQL descartável", () => {
   beforeAll(async () => {

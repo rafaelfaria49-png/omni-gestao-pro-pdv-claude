@@ -4,11 +4,13 @@ import { consultarFinanceiro, filtroConsultaFinanceira } from "@/lib/gastos/quer
 import { comLeituraFinanceira, leituraPerfilWhere } from "@/lib/gastos/read-scope"
 import { listarDocumentosGasto } from "@/lib/gastos/documentos"
 import { extrairParcelasPayload } from "@/lib/gastos/parcelas"
+import { listarRecorrencias } from "@/lib/gastos/recorrencias"
+import { recorrenciaDoPayload } from "@/lib/gastos/recorrencias-regra"
 import type { FinanceiroContextoAutorizado } from "@/lib/gastos/types"
 import { vencimentosDaDivida } from "@/lib/gestor-money/dividas"
 import { diagnosticarStorageComprovantes } from "./documents-adapter"
 import {
-  CATEGORIAS_PADRAO_DESPESA,
+  CATEGORIAS_RECONHECIDAS,
   GESTOR_MONEY_BASE,
   GESTOR_MONEY_CURRENCY,
   GESTOR_MONEY_TIMEZONE,
@@ -82,7 +84,7 @@ function mapStatusTitulo(raw: string, vencimento: string, hoje: string, restante
 
 function visualCategoria(nome: string, index: number): { icone: string; cor: string; padrao: boolean } {
   const norm = normalizarNomeCategoria(nome)
-  const padrao = CATEGORIAS_PADRAO_DESPESA.find((c) => normalizarNomeCategoria(c.nome) === norm)
+  const padrao = CATEGORIAS_RECONHECIDAS.find((c) => normalizarNomeCategoria(c.nome) === norm)
   if (padrao) return { icone: padrao.icone, cor: padrao.cor, padrao: true }
   const cores = ["#10b981", "#3b82f6", "#8b5cf6", "#f59e0b", "#0ea5e9", "#ec4899", "#14b8a6", "#6366f1"]
   return { icone: "Tag", cor: cores[index % cores.length], padrao: false }
@@ -102,12 +104,12 @@ export async function obterSnapshotReal(
     ...(periodo?.dataFim ? { dataFim: periodo.dataFim } : {}),
   })
 
-  const [consulta, cartoesCanonicos, extras, documentosRaw] = await Promise.all([
+  const [consulta, cartoesCanonicos, extras, documentosRaw, contasFixas] = await Promise.all([
     consultarFinanceiro(contexto, filtro),
     consultarCartoesGasto(contexto, { incluirInativos: false, incluirHistoricoLimites: true }),
     comLeituraFinanceira(contexto, async (db, ctx) => {
       const wherePerfil = leituraPerfilWhere(ctx)
-      const [categorias, contasMeta, cartoesDetalhes, pagarExtra, vinculos] = await Promise.all([
+      const [categorias, contasMeta, cartoesDetalhes, pagarExtra, receberExtra, vinculos] = await Promise.all([
         db.categoriaGasto.findMany({
           where: { perfilId: ctx.perfilId, storeId: ctx.tipo === "EMPRESA" ? ctx.storeId : null },
           orderBy: [{ natureza: "asc" }, { nome: "asc" }],
@@ -185,6 +187,11 @@ export async function obterSnapshotReal(
             },
           },
         }),
+        // Só os que nasceram de conta fixa; venda a prazo e O.S. não entram aqui.
+        db.contaReceberTitulo.findMany({
+          where: { ...wherePerfil, ativo: true, payload: { path: ["origem"], equals: "recorrencia" } },
+          select: { id: true, payload: true },
+        }),
         db.documentoVinculo.findMany({
           where: { perfilId: ctx.perfilId, storeId: ctx.tipo === "EMPRESA" ? ctx.storeId : null },
           select: {
@@ -197,9 +204,10 @@ export async function obterSnapshotReal(
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         }),
       ])
-      return { categorias, contasMeta, cartoesDetalhes, pagarExtra, vinculos }
+      return { categorias, contasMeta, cartoesDetalhes, pagarExtra, receberExtra, vinculos }
     }),
     listarDocumentosGasto(contexto),
+    listarRecorrencias(contexto),
   ])
 
   const hoje = hojeSaoPaulo(new Date(consulta.asOf))
@@ -274,6 +282,7 @@ export async function obterSnapshotReal(
       cor: vis.cor,
       padrao: vis.padrao,
       ativo: c.ativo,
+      limiteMensalCentavos: c.limiteMensalCentavos?.toFixed(0) ?? null,
       totalPeriodoCentavos: total,
       quantidadeRegistros: stat?.quantidade ?? 0,
     }
@@ -282,6 +291,15 @@ export async function obterSnapshotReal(
   const catColorMap = new Map(categorias.map((c) => [c.id, c.cor]))
 
   const pagarExtraMap = new Map(extras.pagarExtra.map((t) => [t.id, t]))
+  const payloadReceber = new Map(extras.receberExtra.map((t) => [t.id, t.payload]))
+  const contaFixaDe = (payload: unknown) => {
+    const r = recorrenciaDoPayload(payload)
+    return r ? { contaFixa: { id: r.recorrenciaId, valorEstimado: r.valorEstimado } } : {}
+  }
+  /** Só sai da lista por aqui o que foi lançado no Gestor Money e ainda não teve pagamento. */
+  const podeCancelar = (t: { localKey: string | null; pagoCentavos: string; restanteCentavos: string }) =>
+    (contexto.tipo === "PESSOAL" || Boolean(t.localKey?.startsWith("gastos:")))
+    && parseBigIntCentavos(t.pagoCentavos) === BigInt(0) && parseBigIntCentavos(t.restanteCentavos) > BigInt(0)
 
   const pagar: TituloFinanceiroResumo[] = consulta.pagar.map((t) => {
     const rest = parseBigIntCentavos(t.restanteCentavos)
@@ -299,6 +317,8 @@ export async function obterSnapshotReal(
       vencimento: t.vencimento,
       status: mapStatusTitulo(t.status, t.vencimento, hoje, rest),
       parcelaTexto: t.apresentacao.parcela || undefined,
+      ...contaFixaDe(pagarExtraMap.get(t.id)?.payload),
+      podeCancelar: podeCancelar(t) && !pagarExtraMap.get(t.id)?.cartaoCicloId,
       documentoIds: [],
       createdAt: t.createdAt,
     }
@@ -320,6 +340,8 @@ export async function obterSnapshotReal(
       vencimento: t.vencimento,
       status: mapStatusTitulo(t.status, t.vencimento, hoje, rest),
       parcelaTexto: t.apresentacao.parcela || undefined,
+      ...contaFixaDe(payloadReceber.get(t.id)),
+      podeCancelar: podeCancelar(t),
       documentoIds: [],
       createdAt: t.createdAt,
     }
@@ -397,7 +419,7 @@ export async function obterSnapshotReal(
     return {
       id: t.id,
       perfilId: contexto.perfilId,
-      credor: ex?.gasto?.contraparteTexto || t.contraparte || t.apresentacao.fornecedor || "Credor não informado",
+      credor: ex?.gasto?.contraparteTexto || t.contraparte || t.apresentacao.fornecedor || (recorrenciaDoPayload(ex?.payload) ? t.descricao : "Credor não informado"),
       descricao: t.descricao,
       categoriaId: t.categoriaId,
       categoriaNome: t.apresentacao.categoria || "Sem categoria",
@@ -425,6 +447,8 @@ export async function obterSnapshotReal(
           }
         : {}),
       status,
+      ...contaFixaDe(ex?.payload),
+      podeCancelar: abertas.length > 0 && !pago && podeCancelar(t),
       observacao: t.apresentacao.observacao || undefined,
       createdAt: t.createdAt,
       historico,
@@ -697,6 +721,7 @@ export async function obterSnapshotReal(
     receber,
     dividas,
     cartoes,
+    contasFixas,
     categorias,
     eventos,
     documentos,

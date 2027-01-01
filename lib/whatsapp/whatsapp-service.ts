@@ -2,7 +2,6 @@ import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/generated/prisma"
 import { isProductionRuntime } from "@/lib/whatsapp/webhook-hmac-policy"
 import {
-  assertValidWhatsAppRecipientDigits,
   firstOutboundWamid,
   sendImageByMediaId,
   sendMediaMessage as cloudSendMedia,
@@ -11,6 +10,8 @@ import {
   uploadMedia,
   type TemplateComponent,
 } from "@/lib/whatsapp"
+import { destinoDoContato } from "@/lib/whatsapp/contato-id"
+import { ForaDoPrazoError, prazoDeResposta } from "@/lib/whatsapp/janela"
 import { guardarMidia } from "@/lib/whatsapp/midia-mensagem"
 import { resolveStoreWhatsAppCredentials } from "@/lib/whatsapp/store-credentials"
 
@@ -102,7 +103,8 @@ export async function createOrUpdateContact(storeId: string, input: ContactInput
       metadata: input.metadata === undefined ? undefined : input.metadata,
     },
     update: {
-      displayName,
+      // Sem nome novo, o que já está gravado fica.
+      ...((input.displayName ?? "").trim() ? { displayName } : {}),
       ...(waExternalId ? { waExternalId } : {}),
       ...(profilePicUrl ? { profilePicUrl } : {}),
       ...(input.metadata !== undefined ? { metadata: input.metadata as Prisma.InputJsonValue } : {}),
@@ -626,6 +628,16 @@ async function requireStoreCloudCreds(storeId: string) {
   return creds
 }
 
+/** Mensagem comum fora das 24 horas: a Meta aceitaria o pedido e não entregaria. Recusa antes, com o motivo. */
+async function exigirPrazoAberto(storeId: string, contactId: string) {
+  const ultima = await prisma.whatsAppMessage.findFirst({
+    where: { storeId, direction: "inbound", conversation: { contactId } },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  })
+  if (!prazoDeResposta(ultima?.createdAt ?? null).aberto) throw new ForaDoPrazoError(!ultima)
+}
+
 export class WhatsAppPostSendPersistError extends Error {
   readonly wamid: string
   readonly conversationId: string
@@ -643,7 +655,7 @@ export class WhatsAppPostSendPersistError extends Error {
   }
 }
 
-export async function sendCloudApiTextAndRecord(storeId: string, conversationId: string, text: string) {
+export async function sendCloudApiTextAndRecord(storeId: string, conversationId: string, text: string, /** Gravada junto da mensagem. */ marca?: Prisma.InputJsonObject) {
   const trimmed = text.trim()
   if (!trimmed) throw new Error("message vazio")
 
@@ -653,8 +665,9 @@ export async function sendCloudApiTextAndRecord(storeId: string, conversationId:
   })
   if (!conv) throw new Error("Conversa não encontrada")
 
-  const to = assertValidWhatsAppRecipientDigits(conv.contact.phoneDigits)
+  const to = destinoDoContato(conv.contact.phoneDigits)
   const creds = await requireStoreCloudCreds(storeId)
+  await exigirPrazoAberto(storeId, conv.contactId)
   const res = await cloudSendText(creds, to, trimmed)
   const wamid = firstOutboundWamid(res)
   try {
@@ -663,7 +676,7 @@ export async function sendCloudApiTextAndRecord(storeId: string, conversationId:
       body: trimmed,
       messageType: "text",
       externalMessageId: wamid,
-      payload: { cloud: { kind: "text", wamid: wamid || undefined } } as Prisma.InputJsonValue,
+      payload: { ...marca, cloud: { kind: "text", wamid: wamid || undefined } } as Prisma.InputJsonValue,
     })
     return { message: m, wamid }
   } catch (err) {
@@ -681,7 +694,7 @@ export async function sendCloudApiTextAndRecord(storeId: string, conversationId:
 export async function sendCloudApiTemplateAndRecord(
   storeId: string,
   conversationId: string,
-  input: { templateName: string; languageCode: string; components?: TemplateComponent[] }
+  input: { templateName: string; languageCode: string; components?: TemplateComponent[]; /** Texto que o cliente lê; é o que fica na conversa. */ texto?: string }
 ) {
   const conv = await prisma.whatsAppConversation.findFirst({
     where: { id: conversationId, storeId },
@@ -689,7 +702,7 @@ export async function sendCloudApiTemplateAndRecord(
   })
   if (!conv) throw new Error("Conversa não encontrada")
 
-  const to = assertValidWhatsAppRecipientDigits(conv.contact.phoneDigits)
+  const to = destinoDoContato(conv.contact.phoneDigits)
   const creds = await requireStoreCloudCreds(storeId)
   const res = await cloudSendTemplate(creds, {
     toDigits: to,
@@ -698,7 +711,7 @@ export async function sendCloudApiTemplateAndRecord(
     components: input.components,
   })
   const wamid = firstOutboundWamid(res)
-  const preview = `Template: ${input.templateName}`
+  const preview = input.texto?.trim() || `Template: ${input.templateName}`
   const m = await addMessage(storeId, conversationId, {
     direction: "outbound",
     body: preview,
@@ -723,8 +736,9 @@ export async function sendCloudApiPhotoAndRecord(
   })
   if (!conv) throw new Error("Conversa não encontrada")
 
-  const to = assertValidWhatsAppRecipientDigits(conv.contact.phoneDigits)
+  const to = destinoDoContato(conv.contact.phoneDigits)
   const creds = await requireStoreCloudCreds(storeId)
+  await exigirPrazoAberto(storeId, conv.contactId)
   const mediaId = await uploadMedia(creds, { bytes: input.jpeg, mimeType: "image/jpeg", filename: "foto.jpg" })
   const caption = input.caption?.trim() ?? ""
   const wamid = firstOutboundWamid(await sendImageByMediaId(creds, { toDigits: to, mediaId, caption }))
@@ -746,6 +760,8 @@ export async function sendCloudApiMediaAndRecord(
     link: string
     caption?: string
     filename?: string
+    /** Gravada junto da mensagem. */
+    marca?: Prisma.InputJsonObject
   }
 ) {
   const conv = await prisma.whatsAppConversation.findFirst({
@@ -754,8 +770,9 @@ export async function sendCloudApiMediaAndRecord(
   })
   if (!conv) throw new Error("Conversa não encontrada")
 
-  const to = assertValidWhatsAppRecipientDigits(conv.contact.phoneDigits)
+  const to = destinoDoContato(conv.contact.phoneDigits)
   const creds = await requireStoreCloudCreds(storeId)
+  await exigirPrazoAberto(storeId, conv.contactId)
   const res = await cloudSendMedia(creds, {
     toDigits: to,
     mediaType: input.mediaType,
@@ -770,7 +787,7 @@ export async function sendCloudApiMediaAndRecord(
     body,
     messageType: input.mediaType,
     externalMessageId: wamid,
-    payload: { cloud: { kind: input.mediaType, link: input.link, wamid: wamid || undefined } } as Prisma.InputJsonValue,
+    payload: { ...input.marca, cloud: { kind: input.mediaType, link: input.link, wamid: wamid || undefined } } as Prisma.InputJsonValue,
   })
   return { message: m, wamid }
 }

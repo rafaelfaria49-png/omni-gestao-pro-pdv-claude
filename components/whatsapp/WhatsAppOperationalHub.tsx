@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * WhatsApp HUB · moldura. Só entra aqui o que já funciona de verdade. Handoff, regras de IA, templates,
+ * WhatsApp HUB · moldura. Só entra aqui o que já funciona de verdade. Handoff, regras de IA,
  * catálogo, campanhas, logs, métricas e configurações continuam na pasta, fora da tela, até ficarem prontos.
  */
 import { useCallback, useMemo, useState } from "react"
@@ -12,6 +12,7 @@ import WhatsAppInbox, { type EstadoConversas } from "@/components/whatsapp/Whats
 import { WhatsAppAutomationsPanel } from "@/components/whatsapp/WhatsAppAutomationsPanel"
 import { WhatsAppInsightsPanel } from "@/components/whatsapp/WhatsAppInsightsPanel"
 import { WhatsAppRespostasRapidasPanel } from "@/components/whatsapp/WhatsAppRespostasRapidasPanel"
+import { WhatsAppTemplatesPanel } from "@/components/whatsapp/WhatsAppTemplatesPanel"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import { useLojaAtiva } from "@/lib/loja-ativa"
 import { cn } from "@/lib/utils"
@@ -20,6 +21,7 @@ import { botao, corDoTom, link } from "./hub/comum"
 const AREAS = [
   { id: "conversas", nome: "Conversas" },
   { id: "respostas", nome: "Respostas prontas" },
+  { id: "modelos", nome: "Modelos" },
   { id: "automacoes", nome: "Automações" },
   { id: "resumo", nome: "Resumo do dia" },
 ] as const
@@ -110,6 +112,7 @@ export default function WhatsAppOperationalHub() {
           onEstado={setEstado}
           onVoltarParaConversas={irParaConversas}
           onGerenciarRespostas={() => setArea("respostas")}
+          onVerModelos={() => setArea("modelos")}
         />
       </div>
       {area !== "conversas" && (
@@ -117,7 +120,8 @@ export default function WhatsAppOperationalHub() {
           <div className="mx-auto min-w-0 max-w-4xl px-4 py-5 @min-[720px]/hub:px-6">
             {!apiHeaders ? <p className="py-10 text-center text-sm text-muted-foreground">Escolha uma loja para continuar.</p>
               : area === "respostas" ? <WhatsAppRespostasRapidasPanel key={lojaAtivaId} apiHeaders={apiHeaders} />
-              : area === "automacoes" ? <WhatsAppAutomationsPanel key={lojaAtivaId} apiHeaders={apiHeaders} />
+              : area === "modelos" ? <WhatsAppTemplatesPanel key={lojaAtivaId} apiHeaders={apiHeaders} />
+              : area === "automacoes" ? <WhatsAppAutomationsPanel key={lojaAtivaId} apiHeaders={apiHeaders} onAbrir={(id) => { setPedido({ id }); irParaConversas() }} />
               : <WhatsAppInsightsPanel conversas={estado?.conversas ?? null} onAbrir={(id) => { setPedido({ id }); irParaConversas() }} />}
           </div>
         </div>

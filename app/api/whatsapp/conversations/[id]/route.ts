@@ -3,6 +3,7 @@ import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { guardWhatsAppApiWrite } from "@/lib/whatsapp/whatsapp-api-guard"
 import { phonesAreCompatibleBr } from "@/lib/phone-br"
+import { contatoParaTela, telefoneDoContato } from "@/lib/whatsapp/contato-id"
 import { assignConversation, markConversationAsHuman } from "@/lib/whatsapp/whatsapp-service"
 
 export const runtime = "nodejs"
@@ -66,7 +67,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           where: { id, storeId },
           include: { contact: { select: { phoneDigits: true } } },
         })
-        const waPhone = convRow?.contact?.phoneDigits ?? ""
+        const waPhone = telefoneDoContato(convRow?.contact?.phoneDigits ?? "")
         if (
           waPhone &&
           cliente.phone &&
@@ -88,7 +89,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       include: { contact: true },
     })
     if (!row) return json({ error: "Conversa não encontrada" }, { status: 404 })
-    return json({ ok: true, conversation: row })
+    return json({ ok: true, conversation: { ...row, contact: contatoParaTela(row.contact) } })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     return json({ error: msg }, { status: 400 })

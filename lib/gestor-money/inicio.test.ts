@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest"
-import type { ProximoVencimentoItem, TituloFinanceiroResumo } from "./contracts"
+import type { CartaoCreditoResumo, ProximoVencimentoItem, TituloFinanceiroResumo } from "./contracts"
 import { contasDoMes, maioresGastos, periodoEmAberto, rotuloPrazo } from "./inicio"
 import { periodoDoMes, rotuloDia, rotuloPeriodo, totaisMovimentacoes, type MovimentacaoHistorico } from "./transactions"
 
-const conta = (vencimento: string, valorCentavos: string, origem: ProximoVencimentoItem["origem"] = "DIVIDA") =>
+const conta = (vencimento: string, valorCentavos: string, origem: ProximoVencimentoItem["origem"] = "PAGAR") =>
   ({ id: vencimento + origem, origem, titulo: "Conta", contraparte: "", vencimento, valorCentavos, diasRestantes: 0, vencido: false, status: "aberto" })
-const base = { asOf: "2026-12-24T15:00:00.000Z", saldoDisponivelCentavos: "421835" }
+const base = { asOf: "2026-12-24T15:00:00.000Z", saldoDisponivelCentavos: "421835", dividas: [], cartoes: [], receber: [], contasFixas: [], evolucaoMensal: [] }
+const fatura = (vencimento: string, restanteCentavos: string) => [{ nome: "Cartão", ciclos: [{ id: vencimento, vencimento, restanteCentavos }] }] as unknown as CartaoCreditoResumo[]
 
 describe("contas do mês no Início", () => {
   it("soma atrasados e o que vence até o fim do mês, sem o mês seguinte nem o que é a receber", () => {
-    const resumo = contasDoMes({ ...base, proximosVencimentos: [
+    const resumo = contasDoMes({ ...base, cartoes: fatura("2026-12-31", "64000"), proximosVencimentos: [
       conta("2026-11-20", "9990"), conta("2026-12-26", "18630"), conta("2026-12-31", "64000", "FATURA"),
       conta("2027-01-05", "500000"), conta("2026-12-28", "77700", "RECEBER"), conta("", "12300"),
     ] })

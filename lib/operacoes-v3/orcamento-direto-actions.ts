@@ -55,6 +55,7 @@ import { montarOrcamentoClienteViewV4 } from "@/lib/operacoes-v4/orcamento-clien
 import { montarMensagemOrcamentoDiretoV3 } from "./orcamento-mensagem-v3";
 import { marcarSelecaoVarianteV4 } from "@/lib/operacoes-v4/orcamento-selecao";
 import { phoneDigitsAll } from "@/lib/phone-br";
+import { ForaDoPrazoError } from "@/lib/whatsapp/janela";
 import { prisma } from "@/lib/prisma";
 import { lerEmpresaTermoGarantiaV3 } from "./garantia-empresa-server";
 import { WhatsAppCloudApiError } from "@/lib/whatsapp";
@@ -511,6 +512,7 @@ async function buscarWamidRecente(
 }
 
 function isErroNaoEntregaDeterministico(err: unknown): boolean {
+  if (err instanceof ForaDoPrazoError) return true;
   if (err instanceof WhatsAppCloudApiError) {
     return err.status >= 400 && err.status < 500 && err.status !== 408;
   }

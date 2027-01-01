@@ -20,6 +20,8 @@ const mensagem = (id: string, direction: string, body: string, externalMessageId
 /** Foto ou áudio do cliente, com arquivo na Meta. */
 const midia = (id: string, messageType: string, body: string) => mensagem(id, "inbound", body, `wamid.${id}`, { messageType, payload: { media: { id: `meta-${id}` } } })
 
+const MODELO = { nome: "aparelho_pronto", idioma: "pt_BR", situacao: "aprovado", tipo: "servico", titulo: "", corpo: "Olá, {{1}}! Seu {{2}} ficou pronto.", rodape: "", campos: ["1", "2"], nomeados: false, enviavel: true }
+
 let conversas: ReturnType<typeof conversa>[]
 let mensagens: Record<string, ReturnType<typeof mensagem>[]>
 let envio: { ok: boolean; status: number; error?: string }
@@ -55,6 +57,7 @@ beforeEach(() => {
     if (url.startsWith("/api/clientes/")) return cliente ? json(cliente) : json({}, 404)
     if (url.startsWith("/api/whatsapp/messages")) return json({ messages: mensagens[new URL(url, "http://x").searchParams.get("conversationId")!] ?? [] })
     if (url === "/api/whatsapp/send") return json(envio.ok ? { ok: true, wamid: "w1" } : { error: envio.error }, envio.status)
+    if (url === "/api/whatsapp/templates") return json({ modelos: [MODELO, { ...MODELO, nome: "em_analise", enviavel: false }] })
     if (url.includes("assistance-quote")) return json({ ok: true, quote: { telas: null, suggestedReply: "Tela por R$ 500", service: {}, device: {}, faixaPreco: {}, badge: "Real" } })
     return json({ ok: true, quickReplies: [], etiquetas: [] })
   }))
@@ -62,7 +65,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const abrirHub = async () => {
-  render(React.createElement(WhatsAppInbox, { visivel: true, pedido: null, onEstado: vi.fn(), onVoltarParaConversas: vi.fn(), onGerenciarRespostas: vi.fn() }))
+  render(React.createElement(WhatsAppInbox, { visivel: true, pedido: null, onEstado: vi.fn(), onVoltarParaConversas: vi.fn(), onGerenciarRespostas: vi.fn(), onVerModelos: vi.fn() }))
   await screen.findByRole("complementary", { name: "Conversas" })
 }
 const lista = () => screen.getByRole("complementary", { name: "Conversas" })
@@ -85,6 +88,26 @@ describe("lista de conversas", () => {
 })
 
 describe("conversa aberta", () => {
+  it("passadas 24 horas não deixa escrever: oferece só modelo aprovado e manda o que foi preenchido", async () => {
+    conversas = [conversa("1", "Ana Souza", { ultimaDoClienteEm: new Date(Date.now() - 25 * 3_600_000).toISOString() })]
+    mensagens = { "1": [mensagem("m1", "inbound", "Oi")] }
+    await abrirHub()
+    await abrir("Ana Souza")
+    expect(screen.queryByRole("textbox", { name: "Mensagem" })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Escolher modelo" }))
+    const janela = await screen.findByRole("dialog")
+    fireEvent.click(await within(janela).findByRole("button", { name: /Aparelho pronto/ }))
+    expect(within(janela).queryByText(/em_analise|Em analise/)).toBeNull()
+    expect(janela.textContent).toContain("Olá, Ana! Seu (aparelho) ficou pronto.")
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar modelo" }))
+    expect((await within(janela).findByRole("alert")).textContent).toBe("Preencha todos os campos.")
+    expect(chamadas.filter((c) => c.url.endsWith("/template"))).toEqual([])
+    fireEvent.change(within(janela).getByRole("textbox", { name: "Aparelho" }), { target: { value: "Galaxy A12" } })
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar modelo" }))
+    await waitFor(() => expect(chamadas).toContainEqual({ url: "/api/whatsapp/conversations/1/template", method: "POST", body: { nome: "aparelho_pronto", idioma: "pt_BR", valores: ["Ana", "Galaxy A12"] } }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
   it("reclamação pede uma pessoa e não mostra preço nem resposta pronta", async () => {
     conversas = [conversa("1", "Caio")]
     mensagens = { "1": [mensagem("m1", "inbound", "a tela do a54 que vocês trocaram parou de novo, quanto fica?")] }
@@ -249,7 +272,7 @@ describe("troca de loja", () => {
       if (url === "/api/whatsapp/conversations" && id === "loja-a") await new Promise<void>((r) => { soltarA = r })
       return { ok: true, status: 200, json: async () => ({ conversations: [conversa(id, nomes[id])], numeroConectado: true, quickReplies: [], etiquetas: [] }) }
     }))
-    const props = { visivel: true, pedido: null, onEstado: vi.fn(), onVoltarParaConversas: vi.fn(), onGerenciarRespostas: vi.fn() }
+    const props = { visivel: true, pedido: null, onEstado: vi.fn(), onVoltarParaConversas: vi.fn(), onGerenciarRespostas: vi.fn(), onVerModelos: vi.fn() }
     loja.lojaAtivaId = "loja-a"
     const { rerender } = render(React.createElement(WhatsAppInbox, props))
     loja.lojaAtivaId = "loja-b"

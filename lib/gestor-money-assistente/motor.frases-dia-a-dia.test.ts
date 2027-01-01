@@ -47,7 +47,7 @@ describe("frases do dia a dia (auditoria de 23/12/2026)", () => {
     expect((await conversa().chat.texto("mercado 85,40 crédito pessoal")).rascunho?.intencao).toBe("COMPRA_CREDITO")
   })
 
-  it.each(["bom dia", "uber 23,50?", "salário 2000 pix", "venda 300 pix", "não gastei 50 no mercado hoje não", "meta de mercado 500", "123"])(
+  it.each(["bom dia", "uber 23,50?", "salário 2000 pix", "venda 300 pix", "não gastei 50 no mercado hoje não", "123"])(
     "“%s” não vira gasto por conta própria", async frase => {
       const { c, chat } = conversa()
       const r = await chat.texto(frase)

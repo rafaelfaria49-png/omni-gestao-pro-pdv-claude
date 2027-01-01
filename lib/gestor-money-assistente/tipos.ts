@@ -7,6 +7,10 @@
  * Valores de consulta vêm exclusivamente da PortaConsulta (G005 `consultarFinanceiro`).
  */
 import type { PropostaGasto } from "@/lib/gastos/operacao-schema"
+import type { FrequenciaRecorrencia, NaturezaRecorrencia } from "@/lib/gastos/recorrencias-regra"
+import type { SituacaoLimite } from "@/lib/gestor-money/limites"
+import type { previsaoDosMeses } from "@/lib/gestor-money/previsao"
+import type { TipoConsultaPlanejamento } from "./planejamento"
 import type {
   CandidatoDuplicidade,
   EfeitoFinanceiroDocumento,
@@ -21,14 +25,14 @@ import type {
 
 export const INTENCOES = [
   "DESPESA", "RECEITA", "DIVIDA", "PAGAMENTO", "RECEBIMENTO", "TRANSFERENCIA",
-  "COMPRA_CREDITO", "PARCELAMENTO", "PAGAMENTO_FATURA", "CONSULTA", "CORRECAO", "CANCELAMENTO",
+  "COMPRA_CREDITO", "PARCELAMENTO", "PAGAMENTO_FATURA", "CONTA_FIXA", "LIMITE_CATEGORIA", "CONSULTA", "CORRECAO", "CANCELAMENTO",
   "CONFIRMACAO", "NEGACAO", "DESCONHECIDO",
 ] as const
 export type Intencao = typeof INTENCOES[number]
 
-/** Intenções que propõem um fato financeiro novo. */
+/** Intenções que gravam alguma coisa. CONTA_FIXA e LIMITE_CATEGORIA vão pela PortaPlanejamento; as demais, pelo G004. */
 export const INTENCOES_ESCRITA = ["DESPESA", "RECEITA", "DIVIDA", "PAGAMENTO", "RECEBIMENTO",
-  "TRANSFERENCIA", "COMPRA_CREDITO", "PARCELAMENTO", "PAGAMENTO_FATURA"] as const
+  "TRANSFERENCIA", "COMPRA_CREDITO", "PARCELAMENTO", "PAGAMENTO_FATURA", "CONTA_FIXA", "LIMITE_CATEGORIA"] as const
 export type IntencaoEscrita = typeof INTENCOES_ESCRITA[number]
 
 /** Intenções com contrato de escrita no G004 hoje. As demais são classificadas, mas não gravadas. */
@@ -79,6 +83,17 @@ export type Extracao = {
   vendaNoDocumento?: EvidenciaVendaDocumento
   /** Só informativo: o valor do gasto já é a diferença. */
   pagoComTroco?: { entregueCentavos: string; trocoCentavos: string }
+  /** CONTA_FIXA: `vencimento` é o primeiro; `dia` é o que se repete ("todo dia 31" cai no fim dos meses curtos). */
+  natureza?: NaturezaRecorrencia
+  frequencia?: FrequenciaRecorrencia
+  dia?: number
+  valorVaria?: boolean
+  /** LIMITE_CATEGORIA: frase da pessoa, para achar a categoria pelo nome que ela tem no perfil. */
+  categoriaDita?: string
+  /** Mudar ou desligar o que já existe é feito na tela, não pela conversa. */
+  soNaTela?: "CONTA_FIXA" | "LIMITE"
+  /** "Me lembra de pagar…": ao registrar, diz quem avisa do vencimento. */
+  lembrete?: boolean
 }
 
 export type PlanoConsulta = {
@@ -88,12 +103,15 @@ export type PlanoConsulta = {
     | "FATURAMENTO"
     | "DEVEDORES" | "CLIENTE_DEVE"
     | TipoConsultaLoja
+    | TipoConsultaPlanejamento
   dataInicio: string
   dataFim: string
   rotulo: string
   categoria?: string
   /** Nome dito na pergunta ("quanto a Maria está devendo?"). */
   cliente?: string
+  /** LIMITES_CATEGORIA: a pergunta, para achar a categoria pelo nome que ela tem no perfil. */
+  termo?: string
   /** Termo de busca (sem acento, no singular) e como a pessoa escreveu. */
   produto?: string
   produtoDito?: string
@@ -133,7 +151,7 @@ export type Interpretacao = {
   sinaisSuspeitos: string[]
 }
 
-export type Campo = "valor" | "perfil" | "formaPagamento" | "conta" | "contaDestino" | "fatura" | "vencimento" | "cartao" | "parcelas" | "titulo" | "jaFoiPago" | "duplicidade" | "perspectivaComercial"
+export type Campo = "valor" | "perfil" | "formaPagamento" | "conta" | "contaDestino" | "fatura" | "vencimento" | "cartao" | "parcelas" | "titulo" | "jaFoiPago" | "duplicidade" | "perspectivaComercial" | "descricao" | "categoria"
 
 export type EstadoRascunho = "COLETANDO" | "AGUARDANDO_CONFIRMACAO" | "EM_EXECUCAO" | "INCERTO"
   | "APLICADO" | "CANCELADO" | "EXPIRADO"
@@ -235,6 +253,8 @@ export type RespostaAssistente = {
   rascunho?: { id: string; versao: number; estado: EstadoRascunho; intencao: IntencaoEscrita; pendencias: Campo[] }
   confirmacao?: { rascunhoId: string; versao: number; token: string }
   escritaFinanceira?: { operacaoId: string; valorCentavos: string }
+  /** Como ficou o limite da categoria depois do gasto. No WhatsApp sai à parte: a confirmação do gasto vem da fila. */
+  avisoLimite?: string
   vinculoDocumento?: {
     alvoTipo: "MOVIMENTACAO" | "PAGAR" | "RECEBER"
     alvoId: string
@@ -242,7 +262,7 @@ export type RespostaAssistente = {
     arquivadoPermanente: boolean
     motivoStorage?: string
   }
-  consulta?: { tipo: PlanoConsulta["tipo"]; fonte: "G005_CONSULTA_CANONICA" | "REGISTROS_DA_LOJA"; asOf: string; versaoCalculo?: string }
+  consulta?: { tipo: PlanoConsulta["tipo"]; fonte: "G005_CONSULTA_CANONICA" | "REGISTROS_DA_LOJA" | "PLANEJAMENTO"; asOf: string; versaoCalculo?: string }
   duplicada?: boolean
   /** Id da mensagem de saída (para vínculo de reply/botão no canal). */
   respostaId: string
@@ -274,6 +294,8 @@ export type CartaoComFaturas = { id: string; nome: string; ativo: boolean; limit
 export interface PortaCadastros {
   listarContas(ctx: unknown): Promise<ContaResumo[]>
   listarCategorias(ctx: unknown): Promise<CategoriaResumo[]>
+  /** Só para nomes de `CATEGORIAS`, depois da confirmação. Repetir devolve a mesma. */
+  criarCategoria(ctx: unknown, nome: string): Promise<CategoriaResumo>
   listarCartoes(ctx: unknown): Promise<CartaoResumo[]>
   /** IDs de ciclos G004 já cadastrados para cada parcela, ou null se não houver ciclos suficientes. */
   resolverCiclos(ctx: unknown, input: { cartaoId: string; dataCompra: string; parcelas: number }): Promise<string[] | null>
@@ -370,12 +392,31 @@ export type ResultadoExecucao =
       alvoDocumento?: { tipo: CandidatoDuplicidade["alvoTipo"]; id: string }
     }
   /** DEFINITIVO: o servidor recusou antes do COMMIT — nada foi gravado. */
-  | { ok: false; tipo: "DEFINITIVO"; codigo: string }
+  | { ok: false; tipo: "DEFINITIVO"; codigo: string; mensagem?: string }
   /** INCERTO: não se sabe se houve COMMIT — só a mesma chave pode ser reenviada. */
   | { ok: false; tipo: "INCERTO"; codigo: string }
 
 export interface PortaExecucao {
   executar(ctx: unknown, input: { grupoChave: string; chave: string; proposta: PropostaGasto }): Promise<ResultadoExecucao>
+}
+
+export type PropostaPlanejamento =
+  | { tipo: "CONTA_FIXA"; natureza: NaturezaRecorrencia; descricao: string; contraparte?: string; valorCentavos: string; valorVaria: boolean
+      categoriaId?: string; frequencia: FrequenciaRecorrencia; primeiroVencimento: string; dia?: number }
+  | { tipo: "LIMITE_CATEGORIA"; categoriaId: string; valorCentavos: string }
+
+export type LimiteDaCategoria = SituacaoLimite & { categoriaId: string; categoria: string }
+export type ContaFixaResumo = { descricao: string; natureza: NaturezaRecorrencia; valorCentavos: string; valorVaria: boolean
+  frequencia: FrequenciaRecorrencia; dia: number; proximoEm: string; ativo: boolean }
+
+/** Contas fixas, limite por categoria e previsão do mês: as mesmas regras e números das telas. */
+export interface PortaPlanejamento {
+  /** Idempotente por `chave`, como no G004. */
+  aplicar(ctx: unknown, input: { chave: string; proposta: PropostaPlanejamento }): Promise<ResultadoExecucao>
+  /** Categorias com limite, com o gasto deste mês. */
+  limites(ctx: unknown): Promise<LimiteDaCategoria[]>
+  contasFixas(ctx: unknown): Promise<ContaFixaResumo[]>
+  previsao(ctx: unknown): Promise<ReturnType<typeof previsaoDosMeses>>
 }
 
 export interface RepositorioConversa {
@@ -401,6 +442,8 @@ export type DependenciasMotor = {
   /** Ausente = canal que não consulta os registros da loja. */
   loja?: PortaLoja
   execucao: PortaExecucao
+  /** Ausente = canal sem contas fixas, limites e previsão. */
+  planejamento?: PortaPlanejamento
   /** Ausente = só as regras interpretam o texto. */
   interpreteIA?: PortaInterpretacaoIA
   repositorio: RepositorioConversa

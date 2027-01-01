@@ -1,7 +1,7 @@
 /**
  * Mapa determinístico palavra-chave → categoria sugerida (nome canônico).
- * A categoria só vira `categoriaId` quando existe cadastro ativo no perfil (PortaCadastros);
- * caso contrário a despesa segue sem categoria — nunca se cria categoria pelo chat.
+ * Sem cadastro no perfil, o resumo mostra "Categoria nova" e ela é criada quando a pessoa confirma.
+ * O chat só cria categorias desta lista; nome livre é na tela.
  */
 import { normalizarTexto } from "./texto"
 
@@ -41,6 +41,10 @@ export function categoriaPorTexto(textoNormalizado: string): { categoria: string
   return melhor
 }
 
-export function mesmaCategoria(a: string, b: string): boolean {
-  return normalizarTexto(a) === normalizarTexto(b)
+/** `cadastrada` é o nome no perfil: "Mercado" ou "Gasolina" também valem por "Supermercado" e "Combustível". */
+export function mesmaCategoria(cadastrada: string, sugerida: string): boolean {
+  const nome = normalizarTexto(cadastrada)
+  return nome === normalizarTexto(sugerida) || Boolean(MAPA.find(m => m.categoria === sugerida)?.termos.includes(nome))
 }
+
+export const categoriaReconhecida = (nome: string | undefined): nome is string => Boolean(nome && CATEGORIAS.includes(nome))

@@ -181,7 +181,9 @@ STRIPE_PRICE_DIAMANTE_YEARLY  # price_...
 # Eventos necessários: checkout.session.completed, customer.subscription.updated,
 #   customer.subscription.deleted, invoice.paid, invoice.payment_failed
 # WhatsApp Cloud API (Meta Business) — MULTI-LOJA por `phone_number_id` (ADR-0006 · F-04/DT-07):
-WHATSAPP_ACCESS_TOKEN        # Token Meta Graph da loja. Referenciado por `WhatsAppPhoneNumber.tokenEnvKey` (default = WHATSAPP_ACCESS_TOKEN). Token NUNCA no DB — só o nome da env. Lojas distintas podem usar envs distintas (ex.: WHATSAPP_ACCESS_TOKEN_LOJA2).
+WHATSAPP_ACCESS_TOKEN        # Token Meta Graph da loja. Referenciado por `WhatsAppPhoneNumber.tokenEnvKey` (default = WHATSAPP_ACCESS_TOKEN). Token em texto aberto NUNCA no DB: ou o nome da env, ou a chave da loja cifrada em `tokenCifrado` (ADR-0028). Lojas distintas podem usar envs distintas (ex.: WHATSAPP_ACCESS_TOKEN_LOJA2).
+WHATSAPP_TOKEN_ENCRYPTION_KEY # 32 bytes em base64. Cifra a chave do WhatsApp de cada loja de cliente. Sem ela, loja de cliente não conecta.
+# WHATSAPP_RESPOSTA_AUTOMATICA_ENVIO # "ligado" libera o envio automático. Ausente = no máximo ensaio, em todas as lojas.
 WHATSAPP_VERIFY_TOKEN        # Deve ser **idêntico** ao "Verify token" no painel Meta (sem aspas na Vercel). Aliases aceitos no código: META_WHATSAPP_VERIFY_TOKEN, WHATSAPP_WEBHOOK_VERIFY_TOKEN
 WHATSAPP_APP_SECRET          # App Secret do Meta App (para validar X-Hub-Signature-256)
 # WHATSAPP_PHONE_NUMBER_ID   # legado/diagnóstico apenas. O roteamento NÃO usa mais env global de número — usa o mapa `WhatsAppPhoneNumber` (tabela `whatsapp_phone_numbers`).
