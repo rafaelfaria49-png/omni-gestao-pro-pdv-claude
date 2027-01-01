@@ -76,21 +76,39 @@ describe("gerarOrcamentoDaOS — GOAL OPS-V4-FINANCEIRO-RETIRADA-GARANTIA-002 (i
   afterEach(() => {
     tituloMock.mockReset();
     tituloMock.mockResolvedValue(null);
+    updateMock.mockClear();
     impl.mockClear();
     ordemTx.length = 0;
   });
 
-  it("OS com pagamento vigente: recusa e orienta à formalização; nada é materializado", async () => {
+  it("OS com orçamento real e pagamento vigente: recusa e orienta à formalização; nada é gravado", async () => {
+    findFirstMock.mockResolvedValue(baseRow({ status: "rascunho" }));
     tituloMock.mockResolvedValue(titulo([{ tipo: "liquidacao", valor: 420, loteId: "op-1" }]));
     await expect(gerarOrcamentoDaOS("loja-1", "os-1")).rejects.toThrow(/já tem pagamento registrado[\s\S]*Formalizar aprovação pendente/);
     expect(impl).not.toHaveBeenCalled();
-    expect(ordemTx).toEqual(["advisory", "titulo"]);
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(ordemTx).toEqual(["advisory", "titulo", "forUpdate", "findFirst"]);
   });
 
-  it("pagamento parcial também é pagamento vigente", async () => {
+  it("sinal na abertura: o orçamento nasce aprovado, com o mesmo valor e a mesma cobrança", async () => {
+    findFirstMock.mockResolvedValue({ ...semOrcamento(), valorTotal: 420 });
     tituloMock.mockResolvedValue(titulo([{ tipo: "pagamento", valor: 100, loteId: "op-1" }], "parcial"));
-    await expect(gerarOrcamentoDaOS("loja-1", "os-1")).rejects.toThrow(/já tem pagamento registrado/);
-    expect(impl).not.toHaveBeenCalled();
+    await gerarOrcamentoDaOS("loja-1", "os-1");
+    const { data } = updateMock.mock.calls[0]![0] as { data: { valorTotal?: number; payload: { orcamento: { status: string; total: number }; orcamentoVersoesV3: unknown[]; timeline: Array<{ tipo: string }> } } };
+    expect(data.valorTotal).toBe(420);
+    expect(data.payload.orcamento).toMatchObject({ status: "aprovado", total: 420 });
+    expect(data.payload.orcamentoVersoesV3).toHaveLength(1);
+    expect(data.payload.timeline.map((e) => e.tipo)).toEqual(["orcamento_criado", "orcamento_aprovado"]);
+  });
+
+  it.each([
+    ["a cobrança", { ...titulo([{ tipo: "pagamento", valor: 100, loteId: "op-1" }], "parcial"), valor: 400 }, 420],
+    ["o total da OS", titulo([{ tipo: "pagamento", valor: 100, loteId: "op-1" }], "parcial"), 500],
+  ])("sinal com %s diferente dos serviços lançados: recusa sem gravar", async (_nome, tituloDivergente, valorTotal) => {
+    findFirstMock.mockResolvedValue({ ...semOrcamento(), valorTotal });
+    tituloMock.mockResolvedValue(tituloDivergente);
+    await expect(gerarOrcamentoDaOS("loja-1", "os-1")).rejects.toThrow();
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("histórico ilegível: recusa (não comprova ausência de pagamento), nada materializado", async () => {

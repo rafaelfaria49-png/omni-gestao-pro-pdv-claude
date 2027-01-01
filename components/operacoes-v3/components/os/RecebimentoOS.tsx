@@ -13,7 +13,7 @@
 //   lançamento financeiro real (caixa + Conta a Receber).
 // ============================================================================
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -39,6 +39,7 @@ import {
   formaLabelRecebimentoV3,
   parcelasDaLinhaV3,
   somaSplitV3,
+  totalCobravelV3,
   validarRecebimentoV3,
   validarSplitV3,
   type FormaRecebimentoV3,
@@ -56,6 +57,7 @@ import {
   type LinhaRascunhoMistoV3,
 } from "@/lib/operacoes-v3/recebimento-misto-model";
 import { avaliarElegibilidadeComercialV3 } from "@/lib/operacoes-v3/elegibilidade-comercial";
+import { orcamentoRealV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { recebimentosDaOSV3 } from "@/lib/operacoes-v3/os-abas-model";
 import { statusV3FromOS } from "@/lib/operacoes-v3/status-machine";
 import { ParcelasCreditoSelect } from "@/components/dashboard/vendas/parcelas-credito-select";
@@ -63,6 +65,7 @@ import { usePdvServicoV3 } from "../../hooks/use-pdv-servico-v3";
 import { formatBRL } from "../../lib/format";
 import { ReciboPreviewV3 } from "../print/ReciboPreviewV3";
 import { EstornoRecebimentoV3 } from "../EstornoRecebimentoV3";
+import { CaixaDeOutroV3, useCaixaParaReceberV3 } from "../CaixaDeOutroV3";
 import { ButtonV3 } from "../UiV3";
 import { botaoCls, Cartao, Colunas, Vazio } from "./partes";
 
@@ -108,7 +111,7 @@ export function RecebimentoOS({
 }: RecebimentoOSProps) {
   const {
     pagamento,
-    sessao,
+    sessao: sessaoPropria,
     loading,
     recebendo,
     estornando,
@@ -126,6 +129,17 @@ export function RecebimentoOS({
     confirmacaoBloqueada,
     registrarMisto,
   } = usePdvServicoV3(storeId, os.id);
+  const caixa = useCaixaParaReceberV3(storeId, sessaoPropria);
+  const sessao = caixa.sessao;
+
+  // O valor mudou em outra aba (desconto, item, aprovação): relê o saldo. O que já foi digitado fica.
+  const valorDaOS = `${orcamentoRealV3(os)?.status ?? ""}:${totalCobravelV3(os)}`;
+  const valorLido = useRef(valorDaOS);
+  useEffect(() => {
+    if (valorLido.current === valorDaOS) return;
+    valorLido.current = valorDaOS;
+    reload();
+  }, [valorDaOS, reload]);
 
   // ZERO forma pré-selecionada e ZERO valor silencioso pré-confirmado
   const [intencao, setIntencao] = useState<RecebimentoIntencaoV3>("parcial");
@@ -394,7 +408,11 @@ export function RecebimentoOS({
             >
               <span className="flex items-center gap-2">
                 {caixaAberto ? <Wallet className="h-4 w-4 text-success" aria-hidden /> : <Lock className="h-4 w-4 text-warning" aria-hidden />}
-                {caixaAberto ? (
+                {caixa.deOutro || (!caixaAberto && caixa.outros.length > 0) ? (
+                  <span>
+                    <CaixaDeOutroV3 storeId={storeId} caixa={caixa} />
+                  </span>
+                ) : caixaAberto ? (
                   <span>
                     Caixa <strong>aberto</strong>
                     {sessao?.operador ? ` · ${sessao.operador}` : ""} — recebimento imediato liberado.
@@ -916,6 +934,7 @@ export function RecebimentoOS({
         recebimentos={recebimentos}
         estornando={estornando}
         erro={error}
+        sessaoDeOutro={caixa.deOutro ? sessao?.sessaoId : undefined}
         onConfirmar={onEstornar}
       />
     </>

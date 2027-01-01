@@ -2,10 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  estornarRecebimentoOSV3, lerPagamentoOSV3, receberOSV3, registrarRecebimentoMistoOSV3,
+  lerPagamentoOSV3, receberOSV3, registrarRecebimentoMistoOSV3,
   type CaixaSessaoV3, type EstornarRecebimentoInputV3, type ReceberOSInputV3,
   type RegistrarRecebimentoMistoInputV3, type RegistrarRecebimentoMistoResultV3,
 } from "@/lib/operacoes-v3/pdv-servico-actions";
+import { estornarRecebimentoOSV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
+import { valorOuErroV3 } from "../lib/resultado";
 import { aPrazoVisivelV3, type APrazoV3, type ComprovanteReciboV3, type PagamentoV3 } from "@/lib/operacoes-v3/payment-model";
 import {
   conteudoConfirmacaoImediataV3, conteudoConfirmacaoMistaV3, gerarOperacaoIdV3,
@@ -152,7 +155,7 @@ export function usePdvServicoV3(storeId: string | null, osId: string | null): Pd
       assimilar(sid, id, res); setLoading(false);
     }).catch((e) => {
       if (req !== reqRef.current || activeKeyRef.current !== targetKey) return;
-      erro(targetKey!, e instanceof Error ? e.message : "Falha ao carregar o pagamento da OS."); setLoading(false);
+      erro(targetKey!, mensagemErroCadastro(e, "Não foi possível carregar o pagamento da O.S. Atualize a tela.")); setLoading(false);
     });
   }, [sid, id, targetKey, nonce, assimilar, erro]);
 
@@ -263,12 +266,12 @@ export function usePdvServicoV3(storeId: string | null, osId: string | null): Pd
       // Pré-condição: o recebido que a tela mostra (lido do título). Um 2º clique/retry após
       // um estorno já gravado é recusado em vez de estornar o pagamento anterior.
       const visto = loadedKey === targetKey && pagamento ? { recebidoEsperado: pagamento.recebido } : {};
-      const res = await estornarRecebimentoOSV3(sid, id, { ...visto, ...input });
+      const res = valorOuErroV3(await estornarRecebimentoOSV3ComResultado(sid, id, { ...visto, ...input }));
       if (activeKeyRef.current === targetKey) {
         setPagamento(res.pagamento); setAPrazo(aPrazoVisivelV3(res.os, res.pagamento.saldo)); setLoadedKey(targetKey); setErrorKey(null);
       }
       return true;
-    } catch (e) { erro(targetKey, e instanceof Error ? e.message : "Não foi possível estornar o recebimento."); return false; }
+    } catch (e) { erro(targetKey, mensagemErroCadastro(e, "Não foi possível estornar o recebimento.")); return false; }
     finally { setEstornando(false); }
   }, [sid, id, targetKey, bloqueios, erro, loadedKey, pagamento]);
   const reload = useCallback(() => setNonce((n) => n + 1), []);

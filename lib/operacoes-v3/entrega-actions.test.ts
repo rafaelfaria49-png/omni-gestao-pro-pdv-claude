@@ -196,6 +196,45 @@ describe("registrarEntregaV3 — guard financeiro server-side", () => {
     expect(next.entregaSemCobrancaV3).toMatchObject({ categoria: "garantia", autorizadoPorId: "server-user" });
   });
 
+  describe("devolução com o orçamento recusado", () => {
+    const recusada = (status: string) => row(180, { status, operacaoStatusV3: status, valorTotal: 180, orcamento: { ...payload(180).orcamento, status: "recusado" } });
+    const semCobranca = { categoria: "sem_valor", motivo: "O cliente recusou o orçamento." } as const;
+    beforeEach(() => mocks.tituloFindUnique.mockResolvedValue(null));
+
+    it("sai sem passar por Pronta, guarda o orçamento e zera o valor da O.S.", async () => {
+      mocks.osFindFirst.mockResolvedValue(recusada("aguardando_aprovacao"));
+      await registrarEntregaV3(storeId, osId, { semCobranca });
+      const { data } = mocks.osUpdate.mock.calls[0]![0] as { data: { valorTotal?: number; payload: Record<string, unknown> } };
+      expect(data.valorTotal).toBe(0);
+      expect(data.payload).toMatchObject({ operacaoStatusV3: "entregue", valorTotal: 0, orcamento: { status: "recusado", total: 180 }, entregaSemCobrancaV3: { motivo: semCobranca.motivo } });
+    });
+
+    it("sem o motivo, cancelada ou com cobrança criada não sai", async () => {
+      mocks.osFindFirst.mockResolvedValue(recusada("aguardando_aprovacao"));
+      await expect(registrarEntregaV3(storeId, osId)).rejects.toThrow(/Pronta ou Recebida/);
+      mocks.osFindFirst.mockResolvedValue(recusada("cancelada"));
+      await expect(registrarEntregaV3(storeId, osId, { semCobranca })).rejects.toThrow();
+      mocks.osFindFirst.mockResolvedValue(recusada("aguardando_aprovacao"));
+      mocks.tituloFindUnique.mockResolvedValue(titulo({ valor: 180, status: "pendente", payload: { ordemServicoId: osId, historico: [] } }));
+      await expect(registrarEntregaV3(storeId, osId, { semCobranca })).rejects.toThrow();
+      expect(mocks.osUpdate).not.toHaveBeenCalled();
+    });
+
+    it("orçamento aprovado continua exigindo Pronta, mesmo com motivo", async () => {
+      mocks.osFindFirst.mockResolvedValue(row(0, { status: "em_execucao", operacaoStatusV3: "em_execucao" }));
+      await expect(registrarEntregaV3(storeId, osId, { semCobranca })).rejects.toThrow(/Pronta ou Recebida/);
+    });
+  });
+
+  it("retorno de garantia sem orçamento sai sem cobrar e não mexe no valor", async () => {
+    mocks.osFindFirst.mockResolvedValue(row(0, { orcamento: undefined }));
+    mocks.tituloFindUnique.mockResolvedValue(null);
+    await registrarEntregaV3(storeId, osId, { semCobranca: { categoria: "garantia", motivo: "Peça com defeito" } });
+    const { data } = mocks.osUpdate.mock.calls[0]![0] as { data: Record<string, unknown> & { payload: Record<string, unknown> } };
+    expect(data.payload.operacaoStatusV3).toBe("entregue");
+    expect("valorTotal" in data).toBe(false);
+  });
+
   it("rejeita categoria inválida e motivo vazio no servidor", async () => {
     mocks.osFindFirst.mockResolvedValue(row(0));
     mocks.tituloFindUnique.mockResolvedValue(null);

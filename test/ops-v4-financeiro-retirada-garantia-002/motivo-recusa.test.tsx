@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 const m = vi.hoisted(() => ({ ler: vi.fn(), receber: vi.fn(), misto: vi.fn(), estornar: vi.fn() }));
 vi.mock("@/lib/operacoes-v3/pdv-servico-actions", () => ({ lerPagamentoOSV3: m.ler, receberOSV3: m.receber, registrarRecebimentoMistoOSV3: m.misto, estornarRecebimentoOSV3: m.estornar }));
+// A recusa volta escrita, nunca como exceção.
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => ({
+  estornarRecebimentoOSV3ComResultado: (...a: unknown[]) =>
+    Promise.resolve(m.estornar(...a)).then((valor: unknown) => ({ ok: true, valor }), (e: Error) => ({ ok: false, mensagem: e.message })),
+}));
 import { usePdvServicoV3 } from "@/components/operacoes-v3/hooks/use-pdv-servico-v3";
 const leitura = { total: 420, recebido: 0, saldo: 420, status: "aberto", sessao: { aberta: true, sessaoId: "caixa" }, aPrazo: null };
 const input = { linhas: [{ forma: "pix" as const, valor: 100 }], sessaoId: "caixa", saldoEsperado: 420 };

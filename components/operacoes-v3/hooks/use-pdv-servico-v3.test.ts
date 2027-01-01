@@ -7,6 +7,7 @@ vi.mock("@/lib/operacoes-v3/pdv-servico-actions", () => ({
   receberOSV3: vi.fn(),
   estornarRecebimentoOSV3: vi.fn(),
 }));
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => ({ estornarRecebimentoOSV3ComResultado: vi.fn() }));
 
 import { projetarLeituraAtualPdvServicoV3 } from "./use-pdv-servico-v3";
 

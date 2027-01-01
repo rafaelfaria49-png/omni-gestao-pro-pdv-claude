@@ -4,13 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Plus, Search } from "lucide-react";
 import type { OrdemServico } from "@/types/os";
 import { useLojaAtiva } from "@/lib/loja-ativa";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import type { DocumentoTipoV3 } from "@/lib/operacoes-v3/documentos";
 import { pendenciasDaOSV3, type AbaOSV3, type PendenciaOSV3 } from "@/lib/operacoes-v3/os-abas-model";
 import { aPrazoVisivelV3, lerPagamentoV3 } from "@/lib/operacoes-v3/payment-model";
 import type { EmpresaPrintInputV3 } from "@/lib/operacoes-v3/print-model";
-import { statusMetaV3, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
+import type { OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
 import { lerRecepcaoV3 } from "@/lib/operacoes-v3/workspace-model";
+import { CancelarOSDialogV3 } from "../components/CancelarOSDialogV3";
 import { CentralCorrecaoOSDialog } from "../components/CentralCorrecaoOSDialog";
 import { CorrigirDatasModalV3 } from "../components/CorrigirDatasV3";
 import { EdicaoCompletaOSDialog } from "../components/EdicaoCompletaOSDialog";
@@ -93,13 +95,15 @@ function Picker() {
 
 // ---------------------------------------------------------------------------
 
-type JanelaOS = "editar" | "corrigir" | "datas";
+type JanelaOS = "editar" | "corrigir" | "datas" | "cancelar";
 
 function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadOrdem: () => void; atualizando: boolean }) {
   const { navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar, podeVerCustos, osAbaInicial, consumirOsAbaInicial } = useOperacoesV3();
   const { empresaDocumentos } = useLojaAtiva();
   const [aba, setAba] = useState<AbaOSV3>(() => osAbaInicial ?? "resumo");
   const [janela, setJanela] = useState<JanelaOS | null>(null);
+  const [cancelando, setCancelando] = useState(false);
+  const [erroCancelar, setErroCancelar] = useState<string | null>(null);
   const [printTipo, setPrintTipo] = useState<DocumentoTipoV3 | null>(null);
   const entradaRef = useRef<EntradaRef>(null);
 
@@ -147,24 +151,23 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
 
   // Cancelar exige motivo (GOAL OPS-V3-CANCELAR-OS-CONTRATO-SEGURO-019): por isso não passa
   // pelo `mudarStatus` do contexto, que é compartilhado com a Bancada e a Fila.
-  const onCancelar = async () => {
-    const motivo = window.prompt(`Cancelar a ${os.codigo}? Escreva o motivo (pelo menos 5 letras).`)?.trim();
-    if (motivo === undefined) return;
-    if (motivo.length < 5) {
-      notificar("A O.S. não foi cancelada: escreva o motivo com pelo menos 5 letras.");
-      return;
-    }
+  const onCancelar = async (motivo: string) => {
     if (!storeId) {
-      notificar("Selecione uma unidade ativa para cancelar.");
+      setErroCancelar("Selecione uma unidade ativa para cancelar.");
       return;
     }
+    setCancelando(true);
+    setErroCancelar(null);
     try {
       const r = await mudarStatusOSV3ComResultado(storeId, os.id, "cancelada", { motivo });
       if (!r.ok) throw new Error(r.mensagem);
+      setJanela(null);
       refresh();
-      notificar(`Status atualizado para "${statusMetaV3("cancelada").label}".`);
+      notificar("O.S. cancelada.");
     } catch (e) {
-      notificar(e instanceof Error ? e.message : "Não foi possível cancelar a O.S.");
+      setErroCancelar(mensagemErroCadastro(e, "Não foi possível cancelar a O.S. Tente de novo."));
+    } finally {
+      setCancelando(false);
     }
   };
 
@@ -196,7 +199,10 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
           onEditar: () => setJanela("editar"),
           onCorrigir: () => setJanela("corrigir"),
           onCorrigirDatas: () => setJanela("datas"),
-          onCancelar: () => void onCancelar(),
+          onCancelar: () => {
+            setErroCancelar(null);
+            setJanela("cancelar");
+          },
         }}
       />
       <AbasOS aba={aba} onAba={setAba} pendencias={pendencias} />
@@ -239,6 +245,7 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
           onChanged={refresh}
           notificar={notificar}
           onReceber={receber}
+          onEntregar={() => setAba("entrega")}
           onCorrigir={() => setJanela("corrigir")}
           onCorrigirDatas={() => setJanela("datas")}
         />
@@ -264,6 +271,7 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
           onChanged={refresh}
           notificar={notificar}
           onReceber={receber}
+          onVerValores={() => setAba("valores")}
           onImprimirEntrega={() => setPrintTipo("termo_entrega")}
           onImprimirGarantia={() => setPrintTipo("termo_garantia")}
           onAbrirRetornos={() => navigate("retornos")}
@@ -313,6 +321,14 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
           refresh();
           notificar("Datas corrigidas.");
         }}
+      />
+      <CancelarOSDialogV3
+        open={janela === "cancelar"}
+        codigo={os.codigo}
+        cancelando={cancelando}
+        erro={erroCancelar}
+        onOpenChange={(aberta) => (aberta ? undefined : setJanela(null))}
+        onConfirmar={(motivo) => void onCancelar(motivo)}
       />
       <PrintPreviewV3 tipo={printTipo} os={os} empresa={empresaPrint} onClose={() => setPrintTipo(null)} onPrinted={(t) => garantiaActions.registrarImpressao(t)} podeVerCustos={podeVerCustos} />
     </div>

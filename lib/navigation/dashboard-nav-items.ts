@@ -20,6 +20,7 @@ import {
   Package,
   WalletCards,
   HeartHandshake,
+  Wrench,
   type LucideIcon,
 } from "lucide-react"
 import { usesClientExperience } from "@/lib/navigation/client-experience"
@@ -47,6 +48,8 @@ const painelNavItems: DashboardNavItem[] = [{ to: "/dashboard", label: "Painel",
 
 const atendimentoNavItems: DashboardNavItem[] = [
   { to: "/dashboard/vendas", label: "PDV", icon: ShoppingCart, visible: (p) => p.hubs.vendas },
+  // Só para quem recebe O.S. no caixa e não entra em Operações (login do caixa).
+  { to: "/dashboard/vendas/receber-os", label: "Receber O.S.", icon: Wrench, visible: (p) => p.pdv.receberOs && !p.hubs.operacoes && p.modules?.service === true },
   // Operações V2 e V4 saíram do menu; os endereços continuam abrindo.
   { to: "/dashboard/operacoes-v3", label: "Operações", icon: Activity, visible: (p) => p.hubs.operacoes },
   { to: "/dashboard/vendas-hub", label: "Vendas", icon: Receipt, visible: (p) => p.hubs.vendas },
@@ -137,6 +140,8 @@ export function dashboardNavFor(perms: EnterprisePermissions | null): DashboardN
 export function isDashboardRouteActive(path: string, to: string): boolean {
   if (to === "/vendas-hub")
     return path.startsWith("/vendas-hub") || path.startsWith("/dashboard/vendas-hub")
+  // "Receber O.S." mora dentro do endereço do PDV, mas é outro item do menu.
+  if (to === "/dashboard/vendas" && path.startsWith("/dashboard/vendas/receber-os")) return false
   if (to === "/dashboard/relatorios") return path === to || path.startsWith(`${to}/`)
   return path === to || (to !== "/dashboard" && to !== "/" && path.startsWith(`${to}/`))
 }

@@ -108,7 +108,9 @@ const lista = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
 
 /** Mão de obra com custo e peça que não passou pelo estoque; a que passou já está no movimento de estoque. */
 export function custoOsForaDoEstoque(os: OsEntregue): { custo: number; semCusto: number } {
-  const bruto = os.orcamento && typeof os.orcamento === "object" ? (os.orcamento as { pecas?: unknown; servicos?: unknown; sintetizado?: unknown }) : null
+  const bruto = os.orcamento && typeof os.orcamento === "object" ? (os.orcamento as { pecas?: unknown; servicos?: unknown; sintetizado?: unknown; status?: unknown }) : null
+  // Devolvida com o orçamento recusado: nada foi feito nem usado.
+  if (bruto?.status === "recusado") return { custo: 0, semCusto: 0 }
   const orcamento = bruto?.sintetizado === true ? null : bruto
   const doEstoque = new Set(lista<{ produtoId?: string; nome?: string }>(os.movimentos).flatMap((m) => [m.produtoId, m.nome]).filter(Boolean))
   const pecas = selectEstoquePecaSource(lista<PecaV3>(os.pecas), lista<PecaV3>(orcamento?.pecas)).rows

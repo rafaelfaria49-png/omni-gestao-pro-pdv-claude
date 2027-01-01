@@ -259,6 +259,17 @@ describe("os-estoque via boundary (CAD-R2-009)", () => {
     expect(h.osItems).toHaveLength(0)
   })
 
+  it("aparelho devolvido com o orçamento recusado não baixa a peça que nunca foi usada", async () => {
+    h.addProduto({ stock: 5 })
+    const peca = { id: "pc", produtoId: "p1", nome: "Tela", quantidade: 1, valorUnitario: 30 }
+    h.addOS("os-1", { ...osPayload([peca]), orcamento: { id: "o", status: "recusado", sintetizado: false, total: 30, servicos: [], pecas: [peca] } })
+
+    const r = await consumeEstoqueFromOS({ storeId: h.STORE, osId: "os-1", operador: "Tecnico" })
+    expect(r).toMatchObject({ ok: true, status: "nothing_to_consume" })
+    expect(h.produtos[0]!.stock).toBe(5)
+    expect(h.movs).toHaveLength(0)
+  })
+
   it("estorno gera ENTRADA compensatória e é idempotente (segunda chamada não duplica)", async () => {
     h.addProduto({ stock: 5 })
     h.addOS("os-1", osPayload([{ id: "peca-1", produtoId: "p1", nome: "Tela", quantidade: 2 }]))

@@ -14,15 +14,10 @@
 // ============================================================================
 
 import type { Prisma } from "@/generated/prisma";
+import { ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, recursoSessaoCaixaV3 } from "./caixa-sessao-autorizacao-model";
 import { revalidarSupervisor, supervisorRefDe, type SupervisorDb, type SupervisorRef } from "@/lib/auth/supervisor-credentials";
 
-/** Ação do token de supervisor que autoriza usar a sessão de caixa de outro operador. */
-export const ACAO_CAIXA_SESSAO_COMPARTILHADA_V3 = "caixa_os_sessao_compartilhada";
-
-/** Recurso do token: a sessão exata, desta loja. */
-export function recursoSessaoCaixaV3(storeId: string, sessaoId: string): string {
-  return `sessao:${storeId}:${sessaoId}`;
-}
+export { ACAO_CAIXA_SESSAO_COMPARTILHADA_V3, recursoSessaoCaixaV3 };
 
 /** Autoria da abertura (gravada pela rota oficial). `null` = sessão legada, sem autoria. */
 export function lerAberturaSessaoCaixaV3(payload: unknown): { usuarioId: string } | null {

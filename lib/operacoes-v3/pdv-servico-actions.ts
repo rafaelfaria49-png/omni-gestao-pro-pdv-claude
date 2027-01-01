@@ -685,7 +685,7 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
     if (input.saldoEsperado !== undefined && input.saldoEsperado !== null) {
       const esperadoCentavos = Math.round(Number(input.saldoEsperado) * 100);
       if (!Number.isFinite(esperadoCentavos) || esperadoCentavos !== Math.round(saldoSnapshot * 100)) {
-        throw new RecusaRecebimentoImediatoV3(`O saldo desta OS mudou (agora R$ ${saldoSnapshot.toFixed(2)}). Atualize e confirme de novo.`);
+        throw new RecusaRecebimentoImediatoV3(`O saldo desta OS mudou (agora R$ ${saldoSnapshot.toFixed(2).replace(".", ",")}). Atualize e confirme de novo.`);
       }
     }
     const veredito = validarSplitV3(linhas, saldoSnapshot);

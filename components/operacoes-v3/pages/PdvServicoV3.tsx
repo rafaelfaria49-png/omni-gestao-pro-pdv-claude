@@ -53,6 +53,7 @@ import { StatusBadgeV3 } from "../components/StatusBadgeV3";
 import { ReciboPreviewV3 } from "../components/print/ReciboPreviewV3";
 import { EstornoRecebimentoV3 } from "../components/EstornoRecebimentoV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
+import { CaixaDeOutroV3, useCaixaParaReceberV3 } from "../components/CaixaDeOutroV3";
 import { usePdvServicoV3 } from "../hooks/use-pdv-servico-v3";
 import { SCREEN_COPY } from "../data/screen-copy";
 import { formatBRL } from "../lib/format";
@@ -105,7 +106,7 @@ export function PdvServicoV3() {
   const os = ordens.find((o) => o.id === osId) ?? null;
   const {
     pagamento,
-    sessao,
+    sessao: sessaoPropria,
     loading,
     recebendo,
     estornando,
@@ -124,6 +125,8 @@ export function PdvServicoV3() {
     confirmacaoBloqueada,
     registrarMisto,
   } = usePdvServicoV3(storeId, osId || null);
+  const caixa = useCaixaParaReceberV3(storeId, sessaoPropria);
+  const sessao = caixa.sessao;
 
   const [intencao, setIntencao] = useState<RecebimentoIntencaoV3>("parcial");
   const [splitMode, setSplitMode] = useState(false);
@@ -386,7 +389,15 @@ export function PdvServicoV3() {
           )}
         >
           {caixaAberto ? <Wallet className="h-4 w-4 text-success" aria-hidden /> : <Lock className="h-4 w-4 text-warning" aria-hidden />}
-          {caixaAberto ? (
+          {!os ? (
+            <span>Escolha a O.S. para ver o caixa e receber.</span>
+          ) : loading && !sessao ? (
+            <span>Verificando o caixa…</span>
+          ) : caixa.deOutro || (!caixaAberto && caixa.outros.length > 0) ? (
+            <span>
+              <CaixaDeOutroV3 storeId={storeId} caixa={caixa} />
+            </span>
+          ) : caixaAberto ? (
             <span>Caixa <strong>aberto</strong>{sessao?.operador ? ` · ${sessao.operador}` : ""} — recebimento liberado.</span>
           ) : (
             <span>Caixa <strong>fechado</strong>. Abra o caixa no PDV para receber pagamentos de OS.</span>
@@ -782,7 +793,7 @@ export function PdvServicoV3() {
               ) : temAPrazo && caixaAberto ? (
                 <p className="mt-2 text-center text-[11px] text-muted-foreground">Só o valor recebido agora entra no caixa; a parte a prazo fica em aberto no título da OS.</p>
               ) : !caixaAberto ? (
-                <p className="mt-2 text-center text-[11px] text-warning">Abra o caixa para liberar o recebimento.</p>
+                <p className="mt-2 text-center text-[11px] text-warning">{caixa.outros.length > 0 ? "Peça a senha do supervisor para usar o caixa aberto." : "Abra o caixa para liberar o recebimento."}</p>
               ) : semValor ? (
                 <p className="mt-2 flex items-center justify-center gap-1 text-center text-[11px] text-warning"><AlertTriangle className="h-3.5 w-3.5" /> Esta OS não tem valor a cobrar. Gere/aprove o orçamento antes de receber.</p>
               ) : quitado ? (
@@ -870,7 +881,7 @@ export function PdvServicoV3() {
                   {estornando ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
                   Estornar último recebimento
                 </ButtonV3>
-                {!caixaAberto ? <p className="mt-2 text-center text-[11px] text-warning">Abra o caixa para estornar.</p> : null}
+                {!caixaAberto ? <p className="mt-2 text-center text-[11px] text-warning">{caixa.outros.length > 0 ? "Peça a senha do supervisor para usar o caixa aberto." : "Abra o caixa para estornar."}</p> : null}
               </div>
             ) : null}
           </aside>
@@ -888,6 +899,7 @@ export function PdvServicoV3() {
           recebimentos={recebimentosDaOSV3(os, pagamento?.recebido ?? 0)}
           estornando={estornando}
           erro={error}
+          sessaoDeOutro={caixa.deOutro ? sessao?.sessaoId : undefined}
           onConfirmar={onEstornar}
         />
       ) : null}

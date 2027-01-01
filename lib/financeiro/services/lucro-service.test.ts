@@ -47,6 +47,10 @@ describe("custo da O.S. que não passou pelo estoque", () => {
     expect(custoOsForaDoEstoque(os({ orcamento }))).toEqual({ custo: 120, semCusto: 3 })
   })
 
+  it("aparelho devolvido com o orçamento recusado não teve peça nem mão de obra", () => {
+    expect(custoOsForaDoEstoque(os({ orcamento: { status: "recusado", servicos: [{ custoV3: 80 }], pecas: [peca()] }, pecas: [peca()] }))).toEqual({ custo: 0, semCusto: 0 })
+  })
+
   it("O.S. antiga, sem orçamento ou com orçamento sintetizado, usa as peças da própria O.S.", () => {
     expect(custoOsForaDoEstoque(os({ pecas: [peca()] })).custo).toBe(120)
     expect(custoOsForaDoEstoque(os({ pecas: [peca()], orcamento: { sintetizado: true, pecas: [peca({ custoUnitario: 999 })], servicos: [{ custoV3: 50 }] } })).custo).toBe(120)

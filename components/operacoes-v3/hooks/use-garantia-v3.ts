@@ -9,7 +9,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OrdemServico } from "@/types/os";
-import { registrarImpressaoDocumentoV3, salvarGarantiaOSV3, type SalvarGarantiaInputV3 } from "@/lib/operacoes-v3/garantia-actions";
+import { registrarImpressaoDocumentoV3, type SalvarGarantiaInputV3 } from "@/lib/operacoes-v3/garantia-actions";
+import { salvarGarantiaOSV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
+import { valorOuErroV3 } from "../lib/resultado";
 import type { DocumentoTipoV3 } from "@/lib/operacoes-v3/documentos";
 
 export interface GarantiaV3Actions {
@@ -41,12 +44,12 @@ export function useGarantiaV3(
       setPending(true);
       setError(null);
       try {
-        const updated = await salvarGarantiaOSV3(sid, id, input);
+        const updated = valorOuErroV3(await salvarGarantiaOSV3ComResultado(sid, id, input));
         if (!vigente()) return false;
         onSuccess?.(updated);
         return true;
       } catch (e) {
-        if (vigente()) setError(e instanceof Error ? e.message : "Não foi possível salvar a garantia.");
+        if (vigente()) setError(mensagemErroCadastro(e, "Não foi possível salvar a garantia."));
         return false;
       } finally {
         if (vigente()) setPending(false);

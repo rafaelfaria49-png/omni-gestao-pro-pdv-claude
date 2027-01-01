@@ -19,7 +19,9 @@ import { ButtonV3 } from "../components/UiV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { SCREEN_COPY } from "../data/screen-copy";
 import { formatDataHora } from "../lib/format";
-import { classificarRetornoV3 } from "@/lib/operacoes-v3/retorno-actions";
+import { valorOuErroV3 } from "../lib/resultado";
+import { classificarRetornoV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import {
   kpisPosVendaV3,
   lerRetornosV3,
@@ -42,16 +44,18 @@ export function RetornosV3() {
     if (!storeId || salvando) return;
     setSalvando(true);
     try {
-      await classificarRetornoV3(storeId, osId, retornoId, {
-        classificacao: clsSel,
-        justificativa,
-      });
+      valorOuErroV3(
+        await classificarRetornoV3ComResultado(storeId, osId, retornoId, {
+          classificacao: clsSel,
+          justificativa,
+        }),
+      );
       setEditId(null);
       setJustificativa("");
       reload();
       notificar("Classificação técnica do retorno atualizada.");
     } catch (e) {
-      notificar(e instanceof Error ? e.message : "Não foi possível classificar o retorno.");
+      notificar(mensagemErroCadastro(e, "Não foi possível classificar o retorno."));
     } finally {
       setSalvando(false);
     }

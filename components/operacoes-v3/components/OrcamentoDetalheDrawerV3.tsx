@@ -38,14 +38,15 @@ import {
 import { cn } from "@/lib/utils";
 import type { OrdemServico } from "@/types/os";
 import { useLojaAtiva } from "@/lib/loja-ativa";
+import { verificarWhatsAppOrcamentoV3 } from "@/lib/operacoes-v3/orcamento-direto-actions";
 import {
-  aprovarOrcamentoComercialV3,
-  confirmarEnvioManualOrcamentoV3,
-  enviarOrcamentoWhatsAppIntegradoV3,
-  recusarOrcamentoComercialV3,
-  selecionarVarianteOrcamentoV3,
-  verificarWhatsAppOrcamentoV3,
-} from "@/lib/operacoes-v3/orcamento-direto-actions";
+  aprovarOrcamentoComercialV3ComResultado,
+  confirmarEnvioManualOrcamentoV3ComResultado,
+  enviarOrcamentoWhatsAppIntegradoV3ComResultado,
+  recusarOrcamentoComercialV3ComResultado,
+  selecionarVarianteOrcamentoV3ComResultado,
+} from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import {
   classificarVencimentoOrcamentoV3,
   isPreOsOrcamentoAtivoV3,
@@ -70,6 +71,7 @@ import { montarLinkWaV4 } from "@/lib/operacoes-v4/orcamento-mensagem";
 import { montarMensagemOrcamentoDiretoV3 } from "@/lib/operacoes-v3/orcamento-mensagem-v3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { formatBRL, formatDataHora } from "../lib/format";
+import { valorOuErroV3 } from "../lib/resultado";
 import { ButtonV3 } from "./UiV3";
 import styles from "../operacoes-v3-skin.module.css";
 
@@ -229,7 +231,7 @@ export function OrcamentoDetalheDrawerV3({
     setErro(null);
     setBusy("wa_api");
     try {
-      const res = await enviarOrcamentoWhatsAppIntegradoV3(storeId, os.id);
+      const res = valorOuErroV3(await enviarOrcamentoWhatsAppIntegradoV3ComResultado(storeId, os.id));
       if (!res.ok) {
         if (res.codigo === "resultado_indeterminado") {
           setEnvioIndeterminado(res.error);
@@ -260,7 +262,7 @@ export function OrcamentoDetalheDrawerV3({
       );
       onUpdated(res.os);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Falha no envio pelo WhatsApp API.");
+      setErro(mensagemErroCadastro(e, "Não foi possível enviar pelo WhatsApp."));
     } finally {
       setBusy(null);
     }
@@ -271,14 +273,14 @@ export function OrcamentoDetalheDrawerV3({
     setErro(null);
     setBusy("confirmar_envio");
     try {
-      const res = await confirmarEnvioManualOrcamentoV3(storeId, os.id, canal);
+      const res = valorOuErroV3(await confirmarEnvioManualOrcamentoV3ComResultado(storeId, os.id, canal));
       setAcaoManualFeita(null);
       setEnvioPendenteConfirmacao(null);
       setEnvioIndeterminado(null);
       notificar(res.reenvio ? "Novo envio manual registrado." : "Envio manual confirmado!");
       onUpdated(res.os);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível confirmar o envio.");
+      setErro(mensagemErroCadastro(e, "Não foi possível confirmar o envio."));
     } finally {
       setBusy(null);
     }
@@ -289,11 +291,11 @@ export function OrcamentoDetalheDrawerV3({
     setErro(null);
     setBusy(`sel_${itemId}`);
     try {
-      const res = await selecionarVarianteOrcamentoV3(storeId, os.id, grupoId, itemId);
+      const res = valorOuErroV3(await selecionarVarianteOrcamentoV3ComResultado(storeId, os.id, grupoId, itemId));
       notificar("Opção escolhida registrada.");
       onUpdated(res.os);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível selecionar a opção.");
+      setErro(mensagemErroCadastro(e, "Não foi possível selecionar a opção."));
     } finally {
       setBusy(null);
     }
@@ -304,11 +306,11 @@ export function OrcamentoDetalheDrawerV3({
     setErro(null);
     setBusy("aprovar");
     try {
-      const res = await aprovarOrcamentoComercialV3(storeId, os.id);
+      const res = valorOuErroV3(await aprovarOrcamentoComercialV3ComResultado(storeId, os.id));
       notificar("Orçamento aprovado! Quando o aparelho chegar, clique em Converter em OS.");
       onUpdated(res.os);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível aprovar o orçamento.");
+      setErro(mensagemErroCadastro(e, "Não foi possível aprovar o orçamento."));
     } finally {
       setBusy(null);
     }
@@ -319,16 +321,16 @@ export function OrcamentoDetalheDrawerV3({
     setErro(null);
     setBusy("recusar");
     try {
-      const res = await recusarOrcamentoComercialV3(storeId, os.id, {
+      const res = valorOuErroV3(await recusarOrcamentoComercialV3ComResultado(storeId, os.id, {
         motivo: motivoRecusa,
         observacao: obsRecusa.trim() || undefined,
-      });
+      }));
       setRecusaOpen(false);
       setObsRecusa("");
       notificar("Recusa registrada.");
       onUpdated(res.os);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível registrar a recusa.");
+      setErro(mensagemErroCadastro(e, "Não foi possível registrar a recusa."));
     } finally {
       setBusy(null);
     }

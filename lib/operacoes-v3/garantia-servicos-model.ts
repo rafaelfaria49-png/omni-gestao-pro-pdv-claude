@@ -41,9 +41,40 @@ export function validarPrazoGarantiaServicoV3(modeloId: string, prazo?: number):
   }
   return n;
 }
+/**
+ * Sem orçamento próprio: ausente, prévia montada só para a tela (`sintetizado`) ou casca vazia — a
+ * leitura da tela troca a casca vazia pela prévia, então os dois lados precisam decidir igual.
+ */
+function semOrcamentoProprioV3(orc: Obj): boolean {
+  return !orc.status || orc.sintetizado === true || (!lista(orc.servicos).length && !lista(orc.pecas).length && !(Number(orc.total) > 0));
+}
+const garantiaPrevistaEscolhida = (gp: Obj) => !!texto(gp.modelo) && !(texto(gp.modelo) === "sem_garantia" && !gp.prazoDias && !texto(gp.termo)) && texto(gp.modelo) !== "nao_definida";
+/**
+ * OS aberta já com o serviço e sem orçamento: valem as linhas lançadas na abertura. Linha sem modelo
+ * próprio segue a garantia escolhida para a OS; 0 dias sem modelo é "não informado", nunca renúncia.
+ */
+function servicosLancadosGarantiaV3(p: Obj): Obj[] {
+  // Garantia antiga (V2) já iniciada tem início e fim próprios: continua sendo ela que vale.
+  const antiga = objetoGarantiaV3(p.garantia);
+  if (antiga.ativa === true || antiga.inicioEm || antiga.fimEm) return [];
+  const gp = objetoGarantiaV3(objetoGarantiaV3(p.aberturaV3).garantiaPrevista), escolhida = garantiaPrevistaEscolhida(gp);
+  return lista(p.servicosCatalogo).filter((l) => texto(l.servicoId) && l.kindV3 !== "interno").map((l) => {
+    // O.S. antiga, aberta sem nenhuma informação de garantia: o prazo solto da linha não vira promessa.
+    const informada = !!texto(l.garantiaModeloId) || !!texto(gp.modelo) || Array.isArray(objetoGarantiaV3(p.aberturaV3).itensV3);
+    const prazo = informada && typeof l.prazoGarantiaDias === "number" && l.prazoGarantiaDias > 0 ? l.prazoGarantiaDias : undefined;
+    const herda = !texto(l.garantiaModeloId) && escolhida && (prazo === undefined || prazo === gp.prazoDias);
+    const dias = prazo ?? (herda && typeof gp.prazoDias === "number" ? gp.prazoDias : undefined);
+    return {
+      id: l.servicoId, descricao: l.descricao, kindV3: l.kindV3, garantiaNaturezaV3: l.garantiaNaturezaV3,
+      garantiaModeloId: herda ? gp.modelo : l.garantiaModeloId, termoGarantia: texto(l.termoGarantia) || (herda ? gp.termo : undefined),
+      ...(dias !== undefined ? { prazoGarantiaDias: dias } : {}),
+    };
+  });
+}
 /** Só linhas aprovadas, visíveis ao cliente; opções não escolhidas não existem aqui. */
 export function servicosAprovadosGarantiaV3(os: unknown): Obj[] {
   const p = objetoGarantiaV3(os), orc = objetoGarantiaV3(p.orcamento);
+  if (semOrcamentoProprioV3(orc)) return servicosLancadosGarantiaV3(p);
   if (orc.status !== "aprovado") return [];
   return [...lista(orc.servicos), ...lista(orc.pecas).filter((l) => l.selecionadaV3 === true && typeof objetoGarantiaV3(l.varianteV3).garantiaDias === "number")].filter((l) => texto(l.id) && l.kindV3 !== "interno" && (!texto(l.grupoId) || l.selecionadaV3 === true));
 }
@@ -57,7 +88,7 @@ export function padroesGarantiaServicosV3(os: unknown): CoberturaServicoV3[] {
     const prazo = typeof v.garantiaDias === "number" ? v.garantiaDias : typeof l.prazoGarantiaDias === "number" ? l.prazoGarantiaDias : singular && typeof gp.prazoDias === "number" ? gp.prazoDias : undefined;
     // 0 dias sem modelo explícito NÃO é renúncia: só a variante escolhida com 0 dias é "sem cobertura".
     // Estado inicial silencioso antigo (`sem_garantia`, 0 dias, sem termo) não é escolha: não herda.
-    const gpEscolhida = texto(gp.modelo) && !(texto(gp.modelo) === "sem_garantia" && !gp.prazoDias && !texto(gp.termo)) && texto(gp.modelo) !== "nao_definida";
+    const gpEscolhida = garantiaPrevistaEscolhida(gp);
     const modeloId = texto(l.garantiaModeloId) || (singular && gpEscolhida ? texto(gp.modelo) : "") || (prazo === 0 && typeof v.garantiaDias === "number" ? "sem_garantia" : !prazo ? "nao_definida" : "personalizado");
     const conhecido = modeloGarantiaConhecidoV3(modeloId);
     return {
@@ -75,8 +106,15 @@ export function lerCoberturasGarantiaV3(os: unknown): CoberturaServicoV3[] {
   const padroes = padroesGarantiaServicosV3(p);
   if (padroes.length) return padroes.map((d) => salvas.find((c) => c.linhaId === d.linhaId) ?? d);
   // Snapshot emitido ou garantia manual de OS legada sem orçamento estruturado.
-  if (salvas.length && !objetoGarantiaV3(p.orcamento).status) return salvas;
+  if (salvas.length && semOrcamentoProprioV3(objetoGarantiaV3(p.orcamento))) return salvas;
   return [];
+}
+/** O orçamento materializado cria linhas novas: a garantia já ajustada nas lançadas acompanha cada uma (mesma ordem). */
+export function levarGarantiasAoOrcamentoV3<T extends object>(os: T, servicos: { id: string }[]): T {
+  const p = objetoGarantiaV3(os), a = objetoGarantiaV3(p.aberturaV3), salvas = lista(a.garantiasServicosV3);
+  if (!salvas.length) return os;
+  const ids = new Map(lista(p.servicosCatalogo).map((l, i) => [texto(l.servicoId), servicos[i]?.id] as const));
+  return { ...os, aberturaV3: { ...a, garantiasServicosV3: salvas.map((c) => ({ ...c, linhaId: ids.get(texto(c.linhaId)) ?? c.linhaId })) } };
 }
 export function condicaoUnicaGarantiaV3(coberturas: CoberturaServicoV3[]): CoberturaServicoV3 | null {
   const primeira = coberturas[0];

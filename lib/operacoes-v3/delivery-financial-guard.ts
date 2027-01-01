@@ -311,6 +311,18 @@ function bloquear(
   return { ...base, decisao, motivoBloqueio };
 }
 
+/**
+ * Nada a cobrar: o cliente recusou o orçamento, ou a O.S. nunca teve preço (retorno, cortesia), e
+ * não existe título. Só vale com a dispensa escrita por quem entrega; sozinho não libera nada.
+ */
+function semPrecoACobrarV3(input: ProjetarEntregaFinanceiraInputV3, totais: ReconciliacaoTotaisFinanceirosV3): boolean {
+  if (input.titulo) return false;
+  const orcamento = orcamentoRealV3(input.payload);
+  if (orcamento?.status === "recusado") return true;
+  if (!totais.fontes.every((fonte) => fonte.centavos === 0)) return false;
+  return !orcamento || toCents(computeTotaisV3({ servicos: orcamento.servicos, pecas: orcamento.pecas, desconto: orcamento.desconto }).total) === 0;
+}
+
 export function projetarEntregaFinanceiraV3(input: ProjetarEntregaFinanceiraInputV3): ProjecaoEntregaFinanceiraV3 {
   const totais = reconciliarTotaisFinanceirosV3(input);
   const origensTotal = totais.fontes.map((fonte) => fonte.origem);
@@ -348,6 +360,9 @@ export function projetarEntregaFinanceiraV3(input: ProjetarEntregaFinanceiraInpu
     }
   }
 
+  if (totais.desconhecido && base.autorizacaoSemCobranca && semPrecoACobrarV3(input, totais)) {
+    return { ...base, estadoCobranca: "sem_cobranca", consistencia: "consistente", decisao: "ALLOW_AUTHORIZED_NO_CHARGE" };
+  }
   if (totais.desconhecido) {
     if (totais.totalCentavos != null && valorTituloCentavos != null && diverge(totais.totalCentavos, valorTituloCentavos)) {
       return bloquear({ ...base, estadoCobranca: "inconsistente", consistencia: "inconsistente" }, "BLOCK_INCONSISTENT", "Existe título financeiro divergente das fontes de preço disponíveis.");

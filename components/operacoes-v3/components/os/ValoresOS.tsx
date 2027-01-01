@@ -53,6 +53,7 @@ export interface ValoresOSProps {
   onChanged: () => void;
   notificar: (msg: string) => void;
   onReceber: () => void;
+  onEntregar: () => void;
   /** Depois de aprovado, item e pagamento só mudam pela correção registrada. */
   onCorrigir: () => void;
   onCorrigirDatas: () => void;
@@ -194,10 +195,14 @@ function Orcamento({ os, storeId, empresa, podeVerCustos, onChanged, notificar, 
 
   if (!orc) {
     const temItens = (os.orcamento as { sintetizado?: boolean } | undefined)?.sintetizado === true;
+    const pago = lerPagamentoV3(os).recebido;
+    const montar = async () => {
+      if (await acoes.gerar()) notificar(pago > 0 ? "Orçamento montado e aprovado." : "Orçamento montado.");
+    };
     return (
       <Cartao titulo="Orçamento">
-        <Vazio>{temItens ? "Esta O.S. já tem peças ou serviços lançados. Monte o orçamento para mudar, enviar e aprovar." : "Esta O.S. ainda não tem orçamento."}</Vazio>
-        <ButtonV3 variant="primary" className={`${botaoCls} self-start`} disabled={ocupado} onClick={() => void acoes.gerar()}>
+        <Vazio>{temItens && pago > 0 ? `O cliente já pagou ${formatBRL(pago)} sobre as peças e os serviços lançados nesta O.S. O orçamento é montado com esses valores e já entra como aprovado.` : temItens ? "Esta O.S. já tem peças ou serviços lançados. Monte o orçamento para mudar, enviar e aprovar." : "Esta O.S. ainda não tem orçamento."}</Vazio>
+        <ButtonV3 variant="primary" className={`${botaoCls} self-start`} disabled={ocupado} onClick={() => void montar()}>
           {acoes.pending === "gerar" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />} Montar orçamento
         </ButtonV3>
         <Erro>{acoes.error}</Erro>
@@ -525,7 +530,7 @@ function LinhaEditavel({
   );
 }
 
-function Pagamento({ os, onReceber }: ValoresOSProps) {
+function Pagamento({ os, onReceber, onEntregar }: ValoresOSProps) {
   const pagamento = lerPagamentoV3(os);
   const aPrazo = aPrazoVisivelV3(os, pagamento.saldo);
   const recebimentos = recebimentosDaOSV3(os, pagamento.recebido);
@@ -545,6 +550,9 @@ function Pagamento({ os, onReceber }: ValoresOSProps) {
         <Vazio>O cliente recusou o orçamento, então não há o que cobrar.</Vazio>
         <button type="button" className={`${linkCls} self-start`} onClick={onReceber}>
           Receber mesmo assim
+        </button>
+        <button type="button" className={`${linkCls} self-start`} onClick={onEntregar}>
+          Devolver o aparelho sem cobrar
         </button>
       </Cartao>
     );

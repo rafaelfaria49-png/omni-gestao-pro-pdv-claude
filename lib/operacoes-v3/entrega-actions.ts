@@ -45,6 +45,7 @@ import {
   type EntregaSemCobrancaV3,
 } from "./delivery-financial-guard";
 import { localKeyContaReceberOSV3 } from "./payment-model";
+import { orcamentoRealV3 } from "./orcamento-model";
 import { finalizarRetornoPorEntregaVinculadaV3 } from "./retorno-auto-close-actions";
 import {
   dataRetroativaV3,
@@ -422,7 +423,11 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
       }
       return { entregou: false as const, payload };
     }
-    if (from !== "pronta" && from !== "recebida") {
+    // Orçamento recusado: o aparelho volta sem conserto, então não passa por "Pronta". Só pela
+    // Operações e com o motivo escrito; a guarda financeira abaixo decide como em toda entrega.
+    const orcamentoRecusado = orcamentoRealV3(payload as unknown as OrdemServico)?.status === "recusado";
+    const devolucaoSemConserto = orcamentoRecusado && perfil !== "caixa" && !!input.semCobranca && from !== "cancelada";
+    if (from !== "pronta" && from !== "recebida" && !devolucaoSemConserto) {
       throw new Error("A OS precisa estar Pronta ou Recebida para registrar a entrega.");
     }
 
@@ -632,6 +637,7 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
       eventos.push(makeEvento("observacao", operador, "Assinatura de retirada capturada.", { evento: "assinatura_retirada_capturada" }));
     }
 
+    const valorZerado = orcamentoRecusado && !!autorizacaoSemCobranca;
     const prevEntrega =
       payload.entregaV3 && typeof payload.entregaV3 === "object" ? (payload.entregaV3 as Record<string, unknown>) : {};
     let next: OSPayloadFull = {
@@ -654,6 +660,8 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
         ...(assinaturaRetirada ? { assinaturaRetirada: { dataUrl: assinaturaRetirada, criadoEm: now, por: recebidoPor } } : {}),
       },
       ...(autorizacaoSemCobranca ? { entregaSemCobrancaV3: autorizacaoSemCobranca } : {}),
+      // O preço recusado continua no orçamento; a O.S. entregue sem cobrar não soma como venda.
+      ...(valorZerado && Object.prototype.hasOwnProperty.call(payload, "valorTotal") ? { valorTotal: 0 } : {}),
       ...(autorizacaoSemCobranca && historicoSubstituida ? { entregaSemCobrancaHistoricoV3: historicoSubstituida } : {}),
       timeline: [...timeline, ...eventos],
       atualizadoEm: now,
@@ -668,6 +676,7 @@ async function registrarEntregaInternaV3(storeId: string, osId: string, input: R
       where: { id },
       data: {
         status: operacaoStatusToPrismaStatus(projetarStatusV2("entregue")),
+        ...(valorZerado ? { valorTotal: 0 } : {}),
         payload: next as unknown as Prisma.InputJsonValue,
       },
     });

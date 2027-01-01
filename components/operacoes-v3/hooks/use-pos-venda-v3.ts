@@ -8,9 +8,11 @@
 // ============================================================================
 
 import { useCallback, useState } from "react";
-import { salvarAssinaturaRetiradaV3, type RegistrarEntregaInputV3 } from "@/lib/operacoes-v3/entrega-actions";
+import type { RegistrarEntregaInputV3 } from "@/lib/operacoes-v3/entrega-actions";
 import { registrarEntregaV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
-import { abrirRetornoV3, finalizarRetornoV3 } from "@/lib/operacoes-v3/retorno-actions";
+import { abrirRetornoV3ComResultado, finalizarRetornoV3ComResultado, salvarAssinaturaRetiradaV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
+import { valorOuErroV3 } from "../lib/resultado";
 
 export type PosVendaPending = "entrega" | "retorno" | "finalizar" | "assinatura" | null;
 
@@ -43,7 +45,7 @@ export function usePosVendaV3(storeId: string | null, osId: string | null, onCha
         onChanged?.();
         return true;
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Não foi possível concluir a ação.");
+        setError(mensagemErroCadastro(e, "Não foi possível concluir a ação."));
         return false;
       } finally {
         setPending(null);
@@ -62,13 +64,13 @@ export function usePosVendaV3(storeId: string | null, osId: string | null, onCha
       }),
     [run],
   );
-  const abrirRetorno = useCallback((motivo: string) => run("retorno", (sid, id) => abrirRetornoV3(sid, id, { motivo })), [run]);
+  const abrirRetorno = useCallback((motivo: string) => run("retorno", async (sid, id) => valorOuErroV3(await abrirRetornoV3ComResultado(sid, id, { motivo }))), [run]);
   const finalizarRetorno = useCallback(
-    (retornoId: string, observacao?: string) => run("finalizar", (sid, id) => finalizarRetornoV3(sid, id, retornoId, { observacao })),
+    (retornoId: string, observacao?: string) => run("finalizar", async (sid, id) => valorOuErroV3(await finalizarRetornoV3ComResultado(sid, id, retornoId, { observacao }))),
     [run],
   );
   const salvarAssinaturaRetirada = useCallback(
-    (dataUrl: string, por?: string) => run("assinatura", (sid, id) => salvarAssinaturaRetiradaV3(sid, id, dataUrl, por)),
+    (dataUrl: string, por?: string) => run("assinatura", async (sid, id) => valorOuErroV3(await salvarAssinaturaRetiradaV3ComResultado(sid, id, dataUrl, por))),
     [run],
   );
 

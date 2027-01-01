@@ -87,6 +87,9 @@ export const MENSAGEM_INELEGIBILIDADE_COMERCIAL_V3: Readonly<Record<CodigoIneleg
  */
 export const MENSAGEM_GERAR_ORCAMENTO_COM_PAGAMENTO_V3 =
   "Esta OS já tem pagamento registrado: um novo orçamento em rascunho deixaria esse pagamento sem aprovação comercial. Confira o orçamento e o pagamento; se o cliente aprovou, use “Formalizar aprovação pendente”.";
+/** OS sem orçamento, com pagamento, cujos valores lançados não fecham com a cobrança que o recebeu. */
+export const MENSAGEM_GERAR_ORCAMENTO_VALORES_DIVERGENTES_V3 =
+  "Esta O.S. já tem pagamento, e os valores lançados não fecham com a cobrança. Confira a Conta a Receber desta O.S. antes de montar o orçamento.";
 export const MENSAGEM_GERAR_ORCAMENTO_PAGAMENTOS_EM_CONFERENCIA_V3 =
   "Não foi possível conferir os pagamentos desta OS. Confira a Conta a Receber antes de gerar um novo orçamento.";
 
