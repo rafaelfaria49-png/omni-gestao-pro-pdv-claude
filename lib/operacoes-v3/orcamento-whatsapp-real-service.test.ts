@@ -81,7 +81,9 @@ beforeEach(() => {
   h.resolveStoreWhatsAppCredentials.mockResolvedValue(CREDS);
   h.prisma.ordemServico.findFirst.mockResolvedValue(null);
   h.prisma.ordemServico.updateMany.mockResolvedValue({ count: 1 });
-  h.prisma.whatsAppMessage.findFirst.mockResolvedValue(null);
+  // O cliente escreveu agora há pouco: dentro das 24 horas em que a Meta entrega mensagem comum.
+  h.prisma.whatsAppMessage.findFirst.mockImplementation(async ({ where }: { where: { direction?: string } }) =>
+    where.direction === "inbound" ? { createdAt: new Date() } : null);
   h.prisma.cliente.findFirst.mockResolvedValue(null);
   h.prisma.whatsAppContact.upsert.mockResolvedValue({ id: "ct-1", phoneDigits: "5511988887777", displayName: "Maria" });
   h.prisma.whatsAppConversation.findFirst.mockResolvedValue({
@@ -195,6 +197,17 @@ describe("orcamento + whatsapp-service real (regressão pós-cloudSendText)", ()
     }
     expect(h.enviarOrcamentoPorCanalV3).not.toHaveBeenCalled();
   });
+
+  it.each([["nunca escreveu", null], ["escreveu há mais de 24 horas", { createdAt: new Date(Date.now() - 25 * 3_600_000) }]])(
+    "orçamento: cliente que %s -> nada sai, e a loja pode mandar pelo celular",
+    async (_, ultima) => {
+      h.prisma.whatsAppMessage.findFirst.mockResolvedValue(ultima);
+      const res = await enviarOrcamentoWhatsAppIntegradoV3("loja-a", "os-1");
+      expect(res).toMatchObject({ ok: false, codigo: "erro_envio", fallbackManual: true });
+      expect(h.sendTextMessage).not.toHaveBeenCalled();
+      expect(h.enviarOrcamentoPorCanalV3).not.toHaveBeenCalled();
+    },
+  );
 
   it("exporta WhatsAppPostSendPersistError como Error", () => {
     const err = new WhatsAppPostSendPersistError("msg", { wamid: "w1", conversationId: "c1", causeError: null });

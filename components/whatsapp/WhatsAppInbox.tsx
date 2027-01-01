@@ -14,6 +14,7 @@ import { useWhatsAppClienteContext } from "@/components/whatsapp/use-whatsapp-cl
 import { toast } from "@/hooks/use-toast"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import type { FotoNova } from "@/lib/cadastros/produto-ficha/camera"
+import type { Modelo } from "@/lib/whatsapp/modelos"
 import { useLojaAtiva } from "@/lib/loja-ativa"
 import { cn } from "@/lib/utils"
 import type { WaConversation, WaEtiqueta, WaMessage, WaQuickReply } from "./hub/comum"
@@ -36,7 +37,7 @@ function motivoDoErro(status: number, erro: string | undefined): string {
   if (status === 401) return "Sua sessão terminou. Entre de novo para enviar."
   if (status === 403) return "Você não tem acesso ao WhatsApp desta loja."
   if (erro && /n[ãa]o configurado/i.test(erro)) return "A mensagem não saiu: o WhatsApp desta loja ainda não está conectado."
-  if (erro && (status === 413 || status === 415)) return erro
+  if (erro && (status === 409 || status === 413 || status === 415)) return erro
   return "A mensagem não saiu. Tente de novo."
 }
 
@@ -70,7 +71,7 @@ function AreaDaConversa({ conversa, area, apiHeaders, ficha, aberta }: AreaDaCon
   )
 }
 
-export default function WhatsAppInbox({ visivel, pedido, onEstado, onVoltarParaConversas, onGerenciarRespostas }: {
+export default function WhatsAppInbox({ visivel, pedido, onEstado, onVoltarParaConversas, onGerenciarRespostas, onVerModelos }: {
   /** Outra área do HUB pode estar por cima; as conversas continuam montadas. */
   visivel: boolean
   /** Conversa pedida por outra área do HUB. */
@@ -78,6 +79,7 @@ export default function WhatsAppInbox({ visivel, pedido, onEstado, onVoltarParaC
   onEstado: (e: EstadoConversas) => void
   onVoltarParaConversas: () => void
   onGerenciarRespostas: () => void
+  onVerModelos: () => void
 }) {
   const { lojaAtivaId, lojas, storesRefreshNonce } = useLojaAtiva()
   const apiHeaders = useMemo((): Record<string, string> | null => {
@@ -289,6 +291,22 @@ export default function WhatsAppInbox({ visivel, pedido, onEstado, onVoltarParaC
     return true
   }, [apiHeaders, selectedId, fetchMessages])
 
+  /** Modelo aprovado: o texto final é montado no servidor com o que está na Meta. */
+  const sendTemplate = useCallback(async (modelo: Modelo, valores: string[]): Promise<string | null> => {
+    if (!apiHeaders || !selectedId) return "Abra uma conversa primeiro."
+    try {
+      const res = await fetch(`/api/whatsapp/conversations/${selectedId}/template`, {
+        method: "POST", headers: apiHeaders, body: JSON.stringify({ nome: modelo.nome, idioma: modelo.idioma, valores }),
+      })
+      const data = (await res.json().catch(() => ({}))) as { error?: string }
+      if (!res.ok) return motivoDoErro(res.status, data.error)
+      await Promise.all([fetchMessages(selectedId, true), fetchConversations(true)])
+      return null
+    } catch {
+      return "A mensagem não saiu: sem conexão. Tente de novo."
+    }
+  }, [apiHeaders, selectedId, fetchMessages, fetchConversations])
+
   // ── Atendente, etiquetas e cliente da conversa ──
   const alterarConversa = useCallback(async (dados: Record<string, unknown>): Promise<string | null> => {
     if (!selectedId || !apiHeaders) return "Abra uma conversa primeiro."
@@ -421,11 +439,13 @@ export default function WhatsAppInbox({ visivel, pedido, onEstado, onVoltarParaC
             onEnviar: sendText,
             onEnviarFoto: sendProductPhoto,
             onEnviarFotoNova: sendPhoto,
+            onEnviarModelo: sendTemplate,
             respostas: quickReplies,
             onAssumir: (v) => void assumir(v),
             onVoltar: voltar,
             onVerCliente: () => irPara("cliente"),
             onGerenciarRespostas,
+            onVerModelos,
           }}
           ficha={{
             etiquetas,

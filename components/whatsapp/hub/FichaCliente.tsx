@@ -6,10 +6,12 @@ import Link from "next/link"
 import { ChevronLeft, X } from "lucide-react"
 import type { useWhatsAppClienteContext } from "@/components/whatsapp/use-whatsapp-cliente-context"
 import { useWhatsAppAiAnalysis } from "@/components/whatsapp/use-whatsapp-ai-analysis"
+import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
+import { useClienteSearch } from "@/lib/hooks/use-cliente-search"
 import { clientesDashboardHref } from "@/lib/whatsapp/clientes-dashboard-link"
 import { dinheiroCurto } from "@/lib/cadastros/telas/regra"
 import { cn } from "@/lib/utils"
-import { botao, corDoTom, diaMes, Etiqueta, link, telefone, type WaConversation, type WaEtiqueta } from "./comum"
+import { botao, campo, corDoTom, diaMes, Etiqueta, link, telefone, telefoneOuAviso, type WaConversation, type WaEtiqueta } from "./comum"
 import type { GarantiaDaOs } from "@/lib/whatsapp/garantias-cliente"
 import { fraseGarantia, tomGarantia } from "./garantias"
 import { hrefOperacoes, resumoOs } from "./os"
@@ -27,12 +29,35 @@ function Bloco({ titulo, children }: { titulo: string; children: ReactNode }) {
 
 type Contexto = ReturnType<typeof useWhatsAppClienteContext>
 
-function LigarCliente({ contexto: c, conversa, ocupado, onVincular }: {
+/** Cliente que esconde o telefone: só dá para achar pelo nome. */
+function ProcurarPeloNome({ storeId, ocupado, onVincular }: { storeId: string; ocupado: boolean; onVincular: (clienteId: string) => void }) {
+  const [nome, setNome] = useState("")
+  const { clientes, isLoading } = useClienteSearch(nome.trim(), storeId)
+  return (
+    <>
+      <p>O cliente esconde o telefone. Se ele já tem cadastro, procure pelo nome.</p>
+      <input type="search" value={nome} onChange={(e) => setNome(e.target.value)} aria-label="Nome do cliente" placeholder="Nome do cliente" className={cn(campo, "mt-3 h-11 w-full px-3.5")} />
+      {nome.trim().length >= 2 && (isLoading ? <p role="status" className="mt-2">Procurando…</p> : clientes.length ? (
+        <div className="mt-2 space-y-2">
+          {clientes.slice(0, 5).map((p) => (
+            <button key={p.id} type="button" disabled={ocupado} onClick={() => onVincular(p.id)} className={cn(botao.contorno, "h-auto w-full flex-col items-start gap-0 whitespace-normal py-2 text-left")}>
+              {p.name}{p.phone && <span className="text-[13px] font-normal text-muted-foreground">{telefone(p.phone)}</span>}
+            </button>
+          ))}
+        </div>
+      ) : <p className="mt-2">Nenhum cliente com esse nome.</p>)}
+    </>
+  )
+}
+
+function LigarCliente({ contexto: c, conversa, storeId, ocupado, onVincular }: {
   contexto: Contexto
   conversa: WaConversation
+  storeId: string
   ocupado: boolean
   onVincular: (clienteId: string) => void
 }) {
+  if (!conversa.contact.phoneDigits) return <ProcurarPeloNome storeId={storeId} ocupado={ocupado} onVincular={onVincular} />
   const cadastro = clientesDashboardHref(conversa.contact.phoneDigits)
   if (c.phoneLinkStatus === "searching" || c.phoneLinkStatus === "idle") return <p>Procurando pelo telefone…</p>
   if (c.phoneLinkStatus === "unique" && c.uniqueMatch) {
@@ -110,7 +135,7 @@ export function FichaCliente({
   // Quem só fez conserto tem gasto e nenhuma venda: aí a data que vale é a da OS.
   const ultimaVenda = diaMes(c?.lastVenda?.at ?? c?.lastPurchaseAt)
   const [ultimaNome, ultimaData] = ultimaVenda || !os ? ["Última compra", ultimaVenda || "Nenhuma"] : ["Última OS", diaMes(os.createdAt)]
-  const subtitulo = c ? `Desde ${c.clientSince}` : telefone(conversa.contact.phoneDigits)
+  const subtitulo = c ? `Desde ${c.clientSince}` : telefoneOuAviso(conversa.contact.phoneDigits)
 
   return (
     <aside aria-label="Cliente" className={cn("min-h-0 min-w-0 flex-col bg-background @min-[720px]/hub:border-l @min-[720px]/hub:border-border @min-[720px]/hub:bg-card", className)}>
@@ -136,7 +161,7 @@ export function FichaCliente({
           <p className="py-3 text-sm text-muted-foreground">Não consegui abrir os dados do cliente. <button type="button" onClick={() => contexto.refresh()} className={cn(link, "min-h-11")}>Tentar de novo</button></p>
         ))}
 
-        {!conversa.clienteId && <Bloco titulo="Quem é"><LigarCliente contexto={contexto} conversa={conversa} ocupado={ligando} onVincular={onVincular} /></Bloco>}
+        {!conversa.clienteId && <Bloco titulo="Quem é"><LigarCliente contexto={contexto} conversa={conversa} storeId={apiHeaders[ASSISTEC_LOJA_HEADER]} ocupado={ligando} onVincular={onVincular} /></Bloco>}
 
         {conversa.assunto && (
           <Bloco titulo="Nesta conversa">

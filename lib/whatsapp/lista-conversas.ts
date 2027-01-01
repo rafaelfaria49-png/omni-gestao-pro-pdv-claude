@@ -12,9 +12,11 @@ export type SinaisConversa = {
   ultimaDe: "cliente" | "loja" | "interna" | null
   esperando: boolean
   assunto: AssuntoConversa | null
+  /** Quando o cliente escreveu pela última vez: dela saem as 24 horas para responder. */
+  ultimaDoClienteEm: string | null
 }
 
-type Linha = { id: string; direcao: string | null; interna: boolean | null; ultimaReal: string | null; doCliente: string | null }
+type Linha = { id: string; direcao: string | null; interna: boolean | null; ultimaReal: string | null; doCliente: string | null; doClienteEm: Date | null }
 
 /** A tela consulta a lista a cada 5 s; o assunto não precisa de preço, então a tabela pode ter 1 minuto. */
 const TELAS_MS = 60_000
@@ -34,7 +36,7 @@ export async function sinaisDasConversas(storeId: string, ids: readonly string[]
   if (!ids.length) return new Map()
   // Só valores escalares e lista simples: `Prisma.join` aninhado quebra depois do bundle do Next (ver produtos-listagem-sql).
   const linhas = await prisma.$queryRaw<Linha[]>`
-    SELECT c."id", u."direction" AS "direcao", u."interna", r."direction" AS "ultimaReal", i."body" AS "doCliente"
+    SELECT c."id", u."direction" AS "direcao", u."interna", r."direction" AS "ultimaReal", i."body" AS "doCliente", i."createdAt" AS "doClienteEm"
     FROM "whatsapp_conversations" c
     LEFT JOIN LATERAL (
       SELECT m."direction", (m."direction" = 'outbound' AND m."externalMessageId" = '') AS "interna"
@@ -47,7 +49,7 @@ export async function sinaisDasConversas(storeId: string, ids: readonly string[]
       ORDER BY m."createdAt" DESC LIMIT 1
     ) r ON TRUE
     LEFT JOIN LATERAL (
-      SELECT left(m."body", 400) AS "body" FROM "whatsapp_messages" m
+      SELECT left(m."body", 400) AS "body", m."createdAt" FROM "whatsapp_messages" m
       WHERE m."conversationId" = c."id" AND m."storeId" = c."storeId" AND m."direction" = 'inbound'
       ORDER BY m."createdAt" DESC LIMIT 1
     ) i ON TRUE
@@ -57,5 +59,6 @@ export async function sinaisDasConversas(storeId: string, ids: readonly string[]
     ultimaDe: !l.direcao ? null : l.interna ? "interna" : l.direcao === "outbound" ? "loja" : "cliente",
     esperando: l.ultimaReal !== null && l.ultimaReal !== "outbound",
     assunto: l.doCliente ? assuntoDaMensagem(l.doCliente, telas) : null,
+    ultimaDoClienteEm: l.doClienteEm?.toISOString() ?? null,
   }]))
 }

@@ -58,6 +58,12 @@ export type ModeloEncontrado<T> =
   | { tipo: "duvida"; candidatos: T[] }
   | { tipo: "nenhum" }
 
+/** O nome do produto traz "Pro", "Plus", "5G"… que o cliente não disse: pode ser de outro aparelho. */
+export function temVarianteDiferente(pedido: string, nome: string): boolean {
+  const ditas = new Set(tokensModelo(pedido))
+  return tokensModelo(nome).some((t) => (VARIANTES.has(t) || REDES.has(t)) && !ditas.has(t))
+}
+
 type Casamento<T> = { modelo: T; inicio: number; fim: number; certo: boolean }
 
 export function acharModeloNoTexto<T extends ModeloParaBusca>(texto: string, modelos: readonly T[]): ModeloEncontrado<T> {

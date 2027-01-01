@@ -55,7 +55,7 @@ vira produção, a política de datasource recusa o banco e o preflight impede o
 ## 4. Integrações (copiar nomes ativos da Vercel)
 
 - **Armazenamento R2:** `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`(S), `R2_SECRET_ACCESS_KEY`(S), `R2_BUCKET`, `CONTADOR_STORAGE_PROVIDER`, `CLOUDFLARE_R2_AUDIT_API_TOKEN`(S).
-- **WhatsApp/Meta:** `WHATSAPP_ACCESS_TOKEN`(S), `WHATSAPP_APP_SECRET`(S), `WHATSAPP_VERIFY_TOKEN`(S), `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WEBHOOK_STORE_ID` (legado), `WHATSAPP_API_VERSION`, e tokens por loja referenciados em `whatsapp_phone_numbers.tokenEnvKey`.
+- **WhatsApp/Meta:** `WHATSAPP_ACCESS_TOKEN`(S), `WHATSAPP_APP_SECRET`(S), `WHATSAPP_VERIFY_TOKEN`(S), `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WEBHOOK_STORE_ID` (legado), `WHATSAPP_API_VERSION`, e tokens por loja referenciados em `whatsapp_phone_numbers.tokenEnvKey`. Lojas de clientes: `WHATSAPP_TOKEN_ENCRYPTION_KEY`(S, 32 bytes em base64; cifra a chave de cada loja no banco, ADR-0028). `WHATSAPP_RESPOSTA_AUTOMATICA_ENVIO=ligado` libera o envio automático no sistema inteiro; ausente, toda loja fica no máximo em ensaio.
 - **Gestor Money:** `GESTOR_MONEY_*` (lista em `docs/ai-execution/_evidence/INFRA-OMNI-SELF-HOSTING-003/README.md`).
 - **Marketplace ML:** `MELI_OAUTH_*` (S para secret/encryption key). `MELI_OAUTH_REDIRECT_URI` deve ser `${OMNI_PUBLIC_URL}/api/marketplace/mercado-livre/callback` e cadastrada no DevCenter.
 - **Stripe:** `STRIPE_SECRET_KEY`(S), `STRIPE_WEBHOOK_SECRET`(S), `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` (**B**), `STRIPE_PRICE_*`.

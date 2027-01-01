@@ -2,6 +2,7 @@ import { requireModuleApi } from "@/lib/auth/module-access"
 import { NextResponse } from "next/server"
 import { FOTO_ENVIO_MAX_BYTES } from "@/lib/cadastros/produto-ficha/foto-regras"
 import { limparJpeg } from "@/lib/cadastros/produto-ficha/jpeg"
+import { ForaDoPrazoError } from "@/lib/whatsapp/janela"
 import { LEGENDA_MAX } from "@/lib/whatsapp/midia-mensagem"
 import { guardWhatsAppApiWrite } from "@/lib/whatsapp/whatsapp-api-guard"
 import { sendCloudApiPhotoAndRecord } from "@/lib/whatsapp/whatsapp-service"
@@ -36,6 +37,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const r = await sendCloudApiPhotoAndRecord(guard.storeId, id, { jpeg: limpa.bytes, caption: legenda })
     return NextResponse.json({ ok: true, messageId: r.message.id, wamid: r.wamid })
   } catch (e) {
-    return recusa(e instanceof Error ? e.message : String(e), 400)
+    return recusa(e instanceof Error ? e.message : String(e), e instanceof ForaDoPrazoError ? 409 : 400)
   }
 }

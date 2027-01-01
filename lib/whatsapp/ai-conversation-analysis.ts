@@ -1,6 +1,7 @@
 import { StatusOrdemServico } from "@/generated/prisma"
 import { llmJsonCompletion } from "@/lib/llm-json"
 import { buildLocalWhatsAppSuggestion } from "@/lib/whatsapp/ai-local-suggestion"
+import { telefoneDoContato } from "@/lib/whatsapp/contato-id"
 import { resolveLlmEnv } from "@/lib/resolve-llm-env"
 import { prisma } from "@/lib/prisma"
 
@@ -382,7 +383,7 @@ export async function analyzeWhatsAppConversation(
   const system = buildSystemPrompt(tone, settings?.systemPrompt ?? "")
   const userText = buildUserPayload({
     contactName: conv.contact.displayName?.trim() || "Contato",
-    phoneDigits: conv.contact.phoneDigits,
+    phoneDigits: telefoneDoContato(conv.contact.phoneDigits) || "não informado",
     humanMode: conv.humanMode,
     status: conv.status,
     unreadCount: conv.unreadCount,

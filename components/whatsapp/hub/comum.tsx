@@ -85,6 +85,8 @@ function iniciais(nome: string): string {
   return (p.length === 1 ? p[0].slice(0, 2) : p[0][0] + p[p.length - 1][0]).toUpperCase()
 }
 
+/** "" = a Meta não mostrou o número deste cliente. */
+export const telefoneOuAviso = (digitos: string) => telefone(digitos) || "Telefone escondido pelo cliente"
 export function telefone(digitos: string): string {
   const d = digitos.replace(/\D/g, "")
   const local = d.length > 11 && d.startsWith("55") ? d.slice(2) : d

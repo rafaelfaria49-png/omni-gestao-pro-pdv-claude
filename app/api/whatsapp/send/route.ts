@@ -7,6 +7,7 @@ import {
   sendCloudApiTextAndRecord,
 } from "@/lib/whatsapp/whatsapp-service"
 import type { TemplateComponent } from "@/lib/whatsapp"
+import { ForaDoPrazoError } from "@/lib/whatsapp/janela"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -73,6 +74,6 @@ export async function POST(req: Request) {
     return json({ ok: true, messageId: r.message.id, wamid: r.wamid })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
-    return json({ ok: false, error: msg }, { status: 400 })
+    return json({ ok: false, error: msg }, { status: e instanceof ForaDoPrazoError ? 409 : 400 })
   }
 }

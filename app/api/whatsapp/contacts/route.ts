@@ -1,6 +1,7 @@
 import { requireModuleApi } from "@/lib/auth/module-access"
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
+import { contatoParaTela } from "@/lib/whatsapp/contato-id"
 import { guardWhatsAppApiRead, guardWhatsAppApiWrite } from "@/lib/whatsapp/whatsapp-api-guard"
 import { createOrUpdateContact } from "@/lib/whatsapp/whatsapp-service"
 
@@ -45,7 +46,7 @@ export async function GET(req: Request) {
       orderBy: { updatedAt: "desc" },
       take: 200,
     })
-    return json({ ok: true, contacts: rows })
+    return json({ ok: true, contacts: rows.map(contatoParaTela) })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     return json({ error: msg }, { status: 500 })
@@ -80,7 +81,7 @@ export async function POST(req: Request) {
       waExternalId,
       profilePicUrl,
     })
-    return json({ ok: true, contact: row })
+    return json({ ok: true, contact: contatoParaTela(row) })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     return json({ error: msg }, { status: 400 })

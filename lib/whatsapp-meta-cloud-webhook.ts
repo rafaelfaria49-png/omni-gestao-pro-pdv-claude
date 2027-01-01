@@ -2,7 +2,6 @@ import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/generated/prisma"
 import {
   addMessage,
-  createOrUpdateContact,
   findOrCreateOpenConversation,
   logWebhookPayload,
   resolveStoreIdByPhoneNumberId,
@@ -14,6 +13,8 @@ import {
   withDeliveryRecord,
   type MetaStatusEvent,
 } from "@/lib/whatsapp/delivery-status"
+import { contatoDoRemetente } from "@/lib/whatsapp/contato"
+import { lerBsuid } from "@/lib/whatsapp/contato-id"
 import { handleCoexistenceChange } from "@/lib/whatsapp/coexistence-webhook"
 import { mediaDaMeta } from "@/lib/whatsapp/midia-mensagem"
 
@@ -21,6 +22,8 @@ const MAX_AUDIT = 4000
 
 type MetaMsg = {
   from?: string
+  /** Código da pessoa na Meta; é só o que vem quando ela esconde o telefone. */
+  from_user_id?: string
   id?: string
   timestamp?: string
   type?: string
@@ -105,6 +108,14 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
         await encaminharAccountUpdateGestao({ entry: [{ ...(entry as object), changes: [ch] }] },
           { auditoria: prisma, ingress: clienteIngressGestorMoney }).catch(() => undefined)
       }
+      // Mesmo aviso para o número da loja: a chave guardada deixou de valer. Vem sem número, só com a conta.
+      if ((ch as { field?: unknown }).field === "account_update") {
+        const { ehDesconexao, extrairAccountUpdates } = await import("@/lib/gestor-money-assistente/whatsapp/coexistencia/desconexao")
+        const { registrarDesconexaoDaMeta } = await import("@/lib/whatsapp/coexistence-onboarding")
+        for (const u of extrairAccountUpdates({ entry: [{ ...(entry as object), changes: [ch] }] })) {
+          if (ehDesconexao(u.evento)) await registrarDesconexaoDaMeta(u.wabaId, u.evento).catch(() => undefined)
+        }
+      }
 
       const phoneNumberId = String((value as { metadata?: { phone_number_id?: string } }).metadata?.phone_number_id ?? "").trim()
 
@@ -160,7 +171,7 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
       }
 
       const contacts = Array.isArray((value as { contacts?: unknown[] }).contacts)
-        ? ((value as { contacts: unknown[] }).contacts as Array<{ wa_id?: string; profile?: { name?: string } }>)
+        ? ((value as { contacts: unknown[] }).contacts as Array<{ wa_id?: string; user_id?: string; profile?: { name?: string; username?: string } }>)
         : []
 
       const messages = Array.isArray((value as { messages?: unknown[] }).messages)
@@ -168,8 +179,9 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
         : []
 
       for (const msg of messages) {
-        const from = String(msg.from ?? "").trim()
-        if (!from) {
+        const from = lerBsuid(msg.from) ? "" : String(msg.from ?? "").replace(/\D/g, "")
+        const bsuid = lerBsuid(msg.from_user_id) || lerBsuid(msg.from)
+        if (!from && !bsuid) {
           console.warn("[whatsapp-webhook:REAL_SAVE_SKIP]", JSON.stringify({
             reason: "empty_from",
             wamid: msg.id ?? null,
@@ -197,18 +209,16 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
           }
         }
 
-        const profileName =
-          contacts.find((c) => String(c.wa_id ?? "").replace(/\D/g, "") === from.replace(/\D/g, ""))?.profile?.name?.trim() ||
-          ""
+        const perfil = contacts.find((c) =>
+          (from !== "" && String(c.wa_id ?? "").replace(/\D/g, "") === from) || (bsuid !== "" && lerBsuid(c.user_id) === bsuid))?.profile
+        const usuario = perfil?.username?.trim().replace(/^@/, "")
+        const profileName = perfil?.name?.trim() || (usuario ? `@${usuario}` : "")
 
         const { body, messageType } = metaBodyFromMessage(msg)
         const safeBody = body.trim() || "[Mensagem]"
 
-        const contact = await createOrUpdateContact(storeId, {
-          phoneDigits: from,
-          displayName: profileName || undefined,
-          waExternalId: from,
-        })
+        const contact = await contatoDoRemetente(storeId, { telefone: from, bsuid, nome: profileName || undefined, trocarNome: true })
+        if (!contact) continue
 
         const conv = await findOrCreateOpenConversation(storeId, contact.id, from)
 
@@ -242,6 +252,11 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
             storeId,
             convId: conv.id,
           }))
+          if (messageType === "text") {
+            const { responderSozinho } = await import("@/lib/whatsapp/resposta-automatica/servico")
+            const segundos = Number(msg.timestamp)
+            await responderSozinho({ storeId, conversationId: conv.id, texto: safeBody, enviadaEm: segundos > 0 ? new Date(segundos * 1000) : new Date() })
+          }
         } catch (e) {
           const m = e instanceof Error ? e.message : String(e)
           console.error("[whatsapp-webhook:REAL_SAVE_SKIP]", JSON.stringify({
@@ -254,7 +269,7 @@ export async function processMetaWhatsAppWebhookPayload(raw: unknown,
           await prisma.logsAuditoria.create({
             data: {
               action: "whatsapp_meta_inbound_persist_fail",
-              userLabel: `wa:${from}`,
+              userLabel: `wa:${from || bsuid}`,
               detail: m.slice(0, MAX_AUDIT),
               source: "webhook",
             },

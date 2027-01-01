@@ -27,9 +27,13 @@ export function resumirGarantia(os: OrdemServico, agora = new Date()): GarantiaD
 
 export async function garantiasDaConversa(storeId: string, conversationId: string): Promise<GarantiaDaOs[]> {
   const conversa = await prisma.whatsAppConversation.findFirst({ where: { id: conversationId, storeId }, select: { clienteId: true } })
-  if (!conversa?.clienteId) return []
+  return conversa?.clienteId ? (await ordensDoCliente(storeId, conversa.clienteId)).map((os) => resumirGarantia(os)) : []
+}
+
+/** As últimas OS do cliente, sem as canceladas e sem valores. */
+export async function ordensDoCliente(storeId: string, clienteId: string): Promise<OrdemServico[]> {
   const linhas = await prisma.ordemServico.findMany({
-    where: { storeId, clienteId: conversa.clienteId, status: { not: "Cancelada" } },
+    where: { storeId, clienteId, status: { not: "Cancelada" } },
     select: {
       id: true, storeId: true, numero: true, clienteId: true, defeito: true, status: true, payload: true, createdAt: true, updatedAt: true,
       equipamento: true, garantiasOperacionais: { orderBy: { createdAt: "desc" } },
@@ -40,9 +44,9 @@ export async function garantiasDaConversa(storeId: string, conversationId: strin
   // Uma a uma: uma OS antiga com dado estranho não esconde a garantia das outras.
   return linhas.flatMap((l) => {
     try {
-      return hydrateOSRows<OrdemServico>([{ ...l, valorTotal: 0, valorBase: 0 } as PrismaOSRow]).map((os) => resumirGarantia({ ...os, id: l.id }))
+      return hydrateOSRows<OrdemServico>([{ ...l, valorTotal: 0, valorBase: 0 } as PrismaOSRow]).map((os) => ({ ...os, id: l.id }))
     } catch {
-      console.warn("[whatsapp/warranties] OS sem garantia legível")
+      console.warn("[whatsapp/warranties] OS ilegível")
       return []
     }
   })

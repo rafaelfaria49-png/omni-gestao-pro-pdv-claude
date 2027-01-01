@@ -106,6 +106,7 @@ model Store {
   whatsappAiSetting      WhatsAppAiSetting?
   whatsappAutomationLogs WhatsAppAutomationLog[]
   whatsappPhoneNumbers   WhatsAppPhoneNumber[]
+  whatsappRespostaAutomatica WhatsAppRespostaAutomatica?
   sessoesCaixa           SessaoCaixa[]
   devolucoes             DevolucaoVenda[]
   garantiasOrdemServico  GarantiaOrdemServico[]
@@ -486,7 +487,8 @@ model WhatsAppAutomationLog {
 /**
  * Mapeia cada número WhatsApp (Meta `phone_number_id`) à sua loja — roteamento
  * multi-loja do webhook (inbound) e resolução de credencial (outbound).
- * O token NÃO é armazenado: `tokenEnvKey` referencia a env (Vercel secret) que o contém.
+ * O token em texto puro NUNCA é armazenado: ou está na env nomeada em `tokenEnvKey`, ou em `tokenCifrado`
+ * (AES-256-GCM, chave só na env `WHATSAPP_TOKEN_ENCRYPTION_KEY`) — ADR-0028.
  */
 model WhatsAppPhoneNumber {
   id            String   @id @default(cuid())
@@ -498,14 +500,30 @@ model WhatsAppPhoneNumber {
   wabaId        String   @default("") @map("wabaId")
   /** Número exibível (E.164) — apresentação. */
   displayPhone  String   @default("") @map("displayPhone")
-  /** Nome da env (Vercel secret) com o access token da loja. Token nunca no DB. */
+  /** Nome da env com o access token da loja, usada quando não há chave guardada. */
   tokenEnvKey   String   @default("WHATSAPP_ACCESS_TOKEN") @map("tokenEnvKey")
+  /** Chave que o cliente autorizou na Meta, cifrada (lib/whatsapp/token-cofre.ts). */
+  tokenCifrado  String?  @map("tokenCifrado")
+  tokenExpiraEm DateTime? @map("tokenExpiraEm")
   active        Boolean  @default(true) @map("active")
   createdAt     DateTime @default(now()) @map("createdAt")
   updatedAt     DateTime @updatedAt @map("updatedAt")
 
   @@index([storeId])
   @@map("whatsapp_phone_numbers")
+}
+
+/// WHATSAPP-MULTICLIENTE-001 — resposta automática por loja. Nasce desligada; "ensaio" só registra o que responderia.
+model WhatsAppRespostaAutomatica {
+  storeId         String   @id @map("storeId")
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  modo            String   @default("desligado") @map("modo")
+  config          Json     @map("config") @db.JsonB
+  atualizadoPorId String   @default("") @map("atualizadoPorId")
+  createdAt       DateTime @default(now()) @map("createdAt")
+  updatedAt       DateTime @updatedAt @map("updatedAt")
+
+  @@map("whatsapp_respostas_automaticas")
 }
 
 /**
