@@ -1,7 +1,9 @@
 /**
- * Transcrição via OpenAI Whisper (API oficial).
+ * Transcrição de voz pela OpenAI (API oficial).
  * Requer OPENAI_API_KEY no ambiente.
  */
+
+import { MODELO_VOZ } from "@/lib/gestor-money-assistente/modelos-ia"
 
 export async function transcribeAudioBuffer(
   buf: Buffer,
@@ -15,7 +17,7 @@ export async function transcribeAudioBuffer(
 
   const form = new FormData()
   form.append("file", new Blob([new Uint8Array(buf)], { type: mime }), filename)
-  form.append("model", "whisper-1")
+  form.append("model", MODELO_VOZ)
 
   const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
     method: "POST",
@@ -25,7 +27,7 @@ export async function transcribeAudioBuffer(
 
   if (!res.ok) {
     const t = await res.text()
-    throw new Error(`Whisper HTTP ${res.status}: ${t.slice(0, 500)}`)
+    throw new Error(`Transcrição HTTP ${res.status}: ${t.slice(0, 500)}`)
   }
 
   const j = (await res.json()) as { text?: string }

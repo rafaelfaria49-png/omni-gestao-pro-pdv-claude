@@ -34,6 +34,7 @@ import {
   R2_BUCKET_NAME_RE,
 } from "../lib/gastos/documentos-storage-verificador-core"
 import { diagnosticarCapacidadesMultimodais } from "../lib/gestor-money-assistente/multimodal/contratos"
+import { MODELO_TEXTO_E_FOTO } from "../lib/gestor-money-assistente/modelos-ia"
 
 const JURISDICOES_R2 = ["default", "eu", "us", "fedramp", "fedramp-high"] as const
 
@@ -326,7 +327,7 @@ async function verificarIa(liveProbe: boolean) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 10_000)
     try {
-      const res = await fetch("https://api.openai.com/v1/models/gpt-4o-mini", {
+      const res = await fetch(`https://api.openai.com/v1/models/${MODELO_TEXTO_E_FOTO}`, {
         method: "GET",
         redirect: "error",
         headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY.trim()}` },

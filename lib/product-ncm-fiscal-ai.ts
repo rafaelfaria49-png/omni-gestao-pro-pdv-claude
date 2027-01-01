@@ -1,3 +1,4 @@
+import { NUMERO_OU_NULO, TEXTO, TEXTO_OU_NULO } from "@/lib/ai/openai-texto"
 import { llmJsonCompletion } from "@/lib/llm-json"
 
 export type NcmSuggestResult = {
@@ -21,7 +22,7 @@ Se não tiver certeza, escolha o NCM mais provável para varejo/assistência té
 export async function suggestNcmFromProductName(nome: string): Promise<NcmSuggestResult> {
   const n = nome.trim()
   if (!n) throw new Error("Nome do produto vazio")
-  const raw = await llmJsonCompletion(SYS_NCM, `Nome do produto: "${n}"`)
+  const raw = await llmJsonCompletion(SYS_NCM, `Nome do produto: "${n}"`, { ncm: TEXTO, descricao: TEXTO })
   const ncm = String(raw.ncm ?? "").replace(/\D/g, "").slice(0, 8)
   if (ncm.length !== 8) throw new Error("NCM sugerido inválido — verifique o nome e tente de novo")
   return {
@@ -51,7 +52,13 @@ export async function classifyProductFiscal(input: {
     descricao: (input.descricao ?? "").trim(),
     categoria: input.categoria,
   })
-  const raw = await llmJsonCompletion(SYS_FISCAL, user)
+  const raw = await llmJsonCompletion(SYS_FISCAL, user, {
+    ncm: TEXTO,
+    cest: TEXTO,
+    cfop: TEXTO,
+    origemMercadoria: TEXTO,
+    observacao: TEXTO,
+  })
   const ncm = String(raw.ncm ?? "").replace(/\D/g, "").slice(0, 8)
   if (ncm.length !== 8) throw new Error("NCM inválido na classificação fiscal")
   let cest = String(raw.cest ?? "").replace(/\D/g, "").slice(0, 7)
@@ -100,7 +107,14 @@ export async function extractProductFormFromTranscript(transcript: string): Prom
       ncm: null,
     }
   }
-  const raw = await llmJsonCompletion(SYS_VOICE_FORM, t)
+  const raw = await llmJsonCompletion(SYS_VOICE_FORM, t, {
+    nome: TEXTO_OU_NULO,
+    categoria: { type: ["string", "null"], enum: ["peca", "acessorio", "servico", null] },
+    preco_custo: NUMERO_OU_NULO,
+    preco_venda: NUMERO_OU_NULO,
+    quantidade_estoque: NUMERO_OU_NULO,
+    ncm: TEXTO_OU_NULO,
+  })
   const cat = raw.categoria
   const categoria =
     cat === "peca" || cat === "acessorio" || cat === "servico" ? cat : null

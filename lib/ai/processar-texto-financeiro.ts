@@ -1,3 +1,4 @@
+import { OPENAI_TEXTO } from "@/lib/ai/openai-texto"
 import { APP_DISPLAY_NAME } from "@/lib/app-brand"
 import { resolveLlmEnv } from "@/lib/resolve-llm-env"
 
@@ -142,9 +143,9 @@ async function completeViaOpenAi(system: string, userText: string, apiKey: strin
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: process.env.OPENAI_FINANCE_MODEL?.trim() || "gpt-4o-mini",
-      temperature: 0,
-      max_tokens: 220,
+      ...OPENAI_TEXTO,
+      model: process.env.OPENAI_FINANCE_MODEL?.trim() || OPENAI_TEXTO.model,
+      max_completion_tokens: 220,
       messages: [
         { role: "system", content: system },
         { role: "user", content: userText },
