@@ -9,6 +9,8 @@ import { useMarketplaceConnections } from "@/components/marketplace/use-marketpl
 import { MarketplaceConnectionsReal } from "@/components/marketplace/MarketplaceConnectionsReal";
 import { MarketplaceCatalogReal } from "@/components/marketplace/MarketplaceCatalogReal";
 import { MarketplaceAnnouncementsPanel } from "@/components/marketplace/MarketplaceAnnouncementsPanel";
+import { MercadoLivreCommercial } from "@/components/marketplace/MercadoLivreCommercial";
+import { MercadoLivreOperations } from "@/components/marketplace/MercadoLivreOperations";
 
 /* ---------- Helpers ---------- */
 function SectionHeader({
@@ -105,6 +107,14 @@ export default function MarketplaceLayout() {
               >
                 <Plug className="h-4 w-4" /> Conexões da unidade
               </a>
+              {lojaAtivaId && (
+                <a
+                  href="#comercial-mercado-livre"
+                  className="inline-flex items-center rounded-xl border border-border px-4 py-2 text-sm font-medium text-primary hover:bg-muted transition-colors"
+                >
+                  Precificação e rascunhos do Mercado Livre
+                </a>
+              )}
             </div>
           </div>
         </div>
@@ -177,6 +187,8 @@ export default function MarketplaceLayout() {
             />
           </section>
 
+          {lojaAtivaId && <MercadoLivreCommercial key={lojaAtivaId} storeId={lojaAtivaId} />}
+          {lojaAtivaId && <MercadoLivreOperations key={lojaAtivaId} storeId={lojaAtivaId} />}
         </main>
       </div>
     </div>

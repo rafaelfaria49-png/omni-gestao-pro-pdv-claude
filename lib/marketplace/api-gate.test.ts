@@ -218,7 +218,7 @@ describe("requireMarketplaceApi — membership + hubs.marketplace", () => {
 })
 
 describe("rotas HTTP Marketplace — todos os handlers passam pelo gate", () => {
-  it("todo handler exportado chama requireMarketplaceApi; zero bypass", () => {
+  it("handlers do HUB passam pelo gate de sessão e ingressos de máquina têm guard próprio", () => {
     const root = join(process.cwd(), "app/api/marketplace")
     const files: string[] = []
     const walk = (dir: string) => {
@@ -230,10 +230,29 @@ describe("rotas HTTP Marketplace — todos os handlers passam pelo gate", () => 
     }
     walk(root)
 
+    const meli = join(root, "mercado-livre")
+    const notificacaoGuard = join(meli, "notificacoes", "route.ts")
+    const workerGuard = join(meli, "trabalhador", "route.ts")
+    let machineHandlers = 0
     let handlers = 0
     let gateCalls = 0
     for (const file of files) {
       const src = readFileSync(file, "utf8")
+      if (file === notificacaoGuard || file === workerGuard) {
+        expect(src.match(/export async function (GET|POST|PATCH|PUT|DELETE)\b/g)).toEqual(["export async function POST"])
+        expect(src).toContain("lifecycleRuntime()")
+        if (file === notificacaoGuard) {
+          expect(src).toContain("event.appId !== lifecycle.config.clientId")
+          expect(src).toContain("routeMercadoLivreNotification(lifecycle.config, event.sellerId")
+        } else {
+          expect(src).toContain('authorized(request.headers.get("authorization"))')
+          expect(src).toContain("timingSafeEqual(actual, expected)")
+          expect(src).toContain("runtime.config.storeIds.has(storeId)")
+          expect(src).toContain("reservedMercadoLivreSeller")
+        }
+        machineHandlers++
+        continue
+      }
       expect(src, file).toContain('from "@/lib/marketplace/api-gate"')
       const exported = src.match(/export async function (GET|POST|PATCH|PUT|DELETE)\b/g) ?? []
       const calls = src.match(/requireMarketplaceApi\(/g) ?? []
@@ -243,8 +262,9 @@ describe("rotas HTTP Marketplace — todos os handlers passam pelo gate", () => 
     }
 
     expect(files.length).toBeGreaterThanOrEqual(1)
-    expect(handlers).toBe(15)
-    expect(gateCalls).toBe(15)
+    expect(machineHandlers).toBe(2)
+    expect(handlers).toBe(19)
+    expect(gateCalls).toBe(19)
   })
 })
 

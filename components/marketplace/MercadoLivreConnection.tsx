@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import type { MarketplaceReadConnection, MarketplaceReadListing, MarketplaceReadPage } from "@/lib/marketplace/read-only-types"
-import { MELI_NUMERIC_ID_PATTERN } from "@/lib/marketplace/read-only-types"
+import { listingStatusLabel, MELI_NUMERIC_ID_PATTERN } from "@/lib/marketplace/read-only-types"
+import { MercadoLivreImportPanel } from "./MercadoLivreImportPanel"
 import { StatusPill } from "./lovable/StatusPill"
 
 const endpoint = "/api/marketplace/mercado-livre"
@@ -57,7 +58,7 @@ function ListingCard({ listing }: { listing: MarketplaceReadListing }) {
     <li className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
       <div className="space-y-1">
         <h4 className="break-words font-medium">{listing.title}</h4>
-        <p className="break-words text-xs text-muted-foreground">{listing.id} · {listing.status}</p>
+        <p className="break-words text-xs text-muted-foreground">{listing.id} · {listingStatusLabel(listing.status)}</p>
       </div>
       <div className="space-y-1 break-words text-sm">
         <p className="font-semibold tabular-nums">{priceLabel(listing.price, listing.currency)}</p>
@@ -212,7 +213,11 @@ export function MercadoLivreConnection({ storeId, connection, refetch }: {
             {connection.seller.testAccount && <dd className="text-xs text-muted-foreground">Usuário de teste Mercado Livre</dd>}
           </div>
           {connection.seller.siteStatus && <div><dt className="text-xs text-muted-foreground">Status da conta</dt><dd>{connection.seller.siteStatus}</dd></div>}
-          {connection.scopes.length > 0 && <div><dt className="text-xs text-muted-foreground">Permissões</dt><dd>Leitura e acesso offline</dd></div>}
+          {connection.scopes.length > 0 && <div className="min-w-0">
+            <dt className="text-xs text-muted-foreground">Permissões</dt>
+            <dd>Leitura e acesso offline</dd>
+            {connection.scopes.includes("write") && <dd className="text-xs text-muted-foreground">O Mercado Livre inclui alterar dados da conta. O OmniGestão não usa.</dd>}
+          </div>}
         </dl>
       )}
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
@@ -271,6 +276,7 @@ export function MercadoLivreConnection({ storeId, connection, refetch }: {
           </Button>}
         </section>
       )}
+      {connection.enabled && connection.seller && <MercadoLivreImportPanel storeId={storeId} canRead={connection.canRead} />}
     </div>
   )
 }

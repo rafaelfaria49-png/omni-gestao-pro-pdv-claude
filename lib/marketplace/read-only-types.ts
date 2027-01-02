@@ -1,5 +1,20 @@
 export const MELI_NUMERIC_ID_PATTERN = "[1-9][0-9]{0,18}"
 
+const listingStatusLabels = new Map([
+  ["active", "Ativo"],
+  ["paused", "Pausado"],
+  ["closed", "Finalizado"],
+  ["under_review", "Em revisão"],
+  ["inactive", "Inativo"],
+  ["payment_required", "Pagamento pendente"],
+  ["not_yet_active", "Ainda não ativo"],
+])
+
+/** Situação do anúncio em português; uma situação nova do canal aparece como veio. */
+export function listingStatusLabel(status: string) {
+  return listingStatusLabels.get(status) ?? status
+}
+
 export type MarketplaceSeller = {
   id: string
   nickname: string | null
@@ -31,6 +46,8 @@ type MarketplaceListingAttributes = {
   sellerCustomField: string | null
   color: string | null
   size: string | null
+  /** Atributo GTIN (EAN/UPC) informado pelo vendedor. */
+  gtin: string | null
 }
 
 export type MarketplaceReadVariation = MarketplaceListingAttributes & {
@@ -59,4 +76,6 @@ export type MarketplaceReadPage = {
   listings: MarketplaceReadListing[]
   nextCursor: string | null
   unavailable: number
+  /** `paging.total` informado pelo provedor, quando presente. */
+  total?: number
 }

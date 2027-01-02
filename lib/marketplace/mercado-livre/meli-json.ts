@@ -1,6 +1,6 @@
 import "server-only"
 
-const EXTERNAL_ID_KEYS = new Set(["id", "user_id", "seller_id", "family_id"])
+const EXTERNAL_ID_KEYS = new Set(["id", "user_id", "seller_id", "family_id", "application_id", "pack_id", "variation_id", "resource_id", "order_id", "claim_id", "shipment_id"])
 const POSITIVE_CANONICAL_INTEGER = /^[1-9][0-9]*$/
 const MAX_JSON_DEPTH = 64
 
