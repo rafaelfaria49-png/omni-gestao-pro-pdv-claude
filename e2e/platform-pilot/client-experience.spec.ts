@@ -511,6 +511,61 @@ test("assistência STORE explicitamente liberada continua com assistência", asy
   await expect(page.getByRole("button", { name: "Serviços", exact: true })).toBeVisible()
 })
 
+test("assistência cria a senha do supervisor pela tela, ela vale só na loja dela e o tema Black não muda entre telas", async ({ page }) => {
+  await db.supervisorCredential.deleteMany({ where: { adminUserId: "cx-assist" } })
+  const actor = await login("assist"), pin = "482913"
+  const autorizar = (storeId: string) => actor.post("/api/auth/admin", { headers: { "x-assistec-loja-id": storeId }, data: { pin } })
+  await setupPage(page, actor)
+  await page.goto("/dashboard")
+  await page.getByRole("link", { name: "Criar agora" }).click()
+  const cartao = page.getByTestId("senha-supervisor")
+  await expect(cartao).toBeVisible()
+  expect((await autorizar(ASSIST)).ok()).toBe(false)
+  await cartao.getByLabel("Senha que você usa para entrar no sistema").fill(passwords.assist)
+  await cartao.getByLabel("Nova senha do supervisor").fill(pin)
+  await cartao.getByLabel("Repita a senha do supervisor").fill(pin)
+  await cartao.getByRole("button", { name: "Criar senha do supervisor" }).click()
+  await expect(cartao.getByText("Senha do supervisor salva. Já pode ser usada no caixa.")).toBeVisible()
+  expect((await autorizar(ASSIST)).status()).toBe(200)
+  expect((await autorizar(B)).ok()).toBe(false)
+  // Tema padrão (Black): início, Cadastros e Estoque têm o mesmo fundo.
+  const fundo = () => page.evaluate(() => [document.documentElement.classList.contains("black-edition"), getComputedStyle(document.body).backgroundColor].join(" "))
+  await page.goto("/dashboard")
+  await expect(sidebar(page)).toBeVisible()
+  await expect(page.getByText("Crie a senha do supervisor")).toHaveCount(0)
+  const inicio = await fundo()
+  expect(inicio).toContain("true")
+  for (const rota of ["/dashboard/cadastros-v2", "/dashboard/estoque"]) {
+    await page.goto(rota)
+    await expect(sidebar(page)).toBeVisible()
+    await page.waitForLoadState("networkidle")
+    expect(await fundo()).toBe(inicio)
+  }
+})
+
+test("plataforma cria o cliente já com o pacote do ramo", async ({ page }) => {
+  await setupPage(page, await loginOwner("pilot-legacy"))
+  await page.goto("/dashboard/plataforma")
+  const nome = "Assistência Pacote " + randomBytes(4).toString("hex"), codigo = randomBytes(3).toString("hex").toUpperCase()
+  await page.getByLabel("Nome da loja", { exact: true }).fill(nome)
+  await page.getByLabel("Responsável da loja").fill("Responsável Sintético")
+  await page.getByLabel("Código das vendas").fill(codigo)
+  await page.getByLabel("Email de acesso").fill(`pacote-${randomBytes(4).toString("hex")}@pilot.invalid`)
+  await expect(page.locator("#pilot-package")).toHaveValue("vendas")
+  await page.locator("#pilot-branch").selectOption("assistencia")
+  await expect(page.locator("#pilot-package")).toHaveValue("assistencia")
+  await page.getByRole("button", { name: "Provisionar cliente" }).click()
+  await expect(page.locator("#pilot-secret")).toBeVisible()
+  const { moduleAccess, codigoNumeracaoVenda } = await db.store.findFirstOrThrow({ where: { name: nome } })
+  expect((moduleAccess as { modules: string[] }).modules.toSorted()).toEqual([...BASIC_MODULE_ACCESS.modules, "service", "deviceCatalog"].toSorted())
+  // Sem o código a loja nova não grava venda no servidor.
+  expect(codigoNumeracaoVenda).toBe(codigo)
+  const lojas = await db.store.count()
+  const repetido = await (await loginOwner("pilot-legacy")).post("/api/platform/provision", { data: { storeName: "Repetida", name: "Repetida", email: `repetida-${codigo.toLowerCase()}@pilot.invalid`, branch: "assistencia", codigoVenda: codigo } })
+  expect(repetido.status()).toBe(409)
+  expect(await db.store.count()).toBe(lojas)
+})
+
 test("proprietário prepara a loja; cliente troca a própria senha e encontra os dados", async ({ page, browser }) => {
   const owner = await loginOwner(NOVA)
   await setupPage(page, owner)

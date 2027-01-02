@@ -12,6 +12,8 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { canAccessPage } from "@/lib/auth/page-access"
+import { useEnterprisePermissions } from "@/lib/auth/use-enterprise-permissions"
 
 type Status = "ativo" | "beta" | "em-breve"
 
@@ -50,7 +52,8 @@ const cards: VendasCard[] = [
     description: "Crie, envie e converta orçamentos em vendas com acompanhamento de status.",
     icon: FileText,
     status: "beta",
-    dashboardHref: "/dashboard/orcamentos",
+    // Orçamento é feito na O.S.; `/dashboard/orcamentos` já redirecionava para cá.
+    dashboardHref: "/dashboard/operacoes-v3",
     meta: "Beta",
   },
   {
@@ -87,6 +90,7 @@ const STATUS_LABEL: Record<Status, string> = {
 
 export default function VendasHub() {
   const router = useRouter()
+  const permissions = useEnterprisePermissions()
   const pathname = usePathname() ?? ""
   const isDashboard = pathname.startsWith("/dashboard/vendas-hub")
 
@@ -153,6 +157,8 @@ export default function VendasHub() {
             )}
           >
           {cards.map((card, index) => {
+            // Loja sem o módulo não vê o cartão (antes ele levava a "acesso não autorizado").
+            if (permissions && !canAccessPage(permissions, card.dashboardHref)) return null;
             const Icon = card.icon;
             // Configurações do Bento Grid
             const isPdvRapido = index === 0;

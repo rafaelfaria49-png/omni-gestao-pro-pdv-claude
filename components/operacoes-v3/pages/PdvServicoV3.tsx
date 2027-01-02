@@ -75,7 +75,7 @@ const A_PRAZO = "a_prazo" as const;
 const A_PRAZO_LABEL = "A prazo / crediário";
 // "Crediário (a conectar)" do catálogo de formas é substituído pela opção real de a prazo.
 // "Parcelado" também sai: as parcelas são escolhidas dentro do Crédito.
-const FORMAS_UNICAS_UI = FORMAS_RECEBIMENTO_V3.filter((f) => f.value !== "crediario" && f.value !== "parcelado");
+const FORMAS_UNICAS_UI = FORMAS_RECEBIMENTO_V3.filter((f) => f.suportada && f.value !== "crediario" && f.value !== "parcelado");
 
 /** Mesma leitura do recebimento misto: "1.200" é mil e duzentos. `null` = texto que não é um valor. */
 function lerValor(v: string): number | null {
@@ -488,16 +488,13 @@ export function PdvServicoV3() {
                         <button
                           key={f.value}
                           type="button"
-                          disabled={!f.suportada}
                           onClick={() => setForma(f.value)}
                           className={cn(
                             "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                            forma === f.value && f.suportada ? "border-primary/30 bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:text-foreground",
+                            forma === f.value ? "border-primary/30 bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:text-foreground",
                           )}
-                          title={f.suportada ? undefined : "A conectar nesta fase"}
                         >
                           {f.label}
-                          {!f.suportada ? <span className="ml-1 text-[10px] uppercase">(a conectar)</span> : null}
                         </button>
                       ))}
                       <button

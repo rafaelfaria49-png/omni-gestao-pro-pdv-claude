@@ -64,6 +64,7 @@ test("jornada integral: provisionar → senha obrigatória → assistente → pr
   await page.getByLabel("Responsável da loja").fill("Responsável Primeiro Acesso Sintético")
   await page.getByLabel("Email de acesso").fill(email)
   await page.getByLabel("Ramo principal").selectOption("padaria")
+  await page.getByLabel("Código das vendas").fill("PRIMEIRO")
   await page.getByRole("button", { name: "Provisionar cliente", exact: true }).click()
   await expect(page.getByText("Loja e conta criadas. A senha deverá ser trocada no primeiro acesso.")).toBeVisible()
   let temporary = await page.getByLabel("Senha temporária individual").inputValue()

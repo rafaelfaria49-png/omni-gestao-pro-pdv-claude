@@ -2,6 +2,7 @@
 import { useState } from "react"
 import { MODULES, resolveStoreModules, type AccessModule } from "@/lib/auth/access-policy"
 import { isClientStoreId } from "@/lib/store-defaults"
+import { modulosDoPacote, PACOTES_CLIENTE, pacoteDosModulos } from "@/lib/comercial/pacotes-cliente"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -51,6 +52,10 @@ export function LiberacaoPorLoja({ stores, onSaved }: { stores: LojaLiberacao[];
       {store && <>
         {propria && <p className="rounded-md border border-border bg-muted/30 p-3 text-sm">Esta é uma loja sua, não de cliente. O que for desmarcado aqui some para a equipe dela.</p>}
         {store.moduleAccess === null && <p className="text-sm text-muted-foreground">Hoje esta loja usa todos os módulos, inclusive os que forem criados depois. Se você desmarcar algum, ela passa a usar só a lista marcada.</p>}
+        {!propria && <div role="group" aria-label="Pacote pronto" className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-muted-foreground">Pacote pronto:</span>
+          {PACOTES_CLIENTE.map((p) => <Button key={p.id} type="button" size="sm" variant={pacoteDosModulos(modules) === p.id ? "default" : "outline"} aria-pressed={pacoteDosModulos(modules) === p.id} title={p.resumo} onClick={() => setModules(modulosDoPacote(p.id))}>{p.nome}</Button>)}
+        </div>}
         <div className="grid gap-3 sm:grid-cols-3">{MODULES.map((m) => <label key={m} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={modules.includes(m)} onChange={(e) => setModules((old) => e.target.checked ? [...old, m] : old.filter((v) => v !== m))} />{MODULE_LABELS[m]}</label>)}</div>
         <p className="text-xs text-muted-foreground">A liberação conserva os gates técnicos e as permissões dos funcionários.</p>
         <Button disabled={busy || (!entram.length && !saem.length)} onClick={() => setConfirming(true)}>Salvar liberação</Button>

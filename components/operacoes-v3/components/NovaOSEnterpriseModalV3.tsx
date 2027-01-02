@@ -1744,7 +1744,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                           {isPeca ? (
                             <label className="block">
                               <span className="mb-0.5 block text-[10px] font-medium text-muted-foreground">
-                                Estoque (PR #437)
+                                Estoque
                               </span>
                               <select
                                 className={cn(inputCls, "py-1.5 text-xs")}
