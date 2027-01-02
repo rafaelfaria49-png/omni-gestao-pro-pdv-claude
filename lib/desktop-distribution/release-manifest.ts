@@ -49,6 +49,8 @@ export function parseReleasesBaseUrl(raw: string | undefined | null): URL | null
   if (url.pathname !== "/" && url.pathname !== "") return null
   // Nunca a própria aplicação: o executável não passa por funções da Vercel.
   if (url.hostname.endsWith(".vercel.app")) return null
+  // Nunca o GitHub: releases de lá são internas e o cliente não deve depender delas.
+  if (/(^|\.)(github\.com|githubusercontent\.com|github\.io)$/i.test(url.hostname)) return null
   return url
 }
 

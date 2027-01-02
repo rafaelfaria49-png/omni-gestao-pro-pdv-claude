@@ -114,6 +114,34 @@ test("página comercial é pública, honesta, interativa e responsiva em 320/375
   }
 })
 
+test("/baixar oferece Windows 10 e 11 e, sem release homologada, nenhum instalador público", async ({ page }) => {
+  expect((await page.goto("/baixar"))?.status()).toBe(200)
+  await expect(page.getByRole("heading", { level: 1, name: /Instale o .+ no seu computador/ })).toBeVisible()
+  for (const w of ["10", "11"]) {
+    const card = page.getByRole("article", { name: `Windows ${w}` })
+    await expect(card).toBeVisible()
+    await expect(card.getByText("64 bits (x64)")).toBeVisible()
+    // Sem release pública assinada no CI: o botão existe, mas é desabilitado e não é link.
+    await expect(card.getByText(`Baixar para Windows ${w}`)).toHaveAttribute("aria-disabled", "true")
+    expect(await card.getByRole("link").count()).toBe(0)
+  }
+  expect(await page.locator('a[href$=".exe"], a[download]').count()).toBe(0)
+  await expect(page.getByText("O download público do instalador ainda não está liberado.")).toBeVisible()
+  // Três caminhos distintos: Windows (recomendado p/ caixa), PWA e acesso web. Sem Store configurada, nenhum link da Store.
+  const formas = page.getByRole("list", { name: "Formas de usar" })
+  await expect(formas.getByText("Recomendado para o caixa")).toBeVisible()
+  await expect(formas.getByText("Aplicativo pelo navegador")).toBeVisible()
+  await expect(formas.getByText("Acesso web")).toBeVisible()
+  expect(await page.locator('a[href*="apps.microsoft.com"], a[href*="github"]').count()).toBe(0)
+  await expect(page.getByLabel("Acesso web").getByRole("link", { name: "Acessar pelo navegador" })).toHaveAttribute("href", "/login")
+  // O pipeline exige assinatura: a página continua mandando conferir Authenticode.
+  await expect(page.getByRole("heading", { name: "Assinatura digital" })).toBeVisible()
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto("/baixar")
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  await page.screenshot({ path: `${out}/baixar-375.png`, fullPage: true, animations: "disabled" })
+})
+
 test("pedido de teste: erros claros, registro real, repetição sem duplicar, leitura só da plataforma", async ({ page }) => {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": origem() })
   await page.goto("/gestao-lojas#solicitar")
