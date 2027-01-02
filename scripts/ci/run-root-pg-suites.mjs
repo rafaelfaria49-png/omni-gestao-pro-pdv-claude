@@ -88,6 +88,9 @@ export const MANIFESTO = [
   { db: "ops_v3_a3_enum_qa_ci", envs: ["OPS_V3_A3_ENUM_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/ops-v3-a3-enum/cancelada.pg.test.ts"] },
   // OMNI-GESTOR-MONEY-LEGACY-COMPATIBILITY-FINAL-004: gatilho G002 venda × título com legado cruzado.
   // Preparo "aparelhos" = migrations REAIS (os gatilhos não estão no datamodel).
+  // MARKETPLACE-MELI-M01-CLOSURE-M02-FOUNDATION-002: importação paginada, sugestões, vínculos e isolamento.
+  // Preparo "aparelhos" = migrations REAIS (prova a migration M02 com drift zero).
+  { db: "marketplace_meli_m02_ci", envs: ["APARELHOS_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/marketplace/meli-m02.pg.test.ts"] },
   { db: "omni_stock_position_ci", envs: ["STOCK_POSITION_TEST_DATABASE_URL"], preparo: "stock-position", arquivos: ["test/estoque/stock-position.pg.test.ts"] },
   { db: "omni_stock_position_atomicci", envs: ["STOCK_POSITION_TEST_DATABASE_URL"], preparo: "stock-atomic", arquivos: ["test/estoque/stock-atomic-holds.pg.test.ts"] },
   { db: "gastos_venda_titulo_legado_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "GASTOS_LEGADO_PG_URL"], preparo: "aparelhos", arquivos: ["test/gastos/venda-titulo-legado.pg.test.ts"] },

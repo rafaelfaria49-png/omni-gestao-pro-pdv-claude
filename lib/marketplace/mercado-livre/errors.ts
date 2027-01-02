@@ -14,6 +14,18 @@ const failures = {
   invalid_cursor: { status: 400, message: "A página expirou. Volte à primeira página de anúncios." },
   rate_limited: { status: 429, message: "O Mercado Livre limitou as consultas. Aguarde e tente novamente." },
   communication_error: { status: 502, message: "Não foi possível consultar o Mercado Livre. Tente novamente." },
+  invalid_request: { status: 400, message: "Requisição inválida." },
+  import_in_progress: { status: 409, message: "Já existe uma importação em andamento nesta unidade." },
+  import_not_running: { status: 409, message: "Esta importação não está mais em andamento. Inicie uma nova importação." },
+  import_interrupted: { status: 409, message: "A importação foi interrompida. Inicie novamente a partir da primeira página." },
+  listing_not_found: { status: 404, message: "Anúncio importado não encontrado nesta unidade." },
+  listing_changed: { status: 409, message: "O anúncio mudou desde a última consulta. Revise e confirme novamente." },
+  listing_not_active: { status: 409, message: "O anúncio não apareceu na última importação completa. Importe novamente antes de vincular." },
+  listing_already_linked: { status: 409, message: "Este anúncio já está vinculado. Desfaça o vínculo atual antes de escolher outro produto." },
+  target_already_linked: { status: 409, message: "Este produto já está vinculado a outro anúncio do vendedor. Confirme se deseja manter os dois vínculos." },
+  product_not_found: { status: 404, message: "Produto não encontrado nesta unidade." },
+  variant_required: { status: 422, message: "Este produto tem grade. Escolha a variante correspondente ao anúncio." },
+  variant_invalid: { status: 422, message: "A variante escolhida não pertence a este produto ou está inativa." },
 } as const
 
 export type MeliFailureCode = keyof typeof failures

@@ -151,11 +151,13 @@ async function checkSellerBeforeConsent(tx: Prisma.TransactionClient, storeId: s
 }
 
 function sellerAllowed(config: MercadoLivreConfig, seller: MarketplaceSeller | undefined) {
-  return !config.testSellersOnly || !seller || seller.testAccount
+  if (!seller) return true
+  if (config.qaSellerId) return seller.id === config.qaSellerId
+  return !config.testSellersOnly || seller.testAccount
 }
 
 function requireAllowedSeller(config: MercadoLivreConfig, seller: MarketplaceSeller | undefined) {
-  if (!sellerAllowed(config, seller)) throw new MeliFailure("test_seller_required")
+  if (!sellerAllowed(config, seller)) throw new MeliFailure(config.qaSellerId ? "account_mismatch" : "test_seller_required")
 }
 
 function vaultContext(kind: string, scope: Scope) {
@@ -175,6 +177,19 @@ function pendingIsActive(metadata: Metadata) {
 
 function activeRenewal(metadata: Metadata) {
   return metadata.renewal && metadata.renewal.expiresAt > Date.now()
+}
+
+/**
+ * Vendedor reservado a esta unidade (M01). Permanece após desconectar, para manter visíveis
+ * as importações e os vínculos da mesma conta. Leitura no canal continua exigindo o grant.
+ */
+export async function reservedMercadoLivreSeller(
+  tx: Pick<Prisma.TransactionClient, "marketplaceConnection">, storeId: string, config: MercadoLivreConfig,
+): Promise<string | null> {
+  if (!config.storeIds.has(storeId)) return null
+  const row = await tx.marketplaceConnection.findFirst({ where: whereStore(storeId) })
+  const seller = metadataOf(row).seller
+  return sellerAllowed(config, seller) ? seller?.id ?? null : null
 }
 
 export async function describeMercadoLivre(storeId: string, config: MercadoLivreConfig | null): Promise<MarketplaceReadConnection> {
@@ -214,7 +229,8 @@ export async function startMercadoLivre(
     if (activeRenewal(metadata) || (pendingIsActive(metadata) && metadata.pending?.used)) throw new MeliFailure("operation_in_progress")
     const knownSellerId = metadata.seller?.id
     if (knownSellerId && declaredSellerId && knownSellerId !== declaredSellerId) throw new MeliFailure("account_mismatch")
-    const sellerId = knownSellerId ?? declaredSellerId
+    if (config.qaSellerId && declaredSellerId && config.qaSellerId !== declaredSellerId) throw new MeliFailure("account_mismatch")
+    const sellerId = knownSellerId ?? config.qaSellerId ?? declaredSellerId
     if (sellerId) await checkSellerBeforeConsent(tx, actor.storeId, sellerId)
     const state = opaqueId()
     const expiresAt = Date.now() + MELI_STATE_TTL_MS
@@ -236,6 +252,7 @@ export function parseMercadoLivreIntent(config: MercadoLivreConfig, cookie: stri
   if (!opened) return null
   const intent = intentSchema.safeParse(JSON.parse(opened))
   if (!intent.success || intent.data.state !== state || intent.data.expiresAt <= Date.now() ||
+      (config.qaSellerId && intent.data.sellerId !== config.qaSellerId) ||
       !config.storeIds.has(intent.data.storeId)) return null
   return intent.data
 }
@@ -406,6 +423,13 @@ async function authorizeRead(
 export async function readMercadoLivreAds(
   config: MercadoLivreConfig, adapter: MarketplaceReadOnlyAdapter, storeId: string, cursor?: string,
 ): Promise<MarketplaceReadPage> {
+  return (await readMercadoLivreAdsScoped(config, adapter, storeId, cursor)).page
+}
+
+/** Mesma leitura, informando o vendedor cujo grant foi usado (a importação confere com o seu escopo). */
+export async function readMercadoLivreAdsScoped(
+  config: MercadoLivreConfig, adapter: MarketplaceReadOnlyAdapter, storeId: string, cursor?: string,
+): Promise<{ page: MarketplaceReadPage; sellerId: string }> {
   const authorization = await authorizeRead(config, adapter, storeId, cursor)
   const startedAt = Date.now()
   let page: MarketplaceReadPage
@@ -427,10 +451,10 @@ export async function readMercadoLivreAds(
       await writeState(tx, storeId, { ...metadata, state: "validated" })
     }
   })
-  return {
+  return { sellerId: authorization.sellerId, page: {
     ...page,
     nextCursor: page.nextCursor && sealMeli(config, vaultContext("listings-page", authorization), JSON.stringify({
       scrollId: page.nextCursor, expiresAt: startedAt + CURSOR_TTL_MS,
     })),
-  }
+  } }
 }
