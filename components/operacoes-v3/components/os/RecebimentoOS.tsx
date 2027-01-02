@@ -95,7 +95,8 @@ export interface RecebimentoOSProps {
   notificar: (msg: string) => void;
   onIrParaEntrega: () => void;
   onAbrirPdvCompleto: () => void;
-  onCorrigir: () => void;
+  /** Central de Correção: só existe quando está ligada. */
+  onCorrigir?: () => void;
   onAvancarRecebida: () => Promise<boolean>;
 }
 
@@ -862,7 +863,7 @@ export function RecebimentoOS({
                 </div>
                 <div className="flex justify-between gap-2 border-t border-border pt-2">
                   <dt className="font-semibold text-foreground">Saldo em aberto</dt>
-                  <dd className="text-lg font-bold tabular-nums text-primary">{formatBRL(saldo)}</dd>
+                  <dd className="text-lg font-bold tabular-nums text-primary">{formatBRL(cancelada ? 0 : saldo)}</dd>
                 </div>
               </dl>
 
@@ -902,7 +903,7 @@ export function RecebimentoOS({
             {(pagamento?.recebido ?? 0) > 0 ? (
               <Cartao titulo="Estorno / correção">
                 <p className="text-xs text-muted-foreground">
-                  Se o cliente não efetuou o pagamento ou houve lançamento indevido, estorne no caixa aberto abaixo. Para reclassificar forma de um pagamento real, use a Central de Correção.
+                  Se o cliente não efetuou o pagamento ou houve lançamento indevido, estorne no caixa aberto abaixo.{onCorrigir ? " Para reclassificar forma de um pagamento real, use a Central de Correção." : " Para trocar a forma de um pagamento real, estorne e receba de novo."}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <ButtonV3
@@ -914,9 +915,11 @@ export function RecebimentoOS({
                     {estornando ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RotateCcw className="h-3.5 w-3.5" aria-hidden />}
                     Estornar último recebimento
                   </ButtonV3>
-                  <ButtonV3 variant="ghost" className="text-xs" onClick={onCorrigir}>
-                    Central de Correção
-                  </ButtonV3>
+                  {onCorrigir ? (
+                    <ButtonV3 variant="ghost" className="text-xs" onClick={onCorrigir}>
+                      Central de Correção
+                    </ButtonV3>
+                  ) : null}
                 </div>
               </Cartao>
             ) : null}

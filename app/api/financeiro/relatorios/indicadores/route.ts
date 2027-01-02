@@ -12,6 +12,7 @@ import { NextResponse } from "next/server"
 import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { prismaEnsureConnected } from "@/lib/prisma"
 import { consultarFinanceiroEmpresa } from "@/lib/gastos/query"
+import { ticketMedioDasVendas } from "@/lib/vendas/ticket-medio"
 import { apuracaoConsulta, projetarIndicadoresConsulta, projetarComparativoMensalConsulta, projetarComparativoAnualConsulta, buildFiltroPreset, type PeriodoFiltro } from "@/lib/financeiro/services/relatorios-financeiros-service"
 
 export const runtime = "nodejs"
@@ -41,7 +42,8 @@ export async function GET(req: Request) {
 
     await prismaEnsureConnected()
     const q=await consultarFinanceiroEmpresa(storeId,filtro)
-    const indicadores=projetarIndicadoresConsulta(q),comparativoMensal=projetarComparativoMensalConsulta(q,Math.min(meses,24)),comparativoAnual=projetarComparativoAnualConsulta(q,3)
+    const { ticketMedio } = await ticketMedioDasVendas(storeId, { gte: new Date(q.periodo.inicio), lt: new Date(q.periodo.fimExclusivo) })
+    const indicadores={...projetarIndicadoresConsulta(q),ticketMedio},comparativoMensal=projetarComparativoMensalConsulta(q,Math.min(meses,24)),comparativoAnual=projetarComparativoAnualConsulta(q,3)
     return respostaFinanceiraPrivada(NextResponse.json({ok:true,indicadores,comparativoMensal,comparativoAnual,apuracao:apuracaoConsulta(q)}))
   } catch (e) {
     const erro=erroConsultaFinanceira(e)

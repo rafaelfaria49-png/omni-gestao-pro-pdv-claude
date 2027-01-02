@@ -40,7 +40,7 @@ export interface CaixaResumoView {
   entradas: number
   /** Saídas = sangrias. */
   saidas: number
-  /** Entradas e saídas como aparecem no topo: somam o que o Gestor Money pôs ou tirou do caixa, para a conta fechar com o saldo. */
+  /** Entradas e saídas como aparecem no topo: somam devoluções pagas e o que o Gestor Money pôs ou tirou do caixa, para a conta fechar com o saldo. */
   tela: { entradas: number; saidas: number }
   /** Saldo movimentado esperado (abertura + recebido + supr. + CR − sangrias). */
   saldoEsperado: number
@@ -171,6 +171,7 @@ export function useCaixaResumo(active: boolean, refreshKey = 0): CaixaResumoView
     const totalCanceladas = round2(canceladas.reduce((s, v) => s + (v.total ?? 0), 0))
     const entradas = round2(resumo.totalRecebido + resumo.suprimentos + resumo.recebimentosContas)
     const gastos = resumo.gastosDinheiro ?? 0
+    const devolucoes = (resumo.reembolsosDinheiro ?? 0) + (resumo.reembolsosPix ?? 0)
     return {
       resumo,
       sessionSales,
@@ -179,7 +180,7 @@ export function useCaixaResumo(active: boolean, refreshKey = 0): CaixaResumoView
       totalCanceladas,
       entradas,
       saidas: resumo.sangrias,
-      tela: { entradas: round2(entradas + Math.max(0, -gastos)), saidas: round2(resumo.sangrias + Math.max(0, gastos)) },
+      tela: { entradas: round2(entradas + Math.max(0, -gastos)), saidas: round2(resumo.sangrias + devolucoes + Math.max(0, gastos)) },
       saldoEsperado: resumo.saldoMovimentadoEsperado,
       opsCarregando,
       operacoesSessao: ops,

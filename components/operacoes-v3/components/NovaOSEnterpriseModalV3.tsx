@@ -52,6 +52,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { listClientes } from "@/api/clientes";
+import { useStoreSettings } from "@/lib/store-settings-provider";
 import { criarOSComRecebimentoInicialV3ComResultado, criarOSPreOrcamentoV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
 import {
   extrairSplitsConfirmadosV3,
@@ -70,7 +71,7 @@ import {
   type FormaRecebimentoV3,
 } from "@/lib/operacoes-v3/payment-model";
 import { datasOrcamentoRapidoPadraoV3 } from "@/lib/operacoes-v3/orcamento-rapido-model";
-import { VALIDADE_PADRAO_DIAS, type OrcamentoLinhaKindV3 } from "@/lib/operacoes-v3/orcamento-model";
+import { validadeConfiguradaDiasV3, type OrcamentoLinhaKindV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { preencherGarantiaPorTemplateV3 } from "@/lib/operacoes-v3/garantia-templates";
 import { GARANTIA_CATALOGO_V3 } from "@/lib/operacoes-v3/garantia-textos";
 import {
@@ -314,6 +315,7 @@ function normalizeCmp(s?: string): string {
 export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, modo = "os", clienteId = null }: Props) {
   // operadorAtual: mesmo rótulo que o servidor grava quando "Recebido por" fica em branco.
   const { podeVerCustos, operadorAtual = "" } = useOperacoesV3();
+  const { pdvParams } = useStoreSettings();
   const orcamento = modo === "orcamento";
   const rascunhoId = chaveRascunhoV3(storeId, modo);
 
@@ -898,7 +900,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
         const { os } = valorOuErroV3(
           await criarOSPreOrcamentoV3ComResultado(sid, comDatas, {
             dataProposta: datasOrcamentoRapidoPadraoV3().dataProposta,
-            validadeDias: VALIDADE_PADRAO_DIAS,
+            validadeDias: validadeConfiguradaDiasV3(pdvParams.validadeOrcamentoDias),
           }),
         );
         clearNovaOSDraftV3(rascunhoId);

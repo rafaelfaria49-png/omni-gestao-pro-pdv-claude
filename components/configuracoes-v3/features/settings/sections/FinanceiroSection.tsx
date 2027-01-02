@@ -165,11 +165,11 @@ function FinanceiroSectionContent() {
       <div className="grid gap-6 lg:grid-cols-2">
         <SettingsCard
           title="Meta de faturamento"
-          description="Vale só para a unidade ativa."
+          description="Vale só para a unidade ativa. O andamento aparece em Financeiro, na Visão Geral."
         >
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="fin-meta-fat">Meta de faturamento (R$)</Label>
+              <Label htmlFor="fin-meta-fat">Meta de faturamento por mês (R$)</Label>
               <Input
                 id="fin-meta-fat"
                 type="number"
