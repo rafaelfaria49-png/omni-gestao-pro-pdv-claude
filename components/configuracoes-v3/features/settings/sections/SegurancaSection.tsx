@@ -10,6 +10,7 @@ import {
   setLocalSignOutInProgress,
 } from "@/lib/auth/pwa-cache-privacy"
 import { SettingsCard } from "../components/SettingsCard"
+import { SenhaSupervisorCard } from "../components/SenhaSupervisorCard"
 
 export function SegurancaSection() {
   const { data: session } = useSession()
@@ -47,6 +48,7 @@ export function SegurancaSection() {
       <SettingsCard title="Alterar minha senha">
         <ChangePasswordForm />
       </SettingsCard>
+      <SenhaSupervisorCard />
       <SettingsCard title="Acesso à conta">
         <p className="mb-4 text-sm text-muted-foreground">
           Se precisar redefinir uma senha esquecida, procure o responsável pela plataforma.

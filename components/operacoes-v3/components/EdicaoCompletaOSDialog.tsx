@@ -755,7 +755,7 @@ export function EdicaoCompletaOSDialog({
                                   </div>
                                 ) : null}
                                 <div className="space-y-1">
-                                  <Label className="text-[11px] text-muted-foreground">Estoque (PR #437)</Label>
+                                  <Label className="text-[11px] text-muted-foreground">Estoque</Label>
                                   <select
                                     className="h-9 w-full rounded-md border border-border bg-background px-2 text-xs"
                                     value={p.movimentaEstoqueV3 ?? ""}
