@@ -303,9 +303,11 @@ export function Criar({ storeId, rascunho, inicial, marca, logo, aoTrocar, aoGua
             ) : acabou ? (
               <p className="text-sm leading-relaxed text-muted-foreground">As {iaFoto.limite} fotos com IA deste mês já foram usadas.</p>
             ) : (
-              <div className="flex gap-2">
-                {/* Fundo já tirado (pela IA ou de graça): não oferece pagar outra vez. */}
-                {!pronta.recorte && <Button variant="outline" className="flex-1" onClick={() => setConfirmar("recorte")}><Scissors className="size-4" />Tirar fundo</Button>}
+              <div className="flex flex-wrap gap-2">
+                {/* O recorte gratuito pode serrilhar produto claro em fundo claro; o da IA não se paga duas vezes. */}
+                {(usaLocal || escolhida?.origem !== "recorte") && (
+                  <Button variant="outline" className="flex-1" onClick={() => setConfirmar("recorte")}><Scissors className="size-4" />{pronta.recorte ? "Recortar com IA" : "Tirar fundo"}</Button>
+                )}
                 <Button variant="outline" className="flex-1" onClick={() => setConfirmar("cenario")}><Sparkles className="size-4" />Cenário</Button>
               </div>
             ))}
