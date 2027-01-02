@@ -74,6 +74,7 @@ import {
   type OrcamentoDiretoServicoBlocoFormV3,
   type OrcamentoDiretoServicoItemFormV3,
 } from "@/lib/operacoes-v3/orcamento-direto-model";
+import { useStoreSettings } from "@/lib/store-settings-provider";
 import { atualizarOrcamentoDiretoV3ComResultado, criarOrcamentoDiretoV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
 import { montarMensagemOrcamentoDiretoV3 } from "@/lib/operacoes-v3/orcamento-mensagem-v3";
 import {
@@ -82,7 +83,7 @@ import {
   pisoLegalNaturezaV3,
   type NaturezaReparoV3,
 } from "@/lib/operacoes-v3/garantia-padrao-model";
-import { MAX_LINHAS_POR_GRUPO_V3, orcamentoRealV3 } from "@/lib/operacoes-v3/orcamento-model";
+import { MAX_LINHAS_POR_GRUPO_V3, orcamentoRealV3, validadeConfiguradaDiasV3 } from "@/lib/operacoes-v3/orcamento-model";
 import type { ProdutoCatalogoV3 } from "@/lib/operacoes-v3/produto-link";
 import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
@@ -143,11 +144,12 @@ function NovoOrcamentoModalConteudo({
 }: Omit<Props, "open">) {
   const { podeVerCustos, notificar } = useOperacoesV3();
   const { empresaDocumentos } = useLojaAtiva();
+  const { pdvParams } = useStoreSettings();
 
   const [form, setForm] = useState<OrcamentoDiretoFormV3>(() =>
     osBase && (modo === "editar" || modo === "duplicar")
       ? formFromOrcamentoV3(osBase, { podeVerCustos, modo })
-      : orcamentoDiretoFormVazioV3(),
+      : orcamentoDiretoFormVazioV3(undefined, validadeConfiguradaDiasV3(pdvParams.validadeOrcamentoDias)),
   );
   const [abaMobile, setAbaMobile] = useState<"form" | "previa">("form");
   const [busy, setBusy] = useState(false);

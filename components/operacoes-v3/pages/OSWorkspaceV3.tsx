@@ -6,6 +6,7 @@ import type { OrdemServico } from "@/types/os";
 import { useLojaAtiva } from "@/lib/loja-ativa";
 import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
+import { centralCorrecaoLigadaV3 } from "@/lib/operacoes-v3/correcao-pos-finalizacao-actions";
 import type { DocumentoTipoV3 } from "@/lib/operacoes-v3/documentos";
 import { pendenciasDaOSV3, type AbaOSV3, type PendenciaOSV3 } from "@/lib/operacoes-v3/os-abas-model";
 import { aPrazoVisivelV3, lerPagamentoV3 } from "@/lib/operacoes-v3/payment-model";
@@ -95,7 +96,7 @@ function Picker() {
 
 // ---------------------------------------------------------------------------
 
-type JanelaOS = "editar" | "corrigir" | "datas" | "cancelar";
+type JanelaOS = "editar" | "itens" | "corrigir" | "datas" | "cancelar";
 
 function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadOrdem: () => void; atualizando: boolean }) {
   const { navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar, podeVerCustos, osAbaInicial, consumirOsAbaInicial } = useOperacoesV3();
@@ -110,6 +111,17 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
   useEffect(() => {
     if (osAbaInicial) consumirOsAbaInicial();
   }, [osAbaInicial, consumirOsAbaInicial]);
+
+  // A Central de Correção só aparece quando está ligada no servidor; sem isso, itens se corrigem na edição.
+  const [centralLigada, setCentralLigada] = useState(false);
+  useEffect(() => {
+    let vivo = true;
+    centralCorrecaoLigadaV3().then((v) => vivo && setCentralLigada(v), () => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  const abrirCentral = centralLigada ? () => setJanela("corrigir") : undefined;
 
   const pagamento = lerPagamentoV3(os);
   // Só conta como combinado quando cobre TODO o saldo — a mesma régua que libera a entrega no servidor.
@@ -197,7 +209,7 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
           onMudarStatus,
           onImprimir: setPrintTipo,
           onEditar: () => setJanela("editar"),
-          onCorrigir: () => setJanela("corrigir"),
+          onCorrigir: abrirCentral,
           onCorrigirDatas: () => setJanela("datas"),
           onCancelar: () => {
             setErroCancelar(null);
@@ -246,7 +258,7 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
           notificar={notificar}
           onReceber={receber}
           onEntregar={() => setAba("entrega")}
-          onCorrigir={() => setJanela("corrigir")}
+          onCorrigir={() => setJanela("itens")}
           onCorrigirDatas={() => setJanela("datas")}
         />
       </PainelOS>
@@ -258,7 +270,7 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
           notificar={notificar}
           onIrParaEntrega={() => setAba("entrega")}
           onAbrirPdvCompleto={abrirPdvCompleto}
-          onCorrigir={() => setJanela("corrigir")}
+          onCorrigir={abrirCentral}
           onAvancarRecebida={() => onMudarStatus("recebida")}
         />
       </PainelOS>
@@ -285,7 +297,7 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
         <HistoricoOS os={os} ordens={ordens} onAbrirOS={openOS} onVerCliente={() => navigate("historico")} />
       </PainelOS>
 
-      {janela === "editar" && storeId ? (
+      {(janela === "editar" || janela === "itens") && storeId ? (
         <EdicaoCompletaOSDialog
           key={`${storeId}:${os.id}`}
           open
@@ -294,8 +306,8 @@ function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadO
           onClose={() => setJanela(null)}
           onSaved={refresh}
           onOpenCorrigirDatas={() => setJanela("datas")}
-          onOpenCentralCorrecao={() => setJanela("corrigir")}
-          secaoInicial="cliente"
+          onOpenCentralCorrecao={abrirCentral}
+          secaoInicial={janela === "itens" ? "itens" : "cliente"}
         />
       ) : null}
       {janela === "corrigir" && storeId ? (

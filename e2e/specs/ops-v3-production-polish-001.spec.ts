@@ -289,7 +289,7 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     }
   });
 
-  test("P7 — Edição completa e Central de Correção no skin da V3 (claro/escuro); Central em leitura", async ({ page }) => {
+  test("P7 — Edição completa no skin da V3 (claro/escuro); Central desligada não aparece", async ({ page }) => {
     const dir = (process.env.POLISH_SHOTS_DIR ?? "").trim();
     for (const tema of ["classic", "black"] as const) {
       for (const [nome, w, h] of [["1366x768", 1366, 768], ["mobile-375x812", 375, 812]] as [string, number, number][]) {
@@ -299,9 +299,10 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
         await nav.getByRole("button", { name: "Fila de OS", exact: true }).click();
         await page.getByText("POL-0001").first().click();
         await expect(page.getByRole("navigation", { name: "Módulos principais" })).toHaveCount(0);
-        for (const [botao, dialogo, arquivo] of [[/Editar O\.S\./, /Editar OS/, "edicao-completa"], [/Corrigir itens ou pagamento/, /Central de Correção/, "central-correcao"]] as const) {
+        for (const [botao, dialogo, arquivo] of [[/Editar O\.S\./, /Editar OS/, "edicao-completa"]] as const) {
           // No computador é um menu; no celular, a folha "Mais opções".
           await page.getByRole("button", { name: w < 640 ? "Mais opções" : "Mais", exact: true }).click();
+          await expect(page.getByRole(w < 640 ? "button" : "menuitem", { name: /Corrigir itens ou pagamento/ })).toHaveCount(0);
           await page.getByRole(w < 640 ? "button" : "menuitem", { name: botao }).click();
           const dlg = page.getByRole("dialog", { name: dialogo });
           await expect(dlg).toBeVisible();

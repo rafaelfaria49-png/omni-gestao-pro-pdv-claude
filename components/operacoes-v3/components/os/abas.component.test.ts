@@ -161,7 +161,7 @@ describe("aba Valores", () => {
   it("aprovado não edita por aqui e recusado não vira cobrança", () => {
     abrir("aprovado");
     expect(screen.queryByRole("button", { name: "Adicionar serviço" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Corrigir itens ou pagamento" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Editar itens e valores" })).toBeTruthy();
     cleanup();
     abrir("recusado");
     expect(screen.queryByText("Falta receber")).toBeNull();

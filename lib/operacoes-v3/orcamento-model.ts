@@ -398,6 +398,12 @@ export function montarEventoEnvioOrcamentoV3(canal: CanalEnvioOrcamentoV3, total
  */
 export const VALIDADE_PADRAO_DIAS = 7;
 
+/** Validade escolhida em Configurações → Vendas, dentro do que o orçamento aceita (1 a 90 dias). */
+export function validadeConfiguradaDiasV3(valor: unknown): number {
+  const dias = Math.trunc(Number(valor));
+  return Number.isFinite(dias) && dias >= 1 ? Math.min(90, dias) : VALIDADE_PADRAO_DIAS;
+}
+
 export type ToneOrcV3 = "neutral" | "info" | "warning" | "success" | "danger";
 
 export const ORCAMENTO_STATUS_META_V3: Record<OrcamentoStatus, { label: string; tone: ToneOrcV3 }> = {

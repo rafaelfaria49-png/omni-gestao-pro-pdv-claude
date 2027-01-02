@@ -230,6 +230,8 @@ export type DREMensal = {
   margemDespesas: number
   ticketMedio: number
   totalTransacoes: number
+  /** Meta mensal de Configurações → Financeiro (0 = sem meta). */
+  metaFaturamento?: number
   totalMovimentacoes: number
   comparativo: DREComparativo | null
   tendencia: "positiva" | "negativa" | "estavel"
