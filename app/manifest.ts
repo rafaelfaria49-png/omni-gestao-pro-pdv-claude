@@ -19,6 +19,16 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#0c4a6e",
     theme_color: "#0ea5e9",
     lang: "pt-BR",
+    // Segurar o ícone do aplicativo mostra este atalho; no Android ele pode ser arrastado para a tela inicial.
+    shortcuts: [
+      {
+        name: "Novo atendimento",
+        short_name: "Atender",
+        description: "Fale ou digite: vira orçamento ou O.S.",
+        url: "/dashboard/operacoes-v3?atender=1",
+        icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+      },
+    ],
     icons: [
       {
         src: "/icons/icon-192.png",

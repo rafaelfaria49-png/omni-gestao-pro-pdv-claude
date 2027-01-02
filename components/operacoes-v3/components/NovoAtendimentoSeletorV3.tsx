@@ -11,7 +11,7 @@
 // ============================================================================
 
 import { useEffect, useRef, useState, type KeyboardEvent as TecladoEvent } from "react";
-import { ArrowRight, FileText, RotateCcw, Wrench, X } from "lucide-react";
+import { ArrowRight, FileText, Mic, RotateCcw, Wrench, X } from "lucide-react";
 import {
   NOVO_ATENDIMENTO_COPY_V3,
   NOVO_ATENDIMENTO_OPCOES_V3,
@@ -31,14 +31,16 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onEscolher: (id: NovoAtendimentoModalidadeV3) => void;
+  /** Atalho: dizer ou digitar tudo numa frase só (orçamento ou O.S.). */
+  onFalar: () => void;
 }
 
-export function NovoAtendimentoSeletorV3({ open, onClose, onEscolher }: Props) {
+export function NovoAtendimentoSeletorV3({ open, onClose, onEscolher, onFalar }: Props) {
   if (!open) return null;
-  return <SeletorConteudo onClose={onClose} onEscolher={onEscolher} />;
+  return <SeletorConteudo onClose={onClose} onEscolher={onEscolher} onFalar={onFalar} />;
 }
 
-function SeletorConteudo({ onClose, onEscolher }: Omit<Props, "open">) {
+function SeletorConteudo({ onClose, onEscolher, onFalar }: Omit<Props, "open">) {
   const dialogoRef = useRef<HTMLDivElement>(null);
   const primeiroRef = useRef<HTMLButtonElement>(null);
   // Gatilho ("Nova OS") lido antes do foco entrar aqui: fechar devolve o foco a ele.
@@ -122,6 +124,22 @@ function SeletorConteudo({ onClose, onEscolher }: Omit<Props, "open">) {
         </header>
 
         <div className="flex min-w-0 flex-col gap-2 overflow-y-auto p-3">
+          <button
+            type="button"
+            data-opcao="falar"
+            onClick={() => {
+              escolhido.current = true;
+              onFalar();
+            }}
+            className="flex min-h-14 w-full min-w-0 items-center gap-3 rounded-xl bg-[var(--ops-v3-action)] px-3.5 py-2.5 text-left text-[var(--ops-v3-action-fg)] transition-colors hover:bg-[var(--ops-v3-action-hover)]"
+          >
+            <Mic className="h-5 w-5 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[14px] font-bold tracking-tight">Falar ou digitar</span>
+              <span className="block text-xs leading-snug opacity-80">Tudo numa frase só. Vira orçamento ou O.S.</span>
+            </span>
+            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
+          </button>
           {NOVO_ATENDIMENTO_OPCOES_V3.map((opcao, i) => {
             const Icone = ICONES[opcao.id];
             return (
