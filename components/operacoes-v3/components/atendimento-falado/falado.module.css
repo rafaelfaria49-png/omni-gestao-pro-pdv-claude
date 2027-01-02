@@ -1,0 +1,26 @@
+/* Novo atendimento falado: só o que as classes do projeto não fazem. Cores vêm dos tokens --ops-v3-*. */
+
+/* O microfone ouvindo: o anel acompanha a fala, sem distrair. */
+.ouvindo::before {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
+  border: 3px solid var(--ops-v3-danger);
+  opacity: 0;
+  animation: ouvindo 1.6s ease-out infinite;
+}
+
+@keyframes ouvindo {
+  0% { transform: scale(0.92); opacity: 0.55; }
+  100% { transform: scale(1.18); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ouvindo::before { animation: none; opacity: 0.45; }
+}
+
+/* Celular com barra de gestos: o rodapé não fica embaixo dela. */
+.rodape {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}

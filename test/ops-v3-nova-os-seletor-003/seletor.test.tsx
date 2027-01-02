@@ -75,24 +75,33 @@ function preencherMinimo() {
 }
 
 describe("seletor Novo atendimento", () => {
-  it("mostra só Nova OS, Orçamento e Retorno / Garantia — sem Atendimento rápido", () => {
-    render(<NovoAtendimentoSeletorV3 open onClose={vi.fn()} onEscolher={vi.fn()} />);
+  it("mostra Falar ou digitar, Nova OS, Orçamento e Retorno / Garantia — sem Atendimento rápido", () => {
+    render(<NovoAtendimentoSeletorV3 open onClose={vi.fn()} onEscolher={vi.fn()} onFalar={vi.fn()} />);
     const dialogo = screen.getByRole("dialog", { name: "Novo atendimento" });
     const opcoes = Array.from(dialogo.querySelectorAll("[data-opcao]")).map((b) => b.getAttribute("data-opcao"));
-    expect(opcoes).toEqual(["os", "orcamento", "retorno"]);
+    expect(opcoes).toEqual(["falar", "os", "orcamento", "retorno"]);
     expect(within(dialogo).queryByText(/Atendimento rápido/)).toBeNull();
   });
 
   it("ESC e o botão Fechar fecham; escolher repassa a opção", () => {
     const onClose = vi.fn();
     const onEscolher = vi.fn();
-    render(<NovoAtendimentoSeletorV3 open onClose={onClose} onEscolher={onEscolher} />);
+    render(<NovoAtendimentoSeletorV3 open onClose={onClose} onEscolher={onEscolher} onFalar={vi.fn()} />);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Fechar" }));
     expect(onClose).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole("button", { name: /Retorno \/ Garantia/ }));
     expect(onEscolher).toHaveBeenCalledWith("retorno");
+  });
+
+  it("Falar ou digitar abre a tela da frase, sem abrir Nova OS nem Orçamento", () => {
+    const onFalar = vi.fn();
+    const onEscolher = vi.fn();
+    render(<NovoAtendimentoSeletorV3 open onClose={vi.fn()} onEscolher={onEscolher} onFalar={onFalar} />);
+    fireEvent.click(screen.getByRole("button", { name: /Falar ou digitar/ }));
+    expect(onFalar).toHaveBeenCalledTimes(1);
+    expect(onEscolher).not.toHaveBeenCalled();
   });
 });
 

@@ -15,6 +15,7 @@ import { NovaOSEnterpriseModalV3, type NovaOSModoV3 } from "./components/NovaOSE
 import { NovoOrcamentoModalV3 } from "./components/NovoOrcamentoModalV3";
 import { NovoAtendimentoSeletorV3 } from "./components/NovoAtendimentoSeletorV3";
 import { RetornoOrigemV3Modal } from "./components/RetornoOrigemV3Modal";
+import { AtendimentoFaladoV3 } from "./components/atendimento-falado/AtendimentoFaladoV3";
 import type { NovoAtendimentoModalidadeV3 } from "@/lib/operacoes-v3/novo-atendimento-seletor";
 import { OperacoesV3TopTabs } from "./OperacoesV3Nav";
 import { useOrdensV3 } from "./hooks/use-ordens-v3";
@@ -89,6 +90,7 @@ export function OperacoesV3Shell() {
   const [seletorOpen, setSeletorOpen] = useState(false);
   const [novaOSModo, setNovaOSModo] = useState<NovaOSModoV3>("os");
   const [retornoOpen, setRetornoOpen] = useState(false);
+  const [faladoOpen, setFaladoOpen] = useState(false);
   const [orcamentoModalState, setOrcamentoModalState] = useState<{
     open: boolean;
     modo: "criar" | "editar" | "duplicar";
@@ -204,18 +206,24 @@ export function OperacoesV3Shell() {
     [openOS],
   );
 
-  // Vindo da ficha do cliente: `?os=<id>` abre a O.S. e `?novaOs=1&cliente=<id>` começa uma nova. Vale uma vez.
+  // Vindo da ficha do cliente: `?os=<id>` abre a O.S. e `?novaOs=1&cliente=<id>` começa uma nova.
+  // `?atender=1` é o atalho do ícone do aplicativo: abre direto no falar ou digitar. Vale uma vez.
   useEffect(() => {
     if (!storeId) return;
     const url = new URL(window.location.href);
     const os = url.searchParams.get("os");
     const nova = url.searchParams.get("novaOs") === "1";
-    if (!os && !nova) return;
+    const atender = url.searchParams.get("atender") === "1";
+    if (!os && !nova && !atender) return;
     const cliente = url.searchParams.get("cliente");
-    for (const p of ["os", "novaOs", "cliente"]) url.searchParams.delete(p);
+    for (const p of ["os", "novaOs", "cliente", "atender"]) url.searchParams.delete(p);
     window.history.replaceState(window.history.state, "", url.toString());
     if (os) {
       openOS(os);
+      return;
+    }
+    if (atender) {
+      setFaladoOpen(true);
       return;
     }
     setNovaOSClienteId(cliente);
@@ -379,7 +387,7 @@ export function OperacoesV3Shell() {
         {/* ── Toasts (topo-centro compacto, máximo 2, nunca obstruem rodapés) ── */}
         {toasts.length > 0 ? (
           <div className="pointer-events-none fixed inset-x-0 top-3 z-[70] flex flex-col items-center gap-1.5 px-4" role="status" aria-live="polite">
-            {toasts.slice(novaOSOpen || seletorOpen || retornoOpen || orcamentoModalState.open ? -1 : -2).map((t) => (
+            {toasts.slice(novaOSOpen || seletorOpen || retornoOpen || faladoOpen || orcamentoModalState.open ? -1 : -2).map((t) => (
               <div
                 key={t.id}
                 className={`${styles.toastIn} pointer-events-auto max-w-md rounded-full border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-4 py-1.5 text-center text-[12.5px] font-medium text-[var(--ops-v3-body)] shadow-[var(--ops-v3-shadow-toast)]`}
@@ -390,7 +398,16 @@ export function OperacoesV3Shell() {
           </div>
         ) : null}
 
-        <NovoAtendimentoSeletorV3 open={seletorOpen} onClose={() => setSeletorOpen(false)} onEscolher={escolherNovoAtendimento} />
+        <NovoAtendimentoSeletorV3 open={seletorOpen} onClose={() => setSeletorOpen(false)} onEscolher={escolherNovoAtendimento} onFalar={() => { setSeletorOpen(false); setFaladoOpen(true); }} />
+
+        <AtendimentoFaladoV3
+          open={faladoOpen}
+          storeId={storeId}
+          onClose={() => setFaladoOpen(false)}
+          onSalvo={reload}
+          onAbrirOrcamento={(osId) => { setFaladoOpen(false); setActiveScreen("orcamentos"); setOrcamentoDrawerId(osId); }}
+          onAbrirOS={(osId) => { setFaladoOpen(false); openOS(osId); }}
+        />
 
         <NovoOrcamentoModalV3
           open={orcamentoModalState.open}

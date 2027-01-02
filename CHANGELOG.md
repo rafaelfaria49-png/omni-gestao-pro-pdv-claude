@@ -1,5 +1,14 @@
 # Changelog
 
+## 2027-01-02
+
+### Operações V3 — novo atendimento falando ou digitando (draft)
+
+- Em "Novo atendimento", o botão "Falar ou digitar" monta o orçamento ou a O.S. a partir de uma frase só ("Orçamento para o João, 99111-0001, iPhone 11, trocar a tela, 350, fica pronto amanhã"). A pessoa confere, muda o que quiser e salva; a mensagem para o cliente já sai pronta para o WhatsApp.
+- Reconhece cliente que já tem cadastro, completa o DDD da loja e busca o preço na tabela de telas ou no cadastro de serviços. O preço nunca vem da IA.
+- Digitar não usa IA. Falar usa a transcrição, com limite de 60 gravações por hora por loja.
+- No celular, segurar o ícone do aplicativo mostra o atalho "Novo atendimento".
+
 ## 2027-01-01
 
 ### Marketing — marca, arte e legenda (draft, etapa 1)
