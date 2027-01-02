@@ -477,6 +477,8 @@ export async function POST(
         //     acima falhar, o payload mantém o breakdown ANTIGO e o re-envio reconcilia).
         const newPbStored = compactBreakdown(newPbNorm)
         newPayload.paymentBreakdown = newPbStored
+        // As parcelas da maquininha são da venda original: sem crédito, deixam de valer.
+        if (!(newPbNorm.cartaoCredito > 0.005)) delete newPayload.cartaoCreditoParcelas
         if (plan.newAPrazo > 0.005) {
           newPayload.aPrazoConfig = {
             parcelas: 1,

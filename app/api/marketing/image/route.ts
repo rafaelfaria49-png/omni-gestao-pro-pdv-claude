@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/require-admin"
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import { storeIdFromAssistecRequestForRead } from "@/lib/store-id-from-request"
 import { getMarketingMediaCredits } from "@/lib/marketing-media-server"
+import { gerarImagemOpenAI, IMAGEM_SEM_ARMAZENAMENTO, podeGuardarImagem, type TamanhoImagem } from "@/lib/ai/openai-imagem"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -25,36 +26,10 @@ type Body = {
   seed?: string | number
 }
 
-function sizeFromFormat(format: string): { aspect: "1:1" | "9:16" | "16:9"; openaiSize: "1024x1024" | "1024x1792" | "1792x1024" } {
+function sizeFromFormat(format: string): { aspect: "1:1" | "9:16" | "16:9"; openaiSize: TamanhoImagem } {
   if (format === "vertical") return { aspect: "9:16", openaiSize: "1024x1792" }
   if (format === "wide") return { aspect: "16:9", openaiSize: "1792x1024" }
   return { aspect: "1:1", openaiSize: "1024x1024" }
-}
-
-async function generateWithOpenAI(opts: { prompt: string; size: string }): Promise<string> {
-  const key = String(process.env.OPENAI_API_KEY || "").trim()
-  if (!key) throw new Error("openai_key_missing")
-
-  const r = await fetch("https://api.openai.com/v1/images/generations", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${key}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "dall-e-3",
-      prompt: opts.prompt,
-      size: opts.size,
-      quality: "hd",
-      n: 1,
-      response_format: "url",
-    }),
-  })
-  const j = (await r.json().catch(() => ({}))) as any
-  if (!r.ok) throw new Error(String(j?.error?.message || `OpenAI HTTP ${r.status}`))
-  const url = String(j?.data?.[0]?.url || "").trim()
-  if (!url || !(url.startsWith("http://") || url.startsWith("https://"))) throw new Error("openai_no_url")
-  return url
 }
 
 async function generateWithReplicate(opts: {
@@ -162,7 +137,8 @@ export async function POST(req: Request) {
   const jobId = `image-${Date.now()}`
 
   // Pré-validação: não reservar crédito se não há provider configurado.
-  const hasOpenAI = String(process.env.OPENAI_API_KEY || "").trim().length > 0
+  const openAiKey = String(process.env.OPENAI_API_KEY || "").trim()
+  const hasOpenAI = openAiKey.length > 0
   const hasReplicate = String(process.env.REPLICATE_API_TOKEN || process.env.REPLICATE_API_KEY || "").trim().length > 0
   if (!hasOpenAI && !hasReplicate) {
     return NextResponse.json(
@@ -172,6 +148,12 @@ export async function POST(req: Request) {
         message: "Configure OPENAI_API_KEY ou REPLICATE_API_TOKEN para gerar imagens.",
       },
       { status: 400 }
+    )
+  }
+  if (hasOpenAI && !podeGuardarImagem()) {
+    return NextResponse.json(
+      { ok: false, error: "missing_image_storage", message: IMAGEM_SEM_ARMAZENAMENTO },
+      { status: 503 }
     )
   }
 
@@ -258,7 +240,7 @@ export async function POST(req: Request) {
     let seedUsed: number | null = null
     if (hasOpenAI) {
       provider = "openai"
-      imageUrl = await generateWithOpenAI({ prompt: promptFinal, size: openaiSize })
+      imageUrl = await gerarImagemOpenAI({ prompt: promptFinal, size: openaiSize, storeId, key: openAiKey })
     } else if (hasReplicate) {
       provider = "replicate"
       const seedCandidate =

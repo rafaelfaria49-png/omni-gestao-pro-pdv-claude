@@ -111,6 +111,11 @@ export interface FechamentoResumo {
   reembolsosDinheiro?: number
   /** Reembolsos Pix da sessão (deduzidos só do saldo movimentado). Ausente quando zero. */
   reembolsosPix?: number
+  /**
+   * Gastos pagos com o dinheiro do caixa pelo Gestor Money ou Financeiro (negativo = entrou dinheiro).
+   * Ausente quando a loja não ligou o caixa a uma conta.
+   */
+  gastosDinheiro?: number
   saldoInicial: number
   /** Caixa físico esperado: abertura + dinheiro(vendas) + suprimentos + CR(dinheiro) − sangrias. */
   saldoDinheiroEsperado: number
@@ -252,6 +257,8 @@ export function computeFechamentoResumo(input: {
   reembolsosDinheiro?: number
   /** Devoluções da sessão pagas em Pix. Deduz só o saldo movimentado (não a gaveta). */
   reembolsosPix?: number
+  /** Saiu da conta do caixa por lançamento na sessão (`gastosDinheiroDaSessao`). Deduz a gaveta; negativo soma. */
+  gastosDinheiro?: number
 }): FechamentoResumo {
   const {
     sales,
@@ -266,6 +273,7 @@ export function computeFechamentoResumo(input: {
   } = input
   const reembDin = round2(Math.max(0, input.reembolsosDinheiro ?? 0))
   const reembPix = round2(Math.max(0, input.reembolsosPix ?? 0))
+  const gastosDin = round2(input.gastosDinheiro ?? 0)
 
   // Exclui vendas canceladas de TODOS os cálculos financeiros.
   // Vendas canceladas permanecem no array para auditoria/histórico, mas não entram no fechamento.
@@ -346,7 +354,11 @@ export function computeFechamentoResumo(input: {
   // O faturamento (`totalLiquido`/`receitaTotalDia`) CONTINUA incluindo o vale — é receita.
   const totalRecebido = round2(totalLiquido - aPrazo - pg.creditoVale)
   const qtdVendas = activeSales.length
-  const ticketMedio = qtdVendas > 0 ? round2(totalLiquido / qtdVendas) : 0
+  // Ticket médio segue o Histórico: venda devolvida por inteiro não conta.
+  const vendasDoTicket = activeSales.filter((s) => s.status !== "devolvida")
+  const ticketMedio = vendasDoTicket.length > 0
+    ? round2(vendasDoTicket.reduce((s, v) => s + (Number.isFinite(v.total) ? v.total : 0), 0) / vendasDoTicket.length)
+    : 0
   const recCr = round2(recebimentosContas)
   const recCrDin = round2(recebimentosContasDinheiro)
   // Receita = faturamento do dia. Vendas líquidas (já sem desconto e sem canceladas)
@@ -355,10 +367,10 @@ export function computeFechamentoResumo(input: {
   const outrosRecebimentos = 0
   const receitaTotalDia = round2(totalLiquido + recCr + outrosRecebimentos)
   const saldoDinheiroEsperado = round2(
-    saldoInicial + pg.dinheiro + suprimentos + recCrDin - sangrias - reembDin,
+    saldoInicial + pg.dinheiro + suprimentos + recCrDin - sangrias - reembDin - gastosDin,
   )
   const saldoMovimentadoEsperado = round2(
-    saldoInicial + totalRecebido + suprimentos + recCr - sangrias - reembDin - reembPix,
+    saldoInicial + totalRecebido + suprimentos + recCr - sangrias - reembDin - reembPix - gastosDin,
   )
 
   // GOAL 003A — recebido por origem/forma e composição da gaveta. Sem `recebimentos`
@@ -378,6 +390,7 @@ export function computeFechamentoResumo(input: {
     sangrias,
     dinheiroEsperado: saldoDinheiroEsperado,
     reembolsosDinheiro: reembDin,
+    gastosDinheiro: gastosDin,
   })
 
   const porOrigem: ResumoOrigemLinha[] = (Object.keys(origemAcc) as OrigemVendaKey[])
@@ -407,6 +420,7 @@ export function computeFechamentoResumo(input: {
     totalDevolucoes: round2(totalDevolucoes),
     ...(reembDin > 0 ? { reembolsosDinheiro: reembDin } : {}),
     ...(reembPix > 0 ? { reembolsosPix: reembPix } : {}),
+    ...(input.gastosDinheiro === undefined ? {} : { gastosDinheiro: gastosDin }),
     saldoInicial: round2(saldoInicial),
     saldoDinheiroEsperado,
     saldoMovimentadoEsperado,

@@ -87,7 +87,7 @@ export function AparenciaSection() {
         icon={<Palette className="h-5 w-5" />}
         title="Aparência"
         description={client === false
-          ? "Tema visual por unidade — salvo em printerConfig.appearance da loja ativa."
+          ? "Tema visual da unidade ativa."
           : "Tema visual desta unidade. Cada loja guarda o próprio tema."}
         actions={
           <Button variant="ghost" onClick={() => void persistTheme("light")} disabled={noLoja || saving}>

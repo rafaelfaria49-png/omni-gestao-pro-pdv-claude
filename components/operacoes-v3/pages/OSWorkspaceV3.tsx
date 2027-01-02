@@ -1,62 +1,43 @@
 "use client";
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, CalendarClock, Camera, CreditCard, FileText, Globe, History, ListChecks, Lock, Pencil, Plus, Printer, Search, ShieldCheck, Tag } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FileText, Plus, Search } from "lucide-react";
 import type { OrdemServico } from "@/types/os";
-import { SectionShellV3 } from "../components/SectionShellV3";
-import { OSHeaderV3 } from "../components/OSHeaderV3";
-import { CentralCorrecaoOSDialog } from "../components/CentralCorrecaoOSDialog";
-import { EdicaoCompletaOSDialog } from "../components/EdicaoCompletaOSDialog";
-import { OSCommandBarV3 } from "../components/OSCommandBarV3";
-import { OSSectionV3 } from "../components/OSSectionV3";
-import { OSCardV3 } from "../components/OSCardV3";
-import { OSTimelineV3 } from "../components/OSTimelineV3";
-import { ChecklistEntradaV3 } from "../components/ChecklistEntradaV3";
-import { ProvaEntradaV3 } from "../components/ProvaEntradaV3";
-import { HistoricoAparelhoV3 } from "../components/HistoricoAparelhoV3";
-import { DiagnosticoTecnicoV3 } from "../components/DiagnosticoTecnicoV3";
-import { ServicosExecutadosV3 } from "../components/ServicosExecutadosV3";
-import { GarantiaOSV3 } from "../components/GarantiaOSV3";
-import { PosVendaV3 } from "../components/PosVendaV3";
-import { ProducaoTecnicoV3 } from "../components/ProducaoTecnicoV3";
-import { OSHistoricoV3 } from "../components/OSHistoricoV3";
-import { OrcamentoPanelV3 } from "../components/OrcamentoPanelV3";
-import { PrintPreviewV3 } from "../components/print/PrintPreviewV3";
-import { CorrigirDatasModalV3 } from "../components/CorrigirDatasV3";
-import { EmptyStateV3 } from "../components/EmptyStateV3";
-import { ButtonV3 } from "../components/UiV3";
-import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
-import { statusMetaV3, statusV3FromOS, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
-import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
-import { lerRecepcaoV3 } from "@/lib/operacoes-v3/workspace-model";
-import { lerPagamentoV3, PAGAMENTO_STATUS_META_V3 } from "@/lib/operacoes-v3/payment-model";
-import type { EmpresaPrintInputV3 } from "@/lib/operacoes-v3/print-model";
-import type { DocumentoTipoV3 } from "@/lib/operacoes-v3/documentos";
 import { useLojaAtiva } from "@/lib/loja-ativa";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
+import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
+import { centralCorrecaoLigadaV3 } from "@/lib/operacoes-v3/correcao-pos-finalizacao-actions";
+import type { DocumentoTipoV3 } from "@/lib/operacoes-v3/documentos";
+import { pendenciasDaOSV3, type AbaOSV3, type PendenciaOSV3 } from "@/lib/operacoes-v3/os-abas-model";
+import { aPrazoVisivelV3, lerPagamentoV3 } from "@/lib/operacoes-v3/payment-model";
+import type { EmpresaPrintInputV3 } from "@/lib/operacoes-v3/print-model";
+import type { OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
+import { lerRecepcaoV3 } from "@/lib/operacoes-v3/workspace-model";
+import { CancelarOSDialogV3 } from "../components/CancelarOSDialogV3";
+import { CentralCorrecaoOSDialog } from "../components/CentralCorrecaoOSDialog";
+import { CorrigirDatasModalV3 } from "../components/CorrigirDatasV3";
+import { EdicaoCompletaOSDialog } from "../components/EdicaoCompletaOSDialog";
+import { EmptyStateV3 } from "../components/EmptyStateV3";
+import { OSCardV3 } from "../components/OSCardV3";
+import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
+import { SectionShellV3 } from "../components/SectionShellV3";
+import { ButtonV3 } from "../components/UiV3";
+import { AbasOS, PainelOS } from "../components/os/AbasOS";
+import { CabecalhoOS, nomeDoAparelho } from "../components/os/CabecalhoOS";
+import { ConsertoOS } from "../components/os/ConsertoOS";
+import { EntradaOS, type EntradaRef } from "../components/os/EntradaOS";
+import { EntregaOS } from "../components/os/EntregaOS";
+import { HistoricoOS } from "../components/os/HistoricoOS";
+import { RecebimentoOS } from "../components/os/RecebimentoOS";
+import { ResumoOS } from "../components/os/ResumoOS";
+import { ValoresOS } from "../components/os/ValoresOS";
+import { PrintPreviewV3 } from "../components/print/PrintPreviewV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
+import { SCREEN_COPY } from "../data/screen-copy";
+import { useGarantiaV3 } from "../hooks/use-garantia-v3";
 import { useOrdemV3 } from "../hooks/use-ordem-v3";
 import { useWorkspaceV3 } from "../hooks/use-workspace-v3";
-import { useGarantiaV3 } from "../hooks/use-garantia-v3";
-import { SCREEN_COPY } from "../data/screen-copy";
-import { formatBRL, formatDataHora } from "../lib/format";
 import { matchOrdem } from "../lib/os-derive";
-import { formatarDataOperacionalV3, lerDatasOSV3 } from "@/lib/operacoes-v3/datas-operacionais-model";
-
-/** Entrega/retirada com a precisão gravada: a entrega efetiva só-dia nunca mostra a âncora técnica. */
-function formatarEntregaV3(os: OrdemServico, iso: string | undefined): string {
-  if (!iso) return "";
-  const entrega = lerDatasOSV3(os).entrega;
-  return entrega && entrega.iso === iso ? formatarDataOperacionalV3(entrega) : formatDataHora(iso);
-}
-
-function KV({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-xs text-[var(--ops-v3-subtle)]">{label}</dt>
-      <dd className="truncate text-sm text-[var(--ops-v3-body)]">{value || "—"}</dd>
-    </div>
-  );
-}
 
 // ---------------------------------------------------------------------------
 
@@ -115,16 +96,38 @@ function Picker() {
 
 // ---------------------------------------------------------------------------
 
-function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => void }) {
-  const [edicaoAberta, setEdicaoAberta] = useState(false);
-  const [correcaoAberta, setCorrecaoAberta] = useState(false);
-  const { acaoEmConstrucao, navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar, podeVerCustos } = useOperacoesV3();
+type JanelaOS = "editar" | "itens" | "corrigir" | "datas" | "cancelar";
+
+function Workspace({ os, reloadOrdem, atualizando }: { os: OrdemServico; reloadOrdem: () => void; atualizando: boolean }) {
+  const { navigate, openOS, storeId, ordens, reload: reloadLista, mudarStatus, notificar, podeVerCustos, osAbaInicial, consumirOsAbaInicial } = useOperacoesV3();
   const { empresaDocumentos } = useLojaAtiva();
-  const pagV3 = lerPagamentoV3(os);
-  const osStatus = statusV3FromOS(os);
-  const recepcao = lerRecepcaoV3(os);
+  const [aba, setAba] = useState<AbaOSV3>(() => osAbaInicial ?? "resumo");
+  const [janela, setJanela] = useState<JanelaOS | null>(null);
+  const [cancelando, setCancelando] = useState(false);
+  const [erroCancelar, setErroCancelar] = useState<string | null>(null);
   const [printTipo, setPrintTipo] = useState<DocumentoTipoV3 | null>(null);
-  const [corrigirDatasAberto, setCorrigirDatasAberto] = useState(false);
+  const entradaRef = useRef<EntradaRef>(null);
+
+  useEffect(() => {
+    if (osAbaInicial) consumirOsAbaInicial();
+  }, [osAbaInicial, consumirOsAbaInicial]);
+
+  // A Central de Correção só aparece quando está ligada no servidor; sem isso, itens se corrigem na edição.
+  const [centralLigada, setCentralLigada] = useState(false);
+  useEffect(() => {
+    let vivo = true;
+    centralCorrecaoLigadaV3().then((v) => vivo && setCentralLigada(v), () => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  const abrirCentral = centralLigada ? () => setJanela("corrigir") : undefined;
+
+  const pagamento = lerPagamentoV3(os);
+  // Só conta como combinado quando cobre TODO o saldo — a mesma régua que libera a entrega no servidor.
+  const aPrazo = (aPrazoVisivelV3(os, pagamento.saldo)?.valor ?? 0) >= pagamento.saldo - 0.009 && pagamento.saldo > 0;
+  const pendencias = pendenciasDaOSV3(os, aPrazo ? 0 : pagamento.saldo);
+  const recebidoPor = lerRecepcaoV3(os).recebidoPor;
 
   // Dados da empresa para o cabeçalho do documento (unidade ativa, com fallback honesto no helper).
   const empresaPrint = useMemo<EmpresaPrintInputV3>(
@@ -135,9 +138,9 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
       endereco: empresaDocumentos.endereco,
       contato: empresaDocumentos.contato,
       logoUrl: empresaDocumentos.identidadeVisual?.logoUrl,
-      responsavel: recepcao.recebidoPor,
+      responsavel: recebidoPor,
     }),
-    [empresaDocumentos, recepcao.recebidoPor],
+    [empresaDocumentos, recebidoPor],
   );
 
   const refresh = useCallback(() => {
@@ -145,8 +148,8 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
     reloadLista();
   }, [reloadOrdem, reloadLista]);
 
-  const wsActions = useWorkspaceV3(storeId, os.id, () => refresh());
-  const garantiaActions = useGarantiaV3(storeId, os.id, () => refresh());
+  const wsActions = useWorkspaceV3(storeId, os.id, refresh);
+  const garantiaActions = useGarantiaV3(storeId, os.id, refresh);
 
   // Toda mudança de status passa pela máquina única (via contexto).
   const onMudarStatus = useCallback(
@@ -158,336 +161,188 @@ function Workspace({ os, reloadOrdem }: { os: OrdemServico; reloadOrdem: () => v
     [mudarStatus, os.id, reloadOrdem],
   );
 
-  // Cancelamento (GOAL OPS-V3-CANCELAR-OS-CONTRATO-SEGURO-019): chama
-  // `aplicarTransicaoStatusV3` direto (mesmo contrato reforçado) em vez do
-  // `mudarStatus` genérico do contexto, para poder exigir motivo sem alterar a
-  // assinatura compartilhada por outras telas (Bancada/Fila). Recarrega a OS E a
-  // lista (mesmos dois reloads que `mudarStatus` já fazia).
-  const onCancelarOS = useCallback(
-    async (motivo: string): Promise<boolean> => {
-      if (!storeId) {
-        notificar("Selecione uma unidade ativa para cancelar.");
-        return false;
-      }
-      try {
-        const r = await mudarStatusOSV3ComResultado(storeId, os.id, "cancelada", { motivo });
-        if (!r.ok) throw new Error(r.mensagem);
-        reloadOrdem();
-        reloadLista();
-        notificar(`Status atualizado para "${statusMetaV3("cancelada").label}".`);
-        return true;
-      } catch (e) {
-        notificar(e instanceof Error ? e.message : "Não foi possível cancelar a OS.");
-        return false;
-      }
-    },
-    [storeId, os.id, reloadOrdem, reloadLista, notificar],
-  );
+  // Cancelar exige motivo (GOAL OPS-V3-CANCELAR-OS-CONTRATO-SEGURO-019): por isso não passa
+  // pelo `mudarStatus` do contexto, que é compartilhado com a Bancada e a Fila.
+  const onCancelar = async (motivo: string) => {
+    if (!storeId) {
+      setErroCancelar("Selecione uma unidade ativa para cancelar.");
+      return;
+    }
+    setCancelando(true);
+    setErroCancelar(null);
+    try {
+      const r = await mudarStatusOSV3ComResultado(storeId, os.id, "cancelada", { motivo });
+      if (!r.ok) throw new Error(r.mensagem);
+      setJanela(null);
+      refresh();
+      notificar("O.S. cancelada.");
+    } catch (e) {
+      setErroCancelar(mensagemErroCadastro(e, "Não foi possível cancelar a O.S. Tente de novo."));
+    } finally {
+      setCancelando(false);
+    }
+  };
 
-  const irPara = (id: string) =>
-    typeof document !== "undefined" && document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-
-  const acao = (label: string) => (
-    <ButtonV3 variant="subtle" onClick={() => acaoEmConstrucao(label)}>
-      {label}
-    </ButtonV3>
-  );
-
-  // Ações rápidas do cabeçalho (item 2) — navegam dentro do próprio prontuário.
-  const quickActions = (
-    <>
-      <ButtonV3 variant="outline" onClick={() => setEdicaoAberta(true)}>
-        <Pencil className="h-4 w-4" aria-hidden /> Editar OS
-      </ButtonV3>
-      <ButtonV3 variant="outline" onClick={() => setCorrecaoAberta(true)}>
-        <CreditCard className="h-4 w-4" aria-hidden /> Central de Correção
-      </ButtonV3>
-      <ButtonV3 variant="outline" onClick={() => setPrintTipo("os_cliente")}>
-        <Printer className="h-4 w-4" aria-hidden /> Imprimir
-      </ButtonV3>
-      {/* A2-001 · F10: as fotos vivem na Prova de Entrada (a seção #anexos não existe mais — botão morto). */}
-      <ButtonV3 variant="outline" onClick={() => irPara("prova-entrada")}>
-        <Camera className="h-4 w-4" aria-hidden /> Fotos
-      </ButtonV3>
-      <ButtonV3 variant="outline" onClick={() => irPara("garantia")}>
-        <ShieldCheck className="h-4 w-4" aria-hidden /> Garantia
-      </ButtonV3>
-      <ButtonV3 variant="outline" onClick={() => irPara("historico")}>
-        <History className="h-4 w-4" aria-hidden /> Histórico
-      </ButtonV3>
-      <ButtonV3 variant="outline" onClick={() => setCorrigirDatasAberto(true)}>
-        <CalendarClock className="h-4 w-4" aria-hidden /> Corrigir datas
-      </ButtonV3>
-    </>
-  );
+  const receber = () => setAba("recebimento");
+  const abrirPdvCompleto = () => navigate("pdv-servico", os.id);
+  const resolver = (p: PendenciaOSV3) => {
+    if (p.id === "receber") return receber();
+    // A foto abre a câmera no mesmo clique; os painéis ficam montados mesmo escondidos.
+    if (p.id === "foto") entradaRef.current?.tirarFoto();
+    if (p.id === "assinatura") entradaRef.current?.assinar();
+    setAba(p.aba);
+  };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ButtonV3 variant="ghost" onClick={() => navigate("fila")}>
-          <ArrowLeft className="h-4 w-4" />
-          Voltar à fila
-        </ButtonV3>
-        <ButtonV3 variant="ghost" onClick={() => openOS("")}>
-          Trocar OS
-        </ButtonV3>
-      </div>
+    <div className="min-w-0 pb-24 sm:pb-2">
+      <CabecalhoOS
+        os={os}
+        aba={aba}
+        pagamento={pagamento}
+        aPrazo={aPrazo}
+        atualizando={atualizando}
+        acoes={{
+          onVoltar: () => navigate("fila"),
+          onAtualizar: refresh,
+          onReceber: receber,
+          onEntregar: () => setAba("entrega"),
+          onMudarStatus,
+          onImprimir: setPrintTipo,
+          onEditar: () => setJanela("editar"),
+          onCorrigir: abrirCentral,
+          onCorrigirDatas: () => setJanela("datas"),
+          onCancelar: () => {
+            setErroCancelar(null);
+            setJanela("cancelar");
+          },
+        }}
+      />
+      <AbasOS aba={aba} onAba={setAba} pendencias={pendencias} />
 
-      <OSHeaderV3 os={os} actions={quickActions} />
-      {edicaoAberta && storeId && (
+      <PainelOS id="resumo" aba={aba}>
+        <ResumoOS os={os} ordens={ordens} pendencias={pendencias.filter((p) => p.id !== "receber")} onPendencia={resolver} onAba={setAba} />
+      </PainelOS>
+      <PainelOS id="entrada" aba={aba}>
+        <EntradaOS
+          ref={entradaRef}
+          os={os}
+          storeId={storeId}
+          onChanged={refresh}
+          notificar={notificar}
+          salvarLista={wsActions.salvarEntrada}
+          salvandoLista={wsActions.pending === "entrada"}
+          erroLista={wsActions.error}
+        />
+      </PainelOS>
+      <PainelOS id="conserto" aba={aba}>
+        <ConsertoOS
+          os={os}
+          storeId={storeId}
+          ordens={ordens}
+          onChanged={refresh}
+          notificar={notificar}
+          salvarDiagnostico={wsActions.salvarDiagnostico}
+          salvandoDiagnostico={wsActions.pending === "diagnostico"}
+          erroDiagnostico={wsActions.error}
+          onVerValores={() => setAba("valores")}
+          onCorrigirDatas={() => setJanela("datas")}
+        />
+      </PainelOS>
+      <PainelOS id="valores" aba={aba}>
+        <ValoresOS
+          os={os}
+          storeId={storeId}
+          empresa={empresaPrint}
+          podeVerCustos={podeVerCustos}
+          onChanged={refresh}
+          notificar={notificar}
+          onReceber={receber}
+          onEntregar={() => setAba("entrega")}
+          onCorrigir={() => setJanela("itens")}
+          onCorrigirDatas={() => setJanela("datas")}
+        />
+      </PainelOS>
+      <PainelOS id="recebimento" aba={aba}>
+        <RecebimentoOS
+          os={os}
+          storeId={storeId}
+          onChanged={refresh}
+          notificar={notificar}
+          onIrParaEntrega={() => setAba("entrega")}
+          onAbrirPdvCompleto={abrirPdvCompleto}
+          onCorrigir={abrirCentral}
+          onAvancarRecebida={() => onMudarStatus("recebida")}
+        />
+      </PainelOS>
+      <PainelOS id="entrega" aba={aba}>
+        <EntregaOS
+          os={os}
+          storeId={storeId}
+          ordens={ordens}
+          aPrazo={aPrazo}
+          onChanged={refresh}
+          notificar={notificar}
+          onReceber={receber}
+          onVerValores={() => setAba("valores")}
+          onImprimirEntrega={() => setPrintTipo("termo_entrega")}
+          onImprimirGarantia={() => setPrintTipo("termo_garantia")}
+          onAbrirRetornos={() => navigate("retornos")}
+          onCorrigirDatas={() => setJanela("datas")}
+          salvarGarantia={garantiaActions.salvarGarantia}
+          salvandoGarantia={garantiaActions.pending}
+          erroGarantia={garantiaActions.error}
+        />
+      </PainelOS>
+      <PainelOS id="historico" aba={aba}>
+        <HistoricoOS os={os} ordens={ordens} onAbrirOS={openOS} onVerCliente={() => navigate("historico")} />
+      </PainelOS>
+
+      {(janela === "editar" || janela === "itens") && storeId ? (
         <EdicaoCompletaOSDialog
           key={`${storeId}:${os.id}`}
           open
           storeId={storeId}
           osId={os.id}
-          onClose={() => setEdicaoAberta(false)}
+          onClose={() => setJanela(null)}
           onSaved={refresh}
-          onOpenCorrigirDatas={() => {
-            setEdicaoAberta(false);
-            setCorrigirDatasAberto(true);
-          }}
-          onOpenCentralCorrecao={() => {
-            setEdicaoAberta(false);
-            setCorrecaoAberta(true);
-          }}
+          onOpenCorrigirDatas={() => setJanela("datas")}
+          onOpenCentralCorrecao={abrirCentral}
+          secaoInicial={janela === "itens" ? "itens" : "cliente"}
         />
-      )}
-      {correcaoAberta && storeId && (
+      ) : null}
+      {janela === "corrigir" && storeId ? (
         <CentralCorrecaoOSDialog
           open
           storeId={storeId}
           osId={os.id}
-          deviceLabel={[os.equipamento?.marca, os.equipamento?.modelo].filter(Boolean).join(" ").trim() || undefined}
-          onClose={() => setCorrecaoAberta(false)}
+          deviceLabel={nomeDoAparelho(os)}
+          onClose={() => setJanela(null)}
           onSaved={() => {
             refresh();
-            notificar("Correção aplicada com auditoria.");
+            notificar("Correção salva.");
           }}
         />
-      )}
-      <OSCommandBarV3 os={os} onMudarStatus={onMudarStatus} onCancelar={onCancelarOS} onAcao={acaoEmConstrucao} />
-      <OSTimelineV3 os={os} />
-
-      <div className="min-w-0 space-y-3">
-          <OSSectionV3
-            titulo="Identificação / Atendimento"
-            tone="info"
-            resumo={`${os.cliente?.nome ?? "Cliente"} · ${[os.equipamento?.marca, os.equipamento?.modelo].filter(Boolean).join(" ") || os.equipamento?.tipo || "Equipamento"}`}
-          >
-            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <KV label="Cliente" value={os.cliente?.nome} />
-              <KV label="Documento" value={os.cliente?.documento} />
-              <KV label="Telefone" value={os.cliente?.telefone} />
-              <KV label="E-mail" value={os.cliente?.email} />
-              <KV label="Tipo" value={os.equipamento?.tipo} />
-              <KV label="Marca / modelo" value={[os.equipamento?.marca, os.equipamento?.modelo].filter(Boolean).join(" ")} />
-              <KV label="Nº de série / IMEI" value={os.equipamento?.numeroSerie} />
-              <KV label="Origem" value={recepcao.origem ?? os.origem} />
-              <KV label="Recebido por" value={recepcao.recebidoPor} />
-            </dl>
-            {os.equipamento?.defeitoRelatado ? (
-              <div className="mt-3 rounded-lg border border-[var(--ops-v3-line)] bg-[var(--ops-v3-soft)] p-3">
-                <p className="text-xs font-medium text-[var(--ops-v3-muted)]">Defeito relatado</p>
-                <p className="mt-0.5 text-sm text-[var(--ops-v3-body)]">{os.equipamento.defeitoRelatado}</p>
-              </div>
-            ) : null}
-          </OSSectionV3>
-
-          {/* Prova de entrada (Fase 3E.1): estado físico, avarias, fotos, credenciais, acessórios */}
-          <ProvaEntradaV3 os={os} storeId={storeId} onChanged={refresh} notificar={notificar} />
-
-          {/* Histórico do aparelho (Fase 3E.3): OS anteriores por IMEI/Serial + alertas + timeline */}
-          <HistoricoAparelhoV3 os={os} ordens={ordens} onOpen={openOS} />
-
-          {/* Produção / Técnico (Fase 3B): técnico, prioridade, SLA, localização, status de bancada */}
-          <ProducaoTecnicoV3
-            os={os}
-            storeId={storeId}
-            ordens={ordens}
-            onChanged={refresh}
-            notificar={notificar}
-            onMudarStatus={onMudarStatus}
-          />
-
-          {/* Checklist de entrada (item 4) — editável + persistível */}
-          <ChecklistEntradaV3
-            os={os}
-            storeId={storeId}
-            onChanged={refresh}
-            salvar={wsActions.salvarChecklist}
-            pending={wsActions.pending === "checklist"}
-            notificar={notificar}
-          />
-
-          {/* Senha/acessórios consolidados na Prova de Entrada (SPRINT_3E.2) — bloco legado removido. */}
-
-          {/* Diagnóstico técnico (item 6) — editável + persistível */}
-          <DiagnosticoTecnicoV3
-            os={os}
-            storeId={storeId}
-            onChanged={refresh}
-            salvar={wsActions.salvarDiagnostico}
-            pending={wsActions.pending === "diagnostico"}
-            notificar={notificar}
-          />
-
-          {/* Orçamento — área comercial (Fase 1C anterior) */}
-          <div id="orcamento">
-            <OrcamentoPanelV3
-              os={os}
-              storeId={storeId}
-              onChanged={refresh}
-              onIniciarServico={() => onMudarStatus("em_execucao")}
-              notificar={notificar}
-              podeVerCustos={podeVerCustos}
-            />
-          </div>
-
-          {/* Serviços executados (item 7) — somente leitura, sem custo interno */}
-          <ServicosExecutadosV3 os={os} />
-
-          <OSSectionV3
-            titulo="Financeiro / Pagamento"
-            tone={pagV3.status === "quitado" ? "success" : pagV3.status === "parcial" ? "info" : "warning"}
-            statusVisual={PAGAMENTO_STATUS_META_V3[pagV3.status].label}
-            resumo={`Total ${formatBRL(pagV3.total)} · saldo ${formatBRL(pagV3.saldo)}`}
-            acaoPrincipal={
-              pagV3.status !== "sem_cobranca" && pagV3.saldo > 0 ? (
-                <ButtonV3
-                  variant="primary"
-                  onClick={() => navigate("pdv-servico", os.id)}
-                >
-                  <CreditCard className="h-4 w-4" aria-hidden />
-                  {(osStatus === "pronta" || osStatus === "recebida") ? "Entregar e receber" : "Receber no PDV de Serviço"}
-                </ButtonV3>
-              ) : undefined
-            }
-          >
-            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <KV label="Total da OS" value={formatBRL(pagV3.total)} />
-              <KV label="Recebido" value={formatBRL(pagV3.recebido)} />
-              <KV label="Saldo a receber" value={formatBRL(pagV3.saldo)} />
-              <KV label="Status do pagamento" value={PAGAMENTO_STATUS_META_V3[pagV3.status].label} />
-              <KV label="Última forma" value={pagV3.ultimaForma} />
-              <KV label="Pagamento previsto (abertura)" value={os.faturamentoFormaPagamento ?? os.faturamentoModoCobranca} />
-            </dl>
-            <p className="mt-3 rounded-lg border border-dashed border-[var(--ops-v3-dashed)] bg-[var(--ops-v3-soft)] px-3 py-1.5 text-xs text-[var(--ops-v3-muted)]">
-              O recebimento real (Dinheiro/PIX/Débito/Crédito, parcial e quitação) é feito no <strong>PDV de Serviço</strong> — baixa em Conta a Receber + entra no caixa do dia. Exige caixa aberto.
-            </p>
-          </OSSectionV3>
-
-          <OSSectionV3
-            titulo="Execução"
-            tone={os.status === "em_execucao" ? "primary" : "neutral"}
-            statusVisual={os.status === "em_execucao" ? "em andamento" : undefined}
-            resumo="Checklist técnico de bancada (pós-reparo)"
-            vazio={<p className="text-sm text-[var(--ops-v3-muted)]">Sem checklist técnico registrado nesta OS.</p>}
-          >
-            {os.checklistTecnico && os.checklistTecnico.length > 0 ? (
-              <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                {os.checklistTecnico.map((c) => (
-                  <div key={c.id} className="flex items-center gap-2 text-sm">
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${c.ok ? "bg-[var(--ops-v3-success)]" : "bg-[var(--ops-v3-faint)]"}`} aria-hidden />
-                    <span className="truncate text-[var(--ops-v3-body)]">{c.label}</span>
-                  </div>
-                ))}
-              </div>
-            ) : undefined}
-          </OSSectionV3>
-
-          <OSSectionV3
-            titulo="Entrega"
-            tone={os.status === "entregue" ? "success" : "neutral"}
-            statusVisual={os.retirada?.confirmado ? "retirada confirmada" : os.entregueEm ? "entregue" : undefined}
-            resumo="Retirada e conferência pelo cliente"
-            vazio={<p className="text-sm text-[var(--ops-v3-muted)]">Entrega ainda não registrada.</p>}
-          >
-            {os.retirada?.confirmado || os.entregueEm ? (
-              <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                <KV label="Retirado por" value={os.retirada?.retiradoPor} />
-                <KV label="Retirado em" value={formatarEntregaV3(os, os.retirada?.retiradoEm)} />
-                <KV label="Entregue em" value={formatarEntregaV3(os, os.entregueEm)} />
-                {os.retirada?.observacao ? <KV label="Observação" value={os.retirada.observacao} /> : null}
-              </dl>
-            ) : undefined}
-          </OSSectionV3>
-
-          {/* Garantia (Fase 1E): aba editável + sugestão + imprimir termo */}
-          <GarantiaOSV3
-            os={os}
-            storeId={storeId}
-            onChanged={refresh}
-            onImprimirTermo={() => setPrintTipo("termo_garantia")}
-            salvarGarantia={garantiaActions.salvarGarantia}
-            pending={garantiaActions.pending}
-            notificar={notificar}
-          />
-
-          {/* Pós-venda (Fase 3A): entrega + garantia (situação) + retornos + histórico do cliente */}
-          <PosVendaV3
-            os={os}
-            storeId={storeId}
-            ordens={ordens}
-            onChanged={refresh}
-            notificar={notificar}
-            onImprimirEntrega={() => setPrintTipo("termo_entrega")}
-            onAbrirRetornos={() => navigate("retornos")}
-            onCorrigirDatas={() => setCorrigirDatasAberto(true)}
-          />
-
-          {/* Fotos consolidadas na Prova de Entrada (SPRINT_3E.2) — AnexosV3 (placeholder) removido. */}
-
-          {/* Histórico completo (item 10) — auditável */}
-          <OSHistoricoV3 os={os} />
-      </div>
-
-      {/* Rodapé utilitário — documentos (Fase 1E) */}
-      <footer className="flex flex-wrap items-center gap-1.5 rounded-[10px] border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] p-2.5 shadow-sm sm:gap-2 sm:p-3">
-        <ButtonV3 variant="outline" onClick={() => setPrintTipo("os_cliente")}>
-          <Printer className="h-4 w-4" />
-          Imprimir OS
-        </ButtonV3>
-        <ButtonV3 variant="outline" onClick={() => setPrintTipo("termo_garantia")}>
-          <ShieldCheck className="h-4 w-4" />
-          Imprimir Garantia
-        </ButtonV3>
-        <ButtonV3 variant="outline" onClick={() => setPrintTipo("comprovante_interno")}>
-          <Lock className="h-4 w-4" />
-          Via Interna
-        </ButtonV3>
-        <ButtonV3 variant="outline" onClick={() => setPrintTipo("etiqueta")}>
-          <Tag className="h-4 w-4" />
-          Etiqueta
-        </ButtonV3>
-        <ButtonV3 variant="ghost" onClick={() => acaoEmConstrucao("Abrir portal do cliente")}>
-          <Globe className="h-4 w-4" />
-          Portal do cliente
-        </ButtonV3>
-        <span className="ml-auto flex items-center gap-1.5 text-xs text-[var(--ops-v3-muted)]">
-          <ListChecks className="h-3.5 w-3.5" aria-hidden />
-          Prontuário do equipamento — tudo da OS em uma tela.
-        </span>
-      </footer>
-
-      <PrintPreviewV3
-        tipo={printTipo}
-        os={os}
-        empresa={empresaPrint}
-        onClose={() => setPrintTipo(null)}
-        onPrinted={(t) => garantiaActions.registrarImpressao(t)}
-        podeVerCustos={podeVerCustos}
-      />
+      ) : null}
       <CorrigirDatasModalV3
-        open={corrigirDatasAberto}
+        open={janela === "datas"}
         os={os}
         storeId={storeId}
-        onClose={() => setCorrigirDatasAberto(false)}
+        onClose={() => setJanela(null)}
         onSalvo={() => {
-          setCorrigirDatasAberto(false);
+          setJanela(null);
           refresh();
           notificar("Datas corrigidas.");
         }}
       />
+      <CancelarOSDialogV3
+        open={janela === "cancelar"}
+        codigo={os.codigo}
+        cancelando={cancelando}
+        erro={erroCancelar}
+        onOpenChange={(aberta) => (aberta ? undefined : setJanela(null))}
+        onConfirmar={(motivo) => void onCancelar(motivo)}
+      />
+      <PrintPreviewV3 tipo={printTipo} os={os} empresa={empresaPrint} onClose={() => setPrintTipo(null)} onPrinted={(t) => garantiaActions.registrarImpressao(t)} podeVerCustos={podeVerCustos} />
     </div>
   );
 }
@@ -525,5 +380,5 @@ export function OSWorkspaceV3() {
       </SectionShellV3>
     );
   }
-  return <Workspace key={`${storeId}:${ordem.id}`} os={ordem} reloadOrdem={reload} />;
+  return <Workspace key={`${storeId}:${ordem.id}`} os={ordem} reloadOrdem={reload} atualizando={loading} />;
 }

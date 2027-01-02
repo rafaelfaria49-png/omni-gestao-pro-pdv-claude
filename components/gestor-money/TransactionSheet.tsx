@@ -35,7 +35,7 @@ const TITULOS = { ...rotulosMovimentacao, despesa: "Gasto", receita: "Entrada" }
 
 const ehObrigacao = (linha: MovimentacaoHistorico) => linha.classe === "a_pagar" || linha.classe === "a_receber"
 const contaVisivel = (linha: MovimentacaoHistorico) =>
-  linha.sentidos.filter(conta => conta.id).map(conta => conta.nome).join(" → ")
+  linha.sentidos.filter(conta => conta.id).map(conta => conta.nome).join(linha.classe === "transferencia" ? " → " : " e ")
 
 export function seletorDoPerfil({ perfil }: ConsultaFinanceiraSnapshot): FinanceiroPerfilSeletor {
   const { tipo, perfilId, storeId } = perfil
@@ -86,7 +86,7 @@ export function TransactionRow({ linha, icones, oculto, onAbrir }: {
   const icone = categoria?.id ? icones.get(categoria.id) : undefined
   const detalhes = obrigacao
     ? [rotulosMovimentacao[linha.classe], rotulosSituacaoMovimentacao[linha.situacao]]
-    : [linha.formaPagamento && !transferencia ? rotuloFormaMovimentacao(linha.formaPagamento) : TITULOS[linha.classe], contaVisivel(linha),
+    : [linha.formaPagamento && !transferencia ? rotuloFormaMovimentacao(linha.formaPagamento) : linha.classe === "acerto" ? "" : TITULOS[linha.classe], contaVisivel(linha),
       linha.situacao === "realizado" ? "" : rotulosSituacaoMovimentacao[linha.situacao]]
   return (
     <button type="button" aria-haspopup="dialog" onClick={onAbrir}

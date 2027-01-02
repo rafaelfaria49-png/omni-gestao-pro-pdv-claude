@@ -25,6 +25,7 @@ import { canAccessPage } from "@/lib/auth/page-access";
 import { usesClientExperience } from "@/lib/navigation/client-experience";
 import { FormasPagamentoSettings } from "./FormasPagamentoSettings";
 import { changedFields } from "./settings-patch";
+import { useSectionPending } from "../../../contexts/ConfiguracoesNavContext";
 
 type VendasForm = {
   garantiaPadraoDias: number;
@@ -68,6 +69,7 @@ function VendasSectionContent() {
   const [snapshot, setSnapshot] = useState<VendasForm>(() => formFromPdvParams(pdvParams));
   const [saving, setSaving] = useState(false);
   const dirty = useMemo(() => changedFields(snapshot, form, formEquality) !== null, [form, snapshot]);
+  useSectionPending("vendas", dirty, saving);
 
   const syncFromSettings = useCallback(() => {
     const next = formFromPdvParams(pdvParams);
@@ -117,7 +119,7 @@ function VendasSectionContent() {
       ),
       validadeOrcamentoDias: Math.max(
         1,
-        Math.min(365, Math.round(Number(form.validadeOrcamentoDias)) || configPadrao.pdv.validadeOrcamentoDias),
+        Math.min(90, Math.round(Number(form.validadeOrcamentoDias)) || configPadrao.pdv.validadeOrcamentoDias),
       ),
       incluirImpostoEstimadoNoPdv: form.incluirImpostoEstimadoNoPdv,
       aliquotaImpostoEstimadoPdv: Math.max(0, Math.min(100, Number(form.aliquotaImpostoEstimadoPdv) || 0)),
@@ -173,7 +175,7 @@ function VendasSectionContent() {
         icon={<ShoppingCart className="h-5 w-5" />}
         title={internal ? "Vendas" : "Vendas e pagamentos"}
         description={internal
-          ? "Formas de pagamento, prazos de orçamento, impostos no PDV e módulo de mesas — gravados em printerConfig.pdvParams por unidade."
+          ? "Formas de pagamento, prazos de orçamento, impostos no PDV e módulo de mesas desta unidade."
           : "Formas de pagamento exibidas nos PDVs desta unidade."}
       />
 
@@ -219,12 +221,12 @@ function VendasSectionContent() {
                 id="vendas-validade-dias"
                 type="number"
                 min={1}
-                max={365}
+                max={90}
                 value={form.validadeOrcamentoDias}
                 onChange={(e) => updateForm("validadeOrcamentoDias", parseInt(e.target.value, 10) || 0)}
                 disabled={controlsDisabled}
               />
-              <p className="text-xs text-muted-foreground">Prazo sugerido ao abrir novo orçamento (editável no formulário).</p>
+              <p className="text-xs text-muted-foreground">Prazo que já vem preenchido no orçamento novo, de 1 a 90 dias. Dá para mudar em cada um.</p>
             </div>
           </div>
         </SettingsCard>

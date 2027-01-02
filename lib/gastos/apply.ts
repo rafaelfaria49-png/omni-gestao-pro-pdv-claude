@@ -4,18 +4,19 @@ import { z } from "zod"
 import type { Prisma } from "@/generated/prisma"
 import { projetarPagamentoEstruturadoContaPagar } from "@/lib/financeiro/services/contas-pagar-service"
 import { saldoCarteiraGasto, travarCarteirasGasto } from "@/lib/financeiro/services/carteiras-service"
+import { saldoContaComVendas } from "./recebimentos-leitura"
 import { criarMovimentoOperacaoGasto, criarMovimentosTransferenciaGasto } from "@/lib/financeiro/services/movimentacoes-service"
 import { storeDoContexto, type FinanceiroDb } from "./financeiro-scope"
 import type { FinanceiroContextoAutorizado } from "./types"
 import { agoraDoBanco, autorizarOperacaoNaTransacao, emTransacaoGasto, exigirRevisaoPronta, lockGasto, travarRevisaoGasto } from "./operacoes"
 import { chaveOperacao, identificadorOperacao, hashOperacaoGasto, normalizarPropostaGasto, OperacaoGastoError,
-  type PropostaGasto, type ResultadoOperacaoGasto, valorPropostaGasto, ordemBinaria, meioCompensacaoGasto, MEIOS_PAGAMENTO_GASTO } from "./operacao-schema"
+  type PropostaGasto, type ResultadoOperacaoGasto, valorPropostaGasto, ordemBinaria, meioCompensacaoGasto, MEIOS_PAGAMENTO_GASTO, dataCivil, diaSaoPaulo } from "./operacao-schema"
 import { centavosLegadosExatos, parcelasDoTituloGasto, saldoTituloGasto, travarTitulosGasto, type AlocacaoPlanejada } from "./pagamentos"
 import { limiteUtilizadoCartaoNaTransacao, travarCiclosGasto, verificarLimiteDisponivelParaCompra } from "./cartoes"
 import { resolverFornecedorGasto } from "./fornecedores"
 import { datasDaProposta, exigirPeriodosAbertosGasto, travarPeriodosGasto } from "./periodo"
 import { vincularDocumentoGastoNaTransacao } from "./documentos"
-import { saldoTituloConsulta } from "./query-calculo"
+import { inicioDiaConsulta, saldoTituloConsulta } from "./query-calculo"
 import { appendFinanceiroHistorico } from "@/lib/financeiro/contracts/payload"
 
 const confirmar = z.object({ revisaoId: identificadorOperacao, versaoEsperada: z.number().int().positive(), chave: chaveOperacao }).strict()
@@ -172,7 +173,7 @@ export async function aplicarOperacaoGasto(contexto: unknown, input: unknown): P
     }
     const temPagamento = p.tipo !== "CONTA_PAGAR" && p.tipo !== "COMPRA_CREDITO"
     if (temPagamento && (!carteiraId || !contas.get(carteiraId))) throw new OperacaoGastoError("conta_obrigatoria")
-    if (temPagamento && !estorno && await saldoCarteiraGasto(tx, ctx, contas.get(carteiraId!)!) < valor!) {
+    if (temPagamento && !estorno && await saldoContaComVendas(tx, ctx, contas.get(carteiraId!)!, agora) < valor!) {
       throw new OperacaoGastoError("saldo_conta_insuficiente", 409)
     }
     const op = await tx.financeiroOperacao.create({ data: { perfilId: ctx.perfilId, storeId: storeDoContexto(ctx),
@@ -319,7 +320,7 @@ async function aplicarTransferenciaInterna(tx: FinanceiroDb, ctx: FinanceiroCont
   const origem = contas.get(p.carteiraOrigemId)!, destino = contas.get(p.carteiraDestinoId)!
   if (!destino.ativo || destino.tipo === "credito") throw new OperacaoGastoError("conta_indisponivel", 404)
   const valor = BigInt(p.valorCentavos)
-  if (await saldoCarteiraGasto(tx, ctx, origem) < valor) throw new OperacaoGastoError("saldo_conta_insuficiente", 409)
+  if (await saldoContaComVendas(tx, ctx, origem, k.agora) < valor) throw new OperacaoGastoError("saldo_conta_insuficiente", 409)
   const op = await tx.financeiroOperacao.create({ data: { perfilId: ctx.perfilId, storeId: storeDoContexto(ctx),
     autorAdminUserId: ctx.userId, chave: k.chave, grupoChave: k.revisao.grupoChave, tipo: p.tipo,
     payloadHash: k.hash, revisaoId: k.revisao.id } })
@@ -355,14 +356,23 @@ function exigirEsperado(atual: bigint, esperado: string | undefined) {
   if (esperado !== undefined && atual !== BigInt(esperado)) throw new OperacaoGastoError("titulo_alterado", 409)
 }
 
+/** Hoje guarda a hora real; um dia passado vale desde o começo dele. Pagamento futuro não existe. */
+function instanteDoPagamentoHub(dia: string | undefined): string {
+  const agora = new Date().toISOString(), hoje = diaSaoPaulo(agora)
+  if (!dia || dia === hoje) return agora
+  if (dia > hoje) throw new OperacaoGastoError("data_pagamento_futura")
+  return inicioDiaConsulta(dia).toISOString()
+}
+
 const pagarHubSchema = z.object({ localKey: z.string().trim().min(1).max(260), chave: chaveOperacao,
   quitar: z.boolean(), valorCentavos: centavosTexto.optional(), formaPagamento: z.enum(MEIOS_PAGAMENTO_GASTO).optional(),
+  carteiraId: identificadorOperacao.optional(), dataPagamento: dataCivil.optional(),
   restanteEsperadoCentavos: centavosTexto.optional() }).strict()
 
 /**
  * Liquidar/parcial do HUB (flag LIGADA) pelo motor G004: uma revisão privada por chave do navegador e a
- * aplicação PAGAR_TITULO na mesma chave — repetir a chave devolve a MESMA operação. Conta e forma vêm do
- * título (ou da forma informada); nunca são inventadas. Preparação não altera dinheiro.
+ * aplicação PAGAR_TITULO na mesma chave — repetir a chave devolve a MESMA operação. Conta, forma e dia são os
+ * que o operador escolheu; sem escolha, valem os do título; nunca são inventados. Preparação não altera dinheiro.
  */
 export async function pagarTituloHub(contexto: unknown, input: unknown) {
   const parsed = pagarHubSchema.safeParse(input)
@@ -386,13 +396,13 @@ export async function pagarTituloHub(contexto: unknown, input: unknown) {
     exigirEsperado((await saldoTituloGasto(tx, titulo)).restante, pedido.restanteEsperadoCentavos)
     const payload = titulo.payload && typeof titulo.payload === "object" && !Array.isArray(titulo.payload) ? titulo.payload : {}
     const contaPayload = typeof payload.carteiraId === "string" ? payload.carteiraId.trim() : ""
-    const carteiraId = titulo.carteiraId ?? (contaPayload || null)
+    const carteiraId = pedido.carteiraId ?? titulo.carteiraId ?? (contaPayload || null)
     if (!carteiraId) throw new OperacaoGastoError("conta_obrigatoria")
     const formaPayload = typeof payload.formaPagamento === "string" ? payload.formaPagamento.trim().toLowerCase() : ""
     const formaPagamento = pedido.formaPagamento ?? MEIOS_PAGAMENTO_GASTO.find(m => m === formaPayload)
     if (!formaPagamento) throw new OperacaoGastoError("forma_pagamento_obrigatoria")
     const proposta = normalizarPropostaGasto({ tipo: "PAGAR_TITULO", tituloId: titulo.id, moeda: "BRL", carteiraId, formaPagamento,
-      dataPagamento: new Date().toISOString(), ...(pedido.quitar ? { quitar: true } : { valorCentavos: pedido.valorCentavos }) })
+      dataPagamento: instanteDoPagamentoHub(pedido.dataPagamento), ...(pedido.quitar ? { quitar: true } : { valorCentavos: pedido.valorCentavos }) })
     return tx.gastoRevisao.create({ data: { perfilId: ctx.perfilId, storeId: ctx.storeId, criadoPorAdminUserId: ctx.userId,
       grupoChave, versao: 1, tipo: proposta.tipo, proposta: proposta as Prisma.InputJsonObject, payloadHash: hashOperacaoGasto(proposta),
       expiraEm: expiraRevisaoHub(await agoraDoBanco(tx)) } })

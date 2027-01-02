@@ -78,6 +78,13 @@ export const CLIENT_WRITER_INVENTORY: readonly ClientWriterInventoryEntry[] = [
     notes: "Cadastro rápido do PDV. Adapter fino → ClientWriteService. phone opcional (validação no adapter).",
   },
   {
+    id: "rest-patch-documento",
+    kind: "REST",
+    path: "app/api/clientes/[id]/documento/route.ts#PATCH",
+    writes: true,
+    notes: "Completa CPF/CNPJ ausente a partir do PDV (à prazo). Adapter fino → ClientWriteService. Não troca documento válido.",
+  },
+  {
     id: "import-json",
     kind: "IMPORT",
     path: "lib/import-clientes-json.ts",
@@ -150,7 +157,7 @@ export const CLIENT_WRITER_INVENTORY: readonly ClientWriterInventoryEntry[] = [
   {
     id: "hub-duplicate-review",
     kind: "INTERACTIVE",
-    path: "app/dashboard/clientes/DuplicateMergeDialog.tsx",
+    path: "components/cadastros/lovable/components/cadastros/ClientesRepetidos.tsx",
     writes: true,
     notes: "Revisão humana CAD-R2-018-B (lista → lado a lado → sobrevivente explícito → campos → confirmação). Escreve só via rotas de merge.",
   },

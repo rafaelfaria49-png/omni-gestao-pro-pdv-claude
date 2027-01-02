@@ -4,10 +4,10 @@ import * as legado from "@/lib/financeiro/legado-main/relatorios-financeiros"
 import { consultarFinanceiroEmpresa, reaisConsulta, filtroConsultaFinanceira, type ConsultaFinanceiraDTO } from "@/lib/gastos/query"
 import { diaNoFusoConsulta, deslocarDiaConsulta, dataCivilConsulta, ConsultaFinanceiraError } from "@/lib/gastos/query-calculo"
 import { safeMoney } from "@/lib/financeiro/contracts/valores"
-import { isOrigemTransferenciaInterna, isOrigemEstornoPagar, isOrigemEstornoReceber, isOrigemDevolucaoPdv } from "./movimentacao-financeira-classify"
+import { isOrigemTransferenciaInterna, isOrigemEstornoPagar, isOrigemEstornoReceber, isOrigemDevolucaoPdv, isOrigemCancelamentoVenda } from "./movimentacao-financeira-classify"
 type MovLin = { tipo: string; origem: string | null; valor: number; descricao?: string | null; createdAt?: Date }
 
-/** Receita/despesa líquidas alinhadas ao DRE (FASE 13): devoluções e estornos de recebimento abatem receita; estorno de pagamento abate despesa; transferências ignoradas. */
+/** Receita/despesa líquidas alinhadas ao DRE (FASE 13): devoluções, vendas canceladas e estornos de recebimento abatem receita; estorno de pagamento abate despesa; transferências ignoradas. */
 export function reduceNetResultadoMovs(rows: MovLin[]): { receita: number; despesa: number; qtdEntradasBrutas: number } {
   let receita = 0
   let despesa = 0
@@ -27,7 +27,7 @@ export function reduceNetResultadoMovs(rows: MovLin[]): { receita: number; despe
       continue
     }
     if (m.tipo === "saida") {
-      if (isOrigemEstornoReceber(o) || isOrigemDevolucaoPdv(o)) {
+      if (isOrigemEstornoReceber(o) || isOrigemDevolucaoPdv(o) || isOrigemCancelamentoVenda(o)) {
         receita = safeMoney(receita - v)
         continue
       }

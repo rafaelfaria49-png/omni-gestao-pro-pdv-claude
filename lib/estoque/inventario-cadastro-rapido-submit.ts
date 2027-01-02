@@ -4,7 +4,9 @@
  * Reusa o `POST /api/produtos` (mesmo endpoint do Cadastro de Produtos), portanto herda a
  * proteção de duplicidade (CADASTROS-PRODUTOS-DUPLICIDADE-001/002): se o EAN/SKU já existir na
  * loja, o endpoint responde 409 `{ type: "DUPLICATE_PRODUCT", produto }` — aqui isso vira o
- * resultado `"duplicate"`, para o chamador oferecer "associar ao existente".
+ * resultado `"duplicate"`, para o chamador oferecer "associar ao existente". O número da tentativa
+ * (`Idempotency-Key`) evita que a repetição automática do navegador, após queda de conexão, volte
+ * como "já cadastrado" para o produto que este mesmo pedido acabou de gravar.
  *
  * NÃO fecha pendência nem registra contagem — o componente do Inventário faz isso depois
  * (vincularPendenciaInventario / registrarContagemProduto), pois o passo seguinte difere entre
@@ -13,6 +15,7 @@
 
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers"
 import { notifyCatalogChanged } from "@/lib/estoque/catalog-sync"
+import { novaTentativa } from "@/lib/produtos/tentativa-de-salvar"
 import {
   buildCadastroRapidoPayload,
   type CadastroRapidoForm,
@@ -42,7 +45,11 @@ export async function criarProdutoRapido(
     const res = await fetch("/api/produtos", {
       method: "POST",
       credentials: "include",
-      headers: { "Content-Type": "application/json", [ASSISTEC_LOJA_HEADER]: storeId },
+      headers: {
+        "Content-Type": "application/json",
+        [ASSISTEC_LOJA_HEADER]: storeId,
+        "Idempotency-Key": novaTentativa(),
+      },
       body: JSON.stringify(payload),
     })
     const data = (await res.json().catch(() => null)) as

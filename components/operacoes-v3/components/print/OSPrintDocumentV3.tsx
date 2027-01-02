@@ -143,9 +143,9 @@ export function OSPrintDocumentV3({ doc }: { doc: DocumentoOSV3 }) {
         ) : null}
       </Secao>
 
-      {/* Checklist de entrada */}
+      {/* Como o aparelho chegou — lista única (funcionamento + estado físico) */}
       {checklist.length ? (
-        <Secao titulo="Checklist de entrada">
+        <Secao titulo="Como o aparelho chegou">
           <div className="grid grid-cols-3 gap-x-4 gap-y-0.5">
             {checklist.map((c) => (
               <p key={c.label} className="text-[11px] text-black">
@@ -156,7 +156,7 @@ export function OSPrintDocumentV3({ doc }: { doc: DocumentoOSV3 }) {
         </Secao>
       ) : null}
 
-      {/* Prova de entrada (SPRINT_3E.1) — estado físico + acessórios + credenciais mascaradas */}
+      {/* Prova de entrada (SPRINT_3E.1) — avarias + acessórios + credenciais mascaradas */}
       {provaEntrada.temDados ? (
         <Secao titulo="Prova de entrada">
           {provaEntrada.identificacao.serial || provaEntrada.identificacao.operadora || provaEntrada.identificacao.cor ? (
@@ -166,14 +166,6 @@ export function OSPrintDocumentV3({ doc }: { doc: DocumentoOSV3 }) {
               {provaEntrada.identificacao.cor ? <span className="ml-3"><span className="text-zinc-600">Cor: </span>{provaEntrada.identificacao.cor}</span> : null}
             </p>
           ) : null}
-          <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-3">
-            {provaEntrada.estadoFisico.map((c) => (
-              <p key={c.label} className="text-[11px] text-black">
-                <span className="text-zinc-600">{c.label}:</span>{" "}
-                <span className={c.status === "avariado" ? "font-bold" : c.status === "ausente" ? "font-bold text-zinc-700" : "text-zinc-500"}>{c.statusLabel}</span>
-              </p>
-            ))}
-          </div>
           {provaEntrada.avarias.length ? (
             <div className="mt-1">
               <p className="text-[11px] font-medium text-zinc-700">Avarias registradas:</p>

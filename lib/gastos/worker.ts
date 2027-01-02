@@ -11,6 +11,8 @@ const numero = (padrao: number, minimo: number, maximo: number) => z.coerce.numb
 const configSchema = z.object({ ambiente: z.enum(["teste", "homologacao", "producao"]), databaseUrl: z.string().url(),
   bancoHomologacao: z.string().regex(/^[a-z0-9_]{1,63}$/).optional(),
   modo: z.enum(["STAGING", "SIMULADO", "OFICIAL"]).default("STAGING"), concorrencia: numero(1, 1, 8), leaseMs: numero(30_000, 3000, 300_000),
+  /** Ausente = plantão contínuo. Definido = o processo termina sozinho após esse tempo sem trabalho (sob demanda). */
+  ociosoMs: z.coerce.number().int().min(1000).max(3_600_000).optional(),
   pollMs: numero(1000, 100, 30_000), envioTimeoutMs: numero(10_000, 1, 60_000), shutdownMs: numero(20_000, 1000, 60_000),
 })
 export type ConfigWorker = z.infer<typeof configSchema>
@@ -89,7 +91,7 @@ export function carregarConfigWorker(env: Record<string, string | undefined>, no
   if (nodeVersion.split(".")[0] !== "24") throw new MensageriaError("CONFIG_INVALIDA")
   const parsed = configSchema.safeParse({ ambiente: env.GASTOS_WORKER_ENV, databaseUrl: env.GASTOS_WORKER_DATABASE_URL,
     modo: env.GASTOS_WORKER_MODE, concorrencia: env.GASTOS_WORKER_CONCURRENCY, leaseMs: env.GASTOS_WORKER_LEASE_MS,
-    pollMs: env.GASTOS_WORKER_POLL_MS, envioTimeoutMs: env.GASTOS_WORKER_SEND_TIMEOUT_MS, shutdownMs: env.GASTOS_WORKER_SHUTDOWN_MS,
+    ociosoMs: env.GASTOS_WORKER_OCIOSO_MS, pollMs: env.GASTOS_WORKER_POLL_MS, envioTimeoutMs: env.GASTOS_WORKER_SEND_TIMEOUT_MS, shutdownMs: env.GASTOS_WORKER_SHUTDOWN_MS,
     bancoHomologacao: env.GASTOS_WORKER_APPROVED_DATABASE })
   if (!parsed.success) throw new MensageriaError("CONFIG_INVALIDA")
   const c = parsed.data, url = new URL(c.databaseUrl), local = ehHostLocalOuLoopback(url.hostname)
@@ -205,12 +207,14 @@ export async function processarClaim(db: MensageriaClient, claim: Claim, config:
   }
 }
 
-export type EventoWorker = { evento: "INICIO" | "PULSO" | "FALHA" | "PARADA"; codigo?: string; versao: "g006-1"; metricas?: Record<string, number> }
+export type EventoWorker = { evento: "INICIO" | "PULSO" | "OCIOSO" | "FALHA" | "PARADA"; codigo?: string; versao: "g006-1"; metricas?: Record<string, number> }
 
 export async function rodarWorker(db: MensageriaClient, config: ConfigWorker, options: {
   signal: AbortSignal; once?: boolean; envio?: DependenciasEnvio; observar?: (evento: EventoWorker) => void;
   /** G008: processador de STAGING e tarefas por ciclo (respostas conversacionais, reconciliação). */
-  staging?: ProcessadorStaging; aposCiclo?: (signal: AbortSignal) => Promise<void>;
+  staging?: ProcessadorStaging; aposCiclo?: (signal: AbortSignal) => Promise<void | { pendentes: number }>;
+  /** Só com `ociosoMs`: consome o aviso de mensagem nova (workers/gastos/sinal-trabalho.ts). */
+  consumirSinal?: () => boolean;
 }) {
   await validarPapelWorker(db)
   const envioAtivo = config.modo === "SIMULADO" || config.modo === "OFICIAL"
@@ -230,9 +234,12 @@ export async function rodarWorker(db: MensageriaClient, config: ConfigWorker, op
       catch (error) { observar({ evento: "FALHA", versao: "g006-1", codigo: codigoRedigido(error) }) }
     }
   })()
+  let ultimoTrabalho = Date.now()
   try {
     do {
       try {
+        // Antes de olhar a fila: um aviso criado depois daqui continua no disco e é visto na próxima volta.
+        if (options.consumirSinal?.()) ultimoTrabalho = Date.now()
         await db.$executeRaw`UPDATE gastos_worker_pulsos SET "ultimoPulso"=clock_timestamp() WHERE id=${owner}`
         if (envioAtivo) await prepararOutbox(db)
         const resultados = await Promise.allSettled(Array.from({ length: config.concorrencia }, async () => {
@@ -240,13 +247,19 @@ export async function rodarWorker(db: MensageriaClient, config: ConfigWorker, op
           const claim = await claimJob(db, owner, config.leaseMs, envioAtivo)
           if (claim) await processarClaim(db, claim, config, options.envio, options.signal, options.staging)
         }))
-        if (options.aposCiclo && !options.signal.aborted) await options.aposCiclo(options.signal)
+        const apos = options.aposCiclo && !options.signal.aborted ? await options.aposCiclo(options.signal) : undefined
         const falhou = resultados.find(r => r.status === "rejected")
         if (falhou?.status === "rejected") throw falhou.reason
-        observar({ evento: "PULSO", versao: "g006-1", metricas: await metricasWorker(db) })
+        const metricas: Record<string, number> = await metricasWorker(db)
+        observar({ evento: "PULSO", versao: "g006-1", metricas })
+        // Tentativa futura (RETENTAVEL) e resposta por enviar também são trabalho: o processo espera por elas.
+        const naFila = (metricas.PRONTO ?? 0) + (metricas.PROCESSANDO ?? 0) + (metricas.RETENTAVEL ?? 0) + (apos?.pendentes ?? 0)
+        if (naFila > 0) ultimoTrabalho = Date.now()
+        if (config.ociosoMs && Date.now() - ultimoTrabalho >= config.ociosoMs) { observar({ evento: "OCIOSO", versao: "g006-1" }); break }
       } catch (error) {
         observar({ evento: "FALHA", versao: "g006-1", codigo: codigoRedigido(error) })
-        if (options.once) throw new MensageriaError(codigoRedigido(error))
+        // Sob demanda: falhando há todo o tempo de espera, sai com erro e o systemd tenta de novo cada vez mais espaçado.
+        if (options.once || (config.ociosoMs && Date.now() - ultimoTrabalho >= config.ociosoMs)) throw new MensageriaError(codigoRedigido(error))
       }
       if (options.once || options.signal.aborted) break
       try { await esperar(config.pollMs, undefined, { signal: options.signal }) } catch { break }

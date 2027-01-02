@@ -3,6 +3,7 @@
 import { PrismaClient } from "../../generated/prisma"
 import { carregarConfigWorker, healthWorker, rodarWorker } from "../../lib/gastos/worker"
 import { codigoRedigido } from "../../lib/gastos/messaging-types"
+import { consumirSinal } from "./sinal-trabalho"
 
 async function main() {
   const config = carregarConfigWorker(process.env)
@@ -43,6 +44,7 @@ async function main() {
         : null
       try {
         await rodarWorker(db, config, { signal: parar.signal, once: process.argv.includes("--once"), observar,
+          ...(config.ociosoMs ? { consumirSinal } : {}),
           ...(assistente ? { staging: assistente.staging, aposCiclo: assistente.aposCiclo, envio: assistente.envio } : {}) })
       } finally { await assistente?.encerrar() }
     }

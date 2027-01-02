@@ -9,6 +9,12 @@ const mocks = vi.hoisted(() => ({
   registrarRecebimentoMistoOSV3: vi.fn(),
 }));
 vi.mock("@/lib/operacoes-v3/pdv-servico-actions", () => mocks);
+// A recusa volta escrita, nunca como exceção.
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => ({
+  estornarRecebimentoOSV3ComResultado: (...a: unknown[]) =>
+    Promise.resolve(mocks.estornarRecebimentoOSV3(...a)).then((valor: unknown) => ({ ok: true, valor }), (e: Error) => ({ ok: false, mensagem: e.message })),
+}));
+vi.mock("@/lib/operacoes-v3/caixa-os-actions", () => ({ sessoesCaixaParaReceberOSV3: vi.fn(async () => []) }));
 
 import { PdvServicoV3 } from "@/components/operacoes-v3/pages/PdvServicoV3";
 import { OperacoesV3Context, type OperacoesV3ContextValue } from "@/components/operacoes-v3/context/OperacoesV3Context";
@@ -45,6 +51,8 @@ const ctxBase = (ordens: OrdemServico[], selectedOsId: string): OperacoesV3Conte
   storeId: "loja-qa",
   activeScreen: "pdv-servico",
   selectedOsId,
+  osAbaInicial: null,
+  consumirOsAbaInicial: vi.fn(),
   navigate: vi.fn(),
   openOS: vi.fn(),
   ordens,
@@ -54,6 +62,9 @@ const ctxBase = (ordens: OrdemServico[], selectedOsId: string): OperacoesV3Conte
   reload: vi.fn(),
   mudarStatus: vi.fn(async () => true),
   abrirNovaOS: vi.fn(),
+  abrirNovoOrcamento: vi.fn(),
+  orcamentoDrawerId: null,
+  setOrcamentoDrawerId: vi.fn(),
   notificar: vi.fn(),
   acaoEmConstrucao: vi.fn(),
   podeVerCustos: false,

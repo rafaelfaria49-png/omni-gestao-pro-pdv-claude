@@ -166,3 +166,31 @@ describe("mergeSalesById — marcadores client-only nunca voltam do servidor", (
     expect(remoteRow!.syncPending).toBeUndefined()
   })
 })
+
+describe("mergeSalesById — valores corrigidos no servidor", () => {
+  const pb = (v: Partial<SaleRecord["paymentBreakdown"]>) => ({ dinheiro: 0, pix: 0, cartaoDebito: 0, cartaoCredito: 0, carne: 0, aPrazo: 0, creditoVale: 0, ...v })
+
+  it("forma de pagamento corrigida chega ao terminal que vendeu (a gaveta usa a cópia local)", () => {
+    for (const clientSaleId of [undefined, "c-1"]) {
+      const local = [venda({ id: "VDA-2026-0001", status: "concluida", clientSaleId })]
+      const remote = [venda({ id: "VDA-2026-0001", status: "concluida", clientSaleId, paymentBreakdown: pb({ pix: 24 }) })]
+      const merged = mergeSalesById(local, remote)
+      expect(merged[0]!.paymentBreakdown).toMatchObject({ dinheiro: 0, pix: 24 })
+      // Convergiu: a próxima leitura igual não troca a referência.
+      expect(mergeSalesById(merged, remote)).toBe(merged)
+    }
+  })
+
+  it("itens corrigidos: total novo entra, linhas locais ficam", () => {
+    const local = [venda({ id: "V1", status: "concluida" })]
+    const remote = [venda({ id: "V1", status: "concluida", total: 30, lines: [], paymentBreakdown: pb({ dinheiro: 30 }) })]
+    const merged = mergeSalesById(local, remote)
+    expect(merged[0]!.total).toBe(30)
+    expect(merged[0]!.lines).toBe(local[0]!.lines)
+  })
+
+  it("registro legado sem formas gravadas não zera o pagamento local", () => {
+    const local = [venda({ id: "V1", status: "concluida" })]
+    expect(mergeSalesById(local, [venda({ id: "V1", status: "concluida", paymentBreakdown: pb({}) })])).toBe(local)
+  })
+})

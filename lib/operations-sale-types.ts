@@ -108,6 +108,8 @@ export interface SaleRecord {
    * valor aplicado à venda (`paymentBreakdown.dinheiro`). Ausente = sem troco.
    */
   cashTendered?: number
+  /** Em quantas vezes passou cada crédito. Ausente = tudo à vista. Não altera valores da venda. */
+  cartaoCreditoParcelas?: { valor: number; parcelas: number }[]
   /** Auditoria: operador do caixa (id local do dispositivo). */
   cashierId?: string
   /** Sessão de caixa ativa no momento da venda (persiste no payload JSON da Venda). */

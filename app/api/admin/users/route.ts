@@ -29,7 +29,14 @@ export async function GET(req: Request) {
   const allowed = (session.user.allowedStoreIds ?? []).filter((sid) => canUseModule(session, "settings", sid))
   if (requested && !isPlatformSession(session) && !allowed.includes(requested)) return error("Unidade não permitida.", 403)
   const ids = requested ? [requested] : allowed
-  const scope: Prisma.AdminUserWhereInput = isPlatformSession(session) ? {} : {
+  // Mesma regra de acesso do login (`auth.ts`): plataforma acessa todas; senão, vínculos; sem vínculo, a loja padrão.
+  const comAcessoA = (storeId: string): Prisma.AdminUserWhereInput => ({ OR: [
+    { accessScope: "PLATFORM" },
+    { accessScope: null, role: { in: ["ADMIN", "SUPER_ADMIN"] } },
+    { adminUserStores: { some: { storeId } } },
+    { lojaId: storeId, adminUserStores: { none: {} } },
+  ] })
+  const scope: Prisma.AdminUserWhereInput = isPlatformSession(session) ? (requested ? comAcessoA(requested) : {}) : {
     role: { notIn: ["ADMIN", "GERENTE", "SUPER_ADMIN"] },
     adminUserStores: { none: { storeId: { notIn: allowed } } },
     AND: [
@@ -40,7 +47,24 @@ export async function GET(req: Request) {
   }
   try {
     const users = await prisma.adminUser.findMany({ where: scope, select: userSelect, orderBy: { name: "asc" } })
-    return NextResponse.json({ ok: true, users: users.map(({ adminUserStores, ...u }) => ({ ...u, storeIds: adminUserStores.map((s) => s.storeId) })) })
+    // Quem é da loja vê também os administradores e gerentes dela, só para leitura e sem e-mail:
+    // eles são criados e alterados pela plataforma. Conta da plataforma não aparece.
+    const gestores = isPlatformSession(session) ? [] : await prisma.adminUser.findMany({
+      where: { AND: [
+        { OR: [{ accessScope: "STORE", role: { in: ["ADMIN", "GERENTE"] } }, { accessScope: null, role: "GERENTE" }] },
+        { OR: [{ adminUserStores: { some: { storeId: { in: ids } } } }, { lojaId: { in: ids }, adminUserStores: { none: {} } }] },
+      ] },
+      select: { id: true, name: true, role: true, active: true, lojaId: true, adminUserStores: { select: { storeId: true } } },
+      orderBy: { name: "asc" },
+    })
+    return NextResponse.json({
+      ok: true,
+      users: users.map(({ adminUserStores, ...u }) => ({ ...u, storeIds: adminUserStores.map((s) => s.storeId) })),
+      gestores: gestores.map(({ adminUserStores, lojaId, ...g }) => {
+        const lojas = adminUserStores.length ? adminUserStores.map((s) => s.storeId) : lojaId ? [lojaId] : []
+        return { ...g, storeIds: lojas.filter((sid) => allowed.includes(sid)) }
+      }),
+    })
   } catch { return error("Falha ao consultar usuários.", 500) }
 }
 

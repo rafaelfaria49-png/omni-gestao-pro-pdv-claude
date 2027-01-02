@@ -275,6 +275,46 @@ export async function definirPoliticaPinGlobal(ator: Ator, input: { storeId: str
   })
 }
 
+/**
+ * Para a tela da loja: a pessoa pode liberar supervisores aqui? E quem da equipe já criou a própria
+ * senha mas ainda não vale nesta loja? Só id e nome, e só para quem administra a loja.
+ */
+export async function pendentesDeLiberacao(atorId: string, storeId: string): Promise<{ podeLiberar: boolean; aguardando: Array<{ id: string; nome: string }> }> {
+  const fechado = { podeLiberar: false, aguardando: [] }
+  if (!storeId || !(await supervisorIndividualInstalado())) return fechado
+  const quem = await carregarConta(prisma, atorId, storeId)
+  if (!podeAdministrarLoja(quem, storeId)) return fechado
+  const [validos, credenciais] = await Promise.all([
+    listarSupervisoresDaLoja(storeId),
+    prisma.supervisorCredential.findMany({
+      where: {
+        active: true,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        adminUser: { active: true, OR: [{ lojaId: storeId }, { adminUserStores: { some: { storeId } } }] },
+      },
+      select: {
+        adminUser: {
+          select: {
+            id: true, name: true, role: true, accessScope: true, lojaId: true, active: true, mustChangePassword: true,
+            adminUserStores: { where: { storeId }, select: { storeId: true } },
+            _count: { select: { adminUserStores: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+  ])
+  const jaValem = new Set(validos.map((v) => v.id))
+  return {
+    podeLiberar: true,
+    aguardando: credenciais
+      .map((c) => c.adminUser)
+      .filter((a) => !jaValem.has(a.id) && contaPodeSerSupervisor(a) && contaPertenceALoja(a, storeId) && (a.id === atorId || !ehPlataforma(a)))
+      .map((a) => ({ id: a.id, nome: a.name.trim() || "Supervisor" })),
+  }
+}
+
 /** Situação do PRÓPRIO supervisor (sem hash). */
 export async function minhaCredencial(atorId: string): Promise<{ temPin: boolean; ativa: boolean; expiraEm: Date | null; bloqueadoAte: Date | null; lojas: string[] } | null> {
   if (!(await supervisorIndividualInstalado())) return null

@@ -79,6 +79,7 @@ import {
   type FormaRecebimentoV3,
   type PagamentoV3,
   type RecebimentoIntencaoV3,
+  parcelasDaLinhaV3,
   type SplitLinhaV3,
 } from "./payment-model";
 import {
@@ -112,6 +113,7 @@ import {
   type RecusaComercialMistaV3,
   type ResultadoRecebimentoMistoV3,
 } from "./recebimento-misto-service";
+import { diaNaLojaV3 } from "./datas-operacionais-model";
 import { avaliarElegibilidadeComercialV3, lerMotivoRecusaComercialV3, RecebimentoInelegivelErroV3, type MotivoRecusaComercialV3 } from "./elegibilidade-comercial";
 import { enqueueOsLoyaltyReversalInTx, syncOsLoyaltyAccrualInTx } from "@/lib/loyalty/server/os-hook";
 import { triggerLoyaltyQueueBestEffort } from "@/lib/loyalty/server/queue-trigger";
@@ -277,6 +279,7 @@ interface TituloOSResolvido {
   total: number;
   recebido: number;
   saldo: number;
+  ultimoRecebimento?: number;
 }
 
 // Correção 2A.1: CHAVE ÚNICA por OS (idêntica à do adapter V2, `os-faturamento:*`).
@@ -296,7 +299,10 @@ async function resolverTituloOS(storeId: string, osId: string, loaded: OSCarrega
   const titulo = await getContaReceberByLocalKey(storeId, localKey);
   if (!titulo) return { localKey, total, recebido: 0, saldo: total };
   const recebido = sumPagamentosFromHistoricoPayload(titulo.payload);
-  return { localKey, total: money(titulo.valor), recebido, saldo: Math.max(0, money(titulo.valor) - recebido) };
+  // Mesma identidade usada por `estornarRecebimentoOSV3`: o valor que a confirmação mostra é o que volta.
+  const ledger = pagamentosAtivosDoHistorico((titulo.payload as Record<string, unknown> | null)?.historico);
+  const ultimoRecebimento = ledger.ambiguo ? undefined : ledger.ativos[ledger.ativos.length - 1]?.valor;
+  return { localKey, total: money(titulo.valor), recebido, saldo: Math.max(0, money(titulo.valor) - recebido), ultimoRecebimento };
 }
 
 /** Estado de pagamento atual da OS (com o título já garantido). Leitura para a tela do PDV. */
@@ -328,7 +334,7 @@ export async function lerPagamentoOSV3(
     }
     confirmacaoBloqueada = !autorizada;
   }
-  return { ...mirror, sessao, aPrazo: aPrazoVisivelV3(loaded.payload, mirror.saldo), pendenciaConfirmacao: autorizada ? pendencia : null, confirmacaoBloqueada };
+  return { ...mirror, ultimoRecebimento: t.ultimoRecebimento, sessao, aPrazo: aPrazoVisivelV3(loaded.payload, mirror.saldo), pendenciaConfirmacao: autorizada ? pendencia : null, confirmacaoBloqueada };
 
 }
 
@@ -369,6 +375,7 @@ export interface ReceberOSInputV3 {
   /** Forma única (compat). */
   valor?: number;
   forma?: FormaRecebimentoV3;
+  parcelasCartao?: number;
   /** Split: várias formas num MESMO recebimento (a soma é o valor recebido). */
   linhas?: SplitLinhaV3[];
   sessaoId: string;
@@ -468,10 +475,10 @@ async function replayRecebimentoOSV3(
 /** Normaliza a entrada em linhas de split (forma única vira 1 linha). */
 function normalizarLinhasV3(input: ReceberOSInputV3): SplitLinhaV3[] {
   if (Array.isArray(input.linhas) && input.linhas.length > 0) {
-    return input.linhas.map((l) => ({ forma: l.forma, valor: money(l.valor) })).filter((l) => l.valor > 0);
+    return input.linhas.map((l) => ({ forma: l.forma, valor: money(l.valor), ...parcelasDaLinhaV3(l) })).filter((l) => l.valor > 0);
   }
   if (input.forma && typeof input.valor === "number") {
-    return [{ forma: input.forma, valor: money(input.valor) }];
+    return [{ forma: input.forma, valor: money(input.valor), ...parcelasDaLinhaV3(input) }];
   }
   return [];
 }
@@ -516,6 +523,7 @@ export async function receberOSNoCaixaV3(storeId: string, osId: string, input: O
   const entrada: ReceberOSInputV3 = {
     valor: input?.valor,
     forma: input?.forma,
+    parcelasCartao: input?.parcelasCartao,
     linhas: input?.linhas,
     sessaoId: input?.sessaoId,
     intencao: input?.intencao,
@@ -664,7 +672,7 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
       codigo,
       cliente: os.cliente?.nome ?? "",
       total: totalCobravelV3(os),
-      vencimento: ((payload.aberturaV3 as { pagamentoPrevisto?: { vencimentoPrevisto?: string } } | undefined)?.pagamentoPrevisto?.vencimentoPrevisto) || dataHora,
+      vencimento: ((payload.aberturaV3 as { pagamentoPrevisto?: { vencimentoPrevisto?: string } } | undefined)?.pagamentoPrevisto?.vencimentoPrevisto) || diaNaLojaV3(dataHora),
     });
     if (!tituloSnapshot) throw new RecusaRecebimentoImediatoV3("Esta OS não tem valor a cobrar. Gere/aprove o orçamento antes de receber.");
     const localKey = localKeyContaReceberOSV3(sid, id);
@@ -677,7 +685,7 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
     if (input.saldoEsperado !== undefined && input.saldoEsperado !== null) {
       const esperadoCentavos = Math.round(Number(input.saldoEsperado) * 100);
       if (!Number.isFinite(esperadoCentavos) || esperadoCentavos !== Math.round(saldoSnapshot * 100)) {
-        throw new RecusaRecebimentoImediatoV3(`O saldo desta OS mudou (agora R$ ${saldoSnapshot.toFixed(2)}). Atualize e confirme de novo.`);
+        throw new RecusaRecebimentoImediatoV3(`O saldo desta OS mudou (agora R$ ${saldoSnapshot.toFixed(2).replace(".", ",")}). Atualize e confirme de novo.`);
       }
     }
     const veredito = validarSplitV3(linhas, saldoSnapshot);
@@ -744,6 +752,7 @@ async function executarRecebimentoImediatoOSV3(storeId: string, osId: string, in
             tituloId: tituloRow.id,
             localKey,
             formaPagamento: l.forma,
+            ...parcelasDaLinhaV3(l),
             intencao: intencaoLabel,
             op: op,
             operacaoId,

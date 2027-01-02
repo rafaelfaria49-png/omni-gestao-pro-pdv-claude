@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CalendarRange, KanbanSquare, Plus, Search, Table2 } from "lucide-react";
+import { KanbanSquare, Plus, Search, Table2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { OrdemServico } from "@/types/os";
 import {
@@ -18,20 +18,17 @@ import { StatusBadgeV3 } from "../components/StatusBadgeV3";
 import { PaymentBadgeV3 } from "../components/PaymentBadgeV3";
 import { EmptyStateV3 } from "../components/EmptyStateV3";
 import { ButtonV3 } from "../components/UiV3";
-import { ConstructionBadgeV3 } from "../components/ConstructionBadgeV3";
 import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { SCREEN_COPY } from "../data/screen-copy";
 import { formatBRL, formatRelativo } from "../lib/format";
-import { matchOrdem, orcamentoTotal, type PagamentoEstado } from "../lib/os-derive";
-import { lerPagamentoV3 } from "@/lib/operacoes-v3/payment-model";
+import { matchOrdem, orcamentoTotal, pagamentoEstado } from "../lib/os-derive";
 
-type Tab = "kanban" | "lista" | "calendario";
+type Tab = "kanban" | "lista";
 
 const TABS: { id: Tab; label: string; icon: typeof KanbanSquare }[] = [
   { id: "kanban", label: "Kanban", icon: KanbanSquare },
   { id: "lista", label: "Lista", icon: Table2 },
-  { id: "calendario", label: "Calendário", icon: CalendarRange },
 ];
 
 const inputCls =
@@ -124,15 +121,8 @@ export function FilaOSV3() {
         <LoadingBlockV3 />
       ) : tab === "kanban" ? (
         <KanbanView ordens={filtradas} onOpen={openOS} mudarStatus={mudarStatus} notificar={notificar} />
-      ) : tab === "lista" ? (
-        <ListaView ordens={listadas} onOpen={openOS} />
       ) : (
-        <EmptyStateV3
-          icon={<CalendarRange className="h-8 w-8" />}
-          titulo="Calendário em construção"
-          descricao="A visão de agenda por dia/técnico chega numa fase futura — sem datas fictícias aqui."
-          acao={<ConstructionBadgeV3 />}
-        />
+        <ListaView ordens={listadas} onOpen={openOS} />
       )}
     </SectionShellV3>
   );
@@ -271,8 +261,6 @@ function ListaView({
           </thead>
           <tbody>
             {ordens.map((os) => {
-              const pagV3 = lerPagamentoV3(os);
-              const pagEstado: PagamentoEstado = pagV3.status === "sem_cobranca" ? "sem-cobranca" : pagV3.status;
               const equip =
                 [os.equipamento?.marca, os.equipamento?.modelo].filter(Boolean).join(" ").trim() ||
                 os.equipamento?.tipo ||
@@ -287,7 +275,7 @@ function ListaView({
                   <td className="max-w-[160px] truncate px-2.5 py-2 text-foreground">{os.cliente?.nome ?? "—"}</td>
                   <td className="max-w-[160px] truncate px-2.5 py-2 text-muted-foreground">{equip}</td>
                   <td className="px-2.5 py-2"><StatusBadgeV3 status={statusV3FromOS(os)} /></td>
-                  <td className="px-2.5 py-2"><PaymentBadgeV3 estado={pagEstado} showValor={false} /></td>
+                  <td className="px-2.5 py-2"><PaymentBadgeV3 estado={pagamentoEstado(os)} showValor={false} /></td>
                   <td className="max-w-[120px] truncate px-2.5 py-2 text-muted-foreground">{os.tecnico?.nome ?? "—"}</td>
                   <td className="whitespace-nowrap px-2.5 py-2 text-right text-muted-foreground">
                     {os.sla?.prazo ? formatRelativo(os.sla.prazo) : "—"}

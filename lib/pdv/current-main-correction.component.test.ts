@@ -34,6 +34,7 @@ vi.mock("@/lib/operations-store", () => ({ useOperationsStore: () => ({
   inventory: runtime.inventory, caixa: runtime.caixa, sales: runtime.sales,
   finalizeSaleTransaction: runtime.finalize, setInventory: runtime.noop,
   getSaldoCreditoCliente: () => 0, sincronizarCreditoLocal: runtime.noop,
+  checkCatalog: async () => undefined, watchCatalogSync: () => () => undefined,
 }) }))
 vi.mock("@/lib/store-settings-provider", () => ({ useStoreSettings: () => ({
   pdvParams: runtime.params, blob: { pdvParams: runtime.params }, hydrated: true,

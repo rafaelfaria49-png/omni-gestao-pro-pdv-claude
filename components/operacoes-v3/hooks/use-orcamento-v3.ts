@@ -11,12 +11,15 @@
 import { useCallback, useState } from "react";
 import type { OrdemServico } from "@/types/os";
 import {
-  aprovarOrcamentoV3,
-  enviarOrcamentoV3,
-  gerarOrcamentoDaOS,
-  recusarOrcamentoV3,
-  salvarOrcamentoV3,
-} from "@/lib/operacoes-v3/orcamento-actions";
+  aprovarOrcamentoV3ComResultado,
+  enviarOrcamentoV3ComResultado,
+  gerarOrcamentoDaOSV3ComResultado,
+  recusarOrcamentoV3ComResultado,
+  salvarOrcamentoV3ComResultado,
+} from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import type { ResultadoAcaoV3 } from "@/lib/operacoes-v3/resultado-acao";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
+import { valorOuErroV3 } from "../lib/resultado";
 import type { SalvarOrcamentoV3Input } from "@/lib/operacoes-v3/orcamento-model";
 
 export type OrcamentoAcaoV3 = "gerar" | "salvar" | "enviar" | "aprovar" | "recusar";
@@ -40,18 +43,18 @@ export function useOrcamentoV3(
   const [error, setError] = useState<string | null>(null);
 
   const run = useCallback(
-    async (acao: OrcamentoAcaoV3, fn: (sid: string, id: string) => Promise<OrdemServico>) => {
+    async (acao: OrcamentoAcaoV3, fn: (sid: string, id: string) => Promise<ResultadoAcaoV3<OrdemServico>>) => {
       const sid = (storeId ?? "").trim();
       const id = (osId ?? "").trim();
       if (!sid || !id) return false;
       setPending(acao);
       setError(null);
       try {
-        const updated = await fn(sid, id);
+        const updated = valorOuErroV3(await fn(sid, id));
         onSuccess?.(updated);
         return true;
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Não foi possível concluir a ação do orçamento.");
+        setError(mensagemErroCadastro(e, "Não foi possível concluir a ação do orçamento."));
         return false;
       } finally {
         setPending(null);
@@ -60,15 +63,15 @@ export function useOrcamentoV3(
     [storeId, osId, onSuccess],
   );
 
-  const gerar = useCallback(() => run("gerar", gerarOrcamentoDaOS), [run]);
+  const gerar = useCallback(() => run("gerar", gerarOrcamentoDaOSV3ComResultado), [run]);
   const salvar = useCallback(
-    (input: SalvarOrcamentoV3Input) => run("salvar", (sid, id) => salvarOrcamentoV3(sid, id, input)),
+    (input: SalvarOrcamentoV3Input) => run("salvar", (sid, id) => salvarOrcamentoV3ComResultado(sid, id, input)),
     [run],
   );
-  const enviar = useCallback(() => run("enviar", enviarOrcamentoV3), [run]);
-  const aprovar = useCallback(() => run("aprovar", aprovarOrcamentoV3), [run]);
+  const enviar = useCallback(() => run("enviar", enviarOrcamentoV3ComResultado), [run]);
+  const aprovar = useCallback(() => run("aprovar", aprovarOrcamentoV3ComResultado), [run]);
   const recusar = useCallback(
-    (motivo?: string) => run("recusar", (sid, id) => recusarOrcamentoV3(sid, id, motivo)),
+    (motivo?: string) => run("recusar", (sid, id) => recusarOrcamentoV3ComResultado(sid, id, motivo)),
     [run],
   );
 

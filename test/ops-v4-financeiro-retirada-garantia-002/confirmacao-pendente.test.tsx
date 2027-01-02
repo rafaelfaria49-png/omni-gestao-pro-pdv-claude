@@ -6,6 +6,11 @@ vi.mock("@/lib/operacoes-v3/pdv-servico-actions", () => ({
   lerPagamentoOSV3: m.ler, receberOSV3: m.receber,
   registrarRecebimentoMistoOSV3: m.misto, estornarRecebimentoOSV3: m.estornar,
 }));
+// A recusa volta escrita, nunca como exceção.
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => ({
+  estornarRecebimentoOSV3ComResultado: (...a: unknown[]) =>
+    Promise.resolve(m.estornar(...a)).then((valor: unknown) => ({ ok: true, valor }), (e: Error) => ({ ok: false, mensagem: e.message })),
+}));
 import { usePdvServicoV3 } from "@/components/operacoes-v3/hooks/use-pdv-servico-v3";
 
 const leitura = { total: 420, recebido: 0, saldo: 420, status: "aberto", sessao: { aberta: true, sessaoId: "sessao-original" }, aPrazo: null };

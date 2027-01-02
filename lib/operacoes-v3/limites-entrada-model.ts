@@ -35,6 +35,11 @@ export const checklistEntradaSchemaV3 = z
   .array(z.object({ id: z.union([z.string(), z.number()]), label: z.union([textoCurto, z.number()]), estado: z.unknown() }).passthrough())
   .max(L.itensChecklist);
 
+/** Lista única da entrada: só os itens que mudaram (id → estado). */
+export const entradaUnicaSchemaV3 = z
+  .record(textoCurto, z.enum(["ok", "ruim", "nao_testado"]))
+  .refine((m) => Object.keys(m).length <= L.itensChecklist, { message: "too_big" });
+
 export const senhaAcessoriosSchemaV3 = z
   .object({ senha: z.string().max(L.senha).nullish(), senhaTipo: z.unknown(), acessorios: z.array(textoCurto).max(L.acessorios).nullish() })
   .passthrough();

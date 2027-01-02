@@ -20,6 +20,7 @@ import {
   inspecionarPromptInjectionMidia,
   LIMITES_MIDIA,
   MIMES_DOCUMENTO_ACEITOS,
+  semCreditoNoProvedor,
   SITUACOES_PAGAMENTO_DOCUMENTO,
   TIPOS_DOCUMENTO_FINANCEIRO,
   type CodigoErroMidia,
@@ -653,7 +654,8 @@ export function criarProviderDocumentoOpenAI(
           }),
         })
 
-        if (res.status === 429 || res.status >= 500) {
+        const semCredito = await semCreditoNoProvedor(res)
+        if (!semCredito && (res.status === 429 || res.status >= 500)) {
           return erroProvider(
             "PROVEDOR_ERRO_TEMPORARIO",
             true,
@@ -661,11 +663,11 @@ export function criarProviderDocumentoOpenAI(
           )
         }
 
-        if (res.status === 401 || res.status === 403) {
+        if (semCredito || res.status === 401 || res.status === 403) {
           return erroProvider(
             "PROVEDOR_INDISPONIVEL",
             false,
-            "O serviço de leitura de documentos não pôde ser autenticado. Informe os dados do lançamento em texto."
+            "A leitura de fotos e documentos não está disponível no momento. Informe os dados do lançamento em texto."
           )
         }
 

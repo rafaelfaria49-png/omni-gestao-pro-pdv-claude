@@ -24,6 +24,9 @@ on:
       - "scripts/aparelhos/prepare-pg.mjs"
       - "scripts/ci/run-gestor-money-pg-suites.mjs"
       - "scripts/ci/gestor-money/**"
+      - "scripts/selfhost/*gestor-money*"
+      - "scripts/gestor-money-whatsapp-ops.ts"
+      - "docs/deploy/selfhost/omni-gestao.service"
       - "vitest.config.ts"
       - "package.json"
       - "package-lock.json"
@@ -72,6 +75,9 @@ jobs:
       - name: Suítes PostgreSQL do Gestor Money
         run: node scripts/ci/run-gestor-money-pg-suites.mjs 2>&1 | tee gestor-money-pg.log; exit ${PIPESTATUS[0]}
         shell: bash
+      # Liga/desliga de verdade num systemd real: a máquina é descartável e o serviço é um substituto sem banco.
+      - name: Serviço sob demanda no systemd (liga, atende, dorme, falha, desliga)
+        run: sudo -E env "PATH=$PATH" bash scripts/ci/gestor-money/systemd-sob-demanda.sh
       - name: Arquivar log
         if: always()
         uses: actions/upload-artifact@v4

@@ -289,7 +289,7 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
     }
   });
 
-  test("P7 — Edição completa e Central de Correção no skin da V3 (claro/escuro); Central em leitura", async ({ page }) => {
+  test("P7 — Edição completa no skin da V3 (claro/escuro); Central desligada não aparece", async ({ page }) => {
     const dir = (process.env.POLISH_SHOTS_DIR ?? "").trim();
     for (const tema of ["classic", "black"] as const) {
       for (const [nome, w, h] of [["1366x768", 1366, 768], ["mobile-375x812", 375, 812]] as [string, number, number][]) {
@@ -299,8 +299,11 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
         await nav.getByRole("button", { name: "Fila de OS", exact: true }).click();
         await page.getByText("POL-0001").first().click();
         await expect(page.getByRole("navigation", { name: "Módulos principais" })).toHaveCount(0);
-        for (const [botao, dialogo, arquivo] of [["Editar OS", /Editar OS/, "edicao-completa"], ["Central de Correção", /Central de Correção/, "central-correcao"]] as const) {
-          await page.getByRole("button", { name: botao, exact: false }).first().click();
+        for (const [botao, dialogo, arquivo] of [[/Editar O\.S\./, /Editar OS/, "edicao-completa"]] as const) {
+          // No computador é um menu; no celular, a folha "Mais opções".
+          await page.getByRole("button", { name: w < 640 ? "Mais opções" : "Mais", exact: true }).click();
+          await expect(page.getByRole(w < 640 ? "button" : "menuitem", { name: /Corrigir itens ou pagamento/ })).toHaveCount(0);
+          await page.getByRole(w < 640 ? "button" : "menuitem", { name: botao }).click();
           const dlg = page.getByRole("dialog", { name: dialogo });
           await expect(dlg).toBeVisible();
           await expect(dlg.getByText(/^Carregando/)).toHaveCount(0, { timeout: 15_000 });
@@ -313,7 +316,9 @@ test.describe("OPS-V3-PREMIUM-PRODUCTION-POLISH-001", () => {
           await page.keyboard.press("Escape");
           await expect(dlg).toBeHidden();
         }
-        // Editor de garantias (inline no workspace): ação no padrão V3, nunca a primária vermelha global.
+        await page.getByRole("tab", { name: /^Entrega e garantia/ }).click();
+        await page.getByRole("region", { name: "Garantia" }).getByRole("button", { name: /^(Escolher garantia|Alterar)$/ }).click();
+        // Editor de garantias (na aba Entrega e garantia): ação no padrão V3, nunca a primária vermelha global.
         const salvarGarantia = page.getByRole("button", { name: "Salvar garantia" }).first();
         await salvarGarantia.scrollIntoViewIfNeeded();
         await expect(salvarGarantia).toBeVisible();

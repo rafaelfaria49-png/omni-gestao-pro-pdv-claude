@@ -4,8 +4,8 @@
  * O GOAL proíbe "ligar botão": uma ação só perde o "Em breve" quando existe backend
  * real, autorização quando destrutiva, efeito correto e auditoria. Este teste trava
  * justamente as ligações — que a Conferência fala com as rotas que JÁ existem, que o
- * estorno passa pelo step-up antes do POST, e que Troca/Devolução continuam fora com
- * razão estrutural em vez de promessa.
+ * estorno passa pelo step-up antes do POST, e que correção, troca e devolução usam as
+ * telas e rotas já existentes.
  *
  * A lógica em si tem teste de comportamento próprio:
  *   · `lib/caixa/conferencia-acoes.test.ts`   — política do menu
@@ -32,19 +32,19 @@ const mapper = ler("../../../lib/vendas/venda-cupom-mapper.ts")
 const arquivoGeral = ler("../vendas/vendas-arquivo-geral.tsx")
 const rotaCancelar = ler("../../../app/api/vendas/[id]/cancelar/route.ts")
 const rotaSessao = ler("../../../app/api/ops/caixa/sessao-detalhe/route.ts")
+const rotaFechar = ler("../../../app/api/ops/caixa/fechar/route.ts")
 const fiscalMachine = ler("../../../lib/fiscal/venda-fiscal-state-machine.ts")
-const resumoLib = ler("../../../lib/caixa-fechamento-resumo.ts")
 
 const ocorrencias = (h: string, n: string) => h.split(n).length - 1
 
-describe("A. menu ⋮ — estrutura do GOAL §26 (VER · DOCUMENTO · PÓS-VENDA · CRÍTICO)", () => {
+describe("A. menu ⋮ — estrutura do GOAL §26 (VER · DOCUMENTO · CORRIGIR · PÓS-VENDA · CRÍTICO)", () => {
   const menu = conferencia.slice(
     conferencia.indexOf("<DropdownMenuContent"),
     conferencia.indexOf("</DropdownMenuContent>"),
   )
 
-  it("os quatro grupos aparecem na ordem do GOAL", () => {
-    const ordem = ["Ver", "Documento", "Pós-venda", "Crítico"].map((g) =>
+  it("os grupos aparecem na ordem", () => {
+    const ordem = ["Ver", "Documento", "Corrigir", "Pós-venda", "Crítico"].map((g) =>
       menu.indexOf(`>\n                                  ${g}\n`) >= 0
         ? menu.indexOf(`>\n                                  ${g}\n`)
         : menu.indexOf(g),
@@ -53,12 +53,17 @@ describe("A. menu ⋮ — estrutura do GOAL §26 (VER · DOCUMENTO · PÓS-VENDA
     expect([...ordem].sort((a, b) => a - b)).toEqual(ordem)
   })
 
-  it("as sete ações do GOAL estão presentes, nenhuma some do menu", () => {
+  it("as ações estão presentes, nenhuma some do menu", () => {
     for (const rotulo of [
       "Ver detalhes",
       "Histórico da venda",
       "Reimprimir comprovante",
+      "Enviar por WhatsApp ou PDF",
       "Copiar número da venda",
+      "Forma de pagamento",
+      "Cliente",
+      "Produtos e preços",
+      "Observação",
       "Trocar produtos",
       "Devolução parcial",
       "Estornar venda",
@@ -68,7 +73,7 @@ describe("A. menu ⋮ — estrutura do GOAL §26 (VER · DOCUMENTO · PÓS-VENDA
   })
 
   it("todo item passa por `AcaoItem` — nenhum item escapa da política", () => {
-    expect(ocorrencias(menu, "<AcaoItem")).toBe(7)
+    expect(ocorrencias(menu, "<AcaoItem")).toBe(12)
     expect(menu).not.toMatch(/<DropdownMenuItem\s+disabled/)
   })
 
@@ -315,41 +320,29 @@ describe("G. bloqueio fiscal espelhado no menu sem arrastar Prisma pro cliente (
   })
 })
 
-describe("H. pós-venda bloqueado com razão estrutural, não promessa (§11/§27/§35)", () => {
-  it("Troca e Devolução recebem o estado bloqueado da política", () => {
-    expect(conferencia).toContain('estado={acoes.troca}')
-    expect(conferencia).toContain('estado={acoes.devolucao}')
-    // Sem `onSelect`: não há caminho de execução ligado a elas nesta tela.
-    const menu = conferencia.slice(
-      conferencia.indexOf("Pós-venda"),
-      conferencia.indexOf("Crítico"),
-    )
-    expect(menu).not.toContain("onSelect")
+describe("H. troca, devolução e correção reusam as telas e rotas existentes", () => {
+  it("troca e devolução abrem `TrocasDevolucao` na venda escolhida", () => {
+    expect(conferencia).toContain("estado={acoes.troca}")
+    expect(conferencia).toContain("estado={acoes.devolucao}")
+    expect(ocorrencias(conferencia, "onSelect={() => setTrocaNumero(l.referencia)}")).toBe(2)
+    expect(conferencia).toContain("initialSaleId={trocaNumero}")
   })
 
-  it("a razão cita a lacuna real de reconciliação e aponta o caminho que funciona", () => {
-    expect(acoesLib).toContain("export const ACAO_BLOQUEADA_POS_VENDA")
-    const razao = acoesLib.slice(
-      acoesLib.indexOf("export const ACAO_BLOQUEADA_POS_VENDA"),
-      acoesLib.indexOf("export const ACAO_BLOQUEADA_JA_ESTORNADA"),
-    )
-    expect(razao).toMatch(/gaveta/i)
-    expect(razao).toMatch(/PDV/)
-    expect(razao).not.toMatch(/em breve/i)
+  it("o fechamento desconta o reembolso: foi o que permitiu destravar", () => {
+    expect(rotaSessao).toContain("resumoDevolucoesCaixa(sessao.devolucoes)")
+    expect(rotaFechar).toContain("resumoDevolucoesCaixa(")
   })
 
-  it("a lacuna citada É REAL: `aggregateCaixaOperacoes` não tem ramo `devolucao`", () => {
-    const agg = resumoLib.slice(
-      resumoLib.indexOf("export function aggregateCaixaOperacoes"),
-      resumoLib.indexOf("export function filterSalesDaSessao"),
-    )
-    expect(agg).toContain('tipo === "sangria"')
-    expect(agg).toContain('tipo === "recebimento_cr"')
-    expect(agg).not.toContain('tipo === "devolucao"')
+  it("corrigir usa a janela do Histórico, já na correção escolhida, e recalcula o caixa", () => {
+    for (const alvo of ["pagamento", "cliente", "produtos", "observacao"]) {
+      expect(conferencia, alvo).toContain(`alvo: "${alvo}" })`)
+    }
+    expect(conferencia).toContain("corrigir={correcao?.alvo}")
+    expect(conferencia).toContain("onCorrigida={onDadosAlterados}")
   })
 
-  it("nenhuma migration foi necessária para este GOAL (§35)", () => {
-    expect(acoesLib).toContain("migration")
+  it("envio por WhatsApp ou PDF usa a central de documentos da venda", () => {
+    expect(conferencia).toContain("<CentralDocumentosVenda")
   })
 })
 

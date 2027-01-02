@@ -5,12 +5,20 @@
  * excedente para o total comercial. A evidência fiscal é a soma original.
  */
 import { describe, expect, it } from "vitest"
-import { normalizePaymentsToMatchTotal, type PaymentMethod } from "@/components/dashboard/vendas/payment-modal"
+import { normalizePaymentsToMatchTotal, parcelasDoCredito, type PaymentMethod } from "@/components/dashboard/vendas/payment-modal"
 import { reducePaymentsToBreakdown, sumCashTendered } from "./pdv-payments"
 
 function pay(type: PaymentMethod["type"], value: number, id = type): PaymentMethod {
   return { id, type, value }
 }
+
+describe("parcelas do crédito", () => {
+  it("só acompanham a venda quando algum crédito foi parcelado, com o valor de cada um", () => {
+    expect(parcelasDoCredito([pay("dinheiro", 50), pay("cartao_credito", 100)])).toEqual({})
+    const payments = [{ ...pay("cartao_credito", 90, "a" as never), installments: 3 }, pay("cartao_credito", 30, "b" as never), { ...pay("carne", 20), installments: 4 }]
+    expect(parcelasDoCredito(payments)).toEqual({ cartaoCreditoParcelas: [{ valor: 90, parcelas: 3 }, { valor: 30, parcelas: 1 }] })
+  })
+})
 
 describe("sumCashTendered × normalizePaymentsToMatchTotal", () => {
   it("dinheiro exato: entregue = aplicado, sem troco visual", () => {

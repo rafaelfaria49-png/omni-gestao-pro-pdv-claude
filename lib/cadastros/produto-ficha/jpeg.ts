@@ -13,7 +13,7 @@ const ehQuadro = (marca: number) => marca >= 0xc0 && marca <= 0xcf && marca !== 
 /** APP1 a APP15 e COM. APP0 (JFIF) fica: só diz a densidade. */
 const ehMetadado = (marca: number) => (marca >= 0xe1 && marca <= 0xef) || marca === 0xfe
 
-export function limparJpeg(entrada: Uint8Array): JpegLimpo | null {
+export function limparJpeg(entrada: Uint8Array, ladoMax = FOTO_LADO_MAX): JpegLimpo | null {
   const n = entrada.length
   if (n < 128 || entrada[0] !== 0xff || entrada[1] !== 0xd8 || entrada[n - 2] !== 0xff || entrada[n - 1] !== 0xd9) return null
   const partes: Uint8Array[] = [entrada.subarray(0, 2)]
@@ -36,7 +36,7 @@ export function limparJpeg(entrada: Uint8Array): JpegLimpo | null {
     i = fim
   }
   const maior = Math.max(largura, altura)
-  if (Math.min(largura, altura) < 1 || maior < FOTO_LADO_MIN || maior > FOTO_LADO_MAX) return null
+  if (Math.min(largura, altura) < 1 || maior < FOTO_LADO_MIN || maior > ladoMax) return null
   const bytes = new Uint8Array(partes.reduce((total, p) => total + p.length, 0))
   let posicao = 0
   for (const parte of partes) { bytes.set(parte, posicao); posicao += parte.length }

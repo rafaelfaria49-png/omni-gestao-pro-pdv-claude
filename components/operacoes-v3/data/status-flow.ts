@@ -1,7 +1,7 @@
 // ============================================================================
 // Operações V3 — Fluxo de status → label, tom e AÇÃO PRIMÁRIA contextual
 // ----------------------------------------------------------------------------
-// Alimenta o StatusBadgeV3 e a OSCommandBarV3 (barra de comando).
+// Alimenta o StatusBadgeV3 e o CabecalhoOS (próxima ação).
 // A ação primária é, nesta sprint, um PLACEHOLDER HONESTO (toast); nenhum
 // write-path é chamado. Os status reais vêm do enum OSStatus (@/types/os).
 // "Recebida" do blueprint é conceitual e não existe no enum real — por isso

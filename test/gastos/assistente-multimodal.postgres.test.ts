@@ -445,6 +445,10 @@ suite("G009 áudio + G010 documentos multimodais (PostgreSQL 17 + worker oficial
     const r1 = textos(ler(c.T1))
     expect(r1).toContain("obrigação e não comprova pagamento")
     expect(r1).toContain("Conta a pagar de R$ 320,00 — Fornecedor Energia.")
+    // O trabalho do PDF termina concluído (antes ia para a fila de mortos depois de responder).
+    const recebidos = await owner.whatsAppGestaoInbox.findMany({ where: { remetenteE164: c.T1 }, select: { id: true, estado: true } })
+    expect(recebidos.every(i => i.estado === "PROCESSADO_G008")).toBe(true)
+    expect((await owner.gastoJob.findMany({ where: { inboxId: { in: recebidos.map(i => i.id) } } })).map(j => j.estado)).toEqual(recebidos.map(() => "CONCLUIDO"))
     expect((await dinheiro([c.P1])).ops).toHaveLength(0)
 
     await receber(c, c.T1, "sim")
@@ -804,5 +808,31 @@ suite("G009 áudio + G010 documentos multimodais (PostgreSQL 17 + worker oficial
     })
     expect(eventosInj.length).toBeGreaterThanOrEqual(1)
     expect((await dinheiro([c.P1])).ops).toHaveLength(1) // zero ops extras após injeção
+  })
+
+  it("10) falha passageira que não passa: na última tentativa a pessoa recebe resposta, uma vez só", async () => {
+    const c = await cenarioG007()
+    const ler = leitor(c)
+    await parear(c, c.U1, c.T1)
+    ler(c.T1)
+    let tentativas = 0
+    const provedorAudio: PortaTranscricaoAudio = { id: "SIMULADO", homologado: false, async transcrever() {
+      tentativas++
+      return { ok: false, codigo: "PROVEDOR_ERRO_TEMPORARIO", transitorio: true, mensagemUsuario: "Serviço de áudio indisponível agora." }
+    } }
+    const deps = { provedorAudio, downloaderMidia: criarDownloaderMidiaSimulado(new Map<string, FixtureMidiaSimulada>([
+      ["media-fora", { bytes: oggBytes("audio-provedor-fora"), duracaoSegundos: 5 }]])) }
+    const externalMessageId = await receber(c, c.T1, "", { tipo: "audio", audio: { id: "media-fora", mime_type: "audio/ogg", voice: true } })
+    const { limiteTentativas } = await owner.gastoJob.findFirstOrThrow({ where: { inbox: { externalMessageId } } })
+    for (let i = 1; i < limiteTentativas; i++) {
+      await drenar(c, deps, 1)
+      expect(textos(ler(c.T1))).toBe("")
+      await owner.gastoJob.updateMany({ where: { inbox: { externalMessageId } }, data: { runAfter: new Date(0) } })
+    }
+    await drenar(c, deps)
+    expect(tentativas).toBe(limiteTentativas)
+    expect(textos(ler(c.T1))).toBe("Serviço de áudio indisponível agora.")
+    expect((await owner.gastoJob.findFirstOrThrow({ where: { inbox: { externalMessageId } } })).estado).toBe("CONCLUIDO")
+    expect((await dinheiro([c.P1])).ops).toHaveLength(0)
   })
 })

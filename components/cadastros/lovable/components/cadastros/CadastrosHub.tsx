@@ -182,6 +182,8 @@ export function CadastrosHub() {
   // Aberta direto pelo endereço, a aba espera a loja: pedido sem loja é recusado pelo servidor.
   const esperandoLoja = !storeId && ["dashboard", "clientes", "produtos", "fornecedores", "categorias"].includes(selectedTab);
   const celular = useCelular();
+  // A ficha do cliente ocupa a tela toda: o topo com as abas volta ao fechar.
+  const naFichaDoCliente = selectedTab === "clientes" && !!searchParams?.get("cliente");
   // Quem só consulta preços de telas não cadastra serviço: o botão do topo volta a perguntar o que criar.
   const novoDaAba = selectedTab === "servicos" && somenteTelas ? undefined : NOVO[selectedTab];
   const rotuloNovo = novoDaAba ?? ["Novo cadastro", "Novo"];
@@ -190,7 +192,7 @@ export function CadastrosHub() {
   useEffect(() => { abaRef.current?.scrollIntoView?.({ inline: "center", block: "nearest" }); }, [selectedTab]);
   return (
     <div className="w-full min-w-0 max-w-full bg-background text-foreground transition-smooth">
-      <header className="min-w-0">
+      <header className={cn("min-w-0", naFichaDoCliente && "hidden")}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 max-sm:gap-x-2">
           <h1 className="font-display text-[28px]! font-semibold leading-9! tracking-tight text-foreground max-sm:text-[26px]!">Cadastros</h1>
           <div className={cn("min-w-0 flex-1 text-sm text-muted-foreground", business.ready && "max-sm:invisible max-sm:h-0")}>
@@ -231,7 +233,7 @@ export function CadastrosHub() {
       </header>
 
       {/* CONTENT */}
-      <main className="w-full min-w-0 pt-5">
+      <main className={cn("w-full min-w-0", !naFichaDoCliente && "pt-5")}>
         {(loadingAparelhos || esperandoLoja) && (
           <p role="status" className="text-sm text-muted-foreground">Carregando dados da unidade…</p>
         )}
@@ -847,6 +849,9 @@ export function ProdutosPanel({
     },
     [refreshRows, refreshAlerts]
   );
+  // A confirmação pode chegar depois de a ficha fechar: relê com a loja e os filtros de agora.
+  const refreshAtualRef = useRef(refresh);
+  useEffect(() => { refreshAtualRef.current = refresh; }, [refresh]);
 
   // Rows: dispara sempre que loja, busca, filtros, ordem ou página mudam
   useEffect(() => { void refreshRows(); }, [refreshRows]);
@@ -1353,7 +1358,7 @@ export function ProdutosPanel({
           m.close();
         }}
         storeId={storeId}
-        onSaved={refresh}
+        onSaved={() => refreshAtualRef.current()}
         onOpenProduct={abrirProdutoExistente}
         productId={editing?.id}
         initial={

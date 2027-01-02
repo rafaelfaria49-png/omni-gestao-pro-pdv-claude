@@ -1,4 +1,5 @@
 import type { OrchestratorDecision, PlanoAssinatura } from "@/services/ai-orchestrator"
+import { OPENAI_TEXTO } from "@/lib/ai/openai-texto"
 import { APP_DISPLAY_NAME } from "@/lib/app-brand"
 import { resolveLlmEnv } from "@/lib/resolve-llm-env"
 
@@ -66,6 +67,8 @@ async function openrouterCompleteMestre(system: string, userText: string, apiKey
     },
     body: JSON.stringify({
       model,
+      // Sem isto a família GPT-6 gasta os 800 "pensando" e a resposta pode sair cortada ou vazia.
+      ...(model.startsWith("openai/gpt-6") ? { reasoning: { effort: "none" } } : {}),
       temperature: 0.6,
       max_tokens: 800,
       messages: [
@@ -110,9 +113,9 @@ async function openaiFallbackCompleteMestre(system: string, userText: string, ap
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: process.env.OPENAI_FALLBACK_MODEL?.trim() || "gpt-4o-mini",
-      temperature: 0.6,
-      max_tokens: 800,
+      ...OPENAI_TEXTO,
+      model: process.env.OPENAI_FALLBACK_MODEL?.trim() || OPENAI_TEXTO.model,
+      max_completion_tokens: 800,
       messages: [
         { role: "system", content: system },
         { role: "user", content: userText },
@@ -191,7 +194,7 @@ export async function composeMestreUserMessage(
   decision: OrchestratorDecision,
   plano: PlanoAssinatura | string,
   stock: StockSummaryRow[],
-  /** Modelo OpenRouter, ex.: `openai/gpt-4o`, `anthropic/claude-3.5-sonnet`. */
+  /** Modelo OpenRouter, ex.: `openai/gpt-6-luna`. */
   model: string
 ): Promise<{ message: string; meta: MestreComposeMeta }> {
   const stockBlock =

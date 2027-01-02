@@ -129,6 +129,18 @@ jobs:
           kill $PID
           if grep -E 'postgres(ql)?://[^:@/]+:[^@/]+@' ../server.log; then echo "SECRET_IN_LOG"; exit 1; fi
 
+      # O serviço do Gestor Money vai no pacote, desligado. Prova sem banco: recusa subir sem configuração e, com alvo
+      # inexistente, chega a carregar o engine Prisma DO PACOTE antes de falhar a conexão.
+      - name: Smoke do serviço Gestor Money
+        run: |
+          set -euo pipefail
+          cd "dist/selfhost/${{ steps.pkg.outputs.sha12 }}"
+          rodar() { env -i PATH="$PATH" "$@" node --conditions=react-server workers/gastos/index.cjs --once 2>&1 || true; }
+          rodar A=1 | tee /dev/stderr | grep -q '"codigo":"CONFIG_INVALIDA"'
+          SAIDA=$(rodar DEBUG='prisma:client:engines*' GASTOS_WORKER_ENV=teste GASTOS_WORKER_DATABASE_URL=postgresql://omni_gastos_worker@127.0.0.1:1/gastos_g006_test)
+          grep -q '"codigo":"DB_INDISPONIVEL"' <<<"$SAIDA"
+          grep -q "enginePath $PWD/generated/prisma/libquery_engine-" <<<"$SAIDA" || { echo "WORKER_ENGINE_OUTSIDE_PACKAGE"; exit 1; }
+
       - name: Empacotar + SHA-256
         run: |
           set -euo pipefail

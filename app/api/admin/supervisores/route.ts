@@ -3,7 +3,8 @@
  *
  *  GET  /api/admin/supervisores            → supervisores válidos da loja ativa (id + nome, para a tela
  *                                             escolher quem co-assina), política do PIN global e a
- *                                             situação do PRÓPRIO PIN. Nunca devolve PIN nem hash.
+ *                                             situação do PRÓPRIO PIN. Nunca devolve PIN nem hash. Para quem
+ *                                             administra a loja: também quem aguarda liberação nela.
  *  POST /api/admin/supervisores { op, … }  → definir_pin | conceder_loja | revogar_loja |
  *                                             revogar_credencial | reativar_credencial | politica_pin_global
  *
@@ -23,6 +24,7 @@ import {
   definirPinProprio,
   definirPoliticaPinGlobal,
   minhaCredencial,
+  pendentesDeLiberacao,
   reativarCredencial,
   revogarCredencial,
   revogarLoja,
@@ -81,12 +83,13 @@ export async function GET(request: Request) {
   const ctx = await contexto(request)
   if ("erro" in ctx) return ctx.erro
   try {
-    const [supervisores, pinGlobal, meu] = await Promise.all([
+    const [supervisores, pinGlobal, meu, gestao] = await Promise.all([
       listarSupervisoresDaLoja(ctx.storeId),
       legacyGlobalPinAllowedForStore(prisma, ctx.storeId),
       minhaCredencial(ctx.userId),
+      pendentesDeLiberacao(ctx.userId, ctx.storeId),
     ])
-    return NextResponse.json({ supervisores, pinGlobalAceitoNaLoja: pinGlobal, minhaCredencial: meu, instalado: meu !== null })
+    return NextResponse.json({ supervisores, pinGlobalAceitoNaLoja: pinGlobal, minhaCredencial: meu, instalado: meu !== null, ...gestao })
   } catch (e) {
     console.error("[admin/supervisores:GET]", e instanceof Error ? e.message : String(e))
     return NextResponse.json({ error: "unavailable" }, { status: 503 })

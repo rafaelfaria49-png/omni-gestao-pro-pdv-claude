@@ -28,6 +28,7 @@ const h = vi.hoisted(() => {
   const db = {
     ordemServico: { findFirst },
     garantiaOrdemServico: { updateMany },
+    contaReceberTitulo: { findMany: vi.fn(async () => []) },
   }
   // withPrismaSafe roda o callback com o `db` fake (sem Prisma real).
   const withPrismaSafe = vi.fn(async (fn: (d: typeof db) => Promise<unknown>) => fn(db))

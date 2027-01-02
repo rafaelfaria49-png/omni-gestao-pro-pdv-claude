@@ -26,6 +26,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
 } }))
 
 import { interpretarClienteTextoLivre, salvarClienteRevisado } from "./cliente-texto-livre"
+import { EXTRAS_VAZIOS } from "@/lib/cadastros/client-extras"
 import type { ClientEditorValues } from "@/lib/cadastros/natural-text/cliente"
 import * as clientText from "@/lib/cadastros/natural-text/cliente"
 import { CLIENT_CAPTURE_SOURCE_INVALID_MESSAGE } from "@/lib/cadastros/voice-capture/cliente"
@@ -106,6 +107,25 @@ describe("Cliente actions with real access gate, identity and ClientWriteService
     expect(JSON.stringify(h.audit.mock.calls)).not.toMatch(/transcript|do not persist|voice|c3ludGhldGlj/)
     expect(h.audit).toHaveBeenCalledOnce()
     expect(fetch).not.toHaveBeenCalled()
+  })
+  it("grava os campos da ficha completa por cima do cadastro, sem apagar o que a ficha não mostra", async () => {
+    h.rows = [row({ tags: { private: "preserve", rg_ie: "antigo", address: { zip: "private", complement: "Fundos" }, financial: { interno: 1, creditLimit: 9 } } })]
+    const extras = { ...EXTRAS_VAZIOS, rgIe: "novo", complemento: "Casa 2", permiteFiado: true, limiteCredito: 500 }
+    expect(await salvarClienteRevisado("loja-a", "synthetic-existing", { ...input(), tags: "VIP" }, true, extras)).toMatchObject({ ok: true })
+    const tags = (h.update.mock.calls[0][0] as { data: { tags: Record<string, unknown> } }).data.tags
+    expect(tags).toMatchObject({ private: "preserve", rg_ie: "novo", labels: ["VIP"], address: { zip: "private", complement: "Casa 2" }, financial: { interno: 1, creditLimit: 500, permitsFiado: true, inadimplente: false }, operational: { vip: true } })
+  })
+  it("sem os campos extras, o que já está gravado fica; com formato estranho, recusa", async () => {
+    h.rows = [row({ tags: { rg_ie: "antigo", financial: { creditLimit: 9 } } })]
+    expect(await salvarClienteRevisado("loja-a", "synthetic-existing", input(), true)).toMatchObject({ ok: true })
+    expect((h.update.mock.calls[0][0] as { data: { tags: unknown } }).data.tags).toMatchObject({ rg_ie: "antigo", financial: { creditLimit: 9 } })
+    for (const ruim of [null, "x", { rgIe: 1 }]) expect(await salvarClienteRevisado("loja-a", "synthetic-existing", input(), true, ruim)).toMatchObject({ ok: false })
+    expect(await salvarClienteRevisado("loja-a", "synthetic-existing", input(), true, { ...EXTRAS_VAZIOS, whatsapp: "123" })).toMatchObject({ ok: false, errosExtras: { whatsapp: expect.any(String) } })
+    expect(h.update).toHaveBeenCalledOnce()
+  })
+  it("cliente novo já nasce com os campos da ficha completa", async () => {
+    expect(await salvarClienteRevisado("loja-a", null, input(), true, { ...EXTRAS_VAZIOS, origem: "Google" })).toMatchObject({ ok: true })
+    expect((h.create.mock.calls[0][0] as { data: { tags: unknown } }).data.tags).toMatchObject({ operational: { source: "Google", vip: false } })
   })
   it("blocks same-store contact duplicates without merge or writes", async () => {
     h.rows = [row()]

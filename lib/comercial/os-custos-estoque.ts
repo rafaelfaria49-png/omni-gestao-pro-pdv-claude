@@ -125,9 +125,9 @@ export async function materiaisDaOS(db: Leitor, storeId: string, osId: string, p
   // A3 · D-ESTOQUE: custo comercial separado da movimentação física. A peça marcada para NÃO
   // movimentar o estoque continua custando — pelo custo da própria linha (`custoUnitario`), sem
   // ledger. Cancelada não custa (mesma regra da baixa prevista).
-  if (!cancelada(os)) {
+  const orc = (os as { orcamento?: { pecas?: unknown; status?: unknown } }).orcamento
+  if (!cancelada(os) && orc?.status !== "recusado") {
     const arr = (v: unknown) => (Array.isArray(v) ? v : [])
-    const orc = (os as { orcamento?: { pecas?: unknown } }).orcamento
     const fonte = selectEstoquePecaSource(arr((os as { pecas?: unknown }).pecas), arr(orc?.pecas))
     for (const p of fonte.rows as unknown as Array<Record<string, unknown>>) {
       if (movimentaEstoqueDaPecaV3(p) !== "nao") continue

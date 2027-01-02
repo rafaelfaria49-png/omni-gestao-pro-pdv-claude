@@ -59,6 +59,7 @@ import type { DependenciasMotor, PortaAutorizacao, PortaExecucao, RespostaAssist
 import { conversasPendentes, emitirPrincipalVinculo, repositorioConversaPg, verificadorDoPrincipal, vinculoDoPrincipal, VinculoRevogadoError } from "./persistencia"
 import { enfileirarRespostas, enviarRespostasPendentes, respostaIdPorMensagemExterna, type TransporteConversa } from "./respostas"
 import { canalDesconectado, ehMarcadorDesconexao } from "./coexistencia/desconexao"
+import { remetentePermitido } from "./remetentes"
 import { CONSENTIMENTO_PILOTO_FOUNDER, confirmarPareamentoPorMensagem, extrairCodigo, vinculoAtivoPorTelefone, vinculoVigente,
   type GmDb, type ResultadoPareamento, type VinculoAtivo } from "./vinculo"
 
@@ -284,6 +285,8 @@ async function processar(
   const reservado = canalReservadoAoPiloto(canal, env)
   const piloto = reservado ? configuracaoPilotoFounder(env) : null
   if (reservado && (!canalDoPiloto(canal, piloto) || piloto.remetente !== inbox.remetenteE164)) return
+  // Mesma regra do webhook, conferida de novo: lista reduzida depois do recebimento também vale.
+  if (!reservado && !remetentePermitido(env, inbox.remetenteE164)) return
   const conteudo = inbox.conteudo as {
     tipo?: unknown
     texto?: unknown
@@ -348,6 +351,8 @@ async function processar(
     }
 
     const ehAudio = conteudo.tipo === "audio"
+    // Na última tentativa a falha passageira vira resposta: a pessoa nunca fica no silêncio.
+    const tentarDeNovo = claim.tentativasCiclo < claim.limiteTentativas
     const downloader = d.downloaderMidia ?? criarDownloaderMidiaMeta()
     let credenciais: { phoneNumberId: string; accessToken: string } | undefined
     if (!d.downloaderMidia) {
@@ -374,7 +379,7 @@ async function processar(
     })
 
     if (!dl.ok) {
-      if (dl.transitorio) throw new ErroMidiaTransitorio(dl.codigo)
+      if (dl.transitorio && tentarDeNovo) throw new ErroMidiaTransitorio(dl.codigo)
       await auditarMidia(app, "MIDIA_REJEITADA", vinculo.adminUserId, vinculo.id)
       await enfileirarRespostas(app, { ...base, vinculoId: vinculo.id, respostaId: null, mensagens: [dl.mensagemUsuario] })
       return
@@ -403,7 +408,7 @@ async function processar(
           providerAudio
         )
         if (!resAudio.ok) {
-          if (resAudio.transitorio) throw new ErroMidiaTransitorio(resAudio.codigo)
+          if (resAudio.transitorio && tentarDeNovo) throw new ErroMidiaTransitorio(resAudio.codigo)
           await auditarMidia(
             app,
             resAudio.codigo === "INJECAO_DETECTADA" ? "MIDIA_INJECAO_BLOQUEADA" : "MIDIA_REJEITADA",
@@ -439,7 +444,7 @@ async function processar(
           providerDoc
         )
         if (!resDoc.ok) {
-          if (resDoc.transitorio) throw new ErroMidiaTransitorio(resDoc.codigo)
+          if (resDoc.transitorio && tentarDeNovo) throw new ErroMidiaTransitorio(resDoc.codigo)
           await auditarMidia(
             app,
             resDoc.codigo === "INJECAO_DETECTADA" ? "MIDIA_INJECAO_BLOQUEADA" : "MIDIA_REJEITADA",
@@ -579,5 +584,7 @@ export function cicloGestao(fila: PrismaClient, transporte: TransporteConversa, 
   return async () => {
     await reconciliarConversasGestao(fila, d)
     await enviarRespostasPendentes(app, fila, transporte, { env })
+    // Resposta com nova tentativa marcada: o worker sob demanda não pode dormir antes de enviá-la.
+    return { pendentes: await app.gmAssistResposta.count({ where: { estado: "PENDENTE" } }) }
   }
 }

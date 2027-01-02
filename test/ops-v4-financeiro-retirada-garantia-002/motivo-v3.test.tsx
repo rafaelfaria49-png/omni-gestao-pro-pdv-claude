@@ -3,12 +3,18 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { OrdemServico } from "@/types/os";
 const m = vi.hoisted(() => ({ lerPagamentoOSV3: vi.fn(), receberOSV3: vi.fn(), registrarRecebimentoMistoOSV3: vi.fn(), estornarRecebimentoOSV3: vi.fn() }));
 vi.mock("@/lib/operacoes-v3/pdv-servico-actions", () => m);
+// A recusa volta escrita, nunca como exceção.
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => ({
+  estornarRecebimentoOSV3ComResultado: (...a: unknown[]) =>
+    Promise.resolve(m.estornarRecebimentoOSV3(...a)).then((valor: unknown) => ({ ok: true, valor }), (e: Error) => ({ ok: false, mensagem: e.message })),
+}));
+vi.mock("@/lib/operacoes-v3/caixa-os-actions", () => ({ sessoesCaixaParaReceberOSV3: vi.fn(async () => []) }));
 import { PdvServicoV3 } from "@/components/operacoes-v3/pages/PdvServicoV3";
 import { OperacoesV3Context, type OperacoesV3ContextValue } from "@/components/operacoes-v3/context/OperacoesV3Context";
 const A = { id: "os-a", codigo: "OS-A", status: "pronta", operacaoStatusV3: "pronta", cliente: { nome: "Cliente QA" }, equipamento: { tipo: "Smartphone", marca: "Samsung", modelo: "A54" }, orcamento: { id: "orc-a", status: "aprovado", pecas: [], servicos: [{ id: "s", descricao: "Tela", valor: 400 }], desconto: 0, total: 400, criadoEm: "2026-10-01T12:00:00Z" } } as unknown as OrdemServico;
 const leitura = { total: 400, recebido: 0, saldo: 400, status: "aberto", sessao: { aberta: true, sessaoId: "caixa" }, aPrazo: null };
 function contexto(selectedOsId = A.id, storeId = "loja-qa"): OperacoesV3ContextValue {
-  return { storeId, activeScreen: "pdv-servico", selectedOsId, navigate: vi.fn(), openOS: vi.fn(), ordens: [A, { ...A, id: "os-b", codigo: "OS-B" }], loading: false, primeiraCarga: false, error: null, reload: vi.fn(), mudarStatus: vi.fn(async () => true), abrirNovaOS: vi.fn(), notificar: vi.fn(), acaoEmConstrucao: vi.fn(), podeVerCustos: false };
+  return { storeId, activeScreen: "pdv-servico", selectedOsId, osAbaInicial: null, consumirOsAbaInicial: vi.fn(), navigate: vi.fn(), openOS: vi.fn(), ordens: [A, { ...A, id: "os-b", codigo: "OS-B" }], loading: false, primeiraCarga: false, error: null, reload: vi.fn(), mudarStatus: vi.fn(async () => true), abrirNovaOS: vi.fn(), abrirNovoOrcamento: vi.fn(), orcamentoDrawerId: null, setOrcamentoDrawerId: vi.fn(), notificar: vi.fn(), acaoEmConstrucao: vi.fn(), podeVerCustos: false };
 }
 function tela(c: OperacoesV3ContextValue) { return <OperacoesV3Context.Provider value={c}><PdvServicoV3 /></OperacoesV3Context.Provider>; }
 async function montar() { const c = contexto(), r = render(tela(c)); await screen.findByText(/Saldo a receber/); await waitFor(() => expect((screen.getByLabelText(/Valor a receber/) as HTMLInputElement).value).not.toBe("")); return { ...r, c }; }

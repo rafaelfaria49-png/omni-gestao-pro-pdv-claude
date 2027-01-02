@@ -54,6 +54,7 @@ import { useOperationsStore, type InventoryItem } from "@/lib/operations-store"
 import { sanitizeInventoryItems } from "@/lib/pdv-mount-guards"
 import { PaymentModal, type PaymentMethodType } from "./payment-modal"
 import { PdvClientePicker, type PdvClienteResult } from "./pdv-cliente-picker"
+import { useClienteDoLink } from "@/lib/pdv/use-cliente-do-link"
 import { appendContaReceberTituloPdvAprazo } from "@/lib/pdv-append-conta-receber"
 import { displaySaleNumber } from "@/lib/vendas/local-sale-identity"
 import { newPdvLineId, type PdvCatalogProduct } from "@/lib/pdv-catalog"
@@ -214,7 +215,14 @@ export function PdvSupermercado({
   const customerSearchEnabled = pdvCapabilities.isEnabled("pdv.customerSearch")
   const accessoryModelColorEnabled = pdvCapabilities.isEnabled("pdv.accessoryModelColor")
   const payMethodsEnabled = pdvCapabilities.isEnabled("sales.paymentMethods")
-  const { inventory, setInventory, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt } = useOperationsStore()
+  const { inventory, setInventory, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt, checkCatalog, watchCatalogSync } = useOperationsStore()
+  useEffect(() => {
+    // Mesma regra do Clássico: com o PDV aberto, o saldo da tela acompanha o servidor (cancelamento,
+    // entrada de mercadoria, venda em outro terminal).
+    const stop = watchCatalogSync()
+    void checkCatalog()
+    return stop
+  }, [checkCatalog, watchCatalogSync])
   const { caixa, sessaoId } = useCaixa()
   const { garantirSessao } = useGarantirSessaoCaixa()
   // N5-B1 R2 (P2-06): identidade PENDING já criada — reconfirmar pelo modal
@@ -352,6 +360,10 @@ export function PdvSupermercado({
   const [multipayMode, setMultipayMode] = useState(false)
   /** Cliente selecionado para venda à prazo (consumidor final por padrão no supermercado). */
   const [selectedCustomer, setSelectedCustomer] = useState<{ id: string; name: string; cpf: string; phone: string } | null>(null)
+  useClienteDoLink({
+    storeId: lojaAtivaId ?? "", pronto: customerSearchEnabled, clienteAtual: selectedCustomer?.name ?? "", itens: cart.length,
+    onCliente: (c) => setSelectedCustomer({ id: c.id, name: c.name, cpf: c.document ?? "", phone: c.phone ?? "" }),
+  })
   const [aPrazoClientePickerOpen, setAPrazoClientePickerOpen] = useState(false)
   const [adminSessionOk, setAdminSessionOk] = useState(false)
   const [supervisorDialogOpen, setSupervisorDialogOpen] = useState(false)
@@ -1855,6 +1867,7 @@ export function PdvSupermercado({
             aPrazoConfig,
             pixQrKind: meta?.pixQrKind,
             cashTendered: meta?.cashTendered,
+            cartaoCreditoParcelas: meta?.cartaoCreditoParcelas,
           })
 
           if (!result.ok) {

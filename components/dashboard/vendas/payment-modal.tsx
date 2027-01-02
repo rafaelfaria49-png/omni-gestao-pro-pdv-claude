@@ -72,6 +72,8 @@ import {
   type PixQrKind,
 } from "@/lib/fiscal/payment/pix-qr-kind"
 import { sumCashTendered } from "@/lib/pdv-payments"
+import { CapturaDocumentoCliente } from "./captura-documento-cliente"
+import { ParcelasCreditoSelect } from "./parcelas-credito-select"
 import {
   FINALIZE_IN_FLIGHT_FEEDBACK,
   resolveConfirmOutcome,
@@ -126,6 +128,7 @@ export interface PaymentMethod {
   id: string
   type: PaymentMethodType
   value: number
+  /** Parcelas do carnê ou do cartão de crédito (ausente = à vista). */
   installments?: number
   /** Maquininha usada no caixa (cartão débito/crédito). */
   maquininhaId?: string
@@ -154,6 +157,21 @@ export function normalizePaymentsToMatchTotal(payments: PaymentMethod[], total: 
   return adjusted.filter((p) => p.value > 0.02)
 }
 
+/** Vencimento da parcela `n` do carnê (30 em 30 dias), em dd/mm/aaaa. */
+function vencimentoCarne(n: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() + n * 30)
+  return d.toLocaleDateString("pt-BR")
+}
+
+export type ParcelasCredito = { valor: number; parcelas: number }
+
+/** Em quantas vezes passou cada crédito. Venda toda à vista não leva o campo. */
+export function parcelasDoCredito(payments: PaymentMethod[]): { cartaoCreditoParcelas?: ParcelasCredito[] } {
+  const creditos = payments.filter((p) => p.type === "cartao_credito").map((p) => ({ valor: p.value, parcelas: p.installments ?? 1 }))
+  return creditos.some((c) => c.parcelas > 1) ? { cartaoCreditoParcelas: creditos } : {}
+}
+
 interface Customer {
   id: string
   name: string
@@ -175,6 +193,8 @@ interface PaymentModalProps {
   onDiscountReaisChange: (value: number) => void
   onDiscountPercentChange: (value: number) => void
   custoPeca?: number
+  /** Quanto os serviços do carrinho estão abaixo do preço do cadastro. Exige a senha, como o desconto. */
+  precoAbaixoCadastro?: number
   selectedCustomer?: Customer | null
   /** Saldo de crédito/vale (mesmo CPF) para abatimento. */
   customerStoreCredit?: number
@@ -189,6 +209,8 @@ interface PaymentModalProps {
       discountPercent?: number
       pixQrKind?: PixQrKind
       cashTendered?: number
+      /** Só quando algum crédito foi parcelado; a taxa da maquininha muda com as vezes. */
+      cartaoCreditoParcelas?: ParcelasCredito[]
       /**
        * Titular do crédito/vale usado, quando localizado pelo lookup do modal
        * (CPF/CNPJ só dígitos). O shell deve enviar a venda com esse documento
@@ -301,6 +323,7 @@ export function PaymentModal({
   cashierId,
   onConfirm,
   instantPayIntent = null,
+  precoAbaixoCadastro = 0,
   onInstantPayIntentConsumed,
   onCustomerCpfUpdate,
   multipayHint = false,
@@ -328,12 +351,13 @@ export function PaymentModal({
   const [aPrazoPrimeiroVencDate, setAPrazoPrimeiroVencDate] = useState("") // YYYY-MM-DD
   const [aPrazoObs, setAPrazoObs] = useState("")
   const [showMerchantPanel, setShowMerchantPanel] = useState(false)
-  const [cpfDraft, setCpfDraft] = useState("")
   const [cartaoLiberado, setCartaoLiberado] = useState(true)
   const [maquininhasAtivasPdv, setMaquininhasAtivasPdv] = useState<MaquininhaConfig[]>([])
   const [maquininhaPdvId, setMaquininhaPdvId] = useState("")
+  /** Autorização genérica (15 min) — vale só para a forma de pagamento que exige supervisor. */
   const [adminSessionOk, setAdminSessionOk] = useState(false)
-  const [authorizedAdmin, setAuthorizedAdmin] = useState<{ id: string; name: string } | null>(null)
+  /** Senha digitada para o desconto DESTA venda: some ao fechar a janela e não cobre desconto maior. */
+  const [descontoLiberado, setDescontoLiberado] = useState<{ adminId: string; valor: number } | null>(null)
   const [supervisorPin, setSupervisorPin] = useState("")
   const [supervisorBusy, setSupervisorBusy] = useState(false)
   const [supervisorErr, setSupervisorErr] = useState<string | null>(null)
@@ -357,16 +381,20 @@ export function PaymentModal({
   const finalConfirmBusyRef = useRef(false)
 
   useEffect(() => {
-    if (!isOpen) {
-      setCpfDraft("")
-      setIsConfirming(false)
-      finalConfirmBusyRef.current = false
-      return
-    }
-    setCpfDraft(selectedCustomer?.cpf?.trim() ?? "")
-  }, [isOpen, selectedCustomer?.id, selectedCustomer?.cpf])
+    if (isOpen) return
+    setIsConfirming(false)
+    finalConfirmBusyRef.current = false
+  }, [isOpen])
 
-  const cpfEfetivo = cpfDraft.trim() || selectedCustomer?.cpf?.trim() || ""
+  /** Só vale o documento já gravado no cliente: o que está sendo digitado não libera a venda. */
+  const cpfEfetivo = selectedCustomer?.cpf?.trim() ?? ""
+  const documentoSalvo = useCallback(
+    (clienteId: string, documento: string) => {
+      onCustomerCpfUpdate?.(clienteId, documento)
+      toast({ title: "Documento salvo", description: "CPF/CNPJ gravado no cadastro do cliente." })
+    },
+    [onCustomerCpfUpdate, toast],
+  )
 
   const formasPagamento = pdvParams.formasPagamento ?? []
   const formasModal = useMemo(() => {
@@ -387,7 +415,12 @@ export function PaymentModal({
   )
 
   const guardFormaRules = useCallback(
-    (forma: FormaPagamentoConfig | undefined, type: PaymentMethodType): boolean => {
+    (
+      forma: FormaPagamentoConfig | undefined,
+      type: PaymentMethodType,
+      /** Só ESCOLHER a prazo/carnê: abre o quadro do CPF em vez de barrar. Confirmar segue barrado. */
+      aoEscolher = false,
+    ): boolean => {
       const exigirCliente =
         forma?.exigirCliente ??
         (type === "a_prazo" || type === "carne")
@@ -405,7 +438,8 @@ export function PaymentModal({
         return false
       }
       const exigirCpf = forma?.exigirCpf ?? (type === "a_prazo" || type === "carne")
-      if (exigirCpf && selectedCustomer && !documentoClienteValido(cpfEfetivo)) {
+      const capturaAbreAoEscolher = aoEscolher && (type === "a_prazo" || type === "carne")
+      if (exigirCpf && !capturaAbreAoEscolher && selectedCustomer && !documentoClienteValido(cpfEfetivo)) {
         toast({
           variant: "destructive",
           title: "CPF/CNPJ obrigatório",
@@ -451,6 +485,12 @@ export function PaymentModal({
     const p = Number(discountPercent) || 0
     return r > 0.009 || p > 0.009
   }, [discountPercent, discountReais])
+  /** Quanto a venda está abaixo do cadastro: desconto + serviço com preço reduzido. */
+  const descontoConcedido =
+    (Number(discountReais) || 0) + (cartSubtotal * (Number(discountPercent) || 0)) / 100 + precoAbaixoCadastro
+  const temDescontoParaAutorizar = descontoManualAtivo || precoAbaixoCadastro > 0.009
+  const exigeSenhaDesconto =
+    temDescontoParaAutorizar && !(descontoLiberado && descontoConcedido <= descontoLiberado.valor + 0.009)
 
   // ── Crédito/Vale — saldo disponível e localização ────────────────────────────
   // Saldo efetivo: crédito localizado via lookup tem precedência (é a resposta
@@ -651,12 +691,75 @@ export function PaymentModal({
       </Card>
     ) : null
 
+  const autorizarDesconto = async () => {
+    setSupervisorErr(null)
+    setSupervisorBusy(true)
+    const valor = descontoConcedido
+    try {
+      const r = await fetch("/api/auth/admin", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: supervisorPin.trim() }),
+      })
+      if (!r.ok) {
+        setSupervisorErr("Senha inválida.")
+        setDescontoLiberado(null)
+        return
+      }
+      const j = (await r.json().catch(() => null)) as { admin?: { id?: string } } | null
+      setAdminSessionOk(true)
+      setDescontoLiberado({ adminId: j?.admin?.id ? String(j.admin.id) : "admin", valor })
+      setSupervisorPin("")
+    } catch {
+      setSupervisorErr("Falha ao validar senha.")
+      setDescontoLiberado(null)
+    } finally {
+      setSupervisorBusy(false)
+    }
+  }
+
+  const painelSenhaDesconto = exigeSenhaDesconto ? (
+    <div className="rounded-xl border-2 border-amber-500/35 bg-amber-500/10 px-4 py-3">
+      <p className="text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-200">
+        {descontoManualAtivo ? "Desconto manual exige supervisor" : "Preço abaixo do cadastro exige supervisor"}
+      </p>
+      <p className="mt-1 text-xs text-foreground/80 dark:text-white/70">
+        {descontoManualAtivo ? "Para confirmar a venda com desconto" : "Para confirmar o serviço com preço reduzido"}, informe a{" "}
+        <strong>Senha do Supervisor</strong>. Vale só para esta venda.
+      </p>
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
+        <div className="flex-1 space-y-1">
+          <Label className="text-xs text-muted-foreground">Senha do Supervisor</Label>
+          <Input
+            type="password"
+            value={supervisorPin}
+            onChange={(e) => setSupervisorPin(e.target.value)}
+            className="h-11 bg-background"
+            placeholder="PIN"
+            autoComplete="off"
+          />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11"
+          disabled={supervisorBusy || supervisorPin.trim().length === 0}
+          onClick={() => void autorizarDesconto()}
+        >
+          Autorizar
+        </Button>
+      </div>
+      {supervisorErr ? <p className="mt-2 text-xs text-destructive">{supervisorErr}</p> : null}
+    </div>
+  ) : null
+
   /** Habilita o botão Confirmar (twoColumn): só quando o pagamento pode realmente ser fechado. */
   const podeConfirmar =
     !isConfirming &&
     faltaPagar <= 0.02 &&
     !docInvalidoParaConfirmar &&
-    !(descontoManualAtivo && !adminSessionOk)
+    !exigeSenhaDesconto
 
   const handlePaymentConfirmIntent = useCallback(() => {
     if (isConfirming || showFinalConfirm || finalConfirmBusyRef.current) return
@@ -668,16 +771,16 @@ export function PaymentModal({
       })
       return
     }
-    if (descontoManualAtivo && !adminSessionOk) {
+    if (exigeSenhaDesconto) {
       toast({
         variant: "destructive",
         title: "Supervisor obrigatório",
-        description: "Autorize o desconto manual para confirmar a venda.",
+        description: "Informe a senha do supervisor para confirmar esta venda com desconto.",
       })
       return
     }
     setShowFinalConfirm(true)
-  }, [adminSessionOk, descontoManualAtivo, docInvalidoParaConfirmar, isConfirming, showFinalConfirm, toast])
+  }, [docInvalidoParaConfirmar, exigeSenhaDesconto, isConfirming, showFinalConfirm, toast])
 
   const handleMainDialogKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -772,15 +875,16 @@ export function PaymentModal({
         try {
           const cashTendered = sumCashTendered(payments)
           const normalized = normalizePaymentsToMatchTotal(payments, total)
-          const adminIdForAudit = descontoManualAtivo ? (authorizedAdmin?.id || undefined) : undefined
+          const adminIdForAudit = temDescontoParaAutorizar ? descontoLiberado?.adminId : undefined
           const usouVale = payments.some((p) => p.type === "credito_vale")
           const success = await onConfirm?.(normalized, {
             cashierId,
-            discountAuthorizedByAdminId: descontoManualAtivo ? adminIdForAudit : undefined,
+            discountAuthorizedByAdminId: adminIdForAudit,
             discountReais: Number(discountReais) || 0,
             discountPercent: Number(discountPercent) || 0,
             ...(pixTotal > 0.02 && isPixQrKind(pixQrKind) ? { pixQrKind } : {}),
             ...(cashTendered > 0.02 ? { cashTendered } : {}),
+            ...parcelasDoCredito(normalized),
             // Vale localizado por doc/código: o titular pode diferir do cliente
             // selecionado — a venda precisa carregar o doc que o servidor debita.
             ...(usouVale && locatedCredit
@@ -821,7 +925,7 @@ export function PaymentModal({
         }
       })()
     }, 50)
-  }, [isConfirming, payments, total, pixTotal, pixQrKind, descontoManualAtivo, authorizedAdmin, locatedCredit, onConfirm, cashierId, discountReais, discountPercent, onClose, requireExplicitResult, returnFocusToPaymentConfirm, toast])
+  }, [isConfirming, payments, total, pixTotal, pixQrKind, temDescontoParaAutorizar, descontoLiberado, locatedCredit, onConfirm, cashierId, discountReais, discountPercent, onClose, requireExplicitResult, returnFocusToPaymentConfirm, toast])
 
   // ── Computações à prazo ──────────────────────────────────────────────────────
   const aPrazoBundleTotal = Math.min(
@@ -857,7 +961,7 @@ export function PaymentModal({
       setSupervisorPin("")
       setSupervisorErr(null)
       setSupervisorBusy(false)
-      setAuthorizedAdmin(null)
+      setDescontoLiberado(null)
       setAPrazoEntradaStr("")
       setAPrazoEntradaType("dinheiro")
       setAPrazoParcelas("1")
@@ -880,12 +984,10 @@ export function PaymentModal({
     void (async () => {
       try {
         const r = await fetch("/api/auth/admin", { method: "GET", credentials: "include", cache: "no-store" })
-        const j = (await r.json().catch(() => null)) as { authenticated?: boolean; admin?: { id?: string; name?: string } }
+        const j = (await r.json().catch(() => null)) as { authenticated?: boolean }
         if (!r.ok || !j) return
         if (cancelled) return
-        const ok = j?.authenticated === true
-        setAdminSessionOk(ok)
-        setAuthorizedAdmin(ok && j?.admin?.id ? { id: String(j.admin.id), name: String(j.admin.name || "Admin") } : null)
+        setAdminSessionOk(j?.authenticated === true)
       } catch {
         // falha transiente: manter estado anterior para evitar “fim de sessão” falso
       }
@@ -933,6 +1035,14 @@ export function PaymentModal({
         })
         return
       }
+      if (type === "carne" && payments.some((p) => p.type === "a_prazo")) {
+        toast({
+          variant: "destructive",
+          title: "Já existe um parcelamento",
+          description: "Remova o a prazo desta venda antes de lançar o carnê.",
+        })
+        return
+      }
       setPayments((prev) => {
         if (!allowMultiplePayments && prev.length > 0) return prev
         const paid = prev.reduce((s, p) => s + p.value, 0)
@@ -962,9 +1072,19 @@ export function PaymentModal({
 
     const newPayment: PaymentMethod = {
           id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      type,
+          // Carnê é dívida parcelada do cliente: entra como a prazo, que cria as contas a receber.
+          // Como `carne` o servidor o somava ao dinheiro recebido.
+          type: type === "carne" ? "a_prazo" : type,
           value,
-          installments: type === "carne" ? parseInt(carneInstallments, 10) || 1 : undefined,
+          ...(type === "carne"
+            ? {
+                aPrazoConfig: {
+                  parcelas: Math.max(1, parseInt(carneInstallments, 10) || 1),
+                  primeiroVencimento: vencimentoCarne(1),
+                  intervalDias: 30,
+                },
+              }
+            : {}),
           ...(maq ? { maquininhaId: maq.id, maquininhaNome: maq.nome } : {}),
     }
         return [...prev, newPayment]
@@ -1042,17 +1162,15 @@ export function PaymentModal({
     setCurrentValue(formatMoneyInput((value * 100).toFixed(0)))
   }
 
+  // Mesma conta do servidor (30 em 30 dias; a última parcela fecha os centavos): o carnê impresso
+  // precisa bater com as contas a receber que a venda cria.
   const gerarParcelasCarne = (valorTotal: number, qtd: number) => {
-    const baseDate = new Date()
-    return Array.from({ length: qtd }, (_, i) => {
-      const venc = new Date(baseDate)
-      venc.setMonth(venc.getMonth() + i + 1)
-      return {
-        numero: i + 1,
-        valor: valorTotal / qtd,
-        vencimento: venc.toLocaleDateString("pt-BR"),
-      }
-    })
+    const base = Math.round((valorTotal / qtd) * 100) / 100
+    return Array.from({ length: qtd }, (_, i) => ({
+      numero: i + 1,
+      valor: i === qtd - 1 ? Math.round((valorTotal - base * (qtd - 1)) * 100) / 100 : base,
+      vencimento: vencimentoCarne(i + 1),
+    }))
   }
 
   const handleGerarBoletoCarne = () => {
@@ -1205,7 +1323,7 @@ export function PaymentModal({
   /** Aplica a forma escolhida (clique ou Enter). Mesma regra do botão do grid clássico. */
   const activateForma = useCallback(
     (forma: FormaPagamentoConfig, runtime: PaymentMethodType) => {
-      if (!guardFormaRules(forma, runtime)) return
+      if (!guardFormaRules(forma, runtime, true)) return
       if (runtime === "a_prazo") {
         setSelectedType("a_prazo")
         if (!aPrazoPrimeiroVencDate) {
@@ -1284,6 +1402,13 @@ export function PaymentModal({
       default: return null
     }
   }
+
+  const renderParcelasCredito = (payment: PaymentMethod) => (
+    <ParcelasCreditoSelect
+      value={payment.installments}
+      onChange={(vezes) => setPayments((prev) => prev.map((p) => (p.id === payment.id ? { ...p, installments: vezes } : p)))}
+    />
+  )
 
   const getPaymentLabel = (payment: PaymentMethod) => {
     const nomeMaq = payment.maquininhaNome ? ` — ${payment.maquininhaNome}` : ""
@@ -1493,66 +1618,7 @@ export function PaymentModal({
                 </div>
               )}
 
-              {descontoManualAtivo && !adminSessionOk ? (
-                <div className="rounded-xl border-2 border-amber-500/35 bg-amber-500/10 px-4 py-3">
-                  <p className="text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-200">
-                    Desconto manual exige supervisor
-                  </p>
-                  <p className="mt-1 text-xs text-foreground/80 dark:text-white/70">
-                    Para confirmar a venda com desconto, informe a <strong>Senha do Supervisor</strong>.
-                  </p>
-                  <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
-                    <div className="flex-1 space-y-1">
-                      <Label className="text-xs text-muted-foreground">Senha do Supervisor</Label>
-                      <Input
-                        type="password"
-                        value={supervisorPin}
-                        onChange={(e) => setSupervisorPin(e.target.value)}
-                        className="h-11 bg-background"
-                        placeholder="PIN"
-                        autoComplete="off"
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-11"
-                      disabled={supervisorBusy || supervisorPin.trim().length === 0}
-                      onClick={async () => {
-                        setSupervisorErr(null)
-                        setSupervisorBusy(true)
-                        try {
-                          const r = await fetch("/api/auth/admin", {
-                            method: "POST",
-                            credentials: "include",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ pin: supervisorPin.trim() }),
-                          })
-                          if (!r.ok) {
-                            setSupervisorErr("Senha inválida.")
-                            setAdminSessionOk(false)
-                            setAuthorizedAdmin(null)
-                            return
-                          }
-                          const j = (await r.json().catch(() => null)) as { admin?: { id?: string; name?: string } }
-                          setAdminSessionOk(true)
-                          setAuthorizedAdmin(j?.admin?.id ? { id: String(j.admin.id), name: String(j.admin.name || "Admin") } : { id: "admin", name: "Admin" })
-                          setSupervisorPin("")
-                        } catch {
-                          setSupervisorErr("Falha ao validar senha.")
-                          setAdminSessionOk(false)
-                          setAuthorizedAdmin(null)
-                        } finally {
-                          setSupervisorBusy(false)
-                        }
-                      }}
-                    >
-                      Autorizar
-                    </Button>
-                  </div>
-                  {supervisorErr ? <p className="mt-2 text-xs text-destructive">{supervisorErr}</p> : null}
-                </div>
-              ) : null}
+              {painelSenhaDesconto}
 
               <div className="space-y-2">
                 <button
@@ -1602,44 +1668,12 @@ export function PaymentModal({
               )}
 
               {exibirCapturaCpf && selectedCustomer && (
-                <Card className="border-amber-500/50 bg-amber-500/10">
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-base text-amber-950 dark:text-amber-100">
-                      CPF ou CNPJ obrigatório (carnê / à prazo)
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <p className="text-sm text-muted-foreground">
-                      Cliente <strong>{selectedCustomer.name}</strong> não possui documento válido. Informe o CPF (11 dígitos) ou CNPJ (14 dígitos).
-                    </p>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                      <div className="flex-1 space-y-1">
-                        <Label>CPF ou CNPJ</Label>
-                        <Input
-                          className="h-11 bg-background"
-                          placeholder="Somente números"
-                          value={cpfDraft}
-                          onChange={(e) => setCpfDraft(e.target.value)}
-                          inputMode="numeric"
-                          autoComplete="off"
-                        />
-                      </div>
-                      <Button
-                        type="button"
-                        className="shrink-0"
-                        disabled={!documentoClienteValido(cpfDraft)}
-                        onClick={() => {
-                          const d = normalizeDocDigits(cpfDraft)
-                          if (!selectedCustomer || !documentoClienteValido(d)) return
-                          onCustomerCpfUpdate?.(selectedCustomer.id, d)
-                          toast({ title: "Documento salvo", description: "CPF/CNPJ atualizado no cadastro do cliente." })
-                        }}
-                      >
-                        Salvar
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
+                <CapturaDocumentoCliente
+                  key={selectedCustomer.id}
+                  storeId={storeIdForPdv}
+                  cliente={selectedCustomer}
+                  onSalvo={documentoSalvo}
+                />
               )}
 
               {faltaPagar > 0 && (
@@ -1651,11 +1685,6 @@ export function PaymentModal({
                   {storeCreditEnabled && selectedCustomer && customerStoreCredit > 0 && (
                     <p className="text-xs text-muted-foreground">
                       Crédito em haver disponível: <span className="text-primary font-medium">{formatCurrency(customerStoreCredit)}</span>
-                    </p>
-                  )}
-                  {maquininhasAtivasPdv.length === 0 && (
-                    <p className="text-xs text-muted-foreground">
-                      Taxas de cartão não configuradas — venda registrada sem abatimento de taxa.
                     </p>
                   )}
                   {cartaoLiberado && maquininhasAtivasPdv.length > 1 && (
@@ -1750,8 +1779,9 @@ export function PaymentModal({
                       <Badge key={payment.id} variant="secondary" className="px-3 py-2 text-sm flex items-center gap-2 bg-secondary">
                         {getPaymentIcon(payment.type)}
                         {getPaymentLabel(payment)}
-                        {payment.installments && ` ${payment.installments}x`}
+                        {payment.type !== "cartao_credito" && payment.installments && ` ${payment.installments}x`}
                         : {formatCurrency(payment.value)}
+                        {payment.type === "cartao_credito" && renderParcelasCredito(payment)}
                         <button onClick={() => handleRemovePayment(payment.id)} className="ml-1 hover:text-primary transition-colors">
                           <X className="w-3 h-3" />
                         </button>
@@ -2172,45 +2202,12 @@ export function PaymentModal({
           )}
 
           {exibirCapturaCpf && selectedCustomer && (
-            <Card className="border-amber-500/50 bg-amber-500/10">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base text-amber-950 dark:text-amber-100">
-                  CPF ou CNPJ obrigatório (carnê / à prazo)
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <p className="text-sm text-muted-foreground">
-                  Cliente <strong>{selectedCustomer.name}</strong> não possui documento válido. Informe o CPF (11 dígitos) ou
-                  CNPJ (14 dígitos) para continuar.
-                </p>
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                  <div className="flex-1 space-y-1">
-                    <Label>CPF ou CNPJ</Label>
-                    <Input
-                      className="h-11 bg-background"
-                      placeholder="Somente números"
-                      value={cpfDraft}
-                      onChange={(e) => setCpfDraft(e.target.value)}
-                      inputMode="numeric"
-                      autoComplete="off"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    className="shrink-0"
-                    disabled={!documentoClienteValido(cpfDraft)}
-                    onClick={() => {
-                      const d = normalizeDocDigits(cpfDraft)
-                      if (!selectedCustomer || !documentoClienteValido(d)) return
-                      onCustomerCpfUpdate?.(selectedCustomer.id, d)
-                      toast({ title: "Documento salvo", description: "CPF/CNPJ atualizado no cadastro do cliente." })
-                    }}
-                  >
-                    Salvar no cadastro
-                  </Button>
-              </div>
-            </CardContent>
-          </Card>
+            <CapturaDocumentoCliente
+              key={selectedCustomer.id}
+              storeId={storeIdForPdv}
+              cliente={selectedCustomer}
+              onSalvo={documentoSalvo}
+            />
           )}
 
           {/* Status de Pagamento */}
@@ -2264,8 +2261,9 @@ export function PaymentModal({
                   >
                     {getPaymentIcon(payment.type)}
                     {getPaymentLabel(payment)}
-                    {payment.installments && ` ${payment.installments}x`}
+                    {payment.type !== "cartao_credito" && payment.installments && ` ${payment.installments}x`}
                     : {formatCurrency(payment.value)}
+                    {payment.type === "cartao_credito" && renderParcelasCredito(payment)}
                     <button
                       onClick={() => handleRemovePayment(payment.id)}
                       className="ml-1 hover:text-primary transition-colors"
@@ -2379,11 +2377,6 @@ export function PaymentModal({
                   Crédito em haver disponível: <span className="text-primary font-medium">{formatCurrency(customerStoreCredit)}</span>
                 </p>
               )}
-              {maquininhasAtivasPdv.length === 0 && (
-                <p className="text-xs text-muted-foreground">
-                  Taxas de cartão não configuradas — venda será registrada sem abatimento de taxa.
-                </p>
-              )}
               {cartaoLiberado && maquininhasAtivasPdv.length > 1 && (
                 <div className="space-y-2 max-w-md">
                   <Label className="text-xs text-muted-foreground">Maquininha (nome no caixa)</Label>
@@ -2437,7 +2430,7 @@ export function PaymentModal({
                       disabled={disabled}
                       title={title}
                       onClick={() => {
-                        if (!guardFormaRules(forma, runtime)) return
+                        if (!guardFormaRules(forma, runtime, true)) return
                         if (runtime === "a_prazo") {
                           setSelectedType("a_prazo")
                           if (!aPrazoPrimeiroVencDate) {
@@ -2733,66 +2726,7 @@ export function PaymentModal({
 
           <Separator className="bg-border" />
 
-          {descontoManualAtivo && !adminSessionOk ? (
-            <div className="rounded-xl border-2 border-amber-500/35 bg-amber-500/10 px-4 py-3">
-              <p className="text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-200">
-                Desconto manual exige supervisor
-              </p>
-              <p className="mt-1 text-xs text-foreground/80 dark:text-white/70">
-                Para confirmar a venda com desconto, informe a <strong>Senha do Supervisor</strong>.
-              </p>
-              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
-                <div className="flex-1 space-y-1">
-                  <Label className="text-xs text-muted-foreground">Senha do Supervisor</Label>
-                  <Input
-                    type="password"
-                    value={supervisorPin}
-                    onChange={(e) => setSupervisorPin(e.target.value)}
-                    className="h-11 bg-background"
-                    placeholder="PIN"
-                    autoComplete="off"
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-11"
-                  disabled={supervisorBusy || supervisorPin.trim().length === 0}
-                  onClick={async () => {
-                    setSupervisorErr(null)
-                    setSupervisorBusy(true)
-                    try {
-                      const r = await fetch("/api/auth/admin", {
-                        method: "POST",
-                        credentials: "include",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ pin: supervisorPin.trim() }),
-                      })
-                      if (!r.ok) {
-                        setSupervisorErr("Senha inválida.")
-                        setAdminSessionOk(false)
-                        setAuthorizedAdmin(null)
-                        return
-                      }
-                      const j = (await r.json().catch(() => null)) as { admin?: { id?: string; name?: string } }
-                      setAdminSessionOk(true)
-                      setAuthorizedAdmin(j?.admin?.id ? { id: String(j.admin.id), name: String(j.admin.name || "Admin") } : { id: "admin", name: "Admin" })
-                      setSupervisorPin("")
-                    } catch {
-                      setSupervisorErr("Falha ao validar senha.")
-                      setAdminSessionOk(false)
-                      setAuthorizedAdmin(null)
-                    } finally {
-                      setSupervisorBusy(false)
-                    }
-                  }}
-                >
-                  Autorizar
-                </Button>
-              </div>
-              {supervisorErr ? <p className="mt-2 text-xs text-destructive">{supervisorErr}</p> : null}
-            </div>
-          ) : null}
+          {painelSenhaDesconto}
 
         </div>
 

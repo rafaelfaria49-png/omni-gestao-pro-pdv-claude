@@ -16,7 +16,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Loader2, RotateCcw, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { abrirRetornoV3, buscarOrigensRetornoV3 } from "@/lib/operacoes-v3/retorno-actions";
+import { buscarOrigensRetornoV3 } from "@/lib/operacoes-v3/retorno-actions";
+import { abrirRetornoV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import {
   LIMITE_TEXTO_RETORNO_V4,
   operacaoDoRelatoV4,
@@ -26,6 +28,7 @@ import {
 } from "@/lib/operacoes-v4/retorno-origem-v4";
 import { ButtonV3 } from "./UiV3";
 import { formatData } from "../lib/format";
+import { valorOuErroV3 } from "../lib/resultado";
 import styles from "../operacoes-v3-skin.module.css";
 
 const TONE: Record<ToneRetornoV4, string> = {
@@ -115,7 +118,7 @@ function Conteudo({ storeId, onClose, onAbrirOS, onRetornoAberto }: Props) {
         .catch((e: unknown) => {
           if (!vivo) return;
           setResultados(null);
-          setErroBusca(e instanceof Error && e.message ? e.message : "Não foi possível buscar as OS agora.");
+          setErroBusca(mensagemErroCadastro(e, "Não foi possível buscar as O.S. agora."));
         })
         .finally(() => {
           if (vivo) setBuscando(false);
@@ -158,11 +161,13 @@ function Conteudo({ storeId, onClose, onAbrirOS, onRetornoAberto }: Props) {
     setEnviando(true);
     setErro(null);
     try {
-      const r = await abrirRetornoV3(sid, origem.osId, {
-        motivo: m,
-        observacao: relato.observacao || undefined,
-        operacaoId: operacao.id,
-      });
+      const r = valorOuErroV3(
+        await abrirRetornoV3ComResultado(sid, origem.osId, {
+          motivo: m,
+          observacao: relato.observacao || undefined,
+          operacaoId: operacao.id,
+        }),
+      );
       const atendimentoId = r.atendimento?.id;
       if (!atendimentoId) {
         setErro("O retorno foi registrado, mas o atendimento não voltou na resposta. Abra a OS original para conferir.");
@@ -170,11 +175,7 @@ function Conteudo({ storeId, onClose, onAbrirOS, onRetornoAberto }: Props) {
       }
       onRetornoAberto(atendimentoId, r.situacao);
     } catch (e) {
-      setErro(
-        e instanceof Error && e.message
-          ? e.message
-          : "Não foi possível abrir o retorno. Tente de novo — o mesmo relato não cria outro atendimento.",
-      );
+      setErro(mensagemErroCadastro(e, "Não foi possível abrir o retorno. Tente de novo: o mesmo relato não cria outro atendimento."));
     } finally {
       setEnviando(false);
     }

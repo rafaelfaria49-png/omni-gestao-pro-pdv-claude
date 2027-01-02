@@ -100,7 +100,7 @@ function prismaErrorCode(error: unknown): string | undefined {
 }
 
 /** `true` só para a unique global do código — nunca para outra constraint de `stores`. */
-function isCodigoUniqueViolation(error: unknown): boolean {
+export function isCodigoUniqueViolation(error: unknown): boolean {
   if (prismaErrorCode(error) !== "P2002") return false
   const target = (error as { meta?: { target?: unknown } }).meta?.target
   if (target === undefined) return true
@@ -180,76 +180,85 @@ export async function readStoreSaleNumberingStatuses(
  * na mesma transação, bloqueia a troca quando a série já foi consumida e atualiza
  * exclusivamente a coluna do código. Autenticação e permissão são responsabilidade do
  * chamador (rota), que também registra a auditoria do módulo.
+ *
+ * Esta versão roda na transação do chamador (cadastro de cliente: loja, conta e código
+ * gravam juntos). Resultado diferente de `SAVED`/`UNCHANGED` não escreveu nada.
  */
+export async function provisionStoreSaleNumberingCodeInTransaction(
+  tx: ProvisionTransactionClient,
+  input: { storeId: unknown; codigo: unknown },
+): Promise<StoreSaleNumberingProvisionResult> {
+  const storeId = normalizeStoreId(input.storeId)
+  if (!storeId) return { status: "STORE_NOT_FOUND", storeId: "" }
+
+  const store = (await tx.store.findUnique({
+    where: { id: storeId },
+    select: STORE_SELECT,
+  })) as StoreRow | null
+  if (!store) return { status: "STORE_NOT_FOUND", storeId }
+
+  const ocupados = (await tx.store.findMany({
+    where: { codigoNumeracaoVenda: { not: null } },
+    select: { id: true, codigoNumeracaoVenda: true },
+  })) as { id: string; codigoNumeracaoVenda: string | null }[]
+
+  const taken = new Map<string, string>()
+  for (const row of ocupados) {
+    if (row.codigoNumeracaoVenda) taken.set(row.codigoNumeracaoVenda, row.id)
+  }
+
+  const plan = planStoreSaleNumberingCodes(
+    [{ storeId: store.id, codigo: input.codigo }],
+    taken,
+  )
+  const rejection = plan.rejections[0]
+  if (rejection) {
+    if (rejection.reason === "DUPLICATE") {
+      return {
+        status: "CONFLICT",
+        codigo: typeof input.codigo === "string" ? input.codigo.trim().toUpperCase() : null,
+        conflitoStoreId: rejection.conflictsWithStoreId ?? null,
+      }
+    }
+    return { status: "INVALID", reason: rejection.reason }
+  }
+
+  const assignment = plan.assignments[0]
+  if (!assignment) return { status: "INVALID", reason: "MISSING" }
+
+  const uso = await readUsage(tx, store.id)
+
+  // Repetir o valor já persistido não é troca: é idempotente mesmo com série consumida.
+  if (assignment.codigo === store.codigoNumeracaoVenda) {
+    return { status: "UNCHANGED", store: toStatus(store, uso) }
+  }
+
+  if (uso.consumido) {
+    return { status: "IMMUTABLE", store: toStatus(store, uso) }
+  }
+
+  const updated = (await tx.store.update({
+    where: { id: store.id },
+    data: { codigoNumeracaoVenda: assignment.codigo },
+    select: STORE_SELECT,
+  })) as StoreRow
+
+  return {
+    status: "SAVED",
+    store: toStatus(updated, uso),
+    codigoAnterior: store.codigoNumeracaoVenda,
+  }
+}
+
+/** A mesma escrita em transação própria (Gestão da Rede). */
 export async function provisionStoreSaleNumberingCode(input: {
   storeId: unknown
   codigo: unknown
 }): Promise<StoreSaleNumberingProvisionResult> {
-  const storeId = normalizeStoreId(input.storeId)
-  if (!storeId) return { status: "STORE_NOT_FOUND", storeId: "" }
+  if (!normalizeStoreId(input.storeId)) return { status: "STORE_NOT_FOUND", storeId: "" }
 
   try {
-    return await prisma.$transaction(
-      async (tx): Promise<StoreSaleNumberingProvisionResult> => {
-        const store = (await tx.store.findUnique({
-          where: { id: storeId },
-          select: STORE_SELECT,
-        })) as StoreRow | null
-        if (!store) return { status: "STORE_NOT_FOUND", storeId }
-
-        const ocupados = (await tx.store.findMany({
-          where: { codigoNumeracaoVenda: { not: null } },
-          select: { id: true, codigoNumeracaoVenda: true },
-        })) as { id: string; codigoNumeracaoVenda: string | null }[]
-
-        const taken = new Map<string, string>()
-        for (const row of ocupados) {
-          if (row.codigoNumeracaoVenda) taken.set(row.codigoNumeracaoVenda, row.id)
-        }
-
-        const plan = planStoreSaleNumberingCodes(
-          [{ storeId: store.id, codigo: input.codigo }],
-          taken,
-        )
-        const rejection = plan.rejections[0]
-        if (rejection) {
-          if (rejection.reason === "DUPLICATE") {
-            return {
-              status: "CONFLICT",
-              codigo: typeof input.codigo === "string" ? input.codigo.trim().toUpperCase() : null,
-              conflitoStoreId: rejection.conflictsWithStoreId ?? null,
-            }
-          }
-          return { status: "INVALID", reason: rejection.reason }
-        }
-
-        const assignment = plan.assignments[0]
-        if (!assignment) return { status: "INVALID", reason: "MISSING" }
-
-        const uso = await readUsage(tx, store.id)
-
-        // Repetir o valor já persistido não é troca: é idempotente mesmo com série consumida.
-        if (assignment.codigo === store.codigoNumeracaoVenda) {
-          return { status: "UNCHANGED", store: toStatus(store, uso) }
-        }
-
-        if (uso.consumido) {
-          return { status: "IMMUTABLE", store: toStatus(store, uso) }
-        }
-
-        const updated = (await tx.store.update({
-          where: { id: store.id },
-          data: { codigoNumeracaoVenda: assignment.codigo },
-          select: STORE_SELECT,
-        })) as StoreRow
-
-        return {
-          status: "SAVED",
-          store: toStatus(updated, uso),
-          codigoAnterior: store.codigoNumeracaoVenda,
-        }
-      },
-    )
+    return await prisma.$transaction((tx) => provisionStoreSaleNumberingCodeInTransaction(tx, input))
   } catch (error) {
     // A unique global do banco é a proteção final contra corrida: a transação abortada
     // vira conflito, sem revelar a loja ocupante (desconhecida neste caminho).

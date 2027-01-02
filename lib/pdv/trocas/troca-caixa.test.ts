@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { montarBlocosFechamento } from "@/lib/caixa/fechamento-blocos"
 import { resumoDevolucoesCaixa } from "./troca-caixa"
 import { recebimentoDaVenda } from "./troca-recebimento"
 import { computeFechamentoResumo } from "@/lib/caixa-fechamento-resumo"
@@ -40,6 +41,19 @@ describe("computeFechamentoResumo com reembolsos", () => {
     expect(com.gavetaDinheiro.reembolsosDinheiro).toBe(15)
     expect(com.gavetaDinheiro.esperado).toBe(com.saldoDinheiroEsperado)
     expect(com).toMatchObject({ reembolsosDinheiro: 15, reembolsosPix: 20 })
+  })
+  it("gasto em dinheiro do Gestor Money sai da gaveta; dinheiro que entrou soma", () => {
+    const sem = computeFechamentoResumo(base), gasto = computeFechamentoResumo({ ...base, gastosDinheiro: 50 }), entrou = computeFechamentoResumo({ ...base, gastosDinheiro: -30 })
+    expect(gasto.saldoDinheiroEsperado).toBe(sem.saldoDinheiroEsperado - 50)
+    expect(gasto.saldoMovimentadoEsperado).toBe(sem.saldoMovimentadoEsperado - 50)
+    expect(entrou.saldoDinheiroEsperado).toBe(sem.saldoDinheiroEsperado + 30)
+    const linhaDe = (r: typeof sem) => montarBlocosFechamento(r).gaveta.linhas.find((l) => l.id === "gaveta.gastos-dinheiro")
+    expect(linhaDe(gasto)).toMatchObject({ rotulo: "Gastos em dinheiro", valor: 50, tipo: "deducao" })
+    expect(linhaDe(entrou)).toMatchObject({ rotulo: "Entrada em dinheiro", valor: 30, soma: true })
+    // Zero vai no resumo (o servidor confere), mas não aparece na tela; sem vínculo, nada muda.
+    expect(computeFechamentoResumo({ ...base, gastosDinheiro: 0 })).toMatchObject({ gastosDinheiro: 0 })
+    expect(linhaDe(computeFechamentoResumo({ ...base, gastosDinheiro: 0 }))).toBeUndefined()
+    expect("gastosDinheiro" in sem).toBe(false)
   })
   it("sem reembolso o resumo não muda de forma (snapshots antigos preservados)", () => {
     const r = computeFechamentoResumo(base)

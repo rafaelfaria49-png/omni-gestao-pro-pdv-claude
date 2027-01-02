@@ -480,7 +480,7 @@ export function GoLiveChecklistRafaCell({
           {(
             [
               { href: "/dashboard/vendas", label: "Abrir PDV" },
-              { href: "/dashboard/operacoes-v2", label: "Operações HUB" },
+              { href: "/dashboard/operacoes-v3", label: "Operações" },
               { href: "/dashboard", label: "Dashboard" },
               { href: "/dashboard/whatsapp", label: "WhatsApp HUB" },
             ] as const

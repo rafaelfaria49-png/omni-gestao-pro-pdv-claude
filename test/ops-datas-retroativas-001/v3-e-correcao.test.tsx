@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   corrigirDatasOSV3: vi.fn(),
 }));
 
+vi.mock("@/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null }) }));
 vi.mock("@/api/clientes", () => ({ listClientes: vi.fn(async () => []) }));
 vi.mock("@/lib/loja-ativa", () => ({ useLojaAtiva: () => ({ lojaAtivaId: "loja-qa" }) }));
 vi.mock("@/lib/operacoes-v3/nova-os-actions", () => ({ criarOSEnterpriseV3: mocks.criarOSEnterpriseV3 }));
@@ -22,12 +24,16 @@ vi.mock("@/lib/operacoes-v3/entrega-actions", () => ({
   registrarEntregaV3: mocks.registrarEntregaV3,
   salvarAssinaturaRetiradaV3: mocks.salvarAssinaturaRetiradaV3,
 }));
+vi.mock("@/lib/operacoes-v3/acoes-resultado-actions", () => ({
+  registrarEntregaV3ComResultado: async (...a: unknown[]) => ({ ok: true, valor: await mocks.registrarEntregaV3(...a) }),
+  finalizarAtendimentoRapidoV3ComResultado: async (...a: unknown[]) => ({ ok: true, valor: await mocks.finalizarAtendimentoRapidoV3(...a) }),
+}));
 vi.mock("@/lib/operacoes-v3/retorno-actions", () => ({ abrirRetornoV3: vi.fn(), finalizarRetornoV3: vi.fn() }));
 vi.mock("@/lib/operacoes-v3/datas-correcao-actions", () => ({ corrigirDatasOSV3: mocks.corrigirDatasOSV3 }));
 
 import { NovaOSEnterpriseModalV3 } from "@/components/operacoes-v3/components/NovaOSEnterpriseModalV3";
 import { AtendimentoRapidoV3 } from "@/components/operacoes-v3/pages/AtendimentoRapidoV3";
-import { PosVendaV3 } from "@/components/operacoes-v3/components/PosVendaV3";
+import { EntregaOS } from "@/components/operacoes-v3/components/os/EntregaOS";
 import { CorrigirDatasModalV3 } from "@/components/operacoes-v3/components/CorrigirDatasV3";
 import { CorrigirDatasModalV4 } from "@/components/operacoes-v4-preview/parts/CorrigirDatasModalV4";
 import { OperacoesV3Context, type OperacoesV3ContextValue } from "@/components/operacoes-v3/context/OperacoesV3Context";
@@ -154,8 +160,27 @@ function osPronta(): OrdemServico {
 describe("Pós-venda V3 — entrega retroativa pelo caminho canônico (D13)", () => {
   it("envia a data efetiva; antes da entrada é recusada sem chamar o servidor", async () => {
     render(
-      <PosVendaV3 os={osPronta()} storeId="loja-qa" ordens={[]} onChanged={vi.fn()} notificar={vi.fn()} onImprimirEntrega={vi.fn()} onAbrirRetornos={vi.fn()} />,
+      <EntregaOS
+        os={osPronta()}
+        storeId="loja-qa"
+        ordens={[]}
+        aPrazo={false}
+        onChanged={vi.fn()}
+        notificar={vi.fn()}
+        onReceber={vi.fn()}
+        onVerValores={vi.fn()}
+        onImprimirEntrega={vi.fn()}
+        onImprimirGarantia={vi.fn()}
+        onAbrirRetornos={vi.fn()}
+        onCorrigirDatas={vi.fn()}
+        salvarGarantia={vi.fn()}
+        salvandoGarantia={false}
+        erroGarantia={null}
+      />,
     );
+    // O.S. sem valor: o servidor só aceita com o porquê de não cobrar.
+    fireEvent.change(screen.getByLabelText("Por que não cobrar"), { target: { value: "cortesia" } });
+    fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Cliente antigo" } });
     fireEvent.change(screen.getByLabelText(/^Data da entrega/), { target: { value: "2026-09-20" } });
     fireEvent.click(screen.getByRole("button", { name: /Registrar entrega/ }));
     expect(await screen.findByText(/não pode ser anterior à entrada do aparelho/)).toBeTruthy();

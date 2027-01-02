@@ -58,7 +58,7 @@ import {
   isSaleFinalizeBusy,
   releaseSaleFinalizeLock,
 } from "@/lib/vendas/sale-finalize-busy"
-import { PaymentModal, type PaymentMethod } from "./payment-modal"
+import { PaymentModal, type ParcelasCredito, type PaymentMethod } from "./payment-modal"
 import { createPendingSaleIdentityGuard, FINALIZE_IN_FLIGHT_FEEDBACK, PENDING_RETRY_GUIDANCE, type PendingSaleIdentity } from "@/lib/pdv/finalize-modal-contract"
 import { resolveCreditAttribution } from "@/lib/pdv/credit-doc-resolution"
 import {
@@ -1287,6 +1287,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
       discountPercent?: number
       pixQrKind?: string
       cashTendered?: number
+      cartaoCreditoParcelas?: ParcelasCredito[]
       creditDoc?: string
       creditNome?: string
       creditSaldo?: number
@@ -1425,6 +1426,7 @@ export function VendaCompletaEnterprise({ onBack }: { onBack: () => void }) {
         aPrazoConfig,
         pixQrKind: meta?.pixQrKind,
         cashTendered: meta?.cashTendered,
+        cartaoCreditoParcelas: meta?.cartaoCreditoParcelas,
         // Propriedades explícitas (sem spread): nada sobrescreve linhas/total/pagamentos em silêncio.
         comercial: comercialBuild.comercial ?? undefined,
         // Cenário B: instante e sessão ORIGINAIS (fechada) — fora dele a venda é de agora, no caixa de hoje.

@@ -242,6 +242,32 @@ describe("delivery-financial-guard — decisão pura e fail-closed", () => {
   });
 });
 
+describe("delivery-financial-guard — O.S. que nunca teve o que cobrar", () => {
+  const dispensada = (p: OrdemServico & Record<string, unknown>, categoria: "garantia" | "sem_valor") => ({
+    ...p,
+    entregaSemCobrancaV3: criarAutorizacaoEntregaSemCobrancaV3({ solicitacao: { categoria, motivo: "Motivo escrito" }, storeId, autorizadoPorId: "u1", autorizadoPorNome: "Gerente", autorizadoEm: "2026-07-15T12:00:00.000Z" }),
+  });
+  const retorno = { ...payload(0), orcamento: undefined } as unknown as OrdemServico & Record<string, unknown>;
+  const recusada = { ...payload(180), orcamento: { ...payload(180).orcamento, status: "recusado" } } as unknown as OrdemServico & Record<string, unknown>;
+
+  it("retorno de garantia sem orçamento: só sai com o motivo escrito", () => {
+    expect(projetar({ payload: retorno, prismaValorTotal: 0, titulo: null }).decisao).toBe("BLOCK_UNKNOWN");
+    expect(projetar({ payload: dispensada(retorno, "garantia"), prismaValorTotal: 0, titulo: null }).decisao).toBe("ALLOW_AUTHORIZED_NO_CHARGE");
+  });
+
+  it("orçamento recusado: o preço recusado não prende o aparelho, mas também exige o motivo", () => {
+    expect(projetar({ payload: recusada, prismaValorTotal: 180, titulo: null }).decisao).toBe("BLOCK_UNKNOWN");
+    expect(projetar({ payload: dispensada(recusada, "sem_valor"), prismaValorTotal: 180, titulo: null }).decisao).toBe("ALLOW_AUTHORIZED_NO_CHARGE");
+  });
+
+  it("com cobrança criada, com preço sem orçamento ou com orçamento à espera de resposta, o motivo não libera", () => {
+    expect(projetar({ payload: dispensada(recusada, "sem_valor"), prismaValorTotal: 180, titulo: titulo({ valor: 180 }) }).decisao).toMatch(/^BLOCK_/);
+    expect(projetar({ payload: dispensada(retorno, "garantia"), prismaValorTotal: 90, titulo: null }).decisao).toMatch(/^BLOCK_/);
+    const enviado = { ...payload(180), orcamento: { ...payload(180).orcamento, status: "enviado" } } as unknown as OrdemServico & Record<string, unknown>;
+    expect(projetar({ payload: dispensada(enviado, "garantia"), prismaValorTotal: 180, titulo: null }).decisao).toMatch(/^BLOCK_/);
+  });
+});
+
 describe("delivery-financial-guard — contrato sem cobrança", () => {
   it("rejeita categoria inválida", () => {
     expect(() => criarAutorizacaoEntregaSemCobrancaV3({

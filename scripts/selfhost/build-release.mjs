@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url'
 
 import { vercelMarkers, KNOWN_DEPLOY_ENVIRONMENTS } from '../../lib/deploy/deployment-runtime.mjs'
 import { evaluateMigrationAuthority, MIGRATION_GUARD_ACTION } from '../migration-authority-guard.mjs'
+import { buildWorker } from './build-gestor-money-worker.mjs'
 
 export const STEPS = Object.freeze([
   Object.freeze(['npx', ['prisma', 'generate']]),
@@ -173,6 +174,8 @@ export function main({ env = process.env, root = process.cwd(), log = console.lo
     fs.mkdirSync(path.dirname(path.join(out, rel)), { recursive: true })
     fs.copyFileSync(path.join(root, rel), path.join(out, rel))
   }
+  // Serviço do Gestor Money no WhatsApp: vai junto, desligado (gestor-money-whatsapp.sh).
+  buildWorker({ root, outDir: out })
 
   // Next copia .env* para o standalone; o pacote nunca leva arquivo de ambiente.
   for (const file of walk(out)) {

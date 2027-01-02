@@ -1,10 +1,18 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { Store, RefreshCw, AlertTriangle, Trash2, ShieldCheck, Plus } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -18,10 +26,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { useSectionPending } from "@/components/configuracoes-v3/contexts/ConfiguracoesNavContext"
 import { NumeracaoVendaLojas } from "@/components/dashboard/configuracoes/numeracao-venda-lojas"
 import { useToast } from "@/hooks/use-toast"
-import { useLojaAtiva } from "@/lib/loja-ativa"
-import { isWhitelistedProtectedStore } from "@/lib/store-defaults"
+import { registrarGuardaTrocaLoja, useLojaAtiva } from "@/lib/loja-ativa"
+import { isWhitelistedProtectedStore, pickPrimaryStoreId } from "@/lib/store-defaults"
 import { cn } from "@/lib/utils"
 
 type StoreProfile = "ASSISTENCIA" | "VARIEDADES" | "SUPERMERCADO"
@@ -37,11 +46,10 @@ type StoreRow = {
   subscriptionPlan?: "BRONZE" | "PRATA" | "OURO"
 }
 
-type StoreSettings = {
-  receiptFooter: string
-  printerConfig?: any
-  cardFees?: any
-}
+/** Rodapé do cupom: só é editável e gravável depois de carregado do servidor. */
+type FooterState = { status: "loading" | "ready" | "error"; value: string; saved: string }
+
+const FOOTER_LOADING: FooterState = { status: "loading", value: "", saved: "" }
 
 type StoreSummary = {
   hasLinks: boolean
@@ -53,6 +61,17 @@ type StoreSummary = {
 
 function emptyAddress() {
   return { rua: "", numero: "", bairro: "", cidade: "", estado: "", cep: "" }
+}
+
+function draftFromStore(store: StoreRow): StoreRow {
+  return { ...store, address: store.address && typeof store.address === "object" ? store.address : emptyAddress() }
+}
+
+const EDITABLE_FIELDS = ["name", "cnpj", "phone", "logoUrl", "address", "subscriptionPlan"] as const
+
+function storeDraftChanged(saved: StoreRow, draft: StoreRow): boolean {
+  const base = draftFromStore(saved)
+  return EDITABLE_FIELDS.some((k) => JSON.stringify(base[k]) !== JSON.stringify(draft[k]))
 }
 
 function planLabel(plan: StoreRow["subscriptionPlan"]): string {
@@ -77,14 +96,19 @@ export type GestaoUnidadesSaasProps = {
 
 export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
   const { toast } = useToast()
-  const { lojaAtivaId, setLojaAtivaId } = useLojaAtiva()
+  const { lojaAtivaId, setLojaAtivaId, refreshStoresList } = useLojaAtiva()
 
   const [loading, setLoading] = useState(true)
   const [apiError, setApiError] = useState(false)
   const [stores, setStores] = useState<StoreRow[]>([])
   const [selectedId, setSelectedId] = useState<string>("")
   const [draft, setDraft] = useState<StoreRow | null>(null)
-  const [settings, setSettings] = useState<StoreSettings>({ receiptFooter: "" })
+  const [footer, setFooter] = useState<FooterState>(FOOTER_LOADING)
+  const [saving, setSaving] = useState(false)
+  /** Troca de unidade à espera de confirmação (há alterações não salvas). */
+  const [pendingSwitch, setPendingSwitch] = useState<(() => void) | null>(null)
+  const [newStore, setNewStore] = useState<{ name: string; profile: StoreProfile } | null>(null)
+  const [creating, setCreating] = useState(false)
 
   // Delete modal state
   const [deleteTarget, setDeleteTarget] = useState<StoreRow | null>(null)
@@ -92,17 +116,37 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
   const [loadingLinks, setLoadingLinks] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
-  // The first store (sorted by id asc from API) is the account's principal store
-  const primaryStoreId = useMemo(() => stores[0]?.id ?? "", [stores])
+  // Mesma regra do servidor (`resolvePrimaryStoreId`): loja de cliente não é a principal da rede.
+  const primaryStoreId = useMemo(() => pickPrimaryStoreId(stores) ?? "", [stores])
 
   const selected = useMemo(() => stores.find((s) => s.id === selectedId) ?? null, [stores, selectedId])
 
+  const storeDirty = Boolean(selected && draft && draft.id === selected.id && storeDraftChanged(selected, draft))
+  const footerDirty = footer.status === "ready" && footer.value !== footer.saved
+  const dirty = storeDirty || footerDirty
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+
+  // Em Configurações › Lojas quem pergunta antes de sair ou trocar de unidade é o próprio shell.
+  useSectionPending("lojas", dirty, saving)
+  useEffect(() => {
+    if (embed) return
+    return registrarGuardaTrocaLoja({
+      temRascunhoSujo: () => dirtyRef.current,
+      solicitarSaida: (trocar) => {
+        setPendingSwitch(() => trocar)
+        return "bloqueada"
+      },
+    })
+  }, [embed])
+
+  // A unidade aberta segue a unidade ativa (efeito abaixo): assim toda troca passa pela guarda.
   const selectStore = useCallback(
     (id: string) => {
-      setSelectedId(id)
-      setLojaAtivaId(id)
+      if (id === lojaAtivaId) setSelectedId(id)
+      else setLojaAtivaId(id)
     },
-    [setLojaAtivaId],
+    [lojaAtivaId, setLojaAtivaId],
   )
 
   const fetchStoresWithRetry = useCallback(async (signal?: AbortSignal): Promise<StoreRow[]> => {
@@ -138,7 +182,7 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
     try {
       const list = await fetchStoresWithRetry()
       setStores(list)
-      const first = list[0]?.id ?? ""
+      const first = pickPrimaryStoreId(list) ?? ""
       setSelectedId((prev) => (list.some((s) => s.id === prev) ? prev : first))
     } catch {
       setApiError(true)
@@ -154,7 +198,7 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
     fetchStoresWithRetry(ac.signal)
       .then((list) => {
         setStores(list)
-        const first = list[0]?.id ?? ""
+        const first = pickPrimaryStoreId(list) ?? ""
         setSelectedId((prev) => (list.some((s) => s.id === prev) ? prev : first))
       })
       .catch((e) => {
@@ -169,62 +213,82 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
     if (stores.some((s) => s.id === lojaAtivaId)) setSelectedId(lojaAtivaId)
   }, [stores, lojaAtivaId])
 
+  // Só a consulta mais recente vale: a resposta de uma unidade nunca aparece em outra.
+  const footerRequest = useRef<AbortController | null>(null)
+  const loadFooter = useCallback(async (storeId: string) => {
+    footerRequest.current?.abort()
+    const { signal } = (footerRequest.current = new AbortController())
+    setFooter(FOOTER_LOADING)
+    try {
+      const r = await fetch(`/api/stores/${encodeURIComponent(storeId)}/settings`, {
+        credentials: "include",
+        cache: "no-store",
+        signal,
+      })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const j = (await r.json()) as { settings?: { receiptFooter?: string | null } | null }
+      if (signal.aborted) return
+      const value = j.settings?.receiptFooter || ""
+      setFooter({ status: "ready", value, saved: value })
+    } catch {
+      if (!signal.aborted) setFooter({ status: "error", value: "", saved: "" })
+    }
+  }, [])
+
   useEffect(() => {
     if (!selected) {
       setDraft(null)
-      setSettings({ receiptFooter: "" })
+      setFooter(FOOTER_LOADING)
       return
     }
-    setDraft({
-      ...selected,
-      address: selected.address && typeof selected.address === "object" ? selected.address : emptyAddress(),
-    })
-    void (async () => {
-      try {
-        const r = await fetch(`/api/stores/${encodeURIComponent(selected.id)}/settings`, {
-          credentials: "include",
-          cache: "no-store",
-        })
-        const j = (await r.json()) as { settings?: StoreSettings | null }
-        setSettings({
-          receiptFooter: j.settings?.receiptFooter || "",
-          printerConfig: j.settings?.printerConfig,
-        })
-      } catch {
-        setSettings({ receiptFooter: "", printerConfig: undefined })
-      }
-    })()
-  }, [selected?.id])
+    setDraft(draftFromStore(selected))
+    void loadFooter(selected.id)
+    return () => footerRequest.current?.abort()
+  }, [selected?.id, loadFooter])
 
   const save = async () => {
-    if (!draft) return
+    if (!draft || saving) return
+    setSaving(true)
     try {
-      const r1 = await fetch(`/api/stores/${encodeURIComponent(draft.id)}`, {
-        method: "PUT",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: draft.name,
-          cnpj: draft.cnpj,
-          phone: draft.phone,
-          logoUrl: draft.logoUrl,
-          address: draft.address,
-          subscriptionPlan: draft.subscriptionPlan,
-        }),
-      })
-      if (!r1.ok) throw new Error("Falha ao salvar unidade")
+      if (storeDirty) {
+        const r1 = await fetch(`/api/stores/${encodeURIComponent(draft.id)}`, {
+          method: "PUT",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: draft.name,
+            cnpj: draft.cnpj,
+            phone: draft.phone,
+            logoUrl: draft.logoUrl,
+            address: draft.address,
+            subscriptionPlan: draft.subscriptionPlan,
+          }),
+        })
+        const j1 = (await r1.json().catch(() => ({}))) as { store?: StoreRow }
+        if (!r1.ok || !j1.store) throw new Error("Falha ao salvar unidade")
+        const saved = j1.store
+        setStores((prev) => prev.map((s) => (s.id === saved.id ? { ...s, ...saved } : s)))
+        // O que foi digitado durante o envio continua na tela como alteração pendente.
+        setDraft((cur) => (cur === draft ? draftFromStore({ ...draft, ...saved }) : cur))
+      }
 
-      const r2 = await fetch(`/api/stores/${encodeURIComponent(draft.id)}/settings`, {
-        method: "PUT",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ receiptFooter: settings.receiptFooter }),
-      })
-      if (!r2.ok) throw new Error("Falha ao salvar settings")
-
-      const rr = await fetch("/api/stores", { credentials: "include", cache: "no-store" })
-      const jj = (await rr.json()) as { stores?: StoreRow[] }
-      setStores(Array.isArray(jj.stores) ? jj.stores : [])
+      // Sem edição (ou sem ter carregado), o rodapé gravado nunca é reescrito.
+      if (footerDirty) {
+        const r2 = await fetch(`/api/stores/${encodeURIComponent(draft.id)}/settings`, {
+          method: "PUT",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ receiptFooter: footer.value }),
+        })
+        if (!r2.ok) {
+          throw new Error(
+            storeDirty
+              ? "Os dados da unidade foram salvos, mas o rodapé do cupom não. Tente salvar de novo."
+              : "Falha ao salvar o rodapé do cupom.",
+          )
+        }
+        setFooter((cur) => ({ ...cur, saved: footer.value }))
+      }
 
       toast({ title: "Unidade salva", description: `Configurações aplicadas em ${draft.id}` })
     } catch (e) {
@@ -233,6 +297,8 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
         title: "Erro ao salvar",
         description: e instanceof Error ? e.message : "Falha",
       })
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -275,7 +341,7 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
       const jj = (await rr.json()) as { stores?: StoreRow[] }
       const list = Array.isArray(jj.stores) ? jj.stores : []
       setStores(list)
-      const first = list[0]?.id || ""
+      const first = pickPrimaryStoreId(list) ?? ""
       setSelectedId((prev) => (list.some((s) => s.id === prev) ? prev : first))
       toast({ title: "Unidade removida", description: `A unidade foi excluída com sucesso.` })
     } catch (e) {
@@ -289,31 +355,41 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
     }
   }
 
-  const createStore = async () => {
+  const openNewStore = () => setNewStore({ name: "", profile: "VARIEDADES" })
+
+  const createStore = async (e: FormEvent) => {
+    e.preventDefault()
+    const name = newStore?.name.trim()
+    if (!newStore || !name || creating) return
+    setCreating(true)
     try {
       const r = await fetch("/api/stores", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Nova unidade", profile: "VARIEDADES" }),
+        body: JSON.stringify({ name, profile: newStore.profile }),
       })
-      if (!r.ok) throw new Error("Falha ao criar unidade")
-      const j = (await r.json()) as { store?: StoreRow }
-      const id = j.store?.id
-      const rr = await fetch("/api/stores", { credentials: "include", cache: "no-store" })
-      const jj = (await rr.json()) as { stores?: StoreRow[] }
-      setStores(Array.isArray(jj.stores) ? jj.stores : [])
-      if (id) {
-        setSelectedId(id)
-        setLojaAtivaId(id)
-      }
-      toast({ title: "Unidade criada", description: id ? `Criada ${id}` : "Criada" })
+      const j = (await r.json().catch(() => ({}))) as { store?: StoreRow }
+      const created = j.store
+      if (!r.ok || !created) throw new Error("Falha ao criar unidade")
+      const isFirst = stores.length === 0
+      setStores((prev) => [...prev, created])
+      setNewStore(null)
+      void refreshStoresList()
+      // A unidade em uso só muda por escolha do operador; a exceção é a primeira unidade da conta.
+      if (isFirst) setLojaAtivaId(created.id)
+      toast({
+        title: "Unidade criada",
+        description: isFirst ? name : `${name} já está na lista. Você continua na unidade atual.`,
+      })
     } catch (e) {
       toast({
         variant: "destructive",
         title: "Erro ao criar",
         description: e instanceof Error ? e.message : "Falha",
       })
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -396,15 +472,19 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                   >
                     <Store className="h-5 w-5" aria-hidden />
                   </div>
-                  {(isPrincipal || isProtectedReal) && (
-                    <Badge
-                      className="shrink-0 gap-1 border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-300"
-                      variant="outline"
-                    >
-                      <ShieldCheck className="h-3 w-3" />
-                      {isPrincipal ? "Principal" : "Protegida"}
-                    </Badge>
-                  )}
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {isActive && (
+                      <Badge variant="outline" className="border-success/30 bg-success/10 text-foreground">
+                        Em uso
+                      </Badge>
+                    )}
+                    {(isPrincipal || isProtectedReal) && (
+                      <Badge variant="outline" className="gap-1 border-warning/35 bg-warning/10 text-foreground">
+                        <ShieldCheck className="h-3 w-3" />
+                        {isPrincipal ? "Principal" : "Protegida"}
+                      </Badge>
+                    )}
+                  </div>
                 </div>
                 <div className="min-w-0 space-y-1">
                   <p
@@ -420,21 +500,9 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                     {s.id}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge
-                    variant="secondary"
-                    className="font-normal border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
-                  >
-                    Ativa
-                  </Badge>
-                  <span className="text-xs text-muted-foreground">
-                    Ramo em Configurações gerais
-                  </span>
-                  <span className="text-xs font-medium text-muted-foreground/90">
-                    Plano:{" "}
-                    <span className="text-foreground">{planLabel(s.subscriptionPlan)}</span>
-                  </span>
-                </div>
+                <p className="text-xs font-medium text-muted-foreground/90">
+                  Plano: <span className="text-foreground">{planLabel(s.subscriptionPlan)}</span>
+                </p>
                 <div className="mt-auto flex gap-2">
                   <Button
                     type="button"
@@ -500,7 +568,7 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
           <Button
             type="button"
             size="sm"
-            onClick={createStore}
+            onClick={openNewStore}
             disabled={loading}
             className="gap-2 cursor-pointer"
           >
@@ -515,14 +583,14 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
         <Button
           type="button"
           variant="outline"
-          onClick={createStore}
+          onClick={openNewStore}
           disabled={loading}
           className="cursor-pointer"
         >
           Nova unidade
         </Button>
-        <Button type="button" className="cursor-pointer" onClick={save} disabled={!draft}>
-          Salvar unidade
+        <Button type="button" className="cursor-pointer" onClick={save} disabled={!draft || !dirty || saving}>
+          {saving ? "Salvando…" : "Salvar unidade"}
         </Button>
       </div>
 
@@ -553,7 +621,7 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <Label>Logotipo (URL)</Label>
+                  <Label>Logotipo (endereço da imagem)</Label>
                   <Input value={draft.logoUrl} onChange={(e) => setDraft({ ...draft, logoUrl: e.target.value })} />
                 </div>
                 <div className="space-y-1">
@@ -561,7 +629,7 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                   <p className="text-sm text-muted-foreground">Selecione a unidade ativa e edite em <a href="/dashboard/configuracoes?sec=geral#ramo-recursos" className="text-primary underline">Configurações gerais</a>.</p>
                 </div>
                 <div className="space-y-1">
-                  <Label>Plano (SaaS)</Label>
+                  <Label>Plano</Label>
                   <Select
                     value={draft.subscriptionPlan || "BRONZE"}
                     onValueChange={(v) => setDraft({ ...draft, subscriptionPlan: v as any })}
@@ -575,16 +643,24 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                       <SelectItem value="OURO">Ouro</SelectItem>
                     </SelectContent>
                   </Select>
-                  <p className="text-xs text-muted-foreground">Campo oficial da unidade (salvo na tabela `stores`).</p>
                 </div>
               </div>
 
               <div className="space-y-3">
                 <p className="text-sm font-semibold">Endereço</p>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {(["rua", "numero", "bairro", "cidade", "estado", "cep"] as const).map((k) => (
+                  {(
+                    [
+                      ["rua", "Rua"],
+                      ["numero", "Número"],
+                      ["bairro", "Bairro"],
+                      ["cidade", "Cidade"],
+                      ["estado", "Estado"],
+                      ["cep", "CEP"],
+                    ] as const
+                  ).map(([k, rotulo]) => (
                     <div key={k} className="space-y-1">
-                      <Label className="capitalize">{k}</Label>
+                      <Label>{rotulo}</Label>
                       <Input
                         value={String(draft.address?.[k] ?? "")}
                         onChange={(e) =>
@@ -595,12 +671,28 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
                   ))}
                 </div>
                 <div className="space-y-1">
-                  <Label>Rodapé do cupom (por unidade)</Label>
+                  <Label htmlFor="unidade-rodape">Rodapé do cupom (por unidade)</Label>
                   <Input
-                    value={settings.receiptFooter}
-                    onChange={(e) => setSettings({ ...settings, receiptFooter: e.target.value })}
-                    placeholder="Ex.: Obrigado pela preferência — Trocas em até 7 dias..."
+                    id="unidade-rodape"
+                    value={footer.value}
+                    disabled={footer.status !== "ready"}
+                    onChange={(e) => setFooter({ ...footer, value: e.target.value })}
+                    placeholder={
+                      footer.status === "loading"
+                        ? "Carregando o rodapé…"
+                        : footer.status === "error"
+                          ? "Rodapé não carregado"
+                          : "Ex.: Obrigado pela preferência — Trocas em até 7 dias..."
+                    }
                   />
+                  {footer.status === "error" ? (
+                    <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                      <span>Não foi possível carregar o rodapé. O texto gravado não será alterado.</span>
+                      <Button type="button" size="sm" variant="outline" onClick={() => void loadFooter(draft.id)}>
+                        Tentar novamente
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -679,6 +771,74 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <Dialog open={newStore !== null} onOpenChange={(open) => !open && !creating && setNewStore(null)}>
+        <DialogContent className="border-border bg-card text-foreground sm:max-w-md">
+          <form onSubmit={(e) => void createStore(e)} className="space-y-4">
+            <DialogHeader>
+              <DialogTitle>Nova unidade</DialogTitle>
+              <DialogDescription>
+                A unidade só é criada depois de confirmar. Você continua na unidade atual.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-1">
+              <Label htmlFor="nova-unidade-nome">Nome da unidade</Label>
+              <Input
+                id="nova-unidade-nome"
+                value={newStore?.name ?? ""}
+                onChange={(e) => setNewStore((prev) => prev && { ...prev, name: e.target.value })}
+                placeholder="Ex.: Loja do Centro"
+                autoFocus
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="nova-unidade-perfil">Tipo de loja</Label>
+              <Select
+                value={newStore?.profile ?? "VARIEDADES"}
+                onValueChange={(v) => setNewStore((prev) => prev && { ...prev, profile: v as StoreProfile })}
+              >
+                <SelectTrigger id="nova-unidade-perfil">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(["ASSISTENCIA", "VARIEDADES", "SUPERMERCADO"] as const).map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {profileLabel(p)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={creating} onClick={() => setNewStore(null)}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={creating || !newStore?.name.trim()}>
+                {creating ? "Criando…" : "Criar unidade"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={pendingSwitch !== null} onOpenChange={(open) => !open && setPendingSwitch(null)}>
+        <AlertDialogContent className="border-border bg-card text-foreground sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Alterações não salvas</AlertDialogTitle>
+            <AlertDialogDescription>
+              Você editou os dados de {selected?.name || "esta unidade"} e ainda não salvou. Se trocar de unidade agora,
+              essas alterações serão perdidas.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Continuar editando</AlertDialogCancel>
+            <AlertDialogAction disabled={saving} onClick={() => pendingSwitch?.()}>
+              Descartar e trocar unidade
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 
@@ -690,11 +850,10 @@ export function GestaoUnidadesSaas({ embed = false }: GestaoUnidadesSaasProps) {
     <Card className="border border-border bg-card text-foreground transition-colors duration-300">
       <CardHeader>
         <CardTitle className="text-2xl font-bold text-foreground">
-          Gestão de Unidades (SaaS)
+          Unidades
         </CardTitle>
         <CardDescription className="text-muted-foreground/85">
-          Cadastre filiais, defina perfil (Assistência / Variedades / Supermercado) e personalize rodapé do cupom por
-          unidade.
+          Escolha uma unidade para editar os dados, o endereço e o rodapé do cupom, ou cadastre uma nova.
         </CardDescription>
       </CardHeader>
       <CardContent>{body}</CardContent>

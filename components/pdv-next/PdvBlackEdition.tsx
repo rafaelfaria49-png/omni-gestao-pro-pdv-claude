@@ -54,7 +54,7 @@ import { findPdvProductByScan } from "@/lib/pdv-scan-product"
 import { lookupPdvScanRemote } from "@/lib/pdv-scan-lookup"
 import { filterPdvCatalogBySearch } from "@/lib/pdv-product-search"
 import { useClienteSearch } from "@/lib/hooks/use-cliente-search"
-import { PaymentModal, type PaymentMethod } from "@/components/dashboard/vendas/payment-modal"
+import { PaymentModal, type ParcelasCredito, type PaymentMethod } from "@/components/dashboard/vendas/payment-modal"
 import { PdvClientePicker, type PdvClienteResult } from "@/components/dashboard/vendas/pdv-cliente-picker"
 import { VendaEsperaModal } from "@/components/dashboard/vendas/venda-espera-modal"
 import { TrocasDevolucao } from "@/components/dashboard/vendas/trocas-devolucao"
@@ -519,6 +519,7 @@ export function PdvBlackEdition() {
     meta?: {
       pixQrKind?: string
       cashTendered?: number
+      cartaoCreditoParcelas?: ParcelasCredito[]
       creditDoc?: string
       creditNome?: string
       creditSaldo?: number
@@ -595,6 +596,7 @@ export function PdvBlackEdition() {
       aPrazoConfig: aPrazoPayment?.aPrazoConfig,
       pixQrKind: meta?.pixQrKind,
       cashTendered: meta?.cashTendered,
+      cartaoCreditoParcelas: meta?.cartaoCreditoParcelas,
     })
 
     if (!result.ok) {

@@ -1,53 +1,13 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { useTheme as useTemaDoSistema } from "@/components/theme/ThemeProvider";
 
-type Theme =
-  | "light"
-  | "soft-ice"
-  | "midnight"
-  | "black-edition"
-  | "quantum-violet"
-  | "coffee-gold"
-  | "ruby-black"
-  | "neon-ice"
-  | "violet-ice"
-  | "coffee-cream";
-
-const ThemeCtx = createContext<{ theme: Theme; setTheme: (t: Theme) => void }>({
-  theme: "light",
-  setTheme: () => {},
-});
-
-const GLOBAL_KEY = "omni-studio-dual-theme";
-const THEME_CLASSES = [
-  "soft-ice",
-  "midnight",
-  "black-edition",
-  "quantum-violet",
-  "coffee-gold",
-  "ruby-black",
-  "neon-ice",
-  "violet-ice",
-  "coffee-cream",
-] as const;
-
-function readGlobalTheme(): Theme {
-  if (typeof window === "undefined") return "light";
-  const stored = localStorage.getItem(GLOBAL_KEY) as Theme | null;
-  return stored ?? "light";
-}
-
+/**
+ * O tema é do sistema (`StudioThemeProvider`): quem aplica a classe no `<html>` e grava a escolha é só ele.
+ * Antes este provider repetia esse trabalho sem conhecer o modo `black`: no tema Black (o padrão),
+ * Cadastros e o Estoque do cliente trocavam a classe `black-edition` por `black` e abriam brancos.
+ */
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(readGlobalTheme);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove(...THEME_CLASSES);
-    root.setAttribute("data-studio-theme", theme);
-    if (theme !== "light") root.classList.add(theme);
-    localStorage.setItem(GLOBAL_KEY, theme);
-  }, [theme]);
-
-  return <ThemeCtx.Provider value={{ theme, setTheme }}>{children}</ThemeCtx.Provider>;
+  return <>{children}</>;
 }
 
-export const useTheme = () => useContext(ThemeCtx);
+export const useTheme = useTemaDoSistema;

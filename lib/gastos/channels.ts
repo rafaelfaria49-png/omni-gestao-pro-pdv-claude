@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto"
 import { z } from "zod"
 import type { WhatsAppCloudCredentials } from "@/lib/whatsapp"
-import { e164, MensageriaError, type MensageriaClient, type MensageriaDb } from "./messaging-types"
+import { e164, idMensagemMeta, MensageriaError, type MensageriaClient, type MensageriaDb } from "./messaging-types"
 
 const identificador = z.string().regex(/^[A-Za-z0-9_.:@-]{1,260}$/)
+const idMensagem = z.string().regex(idMensagemMeta)
 const referenciaCredencial = /^WHATSAPP_CANAL_TOKEN_[A-Z0-9_]{1,100}$/
 const canalSchema = z.object({ canalId: z.string().uuid().optional(), phoneNumberId: z.string().regex(/^[0-9]{1,64}$/),
   wabaId: z.string().regex(/^[0-9]{1,64}$/), appId: z.string().regex(/^[0-9]{1,64}$/), telefoneE164: z.string().regex(e164),
@@ -49,8 +50,8 @@ export function credenciaisDoCanal(canal: { phoneNumberId: string; credencialRef
 }
 
 const ingressoSchema = z.object({ provedor: z.literal("META"), canalId: z.string().uuid(), phoneNumberId: z.string().regex(/^[0-9]{1,64}$/),
-  wabaId: z.string().regex(/^[0-9]{1,64}$/), appId: z.string().regex(/^[0-9]{1,64}$/), externalMessageId: identificador,
-  remetenteE164: z.string().regex(e164), correlacaoId: identificador, respondidoA: identificador.optional(), mediaId: identificador.optional(),
+  wabaId: z.string().regex(/^[0-9]{1,64}$/), appId: z.string().regex(/^[0-9]{1,64}$/), externalMessageId: idMensagem,
+  remetenteE164: z.string().regex(e164), correlacaoId: idMensagem, respondidoA: idMensagem.optional(), mediaId: identificador.optional(),
   ocorridoEm: z.string().datetime({ offset: true }), conteudo: z.record(z.unknown()),
 }).strict()
 

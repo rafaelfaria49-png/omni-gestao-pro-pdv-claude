@@ -75,7 +75,7 @@ export async function fixtureG006(papel: "GESTAO" | "ATENDIMENTO" = "GESTAO") {
   const verificar: VerificadorVinculo = async input => input.canalId === canal.canalId && input.phoneNumberId === canal.phoneNumberId
     && input.remetenteE164 === remetenteE164 && !binding.revogado ? { userId: binding.userId, bindingRef: binding.bindingRef, versao: binding.versao } : null
   const envelope = (patch: Record<string, unknown> = {}) => ({ provedor: "META", canalId: canal.canalId, phoneNumberId: canal.phoneNumberId,
-    wabaId: canal.wabaId, appId: canal.appId, externalMessageId: `wamid.${randomUUID()}`, remetenteE164, correlacaoId: randomUUID(),
+    wabaId: canal.wabaId, appId: canal.appId, externalMessageId: `wamid.HBgN${Buffer.from(randomUUID() + "0").toString("base64")}`, remetenteE164, correlacaoId: randomUUID(),
     ocorridoEm: "2026-10-25T15:00:00.000Z", conteudo: { tipo: "texto", texto: "Conteudo privado sintetico G006" }, ...patch })
   const login = (userId = U1) => { sessionState.current = { expires: "2099-01-01", user: { id: userId, role: "ADMIN", name: "Fixture G006",
     lojaId: L1, storeAccess: "restricted", allowedStoreIds: [L1, L2], storeModules: modulosSinteticos([L1, L2]) } } }

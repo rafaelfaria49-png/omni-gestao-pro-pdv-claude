@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest"
 import {
+  meioDoRotulo,
   centavosParaReais,
+  contaParaMeio,
   diasEntreDatasCivil,
   formatarCentavosBRL,
   formatarDataBR,
   hojeSaoPaulo,
   inicioDiaSaoPauloIso,
+  meioParaConta,
   normalizarNomeCategoria,
   parseBRLParaCentavos,
   percentualCentavos,
@@ -13,6 +16,30 @@ import {
   subtrairCentavos,
   variacaoPercentual,
 } from "@/lib/gestor-money/money"
+
+describe("forma escrita no cadastro da conta", () => {
+  it("vira meio de pagamento só quando não há dúvida", () => {
+    expect(["Dinheiro à Vista", "PIX", "Cartão de Débito", "Boleto", "transferencia"].map(meioDoRotulo)).toEqual(["dinheiro", "pix", "debito", "boleto", "transferencia"])
+    expect(["Cartão de Crédito", "A Combinar", "", null, undefined].map(meioDoRotulo)).toEqual([undefined, undefined, undefined, undefined, undefined])
+  })
+})
+
+describe("conta e meio de pagamento andam juntos", () => {
+  const contas = [{ id: "banco", tipo: "banco" }, { id: "gaveta", tipo: "dinheiro" }]
+
+  it("a conta escolhida ajusta o meio", () => {
+    expect(meioParaConta(contas, "gaveta", "pix")).toBe("dinheiro")
+    expect(meioParaConta(contas, "banco", "dinheiro")).toBe("pix")
+    expect(meioParaConta(contas, "banco", "boleto")).toBe("boleto")
+  })
+
+  it("o meio escolhido ajusta a conta, e sem conta do tipo certo nada muda", () => {
+    expect(contaParaMeio(contas, "banco", "dinheiro")).toBe("gaveta")
+    expect(contaParaMeio(contas, "gaveta", "pix")).toBe("banco")
+    expect(contaParaMeio(contas, "banco", "debito")).toBe("banco")
+    expect(contaParaMeio([contas[0]], "banco", "dinheiro")).toBe("banco")
+  })
+})
 
 describe("lib/gestor-money/money (precisão exata em centavos)", () => {
   it("soma e subtrai centavos sem erro de ponto flutuante", () => {

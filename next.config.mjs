@@ -339,7 +339,13 @@ const nextConfig = {
       },
       {
         source: "/clientes",
-        destination: "/dashboard/clientes",
+        destination: "/dashboard/cadastros-v2?aba=clientes",
+        permanent: false,
+      },
+      // A tela antiga de clientes saiu de uso: a ficha completa está no Cadastros. `?q=` acompanha.
+      {
+        source: "/dashboard/clientes",
+        destination: "/dashboard/cadastros-v2?aba=clientes",
         permanent: false,
       },
       // Aliases legados resolvidos aqui (HTTP 307 antes do App Router), e não por `redirect()`
@@ -351,6 +357,8 @@ const nextConfig = {
         ["/dashboard/financeiro/contas-a-receber", "/dashboard/financeiro-v2"],
         ["/dashboard/historico-vendas", "/dashboard/vendas-arquivo-geral"],
         ["/dashboard/os", "/dashboard/operacoes-v3"],
+        ["/dashboard/expedicao", "/dashboard"],
+        ["/dashboard/marketplaces", "/dashboard/marketplace"],
         ["/dashboard/orcamentos", "/dashboard/operacoes-v3"],
         ["/dashboard/operacoes", "/dashboard/operacoes-v3"],
         ["/dashboard/pdv", "/dashboard/vendas"],

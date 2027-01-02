@@ -4,7 +4,7 @@ import * as React from "react"
 import { Check, Loader2, PenLine } from "lucide-react"
 import type { ComprovanteUploadDraft, ConsultaFinanceiraSnapshot, MeioPagamentoGasto } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
-import { formatarCentavosBRL, hojeSaoPaulo, parseBigIntCentavos, parseBRLParaCentavos, rotuloMeioPagamento, somarDias } from "@/lib/gestor-money/money"
+import { contaParaMeio, formatarCentavosBRL, hojeSaoPaulo, meioParaConta, parseBigIntCentavos, parseBRLParaCentavos, rotuloMeioPagamento, somarDias } from "@/lib/gestor-money/money"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { centavosParaTexto } from "./QuickEntrySheet"
@@ -68,7 +68,7 @@ function Formulario({ pedido, snapshot, gateway, onPagar }: {
   const [editando, setEditando] = React.useState(Boolean(pedido.comecarEditando))
   const [texto, setTexto] = React.useState(() => centavosParaTexto(pedido.valorCentavos))
   const [carteiraId, setCarteiraId] = React.useState(contas[0]?.id ?? "")
-  const [formaPagamento, setFormaPagamento] = React.useState<MeioPagamentoGasto>("pix")
+  const [formaPagamento, setFormaPagamento] = React.useState<MeioPagamentoGasto>(() => meioParaConta(contas, contas[0]?.id ?? "", "pix"))
   const [quando, setQuando] = React.useState<"hoje" | "ontem" | "outro">("hoje")
   const [outroDia, setOutroDia] = React.useState(hoje)
   const [observacao, setObservacao] = React.useState<string | null>(null)
@@ -130,11 +130,11 @@ function Formulario({ pedido, snapshot, gateway, onPagar }: {
 
       {contas.length === 0 ? <Erro>Ligue ou crie uma conta antes de registrar o pagamento.</Erro> : (
         <div>
-          <Fichas rotulo="Saiu de qual conta?" valor={carteiraId} onMudar={setCarteiraId} opcoes={contas.map(c => ({ valor: c.id, rotulo: c.nome }))} />
+          <Fichas rotulo="Saiu de qual conta?" valor={carteiraId} onMudar={id => { setCarteiraId(id); setFormaPagamento(meio => meioParaConta(contas, id, meio)) }} opcoes={contas.map(c => ({ valor: c.id, rotulo: c.nome }))} />
           {conta && <p className="mt-1.5 text-sm text-muted-foreground">Saldo: {formatarCentavosBRL(conta.saldoCentavos)}</p>}
         </div>
       )}
-      <Fichas rotulo="Como pagou?" valor={formaPagamento} onMudar={setFormaPagamento} opcoes={MEIOS.map(meio => ({ valor: meio, rotulo: rotuloMeioPagamento(meio) }))} />
+      <Fichas rotulo="Como pagou?" valor={formaPagamento} onMudar={meio => { setFormaPagamento(meio); setCarteiraId(id => contaParaMeio(contas, id, meio)) }} opcoes={MEIOS.map(meio => ({ valor: meio, rotulo: rotuloMeioPagamento(meio) }))} />
       <div>
         <Fichas rotulo="Quando?" valor={quando} onMudar={setQuando}
           opcoes={[{ valor: "hoje", rotulo: "Hoje" }, { valor: "ontem", rotulo: "Ontem" }, { valor: "outro", rotulo: "Outro dia" }]} />

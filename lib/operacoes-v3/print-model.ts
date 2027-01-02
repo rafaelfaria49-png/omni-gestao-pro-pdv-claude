@@ -23,15 +23,14 @@ import {
   type ServicoV3,
 } from "./orcamento-model";
 import {
-  lerChecklistEntradaV3,
   lerDiagnosticoV3,
   lerRecepcaoV3,
   lerSenhaAcessoriosV3,
-  CHECKLIST_ESTADO_META_V3,
   type ChecklistEstadoV3,
   type DiagnosticoTecnicoV3,
   type RecepcaoV3,
 } from "./workspace-model";
+import { ESTADO_ENTRADA_LABEL_V3, lerEntradaUnicaV3 } from "./entrada-unica-model";
 import { pagamentoFormaLabelV3, type NovaOSPagamentoFormaV3 } from "./nova-os-model";
 import { lerPagamentoV3 } from "./payment-model";
 import {
@@ -46,14 +45,11 @@ import { documentoGarantiaEmitidoV3 } from "./garantia-termos-model";
 import { formatarDataOperacionalV3, lerDatasOSV3 } from "./datas-operacionais-model";
 import {
   ACESSORIOS_ENTRADA_V3,
-  componenteFisicoLabelV3,
   credenciaisMascaradasV3,
-  ESTADO_FISICO_STATUS_META_V3,
   lerProvaEntradaV3,
   provaEntradaCriadaV3,
   resumoEstadoFisicoV3,
   tipoAvariaLabelV3,
-  type EstadoFisicoStatusV3,
   type IdentificacaoV3,
 } from "./prova-entrada-model";
 
@@ -299,11 +295,12 @@ export interface ChecklistPrintItemV3 {
   estadoLabel: string;
 }
 
+/** A mesma lista da tela "Como o aparelho chegou": o que ninguém testou sai como não testado, nunca como bom. */
 export function checklistImprimivelV3(os: OrdemServico): ChecklistPrintItemV3[] {
-  return lerChecklistEntradaV3(os).map((i) => ({
+  return lerEntradaUnicaV3(os).map((i) => ({
     label: i.label,
     estado: i.estado,
-    estadoLabel: CHECKLIST_ESTADO_META_V3[i.estado].label,
+    estadoLabel: i.ausente ? "Não veio" : i.estado === "nao_testado" ? "Não testado" : ESTADO_ENTRADA_LABEL_V3[i.estado],
   }));
 }
 
@@ -362,14 +359,13 @@ export function termoGarantiaDaOSV3(os: OrdemServico): TermoGarantiaV3 {
 }
 
 // ----------------------------------------------------------------------------
-// Prova de entrada imprimível (SPRINT_3E.1) — estado físico + acessórios +
+// Prova de entrada imprimível (SPRINT_3E.1) — avarias + acessórios +
 // credenciais MASCARADAS. Item 6: nunca expõe o valor real das credenciais.
 // ----------------------------------------------------------------------------
 
 export interface ProvaEntradaPrintV3 {
   temDados: boolean;
   identificacao: IdentificacaoV3;
-  estadoFisico: { label: string; status: EstadoFisicoStatusV3; statusLabel: string }[];
   resumo: { ok: number; avariado: number; ausente: number; total: number };
   avarias: { tipo: string; local: string; descricao?: string }[];
   acessorios: { label: string; presente: boolean }[];
@@ -399,11 +395,6 @@ export function provaEntradaImprimivelV3(os: OrdemServico): ProvaEntradaPrintV3 
   return {
     temDados,
     identificacao: p.identificacao,
-    estadoFisico: p.estadoFisico.map((i) => ({
-      label: componenteFisicoLabelV3(i.componente),
-      status: i.status,
-      statusLabel: ESTADO_FISICO_STATUS_META_V3[i.status].label,
-    })),
     resumo,
     avarias: p.avarias.map((a) => ({ tipo: tipoAvariaLabelV3(a.tipo), local: a.local, descricao: a.descricao })),
     acessorios: p.acessorios.map((a) => ({ label: acessoriosLabel.get(a.id) ?? a.id, presente: a.presente })),

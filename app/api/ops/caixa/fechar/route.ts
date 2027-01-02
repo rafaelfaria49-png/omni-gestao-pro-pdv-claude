@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { opsLojaIdFromRequestForWrite } from "@/lib/ops-api-gate"
 import { apiGuardEnterpriseOrOps } from "@/lib/auth/api-enterprise-guard"
 import { storeAdminCashApprovalDenied } from "@/lib/auth/store-admin-cash-guard"
+import { gastosDinheiroDaSessao } from "@/lib/caixa/gastos-dinheiro-sessao"
 import type { Prisma } from "@/generated/prisma"
 import { z } from "zod"
 import {
@@ -150,10 +151,15 @@ export async function POST(req: Request) {
         select: { id: true, tipo: true, valorTotal: true, payload: true },
       })
       const devCaixa = resumoDevolucoesCaixa(devs)
-      const resumoCliente = (payload as { resumoFechamento?: { reembolsosDinheiro?: unknown } } | undefined)?.resumoFechamento
+      const resumoCliente = (payload as { resumoFechamento?: { reembolsosDinheiro?: unknown; gastosDinheiro?: unknown } } | undefined)?.resumoFechamento
       const considerado = Number(resumoCliente?.reembolsosDinheiro ?? 0) || 0
       if (Math.abs(considerado - devCaixa.reembolsosDinheiro) > 0.009) {
         return { erro: "desatualizado" as const, devCaixa }
+      }
+      const gastosDinheiro = await gastosDinheiroDaSessao(tx, lojaId, sessaoId)
+      // Tela de versão anterior não manda o campo: fecha como antes e o valor do servidor fica gravado.
+      if (typeof resumoCliente?.gastosDinheiro === "number" && Math.abs(resumoCliente.gastosDinheiro - (gastosDinheiro ?? 0)) > 0.009) {
+        return { erro: "gastos" as const }
       }
       const sessao = await tx.sessaoCaixa.update({
         where: { id: sessaoId },
@@ -163,7 +169,7 @@ export async function POST(req: Request) {
           saldoContado: saldoContado ?? null,
           observacao: obsMerge,
           fechadaEm: agora,
-          payload: { ...(payloadFinal as Record<string, unknown>), devolucoesCaixaServer: devCaixa } as Prisma.InputJsonValue,
+          payload: { ...(payloadFinal as Record<string, unknown>), devolucoesCaixaServer: devCaixa, ...(gastosDinheiro === null ? {} : { gastosDinheiroServer: gastosDinheiro }) } as Prisma.InputJsonValue,
         },
         select: { id: true, fechadaEm: true, status: true },
       })
@@ -173,6 +179,12 @@ export async function POST(req: Request) {
     if ("erro" in resultado) {
       if (resultado.erro === "fechada") {
         return NextResponse.json({ error: "Sessão não encontrada ou já fechada." }, { status: 404 })
+      }
+      if (resultado.erro === "gastos") {
+        return NextResponse.json(
+          { error: "Entrou um gasto em dinheiro no Gestor Money durante a contagem. Recarregue o fechamento e confira de novo.", code: "RESUMO_DESATUALIZADO_GASTOS" },
+          { status: 409 },
+        )
       }
       return NextResponse.json(
         {

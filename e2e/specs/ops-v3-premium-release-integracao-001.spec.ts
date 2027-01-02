@@ -132,7 +132,7 @@ test("R2 · caixa LEGADO (sem autoria) → recebimento bloqueado na tela, sem t�
   }
 });
 
-test("R3 · Central de Correção abre em LEITURA com a escrita desligada por padrão", async ({ page }) => {
+test("R3 · Central de Correção desligada não é oferecida; itens se corrigem em Editar O.S.", async ({ page }) => {
   const prisma = new PrismaClient({ datasourceUrl: bancoDescartavel() });
   const codigo = `OS-REL-R3-${Date.now().toString(36)}`;
   try {
@@ -145,11 +145,13 @@ test("R3 · Central de Correção abre em LEITURA com a escrita desligada por pa
     await page.getByRole("tablist", { name: "Visão da fila" }).getByRole("tab", { name: /Lista/ }).click();
     await page.getByRole("textbox", { name: "Buscar ordens" }).fill(codigo);
     await page.getByRole("row").filter({ hasText: codigo }).click();
-    await page.getByRole("button", { name: "Central de Correção", exact: true }).first().click();
-    const dlg = page.getByRole("dialog", { name: new RegExp(`Central de Correção da OS ${codigo}`) });
+    await page.getByRole("button", { name: "Mais", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: /Editar O\.S\./ })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /Corrigir itens ou pagamento/ })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: /Editar O\.S\./ }).click();
+    const dlg = page.getByRole("dialog", { name: /Editar OS/ });
     await expect(dlg).toBeVisible();
-    await expect(dlg.getByTestId("central-correcao-escrita-bloqueada")).toBeVisible();
-    await page.screenshot({ path: test.info().outputPath("central-leitura-1440.png") });
+    await expect(dlg.getByRole("button", { name: /Central de Correção/ })).toHaveCount(0);
     expect(await prisma.caixaOperacao.count({ where: { storeId } })).toBe(antes);
   } finally {
     await prisma.$disconnect();

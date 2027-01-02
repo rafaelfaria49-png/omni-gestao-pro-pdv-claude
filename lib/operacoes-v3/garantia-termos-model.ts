@@ -22,6 +22,11 @@ export function lerVersoesTermoGarantiaV3(os: unknown): TermoGarantiaVersaoV3[] 
   const value = objetoGarantiaV3(os).termosGarantiaV3;
   return Array.isArray(value) ? value as TermoGarantiaVersaoV3[] : [];
 }
+/** Termo entregue sem nenhum serviço, numa OS que tem serviços: o próximo salvar emite o aditivo com eles. */
+export function termoEmitidoEmBrancoV3(os: unknown): boolean {
+  const ultima = lerVersoesTermoGarantiaV3(os).at(-1);
+  return !!ultima && !ultima.documento.coberturas?.length && lerCoberturasGarantiaV3(os).length > 0;
+}
 export function empresaSnapshotGarantiaV3(loja: unknown, settings?: unknown): EmpresaPrintV3 {
   const l = objetoGarantiaV3(loja), e = objetoGarantiaV3(l.address), c = objetoGarantiaV3(settings);
   const logoRaw = typeof c.logoUrl === "string" ? c.logoUrl : typeof l.logoUrl === "string" ? l.logoUrl : "";

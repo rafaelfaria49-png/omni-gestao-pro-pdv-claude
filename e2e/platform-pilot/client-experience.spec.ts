@@ -126,9 +126,13 @@ test("proprietário preserva visão administrativa, módulos e telas históricas
   expect(MODULES).toHaveLength(19)
   await setupPage(page, owner)
   await page.goto("/dashboard")
-  for (const path of ["ia-mestre", "master-console", "unidades", "plataforma"]) await expect(sidebar(page).locator(`a[href="/dashboard/${path}"]`)).toHaveCount(1)
-  await expect(sidebar(page).locator('a[href="/dashboard/estoque"]')).toHaveCount(0)
+  for (const path of ["ia-mestre", "unidades", "plataforma"]) await expect(sidebar(page).locator(`a[href="/dashboard/${path}"]`)).toHaveCount(1)
+  for (const path of ["estoque", "master-console"]) await expect(sidebar(page).locator(`a[href="/dashboard/${path}"]`)).toHaveCount(0)
   await page.screenshot({ path: `${out}/cx-owner-dashboard-1440.png`, fullPage: true, animations: "disabled" })
+  // O Master Console virou parte da Gestão da Rede: o endereço antigo leva à tela nova.
+  await page.goto("/dashboard/master-console")
+  await expect(page).toHaveURL(/\/dashboard\/unidades$/)
+  await expect(page.locator('section[aria-label="Equipe da unidade"]')).toBeVisible()
   await page.goto("/dashboard/estoque")
   await expect(page.getByRole("button", { name: /Importar XML NF-e/ })).toBeVisible()
   await expect(page.getByRole("button", { name: /Novo Produto ou Serviço/ })).toBeVisible()
@@ -507,6 +511,65 @@ test("assistência STORE explicitamente liberada continua com assistência", asy
   await expect(page.getByRole("button", { name: "Serviços", exact: true })).toBeVisible()
 })
 
+test("assistência cria a senha do supervisor pela tela, ela vale só na loja dela e o tema Black não muda entre telas", async ({ page }) => {
+  await db.supervisorCredential.deleteMany({ where: { adminUserId: "cx-assist" } })
+  const actor = await login("assist"), pin = "482913"
+  const autorizar = (storeId: string) => actor.post("/api/auth/admin", { headers: { "x-assistec-loja-id": storeId }, data: { pin } })
+  await setupPage(page, actor)
+  await page.goto("/dashboard")
+  await page.getByRole("link", { name: "Criar agora" }).click()
+  const cartao = page.getByTestId("senha-supervisor")
+  await expect(cartao).toBeVisible()
+  expect((await autorizar(ASSIST)).ok()).toBe(false)
+  await cartao.getByLabel("Senha que você usa para entrar no sistema").fill(passwords.assist)
+  await cartao.getByLabel("Nova senha do supervisor").fill(pin)
+  await cartao.getByLabel("Repita a senha do supervisor").fill(pin)
+  await cartao.getByRole("button", { name: "Criar senha do supervisor" }).click()
+  await expect(cartao.getByText("Senha do supervisor salva. Já pode ser usada no caixa.")).toBeVisible()
+  expect((await autorizar(ASSIST)).status()).toBe(200)
+  expect((await autorizar(B)).ok()).toBe(false)
+  // Tema padrão (Black): início, Cadastros e Estoque têm o mesmo fundo.
+  // A troca de tema esmaece o fundo em 300 ms: lê a cor só depois que a transição termina.
+  const fundo = () => page.evaluate(async () => {
+    await Promise.all(document.body.getAnimations().map((animacao) => animacao.finished.catch(() => undefined)))
+    return [document.documentElement.classList.contains("black-edition"), getComputedStyle(document.body).backgroundColor].join(" ")
+  })
+  await page.goto("/dashboard")
+  await expect(sidebar(page)).toBeVisible()
+  await expect(page.getByText("Crie a senha do supervisor")).toHaveCount(0)
+  const inicio = await fundo()
+  expect(inicio).toContain("true")
+  for (const rota of ["/dashboard/cadastros-v2", "/dashboard/estoque"]) {
+    await page.goto(rota)
+    await expect(sidebar(page)).toBeVisible()
+    await page.waitForLoadState("networkidle")
+    expect(await fundo()).toBe(inicio)
+  }
+})
+
+test("plataforma cria o cliente já com o pacote do ramo", async ({ page }) => {
+  await setupPage(page, await loginOwner("pilot-legacy"))
+  await page.goto("/dashboard/plataforma")
+  const nome = "Assistência Pacote " + randomBytes(4).toString("hex"), codigo = randomBytes(3).toString("hex").toUpperCase()
+  await page.getByLabel("Nome da loja", { exact: true }).fill(nome)
+  await page.getByLabel("Responsável da loja").fill("Responsável Sintético")
+  await page.getByLabel("Código das vendas").fill(codigo)
+  await page.getByLabel("Email de acesso").fill(`pacote-${randomBytes(4).toString("hex")}@pilot.invalid`)
+  await expect(page.locator("#pilot-package")).toHaveValue("vendas")
+  await page.locator("#pilot-branch").selectOption("assistencia")
+  await expect(page.locator("#pilot-package")).toHaveValue("assistencia")
+  await page.getByRole("button", { name: "Provisionar cliente" }).click()
+  await expect(page.locator("#pilot-secret")).toBeVisible()
+  const { moduleAccess, codigoNumeracaoVenda } = await db.store.findFirstOrThrow({ where: { name: nome } })
+  expect((moduleAccess as { modules: string[] }).modules.toSorted()).toEqual([...BASIC_MODULE_ACCESS.modules, "service", "deviceCatalog"].toSorted())
+  // Sem o código a loja nova não grava venda no servidor.
+  expect(codigoNumeracaoVenda).toBe(codigo)
+  const lojas = await db.store.count()
+  const repetido = await (await loginOwner("pilot-legacy")).post("/api/platform/provision", { data: { storeName: "Repetida", name: "Repetida", email: `repetida-${codigo.toLowerCase()}@pilot.invalid`, branch: "assistencia", codigoVenda: codigo } })
+  expect(repetido.status()).toBe(409)
+  expect(await db.store.count()).toBe(lojas)
+})
+
 test("proprietário prepara a loja; cliente troca a própria senha e encontra os dados", async ({ page, browser }) => {
   const owner = await loginOwner(NOVA)
   await setupPage(page, owner)
@@ -561,7 +624,7 @@ test("visual: cliente em 1440/1024/390/320 sem overflow, com teclado e menu móv
   }
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto("/dashboard")
   await page.getByRole("button", { name: "Abrir menu de navegação" }).click()
-  const nav = page.getByRole("dialog", { name: "Navegação" })
+  const nav = page.getByRole("dialog", { name: "Menu" })
   await expect(nav.getByRole("link", { name: "Estoque", exact: true })).toBeVisible()
   await expect(nav).not.toContainText(/IA Mestre|Catálogo de Aparelhos|\bCompat\b|Operações|Marketplace/)
   await page.keyboard.press("Escape")

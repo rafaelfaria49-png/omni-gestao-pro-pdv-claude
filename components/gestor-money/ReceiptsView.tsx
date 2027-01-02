@@ -179,7 +179,7 @@ function EscolherLancamento({ snapshot, arquivo, obrigatorio, botao, onConfirmar
   const [escolha, setEscolha] = React.useState("")
   const [enviando, setEnviando] = React.useState(false)
   const [erro, setErro] = React.useState<string | null>(null)
-  const movimentos = [...new Map(snapshot.eventos.filter(e => !e.transferencia).map(e => [e.movimentoId, e])).values()].sort((a, b) => b.ocorridoEm.localeCompare(a.ocorridoEm)).slice(0, 40)
+  const movimentos = [...new Map(snapshot.eventos.filter(e => !e.transferencia && !e.movimentoId.startsWith("taxa:")).map(e => [e.movimentoId, e])).values()].sort((a, b) => b.ocorridoEm.localeCompare(a.ocorridoEm)).slice(0, 40)
   const imagem = arquivo.mime.startsWith("image/") && arquivo.conteudoBase64
 
   const confirmar = async (e: React.FormEvent) => {

@@ -57,6 +57,8 @@ export interface AtendimentoRapidoInputV3 {
   /** Opcional — serviço rápido não exige equipamento. */
   equipamento?: { marca?: string; modelo?: string };
   formaPagamento: FormaRecebimentoV3;
+  /** Em quantas vezes passou no crédito (ausente = à vista). */
+  parcelasCartao?: number;
   observacao?: string;
   /** Data/hora de entrada (ISO). Default = agora. Editável p/ registro retroativo. */
   dataEntrada?: string;

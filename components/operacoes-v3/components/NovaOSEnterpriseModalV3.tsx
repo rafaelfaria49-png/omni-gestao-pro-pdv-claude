@@ -28,6 +28,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -51,20 +52,26 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { listClientes } from "@/api/clientes";
-import { criarOSPreOrcamentoV3 } from "@/lib/operacoes-v3/nova-os-actions";
+import { useStoreSettings } from "@/lib/store-settings-provider";
+import { criarOSComRecebimentoInicialV3ComResultado, criarOSPreOrcamentoV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
 import {
-  criarOSComRecebimentoInicialV3,
+  extrairSplitsConfirmadosV3,
+  modoExigeLancamentoFinanceiroAberturaV3,
+  montarConfirmacaoRecebimentoInicialV3,
+  splitInicialVazioV3,
+  validarRecebimentoInicialV3,
   type RecebimentoInicialModoV3,
-} from "@/lib/operacoes-v3/nova-os-upfront-actions";
+  type SplitInicialDraftV3,
+} from "@/lib/operacoes-v3/recebimento-abertura-model";
+import { formatarVencimentoV3, hojeLojaV3 } from "@/lib/operacoes-v3/recebimento-misto-model";
 import { getCaixaSessaoAbertaV3, type CaixaSessaoV3 } from "@/lib/operacoes-v3/pdv-servico-actions";
 import {
   formaLabelRecebimentoV3,
   somaSplitV3,
   type FormaRecebimentoV3,
-  type SplitLinhaV3,
 } from "@/lib/operacoes-v3/payment-model";
 import { datasOrcamentoRapidoPadraoV3 } from "@/lib/operacoes-v3/orcamento-rapido-model";
-import { VALIDADE_PADRAO_DIAS, type OrcamentoLinhaKindV3 } from "@/lib/operacoes-v3/orcamento-model";
+import { validadeConfiguradaDiasV3, type OrcamentoLinhaKindV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { preencherGarantiaPorTemplateV3 } from "@/lib/operacoes-v3/garantia-templates";
 import { GARANTIA_CATALOGO_V3 } from "@/lib/operacoes-v3/garantia-textos";
 import {
@@ -130,11 +137,14 @@ import {
   type CampoDataOperacionalV3,
 } from "@/lib/operacoes-v3/datas-operacionais-model";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
+import { ParcelasCreditoSelect } from "@/components/dashboard/vendas/parcelas-credito-select";
 import { ButtonV3 } from "./UiV3";
 import { DataOperacionalCampoV3 } from "./DataOperacionalCampoV3";
 import { DeviceCatalogAutocompleteV3 } from "./DeviceCatalogAutocompleteV3";
 import { GiftPickerV3, type GiftPickerModeV3, type SelectedGiftProductV3 } from "./GiftPickerV3";
 import { MoneyInputBRL } from "./MoneyInputBRL";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
+import { SenhaDescontoV3 } from "./SenhaDescontoV3";
 import { PatternPadV3 } from "./PatternPadV3";
 import { ProductPickerV3 } from "./ProductPickerV3";
 import {
@@ -144,6 +154,7 @@ import {
   type ManualItemDraftV3,
 } from "./ServiceItemLauncherV3";
 import { formatBRL } from "../lib/format";
+import { valorOuErroV3 } from "../lib/resultado";
 import { OsLoyaltyReceptionLive } from "@/components/fidelizacao/os/OsLoyaltyLiveMount";
 import styles from "../operacoes-v3-skin.module.css";
 
@@ -163,6 +174,8 @@ interface Props {
   onClose: () => void;
   onCreated: (osId: string) => void;
   modo?: NovaOSModoV3;
+  /** Cliente já escolhido na ficha: entra preenchido quando a lista da loja carrega. */
+  clienteId?: string | null;
 }
 
 type StepId = "cliente" | "equipamento" | "recepcao" | "itens" | "garantia";
@@ -299,9 +312,10 @@ function normalizeCmp(s?: string): string {
   return (s ?? "").replace(/\D+/g, "").trim();
 }
 
-export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, modo = "os" }: Props) {
+export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, modo = "os", clienteId = null }: Props) {
   // operadorAtual: mesmo rótulo que o servidor grava quando "Recebido por" fica em branco.
   const { podeVerCustos, operadorAtual = "" } = useOperacoesV3();
+  const { pdvParams } = useStoreSettings();
   const orcamento = modo === "orcamento";
   const rascunhoId = chaveRascunhoV3(storeId, modo);
 
@@ -317,10 +331,15 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   // Seções expansíveis progressivas
   const [mostrarEndereco, setMostrarEndereco] = useState(false);
   const [mostrarDiagnostico, setMostrarDiagnostico] = useState(false);
-  // BE-01: Recebimento real na abertura (4 modos explícitos + sessão de caixa real)
+  // Recebimento na abertura: padrão seguro = "posterior" (Receber na retirada),
+  // sem forma pré-selecionada e com confirmação explícita obrigatória para lançamento real.
   const [recebimentoModo, setRecebimentoModo] = useState<RecebimentoInicialModoV3>("posterior");
   const [caixaSessao, setCaixaSessao] = useState<CaixaSessaoV3 | null>(null);
-  const [splitsIniciais, setSplitsIniciais] = useState<SplitLinhaV3[]>([{ forma: "pix", valor: 0 }]);
+  const [splitsIniciais, setSplitsIniciais] = useState<SplitInicialDraftV3[]>(() => [splitInicialVazioV3()]);
+  const [valorAPrazoInicial, setValorAPrazoInicial] = useState<number | null>(null);
+  const [vencimentoAPrazoInicial, setVencimentoAPrazoInicial] = useState("");
+  const [obsAPrazoInicial, setObsAPrazoInicial] = useState("");
+  const [confirmacaoRecebimentoOpen, setConfirmacaoRecebimentoOpen] = useState(false);
   const [osCriadaPendentePag, setOsCriadaPendentePag] = useState<string | null>(null);
   const operacaoPagRef = useRef<string>("");
 
@@ -353,8 +372,12 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
   const [garantiaTermoEditado, setGarantiaTermoEditado] = useState(false);
   const [termosServicosEditados, setTermosServicosEditados] = useState<Record<string, boolean>>({});
 
+  const [pedirSenhaDesconto, setPedirSenhaDesconto] = useState(false);
+  const descontoLiberadoRef = useRef(0);
   useEffect(() => {
     if (!open) return;
+    setPedirSenhaDesconto(false);
+    descontoLiberadoRef.current = 0;
     setSalvando(false);
     setErro(null);
     setClienteBusca("");
@@ -363,7 +386,11 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     setMostrarEndereco(false);
     setMostrarDiagnostico(false);
     setRecebimentoModo("posterior");
-    setSplitsIniciais([{ forma: "pix", valor: 0 }]);
+    setSplitsIniciais([splitInicialVazioV3()]);
+    setValorAPrazoInicial(null);
+    setVencimentoAPrazoInicial("");
+    setObsAPrazoInicial("");
+    setConfirmacaoRecebimentoOpen(false);
     setOsCriadaPendentePag(null);
     operacaoPagRef.current = crypto.randomUUID();
     setProductPickerOpen(false);
@@ -420,9 +447,13 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (productPickerOpen || giftPickerMode !== null) return;
+      if (productPickerOpen || giftPickerMode !== null || pedirSenhaDesconto) return;
       e.preventDefault();
       e.stopPropagation();
+      if (confirmacaoRecebimentoOpen) {
+        setConfirmacaoRecebimentoOpen(false);
+        return;
+      }
       if (pendingDiscard) {
         setPendingDiscard(null);
         return;
@@ -435,7 +466,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, productPickerOpen, giftPickerMode, pendingDiscard, closeConfirm, requestClose]);
+  }, [open, productPickerOpen, giftPickerMode, pedirSenhaDesconto, confirmacaoRecebimentoOpen, pendingDiscard, closeConfirm, requestClose]);
 
   const continuarRascunho = useCallback(() => {
     if (!restoreState) return;
@@ -529,6 +560,12 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       vivo = false;
     };
   }, [open, storeId, orcamento]);
+
+  useEffect(() => {
+    if (!open || !clienteId || restoreState) return;
+    const c = clientes.find((x) => x.id === clienteId);
+    if (c) setDraft((d) => (d.cliente.id || d.cliente.nome.trim() ? d : { ...d, cliente: { ...d.cliente, id: c.id, nome: c.nome, telefone: c.telefone, documento: c.documento } }));
+  }, [open, clienteId, clientes, restoreState]);
 
   const setCliente = useCallback(
     (patch: Partial<NovaOSClienteV3>) => setDraft((d) => ({ ...d, cliente: { ...d.cliente, ...patch } })),
@@ -766,7 +803,53 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
     return true;
   };
 
-  const handleCriar = async () => {
+  const extracaoSplits = useMemo(
+    () => extrairSplitsConfirmadosV3(splitsIniciais, { permitirVazio: recebimentoModo === "misto_agora" }),
+    [splitsIniciais, recebimentoModo],
+  );
+  const splitsConfirmados = useMemo(
+    () => (extracaoSplits.ok ? extracaoSplits.splits : []),
+    [extracaoSplits],
+  );
+  const valorRecebidoAgora = useMemo(() => somaSplitV3(splitsConfirmados), [splitsConfirmados]);
+  const valorAPrazoNum = useMemo(
+    () => (recebimentoModo === "misto_agora" ? Math.round((Number(valorAPrazoInicial) || 0) * 100) / 100 : 0),
+    [recebimentoModo, valorAPrazoInicial],
+  );
+  const exigeLancamentoAbertura = !orcamento && modoExigeLancamentoFinanceiroAberturaV3(recebimentoModo);
+  const validacaoRecebimento = useMemo(() => {
+    if (exigeLancamentoAbertura && !extracaoSplits.ok) {
+      return { ok: false as const, erro: extracaoSplits.erro };
+    }
+    return validarRecebimentoInicialV3({
+      recebimento: {
+        modo: recebimentoModo,
+        splits: splitsConfirmados,
+        saldoAPrazo:
+          recebimentoModo === "misto_agora" && valorAPrazoNum > 0
+            ? {
+                valor: valorAPrazoNum,
+                vencimento: vencimentoAPrazoInicial.trim(),
+                observacao: obsAPrazoInicial.trim() || undefined,
+              }
+            : undefined,
+      },
+      totalOS: totais.total,
+      exigirConfirmacaoExplicita: false,
+    });
+  }, [
+    exigeLancamentoAbertura,
+    extracaoSplits,
+    recebimentoModo,
+    splitsConfirmados,
+    valorAPrazoNum,
+    vencimentoAPrazoInicial,
+    obsAPrazoInicial,
+    totais.total,
+  ]);
+  const hojeIsoLoja = useMemo(() => hojeLojaV3(), []);
+
+  const executarCriacaoOS = async (confirmadoExplicitamente: boolean) => {
     setErro(null);
     const sid = (storeId ?? "").trim();
     if (!sid) {
@@ -788,41 +871,79 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       setStep(stepDoErro(invalido));
       return;
     }
+    // A senha vale para este desconto, nesta abertura; aumentar o desconto pede de novo.
+    if (totais.desconto > descontoLiberadoRef.current + 0.009) {
+      setPedirSenhaDesconto(true);
+      return;
+    }
+
+    if (exigeLancamentoAbertura) {
+      if (!validacaoRecebimento.ok) {
+        setErro(validacaoRecebimento.erro);
+        setStep(STEPS_V3.findIndex((s) => s.id === "itens"));
+        return;
+      }
+      if (validacaoRecebimento.exigeCaixaAberto && !caixaSessao?.aberta) {
+        setErro("Abra o caixa na unidade para registrar recebimento em dinheiro, PIX ou cartão na abertura.");
+        setStep(STEPS_V3.findIndex((s) => s.id === "itens"));
+        return;
+      }
+      if (!confirmadoExplicitamente) {
+        setConfirmacaoRecebimentoOpen(true);
+        return;
+      }
+    }
+
     setSalvando(true);
     try {
       if (orcamento) {
-        const { os } = await criarOSPreOrcamentoV3(sid, comDatas, {
-          dataProposta: datasOrcamentoRapidoPadraoV3().dataProposta,
-          validadeDias: VALIDADE_PADRAO_DIAS,
-        });
+        const { os } = valorOuErroV3(
+          await criarOSPreOrcamentoV3ComResultado(sid, comDatas, {
+            dataProposta: datasOrcamentoRapidoPadraoV3().dataProposta,
+            validadeDias: validadeConfiguradaDiasV3(pdvParams.validadeOrcamentoDias),
+          }),
+        );
         clearNovaOSDraftV3(rascunhoId);
         setSavedAt(null);
         onCreated(os.id);
         return;
       }
 
-      const splitsEfetivos: SplitLinhaV3[] =
-        recebimentoModo === "integral_agora" && splitsIniciais.length === 1 && splitsIniciais[0]!.valor <= 0
-          ? [{ forma: splitsIniciais[0]!.forma, valor: totais.total }]
-          : splitsIniciais.filter((l) => l.valor > 0);
+      const confirmacaoExplicita =
+        exigeLancamentoAbertura && validacaoRecebimento.ok
+          ? montarConfirmacaoRecebimentoInicialV3(
+              validacaoRecebimento.splits,
+              validacaoRecebimento.saldoAPrazo,
+            )
+          : undefined;
 
-      const res = await criarOSComRecebimentoInicialV3(
+      const res = valorOuErroV3(await criarOSComRecebimentoInicialV3ComResultado(
         sid,
         comDatas,
         {
           modo: recebimentoModo,
-          splits: splitsEfetivos,
+          splits: exigeLancamentoAbertura ? splitsConfirmados : [],
+          saldoAPrazo:
+            recebimentoModo === "misto_agora" && valorAPrazoNum > 0
+              ? {
+                  valor: valorAPrazoNum,
+                  vencimento: vencimentoAPrazoInicial.trim(),
+                  observacao: obsAPrazoInicial.trim() || undefined,
+                }
+              : undefined,
+          confirmacaoExplicita,
           operacaoId: operacaoPagRef.current || crypto.randomUUID(),
           observacao: draft.pagamento.observacao,
         },
         osCriadaPendentePag ? { osIdExistente: osCriadaPendentePag } : undefined,
-      );
+      ));
 
+      setConfirmacaoRecebimentoOpen(false);
       if (!res.recebimentoOk && res.osJaCriada) {
         // OS foi criada com sucesso; apenas o pagamento falhou — NÃO duplica OS!
         setOsCriadaPendentePag(res.os.id);
         setErro(
-          `${res.recebimentoErro ?? "Falha ao registrar o recebimento."} A OS ${res.os.codigo} já foi criada — clique novamente para tentar só o recebimento ou abra a OS no PDV.`,
+          `${res.recebimentoErro ?? "Falha ao registrar o recebimento."} A OS ${res.os.codigo} já foi criada — clique novamente para tentar só o recebimento ou abra a OS na aba Recebimento.`,
         );
         return;
       }
@@ -832,13 +953,8 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       setOsCriadaPendentePag(null);
       onCreated(res.os.id);
     } catch (e) {
-      setErro(
-        e instanceof Error
-          ? e.message
-          : orcamento
-            ? "Não foi possível registrar o orçamento."
-            : "Não foi possível abrir a OS.",
-      );
+      setConfirmacaoRecebimentoOpen(false);
+      setErro(mensagemErroCadastro(e, orcamento ? "Não foi possível registrar o orçamento." : "Não foi possível abrir a O.S."));
       marcarErrosDatas(
         resolverDatasRecepcaoFormV3(
           { entrada: entradaCampo, previsao: previsaoCampo },
@@ -849,6 +965,8 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
       setSalvando(false);
     }
   };
+
+  const handleCriar = () => void executarCriacaoOS(false);
 
   const entradaLida = lerDataOperacionalV3(draft.recepcao.dataEntrada, draft.recepcao.dataEntradaMeta);
   const previsaoLida = lerDataOperacionalV3(draft.recepcao.previsaoEntrega, draft.recepcao.previsaoEntregaMeta);
@@ -1628,7 +1746,7 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                           {isPeca ? (
                             <label className="block">
                               <span className="mb-0.5 block text-[10px] font-medium text-muted-foreground">
-                                Estoque (PR #437)
+                                Estoque
                               </span>
                               <select
                                 className={cn(inputCls, "py-1.5 text-xs")}
@@ -1694,9 +1812,9 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                 ) : null}
               </div>
 
-              {/* BE-01: Recebimento real na abertura da OS (4 opções explícitas) */}
+              {/* Recebimento na abertura da OS: padrão seguro = "Receber na retirada", sem forma pré-selecionada */}
               {!orcamento ? (
-                <div className="space-y-3 rounded-xl border border-border bg-background/60 p-3.5">
+                <div className="space-y-3 rounded-xl border border-border bg-background/60 p-3.5" data-testid="recebimento-abertura-section">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                       <Wallet className="h-3.5 w-3.5 text-primary" />
@@ -1710,17 +1828,18 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                           : "bg-warning/10 text-warning",
                       )}
                     >
-                      {caixaSessao?.aberta ? "Caixa aberto na unidade" : "Sem caixa aberto (somente previsão)"}
+                      {caixaSessao?.aberta ? "Caixa aberto na unidade" : "Caixa fechado (receber na retirada ou 100% a prazo)"}
                     </span>
                   </div>
 
-                  <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
                     {(
                       [
-                        ["posterior", "Receber posteriormente", "Sem lançamento financeiro agora"],
-                        ["previsao", "Registrar previsão", "Apenas forma/sinal informado"],
-                        ["sinal_agora", "Receber sinal agora", "Entrada real no caixa aberto"],
-                        ["integral_agora", "Receber integral agora", "Quita mantendo OS aberta"],
+                        ["posterior", "Receber na retirada", "Padrão · sem lançamento financeiro agora"],
+                        ["previsao", "Registrar previsão", "Só forma prevista, sem cobrar agora"],
+                        ["sinal_agora", "Receber sinal agora", "Entrada parcial real no caixa aberto"],
+                        ["integral_agora", "Receber integral agora", "Quita agora com confirmação explícita"],
+                        ["misto_agora", "Misto / Crediário", "Entrada + a prazo ou 100% a prazo"],
                       ] as const
                     ).map(([m, titulo, sub]) => {
                       const exigeCaixa = m === "sinal_agora" || m === "integral_agora";
@@ -1730,12 +1849,18 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                           key={m}
                           type="button"
                           disabled={bloqueado}
+                          aria-pressed={recebimentoModo === m}
+                          data-testid={`modo-recebimento-${m}`}
                           onClick={() => {
                             setRecebimentoModo(m);
-                            if (m === "integral_agora") {
-                              setSplitsIniciais([{ forma: splitsIniciais[0]?.forma ?? "pix", valor: totais.total }]);
-                            } else if (m === "sinal_agora" && somaSplitV3(splitsIniciais) <= 0) {
-                              setSplitsIniciais([{ forma: "pix", valor: Math.round(totais.total * 50) / 100 }]);
+                            setErro(null);
+                            if (m === "posterior" || m === "previsao") {
+                              setSplitsIniciais([splitInicialVazioV3()]);
+                              setValorAPrazoInicial(null);
+                              setVencimentoAPrazoInicial("");
+                              setObsAPrazoInicial("");
+                            } else if (splitsIniciais.length === 0) {
+                              setSplitsIniciais([splitInicialVazioV3()]);
                             }
                           }}
                           className={cn(
@@ -1745,16 +1870,29 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                               : "border-border bg-card text-muted-foreground hover:bg-muted/40",
                           )}
                         >
-                          <p className="text-xs font-semibold text-foreground">{titulo}</p>
+                          <div className="flex items-center justify-between gap-1">
+                            <p className="text-xs font-semibold text-foreground">{titulo}</p>
+                            {m === "posterior" ? (
+                              <span className="rounded bg-success/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-success">
+                                Padrão
+                              </span>
+                            ) : null}
+                          </div>
                           <p className="mt-0.5 text-[10px] text-muted-foreground">{sub}</p>
                         </button>
                       );
                     })}
                   </div>
 
+                  {recebimentoModo === "posterior" ? (
+                    <p className="text-[11px] text-muted-foreground">
+                      A OS será aberta sem nenhum lançamento financeiro. O pagamento será registrado depois na etapa <strong>Recebimento</strong> ou no PDV de Serviço.
+                    </p>
+                  ) : null}
+
                   {recebimentoModo === "previsao" ? (
                     <div className="grid gap-3 sm:grid-cols-3">
-                      <Campo label="Forma prevista">
+                      <Campo label="Forma prevista (informativa)">
                         <select
                           className={inputCls}
                           value={draft.pagamento.forma}
@@ -1790,62 +1928,170 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                     </div>
                   ) : null}
 
-                  {recebimentoModo === "sinal_agora" || recebimentoModo === "integral_agora" ? (
-                    <div className="space-y-2.5 rounded-lg border border-primary/30 bg-primary/5 p-3">
+                  {recebimentoModo === "sinal_agora" ||
+                  recebimentoModo === "integral_agora" ||
+                  recebimentoModo === "misto_agora" ? (
+                    <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-medium text-foreground">
-                          Formas de recebimento imediato (lança oficialmente no Caixa + Conta a Receber, mantendo status técnico <strong>Aberta</strong>)
+                          {recebimentoModo === "misto_agora"
+                            ? "Informe o valor recebido agora (opcional) e/ou o saldo a prazo (crediário). Nenhuma forma vem pré-selecionada."
+                            : "Informe explicitamente a forma e o valor recebidos agora. A OS continua tecnicamente Aberta e só lança após a confirmação final."}
                         </p>
-                        <ButtonV3
-                          variant="outline"
-                          onClick={() =>
-                            setSplitsIniciais((prev) => [
-                              ...prev,
-                              { forma: "dinheiro", valor: Math.max(0, Math.round((totais.total - somaSplitV3(prev)) * 100) / 100) },
-                            ])
-                          }
-                        >
-                          <Plus className="h-3.5 w-3.5" /> Dividir forma
-                        </ButtonV3>
-                      </div>
-
-                      {splitsIniciais.map((sp, idx) => (
-                        <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_160px_auto]">
-                          <select
-                            aria-label={`Forma de pagamento ${idx + 1}`}
-                            className={cn(inputCls, "py-1.5 text-xs")}
-                            value={sp.forma}
-                            onChange={(e) =>
-                              setSplitsIniciais((prev) =>
-                                prev.map((l, i) => (i === idx ? { ...l, forma: e.target.value as FormaRecebimentoV3 } : l)),
-                              )
-                            }
-                          >
-                            {(["pix", "dinheiro", "debito", "credito"] as FormaRecebimentoV3[]).map((f) => (
-                              <option key={f} value={f}>
-                                {formaLabelRecebimentoV3(f)}
-                              </option>
-                            ))}
-                          </select>
-                          <MoneyInputBRL
-                            value={sp.valor}
-                            onChange={(v) =>
-                              setSplitsIniciais((prev) =>
-                                prev.map((l, i) => (i === idx ? { ...l, valor: v ?? 0 } : l)),
-                              )
-                            }
-                            className="py-1.5 text-xs"
-                          />
-                          {splitsIniciais.length > 1 ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {totais.total > 0 && recebimentoModo === "integral_agora" ? (
                             <ButtonV3
-                              variant="ghost"
-                              onClick={() => setSplitsIniciais((prev) => prev.filter((_, i) => i !== idx))}
+                              variant="outline"
+                              onClick={() =>
+                                setSplitsIniciais((prev) => [
+                                  { ...(prev[0] ?? splitInicialVazioV3()), valor: totais.total },
+                                ])
+                              }
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              Usar total ({formatBRL(totais.total)})
                             </ButtonV3>
                           ) : null}
+                          {totais.total > 0 && recebimentoModo === "misto_agora" ? (
+                            <ButtonV3
+                              variant="outline"
+                              onClick={() => {
+                                setSplitsIniciais([splitInicialVazioV3()]);
+                                setValorAPrazoInicial(totais.total);
+                              }}
+                            >
+                              100% a prazo ({formatBRL(totais.total)})
+                            </ButtonV3>
+                          ) : null}
+                          <ButtonV3
+                            variant="outline"
+                            disabled={recebimentoModo === "misto_agora" && !caixaSessao?.aberta}
+                            onClick={() => setSplitsIniciais((prev) => [...prev, splitInicialVazioV3()])}
+                          >
+                            <Plus className="h-3.5 w-3.5" /> Dividir forma
+                          </ButtonV3>
                         </div>
-                      ))}
+                      </div>
+
+                      {recebimentoModo !== "misto_agora" || caixaSessao?.aberta ? (
+                        <div className="space-y-2">
+                          {recebimentoModo === "misto_agora" ? (
+                            <p className="text-[11px] font-medium text-muted-foreground">
+                              Entrada recebida agora (deixe em branco para 100% a prazo)
+                            </p>
+                          ) : null}
+                          {splitsIniciais.map((sp, idx) => (
+                            <div
+                              key={idx}
+                              className={cn(
+                                "grid gap-2",
+                                sp.forma === "credito"
+                                  ? "sm:grid-cols-[1fr_auto_160px_auto]"
+                                  : "sm:grid-cols-[1fr_160px_auto]",
+                              )}
+                            >
+                              <select
+                                aria-label={`Forma de pagamento ${idx + 1}`}
+                                className={cn(inputCls, "py-1.5 text-xs")}
+                                value={sp.forma}
+                                onChange={(e) => {
+                                  const novaForma = e.target.value as FormaRecebimentoV3 | "";
+                                  setSplitsIniciais((prev) =>
+                                    prev.map((l, i) =>
+                                      i === idx
+                                        ? {
+                                            ...l,
+                                            forma: novaForma,
+                                            parcelasCartao: novaForma === "credito" ? l.parcelasCartao : undefined,
+                                          }
+                                        : l,
+                                    ),
+                                  );
+                                }}
+                              >
+                                <option value="" disabled>
+                                  Escolha a forma de pagamento…
+                                </option>
+                                {(["pix", "dinheiro", "debito", "credito"] as FormaRecebimentoV3[]).map((f) => (
+                                  <option key={f} value={f}>
+                                    {formaLabelRecebimentoV3(f)}
+                                  </option>
+                                ))}
+                              </select>
+                              {sp.forma === "credito" ? (
+                                <ParcelasCreditoSelect
+                                  value={sp.parcelasCartao}
+                                  onChange={(v) =>
+                                    setSplitsIniciais((prev) =>
+                                      prev.map((l, i) => (i === idx ? { ...l, parcelasCartao: v } : l)),
+                                    )
+                                  }
+                                  className="rounded-lg text-xs"
+                                />
+                              ) : null}
+                              <MoneyInputBRL
+                                value={sp.valor}
+                                onChange={(v) =>
+                                  setSplitsIniciais((prev) =>
+                                    prev.map((l, i) => (i === idx ? { ...l, valor: v } : l)),
+                                  )
+                                }
+                                placeholder="0,00"
+                                className="py-1.5 text-xs"
+                              />
+                              {splitsIniciais.length > 1 ? (
+                                <ButtonV3
+                                  variant="ghost"
+                                  onClick={() => setSplitsIniciais((prev) => prev.filter((_, i) => i !== idx))}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </ButtonV3>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-[11px] text-foreground">
+                          Caixa fechado: informe apenas a parte <strong>a prazo / crediário</strong> abaixo (não usa caixa).
+                        </p>
+                      )}
+
+                      {recebimentoModo === "misto_agora" ? (
+                        <div className="space-y-2 rounded-lg border border-warning/40 bg-warning/5 p-3">
+                          <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                            <CalendarClock className="h-3.5 w-3.5 text-warning" aria-hidden />
+                            Saldo a prazo / crediário (NÃO recebido agora)
+                          </p>
+                          <div className="grid gap-2.5 sm:grid-cols-3">
+                            <Campo label="Valor a prazo (R$)">
+                              <MoneyInputBRL
+                                value={valorAPrazoInicial}
+                                onChange={setValorAPrazoInicial}
+                                placeholder="0,00"
+                                className="py-1.5 text-xs"
+                              />
+                            </Campo>
+                            <Campo label="Vencimento (obrigatório)">
+                              <input
+                                type="date"
+                                aria-label="Vencimento do saldo a prazo na abertura"
+                                min={hojeIsoLoja}
+                                className={cn(inputCls, "py-1.5 text-xs")}
+                                value={vencimentoAPrazoInicial}
+                                onChange={(e) => setVencimentoAPrazoInicial(e.target.value)}
+                              />
+                            </Campo>
+                            <Campo label="Observação (opcional)">
+                              <input
+                                className={cn(inputCls, "py-1.5 text-xs")}
+                                value={obsAPrazoInicial}
+                                onChange={(e) => setObsAPrazoInicial(e.target.value)}
+                                maxLength={500}
+                                placeholder="Ex.: combinar pagamento dia 10"
+                              />
+                            </Campo>
+                          </div>
+                        </div>
+                      ) : null}
 
                       <div className="grid grid-cols-3 gap-2 border-t border-border/60 pt-2 text-xs">
                         <div>
@@ -1854,15 +2100,30 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                         </div>
                         <div>
                           <span className="block text-[10px] text-muted-foreground">Recebido agora</span>
-                          <strong className="tabular-nums text-success">{formatBRL(somaSplitV3(splitsIniciais))}</strong>
+                          <strong className="tabular-nums text-success">{formatBRL(valorRecebidoAgora)}</strong>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-muted-foreground">Saldo restante</span>
+                          <span className="block text-[10px] text-muted-foreground">
+                            {recebimentoModo === "misto_agora" ? "A prazo / restante" : "Saldo restante"}
+                          </span>
                           <strong className="tabular-nums text-foreground">
-                            {formatBRL(Math.max(0, totais.total - somaSplitV3(splitsIniciais)))}
+                            {recebimentoModo === "misto_agora"
+                              ? `${formatBRL(valorAPrazoNum)} a prazo`
+                              : formatBRL(Math.max(0, totais.total - valorRecebidoAgora))}
                           </strong>
                         </div>
                       </div>
+
+                      {!validacaoRecebimento.ok ? (
+                        <p className="flex items-start gap-1.5 text-[11px] font-medium text-warning">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                          <span>{validacaoRecebimento.erro}</span>
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">
+                          Nenhum valor será lançado antes da tela de <strong>confirmação explícita</strong> ao clicar no botão final.
+                        </p>
+                      )}
                     </div>
                   ) : null}
                 </div>
@@ -2055,8 +2316,39 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
                   </p>
                   <p className="mt-1 text-sm font-semibold text-primary">
                     Total cliente: {formatBRL(totais.total)}
-                    {!orcamento ? ` · ${pagamentoFormaLabelV3(draft.pagamento.forma)}` : ""}
+                    {!orcamento && recebimentoModo === "posterior" ? " · Receber na retirada" : ""}
+                    {!orcamento && recebimentoModo === "previsao" ? ` · Previsão: ${pagamentoFormaLabelV3(draft.pagamento.forma)}` : ""}
                   </p>
+                  {exigeLancamentoAbertura ? (
+                    <div
+                      className="mt-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-2 text-[11px] text-foreground"
+                      data-testid="resumo-lancamento-abertura"
+                    >
+                      <p className="font-semibold">
+                        Atenção: lançamento financeiro armado na abertura (exigirá confirmação explícita)
+                      </p>
+                      {valorRecebidoAgora > 0 ? (
+                        <p className="mt-0.5">
+                          Receber agora:{" "}
+                          <strong>
+                            {formatBRL(valorRecebidoAgora)} ({splitsConfirmados.map((s) => formaLabelRecebimentoV3(s.forma)).join(" + ")})
+                          </strong>
+                        </p>
+                      ) : null}
+                      {valorAPrazoNum > 0 ? (
+                        <p className="mt-0.5">
+                          A prazo / crediário:{" "}
+                          <strong>
+                            {formatBRL(valorAPrazoNum)}
+                            {vencimentoAPrazoInicial ? ` · vence ${formatarVencimentoV3(vencimentoAPrazoInicial)}` : ""}
+                          </strong>
+                        </p>
+                      ) : null}
+                      {!validacaoRecebimento.ok ? (
+                        <p className="mt-0.5 font-medium text-destructive">{validacaoRecebimento.erro}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </ResumoBloco>
               </div>
             </div>
@@ -2113,10 +2405,105 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
               className={cn(!stepStatus.prontoCriar && "opacity-[0.56]")}
             >
               {salvando ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
-              {salvando ? (orcamento ? "Registrando…" : "Criando…") : orcamento ? "Registrar orçamento" : "Criar OS"}
+              {salvando
+                ? orcamento
+                  ? "Registrando…"
+                  : "Criando…"
+                : orcamento
+                  ? "Registrar orçamento"
+                  : exigeLancamentoAbertura
+                    ? "Revisar e confirmar recebimento"
+                    : "Criar OS"}
             </ButtonV3>
           </div>
         </footer>
+
+        {/* Confirmação explícita obrigatória antes de lançar recebimento real na abertura */}
+        {confirmacaoRecebimentoOpen && exigeLancamentoAbertura ? (
+          <DraftOverlayV3>
+            <div data-testid="confirmacao-recebimento-abertura" className="space-y-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden />
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">
+                    Confirmar lançamento financeiro na abertura?
+                  </h3>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Revise com atenção. Só confirme se o pagamento ou crediário realmente foi fechado agora com o cliente.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Total da OS</span>
+                  <strong className="tabular-nums text-foreground">{formatBRL(totais.total)}</strong>
+                </div>
+                {splitsConfirmados.map((sp, i) => (
+                  <div key={`${sp.forma}-${i}`} className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">
+                      Receber agora ({formaLabelRecebimentoV3(sp.forma)}
+                      {sp.forma === "credito" ? ` ${sp.parcelasCartao && sp.parcelasCartao > 1 ? `${sp.parcelasCartao}x` : "à vista (1x)"}` : ""})
+                    </span>
+                    <strong className="tabular-nums text-success">{formatBRL(sp.valor)}</strong>
+                  </div>
+                ))}
+                {valorAPrazoNum > 0 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">
+                      A prazo / crediário (vence {formatarVencimentoV3(vencimentoAPrazoInicial)})
+                    </span>
+                    <strong className="tabular-nums text-warning">{formatBRL(valorAPrazoNum)}</strong>
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between gap-2 border-t border-border pt-1.5">
+                  <span className="text-muted-foreground">Saldo após abertura</span>
+                  <strong className="tabular-nums text-foreground">
+                    {formatBRL(Math.max(0, Math.round((totais.total - valorRecebidoAgora) * 100) / 100))}
+                  </strong>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-muted-foreground">
+                {valorRecebidoAgora > 0
+                  ? "Lança oficialmente no Caixa aberto e no Contas a Receber, mantendo o status técnico Aberta."
+                  : "Formaliza 100% a prazo no Contas a Receber sem lançar dinheiro no caixa."}
+              </p>
+
+              <div className="flex flex-col gap-2 pt-1">
+                <ButtonV3
+                  variant="primary"
+                  disabled={salvando}
+                  onClick={() => void executarCriacaoOS(true)}
+                >
+                  {salvando ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
+                  Sim, confirmar recebimento e criar OS
+                </ButtonV3>
+                <ButtonV3
+                  variant="outline"
+                  disabled={salvando}
+                  onClick={() => {
+                    setConfirmacaoRecebimentoOpen(false);
+                    setRecebimentoModo("posterior");
+                    setSplitsIniciais([splitInicialVazioV3()]);
+                    setValorAPrazoInicial(null);
+                    setVencimentoAPrazoInicial("");
+                    setObsAPrazoInicial("");
+                  }}
+                >
+                  Não houve pagamento — receber na retirada
+                </ButtonV3>
+                <ButtonV3
+                  variant="ghost"
+                  disabled={salvando}
+                  onClick={() => setConfirmacaoRecebimentoOpen(false)}
+                >
+                  Voltar e revisar
+                </ButtonV3>
+              </div>
+            </div>
+          </DraftOverlayV3>
+        ) : null}
 
         {/* Restaurar rascunho salvo */}
         {restoreState ? (
@@ -2203,6 +2590,18 @@ export function NovaOSEnterpriseModalV3({ open, storeId, onClose, onCreated, mod
           onSelect={onAddProdutoEstoque}
           onClose={() => setProductPickerOpen(false)}
           titulo="Adicionar peça do estoque oficial"
+        />
+
+        <SenhaDescontoV3
+          open={pedirSenhaDesconto}
+          onOpenChange={setPedirSenhaDesconto}
+          valor={totais.desconto}
+          storeId={storeId}
+          recurso={orcamento ? "novo-orcamento" : "nova-os"}
+          onAuthorized={() => {
+            descontoLiberadoRef.current = totais.desconto;
+            void handleCriar();
+          }}
         />
 
         {/* Picker específico de Brindes & Combo (Capinha / Película / Outro / Combo) */}

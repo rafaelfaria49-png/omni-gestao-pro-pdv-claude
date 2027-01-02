@@ -4,6 +4,7 @@ import {
   filtrarHistoricoMovimentacoes,
   periodoMovimentacoesAtual,
   projetarHistoricoMovimentacoes,
+  totaisMovimentacoes,
   type EventoHistoricoFonte,
   type ObrigacaoHistoricoFonte,
 } from "./transactions"
@@ -53,6 +54,19 @@ describe("Histórico de movimentações", () => {
       categorias: [{ id: "energia", nome: "Energia" }, { id: "casa", nome: "Moradia" }],
     })
     expect(filtrarHistoricoMovimentacoes(linhas, { ...filtrosBase, categoriaId: "casa" })).toHaveLength(1)
+  })
+
+  it("mostra a venda de duas formas em uma linha com as duas contas, e o acerto de saldo fora dos totais", () => {
+    const venda = { ...evento, movimentoId: "venda", tipo: "entrada" as const, origem: "venda", descricao: "Venda", categoriaId: null, despesaCentavos: "0" }
+    const linhas = projetarHistoricoMovimentacoes({ titulos: [], asOf, periodo, contas, documentos: [], eventos: [
+      { ...venda, carteiraId: "caixa", formaPagamento: "dinheiro", valorCentavos: "5000", receitaCentavos: "5000" },
+      { ...venda, carteiraId: "banco", formaPagamento: "credito", valorCentavos: "15000", receitaCentavos: "15000" },
+      { ...evento, movimentoId: "acerto", tipo: "entrada", origem: "transferencia_ajuste", descricao: "Acerto de saldo", transferencia: true, categoriaId: null, valorCentavos: "900", despesaCentavos: "0" },
+    ] })
+    expect(linhas).toHaveLength(2)
+    expect(linhas.find(l => l.id === "venda")).toMatchObject({ valorCentavos: "20000", formaPagamento: "misto", sentidos: [{ id: "caixa" }, { id: "banco" }] })
+    expect(linhas.find(l => l.id === "acerto")).toMatchObject({ classe: "acerto", valorCentavos: "900" })
+    expect(totaisMovimentacoes(linhas)).toMatchObject(totaisMovimentacoes(linhas.filter(l => l.id === "venda")))
   })
 
   it("une transferência comprovada e aplica o filtro de direção à conta selecionada", () => {

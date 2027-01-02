@@ -19,7 +19,6 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
-import { contarOrcamentosPorStatusV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { kpisPosVendaV3 } from "@/lib/operacoes-v3/pos-venda-model";
 import { producaoDoDiaV3 } from "@/lib/operacoes-v3/producao-model";
 import { cn } from "@/lib/utils";
@@ -33,7 +32,7 @@ import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { SCREEN_COPY } from "../data/screen-copy";
 import { formatBRL } from "../lib/format";
-import { countByStatus, garantiasAtivas, isAtrasada, receitaEstimada } from "../lib/os-derive";
+import { agruparPorOrcamento, countByStatus, isAtrasada, receitaEstimada } from "../lib/os-derive";
 
 function ListaCurta({
   titulo,
@@ -145,8 +144,7 @@ export function DashboardV3() {
       counts,
       atrasadas,
       aguardando,
-      orcamentos: contarOrcamentosPorStatusV3(ordens),
-      garantias: garantiasAtivas(ordens).length,
+      orcamentos: agruparPorOrcamento(ordens),
       posVenda: kpisPosVendaV3(ordens),
       producao: producaoDoDiaV3(ordens),
       receita: receitaEstimada(ordens),
@@ -230,17 +228,17 @@ export function DashboardV3() {
             <MetricCardV3 label="Receita estimada" value={formatBRL(dados.receita)} hint="Pipeline de orçamentos (não-canceladas)" icon={<TrendingUp className="h-4 w-4" />} />
             <MetricCardV3 label="Recebido hoje" estado="a-conectar" hint="Vem do Financeiro" icon={<Wallet className="h-4 w-4" />} />
             <MetricCardV3 label="Saldo em aberto" estado="a-conectar" hint="Vem do Financeiro" icon={<PiggyBank className="h-4 w-4" />} />
-            <MetricCardV3 label="Garantias ativas" value={dados.garantias} tone="neutral" icon={<ShieldCheck className="h-4 w-4" />} />
+            <MetricCardV3 label="Garantias ativas" value={dados.posVenda.garantiasAtivas} tone="neutral" icon={<ShieldCheck className="h-4 w-4" />} />
           </div>
         </div>
 
         <div>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--ops-v3-muted)]">Orçamentos</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-            <MetricCardV3 label="Em rascunho" value={dados.orcamentos.rascunho} tone="neutral" icon={<FileText className="h-4 w-4" />} />
-            <MetricCardV3 label="Enviados" value={dados.orcamentos.enviado} tone="info" icon={<Send className="h-4 w-4" />} />
-            <MetricCardV3 label="Aprovados" value={dados.orcamentos.aprovado} tone="success" icon={<CheckCircle2 className="h-4 w-4" />} />
-            <MetricCardV3 label="Recusados" value={dados.orcamentos.recusado} tone="danger" icon={<XCircle className="h-4 w-4" />} />
+            <MetricCardV3 label="Em rascunho" value={dados.orcamentos.rascunho.length} tone="neutral" icon={<FileText className="h-4 w-4" />} />
+            <MetricCardV3 label="Enviados" value={dados.orcamentos.enviado.length} tone="info" icon={<Send className="h-4 w-4" />} />
+            <MetricCardV3 label="Aprovados" value={dados.orcamentos.aprovado.length} tone="success" icon={<CheckCircle2 className="h-4 w-4" />} />
+            <MetricCardV3 label="Recusados" value={dados.orcamentos.recusado.length} tone="danger" icon={<XCircle className="h-4 w-4" />} />
           </div>
         </div>
 

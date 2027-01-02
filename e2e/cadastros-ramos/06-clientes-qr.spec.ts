@@ -57,7 +57,7 @@ async function expectStorageClean(page: Page) {
 
 async function openClientes(page: Page) {
   await page.goto("/dashboard")
-  await page.getByRole("link", { name: /Cadastros HUB/ }).first().click()
+  await page.getByRole("link", { name: "Cadastros", exact: true }).first().click()
   await page.waitForURL(/\/dashboard\/cadastros-v2/)
   await expect(page.getByRole("heading", { name: "Cadastros", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Clientes", exact: true }).click()
@@ -158,6 +158,8 @@ test("QR por imagem: PNG → prévia → aplicar → revisar → salvar → list
     const listed = page.locator("tbody tr").filter({ hasText: NAME })
     await expect(listed).toHaveCount(1)
     await listed.getByRole("button", { name: /^Abrir/ }).click()
+    // "Abrir" leva à ficha do cliente; os campos ficam em "Editar dados".
+    await page.getByRole("button", { name: "Editar dados" }).click()
     const editDialog = page.getByRole("dialog", { name: "Editar cliente" })
     await expect(editDialog.getByLabel("Nome", { exact: true })).toHaveValue(NAME)
     await expect(editDialog.getByLabel("Rua", { exact: true })).toHaveValue("Rua Sintética do QR, 77")

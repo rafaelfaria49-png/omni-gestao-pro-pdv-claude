@@ -300,6 +300,11 @@ describe("G009 — Provider OpenAI Whisper (fail-closed, timeout, 429, headers, 
     expect(res429.transitorio).toBe(true)
     expect(res429.mensagemUsuario).not.toContain(chaveSecreta)
 
+    // Sem crédito também é 429, mas repetir não adianta: responde na hora.
+    const semCredito = criarProviderTranscricaoOpenAI({ OPENAI_API_KEY: chaveSecreta }, { fetchFn: (async () =>
+      Response.json({ error: { type: "insufficient_quota", code: "credit_balance_exhausted" } }, { status: 429 })) as unknown as typeof fetch })
+    expect(await processarAudioG009(criarAudioTeste(), semCredito)).toMatchObject({ ok: false, codigo: "PROVEDOR_INDISPONIVEL", transitorio: false })
+
     const fetch503 = vi.fn(async () => new Response("Service unavailable", { status: 503 }))
     const provider503 = criarProviderTranscricaoOpenAI(
       { OPENAI_API_KEY: chaveSecreta },

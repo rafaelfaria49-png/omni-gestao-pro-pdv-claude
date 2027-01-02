@@ -62,6 +62,12 @@ export type PecaV3 = PecaUsada & {
 export type ServicoV3 = Servico & {
   garantiaModeloId?: string;
   garantiaNaturezaV3?: "duravel" | "nao_duravel";
+  /** Prazo de garantia (dias) exibido ao cliente no orçamento simples e PDF. */
+  garantiaDiasV3?: number;
+  /** Espelho lido por `padroesGarantiaServicosV3` ao aprovar o orçamento. */
+  prazoGarantiaDias?: number;
+  /** Prazo estimado do serviço (ex.: "2 horas", "Mesmo dia") exibido ao cliente. */
+  prazoTextoV3?: string;
   kindV3?: OrcamentoLinhaKindV3;
   custoV3?: number;
   grupoId?: string;
@@ -392,6 +398,12 @@ export function montarEventoEnvioOrcamentoV3(canal: CanalEnvioOrcamentoV3, total
  */
 export const VALIDADE_PADRAO_DIAS = 7;
 
+/** Validade escolhida em Configurações → Vendas, dentro do que o orçamento aceita (1 a 90 dias). */
+export function validadeConfiguradaDiasV3(valor: unknown): number {
+  const dias = Math.trunc(Number(valor));
+  return Number.isFinite(dias) && dias >= 1 ? Math.min(90, dias) : VALIDADE_PADRAO_DIAS;
+}
+
 export type ToneOrcV3 = "neutral" | "info" | "warning" | "success" | "danger";
 
 export const ORCAMENTO_STATUS_META_V3: Record<OrcamentoStatus, { label: string; tone: ToneOrcV3 }> = {
@@ -455,27 +467,4 @@ export function orcamentoRealV3(os: OSOrcamentoSource | null | undefined): Orcam
 export function lerVersoesV3(os: OSOrcamentoSource | null | undefined): OrcamentoVersaoV3[] {
   const v = os?.orcamentoVersoesV3;
   return Array.isArray(v) ? (v as OrcamentoVersaoV3[]) : [];
-}
-
-// ----------------------------------------------------------------------------
-// Métricas para o Dashboard (item 12) — conta orçamentos REAIS por status efetivo.
-// ----------------------------------------------------------------------------
-
-export function contarOrcamentosPorStatusV3(
-  ordens: OSOrcamentoSource[],
-  now = Date.now(),
-): Record<OrcamentoStatus, number> {
-  const acc: Record<OrcamentoStatus, number> = {
-    rascunho: 0,
-    enviado: 0,
-    aprovado: 0,
-    recusado: 0,
-    expirado: 0,
-  };
-  for (const os of ordens) {
-    const orc = orcamentoRealV3(os);
-    if (!orc) continue;
-    acc[statusEfetivoOrcamentoV3(orc, now)] += 1;
-  }
-  return acc;
 }

@@ -19,6 +19,8 @@
 // ============================================================================
 
 import { formatarDataOperacionalV3, formatarDiaDeIsoNaLojaV3, lerDatasOSV3 } from "@/lib/operacoes-v3/datas-operacionais-model";
+import { classificarCoberturaGarantiaV3, naturezaReparoValidaV3 } from "@/lib/operacoes-v3/garantia-padrao-model";
+import { lerComercialV4 } from "@/lib/operacoes-v4/orcamento-pre-os";
 import type { OrdemServico } from "@/types/os";
 import {
   computeTotaisV3,
@@ -66,12 +68,19 @@ export interface OrcamentoClienteItemFixoV4 {
   valorCliente: number;
   /** true quando a linha é cortesia (sem custo ao cliente, ainda assim visível). */
   cortesia?: boolean;
+  /** Prazo de garantia (dias) quando informado no serviço. */
+  garantiaDias?: number;
+  /** Rótulo de garantia client-safe (ex.: "90 dias (prazo legal)"). */
+  garantiaRotulo?: string;
+  /** Prazo estimado de execução (ex.: "2 horas"). */
+  prazoTexto?: string;
 }
 
 export interface OrcamentoClienteVarianteV4 {
   rotulo: string;
   descricaoCurta?: string;
   garantiaDias?: number;
+  garantiaRotulo?: string;
   prazoTexto?: string;
   badge?: string;
   /** Valor ao cliente só desta linha (0 quando a variante é cortesia). */
@@ -91,6 +100,8 @@ export interface OrcamentoClienteTotaisV4 {
   exato?: number;
   /** Presente quando ≥1 grupo ainda não tem variante selecionada. */
   faixa?: { min: number; max: number };
+  /** Desconto geral concedido ao cliente (omitido quando zero). */
+  desconto?: number;
 }
 
 export interface OrcamentoClienteViewV4 {
@@ -157,11 +168,33 @@ export function montarOrcamentoClienteViewV4(os: OrdemServico, empresa?: Empresa
     if (txt(sv.grupoId)) continue;
     const kind = linhaKind(sv);
     if (kind === "interno") continue;
+    const garantiaDiasRaw =
+      typeof sv.garantiaDiasV3 === "number" && sv.garantiaDiasV3 > 0
+        ? sv.garantiaDiasV3
+        : typeof sv.prazoGarantiaDias === "number" && sv.prazoGarantiaDias > 0
+          ? sv.prazoGarantiaDias
+          : undefined;
+    const garantiaDias = garantiaDiasRaw !== undefined ? Math.trunc(garantiaDiasRaw) : undefined;
+    const modeloId = txt(sv.garantiaModeloId);
+    const natureza = naturezaReparoValidaV3(sv.garantiaNaturezaV3);
+    const garantiaRotulo =
+      garantiaDias !== undefined
+        ? classificarCoberturaGarantiaV3({
+            modeloId: modeloId || "personalizado",
+            prazoDias: garantiaDias,
+            natureza,
+            descricao: txt(sv.descricao),
+          }).rotulo
+        : undefined;
+    const prazoTexto = txt(sv.prazoTextoV3) || undefined;
     itensFixosVisiveis.push({
       descricao: txt(sv.descricao) || "Serviço",
       quantidade: 1,
       valorCliente: servicoValorCliente(sv),
       ...(kind === "brinde" ? { cortesia: true as const } : {}),
+      ...(garantiaDias !== undefined ? { garantiaDias } : {}),
+      ...(garantiaRotulo ? { garantiaRotulo } : {}),
+      ...(prazoTexto ? { prazoTexto } : {}),
     });
   }
 
@@ -206,10 +239,21 @@ export function montarOrcamentoClienteViewV4(os: OrdemServico, empresa?: Empresa
       const pecasComSelecao = marcarSelecaoV4(pecas, gid, m.linha.id);
       const servicosComSelecao = marcarSelecaoV4(servicos, gid, m.linha.id);
       const totalComOpcao = computeTotaisV3({ pecas: pecasComSelecao, servicos: servicosComSelecao, desconto: orc.desconto }).total;
+      const garantiaDias = typeof variante?.garantiaDias === "number" && variante.garantiaDias > 0 ? variante.garantiaDias : undefined;
+      const garantiaRotulo =
+        garantiaDias !== undefined && m.tipo === "servico"
+          ? classificarCoberturaGarantiaV3({
+              modeloId: txt((m.linha as ServicoV3).garantiaModeloId) || "personalizado",
+              prazoDias: garantiaDias,
+              natureza: naturezaReparoValidaV3((m.linha as ServicoV3).garantiaNaturezaV3),
+              descricao: txt((m.linha as ServicoV3).descricao) || rotuloVariante,
+            }).rotulo
+          : undefined;
       return {
         rotulo: rotuloVariante,
         descricaoCurta: txt(variante?.descricaoCurta) || undefined,
-        garantiaDias: typeof variante?.garantiaDias === "number" && variante.garantiaDias > 0 ? variante.garantiaDias : undefined,
+        garantiaDias,
+        ...(garantiaRotulo ? { garantiaRotulo } : {}),
         prazoTexto: txt(variante?.prazoTexto) || undefined,
         badge: txt(variante?.badge) || undefined,
         valorVariante,
@@ -221,9 +265,10 @@ export function montarOrcamentoClienteViewV4(os: OrdemServico, empresa?: Empresa
   });
 
   const totaisGerais = computeTotaisV3({ pecas, servicos, desconto: orc.desconto });
+  const descontoGeral = Math.max(0, Number(orc.desconto) || 0);
   const totais: OrcamentoClienteTotaisV4 = totaisGerais.faixa
-    ? { faixa: { min: totaisGerais.faixa.min, max: totaisGerais.faixa.max } }
-    : { exato: totaisGerais.total };
+    ? { faixa: { min: totaisGerais.faixa.min, max: totaisGerais.faixa.max }, ...(descontoGeral > 0 ? { desconto: descontoGeral } : {}) }
+    : { exato: totaisGerais.total, ...(descontoGeral > 0 ? { desconto: descontoGeral } : {}) };
 
   const validade: OrcamentoClienteValidadeV4 = orc.validoAte
     ? {
@@ -235,7 +280,8 @@ export function montarOrcamentoClienteViewV4(os: OrdemServico, empresa?: Empresa
     : { politicaTexto: `Validade de ${VALIDADE_PADRAO_DIAS} dias a partir do envio ao cliente.` };
   const datasOS = lerDatasOSV3(os);
 
-  const observacaoOrcamento = txt(orc.observacao);
+  const comercial = lerComercialV4(os);
+  const observacaoOrcamento = txt(orc.observacao) || txt(comercial?.observacaoCliente);
 
   return {
     loja,

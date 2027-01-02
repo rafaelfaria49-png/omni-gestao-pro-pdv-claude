@@ -290,10 +290,46 @@ describe("F9 · recebimento no PDV (modal real)", () => {
     const linha = screen.getByText("Crediário 2/2").closest("li") ?? document.body
     const quitar = within(linha as HTMLElement).queryByRole("button", { name: /Quitar este título/ }) ?? screen.getAllByRole("button", { name: /Quitar este título/ })[1]!
     fireEvent.click(quitar)
+    // Um clique só mostra a confirmação, com valor e forma; cancelar não grava nada.
+    const confirmar = await screen.findByRole("alertdialog")
+    expect(confirmar.textContent).toContain("30,00")
+    fireEvent.click(within(confirmar).getByRole("button", { name: "Cancelar" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(chamadas("/api/pdv/receber-conta")).toHaveLength(0)
+    fireEvent.click(quitar)
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: /^Receber em / }))
     await screen.findByText("Recebimento confirmado")
     expect(chamadas("/api/pdv/receber-conta")).toHaveLength(1)
     expect(screen.getByRole("button", { name: /Concluir sem imprimir/ })).toBeTruthy()
     // Saldo do cliente = outro título (100) — este quitou.
     expect(screen.getByText(/Saldo devedor do cliente nesta loja/).textContent).toContain("100,00")
+  })
+
+  // As parcelas definem a taxa da maquininha: vale o que está na tela na hora de gravar.
+  const soCredito = defaultFormasPagamento().filter((f) => f.id === "cartao_credito")
+  const corpo = (url: string) => JSON.parse(String(chamadas(url)[0]!.init!.body)) as Record<string, unknown>
+
+  it("'Quitar este título' no crédito envia as parcelas escolhidas na confirmação", async () => {
+    rt.singular = (b) => ({ status: 200, body: { ok: true, op: "liquidar", valorRecebido: 100, operacaoId: b.idempotencyKey, audit: { saldoAberto: 0 } } })
+    montar({ formasPagamento: soCredito })
+    await abrirAna()
+    fireEvent.click(screen.getAllByRole("button", { name: /Quitar este título/ })[0]!)
+    const confirmar = within(await screen.findByRole("alertdialog"))
+    fireEvent.change(confirmar.getByLabelText("Parcelas no crédito"), { target: { value: "3" } })
+    fireEvent.click(confirmar.getByRole("button", { name: /^Receber em / }))
+    await screen.findByText("Recebimento confirmado")
+    expect(corpo("/api/pdv/receber-conta")).toMatchObject({ formaPagamento: "cartao_credito", parcelasCartao: 3 })
+  })
+
+  it("títulos marcados no crédito enviam as parcelas escolhidas por último", async () => {
+    rt.lote = () => okLote([{ localKey: "t1", valorRecebido: 100, saldoDepois: 0 }])
+    montar({ formasPagamento: soCredito })
+    await abrirAna()
+    fireEvent.click(screen.getByLabelText("Selecionar Crediário 1/2"))
+    fireEvent.change(screen.getByLabelText("Parcelas no crédito"), { target: { value: "3" } })
+    fireEvent.click(screen.getByRole("button", { name: /Receber 1 título/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /Gravar R\$/ }))
+    await screen.findByText("Recebimento confirmado")
+    expect(corpo("/api/pdv/receber-conta-lote")).toMatchObject({ formaPagamento: "cartao_credito", parcelasCartao: 3 })
   })
 })

@@ -626,6 +626,23 @@ async function requireStoreCloudCreds(storeId: string) {
   return creds
 }
 
+export class WhatsAppPostSendPersistError extends Error {
+  readonly wamid: string
+  readonly conversationId: string
+  readonly causeError: unknown
+
+  constructor(
+    message: string,
+    opts: { wamid: string; conversationId: string; causeError: unknown }
+  ) {
+    super(message)
+    this.name = "WhatsAppPostSendPersistError"
+    this.wamid = opts.wamid
+    this.conversationId = opts.conversationId
+    this.causeError = opts.causeError
+  }
+}
+
 export async function sendCloudApiTextAndRecord(storeId: string, conversationId: string, text: string) {
   const trimmed = text.trim()
   if (!trimmed) throw new Error("message vazio")
@@ -640,14 +657,25 @@ export async function sendCloudApiTextAndRecord(storeId: string, conversationId:
   const creds = await requireStoreCloudCreds(storeId)
   const res = await cloudSendText(creds, to, trimmed)
   const wamid = firstOutboundWamid(res)
-  const m = await addMessage(storeId, conversationId, {
-    direction: "outbound",
-    body: trimmed,
-    messageType: "text",
-    externalMessageId: wamid,
-    payload: { cloud: { kind: "text", wamid: wamid || undefined } } as Prisma.InputJsonValue,
-  })
-  return { message: m, wamid }
+  try {
+    const m = await addMessage(storeId, conversationId, {
+      direction: "outbound",
+      body: trimmed,
+      messageType: "text",
+      externalMessageId: wamid,
+      payload: { cloud: { kind: "text", wamid: wamid || undefined } } as Prisma.InputJsonValue,
+    })
+    return { message: m, wamid }
+  } catch (err) {
+    if (wamid) {
+      const detail = err instanceof Error ? err.message : "falha ao gravar mensagem"
+      throw new WhatsAppPostSendPersistError(
+        `Mensagem confirmada pela Meta (wamid ${wamid}), mas falhou o registro local na conversa: ${detail}`,
+        { wamid, conversationId, causeError: err }
+      )
+    }
+    throw err
+  }
 }
 
 export async function sendCloudApiTemplateAndRecord(

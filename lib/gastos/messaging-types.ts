@@ -33,4 +33,10 @@ export function exigirId(value: string): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9_.:@-]{1,260}$/.test(value)) throw new MensageriaError("INGRESSO_INVALIDO")
   return value
 }
+/** Id de mensagem da Meta (`wamid.` + base64): além dos símbolos comuns, traz `=`, `+` e `/`. */
+export const idMensagemMeta = /^[A-Za-z0-9_.:@+/=-]{1,260}$/
+export function exigirIdMensagem(value: string): string {
+  if (typeof value !== "string" || !idMensagemMeta.test(value)) throw new MensageriaError("INGRESSO_INVALIDO")
+  return value
+}
 export const e164 = /^\+[1-9][0-9]{7,14}$/

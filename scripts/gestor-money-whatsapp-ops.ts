@@ -18,12 +18,17 @@
  * Coexistence (Meta Graph, sem banco; token lido da env indicada em --cred-ref, nunca impresso):
  *   npx tsx scripts/gestor-money-whatsapp-ops.ts meta-check --cred-ref=WHATSAPP_CANAL_TOKEN_FOUNDER_SHARED --waba-id=... --phone-number-id=...
  *   npx tsx scripts/gestor-money-whatsapp-ops.ts meta-subscribe-override --cred-ref=... --waba-id=... --phone-number-id=... --app-id=...
- *     --callback-url=https://<dominio>/api/gestor-money/whatsapp/webhook [--confirmar=INSCREVER_OVERRIDE_FINANCEIRO]
- *     (sem --confirmar só simula; exige GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN)
+ *     --callback-url=https://<dominio>/api/gestor-money/whatsapp/webhook [--destino=0730|3858] [--confirmar=INSCREVER_OVERRIDE_FINANCEIRO]
+ *     (sem --confirmar só simula; exige GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN; --destino padrão: 0730)
+ *   npx tsx scripts/gestor-money-whatsapp-ops.ts meta-unsubscribe --cred-ref=... --waba-id=... --phone-number-id=... --app-id=...
+ *     --destino=0730|3858 [--confirmar=CANCELAR_INSCRICAO_FINANCEIRA]
+ *
+ * No servidor Linux esta mesma ferramenta vai compilada no pacote (`workers/gastos/ops.cjs`), usada por
+ * `scripts/selfhost/gestor-money-whatsapp.sh`.
  */
 import { PrismaClient } from "../generated/prisma"
 import { configurarCanal, exigirPapelSql, registrarCanal } from "../lib/gastos/channels"
-import { inscreverComOverride, verificarNumeroFinanceiro } from "../lib/gestor-money-assistente/whatsapp/coexistencia/operacao-meta"
+import { cancelarInscricao, DESTINOS_FINANCEIROS, inscreverComOverride, verificarNumeroFinanceiro, type FinalDestinoFinanceiro } from "../lib/gestor-money-assistente/whatsapp/coexistencia/operacao-meta"
 import type { FetchGraph } from "../lib/gestor-money-assistente/whatsapp/coexistencia/onboarding"
 import { codigoRedigido, MensageriaError } from "../lib/gastos/messaging-types"
 import { reconciliarEnvio } from "../lib/gastos/outbox"
@@ -109,7 +114,7 @@ async function main() {
 
   // Coexistence (Meta, sem banco). `meta-check` só lê; `meta-subscribe-override` simula sem
   // `--confirmar=INSCREVER_OVERRIDE_FINANCEIRO` e recusa número comercial, WABA compartilhada ou outro app inscrito.
-  if (cmd === "meta-check" || cmd === "meta-subscribe-override") {
+  if (cmd === "meta-check" || cmd === "meta-subscribe-override" || cmd === "meta-unsubscribe") {
     const credRef = exigirArg("cred-ref")
     if (!/^WHATSAPP_CANAL_TOKEN_[A-Z0-9_]{1,100}$/.test(credRef)) throw new MensageriaError("CONFIG_INVALIDA")
     const token = process.env[credRef]?.trim()
@@ -127,8 +132,12 @@ async function main() {
       process.stdout.write(JSON.stringify({ ok: true, verificacao }) + "\n")
       return
     }
-    const r = await inscreverComOverride({ ...ids, appId: exigirArg("app-id"), callbackUrl: exigirArg("callback-url"),
-      verifyToken: process.env.GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN?.trim() ?? "", confirmacao: arg("confirmar") }, fetchFn)
+    const final = cmd === "meta-unsubscribe" ? exigirArg("destino") : arg("destino") || "0730"
+    if (!Object.hasOwn(DESTINOS_FINANCEIROS, final)) throw new MensageriaError("CONFIG_INVALIDA")
+    const alvo = { ...ids, ...DESTINOS_FINANCEIROS[final as FinalDestinoFinanceiro], appId: exigirArg("app-id"), confirmacao: arg("confirmar") }
+    const r = cmd === "meta-unsubscribe" ? await cancelarInscricao(alvo, fetchFn)
+      : await inscreverComOverride({ ...alvo, callbackUrl: exigirArg("callback-url"),
+        verifyToken: process.env.GESTOR_MONEY_WHATSAPP_VERIFY_TOKEN?.trim() ?? "" }, fetchFn)
     process.stdout.write(JSON.stringify(r.ok ? { ...r, verificacao: { ...r.verificacao, telefoneCompleto: undefined } } : r) + "\n")
     if (!r.ok) process.exitCode = 1
     return

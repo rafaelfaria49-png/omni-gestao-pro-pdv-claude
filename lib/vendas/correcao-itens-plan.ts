@@ -158,6 +158,25 @@ function assignSourceIndexes(oldLines: CorrecaoLineResolved[], newLines: Correca
   }
 }
 
+/**
+ * Desconto de cada linha para começar a correção no total cobrado hoje: o que a linha já tinha
+ * mais a parte dela no desconto geral da venda. Sem isto, abrir a correção de uma venda com
+ * desconto já propunha o preço cheio.
+ */
+export function descontosPorLinha(
+  itens: ReadonlyArray<{ quantidade: number; precoUnitario: number; lineTotal: number }>,
+  total: number,
+): number[] {
+  const somaLinhas = itens.reduce((s, i) => s + i.lineTotal, 0)
+  const geral = round2(Math.max(0, somaLinhas - total))
+  let falta = geral
+  return itens.map((i, idx) => {
+    const parte = idx === itens.length - 1 ? falta : round2((geral * i.lineTotal) / (somaLinhas || 1))
+    falta = round2(falta - parte)
+    return round2(Math.max(0, i.quantidade * i.precoUnitario - i.lineTotal) + parte)
+  })
+}
+
 export function computeCorrecaoItensPlan(input: {
   oldLines: CorrecaoLineInput[]
   newLines: CorrecaoLineInput[]

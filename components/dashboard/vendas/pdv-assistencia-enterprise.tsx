@@ -93,8 +93,9 @@ import {
 import { useLojaAtiva } from "@/lib/loja-ativa"
 import { appendAuditLog, getAuditLogs } from "@/lib/audit-log"
 import { useClienteSearch } from "@/lib/hooks/use-cliente-search"
+import { useClienteDoLink } from "@/lib/pdv/use-cliente-do-link"
 import { PdvClientePicker, type PdvClienteResult } from "./pdv-cliente-picker"
-import { PaymentModal, type PaymentMethod, type PaymentMethodType } from "./payment-modal"
+import { PaymentModal, type ParcelasCredito, type PaymentMethod, type PaymentMethodType } from "./payment-modal"
 import { appendContaReceberTituloPdvAprazo } from "@/lib/pdv-append-conta-receber"
 import { displaySaleNumber } from "@/lib/vendas/local-sale-identity"
 import { TrocasDevolucao } from "./trocas-devolucao"
@@ -105,6 +106,7 @@ import { resolveSaleLineItemType, type SaleLineItemType } from "@/lib/sale-line-
 import {
   atalhoEntryFromCatalogItem,
   buildServicoCartLine,
+  servicosAbaixoDoCadastro,
   fromPdvAtalhoEntry,
   isServicoCatalogItem,
   normalizeServicoRow,
@@ -965,7 +967,14 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
   // Reconciliação R3+main: `sales` é do guard PENDING (GOAL 002), `sincronizarCreditoLocal`
   // é do P2-02 (R2, ainda não mergeado na main) e `pdvScanUnregisteredAction` é o GOAL 007
   // (main). Os três convivem — nenhum lado sobrescreve o contrato do outro.
-  const { inventory, setInventory, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt } = useOperationsStore()
+  const { inventory, setInventory, finalizeSaleTransaction, getSaldoCreditoCliente, sincronizarCreditoLocal, sales, releaseSaleAttempt, checkCatalog, watchCatalogSync } = useOperationsStore()
+  useEffect(() => {
+    // Mesma regra do Clássico: com o PDV aberto, o saldo da tela acompanha o servidor (cancelamento,
+    // entrada de mercadoria, venda em outro terminal).
+    const stop = watchCatalogSync()
+    void checkCatalog()
+    return stop
+  }, [checkCatalog, watchCatalogSync])
   const { pdvParams, blob, save: saveStoreSettings, hydrated: settingsHydrated, impressaoConfig, pdvScanUnregisteredAction } = useStoreSettings()
   const pdvCapabilities = usePdvCapabilities("assistencia")
   const heldSalesEnabled = pdvCapabilities.isEnabled("pdv.heldSales")
@@ -1401,8 +1410,18 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
     setCartHydratedStoreId(storeIdKey)
   }, [storeIdKey, toast])
 
+  useClienteDoLink({
+    storeId: storeIdKey, pronto: customerSearchEnabled && cartHydratedStoreId === storeIdKey, clienteAtual: customerName, itens: cart.length,
+    onCliente: (c) => {
+      setCustomerName(c.name)
+      setSelectedClienteId(c.id)
+      setSelectedClienteDoc(c.document)
+    },
+  })
+
   // ── Computed totals ────────────────────────────────────────────────────────────
   const subtotal = useMemo(() => cart.reduce((s, l) => s + l.price * l.qty, 0), [cart])
+  const servicosAbaixoCadastro = useMemo(() => servicosAbaixoDoCadastro(cart, servicoMetaById), [cart, servicoMetaById])
   const discountCalc = useMemo(
     () => computeMerchandiseDiscount(subtotal, discountType, discountReais, discountPercent),
     [subtotal, discountType, discountReais, discountPercent],
@@ -2042,6 +2061,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       discountPercent?: number
       pixQrKind?: string
       cashTendered?: number
+      cartaoCreditoParcelas?: ParcelasCredito[]
       creditDoc?: string
       creditNome?: string
       creditSaldo?: number
@@ -2197,6 +2217,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
       aPrazoConfig,
       pixQrKind: meta?.pixQrKind,
       cashTendered: meta?.cashTendered,
+      cartaoCreditoParcelas: meta?.cartaoCreditoParcelas,
       loyaltyRequest: loyaltySelection.loyaltyRequest ?? undefined,
     }
     const result = await finalizeSaleTransaction(finalizeInput)
@@ -3302,6 +3323,7 @@ export function PdvAssistenciaEnterprise({ isModoRapido = false }: { isModoRapid
         storeCreditEnabled={storeCreditEnabled}
         allowMultiplePayments={pdvCapabilities.isEnabled("pdv.multiplePayments")}
         requireExplicitResult
+        precoAbaixoCadastro={servicosAbaixoCadastro}
         onConfirm={handlePaymentConfirm}
         onClose={() => closePaymentModal(true)}
       />

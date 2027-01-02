@@ -222,6 +222,8 @@ export interface ResumoGavetaDinheiro {
    * gaveta). Ausente quando zero — snapshots antigos continuam idênticos.
    */
   reembolsosDinheiro?: number
+  /** Gastos pagos com o dinheiro do caixa fora do PDV (negativo = entrou). Ausente quando zero. */
+  gastosDinheiro?: number
   /** `saldoDinheiroEsperado` — fórmula da gaveta preservada. */
   esperado: number
 }
@@ -245,6 +247,7 @@ export function calcularRecebidoSessao(input: {
   sangrias: number
   dinheiroEsperado: number
   reembolsosDinheiro?: number
+  gastosDinheiro?: number
 }): {
   recebidoPorOrigem: ResumoRecebidoPorOrigem
   recebidoPorForma: ResumoRecebidoPorForma
@@ -305,6 +308,7 @@ export function calcularRecebidoSessao(input: {
     suprimentos: round2(input.suprimentos),
     sangrias: round2(input.sangrias),
     ...((input.reembolsosDinheiro ?? 0) > 0 ? { reembolsosDinheiro: round2(input.reembolsosDinheiro!) } : {}),
+    ...(input.gastosDinheiro ? { gastosDinheiro: round2(input.gastosDinheiro) } : {}),
     esperado: round2(input.dinheiroEsperado),
   }
 

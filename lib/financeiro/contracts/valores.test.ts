@@ -91,6 +91,13 @@ describe("isOverdueDateString (regressão de parsing)", () => {
     expect(isOverdueDateString("25/07/2026", hoje)).toBe(false) // no futuro
     expect(isOverdueDateString("25/06/2026", hoje)).toBe(true) // no passado
   })
+
+  it("quem vence hoje ainda está no prazo, também depois das 21h (dia da loja, não do servidor)", () => {
+    const noite = new Date("2026-07-02T00:30:00Z") // 01/07 às 21h30 em São Paulo
+    expect(isOverdueDateString("01/07/2026", noite)).toBe(false)
+    expect(isOverdueDateString("2026-06-30", noite)).toBe(true)
+    expect(isOverdueDateString("2026-07-01", new Date("2026-07-02T12:00:00Z"))).toBe(true)
+  })
 })
 
 // ============================================================================

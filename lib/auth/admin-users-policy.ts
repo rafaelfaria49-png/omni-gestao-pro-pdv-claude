@@ -24,7 +24,7 @@ export function normalizeAllowedStoreIdsForActor(
   const allowed = new Set(session.user.allowedStoreIds ?? [])
   if (allowed.size === 0) return []
   for (const id of ids) {
-    if (!allowed.has(id)) throw new Error("Unidade não permitida para o seu utilizador.")
+    if (!allowed.has(id)) throw new Error("Unidade não permitida para o seu usuário.")
   }
   return ids
 }

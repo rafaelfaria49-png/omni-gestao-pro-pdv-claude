@@ -9,6 +9,7 @@
 import { mesAnterior, mesmoDiaMesAnterior } from "./datas"
 import { mesmaCategoria } from "./categorias"
 import { formatarCentavos, formatarDataCivil, normalizarTexto } from "./texto"
+import { ORIGEM_ACERTO_SALDO } from "@/lib/gastos/recebimentos-contas"
 import type { FiltroConsulta, PlanoConsulta, PortaConsulta, ResumoConsulta } from "./tipos"
 
 export function filtroDoPlano(dataInicio: string, dataFim: string): FiltroConsulta {
@@ -51,7 +52,7 @@ function linhasDeEventos(q: ResumoConsulta, quais: "TODOS" | "DESPESA" | "RECEIT
     && (!categoria || mesmaCategoria(e.categoria, categoria)))
     .sort((a, b) => maiores ? (BigInt(b.despesaCentavos) > BigInt(a.despesaCentavos) ? 1 : -1) : b.ocorridoEm.localeCompare(a.ocorridoEm))
   const valor = (e: (typeof linhas)[number]) => {
-    if (e.transferencia) return `${formatarCentavos(e.valorCentavos)} (entre contas)`
+    if (e.transferencia) return `${formatarCentavos(e.valorCentavos)} (${e.origem === ORIGEM_ACERTO_SALDO ? "acerto" : "entre contas"})`
     const v = BigInt(e.receitaCentavos) - BigInt(e.despesaCentavos)
     return quais === "TODOS" ? `${v < zero ? "−" : "+"}\u00a0${formatarCentavos(v < zero ? -v : v)}` : formatarCentavos(quais === "DESPESA" ? e.despesaCentavos : e.receitaCentavos)
   }

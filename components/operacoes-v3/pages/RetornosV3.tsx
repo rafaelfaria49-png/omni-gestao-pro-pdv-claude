@@ -19,7 +19,9 @@ import { ButtonV3 } from "../components/UiV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { SCREEN_COPY } from "../data/screen-copy";
 import { formatDataHora } from "../lib/format";
-import { classificarRetornoV3 } from "@/lib/operacoes-v3/retorno-actions";
+import { valorOuErroV3 } from "../lib/resultado";
+import { classificarRetornoV3ComResultado } from "@/lib/operacoes-v3/acoes-tela-resultado-actions";
+import { mensagemErroCadastro } from "@/lib/cadastros/nome-cadastro";
 import {
   kpisPosVendaV3,
   lerRetornosV3,
@@ -42,16 +44,18 @@ export function RetornosV3() {
     if (!storeId || salvando) return;
     setSalvando(true);
     try {
-      await classificarRetornoV3(storeId, osId, retornoId, {
-        classificacao: clsSel,
-        justificativa,
-      });
+      valorOuErroV3(
+        await classificarRetornoV3ComResultado(storeId, osId, retornoId, {
+          classificacao: clsSel,
+          justificativa,
+        }),
+      );
       setEditId(null);
       setJustificativa("");
       reload();
       notificar("Classificação técnica do retorno atualizada.");
     } catch (e) {
-      notificar(e instanceof Error ? e.message : "Não foi possível classificar o retorno.");
+      notificar(mensagemErroCadastro(e, "Não foi possível classificar o retorno."));
     } finally {
       setSalvando(false);
     }
@@ -154,7 +158,7 @@ export function RetornosV3() {
                     <div className="mt-3 space-y-2 rounded-lg border border-border bg-muted/20 p-3">
                       <div className="grid gap-2 sm:grid-cols-2">
                         <label className="block">
-                          <span className="mb-1 block text-xs font-medium text-muted-foreground">Parecer após avaliação técnica (BE-06)</span>
+                          <span className="mb-1 block text-xs font-medium text-muted-foreground">Parecer após avaliação técnica</span>
                           <select
                             className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
                             value={clsSel}

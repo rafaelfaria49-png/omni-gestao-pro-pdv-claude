@@ -14,7 +14,7 @@ import type { EnterprisePermissions } from "@/lib/auth/enterprise-permissions";
 import { useEnterprisePermissions } from "@/lib/auth/use-enterprise-permissions";
 import { canAccessPage } from "@/lib/auth/page-access";
 import { interceptRouteExit } from "@/lib/navigation/route-exit-guard";
-import { administrationNavItems, hubsNavItems, workspaceNavItems } from "@/lib/navigation/dashboard-nav-items";
+import { dashboardNavFor } from "@/lib/navigation/dashboard-nav-items";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -102,15 +102,18 @@ export function Topbar({ focusMode = false }: { focusMode?: boolean }) {
 
   const breadcrumbLabel = useMemo(() => {
     if (!pathname) return "Painel";
-    if (pathname.includes("/whatsapp")) return "WhatsApp HUB";
-    if (pathname.includes("/operacoes")) return "Central de Operações";
-    if (pathname.includes("/cadastros")) return "Cadastros HUB";
-    if (pathname.includes("/financeiro")) return "Financeiro HUB";
+    if (pathname.includes("/whatsapp")) return "WhatsApp";
+    if (pathname.includes("/operacoes")) return "Operações";
+    if (pathname.includes("/cadastros")) return "Cadastros";
+    if (pathname.includes("/financeiro")) return "Financeiro";
     if (pathname.includes("/vendas") || pathname.includes("/pdv-next")) return "Vendas & Caixa";
     if (pathname.includes("/configuracoes")) return "Configurações";
+    if (pathname.includes("/unidades")) return "Gestão da Rede";
+    if (pathname.includes("/plataforma")) return "Clientes piloto";
     if (pathname.includes("/relatorios")) return "Relatórios";
     if (pathname.includes("/ia-mestre")) return "IA Mestre";
     if (pathname.includes("/marketplace")) return "Marketplace";
+    if (pathname.includes("/marketing")) return "Marketing";
     return "Painel";
   }, [pathname]);
 
@@ -283,9 +286,9 @@ export function Topbar({ focusMode = false }: { focusMode?: boolean }) {
           <CommandGroup heading="Rotas e ações disponíveis">
             {[
               ...novoFiltered.map((i) => ({ label: i.label, href: i.href, icon: i.icon, kbd: i.kbd })),
-              // Destino permitido e visibilidade do item (a mesma da sidebar).
-              ...[...workspaceNavItems, ...hubsNavItems, ...administrationNavItems]
-                .filter((i) => !i.visible || (perms !== null && i.visible(perms)))
+              // Os mesmos itens do menu.
+              ...dashboardNavFor(perms)
+                .flatMap((s) => s.items)
                 .map((i) => ({ label: i.label, href: i.to, icon: i.icon, kbd: "" })),
             ].filter((i) => canAccessPage(perms, i.href.split("?")[0])).map((item) => (
               <CommandItem key={item.label} onSelect={() => { setSearchOpen(false); if (!interceptRouteExit(item.href, item.label)) router.push(item.href); }} className="cursor-pointer">

@@ -64,6 +64,7 @@ test("jornada integral: provisionar → senha obrigatória → assistente → pr
   await page.getByLabel("Responsável da loja").fill("Responsável Primeiro Acesso Sintético")
   await page.getByLabel("Email de acesso").fill(email)
   await page.getByLabel("Ramo principal").selectOption("padaria")
+  await page.getByLabel("Código das vendas").fill("PRIMEIRO")
   await page.getByRole("button", { name: "Provisionar cliente", exact: true }).click()
   await expect(page.getByText("Loja e conta criadas. A senha deverá ser trocada no primeiro acesso.")).toBeVisible()
   let temporary = await page.getByLabel("Senha temporária individual").inputValue()
@@ -158,7 +159,7 @@ test("jornada integral: provisionar → senha obrigatória → assistente → pr
     await client.setViewportSize({ width: 390, height: 844 })
     await client.goto("/dashboard")
     await client.getByRole("button", { name: "Abrir menu de navegação" }).click()
-    await expect(client.getByRole("dialog", { name: "Navegação" })).not.toContainText(/IA Mestre|Master Console|WhatsApp HUB|Catálogo de Aparelhos|\bCompat\b/)
+    await expect(client.getByRole("dialog", { name: "Menu" })).not.toContainText(/IA Mestre|Master Console|WhatsApp|Catálogo de Aparelhos|\bCompat\b/)
   } finally { temporary = ""; await clientContext.close() }
 })
 

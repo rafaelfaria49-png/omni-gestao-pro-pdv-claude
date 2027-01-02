@@ -399,9 +399,10 @@ export async function gravarTituloContaReceberTravado(p: {
 /** A compensação em lote segue a ordem título → perfil → carteiras do Financeiro. */
 export async function travarTitulosECarteirasParaEstornoReceber(tx: ContaReceberDbClient, storeId: string, ids: readonly string[]): Promise<void> {
   if (!ids.length) return
+  // `ANY(array)`, nunca `Prisma.join` (ver `recebimento-lote-service.ts`, carga dos títulos).
   const titulos = await tx.$queryRaw<Array<{ carteiraId: string | null }>>`
     SELECT "carteiraId" FROM "contas_receber_titulos"
-    WHERE "storeId" = ${storeId} AND "id" IN (${Prisma.join(ids)})
+    WHERE "storeId" = ${storeId} AND "id" = ANY(${[...ids]}::text[])
     ORDER BY "id" FOR UPDATE`
   if (!gestorMoneyAtivoParaLoja(storeId)) return
 
@@ -640,6 +641,8 @@ export async function liquidarContaReceber(params: {
   localKey?: string
   observacao?: string
   formaPagamento?: string
+  /** Em quantas vezes passou no crédito (ausente = à vista). Define a taxa da maquininha. */
+  parcelasCartao?: number
   userLabel?: string
   /** Identidade da operação em LOTE (G2), carimbada no histórico para rastreabilidade. */
   loteId?: string
@@ -673,6 +676,7 @@ export async function liquidarContaReceber(params: {
     valor: aberto,
     observacao: safeStr(params.observacao) || undefined,
     formaPagamento: safeStr(params.formaPagamento).trim() || undefined,
+    ...(params.parcelasCartao ? { parcelasCartao: params.parcelasCartao } : {}),
     userLabel: safeStr(params.userLabel) || undefined,
     loteId: safeStr(params.loteId).trim() || undefined,
   })
@@ -691,6 +695,8 @@ export async function registrarPagamentoParcial(params: {
   valorPago: number
   observacao?: string
   formaPagamento?: string
+  /** Em quantas vezes passou no crédito (ausente = à vista). Define a taxa da maquininha. */
+  parcelasCartao?: number
   userLabel?: string
   /** Identidade da operação em LOTE (G2), carimbada no histórico para rastreabilidade. */
   loteId?: string
@@ -723,6 +729,7 @@ export async function registrarPagamentoParcial(params: {
     valor: vp,
     observacao: safeStr(params.observacao) || undefined,
     formaPagamento: safeStr(params.formaPagamento).trim() || undefined,
+    ...(params.parcelasCartao ? { parcelasCartao: params.parcelasCartao } : {}),
     userLabel: safeStr(params.userLabel) || undefined,
     loteId: safeStr(params.loteId).trim() || undefined,
   })

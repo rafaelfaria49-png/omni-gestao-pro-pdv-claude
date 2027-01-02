@@ -227,6 +227,7 @@ describe("rotas alteradas chamam o gate (source scan)", () => {
     ["app/api/clientes/[id]/route.ts", 'requireCadastrosHubApi(req, "read", "shared")'],
     ["app/api/clientes/match-by-phone/route.ts", 'requireCadastrosHubApi(req, "read", "shared")'],
     ["app/api/clientes/quick/route.ts", 'requireCadastrosHubApi(req, "write", "shared")'],
+    ["app/api/clientes/[id]/documento/route.ts", 'requireCadastrosHubApi(req, "write", "shared")'],
     ["app/api/produtos/route.ts", 'requireCadastrosHubApi(req, "read")'],
     ["app/api/produtos/route.ts", 'requireCadastrosHubApi(req, "write")'],
     ["app/api/produtos/[id]/route.ts", 'requireCadastrosHubApi(req, "write")'],

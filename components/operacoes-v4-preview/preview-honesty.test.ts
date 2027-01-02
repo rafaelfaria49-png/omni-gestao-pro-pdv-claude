@@ -47,6 +47,11 @@ vi.mock("@/lib/operacoes-v3/acoes-resultado-actions", () => ({
   consumirEstoqueOSV3ComResultado: vi.fn(async () => ({ ok: true, valor: { status: "consumed", itens: 0 } })),
   finalizarAtendimentoRapidoV3ComResultado: vi.fn(async () => ({ ok: true, valor: {} })),
 }))
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => ({
+  estornarRecebimentoOSV3ComResultado: vi.fn(async () => ({ ok: true, valor: {} })),
+  salvarGarantiaOSV3ComResultado: vi.fn(async () => ({ ok: true, valor: {} })),
+  corrigirDatasOSV3ComResultado: vi.fn(async () => ({ ok: true, valor: {} })),
+}))
 vi.mock("@/lib/operacoes-v3/prova-entrada-actions", () => ({
   salvarIdentificacaoV3: vi.fn(async () => ({})),
   salvarProvaEntradaV3: vi.fn(async () => ({})),
@@ -2362,7 +2367,7 @@ describe("GOAL OPS-V4-GARANTIA-EDITOR-IMPL-014 — salvarGarantia reusa salvarGa
 
   it("botão de salvar tem busy-lock e fica desabilitado sem mudança (evita duplo clique / salvar sem editar)", () => {
     expect(editorGarantia).toContain("useState")
-    expect(editorGarantia).toMatch(/disabled=\{busy \|\| pending \|\| !dirty\}/)
+    expect(editorGarantia).toMatch(/disabled=\{busy \|\| pending \|\| \(!dirty && !termoEmBranco\)\}/)
   })
 
   it("não expõe termoCustom neste slice — paridade com a V3 (GarantiaOSV3.tsx só edita modelo+prazo)", () => {

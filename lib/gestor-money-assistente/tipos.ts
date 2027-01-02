@@ -305,7 +305,7 @@ export type ResumoConsulta = {
   /** Títulos a receber. `vencimento` vem como foi gravado: aaaa-mm-dd ou dd/mm/aaaa (venda a prazo do PDV). */
   receber?: Array<{ descricao: string; contraparte: string; restanteCentavos: string; vencimento: string; cancelado: boolean }>
   /** Fatos realizados do período, um por movimento ou alocação. Ausente = lista indisponível. */
-  eventos?: ReadonlyArray<{ dia: string; ocorridoEm: string; descricao: string; categoria: string; transferencia: boolean; valorCentavos: string; despesaCentavos: string; receitaCentavos: string }>
+  eventos?: ReadonlyArray<{ dia: string; ocorridoEm: string; descricao: string; origem?: string; categoria: string; transferencia: boolean; valorCentavos: string; despesaCentavos: string; receitaCentavos: string }>
   /** G005 `ConsultaFinanceiraDTO.cartoes` (limites + faturas por ciclo). Ausente = projeção indisponível. */
   cartoes?: readonly CartaoComFaturas[]
 }

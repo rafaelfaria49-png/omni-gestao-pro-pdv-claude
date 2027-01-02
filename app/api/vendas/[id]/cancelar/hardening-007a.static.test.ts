@@ -176,9 +176,12 @@ describe("D. o que NÃO mudou neste corretivo", () => {
     expect(rota).not.toMatch(/venda\.delete|itemVenda\.deleteMany/)
   })
 
-  it("Troca e Devolução seguem bloqueadas na política (§21)", () => {
-    expect(politica).toContain("troca: BLOQUEADA")
-    expect(politica).toContain("devolucao: BLOQUEADA")
+  it("Troca e Devolução só abrem com venda confirmada, não cancelada e caixa aberto (§21)", () => {
+    expect(politica).toContain("troca: trocaOuDevolucao")
+    expect(politica).toContain("devolucao: trocaOuDevolucao")
+    for (const razao of ["ACAO_BLOQUEADA_NAO_SINCRONIZADA", "ACAO_BLOQUEADA_JA_ESTORNADA", "ACAO_BLOQUEADA_SESSAO_FECHADA"]) {
+      expect(politica).toContain(razao)
+    }
   })
 
   it("007B: sessão fechada AGORA é endurecida no servidor (o follow-up do 007A fechou)", () => {

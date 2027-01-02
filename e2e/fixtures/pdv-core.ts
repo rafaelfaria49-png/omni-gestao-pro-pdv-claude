@@ -109,6 +109,7 @@ async function serve() {
     "app/actions/vendas-enterprise.ts": `export async function enrichVendaEnterprise(data){return fetch('/__fixture/enrich',{method:'POST',body:JSON.stringify(data)}).then(r=>r.json())}`,
     "components/dashboard/vendas/trocas-devolucao.tsx": `export const TrocasDevolucao=()=>null`,
     "components/dashboard/vendas/pdv-recebimento-modal.tsx": `export const PdvRecebimentoModal=()=>null`,
+    "components/dashboard/vendas/workspace-correcao-venda.tsx": `export const WorkspaceCorrecaoVenda=()=>null`,
     "components/dashboard/vendas/acessorios/selecionar-acessorio-dialog.tsx": `export const SelecionarAcessorioDialog=()=>null`,
     "components/dashboard/vendas/cupom-nao-fiscal.tsx": `export const CupomNaoFiscal=()=>null`,
     "components/dashboard/vendas/pdv-auto-print-feedback.tsx": `export const PdvAutoPrintFeedback=()=>null`,

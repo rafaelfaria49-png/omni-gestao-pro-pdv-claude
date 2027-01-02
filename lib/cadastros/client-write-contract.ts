@@ -17,6 +17,7 @@
  *   nunca `force=true`. Revisão NÃO é auto-merge.
  */
 import type { CadastrosAuditPrincipal } from "@/lib/cadastros/cadastros-audit-principal"
+import type { ClienteExtras } from "@/lib/cadastros/client-extras"
 import type {
   ClientIdentityMatchReason,
   ClientIdentityOutcome,
@@ -107,6 +108,8 @@ export type ClientIdentityReviewDecision = {
 export type ClientWriteOptions = {
   /** Server adapter only: preserve metadata not exposed by the HUB editor. */
   tagsMode?: "editor"
+  /** Com `tagsMode: "editor"`: campos da ficha completa, já validados por `normalizarExtras`. */
+  extras?: ClienteExtras
   reviewDecision?: ClientIdentityReviewDecision
   /**
    * OPS-V3-A3 · D-AR-CLIENTE — chave de idempotência do fluxo chamador (ex.:

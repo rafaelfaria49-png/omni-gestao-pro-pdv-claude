@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { Prisma } from "@/generated/prisma"
 import { getEnterprisePermissions } from "@/lib/auth/enterprise-permissions"
 import { credenciaisDoCanal, exigirPapelSql } from "./channels"
-import { exigirId, MensageriaError, type MensageriaClient, type MensageriaDb, type VerificadorVinculo } from "./messaging-types"
+import { exigirId, exigirIdMensagem, MensageriaError, type MensageriaClient, type MensageriaDb, type VerificadorVinculo } from "./messaging-types"
 import { exigirLease, falharJob, type Claim } from "./queue"
 import { decidirFalha, type FalhaTransporte } from "./retry"
 
@@ -135,7 +135,7 @@ export async function executarEnvio(db: MensageriaClient, claim: Claim, deps: De
       await falharJob(db, claim, decidirFalha(resposta.falha, claim.tentativasCiclo, true), true)
       return
     }
-    exigirId(resposta.externalMessageId)
+    exigirIdMensagem(resposta.externalMessageId)
     await db.$transaction(async tx => {
       await exigirLease(tx, claim)
       const prova = deps.transporte!.modo === "META" ? "META" : "SIMULADA"
@@ -177,7 +177,7 @@ export async function reconciliarEnvio(db: MensageriaClient, jobId: string, busc
     if (!["NAO_ENVIADO", "ACEITO", "ENTREGUE"].includes(prova.estado)
       || (prova.estado === "NAO_ENVIADO" && (row.estado !== "ENVIO_INCERTO" || prova.externalMessageId))
       || (row.envioEstado === "ENTREGUE" && prova.estado !== "ENTREGUE")) throw new MensageriaError("RESULTADO_INVALIDO")
-    if (prova.externalMessageId) exigirId(prova.externalMessageId)
+    if (prova.externalMessageId) exigirIdMensagem(prova.externalMessageId)
     const nao = prova.estado === "NAO_ENVIADO", entregue = prova.estado === "ENTREGUE"
     await tx.$executeRaw`UPDATE gastos_jobs SET estado=CASE WHEN ${nao} THEN 'ESTACIONADO' ELSE 'CONCLUIDO' END,
       "envioEstado"=CASE WHEN ${nao} THEN 'REJEITADO' WHEN ${entregue} THEN 'ENTREGUE' ELSE 'ACEITO' END,

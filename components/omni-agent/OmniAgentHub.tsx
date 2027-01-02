@@ -2819,7 +2819,7 @@ function ReportsTab({
             {[
               { label: "Receita", val: indicadores?.receitaTotal, accent: "text-emerald-600 dark:text-emerald-400" },
               { label: "Despesa", val: indicadores?.despesaTotal, accent: "text-destructive" },
-              { label: "Lucro líquido", val: indicadores?.lucroLiquido, accent: "" },
+              { label: "Sobra (entrou − saiu)", val: indicadores?.lucroLiquido, accent: "" },
               { label: "A receber pend.", val: indicadores?.receberPendente, accent: "text-amber-600 dark:text-amber-400" },
             ].map(({ label, val, accent }) => (
               <div key={label} className="rounded-lg border border-border bg-background/40 p-3">

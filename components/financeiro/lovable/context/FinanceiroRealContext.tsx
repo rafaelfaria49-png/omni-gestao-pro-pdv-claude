@@ -20,6 +20,8 @@ import {
   type EnvioRecebimentoHub,
   type RecebimentoHubPedido,
 } from "@/lib/financeiro/recebimento-hub-client"
+import { isOverdueDateString, PAY_EPS } from "@/lib/financeiro/contracts/valores"
+import type { MeioPagamentoGasto } from "@/lib/gestor-money/contracts"
 import { toast } from "sonner"
 
 // ── Shared types (hub + context) ──────────────────────────────────────────────
@@ -51,9 +53,14 @@ export type ContaPagar = {
   status: StatusPagar
   parcela?: string
   formaPagamento?: string
+  /** Conta escolhida no cadastro do título, quando houver. */
+  carteiraId?: string
   contaBancaria?: string
   observacao?: string
 }
+
+/** De onde o dinheiro saiu, como e em que dia (aaaa-mm-dd). */
+export type OrigemPagamento = { carteiraId: string; formaPagamento: MeioPagamentoGasto; dataPagamento: string }
 
 export type SummaryReceber = {
   quantidade: number
@@ -183,7 +190,29 @@ export type AlertaDRE = {
   urgente: boolean
 }
 
+/** Lucro com o custo do que saiu (lib/financeiro/services/lucro-service). */
+export type ApuracaoLucro = {
+  receita: number
+  custo: number
+  despesas: number
+  comprasMercadoria: number
+  lucro: number
+  margem: number
+  itensSemCusto: number
+}
+
+export type LucroGerencial = {
+  atual: ApuracaoLucro
+  anterior: ApuracaoLucro
+  receitaCrescimento: number
+  lucroCrescimento: number
+  tendencia: "positiva" | "negativa" | "estavel"
+  historico6Meses: { mes: string; receita: number; despesa: number; lucro: number }[]
+}
+
 export type DREMensal = {
+  /** null = não deu para calcular o custo agora; os campos de caixa continuam valendo. */
+  lucro: LucroGerencial | null
   periodo: { mes: number; ano: number; label: string }
   receitaBruta: number
   receitasDetalhadas: DRELinha[]
@@ -201,6 +230,8 @@ export type DREMensal = {
   margemDespesas: number
   ticketMedio: number
   totalTransacoes: number
+  /** Meta mensal de Configurações → Financeiro (0 = sem meta). */
+  metaFaturamento?: number
   totalMovimentacoes: number
   comparativo: DREComparativo | null
   tendencia: "positiva" | "negativa" | "estavel"
@@ -259,6 +290,8 @@ export type IndicadoresExecutivos = {
 }
 
 export type ResumoExecutivo = {
+  /** null com uma carteira escolhida ou quando não deu para calcular o custo. */
+  lucro: ApuracaoLucro | null
   periodo: { dataInicio: string; dataFim: string; dias: number }
   indicadores: IndicadoresExecutivos
   receitasPorCategoria: CategoriaLinha[]
@@ -429,9 +462,13 @@ type FinanceiroRealState = {
   receberParcial: (id: string, valor: number, observacao?: string, formaPagamento?: string) => Promise<void>
   estornarReceber: (id: string, motivo?: string) => Promise<void>
   criarReceber: (data: NovoReceberInput) => Promise<void>
-  liquidarPagar: (id: string, observacao?: string) => Promise<void>
-  pagarParcial: (id: string, valor: number, observacao?: string) => Promise<void>
+  /** O pagamento desta loja sai de uma conta: a tela precisa perguntar conta, forma e dia. */
+  pagarPedeConta: boolean
+  liquidarPagar: (id: string, observacao?: string, origem?: OrigemPagamento) => Promise<void>
+  pagarParcial: (id: string, valor: number, observacao?: string, origem?: OrigemPagamento) => Promise<void>
   estornarPagar: (id: string, motivo?: string) => Promise<void>
+  /** Tira a conta das abertas; ela continua guardada como cancelada. */
+  excluirPagar: (id: string, motivo?: string) => Promise<void>
   criarPagar: (data: NovoPagarInput) => Promise<void>
   // ── FASE 12 ──
   relatorios: RelatoriosAvancados
@@ -520,6 +557,10 @@ function normalizePagarStatus(s: string): StatusPagar {
   return "pendente"
 }
 
+/** O banco não vira a conta para "vencido" sozinho: em aberto e com o dia já passado é atrasada. */
+const passouDoVencimento = (status: string, saldo: number, vencimento: string) =>
+  (status === "pendente" || status === "parcial") && saldo > PAY_EPS && isOverdueDateString(vencimento)
+
 type AuditR = { id?: unknown; localKey?: unknown; saldoAberto?: unknown }
 type AuditP = { id?: unknown; localKey?: unknown; pago?: unknown }
 
@@ -557,7 +598,7 @@ function normalizeReceberRows(rows: unknown[], audit: unknown[]): ContaReceber[]
       valor,
       recebido,
       venc: safeStr(row.vencimento),
-      status,
+      status: passouDoVencimento(status, valor - recebido, safeStr(row.vencimento)) ? "atrasado" : status,
       parcela: parcelaRaw || undefined,
       clienteId: safeStr(row.clienteId).trim() || undefined,
     })
@@ -584,6 +625,7 @@ function normalizePagarRows(rows: unknown[], audit: unknown[]): ContaPagar[] {
     const pago = typeof row.pago === "number" ? safeNum(row.pago) : auditItem ? safeNum(auditItem.pago) : status === "pago" ? valor : 0
     const descricao = safeStr(row.descricao)
     const parcelaRaw = typeof row.parcela === "string" ? row.parcela.trim() : ""
+    const venc = safeStr(row.dataVencimento) || safeStr(row.vencimento)
     result.push({
       id,
       fornecedor: safeStr(row.fornecedor),
@@ -591,10 +633,11 @@ function normalizePagarRows(rows: unknown[], audit: unknown[]): ContaPagar[] {
       categoria: safeStr(row.categoria),
       valor,
       pago,
-      venc: safeStr(row.dataVencimento) || safeStr(row.vencimento),
-      status,
+      venc,
+      status: passouDoVencimento(status, valor - pago, venc) ? "atrasado" : status,
       parcela: parcelaRaw || undefined,
       formaPagamento: safeStr(row.formaPagamento) || undefined,
+      carteiraId: safeStr(row.carteiraId) || undefined,
       contaBancaria: safeStr(row.contaBancaria) || undefined,
       observacao: safeStr(row.observacao) || undefined,
     })
@@ -643,6 +686,7 @@ function FinanceiroRealScopedProvider({ children, storeId }: { children: ReactNo
   const [error, setError] = useState<string | null>(null)
 
   const motorPagarRef = useRef<"G004" | null>(null)
+  const [pagarPedeConta, setPagarPedeConta] = useState(false)
   const leitura = useMemo(() => criarCacheLeituraFinanceira(storeId, () => {
     setReceber([]); setPagar([]); setSummaryR(null); setSummaryP(null); setAnalytics(null)
     setFluxoCaixa(null); setCarteiras([]); setSaldoTotalCarteiras(0); setDRE(null)
@@ -694,6 +738,7 @@ function FinanceiroRealScopedProvider({ children, storeId }: { children: ReactNo
         // Só o servidor sabe se o Gestor Money está ligado; ele declara o motor no GET de Pagar.
         const metaP = pJson.metadata as Record<string, unknown> | undefined
         motorPagarRef.current = metaP?.motor === "G004" ? "G004" : null
+        setPagarPedeConta(metaP?.motor === "G004")
         const pRows = Array.isArray(pJson.rows) ? pJson.rows : []
         const pAudit = Array.isArray(pJson.audit) ? pJson.audit : []
         setPagar(normalizePagarRows(pRows, pAudit))
@@ -1102,21 +1147,23 @@ function FinanceiroRealScopedProvider({ children, storeId }: { children: ReactNo
     return visto ? { restanteEsperado: Math.max(0, Math.round((visto.valor - visto.pago) * 100) / 100) } : {}
   }, [pagar])
 
-  const liquidarPagar = useCallback(async (id: string, observacao?: string) => {
+  const liquidarPagar = useCallback(async (id: string, observacao?: string, origem?: OrigemPagamento) => {
     try {
-      await callApi("/api/financeiro/pagar", { op: "liquidar", localKey: id, observacao, ...restanteVisto(id) }, "PATCH")
+      await callApi("/api/financeiro/pagar", { op: "liquidar", localKey: id, observacao, ...origem, ...restanteVisto(id) }, "PATCH")
     } finally {
       await fetchData()
+      void refreshCarteiras()
     }
-  }, [callApi, fetchData, restanteVisto])
+  }, [callApi, fetchData, refreshCarteiras, restanteVisto])
 
-  const pagarParcial = useCallback(async (id: string, valor: number, observacao?: string) => {
+  const pagarParcial = useCallback(async (id: string, valor: number, observacao?: string, origem?: OrigemPagamento) => {
     try {
-      await callApi("/api/financeiro/pagar", { op: "parcial", localKey: id, valor, observacao, ...restanteVisto(id) }, "PATCH")
+      await callApi("/api/financeiro/pagar", { op: "parcial", localKey: id, valor, observacao, ...origem, ...restanteVisto(id) }, "PATCH")
     } finally {
       await fetchData()
+      void refreshCarteiras()
     }
-  }, [callApi, fetchData, restanteVisto])
+  }, [callApi, fetchData, refreshCarteiras, restanteVisto])
 
   const estornarPagar = useCallback(async (id: string, motivo?: string) => {
     // Pré-condição: o pago que o operador VIU. Um 2º clique/retry depois de um estorno já
@@ -1127,8 +1174,17 @@ function FinanceiroRealScopedProvider({ children, storeId }: { children: ReactNo
     } finally {
       // Recarrega também na falha: a lista passa a mostrar o estado real antes de nova tentativa.
       await fetchData()
+      void refreshCarteiras()
     }
-  }, [callApi, fetchData, pagar])
+  }, [callApi, fetchData, pagar, refreshCarteiras])
+
+  const excluirPagar = useCallback(async (id: string, motivo?: string) => {
+    try {
+      await callApi("/api/financeiro/pagar", { op: "cancelar", localKey: id, motivo }, "PATCH")
+    } finally {
+      await fetchData()
+    }
+  }, [callApi, fetchData])
 
   const criarPagar = useCallback(async (data: NovoPagarInput) => {
     const body: Record<string, unknown> = {
@@ -1210,7 +1266,7 @@ function FinanceiroRealScopedProvider({ children, storeId }: { children: ReactNo
         criarCarteira, transferirEntreCarteiras,
         liquidarReceber, receberParcial, estornarReceber, criarReceber,
         receberTitulos, nomesAmbiguos,
-        liquidarPagar, pagarParcial, estornarPagar, criarPagar,
+        pagarPedeConta, liquidarPagar, pagarParcial, estornarPagar, excluirPagar, criarPagar,
       }}
     >
       {children}

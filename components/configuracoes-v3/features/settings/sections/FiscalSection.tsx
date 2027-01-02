@@ -36,6 +36,7 @@ import {
   DialogTitle,
 } from "@/components/configuracoes-v3/components/ui/dialog";
 import { useToast } from "@/components/configuracoes-v3/hooks/use-toast";
+import { useSectionPending } from "../../../contexts/ConfiguracoesNavContext";
 import { useLojaAtiva } from "@/lib/loja-ativa";
 import { ASSISTEC_LOJA_HEADER } from "@/lib/assistec-headers";
 import { FiscalOnboardingCertificado } from "./FiscalOnboardingCertificado";
@@ -166,6 +167,9 @@ function FiscalSectionContent() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<FiscalConfig>(() => emptyForm());
   const [serieFiscalPadrao, setSerieFiscalPadrao] = useState<number>(1);
+  /** Identidade fiscal como veio do servidor; `null` enquanto não carregou. */
+  const [baselineJson, setBaselineJson] = useState<string | null>(null);
+  useSectionPending("fiscal", baselineJson !== null && JSON.stringify([form, serieFiscalPadrao]) !== baselineJson, saving);
   const [certs, setCerts] = useState<CertRow[]>([]);
   const [cofre, setCofre] = useState<CofreInfo | null>(null);
   const [series, setSeries] = useState<SerieRow[]>([]);
@@ -213,13 +217,15 @@ function FiscalSectionContent() {
         toast({ title: "Não foi possível carregar", description: j.error || "Tente novamente.", variant: "destructive" });
         return;
       }
-      setForm(j.config ? { ...emptyForm(), ...j.config } : emptyForm());
+      const loaded = j.config ? { ...emptyForm(), ...j.config } : emptyForm();
+      setForm(loaded);
       setCerts(Array.isArray(j.certificados) ? j.certificados : []);
       setCofre(j.cofre ?? null);
       const ser = Array.isArray(j.series) ? j.series : [];
       setSeries(ser);
       const def = ser.find((s) => s.modelo === (j.config?.modeloFiscal ?? "NFCE") && s.ambiente === (j.config?.ambiente ?? "HOMOLOGACAO"));
       setSerieFiscalPadrao(def?.serie ?? 1);
+      setBaselineJson(JSON.stringify([loaded, def?.serie ?? 1]));
       setLoadState("idle");
     } catch {
       setLoadState("error");
@@ -353,7 +359,7 @@ function FiscalSectionContent() {
   if (status === "loading") {
     return (
       <div className="space-y-6">
-        <SectionHeader icon={<ReceiptText className="h-5 w-5" />} title="Identidade Fiscal" description="A carregar…" />
+        <SectionHeader icon={<ReceiptText className="h-5 w-5" />} title="Identidade Fiscal" description="Carregando…" />
         <SettingsCardSkeleton rows={4} />
       </div>
     );
@@ -367,10 +373,10 @@ function FiscalSectionContent() {
           title="Identidade Fiscal"
           description="Configuração fiscal por loja (CNPJ, certificado, CSC). Disponível apenas para administradores."
         />
-        <SettingsCard title="Acesso restrito" description="Apenas administradores podem gerir a identidade fiscal.">
+        <SettingsCard title="Acesso restrito" description="Apenas administradores podem alterar a identidade fiscal.">
           <div className="flex gap-3 rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
             <ShieldAlert className="h-5 w-5 shrink-0 text-amber-500" />
-            <p>A sua sessão não tem permissão de administrador. Contacte um administrador para configurar os dados fiscais.</p>
+            <p>Sua conta não tem permissão de administrador. Fale com um administrador para configurar os dados fiscais.</p>
           </div>
         </SettingsCard>
       </div>

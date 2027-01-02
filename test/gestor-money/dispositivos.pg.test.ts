@@ -225,7 +225,9 @@ describe.skipIf(!dbUrl)("Central de Conexões com PostgreSQL descartável", () =
 
   it("capturas: idempotentes, sanitizadas, marcam possível duplicata e ficam isoladas por usuário", async () => {
     const token = (await parear(await gerarCodigo(ana), "Celular capturas")).body.token as string
-    const opsAntes = await prisma.financeiroOperacao.count()
+    // Só as desta usuária: outros testes de banco rodam ao mesmo tempo e também lançam.
+    const dela = { where: { autorAdminUserId: ana } }
+    const opsAntes = await prisma.financeiroOperacao.count(dela)
     const t0 = Date.now() - 5 * 60_000
     const a = captura({ postTime: t0, descricao: "Seu código é 123456" })
     const b = captura({ postTime: t0 + 60_000, tipo: "COMPRA_CARTAO" }) // mesmo valor e direção, 1 min depois
@@ -282,7 +284,7 @@ describe.skipIf(!dbUrl)("Central de Conexões com PostgreSQL descartável", () =
     expect(rej.body.estado).toBe("REJEITADA")
 
     // Nenhum lançamento financeiro nasce deste fluxo (a confirmação só referencia a operação).
-    expect(await prisma.financeiroOperacao.count()).toBe(opsAntes)
+    expect(await prisma.financeiroOperacao.count(dela)).toBe(opsAntes)
   })
 
   it("permissões informadas aparecem na central; revogar corta o token na hora", async () => {

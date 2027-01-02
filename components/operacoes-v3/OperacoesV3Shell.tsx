@@ -2,21 +2,21 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useSession } from "next-auth/react";
-import { ChevronRight, Maximize2, Minimize2, Plus, RefreshCw, Search } from "lucide-react";
+import { Plus, RefreshCw, Search } from "lucide-react";
 import { useLojaAtiva } from "@/lib/loja-ativa";
 import { getPermissionsFromSession } from "@/lib/auth/enterprise-permissions";
 import { cn } from "@/lib/utils";
 import { mudarStatusOSV3ComResultado } from "@/lib/operacoes-v3/acoes-resultado-actions";
 import { statusMetaV3, type OperacaoStatusV3 } from "@/lib/operacoes-v3/status-machine";
-import { OperacoesV3Context, type OperacoesV3ContextValue } from "./context/OperacoesV3Context";
+import type { OrdemServico } from "@/types/os";
+import type { AbaOSV3 } from "@/lib/operacoes-v3/os-abas-model";
+import { OperacoesV3Context, type AbrirNovoOrcamentoOptionsV3, type OperacoesV3ContextValue } from "./context/OperacoesV3Context";
 import { NovaOSEnterpriseModalV3, type NovaOSModoV3 } from "./components/NovaOSEnterpriseModalV3";
+import { NovoOrcamentoModalV3 } from "./components/NovoOrcamentoModalV3";
 import { NovoAtendimentoSeletorV3 } from "./components/NovoAtendimentoSeletorV3";
 import { RetornoOrigemV3Modal } from "./components/RetornoOrigemV3Modal";
 import type { NovoAtendimentoModalidadeV3 } from "@/lib/operacoes-v3/novo-atendimento-seletor";
-import { OSContextRailV3 } from "./components/OSContextRailV3";
 import { OperacoesV3TopTabs } from "./OperacoesV3Nav";
-import { OSModeToggleV3, type ModoOperacoesV3 } from "./components/OSModeToggleV3";
-import { OSClienteColV3 } from "./components/OSClienteColV3";
 import { useOrdensV3 } from "./hooks/use-ordens-v3";
 import type { ScreenId } from "./data/types";
 import { ButtonV3 } from "./components/UiV3";
@@ -64,13 +64,6 @@ const SCREENS: Record<ScreenId, ComponentType> = {
   configuracoes: ConfiguracoesV3,
 };
 
-/** Modo Bancada desativa ambas as laterais; Recepção abre ambas; Auditoria só a direita. */
-const MODO_COLS: Record<ModoOperacoesV3, { left: boolean; right: boolean }> = {
-  recepcao: { left: true, right: true },
-  bancada: { left: false, right: false },
-  auditoria: { left: false, right: true },
-};
-
 interface ToastItem {
   id: number;
   msg: string;
@@ -90,34 +83,36 @@ export function OperacoesV3Shell() {
 
   const [activeScreen, setActiveScreen] = useState<ScreenId>("dashboard");
   const [selectedOsId, setSelectedOsId] = useState<string | null>(null);
+  const [osAbaInicial, setOsAbaInicial] = useState<AbaOSV3 | null>(null);
   const [novaOSOpen, setNovaOSOpen] = useState(false);
   // GOAL OPERACOES-V3-NOVA-OS-SELETOR-003: "Nova OS" abre o seletor (Nova OS / Orçamento / Retorno).
   const [seletorOpen, setSeletorOpen] = useState(false);
   const [novaOSModo, setNovaOSModo] = useState<NovaOSModoV3>("os");
   const [retornoOpen, setRetornoOpen] = useState(false);
+  const [orcamentoModalState, setOrcamentoModalState] = useState<{
+    open: boolean;
+    modo: "criar" | "editar" | "duplicar";
+    osBase: OrdemServico | null;
+  }>({ open: false, modo: "criar", osBase: null });
+  const [orcamentoDrawerId, setOrcamentoDrawerId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-
-  // Cockpit layout state — puro UI, sem I/O.
-  const [modo, setModo] = useState<ModoOperacoesV3>("recepcao");
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const [novaOSClienteId, setNovaOSClienteId] = useState<string | null>(null);
 
   const mainRef = useRef<HTMLElement>(null);
-
-  const handleModo = useCallback((m: ModoOperacoesV3) => {
-    setModo(m);
-    setLeftOpen(MODO_COLS[m].left);
-    setRightOpen(MODO_COLS[m].right);
-  }, []);
 
   const navigate = useCallback((screen: ScreenId, osId?: string | null) => {
     setActiveScreen(screen);
     if (osId !== undefined) setSelectedOsId(osId);
   }, []);
 
-  const openOS = useCallback((osId: string) => {
+  const openOS = useCallback((osId: string, abaInicial?: AbaOSV3) => {
+    setOsAbaInicial(abaInicial ?? null);
     setSelectedOsId(osId);
     setActiveScreen("workspace");
+  }, []);
+
+  const consumirOsAbaInicial = useCallback(() => {
+    setOsAbaInicial(null);
   }, []);
 
   const notificar = useCallback((msg: string) => {
@@ -134,19 +129,56 @@ export function OperacoesV3Shell() {
     setSeletorOpen(true);
   }, [storeId, notificar]);
 
+  const abrirNovoOrcamento = useCallback(
+    (opts?: AbrirNovoOrcamentoOptionsV3) => {
+      if (!storeId) {
+        notificar("Selecione uma unidade ativa para criar um orçamento.");
+        return;
+      }
+      setOrcamentoModalState({
+        open: true,
+        modo: opts?.modo ?? "criar",
+        osBase: opts?.osBase ?? null,
+      });
+    },
+    [storeId, notificar],
+  );
+
   const escolherNovoAtendimento = useCallback((id: NovoAtendimentoModalidadeV3) => {
     setSeletorOpen(false);
     if (id === "retorno") {
       setRetornoOpen(true);
       return;
     }
-    setNovaOSModo(id === "orcamento" ? "orcamento" : "os");
+    if (id === "orcamento") {
+      setOrcamentoModalState({ open: true, modo: "criar", osBase: null });
+      return;
+    }
+    setNovaOSModo("os");
     setNovaOSOpen(true);
   }, []);
+
+  const onOrcamentoSaved = useCallback(
+    (osId: string, modo: "criar" | "editar" | "duplicar") => {
+      setOrcamentoModalState({ open: false, modo: "criar", osBase: null });
+      reload();
+      setActiveScreen("orcamentos");
+      setOrcamentoDrawerId(osId);
+      if (modo === "editar") {
+        notificar("Orçamento atualizado (versão anterior preservada no histórico).");
+      } else if (modo === "duplicar") {
+        notificar("Orçamento duplicado como novo rascunho.");
+      } else {
+        notificar("Orçamento criado! Agora escolha enviar no WhatsApp, copiar ou baixar PDF.");
+      }
+    },
+    [reload, notificar],
+  );
 
   const onOSCriada = useCallback(
     (osId: string) => {
       setNovaOSOpen(false);
+      setNovaOSClienteId(null);
       reload();
       notificar(novaOSModo === "orcamento" ? "Orçamento registrado. Monte e envie a proposta no painel de orçamento." : "OS criada com sucesso.");
       openOS(osId);
@@ -171,6 +203,25 @@ export function OperacoesV3Shell() {
     },
     [openOS],
   );
+
+  // Vindo da ficha do cliente: `?os=<id>` abre a O.S. e `?novaOs=1&cliente=<id>` começa uma nova. Vale uma vez.
+  useEffect(() => {
+    if (!storeId) return;
+    const url = new URL(window.location.href);
+    const os = url.searchParams.get("os");
+    const nova = url.searchParams.get("novaOs") === "1";
+    if (!os && !nova) return;
+    const cliente = url.searchParams.get("cliente");
+    for (const p of ["os", "novaOs", "cliente"]) url.searchParams.delete(p);
+    window.history.replaceState(window.history.state, "", url.toString());
+    if (os) {
+      openOS(os);
+      return;
+    }
+    setNovaOSClienteId(cliente);
+    setNovaOSModo("os");
+    setNovaOSOpen(true);
+  }, [storeId, openOS]);
 
   const acaoEmConstrucao = useCallback(
     (label?: string) => {
@@ -211,6 +262,8 @@ export function OperacoesV3Shell() {
       selectedOsId,
       navigate,
       openOS,
+      osAbaInicial,
+      consumirOsAbaInicial,
       ordens,
       loading,
       primeiraCarga,
@@ -218,40 +271,51 @@ export function OperacoesV3Shell() {
       reload,
       mudarStatus,
       abrirNovaOS,
+      abrirNovoOrcamento,
+      orcamentoDrawerId,
+      setOrcamentoDrawerId,
       notificar,
       podeVerCustos,
       operadorAtual,
       acaoEmConstrucao,
     }),
-    [storeId, activeScreen, selectedOsId, navigate, openOS, ordens, loading, primeiraCarga, error, reload, mudarStatus, abrirNovaOS, notificar, podeVerCustos, operadorAtual, acaoEmConstrucao],
+    [
+      storeId,
+      activeScreen,
+      selectedOsId,
+      navigate,
+      openOS,
+      osAbaInicial,
+      consumirOsAbaInicial,
+      ordens,
+      loading,
+      primeiraCarga,
+      error,
+      reload,
+      mudarStatus,
+      abrirNovaOS,
+      abrirNovoOrcamento,
+      orcamentoDrawerId,
+      notificar,
+      podeVerCustos,
+      operadorAtual,
+      acaoEmConstrucao,
+    ],
   );
 
   const ActiveScreen = SCREENS[activeScreen];
 
-  // Colunas laterais do cockpit: só no workspace com uma OS aberta (≥ xl, via CSS).
-  const selectedOs = activeScreen === "workspace" && selectedOsId
-    ? (ordens.find((o) => o.id === selectedOsId) ?? null)
-    : null;
-  const showCols = selectedOs !== null;
-  const focusActive = showCols && !leftOpen && !rightOpen;
-
-  const toggleFocus = useCallback(() => {
-    if (focusActive) {
-      handleModo("recepcao");
-      return;
-    }
-    setModo("bancada");
-    setLeftOpen(false);
-    setRightOpen(false);
-  }, [focusActive, handleModo]);
+  // Com uma O.S. aberta, a tela é só dela: o cabeçalho e as abas de Operações saem de cima.
+  const osAberta = activeScreen === "workspace" && selectedOsId !== null && selectedOsId !== "";
 
   const unidade = empresaDocumentos?.nomeFantasia?.trim() || storeId || null;
 
   return (
     <OperacoesV3Context.Provider value={ctx}>
-      <div className={cn(styles.skin, "flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-[12px] border border-[var(--ops-v3-line)] bg-[var(--ops-v3-app)] text-[var(--ops-v3-ink)]")}>
+      <div className={cn(styles.skin, "flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-[var(--ops-v3-ink)]", osAberta ? "max-sm:-mx-4 max-sm:-mt-[clamp(12px,2vh,24px)] max-sm:max-w-none! sm:w-full" : "w-full rounded-[12px] border border-[var(--ops-v3-line)] bg-[var(--ops-v3-app)]")}>
 
         {/* ── Top bar (40 px, slim — vive dentro do AppShell real) ────────── */}
+        {osAberta ? null : (
         <header className="flex h-10 flex-none items-center gap-2 border-b border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-2 sm:gap-3 sm:px-3">
           {/* Identidade */}
           <div className="flex flex-none items-center gap-2">
@@ -277,21 +341,6 @@ export function OperacoesV3Shell() {
             <kbd className="hidden shrink-0 rounded border border-[var(--ops-v3-input)] bg-[var(--ops-v3-surface)] px-1 py-px text-[10px] font-medium text-[var(--ops-v3-subtle)] sm:inline">⌘K</kbd>
           </button>
 
-          {/* Modo de uso — segmented no command header, imediatamente após a busca global */}
-          <OSModeToggleV3 value={modo} onChange={handleModo} />
-          <ButtonV3
-            variant="outline"
-            onClick={toggleFocus}
-            disabled={!showCols}
-            className={cn(
-              "h-7 shrink-0 px-3 text-xs",
-              focusActive && "border-[var(--ops-v3-action)] bg-[var(--ops-v3-action)] text-[var(--ops-v3-action-fg)] hover:bg-[var(--ops-v3-action-hover)]",
-            )}
-          >
-            {focusActive ? <Minimize2 className="h-3.5 w-3.5" aria-hidden /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden />}
-            <span className="hidden xl:inline">{focusActive ? "Sair do foco" : "Modo foco"}</span>
-          </ButtonV3>
-
           {/* Grupo direito */}
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             {unidade ? (
@@ -309,81 +358,28 @@ export function OperacoesV3Shell() {
             </ButtonV3>
           </div>
         </header>
+        )}
 
-        <OperacoesV3TopTabs active={activeScreen} onNavigate={(id) => navigate(id)} />
+        {osAberta ? null : <OperacoesV3TopTabs active={activeScreen} onNavigate={(id) => navigate(id)} />}
 
         {/* ── Cockpit body ────────────────────────────────────────────────── */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
 
-          {/* Coluna de cliente (esquerda) — workspace com OS, ≥ xl */}
-          {showCols && (
-            <div className="hidden shrink-0 xl:flex">
-              <OSClienteColV3 os={selectedOs} open={leftOpen} onToggle={() => setLeftOpen((v) => !v)} />
-            </div>
-          )}
-
           {/* Centro: conteúdo principal — navegação única é a barra horizontal superior (sem rail interno) */}
-          <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[var(--ops-v3-app)]">
-            <div className="mx-auto w-full max-w-[1580px] min-w-0 px-3 py-3 sm:px-5 sm:py-4 xl:px-6">
+          <main ref={mainRef} className={cn("min-w-0 flex-1 overflow-y-auto overflow-x-hidden", !osAberta && "bg-[var(--ops-v3-app)]")}>
+            <div className={cn("mx-auto w-full max-w-[1580px] min-w-0 px-3", osAberta ? "pb-3 sm:px-0" : "py-3 sm:px-5 sm:py-4 xl:px-6")}>
               <div key={`${activeScreen}-${selectedOsId ?? "none"}`} className={styles.viewEnter}>
                 <ActiveScreen />
               </div>
             </div>
           </main>
 
-          {/* Coluna de atividade (direita) — workspace com OS, ≥ xl */}
-          {showCols && (
-            <div className="hidden shrink-0 xl:flex">
-              {rightOpen ? (
-                <aside className="flex w-72 flex-none flex-col border-l border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)]">
-                  {/* Header strip 36 px */}
-                  <div className="flex h-9 flex-none items-center justify-between border-b border-[var(--ops-v3-line)] px-3">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.05em] text-[var(--ops-v3-subtle)]">
-                      Atividade
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setRightOpen(false)}
-                      title="Recolher atividade"
-                      aria-label="Recolher coluna de atividade"
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ops-v3-subtle)] hover:bg-[var(--ops-v3-muted-bg)] hover:text-[var(--ops-v3-ink)]"
-                    >
-                      <ChevronRight className="h-4 w-4" aria-hidden />
-                    </button>
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-y-auto p-3">
-                    <OSContextRailV3
-                      os={selectedOs}
-                      onAbrirHistorico={() => navigate("historico")}
-                      onAcao={acaoEmConstrucao}
-                    />
-                  </div>
-                </aside>
-              ) : (
-                /* Trilho recolhido — o strip inteiro reabre a coluna (padrão V4) */
-                <button
-                  type="button"
-                  onClick={() => setRightOpen(true)}
-                  title="Expandir atividade"
-                  aria-label="Expandir coluna de atividade"
-                  className="flex w-8 flex-none flex-col items-center gap-[9px] border-l border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] pt-[9px] text-[var(--ops-v3-subtle)] transition-colors hover:bg-[var(--ops-v3-soft)] hover:text-[var(--ops-v3-ink)]"
-                >
-                  <span className="flex h-[23px] w-[23px] items-center justify-center rounded-md bg-[var(--ops-v3-muted-bg)] text-[13px] font-semibold">
-                    ‹
-                  </span>
-                  <span className="[writing-mode:vertical-rl] mt-1 text-[10.5px] font-semibold uppercase tracking-[0.04em]">
-                    Atividade
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
         {/* ── Toasts (topo-centro compacto, máximo 2, nunca obstruem rodapés) ── */}
         {toasts.length > 0 ? (
           <div className="pointer-events-none fixed inset-x-0 top-3 z-[70] flex flex-col items-center gap-1.5 px-4" role="status" aria-live="polite">
-            {toasts.slice(novaOSOpen || seletorOpen || retornoOpen ? -1 : -2).map((t) => (
+            {toasts.slice(novaOSOpen || seletorOpen || retornoOpen || orcamentoModalState.open ? -1 : -2).map((t) => (
               <div
                 key={t.id}
                 className={`${styles.toastIn} pointer-events-auto max-w-md rounded-full border border-[var(--ops-v3-line)] bg-[var(--ops-v3-surface)] px-4 py-1.5 text-center text-[12.5px] font-medium text-[var(--ops-v3-body)] shadow-[var(--ops-v3-shadow-toast)]`}
@@ -396,11 +392,21 @@ export function OperacoesV3Shell() {
 
         <NovoAtendimentoSeletorV3 open={seletorOpen} onClose={() => setSeletorOpen(false)} onEscolher={escolherNovoAtendimento} />
 
+        <NovoOrcamentoModalV3
+          open={orcamentoModalState.open}
+          storeId={storeId}
+          modo={orcamentoModalState.modo}
+          osBase={orcamentoModalState.osBase}
+          onClose={() => setOrcamentoModalState({ open: false, modo: "criar", osBase: null })}
+          onSaved={onOrcamentoSaved}
+        />
+
         <NovaOSEnterpriseModalV3
           open={novaOSOpen}
           storeId={storeId}
           modo={novaOSModo}
-          onClose={() => setNovaOSOpen(false)}
+          clienteId={novaOSClienteId}
+          onClose={() => { setNovaOSOpen(false); setNovaOSClienteId(null); }}
           onCreated={onOSCriada}
         />
 

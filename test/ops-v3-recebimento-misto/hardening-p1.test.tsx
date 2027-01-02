@@ -22,6 +22,12 @@ const mocks = vi.hoisted(() => ({
   registrarRecebimentoMistoOSV3: vi.fn(),
 }));
 vi.mock("@/lib/operacoes-v3/pdv-servico-actions", () => mocks);
+// A recusa volta escrita, nunca como exceção.
+vi.mock("@/lib/operacoes-v3/acoes-tela-resultado-actions", () => ({
+  estornarRecebimentoOSV3ComResultado: (...a: unknown[]) =>
+    Promise.resolve(mocks.estornarRecebimentoOSV3(...a)).then((valor: unknown) => ({ ok: true, valor }), (e: Error) => ({ ok: false, mensagem: e.message })),
+}));
+vi.mock("@/lib/operacoes-v3/caixa-os-actions", () => ({ sessoesCaixaParaReceberOSV3: vi.fn(async () => []) }));
 
 import { PdvServicoV3 } from "@/components/operacoes-v3/pages/PdvServicoV3";
 import { OperacoesV3Context, type OperacoesV3ContextValue } from "@/components/operacoes-v3/context/OperacoesV3Context";
@@ -54,6 +60,8 @@ const ctxBase = (ordens: OrdemServico[], selectedOsId: string): OperacoesV3Conte
   storeId: "loja-qa",
   activeScreen: "pdv-servico",
   selectedOsId,
+  osAbaInicial: null,
+  consumirOsAbaInicial: vi.fn(),
   navigate: vi.fn(),
   openOS: vi.fn(),
   ordens,
@@ -63,6 +71,9 @@ const ctxBase = (ordens: OrdemServico[], selectedOsId: string): OperacoesV3Conte
   reload: vi.fn(),
   mudarStatus: vi.fn(async () => true),
   abrirNovaOS: vi.fn(),
+  abrirNovoOrcamento: vi.fn(),
+  orcamentoDrawerId: null,
+  setOrcamentoDrawerId: vi.fn(),
   notificar: vi.fn(),
   acaoEmConstrucao: vi.fn(),
   podeVerCustos: false,
@@ -352,26 +363,30 @@ describe("P2 · a resposta da OS A nunca mexe no rascunho da OS B", () => {
     expect(valorDe("Valor da linha 1")).toBe("120");
   });
 
-  it("estorno de A termina depois da troca: o motivo digitado em B permanece e B não é recarregada", async () => {
+  it("estorno de A termina depois da troca: a confirmação não passa para B e B não é recarregada", async () => {
     mocks.lerPagamentoOSV3.mockImplementation(async () => leitura({ recebido: 100, saldo: 300, status: "parcial" }));
     const pendente = deferred<unknown>();
     mocks.estornarRecebimentoOSV3.mockImplementation(() => pendente.promise);
     montar([os("os-a", "OS-A"), os("os-b", "OS-B")], "os-a");
     await saldoNaTela("R$ 300,00");
-    fireEvent.change(screen.getByPlaceholderText("Motivo (opcional)"), { target: { value: "motivo A" } });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, admin: { id: "s1", name: "Supervisor QA" } }), { status: 200 })));
     fireEvent.click(screen.getByRole("button", { name: /Estornar último recebimento/ }));
+    fireEvent.change(await screen.findByLabelText("Motivo do estorno"), { target: { value: "motivo A" } });
+    fireEvent.change(screen.getByLabelText("Senha do supervisor"), { target: { value: "0000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Autorizar e estornar" }));
     await waitFor(() => expect(mocks.estornarRecebimentoOSV3).toHaveBeenCalledTimes(1));
+    vi.unstubAllGlobals();
 
     fireEvent.change(screen.getByDisplayValue(/OS-A/), { target: { value: "os-b" } });
     await screen.findByRole("heading", { name: /OS-B · Cliente OS-B/ });
     await saldoNaTela("R$ 300,00");
-    fireEvent.change(screen.getByPlaceholderText("Motivo (opcional)"), { target: { value: "motivo B" } });
+    expect(screen.queryByLabelText("Motivo do estorno")).toBeNull();
     const leiturasAntes = leiturasDeB();
 
     await act(async () => {
       pendente.resolve({ os: {}, pagamento: { total: 400, recebido: 0, saldo: 400, status: "aberto" }, estornado: 100 });
     });
-    expect((screen.getByPlaceholderText("Motivo (opcional)") as HTMLInputElement).value).toBe("motivo B");
+    expect(screen.queryByLabelText("Motivo do estorno")).toBeNull();
     expect(leiturasDeB()).toBe(leiturasAntes);
   });
 });

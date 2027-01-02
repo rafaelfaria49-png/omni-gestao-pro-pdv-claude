@@ -381,7 +381,7 @@ export function GiftPickerV3({
             </p>
           )}
 
-          {/* Busca + Quantidade + Regra de Estoque PR #437 */}
+          {/* Busca + Quantidade + Regra de Estoque (PR #437) */}
           <div className="grid gap-2 sm:grid-cols-[1fr_92px_auto]">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -512,7 +512,7 @@ export function GiftPickerV3({
         <footer className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-5 py-3">
           <span className="text-[11px] text-muted-foreground">
             {movimentaEstoque === "sim"
-              ? "Estoque: baixa física oficial na entrega (PR #437)."
+              ? "Estoque: a baixa é feita na entrega."
               : "Estoque: custo interno contabilizado sem movimentação física."}
           </span>
           <div className="flex items-center gap-2">

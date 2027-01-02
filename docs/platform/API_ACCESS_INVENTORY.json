@@ -120,6 +120,11 @@
     "access": "deviceCatalog"
   },
   {
+    "file": "app/api/clientes/[id]/documento/route.ts",
+    "method": "PATCH",
+    "access": "sharedCatalog"
+  },
+  {
     "file": "app/api/clientes/[id]/route.ts",
     "method": "DELETE",
     "access": "catalog"
@@ -1077,6 +1082,31 @@
   },
   {
     "file": "app/api/marketing/consultoria/route.ts",
+    "method": "POST",
+    "access": "marketing"
+  },
+  {
+    "file": "app/api/marketing/estudio/artes/route.ts",
+    "method": "POST",
+    "access": "marketing"
+  },
+  {
+    "file": "app/api/marketing/estudio/foto-ia/route.ts",
+    "method": "GET",
+    "access": "marketing"
+  },
+  {
+    "file": "app/api/marketing/estudio/foto-ia/route.ts",
+    "method": "POST",
+    "access": "marketing"
+  },
+  {
+    "file": "app/api/marketing/estudio/imagem/route.ts",
+    "method": "GET",
+    "access": "marketing"
+  },
+  {
+    "file": "app/api/marketing/estudio/logo/route.ts",
     "method": "POST",
     "access": "marketing"
   },

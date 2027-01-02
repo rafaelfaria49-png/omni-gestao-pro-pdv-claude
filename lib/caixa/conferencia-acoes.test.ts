@@ -11,7 +11,8 @@ import {
   ACAO_BLOQUEADA_RECEBIVEL_QUITADO,
   ACAO_BLOQUEADA_JA_ESTORNADA,
   ACAO_BLOQUEADA_NAO_SINCRONIZADA,
-  ACAO_BLOQUEADA_POS_VENDA,
+  ACAO_BLOQUEADA_COM_DEVOLUCAO,
+  ACAO_BLOQUEADA_JA_DEVOLVIDA,
   ACAO_BLOQUEADA_SESSAO_FECHADA,
   FISCAL_BLOQUEIA_ESTORNO,
   MOTIVO_MIN_CARACTERES,
@@ -149,23 +150,40 @@ describe("avaliarAcoesVenda · recebível quitado (007A · BLOCKER-2)", () => {
   })
 })
 
-describe("avaliarAcoesVenda · pós-venda bloqueado por reconciliação de gaveta (§11/§35)", () => {
-  it("troca e devolução ficam SEMPRE desabilitadas nesta tela, com razão estrutural", () => {
-    for (const input of [
-      { ...base },
-      { ...base, status: "parcialmente_devolvida" },
-      { ...base, sessaoAberta: false },
-      { ...base, servidorConfirmada: false },
-    ]) {
-      const a = avaliarAcoesVenda(input)
-      expect(a.troca).toEqual({ habilitada: false, motivo: ACAO_BLOQUEADA_POS_VENDA })
-      expect(a.devolucao).toEqual({ habilitada: false, motivo: ACAO_BLOQUEADA_POS_VENDA })
-    }
+describe("avaliarAcoesVenda · troca, devolução e correção", () => {
+  it("venda concluída em sessão aberta libera tudo", () => {
+    const a = avaliarAcoesVenda({ ...base })
+    for (const k of ["troca", "devolucao", "corrigir", "documentos"] as const) expect(a[k], k).toEqual({ habilitada: true })
   })
 
-  it("a razão não é promessa de futuro: nada de 'Em breve'", () => {
+  it("devolução parcial ainda pode devolver o resto; devolvida por inteiro, não", () => {
+    expect(avaliarAcoesVenda({ ...base, status: "parcialmente_devolvida" }).devolucao.habilitada).toBe(true)
+    const total = avaliarAcoesVenda({ ...base, status: "devolvida" })
+    for (const k of ["troca", "devolucao", "corrigir"] as const) expect(total[k]).toEqual({ habilitada: false, motivo: ACAO_BLOQUEADA_JA_DEVOLVIDA })
+  })
+
+  it("com devolução parcial, corrige o pagamento mas não os produtos (estoque sairia em dobro)", () => {
+    const a = avaliarAcoesVenda({ ...base, status: "parcialmente_devolvida" })
+    expect(a.corrigir.habilitada).toBe(true)
+    expect(a.corrigirProdutos).toEqual({ habilitada: false, motivo: ACAO_BLOQUEADA_COM_DEVOLUCAO })
+  })
+
+  it.each([
+    [{ status: "cancelada" }, ACAO_BLOQUEADA_JA_ESTORNADA],
+    [{ servidorConfirmada: false }, ACAO_BLOQUEADA_NAO_SINCRONIZADA],
+    [{ sessaoAberta: false }, ACAO_BLOQUEADA_SESSAO_FECHADA],
+  ])("%j bloqueia com a razão real", (extra, motivo) => {
+    const a = avaliarAcoesVenda({ ...base, ...extra })
+    for (const k of ["troca", "devolucao", "corrigir"] as const) expect(a[k], k).toEqual({ habilitada: false, motivo })
+  })
+
+  it("documento fiscal emitido trava a correção, igual ao servidor", () => {
+    expect(avaliarAcoesVenda({ ...base, fiscalStatus: "AUTORIZADA" }).corrigir).toEqual({ habilitada: false, motivo: ACAO_BLOQUEADA_FISCAL })
+  })
+
+  it("nenhuma razão é promessa de futuro", () => {
     for (const texto of [
-      ACAO_BLOQUEADA_POS_VENDA,
+      ACAO_BLOQUEADA_JA_DEVOLVIDA,
       ACAO_BLOQUEADA_JA_ESTORNADA,
       ACAO_BLOQUEADA_SESSAO_FECHADA,
       ACAO_BLOQUEADA_NAO_SINCRONIZADA,
@@ -174,10 +192,6 @@ describe("avaliarAcoesVenda · pós-venda bloqueado por reconciliação de gavet
       expect(texto).not.toMatch(/em breve/i)
       expect(texto.trim().length).toBeGreaterThan(10)
     }
-  })
-
-  it("aponta o caminho REAL que continua funcionando (PDV)", () => {
-    expect(ACAO_BLOQUEADA_POS_VENDA).toMatch(/PDV/)
   })
 })
 

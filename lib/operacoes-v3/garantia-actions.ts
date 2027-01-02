@@ -22,7 +22,7 @@ import { assertActiveStoreId } from "@/lib/operacoes/assert-active-store";
 import { garantiaCatalogoV3 } from "./garantia-textos";
 import { erroGarantiaLegalServicoV3, naturezaEfetivaGarantiaV3, naturezaReparoValidaV3 } from "./garantia-padrao-model";
 import { assinaturaGarantiasServicosV3, gravarCoberturasGarantiaV3, lerCoberturasGarantiaV3, validarPrazoGarantiaServicoV3, type CoberturaServicoV3 } from "./garantia-servicos-model";
-import { adicionarVersaoTermoGarantiaV3, lerVersoesTermoGarantiaV3 } from "./garantia-termos-model";
+import { adicionarVersaoTermoGarantiaV3, lerVersoesTermoGarantiaV3, termoEmitidoEmBrancoV3 } from "./garantia-termos-model";
 import { lerEmpresaTermoGarantiaV3 } from "./garantia-empresa-server";
 import { lerEntregaV3 } from "./pos-venda-model";
 import { expirarGarantiasVencidas } from "@/lib/operacoes/services/garantia-operacional-service";
@@ -110,7 +110,7 @@ export async function salvarGarantiaOSV3(storeId: string, osId: string, input: S
     const naturezaEfetiva = naturezaEfetivaGarantiaV3({ descricoes: [depois.descricao], modeloId: depois.modeloId, declarada });
     if (naturezaEfetiva) depois.natureza = naturezaEfetiva;
     const emitidas = lerVersoesTermoGarantiaV3(payload);
-    const mudou = antes ? (antes.modeloId !== depois.modeloId || antes.prazoDias !== depois.prazoDias || (antes.termoCustom ?? "") !== (depois.termoCustom ?? "")) : emitidas.length > 0;
+    const mudou = termoEmitidoEmBrancoV3(payload) || (antes ? (antes.modeloId !== depois.modeloId || antes.prazoDias !== depois.prazoDias || (antes.termoCustom ?? "") !== (depois.termoCustom ?? "")) : emitidas.length > 0);
     const foraPadrao = !antes && (prazoDias !== modelo.prazoDiasPadrao || !!termoCustom);
     if (lerEntregaV3(payload).entregue && !emitidas.length) throw new Error("Documento legado sem snapshot. Faça uma reemissão autorizada antes de criar aditivos.");
     if (mudou || foraPadrao) {

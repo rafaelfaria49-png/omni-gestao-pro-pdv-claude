@@ -19,10 +19,13 @@ import {
 } from "@/lib/gestor-money/contracts"
 import type { GestorMoneyGateway } from "@/lib/gestor-money/gateway"
 import { parcelasMensais } from "@/lib/gastos/parcelas"
+import { CATEGORIA_TAXA } from "@/lib/gastos/recebimentos-contas"
 import {
+  contaParaMeio,
   formatarCentavosBRL,
   formatarDataBR,
   hojeSaoPaulo,
+  meioParaConta,
   parseBRLParaCentavos,
   rotuloMeioPagamento,
 } from "@/lib/gestor-money/money"
@@ -66,6 +69,9 @@ export function centavosParaTexto(c: string): string {
   const resto = (n % BigInt(100)).toString().padStart(2, "0")
   return `${reais.toString()},${resto}`
 }
+
+/** A categoria das taxas é preenchida pelo sistema: um gasto comum nunca começa nela. */
+const categoriaInicial = (categorias: Array<{ id: string; nome: string }>) => categorias.find((c) => c.nome !== CATEGORIA_TAXA)?.id ?? ""
 
 export function QuickEntrySheet({
   open,
@@ -135,28 +141,29 @@ export function QuickEntrySheet({
     setDescricao(preset?.descricao ?? "")
     setValorTexto(preset?.valorCentavos && /^[1-9][0-9]*$/.test(preset.valorCentavos) ? centavosParaTexto(preset.valorCentavos) : "")
     setData(preset?.data && /^\d{4}-\d{2}-\d{2}$/.test(preset.data) ? preset.data : hoje)
-    if (preset?.formaPagamento) setFormaPagamento(preset.formaPagamento)
     setVencimento(hoje)
     setLiquidadoAgora(true)
     setContraparte("")
     setParcelasTotal("1")
     setQuitarDivida(false)
     setComprovante(undefined)
-    setCarteiraId(contasAtivas[0]?.id ?? "")
+    const primeira = contasAtivas[0]?.id ?? ""
+    setCarteiraId(preset?.formaPagamento ? contaParaMeio(contasAtivas, primeira, preset.formaPagamento) : primeira)
+    setFormaPagamento(preset?.formaPagamento ?? meioParaConta(contasAtivas, primeira, "pix"))
     setCarteiraDestinoId(contasAtivas[1]?.id ?? contasAtivas[0]?.id ?? "")
     const divida = dividasAbertas.find((d) => d.id === presetDividaId) ?? dividasAbertas[0]
     setDividaId(divida?.id ?? "")
     const parcela = initialTab === "pagamento" && !preset?.valorCentavos ? divida?.parcelasAbertas?.[0] : undefined
     if (parcela) setValorTexto(centavosParaTexto(parcela.restanteCentavos))
     const cats = initialTab === "receita" ? categoriasReceita : categoriasDespesa
-    setCategoriaId(cats[0]?.id ?? "")
+    setCategoriaId(categoriaInicial(cats))
   }, [open, initialTab, presetDividaId, preset, hoje, contasAtivas, categoriasDespesa, categoriasReceita, dividasAbertas])
 
   React.useEffect(() => {
     if (!open) return
     const cats = tab === "receita" ? categoriasReceita : categoriasDespesa
     if (categoriaId && !cats.some((c) => c.id === categoriaId)) {
-      setCategoriaId(cats[0]?.id ?? "")
+      setCategoriaId(categoriaInicial(cats))
     }
   }, [tab, open, categoriasDespesa, categoriasReceita, categoriaId])
 
@@ -476,7 +483,7 @@ export function QuickEntrySheet({
               {tab !== "divida" ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="qe-conta">{tab === "receita" ? "Conta de entrada" : "Conta / carteira"}</Label>
-                  <CaixaSelecao id="qe-conta" value={carteiraId} onChange={(e) => setCarteiraId(e.target.value)}>
+                  <CaixaSelecao id="qe-conta" value={carteiraId} onChange={(e) => { const id = e.target.value; setCarteiraId(id); setFormaPagamento((meio) => meioParaConta(contasAtivas, id, meio)) }}>
                     {!carteiraId && <option value="">Selecione a conta</option>}
                     {contasAtivas.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -531,7 +538,7 @@ export function QuickEntrySheet({
             {(tab === "despesa" || tab === "receita" || tab === "pagamento") && (
               <div className="space-y-1.5">
                 <Label htmlFor="qe-meio">Meio de pagamento</Label>
-                <CaixaSelecao id="qe-meio" value={formaPagamento} onChange={(e) => setFormaPagamento(e.target.value as MeioPagamentoGasto)}>
+                <CaixaSelecao id="qe-meio" value={formaPagamento} onChange={(e) => { const meio = e.target.value as MeioPagamentoGasto; setFormaPagamento(meio); setCarteiraId((id) => contaParaMeio(contasAtivas, id, meio)) }}>
                   {MEIOS_PAGAMENTO_GASTO.map((m) => (
                     <option key={m} value={m}>
                       {rotuloMeioPagamento(m)}

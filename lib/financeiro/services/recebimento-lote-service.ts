@@ -80,6 +80,8 @@ export type RecebimentoLoteInput = {
   storeId: string
   sessaoId: string
   formaPagamento: string
+  /** Em quantas vezes passou no crédito (ausente = à vista). */
+  parcelasCartao?: number
   observacao?: string
   idempotencyKey: string
   userLabel: string
@@ -296,7 +298,7 @@ export function buildRecebimentoLoteLocalId(params: {
  * de cliente entra na assinatura.
  */
 export function buildRecebimentoLoteRequestFingerprint(
-  input: Pick<RecebimentoLoteInput, "storeId" | "sessaoId" | "formaPagamento">,
+  input: Pick<RecebimentoLoteInput, "storeId" | "sessaoId" | "formaPagamento" | "parcelasCartao">,
   itens: RecebimentoLoteItemNormalizado[],
 ): string {
   const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
@@ -320,6 +322,8 @@ export function buildRecebimentoLoteRequestFingerprint(
         storeId: trim(input.storeId),
         sessaoId: trim(input.sessaoId),
         formaPagamento: trim(input.formaPagamento),
+        // Só quando parcelou: a assinatura dos lotes já gravados não muda.
+        ...(input.parcelasCartao ? { parcelasCartao: input.parcelasCartao } : {}),
         itens: normalizados,
       }),
     )
@@ -510,9 +514,11 @@ export async function executarRecebimentoLote(
   const localKeys = itens.map((i) => i.localKey)
   // Todos os títulos antes das carteiras. Releitura limitada aos IDs travados:
   // uma chave criada em paralelo exige revalidação em novo retry.
+  // `ANY(array)`, nunca `Prisma.join`: no servidor próprio o client vem da cópia do Prisma
+  // carregada pelo `proxy.ts`, que não reconhece o fragmento desta cópia e o envia como jsonb.
   const travados = localKeys.length ? await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM "contas_receber_titulos"
-    WHERE "storeId" = ${storeId} AND "localKey" IN (${Prisma.join(localKeys)})
+    WHERE "storeId" = ${storeId} AND "localKey" = ANY(${localKeys}::text[])
     ORDER BY "id" COLLATE "C"
     FOR NO KEY UPDATE
   ` : []
@@ -640,6 +646,7 @@ export async function executarRecebimentoLote(
           id: titulo.id,
           observacao,
           formaPagamento: forma,
+          parcelasCartao: input.parcelasCartao,
           userLabel: input.userLabel,
           loteId: input.idempotencyKey,
           // O mesmo snapshot que produziu `saldoReal`/`valorAplicado` fornece o updatedAt
@@ -653,6 +660,7 @@ export async function executarRecebimentoLote(
           valorPago: valorAplicado,
           observacao,
           formaPagamento: forma,
+          parcelasCartao: input.parcelasCartao,
           userLabel: input.userLabel,
           loteId: input.idempotencyKey,
           tituloSnapshot: titulo,
@@ -756,6 +764,7 @@ export async function executarRecebimentoLote(
         localId,
         origem: "pdv_lote",
         formaPagamento: forma,
+        ...(input.parcelasCartao ? { parcelasCartao: input.parcelasCartao } : {}),
         idempotencyKey: input.idempotencyKey,
         requestFingerprint,
         itens: resultados.map((r) => ({

@@ -16,6 +16,7 @@ import { NextResponse } from "next/server"
 import { opsLojaIdFromRequest } from "@/lib/ops-api-gate"
 import { prismaEnsureConnected } from "@/lib/prisma"
 import { getResumoExecutivo, buildFiltroPreset, type PeriodoFiltro } from "@/lib/financeiro/services/relatorios-financeiros-service"
+import { getLucroDoPeriodo } from "@/lib/financeiro/services/lucro-service"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -40,7 +41,12 @@ export async function GET(req: Request) {
 
     await prismaEnsureConnected()
     const resumo = await getResumoExecutivo(storeId, filtro)
-    return respostaFinanceiraPrivada(NextResponse.json({ ok: true, ...resumo }))
+    // Produto não tem conta: com uma carteira escolhida não existe custo para descontar.
+    const lucro = filtro.carteiraId ? null : await getLucroDoPeriodo(storeId, resumo.periodo).catch((e: unknown) => {
+      console.error("[financeiro/relatorios] lucro indisponível:", e instanceof Error ? e.name : "erro")
+      return null
+    })
+    return respostaFinanceiraPrivada(NextResponse.json({ ok: true, ...resumo, lucro }))
   } catch (e) {
     const erro=erroConsultaFinanceira(e)
     return respostaFinanceiraPrivada(NextResponse.json(erro.body,{status:erro.status}))

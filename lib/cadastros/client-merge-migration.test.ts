@@ -139,10 +139,11 @@ describe("CAD-R2-018-B — rotas com gates", () => {
     expect(src).toMatch(/confirmation/)
   })
 
-  it("HUB tem entrada de revisão sem redesenho", () => {
-    expect(ler("app/dashboard/clientes/ClientesPageClient.tsx")).toMatch(/Revisar duplicidades/)
-    expect(ler("app/dashboard/clientes/ClientesPageClient.tsx")).toMatch(/DuplicateMergeDialog/)
-    const dialog = semComentarios(ler("app/dashboard/clientes/DuplicateMergeDialog.tsx"))
+  it("Cadastros HUB tem a entrada para juntar repetidos", () => {
+    const pasta = "components/cadastros/lovable/components/cadastros"
+    expect(ler(`${pasta}/ClientesLista.tsx`)).toMatch(/Juntar repetidos/)
+    expect(ler(`${pasta}/ClientesLista.tsx`)).toMatch(/ClientesRepetidos/)
+    const dialog = semComentarios(ler(`${pasta}/ClientesRepetidos.tsx`))
     expect(dialog).toMatch(/ASSISTEC_LOJA_HEADER/)
     expect(dialog).toMatch(/removido permanentemente/)
   })

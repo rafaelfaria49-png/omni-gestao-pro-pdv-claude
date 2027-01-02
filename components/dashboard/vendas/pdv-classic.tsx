@@ -139,6 +139,7 @@ import { CentralDocumentosVenda } from "./documentos-venda/central-documentos-ve
 import { PdvAutoPrintFeedback } from "./pdv-auto-print-feedback"
 import { filterPdvCatalogBySearch } from "@/lib/pdv-product-search"
 import { useClienteSearch } from "@/lib/hooks/use-cliente-search"
+import { useClienteDoLink } from "@/lib/pdv/use-cliente-do-link"
 import { VendaEsperaModal } from "./venda-espera-modal"
 import {
   useHeldSales,
@@ -754,6 +755,11 @@ export function PdvClassic({
     }
     return true
   }, [cart, getCartStockProduct, showAggregatedStockToast, blockWeightSale])
+
+  useClienteDoLink({
+    storeId: lojaAtivaId ?? "", pronto: customerSearchEnabled, clienteAtual: selectedCustomer?.name ?? "", itens: cart.length,
+    onCliente: (c) => setSelectedCustomer({ id: c.id, name: c.name, cpf: c.document ?? "", phone: c.phone ?? "" }),
+  })
 
   const autoSelectCustomerByPhone = useCallback(
     async (tel: string) => {
@@ -2585,6 +2591,7 @@ export function PdvClassic({
             aPrazoConfig,
             pixQrKind: meta?.pixQrKind,
             cashTendered: meta?.cashTendered,
+            cartaoCreditoParcelas: meta?.cartaoCreditoParcelas,
           })
           if (!result.ok) {
             toast({ title: "Falha transacional", description: result.reason })

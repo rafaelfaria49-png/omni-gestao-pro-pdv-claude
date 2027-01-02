@@ -167,6 +167,7 @@ export function EdicaoCompletaOSDialog({
   onSaved,
   onOpenCorrigirDatas,
   onOpenCentralCorrecao,
+  secaoInicial = "itens",
 }: {
   open: boolean;
   storeId: string;
@@ -175,13 +176,14 @@ export function EdicaoCompletaOSDialog({
   onSaved: () => void;
   onOpenCorrigirDatas?: () => void;
   onOpenCentralCorrecao?: () => void;
+  secaoInicial?: SecaoId;
 }) {
   const [dados, setDados] = useState<EdicaoCompletaV3 | null>(null);
   const [garantiasOriginais, setGarantiasOriginais] = useState<EdicaoCompletaV3["garantias"]>([]);
   const [versao, setVersao] = useState("");
   const [codigo, setCodigo] = useState("");
   const [podeVerCustos, setPodeVerCustos] = useState(false);
-  const [secao, setSecao] = useState<SecaoId>("itens");
+  const [secao, setSecao] = useState<SecaoId>(secaoInicial);
   const [motivo, setMotivo] = useState("");
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [revisao, setRevisao] = useState<RevisaoEdicaoV3 | null>(null);
@@ -207,7 +209,7 @@ export function EdicaoCompletaOSDialog({
     setGate(false);
     setErro(null);
     setMotivo("");
-    setSecao("itens");
+    setSecao(secaoInicial);
     setDeviceModelKey(undefined);
     setProductPickerOpen(false);
     setGiftMode(null);
@@ -228,7 +230,7 @@ export function EdicaoCompletaOSDialog({
     return () => {
       ativo = false;
     };
-  }, [open, storeId, osId]);
+  }, [open, storeId, osId, secaoInicial]);
 
   // Garantia legal irredutível — mesma regra do servidor (só coberturas alteradas; PIN não a contorna).
   const garantiaLegal = (g: EdicaoCompletaV3["garantias"][number]) => {
@@ -647,7 +649,7 @@ export function EdicaoCompletaOSDialog({
                           <div>
                             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Peças e brindes ({dados.pecas.length})</p>
                             <p className="text-[11px] text-muted-foreground">
-                              Itens já consumidos preservam quantidade física. Para adicionar brinde pós-entrega com baixa de estoque, use a Central de Correção.
+                              Itens já consumidos preservam quantidade física.{onOpenCentralCorrecao ? " Para adicionar brinde pós-entrega com baixa de estoque, use a Central de Correção." : ""}
                             </p>
                           </div>
                           <Button
@@ -753,7 +755,7 @@ export function EdicaoCompletaOSDialog({
                                   </div>
                                 ) : null}
                                 <div className="space-y-1">
-                                  <Label className="text-[11px] text-muted-foreground">Estoque (PR #437)</Label>
+                                  <Label className="text-[11px] text-muted-foreground">Estoque</Label>
                                   <select
                                     className="h-9 w-full rounded-md border border-border bg-background px-2 text-xs"
                                     value={p.movimentaEstoqueV3 ?? ""}
@@ -814,7 +816,7 @@ export function EdicaoCompletaOSDialog({
                         ) : null}
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Alterar preços ou descontos em OS já paga não estorna dinheiro automaticamente — para devolver diferença financeira ou gerar crédito ao cliente, use a Central de Correção.
+                        Alterar preços ou descontos em OS já paga não estorna dinheiro automaticamente — {onOpenCentralCorrecao ? "para devolver diferença financeira ou gerar crédito ao cliente, use a Central de Correção." : "para devolver diferença ao cliente, estorne em Recebimento, com o caixa aberto, e receba de novo o valor certo."}
                       </p>
                     </section>
                   ) : null}
@@ -831,7 +833,7 @@ export function EdicaoCompletaOSDialog({
                         ) : null}
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Os campos abaixo corrigem condições pendentes de cobrança. Reclassificação de forma (Dinheiro ↔ PIX), desconto pós-pagamento e ajustes em caixa fechado são executados pela Central de Correção.
+                        Os campos abaixo corrigem condições pendentes de cobrança. {onOpenCentralCorrecao ? "Reclassificação de forma (Dinheiro ↔ PIX), desconto pós-pagamento e ajustes em caixa fechado são executados pela Central de Correção." : "Para trocar a forma ou o valor já recebido, estorne em Recebimento, com o caixa aberto, e receba de novo."}
                       </p>
                       <div className="grid gap-3 sm:grid-cols-2">
                         <Campo label="Vencimento da cobrança" type="date" value={dados.pagamento.vencimento} onChange={(vencimento) => atualizar({ ...dados, pagamento: { ...dados.pagamento, vencimento } })} />
