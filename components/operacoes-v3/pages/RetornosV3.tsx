@@ -158,7 +158,7 @@ export function RetornosV3() {
                     <div className="mt-3 space-y-2 rounded-lg border border-border bg-muted/20 p-3">
                       <div className="grid gap-2 sm:grid-cols-2">
                         <label className="block">
-                          <span className="mb-1 block text-xs font-medium text-muted-foreground">Parecer após avaliação técnica (BE-06)</span>
+                          <span className="mb-1 block text-xs font-medium text-muted-foreground">Parecer após avaliação técnica</span>
                           <select
                             className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
                             value={clsSel}

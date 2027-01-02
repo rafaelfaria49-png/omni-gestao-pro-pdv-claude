@@ -263,7 +263,7 @@ body {
   
   /* Divisórias e Inputs elegantes com brilho sutil */
   --border: oklch(0.24 0 0);
-  --input: oklch(0.18 0 0);
+  --input: oklch(0.34 0 0);
   --ring: oklch(0.82 0.22 145);
   
   --chart-1: oklch(0.82 0.22 145);

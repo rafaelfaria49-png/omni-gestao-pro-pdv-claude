@@ -51,6 +51,7 @@ import {
   concederLoja,
   definirPinProprio,
   definirPoliticaPinGlobal,
+  pendentesDeLiberacao,
   reativarCredencial,
   revogarCredencial,
   revogarLoja,
@@ -478,5 +479,38 @@ describe("transição do PIN GLOBAL (legado) — por loja, sem copiar o PIN para
     await prisma.supervisorStoreGrant.updateMany({ where: { credentialId: cred.id }, data: { actions: ["estornar_venda"] } });
     await expect(prisma.$transaction((tx) => exigirSessaoCaixaAutorizadaV3(tx, { storeId: A, sessaoId, usuarioId: op, supervisorDoToken: individual }))).rejects.toThrow(/outro operador/);
     expect(ACAO_CAIXA_SESSAO_COMPARTILHADA_V3).toBe("caixa_os_sessao_compartilhada");
+  });
+});
+
+describe("tela da loja: quem aguarda liberação", () => {
+  it("só quem administra a loja vê, só a equipe desta loja aparece e some ao liberar", async () => {
+    const l = await loja();
+    const outra = await loja();
+    const admin = await conta("ADMIN", [l]);
+    const gerente = await conta("GERENTE", [l]);
+    const semSenha = await conta("GERENTE", [l]);
+    const deFora = await conta("GERENTE", [outra]);
+    const plataforma = await conta("SUPER_ADMIN", [l], { plataforma: true });
+    for (const [id, pin] of [[admin, "482913"], [gerente, "593024"], [deFora, "604135"], [plataforma, "715246"]] as const) {
+      await definirPinProprio({ id }, { senhaAtual: SENHA, novoPin: pin });
+    }
+    const antes = await pendentesDeLiberacao(admin, l);
+    expect(antes.podeLiberar).toBe(true);
+    expect(antes.aguardando.map((a) => a.id).sort()).toEqual([admin, gerente].sort());
+    expect(antes.aguardando.map((a) => a.id)).not.toContain(semSenha);
+    expect(JSON.stringify(antes)).not.toMatch(/pin|hash|password|@/i);
+
+    // Gerente, administrador de outra loja e conta inexistente não recebem a lista.
+    for (const id of [gerente, deFora, "nao-existe"]) expect(await pendentesDeLiberacao(id, l)).toEqual({ podeLiberar: false, aguardando: [] });
+
+    // O dono da loja se libera e a senha passa a valer só nela.
+    await concederLoja({ id: admin }, { adminUserId: admin, storeId: l });
+    expect((await pendentesDeLiberacao(admin, l)).aguardando.map((a) => a.id)).toEqual([gerente]);
+    expect((await autenticarSupervisorNaLoja({ pin: "482913", storeId: l })).ok).toBe(true);
+    expect((await autenticarSupervisorNaLoja({ pin: "482913", storeId: outra })).ok).toBe(false);
+
+    // Senha vencida não aguarda liberação: precisa ser refeita.
+    await prisma.supervisorCredential.update({ where: { adminUserId: gerente }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    expect((await pendentesDeLiberacao(admin, l)).aguardando).toEqual([]);
   });
 });

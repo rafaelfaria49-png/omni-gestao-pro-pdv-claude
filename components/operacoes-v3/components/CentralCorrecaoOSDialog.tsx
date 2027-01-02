@@ -561,7 +561,7 @@ export function CentralCorrecaoOSDialog({ open, storeId, osId, deviceLabel, onCl
                         {snap.podeVerCustos ? ` · Custo unit.: ${formatBRL(itemPos.custoUnitario)}` : ""}
                         {" · "}
                         {itemPos.movimentaEstoque === "sim"
-                          ? "Registra baixa física auditada no estoque (PR #437)."
+                          ? "Registra a baixa da peça no estoque."
                           : "Apenas custo interno (sem movimentação física)."}
                       </p>
                     </div>

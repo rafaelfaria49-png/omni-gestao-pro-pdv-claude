@@ -207,6 +207,7 @@ test("jornada: pedido → plataforma provisiona com os dados do pedido → login
   await page.screenshot({ path: `${out}/gestao-lojas-plataforma.png`, fullPage: true, animations: "disabled" })
   await expect(page.getByLabel("Email de acesso")).toHaveValue(email)
   await expect(page.getByText(`Ligado ao pedido ${protocolo}`)).toBeVisible()
+  await page.getByLabel("Código das vendas").fill("JORNADA")
   await page.getByRole("button", { name: "Provisionar cliente" }).click()
   const senha = page.getByLabel("Senha temporária individual")
   await expect(senha).not.toHaveValue("")
