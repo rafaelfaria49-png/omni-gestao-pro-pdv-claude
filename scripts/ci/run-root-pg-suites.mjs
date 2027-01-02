@@ -102,6 +102,8 @@ export const MANIFESTO = [
   { db: "caixa_sessao_b2_qa_ci", envs: ["CAIXA_SESSAO_B2_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/caixa-sessao-b2/sessao-posse.pg.test.ts"] },
   // TABELA-TELAS-001: preços de telas por loja; a suíte reaplica a migration real (down + up) sobre o datamodel.
   { db: "tabela_telas_ci", envs: ["TELAS_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/telas/telas.pg.test.ts"] },
+  // MARKETING-ETAPA-1: ideias tiradas do estoque real, marca sem apagar ajustes do PDV, limite de fotos com IA e isolamento por loja.
+  { db: "marketing_estudio_ci", envs: ["MARKETING_TEST_DATABASE_URL"], preparo: "datamodel", arquivos: ["test/marketing/estudio.pg.test.ts"] },
   // OMNI-LOYALTY GOAL 003 · C2/C3/C4-C8: carteira, ledger append-only, campanhas, fila, PDV, OS e reconciliação.
   // Preparo "aparelhos" = migrations REAIS (CHECKs e gatilhos do Clube não estão no datamodel). Banco loyalty_* exigido pela fixture.
   { db: "loyalty_pg_ci", envs: ["APARELHOS_TEST_DATABASE_URL", "LOYALTY_TEST_DATABASE_URL"], preparo: "aparelhos", arquivos: ["test/loyalty/c2-carteira.pg.test.ts", "test/loyalty/c3-fila.pg.test.ts", "test/loyalty/c4-c9-integration.pg.test.ts", "test/loyalty/c4-c8-core-integration.pg.test.ts", "test/loyalty/goal004-audit-hardening.pg.test.ts"] },

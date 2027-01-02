@@ -61,12 +61,12 @@ export function chaveDaUrl(url: string, storeId: string, config: FotosConfig): s
   return chave.startsWith(prefixoDaLoja(storeId)) && !chave.includes("..") ? chave : null
 }
 
-export async function gravarFoto(config: FotosConfig, chave: string, bytes: Uint8Array): Promise<string> {
+export async function gravarFoto(config: FotosConfig, chave: string, bytes: Uint8Array, tipo = "image/jpeg"): Promise<string> {
   await cliente(config).send(new PutObjectCommand({
     Bucket: config.r2.bucket,
     Key: chave,
     Body: bytes,
-    ContentType: "image/jpeg",
+    ContentType: tipo,
     // Uma hora: a Cloudflare serve a cópia guardada mesmo depois de a foto ser apagada.
     CacheControl: "public, max-age=3600",
   }))

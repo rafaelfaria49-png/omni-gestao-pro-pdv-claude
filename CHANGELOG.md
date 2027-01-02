@@ -1,5 +1,13 @@
 # Changelog
 
+## 2027-01-01
+
+### Marketing — marca, arte e legenda (draft, etapa 1)
+
+- Tela nova "Marketing" no menu do dono: sugestões tiradas do estoque e das vendas, arte de feed e de story em seis modelos, legenda pronta, galeria das artes feitas e a marca da loja (logo, cores, jeito de falar e parcelas).
+- O preço vem sempre do cadastro. A IA escreve títulos e legenda e, só quando o dono pede, tira o fundo ou faz um cenário para a foto, com limite de 60 por mês por loja.
+- Nada é postado sozinho: a arte é baixada ou mandada pelo celular. Calendário, postagem e resultados ficam para a próxima etapa; vídeo aparece desligado.
+
 ## 2026-11-26
 
 ### Configurações — PDV e impressão vira a “Estação de caixa” (draft, fase 1)
