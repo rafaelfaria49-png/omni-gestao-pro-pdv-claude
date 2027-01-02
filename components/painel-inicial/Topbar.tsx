@@ -113,6 +113,7 @@ export function Topbar({ focusMode = false }: { focusMode?: boolean }) {
     if (pathname.includes("/relatorios")) return "Relatórios";
     if (pathname.includes("/ia-mestre")) return "IA Mestre";
     if (pathname.includes("/marketplace")) return "Marketplace";
+    if (pathname.includes("/marketing")) return "Marketing";
     return "Painel";
   }, [pathname]);
 

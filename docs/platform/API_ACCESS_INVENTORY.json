@@ -1086,6 +1086,31 @@
     "access": "marketing"
   },
   {
+    "file": "app/api/marketing/estudio/artes/route.ts",
+    "method": "POST",
+    "access": "marketing"
+  },
+  {
+    "file": "app/api/marketing/estudio/foto-ia/route.ts",
+    "method": "GET",
+    "access": "marketing"
+  },
+  {
+    "file": "app/api/marketing/estudio/foto-ia/route.ts",
+    "method": "POST",
+    "access": "marketing"
+  },
+  {
+    "file": "app/api/marketing/estudio/imagem/route.ts",
+    "method": "GET",
+    "access": "marketing"
+  },
+  {
+    "file": "app/api/marketing/estudio/logo/route.ts",
+    "method": "POST",
+    "access": "marketing"
+  },
+  {
     "file": "app/api/marketing/image/route.ts",
     "method": "GET",
     "access": "marketing"

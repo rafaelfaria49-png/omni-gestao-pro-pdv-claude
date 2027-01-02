@@ -93,8 +93,8 @@ function IaSectionContent() {
               </Link>
             </Button>
             <Button variant="outline" className="w-full justify-between" asChild>
-              <Link href="/dashboard/marketing-ia">
-                Marketing IA
+              <Link href="/dashboard/marketing/estudio">
+                Marketing
                 <ExternalLink className="h-4 w-4 opacity-70" />
               </Link>
             </Button>

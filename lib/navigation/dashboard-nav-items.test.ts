@@ -7,16 +7,16 @@ const DONO: EnterprisePermissions = { ...getEnterprisePermissions("SUPER_ADMIN")
 const menu = (p: EnterprisePermissions | null) => dashboardNavFor(p).map((s) => [s.label ?? "", s.items.map((i) => i.label)])
 
 describe("menu do sistema", () => {
-  it("dono vê 18 itens em grupos, na ordem do trabalho da loja", () => {
+  it("dono vê 19 itens em grupos, na ordem do trabalho da loja", () => {
     expect(menu(DONO)).toEqual([
       ["", ["Painel"]],
-      ["Atendimento", ["PDV", "Operações", "Vendas", "Histórico de caixa", "WhatsApp"]],
+      ["Atendimento", ["PDV", "Operações", "Vendas", "Histórico de caixa", "WhatsApp", "Marketing"]],
       ["Cadastros e estoque", ["Cadastros", "Inventário", "Compat"]],
       ["Dinheiro", ["Financeiro", "Gestor Money", "Relatórios", "Contador"]],
       ["Assistentes", ["IA Mestre", "Omni Agent"]],
       ["Administração", ["Clientes piloto", "Gestão da Rede", "Configurações"]],
     ])
-    expect(dashboardNavFor(DONO).flatMap((s) => s.items)).toHaveLength(18)
+    expect(dashboardNavFor(DONO).flatMap((s) => s.items)).toHaveLength(19)
   })
 
   it("uma só Operações no menu; os endereços das versões antigas continuam abrindo", () => {
