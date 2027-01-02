@@ -17,7 +17,9 @@ import { apoiarAtendimentoFaladoV3, lerAtendimentoFaladoV3, salvarAtendimentoFal
 import { FRASE_MAX } from "@/lib/operacoes-v3/atendimento-falado/frase";
 import { donoDoTelefone, oQueFalta, paraOrcamento, paraOS, rascunhoDaLeitura, type AtendimentoRascunho, type CampoAtendimento, type DestinoAtendimento } from "@/lib/operacoes-v3/atendimento-falado/rascunho";
 import { TELEFONE_JA_USADO, type ApoioAtendimento, type LeituraAtendimento } from "@/lib/operacoes-v3/atendimento-falado/tipos";
+import { validadeConfiguradaDiasV3 } from "@/lib/operacoes-v3/orcamento-model";
 import { adicionarFotoEntradaV3 } from "@/lib/operacoes-v3/prova-entrada-actions";
+import { useStoreSettings } from "@/lib/store-settings-provider";
 import { cn } from "@/lib/utils";
 import type { OrdemServico } from "@/types/os";
 import { useFocoPresoV3 } from "../../hooks/use-foco-preso";
@@ -48,6 +50,7 @@ export function AtendimentoFaladoV3({ open, storeId, ...rest }: Props) {
 
 function Atendimento({ storeId, onClose, onSalvo, onAbrirOrcamento, onAbrirOS, onOutro }: Omit<Props, "open" | "storeId"> & { storeId: string; onOutro: () => void }) {
   const { data: session } = useSession();
+  const { pdvParams } = useStoreSettings();
   const temVoz = useMemo(() => getPermissionsFromSession(session ?? null, storeId).modules?.ai === true, [session, storeId]);
 
   const [texto, setTexto] = useState("");
@@ -157,7 +160,7 @@ function Atendimento({ storeId, onClose, onSalvo, onAbrirOrcamento, onAbrirOS, o
     try {
       const conteudo = JSON.stringify([destino, rascunho]);
       if (tentativa.current.conteudo !== conteudo) tentativa.current = { conteudo, id: crypto.randomUUID(), quando: new Date() };
-      const os = await gravar(storeId, rascunho, destino, tentativa.current);
+      const os = await gravar(storeId, rascunho, destino, tentativa.current, validadeConfiguradaDiasV3(pdvParams.validadeOrcamentoDias));
       let fotosPerdidas = 0;
       for (const dataUrl of fotos) {
         try {
@@ -315,8 +318,8 @@ function Atendimento({ storeId, onClose, onSalvo, onAbrirOrcamento, onAbrirOS, o
   );
 }
 
-async function gravar(storeId: string, r: AtendimentoRascunho, destino: DestinoAtendimento, vez: { id: string; quando: Date }): Promise<OrdemServico> {
-  const o = destino === "orcamento" ? paraOrcamento(r) : paraOS(r, vez.quando);
+async function gravar(storeId: string, r: AtendimentoRascunho, destino: DestinoAtendimento, vez: { id: string; quando: Date }, validadeDias: number): Promise<OrdemServico> {
+  const o = destino === "orcamento" ? paraOrcamento(r, undefined, validadeDias) : paraOS(r, vez.quando);
   if (!o.ok) throw new Error(o.mensagem);
   return valorOuErroV3(await salvarAtendimentoFaladoV3(storeId, "input" in o ? { destino: "orcamento", input: o.input } : { destino: "os", draft: o.draft }, vez.id)).os;
 }

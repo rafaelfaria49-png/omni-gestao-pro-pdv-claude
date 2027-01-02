@@ -172,12 +172,12 @@ export function oQueFalta(r: AtendimentoRascunho, destino: DestinoAtendimento): 
 }
 
 // ── Orçamento ───────────────────────────────────────────────────────────────
-export function paraOrcamento(r: AtendimentoRascunho, hoje?: string): { ok: true; input: OrcamentoDiretoInputV3 } | { ok: false; mensagem: string } {
+export function paraOrcamento(r: AtendimentoRascunho, hoje?: string, validadeDias?: number): { ok: true; input: OrcamentoDiretoInputV3 } | { ok: false; mensagem: string } {
   const falta = oQueFalta(r, "orcamento");
   if (falta) return { ok: false, mensagem: falta.mensagem };
   const prazoTexto = r.prazoTexto.trim();
   const form = {
-    ...orcamentoDiretoFormVazioV3(hoje),
+    ...orcamentoDiretoFormVazioV3(hoje, validadeDias),
     clienteModo: r.clienteId ? ("existente" as const) : ("novo" as const),
     clienteExistente: r.clienteId ? { id: r.clienteId, nome: r.nome.trim(), telefone: r.telefone.trim() || undefined } : null,
     clienteNovoNome: r.nome,

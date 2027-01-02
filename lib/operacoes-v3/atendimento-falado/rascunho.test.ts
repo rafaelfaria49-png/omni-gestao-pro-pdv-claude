@@ -33,6 +33,11 @@ describe("da frase até o orçamento", () => {
     expect(montarLinhasOrcamentoDiretoV3(o.input).servicos).toHaveLength(1);
   });
 
+  it("usa a validade escolhida nas Configurações", () => {
+    expect(paraOrcamento(completo(), hoje, 15)).toMatchObject({ ok: true, input: { validadeDias: 15 } });
+    expect(paraOrcamento(completo(), hoje)).toMatchObject({ ok: true, input: { validadeDias: 7 } });
+  });
+
   it("todo serviço reconhecido passa nas regras do orçamento e da O.S.", () => {
     for (const nome of [
       "Aplicação de película", "Troca da tampa traseira", "Troca da lente da câmera", "Troca da câmera traseira", "Troca da câmera frontal", "Troca da câmera", "Troca do conector de carga", "Troca de tela", "Troca de bateria",
