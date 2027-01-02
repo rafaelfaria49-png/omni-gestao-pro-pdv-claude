@@ -1,0 +1,3 @@
+# Vão para o servidor Linux e são importados pelo Vitest: com CRLF, a primeira linha (`#!`) quebra nos dois.
+*.mjs text eol=lf
+*.sh text eol=lf
