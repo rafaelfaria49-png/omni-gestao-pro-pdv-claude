@@ -98,13 +98,12 @@ function IntegracoesSectionContent() {
     },
     {
       id: "marketing-ia",
-      nome: "Marketing IA",
-      descricao:
-        "Cria textos para as redes sociais. Eles ficam guardados só neste navegador.",
+      nome: "Marketing",
+      descricao: "Artes e legendas com os produtos da loja, para baixar e postar.",
       icon: Brain,
       uiStatus: "hub",
       statusLabel: "Ainda não publica nas redes",
-      actions: [{ label: "Abrir Marketing IA", href: "/dashboard/marketing-ia", variant: "outline" }],
+      actions: [{ label: "Abrir Marketing", href: "/dashboard/marketing/estudio", variant: "outline" }],
     },
     {
       id: "marketplace",

@@ -55,7 +55,8 @@ const atendimentoNavItems: DashboardNavItem[] = [
   { to: "/dashboard/vendas-hub", label: "Vendas", icon: Receipt, visible: (p) => p.hubs.vendas },
   { to: "/dashboard/caixa/historico", label: "Histórico de caixa", icon: History, visible: (p) => p.hubs.caixaHistorico },
   { to: "/dashboard/whatsapp", label: "WhatsApp", icon: MessageCircle, visible: (p) => p.hubs.whatsapp },
-  { to: "/dashboard/marketing-ia", label: "Marketing IA", icon: Megaphone, visible: (p) => p.hubs.marketingIa, experimental: true },
+  // O Marketing IA antigo (/dashboard/marketing-ia) saiu do menu; o endereço continua abrindo.
+  { to: "/dashboard/marketing/estudio", label: "Marketing", icon: Megaphone, visible: (p) => p.hubs.marketingIa },
   { to: "/dashboard/marketplace", label: "Marketplace", icon: Store, visible: (p) => p.hubs.marketplace, experimental: true },
   // OMNI-LOYALTY C0 — atalho OCULTO por padrão (NEXT_PUBLIC_LOYALTY_HUB_NAV=1 para mostrar). A rota
   // segue fechada por `canAccessPage` até a regra de acesso ser autorizada; as APIs revalidam a loja.
