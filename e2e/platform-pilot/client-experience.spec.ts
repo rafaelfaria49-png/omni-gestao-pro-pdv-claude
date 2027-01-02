@@ -529,7 +529,11 @@ test("assistência cria a senha do supervisor pela tela, ela vale só na loja de
   expect((await autorizar(ASSIST)).status()).toBe(200)
   expect((await autorizar(B)).ok()).toBe(false)
   // Tema padrão (Black): início, Cadastros e Estoque têm o mesmo fundo.
-  const fundo = () => page.evaluate(() => [document.documentElement.classList.contains("black-edition"), getComputedStyle(document.body).backgroundColor].join(" "))
+  // A troca de tema esmaece o fundo em 300 ms: lê a cor só depois que a transição termina.
+  const fundo = () => page.evaluate(async () => {
+    await Promise.all(document.body.getAnimations().map((animacao) => animacao.finished.catch(() => undefined)))
+    return [document.documentElement.classList.contains("black-edition"), getComputedStyle(document.body).backgroundColor].join(" ")
+  })
   await page.goto("/dashboard")
   await expect(sidebar(page)).toBeVisible()
   await expect(page.getByText("Crie a senha do supervisor")).toHaveCount(0)
