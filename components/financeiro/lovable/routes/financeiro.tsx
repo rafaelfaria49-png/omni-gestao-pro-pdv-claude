@@ -468,6 +468,9 @@ function VisaoGeral() {
   const lucroMes = dre?.lucro ?? null;
   const lucroAtual = lucroMes?.atual ?? null;
   const semLucro = dre && !lucroMes ? "Não deu para calcular agora" : undefined;
+  const metaMes = dre?.metaFaturamento ?? 0;
+  const faturadoMes = lucroAtual?.receita ?? dre?.receitaBruta ?? 0;
+  const metaPct = metaMes > 0 ? Math.max(0, Math.round((faturadoMes / metaMes) * 100)) : 0;
   const dreTendencia = lucroMes?.tendencia ?? "estavel";
   const dreHistorico = lucroMes?.historico6Meses ?? [];
 
@@ -531,6 +534,22 @@ function VisaoGeral() {
         {loadingDRE && <span className="text-xs text-muted-foreground animate-pulse">calculando...</span>}
       </div>
 
+      {metaMes > 0 ? (
+        <Card className="rounded-xl">
+          <CardContent className="min-w-0 space-y-2 p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <p className="text-sm font-medium text-foreground">Meta do mês: {fmt(metaMes)}</p>
+              <p className="text-sm tabular-nums text-muted-foreground">
+                {faturadoMes >= metaMes ? "Meta batida" : `Faltam ${fmt(metaMes - faturadoMes)}`} · {metaPct}%
+              </p>
+            </div>
+            <div role="progressbar" aria-label="Meta do mês" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, metaPct)} className="h-2 overflow-hidden rounded-full bg-muted">
+              <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, metaPct)}%` }} />
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
       {!loadingDRE && !dre ? (
         <Alert>
           <AlertTitle>Sem dados de DRE</AlertTitle>
@@ -580,7 +599,7 @@ function VisaoGeral() {
         <DRECard
           title="Ticket médio"
           value={dre ? fmt(dre.ticketMedio) : "—"}
-          hint={dre ? `${dre.totalTransacoes} transações` : undefined}
+          hint={dre ? `${dre.totalTransacoes} ${dre.totalTransacoes === 1 ? "venda" : "vendas"} no mês` : undefined}
           icon={Receipt}
           tone="default"
         />

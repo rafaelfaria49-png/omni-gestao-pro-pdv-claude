@@ -335,6 +335,11 @@ export async function carregarCentralCorrecaoOSV3(storeId: string, osId: string)
   };
 }
 
+/** A tela só oferece a Central quando ela pode mesmo corrigir (env ligada). */
+export async function centralCorrecaoLigadaV3(): Promise<boolean> {
+  return CORRECAO_POS_FINALIZACAO_ESCRITA_V3.habilitada;
+}
+
 // ─── BE-02 / BE-05: reclassificar a forma de um pagamento ────────────────────
 
 export interface ReclassificarPagamentoInputV3 {

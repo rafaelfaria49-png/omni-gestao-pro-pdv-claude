@@ -1,15 +1,14 @@
 "use client";
 
-import { RotateCcw, ShieldCheck, Wrench } from "lucide-react";
+import { RotateCcw, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 
-type PosVendaTab = "garantias" | "retornos" | "servicos";
+type PosVendaTab = "garantias" | "retornos";
 
 const TABS: { id: PosVendaTab; label: string; icon: typeof ShieldCheck }[] = [
   { id: "garantias", label: "Garantias", icon: ShieldCheck },
   { id: "retornos", label: "Retornos", icon: RotateCcw },
-  { id: "servicos", label: "Serviços observados", icon: Wrench },
 ];
 
 /** Sub-navegação compacta da área Pós-venda sob os 7 destinos consolidados. */

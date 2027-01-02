@@ -55,6 +55,7 @@ export interface ValoresOSProps {
   onReceber: () => void;
   onEntregar: () => void;
   /** Depois de aprovado, item e pagamento só mudam pela correção registrada. */
+  /** Abre a edição dos itens da O.S. */
   onCorrigir: () => void;
   onCorrigirDatas: () => void;
 }
@@ -329,7 +330,7 @@ function Orcamento({ os, storeId, empresa, podeVerCustos, onChanged, notificar, 
           <p className="text-[13px] text-[var(--ops-v3-muted)]">
             {status === "aprovado" ? "Orçamento aprovado não muda por aqui. " : "Orçamento recusado. "}
             <button type="button" className={linkCls} onClick={onCorrigir}>
-              Corrigir itens ou pagamento
+              Editar itens e valores
             </button>
           </p>
         )}
@@ -571,8 +572,8 @@ function Pagamento({ os, onReceber, onEntregar }: ValoresOSProps) {
           </div>
         ))}
         <div className="font-display mt-1 flex justify-between gap-3 border-t border-[var(--ops-v3-line)] pt-3 text-lg font-semibold text-[var(--ops-v3-ink)]">
-          <dt>{pagamento.saldo > 0 ? "Falta receber" : "Tudo pago"}</dt>
-          <dd className="tabular-nums">{formatBRL(pagamento.saldo > 0 ? pagamento.saldo : pagamento.total)}</dd>
+          <dt>{cancelada ? "O.S. cancelada, nada a receber" : pagamento.saldo > 0 ? "Falta receber" : "Tudo pago"}</dt>
+          {cancelada ? null : <dd className="tabular-nums">{formatBRL(pagamento.saldo > 0 ? pagamento.saldo : pagamento.total)}</dd>}
         </div>
       </dl>
       {aPrazo ? (

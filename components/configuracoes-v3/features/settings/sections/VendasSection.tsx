@@ -119,7 +119,7 @@ function VendasSectionContent() {
       ),
       validadeOrcamentoDias: Math.max(
         1,
-        Math.min(365, Math.round(Number(form.validadeOrcamentoDias)) || configPadrao.pdv.validadeOrcamentoDias),
+        Math.min(90, Math.round(Number(form.validadeOrcamentoDias)) || configPadrao.pdv.validadeOrcamentoDias),
       ),
       incluirImpostoEstimadoNoPdv: form.incluirImpostoEstimadoNoPdv,
       aliquotaImpostoEstimadoPdv: Math.max(0, Math.min(100, Number(form.aliquotaImpostoEstimadoPdv) || 0)),
@@ -221,12 +221,12 @@ function VendasSectionContent() {
                 id="vendas-validade-dias"
                 type="number"
                 min={1}
-                max={365}
+                max={90}
                 value={form.validadeOrcamentoDias}
                 onChange={(e) => updateForm("validadeOrcamentoDias", parseInt(e.target.value, 10) || 0)}
                 disabled={controlsDisabled}
               />
-              <p className="text-xs text-muted-foreground">Prazo sugerido ao abrir novo orçamento (editável no formulário).</p>
+              <p className="text-xs text-muted-foreground">Prazo que já vem preenchido no orçamento novo, de 1 a 90 dias. Dá para mudar em cada um.</p>
             </div>
           </div>
         </SettingsCard>

@@ -354,7 +354,11 @@ export function computeFechamentoResumo(input: {
   // O faturamento (`totalLiquido`/`receitaTotalDia`) CONTINUA incluindo o vale — é receita.
   const totalRecebido = round2(totalLiquido - aPrazo - pg.creditoVale)
   const qtdVendas = activeSales.length
-  const ticketMedio = qtdVendas > 0 ? round2(totalLiquido / qtdVendas) : 0
+  // Ticket médio segue o Histórico: venda devolvida por inteiro não conta.
+  const vendasDoTicket = activeSales.filter((s) => s.status !== "devolvida")
+  const ticketMedio = vendasDoTicket.length > 0
+    ? round2(vendasDoTicket.reduce((s, v) => s + (Number.isFinite(v.total) ? v.total : 0), 0) / vendasDoTicket.length)
+    : 0
   const recCr = round2(recebimentosContas)
   const recCrDin = round2(recebimentosContasDinheiro)
   // Receita = faturamento do dia. Vendas líquidas (já sem desconto e sem canceladas)

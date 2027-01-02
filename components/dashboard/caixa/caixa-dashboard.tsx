@@ -109,7 +109,7 @@ export function CaixaDashboard({ className }: { className?: string }) {
               <p className="text-sm font-semibold text-primary">{fmt(entradas)}</p>
             </div>
             <div className="rounded-md border border-border bg-background/80 p-2">
-              <p className="text-muted-foreground">{resumo.gastosDinheiro ? "Saídas (sangrias + gastos)" : "Saídas (sangrias)"}</p>
+              <p className="text-muted-foreground">{`Saídas (${["sangrias", resumo.reembolsosDinheiro || resumo.reembolsosPix ? "devoluções" : "", resumo.gastosDinheiro ? "gastos" : ""].filter(Boolean).join(" + ")})`}</p>
               <p className="text-sm font-semibold text-destructive">{fmt(saidas)}</p>
             </div>
           </div>

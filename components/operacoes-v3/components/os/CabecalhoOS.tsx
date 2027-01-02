@@ -56,7 +56,8 @@ export interface AcoesDaOS {
   onMudarStatus: (to: OperacaoStatusV3) => Promise<boolean>;
   onImprimir: (tipo: DocumentoTipoV3) => void;
   onEditar: () => void;
-  onCorrigir: () => void;
+  /** Central de Correção: só existe quando está ligada. */
+  onCorrigir?: () => void;
   onCorrigirDatas: () => void;
   onCancelar: () => void;
 }
@@ -115,8 +116,8 @@ export function CabecalhoOS({ os, aba, pagamento, aPrazo, atualizando, acoes }: 
     ...outrasEtapas.map((to) => ({ label: LABEL_TRANSICAO_V3[to], to, icone: SquareArrowRight, onClick: () => void mudar(to) })),
   ];
   const corrigir: ItemMenu[] = [
-    { label: "Editar O.S.", nota: "Cliente, aparelho e defeito", icone: Pencil, onClick: acoes.onEditar },
-    { label: "Corrigir itens ou pagamento", nota: "Fica guardado quem corrigiu", icone: CreditCard, onClick: acoes.onCorrigir },
+    { label: "Editar O.S.", nota: "Cliente, aparelho, itens e valores", icone: Pencil, onClick: acoes.onEditar },
+    ...(acoes.onCorrigir ? [{ label: "Corrigir itens ou pagamento", nota: "Fica guardado quem corrigiu", icone: CreditCard, onClick: acoes.onCorrigir }] : []),
     { label: "Corrigir datas", icone: CalendarClock, onClick: acoes.onCorrigirDatas },
   ];
   const imprimir: ItemMenu[] = DOCUMENTOS.filter((d) => d.tipo !== "orcamento_cliente" || orcamentoRealV3(os)).map((d) => ({ label: d.label, icone: d.icone, onClick: () => acoes.onImprimir(d.tipo) }));
@@ -229,10 +230,10 @@ export function CabecalhoOS({ os, aba, pagamento, aPrazo, atualizando, acoes }: 
                   ) : null}
                 </p>
               </div>
-              <Falta entregue={status === "entregue"} pagamento={pagamento} proposta={proposta} aPrazo={aPrazo} className="shrink-0 sm:hidden" compacto />
+              <Falta entregue={status === "entregue"} cancelada={status === "cancelada"} pagamento={pagamento} proposta={proposta} aPrazo={aPrazo} className="shrink-0 sm:hidden" compacto />
             </div>
           </div>
-          <Falta entregue={status === "entregue"} pagamento={pagamento} proposta={proposta} aPrazo={aPrazo} className="ml-auto hidden sm:block" />
+          <Falta entregue={status === "entregue"} cancelada={status === "cancelada"} pagamento={pagamento} proposta={proposta} aPrazo={aPrazo} className="ml-auto hidden sm:block" />
         </div>
 
         <Passos passos={passos} />
@@ -264,11 +265,21 @@ export function CabecalhoOS({ os, aba, pagamento, aPrazo, atualizando, acoes }: 
   );
 }
 
-function Falta({ entregue, pagamento, proposta, aPrazo, compacto, className }: { entregue: boolean; pagamento: PagamentoV3; proposta: ReturnType<typeof propostaDaOSV3>; aPrazo: boolean; compacto?: boolean; className?: string }) {
+function Falta({ entregue, cancelada, pagamento, proposta, aPrazo, compacto, className }: { entregue: boolean; cancelada: boolean; pagamento: PagamentoV3; proposta: ReturnType<typeof propostaDaOSV3>; aPrazo: boolean; compacto?: boolean; className?: string }) {
   if (pagamento.status === "sem_cobranca") {
     return (
       <div className={cn("text-right", className)}>
         <p className="text-[13px] leading-[18px] text-[var(--ops-v3-muted)]">{entregue ? "Sem cobrança" : "Ainda sem valor"}</p>
+      </div>
+    );
+  }
+  // O.S. cancelada não cobra mais nada: só aparece o que o cliente chegou a pagar.
+  if (cancelada) {
+    return (
+      <div className={cn("text-right", className)}>
+        <p className="text-[13px] leading-[18px] text-[var(--ops-v3-muted)]">
+          {pagamento.recebido > 0 ? `Cliente já pagou ${formatBRL(pagamento.recebido)}` : "Nada a receber"}
+        </p>
       </div>
     );
   }

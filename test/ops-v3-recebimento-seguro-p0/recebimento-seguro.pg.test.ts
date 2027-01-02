@@ -132,7 +132,8 @@ let clienteQaId: string;
 
 function draftBase(extra: Partial<NovaOSDraftV3> = {}): NovaOSDraftV3 {
   const base = novaOSDraftVazioV3();
-  const entrada = montarDataOperacionalV3({ dia: hojeNaLojaV3(), hora: "10:00" });
+  // Meia-noite: às 10:00 a suíte falhava entre 00:00 e 10:00, porque a entrada ainda seria futuro.
+  const entrada = montarDataOperacionalV3({ dia: hojeNaLojaV3(), hora: "00:00" });
   const garantiaPadrao = GARANTIA_CATALOGO_V3.find((g) => !g.semCobertura && g.prazoDiasPadrao >= 90)!;
   return {
     ...base,

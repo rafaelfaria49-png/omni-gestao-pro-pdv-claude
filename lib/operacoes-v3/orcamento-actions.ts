@@ -48,7 +48,7 @@ import {
   validarGruposOrcamentoV3,
   validarSelecaoCompletaV3,
   validadeExpiradaV3,
-  VALIDADE_PADRAO_DIAS,
+  validadeConfiguradaDiasV3,
   type CanalEnvioOrcamentoV3,
   type OrcamentoV3,
   type OrcamentoVersaoV3,
@@ -403,6 +403,10 @@ export async function corrigirOrcamentoV3(storeId: string, osId: string, input: 
 
 export async function enviarOrcamentoV3(storeId: string, osId: string): Promise<OrdemServico> {
   const { sid, id, session, podeVerCustos } = await autorizar(storeId, osId);
+  const ajustes = await prisma.storeSettings.findUnique({ where: { storeId: sid }, select: { printerConfig: true } });
+  const validadeDias = validadeConfiguradaDiasV3(
+    (ajustes?.printerConfig as { pdvParams?: { validadeOrcamentoDias?: unknown } } | null)?.pdvParams?.validadeOrcamentoDias,
+  );
   const { os, extra: { enviado, reenvio } } = await gravarSobTrava(sid, id, (payload) => {
     const atual = orcamentoEditavel(payload);
     assertStatus(atual, ["rascunho", "enviado"], "enviar");
@@ -415,7 +419,7 @@ export async function enviarOrcamentoV3(storeId: string, osId: string): Promise<
       // Validade já definida (na proposta ou num envio anterior) é preservada:
       // reenviar nunca prorroga em silêncio. Sem validade, vale o padrão contado em
       // DIAS CIVIS a partir de hoje, até o fim do dia na loja (como as telas leem).
-      validoAte: atual.validoAte ?? fimDoDiaLojaIsoV3(somarDiasCivisV3(hojeNaLojaV3(), VALIDADE_PADRAO_DIAS)),
+      validoAte: atual.validoAte ?? fimDoDiaLojaIsoV3(somarDiasCivisV3(hojeNaLojaV3(), validadeDias)),
       atualizadoEm: nowIso(),
   });
   const reenvio = atual.status === "enviado";

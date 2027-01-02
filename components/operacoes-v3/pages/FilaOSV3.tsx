@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CalendarRange, KanbanSquare, Plus, Search, Table2 } from "lucide-react";
+import { KanbanSquare, Plus, Search, Table2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { OrdemServico } from "@/types/os";
 import {
@@ -18,19 +18,17 @@ import { StatusBadgeV3 } from "../components/StatusBadgeV3";
 import { PaymentBadgeV3 } from "../components/PaymentBadgeV3";
 import { EmptyStateV3 } from "../components/EmptyStateV3";
 import { ButtonV3 } from "../components/UiV3";
-import { ConstructionBadgeV3 } from "../components/ConstructionBadgeV3";
 import { LoadingBlockV3, NoStoreBlockV3 } from "../components/ScreenStateV3";
 import { useOperacoesV3 } from "../context/OperacoesV3Context";
 import { SCREEN_COPY } from "../data/screen-copy";
 import { formatBRL, formatRelativo } from "../lib/format";
 import { matchOrdem, orcamentoTotal, pagamentoEstado } from "../lib/os-derive";
 
-type Tab = "kanban" | "lista" | "calendario";
+type Tab = "kanban" | "lista";
 
 const TABS: { id: Tab; label: string; icon: typeof KanbanSquare }[] = [
   { id: "kanban", label: "Kanban", icon: KanbanSquare },
   { id: "lista", label: "Lista", icon: Table2 },
-  { id: "calendario", label: "Calendário", icon: CalendarRange },
 ];
 
 const inputCls =
@@ -123,15 +121,8 @@ export function FilaOSV3() {
         <LoadingBlockV3 />
       ) : tab === "kanban" ? (
         <KanbanView ordens={filtradas} onOpen={openOS} mudarStatus={mudarStatus} notificar={notificar} />
-      ) : tab === "lista" ? (
-        <ListaView ordens={listadas} onOpen={openOS} />
       ) : (
-        <EmptyStateV3
-          icon={<CalendarRange className="h-8 w-8" />}
-          titulo="Calendário em construção"
-          descricao="A visão de agenda por dia/técnico chega numa fase futura — sem datas fictícias aqui."
-          acao={<ConstructionBadgeV3 />}
-        />
+        <ListaView ordens={listadas} onOpen={openOS} />
       )}
     </SectionShellV3>
   );

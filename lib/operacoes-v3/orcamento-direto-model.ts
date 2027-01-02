@@ -406,7 +406,7 @@ export function formatarDescricaoServicoUnicoV3(nomeServico: string, rotuloOpcao
   return `${nome} (${rot})`;
 }
 
-export function orcamentoDiretoFormVazioV3(hoje = hojeNaLojaV3()): OrcamentoDiretoFormV3 {
+export function orcamentoDiretoFormVazioV3(hoje = hojeNaLojaV3(), validadeDias = VALIDADE_PADRAO_DIAS): OrcamentoDiretoFormV3 {
   return {
     clienteModo: "existente",
     clienteExistente: null,
@@ -420,7 +420,7 @@ export function orcamentoDiretoFormVazioV3(hoje = hojeNaLojaV3()): OrcamentoDire
     pecas: [],
     extrasSeparados: [],
     desconto: 0,
-    validadeDias: VALIDADE_PADRAO_DIAS,
+    validadeDias,
     dataPropostaDia: hoje,
     observacaoCliente: "",
     observacaoInterna: "",

@@ -16,6 +16,7 @@ import {
   validarGruposOrcamentoV3,
   validarSelecaoCompletaV3,
   VALIDADE_PADRAO_DIAS,
+  validadeConfiguradaDiasV3,
   type OrcamentoV3,
   type PecaV3,
   type ServicoV3,
@@ -267,9 +268,16 @@ describe("orçamento V3 — GOAL OPS-V4-ORC-RAPIDO-024 — constante única + wi
   // `orcamento-actions.ts` não é importável diretamente aqui (usa o alias fino
   // `@/api/os`, que o vitest.config.ts não resolve — só `@` → raiz). A leitura
   // de texto abaixo não executa o módulo, só confirma a fiação no source real.
-  it("orcamento-actions.ts importa VALIDADE_PADRAO_DIAS de orcamento-model.ts (sem duplicar a constante)", () => {
+  it("validade das Configurações vale de 1 a 90 dias; sem valor, continua 7", () => {
+    expect(validadeConfiguradaDiasV3(15)).toBe(15);
+    expect(validadeConfiguradaDiasV3("30")).toBe(30);
+    expect(validadeConfiguradaDiasV3(365)).toBe(90);
+    for (const v of [undefined, null, 0, -3, "abc"]) expect(validadeConfiguradaDiasV3(v)).toBe(7);
+  });
+
+  it("orcamento-actions.ts usa a validade das Configurações (sem duplicar a constante)", () => {
     const src = readFileSync(join(__dirname, "orcamento-actions.ts"), "utf8");
-    expect(src).toContain("VALIDADE_PADRAO_DIAS");
+    expect(src).toContain("validadeConfiguradaDiasV3(");
     expect(src).not.toMatch(/const\s+VALIDADE_PADRAO_DIAS\s*=/);
   });
 

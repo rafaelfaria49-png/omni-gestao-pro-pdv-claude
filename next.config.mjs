@@ -357,6 +357,8 @@ const nextConfig = {
         ["/dashboard/financeiro/contas-a-receber", "/dashboard/financeiro-v2"],
         ["/dashboard/historico-vendas", "/dashboard/vendas-arquivo-geral"],
         ["/dashboard/os", "/dashboard/operacoes-v3"],
+        ["/dashboard/expedicao", "/dashboard"],
+        ["/dashboard/marketplaces", "/dashboard/marketplace"],
         ["/dashboard/orcamentos", "/dashboard/operacoes-v3"],
         ["/dashboard/operacoes", "/dashboard/operacoes-v3"],
         ["/dashboard/pdv", "/dashboard/vendas"],

@@ -649,7 +649,7 @@ export function EdicaoCompletaOSDialog({
                           <div>
                             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Peças e brindes ({dados.pecas.length})</p>
                             <p className="text-[11px] text-muted-foreground">
-                              Itens já consumidos preservam quantidade física. Para adicionar brinde pós-entrega com baixa de estoque, use a Central de Correção.
+                              Itens já consumidos preservam quantidade física.{onOpenCentralCorrecao ? " Para adicionar brinde pós-entrega com baixa de estoque, use a Central de Correção." : ""}
                             </p>
                           </div>
                           <Button
@@ -816,7 +816,7 @@ export function EdicaoCompletaOSDialog({
                         ) : null}
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Alterar preços ou descontos em OS já paga não estorna dinheiro automaticamente — para devolver diferença financeira ou gerar crédito ao cliente, use a Central de Correção.
+                        Alterar preços ou descontos em OS já paga não estorna dinheiro automaticamente — {onOpenCentralCorrecao ? "para devolver diferença financeira ou gerar crédito ao cliente, use a Central de Correção." : "para devolver diferença ao cliente, estorne em Recebimento, com o caixa aberto, e receba de novo o valor certo."}
                       </p>
                     </section>
                   ) : null}
@@ -833,7 +833,7 @@ export function EdicaoCompletaOSDialog({
                         ) : null}
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Os campos abaixo corrigem condições pendentes de cobrança. Reclassificação de forma (Dinheiro ↔ PIX), desconto pós-pagamento e ajustes em caixa fechado são executados pela Central de Correção.
+                        Os campos abaixo corrigem condições pendentes de cobrança. {onOpenCentralCorrecao ? "Reclassificação de forma (Dinheiro ↔ PIX), desconto pós-pagamento e ajustes em caixa fechado são executados pela Central de Correção." : "Para trocar a forma ou o valor já recebido, estorne em Recebimento, com o caixa aberto, e receba de novo."}
                       </p>
                       <div className="grid gap-3 sm:grid-cols-2">
                         <Campo label="Vencimento da cobrança" type="date" value={dados.pagamento.vencimento} onChange={(vencimento) => atualizar({ ...dados, pagamento: { ...dados.pagamento, vencimento } })} />
